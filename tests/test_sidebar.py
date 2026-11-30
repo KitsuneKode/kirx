@@ -24,7 +24,7 @@ def load_sidebar(cfg=None, argv0=None):
         "kittens.tui.loop": dict(EventType=types.SimpleNamespace(MOVE="move", PRESS="press", RELEASE="release"),
                                 Loop=Mock(), MouseButton=types.SimpleNamespace(LEFT=1)),
         "kittens.tui.operations": dict(MouseTracking=types.SimpleNamespace(full=1),
-                                      set_cursor_position=Mock(), styled=Mock()),
+                                      set_cursor_position=Mock(), set_cursor_visible=lambda on: "", styled=Mock()),
         "kitty.fast_data_types": dict(wcswidth=len),
         "kitty.key_encoding": dict(EventType=types.SimpleNamespace(PRESS="press", RELEASE="release")),
         "kitty.rgb": dict(Color=Mock()), "kitty.typing_compat": dict(BossType=object),

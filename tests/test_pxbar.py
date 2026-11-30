@@ -1,4 +1,5 @@
 """The pixel tab bar's glue: clicks land on the tab drawn under the pointer, never on the blank cells beneath it."""
+import kmx_tmp  # noqa: F401  (temp dirs made here are removed at exit)
 import os
 import re
 import sys
@@ -697,6 +698,45 @@ class HiddenBarDrawTest(unittest.TestCase):
 
     def test_control_a_shown_bar_publishes(self):
         self.assertEqual(self._draw(visible=True), (True, False))
+
+
+class PictureHeightTests(unittest.TestCase):
+    """A window taller than kitty will take a background PNG for (18860 px under Xvfb with a remembered size) left the bar black,
+    and the bar retried the rejected picture on every redraw."""
+
+    def test_a_window_too_tall_for_kitty_gets_a_capped_picture(self):
+        import kittymux_pxbar as P
+        self.assertEqual(P.picture_height(18860), P.PIC_MAX_PX)
+        self.assertLess(P.PIC_MAX_PX * 1.0, 10000)
+
+    def test_a_normal_window_keeps_its_height(self):
+        import kittymux_pxbar as P
+        self.assertEqual(P.picture_height(1440), 1440)
+        self.assertEqual(P.picture_height(None), 1)
+
+
+class ExitHookTests(unittest.TestCase):
+    """kitty resets cairo after Boss.destroy(); the picture's fonts must be gone by then or kitty aborts on quit."""
+
+    def test_the_hook_runs_after_destroy_once(self):
+        import types
+        import kittymux_pxbar as P
+        calls = []
+        boss = types.SimpleNamespace(destroy=lambda: calls.append("destroy"))
+        real = P.release_cairo
+        P.release_cairo = lambda: calls.append("release")
+        try:
+            P.hook_exit(boss)
+            P.hook_exit(boss)                      # a second publish does not wrap it twice
+            boss.destroy()
+        finally:
+            P.release_cairo = real
+        self.assertEqual(calls, ["destroy", "release"])
+
+    def test_release_is_safe_without_pango(self):
+        import kittymux_pxbar as P
+        P.release_cairo()
+        self.assertIsNone(P._S.resources)
 
 
 if __name__ == "__main__":

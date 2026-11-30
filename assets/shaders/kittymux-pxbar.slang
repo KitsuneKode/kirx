@@ -20,6 +20,14 @@ static const float RUN = 8.0;        // kittymux_barpx.SCALE_RUN: column 0 ends 
 static const float CARD_M = 5.0;     // logical px: the terminal is a card inset this far from the window's top, right, bottom
 static const float CARD_R = 9.0;     // logical px: its corner radius (Rex: the content rests on the sidebar's material)
 static const bool RAIL_CARD = false; // kittymux-pxbar-card.pipeline sets it (the pxcard switch): the card beside the rail too
+static const float RIM_IN = 0.7;     // logical px: the card's inner rim (Rex: 0.7 pt plusLighter)
+static const float IN_DARK = 0.10;   // added on a dark theme (white 0.5 at 0.2)
+static const float IN_LIGHT = 0.04;  // toward white on a light one
+static const float OUT_DARK = 0.40;  // the 1 pt line just outside: black at this share on dark
+static const float OUT_LIGHT = 0.05; // ... and on light
+static const float SHADOW_Y = 2.0;   // logical px: light theme only, a shadow this far under the card
+static const float SHADOW_BLUR = 5.0;
+static const float SHADOW_A = 0.07;
 static const bool CARD_ON = true;    // kittymux-pxbar-compact.pipeline sets it false: compact density uses a hairline divider instead of an inset card
 
 float3 enc(float3 c) { return pow(max(c, float3(0.0)), float3(1.0 / 2.2)); }
@@ -66,13 +74,27 @@ float4 card(float4 color, KittyTextures t, KittyCustomShaderData d, float2 span)
     float2 c = clamp(p, lo + rad, hi - rad);
     float dist = length(p - c) - rad;                               // < 0 inside the rounded card
     float out_ = smoothstep(-0.75, 0.75, dist);
-    if (out_ <= 0.0) return color;
+    float bevel = RIM_IN * sc;
+    if (dist < -(bevel + 1.0)) return color;                         // inside the card's inner rim: untouched
     float4 matc = t.backbuffer.Sample(float2(span.y - 2.0 * px.x, t.pos.y));     // the sidebar's plain material at this height
     float3 mat = matc.rgb;
-    float3 rgb = lerp(color.rgb, mat, out_);
-    float rim = (1.0 - smoothstep(0.0, 1.0, abs(dist + 0.5))) * 0.06;          // a hairline where light catches the card's edge
     bool light = dot(mat, float3(0.2126, 0.7152, 0.0722)) > 0.4;
-    rgb = lerp(rgb, light ? float3(0.0) : float3(1.0), rim);
+    float3 e = enc(lerp(color.rgb, mat, out_));
+    // Rex's pane strokes (MaterialStyles panesWithoutGlass): a light inner rim a little under a point wide, a dark 1 pt line
+    // just outside; on a light theme a soft shadow under the card instead of a strong outline. Encoded space, like the picture.
+    float inner = smoothstep(-bevel - 0.5, -bevel + 0.5, dist) * (1.0 - smoothstep(-0.5, 0.5, dist));
+    float outer = smoothstep(-0.5, 0.5, dist) * (1.0 - smoothstep(sc - 0.5, sc + 0.5, dist));
+    if (light) {
+        float2 cs = clamp(p + float2(0.0, SHADOW_Y * sc), lo + rad, hi - rad);  // y grows up: the shadow is the card moved down
+        float ds = length(p + float2(0.0, SHADOW_Y * sc) - cs) - rad;
+        float shade = (1.0 - smoothstep(0.0, SHADOW_BLUR * sc, ds)) * SHADOW_A * out_;
+        e = lerp(e, float3(0.0), shade + outer * OUT_LIGHT);
+        e = lerp(e, float3(1.0), inner * IN_LIGHT);
+    } else {
+        e = lerp(e, float3(0.0), outer * OUT_DARK);
+        e = e + inner * IN_DARK;
+    }
+    float3 rgb = dec(clamp(e, 0.0, 1.0));
     return float4(rgb, lerp(color.a, matc.a, out_));
 }
 

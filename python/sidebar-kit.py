@@ -19,7 +19,7 @@ from pathlib import Path
 
 from kittens.tui.handler import Handler, kitten_ui, result_handler
 from kittens.tui.loop import EventType as MouseEventType, Loop, MouseButton  # noqa: E402
-from kittens.tui.operations import MouseTracking, set_cursor_position, styled
+from kittens.tui.operations import MouseTracking, set_cursor_position, set_cursor_visible, styled
 from kitty.fast_data_types import wcswidth
 from kitty.key_encoding import EventType
 from kitty.rgb import Color
@@ -989,17 +989,17 @@ class Sidebar(Handler):
         self._draw_body(cols, height, header, lines, 0, [("esc", "back", "ESCAPE")])
 
     def _draw_usage(self, cols, height):
-        width = self._body_width(cols)
+        width = self._usage_card_width(cols, height) if getattr(self, "_usage_overlay", False) else self._body_width(cols)
         trends = kittymux_usageview.trend_lines(self._usage_trends, max(1, width - 6))
         show_details = self._usage_details or getattr(self, "_usage_all", False)
         if getattr(self, "_usage_overlay", False) and getattr(self, "_usage_all", False):
             providers = [x for x in (self._usage_data.get("providers") if isinstance(self._usage_data, dict) else None) or [] if isinstance(x, dict)]
-            body = [self.kit.blank(cols, self.pal.bar)]
+            body = [self.kit.blank(width, self.pal.bar)]
             for i in range(len(providers)):
                 part = kittymux_usageview.view(self._usage_data, self._usage_history, width, i, self.kit,
                                                trends=trends, details=True)
                 body += part.lines[1:] if len(part.lines) > 1 else part.lines
-                body.append(self.kit.blank(cols, self.pal.bar))
+                body.append(self.kit.blank(width, self.pal.bar))
             head = kittymux_usageview.view(self._usage_data, self._usage_history, width, self._usage_sel, self.kit,
                                            trends=trends, details=False).header
             v = kittymux_usageview.View(head, body, [], self._usage_sel, len(providers))
@@ -1018,20 +1018,63 @@ class Sidebar(Handler):
                                                  [("r", "refresh", "R"), ("d", "details" if not self._usage_details else "hide", "D", "info" if not self._usage_details else "hide"), ("←→", "pick"), ("a", "agents", "A")])
         self._usage_regions = list(v.tiles)
 
+    def _usage_card_width(self, cols: int, rows: int) -> int:
+        """The width the Usage view is laid out at inside the overlay: the card's inside, or the whole window when it is too narrow."""
+        x, y, w, h = kittymux_modal.card_rect(cols, rows, 1)
+        return w if (w, h) == (cols, rows) else w - 2
+
+    def _card_backdrop(self) -> int:
+        """Around the card: the pane's own background (not the bar colour, which made the overlay look like a sidebar stretched over the
+        pane). Not dimmed: kitty paints the window's padding in this colour, and a dimmed backdrop left a seam at the window's edge."""
+        return self.pal.bg
+
+    def _card_rim(self) -> int:
+        """The card's edge: a faint line inside the card's own fill, like Rex's inner rim (white at 0.1 on dark), never the loud pane border."""
+        p = self.pal
+        return kittymux_theme.blend(p.text, p.bar, 0.16)
+
     def _draw_usage_overlay_body(self, cols, height, header, lines, scroll: int, footer) -> int:
-        w, width = self.write, self._body_width(cols)
-        page = max(1, height - 3)
+        """A card centred over the pane, as tall as what it holds: rounded frame, the summary, the provider lines, the keys. A window narrower
+        than a card gets the old full-window layout. Mouse coordinates are moved into the card (on_mouse_event), so every hit test is unchanged."""
+        w, p = self.write, self.pal
+        rect = kittymux_modal.card_rect(cols, height, len(lines))
+        ox, oy, cw, ch = rect
+        full = (cw, ch) == (cols, height)
+        page = kittymux_modal.card_page(rect, full)
         scroll = max(0, min(scroll, max(0, len(lines) - page)))
-        w(set_cursor_position(0, 0) + self._ansi(header))
-        label = kittymux_ui.S(" agent usage", self.kit.ink(self.pal.muted, self.pal.bar), self.pal.bar)
-        w(set_cursor_position(0, 1) + self._ansi(self.kit.fit_line([label], width, self.pal.bar)))
-        blank = self._seg(" " * width, bg=self.pal.bar)
-        for y in range(page):
-            i = scroll + y
-            w(set_cursor_position(0, y + 2) + (self._ansi(lines[i]) if i < len(lines) else blank))
-        self._foot_y = height - 1
-        w(set_cursor_position(0, height - 1) + self._footer([], footer, width))
-        self._draw_handle(cols, height)
+        self._card = (ox, oy, cw, ch, full)
+        w(set_cursor_visible(False))                  # a popover has no text cursor (the loop shows it again on exit)
+        if full:
+            width = cw
+            w(set_cursor_position(0, 0) + self._ansi(header))
+            label = kittymux_ui.S(" agent usage", self.kit.ink(p.muted, p.bar), p.bar)
+            w(set_cursor_position(0, 1) + self._ansi(self.kit.fit_line([label], width, p.bar)))
+            blank = self._seg(" " * width, bg=p.bar)
+            for y in range(page):
+                i = scroll + y
+                w(set_cursor_position(0, y + 2) + (self._ansi(lines[i]) if i < len(lines) else blank))
+            self._foot_y = height - 1
+            w(set_cursor_position(0, height - 1) + self._footer([], footer, width))
+            self.flush()
+            return scroll
+        width = cw - 2
+        back = self._seg(" " * cols, bg=self._card_backdrop())
+        for y in range(height):
+            w(set_cursor_position(0, y) + back)
+        edge = self._card_rim()
+        title = " Usage "
+        more = f" {scroll + 1}–{min(len(lines), scroll + page)} of {len(lines)} " if len(lines) > page else ""
+        rule = max(0, width - 1 - _cells(title) - _cells(more))
+        w(set_cursor_position(ox, oy) + self._seg("╭─", fg=edge, bg=p.bar) + self._seg(title, fg=self.kit.ink(p.text, p.bar), bg=p.bar, bold=True)
+          + self._seg("─" * rule, fg=edge, bg=p.bar) + self._seg(more, fg=p.faint, bg=p.bar) + self._seg("╮", fg=edge, bg=p.bar))
+        side = self._seg("│", fg=edge, bg=p.bar)
+        blank = self._seg(" " * width, bg=p.bar)
+        rows = [self._ansi(header)] + [self._ansi(lines[scroll + y]) if scroll + y < len(lines) else blank for y in range(page)] + [blank]
+        for y, body in enumerate(rows):
+            w(set_cursor_position(ox, oy + 1 + y) + side + body + side)
+        self._foot_y = ch - 2                          # card coordinates: on_mouse_event moves the pointer into the card
+        w(set_cursor_position(ox, oy + ch - 2) + side + self._footer([], footer, width) + side)
+        w(set_cursor_position(ox, oy + ch - 1) + self._seg("╰" + "─" * width + "╯", fg=edge, bg=p.bar))
         self.flush()
         return scroll
 
@@ -1632,8 +1675,8 @@ class Sidebar(Handler):
 
     def _draw_panel_px(self) -> bool:
         """Usage and Inbox share Agents' probe, resource cache, transport and teardown."""
-        if not self._deckpx_enabled():
-            return False
+        if not self._deckpx_enabled() or getattr(self, "_usage_overlay", False):
+            return False                             # the Usage overlay is a cell card sized to what it holds (_draw_usage_overlay_body)
         mods = self._pxmods()
         if not mods:
             return False
@@ -2355,6 +2398,20 @@ class Sidebar(Handler):
 
     # ---- drag the panel's inner edge to resize it ------------------------------
     def on_mouse_event(self, mouse_event) -> None:
+        card = getattr(self, "_card", None) if getattr(self, "_usage_overlay", False) else None
+        if card and not card[4]:
+            ox, oy, cw, ch, _full = card
+            inside = ox <= mouse_event.cell_x < ox + cw and oy <= mouse_event.cell_y < oy + ch
+            if not inside:
+                if mouse_event.type is MouseEventType.RELEASE and mouse_event.buttons & MouseButton.LEFT:
+                    self.quit_loop()                   # a click beside a popover dismisses it
+                elif getattr(self, "_foot_hot", None) is not None:
+                    self._foot_hot = None
+                    self.draw_screen()
+                return
+            cw_px, ch_px = self.screen_size.cell_width or 1, self.screen_size.cell_height or 1
+            mouse_event = mouse_event._replace(cell_x=mouse_event.cell_x - ox - 1, cell_y=mouse_event.cell_y - oy,
+                                               pixel_x=mouse_event.pixel_x - (ox + 1) * cw_px, pixel_y=mouse_event.pixel_y - oy * ch_px)
         if self._can_drag():
             cols = self.screen_size.cols
             over = deck.in_grab_zone(mouse_event.pixel_x // max(1, self.screen_size.cell_width), cols)

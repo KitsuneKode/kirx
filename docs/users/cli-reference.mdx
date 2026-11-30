@@ -330,7 +330,7 @@ kittymux keys [conflicts]
 
 ## `kittymux dim`
 
-Dims the panes that are not focused, using kitty's own shader. It needs kitty 0.49.2 and the `shader-slang` package.
+Split focus. In a tab with splits, the panes you are not in step back and the one you are in gets a thin rim on the edges it shares with them, the way Rex marks the focused pane. Only while the window has focus: leave the window and every pane renders plain again, and a pane alone in its tab is never dimmed. It needs kitty 0.49.2 and the `shader-slang` package.
 
 ```sh
 kittymux dim [on|off|toggle|show]

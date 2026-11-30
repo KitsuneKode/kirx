@@ -9,12 +9,15 @@ HOME_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 for dep in Xvfb xdotool kitty python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
 python3 -c "import cairo, gi; gi.require_version('Pango', '1.0'); gi.require_version('Rsvg', '2.0')" 2>/dev/null || { echo "SKIP: cairo/pango/rsvg not installed"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-pxbar.XXXXXX"); CFG=$T/cfg STATE=$T/state SOCK=unix:$T/sock
+export KITTY_CACHE_DIRECTORY=$T/cache    # not ~/.cache/kitty: a size remembered there (18860 px tall) broke the pixel bar
 mkdir -p "$CFG" "$STATE" "$T/work" && chmod 700 "$STATE"
 XPID="" KPID=""
 cleanup() { [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 # tripwire: every OTHER kitty's window count, taken before this rig's kitty exists; checked on PASS and on FAIL alike
-others() { for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty*; do [ -S "$s" ] && [ "$s" != "${SOCK#unix:}" ] && kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))'; done | tr '\n' ' '; }
+others() { for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty*; do [ -S "$s" ] && [ "$s" != "${SOCK#unix:}" ] && kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json
+try: print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))
+except Exception: print("?")'; done | tr '\n' ' '; }
 OTHERS_BEFORE=$(others)
 tripwire() { [ "$(others)" = "$OTHERS_BEFORE" ] || { echo "FAIL: this rig changed the windows of ANOTHER kitty on this machine (before: $OTHERS_BEFORE after: $(others))"; return 1; }; }
 fail() { echo "FAIL: $*"; [ -s "$STATE/tab_bar-error.log" ] && tail -20 "$STATE/tab_bar-error.log"; tripwire; exit 1; }
@@ -195,6 +198,13 @@ else
   echo "  skip the hidden-bar check (needs ImageMagick's import and python3 PIL)"
 fi
 
+# quitting: kitty resets cairo on its way out and used to abort (core dump) on the fonts the picture still held
+kitty @ --to "$SOCK" action quit >/dev/null 2>&1
+for _ in $(seq 40); do kill -0 "$KPID" 2>/dev/null || break; sleep 0.25; done
+wait "$KPID" 2>/dev/null; rc=$?; KPID=""
+grep -q "cairo-hash\|Assertion" "$T/k.log" && fail "kitty aborted on quit ($(grep -m1 Assertion "$T/k.log"))"
+[ "$rc" -lt 128 ] || fail "kitty died on quit with signal $((rc - 128))"
+echo "  ok   kitty quits cleanly (no cairo assertion, exit $rc)"
 tripwire || exit 1
 echo "  ok   no other kitty on this machine was touched"
-echo "PASS: the pixel tab bar maps clicks to the rows it draws, and its close cross closes (busy agents ask first)"
+echo "PASS: the pixel tab bar maps clicks to the rows it draws, its close cross closes (busy agents ask first), and kitty quits cleanly"

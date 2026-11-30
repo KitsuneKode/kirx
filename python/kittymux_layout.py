@@ -82,8 +82,8 @@ PANE_TITLE_MIN = (0, 49, 2)          # window_title_template with `{custom}` (wi
 # kitty's own default template with `{title}` swapped for `{custom or title}`: no hook file, a failing hook or the switch off leave `{custom}` empty,
 # and the pane title bar must then show the usual title — never a blank bar
 PANE_TITLE_TEMPLATE = '"{fmt.fg.red}{bell_symbol}{activity_symbol}{fmt.fg.window}{custom or title}"'
-DIM_SHADER_MIN = (0, 49, 2)          # dim-inactive-windows stopped dimming the tab bar here (custom_shaders itself is 0.49.0)
-DIM_FLAG = "dim-inactive"            # $KITTYMUX_STATE/dim-inactive present → dim the windows that are not focused
+DIM_SHADER_MIN = (0, 49, 2)          # custom shaders learnt central_area / active_window_padding here (custom_shaders itself is 0.49.0)
+DIM_FLAG = "dim-inactive"            # $KITTYMUX_STATE/dim-inactive present → in a split, the panes you are not in step back
 CARDS_SHADER_MIN = (0, 49, 0)        # custom_shaders
 CARDS_FLAG = "bar-cards"             # $KITTYMUX_STATE/bar-cards present → the bar's cards finished in pixels (assets/shaders)
 GLASS_FLAG = "bar-cards-glass"       # $KITTYMUX_STATE/bar-cards-glass → the bar's own pixels go translucent (text stays opaque)
@@ -93,13 +93,14 @@ CARDS_PIPELINE = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(_
 PXBAR_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-pxbar.pipeline")   # the pixel tab bar's hover (pxbar switch)
 PXBAR_CARD_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-pxbar-card.pipeline")   # the same, with the card beside the rail (pxcard)
 PXBAR_COMPACT_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-pxbar-compact.pipeline")   # compact density: hover & cross, hairline instead of card
+# split focus (the dim switch): siblings step back, the pane you are in gets a rim on its shared edges; only while the OS window has
+# focus, never with one pane. Replaces kitty's `inactive_text_alpha`, which also fades a lone pane and every pane of an unfocused window.
+SPLITDIM_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-splitdim.pipeline")
 
 DENSITIES = ("comfortable", "compact")
 DENSITY_DEFAULT = "comfortable"
 DENSITY_ENV = "KITTYMUX_DENSITY"
 DENSITY_FILE = "density"
-INACTIVE_ALPHA_MIN = (0, 49, 2)
-INACTIVE_TEXT_ALPHA = "0.7"
 
 
 # POSIX-ERE for `path/to/file.py:42[:7]`; kittymux_openref.DETECT_REGEX must stay identical (a unit test pins it —
@@ -461,12 +462,10 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
         lines.append(f"detect_url_regex {DETECT_URL_REGEX}")
     if version >= PANE_TITLE_MIN:
         lines.append(f"window_title_template {PANE_TITLE_TEMPLATE}")
-    if version >= INACTIVE_ALPHA_MIN:
-        lines.append(f"inactive_text_alpha {INACTIVE_TEXT_ALPHA}")
     shaders = []                                     # ONE custom_shaders line: a second one would replace the first
     pxbar_shader = False
-    if version >= DIM_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, DIM_FLAG)):
-        shaders.append("dim-inactive-windows")
+    if version >= DIM_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, DIM_FLAG)) and os.path.exists(SPLITDIM_PIPELINE):
+        shaders.append(SPLITDIM_PIPELINE)             # first: the bar's card shader then sees the panes as they will look
     if version >= CARDS_SHADER_MIN and slangc and _pxbar_on(sdir) and os.path.exists(PXBAR_PIPELINE):
         shaders.append(_pxbar_pipeline(sdir, resolved))    # the pixel tab bar draws its own cards in comfortable density
         pxbar_shader = (resolved == "comfortable")         # compact density uses a 1px hairline divider, no inset card padding floor

@@ -220,3 +220,28 @@ def modal_plan(windows, origin_id: int | None, kind: str) -> dict:
         return {"action": "toggle", "close": [m["id"] for m in same]}
     host = largest_pane(windows, origin_id=origin) or origin
     return {"action": "open", "host": host, "origin": origin, "close": [m["id"] for m in modals]}
+
+# ---- the floating card a modal draws (Usage today): sized to what it holds, never stretched over the pane ----
+CARD_MAX_COLS = 64          # wide enough for a provider's meters; past this a card only gets emptier
+CARD_FULL_BELOW = 48        # narrower than this, the whole window is the card (like Rex on a narrow screen)
+CARD_CHROME_ROWS = 5        # border, header, label, footer, border: the rows a card spends on itself
+
+
+def card_rect(cols: int, rows: int, body_rows: int) -> tuple[int, int, int, int]:
+    """(x, y, width, height) of a card holding `body_rows` lines, in cells, inside a `cols` x `rows` window.
+
+    Horizontally centred, a little above the middle (a popover's optical centre), never closer than one cell to
+    the window's edge, never taller than the window. A window too narrow for a card gets the whole window."""
+    cols, rows, body_rows = max(1, int(cols)), max(1, int(rows)), max(0, int(body_rows))
+    if cols < CARD_FULL_BELOW or rows < CARD_CHROME_ROWS + 3:
+        return 0, 0, cols, rows
+    width = min(CARD_MAX_COLS, cols - 4)
+    height = min(body_rows + CARD_CHROME_ROWS, rows - 2)
+    x = (cols - width) // 2
+    y = max(1, (rows - height) * 2 // 5)
+    return x, y, width, height
+
+
+def card_page(rect: tuple[int, int, int, int], full: bool) -> int:
+    """How many body lines fit in the card (`full`: the card is the whole window and draws no border)."""
+    return max(1, rect[3] - (3 if full else CARD_CHROME_ROWS))

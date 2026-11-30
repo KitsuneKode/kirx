@@ -4,7 +4,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- **One density setting (`comfortable` or `compact`) and a still working mark.** `kittymux density [comfortable|compact|show]` (with `KITTYMUX_DENSITY` / `$KITTYMUX_STATE/density`, defaulting to `comfortable`) switches between the rounded terminal card + comfortable spacing and tighter sidebar rows with a hairline divider. `kittymux_layout.gated_conf` emits `inactive_text_alpha 0.7` on kitty ≥ 0.49.2 without a custom dim shader, removes `animation_step 66` (`kittymux-pxwave`) from both pixel-bar pipelines, keeps the pixel working mark still, and wires the header needs-you pill to jump to the waiting agent cleanly with no extra dock chip.
+- **Usage is a card, not a sheet.** `ctrl+alt+u` draws a card centred over the pane you are in, as tall as what it shows (64 columns at most), with a faint inner rim, the keys right under the numbers, no text cursor, and the pane's own background around it. Esc or a click beside it closes it. Below 48 columns it keeps the full-window layout. The Usage overlay always uses this cell card, even with pixel panels on.
+
+- **Split focus replaces `inactive_text_alpha`.** `kittymux dim` now runs kittymux's own shader (`assets/shaders/kittymux-splitdim`): in a tab with splits, the panes you are not in step back (70 % contrast, as in Rex) and the pane you are in gets a 1 px rim on the edges it shares with them. It runs only while the window has focus and never touches a pane alone in its tab. kitty's `inactive_text_alpha`, which the trial had turned on by default, also faded a lone pane and every pane of an unfocused window; it is no longer emitted. Opt-in as before.
+
+- **The pixel bar looks more like Rex.** The terminal card has Rex's two edges (a light inner rim and a dark line outside on dark themes; a soft shadow on light ones). The row you are on is a faint lift with a 1 px rim on dark, and a raised white card on light (it used to be a darker band, which read as pressed).
+
+- **Marks are sized by what you see.** Logos are fitted by their visible ink, not by the padding inside their SVG: Goose, Junie, Auggie and the wide Go mark now match their neighbours. `bunx`, `uvx`, `pytest`, `pip`, `kubectx`, `kubens`, `stern` and `docker-compose` show their tool's mark. The pixel Usage card shows each provider's mark (Codex's was missing: it looked for `codex.svg`).
+
+- **Fixed: kitty no longer dumps core on quit with the pixel bar.** kitty resets cairo as it exits, and pango's shared font map still held the fonts the bar was drawn with (`_cairo_hash_table_destroy: Assertion`). The bar now lets them go right after kitty's `Boss.destroy()`. Also fixed: a window taller than kitty accepts for a background picture (over 10000 px) left the bar black and retried on every redraw; the picture is capped at 8192 px.
+
+- **`tools/try-trial.sh`: try a checkout without installing it.** It opens a kitty of its own (its own config, state, sockets and kitty cache, in one temp folder removed on close) with the sidebar, a split with a stand-in Working agent, and a short guide. It reads your theme and font lines, never writes `~/.config/kitty`, `~/.cache/kitty` or the real state, and checks that your other kitties' windows are unchanged.
+
+- **Tests no longer fill `/tmp`.** A full unit run left about 680 temp folders behind (a few weeks of runs filled `/tmp`'s inode table); `tests/kmx_tmp.py` now removes every `mkdtemp` a test makes. The rigs touched here use their own kitty cache, so a window size remembered by your own kitty cannot change what they see.
+
+- **One density setting (`comfortable` or `compact`) and a still working mark.** `kittymux density [comfortable|compact|show]` (with `KITTYMUX_DENSITY` / `$KITTYMUX_STATE/density`, defaulting to `comfortable`) switches between the rounded terminal card + comfortable spacing and tighter sidebar rows with a hairline divider. It removes `animation_step 66` (`kittymux-pxwave`) from both pixel-bar pipelines, keeps the pixel working mark still, and wires the header needs-you pill to jump to the waiting agent cleanly with no extra dock chip.
 
 - **The experimental Quickshell client is retired.** The native docked panel is the multi-kitty interface; `tabs.json` and `kittymux mute --pid P --window W` remain for panels and widgets.
 

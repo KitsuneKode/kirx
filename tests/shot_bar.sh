@@ -9,6 +9,7 @@ HOME_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 THEME=${1:-dark}; OUT=${2:-bar-$THEME.png}; WSTEP=${3:-22}; MODE=${4:-full}
 for dep in Xvfb xdotool kitty git import convert python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-shot.XXXXXX"); CFG=$T/cfg STATE=$T/state SOCK=unix:$T/sock
+export KITTY_CACHE_DIRECTORY=$T/cache    # not ~/.cache/kitty: a size remembered there (18860 px tall) broke the pixel bar
 mkdir -p "$CFG" "$STATE" "$T/data/fonts" && chmod 700 "$STATE"
 XPID="" KPID=""
 cleanup() { [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
@@ -75,6 +76,8 @@ fi
 printf 'font_family JetBrainsMono Nerd Font Mono\nfont_size 11\nwindow_padding_width 10\nconfirm_os_window_close 0\nallow_remote_control socket-only\ninclude %s/theme.conf\ninclude %s/kittymux.conf\nwatcher %s/python/pane-state.py\ntab_bar_edge left\ntab_bar_min_tabs 1\ngeninclude %s/python/kittymux_layout.py\n' \
   "$CFG" "$HOME_DIR" "$HOME_DIR" "$HOME_DIR" > "$CFG/kitty.conf"
 [ "${KMX_SHOT_CARDS:-}" = 1 ] && : > "$STATE/bar-cards"                      # kittymux cards on, through the real geninclude path
+[ "${KMX_SHOT_PXBAR:-}" = 1 ] && : > "$STATE/pxbar-on"                      # the pixel tab bar (pxbar switch) and its card shader
+[ "${KMX_SHOT_DIM:-}" = 1 ] && : > "$STATE/dim-inactive"                    # split focus (kittymux dim)
 [ "${KMX_SHOT_GLASS:-}" = 1 ] && : > "$STATE/bar-cards-glass"                # kittymux cards glass: bar pixels go translucent
 [ "${KMX_SHOT_GLASS:-}" = 1 ] && printf 'background_opacity 0.8\n' >> "$CFG/kitty.conf"
 [ -n "${KMX_SHOT_CONF:-}" ] && printf '%s\n' "$KMX_SHOT_CONF" >> "$CFG/kitty.conf"     # extra lines, e.g. a custom shader

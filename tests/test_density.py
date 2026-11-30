@@ -64,7 +64,7 @@ class DensityResolutionTests(unittest.TestCase):
 
 
 class GatedConfDensityTests(unittest.TestCase):
-    def test_inactive_text_alpha_and_padding_contract(self):
+    def test_split_focus_and_padding_contract(self):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop(L.DENSITY_ENV, None)
             with tempfile.TemporaryDirectory() as d:
@@ -72,19 +72,20 @@ class GatedConfDensityTests(unittest.TestCase):
                 pads = dict(existing_padding=(0.0, 0.0, 0.0, 0.0), existing_single_padding=(-1.0, -1.0, -1.0, -1.0))
 
                 comf = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
-                self.assertIn("inactive_text_alpha 0.7", comf)
+                # kitty's inactive_text_alpha fades a pane alone in its tab and every pane of an unfocused window: never emitted
+                self.assertNotIn("inactive_text_alpha", comf)
                 self.assertIn("custom_shaders " + L.PXBAR_PIPELINE, comf)
                 self.assertIn("window_padding_width 6 6 6 4", comf)
 
                 L.set_density("compact", d)
                 comp = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
-                self.assertIn("inactive_text_alpha 0.7", comp)
+                self.assertNotIn("inactive_text_alpha", comp)
                 self.assertIn("custom_shaders " + L.PXBAR_COMPACT_PIPELINE, comp)
                 self.assertNotIn("window_padding_width", comp)
                 self.assertNotIn("single_window_padding_width", comp)
 
                 no_slang = L.gated_conf((0, 50, 0), d, slangc=False, **pads)
-                self.assertIn("inactive_text_alpha 0.7", no_slang)
+                self.assertNotIn("inactive_text_alpha", no_slang)
                 self.assertNotIn("custom_shaders", no_slang)
                 self.assertNotIn("window_padding_width", no_slang)
 
@@ -92,8 +93,9 @@ class GatedConfDensityTests(unittest.TestCase):
                 both = [x for x in L.gated_conf((0, 50, 0), d, slangc=True, **pads).splitlines()
                         if x.startswith("custom_shaders ")]
                 self.assertEqual(len(both), 1)
-                self.assertIn("dim-inactive-windows", both[0])
-                self.assertIn("kittymux-pxbar-compact.pipeline", both[0])
+                self.assertIn("kittymux-splitdim.pipeline", both[0])
+                self.assertNotIn("dim-inactive-windows", both[0])
+                self.assertLess(both[0].index("kittymux-splitdim"), both[0].index("kittymux-pxbar-compact.pipeline"))
 
     def test_shaders_have_no_animation_step_66_and_support_compact_card_off(self):
         shaders = os.path.join(ROOT, "assets", "shaders")

@@ -1,4 +1,5 @@
 """The attention ring: a split pane whose agent needs you gets kitty's bell colour on its divider (needs_attention), set without a bell."""
+import kmx_tmp  # noqa: F401  (temp dirs made here are removed at exit)
 import os
 import sys
 import tempfile

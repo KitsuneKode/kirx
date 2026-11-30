@@ -154,7 +154,7 @@ OS window ──┬── session: work      (visible — bar shows these tabs o
 | `ctrl+alt+d` / `+shift` | pane → new tab / chooser · `ctrl+alt+shift+c` shows/hides pane title bars (the drag handles) |
 | `ctrl+alt+z` / `alt+shift+=` | zoom pane (fills the whole tab on both axes; press again to restore; on stack it already does) / equalize |
 | `ctrl+alt+i` (×2) | cwd pill → detail card (copy path/branch) |
-| `ctrl+alt+u` | agent usage HUD |
+| `ctrl+alt+u` | agent usage, as a card over the pane (esc or a click beside it closes) |
 | `ctrl+alt+g` | agent picker — every agent pane, live preview + status + message |
 | `ctrl+alt+y` | jump to the next agent waiting on you (round-robin, longest-waiting first) |
 | `ctrl+alt+shift+q` | **quick look**: the peek card of the agent that has waited longest, without leaving this tab (`⏎` goes there, `esc` stays; `kittymux peek [TAB_ID]` for any tab) |
@@ -494,14 +494,15 @@ Kitty has native drag and drop; kittymux makes it work in the vertical bar:
   **`a`**: all of its panes become splits of the tab you are in, and the emptied tab closes. Undo with
   `ctrl+alt+shift+d` on a pane. (kitty has no gesture for dropping a whole *tab* onto a pane.)
 
-### Click a `file:line`, dim the inactive pane, take a screenshot (kitty ≥ 0.49.2)
+### Click a `file:line`, split focus, take a screenshot (kitty ≥ 0.49.2)
 
 - **`src/app.py:42` is a link.** `ctrl+shift+click` it (in an agent's output, a compiler error, a stack trace) and it opens in `$VISUAL`/`$EDITOR`
   at that line (`nvim`/`vim`/`nano`: `+42`; `hx`/`micro`/`zed`: `file:42:7`; `code`/`cursor`: `--goto`). Relative paths resolve against the pane's folder,
   then its git root. The text is validated and never run by a shell; a missing file opens nothing. `install.sh` links `open-actions.conf` for you only
   if you have none (yours is never touched; otherwise it prints the two lines to add).
-- **`kittymux dim on|off|toggle`** dims the panes that are not focused, kitty's own `dim-inactive-windows` shader (0.49.2 stopped it dimming the tab bar). Off by default;
+- **`kittymux dim on|off|toggle`** — split focus. In a tab with splits, the panes you are not in step back and the one you are in gets a thin rim on the edges it shares with them, the way Rex marks the focused pane. Only while the window has focus: leave the window and every pane renders plain again, and a pane alone in its tab is never dimmed. Off by default;
   needs the `shader-slang` package (kitty compiles shaders with `slangc`) — without it the command says so instead of failing on every reload.
+  It costs nothing at rest: the shader redraws only when the screen does.
 - **`kittymux screenshot [--tab|--window] [file]`** — a PNG rendered by kitty itself (default `~/Pictures/kittymux-<time>.png`, mode 0600: it can show anything that was on screen).
 
 On kitty 0.49.1 none of these options are written to your config at all (they would be config errors there); `kittymux doctor` suggests updating — 0.49.2 also fixes a

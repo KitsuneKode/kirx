@@ -1,3 +1,4 @@
+import kmx_tmp  # noqa: F401  (temp dirs made here are removed at exit)
 import os
 import sys
 import tempfile

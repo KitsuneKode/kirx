@@ -1,4 +1,5 @@
 """agents.json: one file, every kitty, written only when a visible field changed, and never half-written."""
+import kmx_tmp  # noqa: F401  (temp dirs made here are removed at exit)
 import json
 import os
 import stat

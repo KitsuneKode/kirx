@@ -77,7 +77,7 @@ class GatedConfTests(unittest.TestCase):
             out = L.gated_conf((0, 49, 2), d)
             self.assertEqual(
                 out,
-                f"detect_url_regex {L.DETECT_URL_REGEX}\nwindow_title_template {L.PANE_TITLE_TEMPLATE}\ninactive_text_alpha {L.INACTIVE_TEXT_ALPHA}\n",
+                f"detect_url_regex {L.DETECT_URL_REGEX}\nwindow_title_template {L.PANE_TITLE_TEMPLATE}\n",   # never inactive_text_alpha (test_splitdim)
             )
 
     def test_the_pane_title_template_falls_back_to_kittys_own_title(self):
@@ -92,7 +92,7 @@ class GatedConfTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertNotIn("custom_shaders", L.gated_conf((0, 49, 2), d, True))
             open(os.path.join(d, L.DIM_FLAG), "w").close()
-            self.assertIn("custom_shaders dim-inactive-windows", L.gated_conf((0, 50, 0), d, True))
+            self.assertIn("custom_shaders " + L.SPLITDIM_PIPELINE, L.gated_conf((0, 50, 0), d, True))
             self.assertNotIn("custom_shaders", L.gated_conf((0, 49, 1), d, True))      # that kitty would dim the tab bar too
             self.assertNotIn("custom_shaders", L.gated_conf((0, 49, 2), d, False))     # no slangc: the shader cannot build
 
@@ -115,7 +115,7 @@ class GatedConfTests(unittest.TestCase):
             open(os.path.join(d, L.DIM_FLAG), "w").close()
             both = [x for x in L.gated_conf((0, 49, 2), d, True).splitlines() if x.startswith("custom_shaders ")]
             self.assertEqual(len(both), 1)                                            # a second line would replace the first
-            self.assertIn("dim-inactive-windows", both[0])
+            self.assertIn("kittymux-splitdim.pipeline", both[0])
             self.assertIn("kittymux-cards.pipeline", both[0])
 
     def test_slangc_detection(self):

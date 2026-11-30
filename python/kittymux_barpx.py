@@ -139,6 +139,20 @@ def _brand_rrect(pt: dp.Painter, x, y, w, h, r, mark: str, tint: int):
     pt.fill_rrect(x + r * 0.6, y + 0.6, w - r * 1.2, 0.8, 0.4, 0xFFFFFF, 0.16)     # light catching the tile's top edge
 
 
+def _active_card(pt, x: float, y: float, w: float, h: float) -> None:
+    """The row you are on, as Rex draws its selected tab. Dark: a faint lift with a 1 px rim (activePane fill white .05, stroke
+    .10). Light: a raised white card with a hairline and a soft shadow (tabSelection), not a darker band: on a light bar a
+    darker active row read as pressed, the opposite of "here"."""
+    if pt.dark:
+        pt.fill_rrect(x, y, w, h, ACTIVE_R, 0xFFFFFF, 0.055)
+        pt.stroke_rrect(x + .5, y + .5, w - 1, h - 1, ACTIVE_R - .5, 0xFFFFFF, 0.10, width=1)
+        return
+    pt.fill_rrect(x, y + 1.5, w, h, ACTIVE_R, 0x000000, 0.035)       # the shadow, two soft steps under the card
+    pt.fill_rrect(x, y + 0.75, w, h, ACTIVE_R, 0x000000, 0.03)
+    pt.fill_rrect(x, y, w, h, ACTIVE_R, 0xFFFFFF, 0.62)
+    pt.stroke_rrect(x + .5, y + .5, w - 1, h - 1, ACTIVE_R - .5, 0x000000, 0.07, width=1)
+
+
 def _tile(pt: dp.Painter, x, y, row: G.Row, p: th.Palette, side=TILE):
     r = 6 * side / TILE
     if row.tint is not None:
@@ -645,10 +659,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, host: str = "", 
             shown += 1
             y0, y1 = int(round(y * s)), int(round((y + h) * s))
             if row.active:
-                c, a = pt.veil(0.085)
-                pt.fill_rrect(INSET, y, width - 2 * INSET, h, ACTIVE_R, c, a)
-                hc, ha = pt.veil(0.06)
-                pt.fill_rrect(INSET + 8, y, width - 2 * INSET - 16, 1, 0.5, hc, ha)       # the card's top light
+                _active_card(pt, INSET, y, width - 2 * INSET, h)
             # the row map: column 0, this row's band
             cr.set_source_rgb(*_rgb(marker(pal.bar, tab_i, row.state == "working" and not row.muted)))
             cr.rectangle(0, y0, 1, y1 - y0)

@@ -45,7 +45,7 @@
   kittymux join        move this tab's panes into another tab as splits: join [--to TAB_ID] [--side right|below|left|above|auto] [--pane]
   kittymux answer      answer an agent's prompt from outside its pane, only while that prompt is on screen: answer KEY allow|deny|text WORDS… [--expect Q]
   kittymux keys        chords your own kitty config and kittymux both define (kittymux's wins: it loads later): keys [conflicts]
-  kittymux dim         dim the panes that are not focused (kitty ≥ 0.49.2): dim [on|off|toggle|show]
+  kittymux dim         split focus: the panes you are not in step back (kitty ≥ 0.49.2): dim [on|off|toggle|show]
   kittymux cards       the vertical bar's cards in pixels (kitty ≥ 0.49.0): cards [on|off|toggle|show] | cards glass [on|off|toggle|show]
   kittymux density     sidebar and terminal chrome density: density [comfortable|compact|show]
   kittymux screenshot  PNG of this kitty window (kitty's own renderer): screenshot [--tab|--window] [FILE]
@@ -3070,7 +3070,8 @@ def explain(argv: list[str]) -> int:
 
 # ── dim inactive panes / screenshots (kitty ≥ 0.49.2 features) ───────────────
 def dim(argv: list[str]) -> int:
-    """`dim [on|off|toggle|show]`: kitty's built-in `dim-inactive-windows` shader for panes that are not focused.
+    """`dim [on|off|toggle|show]`: split focus (assets/shaders/kittymux-splitdim): in a split, the panes you are not in step back
+    while the window has focus; a lone pane and an unfocused window render plain.
     A flag file turns it on for every kitty that understands it (kittymux_layout.gated_conf decides per version)."""
     cmd = argv[0] if argv else "toggle"
     flag = os.path.join(kittymux_layout.state_dir(), kittymux_layout.DIM_FLAG)

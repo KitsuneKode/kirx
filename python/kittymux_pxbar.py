@@ -26,6 +26,45 @@ if not hasattr(_S, "view"):
     _S.view = {}                          # os window id → {"start", "user", "active"}: where the picture is scrolled to; dropped by clear()
 
 
+def release_cairo() -> None:
+    """Let go of every cairo object the picture keeps alive, before kitty exits. kitty calls cairo_debug_reset_static_data() on
+    its way out, which asserts that cairo's font caches are empty: pango's shared font map still held the fonts the picture
+    was drawn with, so every kitty with the pixel bar dumped core on quit (`_cairo_hash_table_destroy: Assertion`)."""
+    _S.resources = None
+    try:
+        import gc
+        gc.collect()
+        if "gi.repository.PangoCairo" in sys.modules:          # only if the picture ever loaded pango
+            from gi.repository import PangoCairo
+            PangoCairo.FontMap.set_default(PangoCairo.FontMap.new())   # an empty one: the old map and the cairo fonts it cached go (None is refused by gi)
+        gc.collect()
+    except Exception:
+        pass
+
+
+def hook_exit(boss) -> None:
+    """Run release_cairo right after Boss.destroy(): kitty resets cairo in main()'s `finally`, after destroy and BEFORE Python's
+    atexit (an atexit hook ran too late). Once per kitty; the wrapper looks this module up when it runs, so a hot reload's
+    newer release_cairo is the one called."""
+    original = getattr(boss, "destroy", None)
+    if not callable(original) or getattr(boss, "_kittymux_cairo_hooked", False):
+        return
+
+    def destroy(*args, **kwargs):
+        try:
+            return original(*args, **kwargs)
+        finally:
+            mod = sys.modules.get(__name__)
+            if mod is not None:
+                mod.release_cairo()
+
+    try:
+        boss.destroy = destroy
+        boss._kittymux_cairo_hooked = True
+    except Exception:                     # never let the exit hook cost a frame of the bar
+        pass
+
+
 def _resources():
     if _S.resources is None:
         import kittymux_deckpx as dp
@@ -51,6 +90,18 @@ def metrics(os_window_id: int):
     if g.left > 2 * scale * 10:               # the bar is not at the left edge (a right-hand bar): not handled yet
         return None
     return int(g.right), fb_h, scale
+
+
+PIC_MAX_PX = 8192          # kitty refuses a background PNG past 10000 px a side ("PNG image is too large"), and then the bar retried on
+                           # every redraw. No screen is this tall; a window that is (Xvfb with a remembered size) gets the top of it
+
+
+def picture_height(fb_h) -> int:
+    """The picture's height in device px for a window `fb_h` tall: the window's own, capped where kitty would refuse it."""
+    try:
+        return max(1, min(int(fb_h), PIC_MAX_PX))
+    except (TypeError, ValueError):
+        return 1
 
 
 def prune(live) -> None:
@@ -111,6 +162,7 @@ def publish(os_window_id: int, groups, pal, host: str = "", animate: bool = Fals
     if _S.wave.get(os_window_id):
         wave(os_window_id, False)
     right, fb_h, scale = m
+    fb_h = picture_height(fb_h)
     scale = round(scale * ui_scale(font_points()) * 8) / 8   # device px per drawn px, in eighths: the scale run the shaders read encodes it exactly
     alpha = material_alpha()
     card = card_on()
@@ -140,6 +192,7 @@ def publish(os_window_id: int, groups, pal, host: str = "", animate: bool = Fals
     view["start"] = pic.start
     sig = (tuple(groups), pal, right, fb_h, scale, host, view["start"], view["user"], alpha, card, dens)
     from kitty.fast_data_types import get_boss, mark_os_window_dirty, wakeup_main_loop
+    hook_exit(get_boss())
     get_boss().set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=pic.png)
     mark_os_window_dirty(os_window_id)
     wakeup_main_loop()

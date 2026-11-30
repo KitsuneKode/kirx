@@ -158,9 +158,9 @@ features:
     status: shipped
     description: Ctrl+shift+click path/file.py:42:7 to open it in your editor at the line (kitty 0.49.2 and later).
   - id: dim-inactive
-    label: Dim inactive panes
+    label: Split focus
     status: shipped
-    description: kittymux dim uses kitty's own shader; off by default and needs the shader-slang package.
+    description: "kittymux dim: in a split, the panes you are not in step back while the window has focus; off by default and needs the shader-slang package."
   - id: screenshot
     label: Screenshot
     status: shipped

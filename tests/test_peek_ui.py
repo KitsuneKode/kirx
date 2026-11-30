@@ -1,3 +1,4 @@
+import kmx_tmp  # noqa: F401  (temp dirs made here are removed at exit)
 import importlib.util
 import json
 import os
@@ -18,7 +19,7 @@ def load_peek():
     attrs = {"kittens.tui.handler": dict(Handler=type("Handler", (), {"atomic_update": staticmethod(lambda f: f)}),
                                         kitten_ui=lambda **kw: lambda fn: fn, result_handler=lambda **kw: lambda fn: fn),
              "kittens.tui.loop": dict(Loop=Mock()),
-             "kittens.tui.operations": dict(MouseTracking=types.SimpleNamespace(buttons_only=1), set_cursor_position=lambda *a: "", styled=lambda t, **kw: t),
+             "kittens.tui.operations": dict(MouseTracking=types.SimpleNamespace(buttons_only=1), set_cursor_position=lambda *a: "", set_cursor_visible=lambda on: "", styled=lambda t, **kw: t),
              "kitty.fast_data_types": dict(wcswidth=len), "kitty.key_encoding": dict(EventType=types.SimpleNamespace(RELEASE="release")),
              "kitty.rgb": dict(Color=Mock()), "kitty.typing_compat": dict(BossType=object)}
     modules = {}
