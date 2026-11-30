@@ -87,7 +87,7 @@ map --mode leader b kitten @KITTYMUX_HOME@/python/sidebar-kit.py
 # docked sidebar panel (toggle)
 map --mode leader shift+b launch --type=background @KITTYMUX_HOME@/bin/mux-panel toggle
 # agent usage HUD
-map --mode leader u launch --type=overlay /usr/bin/python3 @KITTYMUX_HOME@/bin/mux-usage.py
+map --mode leader u kitten @KITTYMUX_HOME@/python/modal-kit.py usage
 # location pill
 map --mode leader i launch --type=overlay --cwd=current @KITTYMUX_HOME@/bin/mux-cwd.sh
 # cycle tab bar edge (this window)

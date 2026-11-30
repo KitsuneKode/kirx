@@ -54,7 +54,7 @@ If `kittymux` is "not found", `~/.local/bin` is not on your `PATH`: add `export 
 - **The sidebar deck** (`ctrl+alt+b`). Every tab across every session, grouped, with live
   pane preview, hover/click, the agent's own message ("Approve: rm -rf node_modules?"), the
   PR number and listening ports (`:3000`).
-- **A docked sidebar panel** (`ctrl+alt+shift+b`, Wayland). The deck as a persistent left column via
+- **A docked sidebar panel** (`ctrl+alt+shift+b`, Wayland). Every live kitty as a persistent left column via
   `kitten panel`: the compositor reserves its width so tiled windows sit beside it — the cmux-style
   always-visible sidebar. ~1% CPU idle. Three views behind a strip of pills (`a` Agents, `u` Usage, `i` Inbox): **Usage** is a row of provider
   tiles and one card (thin gauges with a pace notch and a reset countdown, a big token number with a week of bars, state chips); **Inbox** is every
@@ -161,7 +161,7 @@ OS window ──┬── session: work      (visible — bar shows these tabs o
 | `ctrl+alt+shift+g` | new agent in its own git worktree + tab |
 | `ctrl+alt+b` | sidebar deck — tabs grouped by session, hover/click, live pane preview (`J`/`K` jump sessions · `/` search by title, branch, folder, agent, state or message · `a` pulls the selected tab's panes into this tab · `t` turns the hovered/focused pane into its own tab) |
 | Panel Inbox: `d` / Space · Page Up/Down | expand/collapse details · scroll; Enter jumps, `x` dismisses, `z` undoes |
-| `ctrl+alt+shift+b` | **docked sidebar panel** — the deck as an always-visible left column that reserves screen space (Wayland/Hyprland) |
+| `ctrl+alt+shift+b` | **docked sidebar panel** — every live kitty in an always-visible left column that reserves screen space (Wayland/Hyprland) |
 | `ctrl+alt+;` | send a prompt to a background agent pane |
 | `ctrl+alt+shift+e` | move the tab bar: left → bottom → top → right (this kitty only) |
 | `ctrl+alt+\` | bar mode: full → slim rail → hidden ("zen") |
@@ -594,7 +594,7 @@ to identify those tools.
 
 ### Persistent agents and usage
 
-`kittymux panel toggle` opens the native kitty Wayland panel from any app. Bind it to Mod+N in your window manager (a Hyprland snippet, with an optional slide-in rule, is in [Peek, deck and panel](docs/users/peek-deck-and-panel.mdx)). It stays open after jumping, merging or detaching panes. Click **Agents / Usage** or press `u` to switch views; Usage shows provider limits, local activity and reset times, with `↑/↓` to scroll and `r` to refresh. Escape returns to Agents; `q` or the global toggle closes the panel. Its colours follow kitty's theme; quotas marked elapsed describe time, not consumed tokens. Live provider requests remain opt-in (`KITTYMUX_USAGE_LIVE=1`).
+`kittymux panel toggle` opens the native kitty Wayland panel from any app. Its Agents view lists every live kitty and acts on the row's own kitty. Bind it to Mod+N in your window manager (a Hyprland snippet, with an optional slide-in rule, is in [Peek, deck and panel](docs/users/peek-deck-and-panel.mdx)). It stays open after jumping, merging or detaching panes. Click **Agents / Usage** or press `u` to switch views; Usage shows provider limits, local activity and reset times, with `↑/↓` to scroll and `r` to refresh. Escape returns to Agents; `q` or the global toggle closes the panel. Its colours follow kitty's theme; quotas marked elapsed describe time, not consumed tokens. Live provider requests remain opt-in (`KITTYMUX_USAGE_LIVE=1`).
 
 `kittymux pick` keeps the searchable agent menu and adds a **Usage** entry. `kittymux usage` opens an overlay inside kitty, or its own window from another app; `--window` always opens a separate window.
 

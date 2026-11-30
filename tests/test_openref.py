@@ -75,7 +75,10 @@ class GatedConfTests(unittest.TestCase):
     def test_detect_url_regex_and_the_pane_title_template_on_0_49_2(self):
         with tempfile.TemporaryDirectory() as d:
             out = L.gated_conf((0, 49, 2), d)
-            self.assertEqual(out, f"detect_url_regex {L.DETECT_URL_REGEX}\nwindow_title_template {L.PANE_TITLE_TEMPLATE}\n")
+            self.assertEqual(
+                out,
+                f"detect_url_regex {L.DETECT_URL_REGEX}\nwindow_title_template {L.PANE_TITLE_TEMPLATE}\ninactive_text_alpha {L.INACTIVE_TEXT_ALPHA}\n",
+            )
 
     def test_the_pane_title_template_falls_back_to_kittys_own_title(self):
         """No window_title_bar.py, a hook that failed, or the switch off all make `{custom}` empty: the bar must then show the usual title, never a blank."""

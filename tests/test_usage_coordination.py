@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
-spec=importlib.util.spec_from_file_location('usage_coordination',ROOT/'bin/mux-usage.py')
+spec=importlib.util.spec_from_file_location('usage_coordination',ROOT/'python/kittymux_usagecollect.py')
 usage=importlib.util.module_from_spec(spec)
 with patch.dict(os.environ,KITTYMUX_HOME=str(ROOT),KITTY_LISTEN_ON=''):
     spec.loader.exec_module(usage)
@@ -36,7 +36,7 @@ root,state,started=Path(sys.argv[1]),Path(sys.argv[2]),float(sys.argv[3])
 os.environ['KITTYMUX_HOME']=str(root)
 os.environ['KITTYMUX_STATE']=str(state)
 os.environ.pop('KITTY_LISTEN_ON',None)
-spec=importlib.util.spec_from_file_location('worker_usage',root/'bin/mux-usage.py')
+spec=importlib.util.spec_from_file_location('worker_usage',root/'python/kittymux_usagecollect.py')
 u=importlib.util.module_from_spec(spec);spec.loader.exec_module(u)
 (state/('ready-'+str(os.getpid()))).touch()
 def source():

@@ -15,7 +15,7 @@ sleep 1
 printf 'allow_remote_control socket-only\nconfirm_os_window_close 0\nfont_family JetBrainsMono Nerd Font Mono\nfont_size 11\nremember_window_size no\nwindow_padding_width 8\ntab_bar_min_tabs 9999\ninitial_window_width %sc\ninitial_window_height 58c\n' "$COLS" > "$RUN/cfg/kitty.conf"
 if [ "$THEME" = light ]; then printf 'background #eff1f5\nforeground #4c4f69\ncolor1 #d20f39\ncolor2 #40a02b\ncolor3 #df8e1d\ncolor4 #1e66f5\ncolor5 #8839ef\ncolor6 #179299\ncolor8 #6c6f85\nactive_border_color #8839ef\ncolor9 #d20f39\ncolor10 #40a02b\ncolor11 #df8e1d\ncolor12 #1e66f5\n' >> "$RUN/cfg/kitty.conf"; else printf 'background #1a1b26\nforeground #c0caf5\ncolor1 #f7768e\ncolor2 #9ece6a\ncolor3 #e0af68\ncolor4 #7aa2f7\ncolor5 #bb9af7\ncolor6 #7dcfff\ncolor8 #414868\nactive_border_color #bb9af7\ncolor9 #f7768e\ncolor10 #9ece6a\ncolor11 #e0af68\ncolor12 #7aa2f7\n' >> "$RUN/cfg/kitty.conf"; fi
 PYREAL=$(command -v python3)
-printf '#!/bin/sh\ncase "$1" in */mux-usage.py) sleep 60; exit 0;; esac\nexec "%s" "$@"\n' "$PYREAL" > "$RUN/bin/python3"
+printf '#!/bin/sh\ncase "$1" in */kittymux_usagecollect.py) sleep 60; exit 0;; esac\nexec "%s" "$@"\n' "$PYREAL" > "$RUN/bin/python3"
 chmod +x "$RUN/bin/python3"
 python3 - "$RUN/state" <<'PY'
 import sys,json,time,datetime

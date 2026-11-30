@@ -61,27 +61,30 @@ def prune(live) -> None:
 
 
 def wave(os_window_id: int, on: bool, fire=None) -> bool:
-    """Start or stop the working loader's animation (kittymux-pxwave.slang) for one OS window, only when that changes.
-    Returns True when it fired."""
-    if _S.wave.get(os_window_id) == on:
+    """Stop the removed working wave if still active on `os_window_id`. Never fires `kmx-wave-on`."""
+    if on or not _S.wave.get(os_window_id):
         return False
     try:
         if fire is None:
             from kitty.fast_data_types import fire_custom_shader_event as fire
-        fire("kmx-wave-on" if on else "kmx-wave-off", os_window_id)
+        fire("kmx-wave-off", os_window_id)
     except Exception:
         return False                         # not recorded: the next pass tries again
-    _S.wave[os_window_id] = on
+    _S.wave[os_window_id] = False
     return True
 
 
 def wants_wave(groups, animate: bool, shader: bool, start: int = 0, shown: int | None = None) -> bool:
-    """The loader moves when motion is on, the pxbar shader runs, and a row IN VIEW is working (a muted one is still; a
-    working tab scrolled off the picture has no wave to move). `start`/`shown` are the picture's viewport."""
-    rows = [r for g in groups for r in g.rows]
-    if shown is not None:
-        rows = rows[start:start + shown]
-    return bool(animate and shader and any(r.state == "working" and not r.muted for r in rows))
+    """Working marks are always still; the 15 fps wave shader animation is retired."""
+    return False
+
+
+def _density() -> str:
+    try:
+        import kittymux_layout
+        return kittymux_layout.density()
+    except Exception:
+        return "comfortable"
 
 
 def card_on(sdir: str | None = None) -> bool:
@@ -94,7 +97,7 @@ def card_on(sdir: str | None = None) -> bool:
         return False
 
 
-def publish(os_window_id: int, groups, pal, host: str = "", animate: bool = True) -> bool:
+def publish(os_window_id: int, groups, pal, host: str = "", animate: bool = False) -> bool:
     """Render and show the picture when what it shows changed. Returns True when it swapped."""
     try:
         from kitty.fast_data_types import get_boss
@@ -105,20 +108,19 @@ def publish(os_window_id: int, groups, pal, host: str = "", animate: bool = True
     if m is None:                             # no bar shown on the left (hidden, or on another edge): no picture, no hit bands,
         clear(os_window_id)                   # and no loader animating a picture nobody sees
         return False
-    shader = cross_shown()
-    seen = _S.windows.get(os_window_id) or {}
-    view0 = _S.view.get(os_window_id) or {}
-    wave(os_window_id, wants_wave(groups, animate, shader, view0.get("start", 0), seen.get("shown")))
+    if _S.wave.get(os_window_id):
+        wave(os_window_id, False)
     right, fb_h, scale = m
     scale = round(scale * ui_scale(font_points()) * 8) / 8   # device px per drawn px, in eighths: the scale run the shaders read encodes it exactly
     alpha = material_alpha()
     card = card_on()
+    dens = _density()
     rows = [r for g in groups for r in g.rows]
     active = next((r.tab_id for r in rows if r.active), 0)
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
     if view["active"] != active:                 # you moved to another tab: the view follows it again
         view.update(user=False, active=active)
-    sig = (tuple(groups), pal, right, fb_h, scale, host, view["start"], view["user"], alpha, card)
+    sig = (tuple(groups), pal, right, fb_h, scale, host, view["start"], view["user"], alpha, card, dens)
     w = _S.windows.get(os_window_id)
     if w is not None and w.get("sig") == sig:
         return False
@@ -126,8 +128,9 @@ def publish(os_window_id: int, groups, pal, host: str = "", animate: bool = True
     t0 = time.perf_counter()
     pic = None
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
+        kw = {"density": dens} if dens != "comfortable" else {}
         pic = bp.render(groups, pal, width=right / scale, height=fb_h / scale, scale=scale, host=host,
-                        resources=_resources(), start=view["start"], alpha=alpha, card=card)
+                        resources=_resources(), start=view["start"], alpha=alpha, card=card, **kw)
         i = next((k for k, r in enumerate(rows) if r.tab_id == active), None)
         if view["user"] or i is None or pic.start <= i < pic.start + max(1, pic.shown):
             break
@@ -135,14 +138,13 @@ def publish(os_window_id: int, groups, pal, host: str = "", animate: bool = True
         margin = min(MARGIN, max(0, shown - 1) // 2)          # a little context around the active tab, never past the ends
         view["start"] = max(0, i - margin) if i < pic.start else max(0, i - shown + 1 + min(margin, len(rows) - 1 - i))
     view["start"] = pic.start
-    sig = (tuple(groups), pal, right, fb_h, scale, host, view["start"], view["user"], alpha, card)
+    sig = (tuple(groups), pal, right, fb_h, scale, host, view["start"], view["user"], alpha, card, dens)
     from kitty.fast_data_types import get_boss, mark_os_window_dirty, wakeup_main_loop
     get_boss().set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=pic.png)
     mark_os_window_dirty(os_window_id)
     wakeup_main_loop()
     _S.last_ms = (time.perf_counter() - t0) * 1000
     _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "right": right, "shown": pic.shown, "total": pic.total}
-    wave(os_window_id, wants_wave(groups, animate, shader, pic.start, pic.shown))      # the viewport may have moved
     return True
 
 

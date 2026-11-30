@@ -36,9 +36,9 @@
                          settings [list] | on NAME [--yes] | off NAME | preset minimal|default|full|pixel | reset NAME|GROUP|all | apply | open     (the panel's Settings view is the same list: press s)
   kittymux skill       install or print the kittymux agent skill for Claude Code, Codex, and OpenCode: skill [--print|--install|--remove]
   kittymux tabs        list every live tab across running kitties from tabs.json (safe for agents and scripts): tabs [--json]
+  kittymux target      name one pane (kid:…, kitty:<pid>:<window>, a window number, or a title). Two matches exit 3 and name both.
   kittymux pane-controls optional top pane dock (running Kitty >= 0.50): pane-controls [show|hide|toggle] | split-right|split-down|zoom|move-to-tab|close
   kittymux panel       persistent agent-and-usage panel: panel [toggle|start|stop|status|summon|dock|wider|narrower|width N]
-  kittymux client      the Quickshell sidebar beside kitty (Wayland): client [start|stop|toggle|status]
   kittymux usage       provider quotas, resets and local usage: usage [--window] (Mod+N → Usage opens a separate window from any app)
   kittymux peek        the peek card (a right-click on a tab) from the keyboard: peek [TAB_ID | --waiting]  (--waiting: the agent that needs you longest)
   kittymux palette     one searchable list of what needs you, every tab, agents to reopen or start, and a few actions (ctrl+alt+shift+space): palette
@@ -47,6 +47,7 @@
   kittymux keys        chords your own kitty config and kittymux both define (kittymux's wins: it loads later): keys [conflicts]
   kittymux dim         dim the panes that are not focused (kitty ≥ 0.49.2): dim [on|off|toggle|show]
   kittymux cards       the vertical bar's cards in pixels (kitty ≥ 0.49.0): cards [on|off|toggle|show] | cards glass [on|off|toggle|show]
+  kittymux density     sidebar and terminal chrome density: density [comfortable|compact|show]
   kittymux screenshot  PNG of this kitty window (kitty's own renderer): screenshot [--tab|--window] [FILE]
   kittymux upgrade     after a git pull: refresh links, reload every running kitty twice, run doctor
   kittymux uninstall   show what install.sh added (dry run); --yes removes it, --purge also deletes the state dir
@@ -85,12 +86,15 @@ import kittymux_keymap  # noqa: E402
 import kittymux_launcher  # noqa: E402
 import kittymux_ledger  # noqa: E402
 import kittymux_meters  # noqa: E402
+import kittymux_modal  # noqa: E402
 import kittymux_palette  # noqa: E402
 import kittymux_quiet  # noqa: E402
 import kittymux_resume  # noqa: E402
 import kittymux_layout  # noqa: E402
 import kittymux_place  # noqa: E402
 import kittymux_skill  # noqa: E402
+import kittymux_tabsnap  # noqa: E402
+import kittymux_target  # noqa: E402
 import kittymux_theme  # noqa: E402
 
 VERSION = "0.2.0"
@@ -2684,23 +2688,70 @@ def _pane_to_cover(sock: str) -> str:
     return mine if mine.isdigit() and any(w.get("id") == int(mine) for w in panes) else next((str(w["id"]) for w in panes if w.get("is_focused")), "")
 
 
+def _tab_windows_for(sock: str, window_id: int) -> list | None:
+    data = _ls(sock) or []
+    for o in data:
+        for tab in o.get("tabs", []) or []:
+            wins = tab.get("windows") or []
+            if any(isinstance(w, dict) and w.get("id") == window_id for w in wins):
+                return wins
+    return None
+
+
+def _modal_launch(sock: str, kind: str, window_id: int) -> int:
+    """Open or toggle one modal overlay in the tab that contains `window_id` (via modal-kit when possible)."""
+    wins = _tab_windows_for(sock, window_id)
+    if not wins:
+        print(f"kittymux {kind}: that pane is gone", file=sys.stderr)
+        return 1
+    origin = kittymux_modal.origin_pane_id(wins, window_id)
+    if origin is None:
+        print(f"kittymux {kind}: no pane in this tab to open from", file=sys.stderr)
+        return 1
+    plan = kittymux_modal.modal_plan(wins, origin, kind)
+    for wid in plan.get("close") or []:
+        subprocess.run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{wid}"], stdin=subprocess.DEVNULL, check=False)
+    if plan.get("action") == "toggle":
+        return 0
+    if plan.get("action") != "open":
+        return 1
+    if kind == "palette":
+        kit = os.path.join(HOME_DIR, "python", "palette-kit.py")
+        host = plan["host"]
+        return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{host}", kit, "--origin", str(plan["origin"])],
+                              stdin=subprocess.DEVNULL, check=False).returncode
+    if kind == "usage":
+        kit = os.path.join(HOME_DIR, "python", "modal-kit.py")
+        return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{origin}", kit, "usage"],
+                              stdin=subprocess.DEVNULL, check=False).returncode
+    kit = os.path.join(HOME_DIR, "python", "modal-kit.py")
+    return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{origin}", kit, kind], stdin=subprocess.DEVNULL, check=False).returncode
+
+
+def modal_cmd(argv: list[str]) -> int:
+    """`kittymux modal KIND` — one overlay per tab, hosted on the largest pane; `palette` is what ctrl+alt+shift+space opens."""
+    if len(argv) != 1 or argv[0] not in {"palette", "usage", "peek"}:
+        print("usage: kittymux modal palette|peek|usage", file=sys.stderr)
+        return 2
+    sock = _own_kitty_socket()
+    if sock is None:
+        print("kittymux modal: run it from a pane of the kitty you want to use "
+              "(needs allow_remote_control socket-only and listen_on unix:${XDG_RUNTIME_DIR}/mykitty)", file=sys.stderr)
+        return 1
+    win = _pane_to_cover(sock)
+    if not win.isdigit():
+        print("kittymux modal: no focused pane in this kitty", file=sys.stderr)
+        return 1
+    return _modal_launch(sock, argv[0], int(win))
+
+
 def palette_cmd(argv: list[str]) -> int:
     """`kittymux palette` — the command palette over this pane (what ctrl+alt+shift+space opens): type to find a tab, an agent that needs you, a conversation to
     reopen, a new agent or a fixed action; ⏎ does it. It acts on the kitty it was started inside."""
     if argv:
         print("usage: kittymux palette", file=sys.stderr)
         return 2
-    sock = _own_kitty_socket()
-    if sock is None:
-        print("kittymux palette: run it from a pane of the kitty you want to use "
-              "(needs allow_remote_control socket-only and listen_on unix:${XDG_RUNTIME_DIR}/mykitty)", file=sys.stderr)
-        return 1
-    win = _pane_to_cover(sock)
-    if not win:
-        print("kittymux palette: no focused pane in this kitty to open it over", file=sys.stderr)
-        return 1
-    kit = os.path.join(HOME_DIR, "python", "palette-kit.py")
-    return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{win}", kit], stdin=subprocess.DEVNULL, check=False).returncode
+    return modal_cmd(["palette"])
 
 
 def act_cmd(argv: list[str]) -> int:
@@ -2718,8 +2769,13 @@ def act_cmd(argv: list[str]) -> int:
     if a is None:
         print("kittymux act: not an action the palette can run", file=sys.stderr)
         return 2
-    sock = _own_kitty_socket() or _focused_socket()
     op = a["op"]
+    if op == "jump":
+        rc = inbox_jump({"pid": a["pid"], "w": a["w"]})
+        if rc == 0 and a.get("ack"):
+            kittymux_inbox.ack(kittymux_layout.state_dir(), time.time(), ids=[a["ack"]])
+        return rc
+    sock = _own_kitty_socket() or _focused_socket()
     if op == "focus-tab":
         if not sock:
             print("kittymux act: no kitty to act on", file=sys.stderr)
@@ -2728,107 +2784,9 @@ def act_cmd(argv: list[str]) -> int:
         if rc == 0:
             _focus_wm(_socket_pid(sock), sock)
         return 0 if rc == 0 else 1
-    if op == "jump":
-        rc = inbox_jump({"pid": a["pid"], "w": a["w"]})
-        if rc == 0 and a.get("ack"):
-            kittymux_inbox.ack(kittymux_layout.state_dir(), time.time(), ids=[a["ack"]])
-        return rc
     if op == "run":
         return subprocess.run([os.path.join(HOME_DIR, "bin", "kittymux"), *kittymux_palette.ACTIONS[a["id"]][2]], check=False).returncode
     return _do_row({"action": a}, "open", sock)               # reopen | spawn | usage: the same code `pick` runs
-
-
-def _client_running(path: str) -> list[int]:
-    """The pids of the Quickshell instances running the client's config."""
-    try:
-        out = subprocess.run(["qs", "list", "-j", "-p", path], capture_output=True, text=True, timeout=4).stdout
-        rows = json.loads(out or "[]")
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return []
-    rows = rows if isinstance(rows, list) else [rows]
-    return [int(r["pid"]) for r in rows if isinstance(r, dict) and str(r.get("pid", "")).isdigit()]
-
-
-def _client_attach(args: list[str], on: bool) -> int:
-    """`kittymux client attach|detach KITTY_PID OWNER_PID` — what the client runs (attach mode): it draws over that kitty's vertical bar
-    while OWNER_PID (the client) lives, so the bar draws no tabs (kittymux_layout.attach). Not meant to be typed."""
-    if len(args) != 2 or not all(a.isdigit() for a in args):
-        print("usage: kittymux client attach|detach KITTY_PID OWNER_PID   (run by the client)", file=sys.stderr)
-        return 2
-    kitty, owner = int(args[0]), int(args[1])
-    try:
-        with open(f"/proc/{kitty}/comm", encoding="utf-8") as f:
-            is_kitty = f.read().strip().startswith("kitty")
-    except OSError:
-        is_kitty = False
-    if on and (not is_kitty or not os.path.exists(f"/proc/{owner}")):
-        print(f"kittymux client attach: pid {kitty} is not a running kitty, or {owner} is not running", file=sys.stderr)
-        return 1
-    sdir = kittymux_layout.state_dir()
-    (kittymux_layout.attach if on else kittymux_layout.detach)(sdir, kitty, owner)
-    return 0
-
-
-def _client_release(owners: list[int]) -> None:
-    """The client was stopped: drop the bars it was drawing over, so each kitty draws its own again at its next scan."""
-    sdir = kittymux_layout.state_dir()
-    try:
-        names = os.listdir(sdir)
-    except OSError:
-        return
-    for name in names:
-        rest = name[len(kittymux_layout.ATTACH_PREFIX):] if name.startswith(kittymux_layout.ATTACH_PREFIX) else ""
-        if rest.isdigit():
-            for owner in owners:
-                kittymux_layout.detach(sdir, int(rest), owner)
-
-
-def client_cmd(argv: list[str]) -> int:
-    """`kittymux client [start|stop|toggle|status]` — the client in client/: a Quickshell sidebar beside kitty (software rendering unless KITTYMUX_CLIENT_GPU=1), from tabs.json.
-    It only reads kittymux's files and runs `kittymux act` / `kittymux mute --pid --window` on a click; it never starts or restarts a kitty."""
-    action = argv[0] if argv else "toggle"
-    if action in ("attach", "detach"):
-        return _client_attach(argv[1:], action == "attach")
-    if action not in ("start", "stop", "toggle", "status") or len(argv) > 1:
-        print("usage: kittymux client [start|stop|toggle|status]", file=sys.stderr)
-        return 2
-    if not shutil.which("qs"):
-        print("kittymux client: needs Quickshell (`qs`): https://quickshell.org (Arch: pacman -S quickshell)", file=sys.stderr)
-        return 1
-    path = os.path.join(HOME_DIR, "client")
-    running = _client_running(path)
-    if action == "status":
-        print(f"running (pid {', '.join(map(str, running))})" if running else "not running")
-        return 0 if running else 1
-    if running and action in ("stop", "toggle"):
-        failed = []
-        for pid in running:
-            try:
-                if subprocess.run(["qs", "kill", "--pid", str(pid)], capture_output=True, timeout=4).returncode != 0:
-                    failed.append(pid)
-            except (OSError, subprocess.SubprocessError):
-                failed.append(pid)
-        stopped = [p for p in running if p not in failed]
-        if stopped:
-            _client_release(stopped)
-        if failed:
-            print(f"kittymux client: could not stop pid {', '.join(map(str, failed))} (qs kill failed)", file=sys.stderr)
-            return 1
-        print(f"{OK} client stopped")
-        return 0
-    if action == "stop" or running:
-        print("client is not running" if action == "stop" else "client is already running")
-        return 0
-    env = {**os.environ, "KITTYMUX_BIN": os.path.join(HOME_DIR, "bin", "kittymux"), "KITTYMUX_ICONS": os.path.join(HOME_DIR, "assets", "icons"),
-           "KITTYMUX_STATE": kittymux_layout.state_dir()}
-    if os.environ.get("KITTYMUX_CLIENT_GPU") != "1":
-        env.setdefault("QT_QUICK_BACKEND", "software")      # repaints only what changed: a turning ring costs ~1% CPU, nothing at rest (docs/agents/verify.md)
-    rc = subprocess.run(["qs", "-n", "-d", "-p", path], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10).returncode
-    if rc != 0:
-        print("kittymux client: Quickshell would not start it (see `qs log -p " + path + "`)", file=sys.stderr)
-        return 1
-    print(f"{OK} client started (kittymux client stop to close it)")
-    return 0
 
 
 def panel_cmd(argv: list[str]) -> int:
@@ -2844,20 +2802,18 @@ def usage_cmd(argv: list[str]) -> int:
     if any(a != "--window" for a in argv):
         print("usage: kittymux usage [--window]", file=sys.stderr)
         return 2
-    program = os.path.join(HOME_DIR, "bin", "mux-usage.py")
+    kit = os.path.join(HOME_DIR, "python", "sidebar-kit.py")
     sock = _own_kitty_socket() if "--window" not in argv else None
     win = os.environ.get("KITTY_WINDOW_ID", "")
     try:
         if sock and win.isdigit():
-            r = subprocess.run(["kitty", "@", "--to", sock, "launch", "--match", f"id:{win}", "--type=overlay",
-                                "--title", "kittymux-usage", "python3", program], stdin=subprocess.DEVNULL, check=False)
-            return r.returncode
+            return _modal_launch(sock, "usage", int(win))
         child_env = dict(os.environ, KITTYMUX_AUTOSAVE="0")
         for key in ("KITTY_PID", "KITTY_WINDOW_ID", "KITTY_LISTEN_ON", "KITTYMUX_TARGET"):
             child_env.pop(key, None)
         subprocess.Popen(["kitty", "--class", "kittymux-usage", "--title", "kittymux-usage",
                           "-o", "tab_bar_min_tabs=9999", "-o", "initial_window_width=86c", "-o", "initial_window_height=32c",
-                          "python3", program], env=child_env, start_new_session=True,
+                          "kitten", kit, "--usage"], env=child_env, start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return 0
     except OSError:
@@ -3190,6 +3146,35 @@ def cards(argv: list[str]) -> int:
         glass = os.path.exists(os.path.join(kittymux_layout.state_dir(), kittymux_layout.GLASS_FLAG))
         print("bar cards glass: " + ("on" if glass else "off"))
     return rc
+
+
+def density_cmd(argv: list[str]) -> int:
+    """`density [comfortable|compact|show]`: set or show UI density (`comfortable` or `compact`)."""
+    cmd = (argv[0] if argv else "show").strip().lower()
+    sdir = kittymux_layout.state_dir()
+    usage = "usage: kittymux density [comfortable|compact|show]"
+    if cmd in ("-h", "--help", "help") and len(argv) <= 1:
+        print(usage)
+        return 0
+    if len(argv) > 1:
+        print(usage, file=sys.stderr)
+        return 2
+    if cmd == "show":
+        val, src = kittymux_layout.resolve_density(sdir)
+        extra = "" if src == "default" else f"  ({src})"
+        print(f"density: {val}{extra}")
+        return 0
+    if cmd not in kittymux_layout.DENSITIES:
+        print(f"kittymux density: unknown density {argv[0]!r} (expected: comfortable, compact)", file=sys.stderr)
+        return 2
+    val = kittymux_layout.set_density(cmd, sdir)
+    _, src = kittymux_layout.resolve_density(sdir)
+    note = ""
+    if src == "env":
+        note = f"  {WARN} {kittymux_layout.DENSITY_ENV} is set in this shell and overrides the saved setting"
+    print(f"{OK} density: {val}{note}")
+    print(c("2", f"  {_reloaded(_nudge_bars())}"))
+    return 0
 
 
 def screenshot(argv: list[str]) -> int:
@@ -3667,6 +3652,35 @@ def skill_cmd(argv: list[str]) -> int:
     return 2
 
 
+def target_cmd(argv: list[str]) -> int:
+    """`kittymux target QUERY` — the one pane that name belongs to. Exit 3 names every match and changes nothing."""
+    usage = "usage: kittymux target QUERY"
+    if argv in (["-h"], ["--help"], ["help"]) or not argv:
+        print(usage)
+        return 0 if argv else 2
+    if len(argv) != 1:
+        print(usage, file=sys.stderr)
+        return 2
+    path = kittymux_tabsnap.path_for(kittymux_switches.state_dir())
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.loads(fh.read())
+    except (OSError, ValueError):
+        doc = {}
+    try:
+        row = kittymux_target.resolve(kittymux_target.members_of(doc, kittymux_target.pid_alive), argv[0])
+    except kittymux_target.Ambiguous as e:
+        print(f"ambiguous: {len(e.candidates)} panes", file=sys.stderr)
+        for cand in e.candidates:
+            print(f"  {cand['kid'] or cand['id']}  {cand['title']}", file=sys.stderr)
+        return 3
+    except kittymux_target.Missing:
+        print(f"no pane named {argv[0]!r}", file=sys.stderr)
+        return 1
+    print(json.dumps(row))
+    return 0
+
+
 def tabs_cmd(argv: list[str]) -> int:
     """`kittymux tabs [--json]` — print live tabs across running kitties from `$KITTYMUX_STATE/tabs.json`."""
     usage = "usage: kittymux tabs [--json]"
@@ -3717,6 +3731,8 @@ def _dispatch(argv: list[str]) -> int:
         return dim(argv[1:])
     if cmd == "cards":
         return cards(argv[1:])
+    if cmd == "density":
+        return density_cmd(argv[1:])
     if cmd == "explain":
         return explain(argv[1:])
     if cmd == "inbox":
@@ -3745,6 +3761,8 @@ def _dispatch(argv: list[str]) -> int:
         return skill_cmd(argv[1:])
     if cmd == "tabs":
         return tabs_cmd(argv[1:])
+    if cmd == "target":
+        return target_cmd(argv[1:])
     if cmd == "keys":
         return keys_cmd(argv[1:])
     if cmd == "join":
@@ -3753,14 +3771,14 @@ def _dispatch(argv: list[str]) -> int:
         return pane_controls_cmd(argv[1:])
     if cmd == "panel":
         return panel_cmd(argv[1:])
-    if cmd == "client":
-        return client_cmd(argv[1:])
     if cmd == "usage":
         return usage_cmd(argv[1:])
     if cmd == "peek":
         return peek_cmd(argv[1:])
     if cmd == "palette":
         return palette_cmd(argv[1:])
+    if cmd == "modal":
+        return modal_cmd(argv[1:])
     if cmd == "act":
         return act_cmd(argv[1:])
     if cmd == "answer":

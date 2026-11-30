@@ -395,11 +395,12 @@ class ActionsTest(unittest.TestCase):
         boss = types.SimpleNamespace(combine=lambda action, window_for_dispatch=None: ran.append(action))
         with patch.object(BS, "_toggle_collapsed") as tog, \
                 patch.dict(sys.modules, {"kitty.fast_data_types": types.SimpleNamespace(get_boss=lambda: boss)}):
-            for name in ("collapse", "search", "palette", "inbox", "usage", "keys", "nothing"):
+            for name in ("collapse", "search", "palette", "inbox", "waiting", "usage", "keys", "nothing"):
                 BS._px_action(tm, name)
         tog.assert_called_once_with(tm)
-        self.assertEqual(len(ran), 5)
-        self.assertTrue(ran[0].startswith("kitten ") and ran[0].endswith("python/palette-kit.py"))
+        self.assertEqual(len(ran), 6)
+        self.assertTrue(ran[0].startswith("kitten ") and ran[0].endswith("python/modal-kit.py palette"))
+        self.assertTrue(any("mux-agents.sh --next-waiting" in a for a in ran))
         self.assertNotIn("@KITTYMUX_HOME@", " ".join(ran))
 
     def test_every_control_names_a_chord_the_template_maps(self):
@@ -425,7 +426,7 @@ class ActionsTest(unittest.TestCase):
 
 
 class WaveTest(unittest.TestCase):
-    """The working loader's animation runs only while a shown row works, motion is on and the shader is there; events fire on changes only."""
+    """The working mark stays still: wants_wave is False, kmx-wave-on never fires, and pipelines stay at animation_step 0."""
     def setUp(self):
         self.saved = dict(PX._S.wave)
         PX._S.wave.clear()
@@ -437,29 +438,33 @@ class WaveTest(unittest.TestCase):
         import kittymux_groups as G
         return G.group([G.Row(tab_id=i, title="t", project="p", state=s, muted=muted) for i, s in enumerate(states, 1)])
 
-    def test_it_wants_a_working_row_motion_and_the_shader(self):
-        self.assertTrue(PX.wants_wave(self.groups("idle", "working"), True, True))
+    def test_it_never_requests_wave_animation(self):
+        self.assertFalse(PX.wants_wave(self.groups("idle", "working"), True, True))
         self.assertFalse(PX.wants_wave(self.groups("idle", "done"), True, True))
-        self.assertFalse(PX.wants_wave(self.groups("working"), False, True))        # motion off
-        self.assertFalse(PX.wants_wave(self.groups("working"), True, False))        # no shader: nothing to animate
+        self.assertFalse(PX.wants_wave(self.groups("working"), False, True))
+        self.assertFalse(PX.wants_wave(self.groups("working"), True, False))
         self.assertFalse(PX.wants_wave(self.groups("working", muted=True), True, True))
 
-    def test_events_fire_only_when_the_answer_changes(self):
+    def test_wave_never_fires_on_and_stops_only_when_previously_on(self):
         fired = []
         f = lambda name, osw: fired.append((name, osw))
-        for on in (True, True, False, False, True):
-            PX.wave(4, on, fire=f)
-        self.assertEqual(fired, [("kmx-wave-on", 4), ("kmx-wave-off", 4), ("kmx-wave-on", 4)])
+        self.assertFalse(PX.wave(4, True, fire=f))
+        self.assertFalse(PX.wave(4, False, fire=f))
+        PX._S.wave[4] = True
+        self.assertTrue(PX.wave(4, False, fire=f))
+        self.assertFalse(PX.wave(4, False, fire=f))
+        self.assertEqual(fired, [("kmx-wave-off", 4)])
 
-    def test_the_pipeline_declares_both_events_and_a_calm_step(self):
-        pl = open(os.path.join(os.path.dirname(__file__), "..", "assets", "shaders", "kittymux-pxbar.pipeline"), encoding="utf-8").read()
-        self.assertIn("animation_start user:kmx-wave-on", pl)
-        self.assertIn("animation_stop user:kmx-wave-off", pl)
-        self.assertIn("shaders kittymux-pxwave", pl)
-        wave_group = pl[pl.index("animation_start user:kmx-wave-on"):]
-        wave_group = wave_group[:wave_group.index("endgroup")]
-        step = int(re.search(r"animation_step\s+(\d+)", wave_group).group(1))
-        self.assertGreaterEqual(step, 50)                                            # 20 fps at most: a loader, not a video
+    def test_the_pipelines_drop_animation_step_66_and_pxwave(self):
+        shaders = os.path.join(os.path.dirname(__file__), "..", "assets", "shaders")
+        for name in ("kittymux-pxbar.pipeline", "kittymux-pxbar-card.pipeline", "kittymux-pxbar-compact.pipeline"):
+            pl = open(os.path.join(shaders, name), encoding="utf-8").read()
+            self.assertNotIn("animation_step 66", pl, name)
+            self.assertNotIn("kmx-wave-on", pl, name)
+            self.assertNotIn("kmx-wave-off", pl, name)
+            self.assertNotIn("kittymux-pxwave", pl, name)
+            steps = [int(m.group(1)) for m in re.finditer(r"animation_step\s+(\d+)", pl)]
+            self.assertEqual(steps, [0], (name, steps))
 
 
 class HiddenBarTest(unittest.TestCase):
@@ -551,8 +556,8 @@ class RailShaderTest(unittest.TestCase):
         self.assertIn("if (!RAIL_CARD && span.y / px.x < RAIL_MAX * sc) return color;", card)
         self.assertIn("static const bool RAIL_CARD = false;", self.src("kittymux-pxbar.slang"))
         plain, with_card = self.src("kittymux-pxbar.pipeline"), self.src("kittymux-pxbar-card.pipeline")
-        group = with_card.split("shaders kittymux-pxwave", 1)[1].split("shaders kittymux-pxbar", 1)[0]
-        self.assertIn("var bool RAIL_CARD = true", group)              # set in the hover group only: the wave never declares it
+        group = with_card.split("startgroup", 1)[1].split("shaders kittymux-pxbar", 1)[0]
+        self.assertIn("var bool RAIL_CARD = true", group)
         strip = lambda t: [ln for ln in t.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
         self.assertEqual([ln for ln in strip(with_card) if "RAIL_CARD" not in ln], strip(plain))
 
@@ -594,11 +599,13 @@ class ReviewFixesTest(unittest.TestCase):
         saved = dict(PX._S.wave)
         try:
             PX._S.wave.clear()
+            PX._S.wave[3] = True
             def boom(name, osw):
                 raise RuntimeError("no pipeline")
-            self.assertFalse(PX.wave(3, True, fire=boom))
-            self.assertNotIn(3, PX._S.wave)
-            self.assertTrue(PX.wave(3, True, fire=lambda n, o: None))
+            self.assertFalse(PX.wave(3, False, fire=boom))
+            self.assertTrue(PX._S.wave.get(3))
+            self.assertTrue(PX.wave(3, False, fire=lambda n, o: None))
+            self.assertFalse(PX._S.wave.get(3))
         finally:
             PX._S.wave.clear(); PX._S.wave.update(saved)
 
@@ -607,8 +614,8 @@ class ReviewFixesTest(unittest.TestCase):
         g = G.group([G.Row(tab_id=i, title="t", project="p", state="working" if i == 30 else "idle") for i in range(1, 41)],
                     collapse_after=99)
         self.assertFalse(PX.wants_wave(g, True, True, start=0, shown=20))
-        self.assertTrue(PX.wants_wave(g, True, True, start=20, shown=20))
-        self.assertTrue(PX.wants_wave(g, True, True))                               # no picture yet: all rows
+        self.assertFalse(PX.wants_wave(g, True, True, start=20, shown=20))
+        self.assertFalse(PX.wants_wave(g, True, True))
 
     def test_the_key_template_read_is_bounded_and_cached(self):
         import tempfile

@@ -1,24 +1,10 @@
-#!/usr/bin/env python3
-"""mux-usage.py — agent CLI usage HUD overlay.
-
-Loads every collector in <kittymux>/python/collectors/*.py and renders
-their rows in one animated panel. Collectors are pure local-file reads
-(no provider CLI spawns, no network) unless they implement live() and
-KITTYMUX_USAGE_LIVE=1 is set. Results cached 60s in
-$KITTYMUX_STATE/agent-usage.json so repeat invocations render instantly.
-
-Keys: j/k/↑/↓ select, ⏎ detail, a all-rows view, h/← back,
-r force refresh, q/Esc dismiss. Stays open until dismissed.
-"""
-
+"""Usage collection, coordination, history, and publication (no UI)."""
 import importlib.util
 import json
 import math
 import os
 import queue
 import re
-import select
-import signal
 import sys
 import threading
 import copy
@@ -28,9 +14,7 @@ from datetime import date, datetime, timedelta
 
 # -- locate the project + collectors ------------------------------------------
 
-MUX_HOME = Path(os.environ.get(
-    "KITTYMUX_HOME",
-    Path(__file__).resolve().parent.parent)).resolve()
+MUX_HOME = Path(os.environ.get("KITTYMUX_HOME", Path(__file__).resolve().parent.parent)).resolve()
 COLLECTORS = MUX_HOME / "python" / "collectors"
 sys.path.insert(0, str(COLLECTORS))  # collectors import _common from here
 
@@ -455,10 +439,10 @@ def _drain(loader: Loader, data: dict) -> None:
             loader.publish_pending = True  # Retry on the next UI tick, never wait.
 
 
+
 # ---------- render ----------
 
 # UI chrome follows the live kitty theme; provider brand colours stay fixed.
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "python"))
 import kittymux_theme  # noqa: E402
 
 _PAL = kittymux_theme.palette_from_kitty()
@@ -759,67 +743,6 @@ def build_all(data: dict, status: str = "", spin: str = "◐") -> list[tuple[str
     return rows
 
 
-_last_box = [0, 0, 0, 0]  # top, left, w, h of the previous frame
-
-
-def draw(rows: list[tuple[str, str]], p: int, cols: int, lines: int, scroll: int = 0) -> None:
-    pt, pl, pw, ph = _last_box
-    out = []
-    if ph:
-        # erase the previous frame's footprint so smaller boxes leave no trail
-        blank = " " * pw
-        out += [f"\033[{pt + i};{pl}H{blank}" for i in range(ph)]
-    if cols < 24 or lines < 6:
-        # pane too small for the panel — a bare centered tag instead
-        msg = " usage "
-        top = max(lines // 2, 1)
-        left = max((cols - len(msg)) // 2, 0)
-        out.append(f"\033[{top};{left}H{_rgb(C_DIM, p)}{msg}")
-        _last_box[:] = [top, left, len(msg), 1]
-        sys.stdout.write("".join(out) + "\033[0m")
-        sys.stdout.flush()
-        return
-    w = min(max(_vlen(t) for t, _ in rows) + 2, cols - 2)
-    left = max((cols - w - 2) // 2, 0)
-    n = min(len(rows), max(0, lines - 4))
-    top = max((lines - n - 3) // 2, 0)
-    b = _rgb(C_BORDER, p)
-    out.append(f"\033[{top};{left}H{b}╭{'─' * w}╮")
-    visible = rows
-    if len(rows) > n and n >= 2:
-        scroll = max(0, min(scroll, len(rows) - (n - 1)))
-        visible = rows[scroll:scroll + n - 1] + [(" ↑↓ scroll · " + rows[-1][0].strip(), C_DIM)]
-    for i, (text, fg) in enumerate(visible[:n]):
-        out.append(f"\033[{top + 1 + i};{left}H{b}│{_rgb(fg, p)}"
-                   f"{_pad(_trunc(text, w), w)}{b}│")
-    out.append(f"\033[{top + 1 + n};{left}H{b}╰{'─' * w}╯")
-    _last_box[:] = [top, left, w + 2, n + 2]
-    sys.stdout.write("".join(out) + "\033[0m")
-    sys.stdout.flush()
-
-
-def _read_key() -> str:
-    """One key → name; arrows collapse to names, bare Esc → esc."""
-    ch = os.read(sys.stdin.fileno(), 1)
-    if not ch:
-        return "q"
-    if ch != b"\x1b":
-        return ch.decode("utf-8", "replace")
-    r, _, _ = select.select([sys.stdin], [], [], 0.04)
-    if not r:
-        return "esc"
-    rest = os.read(sys.stdin.fileno(), 2)
-    return {"[A": "up", "[B": "dn", "[C": "rt", "[D": "lt"}.get(rest.decode("ascii", ""), "esc")
-
-
-def _status(loader: Loader, data: dict, spin: str) -> str:
-    """Header tag while anything is in flight — '' once settled."""
-    if not loader.alive():
-        return ""
-    n = len(loader.pending) + len(loader.live_pending)
-    word = "loading" if not data.get("ts") else "refreshing"
-    return f"{spin} {n} {word}"
-
 
 def _respawn(loader: Loader, data: dict) -> Loader:
     """New loader for 'r'/auto-refresh: errored or empty providers go back
@@ -835,110 +758,17 @@ def _respawn(loader: Loader, data: dict) -> Loader:
     return loader
 
 
-def interactive() -> None:
-    import termios
-    fd = sys.stdin.fileno()
-    old = termios.tcgetattr(fd)
-    try:
-        termios.tcsetattr(fd, termios.TCSANOW,
-                          termios.tcgetattr(fd)[:3] + [termios.tcgetattr(fd)[3] & ~termios.ECHO & ~termios.ICANON] +
-                          termios.tcgetattr(fd)[4:])
-        mode, sel, scroll = "summary", 0, 0
-        cols, lines = os.get_terminal_size()
-        sys.stdout.write("\033[?25l")
-        data, loader = _seed(C.LIVE, load_collectors())
-        frame = 0
-        # SIGWINCH → self-pipe so a resize redraws instantly instead of
-        # waiting out the select timeout.
-        winch_r, winch_w = os.pipe()
-        os.set_blocking(winch_w, False)
-        signal.set_wakeup_fd(winch_w)
-        signal.signal(signal.SIGWINCH, lambda *_: None)
-        for p_ in (20, 45, 70, 100):
-            draw(build_summary(data, sel, _status(loader, data, _SPIN[0])),
-                 p_, cols, lines)
-            time.sleep(0.03)
-        dirty_ts = 0.0
-        while True:
-            # 90ms tick only while something is loading — settles to 1s idle.
-            tick = 0.09 if loader.alive() else 1.0
-            r, _, _ = select.select([sys.stdin, winch_r], [], [], tick)
-            cols, lines = os.get_terminal_size()
-            if winch_r in r:
-                try:
-                    os.read(winch_r, 4096)
-                except BlockingIOError:
-                    pass
-                r = [f for f in r if f != winch_r]
-            if r:
-                k = _read_key()
-                if k in ("q", "\x03"):
-                    break
-                if k == "esc":
-                    if mode != "summary":
-                        mode, scroll = "summary", 0
-                    else:
-                        break
-                elif k in ("up", "k") and mode == "summary":
-                    sel = max(0, sel - 1)
-                elif k in ("dn", "j") and mode == "summary":
-                    sel = min(len(data["providers"]) - 1, sel + 1)
-                elif k in ("\r", "\n", "rt", "l") and mode == "summary":
-                    mode, scroll = "detail", 0
-                elif k in ("up", "k", "dn", "j"):
-                    scroll = max(0, scroll + (-1 if k in ("up", "k") else 1))
-                elif k in ("lt", "h") and mode == "detail":
-                    mode, scroll = "summary", 0
-                elif k == "a":
-                    mode, scroll = ("summary" if mode == "all" else "all"), 0
-                elif k == "r" and not loader.alive():
-                    loader = _respawn(loader, data)
-            elif not loader.alive() and data.get("ts") \
-                    and time.time() - data["ts"] > C.TTL \
-                    and dirty_ts != data["ts"]:
-                dirty_ts = data["ts"]
-                loader = _respawn(loader, data)
-            _drain(loader, data)
-            if loader.alive():
-                frame += 1
-            spin = _SPIN[frame % len(_SPIN)]
-            status = _status(loader, data, spin)
-            rows = (build_summary(data, sel, status, spin) if mode == "summary"
-                    else build_detail(data["providers"][sel], spin)
-                    if mode == "detail" else build_all(data, status, spin))
-            if mode == "summary":
-                selected = next((i for i, (text, _) in enumerate(rows) if text.startswith(" ▸")), 0)
-                page = max(1, lines - 5)
-                if selected < scroll:
-                    scroll = selected
-                elif selected + 2 >= scroll + page:
-                    scroll = max(0, selected + 3 - page)
-            scroll = min(scroll, max(0, len(rows) - max(1, lines - 5)))
-            draw(rows, 100, cols, lines, scroll)
-    finally:
-        signal.set_wakeup_fd(-1)
-        try:
-            os.close(winch_r)
-            os.close(winch_w)
-        except OSError:
-            pass
-        termios.tcsetattr(fd, termios.TCSANOW, old)
-        sys.stdout.write("\033[?25h\033[0m")
-
-
-def main() -> None:
-    if "--collect-only" in sys.argv:
-        # quiet refresh for tab_bar's quota warning — no UI, no tty needed
+def main(argv=None) -> None:
+    argv = argv if argv is not None else sys.argv[1:]
+    if "--collect-only" in argv:
         get_data(force=True)
         return
-    if "--once" in sys.argv:
+    if "--once" in argv:
         for text, fg in build_all(get_data(force=False)):
             print(f"{_rgb(fg, 100)}{text}")
         print("\033[0m", end="")
         return
-    sys.stdin = open("/dev/tty", "rb", buffering=0)
-    interactive()
-
+    raise SystemExit("kittymux_usagecollect: use --collect-only or --once")
 
 if __name__ == "__main__":
     main()

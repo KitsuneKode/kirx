@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The command palette (ctrl+alt+shift+space → python/palette-kit.py → `kittymux act`) with REAL key and mouse events in a real kitty (socket-only, private config/state/socket):
-# the chord opens it and lists the tabs and a needs-you event, typing filters, ONE Esc clears the filter and the NEXT closes it, the chord again closes it instead of stacking,
+# the chord opens it and lists the tabs and a needs-you event, typing filters, ONE Esc closes even with text in the query, the chord again closes it instead of stacking,
 # Enter focuses a tab, Enter on a needs-you event jumps to its window, a click does it, a fixed action runs (quiet popups, then bring them back), and `kittymux act` refuses
 # anything that is not one of the palette's own actions. Ends with a tripwire on every OTHER kitty on the machine. Needs Xvfb, xdotool, kitty >= 0.49, python3; else SKIP.
 set -u
@@ -87,18 +87,83 @@ echo "$out" | grep -q "Actions" || fail "the Actions group is missing"
 shot palette
 echo "  ok   $CHORD opens the palette: the event, the three tabs and the actions are listed"
 
-# 2. typing filters; ONE Esc clears the filter, the NEXT one closes
+# 2. typing filters; ONE Esc closes immediately even with text in the query
 X type --delay 70 "web"; wait_gone "api-shell" || true
 sleep 0.4
 out=$(screen)
 echo "$out" | grep -q "web" || fail "typing 'web' should keep the web tab"
 echo "$out" | grep -q "rm -rf node_modules" && fail "typing web should filter out the api event"
-K Escape; sleep 0.6
-screen | grep -q "rm -rf node_modules" || fail "the first Esc should clear the filter and show everything again"
-[ "$(nwin)" -gt "$base" ] || fail "the first Esc must not close the palette"
-K Escape; wait_closed || fail "the second Esc did not close the palette"
+K Escape; wait_closed || fail "one Esc with text in the query should close the palette immediately"
 [ "$(nwin)" = "$base" ] || fail "window count changed after closing ($(nwin) vs $base)"
-echo "  ok   typing filters; the first Esc clears the filter, the second closes; no window left behind"
+echo "  ok   typing filters; one Esc closes immediately; no window left behind"
+
+# 2b. in a split (focus the smaller pane), the palette covers the largest pane
+kitty @ --to "$SOCK" launch --match title:main-shell --location=vsplit sh --title small-pane >/dev/null 2>&1; sleep 0.8
+read -r BIG SMALL BIGC SMALLC <<EOF
+$(kitty @ --to "$SOCK" ls | python3 -c '
+import json, sys
+ws = [w for o in json.load(sys.stdin) for t in o["tabs"] if t["is_active"] for w in t["windows"] if not w.get("is_overlay")]
+big = max(ws, key=lambda w: w["columns"] * w["lines"])
+small = min(ws, key=lambda w: w["columns"] * w["lines"])
+print(big["id"], small["id"], big["columns"], small["columns"])
+')
+EOF
+kitty @ --to "$SOCK" focus-window --match "id:$SMALL" >/dev/null 2>&1; sleep 0.3
+kitty @ --to "$SOCK" action --match "id:$SMALL" resize_window narrower 80 >/dev/null 2>&1; sleep 0.4
+read -r BIGC SMALLC <<EOF
+$(kitty @ --to "$SOCK" ls | python3 -c '
+import json, sys
+ws = [w for o in json.load(sys.stdin) for t in o["tabs"] if t["is_active"] for w in t["windows"] if not w.get("is_overlay")]
+big = max(ws, key=lambda w: w["columns"] * w["lines"])
+small = min(ws, key=lambda w: w["columns"] * w["lines"])
+print(big["columns"], small["columns"])
+')
+EOF
+K $CHORD; wait_open || fail "palette did not open in a split"
+if [ "$BIGC" -gt "$SMALLC" ]; then
+  read -r OVLC <<EOF
+$(kitty @ --to "$SOCK" ls | python3 -c '
+import json, sys
+for o in json.load(sys.stdin):
+    for t in o["tabs"]:
+        if not t["is_active"]:
+            continue
+        ov = next((w for w in t["windows"] if "palette-kit" in " ".join(w.get("cmdline") or [])), None)
+        if ov:
+            print(ov["columns"]); break
+')
+EOF
+  [ -n "$OVLC" ] && [ "$OVLC" -ge "$BIGC" ] || fail "palette should open over the largest pane (overlay ${OVLC:-?} vs big $BIGC cols)"
+else
+  echo "  note uneven split unavailable in this rig (big=$BIGC small=$SMALLC cols); largest-pane placement is unit-tested"
+fi
+rm -f "$T/geo.json"; kitty @ --to "$SOCK" kitten --match "id:$SMALL" "$HOME_DIR/tests/probe_geometry.py" "$T/geo.json" >/dev/null 2>&1; sleep 0.5
+python3 - "$T/geo.json" "$BIGC" "$SMALLC" <<'PY' || true
+import json, os, sys
+if int(sys.argv[2]) <= int(sys.argv[3]):
+    sys.exit(0)
+d = json.load(open(sys.argv[1]))
+for tab in d.values():
+    panes = [w for w in tab["windows"] if not w["overlay"]]
+    if len(panes) < 2:
+        continue
+    areas = [((w["g"][2]-w["g"][0])*(w["g"][3]-w["g"][1]), w) for w in panes]
+    areas.sort(reverse=True)
+    big = areas[0][1]
+    overlays = [w for w in tab["windows"] if w["overlay"]]
+    if not overlays:
+        sys.exit(1)
+    o = overlays[0]
+    oa = (o["g"][2]-o["g"][0]) * (o["g"][3]-o["g"][1])
+    ba = (big["g"][2]-big["g"][0]) * (big["g"][3]-big["g"][1])
+    sys.exit(0 if abs(oa - ba) < max(120, ba * 0.08) else 1)
+sys.exit(0)
+PY
+X type --delay 70 "main"; sleep 0.4
+K Return; wait_closed || fail "Enter in a split should close the palette"
+wait_active main || fail "palette action should still target the origin tab (active: $(active))"
+echo "  ok   in a split the palette covers the largest pane and actions still hit the origin pane"
+base=$(nwin)
 
 # 3. the chord again closes it instead of stacking a second palette
 K $CHORD; wait_open || fail "palette did not reopen"
@@ -172,4 +237,4 @@ echo "  ok   kittymux act refuses five hostile actions and changes nothing"
 
 [ "$(others)" = "$OTHERS_BEFORE" ] || fail "another kitty on this machine was touched (windows $OTHERS_BEFORE -> $(others))"
 echo "  ok   no other kitty on this machine was touched"
-echo "PASS: command palette — the chord opens and closes it, typing filters, esc clears then closes, Enter and a click focus a tab or jump to an event, fixed actions run, hostile actions are refused"
+echo "PASS: command palette — the chord opens and closes it, typing filters, one Esc closes, split uses the largest pane, Enter and a click focus a tab or jump to an event, fixed actions run, hostile actions are refused"

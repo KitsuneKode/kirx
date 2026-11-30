@@ -193,7 +193,8 @@ class ControlsTest(unittest.TestCase):
     def test_the_wide_bar_has_collapse_search_and_the_palette(self):
         out = B.render(session(), pal(), width=268, height=400, host="archlinux")
         a = self.acts(out)
-        self.assertEqual(set(a), {"collapse", "search", "palette", "inbox", "usage", "keys"})
+        self.assertEqual(set(a), {"collapse", "search", "palette", "inbox", "usage", "keys", "waiting"})
+        self.assertLess(a["waiting"].x1, a["search"].x0 + 1)                   # waiting pill sits left of search
         self.assertLess(a["search"].x1, a["collapse"].x0 + 1)                    # search sits left of collapse
         self.assertGreater(a["palette"].y0, max(h.y1 for h in out.hits if h.kind == "tab") - 1)
 
@@ -239,7 +240,7 @@ class ControlsTest(unittest.TestCase):
     def test_the_wave_steps_through_its_frames(self):
         row = lambda ph: G.group([G.Row(tab_id=1, title="t", project="p", state="working", phase=ph)])
         frames = {B.render(row(ph), pal(), width=268, height=200).png for ph in (0, 1, 2)}
-        self.assertEqual(len(frames), 3)
+        self.assertEqual(len(frames), 1)                                          # still working mark across ticks
 
 
 @unittest.skipIf(B is None, "cairo/pango/rsvg not installed")

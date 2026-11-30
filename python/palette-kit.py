@@ -2,7 +2,7 @@
 #
 #   kitten palette-kit.py
 #
-# Type to filter · ↑ ↓ (ctrl+n / ctrl+p, Page Up / Page Down) choose · Enter does it · a click does it · Esc clears the filter, then closes.
+# Type to filter · ↑ ↓ (ctrl+n / ctrl+p, Page Up / Page Down) choose · Enter does it · a click does it · Esc closes.
 #
 # This kitten only CHOOSES. It hands the chosen action to `kittymux act` (handle_result, after the overlay is gone, so a focus change is not undone by the
 # overlay closing), which validates it again and does it: focus a tab, jump to an agent, reopen a conversation, start an agent, or run one of a few fixed commands.
@@ -30,6 +30,7 @@ for _d in (_CONFIG_DIR, os.path.dirname(os.path.realpath(sys.argv[0])) if sys.ar
         sys.path.insert(0, _d)
 import kittymux_agents  # noqa: E402
 import kittymux_deck  # noqa: E402
+import kittymux_modal as M  # noqa: E402
 import kittymux_palette as P  # noqa: E402
 import kittymux_theme  # noqa: E402
 import kittymux_ui as U  # noqa: E402
@@ -62,6 +63,13 @@ def _own_window_id() -> int:
         return 0
 
 
+_RT = sys.modules.setdefault("_kittymux_palette_rt", type("_R", (), {"origin_args": []})())
+
+
+def _origin_window_id() -> int:
+    return M.origin_window_id(_RT.origin_args, _own_window_id())
+
+
 def _root() -> Path:
     """The checkout (or install) the modules came from: kittens are exec'd, so anchor on a module that WAS imported."""
     return Path(os.path.realpath(kittymux_deck.__file__)).parent.parent
@@ -73,7 +81,7 @@ def collect_tabs() -> list:
     except Exception:
         return []
     panes = kittymux_agents.load_panes(str(_STATE_DIR / f"panes-{os.getppid()}.json"))
-    return P.tabs_from_ls(data, panes, _own_window_id(), time.monotonic(), _STALE_AFTER)
+    return P.tabs_from_ls(data, panes, _origin_window_id(), time.monotonic(), _STALE_AFTER)
 
 
 def collect_rows() -> list:
@@ -103,6 +111,10 @@ class Palette(Handler):
         self._loading = 2
 
     def initialize(self) -> None:
+        try:
+            _rc(*M.marker_argv("palette"))
+        except Exception:
+            pass
         self.pal = kittymux_theme.from_colors(kittymux_theme.parse_kitty_colors(_rc("get-colors", "--configured")))
         self.kit = U.Kit(self.pal, cells=_cells)
         self._rebuild()
@@ -168,7 +180,7 @@ class Palette(Handler):
         w(set_cursor_position(x0, top - 1) + self._ansi(kit.rule(width, p.bar)))
         for y, line in enumerate(v.preview):
             w(set_cursor_position(x0, top + y) + self._ansi(line))
-        keys = [("⏎", "go"), ("↑↓", "choose"), ("esc", "clear / close")]
+        keys = [("⏎", "go"), ("↑↓", "choose"), ("esc", "close")]
         w(set_cursor_position(x0, rows_h - 1) + self._ansi(kit.keycaps(keys, width)))
         self.flush()
 
@@ -201,11 +213,7 @@ class Palette(Handler):
         mods = key_event.mods or 0
         ctrl = bool(mods & 4)
         if k == "ESCAPE":
-            if self.cur.query:
-                self.cur.clear()
-                self._typed()
-            else:
-                self.quit_loop()
+            self.quit_loop()
         elif k == "ENTER":
             self._choose()
         elif k == "DOWN" or (ctrl and k == "N") or (ctrl and k == "J"):
@@ -257,6 +265,7 @@ class Palette(Handler):
 
 @kitten_ui(allow_remote_control=True)
 def main(args: list[str]) -> str:
+    _RT.origin_args = list(args)
     ui = Palette()
     Loop().loop(ui)
     return ui.result
@@ -272,9 +281,10 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         action = None
     if not isinstance(action, dict):
         return
+    origin = M.origin_window_id(args, target_window_id)
     cmd = [str(Path(os.path.realpath(kittymux_deck.__file__)).parent.parent / "bin" / "kittymux"), "act", json.dumps(action)]
     try:
-        boss.run_background_process(cmd, env={"KITTY_WINDOW_ID": str(target_window_id)})
+        boss.run_background_process(cmd, env={"KITTY_WINDOW_ID": str(origin)})
     except Exception:
         import traceback
         traceback.print_exc()

@@ -52,6 +52,19 @@ class RowData:
     win_ids: tuple = ()     # every window of the tab (what "absorb" moves)
     progress: tuple | None = None   # OSC 9;4 (state, percent), or None when the tab reports none
     muted: bool = False     # every agent pane of the tab is muted (`kittymux mute`): a bell-slash, never "needs you"
+    kitty_pid: int = 0      # the kitty process this row belongs to (window ids repeat between kitties)
+    source_tab_id: int = 0  # the tab id inside that kitty when tab_id was made unique for the panel
+    os_window_id: int = 0   # kitty OS window id, when the row came from tabs.json
+    project: str = ""       # project/folder name as published (the pixel deck groups by it)
+    question: str = ""      # the waiting prompt, when the row has one
+    limit_reset: float | None = None
+    needs_you: bool = False
+    action: dict | None = None      # validated `kittymux act` jump payload for this row's kitty
+    id: str = ""            # current address kitty:<pid>:<window>
+    kid: str = ""           # persistent kittymux_id, when the scan has written one
+    members: tuple = ()     # tabs.json pane members (window_id/id/kid/title/kind/active)
+    agent_window: int | None = None # the pane `kittymux mute --pid --window` names
+    progress_fraction: float | None = None  # tabs.json's 0..1 amount, before conversion for the deck renderer
 
 
 @dataclass

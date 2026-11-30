@@ -92,6 +92,14 @@ GLASS_FLAG = "bar-cards-glass"       # $KITTYMUX_STATE/bar-cards-glass → the b
 CARDS_PIPELINE = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "shaders", "kittymux-cards.pipeline")
 PXBAR_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-pxbar.pipeline")   # the pixel tab bar's hover (pxbar switch)
 PXBAR_CARD_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-pxbar-card.pipeline")   # the same, with the card beside the rail (pxcard)
+PXBAR_COMPACT_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-pxbar-compact.pipeline")   # compact density: hover & cross, hairline instead of card
+
+DENSITIES = ("comfortable", "compact")
+DENSITY_DEFAULT = "comfortable"
+DENSITY_ENV = "KITTYMUX_DENSITY"
+DENSITY_FILE = "density"
+INACTIVE_ALPHA_MIN = (0, 49, 2)
+INACTIVE_TEXT_ALPHA = "0.7"
 
 
 # POSIX-ERE for `path/to/file.py:42[:7]`; kittymux_openref.DETECT_REGEX must stay identical (a unit test pins it —
@@ -194,8 +202,50 @@ def _pxbar_on(sdir: str) -> bool:
         return False
 
 
-def _pxbar_pipeline(sdir: str) -> str:
-    """The pxbar pipeline: the card one when the pxcard switch is on and it is installed, else the rail's own frame."""
+def resolve_density(sdir: str | None = None, env=None) -> tuple[str, str]:
+    """Resolve UI density (`comfortable` or `compact`): env KITTYMUX_DENSITY > $KITTYMUX_STATE/density > default."""
+    e = os.environ if env is None else env
+    raw_env = (e.get(DENSITY_ENV) or "").strip().lower()
+    if raw_env in DENSITIES:
+        return raw_env, "env"
+    d = state_dir() if sdir is None else sdir
+    if d:
+        try:
+            with open(os.path.join(d, DENSITY_FILE), encoding="utf-8", errors="replace") as f:
+                raw_file = f.read(64).strip().lower()
+            if raw_file in DENSITIES:
+                return raw_file, "file"
+        except OSError:
+            pass
+    return DENSITY_DEFAULT, "default"
+
+
+def density(sdir: str | None = None, env=None) -> str:
+    """Return the active UI density (`comfortable` or `compact`)."""
+    return resolve_density(sdir, env)[0]
+
+
+def set_density(value: str, sdir: str | None = None) -> str:
+    """Persist `value` (`comfortable` or `compact`) in `$KITTYMUX_STATE/density` cleanly."""
+    val = (value or "").strip().lower()
+    if val not in DENSITIES:
+        raise ValueError(f"unknown density {value!r} (expected one of: {', '.join(DENSITIES)})")
+    d = state_dir() if sdir is None else sdir
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    path = os.path.join(d, DENSITY_FILE)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(val + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    return val
+
+
+def _pxbar_pipeline(sdir: str | None = None, dens: str | None = None) -> str:
+    """The pxbar pipeline: compact uses no inset card; comfortable uses the card pipeline when pxcard is on, else rail frame."""
+    d = dens if dens in DENSITIES else density(sdir)
+    if d == "compact" and os.path.exists(PXBAR_COMPACT_PIPELINE):
+        return PXBAR_COMPACT_PIPELINE
     try:
         card = bool(_import_here("kittymux_switches").enabled("pxcard", sdir))
     except Exception:
@@ -401,21 +451,25 @@ def pxbar_padding_conf(existing: tuple[float, float, float, float] | None = None
 
 def gated_conf(version: tuple, sdir: str, slangc: bool = False,
                existing_padding: tuple[float, float, float, float] | None = None,
-               existing_single_padding: tuple[float, float, float, float] | None = None) -> str:
+               existing_single_padding: tuple[float, float, float, float] | None = None,
+               dens: str | None = None) -> str:
     """Config lines for features the asking kitty supports. `version` is that kitty's (major, minor, patch);
     `slangc` says the shader compiler is installed (custom shaders cannot build without it)."""
+    resolved = dens if dens in DENSITIES else density(sdir)
     lines = []
     if version >= DETECT_URL_MIN:
         lines.append(f"detect_url_regex {DETECT_URL_REGEX}")
     if version >= PANE_TITLE_MIN:
         lines.append(f"window_title_template {PANE_TITLE_TEMPLATE}")
+    if version >= INACTIVE_ALPHA_MIN:
+        lines.append(f"inactive_text_alpha {INACTIVE_TEXT_ALPHA}")
     shaders = []                                     # ONE custom_shaders line: a second one would replace the first
     pxbar_shader = False
     if version >= DIM_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, DIM_FLAG)):
         shaders.append("dim-inactive-windows")
     if version >= CARDS_SHADER_MIN and slangc and _pxbar_on(sdir) and os.path.exists(PXBAR_PIPELINE):
-        shaders.append(_pxbar_pipeline(sdir))        # the pixel tab bar draws its own cards: its shader replaces the cards one
-        pxbar_shader = True
+        shaders.append(_pxbar_pipeline(sdir, resolved))    # the pixel tab bar draws its own cards in comfortable density
+        pxbar_shader = (resolved == "comfortable")         # compact density uses a 1px hairline divider, no inset card padding floor
     elif version >= CARDS_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, CARDS_FLAG)) and os.path.exists(CARDS_PIPELINE):
         shaders.append(cards_pipeline(sdir))
     if shaders:
@@ -822,7 +876,7 @@ def cleanup_stale(sdir: str) -> int:
 # bar-covered-<kitty pid> holding its own pid and reloads that kitty. A cover whose panel is gone is ignored (and swept), so a
 # crashed panel can never leave a kitty without its bar for longer than the next reload. Switch: `pxcover` (default on).
 COVER_PREFIX = "bar-covered-"
-# The kittymux client attached over this kitty's vertical bar (client/, attach mode): while its owner lives, the bar keeps its place and
+# An attached bar client over this kitty's vertical bar: while its owner lives, the bar keeps its place and
 # its background but draws no tabs, so the client's pixels sit on kitty's own bar instead of beside a second copy of it. Same record as
 # a cover (owner pid, owner start, kitty start), so a dead or reused owner never counts.
 ATTACH_PREFIX = "bar-attached-"

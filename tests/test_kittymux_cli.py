@@ -1714,10 +1714,9 @@ class UsageLaunchTests(unittest.TestCase):
         self.assertNotIn("KITTYMUX_TARGET", kw["env"])
 
     def test_inside_kitty_usage_uses_own_socket(self):
-        with mock.patch.object(self.m, "_own_kitty_socket", return_value="unix:/own"), mock.patch.object(self.m.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)) as rc, mock.patch.dict(os.environ, KITTY_WINDOW_ID="8"):
+        with mock.patch.object(self.m, "_own_kitty_socket", return_value="unix:/own"), mock.patch.object(self.m, "_modal_launch", return_value=0) as launch, mock.patch.dict(os.environ, KITTY_WINDOW_ID="8"):
             self.assertEqual(self.m.usage_cmd([]), 0)
-        self.assertIn("unix:/own", rc.call_args.args[0])
-        self.assertIn("--match", rc.call_args.args[0])
+        launch.assert_called_once_with("unix:/own", "usage", 8)
 
 
 class PanelVerbTests(unittest.TestCase):

@@ -1,15 +1,5 @@
 # kittymux pxbar with the terminal card beside the rail too (the pxcard switch): kittymux-pxbar.pipeline with one var.
 # Emitted by the geninclude instead of it; tests/test_pxbar.py keeps the two the same apart from RAIL_CARD.
-# The wave runs FIRST: the hover group paints the picture's row map (column 0) away, and the wave finds its rows there.
-#
-# the working loader: kittymux fires user:kmx-wave-on while a row it shows is working and user:kmx-wave-off when none is
-# (kittymux_pxbar.publish); between them kitty redraws at 15 fps, and not at all otherwise
-startgroup
-    animation_start user:kmx-wave-on
-    animation_stop user:kmx-wave-off
-    animation_step 66
-    shaders kittymux-pxwave
-endgroup
 # hover, the close cross and the terminal's card: static, kitty redraws it when the pointer moves
 startgroup
     animation_step 0

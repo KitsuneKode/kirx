@@ -20,6 +20,7 @@ static const float RUN = 8.0;        // kittymux_barpx.SCALE_RUN: column 0 ends 
 static const float CARD_M = 5.0;     // logical px: the terminal is a card inset this far from the window's top, right, bottom
 static const float CARD_R = 9.0;     // logical px: its corner radius (Rex: the content rests on the sidebar's material)
 static const bool RAIL_CARD = false; // kittymux-pxbar-card.pipeline sets it (the pxcard switch): the card beside the rail too
+static const bool CARD_ON = true;    // kittymux-pxbar-compact.pipeline sets it false: compact density uses a hairline divider instead of an inset card
 
 float3 enc(float3 c) { return pow(max(c, float3(0.0)), float3(1.0 / 2.2)); }
 float3 dec(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
@@ -58,6 +59,7 @@ float4 card(float4 color, KittyTextures t, KittyCustomShaderData d, float2 span)
     if (edge > 40.0) return color;                                  // the card's inside: untouched, and cheap
     float sc = scale_of(t, px, px.x * 0.5);
     if (sc <= 0.0) return color;
+    if (!CARD_ON) return color;                                      // compact density: no inset terminal card
     if (!RAIL_CARD && span.y / px.x < RAIL_MAX * sc) return color;  // beside the rail: no card, one frame (unless pxcard)
     float m = CARD_M * sc, rad = CARD_R * sc;
     float2 lo = float2(l, b + m), hi = float2(r - m, tp - m);

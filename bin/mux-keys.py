@@ -71,7 +71,7 @@ _LABELS = {
     "tab-edge-toggle": "tab bar edge",
     "font-toggle": "font size toggle",
     "snap": "screenshot → ~/Pictures",
-    "mux-usage": "agent usage HUD",
+    "kittymux_usagecollect": "usage collection (background)",
     "mux-agents": "agent picker",
     "mux-send": "send prompt to agent pane",
     "mux-jump": "cycle agent panes",

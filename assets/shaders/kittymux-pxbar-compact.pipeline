@@ -1,0 +1,6 @@
+# kittymux pxbar in compact density: static hover & close cross without the inset terminal card (1 px hairline divider instead).
+startgroup
+    animation_step 0
+    var bool CARD_ON = false
+    shaders kittymux-pxbar
+endgroup

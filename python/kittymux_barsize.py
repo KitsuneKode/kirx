@@ -395,6 +395,7 @@ PX_CONTROL_KEYS = {
     "search": "ctrl+alt+shift+space",   # the command palette
     "palette": "ctrl+alt+shift+space",  # the footer's filter field: the same palette
     "inbox": "ctrl+alt+shift+q",        # peek at what needs you
+    "waiting": "ctrl+alt+y",            # header attention count: jump to the agent that needs you
     "usage": "ctrl+alt+u",              # usage and limits
     "keys": "ctrl+alt+slash",           # the keys sheet
 }

@@ -60,7 +60,12 @@ import kittymux_titles  # noqa: E402
 import kittymux_files  # noqa: E402
 import kittymux_progress  # noqa: E402
 import kittymux_layout  # noqa: E402
+import kittymux_modal as kittymux_modal  # noqa: E402
 import kittymux_quiet  # noqa: E402
+import kittymux_paneltabs  # noqa: E402
+import kittymux_tabsnap  # noqa: E402
+import kittymux_target  # noqa: E402
+import kittymux_sockets  # noqa: E402
 
 _STATE_DIR = Path(os.environ["KITTYMUX_STATE"]) if os.environ.get("KITTYMUX_STATE") else \
     Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state"))) / "kittymux"
@@ -74,6 +79,12 @@ _PR_TTL = 120.0
 _REFRESH_EVERY = 1.5
 _HELP_SLOT = 999               # the `?` keycap is not one of a view's buttons: it has its own hover slot
 _UNDO_S = 8.0                 # how long `z` can take a dismissal back (the footer says so while it can)
+
+_RT = sys.modules.setdefault("_kittymux_sidebar_rt", types.SimpleNamespace(usage_only=False, origin_args=[]))
+
+
+def _usage_overlay() -> bool:
+    return bool(getattr(_RT, "usage_only", False))
 
 
 def _C(rgb: int) -> Color:
@@ -117,6 +128,43 @@ def _rc(*args: str) -> str:
             return ""
         return p.stdout if p.returncode == 0 else ""
     p = main.remote_control(list(args), capture_output=True, text=True)
+    return p.stdout if p.returncode == 0 else ""
+
+
+def _socket_dirs() -> list:
+    override = os.environ.get("KITTYMUX_SOCKET_DIRS")
+    if override:
+        return [d for d in override.split(":") if d and os.path.isdir(d)]
+    dirs = ["/tmp"]
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime and os.path.isdir(runtime):
+        dirs.insert(0, runtime)
+    return dirs
+
+
+def _socket_for_pid(pid: int) -> str:
+    for directory in _socket_dirs():
+        path = os.path.join(directory, f"mykitty-{int(pid)}")
+        if kittymux_sockets.is_owned_socket(path):
+            return "unix:" + path
+    return ""
+
+
+def _rc_for_kitty(pid: int, *args: str) -> str:
+    """Remote-control the kitty a multi-kitty row belongs to. 0 means the panel's original target/fd path."""
+    try:
+        target_pid = int(os.environ.get("KITTYMUX_TARGET_PID", "0"))
+    except ValueError:
+        target_pid = 0
+    if not pid or (pid == target_pid and _TARGET):
+        return _rc(*args)
+    sock = _socket_for_pid(pid)
+    if not sock:
+        return ""
+    try:
+        p = subprocess.run(["kitty", "@", "--to", sock, *args], capture_output=True, text=True, timeout=4)
+    except Exception:
+        return ""
     return p.stdout if p.returncode == 0 else ""
 
 
@@ -305,8 +353,38 @@ class Collector:
                              agent=name or "", tool=bool(tool and not agent), state=state,
                              title=kittymux_agents.strip_title_prefix(title), active=w["id"] == active_id, cwd=w.get("cwd", ""))
 
+    def _collect_tabsjson(self) -> Snapshot | None:
+        """The docked panel's multi-kitty list: the shared tabs.json, filtered to live non-panel kitties.
+
+        None means there is no usable document yet and the collector may use its old single-target fallback. An empty
+        document is a real empty list, not an error.
+        """
+        try:
+            self._tidy = kittymux_features.enabled("titles", str(_STATE_DIR))
+        except Exception:
+            self._tidy = True
+        try:
+            doc = kittymux_tabsnap._load(kittymux_tabsnap.path_for(str(_STATE_DIR)))
+            if doc is None:
+                return None
+            rows, current = kittymux_paneltabs.rows_from_document(
+                doc, own_pid=os.getppid(), alive=kittymux_target.pid_alive, tidy=self._tidy)
+            for row in rows:
+                if row.cwd and row.project:
+                    self._projects[row.cwd] = row.project      # warm the pixel deck's project grouping
+            return Snapshot(rows, current)
+        except Exception:
+            _log_error()
+            return Snapshot([], "")
+
     def collect(self) -> Snapshot | None:
         try:
+            if _PANEL:
+                shared = self._collect_tabsjson()
+                if shared is not None:
+                    return shared
+                if not _TARGET:
+                    return Snapshot([], "")
             data = json.loads(_rc("ls"))
         except Exception:
             return None
@@ -448,7 +526,10 @@ class Sidebar(Handler):
         self.preview: list[str] = []
         self.preview_for = 0
         self._preview_inflight = False
-        self._view, self._usage_scroll, self._usage_data = "agents", 0, {}
+        usage_only = _usage_overlay()
+        self._usage_overlay = usage_only
+        self._usage_all = False
+        self._view, self._usage_scroll, self._usage_data = ("usage" if usage_only else "agents"), 0, {}
         self._usage_trends, self._usage_details = {}, False
         self._usage_process, self._usage_last = None, 0.0
         self.kit = kittymux_ui.Kit(self.pal, cells=_cells)
@@ -492,7 +573,15 @@ class Sidebar(Handler):
         self._collecting = False
         self._collector = Collector()
         self._first = True
-        self._request_refresh()
+        if usage_only:
+            try:
+                _rc(*kittymux_modal.marker_argv("usage"))
+                _rc("set-window-title", "kittymux-usage")
+            except Exception:
+                pass
+            self._request_usage()
+        if not usage_only:
+            self._request_refresh()
         self.draw_screen()
         self._schedule()
 
@@ -547,6 +636,78 @@ class Sidebar(Handler):
                 self._usage_trends = trends
             if getattr(self, "_view", "agents") == "usage":
                 self.draw_screen()
+
+    def _usage_provider_count(self) -> int:
+        return len([x for x in (self._usage_data.get("providers") if isinstance(self._usage_data, dict) else None) or [] if isinstance(x, dict)])
+
+    def _usage_overlay_scroll(self, k: str) -> None:
+        delta = (-1 if k in ("K", "UP", "PAGE_UP") else 1) * (max(1, self.screen_size.rows - 3) if k.startswith("PAGE") else 1)
+        if self._deckpx_on() and hasattr(self, "_panelpx_scroll"):
+            self._panelpx_scroll["usage"] = max(0.0, self._panelpx_scroll["usage"] + delta * self.screen_size.cell_height)
+        else:
+            self._usage_scroll = max(0, self._usage_scroll + delta)
+        self.draw_screen()
+
+    def _usage_overlay_key(self, k: str) -> None:
+        """Usage-only modal overlay: one Esc closes; mux-usage-shaped keys on the panel Usage view."""
+        if k in ("Q",) or (len(k) == 1 and ord(k) == 3):
+            self.quit_loop()
+            return
+        if k == "ESCAPE":
+            self.quit_loop()
+            return
+        if k == "R":
+            self._request_usage(force=True)
+            return
+        if k == "A":
+            self._usage_all = not self._usage_all
+            self._usage_details = False
+            scroll = getattr(self, "_panelpx_scroll", None)
+            if isinstance(scroll, dict):
+                scroll["usage"] = 0.0
+            self._usage_scroll = 0
+            self.draw_screen()
+            return
+        if self._usage_details:
+            if k in ("H", "LEFT"):
+                self._usage_details = False
+                scroll = getattr(self, "_panelpx_scroll", None)
+                if isinstance(scroll, dict):
+                    scroll["usage"] = 0.0
+                self._usage_scroll = 0
+                self.draw_screen()
+                return
+            if k in ("J", "K", "UP", "DOWN", "PAGE_UP", "PAGE_DOWN"):
+                self._usage_overlay_scroll(k)
+            return
+        if self._usage_all:
+            if k in ("J", "K", "UP", "DOWN", "PAGE_UP", "PAGE_DOWN"):
+                self._usage_overlay_scroll(k)
+            return
+        if k in ("ENTER", "L", "RIGHT"):
+            self._usage_details = True
+            scroll = getattr(self, "_panelpx_scroll", None)
+            if isinstance(scroll, dict):
+                scroll["usage"] = 0.0
+            self._usage_scroll = 0
+            self.draw_screen()
+            return
+        if k in ("J", "K", "UP", "DOWN"):
+            count = self._usage_provider_count()
+            if count <= 0:
+                return
+            self._usage_sel = max(0, min(count - 1, self._usage_sel + (-1 if k in ("K", "UP") else 1)))
+            scroll = getattr(self, "_panelpx_scroll", None)
+            if isinstance(scroll, dict):
+                scroll["usage"] = 0.0
+            self._usage_scroll = 0
+            self.draw_screen()
+            return
+        if k in ("LEFT", "H", "RIGHT", "L", "TAB") or (len(k) == 1 and k in "123456789"):
+            self._usage_pick(k)
+            return
+        if k in ("PAGE_UP", "PAGE_DOWN"):
+            self._usage_overlay_scroll(k)
 
     def _usage_pick(self, k: str) -> None:
         """← → (h l, Tab) or 1..9 pick the provider whose card is shown; the strip wraps."""
@@ -725,7 +886,7 @@ class Sidebar(Handler):
         root = Path(deck.__file__).resolve().parent.parent
         env = dict(os.environ, KITTYMUX_HOME=str(root))
         try:
-            self._usage_process = subprocess.Popen(["python3", str(root / "bin/mux-usage.py"), "--collect-only"],
+            self._usage_process = subprocess.Popen(["python3", str(root / "python/kittymux_usagecollect.py"), "--collect-only"],
                                                    env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                                    stderr=subprocess.DEVNULL, start_new_session=True)
             self._usage_last = now
@@ -825,13 +986,51 @@ class Sidebar(Handler):
         self._draw_body(cols, height, header, lines, 0, [("esc", "back", "ESCAPE")])
 
     def _draw_usage(self, cols, height):
-        v = kittymux_usageview.view(self._usage_data, self._usage_history, self._body_width(cols), self._usage_sel, self.kit,
-                                    trends=kittymux_usageview.trend_lines(self._usage_trends, max(1, self._body_width(cols) - 6)),
-                                    details=self._usage_details)
+        width = self._body_width(cols)
+        trends = kittymux_usageview.trend_lines(self._usage_trends, max(1, width - 6))
+        show_details = self._usage_details or getattr(self, "_usage_all", False)
+        if getattr(self, "_usage_overlay", False) and getattr(self, "_usage_all", False):
+            providers = [x for x in (self._usage_data.get("providers") if isinstance(self._usage_data, dict) else None) or [] if isinstance(x, dict)]
+            body = [self.kit.blank(cols, self.pal.bar)]
+            for i in range(len(providers)):
+                part = kittymux_usageview.view(self._usage_data, self._usage_history, width, i, self.kit,
+                                               trends=trends, details=True)
+                body += part.lines[1:] if len(part.lines) > 1 else part.lines
+                body.append(self.kit.blank(cols, self.pal.bar))
+            head = kittymux_usageview.view(self._usage_data, self._usage_history, width, self._usage_sel, self.kit,
+                                           trends=trends, details=False).header
+            v = kittymux_usageview.View(head, body, [], self._usage_sel, len(providers))
+        else:
+            v = kittymux_usageview.view(self._usage_data, self._usage_history, width, self._usage_sel, self.kit,
+                                        trends=trends, details=show_details)
         self._usage_sel = v.sel
-        self._usage_scroll = self._draw_body(cols, height, v.header, v.lines, getattr(self, "_usage_scroll", 0),
-                                             [("r", "refresh", "R"), ("d", "details" if not self._usage_details else "hide", "D", "info" if not self._usage_details else "hide"), ("←→", "pick"), ("a", "agents", "A")])
+        if getattr(self, "_usage_overlay", False):
+            all_mode = getattr(self, "_usage_all", False)
+            footer = ([("a", "summary", "A")] if all_mode else
+                      [("j", "move"), ("⏎", "detail", "ENTER"), ("a", "all", "A"),
+                       ("r", "refresh", "R"), ("esc", "close", "ESCAPE")])
+            self._usage_scroll = self._draw_usage_overlay_body(cols, height, v.header, v.lines, getattr(self, "_usage_scroll", 0), footer)
+        else:
+            self._usage_scroll = self._draw_body(cols, height, v.header, v.lines, getattr(self, "_usage_scroll", 0),
+                                                 [("r", "refresh", "R"), ("d", "details" if not self._usage_details else "hide", "D", "info" if not self._usage_details else "hide"), ("←→", "pick"), ("a", "agents", "A")])
         self._usage_regions = list(v.tiles)
+
+    def _draw_usage_overlay_body(self, cols, height, header, lines, scroll: int, footer) -> int:
+        w, width = self.write, self._body_width(cols)
+        page = max(1, height - 3)
+        scroll = max(0, min(scroll, max(0, len(lines) - page)))
+        w(set_cursor_position(0, 0) + self._ansi(header))
+        label = kittymux_ui.S(" agent usage", self.kit.ink(self.pal.muted, self.pal.bar), self.pal.bar)
+        w(set_cursor_position(0, 1) + self._ansi(self.kit.fit_line([label], width, self.pal.bar)))
+        blank = self._seg(" " * width, bg=self.pal.bar)
+        for y in range(page):
+            i = scroll + y
+            w(set_cursor_position(0, y + 2) + (self._ansi(lines[i]) if i < len(lines) else blank))
+        self._foot_y = height - 1
+        w(set_cursor_position(0, height - 1) + self._footer([], footer, width))
+        self._draw_handle(cols, height)
+        self.flush()
+        return scroll
 
     def _draw_inbox(self, cols, height):
         v = kittymux_inboxview.view(self._inbox, self._inbox_filter, self._inbox_sel, self._body_width(cols), self.kit,
@@ -1144,7 +1343,7 @@ class Sidebar(Handler):
             self._preview_rects = ()
         self.preview_for = wid
         self._preview_inflight = True
-        request = (wid, self.screen_size.rows, r.tab_id, r.panes > 1)
+        request = (wid, self.screen_size.rows, getattr(r, "source_tab_id", 0) or r.tab_id, r.panes > 1, getattr(r, "kitty_pid", 0))
         if delay:
             self._preview_timer = self.asyncio_loop.call_later(0.15, self._submit_preview, request)
         else:
@@ -1156,16 +1355,16 @@ class Sidebar(Handler):
             self._preview_worker.submit(request)
 
     def _fetch_preview(self, request) -> list:
-        wid, rows_n, tab_id, split = request
+        wid, rows_n, tab_id, split, pid = request
         try:
-            txt = _rc("get-text", "--extent", "screen", "--match", f"id:{wid}")
+            txt = _rc_for_kitty(pid, "get-text", "--extent", "screen", "--match", f"id:{wid}")
         except Exception:
             txt = ""
         lines = txt.rstrip().splitlines()
         lines = lines[-max(4, rows_n - 4):] if lines else ["(empty pane)"]
         if split:
             try:
-                snap = json.loads(_rc("kitten", str(Path(deck.__file__).resolve().parent / "pane-snapshot.py"), str(tab_id)))
+                snap = json.loads(_rc_for_kitty(pid, "kitten", str(Path(deck.__file__).resolve().parent / "pane-snapshot.py"), str(tab_id)))
                 return {"lines": lines, "rects": (snap or {}).get("rects", [])}
             except (ValueError, TypeError):
                 pass
@@ -1289,7 +1488,7 @@ class Sidebar(Handler):
         return self._ansi(kittymux_agentsview.pane_row(self.kit, r, j, hovered, bar_w, self._motion()))
 
     # ---- the pixel panel covers the cell bar (kittymux_layout.cover) ----------
-    # The pixel list repeats every tab of the kitty it watches, so while the panel runs in pixels that kitty's bar is hidden.
+    # When the panel lists one kitty, the pixel list repeats that kitty's bar, so the bar is hidden; with several kitties no bar is hidden.
     # Tied to the panel's pixel MODE, not the view on screen: flipping to Usage must not resize the user's panes. Settled for
     # COVER_SETTLE_S so a burst (a probe, a switch toggled twice) is one reload. A killed panel is undone by `mux-panel stop`
     # and by the scanner's sweep in the watched kitty.
@@ -1297,9 +1496,13 @@ class Sidebar(Handler):
 
     def _cover_target(self) -> int:
         try:
-            return int(os.environ.get("KITTYMUX_TARGET_PID", "0")) if (_PANEL and _TARGET) else 0
+            pid = int(os.environ.get("KITTYMUX_TARGET_PID", "0")) if (_PANEL and _TARGET) else 0
         except ValueError:
             return 0
+        rows = getattr(getattr(self, "snap", None), "rows", []) or []
+        if rows and all(getattr(r, "kitty_pid", 0) in (0, pid) for r in rows):
+            return pid          # one kitty: the pixel panel really is that bar's copy
+        return 0                # several kitties: no single bar is the same list, so none is hidden
 
     def _want_cover(self) -> bool:
         """Cover while this panel can draw the pixel list: the switch on (read live, so turning it off in Settings gives the bar back at
@@ -2015,6 +2218,9 @@ class Sidebar(Handler):
             return
         k = (key_event.key or "").upper()
         self._last_key = time.monotonic()
+        if getattr(self, "_usage_overlay", False):
+            self._usage_overlay_key(k)             # usage-only: u/i/s/? stay here, so one Esc still closes
+            return
         view = getattr(self, "_view", "agents")
         if self._help:                                          # the `?` card: one keypress closes it, whatever the key
             self._help = False
@@ -2359,15 +2565,42 @@ class Sidebar(Handler):
         self._clamp()
         self.draw_screen()
 
+    def _kittymux_bin(self) -> str:
+        root = Path(deck.__file__).resolve().parent.parent
+        return str(root / "bin" / "kittymux")
+
+    def _act_argv(self, argv: list) -> None:
+        """Run a kittymux CLI action for a row of another kitty, off the UI thread; then release the grab."""
+        def work() -> None:
+            try:
+                env = dict(os.environ)
+                for key in ("KITTYMUX_TARGET", "KITTY_LISTEN_ON", "KITTY_PID", "KITTY_WINDOW_ID"):
+                    env.pop(key, None)          # the row's own pid decides; never the panel's launch target
+                subprocess.run([str(a) for a in argv], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=6, env=env, check=False)
+            except Exception:
+                _log_error()
+            finally:
+                self._post(self._after_action)
+        threading.Thread(target=work, daemon=True).start()
+
     def _toggle_mute(self, row: int) -> None:
         """`m` or a right-click: mute (or unmute) the agents of that tab. Muted: listed with a bell-slash, no popup or bell, never "needs you"."""
         if not (0 <= row < len(self.snap.rows)):
             return
         r = self.snap.rows[row]
+        want = not r.muted
+        if _PANEL and getattr(r, "kitty_pid", 0):
+            argv = kittymux_paneltabs.mute_argv(self._kittymux_bin(), r, want)
+            if argv:
+                r.muted = want
+                self._px_sig = None
+                self.draw_screen()
+                self._act_argv(argv)
+            return
         pid = _watched_kitty_pid()
         if pid <= 0:
             return
-        want = not r.muted
         ids = [p.win_id for p in r.pane_rows if p.agent] or list(r.win_ids or (r.win_id,))
         try:
             for wid in ids:
@@ -2401,7 +2634,7 @@ class Sidebar(Handler):
         self._request_preview()
         self.draw_screen()
 
-    def _act(self, *steps: tuple[str, ...]) -> None:
+    def _act(self, *steps: tuple[str, ...], pid: int = 0) -> None:
         """Run remote-control steps for a deck action (promote, absorb, jump), then hand the keyboard back.
 
         In the docked panel the calls go over a socket with a 4 s timeout EACH and a join takes a moment: on the UI thread that froze every click and key
@@ -2417,7 +2650,7 @@ class Sidebar(Handler):
         def work() -> None:
             try:
                 for step in steps:
-                    _rc(*step)
+                    _rc_for_kitty(pid, *step)
             except Exception:
                 _log_error()
             finally:
@@ -2436,7 +2669,9 @@ class Sidebar(Handler):
         win = deck.promote_target(self.snap.rows, self.sel, self._hover_pane)
         if not win:
             return
-        self._act(("detach-window", "--match", f"id:{win}", "--target-tab", "new"), ("focus-window", "--match", f"id:{win}"))
+        row = self.snap.rows[self.sel]
+        self._act(("detach-window", "--match", f"id:{win}", "--target-tab", "new"), ("focus-window", "--match", f"id:{win}"),
+                  pid=getattr(row, "kitty_pid", 0))
 
     def _absorb(self) -> None:
         """`a`: the selected tab's panes become splits of the tab you are in (reversible with
@@ -2444,15 +2679,27 @@ class Sidebar(Handler):
         ids, target = deck.absorb_plan(self.snap.rows, self.sel)
         if not ids:
             return
+        row = self.snap.rows[self.sel]
+        here = next((r for r in self.snap.rows if r.current), None)
+        pid = getattr(row, "kitty_pid", 0)
+        if here is not None and pid and getattr(here, "kitty_pid", 0) not in (0, pid):
+            return                      # a join cannot move panes between two kitty processes
+        target = getattr(here, "source_tab_id", 0) or target if here is not None else target
         # One `detach-window` for every window splits the same pane again and again (7-column slivers). The join kitten places each pane next to its
         # old neighbour — the same mover `ctrl+alt+shift+j` uses, run from the selected tab's window so it moves THAT tab.
-        self._act(("kitten", "--match", f"id:{ids[0]}", _JOIN_KIT, "--to", str(target), "--side", "auto"), ("focus-window", "--match", f"id:{ids[0]}"))
+        self._act(("kitten", "--match", f"id:{ids[0]}", _JOIN_KIT, "--to", str(target), "--side", "auto"), ("focus-window", "--match", f"id:{ids[0]}"),
+                  pid=pid)
 
     def _jump(self, row: int = -1, pane: int = -1) -> None:
         if not self.snap.rows:
             return
         r = self.snap.rows[self.sel if row < 0 else row]
         win = r.pane_rows[pane].win_id if 0 <= pane < len(r.pane_rows) else r.win_id
+        if _PANEL and getattr(r, "kitty_pid", 0):
+            argv = kittymux_paneltabs.jump_argv(self._kittymux_bin(), r, win)
+            if argv:
+                self._act_argv(argv)
+            return
         steps = [("focus-tab", "--match", f"id:{r.tab_id}")]
         if win:
             steps.append(("focus-window", "--match", f"id:{win}"))
@@ -2491,6 +2738,8 @@ def _log_error() -> None:
 
 @kitten_ui(allow_remote_control=not _PANEL)   # panel mode talks to _TARGET over its socket
 def main(args: list[str]) -> str:
+    _RT.origin_args = list(args)
+    _RT.usage_only = "--usage" in args
     loop = Loop()
     handler = Sidebar()
     try:

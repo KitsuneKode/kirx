@@ -2,7 +2,7 @@
 # tabs.json from a REAL kitty (socket-only, private config/state/socket, a fake agent): the scanner publishes every tab, the agent's
 # tab carries its state and brand, a plain shell tab is listed too, the window carries the theme palette, a new tab appears and a
 # closed one goes, and an unchanged scan does not rewrite the file. With the bar on the left: the window carries the bar's geometry;
-# a live client attached over it (kittymux_layout.attach) blanks the bar's tabs, and they come back when that client dies.
+# a live bar client attached over it (kittymux_layout.attach) blanks the bar's tabs, and they come back when that client dies.
 # Then a tripwire: no other kitty touched.
 # Needs Xvfb, kitty, python3; else SKIP.
 set -u
@@ -86,11 +86,11 @@ print(",".join(sorted({str(r.get("attached")) for k, r in d.items() if k in live
 sleep 300 & OWNER=$!
 PYTHONPATH=$HOME_DIR/python python3 -c 'import sys,kittymux_layout as L;L.attach(sys.argv[1],int(sys.argv[2]),int(sys.argv[3]))' "$STATE" "$KPID" "$OWNER"
 for _ in $(seq 40); do [ "$(attached)" = "True" ] && break; sleep 0.3; done
-[ "$(attached)" = "True" ] || fail "an attached client did not blank the bar's tabs (dump: $(attached))"
-echo "  ok   a live client attached over the bar: the bar draws no tabs"
+[ "$(attached)" = "True" ] || fail "an attached bar client did not blank the bar's tabs (dump: $(attached))"
+echo "  ok   a live bar client attached over the bar: the bar draws no tabs"
 kill "$OWNER"; wait "$OWNER" 2>/dev/null; OWNER=""
 for _ in $(seq 60); do [ "$(attached)" = "False" ] && break; sleep 0.3; done
-[ "$(attached)" = "False" ] || fail "the bar did not come back when the client died (dump: $(attached))"
-echo "  ok   the client died: the bar draws its tabs again"
+[ "$(attached)" = "False" ] || fail "the bar did not come back when the bar client died (dump: $(attached))"
+echo "  ok   the bar client died: the bar draws its tabs again"
 [ "$(others)" = "$OTHERS_BEFORE" ] || fail "this rig changed the windows of ANOTHER kitty (before: $OTHERS_BEFORE after: $(others))"
 echo "PASS: a real kitty publishes tabs.json: every tab, agent state and brand, the palette, changes in, nothing when idle; no other kitty touched"

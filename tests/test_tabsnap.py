@@ -1,4 +1,4 @@
-"""tabs.json: every tab of every running kitty, for the kittymux client (docs/inbox.md)."""
+"""tabs.json: every tab of every running kitty, for panels and clients outside kitty (docs/inbox.md)."""
 import json
 import os
 import stat

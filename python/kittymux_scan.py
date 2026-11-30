@@ -571,9 +571,25 @@ def _agent_spec(window) -> dict | None:
             "progress": _fraction(window), "limit_reset": verdict.get("reset_at")}
 
 
+def _is_panel_kitty(boss) -> bool:
+    """True when this scan runs inside the docked panel: that kitty is chrome and publishes no rows of its own."""
+    if os.environ.get("KITTYMUX_PANEL") == "1":
+        return True
+    for tm in (getattr(boss, "os_window_map", None) or {}).values():
+        wm_class = getattr(tm, "wm_class", "")
+        if isinstance(wm_class, (tuple, list)):
+            if "kittymux-panel" in wm_class:
+                return True
+        elif wm_class == "kittymux-panel":
+            return True
+    return False
+
+
 def _publish_agents(boss) -> None:
     """Replace this kitty's rows in the shared agents.json. Never raises, and the publisher skips a write that would change nothing but the timestamp."""
     try:
+        if _is_panel_kitty(boss):
+            return
         _ensure_path()
         import kittymux_agentsnap
         import kittymux_quiet
@@ -621,6 +637,7 @@ def _publish_tabs(boss, muted) -> None:
     """This kitty's OS windows and tabs into the shared tabs.json (kittymux_tabsnap), for a client drawn outside kitty."""
     try:
         import kittymux_tabsnap
+        import kittymux_target
         # Focus as the compositor sees it: 0 when no window of THIS kitty has it, so two kitties never both claim it (the boss's
         # active tab manager is only this process's last one). Unknown (an older kitty) falls back to that.
         try:
@@ -651,7 +668,8 @@ def _publish_tabs(boss, muted) -> None:
                     wins.append({"window_id": w.id, "active": w is lead, "cwd": cwd, "agent": spec.get("agent") or "",
                                  "state": spec.get("state") or "", "reason": spec.get("reason") or "",
                                  "progress": spec.get("progress"), "limit_reset": spec.get("limit_reset"),
-                                 "muted": str(w.id) in muted})
+                                 "muted": str(w.id) in muted, "kind": kittymux_target.window_kind(w),
+                                 "kid": kittymux_target.ensure_kid(w), "title": getattr(w, "title", "") or ""})
                 tabs.append({"tab_id": tab.id, "title": getattr(tab, "name", "") or getattr(tab, "title", "") or "",
                              "active": tab is active_tab, "windows": wins})
             specs.append({"os_window_id": osw, "wm_class": getattr(tm, "wm_class", "") or "kitty", "focused": (osw == focused_id) if focused_id is not None else tm is getattr(boss, "active_tab_manager", None),
@@ -795,7 +813,7 @@ def _prune_mutes(live) -> None:
 
 
 def _sync_attached(boss, sweep: bool) -> None:
-    """The kittymux client attached over this kitty's bar, or left it (kittymux_layout.attached): redraw the bar so it draws its tabs
+    """A bar client attached over this kitty's bar, or left it (kittymux_layout.attached): redraw the bar so it draws its tabs
     or stops drawing them. A client that died leaves a record the sweep drops (every AGE_REFRESH). One stat a tick."""
     try:
         import kittymux_layout

@@ -112,7 +112,7 @@ _ATTACH_CACHE: dict = {"at": -1.0, "on": False}       # kittymux_layout.attached
 
 
 def _attached() -> bool:
-    """The kittymux client draws over this kitty's vertical bar (kittymux_layout.attached): the bar keeps its place and its own
+    """An attached bar client draws over this kitty's vertical bar (kittymux_layout.attached): the bar keeps its place and its own
     background, and draws no tabs. The scanner redraws the bar when this changes (kittymux_scan._sync_attached)."""
     now = time.monotonic()
     if now - _ATTACH_CACHE["at"] >= 1.0:
@@ -791,7 +791,7 @@ def _usage_alert() -> tuple[str, int] | None:
         try:
             subprocess.Popen(
                 ["python3", os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                         "..", "bin", "mux-usage.py"), "--collect-only"],
+                                         "kittymux_usagecollect.py"), "--collect-only"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             pass
@@ -1729,11 +1729,8 @@ def _px_project(facts) -> str:
 
 
 def _px_phase(state: str) -> int:
-    """The working loader's frame: the same calm clock as the cell bar's spinner (kittymux_agents.SPINNER_FPS), still when the
-    motion switch is off. It is part of the picture's signature, so the picture changes once a step, never in between."""
-    if state != "working" or not _features().get("motion", True) or kittymux_pxbar.cross_shown():
-        return 0                              # still, or the shader animates the loader itself (kittymux-pxwave.slang)
-    return int(time.monotonic() * kittymux_agents.SPINNER_FPS) % 3
+    """The pixel bar's working mark stays still (phase 0), so nothing redraws just to animate it."""
+    return 0
 
 
 _STACK_ORDER = {"waiting": 0, "limited": 1, "error": 2, "working": 3, "done": 4}
@@ -1773,7 +1770,7 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
                 rows = [_px_row(t, pal) for t in tm.tab_bar_data] if tm is not None else []
                 groups = kittymux_groups.group(rows, expanded=kittymux_pxbar.expanded())
                 kittymux_pxbar.prune_expanded(g.project for g in groups)
-                kittymux_pxbar.publish(osw, groups, pal, _host(), animate=_features().get("motion", True))
+                kittymux_pxbar.publish(osw, groups, pal, _host(), animate=False)
         except Exception:
             _log_exception(tab, index)
             _MEMO[("px_failed", osw)] = True              # this pass draws the cell bar: never a blank bar behind a bug

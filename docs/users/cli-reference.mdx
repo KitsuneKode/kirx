@@ -169,7 +169,7 @@ Mute one agent until you unmute it. It keeps running and stays listed with a bel
 kittymux mute [TAB]       # TAB: nothing = the tab you are in, a number, id:N, or words of its title
 kittymux mute --list
 kittymux unmute [TAB]
-kittymux mute --pid KITTY_PID --window WINDOW_ID     # one pane of a named kitty (what the client runs)
+kittymux mute --pid KITTY_PID --window WINDOW_ID     # one pane of a named kitty (what a panel or widget runs)
 ```
 
 ## `kittymux explain`
@@ -229,6 +229,15 @@ kittymux tabs
 kittymux tabs --json
 ```
 
+## `kittymux target`
+
+Resolves one pane from `$KITTYMUX_STATE/tabs.json` by persistent id (`kid:…`), current address (`kitty:<pid>:<window>`), unique window number, or unique title. Docks are ignored. Exits `0` with the matched pane JSON, `1` when no pane matches, and `3` on ambiguity (printing every matched pane on stderr and changing nothing).
+
+```sh
+kittymux target kid:0a1b2c3d4e5f6789
+kittymux target kitty:4035:11
+```
+
 ## `kittymux pane-controls`
 
 Show an action strip above this pane, on a running Kitty 0.50 or newer. It keeps typing in the pane and follows the pane when you move it to another tab. Close uses the same busy-agent confirmation as your close key.
@@ -248,19 +257,11 @@ The action commands are keyboard equivalents of the buttons. From outside Kitty,
 
 ## `kittymux panel`
 
-A persistent native kitty Wayland panel with Agents and Usage views. It stays open after actions. Bind its toggle in your window manager to reach it from any app.
+A persistent native kitty Wayland panel with Agents and Usage views. Agents lists every live kitty from `tabs.json`; a jump or mute acts on the row's own kitty. It stays open after actions. Bind its toggle in your window manager to reach it from any app.
 
 ```sh
 kittymux panel [toggle|start|stop|status|summon|dock|wider|narrower]
 kittymux panel width 40
-```
-
-## `kittymux client`
-
-The [kittymux client](/docs/users/the-client): a sidebar drawn by Quickshell beside kitty (Qt's software renderer by default; `KITTYMUX_CLIENT_GPU=1` for OpenGL), with the tabs of every running kitty grouped by space or by state. It needs Quickshell and a Wayland compositor with layer-shell. It reads `tabs.json` and acts only when you click.
-
-```sh
-kittymux client [start|stop|toggle|status]
 ```
 
 ## `kittymux usage`
@@ -344,6 +345,14 @@ Finishes the vertical bar's cards in pixels with kittymux's own shader: rounded 
 ```sh
 kittymux cards [on|off|toggle|show]
 kittymux cards glass [on|off|toggle|show]
+```
+
+## `kittymux density`
+
+Choose between `comfortable` (the default: rounded terminal card, comfortable spacing) and `compact` (tighter sidebar rows with a hairline divider instead of an inset terminal card). Saved in `$KITTYMUX_STATE/density` and overridden by `KITTYMUX_DENSITY`.
+
+```sh
+kittymux density [comfortable|compact|show]
 ```
 
 ## `kittymux screenshot`

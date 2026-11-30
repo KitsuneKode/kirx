@@ -520,9 +520,9 @@ class SweepCoverTests(CoverTests):
 
 
 class AttachTests(CoverTests):
-    """The client drawn over the bar (kittymux_layout.attach): the cover's record under its own name, never mistaken for a cover."""
+    """An attached bar client drawn over the bar (kittymux_layout.attach): the cover's record under its own name, never mistaken for a cover."""
 
-    def test_a_live_client_attaches_and_detaches(self):
+    def test_a_live_bar_client_attaches_and_detaches(self):
         self.assertTrue(L.attach(self.dir, self.k, os.getpid()))
         self.assertTrue(L.attached(self.dir, self.k))
         self.assertFalse(L.covered(self.dir, self.k))                         # attached is not covered: the bar keeps its place
@@ -531,7 +531,7 @@ class AttachTests(CoverTests):
         self.assertTrue(L.detach(self.dir, self.k, os.getpid()))
         self.assertFalse(L.attached(self.dir, self.k))
 
-    def test_a_dead_client_does_not_count_and_is_swept(self):
+    def test_a_dead_bar_client_does_not_count_and_is_swept(self):
         L.attach(self.dir, self.k, self.dead_pid())
         self.assertFalse(L.attached(self.dir, self.k))
         self.assertTrue(L.sweep_attached(self.dir, self.k))
