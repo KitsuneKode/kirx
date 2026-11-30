@@ -18,6 +18,8 @@ for n in $(seq 320 349); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; don
 Xvfb "$DISP" -screen 0 1400x900x24 >/dev/null 2>&1 & XPID=$!
 sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
 for _ in $(seq 40); do [ -S "/tmp/.X11-unix/X${DISP#:}" ] && break; sleep 0.25; done
+# KMX_SHOT_DPI=128: the display reports Xft.dpi 128, so kitty runs at 1.33x like a fractionally scaled laptop screen
+[ -n "${KMX_SHOT_DPI:-}" ] && DISPLAY=$DISP xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi:	${KMX_SHOT_DPI}" 2>/dev/null
 for f in tab_bar.py kittymux_*.py; do ln -s "$HOME_DIR/python/$f" "$CFG/$f"; done
 cp "$HOME_DIR/assets/kittymux-icons.ttf" "$T/data/fonts/" 2>/dev/null
 if [ "$THEME" = light ]; then

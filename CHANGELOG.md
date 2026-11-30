@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **The command palette is a card, like Rex's.** It floats high over the pane you were in, only as tall as what it lists: the search on top, a rule, the groups with a blank line between them, and the keys in the card's bottom edge (the three-line preview and the bottom keycap row are gone). A click beside it closes it. Long folders after a tab's name are cut in the middle (`t3-f159fd72-…757bb0654`).
+
+- **Fixed: the bar named a tab after the overlay on it.** With Usage or the palette open, the row read `kittymux-usage` and wore a shell's mark; it keeps the pane under the overlay (its title, its agent, its state).
+
+- **Rows say less, so the title fits.** A worktree folder that only spells the branch the group's header shows is no longer printed after every row's name (`Claude t3-f159fd72-983b1ea7…` is `Claude`), a folder that is still shown is cut in the middle, and a tool's `nvim:<folder>` title reads `nvim`.
+
+- **`tools/try-trial.sh` looks like your kitty.** It reads the colour, font, opacity and padding lines of your `kitty.conf` and every file it includes (your `window_padding_width 25` lived in `hyde.conf`, so the trial was 6 pt tight), and in comfortable density the terminal is the rounded card beside the rail too (`pxcard`, opt-in elsewhere).
+
 - **Usage is a card, not a sheet.** `ctrl+alt+u` draws a card centred over the pane you are in, as tall as what it shows (64 columns at most), with a faint inner rim, the keys right under the numbers, no text cursor, and the pane's own background around it. Esc or a click beside it closes it. Below 48 columns it keeps the full-window layout. The Usage overlay always uses this cell card, even with pixel panels on.
 
 - **Split focus replaces `inactive_text_alpha`.** `kittymux dim` now runs kittymux's own shader (`assets/shaders/kittymux-splitdim`): in a tab with splits, the panes you are not in step back (70 % contrast, as in Rex) and the pane you are in gets a 1 px rim on the edges it shares with them. It runs only while the window has focus and never touches a pane alone in its tab. kitty's `inactive_text_alpha`, which the trial had turned on by default, also faded a lone pane and every pane of an unfocused window; it is no longer emitted. Opt-in as before.

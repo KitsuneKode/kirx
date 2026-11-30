@@ -18,7 +18,7 @@ from pathlib import Path
 
 from kittens.tui.handler import Handler, kitten_ui, result_handler
 from kittens.tui.loop import Loop, MouseButton
-from kittens.tui.operations import MouseTracking, set_cursor_position, styled
+from kittens.tui.operations import MouseTracking, set_cursor_position, set_cursor_visible, styled
 from kitty.fast_data_types import wcswidth
 from kitty.key_encoding import EventType
 from kitty.rgb import Color
@@ -38,9 +38,7 @@ import kittymux_ui as U  # noqa: E402
 _STATE_DIR = Path(os.environ["KITTYMUX_STATE"]) if os.environ.get("KITTYMUX_STATE") else \
     Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state"))) / "kittymux"
 _STALE_AFTER = 15.0
-_WIDTH_MAX = 84
-_TOP = 3                          # rows above the list: padding, the search field, a gap
-_BOTTOM = P.PREVIEW_ROWS + 2      # rows under the list: the preview, a rule, the keycaps
+_TOP = 3                          # before the first draw: where the list would start (the card sets _list_y)
 
 
 def _C(rgb: int) -> Color:
@@ -153,35 +151,63 @@ class Palette(Handler):
     def _ansi(self, line) -> str:
         return "".join(styled(s.text, fg=_C(s.fg) if s.fg is not None else None, bg=_C(s.bg) if s.bg is not None else None, bold=s.bold, dim=s.dim) for s in line)
 
+    def _card(self):
+        """(x, y, width, height, full, list_rows) of the card for what matches now (kittymux_modal.palette_rect)."""
+        cols, rows_h = self.screen_size.cols, self.screen_size.rows
+        want = P.list_lines(self.items, self.cur.query, gap=True) or 1
+        room = M.palette_list_room(cols, rows_h)
+        x, y, w, h = M.palette_rect(cols, rows_h, min(want, room))
+        full = (w, h) == (cols, rows_h)
+        return x, y, w, h, full, (h - 3) if full else (h - M.PALETTE_CHROME_ROWS)
+
+    def _rim(self) -> int:
+        p = self.pal
+        return kittymux_theme.blend(p.text, p.bar, 0.16)          # the Usage card's rim: a faint line inside the card's fill
+
     @Handler.atomic_update
     def draw_screen(self) -> None:
+        """Rex's command palette as a card: the search on top, the matches in sections under a rule, the keys in the bottom border.
+        It floats high over the pane you were in (its own background around it) and is only as tall as what it lists."""
         cols, rows_h = self.screen_size.cols, self.screen_size.rows
         p, kit, w = self.pal, self.kit, self.write
-        width = min(cols, _WIDTH_MAX)
-        x0 = (cols - width) // 2
-        blank = self._ansi(kit.blank(cols, p.bar))
+        x0, y0, width, height, full, list_rows = self._card()
+        self._geom = (x0, y0, width, height, full)
+        inner = width if full else width - 2
+        w(set_cursor_visible(False))
+        back = self._ansi(kit.blank(cols, p.bar if full else p.bg))
         for y in range(rows_h):
-            w(set_cursor_position(0, y) + blank)
-        field_bg = p.card
+            w(set_cursor_position(0, y) + back)
+        rim = self._rim()
+        side = self._ansi([U.S("│", rim, p.bar)]) if not full else ""
         query = self.cur.query
         count = f"{len(self.shown)} " if (query or self._loading <= 0) else "… "
-        field = [U.S("  ⌕  ", kit.ink(p.accent, field_bg), field_bg, bold=True),
-                 U.S(query if query else "search tabs, agents and actions", kit.ink(p.text if query else p.faint, field_bg, 3.0), field_bg),
-                 U.S("▏" if query else "", kit.ink(p.accent, field_bg), field_bg)]
-        right = [U.S(count, kit.ink(p.muted, field_bg), field_bg)]
-        for i, line in enumerate(kit.card([self._row(field, right, width - 4, field_bg)], width, on=p.bar)):
-            w(set_cursor_position(x0, i) + self._ansi(line))
-        room = max(1, rows_h - _TOP - _BOTTOM)
-        v = P.view(self.items, query, self.cur.index, self.scroll, width, room, kit)
+        caret = U.S("▏", kit.ink(p.accent, p.bar), p.bar)         # where you type: before the placeholder, after what you typed
+        field = [U.S("  ⌕  ", kit.ink(p.accent, p.bar), p.bar, bold=True)] + (
+            [U.S(query, kit.ink(p.text, p.bar), p.bar, bold=True), caret] if query else
+            [caret, U.S("search tabs, agents and actions", kit.ink(p.faint, p.bar, 3.0), p.bar)])
+        right = [U.S(count, kit.ink(p.faint, p.bar, 3.0), p.bar)]
+        top = y0
+        if not full:
+            w(set_cursor_position(x0, top) + self._ansi([U.S("╭" + "─" * inner + "╮", rim, p.bar)]))
+            top += 1
+        w(set_cursor_position(x0, top) + side + self._ansi(self._row(field, right, inner, p.bar)) + side)
+        rule = "├" + "─" * inner + "┤" if not full else "─" * inner
+        w(set_cursor_position(x0, top + 1) + self._ansi([U.S(rule, rim, p.bar)]))
+        v = P.view(self.items, query, self.cur.index, self.scroll, inner, list_rows, kit, gap=True)
         self.scroll, self.hits = v.scroll, v.hits
+        self._list_y = top + 2
         for y, line in enumerate(v.lines):
-            w(set_cursor_position(x0, _TOP + y) + self._ansi(line))
-        top = rows_h - _BOTTOM + 1
-        w(set_cursor_position(x0, top - 1) + self._ansi(kit.rule(width, p.bar)))
-        for y, line in enumerate(v.preview):
-            w(set_cursor_position(x0, top + y) + self._ansi(line))
-        keys = [("⏎", "go"), ("↑↓", "choose"), ("esc", "close")]
-        w(set_cursor_position(x0, rows_h - 1) + self._ansi(kit.keycaps(keys, width)))
+            w(set_cursor_position(x0, self._list_y + y) + side + self._ansi(line) + side)
+        if not v.count and (query or "").strip():
+            w(set_cursor_position(x0, self._list_y) + side + self._ansi(v.preview[0] if v.preview else kit.blank(inner, p.bar)) + side)
+        hints = " ⏎ go · ↑↓ choose · esc close "
+        bottom = self._list_y + list_rows
+        if full:
+            w(set_cursor_position(x0, bottom) + self._ansi(kit.fit_line([U.S(hints, kit.ink(p.faint, p.bar, 3.0), p.bar)], inner, p.bar)))
+        else:
+            tail = max(0, inner - 1 - _cells(hints))
+            w(set_cursor_position(x0, bottom) + self._ansi([U.S("╰─", rim, p.bar), U.S(hints, kit.ink(p.faint, p.bar, 3.0), p.bar),
+                                                             U.S("─" * tail + "╯", rim, p.bar)]))
         self.flush()
 
     def _row(self, left, right, width, bg):
@@ -240,11 +266,15 @@ class Palette(Handler):
             self.on_text(key_event.text or key_event.key)
 
     def _row_at(self, mouse_event) -> int:
-        x0 = (self.screen_size.cols - min(self.screen_size.cols, _WIDTH_MAX)) // 2
-        y = mouse_event.cell_y - _TOP
-        if mouse_event.cell_x < x0 or mouse_event.cell_x >= x0 + min(self.screen_size.cols, _WIDTH_MAX):
+        x0, _y0, width, _h, _full = getattr(self, "_geom", (0, 0, self.screen_size.cols, 0, True))
+        y = mouse_event.cell_y - getattr(self, "_list_y", _TOP)
+        if mouse_event.cell_x < x0 or mouse_event.cell_x >= x0 + width:
             return -1
         return next((i for hy, i in self.hits if hy == y), -1)
+
+    def _outside(self, mouse_event) -> bool:
+        x0, y0, width, height, full = getattr(self, "_geom", (0, 0, 0, 0, True))
+        return not full and not (x0 <= mouse_event.cell_x < x0 + width and y0 <= mouse_event.cell_y < y0 + height)
 
     def on_mouse_move(self, mouse_event) -> None:
         i = self._row_at(mouse_event)
@@ -254,6 +284,9 @@ class Palette(Handler):
 
     def on_click(self, mouse_event) -> None:
         if mouse_event.buttons & MouseButton.LEFT:       # a right or middle click does nothing
+            if self._outside(mouse_event):
+                self.quit_loop()                         # a click beside the card dismisses it, like Esc
+                return
             i = self._row_at(mouse_event)
             if i >= 0:
                 self._choose(i)

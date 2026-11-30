@@ -240,18 +240,23 @@ sys.exit(0 if ev and all(e["status"] != "unread" for e in ev) else 1)
 PY
 echo "  ok   Enter on a needs-you event jumps to its window and marks it read"
 
-# 6. a click does it: filter to one row, click it
+# 6. a click does it: filter to one row, click it (and a click beside the card closes it, checked after)
 K $CHORD; wait_open || fail "palette did not reopen"
 X type --delay 70 "main"; sleep 0.7
 rm -f "$T/geo.json"; kitty @ --to "$SOCK" kitten --match title:web-shell "$HOME_DIR/tests/probe_geometry.py" "$T/geo.json" >"$T/probe.out" 2>&1; sleep 0.5
-XY=$(python3 - "$T/geo.json" <<'PY'
+screen > "$T/pal.txt"                     # the row is found where the card DREW it (the card floats; its rows are not at a fixed line)
+XY=$(python3 - "$T/geo.json" "$T/pal.txt" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
+lines = open(sys.argv[2], encoding="utf-8").read().split("\n")
+row = next((i for i, ln in enumerate(lines) if "main" in ln and "⌕" not in ln), None)     # not the search line
+if row is None:
+    sys.exit(1)
 for t in d.values():
     for w in t["windows"]:
         if w["overlay"]:
             l, tp, r, b = w["g"]; cw, ch = (r - l) / w["cols"], (b - tp) / w["lines"]
-            print(int(l + w["cols"] * cw / 2), int(tp + 3 * ch + ch / 2)); sys.exit(0)
+            print(int(l + w["cols"] * cw / 2), int(tp + row * ch + ch / 2)); sys.exit(0)
 sys.exit(1)
 PY
 ) || fail "could not find the palette's first row ($(cat "$T/probe.out" 2>/dev/null | tail -3))"

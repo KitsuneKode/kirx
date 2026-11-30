@@ -298,14 +298,15 @@ def _title_keys(os_window_id: int) -> dict:
         tm = get_boss().os_window_map.get(os_window_id)
         for t in (tm.tabs if tm else []):
             cwd, foreground, last_cmd = _active_window_info(t.id)
-            sig = (t.name, t.title, cwd, last_cmd, repr(foreground), _features().get("titles", True))
+            title = _title_of(t)
+            sig = (t.name, title, cwd, last_cmd, repr(foreground), _features().get("titles", True))
             hit = _TITLE_KEY_CACHE.get(t.id)
             if hit is not None and hit[0] == sig:
                 key = hit[1]
             else:
                 # what kitty hands the bar as the tab's title (Tab.data_for_tab_bar): the name you gave it, else the window's title
                 info = _agent_from_fg(foreground)          # the row draws "web", not "Claude:web": compare what is DRAWN
-                key = _shown_title(types.SimpleNamespace(title=t.name or t.title or "", tab_id=t.id), 40, info, cwd)
+                key = _shown_title(types.SimpleNamespace(title=t.name or title, tab_id=t.id), 40, info, cwd)
             fresh[t.id] = (sig, key)
             out[t.id] = key
     except Exception:
@@ -489,6 +490,33 @@ def _leader_cmdlines(window) -> list[list[str]] | None:
 _SLOW_TTL = 3.0        # the /proc-scanning fallback is cached much longer
 
 
+def _base_window(window):
+    """The pane an overlay sits on. A palette, the Usage card, peek or one of kitty's own kittens is the tab's active window
+    while it is up; the row must keep naming the pane under it (it read "kittymux-usage" with a shell's mark)."""
+    for _ in range(4):                                   # an overlay over an overlay: walk down, but never forever
+        try:
+            parent = getattr(window, "overlay_parent", None)
+        except Exception:
+            parent = None
+        if parent is None:
+            break
+        window = parent
+    return window
+
+
+def _title_of(tab) -> str:
+    """The tab's title as the bar should show it: kitty's (the active window's), or the pane's under an overlay."""
+    title = getattr(tab, "title", "") or ""
+    try:
+        t = get_boss().tab_for_id(getattr(tab, "tab_id", None) or getattr(tab, "id", None))
+        w = t.active_window if t else None
+        if w is not None and getattr(w, "overlay_parent", None) is not None and not getattr(t, "name", ""):
+            return _base_window(w).title or title
+    except Exception:
+        pass
+    return title
+
+
 def _active_window_info(tab_id: int) -> tuple[str, list[list[str]], str]:
     now = time.monotonic()
     hit = _AWI_CACHE.get(tab_id)
@@ -498,7 +526,7 @@ def _active_window_info(tab_id: int) -> tuple[str, list[list[str]], str]:
     slow = False
     try:
         tab = get_boss().tab_for_id(tab_id)
-        window = tab.active_window if tab else None
+        window = _base_window(tab.active_window) if tab else None
         if window:
             cwd = window.child.current_cwd or window.child.cwd or ""
             last_cmd = getattr(window, "last_cmd_cmdline", "") or ""
@@ -640,7 +668,7 @@ def _tab_verdict(tab_id: int) -> tuple[str, dict | None]:
     entry of the pane that decided it (its message says what the agent wants)."""
     try:
         tab = get_boss().tab_for_id(tab_id)
-        window = tab.active_window if tab else None
+        window = _base_window(tab.active_window) if tab else None
         if window is None:
             return "", None
         has_agent = _agent_from_fg(_active_window_info(tab_id)[1]) is not None
@@ -836,7 +864,7 @@ def _shown_title(tab, limit: int, info, cwd: str) -> str:
 
 
 def _compact_title(tab: TabBarData, limit: int) -> str:
-    title = _clean_visible_title(tab.title or "")
+    title = _clean_visible_title(_title_of(tab))
     cwd, foreground, last_cmd = _active_window_info(tab.tab_id)
     process_label = _best_process_label(foreground, last_cmd)
     agent = _agent_from_fg(foreground)
@@ -886,7 +914,7 @@ def _os_window_active_cwd(tab_id: int) -> str:
         tab_obj = boss.tab_for_id(tab_id)
         tm = boss.os_window_map.get(tab_obj.os_window_id) if tab_obj else None
         active = tm.active_tab if tm else None
-        window = active.active_window if active else None
+        window = _base_window(active.active_window) if active else None
         if window is None:
             return ""
         return window.child.current_cwd or window.child.cwd or ""
@@ -1396,7 +1424,7 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
         if subtitle and not extra_data.for_layout:
             _dump_row(tab.tab_id, legacy=True, pieces=[[subtitle[0][0], "legacy"]])
     # the folder line would only repeat a `~` title, so it hides — but only while the tab really is at home (a stale `~` title must not hide where it went)
-    home_only = _clean_visible_title(tab.title or "").strip() == "~" and bool(cwd) and os.path.realpath(cwd) == os.path.realpath(os.path.expanduser("~"))
+    home_only = _clean_visible_title(_title_of(tab)).strip() == "~" and bool(cwd) and os.path.realpath(cwd) == os.path.realpath(os.path.expanduser("~"))
     place_is_folder = bool(subtitle) and all(isinstance(t, _Place) for t, _c in subtitle)
     if not compact and kittymux_bartext.show_program(info is not None, bool(subtitle), home_only, place_is_folder):
         subtitle = []
@@ -1670,6 +1698,8 @@ def _px_row(tab, pal) -> "kittymux_groups.Row":
         if tool and facts and title and _features().get("titles", True):
             # Strip redundant `:project` / ` - project` suffix (e.g. `nvim:kitsunesnipe` under group `kitsunesnipe`)
             title = kittymux_bartext.strip_project_suffix(title, facts.project)
+            if cwd:                                     # `nvim:t3-f159fd72-983b…` in a worktree: the folder is the row's place, not its name
+                title = kittymux_bartext.strip_project_suffix(title, os.path.basename(os.path.realpath(cwd)))
         if not tool:
             # a plain shell says what it runs, and only where it is INSIDE its project: the group label already names it
             shell = next((_basename(c[0]).lstrip("-") for c in foreground or () if c), "") or "shell"
@@ -1919,7 +1949,7 @@ def _draw_safe(draw_data, screen, tab, index: int, max_title_length: int) -> int
         screen.cursor.fg = as_rgb(int(draw_data.tab_fg(tab)))
         screen.cursor.bold = bool(tab.is_active)
         room = max(4, min(max_title_length, screen.columns - 2))
-        text = f" {index}:{' '.join((tab.title or '').split())}"
+        text = f" {index}:{' '.join(_title_of(tab).split())}"
         screen.draw(text[:room] + ("…" if len(text) > room else "") + " ")
         screen.cursor.bold = False
         return screen.cursor.x

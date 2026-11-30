@@ -245,3 +245,26 @@ def card_rect(cols: int, rows: int, body_rows: int) -> tuple[int, int, int, int]
 def card_page(rect: tuple[int, int, int, int], full: bool) -> int:
     """How many body lines fit in the card (`full`: the card is the whole window and draws no border)."""
     return max(1, rect[3] - (3 if full else CARD_CHROME_ROWS))
+
+
+PALETTE_MAX_COLS = 76       # a palette row holds a mark, a title, its detail and a shortcut; wider only spreads them apart
+PALETTE_CHROME_ROWS = 4     # border, search, rule, border (the key hints ride in the bottom border)
+
+
+def palette_rect(cols: int, rows: int, list_rows: int) -> tuple[int, int, int, int]:
+    """(x, y, width, height) of the command palette card holding `list_rows` list lines: centred across, high on the screen
+    (a sixth of the way down, like Spotlight or Rex's palette, so the list grows downward under your eyes), never taller than the
+    window. A window too narrow for a card gets the whole window."""
+    cols, rows, list_rows = max(1, int(cols)), max(1, int(rows)), max(1, int(list_rows))
+    if cols < CARD_FULL_BELOW or rows < PALETTE_CHROME_ROWS + 4:
+        return 0, 0, cols, rows
+    width = min(PALETTE_MAX_COLS, cols - 4)
+    y = max(1, rows // 6)
+    height = min(list_rows + PALETTE_CHROME_ROWS, rows - y - 1)
+    return (cols - width) // 2, y, width, max(PALETTE_CHROME_ROWS + 1, height)
+
+
+def palette_list_room(cols: int, rows: int) -> int:
+    """The most list lines the palette card can show in this window."""
+    x, y, w, h = palette_rect(cols, rows, 10_000)
+    return max(1, h - (3 if (w, h) == (max(1, int(cols)), max(1, int(rows))) else PALETTE_CHROME_ROWS))

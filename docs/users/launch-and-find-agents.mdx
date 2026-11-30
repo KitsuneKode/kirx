@@ -72,7 +72,7 @@ Pinning does not reorder the tab bar, because kitty has no pinned tabs. It chang
 
 ## The command palette
 
-Press `ctrl+alt+shift+space` for one searchable list of everything you can go to or do, inside kitty. It is the same idea as `pick`, drawn in the kitty you are in, with your tabs and a few actions added.
+Press `ctrl+alt+shift+space` for one searchable list of everything you can go to or do, inside kitty. It is the same idea as `pick`, drawn in the kitty you are in, with your tabs and a few actions added. It is a card high over the pane you were in, as tall as what it lists: the search on top, the groups under it with a blank line between them, and the keys in its bottom edge.
 
 | Group | What is in it | `⏎` does |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ Press `ctrl+alt+shift+space` for one searchable list of everything you can go to
 | Agents | Conversations you closed, and a new agent for the first four installed CLIs with the room its provider has left. Type another agent's name, or `split`, to find the rest. | Reopens it, or starts it. |
 | Actions | A short fixed list: join this tab, a quick look at who has waited longest, show or hide the panel, quiet popups for an hour, bring them back, save the session. | Does it. |
 
-Type to filter. Every word has to match somewhere, and a word that begins a title ranks above one in the middle. `↑` `↓` (or `ctrl+n` and `ctrl+p`) choose, a click does it, `esc` clears the filter and then closes. The chord pressed again closes it too.
+Type to filter. Every word has to match somewhere, and a word that begins a title ranks above one in the middle. `↑` `↓` (or `ctrl+n` and `ctrl+p`) choose, a click does it, one `esc` closes it even with text typed, and so does a click beside the card. The chord pressed again closes it too.
 
 The palette only chooses. It hands the choice to `kittymux act`, which checks it again (a tab id, an agent that is installed, one of the fixed actions) before it does anything, and it acts after the overlay has closed so the focus change is not undone. It never types into an agent. kitty has its own command palette on `ctrl+shift+f3` that searches kitty's actions; this one searches your work.
 

@@ -216,6 +216,15 @@ def validate_action(obj, known_agents=()) -> dict | None:
 
 
 # ── the view ──────────────────────────────────────────────────────────────────
+def list_lines(items: list, query: str, gap: bool = False) -> int:
+    """How many list lines `view` would lay out for everything that matches: the card is sized to this."""
+    shown = filter_items(items, query)
+    if (query or "").strip():
+        return len(shown)
+    groups = len({it["group"] for it in shown})
+    return len(shown) + groups + (max(0, groups - 1) if gap else 0)
+
+
 class PaletteView(NamedTuple):
     lines: list            # the list region, one Line per row, each exactly `cols` wide
     hits: list             # [(y, index into the filtered items)] for the item rows
@@ -225,6 +234,18 @@ class PaletteView(NamedTuple):
 
 
 PREVIEW_ROWS = 3
+
+
+DETAIL_MAX = 22                   # a folder after a tab's name: `t3-f159fd72-983b1ea757bb0654` reads `t3-f159fd72-…757bb0654`
+
+
+def middle(text: str, limit: int) -> str:
+    """`text` cut in the middle to `limit` characters: a folder keeps how it starts and how it ends."""
+    text = text or ""
+    if limit < 5 or len(text) <= limit:
+        return text
+    head = (limit - 1) // 2 + 1
+    return text[:head] + "…" + text[len(text) - (limit - 1 - head):]
 
 
 def _mark(kit: U.Kit, it: dict, bg: int) -> list:
@@ -240,12 +261,12 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int) -> list:
     left = [U.S("▌" if selected else " ", p.accent if selected else None, bg)] + _mark(kit, it, bg) + [U.S(" ", None, bg)]
     title = [U.S(it["title"], kit.ink(p.text if selected else p.muted if it["group"] == "Actions" else p.text, bg), bg, bold=selected)]
     if it["detail"]:
-        title.append(U.S("  " + it["detail"], kit.ink(p.faint, bg, 3.0), bg))
+        title.append(U.S("  " + middle(it["detail"], DETAIL_MAX), kit.ink(p.faint, bg, 3.0), bg))
     right = [U.S(it["right"] + " ", kit.ink(p.muted, bg), bg)] if it["right"] else []
     return V._row(kit, left + title, right, cols, bg)
 
 
-def view(items: list, query: str, index: int, scroll: int, cols: int, rows: int, kit: U.Kit) -> PaletteView:
+def view(items: list, query: str, index: int, scroll: int, cols: int, rows: int, kit: U.Kit, gap: bool = False) -> PaletteView:
     """The list region for `rows` lines. With no query the groups get their headers; with one it is a flat ranked list. Never raises."""
     p = kit.p
     cols, rows = max(8, int(cols)), max(1, int(rows))
@@ -258,6 +279,8 @@ def view(items: list, query: str, index: int, scroll: int, cols: int, rows: int,
         last = None
         for i, it in enumerate(shown):
             if it["group"] != last:
+                if gap and last is not None:
+                    flat.append(("gap", ""))              # a blank line between groups: the card reads in sections, not one long list
                 flat.append(("header", it["group"]))
                 last = it["group"]
             flat.append(("item", i))
@@ -269,9 +292,13 @@ def view(items: list, query: str, index: int, scroll: int, cols: int, rows: int,
         scroll = pos - rows + 1
     if pos == scroll + 0 and scroll > 0 and flat[scroll - 1][0] == "header":
         scroll -= 1                                      # keep a group's header with its first picked row
+    if scroll > 0 and flat[scroll][0] == "gap":
+        scroll += 1 if pos > scroll else 0               # never open the view on a blank line
     lines, hits = [], []
     for y, (kind, v) in enumerate(flat[scroll:scroll + rows]):
-        if kind == "header":
+        if kind == "gap":
+            lines.append(kit.blank(cols, p.bar))
+        elif kind == "header":
             lines.append(kit.fit_line([U.S(f" {v}", kit.ink(p.faint, p.bar, 3.0), p.bar, bold=True)], cols, p.bar))
         else:
             lines.append(_row(kit, shown[v], v == index, cols))

@@ -139,6 +139,23 @@ def _brand_rrect(pt: dp.Painter, x, y, w, h, r, mark: str, tint: int):
     pt.fill_rrect(x + r * 0.6, y + 0.6, w - r * 1.2, 0.8, 0.4, 0xFFFFFF, 0.16)     # light catching the tile's top edge
 
 
+def _slug(text: str) -> str:
+    return "".join(c if c.isalnum() else "-" for c in (text or "").lower()).strip("-")
+
+
+def shown_path(path: str, branch: str) -> str:
+    """What a row says after its name about where it is. A linked worktree's folder that only spells the branch the group's
+    header already shows goes (`t3-f159fd72-983b1ea757bb0654` under `t3/f159fd72` repeated the header and pushed the title
+    off the row); a subfolder inside it stays, and a worktree named for something else (`hue` on another branch) stays."""
+    parts = [x for x in (path or "").split("/") if x]
+    if parts and branch:
+        head, b = _slug(parts[0]), _slug(branch)
+        last = _slug(branch.rsplit("/", 1)[-1])
+        if b and (head.startswith(b) or (last and head == last)):
+            parts = parts[1:]
+    return "/".join(parts)
+
+
 def _active_card(pt, x: float, y: float, w: float, h: float) -> None:
     """The row you are on, as Rex draws its selected tab. Dark: a faint lift with a 1 px rim (activePane fill white .05, stroke
     .10). Light: a raised white card with a hairline and a soft shadow (tabSelection), not a darker band: on a light bar a
@@ -676,8 +693,9 @@ def render(groups, pal: th.Palette, width: int, height: int, *, host: str = "", 
             room = right - tx - (end_w + 8 if end_w else 0)
             title = row.title or "Untitled"                   # never a row with nothing to name it
             tw = pt.text(tx, title_cy, title, T_TITLE, tone if row.title else pal.faint, weight=weight, family=UI, width=max(10, room))
-            if row.path and not narrow and room - tw > 40:
-                pt.text(tx + tw + 5, title_cy, row.path, T_META, pal.faint, family=UI, width=room - tw - 5)
+            where = shown_path(row.path, g.branch)
+            if where and not narrow and room - tw > 40:              # a path keeps both ends: `api/…/handlers`, not `api/src/h…`
+                pt.text(tx + tw + 5, title_cy, where, T_META, pal.faint, family=UI, width=room - tw - 5, mid=True)
             if row.meta and row.meta_tone == "diff":
                 _diff_line(pt, tx, y + meta_dy, row.meta, right - tx, pal)
             elif row.meta:

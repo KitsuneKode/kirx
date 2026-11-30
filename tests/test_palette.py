@@ -313,5 +313,31 @@ class ViewTests(unittest.TestCase):
                 P.view([], "x", index, scroll, 8, 0, k)
 
 
+class MiddleTests(unittest.TestCase):
+    def test_a_long_folder_keeps_both_ends(self):
+        out = P.middle("t3-f159fd72-983b1ea757bb0654", P.DETAIL_MAX)
+        self.assertEqual(len(out), P.DETAIL_MAX)
+        self.assertTrue(out.startswith("t3-f159") and out.endswith("0654") and "…" in out)
+        self.assertEqual(P.middle("api", P.DETAIL_MAX), "api")
+
+
+class GapTests(unittest.TestCase):
+    """The card version of the palette puts a blank line between groups; the line count it is sized by agrees with the view."""
+
+    def test_groups_are_spaced_and_the_count_matches(self):
+        import kittymux_ui as U
+        import kittymux_theme as TH
+        kit = U.Kit(TH.from_colors({}), cells=len)
+        items = P.build([{"id": 1, "title": "main", "cwd": "/a", "panes": 1}], [])
+        n = P.list_lines(items, "", gap=True)
+        v = P.view(items, "", 0, 0, 60, n, kit, gap=True)
+        self.assertEqual(len(v.lines), n)
+        texts = ["".join(s.text for s in line).strip() for line in v.lines]
+        i = texts.index("Actions")
+        self.assertEqual(texts[i - 1], "")                     # a blank line before every group but the first
+        self.assertNotEqual(texts[0], "")
+        self.assertEqual(P.list_lines(items, "main"), len(P.filter_items(items, "main")))
+
+
 if __name__ == "__main__":
     unittest.main()
