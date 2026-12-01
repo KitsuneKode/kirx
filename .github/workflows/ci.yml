@@ -66,13 +66,13 @@ jobs:
       - name: kitty ${{ matrix.kitty }} source
         run: |
           mkdir -p "$RUNNER_TEMP/kitty-src"
-          curl -fsSL "https://github.com/kovidgoyal/kitty/releases/download/v${{ matrix.kitty }}/kitty-${{ matrix.kitty }}.tar.xz" -o "$RUNNER_TEMP/kitty-src/kitty.tar.xz"
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "https://github.com/kovidgoyal/kitty/releases/download/v${{ matrix.kitty }}/kitty-${{ matrix.kitty }}.tar.xz" -o "$RUNNER_TEMP/kitty-src/kitty.tar.xz"
           tar -xf "$RUNNER_TEMP/kitty-src/kitty.tar.xz" -C "$RUNNER_TEMP/kitty-src"
           # A required upstream build input; never depend on host user fonts.
-          curl -fsSL https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/NerdFontsSymbolsOnly.tar.xz -o "$RUNNER_TEMP/kitty-src/symbols.tar.xz"
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/NerdFontsSymbolsOnly.tar.xz -o "$RUNNER_TEMP/kitty-src/symbols.tar.xz"
           mkdir -p "$RUNNER_TEMP/kitty-src/kitty-${{ matrix.kitty }}/fonts"
           tar -xf "$RUNNER_TEMP/kitty-src/symbols.tar.xz" -C "$RUNNER_TEMP/kitty-src/kitty-${{ matrix.kitty }}/fonts" SymbolsNerdFontMono-Regular.ttf
-          curl -fsSL https://github.com/simd-everywhere/simde/archive/refs/tags/v0.8.2.tar.gz -o "$RUNNER_TEMP/kitty-src/simde.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/simd-everywhere/simde/archive/refs/tags/v0.8.2.tar.gz -o "$RUNNER_TEMP/kitty-src/simde.tar.gz"
           tar -xf "$RUNNER_TEMP/kitty-src/simde.tar.gz" -C "$RUNNER_TEMP/kitty-src"
       - uses: actions/setup-go@v5
         with:
@@ -81,7 +81,7 @@ jobs:
       - name: Slang shader compiler
         run: |
           mkdir -p "$RUNNER_TEMP/slang"
-          curl -fsSL https://github.com/shader-slang/slang/releases/download/v2026.18.2/slang-2026.18.2-linux-x86_64-glibc-2.27.tar.gz -o "$RUNNER_TEMP/slang/slang.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/shader-slang/slang/releases/download/v2026.18.2/slang-2026.18.2-linux-x86_64-glibc-2.27.tar.gz -o "$RUNNER_TEMP/slang/slang.tar.gz"
           tar -xf "$RUNNER_TEMP/slang/slang.tar.gz" -C "$RUNNER_TEMP/slang"
           "$RUNNER_TEMP/slang/bin/slangc" -version
           echo "$RUNNER_TEMP/slang/bin" >> "$GITHUB_PATH"

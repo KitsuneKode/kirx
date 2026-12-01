@@ -98,9 +98,14 @@ K Escape; wait_closed || fail "one Esc with text in the query should close the p
 echo "  ok   typing filters; one Esc closes immediately; no window left behind"
 
 # 2b. in a split (focus the smaller pane), the palette covers the largest pane
-kitty @ --to "$SOCK" launch --match title:shell --location=vsplit --title small-pane sh >/dev/null 2>&1
-for _ in $(seq 30); do [ "$(nwin)" -gt "$base" ] && break; sleep 0.1; done
-[ "$(nwin)" -gt "$base" ] || fail "setup: second split pane did not open"
+MAIN_WIN=$(win_of_tab main); [ -n "$MAIN_WIN" ] || fail "setup: no main tab window"
+kitty @ --to "$SOCK" launch --match "id:$MAIN_WIN" --location=vsplit --bias=25 --title small-pane sh >/dev/null 2>&1
+for _ in $(seq 30); do
+  cnt=$(kitty @ --to "$SOCK" ls | python3 -c 'import json,sys; print(sum(len([w for w in t["windows"] if not w.get("is_overlay")]) for o in json.load(sys.stdin) for t in o["tabs"] if t["is_active"]))')
+  [ "${cnt:-0}" -ge 2 ] && break
+  sleep 0.1
+done
+[ "${cnt:-0}" -ge 2 ] || fail "setup: second split pane did not open in the active main tab (count=${cnt:-0})"
 read -r BIG SMALL BIGC SMALLC <<EOF
 $(kitty @ --to "$SOCK" ls | python3 -c '
 import json, sys
@@ -110,6 +115,7 @@ small = min(ws, key=lambda w: w["columns"] * w["lines"])
 print(big["id"], small["id"], big["columns"], small["columns"])
 ')
 EOF
+[ "$BIG" != "$SMALL" ] || fail "setup: expected two distinct panes in the active tab (big=$BIG small=$SMALL)"
 kitty @ --to "$SOCK" focus-window --match "id:$SMALL" >/dev/null 2>&1
 focused=0
 for _ in $(seq 20); do
@@ -119,10 +125,11 @@ for _ in $(seq 20); do
   sleep 0.1
 done
 [ "$focused" = 1 ] || fail "setup: small-pane ($SMALL) did not receive focus"
-kitty @ --to "$SOCK" resize-window --match "id:$SMALL" --increment -40 --axis horizontal >/dev/null 2>&1 || \
-  kitty @ --to "$SOCK" action --match "id:$SMALL" resize_window narrower 40 >/dev/null 2>&1
-for _ in $(seq 20); do
-  read -r BIGC SMALLC <<EOF
+if [ "$BIGC" -le "$SMALLC" ]; then
+  kitty @ --to "$SOCK" resize-window --match "id:$SMALL" --increment -40 --axis horizontal >/dev/null 2>&1 || \
+    kitty @ --to "$SOCK" action --match "id:$SMALL" resize_window narrower 40 >/dev/null 2>&1
+  for _ in $(seq 20); do
+    read -r BIGC SMALLC <<EOF
 $(kitty @ --to "$SOCK" ls | python3 -c '
 import json, sys
 ws = [w for o in json.load(sys.stdin) for t in o["tabs"] if t["is_active"] for w in t["windows"] if not w.get("is_overlay")]
@@ -131,9 +138,10 @@ small = min(ws, key=lambda w: w["columns"] * w["lines"])
 print(big["columns"], small["columns"])
 ')
 EOF
-  [ "$BIGC" -gt "$SMALLC" ] && break
-  sleep 0.1
-done
+    [ "$BIGC" -gt "$SMALLC" ] && break
+    sleep 0.1
+  done
+fi
 [ "$BIGC" -gt "$SMALLC" ] || fail "setup: could not make uneven split (big=$BIGC small=$SMALLC cols)"
 K $CHORD; wait_open || fail "palette did not open in a split"
 read -r OVLC <<EOF
@@ -184,8 +192,21 @@ for tab in d.values():
 sys.exit(0 if checked else 1)
 PY
 X type --delay 70 "main"
-wait_gone "rm -rf node_modules" || fail "typing 'main' did not filter the palette"
-wait_text "main" || fail "typing 'main' did not keep the main tab"
+query_ok=0
+for _ in $(seq 40); do
+  snap=$(screen)
+  if printf '%s\n' "$snap" | python3 -c '
+import sys
+lines = sys.stdin.read().splitlines()
+text = "\n".join(lines)
+main_lines = [ln for ln in lines if "main" in ln]
+sys.exit(0 if len(main_lines) >= 2 and "rm -rf node_modules" not in text else 1)
+'; then
+    query_ok=1; break
+  fi
+  sleep 0.2
+done
+[ "$query_ok" = 1 ] || fail "typing 'main' did not filter to the main tab row"
 K Return; wait_closed || fail "Enter in a split should close the palette"
 wait_active main || fail "palette action should still target the origin tab (active: $(active))"
 echo "  ok   in a split the palette covers the largest pane and actions still hit the origin pane"
