@@ -100,6 +100,21 @@ class UsageOverlayKeyTests(unittest.TestCase):
         ui.on_key_event(press("q"))
         ui.quit_loop.assert_called_once()
 
+    def test_usage_overlay_click_never_triggers_stale_tab_regions(self):
+        ui = self._ui()
+        ui._view = "usage"
+        ui._help = False
+        ui.searching = False
+        ui._tab_regions = [(0, 20, "agents"), (20, 40, "usage")]
+        ui._usage_regions = []
+        ui._usage_scroll = 0
+        ui._set_view = MagicMock()
+        ui._foot_hit = MagicMock(return_value=None)
+        ui._deckpx_on = MagicMock(return_value=False)
+        ev = types.SimpleNamespace(cell_x=5, cell_y=1, buttons=1, type="press")
+        ui.on_click(ev)
+        ui._set_view.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

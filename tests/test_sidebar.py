@@ -661,6 +661,30 @@ class SidebarTests(unittest.TestCase):
             self.assertEqual(s.preview_for, 0)
             s.finalize()
 
+    def test_preview_identity_distinguishes_same_window_id_across_kitties(self):
+        s = self.sidebar()
+        r1 = types.SimpleNamespace(tab_id=1, source_tab_id=1, win_id=1, panes=1, pane_rows=[], kitty_pid=1001)
+        r2 = types.SimpleNamespace(tab_id=2, source_tab_id=1, win_id=1, panes=1, pane_rows=[], kitty_pid=2002)
+        s.snap = types.SimpleNamespace(rows=[r1, r2])
+        s.sel = 0
+        calls = []
+        def fake_rc(pid, *args):
+            calls.append((pid, args))
+            return f"pane-from-{pid}"
+        with patch.object(self.m, "_rc_for_kitty", side_effect=fake_rc):
+            s._request_preview()
+            fn, args = s.asyncio_loop.callbacks.get(timeout=1)
+            fn(*args)
+            self.assertEqual(s.preview, ["pane-from-1001"])
+            # Switching to a different kitty with the same window_id=1 must fetch a new preview
+            s.sel = 1
+            s._request_preview()
+            fn2, args2 = s.asyncio_loop.callbacks.get(timeout=1)
+            fn2(*args2)
+            self.assertEqual(s.preview, ["pane-from-2002"])
+            self.assertEqual([c[0] for c in calls], [1001, 2002])
+            s.finalize()
+
     def test_missing_or_invalid_target_pid_never_falls_back_to_panel_parent(self):
         for pid in ("", "0", "bad", "-1"):
             with patch.object(self.m, "_TARGET", "unix:/tmp/custom.sock"), \

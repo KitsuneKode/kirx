@@ -35,6 +35,7 @@ for _d in (_CONFIG_DIR, _source_dir()):
 import kittymux_agents  # noqa: E402
 import kittymux_deck as deck  # noqa: E402
 import kittymux_features  # noqa: E402
+import kittymux_modal  # noqa: E402
 import kittymux_place
 import kittymux_tabactions  # noqa: E402
 import kittymux_git  # noqa: E402
@@ -149,6 +150,10 @@ class Peek(Handler):
         self._alive = True
 
     def initialize(self) -> None:
+        try:
+            _rc(*kittymux_modal.marker_argv("peek"))
+        except Exception:
+            pass
         self.pal = kittymux_theme.from_colors(
             kittymux_theme.parse_kitty_colors(_rc("get-colors", "--configured")))
         self._worker = deck.LatestWorker(

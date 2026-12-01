@@ -224,5 +224,14 @@ print(json.dumps(u._collect_local('example',source,started)))
         self.assertFalse(loader.publish_pending)
         self.assertTrue(usage.C.CACHE.exists())
 
+    def test_collect_only_exits_nonzero_when_publish_lock_stays_busy(self):
+        with patch.object(usage, 'collect', return_value={'ts': 1, 'providers': [], 'live': {}}), \
+             patch.object(usage, '_publish', side_effect=usage.C.UsageLockBusy), \
+             patch.object(usage.time, 'sleep'), \
+             patch.object(usage.time, 'monotonic', side_effect=[0.0, 2.0]):
+            with self.assertRaises(SystemExit) as cm:
+                usage.main(['--collect-only'])
+        self.assertEqual(cm.exception.code, 1)
+
 
 if __name__=='__main__':unittest.main()

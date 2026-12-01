@@ -527,6 +527,7 @@ class Sidebar(Handler):
         self.scroll = 0
         self.preview: list[str] = []
         self.preview_for = 0
+        self._preview_pid = 0
         self._preview_inflight = False
         usage_only = _usage_overlay()
         self._usage_overlay = usage_only
@@ -1320,6 +1321,7 @@ class Sidebar(Handler):
             self._preview_worker.invalidate()
             self._preview_inflight = False
             self.preview_for = 0
+            self._preview_pid = 0
             self.preview = []
             return
         if self._deckpx_on() and self.screen_size.cols < 64:
@@ -1334,18 +1336,22 @@ class Sidebar(Handler):
         r = self.snap.rows[self.sel]
         row, pane = self._hover_pane
         wid = r.pane_rows[pane].win_id if row == self.sel and 0 <= pane < len(r.pane_rows) else r.win_id
-        if wid == self.preview_for and not force:
+        pid = int(getattr(r, "kitty_pid", 0) or 0)
+        key = (pid, wid)
+        cur = (getattr(self, "_preview_pid", 0), self.preview_for)
+        if key == cur and not force:
             return
         if self._preview_timer is not None:
             self._preview_timer.cancel()
             self._preview_timer = None
-        if wid != self.preview_for:
+        if key != cur:
             self._preview_worker.invalidate()
             self.preview = []
             self._preview_rects = ()
+        self._preview_pid = pid
         self.preview_for = wid
         self._preview_inflight = True
-        request = (wid, self.screen_size.rows, getattr(r, "source_tab_id", 0) or r.tab_id, r.panes > 1, getattr(r, "kitty_pid", 0))
+        request = (wid, self.screen_size.rows, getattr(r, "source_tab_id", 0) or r.tab_id, r.panes > 1, pid)
         if delay:
             self._preview_timer = self.asyncio_loop.call_later(0.15, self._submit_preview, request)
         else:
@@ -1353,7 +1359,7 @@ class Sidebar(Handler):
 
     def _submit_preview(self, request):
         self._preview_timer = None
-        if self._alive and request[0] == self.preview_for:
+        if self._alive and (request[4], request[0]) == (getattr(self, "_preview_pid", 0), self.preview_for):
             self._preview_worker.submit(request)
 
     def _fetch_preview(self, request) -> list:
@@ -2083,6 +2089,7 @@ class Sidebar(Handler):
                 self._px_clear()
         if not pixel:
             self._px_clear()
+            self._tab_regions = []
         self._sync_cover()
         if pixel:
             return
@@ -2495,7 +2502,7 @@ class Sidebar(Handler):
             self._help = False
             self.draw_screen()
             return
-        if y == (0 if self._deckpx_on() else 1) and not self.searching:  # the tab strip: row 0 when the list is pixels, else under the summary
+        if not getattr(self, "_usage_overlay", False) and y == (0 if self._deckpx_on() else 1) and not self.searching:  # the tab strip: row 0 when the list is pixels, else under the summary
             for x0, x1, name in self._tab_regions:
                 if x0 <= x < x1:
                     if name != view:

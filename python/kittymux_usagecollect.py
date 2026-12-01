@@ -769,7 +769,7 @@ def main(argv=None) -> None:
                 return
             except C.UsageLockBusy:
                 if time.monotonic() >= deadline:
-                    return
+                    raise SystemExit(1)
                 time.sleep(0.1)
     if "--once" in argv:
         for text, fg in build_all(get_data(force=False)):
