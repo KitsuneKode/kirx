@@ -11,8 +11,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 import kittymux_paneltabs as PT  # noqa: E402
 
 
-def member(wid, active=False, kind="pane", kid=""):
-    return {"window_id": wid, "active": active, "kind": kind, "kid": kid,
+def member(wid, active=False, kind="pane", kid="", agent=""):
+    return {"window_id": wid, "active": active, "kind": kind, "kid": kid, "agent": agent,
             "title": "pane %d" % wid, "id": "kitty:9999:%d" % wid}
 
 
@@ -103,6 +103,21 @@ class PanelTabsTests(unittest.TestCase):
                          ["/repo/bin/kittymux", "mute", "--pid", "4202", "--window", "78"])
         self.assertEqual(PT.mute_argv("/repo/bin/kittymux", row, False),
                          ["/repo/bin/kittymux", "unmute", "--pid", "4202", "--window", "78"])
+
+    def test_a_row_from_an_older_kitty_without_members_keeps_its_jump(self):
+        """Codex on the trial branch: during an upgrade, rows written by the previous version (no `members`) vanished."""
+        old = tab(3, 4101, 31, "older kitty")
+        del old["members"]
+        rows, _current = PT.rows_from_document(doc(window(4101, [old])), own_pid=4303, alive=lambda pid: True)
+        self.assertEqual([r.title for r in rows], ["older kitty"])
+
+    def test_muting_a_tab_mutes_every_agent_in_it(self):
+        two = tab(7, 4202, 77, "two agents", agent="claude", agent_window=77,
+                  members=[member(77, True, agent="claude"), member(78, False, agent="codex"), member(79, False)])
+        rows, _current = PT.rows_from_document(doc(window(4202, [two])), own_pid=4303, alive=lambda pid: True)
+        got = PT.mute_argvs("/k", rows[0], True)
+        self.assertEqual([a[-1] for a in got], ["77", "78"])            # both agents, not the plain shell
+        self.assertTrue(all(a[1] == "mute" and a[3] == "4202" for a in got))
 
     def test_an_empty_document_is_a_clean_empty_model_and_junk_is_dropped(self):
         rows, current = PT.rows_from_document(doc(), own_pid=4303, alive=lambda pid: True)

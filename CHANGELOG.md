@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Fixed (review of the trial branch):** opening the palette, Usage or Settings could close an unrelated pane whose command line mentioned one of them, or another kitten's overlay; only kittymux's own marked overlays are closed now. During an upgrade the docked panel dropped tabs from kitties still writing the older `tabs.json`; they keep their jump. Muting a tab from the panel muted one agent; it mutes every agent in the tab again. New session from the palette opened in the wrong folder; palette actions run in the pane you were in.
+
 - **Sessions, the Rex way.** The palette has a Sessions group: the sessions this kitty has open (the current one marked, each with its tab count) to switch to, and New session, which opens a plain session with a fresh Rex-style name (`calm-canyon`, `quiet-harbor`). `kittymux sessions start [NAME]` does the same from a shell, and `sessions new` makes a name when you give none.
 
 - **Settings as a card** (`kittymux modal settings`, or "Settings" in the palette): every setting in its section with its switch, drawn as a card over the pane like Usage, the way Rex opens its settings window over the terminal. One Esc closes it. Pane headers over an overlay keep naming the pane under it.

@@ -155,17 +155,20 @@ def largest_pane(windows, origin_id: int | None = None) -> int | None:
 
 
 def existing_modals(windows) -> list[dict]:
-    """Open kittymux modal overlays in this tab, newest last. Unrelated overlays are left alone."""
+    """Open kittymux modal overlays in this tab, newest last. Only windows that are OURS: an overlay of a kind we open (marked
+    with MODAL_VAR, or a real kitty overlay whose kind we recognise). A pane that merely runs `vim palette-kit.py`, or an overlay
+    of some other kitten (kind "unknown"), is never in this list, because the plan closes what it returns."""
     out = []
     for w in windows or []:
         if not is_overlay(w):
             continue
+        kind = modal_kind_of(w)
+        if kind not in _KIND_HINTS:
+            continue
         wid = _window_id(w)
         if wid is None:
             continue
-        kind = modal_kind_of(w)
-        if kind and kind != "unknown":
-            out.append({"id": wid, "kind": kind})
+        out.append({"id": wid, "kind": kind})
     return out
 
 

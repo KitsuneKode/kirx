@@ -326,8 +326,17 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         return
     origin = M.origin_window_id(args, target_window_id)
     cmd = [str(Path(os.path.realpath(kittymux_deck.__file__)).parent.parent / "bin" / "kittymux"), "act", json.dumps(action)]
+    cwd = None
+    try:                                                     # the action runs where you were: New session opens in that pane's folder
+        w = boss.window_id_map.get(origin)
+        cwd = (w.child.current_cwd or w.child.cwd) if w is not None else None
+    except Exception:
+        cwd = None
     try:
-        boss.run_background_process(cmd, env={"KITTY_WINDOW_ID": str(origin)})
+        if cwd and os.path.isdir(cwd):
+            boss.run_background_process(cmd, cwd=cwd, env={"KITTY_WINDOW_ID": str(origin)})
+        else:
+            boss.run_background_process(cmd, env={"KITTY_WINDOW_ID": str(origin)})
     except Exception:
         import traceback
         traceback.print_exc()

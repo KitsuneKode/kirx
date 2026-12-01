@@ -94,6 +94,13 @@ class ModalPlanTests(unittest.TestCase):
         self.assertEqual(plan["origin"], 1)
         self.assertEqual(plan["close"], [2])
 
+    def test_opening_a_modal_never_closes_a_pane_that_only_mentions_one(self):
+        """Codex on the trial branch: a pane running `vim palette-kit.py` was planned for closing when Usage opened."""
+        windows = [win(1), win(2, cmdline=["vim", "palette-kit.py"]), win(3, cmdline=["kitten", "hints"], is_overlay=True)]
+        plan = M.modal_plan(windows, 1, "usage")
+        self.assertEqual(plan["action"], "open")
+        self.assertEqual(plan["close"], [])                     # neither the plain pane nor another kitten's overlay
+
 
 def _load_palette():
     import importlib.util
@@ -238,3 +245,18 @@ class ModalKitLaunchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class PaletteResultCwdTests(unittest.TestCase):
+    """Codex on the trial branch: New session from the palette opened in the background process's folder, not the pane's."""
+
+    def test_the_action_runs_in_the_origin_panes_folder(self):
+        import tempfile, types
+        pk = _load_palette()
+        calls = []
+        with tempfile.TemporaryDirectory() as d:
+            win = types.SimpleNamespace(child=types.SimpleNamespace(current_cwd=d, cwd="/"))
+            boss = types.SimpleNamespace(window_id_map={5: win},
+                                         run_background_process=lambda cmd, **kw: calls.append(kw))
+            pk.handle_result(["palette-kit.py", "--origin", "5"], '{"op": "run", "id": "newsession"}', 5, boss)
+        self.assertEqual(calls[0].get("cwd"), d)
+        self.assertEqual(calls[0]["env"], {"KITTY_WINDOW_ID": "5"})

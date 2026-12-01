@@ -91,7 +91,8 @@ def _target(pid: int, tab: dict, members: tuple):
     action = kittymux_palette.validate_action(tab.get("action"))
     if action and action.get("pid") == pid:
         wid = _wid(action.get("w"))
-        if wid is not None and any(m["window_id"] == wid for m in panes):
+        # a row from an older kitty (tabs.json v1: no `members`) keeps its own validated jump: an upgrade must not hide it
+        if wid is not None and (not members or any(m["window_id"] == wid for m in panes)):
             return action, wid
     chosen = next((m for m in panes if m["active"]), panes[0] if panes else None)
     if chosen is None:
@@ -171,6 +172,18 @@ def jump_argv(kittymux_bin: str, row, window_id=None) -> list:
     if payload is None:
         return []
     return [str(kittymux_bin), "act", json.dumps(payload, separators=(",", ":"))]
+
+
+def mute_argvs(kittymux_bin: str, row, muted: bool) -> list:
+    """One `mute_argv` per agent pane of the row's tab: muting a tab quiets every agent in it, as the panel always did
+    (a second agent in the same tab kept notifying, and the summary's badge came back on the next refresh)."""
+    pid = _pid(getattr(row, "kitty_pid", 0))
+    wids = [m["window_id"] for m in (getattr(row, "members", ()) or ()) if m.get("kind") == "pane" and m.get("agent")]
+    if pid is None or not wids:
+        one = mute_argv(kittymux_bin, row, muted)
+        return [one] if one else []
+    verb = "mute" if muted else "unmute"
+    return [[str(kittymux_bin), verb, "--pid", str(pid), "--window", str(w)] for w in dict.fromkeys(wids)]
 
 
 def mute_argv(kittymux_bin: str, row, muted: bool) -> list:

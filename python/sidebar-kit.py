@@ -387,8 +387,8 @@ class Collector:
         try:
             if _PANEL:
                 shared = self._collect_tabsjson()
-                if shared is not None:
-                    return shared
+                if shared is not None and (shared.rows or not _TARGET):
+                    return shared                     # an empty read (older kitties' rows, a race) falls back to asking kitty
                 if not _TARGET:
                     return Snapshot([], "")
             data = json.loads(_rc("ls"))
@@ -2700,12 +2700,13 @@ class Sidebar(Handler):
         r = self.snap.rows[row]
         want = not r.muted
         if _PANEL and getattr(r, "kitty_pid", 0):
-            argv = kittymux_paneltabs.mute_argv(self._kittymux_bin(), r, want)
-            if argv:
+            argvs = kittymux_paneltabs.mute_argvs(self._kittymux_bin(), r, want)
+            if argvs:
                 r.muted = want
                 self._px_sig = None
                 self.draw_screen()
-                self._act_argv(argv)
+                for argv in argvs:
+                    self._act_argv(argv)
             return
         pid = _watched_kitty_pid()
         if pid <= 0:
