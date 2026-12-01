@@ -1529,6 +1529,17 @@ def list_templates() -> dict:
     return out
 
 
+def sessions_start(argv: list[str]) -> int:
+    """`sessions start [NAME]`: a new plain session (a shell in this pane's folder) with a fresh name, opened in this kitty: Rex's
+    "New Session". The palette's New session row runs it."""
+    import kittymux_names
+    sdir = _sessions_dir()
+    taken = {f[:-len(".kitty-session")] for f in (os.listdir(sdir) if os.path.isdir(sdir) else [])}
+    name = argv[0] if argv else kittymux_names.session_name(taken)
+    rc = sessions_new([name, "--template", "plain"])
+    return rc if rc else sessions_restore([name])
+
+
 def sessions_new(argv: list[str]) -> int:
     opts, pos, it = {"template": "agent", "agent": "claude", "cwd": os.getcwd(), "agent2": "codex"}, [], iter(argv)
     for a in it:
@@ -1541,8 +1552,12 @@ def sessions_new(argv: list[str]) -> int:
             return 2
         else:
             pos.append(a)
+    if not pos:                                         # no name: one like Rex makes, `quiet-harbor` (kittymux_names)
+        import kittymux_names
+        taken = {f[:-len(".kitty-session")] for f in (os.listdir(_sessions_dir()) if os.path.isdir(_sessions_dir()) else [])}
+        pos = [kittymux_names.session_name(taken)]
     if len(pos) != 1 or not TEMPLATE_NAME.match(pos[0]):
-        print("usage: kittymux sessions new NAME [--template T] [--agent A] [--cwd DIR]   (NAME: letters, digits, . _ -)", file=sys.stderr)
+        print("usage: kittymux sessions new [NAME] [--template T] [--agent A] [--cwd DIR]   (NAME: letters, digits, . _ -)", file=sys.stderr)
         return 2
     templates = list_templates()
     if opts["template"] not in templates:
@@ -1762,7 +1777,7 @@ def sessions_recover(argv: list[str]) -> int:
 def sessions(argv: list[str]) -> int:
     cmd = argv[0] if argv and not argv[0].startswith("-") else "list"
     rest = argv[1:] if argv and not argv[0].startswith("-") else argv
-    table = {"list": sessions_list, "save": sessions_save, "restore": sessions_restore, "new": sessions_new, "check": sessions_check,
+    table = {"list": sessions_list, "save": sessions_save, "restore": sessions_restore, "new": sessions_new, "start": sessions_start, "check": sessions_check,
              "rewrite": sessions_rewrite, "history": sessions_history, "recover": sessions_recover}
     if cmd == "templates":
         for name, path in sorted(list_templates().items()):
@@ -2790,6 +2805,11 @@ def act_cmd(argv: list[str]) -> int:
         return 0 if rc == 0 else 1
     if op == "run":
         return subprocess.run([os.path.join(HOME_DIR, "bin", "kittymux"), *kittymux_palette.ACTIONS[a["id"]][2]], check=False).returncode
+    if op == "session":                                  # switch this kitty to a session it already has open (kitty's goto_session)
+        if not sock:
+            print("kittymux act: no kitty to act on", file=sys.stderr)
+            return 1
+        return 0 if _run(["kitty", "@", "--to", sock, "action", "goto_session", a["name"]], 6)[0] == 0 else 1
     return _do_row({"action": a}, "open", sock)               # reopen | spawn | usage: the same code `pick` runs
 
 

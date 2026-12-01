@@ -74,7 +74,7 @@ class BuildTests(unittest.TestCase):
 
     def test_every_fixed_action_is_listed_and_points_at_a_known_id(self):
         acts = [it for it in P.actions()]
-        self.assertEqual({a["action"]["id"] for a in acts}, set(P.ACTIONS))
+        self.assertEqual({a["action"]["id"] for a in acts}, set(P.ACTIONS) - {"newsession"})      # New session sits with the sessions
         for it in acts:
             self.assertEqual(it["group"], "Actions")
 
@@ -242,6 +242,7 @@ class ValidateTests(unittest.TestCase):
 
     def test_every_fixed_action_has_a_kittymux_argv_that_is_a_known_verb(self):
         verbs = {"join", "peek", "panel", "pane-controls", "notify", "sessions", "settings", "dim", "density", "headers", "modal"}
+        self.assertEqual(P.ACTIONS["newsession"][2], ["sessions", "start"])
         # the look switches (Rex keeps every setting in its palette) may only flip a switch, never turn on one with a risk
         self.assertEqual(P.ACTIONS["trail"][2], ["settings", "toggle", "trail"])
         self.assertEqual(P.ACTIONS["splitfocus"][2], ["dim", "toggle"])
@@ -316,7 +317,7 @@ class ViewTests(unittest.TestCase):
 
     def test_an_empty_world_is_just_the_fixed_actions(self):
         v = P.view(P.build([], []), "", 0, 0, 60, 10, kit())
-        self.assertEqual(v.count, len(P.ACTIONS))
+        self.assertEqual(v.count, len(P.ACTIONS) - 1)
 
     def test_junk_arguments_never_raise(self):
         k = kit()
@@ -324,6 +325,29 @@ class ViewTests(unittest.TestCase):
             for scroll in (-9, 99):
                 P.view(self.items(), "", index, scroll, 1, 1, k)
                 P.view([], "x", index, scroll, 8, 0, k)
+
+
+class SessionTests(unittest.TestCase):
+    """Rex's session picker, in the palette: the sessions this kitty has open, the current one marked, and New session."""
+
+    def test_sessions_come_from_ls_with_their_tab_counts_and_the_current_one(self):
+        ls = [{"tabs": [{"windows": [{"id": 5, "session_name": "quiet-harbor"}]},
+                        {"windows": [{"id": 6, "session_name": "quiet-harbor"}]},
+                        {"windows": [{"id": 7, "session_name": "amber-ridge"}]}]}]
+        got = P.sessions_from_ls(ls, 7)
+        self.assertEqual(got, [{"name": "amber-ridge", "tabs": 1, "current": True}, {"name": "quiet-harbor", "tabs": 2, "current": False}])
+        items = [it for it in P.build([], [], got) if it["group"] == "Sessions"]
+        self.assertEqual([it["title"] for it in items], ["amber-ridge", "quiet-harbor", "New session"])
+        self.assertEqual(items[1]["action"], {"op": "session", "name": "quiet-harbor"})
+        self.assertEqual(items[2]["action"], {"op": "run", "id": "newsession"})
+
+    def test_a_session_action_is_validated(self):
+        self.assertEqual(P.validate_action({"op": "session", "name": "quiet-harbor"}), {"op": "session", "name": "quiet-harbor"})
+        for bad in ("", "../etc", "x" * 80, "a;rm -rf /", "-flag"):
+            self.assertIsNone(P.validate_action({"op": "session", "name": bad}), bad)
+
+    def test_without_sessions_there_is_no_group(self):
+        self.assertFalse(any(it["group"] == "Sessions" for it in P.build([], [])))
 
 
 class MiddleTests(unittest.TestCase):

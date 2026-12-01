@@ -73,13 +73,15 @@ def _root() -> Path:
     return Path(os.path.realpath(kittymux_deck.__file__)).parent.parent
 
 
-def collect_tabs() -> list:
+def collect_tabs() -> tuple:
+    """(tabs, sessions) from one `kitty @ ls`."""
     try:
         data = json.loads(_rc("ls"))
     except Exception:
-        return []
+        return [], []
     panes = kittymux_agents.load_panes(str(_STATE_DIR / f"panes-{os.getppid()}.json"))
-    return P.tabs_from_ls(data, panes, _origin_window_id(), time.monotonic(), _STALE_AFTER)
+    return (P.tabs_from_ls(data, panes, _origin_window_id(), time.monotonic(), _STALE_AFTER),
+            P.sessions_from_ls(data, _origin_window_id()))
 
 
 def collect_rows() -> list:
@@ -99,6 +101,7 @@ class Palette(Handler):
         super().__init__()
         self.cur = P.Cursor()
         self.tabs: list = []
+        self.sessions: list = []
         self.rows: list = []
         self.items: list = []
         self.shown: list = []
@@ -130,9 +133,9 @@ class Palette(Handler):
     def finalize(self) -> None:
         self._alive = False
 
-    def _got_tabs(self, tabs) -> None:
+    def _got_tabs(self, got) -> None:
         if self._alive:
-            self.tabs, self._loading = tabs, self._loading - 1
+            (self.tabs, self.sessions), self._loading = got, self._loading - 1
             self._rebuild()
 
     def _got_rows(self, rows) -> None:
@@ -141,7 +144,7 @@ class Palette(Handler):
             self._rebuild()
 
     def _rebuild(self) -> None:
-        self.items = P.build(self.tabs, self.rows)
+        self.items = P.build(self.tabs, self.rows, self.sessions)
         self.shown = P.filter_items(self.items, self.cur.query)
         self.cur.count = len(self.shown)
         self.cur.index = min(self.cur.index, max(0, len(self.shown) - 1))

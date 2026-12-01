@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Sessions, the Rex way.** The palette has a Sessions group: the sessions this kitty has open (the current one marked, each with its tab count) to switch to, and New session, which opens a plain session with a fresh Rex-style name (`calm-canyon`, `quiet-harbor`). `kittymux sessions start [NAME]` does the same from a shell, and `sessions new` makes a name when you give none.
+
 - **Settings as a card** (`kittymux modal settings`, or "Settings" in the palette): every setting in its section with its switch, drawn as a card over the pane like Usage, the way Rex opens its settings window over the terminal. One Esc closes it. Pane headers over an overlay keep naming the pane under it.
 
 - **Panes look like Rex's.** With the terminal card, the pane you are in gets a thin rounded outline in your highlight colour (`active_border_color`, Rex's blue when you have none) and its corners are rounded off, instead of kitty's square border; the other panes sit apart as cards. Pane headers (`kittymux headers`, or the palette) show each pane's mark and name in its own background, its state on the right, once a tab is split; the folder line goes, since the sidebar already says where the tab is.

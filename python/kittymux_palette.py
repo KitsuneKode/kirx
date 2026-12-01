@@ -20,7 +20,7 @@ import kittymux_place
 import kittymux_ui as U
 import kittymux_usageview as V
 
-GROUPS = ("Needs you", "Inbox", "Tabs", "Agents", "Actions")
+GROUPS = ("Needs you", "Inbox", "Tabs", "Sessions", "Agents", "Actions")
 TITLE_MAX = 160
 NEW_VISIBLE = 4                   # new-agent rows shown before you type (in a tab); the rest wait for a query
 
@@ -34,6 +34,7 @@ ACTIONS = {
     "unmute": ("Bring popups and bells back", "", ["notify", "unmute"]),
     "save": ("Save this session with its agent conversations", "", ["sessions", "save"]),
     # Rex keeps every look in the palette: these flip one switch and reload (the settings view and `kittymux settings` say the same)
+    "newsession": ("New session", "", ["sessions", "start"]),     # Rex's New Session: a fresh name, a shell, switched to
     "settings": ("Settings", "", ["modal", "settings"]),          # Rex's settings window, as a card over the pane
     "trail": ("Turn the cursor trail on or off", "", ["settings", "toggle", "trail"]),
     "splitfocus": ("Fade inactive panes on or off", "", ["dim", "toggle"]),
@@ -98,12 +99,44 @@ def from_rows(rows) -> list:
     return out
 
 
+_SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,63}")
+
+
+def from_sessions(sessions) -> list:
+    """[{name, current, tabs}] (from `kitty @ ls`): the sessions this kitty has open, the current one marked, then New session."""
+    out = []
+    for s in sessions if isinstance(sessions, list) else []:
+        name = _text(s.get("name") if isinstance(s, dict) else "", 64)
+        if not name or not _SESSION.fullmatch(name):
+            continue
+        n = s.get("tabs") if isinstance(s.get("tabs"), int) and not isinstance(s.get("tabs"), bool) else 0
+        current = bool(s.get("current"))
+        out.append(_item("Sessions", name, "current" if current else "", ("●" if current else "○", "accent" if current else "muted"),
+                         "", f"{n} tabs" if n > 1 else "", {"op": "session", "name": name}))
+    out.append(_item("Sessions", "New session", "", ("+", "accent"), "", "", {"op": "run", "id": "newsession"}))
+    return out
+
+
+def sessions_from_ls(data, own_window: int) -> list:
+    """The session names in `kitty @ ls` output, with how many tabs each has and which one holds `own_window`."""
+    found, current = {}, ""
+    for ow in data if isinstance(data, list) else []:
+        for tab in ow.get("tabs", []) if isinstance(ow, dict) else []:
+            names = {str(w.get("session_name") or "") for w in tab.get("windows", []) if isinstance(w, dict)} - {""}
+            for n in names:
+                found[n] = found.get(n, 0) + 1
+            if any(isinstance(w, dict) and w.get("id") == own_window for w in tab.get("windows", [])) and names:
+                current = sorted(names)[0]
+    return [{"name": n, "tabs": c, "current": n == current} for n, c in sorted(found.items())]
+
+
 def actions() -> list:
-    return [_item("Actions", title, "", ("▸", "muted"), "", hint, {"op": "run", "id": key}) for key, (title, hint, _argv) in ACTIONS.items()]
+    return [_item("Actions", title, "", ("▸", "muted"), "", hint, {"op": "run", "id": key}) for key, (title, hint, _argv) in ACTIONS.items()
+            if key != "newsession"]                  # New session sits with the sessions
 
 
-def build(tabs, rows) -> list:
-    items = from_rows(rows) + from_tabs(tabs) + actions()
+def build(tabs, rows, sessions=None) -> list:
+    items = from_rows(rows) + from_tabs(tabs) + (from_sessions(sessions) if sessions is not None else []) + actions()
     order = {g: i for i, g in enumerate(GROUPS)}
     return sorted(items, key=lambda it: order[it["group"]])             # sorted() is stable: each group keeps its own order
 
@@ -203,6 +236,8 @@ def validate_action(obj, known_agents=()) -> dict | None:
     num = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40          # noqa: E731
     if op == "focus-tab" and num(obj.get("tab")):
         return {"op": op, "tab": obj["tab"]}
+    if op == "session" and isinstance(obj.get("name"), str) and _SESSION.fullmatch(obj["name"]):
+        return {"op": op, "name": obj["name"]}
     if op == "jump" and num(obj.get("pid")) and str(obj.get("w", "")).isdigit():
         out = {"op": op, "pid": obj["pid"], "w": str(obj["w"])}
         if isinstance(obj.get("ack"), str) and _ID.fullmatch(obj["ack"]):
