@@ -1,12 +1,13 @@
 {
   "title": "User guides",
-  "description": "Install kittymux, read the tab bar, move panes, keep track of agents and restore sessions.",
+  "description": "Install kirX, read the tab bar, move panes, keep track of agents and restore sessions.",
   "icon": "BookOpen",
   "root": true,
   "pages": [
     "index",
     "getting-started",
     "install-and-update",
+    "coming-from-tmux-zellij-or-rex",
     "platforms",
     "what-you-can-do",
     "tabs-and-panes",

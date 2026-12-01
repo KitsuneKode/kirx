@@ -3,7 +3,7 @@ title: Peek, deck and panel
 description: "Look at a tab you are not in without switching to it: a right-click peek card, the sidebar deck and the always-visible docked panel."
 ---
 
-With a dozen tabs open you often want to know one thing about one of them: is the agent stuck, which branch is this, what is on its screen. kittymux gives you three ways to look without leaving the tab you are in.
+With a dozen tabs open you often want to know one thing about one of them: is the agent stuck, which branch is this, what is on its screen. kirX gives you three ways to look without leaving the tab you are in.
 
 | | Peek card | Deck | Docked panel |
 | --- | --- | --- | --- |
@@ -105,7 +105,7 @@ layerrule {
 }
 ```
 
-Use `slide right` if you moved the panel with `KITTYMUX_PANEL_EDGE=right`. The panel's layer name is `kittymux-panel`, so the rule touches nothing else. The speed comes from your own `layers` animation line. The slide is the compositor's, not kittymux's: kittymux draws no animation of its own when the panel opens or closes, because a toggle you press many times a day should be instant. Check that your chord is free with `hyprctl binds`.
+Use `slide right` if you moved the panel with `KITTYMUX_PANEL_EDGE=right`. The panel's layer name is `kittymux-panel`, so the rule touches nothing else. The speed comes from your own `layers` animation line. The slide is the compositor's, not kirX's: kirX draws no animation of its own when the panel opens or closes, because a toggle you press many times a day should be instant. Check that your chord is free with `hyprctl binds`.
 
 The panel needs `wlr-layer-shell`, so it works on Hyprland, and should on sway, river and niri. It is not available on GNOME or on X11. Its placement beside the bar is verified by hand on Hyprland only. See [Platforms and compatibility](/docs/users/platforms).
 
@@ -147,15 +147,15 @@ The preview drawer under the list shows the last lines of the hovered tab's scre
 
 Turn on **Pixel panel views** in Settings, or run `kittymux features on deckpx`, to draw Usage and Inbox with the same proportional text and graphical surfaces as Agents. Unsupported graphics fall back to the cell views. Cairo and GI must be available to Kitty's own Python interpreter; a self-contained Kitty binary may fall back even when system Python can import them. The switch remains opt-in.
 
-Graphical Usage says **remaining** beside the quota, with a reset time and pace marker when known. If rice has a recent T3 Code cache beside the kittymux state directory, each account has its own segment. This reads the existing cache, makes no provider connection, and shows its sample age. Missing or invalid account timestamps say the sample age is unknown. Expired windows await a new sample instead of claiming fresh capacity. Local collectors still supply providers absent from that cache. Missing quota data stays unknown; token totals are not quota percentages.
+Graphical Usage says **remaining** beside the quota, with a reset time and pace marker when known. If rice has a recent T3 Code cache beside the kirX state directory, each account has its own segment. This reads the existing cache, makes no provider connection, and shows its sample age. Missing or invalid account timestamps say the sample age is unknown. Expired windows await a new sample instead of claiming fresh capacity. Local collectors still supply providers absent from that cache. Missing quota data stays unknown; token totals are not quota percentages.
 
 A row of tiles, one per provider. Each tile shows the provider's logo and its worst share of a limit, or a dot when it has no limit to measure. The tile you pick opens as a card underneath, drawn by what the provider reports:
 
 - **Limits** are thin gauges: green below 80 %, amber from 80 %, red at 100 %. A chip shows the time to reset, and a bright notch on the bar marks where an even spend would be by now. A gauge that has passed its tick is using the window faster than it lasts.
-- **Counters** (tokens, sessions, lines) are a big number, with a week of bars where kittymux keeps daily history.
+- **Counters** (tokens, sessions, lines) are a big number, with a week of bars where kirX keeps daily history.
 - **State** is a chip: the plan, a closed five-hour window, a cap hit last week.
 
-Below the card, a seven-day strip shows tokens per day for providers that have history. Only exact daily numbers are drawn, so an old rolling total is never shown as one day. A provider kittymux has never heard of still gets a card, drawn from the same four kinds of meter, and a provider that is loading, failed or not installed says so instead of showing an empty box.
+Below the card, a seven-day strip shows tokens per day for providers that have history. Only exact daily numbers are drawn, so an old rolling total is never shown as one day. A provider kirX has never heard of still gets a card, drawn from the same four kinds of meter, and a provider that is loading, failed or not installed says so instead of showing an empty box.
 
 A provider's own report is dated when it is older than ten minutes (`sample 3h ago`, in amber after an hour), so a quiet agent does not look fresh. A quota window that has already ended is shown as `window reset · no newer sample`, never as the percentage it had. `d` shows source notes and how to turn on live quotas, and a live fetch that failed or went stale says so on the card.
 

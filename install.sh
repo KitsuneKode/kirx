@@ -41,7 +41,7 @@ ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
 die()  { printf '  \033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
 
-echo "kittymux install — $KITTYMUX_HOME"
+echo "kirX (formerly kittymux) install — $KITTYMUX_HOME"
 echo
 
 # ── deps ────────────────────────────────────────────────────────────────────
@@ -161,6 +161,13 @@ else
     ln -sfn "$KITTYMUX_HOME/bin/kittymux" "$BIN_DIR/kittymux"
     ok "kittymux command → $BIN_DIR/kittymux"
 fi
+# kirX is the product's name now; `kirx` is the same command under it (bin/kirx links to bin/kittymux)
+if [[ -e "$BIN_DIR/kirx" && ! -L "$BIN_DIR/kirx" ]]; then
+    warn "$BIN_DIR/kirx exists and is not a link — left alone (use $KITTYMUX_HOME/bin/kirx)"
+else
+    ln -sfn "$KITTYMUX_HOME/bin/kirx" "$BIN_DIR/kirx"
+    ok "kirx command → $BIN_DIR/kirx (the same as kittymux)"
+fi
 case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
     *) warn "$BIN_DIR is not on your PATH — add  export PATH=\"$BIN_DIR:\$PATH\"  to your shell profile (then: kittymux doctor)" ;;
@@ -181,5 +188,5 @@ say "    listen_on unix:\${XDG_RUNTIME_DIR}/mykitty"
 say "  to kitty.conf if you don't already have one."
 say "• live Claude quota is opt-in: export KITTYMUX_USAGE_LIVE=1"
 say "• project picker root: export KITTYMUX_PROJECTS=~/code"
-say "• try it:  kittymux doctor   ·   kittymux screenshot   ·   kittymux dim on   ·   kittymux demo"
-say "• uninstall: kittymux uninstall --yes   (removes the include lines, symlinks and the command; --purge also $STATE_DIR)"
+say "• try it:  kirx doctor   ·   kirx settings preset rex   ·   kirx screenshot   ·   kirx demo"
+say "• uninstall: kirx uninstall --yes   (removes the include lines, symlinks and the kittymux command; --purge also $STATE_DIR; then rm $BIN_DIR/kirx)"

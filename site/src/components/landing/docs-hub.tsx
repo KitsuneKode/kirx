@@ -4,9 +4,10 @@ import { SearchLauncher } from './search-launcher';
 
 const HUB = [
   { slug: 'users/getting-started', title: 'Getting started', text: 'Try the demo, install, check, add hooks.' },
+  { slug: 'users/coming-from-tmux-zellij-or-rex', title: 'Coming from tmux, zellij or Rex', text: 'What maps to what, and what does not carry over yet.' },
   { slug: 'users/shortcuts', title: 'Shortcuts', text: 'Every key, grouped by what it does.' },
   { slug: 'users/troubleshooting', title: 'Troubleshooting', text: 'A key does nothing? A tab says the wrong thing? Start here.' },
-  { slug: 'users/cli-reference', title: 'CLI reference', text: 'Every kittymux command and its options.' },
+  { slug: 'users/cli-reference', title: 'CLI reference', text: 'Every kirX command and its options.' },
 ] as const;
 
 /** Heading and search on the left, the four most-wanted pages as plain large links on the right: no boxes. */

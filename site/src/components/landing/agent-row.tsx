@@ -1,4 +1,4 @@
-/** The agents kittymux recognises, as logos and nothing else (no labels under them). Each tile is the notification icon kittymux itself uses: the agent's mark with the mascot as a badge. */
+/** The agents kirX recognises, as logos and nothing else (no labels under them). Each tile is the notification icon kirX itself uses: the agent's mark with the mascot as a badge. */
 const AGENTS = [
   ['claude', 'Claude Code'], ['codex', 'Codex'], ['devin', 'Devin'], ['cursor', 'Cursor'], ['opencode', 'OpenCode'], ['gemini', 'Gemini CLI'],
   ['amp', 'Amp'], ['antigravity', 'Antigravity'], ['droid', 'Factory Droid'], ['goose', 'Goose'], ['grok', 'Grok'], ['qwen', 'Qwen Code'],
@@ -6,7 +6,7 @@ const AGENTS = [
 
 export function AgentRow() {
   return (
-    <section aria-label="Agents kittymux recognises" className="mx-auto w-full max-w-[1280px] px-5 py-10 md:px-8">
+    <section aria-label="Agents kirX recognises" className="mx-auto w-full max-w-[1280px] px-5 py-10 md:px-8">
       <ul className="flex flex-wrap items-center gap-3 sm:gap-4">
         {AGENTS.map(([id, name]) => (
           <li key={id}>

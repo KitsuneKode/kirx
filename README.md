@@ -1,104 +1,98 @@
 <p align="center">
-  <img src="assets/brand/mascot-256.png" alt="the kittymux mascot: a kitten whose face is split into two colours, like two panes" width="160">
+  <img src="assets/brand/mascot-256.png" alt="the kirX mascot: a kitten whose face is split into two colours, like two panes" width="140">
 </p>
 
-# kittymux
+# kirX
 
-**Run a herd of AI coding agents in [kitty](https://sw.kovidgoyal.net/kitty/) — and always know which one needs you.**
+**The agent-aware terminal workspace for Linux: a sidebar that knows which AI coding agent needs you, a command palette, Rex-style panes and named sessions, all inside [kitty](https://sw.kovidgoyal.net/kitty/).**
 
-A vertical tab bar, a sidebar deck and a few keystrokes that turn kitty into an
-agent-aware workspace: named sessions, per-agent git worktrees, live
-`working` / `waiting` / `done` status, and a one-key jump to whichever agent is
-blocked on you. A *config layer*, not a daemon — Linux, Wayland, Hyprland-friendly,
-no always-on background daemon.
+kirX (formerly kirX) is a config layer for kitty, not another terminal and not a daemon. If you came from tmux or zellij, or you have been watching [Rex](https://www.superlogical.com/rex) and you run Linux, this is for you.
 
-<p align="center">
-  <img src="assets/demo.gif" alt="kittymux demo: the pixel tab bar shows which agents are working and which need you, with their questions; one key jumps to the agent that is asking, and ctrl+tab walks the rows in the order the bar draws them" width="720">
-</p>
-
-## Try it in 30 seconds
+## Try it without installing
 
 ```sh
 git clone https://github.com/KitsuneKode/kittymux ~/kittymux
-~/kittymux/bin/kittymux demo
+~/kittymux/tools/try-trial.sh
 ```
 
-`demo` opens an isolated window (its own config, state and theme — your kitty
-config is never touched) with a sample session and a couple of fake agents in
-different states. Press `ctrl+alt+b` for the deck, `ctrl+alt+y` to jump to the waiting agent,
-`ctrl+space` then `?` for leader mode. Close the window and it is gone.
+The trial opens a kitty of its own with its own config, state and folder. Your `~/.config/kitty` and your running kitties are never touched, and everything it wrote is removed when you close it. It starts on a short guide beside a stand-in agent (a `sleep` named claude: no real agent runs).
 
-More to try (panes by number, clickable `file:line`, scrollback keys, the keymap overlay, resize) and what needs a restart: [docs/try-it.md](docs/try-it.md). The full guides — every key, the tab bar, agents, sessions, troubleshooting — start at [docs/index.mdx](docs/index.mdx).
+<p align="center">
+  <img src="assets/demo.gif" alt="kirX demo: the pixel sidebar shows which agents are working and which need you, with their questions; one key jumps to the agent that is asking, and ctrl+tab walks the rows in the order the bar draws them" width="720">
+</p>
 
-Docs, the full key list and a changelog: **[kittymux.kitsunekode.in](https://kittymux.kitsunekode.in)**.
-
-Like it? Install:
+## Install in 30 seconds
 
 ```sh
-~/kittymux/install.sh            # add --leader for tmux-style leader mode; also links `kittymux` into ~/.local/bin
-kittymux doctor                  # tells you exactly what (if anything) is off
-kittymux hooks --install         # Claude Code status hooks (backup first)
-kittymux screenshot              # …and the rest: dim, layout, upgrade (see `kittymux help`)
+~/kittymux/install.sh                # links `kirx` (and `kittymux`, the same command) into ~/.local/bin
+kirx doctor                          # says exactly what, if anything, is off
+kirx settings preset rex             # the look in the screenshots: pixel sidebar, the card beside it, split focus
 ```
 
-If `kittymux` is "not found", `~/.local/bin` is not on your `PATH`: add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile (the installer says so).
-`kittymux uninstall --yes` removes the command along with everything else it added.
+Needs kitty 0.48 or newer (0.49.1 and 0.49.2 are the tested ones), `jq`, `python3`, `fzf` and `git`. The installer backs up `kitty.conf`, adds a few `include` lines and never overwrites a key of yours. Add `--leader` for a tmux-style prefix on `ctrl+space` (or `--leader=ctrl+a`). Split focus in the `rex` preset needs the `shader-slang` package.
+
+If `kirx` is "not found", `~/.local/bin` is not on your `PATH`. `kirx uninstall --yes` removes what the installer added.
+
+Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](https://kittymux.kitsunekode.in/docs/users/coming-from-tmux-zellij-or-rex)**. All docs: **[kittymux.kitsunekode.in](https://kittymux.kitsunekode.in)**.
 
 ## What you get
 
-- **A tab bar that reads like a workspace list.** Vertical rows (or a slim bottom bar):
-  agent logo, title, git branch, pane count, and one status glyph — **◐ working**,
-  **◆ waiting on you**, **✓ done** (shape *and* colour, so it is readable without colour vision).
-  Every colour is derived from *your* kitty theme, so it follows theme switches.
-- **Quiet tool glyphs.** Agents get their brand logo; recognised tools get their *real* logo rendered muted — bun, docker, kubernetes, rust, go, python, node, git, neovim, postgres, deno, pnpm, yarn, npm (all built into the bundled icon font); a plain shell stays blank — so the icon column tells you what is running without adding noise.
-- **The sidebar deck** (`ctrl+alt+b`). Every tab across every session, grouped, with live
-  pane preview, hover/click, the agent's own message ("Approve: rm -rf node_modules?"), the
-  PR number and listening ports (`:3000`).
-- **A docked sidebar panel** (`ctrl+alt+shift+b`, Wayland). Every live kitty as a persistent left column via
-  `kitten panel`: the compositor reserves its width so tiled windows sit beside it — the cmux-style
-  always-visible sidebar. ~1% CPU idle. Three views behind a strip of pills (`a` Agents, `u` Usage, `i` Inbox): **Usage** is a row of provider
-  tiles and one card (thin gauges with a pace notch and a reset countdown, a big token number with a week of bars, state chips); **Inbox** is every
-  typed event as a card with Jump and Dismiss. All of it is drawn from your theme's colours by one shared kit.
-- **An attention queue** (`ctrl+alt+y`). One key jumps to the agent that has been waiting the
-  longest — across sessions and OS windows. A desktop notification fires when an unfocused
-  agent starts waiting.
-- **Worktree per agent** (`ctrl+alt+shift+g`). Pick an agent, name a branch: kittymux creates
-  `.worktrees/<branch>`, opens a tab and starts the agent there. Parallel agents never share a
-  working tree.
-- **Sessions that survive.** Tabs belong to named sessions; switching *parks* the current one
-  (processes stay alive) and auto-checkpoints it. `ctrl+shift+space` is Kitty Home.
-- **Leader mode** (opt-in). Tap `ctrl+space`, then one key — no modifier chords fighting your
-  window manager. The bar shows a LEADER badge while armed; `?` shows the card. With it on, the 14
-  direct chords it duplicates (`ctrl+alt+h/j/k/l`, `ctrl+alt+r`, `ctrl+alt+shift+b`, …) are left out of your keys.
-- **Honest usage HUDs.** Real local numbers or "unavailable" — never fabricated. Network is opt-in.
-  The overlay paints instantly — skeletons first, then each provider fills in as its collector
-  lands; slow live quota fetches merge last. Errors and timeouts surface per-row, not as a hang.
+- **A sidebar that knows who needs you.** Every tab is a row: agent logo, task, folder and branch, and one state: **◐ working**, **! needs you** (with its question), **⊘ limited** (with when it resets), **✓ done**. Shape and colour both carry it. Colours come from your kitty theme.
+- **A command palette** (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Type to filter, Enter does it, one Esc closes it.
+- **Rex-style panes.** Rounded highlight on the focused pane, pane title bars you can drag, split focus that dims the panes you are not in, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
+- **Sessions with names.** `kirx sessions start` or New session in the palette gives a fresh name like `quiet-harbor`. Switching parks a session with its processes alive; saving brings back the layout and each agent's conversation, asking before it resumes.
+- **Usage and Settings cards.** Each provider's limits as gauges with a pace notch and a reset countdown, and every switch in one list. Real local numbers or "unavailable", never made up; live quotas are opt-in.
+- **Notifications that never steal focus.** A desktop notification when an agent you are not looking at starts waiting, an inbox of every question and finished run, and `ctrl+alt+y` to jump to whoever has waited longest.
+- **The agents you run.** Claude Code, Codex, Devin, Gemini, Cursor, OpenCode, Amp, Antigravity and Factory Droid with no setup; grok, qwen, kimi, goose and others through hooks or their window title.
+- **Nothing leaves your machine.** No server, no network listener, no always-on daemon.
 
-### How is this different?
+## How it compares
 
-| | kittymux | [cmux](https://github.com/manaflow-ai/cmux) | [herdr](https://terminaltrove.com/herdr/) |
-|---|---|---|---|
-| What it is | config layer for kitty | its own macOS terminal (Ghostty-based) | multiplexer that runs *inside* a terminal |
-| Platform | Linux (Wayland/X11) | macOS | cross-platform |
-| Your terminal | stays kitty (GPU, ligatures, kittens) | replaces it | any |
-| Always-on daemon | none (scripts + kitty's own API) | app | one binary |
-| Agent state | hooks → window var (+ heuristic fallback) | notifications/hooks | process detection |
+|  | kirX | tmux | zellij | Rex on Linux |
+|---|---|---|---|---|
+| What it is | a config layer inside kitty | a terminal multiplexer | a terminal multiplexer | a terminal app and server (macOS app; Linux runs the server only) |
+| A window to look at on Linux | yes, kitty | inside any terminal | inside any terminal | no client yet |
+| Knows which AI agent needs you | yes: state per tab, its question, limits | no | no | agent states, in the macOS app |
+| Command palette | yes | no | no | yes |
+| Sessions survive closing the terminal | no: save and restore instead | yes, server-owned | yes, server-owned | yes, server-owned |
+| Floating panes | no | popups | yes | not in its docs |
+| Remote hosts | no: run ssh or tmux in a tab | yes | yes | remote servers |
+| Rendering | kitty's GPU renderer, images, ligatures | your terminal's | your terminal's | its own app |
+| Licence | MIT, open source | ISC, open source | MIT, open source | a beta for testers |
 
-Pick the one that fits how you work; kittymux is for people who already live in kitty and don't
-want a second multiplexer between them and their terminal.
+Pick the one that fits. kirX is for people who want kitty's renderer and an agent-aware workspace on Linux today. Keep tmux for remote boxes; kirX passes tmux's keys through when tmux has focus.
+
+## What is not Rex yet
+
+kirX takes its cues from Rex. What it does not do yet:
+
+- **No server-owned persistence.** kitty owns your processes. Close kitty and they end; a saved or autosaved session brings back the layout and the conversations, not the running programs.
+- **No floating panes.** Panes tile.
+- **No remote hosts.** kirX works on the machine in front of you.
+- **Linux only.** Agent detection reads `/proc`; macOS and Windows are not supported.
+
+The [roadmap](https://kittymux.kitsunekode.in/docs/developer/roadmap) says what is being worked on.
+
+## The mental model
+
+```
+OS window ──┬── session: quiet-harbor  (visible: the sidebar shows these tabs)
+            ├── session: amber-ridge   (parked: alive, hidden, auto-saved)
+            └── session: misc          (parked)
+```
+
+- **Session** = a named group of tabs for one project.
+- Switching sessions *parks* the current one (tabs and processes stay alive) and **auto-checkpoints** it if it was saved before.
+- `ctrl+shift+space` opens **Kitty Home**, one picker for every session operation; the palette's Sessions group does the same.
 
 ## Install (details)
-
-```sh
-git clone https://github.com/KitsuneKode/kittymux ~/kittymux
-~/kittymux/install.sh
-```
 
 The installer verifies deps (`kitty ≥ 0.48`, `jq`, `python3`, `fzf`, `git`), backs up
 `kitty.conf`, adds the `include` lines, and symlinks `tab_bar.py` plus the helper modules.
 Nothing is overwritten (existing files are backed up). Re-running is safe. Reload with
 `ctrl+shift+alt+r`; a *new* kitty window picks up the tab bar (kitty caches a running
-instance's `tab_bar.py`).
+instance's `tab_bar.py`). The name changed, the internals did not: Python modules, `KITTYMUX_*` variables and
+`~/.local/state/kittymux` keep their names, and `kittymux` stays a command.
 
 Add a remote-control socket if you don't have one:
 
@@ -108,24 +102,10 @@ listen_on unix:${XDG_RUNTIME_DIR}/mykitty
 ```
 
 Both lines are deliberate: `socket-only` stops programs *inside* a terminal (an agent's tool output, a file you `cat`) from controlling kitty with an escape sequence — plain `yes` allows
-that — and the runtime directory is private to you, unlike `/tmp`. kittymux works fully with this setting (every smoke test runs under it); `kittymux doctor` flags `yes` and a `/tmp` socket.
+that — and the runtime directory is private to you, unlike `/tmp`. kirX works fully with this setting (every smoke test runs under it); `kirx doctor` flags `yes` and a `/tmp` socket.
 See [SECURITY.md](SECURITY.md).
 
-Arch: `packaging/PKGBUILD` builds `kittymux-git`.
-
-## The mental model
-
-```
-OS window ──┬── session: work      (visible — bar shows these tabs only)
-            ├── session: research  (parked — alive, hidden, auto-saved)
-            └── session: misc      (parked)
-```
-
-- **Session** = a named group of tabs for one project/workspace.
-- Switching sessions *parks* the current one — tabs and processes stay
-  alive — and **auto-checkpoints** it to disk if it was saved before.
-- `ctrl+shift+space` opens **Kitty Home**: one picker for every session
-  op — jump, restore, create, rename, delete.
+Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake agents: `kirx demo`.
 
 ## Keymap spine
 
@@ -185,7 +165,7 @@ OS window ──┬── session: work      (visible — bar shows these tabs o
 
 When tmux is focused, only the keys tmux actually binds pass through
 (`shift+←/→`, `ctrl+alt+←/→`, `ctrl+alt+z`) — everything else stays kitty's.
-On Hyprland's scrolling layout the `ctrl+alt+` layer is WM-owned — kittymux
+On Hyprland's scrolling layout the `ctrl+alt+` layer is WM-owned — kirX
 uses `ctrl+alt+g` (not `+a`), `shift+alt+arrows`, `ctrl+alt+0`, `ctrl+alt+q` so
 nothing gets silently swallowed.
 
@@ -219,7 +199,7 @@ panel and the `ctrl+alt+y` jump queue all show the *same* one:
 | *(nothing)* | idle | an agent is running but not doing anything |
 | • | unread | output arrived in a tab that has no agent |
 
-**How it knows.** Twice a second (every 2 s when no agent is running) kittymux looks at the
+**How it knows.** Twice a second (every 2 s when no agent is running) kirX looks at the
 bottom of each *agent* pane's screen for the markers real agents print — `esc to interrupt`,
 `Do you want to proceed?`, `usage limit reached` — and combines that with hook status when you have
 hooks. A state needs positive evidence: a quiet title is **never** read as "waiting", an agent you
@@ -290,14 +270,14 @@ Everything below only fires for an agent **you are not looking at**; focusing it
 | window-manager urgency (taskbar flash / urgent border) | an agent starts waiting or hits its limit — kitty's own bell path, so it follows your `window_alert_on_bell` / `enable_audio_bell` | `touch ~/.local/state/kittymux/bell-off` or `KITTYMUX_BELL=0` |
 | `ctrl+alt+y` | jump to the next agent that needs you, longest-waiting first | — |
 
-kittymux owns notifications: the agents' own desktop notifications (Claude Code's "waiting for your input", Codex's,
+kirX owns notifications: the agents' own desktop notifications (Claude Code's "waiting for your input", Codex's,
 Devin's…) are dropped with a `filter_notification` rule in `kittymux.conf`, so each event notifies **once**. Delete that
 line to let them through again; kitty's own "command finished" notice is untouched.
 
 Every notification wears **its agent's own mark** (Claude, Codex, Devin, Droid, Antigravity…; `assets/notify/`), with the
 kitty icon as the fallback. They are rate-limited (one per window per 10 s, five in total per 10 s). Because they show a line
 of your screen ("Approve: rm -rf x?"), `touch ~/.local/state/kittymux/notify-private` reduces them to "<agent> needs you".
-How native, agent and kittymux notifications interact — and the security model and known limits — is in
+How native, agent and kirX notifications interact — and the security model and known limits — is in
 [docs/notifications.md](docs/notifications.md).
 
 Notifications carry a **Jump to it** action (`bin/mux-notify`): with a daemon that supports actions
@@ -309,12 +289,12 @@ notification process lives at most 30 s.
 stripped) are kept, in `scan-<pid>.json` (mode 0600, inside the 0700 state dir). Nothing leaves your machine.
 
 > **A notification never takes your focus.** If your compositor focuses windows that request attention (Hyprland `misc:focus_on_activate`), a bell would jump you to that window and workspace;
-> kittymux detects this and turns the bell request off (see [docs/notifications.md](docs/notifications.md)). Override with `touch ~/.local/state/kittymux/attention-on`.
+> kirX detects this and turns the bell request off (see [docs/notifications.md](docs/notifications.md)). Override with `touch ~/.local/state/kittymux/attention-on`.
 
 ### Sessions that come back — with their conversations
 
 `ctrl+alt+shift+s` (or `kittymux sessions save NAME`) saves with kitty's own `save_as_session` and then rewrites every agent window to its resume command — `claude … --resume <id>`,
-`codex resume <id>`, `grok --resume`, `droid -r`, `agy --conversation`, … — keeping the flags it was started with — and a restored agent window **asks** first (Enter resume · n new · s shell · a all; `KITTYMUX_RESUME=auto` skips the question). kittymux **autosaves** too (`kittymux sessions restore last` after a crash or a
+`codex resume <id>`, `grok --resume`, `droid -r`, `agy --conversation`, … — keeping the flags it was started with — and a restored agent window **asks** first (Enter resume · n new · s shell · a all; `KITTYMUX_RESUME=auto` skips the question). kirX **autosaves** too (`kittymux sessions restore last` after a crash or a
 reboot). Confirmed application quit also captures the latest layout natively before teardown, then publishes it through an offline worker; cancellation leaves it alone. `kittymux sessions new api --template agent` makes a ready project session (templates: plain, agent, duo, review). Nothing is guessed: each CLI's own `--help` is probed first, ambiguous
 cases (two windows, no exposed id) are restored as saved rather than opening one conversation twice, and `kittymux sessions list` shows what would happen and why. Details, the per-agent table and how
 to add an agent: [docs/sessions.md](docs/sessions.md). Every agent session is also **journaled** as it runs (`kittymux sessions history` for the numbers, `kittymux sessions recover`
@@ -386,7 +366,7 @@ Claude Code hooks, by hand:
 ```
 
 Other agents: call `mux-status` from whatever hook/notify command they offer (extra arguments
-are ignored). Inside tmux the escape needs passthrough; kittymux then falls back to remote
+are ignored). Inside tmux the escape needs passthrough; kirX then falls back to remote
 control (`listen_on` required).
 
 ## Leader mode
@@ -488,7 +468,7 @@ panel (`ctrl+alt+shift+b`, also drag-resizable) do get real hover: moving over a
 
 ### Reordering tabs, and moving splits ↔ tabs
 
-Kitty has native drag and drop; kittymux makes it work in the vertical bar:
+Kitty has native drag and drop; kirX makes it work in the vertical bar:
 
 - **Reorder tabs** — press and drag a tab in the bar. A tab swaps once you pass the middle of the one you're crossing, so the order follows your hand instead of jumping (kitty's own drag teleported the grabbed tab to the top and cascaded swaps between tabs of different heights; both are fixed and covered by a real-pointer test). (Kitty used to treat the blank line between
   vertical tabs as "no tab", so dragging over it threw the tab to the end of the list; the gap now
@@ -593,7 +573,7 @@ you reload or restart them.
 
 ## Support
 
-kittymux is free and MIT-licensed. If it helps, a [star](https://github.com/KitsuneKode/kittymux) tells other kitty users it is worth a look, [sponsoring](https://github.com/sponsors/KitsuneKode) pays for the slow work of testing new agent CLIs against real sessions, and an [issue](https://github.com/KitsuneKode/kittymux/issues/new) with what was on an agent's screen is how its markers get verified.
+kirX is free and MIT-licensed. If it helps, a [star](https://github.com/KitsuneKode/kittymux) tells other kitty users it is worth a look, [sponsoring](https://github.com/sponsors/KitsuneKode) pays for the slow work of testing new agent CLIs against real sessions, and an [issue](https://github.com/KitsuneKode/kittymux/issues/new) with what was on an agent's screen is how its markers get verified.
 
 ## Brand
 

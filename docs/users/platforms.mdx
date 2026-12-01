@@ -10,7 +10,7 @@ This page separates what has been run from what is only expected to work. A gues
 | Area                                | Status                                                                                                                                                              |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | kitty 0.49.2                        | Tested. All the real-kitty smoke tests pass. Continuous integration runs 0.49.1 and 0.49.2.                                                                          |
-| kitty 0.49.1                        | Tested. kittymux patches 0.49.1's tab drag so the dragged tab does not jump or cascade, and does not enable the 0.49.2-only options.                                 |
+| kitty 0.49.1                        | Tested. kirX patches 0.49.1's tab drag so the dragged tab does not jump or cascade, and does not enable the 0.49.2-only options.                                 |
 | kitty 0.48.x                        | Untested. The vertical bar exists; native drag and drop for splits and tabs is newer and may be missing.                                                            |
 | Arch Linux with Hyprland (Wayland)  | Tested. This is the daily driver, including the docked panel.                                                                                                        |
 | Other Wayland compositors           | The docked panel needs `wlr-layer-shell`. sway, river and niri should work and are untested. GNOME has no layer-shell, so there is no docked panel; the rest works. |
@@ -20,11 +20,11 @@ This page separates what has been run from what is only expected to work. A gues
 
 ### Window manager keys
 
-Hyprland, as configured by HyDE's scrolling layout, takes `ctrl+alt` plus `a`, `s`, `f`, `c`, `x`, `p`, `w`, `m`, the arrow keys, `=` and `-`. kittymux avoids those chords, and a unit test pins the list. `kittymux doctor` checks your live Hyprland binds. Hyprland sees a global chord before kitty does, so a chord it owns never reaches kitty. See [Your own shortcuts](/docs/users/your-own-shortcuts).
+Hyprland, as configured by HyDE's scrolling layout, takes `ctrl+alt` plus `a`, `s`, `f`, `c`, `x`, `p`, `w`, `m`, the arrow keys, `=` and `-`. kirX avoids those chords, and a unit test pins the list. `kittymux doctor` checks your live Hyprland binds. Hyprland sees a global chord before kitty does, so a chord it owns never reaches kitty. See [Your own shortcuts](/docs/users/your-own-shortcuts).
 
 ## What kitty does and does not send
 
-These were measured on kitty 0.49.2, and they shape what kittymux can offer.
+These were measured on kitty 0.49.2, and they shape what kirX can offer.
 
 | Question                                                  | Answer                                                                                                                                                  |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -53,7 +53,7 @@ To add or check an agent, see [Contribute](/docs/developer/contribute#add-an-age
 
 ## Things that depend on your environment
 
-- **Remote control socket.** The pickers and the CLI need `allow_remote_control` and `listen_on`. kittymux only talks to sockets you own. See [Install and update](/docs/users/install-and-update#recommended-remote-control-settings).
+- **Remote control socket.** The pickers and the CLI need `allow_remote_control` and `listen_on`. kirX only talks to sockets you own. See [Install and update](/docs/users/install-and-update#recommended-remote-control-settings).
 - **Fonts.** Brand logos live in a bundled icon font. kitty loads fonts only at start, so restart once after the first install.
 - **Notification daemons.** Tested with dunst on Hyprland. Mako, swaync, KDE and GNOME are untested. The Jump to it action needs a daemon with action support.
 - **The Quickshell sample.** It follows the documented inbox contract and is untested, because Quickshell is not installed on the author's machine.

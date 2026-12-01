@@ -2,6 +2,7 @@
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
 @import './tokens.css';
+@import './stage.css';
 
 /* Three faces, latin subset only (the site is English; anything else falls through to the system font), straight from @fontsource-variable:
    Bricolage Grotesque for headings (a soft, slightly quirky grotesque that rhymes with the mascot), Geist for text and interface (built for small sizes),
@@ -206,3 +207,12 @@ figure.shiki :focus-visible { outline-color: var(--code-fg); outline-offset: -2p
   from { transform: scaleX(0.06); }
   to { transform: scaleX(0.92); }
 }
+
+/* Docs chrome, in the product's own language: the page you are on is the sidebar's selected row (a pink ring and a faint pink fill, as the
+   panel draws the selected tab), and the page title uses the display face like the front page. */
+#nd-sidebar a[data-active='true'] {
+  background: color-mix(in oklch, var(--pink) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--pink) 45%, transparent);
+  color: var(--link);              /* no weight change: a bolder title can wrap to a second line when the router marks it, and that moves the list (bun run cls) */
+}
+#nd-page h1 { font-family: var(--font-display); letter-spacing: -0.03em; font-weight: 720; }

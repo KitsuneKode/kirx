@@ -3,7 +3,7 @@ title: Notifications and inbox
 description: "What reaches you and when: one desktop notification per event, a bell that never moves your focus, an inbox for everything, and switches to quiet it."
 ---
 
-kittymux tells you about an agent only when you are not looking at it. Focusing the agent clears the cue.
+kirX tells you about an agent only when you are not looking at it. Focusing the agent clears the cue.
 
 ## Cues when you are elsewhere
 
@@ -17,18 +17,18 @@ kittymux tells you about an agent only when you are not looking at it. Focusing 
 | Window manager urgency               | An agent starts waiting or hits its limit. This is kitty's own bell path.                     | `touch ~/.local/state/kittymux/bell-off`, or `KITTYMUX_BELL=0`. |
 | `ctrl+alt+y`                         | Jumps to the next agent that needs you, longest-waiting first.                                | Not switchable.                                                |
 
-A window seen for the first time never notifies, so restarting kittymux does not replay old completions.
+A window seen for the first time never notifies, so restarting kirX does not replay old completions.
 
 ## Who sends what
 
-| Source                                                       | Shown by kittymux?                                                                          |
+| Source                                                       | Shown by kirX?                                                                          |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
-| kittymux: needs you, hit a limit, finished                   | Yes. This is the one notification per event.                                                |
+| kirX: needs you, hit a limit, finished                   | Yes. This is the one notification per event.                                                |
 | The agent itself, through an OSC 9, 99 or 777 escape         | Dropped from the desktop by a `filter_notification` rule in `kittymux.conf`, but recorded in the inbox. |
 | kitty's own, such as command finished or config reload       | Untouched.                                                                                  |
 | Any other program in a terminal                              | Untouched, unless its title starts with an agent name.                                      |
 
-Before kittymux filtered anything, an event could notify twice: once from the agent through kitty and once from kittymux. Now each event notifies once. Delete the `filter_notification` line in `kittymux.conf` to let the agents' own notifications through again, and expect doubles.
+Before kirX filtered anything, an event could notify twice: once from the agent through kitty and once from kirX. Now each event notifies once. Delete the `filter_notification` line in `kittymux.conf` to let the agents' own notifications through again, and expect doubles.
 
 Every notification wears its agent's own mark, with the kitty icon as the fallback. Notifications are rate limited: one per window every 10 seconds and five in total every 10 seconds. The sixth inside 10 seconds is not shown, though the bar still shows the state.
 
@@ -40,13 +40,13 @@ Notifications carry a **Jump to it** action. It focuses that window through kitt
 
 A bell in an unfocused window makes kitty ask the window manager for attention. Some compositors answer by focusing that window and switching workspace, for example Hyprland with `misc:focus_on_activate` on. Then every bell becomes a forced focus change.
 
-kittymux reads that option when kitty loads its configuration. When the compositor would do this, it turns the bell request off and does not ring its own bell. `kittymux doctor` says so, and `kittymux explain` records each skipped bell. The only things that move focus are things you do: a click, `kittymux inbox jump`, `ctrl+alt+y` or a notification's Jump to it action.
+kirX reads that option when kitty loads its configuration. When the compositor would do this, it turns the bell request off and does not ring its own bell. `kittymux doctor` says so, and `kittymux explain` records each skipped bell. The only things that move focus are things you do: a click, `kittymux inbox jump`, `ctrl+alt+y` or a notification's Jump to it action.
 
 To keep attention requests on anyway, `touch ~/.local/state/kittymux/attention-on`. Other compositors are not inspected. If a bell steals focus on sway, KDE or GNOME, set `window_alert_on_bell no` in your `kitty.conf`.
 
 ### When a plain terminal is waiting for you
 
-Agents are not the only thing that stops and waits. `sudo pacman -Syu` sits at a password prompt, `ssh` asks for a passphrase, `paru` asks `Proceed with installation? [Y/n]`. If you are in another tab, nothing says so. kittymux treats these like an agent that needs you: one notification with **Jump to it**, and one event in the inbox.
+Agents are not the only thing that stops and waits. `sudo pacman -Syu` sits at a password prompt, `ssh` asks for a passphrase, `paru` asks `Proceed with installation? [Y/n]`. If you are in another tab, nothing says so. kirX treats these like an agent that needs you: one notification with **Jump to it**, and one event in the inbox.
 
 It needs two kinds of evidence. The prompt must be the last line on the screen, where a prompt waits. And it must be either wording only that tool prints, such as `[sudo] password for you:`, or printed while that tool leads the terminal, such as `pacman` or `ssh`. The same words in scrollback, in a file you are reading or in an agent's reply are not a prompt.
 
@@ -185,7 +185,7 @@ It is empty when nothing is unread, shows `â—† N` when N agents need you and `âœ
 ## Known limits
 
 - **The filter works on titles.** kitty's `filter_notification` cannot see which window sent a notification, so a program that titles its own notification "Claude" or "Codex" is dropped too.
-- **Events the screen scanner cannot see are lost.** If an agent notifies about something kittymux cannot detect, nobody shows it. Remove the `filter_notification` line to get the agents' own notifications back.
+- **Events the screen scanner cannot see are lost.** If an agent notifies about something kirX cannot detect, nobody shows it. Remove the `filter_notification` line to get the agents' own notifications back.
 - **Notification text is screen text.** Private mode is opt-in.
 - **Daemons differ.** Tested with dunst on Hyprland. Mako, swaync, KDE and GNOME are untested.
 - **The jump action uses kitty's socket.** If it lives in world-writable `/tmp`, other local users could squat the name. `kittymux doctor` warns about this.

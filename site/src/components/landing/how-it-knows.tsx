@@ -6,7 +6,7 @@ export function HowItKnows() {
       <div className="mx-auto w-full max-w-[1280px] px-5 md:px-8">
         <h2 id="how" className="t-h2 max-w-[20ch]">How it knows, and why you can trust it</h2>
         <p className="t-lead mt-4 max-w-[58ch] text-mute">
-          kittymux reads the bottom of each agent’s screen twice a second and combines it with the agent’s own hooks. A state needs <strong className="font-semibold text-ink">evidence</strong>. A quiet screen is never “waiting”, and an interrupted turn is never “finished”.
+          kirX reads the bottom of each agent’s screen twice a second and combines it with the agent’s own hooks. A state needs <strong className="font-semibold text-ink">evidence</strong>. A quiet screen is never “waiting”, and an interrupted turn is never “finished”.
         </p>
         <div tabIndex={0} className="tactile mt-10 overflow-x-auto rounded-xl">
           <table className="w-full min-w-[34rem] border-collapse text-start">

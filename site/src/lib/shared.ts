@@ -1,6 +1,6 @@
 import { createGetUrl } from 'fumadocs-core/source';
 
-export const appName = 'kittymux';
+export const appName = 'kirX';
 export const docsRoute = '/docs';
 
 export const gitConfig = {

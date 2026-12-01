@@ -1,6 +1,6 @@
 ---
 title: Agent status
-description: The six states an agent can be in, how kittymux decides each from the screen and hooks, why a quiet screen never means waiting, and how to ask why.
+description: The six states an agent can be in, how kirX decides each from the screen and hooks, why a quiet screen never means waiting, and how to ask why.
 ---
 
 Every tab with an agent in it shows exactly one state. The tab bar, the deck, the docked panel and the `ctrl+alt+y` jump all show the same one, because they read one shared answer.
@@ -23,7 +23,7 @@ When more than one applies, the order is limited, then waiting, then error, then
 
 ## How it knows
 
-Twice a second, and every two seconds when no agent is running, kittymux reads the bottom of each agent pane's screen. It looks for the markers real agents print, such as `esc to interrupt`, `Do you want to proceed?` and `usage limit reached`, and combines them with hook status when you have hooks.
+Twice a second, and every two seconds when no agent is running, kirX reads the bottom of each agent pane's screen. It looks for the markers real agents print, such as `esc to interrupt`, `Do you want to proceed?` and `usage limit reached`, and combines them with hook status when you have hooks.
 
 **A state needs positive evidence. Silence is never "waiting".** A quiet title is not read as waiting. An agent you interrupted does not spin forever. A "waiting for your input" idle notice is not a request.
 
@@ -31,7 +31,7 @@ Claude, Codex, Devin, Gemini, Cursor, OpenCode, Amp, Antigravity and Factory `dr
 
 ### Status the agent reports itself (OSC 7501)
 
-Claude Code, Pi and Crush report what they are doing with the Program Status Protocol (OSC 7501): working, blocked on a permission or a question, done, error. kitty 0.50 reads it itself, and kittymux takes the report from kitty for every agent in every window, however it was started. On kitty 0.49, which drops it, kittymux can run agents it starts behind a small relay, `mux-pty`, that passes every byte through unchanged and hands the report to the scanner. A reported status is the strongest evidence there is: "blocked" shows as waiting with the agent's own question, "done" counts as the agent's word, and "error" is its own state (`✕`, the alert colour) with the message kept. A quiet screen does not turn that error into a finished run, and a screen that still looks busy does not hide it. A permission prompt or a usage limit still comes first. The screen markers above remain the fallback for agents that don't report.
+Claude Code, Pi and Crush report what they are doing with the Program Status Protocol (OSC 7501): working, blocked on a permission or a question, done, error. kitty 0.50 reads it itself, and kirX takes the report from kitty for every agent in every window, however it was started. On kitty 0.49, which drops it, kirX can run agents it starts behind a small relay, `mux-pty`, that passes every byte through unchanged and hands the report to the scanner. A reported status is the strongest evidence there is: "blocked" shows as waiting with the agent's own question, "done" counts as the agent's word, and "error" is its own state (`✕`, the alert colour) with the message kept. A quiet screen does not turn that error into a finished run, and a screen that still looks busy does not hide it. A permission prompt or a usage limit still comes first. The screen markers above remain the fallback for agents that don't report.
 
 It is off by default. Turn it on with `kittymux settings` (the **Agent status relay** switch, in Opt-in) or the panel's Settings view; agents you spawn or fan out after that run behind the relay. Agents you start by hand can use it too: `mux-pty -- claude`.
 
@@ -45,7 +45,7 @@ A false "finished" is worse than none, so the rules are strict.
 - **One limit, one notification.** An agent that you retry prints the same limit message again, and the tab flips between working and limited. That is one episode: it is announced once, not once per retry.
 - **A busy line above an idle prompt is old output.** Devin shows "Ask Devin to build features" only when it is idle. A line such as `Working (1s • esc to interrupt)` printed above it, for example a pasted log, does not make the tab work.
 - **Prose is not a prompt.** Text like `(y/n)` or "usage limit reached" inside the agent's own reply, above a live spinner, is ignored. A real dialog, which has `esc to cancel` chrome, still wins.
-- **A completion has to settle and be known.** It counts only after the pane stays finished for five seconds, and it notifies only when kittymux saw it work for at least 15 seconds.
+- **A completion has to settle and be known.** It counts only after the pane stays finished for five seconds, and it notifies only when kirX saw it work for at least 15 seconds.
 
 ## Hooks
 
@@ -71,9 +71,9 @@ The Claude Code events are `UserPromptSubmit` and `PostToolUse` for working, `No
 }
 ```
 
-`mux-status` takes `working`, `waiting`, `done` or `idle`. For another agent, call it from whatever hook or notify command that agent offers. It writes a window variable that kittymux reads, works over ssh without a socket, and never blocks or fails the agent. The waiting message comes from `--msg`, from the hook's JSON on standard input, or from a JSON last argument.
+`mux-status` takes `working`, `waiting`, `done` or `idle`. For another agent, call it from whatever hook or notify command that agent offers. It writes a window variable that kirX reads, works over ssh without a socket, and never blocks or fails the agent. The waiting message comes from `--msg`, from the hook's JSON on standard input, or from a JSON last argument.
 
-Inside tmux the escape needs passthrough. kittymux then falls back to kitty's remote control, which needs `listen_on`.
+Inside tmux the escape needs passthrough. kirX then falls back to kitty's remote control, which needs `listen_on`.
 
 ## Ask why
 

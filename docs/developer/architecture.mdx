@@ -1,6 +1,6 @@
 ---
 title: Architecture
-description: "How kittymux is built: pure modules, in-kitty pieces, kittens and scripts, the invariants that keep agent state honest, and the kitty behaviour it depends on."
+description: "How kirX is built: pure modules, in-kitty pieces, kittens and scripts, the invariants that keep agent state honest, and the kitty behaviour it depends on."
 ---
 
 This page is the short version of `AGENTS.md`. When the two differ, `AGENTS.md` and the code win.
@@ -36,7 +36,7 @@ Rules that keep it honest:
 
 ## Rules that touch the user
 
-- **Never move the user's focus unasked.** Only a click, `inbox jump`, `ctrl+alt+y` or a notification action may do it. A bell can become a focus change on some compositors, so kittymux turns the request off there.
+- **Never move the user's focus unasked.** Only a click, `inbox jump`, `ctrl+alt+y` or a notification action may do it. A bell can become a focus change on some compositors, so kirX turns the request off there.
 - **Options that exist only in newer kitty never go in `kittymux.conf`.** They are emitted by `kittymux_layout.gated_conf`, keyed on the version of the kitty process asking.
 - **No hardcoded palette.** Theme tokens derive from kitty's live colours.
 - **A glyph added to the icon font reaches a running kitty only after a restart.** Draw a new glyph only when the kitty started after the installed font.
@@ -50,7 +50,7 @@ Rules that keep it honest:
 - **Redraw takes three calls.** `tm.update_tab_bar_data()`, `tm.mark_tab_bar_dirty()`, then `mark_os_window_dirty(id)` and `wakeup_main_loop()`. Without the last two, kitty does not render until the cursor blinks. Use `kittymux_scan.refresh_bar`.
 - **The bar is redrawn tab by tab, about ten times a second while an agent works.** Shared lookups are memoised per pass. Do not add a per-tab file read or subprocess to the draw path.
 - **kitty sends the tab bar no idle mouse motion, and shows a hand over it.** That is why the peek card is a right-click, and why the native resize arrow exists only in tabs with split panes.
-- **Tab clicks.** A press only arms a drag. The tab activates on release, and only if the press and release were under 5 pixels apart. Real mice wobble, so kittymux activates the tab under a rule that matches the drag threshold. Smoke tests must click with wobble.
+- **Tab clicks.** A press only arms a drag. The tab activates on release, and only if the press and release were under 5 pixels apart. Real mice wobble, so kirX activates the tab under a rule that matches the drag threshold. Smoke tests must click with wobble.
 - **Moving windows.** `detach-window --target-tab` for each window splits the same pane again and again. `kittymux_join` plans placement and `join-kit.py` uses `Tab.detach_window` and `Tab.attach_windows(next_to=, horizontal=, after=)`, the calls kitty's own drag and drop uses. It then pushes the first pane to the tab's edge so the block takes a whole side.
 - **kitty 0.49.2 reorders dragged tabs by insertion.** The 0.49.1 drag patches stand down there. Never touch `TabBeingDropped` without checking its fields.
 

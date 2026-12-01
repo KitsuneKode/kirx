@@ -28,7 +28,7 @@ From the keyboard, press `ctrl+alt+shift+o` and then a letter:
 | `a`    | agy       |
 | `g`    | grok      |
 
-Hold `shift` with the letter to open a split on the right instead of a new tab. Any other key cancels, and so does three seconds of silence. For an agent in its own git worktree, press `ctrl+alt+shift+g` and name a branch. kittymux creates `.worktrees/<branch>`, opens a tab and starts the agent there.
+Hold `shift` with the letter to open a split on the right instead of a new tab. Any other key cancels, and so does three seconds of silence. For an agent in its own git worktree, press `ctrl+alt+shift+g` and name a branch. kirX creates `.worktrees/<branch>`, opens a tab and starts the agent there.
 
 ## Find an agent with pick
 
@@ -59,7 +59,7 @@ Press `ctrl+alt+v` inside kitty. To reach any agent from anywhere on the desktop
 bind = SUPER, A, exec, kittymux pick --menu rofi
 ```
 
-The focused kitty is decided before the menu opens, because a menu takes the keyboard focus. So "new claude" starts in the directory you were just in. The rofi menu wears kittymux: the mascot, a search bar, each agent's icon and an accent rail on the selected row. Every colour is read from your live kitty theme when it opens. `--no-theme`, or `KITTYMUX_ROFI_THEME=user`, leaves your own rofi theme in charge. It needs rofi 2.x.
+The focused kitty is decided before the menu opens, because a menu takes the keyboard focus. So "new claude" starts in the directory you were just in. The rofi menu wears kirX: the mascot, a search bar, each agent's icon and an accent rail on the selected row. Every colour is read from your live kitty theme when it opens. `--no-theme`, or `KITTYMUX_ROFI_THEME=user`, leaves your own rofi theme in charge. It needs rofi 2.x.
 
 ### Pin and settle
 
@@ -110,7 +110,7 @@ Press `ctrl+alt+shift+u`, or run `kittymux reopen`. It reopens the agent convers
 
 ## See what an agent changed
 
-When an agent's run starts, kittymux remembers the state of the repository around that window. When the run ends or needs you, it compares again and reports, for example, `7 files +142 −30`, with the biggest files.
+When an agent's run starts, kirX remembers the state of the repository around that window. When the run ends or needs you, it compares again and reports, for example, `7 files +142 −30`, with the biggest files.
 
 ```sh
 kittymux changes                 # this window: files and lines changed since its run started
@@ -124,7 +124,7 @@ The summary also shows on a finished tab in the bar and on that agent's row in `
 - **Only the agent's work counts.** The baseline is taken when the run starts, so a file that was already dirty is not counted. Ignored files are not counted. New untracked files are.
 - **Your repository is never written to.** The snapshot uses a temporary index and a private object directory under `~/.local/state/kittymux/changes-objects/`, with your repository's objects read as alternates. There are no new objects in `.git`, no index change, no refs and no locks.
 - **Git runs carefully.** It runs with no terminal, with the file-system monitor and external diff programs off, a 25 second timeout and low priority, in a detached helper and never on kitty's main thread. A repository git itself distrusts (`safe.directory`) is skipped.
-- **Limits.** The baseline is taken on the next scanner tick, up to two seconds after the run starts. If kittymux was not watching when the run began, the summary compares with `HEAD` and says so. A directory that is not a git repository shows nothing. On a very large repository, the cost is one `git add -A` at each run start and end.
+- **Limits.** The baseline is taken on the next scanner tick, up to two seconds after the run starts. If kirX was not watching when the run began, the summary compares with `HEAD` and says so. A directory that is not a git repository shows nothing. On a very large repository, the cost is one `git add -A` at each run start and end.
 
 Switch it off with `KITTYMUX_CHANGES=0` or `touch ~/.local/state/kittymux/changes-off`.
 

@@ -30,9 +30,9 @@ function Facts() {
 export function Support() {
   return (
     <section id="support" aria-labelledby="support-title" className="mx-auto w-full max-w-[1280px] px-5 py-16 md:px-8 lg:py-24">
-      <h2 id="support-title" className="t-h2 max-w-[18ch]">Keep kittymux going</h2>
+      <h2 id="support-title" className="t-h2 max-w-[18ch]">Keep kirX going</h2>
       <p className="t-lead mt-4 max-w-[54ch] text-mute">
-        kittymux is free and MIT-licensed, built and tested on one person’s daily setup. Every star, sponsor and bug report decides what gets fixed next.
+        kirX is free and MIT-licensed, built and tested on one person’s daily setup. Every star, sponsor and bug report decides what gets fixed next.
       </p>
       <Facts />
       <ul className="mt-10 grid gap-10 md:grid-cols-3 md:gap-8">

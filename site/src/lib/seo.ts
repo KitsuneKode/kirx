@@ -1,9 +1,12 @@
 import { gitConfig } from './shared'
 
-export const SITE_NAME = 'kittymux'
+export const SITE_NAME = 'kirX'
+/** The old name, still the repository's and the command's: search engines and people who knew it should find the same thing. */
+export const FORMER_NAME = 'kittymux'
+export const KEYWORDS = ['kitty terminal multiplexer', 'tmux alternative for Linux', 'Rex terminal Linux', 'AI coding agents terminal', 'zellij alternative', 'Claude Code terminal', 'kitty sidebar']
 export const REPO_URL = `https://github.com/${gitConfig.user}/${gitConfig.repo}`
 /** Social preview, 1200x630 (scripts/og.mjs draws it from the site's own screenshots). */
-export const OG_IMAGE = { path: '/og.png', width: 1200, height: 630, alt: 'kittymux: a pink and cream kitten beside the name and the line agent-aware workspace for kitty, above a row of agent icons.' }
+export const OG_IMAGE = { path: '/og.png', width: 1200, height: 630, alt: 'kirX, formerly kittymux: a pink and cream kitten beside the name and the line the agent-aware terminal workspace for Linux, over a kirX sidebar and command palette.' }
 
 /**
  * The public address of the site, from VITE_SITE_URL at build time (for example https://example.org). Unset means "not deployed yet": the pages then carry no canonical URL,
@@ -59,9 +62,17 @@ export function softwareLd(base: string = siteUrl()) {
     '@context': 'https://schema.org',
     '@type': 'SoftwareApplication',
     name: SITE_NAME,
-    description: 'A configuration pack that turns the kitty terminal into a multiplexer for AI coding agents: tabs, panes, session restore and a tab bar that shows which agent is working, waiting or done.',
+    alternateName: FORMER_NAME,
+    description: 'An agent-aware terminal workspace for Linux, built on kitty: a sidebar that shows which AI coding agent is working, waiting or done, a command palette, Rex-style panes, named sessions with restore, usage cards and notifications. A tmux and zellij alternative for the terminal in front of you.',
     applicationCategory: 'DeveloperApplication',
+    applicationSubCategory: 'Terminal multiplexer',
     operatingSystem: 'Linux',
+    keywords: KEYWORDS.join(', '),
+    softwareRequirements: 'kitty 0.48 or newer, python3, jq, fzf, git',
+    downloadUrl: REPO_URL,
+    installUrl: REPO_URL + '#install-in-30-seconds',
+    featureList: ['Agent-aware sidebar with working, needs-you, limited and done states', 'Command palette', 'Rex-style panes with headers and split focus', 'Sessions with generated names, save and restore', 'Usage and Settings cards', 'Desktop notifications and an inbox that never move focus'],
+    author: { '@type': 'Person', name: 'KitsuneKode', url: 'https://github.com/KitsuneKode' },
     license: 'https://opensource.org/license/mit',
     isAccessibleForFree: true,
     offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },

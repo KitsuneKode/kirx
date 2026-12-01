@@ -5,8 +5,8 @@ symptoms:
     question: Why does a shortcut do nothing?
     anchor: a shortcut does nothing
   - id: command-not-found
-    question: Why does the shell say kittymux is not found?
-    anchor: kittymux is not found
+    question: Why does the shell say kirx is not found?
+    anchor: kirx is not found
   - id: bar-looks-old
     question: Why does the tab bar look old after an upgrade?
     anchor: the bar looks old after an upgrade

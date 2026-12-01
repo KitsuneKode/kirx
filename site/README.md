@@ -1,4 +1,4 @@
-# kittymux documentation site
+# kirX documentation site (formerly kittymux)
 
 TanStack Start + Fumadocs + Tailwind v4 + shadcn (Base UI), prerendered to static HTML. Live at **https://kittymux.kitsunekode.in** (Vercel project `kittymux`, team `kitsunekode`, connected to this repository).
 
@@ -31,17 +31,17 @@ The built site is in `.vercel/output/static` (named in `BUILD_DIR`).
 
 ## Look
 
-Tokens are in `src/styles/tokens.css` (cream, red, ink; a dark theme that is not an inversion); `src/lib/contrast.test.ts` asserts every text pair of both themes is at least 4.5:1. Theme: System by default, Light and Dark. One easing everywhere (`cubic-bezier(0.23, 1, 0.32, 1)`), press scale 0.96, all motion off under `prefers-reduced-motion`.
+Tokens are in `src/styles/tokens.css` (cool paper, ink, the mascot's slate blue and pink; a dark theme that is not an inversion; a night stage for the hero that is dark in both themes, with the product's state colours); `src/lib/contrast.test.ts` asserts every text pair of both themes is at least 4.5:1. Theme: System by default, Light and Dark. One easing everywhere (`cubic-bezier(0.23, 1, 0.32, 1)`), press scale 0.96, all motion off under `prefers-reduced-motion`.
 
 ## Measured (2026-10-08)
 
 axe: no violations on 8 pages in both themes (two Fumadocs-owned rules are filtered by place, see `scripts/axe.mjs`); no horizontal overflow at 320, 390, 768 or 1440 px; search finds a page from the docs and from the landing page's own field; a click on a docs link changes the page on a host with no server. Lighthouse (gzip, local server): accessibility, best practices and SEO 100 on `/` and a docs page; performance on `/` is 100 with the desktop preset and **87** with the default mobile throttling (simulated slow 4G, 4x CPU; LCP 3.3 s); a docs page 99 and 84.
 
-JavaScript on a first visit: **150 KB gzip on the landing page** (React 19 and TanStack Start's router are most of it; `bun scripts/chunks.mjs "$(cat BUILD_DIR)" /` lists every script) and 363 KB on a docs page. The first plan's 120 KB target for the landing page was **not** met; it was 504 KB before the Fumadocs provider moved to the docs routes and a two-icon set replaced Lucide's whole set. The rest is the framework: going lower means not hydrating the landing page at all.
+JavaScript on a first visit: **150 KB gzip on the landing page** (169.5 KB after the kirX redesign of 2026-12-01, which added the drawn hero workspace, the bento and the comparison) (React 19 and TanStack Start's router are most of it; `bun scripts/chunks.mjs "$(cat BUILD_DIR)" /` lists every script) and 363 KB on a docs page. The first plan's 120 KB target for the landing page was **not** met; it was 504 KB before the Fumadocs provider moved to the docs routes and a two-icon set replaced Lucide's whole set. The rest is the framework: going lower means not hydrating the landing page at all.
 
 ## Search engines and link previews
 
-Each page carries a title (at most 60 characters), a description (70 to 160), Open Graph and Twitter tags, and a `/og.png` preview. The preview card, the favicons and the mascot cutout are all derived from the one master image by `python3 tools/build-site-brand.py` (the brand's own social card, cropped; never edit the PNGs). The landing page also has `SoftwareApplication` and `FAQPage` structured data; docs pages have `BreadcrumbList`. `scripts/check-site.mjs` fails the build if a title or description is shared, too long, or missing, if the structured data is not JSON, or if a page asks not to be indexed.
+Each page carries a title (at most 60 characters), a description (70 to 160), Open Graph and Twitter tags, and a `/og.png` preview. The favicons and the mascot cutout are derived from the one master image by `python3 tools/build-site-brand.py`; the preview card is drawn by `bun scripts/og.mjs` (the site's fonts, the night field, a sidebar card and the mascot; never edit the PNGs). The landing page's title and description carry the search terms people use for it (kitty terminal multiplexer, tmux alternative for Linux, Rex on Linux, AI coding agents), and its `SoftwareApplication` data names the old name as `alternateName`. The landing page also has `SoftwareApplication` and `FAQPage` structured data; docs pages have `BreadcrumbList`. `scripts/check-site.mjs` fails the build if a title or description is shared, too long, or missing, if the structured data is not JSON, or if a page asks not to be indexed.
 
 The **public address is a build-time setting**: `VITE_SITE_URL=https://kittymux.kitsunekode.in bun run build`. With it, every page gets a canonical URL and an absolute `og:image`, and the build writes `sitemap.xml` and a `robots.txt` that points to it. Without it the pages carry no canonical URL and there is no sitemap, on purpose: an address that was made up would be trusted by search engines. `llms.txt` and `llms-full.txt` are also published, and every docs page has a Markdown twin at `/docs/<page>.md`.
 
@@ -91,4 +91,4 @@ The mascot (`assets/brand/mascot.png`) is the brand: the logo tile in every head
 
 ## What the front page deliberately does not do
 
-No numbered section labels, no row of three identical cards, no em dashes, no decorative dots, and no more than two sections in a row with the same text-and-image split. The agent row is logos only. Sections use different shapes on purpose: a split, a logo row, two unequal columns over a wide band, a list of commands, three key groups, a list of links, plain prose, native `<details>`. A new section should not repeat the shape above it.
+No numbered section labels, no row of three identical cards, no em dashes, no decorative dots. The night band (`src/styles/stage.css`) is the one bold thing: a product shot drawn in HTML (`src/components/landing/workspace.tsx`, after the real pixel panel and the `rex` preset), a fixed glow and a dot grid that stand in for the bar's shader, one slow drift of the glow and nothing else moving except the working spinner, all of it still under reduced motion. Below it the sections change shape on purpose: a logo row, a bento of tiles of different sizes (real screenshots from the rigs where the product can be photographed), a comparison table with the gaps as sentences beside it, a list of commands, three key groups, a list of links, native `<details>`, and the night band again to close. Every faux screen is `role="img"` with one label; nothing in it is focusable.
