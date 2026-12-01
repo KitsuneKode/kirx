@@ -250,3 +250,16 @@ class NoInlineChecksTests(unittest.TestCase):
                     if len(node.value) > 3:                         # `-on` style one-word names would match prose; real file and variable names are longer
                         found.append(f"{rel}:{node.lineno} {node.value!r} ({needles[node.value]})")
         self.assertEqual(found, [], "ask kittymux_switches instead of naming the file or the variable here")
+
+
+
+class RexPresetTests(unittest.TestCase):
+    """One command for the look in the screenshots (Devin's first-install review: a new user could not tell which switches)."""
+
+    def test_rex_is_pixel_plus_the_card_and_the_trail(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            on = S.apply_preset(d, "rex")
+            for name in ("pxbar", "deckpx", "pxcard", "trail"):
+                self.assertIn(name, on)
+                self.assertTrue(S.enabled(name, d), name)

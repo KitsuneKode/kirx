@@ -33,7 +33,7 @@
   kittymux features    pick which optional pieces of the bar you want — the project/branch line under each tab, a colour per project, emphasis on look-alike tabs:
                          features [list] | on NAME | off NAME | preset minimal|default|full     (kittymux features -h)
   kittymux settings    every on/off setting in one list (bar, notifications, safety, opt-in), what each does and why it is on or off:
-                         settings [list] | on NAME [--yes] | off NAME | preset minimal|default|full|pixel | reset NAME|GROUP|all | apply | open     (the panel's Settings view is the same list: press s)
+                         settings [list] | on NAME [--yes] | off NAME | preset minimal|default|full|pixel|rex | reset NAME|GROUP|all | apply | open     (the panel's Settings view is the same list: press s)
   kittymux skill       install or print the kittymux agent skill for Claude Code, Codex, and OpenCode: skill [--print|--install|--remove]
   kittymux tabs        list every live tab across running kitties from tabs.json (safe for agents and scripts): tabs [--json]
   kittymux target      name one pane (kid:…, kitty:<pid>:<window>, a window number, or a title). Two matches exit 3 and name both.
@@ -2548,7 +2548,7 @@ def settings_cmd(argv: list[str]) -> int:
     SW = kittymux_switches
     sdir = SW.state_dir()
     cmd = argv[0] if argv else "list"
-    usage = "usage: kittymux settings [list] | on NAME [NAME ...] [--yes] | off NAME [NAME ...] | toggle NAME [NAME ...] | preset minimal|default|full|pixel | reset NAME|GROUP|all | apply | open"
+    usage = "usage: kittymux settings [list] | on NAME [NAME ...] [--yes] | off NAME [NAME ...] | toggle NAME [NAME ...] | preset minimal|default|full|pixel|rex | reset NAME|GROUP|all | apply | open"
     if cmd in ("-h", "--help", "help"):
         print(usage)
         return 0
@@ -2561,10 +2561,13 @@ def settings_cmd(argv: list[str]) -> int:
                     src = {"env": c("33", f"env {what}"), "flag": c("2", "file"), "default": c("2", "")}[where]
                     note = c("2", "  (planned: not built yet)") if sw.status == SW.PLANNED else ""
                     print(f"  {sw.id:<15} {'on ' if on else 'off'}  {src:<28} {sw.label}: {sw.help}{note}")
-            print(c("2", "\n  change one: kittymux settings on|off NAME · presets: kittymux settings preset minimal|default|full|pixel · reset: kittymux settings reset NAME|GROUP|all"))
+            print(c("2", "\n  change one: kittymux settings on|off NAME · presets: kittymux settings preset minimal|default|full|pixel|rex · reset: kittymux settings reset NAME|GROUP|all"))
             return 0
         if cmd == "preset" and len(argv) == 2:
             enabled = SW.apply_preset(sdir, argv[1])
+            if argv[1] == "rex" and kittymux_layout.have_slangc():      # split focus, Rex's fade of the panes you are not in
+                open(os.path.join(sdir, kittymux_layout.DIM_FLAG), "a").close()
+                enabled = enabled + ["split focus"]
             print(f"{OK} preset {argv[1]}: " + ", ".join(enabled))
             print(c("2", f"  {_reloaded(_nudge_bars())}"))
             return 0

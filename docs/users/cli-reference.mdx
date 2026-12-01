@@ -202,13 +202,13 @@ kittymux settings [list]
 kittymux settings on NAME [--yes]
 kittymux settings off NAME
 kittymux settings toggle NAME [--yes]
-kittymux settings preset minimal|default|full|pixel
+kittymux settings preset minimal|default|full|pixel|rex
 kittymux settings reset NAME|GROUP|all
 kittymux settings apply
 kittymux settings open
 ```
 
-A setting that changes what leaves your machine, what moves your focus or whether agents resume without asking (`usage-live`, `attention`, `resume-auto`) needs `--yes` to turn on, and the command prints what it will do first. Turning any setting off never asks. `preset pixel` enables the pixel tab bar (`pxbar`), graphical panel (`deckpx`), attention ring, and busy close guard in one command. `toggle` flips a setting (the command palette's look actions use it). `apply` reloads the running kittymux kitties once; the other commands do it for you. `open` shows the Settings view in a running panel.
+A setting that changes what leaves your machine, what moves your focus or whether agents resume without asking (`usage-live`, `attention`, `resume-auto`) needs `--yes` to turn on, and the command prints what it will do first. Turning any setting off never asks. `preset pixel` enables the pixel tab bar (`pxbar`), graphical panel (`deckpx`), attention ring, and busy close guard in one command. `preset rex` is the look in the screenshots: everything `pixel` turns on, plus the terminal card beside the rail (`pxcard`), the cursor trail and, when `shader-slang` is installed, split focus. `toggle` flips a setting (the command palette's look actions use it). `apply` reloads the running kittymux kitties once; the other commands do it for you. `open` shows the Settings view in a running panel.
 
 ## `kittymux skill`
 

@@ -193,7 +193,9 @@ PIXEL_PRESET = frozenset({
 
 
 def apply_preset(sdir: str, preset: str) -> list[str]:
-    """Apply a named preset (`minimal`, `default`, `full`, or `pixel`). Returns sorted ids turned on."""
+    """Apply a named preset (`minimal`, `default`, `full`, `pixel`, or `rex`). Returns sorted ids turned on. `rex` is the look
+    in the screenshots: the pixel preset, the terminal card beside the rail and the cursor trail (split focus is the CLI's part:
+    it needs the shader compiler)."""
     import kittymux_features as F
 
     if preset in F.PRESETS:
@@ -201,10 +203,15 @@ def apply_preset(sdir: str, preset: str) -> list[str]:
         set_switch(sdir, "pxbar", False)
         set_switch(sdir, "deckpx", False)
         return sorted(F.PRESETS[preset])
+    if preset == "rex":
+        on = apply_preset(sdir, "pixel")
+        for name in ("pxcard", "trail"):
+            set_switch(sdir, name, True)
+        return sorted(set(on) | {"pxbar", "deckpx", "pxcover", "ring", "closeguard", "pxcard", "trail"})
     if preset == "pixel":
         for name in F.FEATURES:
             set_switch(sdir, name, name in PIXEL_PRESET)
         for name in ("pxbar", "deckpx", "pxcover", "ring", "closeguard"):
             set_switch(sdir, name, True)
         return sorted(PIXEL_PRESET)
-    raise ValueError(f"unknown preset {preset!r} (known: minimal, default, full, pixel)")
+    raise ValueError(f"unknown preset {preset!r} (known: minimal, default, full, pixel, rex)")
