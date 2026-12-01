@@ -20,7 +20,7 @@ class LargestPaneTests(unittest.TestCase):
         windows = [
             win(1, columns=20, lines=10),
             win(2, columns=60, lines=30),
-            win(3, columns=80, lines=40, is_overlay=True),
+            win(3, columns=80, lines=40, user_vars={M.MODAL_VAR: "1"}),
             win(4, columns=99, lines=99, kind="dock"),
         ]
         self.assertEqual(M.largest_pane(windows), 2)
@@ -59,7 +59,7 @@ class OriginTests(unittest.TestCase):
         self.assertEqual(M.origin_window_id([], 9), 9)
 
     def test_origin_pane_skips_overlays_and_docks(self):
-        windows = [win(1, is_focused=True), win(2, is_overlay=True, is_focused=False)]
+        windows = [win(1, is_focused=True), win(2, user_vars={M.MODAL_VAR: "1"}, is_focused=False)]
         self.assertEqual(M.origin_pane_id(windows, 2), 1)
 
 
