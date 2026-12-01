@@ -75,13 +75,15 @@ class GatedConfDensityTests(unittest.TestCase):
                 # kitty's inactive_text_alpha fades a pane alone in its tab and every pane of an unfocused window: never emitted
                 self.assertNotIn("inactive_text_alpha", comf)
                 self.assertIn("custom_shaders " + L.PXBAR_PIPELINE, comf)
-                self.assertIn("window_padding_width 6 6 6 4", comf)
+                self.assertIn("window_padding_width 3 8 3 8", comf)          # the card: compact padding inside, margin outside
+                self.assertIn("window_margin_width 6 6 6 0", comf)
 
                 L.set_density("compact", d)
                 comp = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
                 self.assertNotIn("inactive_text_alpha", comp)
                 self.assertIn("custom_shaders " + L.PXBAR_COMPACT_PIPELINE, comp)
                 self.assertNotIn("window_padding_width", comp)
+                self.assertNotIn("window_margin_width", comp)                # compact: no card, no card gap
                 self.assertNotIn("single_window_padding_width", comp)
 
                 no_slang = L.gated_conf((0, 50, 0), d, slangc=False, **pads)

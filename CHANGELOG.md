@@ -4,6 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **The palette looks like Rex's.** A narrow panel; the letters you typed are lit in the title; the picked row is filled with the accent; shortcuts read as glyphs (`⌃⌥⇧J`); actions are plain text rows (no tiles); a ⊗ clears the search; the hints sit at the bottom right. It also lists three looks, as Rex lists its settings: the cursor trail, fading inactive panes, and comfortable/compact.
+
+- **The terminal card keeps its own spacing.** The gap around the card is kitty's window margin (no program can take it away: an nvim plugin that set its padding to 0 slid its first row under the card's edge), the padding inside it is compact (3 pt down, 8 pt across; a 25 pt theme padding inside the card read as dead space), and only the pane you are in keeps a border (the others take your background's colour). `pane-padding-mine` in the state folder keeps your own padding.
+
+- **Cursor trail** (`kittymux settings on trail`, or the palette): when the cursor jumps three or more cells a short trail follows it, kitty's own (0.37+), settled in a third of a second. Off by default; the trial turns it on. `kittymux settings toggle NAME` and `kittymux density toggle` are new.
+
 - **The command palette is a card, like Rex's.** It floats high over the pane you were in, only as tall as what it lists: the search on top, a rule, the groups with a blank line between them, and the keys in the card's bottom edge (the three-line preview and the bottom keycap row are gone). A click beside it closes it. Long folders after a tab's name are cut in the middle (`t3-f159fd72-…757bb0654`).
 
 - **Fixed: the bar named a tab after the overlay on it.** With Usage or the palette open, the row read `kittymux-usage` and wore a shell's mark; it keeps the pane under the overlay (its title, its agent, its state).

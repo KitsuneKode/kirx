@@ -241,7 +241,11 @@ class ValidateTests(unittest.TestCase):
         self.assertNotIn("ack", P.validate_action({"op": "jump", "pid": 1, "w": 2, "ack": "no spaces; allowed"}))
 
     def test_every_fixed_action_has_a_kittymux_argv_that_is_a_known_verb(self):
-        verbs = {"join", "peek", "panel", "pane-controls", "notify", "sessions"}
+        verbs = {"join", "peek", "panel", "pane-controls", "notify", "sessions", "settings", "dim", "density"}
+        # the look switches (Rex keeps every setting in its palette) may only flip a switch, never turn on one with a risk
+        self.assertEqual(P.ACTIONS["trail"][2], ["settings", "toggle", "trail"])
+        self.assertEqual(P.ACTIONS["splitfocus"][2], ["dim", "toggle"])
+        self.assertEqual(P.ACTIONS["density"][2], ["density", "toggle"])
         for key, (_title, _hint, argv) in P.ACTIONS.items():
             self.assertIn(argv[0], verbs, key)
             self.assertTrue(all(isinstance(a, str) and not a.startswith("-") or a == "--waiting" for a in argv), key)
@@ -276,8 +280,16 @@ class ViewTests(unittest.TestCase):
         v = P.view(self.items(), "", 3, 0, 60, 30, k)
         self.assertEqual([i for _y, i in v.hits], list(range(v.count)))
         y = next(y for y, i in v.hits if i == 3)
-        self.assertTrue(U.plain(v.lines[y]).lstrip().startswith("▌") or "▌" in U.plain(v.lines[y])[:2])
-        self.assertEqual(sum("▌" in U.plain(line)[:1] for line in v.lines), 1)
+        filled = [n for n, line in enumerate(v.lines) if line and all(sp.bg == k.p.accent for sp in line)]
+        self.assertEqual(filled, [y])                     # the pick is the one row filled with the accent (Rex's selection)
+
+    def test_typed_letters_are_lit_and_shortcuts_are_glyphs(self):
+        k = kit()
+        items = self.items()
+        v = P.view(items, "join", 0, 0, 60, 10, k)
+        row = v.lines[v.hits[0][0]]
+        self.assertTrue(any(sp.text.lower() == "join" and sp.bold for sp in row))
+        self.assertIn("⌃⌥⇧J", U.plain(row))
 
     def test_scrolling_keeps_the_pick_visible_with_its_group_header(self):
         k = kit()

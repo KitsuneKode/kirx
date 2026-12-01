@@ -185,12 +185,14 @@ class Palette(Handler):
         field = [U.S("  ⌕  ", kit.ink(p.accent, p.bar), p.bar, bold=True)] + (
             [U.S(query, kit.ink(p.text, p.bar), p.bar, bold=True), caret] if query else
             [caret, U.S("search tabs, agents and actions", kit.ink(p.faint, p.bar, 3.0), p.bar)])
-        right = [U.S(count, kit.ink(p.faint, p.bar, 3.0), p.bar)]
+        right = ([U.S("⊗  ", kit.ink(p.muted, p.bar), p.bar)] if query else [U.S(count, kit.ink(p.faint, p.bar, 3.0), p.bar)])
+        self._search_y, self._clear_x = None, None
         top = y0
         if not full:
             w(set_cursor_position(x0, top) + self._ansi([U.S("╭" + "─" * inner + "╮", rim, p.bar)]))
             top += 1
         w(set_cursor_position(x0, top) + side + self._ansi(self._row(field, right, inner, p.bar)) + side)
+        self._search_y, self._clear_x = top, (x0 + (0 if full else 1) + inner - 3) if query else None
         rule = "├" + "─" * inner + "┤" if not full else "─" * inner
         w(set_cursor_position(x0, top + 1) + self._ansi([U.S(rule, rim, p.bar)]))
         v = P.view(self.items, query, self.cur.index, self.scroll, inner, list_rows, kit, gap=True)
@@ -200,14 +202,14 @@ class Palette(Handler):
             w(set_cursor_position(x0, self._list_y + y) + side + self._ansi(line) + side)
         if not v.count and (query or "").strip():
             w(set_cursor_position(x0, self._list_y) + side + self._ansi(v.preview[0] if v.preview else kit.blank(inner, p.bar)) + side)
-        hints = " ⏎ go · ↑↓ choose · esc close "
+        hints = " ↑↓ choose · esc close · Action ↩ "
         bottom = self._list_y + list_rows
         if full:
             w(set_cursor_position(x0, bottom) + self._ansi(kit.fit_line([U.S(hints, kit.ink(p.faint, p.bar, 3.0), p.bar)], inner, p.bar)))
         else:
-            tail = max(0, inner - 1 - _cells(hints))
-            w(set_cursor_position(x0, bottom) + self._ansi([U.S("╰─", rim, p.bar), U.S(hints, kit.ink(p.faint, p.bar, 3.0), p.bar),
-                                                             U.S("─" * tail + "╯", rim, p.bar)]))
+            lead = max(0, inner - 1 - _cells(hints))                      # Rex: the hints sit at the panel's bottom right
+            w(set_cursor_position(x0, bottom) + self._ansi([U.S("╰" + "─" * lead, rim, p.bar), U.S(hints, kit.ink(p.faint, p.bar, 3.0), p.bar),
+                                                             U.S("─╯", rim, p.bar)]))
         self.flush()
 
     def _row(self, left, right, width, bg):
@@ -286,6 +288,11 @@ class Palette(Handler):
         if mouse_event.buttons & MouseButton.LEFT:       # a right or middle click does nothing
             if self._outside(mouse_event):
                 self.quit_loop()                         # a click beside the card dismisses it, like Esc
+                return
+            cx = getattr(self, "_clear_x", None)
+            if cx is not None and mouse_event.cell_y == self._search_y and cx <= mouse_event.cell_x <= cx + 1:
+                self.cur.clear()                         # the ⊗ in the search field empties it
+                self._typed()
                 return
             i = self._row_at(mouse_event)
             if i >= 0:

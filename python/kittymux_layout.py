@@ -15,6 +15,7 @@
 
 import json
 import os
+import re
 import sys
 import tempfile
 from dataclasses import asdict, dataclass
@@ -196,6 +197,13 @@ def cards_pipeline(sdir: str) -> str:
         return CARDS_PIPELINE
 
 
+def _trail_on(sdir: str) -> bool:
+    try:
+        return bool(_import_here("kittymux_switches").enabled("trail", sdir))
+    except Exception:
+        return False
+
+
 def _pxbar_on(sdir: str) -> bool:
     try:
         return bool(_import_here("kittymux_switches").enabled("pxbar", sdir))
@@ -255,6 +263,19 @@ def _pxbar_pipeline(sdir: str | None = None, dens: str | None = None) -> str:
 
 
 PXBAR_MIN_PADDING = (6.0, 6.0, 6.0, 4.0)      # pt (top, right, bottom, left): clears kittymux-pxbar.slang CARD_M + CARD_R, beside the rail too (pxcard)
+# The terminal card's gap is kitty's window MARGIN, not padding: a program may set its own padding (nvim plugins set it to 0 on
+# start) and then its first row slid under the card's edge. 6 pt is at least kittymux-pxbar.slang CARD_M (5 logical px) at the
+# largest picture scale (UI_SCALE_MAX 1.5): 5 × 1.5 px = 5.6 pt. No left margin: the card rests on the bar.
+CARD_MARGIN_PT = (6.0, 6.0, 6.0, 0.0)
+# inside the card the padding is Rex's (a pane's text sits close to its edge; Rex's default is 10 px across, 0 down): the card
+# already frames the text, and a large padding inside it read as dead space (25 pt from a theme). PADDING_OWN keeps yours.
+CARD_PADDING_PT = (3.0, 8.0, 3.0, 8.0)    # 8 pt = 10.7 px at 1x: room for kitty's native divider (EDGE_MIN_PAD_PX) on the bar's side
+PADDING_OWN_FLAG = "pane-padding-mine"
+
+# Rex's "cursor shaders": when the cursor jumps (a new prompt, a split, an editor's motion) a short trail follows it. kitty
+# 0.37 draws it natively; only jumps of 3+ cells trail, and it settles in about 0.1–0.35 s, so typing never smears.
+CURSOR_TRAIL_MIN = (0, 37, 0)
+CURSOR_TRAIL_CONF = ("cursor_trail 3", "cursor_trail_decay 0.1 0.35", "cursor_trail_start_threshold 3")
 _MAX_CONF_BYTES = 262_144                     # 256 KiB cap: never do unbounded reads on kitty's main thread
 _MAX_GLOB_MATCHES = 64                        # a globinclude naming more files than this is not read (padding unknown)
 _MAX_GLOB_ENTRIES = 4096                      # nor one that would examine more directory entries than this
@@ -426,6 +447,32 @@ def configured_padding(cfg_dir: str | None = None) -> tuple[float, float, float,
 SINGLE_INHERITS = -0.1          # kitty: a single_window_padding_width side at or below this inherits window_padding_width
 
 
+def _pts(values) -> str:
+    return " ".join(str(int(v)) if v == int(v) else f"{v:g}" for v in values)
+
+
+def conf_value(text: str | None, key: str) -> str:
+    """The last `key value` in kitty config text (kitty's rule: a later line wins), "" when it is not set."""
+    out = ""
+    for raw in (text or "").splitlines():
+        parts = raw.strip().split(None, 1)                # kitty comments are whole lines; a colour itself starts with #
+        if len(parts) == 2 and parts[0] == key:
+            out = parts[1].split()[0]
+    return out
+
+
+def card_spacing_conf(background: str = "") -> list[str]:
+    """kitty lines for a terminal drawn as a card: the gap around the card is window margin (no program can take it away), the
+    space inside it is the card's own compact padding, the same for a lone window as for splits. A margin makes kitty draw every
+    window's border (draw_minimal_borders gives way to it): the active one stays, the highlight on the pane you are in (Rex:
+    "Highlight active pane edges"); the others take the background's colour, so they vanish instead of boxing each split."""
+    out = ["window_margin_width " + _pts(CARD_MARGIN_PT), "single_window_margin_width -1",
+           "window_padding_width " + _pts(CARD_PADDING_PT), "single_window_padding_width -1"]
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", background or ""):
+        out.append("inactive_border_color " + background)
+    return out
+
+
 def pxbar_padding_conf(existing: tuple[float, float, float, float] | None = None,
                        existing_single: tuple[float, float, float, float] | None = None) -> str:
     """Ensure the terminal pane has enough padding for pxbar's rounded card frame without shrinking larger user padding."""
@@ -462,6 +509,8 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
         lines.append(f"detect_url_regex {DETECT_URL_REGEX}")
     if version >= PANE_TITLE_MIN:
         lines.append(f"window_title_template {PANE_TITLE_TEMPLATE}")
+    if version >= CURSOR_TRAIL_MIN and _trail_on(sdir):
+        lines.extend(CURSOR_TRAIL_CONF)               # the trail switch: kitty's own cursor_trail, nothing runs while the cursor rests
     shaders = []                                     # ONE custom_shaders line: a second one would replace the first
     pxbar_shader = False
     if version >= DIM_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, DIM_FLAG)) and os.path.exists(SPLITDIM_PIPELINE):
@@ -473,7 +522,11 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
         shaders.append(cards_pipeline(sdir))
     if shaders:
         lines.append("custom_shaders " + " ".join(shaders))
-    if pxbar_shader:
+    if pxbar_shader and not os.path.exists(os.path.join(sdir, PADDING_OWN_FLAG)):
+        text, _complete = _read_conf_state()
+        lines.extend(card_spacing_conf(conf_value(text, "background")))
+    elif pxbar_shader:
+        lines.append("window_margin_width " + _pts(CARD_MARGIN_PT))
         for pad_line in pxbar_padding_conf(existing_padding, existing_single_padding).splitlines():
             if pad_line.strip():
                 lines.append(pad_line.strip())

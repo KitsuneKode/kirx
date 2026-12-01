@@ -33,6 +33,10 @@ ACTIONS = {
     "mute": ("Quiet popups and bells for an hour (the inbox keeps everything)", "", ["notify", "mute", "1h"]),
     "unmute": ("Bring popups and bells back", "", ["notify", "unmute"]),
     "save": ("Save this session with its agent conversations", "", ["sessions", "save"]),
+    # Rex keeps every look in the palette: these flip one switch and reload (the settings view and `kittymux settings` say the same)
+    "trail": ("Turn the cursor trail on or off", "", ["settings", "toggle", "trail"]),
+    "splitfocus": ("Fade inactive panes on or off", "", ["dim", "toggle"]),
+    "density": ("Switch between comfortable and compact", "", ["density", "toggle"]),
 }
 
 _ID = re.compile(r"[0-9a-fA-F-]{1,64}")
@@ -248,22 +252,64 @@ def middle(text: str, limit: int) -> str:
     return text[:head] + "…" + text[len(text) - (limit - 1 - head):]
 
 
+_MODS = {"ctrl": "⌃", "alt": "⌥", "opt": "⌥", "shift": "⇧", "super": "⌘", "cmd": "⌘"}
+
+
+def chord_glyphs(hint: str) -> str:
+    """`ctrl+alt+shift+j` as Rex prints a shortcut, `⌃⌥⇧J`: a hint that is not a chord is returned unchanged."""
+    parts = (hint or "").strip().split("+")
+    if len(parts) < 2 or not all(p in _MODS for p in parts[:-1]) or not re.fullmatch(r"[a-z0-9]+|[^\sa-z0-9]", parts[-1]):
+        return hint
+    key = parts[-1]
+    key = {"enter": "↩", "return": "↩", "space": "␣", "up": "↑", "down": "↓", "left": "←", "right": "→", "tab": "⇥",
+           "escape": "⎋", "backspace": "⌫", "comma": ",", "period": ".", "slash": "/", "minus": "-", "equal": "="}.get(key, key.upper())
+    return "".join(_MODS[p] for p in parts[:-1]) + key
+
+
+def match_spans(text: str, query: str) -> list:
+    """[(piece, matched)] covering `text`: where the query's words occur in it (any case), the way Rex lights what you typed."""
+    words = [w for w in (query or "").lower().split() if w]
+    if not words or not text:
+        return [(text or "", False)]
+    low, hit = text.lower(), [False] * len(text)
+    for w in words:
+        i = low.find(w)
+        while i >= 0:
+            for k in range(i, min(len(text), i + len(w))):
+                hit[k] = True
+            i = low.find(w, i + len(w))
+    out, start = [], 0
+    for k in range(1, len(text) + 1):
+        if k == len(text) or hit[k] != hit[start]:
+            out.append((text[start:k], hit[start]))
+            start = k
+    return out
+
+
 def _mark(kit: U.Kit, it: dict, bg: int) -> list:
+    """An agent's own mark; a tab's state glyph; nothing for an action (Rex's palette rows are text)."""
     glyph, tone = it["mark"]
     if it["agent"] and it["agent"] in kittymux_agents.AGENTS and it["group"] in ("Agents", "Needs you", "Inbox"):
-        return V.mark(it["agent"], kit, bg)
-    return kit.monogram(glyph, kit.tone(tone), bg)
+        return V.mark(it["agent"], kit, bg) + [U.S(" ", None, bg)]
+    if it["group"] == "Actions":
+        return []
+    return [U.S(glyph + " ", kit.ink(kit.tone(tone), bg), bg)]
 
 
-def _row(kit: U.Kit, it: dict, selected: bool, cols: int) -> list:
+def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> list:
+    """One palette row as Rex draws it: the mark (if any), the title with the typed letters lit, its detail quietly after it,
+    the shortcut at the right edge. The picked row is filled with the accent and its text turns to the colour on the accent."""
     p = kit.p
-    bg = p.card_hi if selected else p.bar
-    left = [U.S("▌" if selected else " ", p.accent if selected else None, bg)] + _mark(kit, it, bg) + [U.S(" ", None, bg)]
-    title = [U.S(it["title"], kit.ink(p.text if selected else p.muted if it["group"] == "Actions" else p.text, bg), bg, bold=selected)]
+    bg = p.accent if selected else p.bar
+    ink = (lambda c, ratio=4.5: kit.ink(p.on_accent, bg, ratio)) if selected else (lambda c, ratio=4.5: kit.ink(c, bg, ratio))
+    lit = p.on_accent if selected else p.accent
+    left = [U.S("  ", None, bg)] + _mark(kit, it, bg)
+    for piece, hit in match_spans(it["title"], query):
+        left.append(U.S(piece, kit.ink(lit, bg) if hit else ink(p.text), bg, bold=hit or selected))
     if it["detail"]:
-        title.append(U.S("  " + middle(it["detail"], DETAIL_MAX), kit.ink(p.faint, bg, 3.0), bg))
-    right = [U.S(it["right"] + " ", kit.ink(p.muted, bg), bg)] if it["right"] else []
-    return V._row(kit, left + title, right, cols, bg)
+        left.append(U.S("  " + middle(it["detail"], DETAIL_MAX), ink(p.faint, 3.0), bg))
+    right = [U.S(chord_glyphs(it["right"]) + "  ", ink(p.muted), bg)] if it["right"] else []
+    return V._row(kit, left, right, cols, bg)
 
 
 def view(items: list, query: str, index: int, scroll: int, cols: int, rows: int, kit: U.Kit, gap: bool = False) -> PaletteView:
@@ -299,9 +345,9 @@ def view(items: list, query: str, index: int, scroll: int, cols: int, rows: int,
         if kind == "gap":
             lines.append(kit.blank(cols, p.bar))
         elif kind == "header":
-            lines.append(kit.fit_line([U.S(f" {v}", kit.ink(p.faint, p.bar, 3.0), p.bar, bold=True)], cols, p.bar))
+            lines.append(kit.fit_line([U.S(f"  {v}", kit.ink(p.faint, p.bar, 3.0), p.bar)], cols, p.bar))      # Rex: a quiet label
         else:
-            lines.append(_row(kit, shown[v], v == index, cols))
+            lines.append(_row(kit, shown[v], v == index, cols, query))
             hits.append((y, v))
     while len(lines) < rows:
         lines.append(kit.blank(cols, p.bar))

@@ -81,6 +81,7 @@ HAVE_SLANGC=$(python3 -c 'import sys;sys.path.insert(0,sys.argv[1]);import kitty
 # comfortable: the terminal is the rounded card beside the rail too (pxcard), so a collapsed bar frames it like the full one does;
 # without it, your own padding beside the rail read as an empty band. compact stays flat (hairline, no card) on purpose.
 [ "$PXBAR" = 1 ] && [ "$DENSITY" = comfortable ] && : > "$T/state/pxcard-on"
+: > "$T/state/cursor-trail-on"                # Rex's cursor shader: kitty's own cursor trail
 [ "$DIM" = 1 ] && [ "$HAVE_SLANGC" = 1 ] && : > "$T/state/dim-inactive"
 printf '%s\n' "$DENSITY" > "$T/state/density"
 # the sidebar: your own default layout if you have one (read, never written), else the left sidebar at its usual width.

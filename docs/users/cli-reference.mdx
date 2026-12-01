@@ -200,13 +200,14 @@ Every on/off setting in one list: the bar, notifications, safety and recovery, a
 kittymux settings [list]
 kittymux settings on NAME [--yes]
 kittymux settings off NAME
+kittymux settings toggle NAME [--yes]
 kittymux settings preset minimal|default|full|pixel
 kittymux settings reset NAME|GROUP|all
 kittymux settings apply
 kittymux settings open
 ```
 
-A setting that changes what leaves your machine, what moves your focus or whether agents resume without asking (`usage-live`, `attention`, `resume-auto`) needs `--yes` to turn on, and the command prints what it will do first. Turning any setting off never asks. `preset pixel` enables the pixel tab bar (`pxbar`), graphical panel (`deckpx`), attention ring, and busy close guard in one command. `apply` reloads the running kittymux kitties once; the other commands do it for you. `open` shows the Settings view in a running panel.
+A setting that changes what leaves your machine, what moves your focus or whether agents resume without asking (`usage-live`, `attention`, `resume-auto`) needs `--yes` to turn on, and the command prints what it will do first. Turning any setting off never asks. `preset pixel` enables the pixel tab bar (`pxbar`), graphical panel (`deckpx`), attention ring, and busy close guard in one command. `toggle` flips a setting (the command palette's look actions use it). `apply` reloads the running kittymux kitties once; the other commands do it for you. `open` shows the Settings view in a running panel.
 
 ## `kittymux skill`
 
@@ -349,10 +350,10 @@ kittymux cards glass [on|off|toggle|show]
 
 ## `kittymux density`
 
-Choose between `comfortable` (the default: comfortable spacing, and the rounded terminal card when `pxcard` is also enabled) and `compact` (tighter sidebar rows with a hairline divider instead of an inset terminal card). Saved in `$KITTYMUX_STATE/density` and overridden by `KITTYMUX_DENSITY`.
+Choose between `comfortable` (the default: comfortable spacing, and the rounded terminal card when `pxcard` is also enabled) and `compact` (tighter sidebar rows with a hairline divider instead of an inset terminal card). `toggle` switches to the other one. With the card, the gap around it is kitty's window margin and the padding inside it is compact (3 pt down, 8 pt across), so a program that sets its own padding to 0 (an nvim plugin) never slides under the card's edge; `touch $KITTYMUX_STATE/pane-padding-mine` keeps your own padding instead. Saved in `$KITTYMUX_STATE/density` and overridden by `KITTYMUX_DENSITY`.
 
 ```sh
-kittymux density [comfortable|compact|show]
+kittymux density [comfortable|compact|toggle|show]
 ```
 
 ## `kittymux screenshot`

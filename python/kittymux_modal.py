@@ -247,7 +247,7 @@ def card_page(rect: tuple[int, int, int, int], full: bool) -> int:
     return max(1, rect[3] - (3 if full else CARD_CHROME_ROWS))
 
 
-PALETTE_MAX_COLS = 76       # a palette row holds a mark, a title, its detail and a shortcut; wider only spreads them apart
+PALETTE_MAX_COLS = 62       # Rex's palette is a narrow panel: a mark, a title, its detail and a shortcut; wider only spreads them
 PALETTE_CHROME_ROWS = 4     # border, search, rule, border (the key hints ride in the bottom border)
 
 

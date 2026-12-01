@@ -107,6 +107,8 @@ CATALOG: tuple[Switch, ...] = (
     Switch("pxbar", "Opt-in", "Pixel tab bar", "Draw the tab bar as a picture: real logos and fonts, hover from the shader.", False),
     Switch("pxcard", "Opt-in", "Terminal card beside the rail", "Beside the pixel bar's rail, the terminal is an inset rounded card again.", False,
            flag_on="pxcard-on"),
+    Switch("trail", "Opt-in", "Cursor trail", "When the cursor jumps, a short trail follows it (kitty's own, drawn on the GPU).", False,
+           flag_on="cursor-trail-on"),
 )
 
 BY_ID = {s.id: s for s in CATALOG}

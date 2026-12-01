@@ -559,20 +559,52 @@ class PxbarPaddingTests(unittest.TestCase):
         self.assertEqual(L.pxbar_padding_conf(big, (-0.0625, -1.0, -0.1, 20.0)), "single_window_padding_width 6 -1 -0.1 20\n")
         self.assertEqual(L.pxbar_padding_conf(big, (-1.0, -0.1, -0.5, 30.0)), "")
 
-    def test_gated_conf_emits_padding_only_when_pxbar_shader_runs_with_small_padding(self):
+    def test_the_card_owns_its_spacing_margin_outside_compact_padding_inside(self):
+        """The gap around the card is window margin (nvim set its padding to 0 and its first row slid under the card's edge),
+        the padding inside it is compact (a 25 pt theme padding inside the card read as dead space)."""
         d = tempfile.mkdtemp()
         open(os.path.join(d, "pxbar-on"), "w").close()
-        out_zero = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(0.0, 0.0, 0.0, 0.0), existing_single_padding=(-1.0, -1.0, -1.0, -1.0))
-        self.assertIn("window_padding_width 6 6 6 4", out_zero)
-        self.assertNotIn("single_window_padding_width", out_zero)
-        out_big = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(10.0, 10.0, 10.0, 10.0), existing_single_padding=(-1.0, -1.0, -1.0, -1.0))
-        self.assertNotIn("window_padding_width", out_big)
-        out_single_zero = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(10.0, 10.0, 10.0, 10.0), existing_single_padding=(0.0, 0.0, 0.0, 0.0))
-        self.assertIn("single_window_padding_width 6 6 6 4", out_single_zero)
+        for pads in ((0.0,) * 4, (25.0,) * 4):
+            out = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=pads, existing_single_padding=(-1.0,) * 4)
+            self.assertIn("window_margin_width 6 6 6 0", out)
+            self.assertIn("window_padding_width 3 8 3 8", out)
+            self.assertIn("single_window_padding_width -1", out)
+        # the bar's side padding must hold kitty's native divider (at 1x: pt -> px is 4/3), or the cell divider's grab zone
+        # takes back the row ends and the close cross cannot be clicked (smoke_pxbar caught it with 7 pt)
+        self.assertGreaterEqual(L.CARD_PADDING_PT[3] * 4 / 3, L.EDGE_MIN_PAD_PX)
+        self.assertGreaterEqual(L.CARD_PADDING_PT[1] * 4 / 3, L.EDGE_MIN_PAD_PX)
+        m = L.CARD_MARGIN_PT
+        self.assertGreaterEqual(min(m[:3]) * 4 / 3, 5 * 1.5)      # pt -> px at 96 dpi covers CARD_M at the largest picture scale
+
+    def test_the_cursor_trail_is_opt_in_and_needs_kitty_0_37(self):
+        d = tempfile.mkdtemp()
+        self.assertNotIn("cursor_trail", L.gated_conf((0, 50, 0), d))
+        import kittymux_switches as SW
+        open(os.path.join(d, SW.BY_ID["trail"].flag_on), "w").close()
+        out = L.gated_conf((0, 50, 0), d)
+        self.assertIn("cursor_trail 3", out)
+        self.assertIn("cursor_trail_start_threshold 3", out)
+        self.assertNotIn("cursor_trail", L.gated_conf((0, 36, 9), d))
+
+    def test_inactive_borders_take_the_background_and_the_last_line_wins(self):
+        self.assertEqual(L.conf_value("background #000000\n# background #ffffff\nforeground #fff\nbackground   #16131f\n", "background"), "#16131f")
+        self.assertEqual(L.conf_value("", "background"), "")
+        self.assertIn("inactive_border_color #16131f", L.card_spacing_conf("#16131f"))
+        self.assertFalse(any(x.startswith("inactive_border_color") for x in L.card_spacing_conf("none")))
+
+    def test_your_own_padding_can_stay_and_is_only_lifted(self):
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "pxbar-on"), "w").close()
+        open(os.path.join(d, L.PADDING_OWN_FLAG), "w").close()
+        big = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(25.0,) * 4, existing_single_padding=(-1.0,) * 4)
+        self.assertIn("window_margin_width 6 6 6 0", big)
+        self.assertNotIn("window_padding_width", big)                   # yours stays
+        zero = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(0.0,) * 4, existing_single_padding=(-1.0,) * 4)
+        self.assertIn("window_padding_width 6 6 6 4", zero)
         out_single_mix = L.pxbar_padding_conf((10.0, 10.0, 10.0, 10.0), (-1.0, 2.0, 12.0, -1.0))
         self.assertEqual(out_single_mix, "single_window_padding_width -1 6 12 -1\n")
 
-    def test_the_card_switch_picks_the_card_pipeline_and_keeps_the_padding_rule(self):
+    def test_the_card_switch_picks_the_card_pipeline(self):
         d = tempfile.mkdtemp()
         open(os.path.join(d, "pxbar-on"), "w").close()
         pads = dict(existing_padding=(0.0, 0.0, 0.0, 0.0), existing_single_padding=(-1.0, -1.0, -1.0, -1.0))
@@ -582,12 +614,11 @@ class PxbarPaddingTests(unittest.TestCase):
         open(os.path.join(d, "pxcard-on"), "w").close()
         card = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
         self.assertIn("custom_shaders " + L.PXBAR_CARD_PIPELINE, card)
-        self.assertIn("window_padding_width 6 6 6 4", card)
-        big = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(25.0,) * 4, existing_single_padding=(-1.0,) * 4)
-        self.assertNotIn("window_padding_width", big)                  # the owner's 25 stays
+        self.assertIn("window_margin_width", card)
         self.assertTrue(os.path.exists(L.PXBAR_CARD_PIPELINE))
         os.unlink(os.path.join(d, "pxbar-on"))
         self.assertNotIn("kittymux-pxbar", L.gated_conf((0, 50, 0), d, slangc=True, **pads))      # the card alone draws nothing
+        self.assertNotIn("window_margin_width", L.gated_conf((0, 50, 0), d, slangc=True, **pads))
 
     def test_bounded_config_read_skips_oversized_kitty_conf(self):
         with tempfile.TemporaryDirectory() as cfg:
