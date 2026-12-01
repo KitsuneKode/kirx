@@ -87,13 +87,25 @@ done
 kitty @ --to "$SOCK" close-window --match recent:0 >/dev/null 2>&1 || fail "could not close the second pane"
 for _ in $(seq 30); do [ "$(nwin)" = 1 ] && break; sleep 0.1; done
 [ "$(nwin)" = 1 ] || fail "second pane did not close within 3s (nwin=$(nwin))"
+diff_pixels() {
+    python3 - "$1" "$2" <<'PY'
+import sys
+from PIL import Image, ImageChops
+a, b = Image.open(sys.argv[1]).convert("RGB"), Image.open(sys.argv[2]).convert("RGB")
+if a.size != b.size:
+    print(999999); sys.exit(0)
+d = ImageChops.difference(a, b)
+# Ignore +/-1..2/255 FBO sRGB roundtrip noise under Mesa software GL; real dim moves ~62/255 and a rim moves ~18/255.
+print(sum(1 for r, g, bl in d.getdata() if r > 2 or g > 2 or bl > 2))
+PY
+}
 # wait for the lone pane's resize/redraw to settle (two consecutive identical frames) before capturing the baseline
 settled=0
 "$HOME_DIR/bin/kittymux" screenshot "$T/one-prev.png" >/dev/null 2>&1 || fail "one-pane screenshot failed"
 for _ in $(seq 20); do
     sleep 0.25
     "$HOME_DIR/bin/kittymux" screenshot "$T/one-off.png" >/dev/null 2>&1 || fail "one-pane screenshot failed"
-    diff_px=$(compare -metric AE "$T/one-prev.png" "$T/one-off.png" null: 2>&1 | awk '{print int($1)}')
+    diff_px=$(diff_pixels "$T/one-prev.png" "$T/one-off.png")
     if [ "${diff_px:-999999}" -lt 5 ]; then settled=1; break; fi
     mv -f "$T/one-off.png" "$T/one-prev.png"
 done
@@ -104,11 +116,11 @@ done
 for _ in $(seq 12); do
     sleep 0.25
     "$HOME_DIR/bin/kittymux" screenshot "$T/one-on.png" >/dev/null 2>&1 || fail "one-pane dim screenshot failed"
-    diff_px=$(compare -metric AE "$T/one-on-prev.png" "$T/one-on.png" null: 2>&1 | awk '{print int($1)}')
+    diff_px=$(diff_pixels "$T/one-on-prev.png" "$T/one-on.png")
     if [ "${diff_px:-999999}" -lt 5 ]; then break; fi
     mv -f "$T/one-on.png" "$T/one-on-prev.png"
 done
-alone=$(compare -metric AE "$T/one-off.png" "$T/one-on.png" null: 2>&1 | awk '{print int($1)}')
+alone=$(diff_pixels "$T/one-off.png" "$T/one-on.png")
 [ "${alone:-999999}" -lt 20 ] || fail "dim on changed a pane that is alone in its tab ($alone pixels)"
 "$HOME_DIR/bin/kittymux" dim off >/dev/null 2>&1
 [ -z "${KMX_SHOTS:-}" ] || cp "$T/one-on.png" "$KMX_SHOTS/" 2>/dev/null

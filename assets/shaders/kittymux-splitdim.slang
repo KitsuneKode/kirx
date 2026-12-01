@@ -10,7 +10,7 @@ static const float KEEP = 0.72;      // share of a sibling pane's contrast kept
 static const float RIM = 1.0;        // device px
 static const float RIM_DARK = 0.10;  // added to the active pane's shared edges on a dark background (encoded space)
 static const float RIM_LIGHT = 0.07; // taken from them on a light one
-static const float SLACK = 3.0;      // device px: the active pane counts as filling the area when this close to its edges
+static const float SLACK = 24.0;     // device px: sub-cell remainder on a lone pane never counts as a sibling pane
 
 float3 enc(float3 c) { return pow(max(c, float3(0.0)), float3(1.0 / 2.2)); }
 float3 dec(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
