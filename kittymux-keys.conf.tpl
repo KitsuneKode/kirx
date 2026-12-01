@@ -154,6 +154,10 @@ map --when-focus-on title:kittymux-pick ctrl+alt+v close_window
 map ctrl+alt+shift+u     launch --type=background @KITTYMUX_HOME@/bin/kittymux reopen
 # ctrl+alt+shift+backspace — reopen the pane you closed last, in its folder, beside the pane it was next to (Rex's Reopen Closed)
 map ctrl+alt+shift+backspace kitten @KITTYMUX_HOME@/python/focus-kit.py reopen
+# ctrl+alt+shift+equal — float this pane over the kitty window (Rex's floating pane; on Hyprland kittymux floats and places it); again: back in its tab
+map ctrl+alt+shift+equal kitten @KITTYMUX_HOME@/python/float-kit.py toggle
+# ctrl+alt+shift+minus — minimize every floating pane (they keep running), or bring them back
+map ctrl+alt+shift+minus kitten @KITTYMUX_HOME@/python/float-kit.py minimize
 # ctrl+alt+shift+comma / period — back / forward through the panes you were in, across tabs, like a browser (Rex's Back and Forward)
 map ctrl+alt+shift+comma  kitten @KITTYMUX_HOME@/python/focus-kit.py back
 map ctrl+alt+shift+period kitten @KITTYMUX_HOME@/python/focus-kit.py forward

@@ -45,6 +45,7 @@
   kittymux peek        the peek card (a right-click on a tab) from the keyboard: peek [TAB_ID | --waiting]  (--waiting: the agent that needs you longest)
   kittymux activity    every agent in every kitty, needs-you first; tab groups them by session (--json: the data)
   kittymux focus back|forward|reopen   back / forward through the panes you were in; reopen the pane you closed last
+  kittymux float       Rex's floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
   kittymux palette     one searchable list of what needs you, every tab, agents to reopen or start, and a few actions (ctrl+alt+shift+space): palette
   kittymux join        move this tab's panes into another tab as splits: join [--to TAB_ID] [--side right|below|left|above|auto] [--pane]
   kittymux answer      answer an agent's prompt from outside its pane, only while that prompt is on screen: answer KEY allow|deny|text WORDS… [--expect Q]
@@ -2824,6 +2825,20 @@ def focus_cmd(argv: list[str]) -> int:
     return 0 if _run(["kitty", "@", "--to", sock, "action", "kitten", kit, argv[0]], 6)[0] == 0 else 1
 
 
+def float_cmd(argv: list[str]) -> int:
+    """`kittymux float toggle|new|minimize|show WINDOW_ID` — Rex's floating panes in the kitty this runs inside (see kittymux_float)."""
+    ok = (len(argv) == 1 and argv[0] in ("toggle", "new", "minimize")) or (len(argv) == 2 and argv[0] == "show" and argv[1].isdigit())
+    if not ok:
+        print("usage: kittymux float toggle|new|minimize|show WINDOW_ID", file=sys.stderr)
+        return 2
+    sock = _own_kitty_socket()
+    if sock is None:
+        return _no_socket("float")
+    kit = os.path.join(HOME_DIR, "python", "float-kit.py")
+    match = ["--match", f"id:{os.environ['KITTY_WINDOW_ID']}"] if os.environ.get("KITTY_WINDOW_ID", "").isdigit() else []
+    return 0 if _run(["kitty", "@", "--to", sock, "kitten", *match, kit, *argv], 6)[0] == 0 else 1
+
+
 def activity_cmd(argv: list[str]) -> int:
     """`kittymux activity [--json]` — every agent in every kitty, needs-you first (Rex's View Activity). Without --json it opens the card over this pane."""
     want_json = "--json" in argv
@@ -2879,6 +2894,12 @@ def act_cmd(argv: list[str]) -> int:
         # the command is a grandchild of kitty: it cannot find its kitty by its parent's pid, so it is told (focus, float and sessions need it)
         env = dict(os.environ, KITTY_LISTEN_ON=sock) if sock else None
         return subprocess.run([os.path.join(HOME_DIR, "bin", "kittymux"), cmd, *args], check=False, env=env).returncode
+    if op == "float-show":                               # bring one floating pane back and focus it
+        if not sock:
+            print("kittymux act: no kitty to act on", file=sys.stderr)
+            return 1
+        kit = os.path.join(HOME_DIR, "python", "float-kit.py")
+        return 0 if _run(["kitty", "@", "--to", sock, "kitten", kit, "show", str(a["window"])], 6)[0] == 0 else 1
     if op == "session":                                  # switch this kitty to a session it already has open (kitty's goto_session)
         if not sock:
             print("kittymux act: no kitty to act on", file=sys.stderr)
@@ -3937,6 +3958,8 @@ def _dispatch(argv: list[str]) -> int:
         return act_cmd(argv[1:])
     if cmd == "focus":
         return focus_cmd(argv[1:])
+    if cmd == "float":
+        return float_cmd(argv[1:])
     if cmd == "activity":
         return activity_cmd(argv[1:])
     if cmd == "answer":

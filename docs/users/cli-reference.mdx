@@ -336,6 +336,19 @@ kittymux focus reopen
 
 The history belongs to one kitty and starts when it loads kittymux (`kittymux upgrade` is enough: no restart). Panes kittymux draws over yours (the palette, the cards) are not in it. A closed agent's conversation comes back with `kittymux reopen` (`ctrl+alt+shift+u`), which asks before resuming; `focus reopen` brings back the pane and its folder, not the program that ran in it. Exit status is 2 for an argument, and 1 when it is not started inside a kitty with a socket.
 
+## `kittymux float`
+
+Floating panes (Rex's), without forking kitty: moves the pane you are in into a floating `kittymux-float` OS window (same pty, same process) centred over the kitty window on Hyprland, or puts a floating pane back in the tab it came from. Minimizing hides floating panes while their programs keep running; the palette's **Floating** group lists every float to bring it back. The keys run the same actions: `ctrl+alt+shift+equal` toggles float and `ctrl+alt+shift+minus` minimizes or restores floats.
+
+```sh
+kittymux float toggle              # float this pane (again: back in its tab)
+kittymux float new                 # new floating shell in the current pane's folder
+kittymux float minimize            # hide all floating panes, or bring them back
+kittymux float show WINDOW_ID      # bring one floating pane back and focus it
+```
+
+Exit status is 2 for an unknown argument, and 1 when it is not started inside a kitty with a socket.
+
 ## `kittymux answer`
 
 Answers an agent's prompt from outside its pane, for a shell's Allow and Deny buttons (the rice notch).

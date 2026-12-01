@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Floating panes (Rex's).** `ctrl+alt+shift+=` floats the pane you are in into a `kittymux-float` OS window (same pty and process, centred over its kitty window on Hyprland); pressing it again returns the pane to its home tab. `ctrl+alt+shift+-` minimizes all floating panes while their programs keep running, or brings them back. The palette's **Floating** group lists every float (including minimized ones) to bring it back and focus it, alongside **Float this pane**, **New floating pane**, and **Minimize floating panes** (`kittymux float toggle|new|minimize|show WINDOW_ID`).
+
 - **View activity, Back and Forward, Reopen Closed Pane (Rex's).** "View activity" in the palette (or `kittymux activity`) opens a card listing every agent in every kitty: what needs you first, with how long it has waited, then what is working, what finished while you were away, and what is idle; `tab` groups the same rows by session, `⏎` jumps there and marks the event read, and the card follows the agents while it is open. `ctrl+alt+shift+,` and `ctrl+alt+shift+.` go back and forward through the panes you were in, across tabs, like a browser's history (a pane only passed through on a tab switch is not kept). `ctrl+alt+shift+backspace` reopens the pane you closed last: a shell in its folder, in its tab, beside the pane it was next to. All three reach a running kitty with `kittymux upgrade`, no restart. `kittymux focus back|forward|reopen` does the same from a shell.
 
 - **Fixed: Settings and New session from the palette did nothing** when the palette was opened by its key: the command they start could not find its kitty. It is told now.

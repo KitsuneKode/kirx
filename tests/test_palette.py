@@ -241,7 +241,7 @@ class ValidateTests(unittest.TestCase):
         self.assertNotIn("ack", P.validate_action({"op": "jump", "pid": 1, "w": 2, "ack": "no spaces; allowed"}))
 
     def test_every_fixed_action_has_a_kittymux_argv_that_is_a_known_verb(self):
-        verbs = {"join", "peek", "panel", "pane-controls", "notify", "sessions", "settings", "dim", "density", "headers", "modal", "focus"}
+        verbs = {"join", "peek", "panel", "pane-controls", "notify", "sessions", "settings", "dim", "density", "headers", "modal", "focus", "float"}
         self.assertEqual(P.ACTIONS["newsession"][2], ["sessions", "start"])
         # the look switches (Rex keeps every setting in its palette) may only flip a switch, never turn on one with a risk
         self.assertEqual(P.ACTIONS["trail"][2], ["settings", "toggle", "trail"])
@@ -279,7 +279,7 @@ class ViewTests(unittest.TestCase):
 
     def test_hits_map_rows_back_to_items_in_order_and_the_pick_is_marked(self):
         k = kit()
-        v = P.view(self.items(), "", 3, 0, 60, 30, k)
+        v = P.view(self.items(), "", 3, 0, 60, 60, k)                      # room for every row: the hits are the whole list
         self.assertEqual([i for _y, i in v.hits], list(range(v.count)))
         y = next(y for y, i in v.hits if i == 3)
         filled = [n for n, line in enumerate(v.lines) if line and all(sp.bg == k.p.accent for sp in line)]
@@ -415,7 +415,7 @@ class RexPaletteTests(unittest.TestCase):
         self.assertEqual(P.filter_items(items, "studio")[0]["title"], "build")
         self.assertEqual(P.filter_items(items, "garden")[0]["action"], {"op": "rex-create", "name": "garden"})
         self.assertFalse(P.filter_items(items, "--help"))
-        rendered = P.view(items, "", 0, 0, 64, 24, kit())
+        rendered = P.view(items, "", 0, 0, 64, 40, kit())
         self.assertEqual(P.list_lines(items, "", gap=False), len(rendered.hits) + 4)
         self.assertIn("Rex · studio", "".join(s.text for line in rendered.lines for s in line))
 

@@ -21,7 +21,7 @@ import kittymux_rex as R
 import kittymux_ui as U
 import kittymux_usageview as V
 
-GROUPS = ("Needs you", "Inbox", "Tabs", "Sessions", "Agents", "Actions")
+GROUPS = ("Needs you", "Inbox", "Tabs", "Floating", "Sessions", "Agents", "Actions")
 TITLE_MAX = 160
 NEW_VISIBLE = 4                   # new-agent rows shown before you type (in a tab); the rest wait for a query
 
@@ -41,6 +41,9 @@ ACTIONS = {
     "back": ("Go back to the pane you were in", "ctrl+alt+shift+comma", ["focus", "back"]),
     "forward": ("Go forward again", "ctrl+alt+shift+period", ["focus", "forward"]),
     "reopenpane": ("Reopen the pane you closed last", "ctrl+alt+shift+backspace", ["focus", "reopen"]),
+    "float": ("Float this pane (again: back in its tab)", "ctrl+alt+shift+equal", ["float", "toggle"]),
+    "newfloat": ("New floating pane", "", ["float", "new"]),
+    "minfloats": ("Minimize floating panes, or bring them back", "ctrl+alt+shift+minus", ["float", "minimize"]),
     "trail": ("Turn the cursor trail on or off", "", ["settings", "toggle", "trail"]),
     "splitfocus": ("Fade inactive panes on or off", "", ["dim", "toggle"]),
     "density": ("Switch between comfortable and compact", "", ["density", "toggle"]),
@@ -185,13 +188,25 @@ def sessions_from_ls(data, own_window: int) -> list:
     return out
 
 
+def from_floats(floats) -> list:
+    """[{os, window, title, cwd, minimized}] (kittymux_float.floats_from_ls): every floating pane, to bring back and focus."""
+    out = []
+    for f in floats if isinstance(floats, list) else []:
+        if not isinstance(f, dict) or not isinstance(f.get("window"), int) or isinstance(f.get("window"), bool) or f["window"] <= 0:
+            continue
+        cwd = _text(f.get("cwd"), 200).rstrip("/").rsplit("/", 1)[-1]
+        out.append(_item("Floating", f.get("title") or "floating pane", cwd, ("⧉", "muted" if f.get("minimized") else "accent"), "",
+                         "minimized" if f.get("minimized") else "", {"op": "float-show", "window": f["window"]}))
+    return out
+
+
 def actions() -> list:
     return [_item("Actions", title, "", ("▸", "muted"), "", hint, {"op": "run", "id": key}) for key, (title, hint, _argv) in ACTIONS.items()
             if key != "newsession"]                  # New session sits with the sessions
 
 
-def build(tabs, rows, sessions=None, rex_hosts=()) -> list:
-    items = from_rows(rows) + from_tabs(tabs) + (from_sessions(sessions) if sessions is not None else [])
+def build(tabs, rows, sessions=None, rex_hosts=(), floats=None) -> list:
+    items = from_rows(rows) + from_tabs(tabs) + from_floats(floats) + (from_sessions(sessions) if sessions is not None else [])
     items += from_rex(rex_hosts) + actions()
     if any(host.id == "local" for host in rex_hosts):
         items.append(dict(_item("Sessions", ""), extra=True, rex_create=True))
@@ -204,8 +219,8 @@ def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: fl
     rolled-up state. The palette's own overlay is not a pane. `panes`: kittymux_agents.load_panes(...)."""
     out = []
     for os_window in data if isinstance(data, list) else []:
-        if not isinstance(os_window, dict):
-            continue
+        if not isinstance(os_window, dict) or os_window.get("wm_class") == "kittymux-float":
+            continue                                     # a floating pane is listed under Floating, not as a tab
         for tab in os_window.get("tabs") or []:
             if not isinstance(tab, dict):
                 continue
@@ -320,6 +335,8 @@ def validate_action(obj, known_agents=()) -> dict | None:
         if known_agents and obj["agent"] not in known_agents:
             return None
         return {"op": op, "agent": obj["agent"], "where": obj["where"]}
+    if op == "float-show" and num(obj.get("window")) and obj["window"] > 0:
+        return {"op": op, "window": obj["window"]}
     if op == "run" and isinstance(obj.get("id"), str) and obj["id"] in ACTIONS:
         return {"op": op, "id": obj["id"]}
     if op == "usage":

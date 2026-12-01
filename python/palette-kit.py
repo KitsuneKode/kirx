@@ -31,6 +31,7 @@ for _d in (_CONFIG_DIR, os.path.dirname(os.path.realpath(sys.argv[0])) if sys.ar
 import kittymux_activity as A  # noqa: E402
 import kittymux_agents  # noqa: E402
 import kittymux_deck  # noqa: E402
+import kittymux_float  # noqa: E402
 import kittymux_modal as M  # noqa: E402
 import kittymux_palette as P  # noqa: E402
 import kittymux_rex as R  # noqa: E402
@@ -76,14 +77,14 @@ def _root() -> Path:
 
 
 def collect_tabs() -> tuple:
-    """(tabs, sessions) from one `kitty @ ls`."""
+    """(tabs, sessions, floats) from one `kitty @ ls`."""
     try:
         data = json.loads(_rc("ls"))
     except Exception:
-        return [], []
+        return [], [], []
     panes = kittymux_agents.load_panes(str(_STATE_DIR / f"panes-{os.getppid()}.json"))
     return (P.tabs_from_ls(data, panes, _origin_window_id(), time.monotonic(), _STALE_AFTER),
-            P.sessions_from_ls(data, _origin_window_id()))
+            P.sessions_from_ls(data, _origin_window_id()), kittymux_float.floats_from_ls(data))
 
 
 def collect_activity() -> dict:
@@ -121,6 +122,7 @@ class Palette(Handler):
         self._navigated = False
         self.tabs: list = []
         self.sessions: list = []
+        self.floats: list = []
         self.rows: list = []
         self.items: list = []
         self.shown: list = []
@@ -220,7 +222,7 @@ class Palette(Handler):
 
     def _got_tabs(self, got) -> None:
         if self._alive:
-            (self.tabs, self.sessions), self._loading = got, self._loading - 1
+            (self.tabs, self.sessions, self.floats), self._loading = got, self._loading - 1
             self._rebuild()
 
     def _got_rows(self, rows) -> None:
@@ -234,7 +236,7 @@ class Palette(Handler):
             d = self.act_data
             self.items = A.items(d.get("windows"), d.get("events"), time.time(), by=self.by)
         elif not self.rex_detail:
-            self.items = P.build(self.tabs, self.rows, self.sessions, self.rex_hosts)
+            self.items = P.build(self.tabs, self.rows, self.sessions, self.rex_hosts, floats=self.floats)
         self.shown = P.filter_items(self.items, self.cur.query)
         action = selected.get("action")
         if self._navigated and action:

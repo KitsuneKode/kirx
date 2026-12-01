@@ -341,6 +341,9 @@ AG_WIN=""; for _ in $(seq 20); do AG_WIN=$(kitty @ --to "$SOCK" ls | python3 -c 
 print(next((w["id"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if w["title"] == "fake-agent"), ""))'); [ -n "$AG_WIN" ] && break; sleep 0.25; done
 [ -n "$AG_WIN" ] || fail "setup: the stand-in agent did not start"
 kitty @ --to "$SOCK" focus-window --match title:web-shell >/dev/null; sleep 0.4
+seen_agent() { KITTYMUX_STATE=$STATE XDG_RUNTIME_DIR=$RUN KITTYMUX_SOCKET_DIRS=$RUN "$HOME_DIR/bin/kittymux" activity --json 2>/dev/null | grep -q '"state": "waiting"'; }
+for _ in $(seq 60); do seen_agent && break; sleep 0.25; done
+seen_agent || fail "the scanner never saw the stand-in agent waiting (kittymux activity --json)"
 HOME_DIR_FOR_PY=$HOME_DIR python3 - "$STATE" "$KPID_REAL" "$AG_WIN" <<'PY'
 import os, sys, time
 sys.path.insert(0, os.path.join(os.environ["HOME_DIR_FOR_PY"], "python"))
@@ -348,9 +351,6 @@ import kittymux_inbox as I
 state, pid, win = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 I.add(state, I.make_event("permission", "claude", win, "screen", time.time() - 180, pid=pid, tab="api", title="Run the migration?", body="db push"))
 PY
-seen_agent() { KITTYMUX_STATE=$STATE XDG_RUNTIME_DIR=$RUN KITTYMUX_SOCKET_DIRS=$RUN "$HOME_DIR/bin/kittymux" activity --json 2>/dev/null | grep -q '"state": "waiting"'; }
-for _ in $(seq 60); do seen_agent && break; sleep 0.25; done
-seen_agent || fail "the scanner never saw the stand-in agent waiting (kittymux activity --json)"
 K $CHORD; wait_open || fail "palette did not reopen"
 X type --delay 70 "view activity"; sleep 0.6
 K Return
