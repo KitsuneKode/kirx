@@ -168,7 +168,11 @@ def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: fl
                 state, _why = kittymux_agents.tab_verdict(panes or {}, [w.get("id") for w in wins], aw.get("id"), name is not None, now, stale_after)
             except Exception:
                 state = ""
-            title = kittymux_place.clean(kittymux_agents.strip_title_prefix(str(tab.get("title") or aw.get("title") or "")))
+            raw = str(tab.get("title") or "")
+            hidden = {str(w.get("title") or "") for w in tab.get("windows") or [] if isinstance(w, dict) and w not in wins}
+            if not raw or raw in hidden:          # kitty names a tab after its active window: with the palette up, that is the palette
+                raw = str(aw.get("title") or raw)
+            title = kittymux_place.clean(kittymux_agents.strip_title_prefix(raw))
             out.append({"os": os_window.get("id"), "id": tab["id"], "title": title or "tab", "cwd": str(aw.get("cwd") or ""), "panes": len(wins), "state": state,
                         "current": bool(tab.get("is_focused") or any(isinstance(w, dict) and w.get("id") == own_window for w in tab.get("windows") or []))})
     return out

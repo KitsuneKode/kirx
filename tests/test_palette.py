@@ -327,6 +327,16 @@ class ViewTests(unittest.TestCase):
                 P.view([], "x", index, scroll, 8, 0, k)
 
 
+class OverlayTitleTests(unittest.TestCase):
+    def test_the_tab_under_the_palette_keeps_its_panes_title(self):
+        """Grok on the trial branch: kitty names a tab after its active window, which is the palette while it is open."""
+        ls = [{"id": 1, "tabs": [{"id": 3, "title": "palette", "windows": [
+            {"id": 5, "title": "nvim notes.md", "cmdline": ["nvim"], "cwd": "/w"},
+            {"id": 9, "title": "palette", "cmdline": ["kitten", "/x/palette-kit.py"], "cwd": "/w"}]}]}]
+        tabs = P.tabs_from_ls(ls, {}, 9, 0.0)
+        self.assertEqual(tabs[0]["title"], "nvim notes.md")
+
+
 class SessionTests(unittest.TestCase):
     """Rex's session picker, in the palette: the sessions this kitty has open, the current one marked, and New session."""
 
