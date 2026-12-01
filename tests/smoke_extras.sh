@@ -87,15 +87,28 @@ done
 kitty @ --to "$SOCK" close-window --match recent:0 >/dev/null 2>&1 || fail "could not close the second pane"
 for _ in $(seq 30); do [ "$(nwin)" = 1 ] && break; sleep 0.1; done
 [ "$(nwin)" = 1 ] || fail "second pane did not close within 3s (nwin=$(nwin))"
-"$HOME_DIR/bin/kittymux" screenshot "$T/one-off.png" >/dev/null 2>&1 || fail "one-pane screenshot failed"
-"$HOME_DIR/bin/kittymux" dim on >/dev/null 2>&1 || fail "one-pane dim on failed"
-alone=999999
-for _ in $(seq 12); do
-    "$HOME_DIR/bin/kittymux" screenshot "$T/one-on.png" >/dev/null 2>&1 || fail "one-pane dim screenshot failed"
-    alone=$(compare -metric AE "$T/one-off.png" "$T/one-on.png" null: 2>&1 | awk '{print int($1)}')
-    [ "${alone:-999999}" -lt 20 ] && break
+# wait for the lone pane's resize/redraw to settle (two consecutive identical frames) before capturing the baseline
+settled=0
+"$HOME_DIR/bin/kittymux" screenshot "$T/one-prev.png" >/dev/null 2>&1 || fail "one-pane screenshot failed"
+for _ in $(seq 20); do
     sleep 0.25
+    "$HOME_DIR/bin/kittymux" screenshot "$T/one-off.png" >/dev/null 2>&1 || fail "one-pane screenshot failed"
+    diff_px=$(compare -metric AE "$T/one-prev.png" "$T/one-off.png" null: 2>&1 | awk '{print int($1)}')
+    if [ "${diff_px:-999999}" -lt 5 ]; then settled=1; break; fi
+    mv -f "$T/one-off.png" "$T/one-prev.png"
 done
+[ "$settled" = 1 ] || fail "lone pane did not finish redrawing after close-window"
+"$HOME_DIR/bin/kittymux" dim on >/dev/null 2>&1 || fail "one-pane dim on failed"
+# wait for the post-reload render to settle, then verify the lone pane is untouched
+"$HOME_DIR/bin/kittymux" screenshot "$T/one-on-prev.png" >/dev/null 2>&1 || fail "one-pane dim screenshot failed"
+for _ in $(seq 12); do
+    sleep 0.25
+    "$HOME_DIR/bin/kittymux" screenshot "$T/one-on.png" >/dev/null 2>&1 || fail "one-pane dim screenshot failed"
+    diff_px=$(compare -metric AE "$T/one-on-prev.png" "$T/one-on.png" null: 2>&1 | awk '{print int($1)}')
+    if [ "${diff_px:-999999}" -lt 5 ]; then break; fi
+    mv -f "$T/one-on.png" "$T/one-on-prev.png"
+done
+alone=$(compare -metric AE "$T/one-off.png" "$T/one-on.png" null: 2>&1 | awk '{print int($1)}')
 [ "${alone:-999999}" -lt 20 ] || fail "dim on changed a pane that is alone in its tab ($alone pixels)"
 "$HOME_DIR/bin/kittymux" dim off >/dev/null 2>&1
 [ -z "${KMX_SHOTS:-}" ] || cp "$T/one-on.png" "$KMX_SHOTS/" 2>/dev/null
