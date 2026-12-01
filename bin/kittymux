@@ -2001,7 +2001,10 @@ def _spawn_in_rex(sock: str, agent: str, exe: str, where: str, cwd: str | None, 
         kid = kittymux_rexclient.launch_attached_pane(
             sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
             location=loc, tab_title=agent, pane_title=agent, anchor_kitty_id=anchor)
-        return kid is not None
+        if kid is None:
+            kittymux_rexclient.best_effort_close_block(srv, sid, nbid)
+            return False
+        return True
     except Exception:
         return False
 
@@ -4393,6 +4396,7 @@ def rex_cmd(argv: list[str]) -> int:
                 sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
                 location=loc, tab_title=title, pane_title=title, anchor_kitty_id=anchor)
             if kid is None:
+                kittymux_rexclient.best_effort_close_block(srv, sid, nbid)
                 return 1
             print(kid)
             return 0
@@ -4502,6 +4506,7 @@ def rex_cmd(argv: list[str]) -> int:
                         sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
                         location="tab", tab_title=label or "Rex", pane_title=label or "Rex")
                     if kid is None:
+                        kittymux_rexclient.best_effort_close_block(srv, sid, nbid)
                         return 1
                     print(kid)
                     return 0
@@ -4516,6 +4521,7 @@ def rex_cmd(argv: list[str]) -> int:
                         sock, os.path.realpath(__file__), srv, sid, wid or "", nbid,
                         location=loc, pane_title="Rex", anchor_kitty_id=anchor)
                     if kid is None:
+                        kittymux_rexclient.best_effort_close_block(srv, sid, nbid)
                         return 1
                     print(kid)
                     return 0
@@ -4527,8 +4533,14 @@ def rex_cmd(argv: list[str]) -> int:
                     keep_alive_for_undo = undoable
                     if undoable:
                         kittymux_rexclient.mark_undo_close(srv)
-                    if sock and os.environ.get("KITTY_WINDOW_ID", "").isdecimal():
-                        _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{os.environ['KITTY_WINDOW_ID']}"], 4)
+                    if sock:
+                        close_kid = None
+                        if ctx["block_id"] == bid and os.environ.get("KITTY_WINDOW_ID", "").isdecimal():
+                            close_kid = int(os.environ["KITTY_WINDOW_ID"])
+                        else:
+                            close_kid = kittymux_rexclient.kitty_rex_map(_ls(sock) or []).get(bid)
+                        if close_kid is not None:
+                            _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{close_kid}"], 4)
                     return 0
                 if sub == "rename":
                     new_label = " ".join(pos).strip() or label
@@ -4680,11 +4692,23 @@ def rex_cmd(argv: list[str]) -> int:
               "and listen_on unix:${XDG_RUNTIME_DIR}/mykitty", file=sys.stderr)
         return 1
     scope = ["--type=window", "--location=vsplit"] if args.split else ["--type=tab", "--tab-title=Rex"]
+    extra_vars = ["--var", f"{kittymux_rexclient.VAR_SERVER}={args.server}"]
+    attach_target = args.target
+    try:
+        rsid, rwid, rbid = kittymux_rexclient.resolve_target_ids(args.endpoint, args.target)
+        extra_vars += [
+            "--var", f"{kittymux_rexclient.VAR_SESSION}={rsid}",
+            "--var", f"{kittymux_rexclient.VAR_WINDOW}={rwid}",
+            "--var", f"{kittymux_rexclient.VAR_BLOCK}={rbid}",
+        ]
+        attach_target = rbid
+    except Exception:
+        pass
     rc, window_id = _run(["kitty", "@", "--to", sock, "launch", *scope, "--match", f"window_id:{pane}",
                           "--source-window", f"id:{pane}", "--title=Rex",
-                          "--var", f"{kittymux_rexclient.VAR_SERVER}={args.server}",
+                          *extra_vars,
                           "--", sys.executable,
-                          os.path.realpath(__file__), "rex", "attach", "-S", args.server, "--", args.target], 6)
+                          os.path.realpath(__file__), "rex", "attach", "-S", args.server, "--", attach_target], 6)
     if rc:
         print("kittymux rex open: could not launch in the current kitty pane", file=sys.stderr)
     elif window_id:

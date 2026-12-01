@@ -358,11 +358,44 @@ class PowerUxTests(unittest.TestCase):
             srv = "/tmp/fake-rex.sock"
             RC.save_token(srv, "tok-owner", state_dir=d)
             RC.mark_undo_close(srv, state_dir=d)
+            # Unrelated connection (no from_token) must NOT clobber the undo-owning token
             RC.save_token(srv, "tok-other", state_dir=d)
             self.assertEqual(RC.load_token(srv, state_dir=d), "tok-owner")
-            RC.clear_undo_mark(srv, state_dir=d)
+            # Reconnecting WITH the stored token rotates it cleanly (T2 -> T3) while keeping undo_ts live
+            RC.save_token(srv, "tok-rotated", state_dir=d, from_token="tok-owner")
+            self.assertEqual(RC.load_token(srv, state_dir=d), "tok-rotated")
+            self.assertTrue(RC.undo_close_available(srv, state_dir=d))
+            # Canonical socket normalization: unix:///tmp/fake-rex.sock matches /tmp/fake-rex.sock
+            self.assertTrue(RC.undo_close_available("unix:///tmp/fake-rex.sock", state_dir=d))
+            self.assertEqual(RC.load_token("unix:///tmp/fake-rex.sock", state_dir=d), "tok-rotated")
+            RC.clear_undo_mark("unix:///tmp/fake-rex.sock", state_dir=d)
+            self.assertFalse(RC.undo_close_available(srv, state_dir=d))
             RC.save_token(srv, "tok-other", state_dir=d)
             self.assertEqual(RC.load_token(srv, state_dir=d), "tok-other")
+
+    def test_reopen_prefers_newer_plain_pane_over_older_rex_close(self):
+        import kittymux_focushist as FH
+        saved = list(FH._RT.closed)
+        try:
+            FH._RT.closed = [
+                {"cwd": "/tmp", "tab": 1, "near": None, "rex_block": "block:b1", "rex_server": "/tmp/rex.sock", "t": 100.0},
+                {"cwd": "/tmp", "tab": 1, "near": None, "rex_block": "", "rex_server": "", "t": 105.0},
+            ]
+            boss = mock.MagicMock()
+            boss.tab_for_id.return_value = None
+            boss.window_id_map = {}
+            boss.active_window = None
+            boss.all_windows = []
+            with mock.patch("time.time", return_value=110.0), \
+                 mock.patch.object(FH, "_try_rex_undo", return_value=True) as try_rex:
+                self.assertTrue(FH.reopen(boss))
+                try_rex.assert_not_called()
+                boss.call_remote_control.assert_called_once()
+                # Next reopen sees the older Rex record and invokes Rex undo with its recorded server
+                self.assertTrue(FH.reopen(boss))
+                try_rex.assert_called_once_with(boss, "/tmp/rex.sock")
+        finally:
+            FH._RT.closed = saved
 
     def test_rex_switches_default_off_and_toggleable(self):
         import kittymux_switches as S

@@ -1652,7 +1652,6 @@ def _maybe_autoreattach_rex() -> None:
         listening = getattr(boss, "listening_on", "") or ""
         if not listening:
             return
-        rt["rex_autoreattached"] = True
         _ensure_path()
         import kittymux_switches
         if not kittymux_switches.enabled("rex-autoreattach", state_dir()):
@@ -1660,6 +1659,7 @@ def _maybe_autoreattach_rex() -> None:
         import kittymux_rexclient
         if not kittymux_rexclient.is_local_rex_ready():
             return
+        rt["rex_autoreattached"] = True
         for w in getattr(boss, "all_windows", ()):
             uv = getattr(w, "user_vars", None) or {}
             if uv.get(kittymux_rexclient.VAR_BLOCK):
@@ -1707,6 +1707,7 @@ def restart() -> None:
     NEW code rather than the function objects of the previous version."""
     stop()
     vars(_RT).pop("socklink_done", None)                     # a reload re-checks the link (cheap): the user may have removed it, or a kitty may have exited
+    vars(_RT).pop("rex_autoreattached", None)                # a reload re-checks rex-autoreattach if the user just turned it on
     _install_quit_capture()
     ensure_started()
 

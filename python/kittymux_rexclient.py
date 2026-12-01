@@ -310,8 +310,24 @@ def _write_tokens(data: dict, state_dir: str | None = None) -> None:
     os.replace(tmp, p)
 
 
+def _token_key(server: str) -> str:
+    return _norm_socket(server)
+
+
+def _lookup_token_entry(data: dict, server: str):
+    key = _token_key(server)
+    if key in data:
+        return key, data[key]
+    if server in data:
+        return server, data[server]
+    for k, v in data.items():
+        if isinstance(k, str) and _token_key(k) == key:
+            return k, v
+    return key, None
+
+
 def load_token(server: str, state_dir: str | None = None) -> str | None:
-    entry = _read_tokens(state_dir).get(server)
+    _k, entry = _lookup_token_entry(_read_tokens(state_dir), server)
     if isinstance(entry, str) and entry:
         return entry
     if isinstance(entry, dict):
@@ -321,23 +337,27 @@ def load_token(server: str, state_dir: str | None = None) -> str | None:
 
 
 def save_token(server: str, token: str | None, state_dir: str | None = None, *,
-               undo_ts: float | None = None) -> None:
+               undo_ts: float | None = None, from_token: str | None = None) -> None:
     if not token:
         return
     with _tokens_lock(state_dir):
         data = _read_tokens(state_dir)
-        prev = data.get(server)
+        old_key, prev = _lookup_token_entry(data, server)
+        key = _token_key(server)
         prev_ts = prev.get("undo_ts") if isinstance(prev, dict) else None
         prev_tok = prev.get("token") if isinstance(prev, dict) else (prev if isinstance(prev, str) else "")
-        if (undo_ts is None and prev_tok and prev_tok != token
+        same_client = bool(from_token and prev_tok and from_token == prev_tok)
+        if (undo_ts is None and not same_client and prev_tok and prev_tok != token
                 and isinstance(prev_ts, (int, float)) and 0.0 <= time.time() - float(prev_ts) <= UNDO_TTL_S):
             return
+        if old_key != key:
+            data.pop(old_key, None)
         rec: dict = {"token": token}
         if undo_ts is not None:
             rec["undo_ts"] = float(undo_ts)
         elif isinstance(prev_ts, (int, float)):
             rec["undo_ts"] = float(prev_ts)
-        data[server] = rec
+        data[key] = rec
         _write_tokens(data, state_dir)
 
 
@@ -345,21 +365,26 @@ def mark_undo_close(server: str, state_dir: str | None = None, *, now: float | N
     """Record that an undoable close happened on `server` so Reopen Closed Pane knows Rex has an entry."""
     with _tokens_lock(state_dir):
         data = _read_tokens(state_dir)
-        entry = data.get(server)
+        old_key, entry = _lookup_token_entry(data, server)
+        key = _token_key(server)
         tok = entry.get("token") if isinstance(entry, dict) else (entry if isinstance(entry, str) else "")
         if not tok:
             return
-        data[server] = {"token": tok, "undo_ts": float(time.time() if now is None else now)}
+        if old_key != key:
+            data.pop(old_key, None)
+        data[key] = {"token": tok, "undo_ts": float(time.time() if now is None else now)}
         _write_tokens(data, state_dir)
 
 
 def clear_undo_mark(server: str, state_dir: str | None = None) -> None:
     with _tokens_lock(state_dir):
         data = _read_tokens(state_dir)
-        entry = data.get(server)
+        old_key, entry = _lookup_token_entry(data, server)
         if isinstance(entry, dict) and "undo_ts" in entry:
-            entry = {k: v for k, v in entry.items() if k != "undo_ts"}
-            data[server] = entry
+            key = _token_key(server)
+            if old_key != key:
+                data.pop(old_key, None)
+            data[key] = {k: v for k, v in entry.items() if k != "undo_ts"}
             _write_tokens(data, state_dir)
 
 
@@ -367,7 +392,7 @@ def undo_close_available(server: str | None = None, state_dir: str | None = None
                          now: float | None = None) -> bool:
     """True when an undoable Rex close happened on `server` within Rex's 60s reconnect window."""
     srv = server or RA.default_socket()
-    entry = _read_tokens(state_dir).get(srv)
+    _k, entry = _lookup_token_entry(_read_tokens(state_dir), srv)
     if not isinstance(entry, dict):
         return False
     tok = entry.get("token")
@@ -385,8 +410,38 @@ def connect_client(server: str | None = None, *, state_dir: str | None = None,
     tok = load_token(srv, state_dir) if use_token else None
     ctrl = RA.RexControl(ep, reconnect_token=tok)
     if ctrl.token:
-        save_token(srv, ctrl.token, state_dir)
+        save_token(srv, ctrl.token, state_dir, from_token=tok)
     return ctrl, srv
+
+
+def resolve_target_ids(endpoint: RA.Endpoint, query: str) -> tuple[str, str, str]:
+    """Resolve a Rex session or block query into `(session_id, window_id, block_id)` for attaching with full user_vars."""
+    ctrl = RA.RexControl(endpoint)
+    try:
+        sid, bid = RA.resolve_block(ctrl, query)
+        wid = ""
+        view = (ctrl.call("session.attach", {"session_id": sid}) or {}).get("view") or {}
+        for w in view.get("windows") or []:
+            if isinstance(w, dict) and bid in _terminal_block_ids(w):
+                wid = str(w.get("window_id") or "")
+                break
+        return sid, wid, bid
+    finally:
+        ctrl.ws.close(graceful=True)
+
+
+def best_effort_close_block(server: str | None, session_id: str, block_id: str) -> None:
+    """Clean up a freshly created Rex block if attaching Kitty to it failed, preventing orphaned duplicate processes."""
+    if not session_id or not block_id:
+        return
+    try:
+        ctrl = RA.RexControl(RA.Endpoint.parse(server or RA.default_socket()))
+        try:
+            close_block(ctrl, session_id, block_id, undoable=False)
+        finally:
+            ctrl.ws.close(graceful=True)
+    except Exception:
+        pass
 
 
 def resolve_or_create_session(ctrl: RA.RexControl, query: str | None = None, *,

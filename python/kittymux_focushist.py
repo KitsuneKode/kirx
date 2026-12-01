@@ -209,7 +209,8 @@ def on_close(boss, window, data) -> None:
         uv = getattr(window, "user_vars", None) or {}
         rec = {"cwd": _cwd_of(window) or remembered, "tab": getattr(tab, "id", None), "os": getattr(window, "os_window_id", None),
                "near": near, "title": str(getattr(window, "title", "") or "")[:120],
-               "rex_block": str(uv.get("kittymux_rex_block") or "")}
+               "rex_block": str(uv.get("kittymux_rex_block") or ""),
+               "rex_server": str(uv.get("kittymux_rex_server") or "")}
         _RT.closed = remember_closed(_RT.closed, rec, time.time())
     except Exception:
         pass
@@ -263,21 +264,16 @@ def step(boss, direction: int) -> bool:
     return True
 
 
-def _drop_latest_rex_closed() -> None:
-    """Remove the newest Rex-backed entry from `_RT.closed` once Rex undo-close handles it, keeping plain-pane records intact."""
-    for idx in range(len(_RT.closed) - 1, -1, -1):
-        if _RT.closed[idx].get("rex_block"):
-            del _RT.closed[idx]
-            return
-
-
-def _try_rex_undo(boss) -> bool:
-    """If an undoable Rex close happened within 60s, launch `kittymux rex undo-close` asynchronously on THIS Kitty's socket.
-    Never blocks Kitty's main thread (the child process calls back into Kitty's RC socket to materialize the pane)."""
+def _try_rex_undo(boss, server: str = "") -> bool:
+    """If an undoable Rex close happened within 60s for `server`, launch `kittymux rex undo-close` asynchronously
+    on THIS Kitty's socket. Never blocks Kitty's main thread."""
     try:
         import subprocess
         import kittymux_rexclient as RC
-        if not RC.undo_close_available() or not RC.is_local_rex_ready():
+        srv = server or None
+        if not RC.undo_close_available(srv):
+            return False
+        if not srv and not RC.is_local_rex_ready():
             return False
         listening = getattr(boss, "listening_on", "") or ""
         if not listening:
@@ -286,21 +282,27 @@ def _try_rex_undo(boss) -> bool:
         bin_path = os.path.join(os.path.dirname(here), "bin", "kittymux")
         if not os.path.isfile(bin_path):
             return False
+        cmd = [sys.executable, bin_path, "rex", "undo-close"]
+        if srv:
+            cmd += ["-S", srv]
         env = dict(os.environ, KITTY_LISTEN_ON=listening)
-        subprocess.Popen([sys.executable, bin_path, "rex", "undo-close"], env=env,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
-        _drop_latest_rex_closed()
+        subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
         return True
     except Exception:
         return False
 
 
 def reopen(boss) -> bool:
-    """Bring the last closed pane back in its folder (see `launch_plan`), or undo-close a Rex block first."""
-    if _try_rex_undo(boss):
-        return True
+    """Bring the last closed pane back in its folder (see `launch_plan`), using Rex undo-close when the newest
+    closed pane was Rex-backed and still has a live undo mark."""
     rec, rest = take_closed(_RT.closed, time.time())
+    if rec is None:
+        return _try_rex_undo(boss)
+    if rec.get("rex_block") and _try_rex_undo(boss, rec.get("rex_server") or ""):
+        _RT.closed = rest
+        return True
+    _RT.closed = rest
     if rec is None:
         return False
     _RT.closed = rest

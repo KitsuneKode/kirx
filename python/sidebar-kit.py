@@ -2274,6 +2274,11 @@ class Sidebar(Handler):
                 self.draw_screen()
             return
         kind, index = hit
+        if kind == "agent" and mods[1].hit_rex_session(model, kind, index):
+            if self._px_hover != index or self._px_hpane is not None or self._hover_pane != (-1, -1):
+                self._px_hover, self._px_hpane, self._hover_pane = index, None, (-1, -1)
+                self.draw_screen()
+            return
         row, pane = mods[1].hit_target(model, kind, index)
         if row < 0:
             return

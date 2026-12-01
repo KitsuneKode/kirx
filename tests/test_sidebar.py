@@ -1158,6 +1158,19 @@ class SidebarTests(unittest.TestCase):
             s._px_click(types.SimpleNamespace(cell_x=5, cell_y=5, pixel_x=10, pixel_y=10))
             open_ws.assert_called_once_with(s2)
 
+        # Hovering a Persistent (Rex) row updates _px_hover instead of sticking on the previous tab
+        s.sel, s._px_hover, s._px_hpane, s._hover_pane = 0, 0, 0, (0, 0)
+        with patch.object(s, "_px_inside", return_value=True), \
+             patch.object(s, "_px_hit", return_value=("agent", rex_idx)), \
+             patch.object(s, "_pxmods", return_value=(dp, adapt, None)), \
+             patch.object(s, "draw_screen") as ds:
+            s._px_move(types.SimpleNamespace(pixel_x=10, pixel_y=40))
+            self.assertEqual(s._px_hover, rex_idx)
+            self.assertIsNone(s._px_hpane)
+            self.assertEqual(s._hover_pane, (-1, -1))
+            self.assertEqual(s.sel, 0)
+            ds.assert_called_once()
+
         # Manual pixel scroll survives a refresh that clears a stale split-pane hover
         self.draw_ready(s)
         s.screen_size = types.SimpleNamespace(cols=36, rows=12, cell_width=10, cell_height=20, width=360, height=240)
