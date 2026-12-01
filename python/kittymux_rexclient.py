@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -455,11 +456,15 @@ def resolve_target_ids(endpoint: RA.Endpoint, query: str) -> tuple[str, str, str
         ctrl.ws.close(graceful=True)
 
 
+_TLS = threading.local()
+
+
 def best_effort_close_block(server: str | None, session_id: str, block_id: str, *, sock: str = "") -> None:
-    """Clean up a freshly created Rex block if attaching Kitty to it failed, preventing orphaned duplicate processes.
-    When `sock` is provided, re-checks `kitty @ ls` first so an uncertain RC timeout never deletes a block that
-    Kitty actually attached."""
+    """Clean up a freshly created Rex block if attaching Kitty to it definitely failed (never on an uncertain RC
+    timeout, and never if `kitty @ ls` already shows the block attached)."""
     if not session_id or not block_id:
+        return
+    if getattr(_TLS, "last_launch_timed_out", False):
         return
     if sock:
         ls = _kitty_ls(sock)
@@ -657,10 +662,14 @@ def current_pane_rex_context(ls_data: list[dict], kitty_window_id: int) -> dict[
 
 
 def _kitty_rc(sock: str, *args: str, timeout: float = 6.0) -> tuple[int, str]:
+    _TLS.last_rc_timed_out = False
     try:
         p = subprocess.run(["kitty", "@", "--to", sock, *args],
                            capture_output=True, text=True, timeout=timeout)
         return p.returncode, p.stdout.strip()
+    except subprocess.TimeoutExpired:
+        _TLS.last_rc_timed_out = True
+        return -1, ""
     except (OSError, subprocess.SubprocessError):
         return 1, ""
 
@@ -700,6 +709,7 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
         "--", sys.executable, bin_path, "rex", "attach", "-S", server, "--", block_id,
     ]
     rc, out = _kitty_rc(sock, *cmd, timeout=8.0)
+    _TLS.last_launch_timed_out = bool(getattr(_TLS, "last_rc_timed_out", False))
     if rc != 0 or not out.isdecimal():
         return None
     return int(out)

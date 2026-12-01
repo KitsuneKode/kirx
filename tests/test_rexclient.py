@@ -413,12 +413,78 @@ class PowerUxTests(unittest.TestCase):
             RC.clear_undo_mark("/tmp/a.sock", state_dir=d)
             self.assertFalse(RC.undo_close_available("/tmp/a.sock", state_dir=d))
 
-            # best_effort_close_block refuses to delete a block already attached in kitty @ ls
+            # best_effort_close_block refuses to delete a block already attached in kitty @ ls OR after an RC timeout
             ls = [{"tabs": [{"windows": [{"id": 7, "user_vars": {RC.VAR_BLOCK: "block:attached"}}]}]}]
             with mock.patch.object(RC, "_kitty_ls", return_value=ls), \
+                 mock.patch.object(RA, "RexControl") as mock_ctrl, \
                  mock.patch.object(RC, "close_block") as cb:
+                RC._TLS.last_launch_timed_out = False
                 RC.best_effort_close_block("/tmp/a.sock", "session:0a1b2c3d-0000-4000-8000-000000000001", "block:attached", sock="unix:/tmp/k")
+                mock_ctrl.assert_not_called()
                 cb.assert_not_called()
+
+                # Simulated launcher timeout must also preserve the block (never connect or close)
+                RC._TLS.last_launch_timed_out = True
+                RC.best_effort_close_block("/tmp/a.sock", "session:0a1b2c3d-0000-4000-8000-000000000001", "block:new", sock="unix:/tmp/k")
+                mock_ctrl.assert_not_called()
+                cb.assert_not_called()
+                RC._TLS.last_launch_timed_out = False
+
+    def test_try_rex_undo_restores_record_on_fast_child_failure(self):
+        import time
+        import kittymux_focushist as FH
+        saved = list(FH._RT.closed)
+        rec = {"cwd": "/tmp", "tab": 1, "near": None, "rex_block": "block:b1", "rex_server": "/tmp/rex.sock", "t": time.time()}
+        try:
+            FH._RT.closed = [rec]
+            boss = mock.MagicMock()
+            boss.listening_on = "unix:/tmp/kitty-test"
+            fake_proc = mock.MagicMock()
+            fake_proc.wait.return_value = 1
+            with mock.patch.object(RC, "undo_close_available", return_value=True), \
+                 mock.patch("subprocess.Popen", return_value=fake_proc):
+                self.assertTrue(FH.reopen(boss))
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline and not FH._RT.closed:
+                    time.sleep(0.01)
+                self.assertEqual(len(FH._RT.closed), 1)
+                self.assertEqual(FH._RT.closed[0]["rex_block"], "block:b1")
+        finally:
+            FH._RT.closed = saved
+
+    def test_autoreattach_retries_when_rex_becomes_ready_later(self):
+        import types
+        import kittymux_scan as KS
+        import kittymux_switches as S
+        rt = vars(KS._RT)
+        old_flag = rt.pop("rex_autoreattached", None)
+        try:
+            fake_boss = types.SimpleNamespace(listening_on="unix:/tmp/kitty-test", all_windows=[])
+            fake_fdt = types.SimpleNamespace(get_boss=lambda: fake_boss)
+            ready = [False]
+            with tempfile.TemporaryDirectory() as d, \
+                 mock.patch.dict(sys.modules, {"kitty": types.SimpleNamespace(fast_data_types=fake_fdt), "kitty.fast_data_types": fake_fdt}), \
+                 mock.patch.object(KS, "state_dir", return_value=d), \
+                 mock.patch.object(RC, "is_local_rex_ready", side_effect=lambda: ready[0]), \
+                 mock.patch.object(KS.subprocess, "Popen") as popen:
+                S.set_switch(d, "rex-autoreattach", True)
+                # Rex not up yet: does NOT spawn and does NOT latch off
+                KS._maybe_autoreattach_rex()
+                popen.assert_not_called()
+                self.assertFalse(rt.get("rex_autoreattached"))
+                # Rex comes up before next scan tick: spawns once and latches
+                ready[0] = True
+                KS._maybe_autoreattach_rex()
+                popen.assert_called_once()
+                self.assertTrue(rt.get("rex_autoreattached"))
+                # Subsequent ticks are no-ops
+                KS._maybe_autoreattach_rex()
+                popen.assert_called_once()
+        finally:
+            if old_flag is None:
+                rt.pop("rex_autoreattached", None)
+            else:
+                rt["rex_autoreattached"] = old_flag
 
     def test_rex_switches_default_off_and_toggleable(self):
         import kittymux_switches as S

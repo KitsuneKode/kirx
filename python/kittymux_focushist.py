@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 import types
 
@@ -24,7 +25,10 @@ _RT = sys.modules.setdefault("_kittymux_focus_rt", types.SimpleNamespace(
     closed=[],                     # newest last: [{cwd, tab, os, near, title, t}]
     cwds={},                       # wid -> the last folder we saw it in (a closing shell may already be gone from /proc)
     callbacks=None,                # (focus, close) installed by the current version of this file
+    closed_lock=threading.Lock(),
 ))
+if not hasattr(_RT, "closed_lock"):
+    _RT.closed_lock = threading.Lock()
 
 
 class History:
@@ -211,7 +215,8 @@ def on_close(boss, window, data) -> None:
                "near": near, "title": str(getattr(window, "title", "") or "")[:120],
                "rex_block": str(uv.get("kittymux_rex_block") or ""),
                "rex_server": str(uv.get("kittymux_rex_server") or "")}
-        _RT.closed = remember_closed(_RT.closed, rec, time.time())
+        with _RT.closed_lock:
+            _RT.closed = remember_closed(_RT.closed, rec, time.time())
     except Exception:
         pass
 
@@ -266,10 +271,10 @@ def step(boss, direction: int) -> bool:
 
 def _try_rex_undo(boss, server: str = "", rec: dict | None = None) -> bool:
     """If an undoable Rex close happened within 60s for `server`, launch `kittymux rex undo-close` asynchronously
-    on THIS Kitty's socket. Never blocks Kitty's main thread; if the child exits non-zero, restores `rec` to `_RT.closed`."""
+    on THIS Kitty's socket. Never blocks Kitty's main thread; `rec` must already be removed from `_RT.closed` before
+    spawning, and if the child exits non-zero, `rec` is restored under `_RT.closed_lock`."""
     try:
         import subprocess
-        import threading
         import kittymux_rexclient as RC
         srv = server or None
         if not RC.undo_close_available(srv):
@@ -292,8 +297,10 @@ def _try_rex_undo(boss, server: str = "", rec: dict | None = None) -> bool:
         if rec is not None:
             def _watch_result():
                 try:
-                    if proc.wait(timeout=10) != 0 and rec not in _RT.closed:
-                        _RT.closed = remember_closed(_RT.closed, rec, float(rec.get("t") or time.time()))
+                    if proc.wait() != 0:
+                        with _RT.closed_lock:
+                            if rec not in _RT.closed:
+                                _RT.closed = remember_closed(_RT.closed, rec, float(rec.get("t") or time.time()))
                 except Exception:
                     pass
             threading.Thread(target=_watch_result, daemon=True).start()
@@ -305,13 +312,14 @@ def _try_rex_undo(boss, server: str = "", rec: dict | None = None) -> bool:
 def reopen(boss) -> bool:
     """Bring the last closed pane back in its folder (see `launch_plan`), using Rex undo-close when the newest
     closed pane was Rex-backed and still has a live undo mark."""
-    rec, rest = take_closed(_RT.closed, time.time())
-    if rec is None:
-        return _try_rex_undo(boss)
-    if rec.get("rex_block") and _try_rex_undo(boss, rec.get("rex_server") or "", rec=rec):
+    with _RT.closed_lock:
+        rec, rest = take_closed(_RT.closed, time.time())
+        if rec is None:
+            return _try_rex_undo(boss)
         _RT.closed = rest
-        return True
-    _RT.closed = rest
+    if rec.get("rex_block"):
+        if _try_rex_undo(boss, rec.get("rex_server") or "", rec=rec):
+            return True
     if rec is None:
         return False
     _RT.closed = rest
