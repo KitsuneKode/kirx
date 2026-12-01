@@ -2049,6 +2049,8 @@ class Sidebar(Handler):
                 r = snap.rows[self.sel]
                 row, pane = self._hover_pane
                 pd = r.pane_rows[pane] if row == self.sel and 0 <= pane < len(r.pane_rows) else None
+                if pd is None and self.preview_for:
+                    pd = next((c for c in r.pane_rows if c.win_id == self.preview_for), None)
                 who = pd.title if pd else r.title
                 w(set_cursor_position(px, 0) + self._seg(
                     deck.fit(f"{who or 'pane'} · {_short_home(pd.cwd if pd else r.cwd)}", pw, _cells), fg=p.faint))
@@ -2400,6 +2402,8 @@ class Sidebar(Handler):
                 r = snap.rows[self.sel]
                 row, pane = self._hover_pane
                 pd = r.pane_rows[pane] if row == self.sel and 0 <= pane < len(r.pane_rows) else None
+                if pd is None and self.preview_for:
+                    pd = next((c for c in r.pane_rows if c.win_id == self.preview_for), None)
                 who = pd.title if pd else r.title
                 w(set_cursor_position(px, 0) + self._seg(
                     deck.fit(f"{who or 'pane'} · {_short_home(pd.cwd if pd else r.cwd)}", pw, _cells), fg=p.faint))

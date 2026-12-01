@@ -264,11 +264,12 @@ def step(boss, direction: int) -> bool:
     return True
 
 
-def _try_rex_undo(boss, server: str = "") -> bool:
+def _try_rex_undo(boss, server: str = "", rec: dict | None = None) -> bool:
     """If an undoable Rex close happened within 60s for `server`, launch `kittymux rex undo-close` asynchronously
-    on THIS Kitty's socket. Never blocks Kitty's main thread."""
+    on THIS Kitty's socket. Never blocks Kitty's main thread; if the child exits non-zero, restores `rec` to `_RT.closed`."""
     try:
         import subprocess
+        import threading
         import kittymux_rexclient as RC
         srv = server or None
         if not RC.undo_close_available(srv):
@@ -286,8 +287,16 @@ def _try_rex_undo(boss, server: str = "") -> bool:
         if srv:
             cmd += ["-S", srv]
         env = dict(os.environ, KITTY_LISTEN_ON=listening)
-        subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
+        proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, start_new_session=True)
+        if rec is not None:
+            def _watch_result():
+                try:
+                    if proc.wait(timeout=10) != 0 and rec not in _RT.closed:
+                        _RT.closed = remember_closed(_RT.closed, rec, float(rec.get("t") or time.time()))
+                except Exception:
+                    pass
+            threading.Thread(target=_watch_result, daemon=True).start()
         return True
     except Exception:
         return False
@@ -299,7 +308,7 @@ def reopen(boss) -> bool:
     rec, rest = take_closed(_RT.closed, time.time())
     if rec is None:
         return _try_rex_undo(boss)
-    if rec.get("rex_block") and _try_rex_undo(boss, rec.get("rex_server") or ""):
+    if rec.get("rex_block") and _try_rex_undo(boss, rec.get("rex_server") or "", rec=rec):
         _RT.closed = rest
         return True
     _RT.closed = rest

@@ -241,7 +241,7 @@ def _maybe_rex_newtab(c: Context, sock: str, state_dir: str, *, home: bool = Fal
             ctrl.ws.close(graceful=True)
         kid = RC.launch_attached_pane(sock, bin_path, srv, sid, nwid, nbid, location="tab", tab_title="Rex", pane_title="Rex")
         if kid is None:
-            RC.best_effort_close_block(srv, sid, nbid)
+            RC.best_effort_close_block(srv, sid, nbid, sock=sock)
             return None
         return 0
     except Exception:

@@ -2002,7 +2002,7 @@ def _spawn_in_rex(sock: str, agent: str, exe: str, where: str, cwd: str | None, 
             sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
             location=loc, tab_title=agent, pane_title=agent, anchor_kitty_id=anchor)
         if kid is None:
-            kittymux_rexclient.best_effort_close_block(srv, sid, nbid)
+            kittymux_rexclient.best_effort_close_block(srv, sid, nbid, sock=sock)
             return False
         return True
     except Exception:
@@ -4396,7 +4396,7 @@ def rex_cmd(argv: list[str]) -> int:
                 sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
                 location=loc, tab_title=title, pane_title=title, anchor_kitty_id=anchor)
             if kid is None:
-                kittymux_rexclient.best_effort_close_block(srv, sid, nbid)
+                kittymux_rexclient.best_effort_close_block(srv, sid, nbid, sock=sock)
                 return 1
             print(kid)
             return 0
@@ -4485,6 +4485,7 @@ def rex_cmd(argv: list[str]) -> int:
                 if sub == "undo-close":
                     res = kittymux_rexclient.undo_close(ctrl)
                     kittymux_rexclient.clear_undo_mark(srv)
+                    keep_alive_for_undo = kittymux_rexclient.undo_close_available(srv)
                     rsid = str(res.get("session_id") or "")
                     if rsid and sock:
                         view = ctrl.call("session.attach", {"session_id": rsid})["view"]
@@ -4506,7 +4507,7 @@ def rex_cmd(argv: list[str]) -> int:
                         sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
                         location="tab", tab_title=label or "Rex", pane_title=label or "Rex")
                     if kid is None:
-                        kittymux_rexclient.best_effort_close_block(srv, sid, nbid)
+                        kittymux_rexclient.best_effort_close_block(srv, sid, nbid, sock=sock)
                         return 1
                     print(kid)
                     return 0
@@ -4521,7 +4522,7 @@ def rex_cmd(argv: list[str]) -> int:
                         sock, os.path.realpath(__file__), srv, sid, wid or "", nbid,
                         location=loc, pane_title="Rex", anchor_kitty_id=anchor)
                     if kid is None:
-                        kittymux_rexclient.best_effort_close_block(srv, sid, nbid)
+                        kittymux_rexclient.best_effort_close_block(srv, sid, nbid, sock=sock)
                         return 1
                     print(kid)
                     return 0

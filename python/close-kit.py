@@ -66,16 +66,25 @@ def _rex_undoable_close_many(windows) -> None:
         def _work():
             try:
                 _paths()
+                import kittymux_rexattach as RA
                 import kittymux_rexclient as RC
                 for srv, pairs in by_server.items():
                     try:
                         ctrl, resolved = RC.connect_client(srv, use_token=True)
+                        closed_ok = 0
                         try:
                             for sid, bid in pairs:
-                                RC.close_block(ctrl, sid, bid, undoable=True)
-                            RC.mark_undo_close(resolved)
+                                try:
+                                    RC.close_block(ctrl, sid, bid, undoable=True)
+                                    closed_ok += 1
+                                except RA.ProtocolError:
+                                    continue
+                                except OSError:
+                                    break
+                            if closed_ok > 0:
+                                RC.mark_undo_close(resolved, count=closed_ok)
                         finally:
-                            ctrl.ws.close(graceful=False)
+                            ctrl.ws.close(graceful=(closed_ok == 0))
                     except Exception:
                         pass
             except Exception:
@@ -107,12 +116,9 @@ def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
                 if ok:
                     _rex_undoable_close_many(rex_wins)
                     boss.close_tab_no_confirm(tab)
-            if len(rex_wins) > 1:
-                boss.confirm(f"Close {len(rex_wins)} persistent Rex panes in this tab? (Undoable for 60s)",
-                             _after_tab, window=window, title="Close Rex tab?")
-            else:
-                _rex_undoable_close_many(rex_wins)
-                boss.close_tab(tab)
+            msg = (f"Close {len(rex_wins)} persistent Rex panes in this tab? (Undoable for 60s)"
+                   if len(rex_wins) > 1 else "Close this persistent Rex tab? (Undoable for 60s)")
+            boss.confirm(msg, _after_tab, window=window, title="Close Rex tab?")
         else:
             boss.close_tab(tab)                  # kitty's own tab close (its confirm_os_window_close rules still apply)
     elif confirm and not answered:

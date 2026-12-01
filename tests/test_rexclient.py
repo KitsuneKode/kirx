@@ -393,9 +393,32 @@ class PowerUxTests(unittest.TestCase):
                 boss.call_remote_control.assert_called_once()
                 # Next reopen sees the older Rex record and invokes Rex undo with its recorded server
                 self.assertTrue(FH.reopen(boss))
-                try_rex.assert_called_once_with(boss, "/tmp/rex.sock")
+                try_rex.assert_called_once_with(boss, "/tmp/rex.sock", rec=mock.ANY)
         finally:
             FH._RT.closed = saved
+
+    def test_batch_undo_count_alias_preference_and_safe_cleanup(self):
+        import time
+        with tempfile.TemporaryDirectory() as d:
+            # Duplicate alias keys: prefer the one with a live undo_ts
+            RC._write_tokens({
+                "/tmp/a.sock": {"token": "tok-plain"},
+                "unix:///tmp/a.sock": {"token": "tok-undo", "undo_ts": time.time(), "undo_count": 2},
+            }, state_dir=d)
+            self.assertEqual(RC.load_token("/tmp/a.sock", state_dir=d), "tok-undo")
+            self.assertTrue(RC.undo_close_available("/tmp/a.sock", state_dir=d))
+            RC.clear_undo_mark("/tmp/a.sock", state_dir=d)
+            # Still 1 remaining from the batch of 2!
+            self.assertTrue(RC.undo_close_available("/tmp/a.sock", state_dir=d))
+            RC.clear_undo_mark("/tmp/a.sock", state_dir=d)
+            self.assertFalse(RC.undo_close_available("/tmp/a.sock", state_dir=d))
+
+            # best_effort_close_block refuses to delete a block already attached in kitty @ ls
+            ls = [{"tabs": [{"windows": [{"id": 7, "user_vars": {RC.VAR_BLOCK: "block:attached"}}]}]}]
+            with mock.patch.object(RC, "_kitty_ls", return_value=ls), \
+                 mock.patch.object(RC, "close_block") as cb:
+                RC.best_effort_close_block("/tmp/a.sock", "session:0a1b2c3d-0000-4000-8000-000000000001", "block:attached", sock="unix:/tmp/k")
+                cb.assert_not_called()
 
     def test_rex_switches_default_off_and_toggleable(self):
         import kittymux_switches as S

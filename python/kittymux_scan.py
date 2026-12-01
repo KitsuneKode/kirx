@@ -740,6 +740,7 @@ def scan_all(timer_id=None) -> None:
         from kitty.fast_data_types import get_boss
         boss = get_boss()
         _socket_link()                                       # a flag check once it has run; retries until kitty is listening
+        _maybe_autoreattach_rex()                            # a flag check once restored; retries if rex starts after kitty
         now = time.monotonic()
         live, bars, n_agents, dirty = set(), {}, 0, False
         age_due = now - vars(_RT).get("age_refresh", 0.0) >= AGE_REFRESH

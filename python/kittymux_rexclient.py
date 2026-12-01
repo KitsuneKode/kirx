@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import json
 import os
 import shutil
@@ -315,15 +316,27 @@ def _token_key(server: str) -> str:
 
 
 def _lookup_token_entry(data: dict, server: str):
+    """Find the best entry matching `_token_key(server)`. When duplicate alias keys exist from older versions,
+    prefer an entry carrying a live undo mark (newest `undo_ts`), else canonical key."""
     key = _token_key(server)
-    if key in data:
-        return key, data[key]
-    if server in data:
-        return server, data[server]
-    for k, v in data.items():
-        if isinstance(k, str) and _token_key(k) == key:
-            return k, v
-    return key, None
+    matches = [(k, v) for k, v in data.items() if isinstance(k, str) and _token_key(k) == key]
+    if not matches:
+        return key, None
+    now = time.time()
+
+    def _rank(item):
+        k, v = item
+        ts = v.get("undo_ts") if isinstance(v, dict) else None
+        cnt = int(v.get("undo_count", 1)) if isinstance(v, dict) and ts is not None else 0
+        live = isinstance(ts, (int, float)) and cnt >= 1 and 0.0 <= now - float(ts) <= UNDO_TTL_S
+        return (1 if live else 0, float(ts) if isinstance(ts, (int, float)) else -1.0, 1 if k == key else 0)
+
+    return max(matches, key=_rank)
+
+
+def _drop_aliases(data: dict, key: str) -> None:
+    for k in [k for k in data if isinstance(k, str) and _token_key(k) == key]:
+        data.pop(k, None)
 
 
 def load_token(server: str, state_dir: str | None = None) -> str | None:
@@ -342,62 +355,74 @@ def save_token(server: str, token: str | None, state_dir: str | None = None, *,
         return
     with _tokens_lock(state_dir):
         data = _read_tokens(state_dir)
-        old_key, prev = _lookup_token_entry(data, server)
+        _old_key, prev = _lookup_token_entry(data, server)
         key = _token_key(server)
         prev_ts = prev.get("undo_ts") if isinstance(prev, dict) else None
+        prev_cnt = int(prev.get("undo_count", 1)) if isinstance(prev, dict) and prev_ts is not None else 0
         prev_tok = prev.get("token") if isinstance(prev, dict) else (prev if isinstance(prev, str) else "")
         same_client = bool(from_token and prev_tok and from_token == prev_tok)
         if (undo_ts is None and not same_client and prev_tok and prev_tok != token
-                and isinstance(prev_ts, (int, float)) and 0.0 <= time.time() - float(prev_ts) <= UNDO_TTL_S):
+                and isinstance(prev_ts, (int, float)) and prev_cnt >= 1
+                and 0.0 <= time.time() - float(prev_ts) <= UNDO_TTL_S):
             return
-        if old_key != key:
-            data.pop(old_key, None)
+        _drop_aliases(data, key)
         rec: dict = {"token": token}
         if undo_ts is not None:
             rec["undo_ts"] = float(undo_ts)
+            rec["undo_count"] = max(1, prev_cnt)
         elif isinstance(prev_ts, (int, float)):
             rec["undo_ts"] = float(prev_ts)
+            if prev_cnt >= 1:
+                rec["undo_count"] = prev_cnt
         data[key] = rec
         _write_tokens(data, state_dir)
 
 
-def mark_undo_close(server: str, state_dir: str | None = None, *, now: float | None = None) -> None:
-    """Record that an undoable close happened on `server` so Reopen Closed Pane knows Rex has an entry."""
+def mark_undo_close(server: str, state_dir: str | None = None, *, now: float | None = None, count: int = 1) -> None:
+    """Record `count` undoable Rex closes on `server` so Reopen Closed Pane knows how many entries remain."""
+    add = max(1, int(count))
     with _tokens_lock(state_dir):
         data = _read_tokens(state_dir)
-        old_key, entry = _lookup_token_entry(data, server)
+        _old_key, entry = _lookup_token_entry(data, server)
         key = _token_key(server)
         tok = entry.get("token") if isinstance(entry, dict) else (entry if isinstance(entry, str) else "")
         if not tok:
             return
-        if old_key != key:
-            data.pop(old_key, None)
-        data[key] = {"token": tok, "undo_ts": float(time.time() if now is None else now)}
+        t = float(time.time() if now is None else now)
+        prev_ts = entry.get("undo_ts") if isinstance(entry, dict) else None
+        prev_cnt = int(entry.get("undo_count", 1)) if isinstance(entry, dict) and prev_ts is not None else 0
+        carry = prev_cnt if (isinstance(prev_ts, (int, float)) and 0.0 <= t - float(prev_ts) <= UNDO_TTL_S) else 0
+        _drop_aliases(data, key)
+        data[key] = {"token": tok, "undo_ts": t, "undo_count": carry + add}
         _write_tokens(data, state_dir)
 
 
-def clear_undo_mark(server: str, state_dir: str | None = None) -> None:
+def clear_undo_mark(server: str, state_dir: str | None = None, *, all_entries: bool = False) -> None:
     with _tokens_lock(state_dir):
         data = _read_tokens(state_dir)
-        old_key, entry = _lookup_token_entry(data, server)
+        _old_key, entry = _lookup_token_entry(data, server)
         if isinstance(entry, dict) and "undo_ts" in entry:
             key = _token_key(server)
-            if old_key != key:
-                data.pop(old_key, None)
-            data[key] = {k: v for k, v in entry.items() if k != "undo_ts"}
+            _drop_aliases(data, key)
+            rem = 0 if all_entries else max(0, int(entry.get("undo_count", 1)) - 1)
+            if rem > 0:
+                data[key] = {"token": entry["token"], "undo_ts": entry["undo_ts"], "undo_count": rem}
+            else:
+                data[key] = {k: v for k, v in entry.items() if k not in ("undo_ts", "undo_count")}
             _write_tokens(data, state_dir)
 
 
 def undo_close_available(server: str | None = None, state_dir: str | None = None, *,
                          now: float | None = None) -> bool:
-    """True when an undoable Rex close happened on `server` within Rex's 60s reconnect window."""
+    """True when at least one undoable Rex close happened on `server` within Rex's 60s reconnect window."""
     srv = server or RA.default_socket()
     _k, entry = _lookup_token_entry(_read_tokens(state_dir), srv)
     if not isinstance(entry, dict):
         return False
     tok = entry.get("token")
     ts = entry.get("undo_ts")
-    if not isinstance(tok, str) or not tok or not isinstance(ts, (int, float)):
+    cnt = int(entry.get("undo_count", 1)) if ts is not None else 0
+    if not isinstance(tok, str) or not tok or not isinstance(ts, (int, float)) or cnt < 1:
         return False
     t = time.time() if now is None else now
     return 0.0 <= (t - float(ts)) <= UNDO_TTL_S
@@ -430,10 +455,16 @@ def resolve_target_ids(endpoint: RA.Endpoint, query: str) -> tuple[str, str, str
         ctrl.ws.close(graceful=True)
 
 
-def best_effort_close_block(server: str | None, session_id: str, block_id: str) -> None:
-    """Clean up a freshly created Rex block if attaching Kitty to it failed, preventing orphaned duplicate processes."""
+def best_effort_close_block(server: str | None, session_id: str, block_id: str, *, sock: str = "") -> None:
+    """Clean up a freshly created Rex block if attaching Kitty to it failed, preventing orphaned duplicate processes.
+    When `sock` is provided, re-checks `kitty @ ls` first so an uncertain RC timeout never deletes a block that
+    Kitty actually attached."""
     if not session_id or not block_id:
         return
+    if sock:
+        ls = _kitty_ls(sock)
+        if not ls or block_id in kitty_rex_map(ls):
+            return
     try:
         ctrl = RA.RexControl(RA.Endpoint.parse(server or RA.default_socket()))
         try:
@@ -822,38 +853,52 @@ def run_setup(*, start: bool = False, install_service: bool = False,
 
 
 def restore_workspaces(sock: str, bin_path: str, server: str | None = None, *,
-                       all_sessions: bool = False) -> dict:
-    """Reattach live Rex workspaces into `sock` (idempotent; skips already-attached blocks; never autostart-spawns rex)."""
+                       all_sessions: bool = False, state_dir: str | None = None) -> dict:
+    """Reattach live Rex workspaces into `sock` (idempotent; skips already-attached blocks; serialized per Kitty socket)."""
     srv = server or RA.default_socket()
     if not server and not is_local_rex_ready(srv):
         return {"restored": [], "opened": 0, "reused": 0, "sessions": 0}
-    ctrl, srv = connect_client(srv)
-    views: list[dict] = []
+    sdir = Path(state_dir or kittymux_layout.state_dir())
+    sdir.mkdir(parents=True, exist_ok=True)
+    lock_path = sdir / f"rex-restore-{hashlib.sha1(sock.encode()).hexdigest()[:12]}.lock"
+    lfd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        sessions = ctrl.call("session.list", {}).get("sessions") or []
-        chosen = sessions if all_sessions else sessions[:1]
-        for s in chosen:
-            sid = s.get("session_id")
-            if isinstance(sid, str) and sid:
-                att = ctrl.call("session.attach", {"session_id": sid})
-                if isinstance(att.get("view"), dict):
-                    views.append(att["view"])
+        try:
+            fcntl.flock(lfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"restored": [], "opened": 0, "reused": 0, "sessions": 0}
+        ctrl, srv = connect_client(srv)
+        views: list[dict] = []
+        try:
+            sessions = ctrl.call("session.list", {}).get("sessions") or []
+            chosen = sessions if all_sessions else sessions[:1]
+            for s in chosen:
+                sid = s.get("session_id")
+                if isinstance(sid, str) and sid:
+                    att = ctrl.call("session.attach", {"session_id": sid})
+                    if isinstance(att.get("view"), dict):
+                        views.append(att["view"])
+        finally:
+            ctrl.ws.close(graceful=True)
+        restored: list[dict] = []
+        opened_total = 0
+        reused_total = 0
+        for view in views:
+            res = open_workspace_in_kitty(sock, bin_path, srv, view)
+            restored.append(res)
+            opened_total += len(res["opened"])
+            reused_total += len(res["reused"])
+        return {
+            "restored": restored,
+            "opened": opened_total,
+            "reused": reused_total,
+            "sessions": len(views),
+        }
     finally:
-        ctrl.ws.close(graceful=True)
-    restored: list[dict] = []
-    opened_total = 0
-    reused_total = 0
-    for view in views:
-        res = open_workspace_in_kitty(sock, bin_path, srv, view)
-        restored.append(res)
-        opened_total += len(res["opened"])
-        reused_total += len(res["reused"])
-    return {
-        "restored": restored,
-        "opened": opened_total,
-        "reused": reused_total,
-        "sessions": len(views),
-    }
+        try:
+            fcntl.flock(lfd, fcntl.LOCK_UN)
+        finally:
+            os.close(lfd)
 
 
 def live_block_ids(server: str | None = None) -> set[str] | None:
