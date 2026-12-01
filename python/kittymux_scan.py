@@ -665,11 +665,14 @@ def _publish_tabs(boss, muted) -> None:
                     spec = _agent_spec(w) or {}
                     child = getattr(w, "child", None)
                     cwd = (getattr(child, "current_cwd", None) or getattr(child, "cwd", None) or "") if child is not None else ""
+                    uv = getattr(w, "user_vars", None) or {}
                     wins.append({"window_id": w.id, "active": w is lead, "cwd": cwd, "agent": spec.get("agent") or "",
                                  "state": spec.get("state") or "", "reason": spec.get("reason") or "",
                                  "progress": spec.get("progress"), "limit_reset": spec.get("limit_reset"),
                                  "muted": str(w.id) in muted, "kind": kittymux_target.window_kind(w),
-                                 "kid": kittymux_target.ensure_kid(w), "title": getattr(w, "title", "") or ""})
+                                 "kid": kittymux_target.ensure_kid(w), "title": getattr(w, "title", "") or "",
+                                 "rex_block": str(uv.get("kittymux_rex_block") or ""),
+                                 "rex_session": str(uv.get("kittymux_rex_session") or "")})
                 tabs.append({"tab_id": tab.id, "title": getattr(tab, "name", "") or getattr(tab, "title", "") or "",
                              "active": tab is active_tab, "windows": wins})
             specs.append({"os_window_id": osw, "wm_class": getattr(tm, "wm_class", "") or "kitty", "focused": (osw == focused_id) if focused_id is not None else tm is getattr(boss, "active_tab_manager", None),

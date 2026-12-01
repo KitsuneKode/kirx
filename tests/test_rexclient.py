@@ -408,6 +408,29 @@ class PowerUxTests(unittest.TestCase):
         dline = "".join(s.text for s in AV.rex_row(kit, "brave-fox", "1 window · 1 block", "", False, False, 50, animate=False))
         self.assertIn("attach", dline)
 
+    def test_tabsnap_and_paneltabs_carry_all_rex_sessions(self):
+        import kittymux_paneltabs as PT
+        import kittymux_tabsnap as TS
+        s1 = "session:0a1b2c3d-0000-4000-8000-000000000001"
+        s2 = "session:0a1b2c3d-0000-4000-8000-000000000002"
+        with tempfile.TemporaryDirectory() as d:
+            TS.publish(d, 4035, [{
+                "os_window_id": 1, "wm_class": "kitty", "focused": True, "session": "",
+                "tabs": [{
+                    "tab_id": 7, "title": "joined", "active": True,
+                    "windows": [
+                        {"window_id": 11, "active": True, "cwd": "/tmp", "kind": "pane", "rex_block": "block:b1", "rex_session": s1},
+                        {"window_id": 12, "active": False, "cwd": "/tmp", "kind": "pane", "rex_block": "block:b2", "rex_session": s2},
+                    ],
+                }],
+            }], 100.0)
+            doc = json.loads(Path(TS.path_for(d)).read_text(encoding="utf-8"))
+            rows, _ = PT.rows_from_document(doc, own_pid=9999, alive=lambda p: True)
+            self.assertEqual(len(rows), 1)
+            self.assertTrue(rows[0].rex_backed)
+            self.assertEqual(rows[0].rex_sessions, (s1, s2))
+            self.assertEqual(rows[0].rex_session, s1)
+
 
 class LocalSetupTests(unittest.TestCase):
     def test_setup_without_rex_prints_install_url(self):

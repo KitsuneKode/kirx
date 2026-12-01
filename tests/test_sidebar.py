@@ -1102,6 +1102,33 @@ class SidebarTests(unittest.TestCase):
             self.m._panes_state([])
             self.assertEqual(Path(load.call_args.args[0]).name, "panes-789.json")
 
+    def test_manual_scroll_into_rex_section_survives_refreshes(self):
+        s = self.sidebar()
+        self.draw_ready(s)
+        rows = [self.m.deck.RowData(tab_id=i, win_id=i * 10, title=f"tab-{i}", current=(i == 1)) for i in range(1, 9)]
+        snap = self.m.Snapshot(rows, "")
+        rex_sessions = tuple(
+            self.m.kittymux_rex.Session(f"session:0a1b2c3d-0000-4000-8000-00000000000{i}", f"rex-{i}", 1, 1, "")
+            for i in range(1, 4)
+        )
+        mb = types.SimpleNamespace(LEFT=1, RIGHT=4, WHEEL_UP=-1, WHEEL_DOWN=-2)
+        with patch.object(self.m, "MouseButton", mb), \
+             patch.object(s, "_rex_local_sessions", return_value=rex_sessions), \
+             patch.object(s, "_request_preview"), patch.object(s, "_schedule_spin"), \
+             patch.object(s, "_deckpx_on", return_value=False):
+            s._apply(snap)
+            self.assertEqual(s.scroll, 0)
+            wheel = types.SimpleNamespace(type=self.m.MouseEventType.PRESS, buttons=mb.WHEEL_DOWN, pixel_x=10)
+            for _ in range(5):
+                s.on_mouse_event(wheel)
+            scrolled = s.scroll
+            self.assertGreater(scrolled, 0)
+            self.assertTrue(s._user_scrolled)
+            for _ in range(3):
+                s._apply(self.m.Snapshot(list(rows), ""))
+                self.assertEqual(s.scroll, scrolled)
+        s.finalize()
+
 
 if __name__ == "__main__":
     unittest.main()

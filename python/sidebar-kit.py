@@ -569,6 +569,7 @@ class Sidebar(Handler):
         self._rex_feed = None
         self._rex_row_regions: list[tuple[int, str]] = []
         self._hover_rex_sid = ""
+        self._user_scrolled = False
         self._settings_apply_handle = None          # the coalesced reload of the running kitties after a change
         self._tab_regions = []
         self._preview_timer = None
@@ -1467,7 +1468,7 @@ class Sidebar(Handler):
         elif keep is not None:
             self.sel = next((i for i, r in enumerate(snap.rows) if r.tab_id == keep),
                             min(self.sel, len(snap.rows) - 1))
-        self._clamp()
+        self._clamp(keep_scroll=True)
         if hovered:
             pane = next((i for i, p in enumerate(snap.rows[self.sel].pane_rows) if p.win_id == hovered), -1)
             if pane >= 0:
@@ -1659,10 +1660,15 @@ class Sidebar(Handler):
     def _avail(self) -> int:
         return max(1, self.screen_size.rows - 3 - self._drawer_rows())   # 2 header lines + 1 footer line + the drawer
 
-    def _clamp(self) -> None:
+    def _clamp(self, *, keep_scroll: bool = False) -> None:
         n = len(self.snap.rows)
         self.sel = max(0, min(self.sel, n - 1)) if n else 0
-        self.scroll = deck.ensure_visible(self.snap.items, self.scroll, self.sel, self._avail())
+        if keep_scroll and getattr(self, "_user_scrolled", False):
+            items = self._display_items()
+            self.scroll = max(0, min(self.scroll, max(0, len(items) - 1)))
+        else:
+            self._user_scrolled = False
+            self.scroll = deck.ensure_visible(self.snap.items, self.scroll, self.sel, self._avail())
 
     # ---- drawing ----------------------------------------------------------
     def _seg(self, text, fg=None, bg=None, bold=False, dim=False) -> str:
@@ -2627,6 +2633,7 @@ class Sidebar(Handler):
             if items:
                 step = -2 if mouse_event.buttons == MouseButton.WHEEL_UP else 2
                 self.scroll = max(0, min(self.scroll + step, max(0, len(items) - 1)))
+                self._user_scrolled = True
                 self.draw_screen()
                 return
         super().on_mouse_event(mouse_event)

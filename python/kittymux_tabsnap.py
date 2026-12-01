@@ -29,7 +29,8 @@ _AGENT = re.compile(r"[a-z][a-z0-9-]{0,30}")
 _CLASS = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _PALETTE = ("bg", "fg", "bar", "muted", "faint", "accent", "working", "waiting", "done", "alert")
 _TAB_FIELDS = ("tab_id", "index", "active", "title", "cwd", "project", "branch", "hue", "panes", "agent", "agent_window", "brand", "state", "since",
-               "progress", "question", "limit_reset", "muted", "needs_you", "action", "id", "kid", "members")
+               "progress", "question", "limit_reset", "muted", "needs_you", "action", "id", "kid", "members",
+               "rex_backed", "rex_sessions")
 
 
 def path_for(state_dir: str) -> str:
@@ -144,6 +145,11 @@ def _tab(kitty_pid: int, index: int, spec: dict, home: str, previous: dict, now:
         "id": active_member["id"] if active_member else "",
         "kid": active_member["kid"] if active_member else "",
         "members": members,
+        "rex_backed": any(bool(w.get("rex_block")) for w in windows),
+        "rex_sessions": list(dict.fromkeys(
+            snap._text(w.get("rex_session") or "", 80) for w in windows
+            if w.get("rex_block") and snap._text(w.get("rex_session") or "", 80)
+        )),
     }
     old = previous.get(tid)
     since = old.get("since") if isinstance(old, dict) and old.get("state") == state else None

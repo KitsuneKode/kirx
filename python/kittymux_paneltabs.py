@@ -134,6 +134,10 @@ def row_from_tab(window: dict, tab: dict, tidy: bool = True):
     osw = _wid(window.get("os_window_id")) or 0
     unique_tab = pid * 2 ** 32 + (osw & 0xFFFF) * 2 ** 16 + (tid & 0xFFFF)   # kitty ids repeat across kitties; row keys must not
     question = tab.get("question") if isinstance(tab.get("question"), str) else ""
+    rex_sessions = tuple(dict.fromkeys(
+        str(s) for s in (tab.get("rex_sessions") or ()) if isinstance(s, str) and s
+    ))
+    rex_backed = bool(tab.get("rex_backed") or rex_sessions)
     return deck.RowData(
         tab_id=unique_tab, win_id=target, session=str(window.get("session") or ""), title=shown or raw, raw_title=raw,
         glyph=spec.glyph if spec else "", agent=agent, branch=str(tab.get("branch") or ""), cwd=str(tab.get("cwd") or ""),
@@ -144,7 +148,8 @@ def row_from_tab(window: dict, tab: dict, tidy: bool = True):
         limit_reset=tab.get("limit_reset") if isinstance(tab.get("limit_reset"), (int, float)) and not isinstance(tab.get("limit_reset"), bool) else None,
         needs_you=bool(tab.get("needs_you")), action=action, id=str(tab.get("id") or (active_member or {}).get("id") or ""),
         kid=str(tab.get("kid") or (active_member or {}).get("kid") or ""), members=members,
-        agent_window=_wid(tab.get("agent_window")), progress_fraction=fraction)
+        agent_window=_wid(tab.get("agent_window")), progress_fraction=fraction,
+        rex_backed=rex_backed, rex_session=rex_sessions[0] if rex_sessions else "", rex_sessions=rex_sessions)
 
 
 def rows_from_document(doc: dict, own_pid: int = 0, alive=None, tidy: bool = True):
