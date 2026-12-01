@@ -317,12 +317,8 @@ def reopen(boss) -> bool:
         if rec is None:
             return _try_rex_undo(boss)
         _RT.closed = rest
-    if rec.get("rex_block"):
-        if _try_rex_undo(boss, rec.get("rex_server") or "", rec=rec):
-            return True
-    if rec is None:
-        return False
-    _RT.closed = rest
+    if rec.get("rex_block") and _try_rex_undo(boss, rec.get("rex_server") or "", rec=rec):
+        return True
     tab = boss.tab_for_id(rec["tab"]) if rec.get("tab") else None
     near = boss.window_id_map.get(rec["near"]) if rec.get("near") else None
     anchor = near or (tab.active_window if tab is not None else None) or getattr(boss, "active_window", None)

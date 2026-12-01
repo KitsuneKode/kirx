@@ -465,20 +465,23 @@ class PowerUxTests(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d, \
                  mock.patch.dict(sys.modules, {"kitty": types.SimpleNamespace(fast_data_types=fake_fdt), "kitty.fast_data_types": fake_fdt}), \
                  mock.patch.object(KS, "state_dir", return_value=d), \
+                 mock.patch.object(KS, "_socket_link"), \
+                 mock.patch.object(KS, "_publish_agents"), \
+                 mock.patch.object(KS, "_retime"), \
                  mock.patch.object(RC, "is_local_rex_ready", side_effect=lambda: ready[0]), \
                  mock.patch.object(KS.subprocess, "Popen") as popen:
                 S.set_switch(d, "rex-autoreattach", True)
-                # Rex not up yet: does NOT spawn and does NOT latch off
-                KS._maybe_autoreattach_rex()
+                # Rex not up yet: scan_all() does NOT spawn and does NOT latch off
+                KS.scan_all()
                 popen.assert_not_called()
                 self.assertFalse(rt.get("rex_autoreattached"))
-                # Rex comes up before next scan tick: spawns once and latches
+                # Rex comes up before next scan_all() tick: spawns once and latches
                 ready[0] = True
-                KS._maybe_autoreattach_rex()
+                KS.scan_all()
                 popen.assert_called_once()
                 self.assertTrue(rt.get("rex_autoreattached"))
-                # Subsequent ticks are no-ops
-                KS._maybe_autoreattach_rex()
+                # Subsequent scan_all() ticks are no-ops
+                KS.scan_all()
                 popen.assert_called_once()
         finally:
             if old_flag is None:
