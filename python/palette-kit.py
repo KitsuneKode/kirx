@@ -28,6 +28,7 @@ _CONFIG_DIR = os.environ.get("KITTY_CONFIG_DIRECTORY", str(Path.home() / ".confi
 for _d in (_CONFIG_DIR, os.path.dirname(os.path.realpath(sys.argv[0])) if sys.argv and sys.argv[0] else ""):
     if _d and _d not in sys.path:
         sys.path.insert(0, _d)
+import kittymux_activity as A  # noqa: E402
 import kittymux_agents  # noqa: E402
 import kittymux_deck  # noqa: E402
 import kittymux_modal as M  # noqa: E402
@@ -85,6 +86,19 @@ def collect_tabs() -> tuple:
             P.sessions_from_ls(data, _origin_window_id()))
 
 
+def collect_activity() -> dict:
+    """`kittymux activity --json`: every agent in every kitty and the unread events (View Activity)."""
+    try:
+        r = subprocess.run([str(_root() / "bin" / "kittymux"), "activity", "--json"], capture_output=True, text=True, timeout=8, stdin=subprocess.DEVNULL)
+        data = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+ACTIVITY_REFRESH_S = 2.0          # the activity card follows the agents while it is open
+
+
 def collect_rows() -> list:
     """`kittymux pick --json`: the rows `pick` would show (events, closed conversations, new agents), computed by the one place that knows how."""
     try:
@@ -114,11 +128,16 @@ class Palette(Handler):
         self.scroll = 0
         self.result = ""
         self._alive = True
-        self._loading = 1 if rex_detail else 2
+        self.activity = "--activity" in _RT.origin_args          # Rex's View Activity: the same card, listing every agent
+        self.by = "priority"
+        self.act_data: dict = {}
+        self._loading = 1 if (rex_detail or self.activity) else 2
 
     def initialize(self) -> None:
         try:
-            _rc(*M.marker_argv("palette"))
+            _rc(*M.marker_argv("activity" if self.activity else "palette"))
+            if self.activity:
+                _rc("set-window-title", "kittymux-activity")
         except Exception:
             pass
         self.pal = kittymux_theme.from_colors(kittymux_theme.parse_kitty_colors(_rc("get-colors", "--configured")))
@@ -135,11 +154,37 @@ class Palette(Handler):
             self.items = P.rex_details("", None, "Loading session…")
             self._rebuild()
             threading.Thread(target=fetch, args=(self._read_rex_detail, self._got_rex_detail), daemon=True).start()
+        elif self.activity:
+            self._loading = 1
+            self._fetch_activity()
         else:
             threading.Thread(target=fetch, args=(collect_tabs, self._got_tabs), daemon=True).start()
             threading.Thread(target=fetch, args=(collect_rows, self._got_rows), daemon=True).start()
             self.rex_feed = R.Feed(self._post_rex)
         self.draw_screen()
+
+    def _fetch_activity(self) -> None:
+        def work() -> None:
+            data = collect_activity()
+            try:
+                self.asyncio_loop.call_soon_threadsafe(self._got_activity, data)
+            except Exception:
+                pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def _got_activity(self, data) -> None:
+        if not self._alive:
+            return
+        self.act_data, self._loading = data, 0
+        picked = self.shown[self.cur.index]["action"] if 0 <= self.cur.index < len(self.shown) else None
+        self._rebuild()
+        if picked is not None:                     # a refresh keeps the pick on the same agent when it moved between groups
+            self.cur.index = next((i for i, it in enumerate(self.shown) if it["action"] == picked), self.cur.index)
+            self.draw_screen()
+        try:
+            self.asyncio_loop.call_later(ACTIVITY_REFRESH_S, self._fetch_activity)
+        except Exception:
+            pass
 
     def finalize(self) -> None:
         self._alive = False
@@ -185,7 +230,10 @@ class Palette(Handler):
 
     def _rebuild(self) -> None:
         selected = self.shown[self.cur.index] if self.cur.index < len(self.shown) else {}
-        if not self.rex_detail:
+        if self.activity:
+            d = self.act_data
+            self.items = A.items(d.get("windows"), d.get("events"), time.time(), by=self.by)
+        elif not self.rex_detail:
             self.items = P.build(self.tabs, self.rows, self.sessions, self.rex_hosts)
         self.shown = P.filter_items(self.items, self.cur.query)
         action = selected.get("action")
@@ -232,10 +280,12 @@ class Palette(Handler):
         caret = U.S("▏", kit.ink(p.accent, p.bar), p.bar)         # where you type: before the placeholder, after what you typed
         field = [U.S("  ⌕  ", kit.ink(p.accent, p.bar), p.bar, bold=True)] + (
             [U.S(query, kit.ink(p.text, p.bar), p.bar, bold=True), caret] if query else
-            [caret, U.S("search tabs, agents and actions", kit.ink(p.faint, p.bar, 3.0), p.bar)])
+            [caret, U.S("filter activity" if self.activity else "search tabs, agents and actions", kit.ink(p.faint, p.bar, 3.0), p.bar)])
         if self.rex_detail:
             field = [U.S("  Rex session", kit.ink(p.text, p.bar), p.bar, bold=True)]
-        elif not query and any(host.id == "local" for host in self.rex_hosts):
+        elif self.activity and not query:
+            count = (A.summary(self.items) if self._loading <= 0 else "…") + "  "
+        elif not self.activity and not query and any(host.id == "local" for host in self.rex_hosts):
             field = field[:-1] + [U.S("Filter or create", kit.ink(p.faint, p.bar, 3.0), p.bar)]
         right = ([U.S("⊗  ", kit.ink(p.muted, p.bar), p.bar)] if query else [U.S(count, kit.ink(p.faint, p.bar, 3.0), p.bar)])
         self._search_y, self._clear_x = None, None
@@ -254,7 +304,12 @@ class Palette(Handler):
             w(set_cursor_position(x0, self._list_y + y) + side + self._ansi(line) + side)
         if not v.count and (query or "").strip():
             w(set_cursor_position(x0, self._list_y) + side + self._ansi(v.preview[0] if v.preview else kit.blank(inner, p.bar)) + side)
-        hints = " ↑↓ choose · esc close · Action ↩ " if not self.rex_detail else " esc close "
+        elif self.activity and not self.items and self._loading <= 0:
+            note = "  No agent is running in any kitty. ctrl+alt+shift+o starts one."
+            w(set_cursor_position(x0, self._list_y) + side + self._ansi(kit.fit_line([U.S(note, kit.ink(p.muted, p.bar), p.bar)], inner, p.bar)) + side)
+        hints = (" esc close " if self.rex_detail else
+                 f" tab by {'session' if self.by == 'priority' else 'priority'} · esc close · Jump ↩ " if self.activity else
+                 " ↑↓ choose · esc close · Action ↩ ")
         bottom = self._list_y + list_rows
         if full:
             w(set_cursor_position(x0, bottom) + self._ansi(kit.fit_line([U.S(hints, kit.ink(p.faint, p.bar, 3.0), p.bar)], inner, p.bar)))
@@ -304,6 +359,10 @@ class Palette(Handler):
         ctrl = bool(mods & 4)
         if k == "ESCAPE":
             self.quit_loop()
+        elif k == "TAB" and self.activity:
+            self.by = "session" if self.by == "priority" else "priority"      # Rex: Show Activity by Priority / by Session
+            self.cur.index, self.scroll = 0, 0
+            self._rebuild()
         elif k == "ENTER":
             self._choose()
         elif k == "DOWN" or (ctrl and k == "N") or (ctrl and k == "J"):

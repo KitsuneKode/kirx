@@ -1397,6 +1397,15 @@ def _closure_value(fn, name):
         return None
 
 
+def _install_focus_history() -> None:
+    """kittymux_focushist's watchers, in kitty's global list and every live window (kitty caches the `watcher` module, so they cannot live there)."""
+    try:
+        import kittymux_focushist
+        kittymux_focushist.install()
+    except Exception:
+        _debug()
+
+
 def _install_notification_tap() -> None:
     """Observe every notification kitty is about to filter/show, once per process: wrap NotificationManager.is_notification_filtered (it receives
     the finalised notification, with the window it came from, before our filter_notification rule drops the agents' own popups — we show our own).
@@ -1631,6 +1640,7 @@ def ensure_started() -> bool:
     """Start the scanner if it is not running. Idempotent and cheap — the tab bar calls it on
     every draw, so a freshly (re)loaded kitty config brings it up without a restart."""
     _install_notification_tap()        # cheap when current; after a hot reload it upgrades an older wrapper
+    _install_focus_history()           # Back / Forward / Reopen Closed Pane: cheap when current
     if _RT.scan_timer is not None:
         return True
     try:

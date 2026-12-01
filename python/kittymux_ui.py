@@ -93,7 +93,7 @@ class Kit:
     # ── colour ───────────────────────────────────────────────────────────────
     def tone(self, name: str) -> int:
         p = self.p
-        return {"calm": p.done, "warm": p.waiting, "hot": p.alert, "accent": p.accent, "text": p.text, "muted": p.muted,
+        return {"calm": p.done, "work": p.working, "warm": p.waiting, "hot": p.alert, "accent": p.accent, "text": p.text, "muted": p.muted,
                 "faint": p.faint}.get(name, p.muted)
 
     def ramp(self, pct) -> str:

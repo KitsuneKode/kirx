@@ -313,6 +313,29 @@ kittymux palette
 
 Exit status is 2 for an argument, and 1 when it is not started inside a kitty with a socket or when no pane is focused. `kittymux act JSON` is what the palette runs after you choose. It is not meant to be typed: it refuses anything that is not one of the palette's own actions.
 
+## `kittymux activity`
+
+Every agent in every kitty, in a card over this pane: what needs you first, then what is working, what finished while you were away, and what is idle (Rex's View Activity). `tab` groups the same rows by session. `⏎` or a click jumps to the agent and marks its event read; one `esc` closes it. The card follows the agents while it is open.
+
+```sh
+kittymux activity             # the card (also: the palette's View activity)
+kittymux activity --json      # the data: {"windows": [{pid, w, agent, state, tab, cwd, session}], "events": [{id, pid, w, severity, t}]}
+```
+
+Exit status is 2 for an unknown option, and 1 when it is not started inside a kitty with a socket.
+
+## `kittymux focus`
+
+Back and forward through the panes you were in, across tabs, like a browser's history; and reopen the pane you closed last, a shell in its folder beside the pane it was next to (Rex's Back, Forward and Reopen Closed). The keys run the same thing: `ctrl+alt+shift+,`, `ctrl+alt+shift+.` and `ctrl+alt+shift+backspace`.
+
+```sh
+kittymux focus back
+kittymux focus forward
+kittymux focus reopen
+```
+
+The history belongs to one kitty and starts when it loads kittymux (`kittymux upgrade` is enough: no restart). Panes kittymux draws over yours (the palette, the cards) are not in it. A closed agent's conversation comes back with `kittymux reopen` (`ctrl+alt+shift+u`), which asks before resuming; `focus reopen` brings back the pane and its folder, not the program that ran in it. Exit status is 2 for an argument, and 1 when it is not started inside a kitty with a socket.
+
 ## `kittymux answer`
 
 Answers an agent's prompt from outside its pane, for a shell's Allow and Deny buttons (the rice notch).

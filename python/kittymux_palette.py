@@ -37,6 +37,10 @@ ACTIONS = {
     # Rex keeps every look in the palette: these flip one switch and reload (the settings view and `kittymux settings` say the same)
     "newsession": ("New session", "", ["sessions", "start"]),     # Rex's New Session: a fresh name, a shell, switched to
     "settings": ("Settings", "", ["modal", "settings"]),          # Rex's settings window, as a card over the pane
+    "activity": ("View activity", "", ["modal", "activity"]),     # every agent in every kitty, by priority or by session
+    "back": ("Go back to the pane you were in", "ctrl+alt+shift+comma", ["focus", "back"]),
+    "forward": ("Go forward again", "ctrl+alt+shift+period", ["focus", "forward"]),
+    "reopenpane": ("Reopen the pane you closed last", "ctrl+alt+shift+backspace", ["focus", "reopen"]),
     "trail": ("Turn the cursor trail on or off", "", ["settings", "toggle", "trail"]),
     "splitfocus": ("Fade inactive panes on or off", "", ["dim", "toggle"]),
     "density": ("Switch between comfortable and compact", "", ["density", "toggle"]),
@@ -395,7 +399,7 @@ def match_spans(text: str, query: str) -> list:
 def _mark(kit: U.Kit, it: dict, bg: int) -> list:
     """An agent's own mark; a tab's state glyph; nothing for an action (Rex's palette rows are text)."""
     glyph, tone = it["mark"]
-    if it["agent"] and it["agent"] in kittymux_agents.AGENTS and it["group"] in ("Agents", "Needs you", "Inbox"):
+    if it["agent"] and it["agent"] in kittymux_agents.AGENTS and (it["group"] in ("Agents", "Needs you", "Inbox") or it.get("brand")):
         return V.mark(it["agent"], kit, bg) + [U.S(" ", None, bg)]
     if it["group"] == "Actions":
         return []
@@ -415,7 +419,8 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
     if it["detail"]:
         left.append(U.S("  " + middle(it["detail"], DETAIL_MAX), ink(p.faint, 3.0), bg))
     hint = "" if query and it.get("section") else it["right"]
-    right = [U.S(chord_glyphs(hint) + "  ", ink(p.muted), bg)] if hint else []
+    tone = it.get("right_tone")
+    right = [U.S(chord_glyphs(hint) + "  ", ink(kit.tone(tone) if tone else p.muted), bg)] if hint else []
     return V._row(kit, left, right, cols, bg)
 
 

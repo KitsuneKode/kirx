@@ -334,6 +334,42 @@ done
 [ "$(nwin)" = "$base" ] || fail "a refused action changed the window count"
 echo "  ok   kittymux act refuses five hostile actions and changes nothing"
 
+# 9. View activity (Rex's): the palette's action opens the activity card; a stand-in agent (a `sleep` named claude: nothing real runs) that
+#    waits on you is listed under Needs you with its folder; tab groups by session; Enter jumps to it; one Esc closes the card
+kitty @ --to "$SOCK" launch --match title:api-shell --title fake-agent --cwd "$T/b" bash -c "printf ' Bash command\\n   npx prisma db push\\n Do you want to proceed?\\n ❯ 1. Yes\\n   2. No\\n'; exec -a claude sleep 600" >/dev/null
+AG_WIN=""; for _ in $(seq 20); do AG_WIN=$(kitty @ --to "$SOCK" ls | python3 -c 'import sys,json
+print(next((w["id"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if w["title"] == "fake-agent"), ""))'); [ -n "$AG_WIN" ] && break; sleep 0.25; done
+[ -n "$AG_WIN" ] || fail "setup: the stand-in agent did not start"
+kitty @ --to "$SOCK" focus-window --match title:web-shell >/dev/null; sleep 0.4
+HOME_DIR_FOR_PY=$HOME_DIR python3 - "$STATE" "$KPID_REAL" "$AG_WIN" <<'PY'
+import os, sys, time
+sys.path.insert(0, os.path.join(os.environ["HOME_DIR_FOR_PY"], "python"))
+import kittymux_inbox as I
+state, pid, win = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+I.add(state, I.make_event("permission", "claude", win, "screen", time.time() - 180, pid=pid, tab="api", title="Run the migration?", body="db push"))
+PY
+seen_agent() { KITTYMUX_STATE=$STATE XDG_RUNTIME_DIR=$RUN KITTYMUX_SOCKET_DIRS=$RUN "$HOME_DIR/bin/kittymux" activity --json 2>/dev/null | grep -q '"state": "waiting"'; }
+for _ in $(seq 60); do seen_agent && break; sleep 0.25; done
+seen_agent || fail "the scanner never saw the stand-in agent waiting (kittymux activity --json)"
+K $CHORD; wait_open || fail "palette did not reopen"
+X type --delay 70 "view activity"; sleep 0.6
+K Return
+for _ in $(seq 40); do screen | grep -q "filter activity" && break; sleep 0.25; done
+screen | grep -q "filter activity" || fail "the palette's View activity did not open the activity card"
+wait_text "Needs you" || fail "the waiting stand-in agent is not under Needs you"
+screen | grep -q "waiting 3m" || fail "the activity row should say the agent has waited 3m"
+shot activity
+K Tab; wait_text "No session" || fail "tab should group the activity by session"
+shot activity-session
+K Tab; wait_text "Needs you" || fail "tab again should group by priority"
+K Return; wait_closed || fail "Enter in the activity card should close it"
+wait_active api || fail "Enter on the waiting agent should jump to its tab (active: $(active))"
+K $CHORD; wait_open || fail "palette did not reopen"
+X type --delay 70 "view activity"; sleep 0.6; K Return
+for _ in $(seq 40); do screen | grep -q "filter activity" && break; sleep 0.25; done
+K Escape; wait_closed || fail "one Esc should close the activity card"
+echo "  ok   View activity lists the waiting agent under Needs you, groups by session on tab, jumps on Enter, closes on one Esc"
+
 [ "$(others)" = "$OTHERS_BEFORE" ] || fail "another kitty on this machine was touched (windows $OTHERS_BEFORE -> $(others))"
 echo "  ok   no other kitty on this machine was touched"
 echo "PASS: command palette — the chord opens and closes it, typing filters, one Esc closes, split uses the largest pane, Enter and a click focus a tab or jump to an event, fixed actions run, hostile actions are refused"

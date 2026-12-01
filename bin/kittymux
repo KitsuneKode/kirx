@@ -43,6 +43,8 @@
   kittymux panel       persistent agent-and-usage panel: panel [toggle|start|stop|status|summon|dock|wider|narrower|width N]
   kittymux usage       provider quotas, resets and local usage: usage [--window] (Mod+N → Usage opens a separate window from any app)
   kittymux peek        the peek card (a right-click on a tab) from the keyboard: peek [TAB_ID | --waiting]  (--waiting: the agent that needs you longest)
+  kittymux activity    every agent in every kitty, needs-you first; tab groups them by session (--json: the data)
+  kittymux focus back|forward|reopen   back / forward through the panes you were in; reopen the pane you closed last
   kittymux palette     one searchable list of what needs you, every tab, agents to reopen or start, and a few actions (ctrl+alt+shift+space): palette
   kittymux join        move this tab's panes into another tab as splits: join [--to TAB_ID] [--side right|below|left|above|auto] [--pane]
   kittymux answer      answer an agent's prompt from outside its pane, only while that prompt is on screen: answer KEY allow|deny|text WORDS… [--expect Q]
@@ -2053,6 +2055,7 @@ def _pick_data(now: float) -> tuple[list, list, list, list]:
                     jkey = kittymux_journal.key_for_window(records, pid, w["id"])
                     delta = kittymux_changes.format_summary(((changed.get(str(w["id"])) or {}).get("summary")))
                     windows.append({"pid": pid, "w": w["id"], "agent": v["agent"], "state": v.get("state", ""), "tab": tab.get("title", ""), "cwd": w.get("cwd", ""), "argv": argv,
+                                    "session": str(w.get("session_name") or ""),
                                     "jkey": jkey, "pinned": bool(jkey and records[jkey].get("pinned")), "changes": delta})
     return events, windows, _reopenable(now), _installed_agents()
 
@@ -2753,10 +2756,11 @@ def _modal_launch(sock: str, kind: str, window_id: int, args=()) -> int:
         return 0
     if plan.get("action") != "open":
         return 1
-    if kind == "palette":
+    if kind in ("palette", "activity"):
         kit = os.path.join(HOME_DIR, "python", "palette-kit.py")
         host = plan["host"]
-        return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{host}", kit, "--origin", str(plan["origin"]), *args],
+        extra = (["--activity"] if kind == "activity" else []) + list(args)
+        return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{host}", kit, "--origin", str(plan["origin"]), *extra],
                               stdin=subprocess.DEVNULL, check=False).returncode
     if kind == "usage":
         kit = os.path.join(HOME_DIR, "python", "modal-kit.py")
@@ -2768,8 +2772,8 @@ def _modal_launch(sock: str, kind: str, window_id: int, args=()) -> int:
 
 def modal_cmd(argv: list[str]) -> int:
     """`kittymux modal KIND` — one overlay per tab, hosted on the largest pane; `palette` is what ctrl+alt+shift+space opens."""
-    if len(argv) != 1 or argv[0] not in {"palette", "usage", "settings"}:
-        print("usage: kittymux modal palette|usage|settings", file=sys.stderr)
+    if len(argv) != 1 or argv[0] not in {"palette", "usage", "settings", "activity"}:
+        print("usage: kittymux modal palette|usage|settings|activity", file=sys.stderr)
         return 2
     sock = _own_kitty_socket()
     if sock is None:
@@ -2805,6 +2809,35 @@ def _rex_act(action: dict) -> int:
         if not kittymux_rex.valid_session_id(sid):
             host, sid = "unavailable", ""
     return _modal_launch(sock, "palette", int(window), ("--rex-detail", host, sid))
+
+
+def focus_cmd(argv: list[str]) -> int:
+    """`kittymux focus back|forward|reopen` — Rex's Back / Forward through the panes you were in, and Reopen Closed Pane, in the kitty this runs inside
+    (the keys run the same kitten directly: ctrl+alt+shift+comma / period / backspace)."""
+    if len(argv) != 1 or argv[0] not in ("back", "forward", "reopen"):
+        print("usage: kittymux focus back|forward|reopen", file=sys.stderr)
+        return 2
+    sock = _own_kitty_socket()
+    if sock is None:
+        return _no_socket("focus")
+    kit = os.path.join(HOME_DIR, "python", "focus-kit.py")
+    return 0 if _run(["kitty", "@", "--to", sock, "action", "kitten", kit, argv[0]], 6)[0] == 0 else 1
+
+
+def activity_cmd(argv: list[str]) -> int:
+    """`kittymux activity [--json]` — every agent in every kitty, needs-you first (Rex's View Activity). Without --json it opens the card over this pane."""
+    want_json = "--json" in argv
+    if [a for a in argv if a != "--json"]:
+        print("usage: kittymux activity [--json]", file=sys.stderr)
+        return 2
+    if not want_json:
+        return modal_cmd(["activity"])
+    now = time.time()
+    events, windows, _closed, _installed = _pick_data(now)
+    keep = ("id", "pid", "w", "severity", "t")
+    print(json.dumps({"windows": [{k: w.get(k) for k in ("pid", "w", "agent", "state", "tab", "cwd", "session")} for w in windows],
+                      "events": [{k: e.get(k) for k in keep} for e in events]}))
+    return 0
 
 
 def act_cmd(argv: list[str]) -> int:
@@ -2843,7 +2876,9 @@ def act_cmd(argv: list[str]) -> int:
         cmd, *args = kittymux_palette.ACTIONS[a["id"]][2]
         if cmd == "modal":
             return modal_cmd(args)                     # keep kitty as this process's parent for socket resolution
-        return subprocess.run([os.path.join(HOME_DIR, "bin", "kittymux"), cmd, *args], check=False).returncode
+        # the command is a grandchild of kitty: it cannot find its kitty by its parent's pid, so it is told (focus, float and sessions need it)
+        env = dict(os.environ, KITTY_LISTEN_ON=sock) if sock else None
+        return subprocess.run([os.path.join(HOME_DIR, "bin", "kittymux"), cmd, *args], check=False, env=env).returncode
     if op == "session":                                  # switch this kitty to a session it already has open (kitty's goto_session)
         if not sock:
             print("kittymux act: no kitty to act on", file=sys.stderr)
@@ -3900,6 +3935,10 @@ def _dispatch(argv: list[str]) -> int:
         return modal_cmd(argv[1:])
     if cmd == "act":
         return act_cmd(argv[1:])
+    if cmd == "focus":
+        return focus_cmd(argv[1:])
+    if cmd == "activity":
+        return activity_cmd(argv[1:])
     if cmd == "answer":
         return answer_cmd(argv[1:])
     if cmd == "fanout":

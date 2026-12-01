@@ -178,3 +178,5 @@ jobs:
           bash tests/smoke_join_ui.sh
           bash tests/smoke_exit_save.sh
           bash tests/smoke_workflow_argv.sh
+      - name: focus history (back / forward / reopen) (real keys)
+        run: bash tests/smoke_focus.sh

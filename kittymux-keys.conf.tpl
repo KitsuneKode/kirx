@@ -152,6 +152,11 @@ map --when-focus-on title:kittymux-pick ctrl+alt+v close_window
 # ctrl+alt+shift+u — reopen the agent conversation you closed last (it asks before resuming)
 # kittymux:leader-covers y
 map ctrl+alt+shift+u     launch --type=background @KITTYMUX_HOME@/bin/kittymux reopen
+# ctrl+alt+shift+backspace — reopen the pane you closed last, in its folder, beside the pane it was next to (Rex's Reopen Closed)
+map ctrl+alt+shift+backspace kitten @KITTYMUX_HOME@/python/focus-kit.py reopen
+# ctrl+alt+shift+comma / period — back / forward through the panes you were in, across tabs, like a browser (Rex's Back and Forward)
+map ctrl+alt+shift+comma  kitten @KITTYMUX_HOME@/python/focus-kit.py back
+map ctrl+alt+shift+period kitten @KITTYMUX_HOME@/python/focus-kit.py forward
 # ctrl+alt+shift+o — spawn mode: then a letter starts that agent in a new tab (shift+letter: split right) — c claude · x codex · d devin · u cursor · o opencode · a agy · g grok
 map --new-mode spawn --on-action end --on-unknown end --timeout 3.0 ctrl+alt+shift+o
 # spawn claude in a new tab (shift: split right)

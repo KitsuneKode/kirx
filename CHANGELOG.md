@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **View activity, Back and Forward, Reopen Closed Pane (Rex's).** "View activity" in the palette (or `kittymux activity`) opens a card listing every agent in every kitty: what needs you first, with how long it has waited, then what is working, what finished while you were away, and what is idle; `tab` groups the same rows by session, `⏎` jumps there and marks the event read, and the card follows the agents while it is open. `ctrl+alt+shift+,` and `ctrl+alt+shift+.` go back and forward through the panes you were in, across tabs, like a browser's history (a pane only passed through on a tab switch is not kept). `ctrl+alt+shift+backspace` reopens the pane you closed last: a shell in its folder, in its tab, beside the pane it was next to. All three reach a running kitty with `kittymux upgrade`, no restart. `kittymux focus back|forward|reopen` does the same from a shell.
+
+- **Fixed: Settings and New session from the palette did nothing** when the palette was opened by its key: the command they start could not find its kitty. It is told now.
+
 - **Rex terminal panes.** `kittymux rex attach` connects this pane to a running Rex terminal block. `kittymux rex open` opens it in a new tab or split. Closing or detaching the pane leaves the block running on the server.
 
 - **Rex sessions and server settings.** The palette and pixel sidebar list sessions from a running Rex server and its reachable hosts, with live OSC 7501 activity. Use bare digits to open a numbered session from the palette, or type a new name to create one. The Settings card shows server state, uptime, Tailscale sign-in and the connected client count, with controls to start, sign in or confirm a stop.

@@ -80,7 +80,7 @@ Press `ctrl+alt+shift+space` for one searchable list of everything you can go to
 | Tabs | Every tab of this kitty, with its state and folder. | Focuses the tab. |
 | Sessions | Open kitty workspaces and, when Rex is reachable, its sessions by host. | Switches kitty workspaces or shows a Rex session’s windows. |
 | Agents | Conversations you closed, and a new agent for the first four installed CLIs with the room its provider has left. Type another agent's name, or `split`, to find the rest. | Reopens it, or starts it. |
-| Actions | A short fixed list: join this tab, a quick look at who has waited longest, show or hide the panel, quiet popups for an hour, bring them back, save the session. | Does it. |
+| Actions | A short fixed list: join this tab, a quick look at who has waited longest, show or hide the panel, quiet popups for an hour, bring them back, save the session, view activity, go back or forward, reopen the pane you closed. | Does it. |
 
 Type to filter. Every word has to match somewhere, and a word that begins a title ranks above one in the middle. `↑` `↓` (or `ctrl+n` and `ctrl+p`) choose, a click does it, one `esc` closes it even with text typed, and so does a click beside the card. The chord pressed again closes it too.
 
@@ -97,6 +97,16 @@ The full pixel sidebar also groups Rex sessions by host. Click a session to open
 ## Reopen what you closed
 
 Press `ctrl+alt+shift+u`, or run `kittymux reopen`. It reopens the agent conversation you closed last, in a new tab in its directory, through the same prompt as any restore. It reads the journal, so it also works after a crash or a closed kitty. `kittymux pick` lists the last eight.
+
+`ctrl+alt+shift+backspace` (or `kittymux focus reopen`) reopens the pane you closed last, of any kind: a shell in its folder, in its tab, beside the pane it was next to. It brings back the place, not the program that ran there; an agent's conversation comes back with `ctrl+alt+shift+u`. It remembers the last twenty panes this kitty closed in the last six hours.
+
+## See every agent at once
+
+"View activity" in the palette, or `kittymux activity`, opens a card with every agent in every kitty: what needs you first, with how long it has waited, then what is working, what finished while you were away, and what is idle. `tab` groups the same rows by session. `⏎` or a click jumps to the agent and marks its event read, and one `esc` closes the card. It follows the agents while it is open.
+
+## Go back to where you were
+
+`ctrl+alt+shift+,` goes back to the pane you were in before, even in another tab, and `ctrl+alt+shift+.` forward again, like a browser's history. A pane you only passed through, for an instant, on the way to another tab is not kept. The palette has both as "Go back" and "Go forward"; `kittymux focus back|forward` does it from a shell.
 
 ## See what an agent changed
 

@@ -12,6 +12,7 @@ def marker_argv(kind: str) -> list[str]:
     return ["set-user-vars", f"{MODAL_VAR}=1", f"{MODAL_KIND_VAR}={kind}"]
 
 _KIND_HINTS = {
+    "activity": ("kittymux-activity", "--activity"),          # before palette: its cmdline also names palette-kit.py
     "palette": ("palette-kit.py",),
     "peek": ("peek-kit.py",),
     "settings": ("kittymux-settings", "--settings"),        # before usage: its cmdline also names sidebar-kit.py
