@@ -24,6 +24,7 @@ def _paths() -> str:
 _SCRIPTS = {
     "palette": "palette-kit.py",
     "usage": "sidebar-kit.py",
+    "settings": "sidebar-kit.py",
 }
 
 
@@ -77,4 +78,4 @@ def handle_result(args, answer, target_window_id, boss):
     if kind == "palette":
         _launch_overlay(boss, host, plan["origin"], kit)
     else:
-        _launch_overlay(boss, host, plan["origin"], kit, ("--usage",))
+        _launch_overlay(boss, host, plan["origin"], kit, ("--settings",) if kind == "settings" else ("--usage",))

@@ -34,6 +34,7 @@ ACTIONS = {
     "unmute": ("Bring popups and bells back", "", ["notify", "unmute"]),
     "save": ("Save this session with its agent conversations", "", ["sessions", "save"]),
     # Rex keeps every look in the palette: these flip one switch and reload (the settings view and `kittymux settings` say the same)
+    "settings": ("Settings", "", ["modal", "settings"]),          # Rex's settings window, as a card over the pane
     "trail": ("Turn the cursor trail on or off", "", ["settings", "toggle", "trail"]),
     "splitfocus": ("Fade inactive panes on or off", "", ["dim", "toggle"]),
     "density": ("Switch between comfortable and compact", "", ["density", "toggle"]),

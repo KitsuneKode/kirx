@@ -14,6 +14,7 @@ def marker_argv(kind: str) -> list[str]:
 _KIND_HINTS = {
     "palette": ("palette-kit.py",),
     "peek": ("peek-kit.py",),
+    "settings": ("kittymux-settings", "--settings"),        # before usage: its cmdline also names sidebar-kit.py
     "usage": ("kittymux-usage", "sidebar-kit.py", "--usage"),
 }
 

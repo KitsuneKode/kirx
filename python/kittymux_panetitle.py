@@ -467,6 +467,10 @@ def draw(data) -> str:
         window = get_boss().window_id_map.get(data.window_id)
         if window is None:
             return ""
+        title = data.title or ""
+        base = getattr(window, "overlay_parent", None)
+        if base is not None:                         # an overlay (Usage, Settings, the palette) keeps the header of the pane under it
+            window, title = base, base.title or title
         cwd = window.child.current_cwd or window.child.cwd or ""
         if not cwd:
             return ""
@@ -490,7 +494,7 @@ def draw(data) -> str:
         mark = "" if not state or state == "idle" else kittymux_agents.state_glyph(state, animate=False)
         word = "" if not mark else kittymux_agents.STATE_WORDS.get(state, "")
         titles = kittymux_features.enabled("titles")
-        name = pane_name(data.title or "", agent, hook.get("cmd") or "", f, titles=titles)
+        name = pane_name(title, agent, hook.get("cmd") or "", f, titles=titles)
         icon, brand = pane_icon(agent, hook.get("cmd") or "")
         progress = kittymux_progress.of_window(window)
         hue = False

@@ -322,6 +322,16 @@ class DrawTests(unittest.TestCase):
         self.assertIn("nvim", body)
         self.assertNotIn("kittymux", body)                 # the sidebar row already says where the tab is
 
+    def test_an_overlay_keeps_the_header_of_the_pane_under_it(self):
+        fk = self.fake_kitty()
+        pane = fk.window
+        pane.title, pane.overlay_parent = "nvim", None
+        overlay = types.SimpleNamespace(child=pane.child, screen=pane.screen, progress=pane.progress, overlay_parent=pane, title="kittymux-settings")
+        fk.boss.window_id_map[8] = overlay
+        body = plain(self.run_draw(fk, self.data(window_id=8, title="kittymux-settings")))
+        self.assertIn("nvim", body)
+        self.assertNotIn("kittymux-settings", body)
+
     def test_off_switch_returns_nothing_so_kitty_shows_its_own_title(self):
         self.assertEqual(self.run_draw(self.fake_kitty(enabled=False), self.data()), "")
 

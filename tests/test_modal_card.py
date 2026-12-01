@@ -74,3 +74,15 @@ class PaletteRect(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SettingsKind(unittest.TestCase):
+    """The settings card is its own modal kind: its command line also names sidebar-kit.py, which usage's hints match."""
+
+    def test_a_settings_overlay_is_settings_not_usage(self):
+        w = {"id": 9, "overlay_parent": 3, "is_overlay": True, "cmdline": ["kitten", "sidebar-kit.py", "--settings"], "user_vars": {}}
+        self.assertEqual(M.modal_kind_of(w), "settings")
+        w["user_vars"] = {M.MODAL_KIND_VAR: "settings"}
+        self.assertEqual(M.modal_kind_of(w), "settings")
+        u = {"id": 8, "overlay_parent": 3, "is_overlay": True, "cmdline": ["kitten", "sidebar-kit.py", "--usage"], "user_vars": {}}
+        self.assertEqual(M.modal_kind_of(u), "usage")

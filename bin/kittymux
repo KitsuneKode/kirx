@@ -2736,8 +2736,8 @@ def _modal_launch(sock: str, kind: str, window_id: int) -> int:
 
 def modal_cmd(argv: list[str]) -> int:
     """`kittymux modal KIND` — one overlay per tab, hosted on the largest pane; `palette` is what ctrl+alt+shift+space opens."""
-    if len(argv) != 1 or argv[0] not in {"palette", "usage"}:
-        print("usage: kittymux modal palette|usage", file=sys.stderr)
+    if len(argv) != 1 or argv[0] not in {"palette", "usage", "settings"}:
+        print("usage: kittymux modal palette|usage|settings", file=sys.stderr)
         return 2
     sock = _own_kitty_socket()
     if sock is None:

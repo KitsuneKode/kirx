@@ -80,11 +80,15 @@ _REFRESH_EVERY = 1.5
 _HELP_SLOT = 999               # the `?` keycap is not one of a view's buttons: it has its own hover slot
 _UNDO_S = 8.0                 # how long `z` can take a dismissal back (the footer says so while it can)
 
-_RT = sys.modules.setdefault("_kittymux_sidebar_rt", types.SimpleNamespace(usage_only=False, origin_args=[]))
+_RT = sys.modules.setdefault("_kittymux_sidebar_rt", types.SimpleNamespace(usage_only=False, settings_only=False, origin_args=[]))
 
 
 def _usage_overlay() -> bool:
     return bool(getattr(_RT, "usage_only", False))
+
+
+def _settings_overlay() -> bool:
+    return bool(getattr(_RT, "settings_only", False))
 
 
 def _C(rgb: int) -> Color:
@@ -531,6 +535,7 @@ class Sidebar(Handler):
         self._preview_inflight = False
         usage_only = _usage_overlay()
         self._usage_overlay = usage_only
+        self._settings_card = _settings_overlay()                 # Rex's settings window, as a card like Usage
         self._usage_all = False
         self._view, self._usage_scroll, self._usage_data = ("usage" if usage_only else "agents"), 0, {}
         self._usage_trends, self._usage_details = {}, False
@@ -583,6 +588,13 @@ class Sidebar(Handler):
             except Exception:
                 pass
             self._request_usage()
+        if self._settings_card:
+            self._view = "settings"
+            try:
+                _rc(*kittymux_modal.marker_argv("settings"))
+                _rc("set-window-title", "kittymux-settings")
+            except Exception:
+                pass
         if not usage_only:
             self._request_refresh()
         self.draw_screen()
@@ -1034,7 +1046,7 @@ class Sidebar(Handler):
         p = self.pal
         return kittymux_theme.blend(p.text, p.bar, 0.16)
 
-    def _draw_usage_overlay_body(self, cols, height, header, lines, scroll: int, footer) -> int:
+    def _draw_usage_overlay_body(self, cols, height, header, lines, scroll: int, footer, title: str = " Usage ") -> int:
         """A card centred over the pane, as tall as what it holds: rounded frame, the summary, the provider lines, the keys. A window narrower
         than a card gets the old full-window layout. Mouse coordinates are moved into the card (on_mouse_event), so every hit test is unchanged."""
         w, p = self.write, self.pal
@@ -1049,7 +1061,7 @@ class Sidebar(Handler):
         if full:
             width = cw
             w(set_cursor_position(0, 0) + self._ansi(header))
-            label = kittymux_ui.S(" agent usage", self.kit.ink(p.muted, p.bar), p.bar)
+            label = kittymux_ui.S(" agent usage" if title == " Usage " else title.lower(), self.kit.ink(p.muted, p.bar), p.bar)
             w(set_cursor_position(0, 1) + self._ansi(self.kit.fit_line([label], width, p.bar)))
             blank = self._seg(" " * width, bg=p.bar)
             for y in range(page):
@@ -1064,7 +1076,6 @@ class Sidebar(Handler):
         for y in range(height):
             w(set_cursor_position(0, y) + back)
         edge = self._card_rim()
-        title = " Usage "
         more = f" {scroll + 1}–{min(len(lines), scroll + page)} of {len(lines)} " if len(lines) > page else ""
         rule = max(0, width - 1 - _cells(title) - _cells(more))
         w(set_cursor_position(ox, oy) + self._seg("╭─", fg=edge, bg=p.bar) + self._seg(title, fg=self.kit.ink(p.text, p.bar), bg=p.bar, bold=True)
@@ -1279,15 +1290,20 @@ class Sidebar(Handler):
 
     def _draw_settings(self, cols, height):
         rows_ = self._settings_rows()
-        v = kittymux_settingsview.view(rows_, self._settings_sel, self._body_width(cols), self.kit, asking=self._settings_asking, notice=self._settings_notice)
+        card = getattr(self, "_settings_card", False)
+        width = self._usage_card_width(cols, height) if card else self._body_width(cols)
+        v = kittymux_settingsview.view(rows_, self._settings_sel, width, self.kit, asking=self._settings_asking, notice=self._settings_notice)
         self._settings_sel = v.sel
         page, top = max(1, height - 3), self._settings_scroll
         picked = next(((y0, y1) for y0, y1, i in v.rows if i == v.ids[v.sel]), None)
         if picked:                                                         # keep the picked row (and what it opened) on screen
             y0, y1 = picked
             top = 0 if v.sel == 0 else y0 - 1 if y0 < top + 1 else y1 - page if y1 > top + page else top
-        footer = [("␣", "toggle", "SPACE"), ("p", "preset", "P"), ("r", "reset", "R"), ("j k", "move"), ("esc", "back", "ESCAPE")]       # buttons first: a narrow panel drops from the right
-        self._settings_scroll = self._draw_body(cols, height, v.header, v.lines, top, footer)
+        footer = [("␣", "toggle", "SPACE"), ("p", "preset", "P"), ("r", "reset", "R"), ("j k", "move"), ("esc", "close" if card else "back", "ESCAPE")]       # buttons first: a narrow panel drops from the right
+        if card:
+            self._settings_scroll = self._draw_usage_overlay_body(cols, height, v.header, v.lines, top, footer, title=" Settings ")
+        else:
+            self._settings_scroll = self._draw_body(cols, height, v.header, v.lines, top, footer)
         self._settings_regions = (list(v.rows), list(v.toggles), list(v.presets), list(v.buttons))
 
     def _apply(self, snap) -> None:
@@ -2288,6 +2304,13 @@ class Sidebar(Handler):
         if getattr(self, "_usage_overlay", False):
             self._usage_overlay_key(k)             # usage-only: u/i/s/? stay here, so one Esc still closes
             return
+        if getattr(self, "_settings_card", False):
+            mods = int(getattr(key_event, "mods", 0) or 0)
+            if (k == "ESCAPE" and not self._settings_asking) or k == "Q" or (k == "C" and mods & 4):
+                self.quit_loop()                   # one Esc closes the card (it has no other view to go back to)
+            elif k not in ("A", "U", "I", "S", "?"):
+                self._settings_key(k, bool(mods & 1))
+            return
         view = getattr(self, "_view", "agents")
         if self._help:                                          # the `?` card: one keypress closes it, whatever the key
             self._help = False
@@ -2400,7 +2423,7 @@ class Sidebar(Handler):
 
     # ---- drag the panel's inner edge to resize it ------------------------------
     def on_mouse_event(self, mouse_event) -> None:
-        card = getattr(self, "_card", None) if getattr(self, "_usage_overlay", False) else None
+        card = getattr(self, "_card", None) if (getattr(self, "_usage_overlay", False) or getattr(self, "_settings_card", False)) else None
         if card and not card[4]:
             ox, oy, cw, ch, _full = card
             inside = ox <= mouse_event.cell_x < ox + cw and oy <= mouse_event.cell_y < oy + ch
@@ -2826,6 +2849,7 @@ def _log_error() -> None:
 def main(args: list[str]) -> str:
     _RT.origin_args = list(args)
     _RT.usage_only = "--usage" in args
+    _RT.settings_only = "--settings" in args
     loop = Loop()
     handler = Sidebar()
     try:
