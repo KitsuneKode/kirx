@@ -1663,12 +1663,13 @@ class Sidebar(Handler):
     def _clamp(self, *, keep_scroll: bool = False) -> None:
         n = len(self.snap.rows)
         self.sel = max(0, min(self.sel, n - 1)) if n else 0
+        if not keep_scroll:
+            self._user_scrolled = False
+            self._px_user_scrolled = False
         if keep_scroll and getattr(self, "_user_scrolled", False):
             items = self._display_items()
             self.scroll = max(0, min(self.scroll, max(0, len(items) - 1)))
         else:
-            self._user_scrolled = False
-            self._px_user_scrolled = False
             self.scroll = deck.ensure_visible(self.snap.items, self.scroll, self.sel, self._avail())
 
     # ---- drawing ----------------------------------------------------------

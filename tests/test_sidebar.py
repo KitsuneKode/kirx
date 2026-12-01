@@ -1180,6 +1180,7 @@ class SidebarTests(unittest.TestCase):
             s._apply(self.m.Snapshot(many_rows, ""))
             s.on_mouse_event(types.SimpleNamespace(type=self.m.MouseEventType.PRESS, buttons=mb.WHEEL_DOWN, pixel_x=10))
             s.on_mouse_event(types.SimpleNamespace(type=self.m.MouseEventType.PRESS, buttons=mb.WHEEL_DOWN, pixel_x=10))
+            self.assertFalse(s._user_scrolled)
             self.assertTrue(s._px_user_scrolled)
             s._draw_agents_px()
             scrolled_px = s._px_scroll
@@ -1188,6 +1189,7 @@ class SidebarTests(unittest.TestCase):
             s._px_sel_key = (0, (0, 0))
             for _ in range(2):
                 s._apply(self.m.Snapshot(list(many_rows), ""))
+                self.assertTrue(s._px_user_scrolled)
                 s._draw_agents_px()
                 self.assertEqual(s._px_scroll, scrolled_px)
         s.finalize()
