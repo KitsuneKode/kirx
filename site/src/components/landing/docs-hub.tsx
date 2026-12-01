@@ -10,24 +10,27 @@ const HUB = [
   { slug: 'users/cli-reference', title: 'CLI reference', text: 'Every kirX command and its options.' },
 ] as const;
 
-/** Heading and search on the left, the four most-wanted pages as plain large links on the right: no boxes. */
 export function DocsHub() {
   return (
-    <section id="docs" aria-labelledby="docs-title" className="border-y border-line bg-card py-16 lg:py-24">
-      <div className="mx-auto grid w-full max-w-[1280px] gap-12 px-5 md:px-8 lg:grid-cols-12">
+    <section id="docs" aria-labelledby="docs-title" className="border-y border-line bg-card py-16 lg:py-22">
+      <div className="mx-auto grid w-full max-w-[1220px] gap-10 px-5 md:px-8 lg:grid-cols-12">
         <div className="lg:col-span-5">
           <h2 id="docs-title" className="t-h2">Looking for something?</h2>
-          <p className="t-body mt-4 max-w-[36ch] text-mute">Search every page from here, or start with one of these.</p>
+          <p className="t-body mt-3 max-w-[36ch] text-mute">Search every docs page, key chord and changelog release from here, or jump straight in.</p>
           <div className="mt-6"><SearchLauncher tone="page" /></div>
         </div>
-        <ul className="flex flex-col gap-7 lg:col-span-6 lg:col-start-7">
+        <ul className="divide-y divide-line border-y border-line lg:col-span-7">
           {HUB.map(({ slug, title, text }) => (
-            <li key={slug} className="group relative rounded-md has-[a:focus-visible]:outline has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-8 has-[a:focus-visible]:outline-ink">
-              <DocLink slug={slug} className="t-h3 inline-flex items-center gap-2 underline-offset-4 outline-2 outline-transparent after:absolute after:inset-0 group-hover:underline focus-visible:outline-transparent">
-                {title}
-                <IconArrowRight aria-hidden="true" className="size-5 text-link motion-safe:transition-transform motion-safe:duration-150 group-hover:translate-x-1" stroke={1.75} />
-              </DocLink>
-              <span className="t-body mt-1 block max-w-[46ch] text-mute">{text}</span>
+            <li key={slug} className="group relative py-4 transition-colors duration-150 first:pt-3 last:pb-3 has-[a:focus-visible]:outline has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-4 has-[a:focus-visible]:outline-ink">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <DocLink slug={slug} className="t-h3 !text-[1.125rem] inline-flex items-center gap-2 outline-2 outline-transparent after:absolute after:inset-0 group-hover:text-link focus-visible:outline-transparent">
+                    {title}
+                  </DocLink>
+                  <span className="t-small mt-0.5 block text-mute">{text}</span>
+                </div>
+                <IconArrowRight aria-hidden="true" className="size-5 shrink-0 text-mute motion-safe:transition-transform motion-safe:duration-150 group-hover:translate-x-1 group-hover:text-link" stroke={1.75} />
+              </div>
             </li>
           ))}
         </ul>

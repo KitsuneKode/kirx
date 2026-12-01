@@ -1,105 +1,182 @@
+import { useState } from 'react';
 import { Shot } from '../terminal-window';
 import { cn } from '@/lib/cn';
 
-/**
- * What you get, as one bento: tiles of different shapes, each one idea and the product showing it. Real screenshots from the rigs
- * (made-up data) wherever the product can be photographed; two small drawings (sessions, notifications) where a photograph would be a desktop.
- * Every picture runs off its tile's edge instead of floating in it with air on four sides.
- */
+function onTileMove(e: React.PointerEvent<HTMLElement>) {
+  if (e.pointerType !== 'mouse') return;
+  const r = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty('--mx', `${e.clientX - r.left}px`);
+  e.currentTarget.style.setProperty('--my', `${e.clientY - r.top}px`);
+}
+
 function Tile({ title, text, className, fill = false, children }: { title: string; text: string; className?: string; fill?: boolean; children: React.ReactNode }) {
   return (
-    <article className={cn('tile group relative flex flex-col overflow-clip rounded-[28px]', className)}>
-      <div className="relative z-10 p-6 sm:p-8">
+    <article
+      onPointerMove={onTileMove}
+      className={cn('tile group relative flex flex-col overflow-clip rounded-[24px]', className)}
+    >
+      <div className="relative z-10 p-6 sm:p-7">
         <h3 className="t-h3">{title}</h3>
-        <p className="t-small mt-2 max-w-[44ch] text-mute">{text}</p>
+        <p className="t-small mt-1.5 max-w-[44ch] text-mute">{text}</p>
       </div>
       <div className={fill ? 'relative min-h-0 flex-1' : 'relative mt-auto'}>{children}</div>
     </article>
   );
 }
 
-/** A screenshot in a dark frame that leaves the tile at its bottom (and, with `bleedEnd`, its right) edge. */
 function Frame({ children, className }: { children: React.ReactNode; className?: string }) {
   return <div className={cn('tile-frame overflow-clip rounded-t-2xl bg-[var(--code-bg)]', className)}>{children}</div>;
 }
 
 const SESSIONS = [
-  ['quiet-harbor', '5 tabs', true],
-  ['amber-ridge', '3 tabs', false],
-  ['misty-cove', '1 tab', false],
+  { name: 'quiet-harbor', tabs: '5 tabs', state: 'active', note: 'api · kirx · docs (1 needs you)' },
+  { name: 'amber-ridge', tabs: '3 tabs', state: 'parked', note: 'billing · worker (processes alive)' },
+  { name: 'misty-cove', tabs: '1 tab', state: 'parked', note: 'dotfiles · main' },
 ] as const;
 
 export function Bento() {
-  return (
-    <section aria-labelledby="bento" className="mx-auto w-full max-w-[1280px] px-5 py-16 md:px-8 lg:py-24">
-      <h2 id="bento" className="t-h2 max-w-[22ch]">Nine agents. One glance says which one is waiting.</h2>
-      <p className="t-lead mt-4 max-w-[56ch] text-mute">Every view reads the same state from the same screen: the sidebar, the pane headers, the palette, the notifications and the panel never disagree.</p>
+  const [activeSession, setActiveSession] = useState<string>('quiet-harbor');
+  const [notifState, setNotifState] = useState<'idle' | 'jumped' | 'dismissed'>('idle');
+  const currentSession = SESSIONS.find((s) => s.name === activeSession) ?? SESSIONS[0];
 
-      <div className="mt-12 grid gap-4 lg:grid-cols-12 lg:grid-rows-[auto_auto_auto]">
+  return (
+    <section aria-labelledby="bento" className="mx-auto w-full max-w-[1220px] px-5 py-16 md:px-8 lg:py-24">
+      <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
+        <h2 id="bento" className="t-h2 max-w-[22ch]">Nine agents. One glance says which one is waiting.</h2>
+        <p className="t-body max-w-[46ch] text-mute">Every surface reads the same state from the same screen: the sidebar, pane headers, command palette, inbox and desktop alerts never disagree.</p>
+      </div>
+
+      <div className="mt-10 grid gap-4 lg:grid-cols-12 lg:grid-rows-[auto_auto_auto]">
+        {/* Tall lead tile: Sidebar */}
         <Tile
           title="A sidebar that knows who needs you"
-          text="Each row is a tab: the agent, its task, the folder and branch, and one state. The one that needs you carries a stripe and its question."
+          text="Every tab is a row: agent icon, task, folder, branch and one verified state. Waiting agents carry a stripe and their exact question."
           className="lg:col-span-5 lg:row-span-2"
           fill
         >
-          <Frame className="mx-6 max-h-[440px] sm:mx-8 lg:absolute lg:inset-x-0 lg:top-0 lg:bottom-0 lg:max-h-none">
+          <div className="relative z-10 mx-6 mb-4 flex flex-wrap gap-2 sm:mx-7">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-card-hi px-2.5 py-1 text-xs font-medium text-ink">◐ working</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-card-hi px-2.5 py-1 text-xs font-medium text-ink">! needs you</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-card-hi px-2.5 py-1 text-xs font-medium text-ink">⊘ limited</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-card-hi px-2.5 py-1 text-xs font-medium text-ink">✓ done</span>
+          </div>
+          <Frame className="mx-6 max-h-[430px] sm:mx-7 lg:absolute lg:inset-x-0 lg:top-10 lg:bottom-0 lg:max-h-none">
             <Shot name="bar" alt="The kirX vertical bar with nine made-up tabs: one asks 'Do you want to proceed?' and carries a stripe, another is working." />
           </Frame>
         </Tile>
 
+        {/* Rex panes — always framed in dark terminal chrome so the high-contrast pane numbers read razor-sharp in both themes */}
         <Tile
           title="Panes, the Rex way"
-          text="A rounded highlight on the pane you are in, a header on every pane, and numbers on demand: ctrl+alt+e, then a digit to jump or swap."
+          text="Rounded highlight on the focused pane, draggable pane title bars, split focus dimming, and instant numbers on ctrl+alt+e to jump or swap by digit."
           className="lg:col-span-7"
         >
-          <Frame className="ms-6 sm:ms-8 rounded-e-none">
-            <Shot name="panes-numbers" alt="Four panes with a large number drawn on each, to focus or swap one by pressing its digit." />
+          <Frame className="ms-6 rounded-e-none bg-[#181926] sm:ms-7">
+            <img
+              src="/assets/shots/panes-numbers-dark.png"
+              width={960}
+              height={540}
+              loading="lazy"
+              decoding="async"
+              alt="Four terminal panes with large numbers 2, 3 and 4 overlaid on them to focus or swap a pane by pressing its digit."
+              className="h-auto w-full"
+            />
           </Frame>
         </Tile>
 
+        {/* Usage gauges */}
         <Tile
           title="Usage, without guessing"
-          text="Each provider's limits as gauges with a pace notch and a reset countdown. Real local numbers or unavailable."
+          text="Provider limits as gauges with a pace notch and reset countdown. Real local numbers or unavailable."
           className="lg:col-span-4"
         >
-          <Frame className="mx-6 max-h-[300px] sm:mx-8">
+          <Frame className="mx-6 max-h-[280px] sm:mx-7">
             <Shot name="panel-usage" alt="The usage view: provider tiles, and a card with a five-hour and a weekly limit, each with a gauge and the time to reset." />
           </Frame>
         </Tile>
 
-        <Tile title="Sessions with names" text="New session gives a fresh name. Switching parks a session with its processes alive." className="lg:col-span-3">
-          <div className="mx-6 mb-6 flex flex-col gap-2 sm:mx-8 sm:mb-8" aria-label="Three sessions: quiet-harbor, the current one with five tabs, amber-ridge and misty-cove" role="img">
-            {SESSIONS.map(([name, tabs, on]) => (
-              <div key={name} aria-hidden="true" className={cn('flex items-center justify-between gap-3 rounded-xl px-3 py-2.5', on ? 'raised font-semibold' : 'bg-card-hi')}>
-                <span className="t-mono flex min-w-0 items-center gap-2 text-[0.8125rem]"><span className={cn('size-1.5 shrink-0 rounded-full', on ? 'bg-pink' : 'bg-transparent')} />{name}</span>
-                <span className="t-caption shrink-0 text-mute">{tabs}</span>
+        {/* Interactive Sessions mini-switcher */}
+        <Tile
+          title="Sessions with names"
+          text="New session gives a fresh name. Switching parks a session with its processes alive."
+          className="lg:col-span-3"
+        >
+          <div className="mx-6 mb-6 flex flex-col gap-2 sm:mx-7 sm:mb-7">
+            {SESSIONS.map((s) => {
+              const on = s.name === activeSession;
+              return (
+                <button
+                  key={s.name}
+                  type="button"
+                  data-press=""
+                  aria-pressed={on}
+                  onClick={() => setActiveSession(s.name)}
+                  className={cn(
+                    'flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-start transition-colors duration-150',
+                    on
+                      ? 'raised font-semibold text-ink ring-1 ring-pink/45'
+                      : 'bg-card-hi text-mute hover:text-ink',
+                  )}
+                >
+                  <span className="t-mono truncate text-[0.8125rem]">{s.name}</span>
+                  <span className="t-caption shrink-0 tabular-nums text-mute">{s.tabs}</span>
+                </button>
+              );
+            })}
+            <div key={currentSession.name} className="view-swap mt-1 rounded-xl bg-[var(--code-bg)] px-3 py-2.5 text-[var(--code-fg)]">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--stage-muted)]">
+                <span className="font-mono">$ kirx sessions switch {currentSession.name}</span>
               </div>
-            ))}
-            <code aria-hidden="true" className="t-mono mt-2 w-fit rounded-md bg-[var(--code-bg)] px-2.5 py-1.5 text-[0.8125rem] text-[var(--code-fg)]">kirx sessions start</code>
+              <p className="mt-1 text-xs text-[var(--stage-fg)]">{currentSession.note}</p>
+            </div>
           </div>
         </Tile>
 
-        <article className="tile relative grid overflow-clip rounded-[28px] lg:col-span-12 lg:grid-cols-12">
-          <div className="p-6 sm:p-8 lg:col-span-5 lg:py-12">
+        {/* Full-width interactive Notifications tile */}
+        <article
+          onPointerMove={onTileMove}
+          className="tile relative grid overflow-clip rounded-[24px] lg:col-span-12 lg:grid-cols-12"
+        >
+          <div className="p-6 sm:p-8 lg:col-span-5 lg:py-11">
             <h3 className="t-h3">Told when it matters, never moved</h3>
             <p className="t-small mt-2 max-w-[44ch] text-mute">
-              A desktop notification when an agent you are not looking at starts waiting, an inbox that keeps every question and finished run, and ctrl+alt+y to jump to whoever has waited longest. Focus moves only when you ask; nothing ever types into an agent for you.
+              A desktop notification when an agent you are not looking at starts waiting, an inbox for every question and finished run, and <kbd className="kbd-cap text-xs">ctrl+alt+y</kbd> to jump to whoever waited longest. Focus moves only when you ask; nothing ever types into an agent for you.
             </p>
           </div>
-          <div role="img" aria-label="Two desktop notifications on made-up data: Claude needs you in api, asking to run the migration against prod, with Jump and Dismiss; behind it, Codex finished port the bar." className="night min-h-[280px] lg:col-span-7 lg:rounded-s-[22px]">
-              <div aria-hidden="true" className="absolute inset-x-6 top-14 sm:inset-x-auto sm:end-12 sm:w-[380px]">
-                <div className="note note-back">
-                  <span className="note-app">kirX</span>
-                  <p className="note-title">Codex finished in kirx</p>
-                  <p className="note-body">port the bar</p>
-                </div>
-                <div className="note">
+          <div className="night relative flex min-h-[260px] items-center justify-center px-6 py-10 lg:col-span-7 lg:rounded-s-[22px]">
+            <div className="relative w-full max-w-[400px]">
+              <div className="note note-back" aria-hidden="true">
+                <span className="note-app">kirX</span>
+                <p className="note-title">Codex finished in kirx</p>
+                <p className="note-body">port the bar</p>
+              </div>
+              {notifState === 'idle' ? (
+                <div key="idle" className="note view-swap">
                   <span className="note-app">kirX · now</span>
                   <p className="note-title">Claude needs you in api</p>
                   <p className="note-body">Run the migration against prod?</p>
-                  <div className="note-actions"><span className="note-btn note-btn-on">Jump</span><span className="note-btn">Dismiss</span></div>
+                  <div className="note-actions">
+                    <button type="button" className="note-btn note-btn-on" onClick={() => setNotifState('jumped')}>Jump</button>
+                    <button type="button" className="note-btn" onClick={() => setNotifState('dismissed')}>Dismiss</button>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div key={notifState} className="note view-swap">
+                  <span className="note-app">kirX · handled</span>
+                  <p className="note-title">
+                    {notifState === 'jumped' ? 'Focused api · migrate auth' : 'Card dismissed'}
+                  </p>
+                  <p className="mt-1 text-xs text-[var(--stage-muted)]">
+                    {notifState === 'jumped'
+                      ? 'Switched to the waiting pane. Nothing was typed into Claude.'
+                      : 'Hidden from desktop; still waiting safely in your inbox.'}
+                  </p>
+                  <div className="note-actions">
+                    <button type="button" className="note-btn" onClick={() => setNotifState('idle')}>Replay notification</button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </article>
       </div>

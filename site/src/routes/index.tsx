@@ -31,7 +31,7 @@ function Home() {
       {/* the header floats over the night band (outside <main>, so "Skip to content" skips it); the band leaves it room */}
       <LandingHeader />
       <main id="main">
-      <div className="night dark pt-16">
+      <div className="night dark pt-20">
         <Hero />
       </div>
       <AgentRow />

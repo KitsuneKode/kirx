@@ -11,7 +11,7 @@ const mascot = `data:image/webp;base64,${b64('../public/brand/mascot-cutout.webp
 const mark = (n) => `data:image/svg+xml;base64,${Buffer.from(readFileSync(here(`../public/brand/marks/${n}.svg`), 'utf8')).toString('base64')}`
 
 const html = `<!doctype html><html><head><meta charset="utf-8"><style>
-@font-face { font-family: Disp; src: ${font('bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2')}; font-weight: 200 800; }
+@font-face { font-family: Disp; src: ${font('space-grotesk/files/space-grotesk-latin-wght-normal.woff2')}; font-weight: 300 700; }
 @font-face { font-family: Sans; src: ${font('geist/files/geist-latin-wght-normal.woff2')}; font-weight: 100 900; }
 @font-face { font-family: Mono; src: ${font('jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2')}; font-weight: 100 800; }
 * { margin: 0; box-sizing: border-box; }

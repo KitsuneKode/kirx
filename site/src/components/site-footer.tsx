@@ -29,7 +29,7 @@ function Ext({ href, children }: { href: string; children: React.ReactNode }) {
 export function SiteFooter({ themeToggle = false }: { themeToggle?: boolean }) {
   return (
     <footer className={themeToggle ? undefined : 'mt-24 border-t border-line'}>
-      <div className="mx-auto w-full max-w-[1280px] px-5 py-12 md:px-8">
+      <div className="mx-auto w-full max-w-[1220px] px-5 py-12 md:px-8">
         <div className="grid gap-10 md:grid-cols-12">
           <div className="md:col-span-5">
             <Logo size={44} textClassName="text-xl" />

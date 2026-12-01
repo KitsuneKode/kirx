@@ -13,18 +13,23 @@ export const FAQ = [
 
 export function Faq() {
   return (
-    <section aria-labelledby="faq" className="mx-auto w-full max-w-[880px] px-5 py-16 md:px-8 lg:py-24">
-      <h2 id="faq" className="t-h2">Questions people ask first</h2>
-      <div className="mt-8 divide-y divide-line border-y border-line">
-        {FAQ.map(([q, a]) => (
-          <details key={q} className="group">
-            <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-4 py-3 t-h3 !text-[1.125rem] marker:hidden [&::-webkit-details-marker]:hidden">
-              {q}
-              <IconChevronDown aria-hidden="true" className="size-5 shrink-0 text-mute transition-transform duration-150 group-open:rotate-180 motion-reduce:transition-none" stroke={1.75} />
-            </summary>
-            <p className="t-body max-w-[60ch] pb-4 text-mute">{a}</p>
-          </details>
-        ))}
+    <section aria-labelledby="faq" className="mx-auto w-full max-w-[1220px] px-5 py-16 md:px-8 lg:py-22">
+      <div className="grid gap-10 lg:grid-cols-12">
+        <div className="lg:col-span-4">
+          <h2 id="faq" className="t-h2">Questions people ask first</h2>
+          <p className="t-body mt-3 max-w-[34ch] text-mute">Short answers on privacy, compatibility and how kirX sits beside tmux.</p>
+        </div>
+        <div className="divide-y divide-line border-y border-line lg:col-span-8">
+          {FAQ.map(([q, a]) => (
+            <details key={q} className="group">
+              <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 py-3.5 t-h3 !text-[1.0625rem] transition-colors duration-150 hover:text-link marker:hidden [&::-webkit-details-marker]:hidden">
+                {q}
+                <IconChevronDown aria-hidden="true" className="size-5 shrink-0 text-mute transition-transform duration-200 ease-[var(--ease-out)] group-open:rotate-180 motion-reduce:transition-none" stroke={1.75} />
+              </summary>
+              <p className="t-body max-w-[64ch] pb-5 text-mute">{a}</p>
+            </details>
+          ))}
+        </div>
       </div>
     </section>
   );
