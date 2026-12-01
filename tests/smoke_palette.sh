@@ -111,11 +111,16 @@ print(big["id"], small["id"], big["columns"], small["columns"])
 ')
 EOF
 kitty @ --to "$SOCK" focus-window --match "id:$SMALL" >/dev/null 2>&1
+focused=0
 for _ in $(seq 20); do
-  kitty @ --to "$SOCK" ls | python3 -c 'import json,sys; sys.exit(0 if any(w.get("id")==int(sys.argv[1]) and w.get("is_focused") for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"]) else 1)' "$SMALL" && break
+  if kitty @ --to "$SOCK" ls | python3 -c 'import json,sys; sys.exit(0 if any(w.get("id")==int(sys.argv[1]) and w.get("is_focused") for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"]) else 1)' "$SMALL"; then
+    focused=1; break
+  fi
   sleep 0.1
 done
-kitty @ --to "$SOCK" action --match "id:$SMALL" resize_window narrower 80 >/dev/null 2>&1
+[ "$focused" = 1 ] || fail "setup: small-pane ($SMALL) did not receive focus"
+kitty @ --to "$SOCK" resize-window --match "id:$SMALL" --increment -40 --axis horizontal >/dev/null 2>&1 || \
+  kitty @ --to "$SOCK" action --match "id:$SMALL" resize_window narrower 40 >/dev/null 2>&1
 for _ in $(seq 20); do
   read -r BIGC SMALLC <<EOF
 $(kitty @ --to "$SOCK" ls | python3 -c '
@@ -129,9 +134,9 @@ EOF
   [ "$BIGC" -gt "$SMALLC" ] && break
   sleep 0.1
 done
+[ "$BIGC" -gt "$SMALLC" ] || fail "setup: could not make uneven split (big=$BIGC small=$SMALLC cols)"
 K $CHORD; wait_open || fail "palette did not open in a split"
-if [ "$BIGC" -gt "$SMALLC" ]; then
-  read -r OVLC <<EOF
+read -r OVLC <<EOF
 $(kitty @ --to "$SOCK" ls | python3 -c '
 import json, sys
 for o in json.load(sys.stdin):
@@ -143,12 +148,16 @@ for o in json.load(sys.stdin):
             print(ov["columns"]); break
 ')
 EOF
-  [ -n "$OVLC" ] && [ "$OVLC" -ge "$BIGC" ] || fail "palette should open over the largest pane (overlay ${OVLC:-?} vs big $BIGC cols)"
-else
-  echo "  note uneven split unavailable in this rig (big=$BIGC small=$SMALLC cols); largest-pane placement is unit-tested"
-fi
+[ -n "$OVLC" ] && [ "$OVLC" -ge "$BIGC" ] || fail "palette should open over the largest pane (overlay ${OVLC:-?} vs big $BIGC cols)"
 rm -f "$T/geo.json"; kitty @ --to "$SOCK" kitten --match "id:$SMALL" "$HOME_DIR/tests/probe_geometry.py" "$T/geo.json" >/dev/null 2>&1
-for _ in $(seq 30); do [ -s "$T/geo.json" ] && break; sleep 0.1; done
+geo_ok=0
+for _ in $(seq 30); do
+  if python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$T/geo.json" 2>/dev/null; then
+    geo_ok=1; break
+  fi
+  sleep 0.1
+done
+[ "$geo_ok" = 1 ] || fail "geometry probe did not produce valid JSON"
 python3 - "$T/geo.json" "$BIGC" "$SMALLC" <<'PY' || fail "palette overlay geometry did not match the largest pane"
 import json, os, sys
 if int(sys.argv[2]) <= int(sys.argv[3]):
@@ -174,7 +183,9 @@ for tab in d.values():
     sys.exit(0 if abs(oa - ba) < max(120, ba * 0.08) else 1)
 sys.exit(0 if checked else 1)
 PY
-X type --delay 70 "main"; sleep 0.4
+X type --delay 70 "main"
+wait_gone "rm -rf node_modules" || fail "typing 'main' did not filter the palette"
+wait_text "main" || fail "typing 'main' did not keep the main tab"
 K Return; wait_closed || fail "Enter in a split should close the palette"
 wait_active main || fail "palette action should still target the origin tab (active: $(active))"
 echo "  ok   in a split the palette covers the largest pane and actions still hit the origin pane"
