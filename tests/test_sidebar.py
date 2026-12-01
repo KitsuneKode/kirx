@@ -1157,6 +1157,39 @@ class SidebarTests(unittest.TestCase):
              patch.object(s, "_open_rex_workspace") as open_ws:
             s._px_click(types.SimpleNamespace(cell_x=5, cell_y=5, pixel_x=10, pixel_y=10))
             open_ws.assert_called_once_with(s2)
+
+        # Manual pixel scroll survives a refresh that clears a stale split-pane hover
+        self.draw_ready(s)
+        s.screen_size = types.SimpleNamespace(cols=36, rows=12, cell_width=10, cell_height=20, width=360, height=240)
+        s._gfx = "ok"
+        s._hover_pane = (0, 0)
+        s._px_sel_key = (0, (0, 0))
+        many_rows = [self.m.deck.RowData(tab_id=i, win_id=i * 10, title=f"t{i}", current=(i == 1)) for i in range(1, 9)]
+        mb = types.SimpleNamespace(LEFT=1, RIGHT=4, WHEEL_UP=-1, WHEEL_DOWN=-2)
+        fake_surf = types.SimpleNamespace(get_width=lambda: 360, get_height=lambda: 200)
+        fake_gfx = types.SimpleNamespace(show=lambda *a, **k: None, clear_spinner=lambda: None, spinner=lambda *a, **k: None)
+        fake_transport = types.SimpleNamespace(Graphics=lambda *a, **k: fake_gfx, rgba_of=lambda surf: b"")
+        with patch.object(self.m, "MouseButton", mb), \
+             patch.object(s, "_deckpx_enabled", return_value=True), \
+             patch.object(s, "_deckpx_on", return_value=True), \
+             patch.object(s, "_pxmods", return_value=(dp, adapt, fake_transport)), \
+             patch.object(s, "_rex_local_sessions", return_value=rex_sessions), \
+             patch.object(s, "_request_preview"), patch.object(s, "_schedule_spin"), \
+             patch.object(s, "_draw_agents_chrome"), \
+             patch.object(dp, "render", return_value=fake_surf):
+            s._apply(self.m.Snapshot(many_rows, ""))
+            s.on_mouse_event(types.SimpleNamespace(type=self.m.MouseEventType.PRESS, buttons=mb.WHEEL_DOWN, pixel_x=10))
+            s.on_mouse_event(types.SimpleNamespace(type=self.m.MouseEventType.PRESS, buttons=mb.WHEEL_DOWN, pixel_x=10))
+            self.assertTrue(s._px_user_scrolled)
+            s._draw_agents_px()
+            scrolled_px = s._px_scroll
+            self.assertGreater(scrolled_px, 0.0)
+            s._hover_pane = (0, 0)
+            s._px_sel_key = (0, (0, 0))
+            for _ in range(2):
+                s._apply(self.m.Snapshot(list(many_rows), ""))
+                s._draw_agents_px()
+                self.assertEqual(s._px_scroll, scrolled_px)
         s.finalize()
 
 

@@ -1668,6 +1668,7 @@ class Sidebar(Handler):
             self.scroll = max(0, min(self.scroll, max(0, len(items) - 1)))
         else:
             self._user_scrolled = False
+            self._px_user_scrolled = False
             self.scroll = deck.ensure_visible(self.snap.items, self.scroll, self.sel, self._avail())
 
     # ---- drawing ----------------------------------------------------------
@@ -2096,9 +2097,10 @@ class Sidebar(Handler):
         key = (self.sel, self._hover_pane)
         scroll = getattr(self, "_px_scroll", 0.0)
         if key != getattr(self, "_px_sel_key", None):
-            target = adapt.selected_target(model)
-            if target:
-                scroll = deckpx.scroll_to_item(items, scroll, view_h, target[0], target[1])
+            if not getattr(self, "_px_user_scrolled", False):
+                target = adapt.selected_target(model)
+                if target:
+                    scroll = deckpx.scroll_to_item(items, scroll, view_h, target[0], target[1])
             self._px_sel_key = key
         scroll = deckpx.clamp_scroll(scroll, deckpx.content_height(model), view_h)
         self._px_scroll = scroll
@@ -2630,6 +2632,7 @@ class Sidebar(Handler):
                     self._panelpx_scroll[self._view] = max(0.0, self._panelpx_scroll[self._view] + step)
                 else:
                     self._px_scroll = getattr(self, "_px_scroll", 0.0) + step
+                    self._px_user_scrolled = True
                 self.draw_screen()
                 return
         if not self._deckpx_on() and getattr(self, "_view", "agents") == "agents" and not getattr(self, "_drag", False) and mouse_event.buttons in (MouseButton.WHEEL_UP, MouseButton.WHEEL_DOWN):
