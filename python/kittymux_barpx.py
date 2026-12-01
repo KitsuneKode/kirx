@@ -53,6 +53,7 @@ class Hit:
     project: str = ""          # a group's project; for kind "act" the action ("search", "collapse", "palette")
     x0: int = 0                # device px; x0 == x1 == 0: the whole width
     x1: int = 0
+    rex_session: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -497,6 +498,17 @@ def _hairline(pt, cr, width: int, height: int, s: float) -> None:
     cr.fill()
 
 
+def _row_hit(cr, hits, row, pal, tab_i, y0, y1):
+    if row.rex_session:
+        hits.append(Hit("rex-session", y0, y1, rex_session=row.rex_session))
+        return tab_i
+    cr.set_source_rgb(*_rgb(marker(pal.bar, tab_i, row.state == "working" and not row.muted)))
+    cr.rectangle(0, y0, 1, y1 - y0)
+    cr.fill()
+    hits.append(Hit("tab", y0, y1, tab_id=row.tab_id))
+    return tab_i + 1
+
+
 def _render_rail(pt, cr, groups, pal, width, height, s, hits, start=0, card=False, density: str = DENSITY_DEFAULT):
     """Returns (start, shown, total). `card`: the terminal is an inset card beside the rail (pxcard), so no hairline."""
     cx = width / 2
@@ -550,15 +562,11 @@ def _render_rail(pt, cr, groups, pal, width, height, s, hits, start=0, card=Fals
             if row.active:
                 c, a = pt.veil(0.11)
                 pt.fill_rrect(tx, ty, RAIL_TILE, RAIL_TILE, RAIL_TILE_R, c, a)
-            cr.set_source_rgb(*_rgb(marker(pal.bar, tab_i, row.state == "working" and not row.muted)))
-            cr.rectangle(0, y0, 1, y1 - y0)
-            cr.fill()
-            tab_i += 1
+            tab_i = _row_hit(cr, hits, row, pal, tab_i, y0, y1)
             _rail_mark(pt, tx, ty, row, pal)
             _rail_pip(pt, tx, ty, row, pal)
             if row.progress:
                 _rail_progress(pt, tx, ty, row, pal)
-            hits.append(Hit("tab", y0, y1, tab_id=row.tab_id))
             y += RAIL_ROW
         if full:
             break
@@ -651,19 +659,19 @@ def render(groups, pal: th.Palette, width: int, height: int, *, host: str = "", 
         # the group label: the project (muted, semibold: the anchor you scan by); at the right its branch when it isn't the default
         # (one typeface, faint, a branch mark, cut in the MIDDLE so its distinctive end stays) or how many rows are folded
         cy = y + label_h / 2 + (1 if density == "compact" else 2)
-        tail = f"+{g.hidden}" if g.hidden else g.branch
+        tail = "Rex" if g.host_label else f"+{g.hidden}" if g.hidden else g.branch
         bw = 0.0
         if tail and not narrow:
             room = max(40.0, (right - PAD) * 0.48)
             tw = min(pt.text_w(tail, T_LABEL, family=UI), room)
             pt.text(right - tw, cy, tail, T_LABEL, pal.faint, family=UI, width=None if g.hidden else tw, mid=True)
             bw = tw
-            if not g.hidden:
+            if not g.hidden and not g.host_label:
                 _branch_icon(pt, right - tw - 7, cy, pal.faint)
                 bw += 13
-        pt.text(PAD + 2, cy, g.project, T_LABEL, pal.muted, weight=dp.Pango.Weight.SEMIBOLD, family=UI, track=0.2,
+        pt.text(PAD + 2, cy, g.host_label or g.project, T_LABEL, pal.muted, weight=dp.Pango.Weight.SEMIBOLD, family=UI, track=0.2,
                 width=max(20.0, right - PAD - 2 - bw - 10))
-        hits.append(Hit("group", int(round(y * s)), int(round((y + label_h) * s)), project=g.project))
+        hits.append(Hit("rex-host" if g.host_label else "group", int(round(y * s)), int(round((y + label_h) * s)), project=g.project))
         y += label_h
         for row in g.rows:
             if skip:
@@ -678,10 +686,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, host: str = "", 
             if row.active:
                 _active_card(pt, INSET, y, width - 2 * INSET, h)
             # the row map: column 0, this row's band
-            cr.set_source_rgb(*_rgb(marker(pal.bar, tab_i, row.state == "working" and not row.muted)))
-            cr.rectangle(0, y0, 1, y1 - y0)
-            cr.fill()
-            tab_i += 1
+            tab_i = _row_hit(cr, hits, row, pal, tab_i, y0, y1)
             title_cy = y + (15 if row.meta else h / 2) if density == "comfortable" else y + (title_dy if row.meta else h / 2)
             tx = PAD + TILE + 9
             _tile(pt, PAD, title_cy - TILE / 2, row, pal)
@@ -703,7 +708,6 @@ def render(groups, pal: th.Palette, width: int, height: int, *, host: str = "", 
                 pt.text(tx, y + meta_dy, row.meta, T_META, mt, family=UI, width=max(10, right - tx))
             if row.progress:
                 _progress(pt, tx, y + h - 4, right - tx, row, pal)
-            hits.append(Hit("tab", y0, y1, tab_id=row.tab_id))
             y += h
     below = total - start - shown
     if below > 0:

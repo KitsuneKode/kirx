@@ -1800,6 +1800,7 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
                 rows = [_px_row(t, pal) for t in tm.tab_bar_data] if tm is not None else []
                 groups = kittymux_groups.group(rows, expanded=kittymux_pxbar.expanded())
                 kittymux_pxbar.prune_expanded(g.project for g in groups)
+                groups.extend(kittymux_groups.rex_groups(kittymux_pxbar.rex_hosts()))
                 kittymux_pxbar.publish(osw, groups, pal, _host(), animate=False)
         except Exception:
             _log_exception(tab, index)

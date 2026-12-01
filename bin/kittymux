@@ -89,6 +89,7 @@ import kittymux_ledger  # noqa: E402
 import kittymux_meters  # noqa: E402
 import kittymux_modal  # noqa: E402
 import kittymux_palette  # noqa: E402
+import kittymux_rex  # noqa: E402
 import kittymux_quiet  # noqa: E402
 import kittymux_resume  # noqa: E402
 import kittymux_layout  # noqa: E402
@@ -2733,7 +2734,7 @@ def _tab_windows_for(sock: str, window_id: int) -> list | None:
     return None
 
 
-def _modal_launch(sock: str, kind: str, window_id: int) -> int:
+def _modal_launch(sock: str, kind: str, window_id: int, args=()) -> int:
     """Open or toggle one modal overlay in the tab that contains `window_id` (via modal-kit when possible)."""
     wins = _tab_windows_for(sock, window_id)
     if not wins:
@@ -2753,7 +2754,7 @@ def _modal_launch(sock: str, kind: str, window_id: int) -> int:
     if kind == "palette":
         kit = os.path.join(HOME_DIR, "python", "palette-kit.py")
         host = plan["host"]
-        return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{host}", kit, "--origin", str(plan["origin"])],
+        return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{host}", kit, "--origin", str(plan["origin"]), *args],
                               stdin=subprocess.DEVNULL, check=False).returncode
     if kind == "usage":
         kit = os.path.join(HOME_DIR, "python", "modal-kit.py")
@@ -2787,6 +2788,23 @@ def palette_cmd(argv: list[str]) -> int:
     return modal_cmd(["palette"])
 
 
+def _rex_act(action: dict) -> int:
+    # A Rex action from a palette must stay in the pane that opened it.
+    sock = _own_kitty_socket()
+    window = os.environ.get("KITTY_WINDOW_ID", "")
+    if not sock or not window.isdecimal() or not _tab_windows_for(sock, int(window)):
+        return 1
+    host, sid = action.get("host", "local"), action.get("id")
+    if action["op"] == "rex-create":
+        client = kittymux_rex.Client.discover()
+        client = client.for_host("local") if client else None
+        result = client.json("new", "--json", "--cwd", os.getcwd(), action["name"]) if client else None
+        sid = (result or {}).get("session_id")
+        if not kittymux_rex.valid_session_id(sid):
+            host, sid = "unavailable", ""
+    return _modal_launch(sock, "palette", int(window), ("--rex-detail", host, sid))
+
+
 def act_cmd(argv: list[str]) -> int:
     """`kittymux act JSON` — do ONE command-palette action. The palette's kitten calls it after it closes; it is not meant to be typed. The action is validated again (a tab id,
     an agent that is installed, one of a few fixed ids): anything else is refused and nothing runs."""
@@ -2803,6 +2821,8 @@ def act_cmd(argv: list[str]) -> int:
         print("kittymux act: not an action the palette can run", file=sys.stderr)
         return 2
     op = a["op"]
+    if op in ("rex-session", "rex-create"):
+        return _rex_act(a)
     if op == "jump":
         rc = inbox_jump({"pid": a["pid"], "w": a["w"]})
         if rc == 0 and a.get("ack"):
@@ -2818,7 +2838,10 @@ def act_cmd(argv: list[str]) -> int:
             _focus_wm(_socket_pid(sock), sock)
         return 0 if rc == 0 else 1
     if op == "run":
-        return subprocess.run([os.path.join(HOME_DIR, "bin", "kittymux"), *kittymux_palette.ACTIONS[a["id"]][2]], check=False).returncode
+        cmd, *args = kittymux_palette.ACTIONS[a["id"]][2]
+        if cmd == "modal":
+            return modal_cmd(args)                     # keep kitty as this process's parent for socket resolution
+        return subprocess.run([os.path.join(HOME_DIR, "bin", "kittymux"), cmd, *args], check=False).returncode
     if op == "session":                                  # switch this kitty to a session it already has open (kitty's goto_session)
         if not sock:
             print("kittymux act: no kitty to act on", file=sys.stderr)

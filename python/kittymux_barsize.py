@@ -466,6 +466,9 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
         if tid:
             _S.px_down = ("close", tid)
             return True
+        if band is not None and band.kind == "rex-session":
+            _S.px_down = ("rex-session", (osw, band.rex_session))
+            return True
         if band is not None and band.kind == "group":
             _S.px_down = ("group", band.project)
             return True
@@ -481,6 +484,14 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
         _S.px_down = None
         if kind == "close" and PX.close_hit(osw, x, y) == what:
             PX.close_tab(get_boss(), what)
+        elif kind == "rex-session":
+            band = PX.band_at(osw, x, y)
+            window = tm.active_tab.active_window if tm.active_tab is not None else None
+            if band is not None and band.kind == kind and (osw, band.rex_session) == what and window is not None:
+                host, sid = band.rex_session
+                root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+                kit = os.path.join(root, "python", "modal-kit.py")
+                get_boss().run_kitten_with_metadata(kit, args=("palette", "--rex-detail", host, sid), window=window)
         elif kind == "group":
             band = PX.band_at(osw, x, y)
             if band is not None and band.kind == "group" and band.project == what:

@@ -9,7 +9,9 @@ unset HYPRLAND_INSTANCE_SIGNATURE
 HOME_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 for dep in Xvfb xdotool kitty python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-palette.XXXXXX"); CFG=$T/cfg STATE=$T/state RUN=$T/run
-mkdir -p "$CFG" "$STATE" "$RUN" "$T/a" "$T/b" "$T/c" && chmod 700 "$STATE" "$RUN"
+mkdir -p "$CFG" "$STATE" "$RUN" "$T/a" "$T/b" "$T/c" "$T/data/fonts" "$T/cache" && chmod 700 "$STATE" "$RUN"
+if [ "${SMOKE_REX:-}" != 1 ]; then export KITTYMUX_REX_ENDPOINT=unix://$T/unused-rex.sock; fi
+cp "$HOME_DIR/assets/kittymux-icons.ttf" "$T/data/fonts/"
 XPID="" KPID=""
 cleanup() { [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
@@ -20,6 +22,9 @@ sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPI
 for f in "$HOME_DIR"/python/tab_bar.py "$HOME_DIR"/python/kittymux_*.py; do ln -s "$f" "$CFG/$(basename "$f")"; done
 sed "s|@KITTYMUX_HOME@|$HOME_DIR|g" "$HOME_DIR/kittymux-keys.conf.tpl" > "$CFG/kittymux-keys.conf"
 printf 'allow_remote_control socket-only\nlisten_on unix:${XDG_RUNTIME_DIR}/mykitty\nconfirm_os_window_close 0\nfont_family JetBrainsMono Nerd Font Mono\ninclude %s/kittymux.conf\ninclude %s/kittymux-keys.conf\ngeninclude %s/python/kittymux_layout.py\n' "$HOME_DIR" "$CFG" "$HOME_DIR" > "$CFG/kitty.conf"
+if [ "${SMOKE_THEME:-}" = light ]; then
+    printf 'foreground #4c4f69\nbackground #eff1f5\nactive_border_color #1e66f5\ncolor9 #d20f39\ncolor10 #40a02b\ncolor11 #df8e1d\ncolor12 #1e66f5\n' >> "$CFG/kitty.conf"
+fi
 cat > "$T/session" <<S
 new_tab main
 cd $T/a
@@ -34,7 +39,7 @@ focus_tab 0
 S
 others() { for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do [ -S "$s" ] && case "$s" in "$RUN"/*) ;; *) kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))';; esac; done | tr '\n' ' '; }
 OTHERS_BEFORE=$(others)
-env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP XDG_RUNTIME_DIR=$RUN KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 \
+env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP XDG_RUNTIME_DIR=$RUN XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_USAGE_LIVE=0 \
   KITTYMUX_SOCKET_DIRS=$RUN \
   kitty -o linux_display_server=x11 --class kmx-palette --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 80); do ls "$RUN"/mykitty-* >/dev/null 2>&1 && break; sleep 0.25; done; sleep 3
@@ -50,7 +55,7 @@ tabs() { kitty @ --to "$SOCK" ls | python3 -c 'import sys,json
 for o in json.load(sys.stdin):
     for t in o["tabs"]: print(" ", t["title"], len(t["windows"]), "(active)" if t["is_active"] else "")'; }
 screen() { kitty @ --to "$SOCK" get-text --match cmdline:palette-kit --extent screen 2>/dev/null; }
-wait_open() { for _ in $(seq 40); do screen | grep -q "search tabs" && return 0; sleep 0.25; done; return 1; }
+wait_open() { for _ in $(seq 40); do screen | grep -Eq "search tabs|Filter or create" && return 0; sleep 0.25; done; return 1; }
 wait_text() { for _ in $(seq 40); do screen | grep -q -- "$1" && return 0; sleep 0.25; done; return 1; }
 wait_gone() { for _ in $(seq 40); do screen | grep -q -- "$1" || return 0; sleep 0.25; done; return 1; }
 wait_closed() { for _ in $(seq 20); do [ -z "$(screen)" ] && return 0; sleep 0.25; done; return 1; }
@@ -86,6 +91,27 @@ echo "$out" | grep -q "rm -rf node_modules" || fail "the needs-you event text is
 echo "$out" | grep -q "Actions" || fail "the Actions group is missing"
 shot palette
 echo "  ok   $CHORD opens the palette: the event, the three tabs and the actions are listed"
+
+if [ "${SMOKE_REX:-}" = 1 ]; then
+  wait_text "calm-otter" || fail "local Rex session missing"
+  wait_text "remote-build" || fail "remote Rex session missing"
+  wait_text "Rex · studio" || fail "remote Rex host header missing"
+  shot rex-sessions
+  K 1; wait_text "Rex session" || fail "1 did not open Rex session details"
+  wait_text "1 block" || fail "Rex session details did not show the window"
+  K Escape; wait_closed || fail "Escape did not close Rex details"
+  K $CHORD; wait_text "Filter or create" || fail "Rex filter did not reopen"
+  NAME=synthetic-garden-${SMOKE_THEME:-dark}
+  X type --delay 45 "$NAME"
+  wait_text "New session $NAME" || fail "unmatched Rex session name did not offer to create"
+  shot rex-create
+  K Return; wait_text "1 block" || fail "Enter did not create the Rex session"
+  rex --autostart=false -S "$KITTYMUX_REX_ENDPOINT" ls --json | grep -q "$NAME" || fail "new Rex session missing from server"
+  K Escape; wait_closed || fail "Escape did not close new Rex session details"
+  K $CHORD; wait_open || fail "palette did not reopen after the Rex tests"
+  wait_text "Needs you" || fail "opening Rex changed the existing attention event"
+  echo "  ok   Rex hosts, digit shortcut, explicit filter-or-create, and session details"
+fi
 
 # 2. typing filters; ONE Esc closes immediately even with text in the query
 X type --delay 70 "web"; wait_gone "api-shell" || true
@@ -278,6 +304,27 @@ K Return; wait_closed || fail "the unmute action did not close the palette"
 for _ in $(seq 20); do ls "$STATE" | grep -qi "mute" || break; sleep 0.25; done
 ls "$STATE" | grep -qi "mute" && fail "the 'bring popups back' action should remove the mute flag ($(ls "$STATE" | tr '\n' ' '))"
 echo "  ok   the fixed actions run (quiet the popups, bring them back)"
+
+if [ "${SMOKE_REX:-}" = 1 ]; then
+  settings() { kitty @ --to "$SOCK" get-text --match title:kittymux-settings --extent screen 2>/dev/null; }
+  wait_settings() { for _ in $(seq 40); do settings | grep -q "$1" && return 0; sleep .25; done; return 1; }
+  K $CHORD; wait_open || fail "palette did not reopen for Settings"
+  X type --delay 50 "settings"
+  wait_text "Settings" || fail "Settings action missing"
+  K Return; wait_settings "Settings" || fail "Settings card did not open"
+  K shift+g; wait_settings "Rex Server · Running" || fail "Server section did not report a running server"
+  wait_settings "Connected clients" || fail "Server section did not show the client count"
+  shot rex-settings
+  K shift+g Return; wait_settings "ends shells" || fail "Stop did not ask for confirmation"
+  shot rex-stop
+  K Escape
+  for _ in $(seq 20); do settings | grep -q "ends shells" || break; sleep .25; done
+  rex --autostart=false -S "$KITTYMUX_REX_ENDPOINT" server status --json >/dev/null || fail "cancel stopped the throwaway server"
+  K Escape
+  for _ in $(seq 20); do [ -z "$(settings)" ] && break; sleep .25; done
+  [ -z "$(settings)" ] || fail "Settings card did not close"
+  echo "  ok   Settings shows server state and clients, and Escape cancels Stop"
+fi
 
 # 8. `kittymux act` refuses anything that is not a palette action, and changes nothing
 for bad in '{"op":"rm"}' '{"op":"run","id":"rm -rf ~"}' '{"op":"spawn","agent":"--help","where":"tab"}' '{"op":"reopen","key":"../../etc/passwd"}' 'not json'; do

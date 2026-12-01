@@ -105,6 +105,7 @@ map ctrl+alt+shift+y     swap_with_window
 map ctrl+alt+shift+semicolon kitten @KITTYMUX_HOME@/python/pane-kit.py
 map --when-focus-on title:kittymux-panes ctrl+alt+shift+semicolon close_window
 # ctrl+alt+shift+space — command palette: find a tab, an agent that needs you, a conversation to reopen, a new agent or an action (type to filter · ⏎ does it · esc closes)
+# In the palette, bare 1–9 opens the numbered Rex session while the search field is empty.
 map ctrl+alt+shift+space kitten @KITTYMUX_HOME@/python/modal-kit.py palette
 map --when-focus-on cmdline:palette-kit.py ctrl+alt+shift+space close_window
 # ctrl+alt+shift+j — join this tab into another as splits: pick the tab (type to filter · ⏎ joins · tab = side · ctrl+t = whole tab / this pane)

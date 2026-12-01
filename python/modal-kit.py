@@ -58,6 +58,14 @@ def handle_result(args, answer, target_window_id, boss):
     import kittymux_modal as M
 
     kind = _kind(args)
+    detail = ()
+    if kind == "palette" and "--rex-detail" in args:
+        from kittymux_palette import validate_action
+        host, sid = (list(args[args.index("--rex-detail") + 1:]) + ["", ""])[:2]
+        selected = validate_action({"op": "rex-session", "host": host, "id": sid})
+        if selected is None:
+            return
+        detail = ("--rex-detail", selected["host"], selected["id"])
     origin_window = boss.window_id_map.get(target_window_id) or boss.active_window
     if origin_window is None:
         return
@@ -76,6 +84,6 @@ def handle_result(args, answer, target_window_id, boss):
     script = _SCRIPTS[kind]
     kit = os.path.join(here, script) if not script.startswith("/") else os.path.join(here, script)
     if kind == "palette":
-        _launch_overlay(boss, host, plan["origin"], kit)
+        _launch_overlay(boss, host, plan["origin"], kit, detail)
     else:
         _launch_overlay(boss, host, plan["origin"], kit, ("--settings",) if kind == "settings" else ("--usage",))

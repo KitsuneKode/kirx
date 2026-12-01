@@ -196,3 +196,12 @@ The view reports local refresh age and each live provider’s last-success age. 
 Run `kittymux pane-controls` inside a pane, or search for **pane controls** in the command palette. On a running Kitty 0.50 or newer, a three-row strip appears above that pane. Click Split right, Split down, Zoom, Move to tab, Close or Hide. Narrow panes use Right, Down and Tab; hover shows the full label. Typing stays in the terminal.
 
 The strip targets its original pane even if you change focus. Move to tab stays in that pane's OS window; Zoom restores both side-by-side and stacked two-pane splits. Close uses the existing busy-agent confirmation. Keyboard users can run `kittymux pane-controls split-right`, `split-down`, `zoom`, `move-to-tab`, `close` or `hide`. Older running Kitty processes refuse the command without changing the layout.
+
+
+## Rex server settings
+
+Choose **Settings** from the palette and scroll to **Server**, or press `G` to jump to the last row. The section shows whether Rex is running, stopped or missing. A running server shows uptime, the Tailscale sign-in identity if available, and the count of connected clients. Short-lived CLI connections are omitted from that count.
+
+Choose **Start server** to start the local server, or **Sign in to Tailscale** to open the sign-in page in your browser. Signing in enables Rex’s Tailscale node when it is off. **Stop server…** asks you to confirm because stopping Rex ends its shells and other running programs.
+
+Discovery uses Rex with automatic startup disabled. To use a specific local Unix socket, set `KITTYMUX_REX_ENDPOINT` to its `unix://` address in the environment that launches kitty.

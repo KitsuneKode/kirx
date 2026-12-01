@@ -26,6 +26,35 @@ if not hasattr(_S, "view"):
     _S.view = {}                          # os window id → {"start", "user", "active"}: where the picture is scrolled to; dropped by clear()
 
 
+def rex_hosts() -> tuple:
+    feed = getattr(_S, "rex_feed", None)
+    if feed is None:
+        from kittymux_rex import Feed
+        feed = _S.rex_feed = Feed()
+    return feed.hosts()
+
+
+def changed_rex_windows() -> tuple:
+    feed = getattr(_S, "rex_feed", None)
+    if feed is None:
+        return ()
+    if not _S.windows:
+        stop_rex()
+        return ()
+    hosts = feed.hosts()
+    if hosts == getattr(_S, "rex_snapshot", None):
+        return ()
+    _S.rex_snapshot = hosts
+    return tuple(_S.windows)
+
+
+def stop_rex() -> None:
+    feed = vars(_S).pop("rex_feed", None)
+    if feed is not None:
+        feed.close()
+    _S.rex_snapshot = None
+
+
 def release_cairo() -> None:
     """Let go of every cairo object the picture keeps alive, before kitty exits. kitty calls cairo_debug_reset_static_data() on
     its way out, which asserts that cairo's font caches are empty: pango's shared font map still held the fonts the picture
@@ -56,6 +85,7 @@ def hook_exit(boss) -> None:
         finally:
             mod = sys.modules.get(__name__)
             if mod is not None:
+                mod.stop_rex()
                 mod.release_cairo()
 
     try:

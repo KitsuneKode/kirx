@@ -78,12 +78,21 @@ Press `ctrl+alt+shift+space` for one searchable list of everything you can go to
 | --- | --- | --- |
 | Needs you, Inbox | Unread events from the [inbox](/docs/users/notifications-and-inbox), the ones that ask for you first. | Jumps to that agent and marks its events read. |
 | Tabs | Every tab of this kitty, with its state and folder. | Focuses the tab. |
+| Sessions | Open kitty workspaces and, when Rex is reachable, its sessions by host. | Switches kitty workspaces or shows a Rex session’s windows. |
 | Agents | Conversations you closed, and a new agent for the first four installed CLIs with the room its provider has left. Type another agent's name, or `split`, to find the rest. | Reopens it, or starts it. |
 | Actions | A short fixed list: join this tab, a quick look at who has waited longest, show or hide the panel, quiet popups for an hour, bring them back, save the session. | Does it. |
 
 Type to filter. Every word has to match somewhere, and a word that begins a title ranks above one in the middle. `↑` `↓` (or `ctrl+n` and `ctrl+p`) choose, a click does it, one `esc` closes it even with text typed, and so does a click beside the card. The chord pressed again closes it too.
 
 The palette only chooses. It hands the choice to `kittymux act`, which checks it again (a tab id, an agent that is installed, one of the fixed actions) before it does anything, and it acts after the overlay has closed so the focus change is not undone. It never types into an agent. kitty has its own command palette on `ctrl+shift+f3` that searches kitty's actions; this one searches your work.
+
+### Rex sessions
+
+With `rex` installed and a local server already running, the palette shows Rex sessions under their host names. Each row shows its window and block counts and a state mark when a program reports activity over OSC 7501. With an empty search field, press the digit shown on one of the first nine rows. You can also choose a row with Enter or a click. The card lists that session’s windows and block counts. Terminal attachment is outside this integration.
+
+To create a session on the local Rex server, enter a name with up to 64 letters, digits, spaces, dots, hyphens or underscores. Start with a letter or digit. If nothing matches, choose **New session** with that name. The first shell opens on Rex in the directory of the pane you opened the palette from.
+
+The full pixel sidebar also groups Rex sessions by host. Click a session to open its detail card. The local header uses your machine’s hostname. Remote rows come from the reachable direct addresses and forwarded Unix sockets saved in Rex’s host list. Open **Settings** and go to **Server** for local server controls.
 
 ## Reopen what you closed
 

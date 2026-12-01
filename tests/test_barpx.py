@@ -366,5 +366,21 @@ class EndMarksTest(unittest.TestCase):
         self.assertNotEqual(self.png(state="waiting", muted=True), self.png(state="waiting"))
 
 
+@unittest.skipIf(B is None, "cairo/pango/rsvg not available")
+class RexBarTests(unittest.TestCase):
+    def test_rex_rows_share_bar_layout_without_becoming_kitty_tabs(self):
+        from kittymux_rex import Host, Session
+        sid = "session:0a1b2c3d-0000-4000-8000-000000000001"
+        groups = session() + G.rex_groups((Host("local", "laptop", (Session(sid, "calm-otter", 1, 1, "waiting"),)),))
+        self.assertEqual(G.step(groups, 5, 1), 1)
+        self.assertEqual(G.needs_you(groups), 1)
+        for width in (110, 268):
+            pic = B.render(groups, pal(), width=width, height=540)
+            hit = next(hit for hit in pic.hits if hit.kind == "rex-session")
+            self.assertEqual(hit.rex_session, ("local", sid))
+            _, _, rows = decode_png(pic.png)
+            self.assertEqual(rows[hit.y0 + 2][0], rows[hit.y0 + 2][1])
+
+
 if __name__ == "__main__":
     unittest.main()

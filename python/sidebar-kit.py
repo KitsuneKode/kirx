@@ -49,6 +49,7 @@ import kittymux_git  # noqa: E402
 import kittymux_theme  # noqa: E402
 import kittymux_inbox  # noqa: E402
 import kittymux_inboxview  # noqa: E402
+import kittymux_rex  # noqa: E402
 import kittymux_settingsview  # noqa: E402
 import kittymux_switches  # noqa: E402
 import kittymux_meters  # noqa: E402
@@ -552,6 +553,11 @@ class Sidebar(Handler):
         self._panelpx_hover = None
         self._settings_sel, self._settings_scroll, self._settings_asking, self._settings_notice = 0, 0, None, None
         self._settings_regions = ([], [], [], [])   # (rows, state pills, presets, confirm buttons) in BODY line coordinates, rebuilt on every draw
+        self._rex_summary = kittymux_rex.ServerSummary("Checking…")
+        self._rex_poll_after = 0.0
+        self._rex_checking = False
+        self._rex_busy = False
+        self._rex_stop_instance = ""
         self._settings_apply_handle = None          # the coalesced reload of the running kitties after a change
         self._tab_regions = []
         self._preview_timer = None
@@ -590,6 +596,7 @@ class Sidebar(Handler):
             self._request_usage()
         if self._settings_card:
             self._view = "settings"
+            self._request_rex_summary()
             try:
                 _rc(*kittymux_modal.marker_argv("settings"))
                 _rc("set-window-title", "kittymux-settings")
@@ -920,6 +927,8 @@ class Sidebar(Handler):
             self._settings_asking = None             # a question left open does not wait for you in another view
         if view == "usage":
             self._request_usage()
+        if view == "settings":
+            self._request_rex_summary()
         if view == "agents":
             self._request_refresh()                   # the list is not collected while another view is up: catch it up now, not on the next tick
             self._schedule_spin()
@@ -1113,7 +1122,7 @@ class Sidebar(Handler):
         return kittymux_settingsview.rows(str(_STATE_DIR))
 
     def _settings_ids(self) -> list:
-        return kittymux_settingsview.ids_in_order()
+        return kittymux_settingsview.ids_in_order(self._rex_summary)
 
     def _settings_row(self, sw_id: str):
         return next((r for r in self._settings_rows() if r.sw.id == sw_id), None)
@@ -1164,6 +1173,17 @@ class Sidebar(Handler):
         self._settings_asking = None
 
     def _settings_toggle(self, sw_id: str) -> None:
+        if sw_id in kittymux_settingsview.server_ids(self._rex_summary):
+            if self._rex_busy or sw_id == "rex-info":
+                return
+            if sw_id == "rex-stop":
+                self._rex_stop_instance = self._rex_summary.instance
+                self._settings_asking = sw_id
+                self.draw_screen()
+            else:
+                self._settings_asking = None
+                self._run_rex_action(sw_id, self._rex_summary.instance)
+            return
         row = self._settings_row(sw_id)
         if row is None:
             return
@@ -1181,9 +1201,53 @@ class Sidebar(Handler):
 
     def _settings_confirm(self) -> None:
         sw_id, self._settings_asking = self._settings_asking, None
-        if sw_id:
+        if sw_id == "rex-stop":
+            self._run_rex_action(sw_id, self._rex_stop_instance)
+        elif sw_id:
             self._settings_set(sw_id, True)
         else:
+            self.draw_screen()
+
+    def _request_rex_summary(self) -> None:
+        if self._rex_busy or self._rex_checking or time.monotonic() < self._rex_poll_after:
+            return
+        self._rex_checking = True
+
+        def read():
+            self._post(self._apply_rex_summary, kittymux_rex.server_summary())
+
+        threading.Thread(target=read, daemon=True).start()
+
+    def _apply_rex_summary(self, summary) -> None:
+        self._rex_checking = False
+        if not self._alive or self._rex_busy:
+            return
+        self._rex_summary = summary
+        self._rex_poll_after = time.monotonic() + 5
+        if self._view == "settings":
+            self.draw_screen()
+
+    def _run_rex_action(self, sid: str, instance: str) -> None:
+        if self._rex_busy:
+            return
+        self._rex_busy = True
+        self._settings_say(sid, "Working…")
+        self.draw_screen()
+
+        def run():
+            error = kittymux_rex.server_action(sid.removeprefix("rex-"), instance)
+            self._post(self._rex_action_finished, sid, error)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _rex_action_finished(self, sid: str, error: str) -> None:
+        if not self._alive:
+            return
+        self._rex_busy = False
+        self._settings_notice = (sid, error, "error") if error else None
+        self._rex_poll_after = 0.0
+        self._request_rex_summary()
+        if self._view == "settings":
             self.draw_screen()
 
     def _settings_set(self, sw_id: str, on: bool) -> None:
@@ -1255,6 +1319,7 @@ class Sidebar(Handler):
         if n and n[2] == "ok":
             self._settings_notice = (n[0], text, "ok")
         if getattr(self, "_view", "agents") == "settings":
+            self._request_rex_summary()
             self.draw_screen()
 
     def _settings_click(self, x: int, y: int) -> None:
@@ -1292,7 +1357,7 @@ class Sidebar(Handler):
         rows_ = self._settings_rows()
         card = getattr(self, "_settings_card", False)
         width = self._usage_card_width(cols, height) if card else self._body_width(cols)
-        v = kittymux_settingsview.view(rows_, self._settings_sel, width, self.kit, asking=self._settings_asking, notice=self._settings_notice)
+        v = kittymux_settingsview.view(rows_, self._settings_sel, width, self.kit, asking=self._settings_asking, notice=self._settings_notice, server=self._rex_summary)
         self._settings_sel = v.sel
         page, top = max(1, height - 3), self._settings_scroll
         if card:                                            # the card shows fewer rows than the window: follow the pick with ITS page
@@ -1492,6 +1557,7 @@ class Sidebar(Handler):
         if _PANEL:
             self._take_view_request()
         if getattr(self, "_view", "agents") == "settings":
+            self._request_rex_summary()
             self.draw_screen()                         # a flag file changed by `kittymux settings` or another panel shows here within a tick
         if _PANEL:
             summoned = self._summoned()

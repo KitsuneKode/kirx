@@ -399,5 +399,36 @@ class GapTests(unittest.TestCase):
         self.assertEqual(P.list_lines(items, "main"), len(P.filter_items(items, "main")))
 
 
+class RexPaletteTests(unittest.TestCase):
+    def test_grouped_hosts_shortcuts_and_filter_or_create(self):
+        from kittymux_rex import Host, Session
+        session = "session:0a1b2c3d-0000-4000-8000-000000000001"
+        remote = "host:0a1b2c3d-0000-4000-8000-000000000002"
+        hosts = (Host("local", "laptop", (Session(session, "calm-otter", 2, 3, "waiting"),)),
+                 Host(remote, "studio", (Session(session, "build", 1, 1, "working"),)))
+        items = P.build([], [], [], hosts)
+        one = P.shortcut_item(P.filter_items(items, ""), "", "1")
+        self.assertEqual(one["action"], {"op": "rex-session", "host": "local", "id": session})
+        self.assertEqual(one["detail"], "2 windows · 3 blocks")
+        self.assertEqual(P.shortcut_item(items, "", "2")["action"]["host"], remote)
+        self.assertIsNone(P.shortcut_item(items, "build", "1"))
+        self.assertEqual(P.filter_items(items, "studio")[0]["title"], "build")
+        self.assertEqual(P.filter_items(items, "garden")[0]["action"], {"op": "rex-create", "name": "garden"})
+        self.assertFalse(P.filter_items(items, "--help"))
+        rendered = P.view(items, "", 0, 0, 64, 24, kit())
+        self.assertEqual(P.list_lines(items, "", gap=False), len(rendered.hits) + 4)
+        self.assertIn("Rex · studio", "".join(s.text for line in rendered.lines for s in line))
+
+    def test_rejects_short_rex_ids_and_arbitrary_endpoints(self):
+        session = "session:0a1b2c3d-0000-4000-8000-000000000001"
+        for action in [
+            {"op": "rex-session", "host": "unix:///tmp/elsewhere", "id": session},
+            {"op": "rex-session", "host": "local", "id": "calm-otter"},
+            {"op": "rex-session", "host": "local", "id": session + "\n"},
+            {"op": "rex-create", "name": "--help"},
+        ]:
+            self.assertIsNone(P.validate_action(action))
+
+
 if __name__ == "__main__":
     unittest.main()

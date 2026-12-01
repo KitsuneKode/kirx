@@ -202,10 +202,6 @@ class DrawingTests(unittest.TestCase):
         SV.view([], 0, 40, kit())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class StableTargetTests(unittest.TestCase):
     def test_the_state_pill_does_not_move_when_a_source_marker_appears(self):
         """A second click on the same state must land on it again: `file` / `env` go to its left, never push it."""
@@ -216,3 +212,32 @@ class StableTargetTests(unittest.TestCase):
             ta = {i: (x0, x1) for x0, x1, _, i in va.toggles}
             tb = {i: (x0, x1) for x0, x1, _, i in vb.toggles}
             self.assertEqual(ta["hue"], tb["hue"], cols)
+
+
+class RexServerSettingsTests(unittest.TestCase):
+    def test_read_only_status_and_stop_confirmation_fit_the_card(self):
+        from kittymux_rex import ServerSummary
+        summary = ServerSummary("Running", "2026-01-01T00:00:00Z", "demo@example.com", "running", 2, "demo")
+        rows, _ = rows_for()
+        ids = SV.ids_in_order(summary)
+        sel = ids.index("rex-stop")
+        for width in (35, 64):
+            v = SV.view(rows, sel, width, kit(), server=summary, asking="rex-stop")
+            body = " ".join(text(line).strip() for line in v.lines)
+            self.assertIn("SERVER", body)
+            self.assertIn("Running", body)
+            self.assertIn("demo@example.com", body)
+            self.assertIn("Connected clients", body)
+            self.assertIn("ends shells", body)
+            self.assertEqual({action for _, _, _, action in v.buttons}, {"confirm", "cancel"})
+            self.assertEqual(v.ids[sel], "rex-stop")
+
+    def test_server_action_availability(self):
+        from kittymux_rex import ServerSummary
+        self.assertEqual(SV.server_ids(ServerSummary("Not installed")), ["rex-info"])
+        self.assertEqual(SV.server_ids(ServerSummary("Stopped")), ["rex-info", "rex-start"])
+        self.assertEqual(SV.server_ids(ServerSummary("Running")), ["rex-info", "rex-stop"])
+
+
+if __name__ == "__main__":
+    unittest.main()

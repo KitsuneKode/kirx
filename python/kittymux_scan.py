@@ -788,6 +788,11 @@ def scan_all(timer_id=None) -> None:
         for table in (_RT.notified, vars(_RT).get("alerted", {})):
             for wid in [k for k in table if k not in live]:
                 table.pop(wid, None)
+        import kittymux_pxbar
+        for osw in kittymux_pxbar.changed_rex_windows():
+            tm = boss.os_window_map.get(osw)
+            if tm is not None:
+                bars[id(tm)] = tm
         for tm in bars.values():
             try:
                 refresh_bar(tm)

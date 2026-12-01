@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 import kittymux_agents
 import kittymux_place
+import kittymux_rex as R
 import kittymux_ui as U
 import kittymux_usageview as V
 
@@ -120,6 +121,49 @@ def from_sessions(sessions) -> list:
     return out
 
 
+def from_rex(hosts: tuple[R.Host, ...]) -> list:
+    out = []
+    number = 0
+    for host in hosts:
+        section = f"Rex · {host.label}"
+        for session in host.sessions:
+            number += 1
+            tone = {"waiting": "warm", "error": "hot", "working": "calm", "done": "calm"}.get(session.state, "muted")
+            glyph = kittymux_agents.state_glyph(session.state, animate=False) if session.state else "○"
+            item = _item("Sessions", session.label, session.counts, (glyph, tone),
+                         right=str(number) if number <= 9 else "",
+                         action={"op": "rex-session", "host": host.id, "id": session.id})
+            item["section"] = section
+            out.append(item)
+        if not host.sessions:
+            item = _item("Sessions", "No sessions")
+            item["section"] = section
+            out.append(item)
+    return out
+
+
+def rex_details(title: str, view: dict | None, message: str = "") -> list:
+    if message:
+        return [_item("Sessions", message)]
+    if not view:
+        return [_item("Sessions", "Session unavailable")]
+    out = []
+    for window in R.windows(view):
+        label, blocks = window
+        out.append(_item("Sessions", label, f"{blocks} block{'s' if blocks != 1 else ''}"))
+    if not out:
+        out = [_item("Sessions", "No windows")]
+    for item in out:
+        item["group"] = _text(view.get("label") or title)
+    return out
+
+
+def shortcut_item(items: list, query: str, key: str) -> dict | None:
+    if query or len(key) != 1 or key not in "123456789":
+        return None
+    return next((it for it in items if it["right"] == key and it["action"].get("op") == "rex-session"), None)
+
+
 def sessions_from_ls(data, own_window: int) -> list:
     """The session names in `kitty @ ls` output, with how many tabs each has and which one holds `own_window`."""
     found, current = {}, ""
@@ -142,8 +186,11 @@ def actions() -> list:
             if key != "newsession"]                  # New session sits with the sessions
 
 
-def build(tabs, rows, sessions=None) -> list:
-    items = from_rows(rows) + from_tabs(tabs) + (from_sessions(sessions) if sessions is not None else []) + actions()
+def build(tabs, rows, sessions=None, rex_hosts=()) -> list:
+    items = from_rows(rows) + from_tabs(tabs) + (from_sessions(sessions) if sessions is not None else [])
+    items += from_rex(rex_hosts) + actions()
+    if any(host.id == "local" for host in rex_hosts):
+        items.append(dict(_item("Sessions", ""), extra=True, rex_create=True))
     order = {g: i for i, g in enumerate(GROUPS)}
     return sorted(items, key=lambda it: order[it["group"]])             # sorted() is stable: each group keeps its own order
 
@@ -180,7 +227,8 @@ def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: fl
 
 # ── matching ──────────────────────────────────────────────────────────────────
 def _haystack(it: dict) -> str:
-    return " ".join((it["title"], it["detail"], it["agent"], it["group"], it["right"])).lower()
+    return " ".join((it["title"], it["detail"], it["agent"], it["group"], it.get("section", ""),
+                     "" if it["action"].get("op") == "rex-session" else it["right"])).lower()
 
 
 def score(query: str, it: dict):
@@ -212,8 +260,12 @@ def filter_items(items: list, query: str) -> list:
     q = (query or "").strip()
     if not q:
         return [it for it in items if not it.get("extra")]
-    scored = [(s, i, it) for i, it in enumerate(items) if (s := score(q, it)) is not None]
-    return [it for _s, _i, it in sorted(scored, key=lambda x: (x[0], x[1]))]
+    scored = [(s, i, it) for i, it in enumerate(items) if not it.get("rex_create") and (s := score(q, it)) is not None]
+    if scored:
+        return [it for _s, _i, it in sorted(scored, key=lambda x: (x[0], x[1]))]
+    if _SESSION.fullmatch(q) and any(it.get("rex_create") for it in items):
+        return [_item("Sessions", f"New session {q}", "Rex", ("+", "accent"), action={"op": "rex-create", "name": q})]
+    return []
 
 
 class Cursor:
@@ -245,6 +297,10 @@ def validate_action(obj, known_agents=()) -> dict | None:
         return None
     op = obj.get("op")
     num = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40          # noqa: E731
+    if op == "rex-session" and R.valid_session_id(obj.get("id")) and R.valid_host_id(obj.get("host")):
+        return {"op": op, "id": obj["id"], "host": obj["host"]}
+    if op == "rex-create" and isinstance(obj.get("name"), str) and _SESSION.fullmatch(obj["name"]):
+        return {"op": op, "name": obj["name"]}
     if op == "focus-tab" and num(obj.get("tab")):
         return {"op": op, "tab": obj["tab"]}
     if op == "session" and isinstance(obj.get("name"), str) and _SESSION.fullmatch(obj["name"]):
@@ -274,7 +330,9 @@ def list_lines(items: list, query: str, gap: bool = False) -> int:
     if (query or "").strip():
         return len(shown)
     groups = len({it["group"] for it in shown})
-    return len(shown) + groups + (max(0, groups - 1) if gap else 0)
+    sections = sum(bool(it.get("section")) and (i == 0 or it.get("section") != shown[i - 1].get("section"))
+                   for i, it in enumerate(shown))
+    return len(shown) + groups + sections + (max(0, groups - 1) if gap else 0)
 
 
 class PaletteView(NamedTuple):
@@ -356,7 +414,8 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
         left.append(U.S(piece, kit.ink(lit, bg) if hit else ink(p.text), bg, bold=hit or selected))
     if it["detail"]:
         left.append(U.S("  " + middle(it["detail"], DETAIL_MAX), ink(p.faint, 3.0), bg))
-    right = [U.S(chord_glyphs(it["right"]) + "  ", ink(p.muted), bg)] if it["right"] else []
+    hint = "" if query and it.get("section") else it["right"]
+    right = [U.S(chord_glyphs(hint) + "  ", ink(p.muted), bg)] if hint else []
     return V._row(kit, left, right, cols, bg)
 
 
@@ -370,13 +429,16 @@ def view(items: list, query: str, index: int, scroll: int, cols: int, rows: int,
     if (query or "").strip():
         flat = [("item", i) for i in range(len(shown))]
     else:
-        last = None
+        last, section = None, None
         for i, it in enumerate(shown):
             if it["group"] != last:
                 if gap and last is not None:
                     flat.append(("gap", ""))              # a blank line between groups: the card reads in sections, not one long list
                 flat.append(("header", it["group"]))
                 last = it["group"]
+            if it.get("section") and it["section"] != section:
+                flat.append(("header", it["section"]))
+            section = it.get("section")
             flat.append(("item", i))
     pos = next((n for n, (kind, v) in enumerate(flat) if kind == "item" and v == index), 0)
     scroll = max(0, min(int(scroll), max(0, len(flat) - rows)))

@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Rex sessions and server settings.** The palette and pixel sidebar list sessions from a running Rex server and its reachable hosts, with live OSC 7501 activity. Use bare digits to open a numbered session from the palette, or type a new name to create one. The Settings card shows server state, uptime, Tailscale sign-in and the connected client count, with controls to start, sign in or confirm a stop.
+
 - **`kittymux settings preset rex`**: the look in the screenshots in one command: the pixel bar and panels, the terminal card beside the rail, the cursor trail, and split focus when `shader-slang` is installed.
 
 - **Fixed (review of the trial branch):** opening the palette, Usage or Settings could close an unrelated pane whose command line mentioned one of them, or another kitten's overlay; only kittymux's own marked overlays are closed now. During an upgrade the docked panel dropped tabs from kitties still writing the older `tabs.json`; they keep their jump. Muting a tab from the panel muted one agent; it mutes every agent in the tab again. New session from the palette opened in the wrong folder; palette actions run in the pane you were in. The Settings card scrolled with the window's page height, not its own (the pick could leave the card). A started session's first tab carries its generated name. The palette's tab list names the tab under it after its pane, not after the palette. The palette's current session is the one of the window you are in, and tabs outside any named session show as "This workspace".

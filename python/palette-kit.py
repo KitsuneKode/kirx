@@ -32,6 +32,7 @@ import kittymux_agents  # noqa: E402
 import kittymux_deck  # noqa: E402
 import kittymux_modal as M  # noqa: E402
 import kittymux_palette as P  # noqa: E402
+import kittymux_rex as R  # noqa: E402
 import kittymux_theme  # noqa: E402
 import kittymux_ui as U  # noqa: E402
 
@@ -97,9 +98,13 @@ def collect_rows() -> list:
 class Palette(Handler):
     mouse_tracking = MouseTracking.full                 # hover moves the pick, a left click does it
 
-    def __init__(self):
+    def __init__(self, rex_detail=None):
         super().__init__()
+        self.rex_detail = rex_detail
+        self.rex_feed = None
+        self.rex_hosts = ()
         self.cur = P.Cursor()
+        self._navigated = False
         self.tabs: list = []
         self.sessions: list = []
         self.rows: list = []
@@ -109,7 +114,7 @@ class Palette(Handler):
         self.scroll = 0
         self.result = ""
         self._alive = True
-        self._loading = 2
+        self._loading = 1 if rex_detail else 2
 
     def initialize(self) -> None:
         try:
@@ -126,12 +131,47 @@ class Palette(Handler):
                 self.asyncio_loop.call_soon_threadsafe(apply, data)
             except Exception:
                 pass
-        threading.Thread(target=fetch, args=(collect_tabs, self._got_tabs), daemon=True).start()
-        threading.Thread(target=fetch, args=(collect_rows, self._got_rows), daemon=True).start()
+        if self.rex_detail:
+            self.items = P.rex_details("", None, "Loading session…")
+            self._rebuild()
+            threading.Thread(target=fetch, args=(self._read_rex_detail, self._got_rex_detail), daemon=True).start()
+        else:
+            threading.Thread(target=fetch, args=(collect_tabs, self._got_tabs), daemon=True).start()
+            threading.Thread(target=fetch, args=(collect_rows, self._got_rows), daemon=True).start()
+            self.rex_feed = R.Feed(self._post_rex)
         self.draw_screen()
 
     def finalize(self) -> None:
         self._alive = False
+        if self.rex_feed is not None:
+            self.rex_feed.close()
+
+    def _read_rex_detail(self):
+        host, sid = self.rex_detail
+        if host == "unavailable":
+            return P.rex_details("", None, "Unable to create the Rex session")
+        client = R.Client.discover()
+        client = client.for_host(host) if client else None
+        view = client.view(sid) if client else None
+        return P.rex_details("Rex session", view)
+
+    def _got_rex_detail(self, items) -> None:
+        if self._alive:
+            self.items, self._loading = items, 0
+            self._rebuild()
+
+    def _post_rex(self) -> None:
+        try:
+            self.asyncio_loop.call_soon_threadsafe(self._got_rex)
+        except RuntimeError:
+            pass
+
+    def _got_rex(self) -> None:
+        if self._alive and self.rex_feed is not None:
+            hosts = self.rex_feed.hosts()
+            if hosts != self.rex_hosts:
+                self.rex_hosts = hosts
+                self._rebuild()
 
     def _got_tabs(self, got) -> None:
         if self._alive:
@@ -144,8 +184,13 @@ class Palette(Handler):
             self._rebuild()
 
     def _rebuild(self) -> None:
-        self.items = P.build(self.tabs, self.rows, self.sessions)
+        selected = self.shown[self.cur.index] if self.cur.index < len(self.shown) else {}
+        if not self.rex_detail:
+            self.items = P.build(self.tabs, self.rows, self.sessions, self.rex_hosts)
         self.shown = P.filter_items(self.items, self.cur.query)
+        action = selected.get("action")
+        if self._navigated and action:
+            self.cur.index = next((i for i, item in enumerate(self.shown) if item["action"] == action), self.cur.index)
         self.cur.count = len(self.shown)
         self.cur.index = min(self.cur.index, max(0, len(self.shown) - 1))
         self.draw_screen()
@@ -188,6 +233,10 @@ class Palette(Handler):
         field = [U.S("  ⌕  ", kit.ink(p.accent, p.bar), p.bar, bold=True)] + (
             [U.S(query, kit.ink(p.text, p.bar), p.bar, bold=True), caret] if query else
             [caret, U.S("search tabs, agents and actions", kit.ink(p.faint, p.bar, 3.0), p.bar)])
+        if self.rex_detail:
+            field = [U.S("  Rex session", kit.ink(p.text, p.bar), p.bar, bold=True)]
+        elif not query and any(host.id == "local" for host in self.rex_hosts):
+            field = field[:-1] + [U.S("Filter or create", kit.ink(p.faint, p.bar, 3.0), p.bar)]
         right = ([U.S("⊗  ", kit.ink(p.muted, p.bar), p.bar)] if query else [U.S(count, kit.ink(p.faint, p.bar, 3.0), p.bar)])
         self._search_y, self._clear_x = None, None
         top = y0
@@ -205,7 +254,7 @@ class Palette(Handler):
             w(set_cursor_position(x0, self._list_y + y) + side + self._ansi(line) + side)
         if not v.count and (query or "").strip():
             w(set_cursor_position(x0, self._list_y) + side + self._ansi(v.preview[0] if v.preview else kit.blank(inner, p.bar)) + side)
-        hints = " ↑↓ choose · esc close · Action ↩ "
+        hints = " ↑↓ choose · esc close · Action ↩ " if not self.rex_detail else " esc close "
         bottom = self._list_y + list_rows
         if full:
             w(set_cursor_position(x0, bottom) + self._ansi(kit.fit_line([U.S(hints, kit.ink(p.faint, p.bar, 3.0), p.bar)], inner, p.bar)))
@@ -227,13 +276,23 @@ class Palette(Handler):
             self.quit_loop()
 
     def _typed(self) -> None:
+        self._navigated = False
         self.shown = P.filter_items(self.items, self.cur.query)
         self.cur.count = len(self.shown)
         self.scroll = 0
         self.draw_screen()
 
+    def _shortcut(self, key: str) -> bool:
+        item = P.shortcut_item(self.shown, self.cur.query, key)
+        if item is None:
+            return False
+        self._choose(self.shown.index(item))
+        return True
+
     def on_text(self, text: str, in_bracketed_paste: bool = False) -> None:
-        if text and text.isprintable():
+        if not in_bracketed_paste and self._shortcut(text):
+            return
+        if not self.rex_detail and text and text.isprintable():
             self.cur.type(text)
             self._typed()
 
@@ -248,17 +307,13 @@ class Palette(Handler):
         elif k == "ENTER":
             self._choose()
         elif k == "DOWN" or (ctrl and k == "N") or (ctrl and k == "J"):
-            self.cur.move(1)
-            self.draw_screen()
+            self._move(1)
         elif k == "UP" or (ctrl and k == "P") or (ctrl and k == "K"):
-            self.cur.move(-1)
-            self.draw_screen()
+            self._move(-1)
         elif k == "PAGE_DOWN":
-            self.cur.move(8)
-            self.draw_screen()
+            self._move(8)
         elif k == "PAGE_UP":
-            self.cur.move(-8)
-            self.draw_screen()
+            self._move(-8)
         elif ctrl and k == "U":
             self.cur.clear()
             self._typed()
@@ -268,7 +323,13 @@ class Palette(Handler):
             self.cur.backspace()
             self._typed()
         elif not ctrl and (key_event.text or (len(key_event.key or "") == 1 and not (mods & ~1))):
-            self.on_text(key_event.text or key_event.key)
+            text = key_event.text or key_event.key
+            self.on_text(text, in_bracketed_paste or bool(mods))
+
+    def _move(self, delta: int) -> None:
+        self._navigated = True
+        self.cur.move(delta)
+        self.draw_screen()
 
     def _row_at(self, mouse_event) -> int:
         x0, _y0, width, _h, _full = getattr(self, "_geom", (0, 0, self.screen_size.cols, 0, True))
@@ -284,6 +345,7 @@ class Palette(Handler):
     def on_mouse_move(self, mouse_event) -> None:
         i = self._row_at(mouse_event)
         if i >= 0 and i != self.cur.index:
+            self._navigated = True
             self.cur.index = i
             self.draw_screen()
 
@@ -309,7 +371,12 @@ class Palette(Handler):
 @kitten_ui(allow_remote_control=True)
 def main(args: list[str]) -> str:
     _RT.origin_args = list(args)
-    ui = Palette()
+    detail = None
+    if "--rex-detail" in args:
+        host, sid = (args[args.index("--rex-detail") + 1:] + ["", ""])[:2]
+        if host == "unavailable" or (R.valid_host_id(host) and R.valid_session_id(sid)):
+            detail = (host, sid)
+    ui = Palette(detail)
     Loop().loop(ui)
     return ui.result
 
