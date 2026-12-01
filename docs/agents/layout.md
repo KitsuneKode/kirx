@@ -97,6 +97,9 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
   drill-in and `←`/`Backspace` step-up) or a remote Rex terminal's filesystem (`com.superlogical.terminal.list_dir`), and sends a shell-quoted `cd --` to the origin pane.
 - `python/kittymux_remote.py` + `palette-kit.py --forwards` + `kittymux rex forward|drop` — remote Rex port-forward discovery/control (`com.superlogical.tunnel.info`, `block.close`,
   `rex forward -L/-R`) and batch file-drop uploads (`com.superlogical.terminal.upload_begin` + `rex.data.bytes.v1`).
+- `python/kittymux_rexclient.py` + `kirx rex workspace|new-tab|split|close|undo-close|rename|zoom|sync-theme|status|setup` — Level 3 local Rex GUI client: flattens a Rex `session.view`
+  split tree into idempotent kitty tabs/splits tagged with `kittymux_rex_*` window user vars, persists `0600` reconnect tokens in `$KITTYMUX_STATE/rex-tokens.json` so `block.close(undoable=True)`
+  + `client.undo_close` keep client identity across CLI calls, pushes active theme colours via `com.superlogical.terminal.set_theme`, and provides explicit local `rex-server` setup (`REX_AUTOSTART=0` for reads).
 - `python/kittymux_palette.py` (pure) + `python/palette-kit.py` + `kittymux palette|act` (`ctrl+alt+shift+space`) — the command palette: `build(tabs, pick rows)` → items in groups (Needs you, Inbox, Tabs, Agents, Actions; `extra` rows — new agents past the
   first four, split variants — only show for a query), ranked by `score`, drawn with the shared kit. The kitten ONLY CHOOSES: `handle_result` runs `kittymux act JSON` from kitty (`boss.run_background_process`, so the CLI's parent is kitty and `_own_kitty_socket` works) AFTER
   the overlay is gone (a focus change made while it was open would be undone when it closes). `act` re-validates with `kittymux_palette.validate_action` (ids are ints, journal keys match one shape, agents must be installed, `run` ids are a fixed whitelist

@@ -721,6 +721,24 @@ def attach(endpoint, query):
         signal.signal(signal.SIGWINCH, winch)
 
 
+def default_socket() -> str:
+    """Default local Rex Unix socket: REX_SERVER, else $XDG_RUNTIME_DIR/rex/server.sock (falling back to legacy .../rex)."""
+    if env := os.environ.get("REX_SERVER"):
+        return env
+    rt = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    modern = os.path.join(rt, "rex", "server.sock")
+    legacy = os.path.join(rt, "rex")
+    if os.path.exists(modern):
+        return modern
+    try:
+        import stat
+        if stat.S_ISSOCK(os.stat(legacy).st_mode):
+            return legacy
+    except OSError:
+        pass
+    return modern
+
+
 def parse_args(argv):
     command_name = "kirx" if os.path.basename(sys.argv[0]) == "kirx" else "kittymux"
     parser = argparse.ArgumentParser(prog=f"{command_name} rex")
@@ -737,8 +755,7 @@ def parse_args(argv):
             modes.add_argument("--split", action="store_true", help="split the current tab")
     args = parser.parse_args(argv)
     if args.server is None:
-        args.server = os.environ.get("REX_SERVER") or os.path.join(
-            os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "rex")
+        args.server = default_socket()
     try:
         args.endpoint = Endpoint.parse(args.server)
     except ValueError as err:

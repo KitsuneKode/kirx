@@ -387,6 +387,27 @@ kittymux goto --tab DIR                          # open a new tab in DIR
 kittymux goto --rex TARGET [-S SERVER] [PATH]    # list directories on a remote Rex terminal
 ```
 
+## `kittymux rex`
+
+Use kirX as a Linux GUI client for a local `rex-server` (personal server persistence — shells and agents keep running when you quit Kitty, and reattach when you reopen it). Read-only inspection always uses `REX_AUTOSTART=0`; starting or installing the local server is always your explicit action.
+
+```sh
+kirx rex status [--json]                                  # inspect local rex binary, socket, service, and sessions
+kirx rex setup [--start] [--install-service] [--linger] [--skills]
+kirx rex workspace [SESSION] [--new] [--label NAME]       # open or reattach a full Rex session's tabs and splits
+kirx rex new-tab [--label NAME]                           # create a persistent tab in the current Rex session
+kirx rex split [--dir horizontal|vertical]                # create a persistent split beside the current Rex pane
+kirx rex close [--no-undo]                                # close the current Rex block (undoable for 60s by default)
+kirx rex undo-close                                       # reopen the last closed Rex block (same process/history)
+kirx rex rename LABEL [--rename-session]                  # rename the current Rex window (or session)
+kirx rex zoom                                             # toggle Rex zoom + Kitty stack layout
+kirx rex sync-theme                                       # push active kirX theme colours to Rex terminal blocks
+kirx rex open TARGET [--tab|--split]                      # open one Rex block in a new tab or split
+kirx rex attach TARGET                                    # attach the current tty to a Rex terminal block
+kirx rex forward [ls [--json] | new SPEC]                 # list, close, or start Rex port forwards
+kirx rex drop TARGET FILE [FILE…]                         # upload local files into a Rex terminal
+```
+
 ## `kittymux answer`
 
 Answers an agent's prompt from outside its pane, for a shell's Allow and Deny buttons (the rice notch).

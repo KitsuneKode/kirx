@@ -48,6 +48,10 @@ ACTIONS = {
     "themes": ("Change theme", "", ["modal", "themes"]),
     "goto": ("Go to Directory", "", ["modal", "goto"]),
     "forwards": ("Port forwards (Rex)", "", ["modal", "forwards"]),
+    "rex-workspace": ("Open persistent Rex workspace", "", ["rex", "workspace"]),
+    "rex-new-tab": ("New persistent tab (Rex)", "", ["rex", "new-tab"]),
+    "rex-split": ("New side pane (Rex)", "", ["rex", "split"]),
+    "rex-undo-close": ("Undo closed Rex pane", "", ["rex", "undo-close"]),
     "trail": ("Turn the cursor trail on or off", "", ["settings", "toggle", "trail"]),
     "splitfocus": ("Fade inactive panes on or off", "", ["dim", "toggle"]),
     "density": ("Switch between comfortable and compact", "", ["density", "toggle"]),
@@ -158,12 +162,15 @@ def rex_details(title: str, view: dict | None, message: str = "") -> list:
         return [_item("Sessions", message)]
     if not view:
         return [_item("Sessions", "Session unavailable")]
+    sid = view.get("session_id") if R.valid_session_id(view.get("session_id")) else ""
+    act = {"op": "rex-workspace", "id": sid} if sid else {}
     out = []
     for window in R.windows(view):
         label, blocks = window
-        out.append(_item("Sessions", label, f"{blocks} block{'s' if blocks != 1 else ''}"))
+        out.append(_item("Sessions", label, f"{blocks} block{'s' if blocks != 1 else ''}",
+                         right="⏎ open" if sid else "", action=act))
     if not out:
-        out = [_item("Sessions", "No windows")]
+        out = [_item("Sessions", "No windows", action=act)]
     for item in out:
         item["group"] = _text(view.get("label") or title)
     return out
@@ -322,6 +329,8 @@ def validate_action(obj, known_agents=()) -> dict | None:
     num = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40          # noqa: E731
     if op == "rex-session" and R.valid_session_id(obj.get("id")) and R.valid_host_id(obj.get("host")):
         return {"op": op, "id": obj["id"], "host": obj["host"]}
+    if op == "rex-workspace" and R.valid_session_id(obj.get("id")):
+        return {"op": op, "id": obj["id"]}
     if op == "rex-create" and isinstance(obj.get("name"), str) and _SESSION.fullmatch(obj["name"]):
         return {"op": op, "name": obj["name"]}
     if op == "focus-tab" and num(obj.get("tab")):

@@ -112,8 +112,10 @@ jobs:
         run: bash tests/smoke_socket.sh
       - name: spawn / pick / reopen / mute in a real kitty
         run: bash tests/smoke_spawn.sh
-      - name: Rex terminal attachment in a private kitty (when Rex is available)
-        run: bash tests/smoke_rexattach.sh
+      - name: Rex terminal attachment and Level 3 local workspace persistence (when Rex is available)
+        run: |
+          bash tests/smoke_rexattach.sh
+          bash tests/smoke_rexclient.sh
       - name: what the agent changed (snapshots at run start/end, repo untouched)
         run: bash tests/smoke_changes.sh
       - name: fan-out (one prompt, several agents, a worktree each)
