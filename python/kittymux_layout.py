@@ -1163,6 +1163,14 @@ def cover_conf(sdir: str, kitty: int, env=None) -> str:
     return "tab_bar_min_tabs 9999\n" if covered(sdir, kitty) and cover_switch_on(sdir, env) else ""
 
 
+def theme_conf(sdir: str) -> str:
+    """Include kittymux's persisted colour theme when the user picked one via `kittymux theme`."""
+    path = os.path.join(sdir, "theme.conf")
+    if os.path.isfile(path) and "\n" not in path and "\r" not in path:
+        return f"include {path}\n"
+    return ""
+
+
 def kitty_pid() -> int:
     """PID of the kitty process asking for config. geninclude .py scripts run in kitty's
     embedded interpreter (getpid); a spawned script sees kitty as its parent."""
@@ -1189,6 +1197,7 @@ def main() -> int:
     if layout is not None:                     # nothing saved → print nothing, change nothing
         sys.stdout.write(render_conf(layout))
     sys.stdout.write(cover_conf(sdir, pid))    # after the layout: the pixel panel's cover wins while it shows
+    sys.stdout.write(theme_conf(sdir))         # chosen theme override (only when saved via `kittymux theme`)
     sys.stdout.write(gated_conf(kitty_version(), sdir, have_slangc()))
     sys.stdout.write(attention_conf(sdir, hypr_focus_on_activate()))
     return 0

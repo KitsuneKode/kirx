@@ -44,6 +44,8 @@ ACTIONS = {
     "float": ("Float this pane (again: back in its tab)", "ctrl+alt+shift+equal", ["float", "toggle"]),
     "newfloat": ("New floating pane", "", ["float", "new"]),
     "minfloats": ("Minimize floating panes, or bring them back", "ctrl+alt+shift+minus", ["float", "minimize"]),
+    "quickterm": ("Quick terminal", "", ["quick"]),
+    "themes": ("Change theme", "", ["modal", "themes"]),
     "trail": ("Turn the cursor trail on or off", "", ["settings", "toggle", "trail"]),
     "splitfocus": ("Fade inactive panes on or off", "", ["dim", "toggle"]),
     "density": ("Switch between comfortable and compact", "", ["density", "toggle"]),
@@ -337,6 +339,12 @@ def validate_action(obj, known_agents=()) -> dict | None:
         return {"op": op, "agent": obj["agent"], "where": obj["where"]}
     if op == "float-show" and num(obj.get("window")) and obj["window"] > 0:
         return {"op": op, "window": obj["window"]}
+    if op == "theme-set" and isinstance(obj.get("name"), str):
+        clean = _text(obj["name"], 80)
+        if clean and clean == obj["name"].strip():
+            return {"op": op, "name": clean}
+    if op == "theme-reset":
+        return {"op": op}
     if op == "run" and isinstance(obj.get("id"), str) and obj["id"] in ACTIONS:
         return {"op": op, "id": obj["id"]}
     if op == "usage":
@@ -437,7 +445,19 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
         left.append(U.S("  " + middle(it["detail"], DETAIL_MAX), ink(p.faint, 3.0), bg))
     hint = "" if query and it.get("section") else it["right"]
     tone = it.get("right_tone")
-    right = [U.S(chord_glyphs(hint) + "  ", ink(kit.tone(tone) if tone else p.muted), bg)] if hint else []
+    right = []
+    swatches = it.get("swatches")
+    if isinstance(swatches, (list, tuple)):
+        for h in swatches[:4]:
+            if isinstance(h, str) and len(h) == 7 and h.startswith("#"):
+                try:
+                    right.append(U.S("●", int(h[1:], 16), bg))
+                except ValueError:
+                    pass
+        if right:
+            right.append(U.S("  ", None, bg))
+    if hint:
+        right.append(U.S(chord_glyphs(hint) + "  ", ink(kit.tone(tone) if tone else p.muted), bg))
     return V._row(kit, left, right, cols, bg)
 
 

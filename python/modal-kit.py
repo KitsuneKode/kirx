@@ -23,6 +23,8 @@ def _paths() -> str:
 
 _SCRIPTS = {
     "palette": "palette-kit.py",
+    "activity": "palette-kit.py",
+    "themes": "palette-kit.py",
     "usage": "sidebar-kit.py",
     "settings": "sidebar-kit.py",
 }
@@ -85,5 +87,9 @@ def handle_result(args, answer, target_window_id, boss):
     kit = os.path.join(here, script) if not script.startswith("/") else os.path.join(here, script)
     if kind == "palette":
         _launch_overlay(boss, host, plan["origin"], kit, detail)
+    elif kind == "activity":
+        _launch_overlay(boss, host, plan["origin"], kit, ("--activity",))
+    elif kind == "themes":
+        _launch_overlay(boss, host, plan["origin"], kit, ("--themes",))
     else:
         _launch_overlay(boss, host, plan["origin"], kit, ("--settings",) if kind == "settings" else ("--usage",))

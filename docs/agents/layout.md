@@ -88,6 +88,11 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
   the live window into a `kittymux-float` OS window (recording `kittymux_float_home` and `kittymux_float_min` as window user vars so hot reloads lose nothing), floats and
   centres it over its parent window on Hyprland (`hl.window_rule` + `hl.dsp.window.resize/move`), hides/restores floats via `toggle_os_window_visibility`, and lists them in
   the palette's `Floating` group (`float-show`). `tests/smoke_float.sh` verifies the kitty side under Xvfb.
+- `python/kittymux_quickterm.py` + `kittymux quick` — drop-down quick terminal backed by `kitten quick-access-terminal` (`--instance-group=kittymux-quick`, `--config=NONE`,
+  hides the tab bar, enforces `allow_remote_control=socket-only`, inherits persisted `theme.conf`). Settings live in `$KITTYMUX_STATE/quickterm.json`.
+- `python/kittymux_themes.py` + `palette-kit.py --themes` + `kittymux theme` — Rex-style Theme Picker card with live colour swatches, polarity cycling (`tab`: all/dark/light),
+  discovery of custom `~/.config/kitty/themes/*.conf`, kitty's cached `themes.zip` and built-in dark/light presets. Persists strictly validated `#RRGGBB` directives to
+  `$KITTYMUX_STATE/theme.conf` (included by `kittymux_layout.theme_conf`) and applies live across running kitties via `kitty @ set-colors --all --configured`.
 - `python/kittymux_palette.py` (pure) + `python/palette-kit.py` + `kittymux palette|act` (`ctrl+alt+shift+space`) — the command palette: `build(tabs, pick rows)` → items in groups (Needs you, Inbox, Tabs, Agents, Actions; `extra` rows — new agents past the
   first four, split variants — only show for a query), ranked by `score`, drawn with the shared kit. The kitten ONLY CHOOSES: `handle_result` runs `kittymux act JSON` from kitty (`boss.run_background_process`, so the CLI's parent is kitty and `_own_kitty_socket` works) AFTER
   the overlay is gone (a focus change made while it was open would be undone when it closes). `act` re-validates with `kittymux_palette.validate_action` (ids are ints, journal keys match one shape, agents must be installed, `run` ids are a fixed whitelist

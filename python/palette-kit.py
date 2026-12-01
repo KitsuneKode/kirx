@@ -36,6 +36,7 @@ import kittymux_modal as M  # noqa: E402
 import kittymux_palette as P  # noqa: E402
 import kittymux_rex as R  # noqa: E402
 import kittymux_theme  # noqa: E402
+import kittymux_themes as TH  # noqa: E402
 import kittymux_ui as U  # noqa: E402
 
 _STATE_DIR = Path(os.environ["KITTYMUX_STATE"]) if os.environ.get("KITTYMUX_STATE") else \
@@ -131,15 +132,22 @@ class Palette(Handler):
         self.result = ""
         self._alive = True
         self.activity = "--activity" in _RT.origin_args          # Rex's View Activity: the same card, listing every agent
+        self.themes_mode = "--themes" in _RT.origin_args         # Rex's Theme Picker: the same card, listing themes with swatches
         self.by = "priority"
+        self.polarity = "all"
         self.act_data: dict = {}
-        self._loading = 1 if (rex_detail or self.activity) else 2
+        self.themes_list: list = []
+        self.theme_active: str = ""
+        self._loading = 1 if (rex_detail or self.activity or self.themes_mode) else 2
 
     def initialize(self) -> None:
         try:
-            _rc(*M.marker_argv("activity" if self.activity else "palette"))
+            kind = "activity" if self.activity else ("themes" if self.themes_mode else "palette")
+            _rc(*M.marker_argv(kind))
             if self.activity:
                 _rc("set-window-title", "kittymux-activity")
+            elif self.themes_mode:
+                _rc("set-window-title", "kittymux-themes")
         except Exception:
             pass
         self.pal = kittymux_theme.from_colors(kittymux_theme.parse_kitty_colors(_rc("get-colors", "--configured")))
@@ -159,6 +167,9 @@ class Palette(Handler):
         elif self.activity:
             self._loading = 1
             self._fetch_activity()
+        elif self.themes_mode:
+            self._loading = 1
+            threading.Thread(target=fetch, args=(lambda: (TH.discover(), TH.current_name(str(_STATE_DIR))), self._got_themes), daemon=True).start()
         else:
             threading.Thread(target=fetch, args=(collect_tabs, self._got_tabs), daemon=True).start()
             threading.Thread(target=fetch, args=(collect_rows, self._got_rows), daemon=True).start()
@@ -230,11 +241,18 @@ class Palette(Handler):
             self.rows, self._loading = rows, self._loading - 1
             self._rebuild()
 
+    def _got_themes(self, got) -> None:
+        if self._alive:
+            (self.themes_list, self.theme_active), self._loading = got, 0
+            self._rebuild()
+
     def _rebuild(self) -> None:
         selected = self.shown[self.cur.index] if self.cur.index < len(self.shown) else {}
         if self.activity:
             d = self.act_data
             self.items = A.items(d.get("windows"), d.get("events"), time.time(), by=self.by)
+        elif self.themes_mode:
+            self.items = TH.items(self.themes_list, active=self.theme_active, polarity=self.polarity)
         elif not self.rex_detail:
             self.items = P.build(self.tabs, self.rows, self.sessions, self.rex_hosts, floats=self.floats)
         self.shown = P.filter_items(self.items, self.cur.query)
@@ -282,12 +300,14 @@ class Palette(Handler):
         caret = U.S("▏", kit.ink(p.accent, p.bar), p.bar)         # where you type: before the placeholder, after what you typed
         field = [U.S("  ⌕  ", kit.ink(p.accent, p.bar), p.bar, bold=True)] + (
             [U.S(query, kit.ink(p.text, p.bar), p.bar, bold=True), caret] if query else
-            [caret, U.S("filter activity" if self.activity else "search tabs, agents and actions", kit.ink(p.faint, p.bar, 3.0), p.bar)])
+            [caret, U.S("filter activity" if self.activity else ("filter themes" if self.themes_mode else "search tabs, agents and actions"), kit.ink(p.faint, p.bar, 3.0), p.bar)])
         if self.rex_detail:
             field = [U.S("  Rex session", kit.ink(p.text, p.bar), p.bar, bold=True)]
         elif self.activity and not query:
             count = (A.summary(self.items) if self._loading <= 0 else "…") + "  "
-        elif not self.activity and not query and any(host.id == "local" for host in self.rex_hosts):
+        elif self.themes_mode and not query:
+            count = (f"{len(self.shown)} {self.polarity}" if self._loading <= 0 else "…") + "  "
+        elif not self.activity and not self.themes_mode and not query and any(host.id == "local" for host in self.rex_hosts):
             field = field[:-1] + [U.S("Filter or create", kit.ink(p.faint, p.bar, 3.0), p.bar)]
         right = ([U.S("⊗  ", kit.ink(p.muted, p.bar), p.bar)] if query else [U.S(count, kit.ink(p.faint, p.bar, 3.0), p.bar)])
         self._search_y, self._clear_x = None, None
@@ -309,8 +329,10 @@ class Palette(Handler):
         elif self.activity and not self.items and self._loading <= 0:
             note = "  No agent is running in any kitty. ctrl+alt+shift+o starts one."
             w(set_cursor_position(x0, self._list_y) + side + self._ansi(kit.fit_line([U.S(note, kit.ink(p.muted, p.bar), p.bar)], inner, p.bar)) + side)
+        next_pol = TH.POLARITIES[(TH.POLARITIES.index(self.polarity) + 1) % len(TH.POLARITIES)]
         hints = (" esc close " if self.rex_detail else
                  f" tab by {'session' if self.by == 'priority' else 'priority'} · esc close · Jump ↩ " if self.activity else
+                 f" tab {next_pol} · esc close · Apply ↩ " if self.themes_mode else
                  " ↑↓ choose · esc close · Action ↩ ")
         bottom = self._list_y + list_rows
         if full:
@@ -363,6 +385,10 @@ class Palette(Handler):
             self.quit_loop()
         elif k == "TAB" and self.activity:
             self.by = "session" if self.by == "priority" else "priority"      # Rex: Show Activity by Priority / by Session
+            self.cur.index, self.scroll = 0, 0
+            self._rebuild()
+        elif k == "TAB" and self.themes_mode:
+            self.polarity = TH.POLARITIES[(TH.POLARITIES.index(self.polarity) + 1) % len(TH.POLARITIES)]
             self.cur.index, self.scroll = 0, 0
             self._rebuild()
         elif k == "ENTER":

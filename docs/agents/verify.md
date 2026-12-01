@@ -33,6 +33,7 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
   `bash tests/smoke_answer.sh` (`kittymux answer` in a real kitty: a fake Claude's permission menu; a different `--expect` is refused and nothing is typed, the same one types `1` into that pane, and with the prompt gone an answer is refused),
   `bash tests/smoke_focus.sh` (real `ctrl+alt+shift+comma` / `period` / `backspace` key events: back and forward across tabs, reopen a closed pane in its tab and folder; control `SMOKE_FOCUS_CONTROL=1` must FAIL),
   `bash tests/smoke_float.sh` (real `ctrl+alt+shift+equal` / `minus` key events: float a pane to a `kittymux-float` OS window, minimize and restore, return it to its home tab, open a new float, restore a minimized float via the palette; control `SMOKE_FLOAT_CONTROL=1` must FAIL),
+  `bash tests/smoke_themes.sh` (real palette keys: opens the Theme Picker card, selects Rex Light, verifies live `kitty @ get-colors` switches to `#f6f8fa` and persists `$STATE/theme.conf`, resets to `kitty.conf` colours; control `SMOKE_THEMES_CONTROL=1` must FAIL),
   `bash tests/smoke_tabnav.sh` (real `ctrl+tab` / `ctrl+shift+tab` key events walk the rows in the order the pixel bar draws them, across
   two interleaved projects, and wrap; `SMOKE_TABNAV_CONTROL=1` leaves the maps out and must FAIL — kitty's own order; SKIPs without cairo),
   `bash tests/smoke_native.sh` (kitty ≥ 0.49.2: the native divider's pixels, the real X cursor name over it, a native drag, the single-pane fallback),

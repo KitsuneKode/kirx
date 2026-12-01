@@ -349,6 +349,32 @@ kittymux float show WINDOW_ID      # bring one floating pane back and focus it
 
 Exit status is 2 for an unknown argument, and 1 when it is not started inside a kitty with a socket.
 
+## `kittymux quick`
+
+Drop-down quick terminal backed by kitty's native `kitten quick-access-terminal` (Wayland layer-shell on Hyprland, floating on X11). Bind `kittymux quick` to a global shortcut in your window manager or trigger **Quick terminal** from the command palette. Preferences are saved in `$KITTYMUX_STATE/quickterm.json`.
+
+```sh
+kittymux quick                              # toggle the quick terminal
+kittymux quick toggle --cwd ~/proj -- zsh   # open in a directory or run a command
+kittymux quick set edge top                 # top | bottom | left | right | center-sized | background
+kittymux quick set lines 20                 # height (5..80)
+kittymux quick set hide-on-focus-loss off   # keep open when focus moves
+kittymux quick show [--json]                # print current settings
+kittymux quick reset                        # restore defaults
+```
+
+## `kittymux theme`
+
+Rex-style theme picker card and live colour switcher. Discovers custom themes in `~/.config/kitty/themes/*.conf`, kitty's local theme cache, and built-in dark and light presets. Selecting a theme writes only validated colour directives to `$KITTYMUX_STATE/theme.conf` (never touching your `kitty.conf`), applies them immediately across running kitties, and persists them across reloads.
+
+```sh
+kittymux theme                              # open the Theme Picker card (tab cycles all / dark / light)
+kittymux theme list [--dark|--light|--json] # list available themes
+kittymux theme set "Rex Light"              # apply and persist a theme live
+kittymux theme show                         # print the active kittymux theme override
+kittymux theme reset                        # remove the override and restore kitty.conf colours
+```
+
 ## `kittymux answer`
 
 Answers an agent's prompt from outside its pane, for a shell's Allow and Deny buttons (the rice notch).
