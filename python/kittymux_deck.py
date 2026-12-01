@@ -66,7 +66,8 @@ class RowData:
     agent_window: int | None = None # the pane `kittymux mute --pid --window` names
     progress_fraction: float | None = None  # tabs.json's 0..1 amount, before conversion for the deck renderer
     rex_backed: bool = False        # True when a pane in this tab is attached to a persistent Rex block
-    rex_session: str = ""           # Rex session_id backing this tab, if any
+    rex_session: str = ""           # first Rex session_id backing this tab, if any
+    rex_sessions: tuple = ()        # all unique Rex session_ids represented across panes in this tab
 
 
 @dataclass

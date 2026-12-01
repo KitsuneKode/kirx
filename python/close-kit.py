@@ -77,6 +77,11 @@ def _rex_undoable_close(window) -> None:
         pass
 
 
+def _is_rex_pane(window) -> bool:
+    uv = getattr(window, "user_vars", None) or {}
+    return bool(uv.get("kittymux_rex_session") and uv.get("kittymux_rex_block"))
+
+
 def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
     """Close as kitty's own action would. `answered`: the user already said yes to our question, so kitty does not ask again."""
     if what == "tab" and tab is not None:
@@ -85,7 +90,14 @@ def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
         else:
             boss.close_tab(tab)                  # kitty's own tab close (its confirm_os_window_close rules still apply)
     elif confirm and not answered:
-        boss.close_window_with_confirmation()    # kitty's dialog when a program runs, as this key always did
+        if _is_rex_pane(window):
+            def _after(ok, *_):
+                if ok:
+                    _rex_undoable_close(window)
+                    boss.mark_window_for_close(window)
+            boss.confirm("Close this persistent Rex pane? (Undoable for 60s)", _after, window=window, title="Close Rex pane?")
+        else:
+            boss.close_window_with_confirmation()    # kitty's dialog when a program runs, as this key always did
     else:
         _rex_undoable_close(window)
         boss.mark_window_for_close(window)       # exactly kitty's close_window

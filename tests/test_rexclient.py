@@ -353,6 +353,17 @@ class PowerUxTests(unittest.TestCase):
             RC.clear_undo_mark(srv, state_dir=d)
             self.assertFalse(RC.undo_close_available(srv, state_dir=d, now=120.0))
 
+    def test_save_token_preserves_client_with_live_undo_mark(self):
+        with tempfile.TemporaryDirectory() as d:
+            srv = "/tmp/fake-rex.sock"
+            RC.save_token(srv, "tok-owner", state_dir=d)
+            RC.mark_undo_close(srv, state_dir=d)
+            RC.save_token(srv, "tok-other", state_dir=d)
+            self.assertEqual(RC.load_token(srv, state_dir=d), "tok-owner")
+            RC.clear_undo_mark(srv, state_dir=d)
+            RC.save_token(srv, "tok-other", state_dir=d)
+            self.assertEqual(RC.load_token(srv, state_dir=d), "tok-other")
+
     def test_rex_switches_default_off_and_toggleable(self):
         import kittymux_switches as S
         with tempfile.TemporaryDirectory() as d:
@@ -363,10 +374,11 @@ class PowerUxTests(unittest.TestCase):
             self.assertTrue(S.enabled("rex-persist", d, env={}))
             self.assertTrue(S.enabled("rex-autoreattach", d, env={}))
 
-    def test_rex_health_detects_stale_blocks(self):
+    def test_rex_health_detects_only_local_stale_blocks(self):
         ls = [{"tabs": [{"windows": [
-            {"id": 10, "user_vars": {RC.VAR_BLOCK: "block:live"}},
-            {"id": 11, "user_vars": {RC.VAR_BLOCK: "block:gone"}},
+            {"id": 10, "user_vars": {RC.VAR_BLOCK: "block:live", RC.VAR_SERVER: "unix:///tmp/rex.sock"}},
+            {"id": 11, "user_vars": {RC.VAR_BLOCK: "block:gone", RC.VAR_SERVER: "/tmp/rex.sock"}},
+            {"id": 12, "user_vars": {RC.VAR_BLOCK: "block:remote", RC.VAR_SERVER: "https://remote.example:7433"}},
         ]}]}]
         fake_status = {
             "installed": True, "binary": "/usr/bin/rex", "socket": "/tmp/rex.sock",

@@ -206,8 +206,10 @@ def on_close(boss, window, data) -> None:
             return
         tab = window.tabref() if callable(getattr(window, "tabref", None)) else None
         near = next((w.id for w in (tab.windows if tab is not None else []) if w.id != wid and not _chrome(w)), None) if tab is not None else None
+        uv = getattr(window, "user_vars", None) or {}
         rec = {"cwd": _cwd_of(window) or remembered, "tab": getattr(tab, "id", None), "os": getattr(window, "os_window_id", None),
-               "near": near, "title": str(getattr(window, "title", "") or "")[:120]}
+               "near": near, "title": str(getattr(window, "title", "") or "")[:120],
+               "rex_block": str(uv.get("kittymux_rex_block") or "")}
         _RT.closed = remember_closed(_RT.closed, rec, time.time())
     except Exception:
         pass
@@ -261,8 +263,17 @@ def step(boss, direction: int) -> bool:
     return True
 
 
+def _drop_latest_rex_closed() -> None:
+    """Remove the newest Rex-backed entry from `_RT.closed` once Rex undo-close handles it, keeping plain-pane records intact."""
+    for idx in range(len(_RT.closed) - 1, -1, -1):
+        if _RT.closed[idx].get("rex_block"):
+            del _RT.closed[idx]
+            return
+
+
 def _try_rex_undo(boss) -> bool:
-    """If an undoable Rex close happened within 60s, invoke `kittymux rex undo-close` on THIS Kitty's socket."""
+    """If an undoable Rex close happened within 60s, launch `kittymux rex undo-close` asynchronously on THIS Kitty's socket.
+    Never blocks Kitty's main thread (the child process calls back into Kitty's RC socket to materialize the pane)."""
     try:
         import subprocess
         import kittymux_rexclient as RC
@@ -276,10 +287,11 @@ def _try_rex_undo(boss) -> bool:
         if not os.path.isfile(bin_path):
             return False
         env = dict(os.environ, KITTY_LISTEN_ON=listening)
-        p = subprocess.run([sys.executable, bin_path, "rex", "undo-close"], env=env,
-                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=4)
-        return p.returncode == 0
+        subprocess.Popen([sys.executable, bin_path, "rex", "undo-close"], env=env,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+        _drop_latest_rex_closed()
+        return True
     except Exception:
         return False
 

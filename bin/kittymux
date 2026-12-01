@@ -4258,15 +4258,24 @@ def rex_cmd(argv: list[str]) -> int:
         if len(argv) > 2 or arg not in ("on", "off", "toggle", "status"):
             print("usage: kittymux rex mode [on|off|toggle|status]", file=sys.stderr)
             return 2
-        cur = kittymux_switches.enabled("rex-persist", sdir)
+        cur, cur_where, cur_what = kittymux_switches.resolve("rex-persist", sdir)
         if arg == "status":
             st = kittymux_rexclient.local_status()
             print(f"rex-persist: {'on' if cur else 'off'} (local rex-server: {st['state']})")
+            if cur_where == "env":
+                print(f"{WARN} {cur_what} is set in this shell's environment and wins over this setting", file=sys.stderr)
             return 0
         want = (not cur) if arg == "toggle" else (arg == "on")
-        kittymux_switches.set_switch(sdir, "rex-persist", want)
+        try:
+            kittymux_switches.set_switch(sdir, "rex-persist", want)
+        except OSError as err:
+            print(f"kittymux rex mode: cannot save the setting in {sdir}: {err}", file=sys.stderr)
+            return 1
+        now, where, what = kittymux_switches.resolve("rex-persist", sdir)
         st = kittymux_rexclient.local_status()
-        print(f"rex-persist: {'on' if want else 'off'} (local rex-server: {st['state']})")
+        print(f"rex-persist: {'on' if now else 'off'} (local rex-server: {st['state']})")
+        if where == "env":
+            print(f"{WARN} {what} is set in this shell's environment and wins over this setting", file=sys.stderr)
         return 0
 
     if sub == "restore":
@@ -4310,8 +4319,9 @@ def rex_cmd(argv: list[str]) -> int:
             print("kittymux rex detach: current pane is not attached to a Rex block", file=sys.stderr)
             return 2
         pane = os.environ.get("KITTY_WINDOW_ID", "")
-        if pane.isdecimal():
-            _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{pane}"], 4)
+        if not pane.isdecimal() or _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{pane}"], 4)[0] != 0:
+            print("kittymux rex detach: could not close this Kitty pane", file=sys.stderr)
+            return 1
         print(f"detached {ctx['block_id']} (still running on rex-server)")
         return 0
 

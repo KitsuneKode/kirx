@@ -1,6 +1,8 @@
 """Level 3 local Rex GUI client for kirX: full session workspace sync, server-backed tabs/splits/undo-close, theme sync, and local setup."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+import fcntl
 import json
 import os
 import shutil
@@ -275,10 +277,26 @@ def _read_tokens(state_dir: str | None = None) -> dict:
         return {}
 
 
+@contextmanager
+def _tokens_lock(state_dir: str | None = None):
+    p = _tokens_path(state_dir)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    lp = p.with_suffix(".lock")
+    fd = os.open(lp, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
 def _write_tokens(data: dict, state_dir: str | None = None) -> None:
     p = _tokens_path(state_dir)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -306,36 +324,43 @@ def save_token(server: str, token: str | None, state_dir: str | None = None, *,
                undo_ts: float | None = None) -> None:
     if not token:
         return
-    data = _read_tokens(state_dir)
-    prev = data.get(server)
-    prev_ts = prev.get("undo_ts") if isinstance(prev, dict) else None
-    rec: dict = {"token": token}
-    if undo_ts is not None:
-        rec["undo_ts"] = float(undo_ts)
-    elif isinstance(prev_ts, (int, float)):
-        rec["undo_ts"] = float(prev_ts)
-    data[server] = rec
-    _write_tokens(data, state_dir)
+    with _tokens_lock(state_dir):
+        data = _read_tokens(state_dir)
+        prev = data.get(server)
+        prev_ts = prev.get("undo_ts") if isinstance(prev, dict) else None
+        prev_tok = prev.get("token") if isinstance(prev, dict) else (prev if isinstance(prev, str) else "")
+        if (undo_ts is None and prev_tok and prev_tok != token
+                and isinstance(prev_ts, (int, float)) and 0.0 <= time.time() - float(prev_ts) <= UNDO_TTL_S):
+            return
+        rec: dict = {"token": token}
+        if undo_ts is not None:
+            rec["undo_ts"] = float(undo_ts)
+        elif isinstance(prev_ts, (int, float)):
+            rec["undo_ts"] = float(prev_ts)
+        data[server] = rec
+        _write_tokens(data, state_dir)
 
 
 def mark_undo_close(server: str, state_dir: str | None = None, *, now: float | None = None) -> None:
     """Record that an undoable close happened on `server` so Reopen Closed Pane knows Rex has an entry."""
-    data = _read_tokens(state_dir)
-    entry = data.get(server)
-    tok = entry.get("token") if isinstance(entry, dict) else (entry if isinstance(entry, str) else "")
-    if not tok:
-        return
-    data[server] = {"token": tok, "undo_ts": float(time.time() if now is None else now)}
-    _write_tokens(data, state_dir)
+    with _tokens_lock(state_dir):
+        data = _read_tokens(state_dir)
+        entry = data.get(server)
+        tok = entry.get("token") if isinstance(entry, dict) else (entry if isinstance(entry, str) else "")
+        if not tok:
+            return
+        data[server] = {"token": tok, "undo_ts": float(time.time() if now is None else now)}
+        _write_tokens(data, state_dir)
 
 
 def clear_undo_mark(server: str, state_dir: str | None = None) -> None:
-    data = _read_tokens(state_dir)
-    entry = data.get(server)
-    if isinstance(entry, dict) and "undo_ts" in entry:
-        entry = {k: v for k, v in entry.items() if k != "undo_ts"}
-        data[server] = entry
-        _write_tokens(data, state_dir)
+    with _tokens_lock(state_dir):
+        data = _read_tokens(state_dir)
+        entry = data.get(server)
+        if isinstance(entry, dict) and "undo_ts" in entry:
+            entry = {k: v for k, v in entry.items() if k != "undo_ts"}
+            data[server] = entry
+            _write_tokens(data, state_dir)
 
 
 def undo_close_available(server: str | None = None, state_dir: str | None = None, *,
@@ -802,6 +827,33 @@ def live_block_ids(server: str | None = None) -> set[str] | None:
     return ids
 
 
+def _norm_socket(raw: str) -> str:
+    s = (raw or "").strip()
+    if s.startswith("unix://"):
+        return s[7:]
+    if s.startswith("unix:"):
+        return s[5:]
+    return s
+
+
+def _local_kitty_rex_map(ls_data: list[dict], local_socket: str) -> dict[str, int]:
+    """Extract `{rex_block_id: kitty_window_id}` for panes belonging to `local_socket` (excluding remote Rex panes)."""
+    want = _norm_socket(local_socket)
+    out: dict[str, int] = {}
+    for os_win in ls_data or []:
+        for tab in os_win.get("tabs") or []:
+            for win in tab.get("windows") or []:
+                uv = win.get("user_vars") or {}
+                bid = uv.get(VAR_BLOCK)
+                wid = win.get("id")
+                if not isinstance(bid, str) or not bid or not isinstance(wid, int):
+                    continue
+                pane_srv = _norm_socket(str(uv.get(VAR_SERVER) or ""))
+                if not pane_srv or pane_srv == want:
+                    out[bid] = wid
+    return out
+
+
 def rex_health(ls_data: list[dict] | None = None, server: str | None = None,
                state_dir: str | None = None) -> dict:
     """Comprehensive read-only local Rex diagnostics for `kittymux doctor`."""
@@ -828,7 +880,7 @@ def rex_health(ls_data: list[dict] | None = None, server: str | None = None,
                 skills_current = sum(1 for ln in (sk.stdout or "").splitlines() if "skill" in ln and "current" in ln)
     stale_blocks: list[tuple[int, str]] = []
     if ls_data and st["state"] == "Running":
-        attached = kitty_rex_map(ls_data)
+        attached = _local_kitty_rex_map(ls_data, st["socket"])
         if attached:
             live = live_block_ids(server)
             if live is not None:

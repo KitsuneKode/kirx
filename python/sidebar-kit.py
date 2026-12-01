@@ -450,8 +450,12 @@ class Collector:
                     progress = reports.get(tab.get("id")) or kittymux_progress.from_ls(tab, wins)
                 except Exception:
                     progress = None
-                rex_sessions = [str((w.get("user_vars") or {}).get("kittymux_rex_session") or "")
-                                for w in wins if (w.get("user_vars") or {}).get("kittymux_rex_block")]
+                rex_sessions = tuple(dict.fromkeys(
+                    s for w in wins
+                    if (w.get("user_vars") or {}).get("kittymux_rex_block")
+                    and (s := str((w.get("user_vars") or {}).get("kittymux_rex_session") or ""))
+                ))
+                rex_backed = any((w.get("user_vars") or {}).get("kittymux_rex_block") for w in wins)
                 rows.append(deck.RowData(
                     tab_id=tab["id"], win_id=jump_to, session=session,
                     title=shown or raw_title, raw_title=raw_title,
@@ -463,7 +467,8 @@ class Collector:
                     age=(lambda e: kittymux_agents.state_age(st, e.get("ts_state"), now, reset_at=e.get("reset_at"), wall=time.time()))(panes.get(str(deciding or aw["id"])) or {}) if st else "",
                     pr=self._pr.get(cwd, branch), ports=ports, pane_rows=pane_rows,
                     win_ids=tuple(w["id"] for w in wins), progress=progress, muted=muted,
-                    rex_backed=bool(rex_sessions), rex_session=next((s for s in rex_sessions if s), "")))
+                    rex_backed=rex_backed, rex_session=rex_sessions[0] if rex_sessions else "",
+                    rex_sessions=rex_sessions))
         return Snapshot(rows, current_session)
 
 
@@ -655,6 +660,32 @@ class Sidebar(Handler):
                              stderr=subprocess.DEVNULL, start_new_session=True)
         except Exception:
             _log_error()
+            return
+        if not _PANEL:
+            self.quit_loop()
+        else:
+            self._release_grab()
+
+    def _display_items(self) -> list:
+        """Tab items plus scrollable Persistent (Rex) workspace rows when local Rex sessions exist."""
+        items = list(self.snap.items)
+        rex_sessions = self._rex_local_sessions() if not self.query else ()
+        if not rex_sessions:
+            return items
+        attached_sids: set[str] = set()
+        for r in self.snap.rows:
+            sids = getattr(r, "rex_sessions", ()) or ()
+            if sids:
+                attached_sids.update(sids)
+            elif getattr(r, "rex_session", ""):
+                attached_sids.add(r.rex_session)
+        attn = sum(1 for s in rex_sessions if s.state in kittymux_agents.NEEDS_YOU)
+        items.append(deck.Item("header", 1, label="Persistent (Rex)", count=len(rex_sessions), attn=attn))
+        for rs in rex_sessions:
+            items.append(deck.Item(
+                "rex", 1, label=rs.label, rex_session=rs.id, rex_counts=rs.counts,
+                rex_state=rs.state, rex_attached=(rs.id in attached_sids)))
+        return items
 
     # ---- data (worker threads → event loop) -------------------------------
     def _request_refresh(self) -> None:
@@ -2287,12 +2318,14 @@ class Sidebar(Handler):
             w(set_cursor_position(0, 1) + self._line(line, bar_w, p.surface))
         else:
             w(set_cursor_position(0, 1) + self._tabs_line(bar_w))
-        # list
+        # list (tabs + scrollable Persistent (Rex) section)
         avail = self._avail()
         y = 2
         blank = self._seg(" " * bar_w, bg=p.bar)
+        items = self._display_items()
+        self._rex_row_regions = []
         drawn = 0
-        for off, it in deck.visible(snap.items, self.scroll, avail):
+        for off, it in deck.visible(items, self.scroll, avail):
             if it.kind == "header":
                 w(set_cursor_position(0, y + off) + self._ansi(kittymux_agentsview.header_row(self.kit, it.label, it.count, it.current, bar_w, it.attn)))
                 drawn = off + 1
@@ -2300,44 +2333,29 @@ class Sidebar(Handler):
                 w(set_cursor_position(0, y + off) + self._pane_line(
                     snap.rows[it.row], it.pane, bar_w, (it.row, it.pane) == self._hover_pane))
                 drawn = off + 1
+            elif it.kind == "rex":
+                w(set_cursor_position(0, y + off) + self._ansi(
+                    kittymux_agentsview.rex_row(
+                        self.kit, it.label, it.rex_counts, it.rex_state, it.rex_attached,
+                        it.rex_session == self._hover_rex_sid, bar_w, self._motion())))
+                self._rex_row_regions.append((y + off, it.rex_session))
+                drawn = off + 1
             else:
                 l1, l2 = self._row_lines(snap.rows[it.row], it.row == self.sel, bar_w)
                 w(set_cursor_position(0, y + off) + l1)
                 w(set_cursor_position(0, y + off + 1) + l2)
                 drawn = off + 2
         dr = self._drawer_rows()
-        self._rex_row_regions = []
-        rex_sessions = self._rex_local_sessions() if not self.query else ()
-        next_y = y + drawn
-        limit_y = rows_n - 1 - dr
-        if rex_sessions and next_y + 2 <= limit_y:
-            attached_sids = {r.rex_session for r in snap.rows if getattr(r, "rex_session", "")}
-            if drawn > 0 and next_y + 3 <= limit_y:
-                w(set_cursor_position(0, next_y) + blank)
-                next_y += 1
-            attn = sum(1 for s in rex_sessions if s.state in kittymux_agents.NEEDS_YOU)
-            w(set_cursor_position(0, next_y) + self._ansi(
-                kittymux_agentsview.header_row(self.kit, "Persistent (Rex)", len(rex_sessions), False, bar_w, attn)))
-            next_y += 1
-            for rs in rex_sessions:
-                if next_y >= limit_y:
-                    break
-                w(set_cursor_position(0, next_y) + self._ansi(
-                    kittymux_agentsview.rex_row(
-                        self.kit, rs.label, rs.counts, rs.state, rs.id in attached_sids,
-                        rs.id == self._hover_rex_sid, bar_w, self._motion())))
-                self._rex_row_regions.append((next_y, rs.id))
-                next_y += 1
-        for yy in range(next_y, rows_n - dr):
+        for yy in range(y + drawn, rows_n - dr):
             w(set_cursor_position(0, yy) + blank)
-        shown = sum(1 for _o, it in deck.visible(snap.items, self.scroll, avail) if it.kind == "row")
-        hidden = sum(1 for it in snap.items[self.scroll:] if it.kind == "row") - shown
+        shown = sum(1 for _o, it in deck.visible(items, self.scroll, avail) if it.kind in ("row", "rex"))
+        hidden = sum(1 for it in items[self.scroll:] if it.kind in ("row", "rex")) - shown
         more = [kittymux_ui.S(f" +{hidden} more ", self.kit.ink(p.faint, p.bar, 3.0), p.bar)] if hidden > 0 else []
         self._foot_y = rows_n - 1 - dr
         # most useful first: a narrow panel drops buttons from the right
         w(set_cursor_position(0, self._foot_y) + self._footer(
             more, [("⏎", "jump", "ENTER"), ("/", "find", "/"), ("a", "join", "A"), ("t", "detach", "T")], bar_w))
-        if not snap.rows:
+        if not snap.rows and not self._rex_row_regions:
             for j, ln in enumerate(kittymux_agentsview.empty_rows(self.kit, bar_w, self.query)):
                 w(set_cursor_position(0, 2 + j) + self._ansi(ln))
         if dr and snap.rows:                      # the preview drawer: what the hovered tab/pane shows right now
@@ -2604,6 +2622,13 @@ class Sidebar(Handler):
                     self._px_scroll = getattr(self, "_px_scroll", 0.0) + step
                 self.draw_screen()
                 return
+        if not self._deckpx_on() and getattr(self, "_view", "agents") == "agents" and not getattr(self, "_drag", False) and mouse_event.buttons in (MouseButton.WHEEL_UP, MouseButton.WHEEL_DOWN):
+            items = self._display_items()
+            if items:
+                step = -2 if mouse_event.buttons == MouseButton.WHEEL_UP else 2
+                self.scroll = max(0, min(self.scroll + step, max(0, len(items) - 1)))
+                self.draw_screen()
+                return
         super().on_mouse_event(mouse_event)
 
     def _pointer(self, shape: str) -> None:
@@ -2641,10 +2666,10 @@ class Sidebar(Handler):
                     pass
 
     def _row_at(self, y: int) -> int:
-        return deck.row_at(self.snap.items, self.scroll, self._avail(), y - 2)
+        return deck.row_at(self._display_items(), self.scroll, self._avail(), y - 2)
 
     def _pane_at(self, y: int) -> tuple:
-        return deck.pane_at(self.snap.items, self.scroll, self._avail(), y - 2)
+        return deck.pane_at(self._display_items(), self.scroll, self._avail(), y - 2)
 
     def _foot_hit(self, mouse_event):
         """(index, token) of the keycap under the pointer, else None."""
@@ -2773,7 +2798,7 @@ class Sidebar(Handler):
         if rex_hit:
             self._open_rex_workspace(rex_hit)
             return
-        line_row, line = deck.row_line_at(self.snap.items, self.scroll, self._avail(), mouse_event.cell_y - 2)
+        line_row, line = deck.row_line_at(self._display_items(), self.scroll, self._avail(), mouse_event.cell_y - 2)
         if line_row >= 0 and line == 1 and 1 <= x <= 3 and len(self.snap.rows[line_row].pane_rows) >= 2:
             self._toggle_open(line_row)                  # the ▸ / ▾ in front of the context line: open or close this tab's panes (it does not jump)
             return
