@@ -261,8 +261,33 @@ def step(boss, direction: int) -> bool:
     return True
 
 
+def _try_rex_undo(boss) -> bool:
+    """If an undoable Rex close happened within 60s, invoke `kittymux rex undo-close` on THIS Kitty's socket."""
+    try:
+        import subprocess
+        import kittymux_rexclient as RC
+        if not RC.undo_close_available() or not RC.is_local_rex_ready():
+            return False
+        listening = getattr(boss, "listening_on", "") or ""
+        if not listening:
+            return False
+        here = os.path.dirname(os.path.realpath(__file__))
+        bin_path = os.path.join(os.path.dirname(here), "bin", "kittymux")
+        if not os.path.isfile(bin_path):
+            return False
+        env = dict(os.environ, KITTY_LISTEN_ON=listening)
+        p = subprocess.run([sys.executable, bin_path, "rex", "undo-close"], env=env,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=4)
+        return p.returncode == 0
+    except Exception:
+        return False
+
+
 def reopen(boss) -> bool:
-    """Bring the last closed pane back in its folder (see `launch_plan`). False when nothing was closed recently."""
+    """Bring the last closed pane back in its folder (see `launch_plan`), or undo-close a Rex block first."""
+    if _try_rex_undo(boss):
+        return True
     rec, rest = take_closed(_RT.closed, time.time())
     if rec is None:
         return False

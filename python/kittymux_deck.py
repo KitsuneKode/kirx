@@ -65,18 +65,24 @@ class RowData:
     members: tuple = ()     # tabs.json pane members (window_id/id/kid/title/kind/active)
     agent_window: int | None = None # the pane `kittymux mute --pid --window` names
     progress_fraction: float | None = None  # tabs.json's 0..1 amount, before conversion for the deck renderer
+    rex_backed: bool = False        # True when a pane in this tab is attached to a persistent Rex block
+    rex_session: str = ""           # Rex session_id backing this tab, if any
 
 
 @dataclass
 class Item:
-    kind: str               # "header" | "row" | "pane" (a child line under its row)
+    kind: str               # "header" | "row" | "pane" | "rex"
     height: int
-    label: str = ""         # header text
+    label: str = ""         # header or rex session text
     count: int = 0          # header: rows in the group
     attn: int = 0           # header: rows in the group that ask for you (waiting / limited)
     row: int = -1           # row/pane: index into the flat row list (a pane's parent)
     pane: int = -1          # pane: index into the parent's pane_rows
     current: bool = False   # header: this is the current session
+    rex_session: str = ""   # rex row: session_id to open/focus via `kirx rex workspace`
+    rex_counts: str = ""    # rex row: "2 windows · 3 blocks"
+    rex_state: str = ""     # rex row: live activity state from kittymux_rex.Feed
+    rex_attached: bool = False  # rex row: True when already open in a Kitty tab
 
 
 def group_rows(rows: list[RowData], current_session: str) -> list[tuple[str, list[RowData]]]:

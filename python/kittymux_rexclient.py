@@ -7,12 +7,15 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 import kittymux_layout
 import kittymux_rex
 import kittymux_rexattach as RA
+import kittymux_switches
 
 VAR_SESSION = "kittymux_rex_session"
 VAR_WINDOW = "kittymux_rex_window"
@@ -21,6 +24,7 @@ VAR_SERVER = "kittymux_rex_server"
 
 INSTALL_URL = "https://www.superlogical.com/rex/docs/installation"
 SHELL_FLAVOR = "com.superlogical.terminal.shell"
+UNDO_TTL_S = 60.0
 
 
 @dataclass(frozen=True)
@@ -52,12 +56,74 @@ class WorkspacePlan:
     active_window_id: str | None = None
 
 
-def _shell_layout(cwd: str = "") -> dict:
-    opts = {"cwd": cwd} if cwd else {}
+def _shell_layout(cwd: str = "", *, command: list[str] | tuple[str, ...] | None = None,
+                  theme: dict | None = None, interactive: bool = False,
+                  env: dict | None = None) -> dict:
+    opts: dict = {}
+    if cwd:
+        opts["cwd"] = cwd
+    if command:
+        opts["command"] = [str(a) for a in command]
+        if interactive:
+            opts["interactive"] = True
+    if theme:
+        opts["theme"] = dict(theme)
+    if env:
+        opts["env"] = dict(env)
     block: dict = {"flavor": SHELL_FLAVOR}
     if opts:
         block["options"] = opts
     return {"block": block}
+
+
+def active_theme_args(state_dir: str | None = None) -> dict:
+    """Return `terminal.set_theme` args for the active kirX theme, or {} if none is set."""
+    try:
+        import kittymux_themes
+        cur = kittymux_themes.current_name(state_dir or kittymux_layout.state_dir())
+        th = kittymux_themes.find_theme(cur) if cur else None
+        return build_theme_args(th.colors, th.polarity) if th is not None else {}
+    except Exception:
+        return {}
+
+
+def parse_pwd(raw: str) -> str:
+    """Normalize a Rex `terminal.pwd` value (plain path or `file://` OSC 7 URL) into a local path."""
+    if not isinstance(raw, str) or not raw.strip():
+        return ""
+    s = raw.strip()
+    if s.startswith("file://"):
+        parsed = urlsplit(s)
+        s = unquote(parsed.path)
+    return s
+
+
+def query_block_pwd(ctrl: RA.RexControl, session_id: str, block_id: str) -> str:
+    """Best-effort query of a Rex terminal block's live working directory via `com.superlogical.terminal.pwd`."""
+    if not session_id or not block_id:
+        return ""
+    try:
+        res = ctrl.call(f"{RA.TERMINAL_CREATOR}.pwd", {
+            "session_id": session_id,
+            "block_id": block_id,
+            "args": {},
+        })
+        return parse_pwd(res.get("pwd", "") if isinstance(res, dict) else "")
+    except (OSError, ValueError, RA.ProtocolError):
+        return ""
+
+
+def is_local_rex_ready(server: str | None = None) -> bool:
+    """Fast, zero-autostart check whether the local rex-server Unix socket is present."""
+    sock = server or RA.default_socket()
+    if sock.startswith("unix://"):
+        sock = sock[7:]
+    if "://" in sock:
+        return False
+    try:
+        return stat.S_ISSOCK(os.stat(sock).st_mode)
+    except OSError:
+        return False
 
 
 def _block_labels(window: dict) -> dict[str, str]:
@@ -200,28 +266,18 @@ def _tokens_path(state_dir: str | None = None) -> Path:
     return Path(state_dir or kittymux_layout.state_dir()) / "rex-tokens.json"
 
 
-def load_token(server: str, state_dir: str | None = None) -> str | None:
+def _read_tokens(state_dir: str | None = None) -> dict:
     p = _tokens_path(state_dir)
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
-        tok = data.get(server) if isinstance(data, dict) else None
-        return tok if isinstance(tok, str) and tok else None
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
-        return None
+        return {}
 
 
-def save_token(server: str, token: str | None, state_dir: str | None = None) -> None:
-    if not token:
-        return
+def _write_tokens(data: dict, state_dir: str | None = None) -> None:
     p = _tokens_path(state_dir)
     p.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            data = {}
-    except (OSError, ValueError):
-        data = {}
-    data[server] = token
     tmp = p.with_suffix(".tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
@@ -236,6 +292,67 @@ def save_token(server: str, token: str | None, state_dir: str | None = None) -> 
     os.replace(tmp, p)
 
 
+def load_token(server: str, state_dir: str | None = None) -> str | None:
+    entry = _read_tokens(state_dir).get(server)
+    if isinstance(entry, str) and entry:
+        return entry
+    if isinstance(entry, dict):
+        tok = entry.get("token")
+        return tok if isinstance(tok, str) and tok else None
+    return None
+
+
+def save_token(server: str, token: str | None, state_dir: str | None = None, *,
+               undo_ts: float | None = None) -> None:
+    if not token:
+        return
+    data = _read_tokens(state_dir)
+    prev = data.get(server)
+    prev_ts = prev.get("undo_ts") if isinstance(prev, dict) else None
+    rec: dict = {"token": token}
+    if undo_ts is not None:
+        rec["undo_ts"] = float(undo_ts)
+    elif isinstance(prev_ts, (int, float)):
+        rec["undo_ts"] = float(prev_ts)
+    data[server] = rec
+    _write_tokens(data, state_dir)
+
+
+def mark_undo_close(server: str, state_dir: str | None = None, *, now: float | None = None) -> None:
+    """Record that an undoable close happened on `server` so Reopen Closed Pane knows Rex has an entry."""
+    data = _read_tokens(state_dir)
+    entry = data.get(server)
+    tok = entry.get("token") if isinstance(entry, dict) else (entry if isinstance(entry, str) else "")
+    if not tok:
+        return
+    data[server] = {"token": tok, "undo_ts": float(time.time() if now is None else now)}
+    _write_tokens(data, state_dir)
+
+
+def clear_undo_mark(server: str, state_dir: str | None = None) -> None:
+    data = _read_tokens(state_dir)
+    entry = data.get(server)
+    if isinstance(entry, dict) and "undo_ts" in entry:
+        entry = {k: v for k, v in entry.items() if k != "undo_ts"}
+        data[server] = entry
+        _write_tokens(data, state_dir)
+
+
+def undo_close_available(server: str | None = None, state_dir: str | None = None, *,
+                         now: float | None = None) -> bool:
+    """True when an undoable Rex close happened on `server` within Rex's 60s reconnect window."""
+    srv = server or RA.default_socket()
+    entry = _read_tokens(state_dir).get(srv)
+    if not isinstance(entry, dict):
+        return False
+    tok = entry.get("token")
+    ts = entry.get("undo_ts")
+    if not isinstance(tok, str) or not tok or not isinstance(ts, (int, float)):
+        return False
+    t = time.time() if now is None else now
+    return 0.0 <= (t - float(ts)) <= UNDO_TTL_S
+
+
 def connect_client(server: str | None = None, *, state_dir: str | None = None,
                    use_token: bool = False) -> tuple[RA.RexControl, str]:
     srv = server or RA.default_socket()
@@ -248,10 +365,12 @@ def connect_client(server: str | None = None, *, state_dir: str | None = None,
 
 
 def resolve_or_create_session(ctrl: RA.RexControl, query: str | None = None, *,
-                              create: bool = False, label: str = "", cwd: str = "") -> tuple[str, dict]:
+                              create: bool = False, label: str = "", cwd: str = "",
+                              command: list[str] | tuple[str, ...] | None = None,
+                              theme: dict | None = None, interactive: bool = False) -> tuple[str, dict]:
     """Attach to an existing Rex session by name/ID (or first session), or create a new persistent session."""
     if create:
-        payload: dict = {"initial_windows": [{"layout": _shell_layout(cwd)}]}
+        payload: dict = {"initial_windows": [{"layout": _shell_layout(cwd, command=command, theme=theme, interactive=interactive)}]}
         if label:
             payload["label"] = label
         created = ctrl.call("session.create", payload)
@@ -270,7 +389,7 @@ def resolve_or_create_session(ctrl: RA.RexControl, query: str | None = None, *,
     elif sessions:
         sid = sessions[0]["session_id"]
     else:
-        payload = {"initial_windows": [{"layout": _shell_layout(cwd)}]}
+        payload = {"initial_windows": [{"layout": _shell_layout(cwd, command=command, theme=theme, interactive=interactive)}]}
         if label:
             payload["label"] = label
         created = ctrl.call("session.create", payload)
@@ -279,9 +398,15 @@ def resolve_or_create_session(ctrl: RA.RexControl, query: str | None = None, *,
     return sid, attached["view"]
 
 
-def create_window(ctrl: RA.RexControl, session_id: str, *, label: str = "", cwd: str = "") -> tuple[str, str]:
+def create_window(ctrl: RA.RexControl, session_id: str, *, label: str = "", cwd: str = "",
+                  command: list[str] | tuple[str, ...] | None = None,
+                  theme: dict | None = None, interactive: bool = False) -> tuple[str, str]:
     ctrl.call("session.attach", {"session_id": session_id})
-    payload: dict = {"session_id": session_id, "layout": _shell_layout(cwd), "focus": True}
+    payload: dict = {
+        "session_id": session_id,
+        "layout": _shell_layout(cwd, command=command, theme=theme, interactive=interactive),
+        "focus": True,
+    }
     if label:
         payload["window_label"] = label
     res = ctrl.call("session.new_window", payload)
@@ -294,7 +419,8 @@ def create_window(ctrl: RA.RexControl, session_id: str, *, label: str = "", cwd:
 
 def create_split(ctrl: RA.RexControl, session_id: str, anchor_block_id: str | None = None, *,
                  direction: str = "horizontal", side: str = "after", ratio: float = 0.5,
-                 cwd: str = "") -> str:
+                 cwd: str = "", command: list[str] | tuple[str, ...] | None = None,
+                 theme: dict | None = None, interactive: bool = False) -> str:
     if direction not in ("horizontal", "vertical"):
         raise ValueError("direction must be horizontal or vertical")
     ctrl.call("session.attach", {"session_id": session_id})
@@ -303,7 +429,7 @@ def create_split(ctrl: RA.RexControl, session_id: str, anchor_block_id: str | No
         "direction": direction,
         "side": side,
         "ratio": ratio,
-        "layout": _shell_layout(cwd),
+        "layout": _shell_layout(cwd, command=command, theme=theme, interactive=interactive),
     }
     if anchor_block_id:
         payload["anchor_id"] = anchor_block_id
@@ -613,3 +739,107 @@ def run_setup(*, start: bool = False, install_service: bool = False,
         log.append(f"rex: {st['state']} (socket: {st['socket']}, systemd: {st['systemd_unit']}, linger: {st['linger']})")
         log.append("pass --start, --install-service, --linger, and/or --skills to apply local setup")
     return 0, log
+
+
+def restore_workspaces(sock: str, bin_path: str, server: str | None = None, *,
+                       all_sessions: bool = False) -> dict:
+    """Reattach live Rex workspaces into `sock` (idempotent; skips already-attached blocks; never autostart-spawns rex)."""
+    srv = server or RA.default_socket()
+    if not server and not is_local_rex_ready(srv):
+        return {"restored": [], "opened": 0, "reused": 0, "sessions": 0}
+    ctrl, srv = connect_client(srv)
+    views: list[dict] = []
+    try:
+        sessions = ctrl.call("session.list", {}).get("sessions") or []
+        chosen = sessions if all_sessions else sessions[:1]
+        for s in chosen:
+            sid = s.get("session_id")
+            if isinstance(sid, str) and sid:
+                att = ctrl.call("session.attach", {"session_id": sid})
+                if isinstance(att.get("view"), dict):
+                    views.append(att["view"])
+    finally:
+        ctrl.ws.close(graceful=True)
+    restored: list[dict] = []
+    opened_total = 0
+    reused_total = 0
+    for view in views:
+        res = open_workspace_in_kitty(sock, bin_path, srv, view)
+        restored.append(res)
+        opened_total += len(res["opened"])
+        reused_total += len(res["reused"])
+    return {
+        "restored": restored,
+        "opened": opened_total,
+        "reused": reused_total,
+        "sessions": len(views),
+    }
+
+
+def live_block_ids(server: str | None = None) -> set[str] | None:
+    """Return all live terminal block IDs on `server`, or None if the server cannot be reached (read-only)."""
+    srv = server or RA.default_socket()
+    if not server and not is_local_rex_ready(srv):
+        return None
+    try:
+        ctrl = RA.RexControl(RA.Endpoint.parse(srv))
+    except (OSError, ValueError, RA.ProtocolError):
+        return None
+    ids: set[str] = set()
+    try:
+        for s in ctrl.call("session.list", {}).get("sessions") or []:
+            sid = s.get("session_id")
+            if not isinstance(sid, str) or not sid:
+                continue
+            view = (ctrl.call("session.attach", {"session_id": sid}) or {}).get("view") or {}
+            for w in view.get("windows") or []:
+                if isinstance(w, dict):
+                    ids |= _terminal_block_ids(w)
+    except (OSError, ValueError, RA.ProtocolError):
+        return None
+    finally:
+        ctrl.ws.close(graceful=True)
+    return ids
+
+
+def rex_health(ls_data: list[dict] | None = None, server: str | None = None,
+               state_dir: str | None = None) -> dict:
+    """Comprehensive read-only local Rex diagnostics for `kittymux doctor`."""
+    st = local_status(server)
+    sdir = state_dir or kittymux_layout.state_dir()
+    version = ""
+    api_revision: int | None = None
+    terminfo_ready = False
+    skills_current = 0
+    if st["installed"]:
+        c = kittymux_rex.Client.discover()
+        if c is not None:
+            if st["state"] == "Running":
+                ver = c.json("api", "call", "server.version", timeout=3)
+                if isinstance(ver, dict):
+                    version = str(ver.get("rex_version") or "")
+                    rev = ver.get("api_revision")
+                    api_revision = int(rev) if isinstance(rev, int) else None
+            ti = c.run("terminfo", "status", timeout=3)
+            if ti is not None and ti.returncode == 0 and "xterm-rex" in (ti.stdout or ""):
+                terminfo_ready = True
+            sk = c.run("skill", "status", timeout=3)
+            if sk is not None and sk.returncode == 0:
+                skills_current = sum(1 for ln in (sk.stdout or "").splitlines() if "skill" in ln and "current" in ln)
+    stale_blocks: list[tuple[int, str]] = []
+    if ls_data and st["state"] == "Running":
+        attached = kitty_rex_map(ls_data)
+        if attached:
+            live = live_block_ids(server)
+            if live is not None:
+                stale_blocks = [(wid, bid) for bid, wid in attached.items() if bid not in live]
+    return {
+        **st,
+        "version": version,
+        "api_revision": api_revision,
+        "terminfo_ready": terminfo_ready,
+        "skills_current": skills_current,
+        "persist_on": kittymux_switches.enabled("rex-persist", sdir),
+        "autoreattach_on": kittymux_switches.enabled("rex-autoreattach", sdir),
+        "stale_blocks": stale_blocks,
+    }

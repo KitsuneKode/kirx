@@ -598,6 +598,43 @@ def doctor() -> int:
     have = [n for n in kittymux_launcher.SPAWN_ORDER if shutil.which(n)]
     r.ok("spawn keys (ctrl+alt+shift+o): " + (", ".join(have) if have else "no agent CLI on PATH"))
 
+    print("\nrex (persistent sessions)")
+    try:
+        live_ls = _ls(socks[0]) if socks else None
+        rh = kittymux_rexclient.rex_health(live_ls)
+        if not rh["installed"]:
+            r.ok("rex not installed (optional — install for crash-proof persistent tabs: " + rh["install_url"] + ")")
+        else:
+            ver_s = f" {rh['version']}" if rh["version"] else ""
+            rev_s = f" (API rev {rh['api_revision']})" if rh["api_revision"] is not None else ""
+            if rh["state"] == "Running":
+                r.ok(f"local rex-server running{ver_s}{rev_s} · {rh['sessions']} session(s) · socket {rh['socket']}")
+            else:
+                r.warning(f"rex installed ({rh['binary']}) but local server is {rh['state']}",
+                          "start local persistence with `kirx rex setup --install-service --start --skills`")
+            if "enabled" in rh["systemd_unit"]:
+                r.ok(f"systemd user service {rh['systemd_unit']} · linger: {rh['linger']}")
+            else:
+                r.warning(f"rex systemd service is {rh['systemd_unit']} (linger: {rh['linger']})",
+                          "enable boot/logout persistence with `kirx rex setup --install-service --linger`")
+            if rh["linger"] not in ("yes", "unknown"):
+                r.warning(f"systemd linger is {rh['linger']} (rex-server stops on logout)",
+                          "run `kirx rex setup --linger` so sessions survive logout")
+            if rh["terminfo_ready"]:
+                r.ok("xterm-rex terminfo installed")
+            else:
+                r.warning("xterm-rex terminfo not detected", "run `rex terminfo setup` for full terminal capability reporting")
+            if rh["skills_current"] > 0:
+                r.ok(f"Rex agent skills current ({rh['skills_current']} agent(s))")
+            else:
+                r.warning("Rex agent skills not configured", "run `kirx rex setup --skills` for OSC 7501 / 7577 agent integration")
+            r.ok(f"modes: rex-persist {'on' if rh['persist_on'] else 'off'} · rex-autoreattach {'on' if rh['autoreattach_on'] else 'off'}")
+            if rh["stale_blocks"]:
+                r.warning(f"{len(rh['stale_blocks'])} Kitty pane(s) reference Rex blocks that are no longer on rex-server",
+                          "close or detach those stale panes and re-open with `kirx rex workspace`")
+    except Exception as e:
+        r.warning(f"could not inspect local Rex status: {e}")
+
     print("\nwindow manager")
     steals = kittymux_layout.hypr_focus_on_activate()
     if steals:
@@ -1921,9 +1958,57 @@ def _launch_tab_before_scratch(sock: str, make) -> bool:
     return _launch(sock, make(True)) or _launch(sock, make(False))
 
 
+def _spawn_in_rex(sock: str, agent: str, exe: str, where: str, cwd: str | None, source: str | None) -> bool:
+    """Spawn an agent directly inside local rex-server (persistent across Kitty restarts/crashes) and attach Kitty."""
+    ctx = _rex_pane_ctx(sock) if sock else {"session_id": "", "window_id": "", "block_id": "", "server": ""}
+    srv_arg = ctx["server"] or None
+    if not srv_arg and not kittymux_rexclient.is_local_rex_ready():
+        return False
+    sdir = kittymux_layout.state_dir()
+    theme = kittymux_rexclient.active_theme_args(sdir) or None
+    try:
+        ctrl, srv = kittymux_rexclient.connect_client(srv_arg)
+        try:
+            use_cwd = cwd or ""
+            if not use_cwd and ctx["session_id"] and ctx["block_id"]:
+                use_cwd = kittymux_rexclient.query_block_pwd(ctrl, ctx["session_id"], ctx["block_id"])
+            if not use_cwd:
+                use_cwd = _focus_cwd(sock) or os.getcwd()
+            sid = ctx["session_id"]
+            if not sid:
+                sessions = ctrl.call("session.list", {}).get("sessions") or []
+                if sessions:
+                    sid = sessions[0]["session_id"]
+                else:
+                    sid, view = kittymux_rexclient.resolve_or_create_session(
+                        ctrl, create=True, cwd=use_cwd, command=[exe], theme=theme, interactive=True)
+                    res = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)
+                    return bool(res["opened"] or res["reused"])
+            if where == "tab":
+                nwid, nbid = kittymux_rexclient.create_window(
+                    ctrl, sid, label=agent, cwd=use_cwd, command=[exe], theme=theme, interactive=True)
+                loc, anchor = "tab", None
+            else:
+                direction = "vertical" if where == "hsplit" else "horizontal"
+                nbid = kittymux_rexclient.create_split(
+                    ctrl, sid, ctx["block_id"] or None, direction=direction, cwd=use_cwd,
+                    command=[exe], theme=theme, interactive=True)
+                nwid = ctx["window_id"] or ""
+                loc = "hsplit" if where == "hsplit" else "vsplit"
+                anchor = int(source) if source and source.isdigit() else None
+        finally:
+            ctrl.ws.close(graceful=True)
+        kid = kittymux_rexclient.launch_attached_pane(
+            sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
+            location=loc, tab_title=agent, pane_title=agent, anchor_kitty_id=anchor)
+        return kid is not None
+    except Exception:
+        return False
+
+
 def spawn(argv: list[str]) -> int:
-    """`kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR]` — start agents straight into a new tab or split of the focused kitty, in the current directory."""
-    where, cwd, names, wm = "tab", None, [], False
+    """`kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]` — start agents straight into a new tab or split of the focused kitty, in the current directory."""
+    where, cwd, names, wm, force_rex, no_rex = "tab", None, [], False, False, False
     it = iter(argv)
     for a in it:
         if a in ("--tab", "--hsplit", "--vsplit"):
@@ -1932,13 +2017,17 @@ def spawn(argv: list[str]) -> int:
             cwd = os.path.abspath(os.path.expanduser(kittymux_cliargs.take(it, a)))
         elif a == "--focus-wm":
             wm = True
+        elif a == "--rex":
+            force_rex = True
+        elif a == "--no-rex":
+            no_rex = True
         elif a.startswith("-"):
-            print("usage: kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR]", file=sys.stderr)
+            print("usage: kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]", file=sys.stderr)
             return 2
         else:
             names += [n for n in a.split(",") if n]
     if not names:
-        print("usage: kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR]   (agents: " + ", ".join(kittymux_launcher.SPAWN_ORDER) + ")", file=sys.stderr)
+        print("usage: kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]   (agents: " + ", ".join(kittymux_launcher.SPAWN_ORDER) + ")", file=sys.stderr)
         return 2
     if cwd is not None and not os.path.isdir(cwd):
         print(f"kittymux spawn: {cwd} is not a directory", file=sys.stderr)
@@ -1947,6 +2036,9 @@ def spawn(argv: list[str]) -> int:
     if not sock:
         return _no_socket("spawn")
     source = os.environ.get("KITTY_WINDOW_ID") if os.environ.get("KITTY_WINDOW_ID", "").isdigit() else None
+    sdir = kittymux_layout.state_dir()
+    ctx = _rex_pane_ctx(sock) if (not no_rex and not force_rex) else {"session_id": ""}
+    use_rex = (not no_rex) and (force_rex or kittymux_switches.enabled("rex-persist", sdir) or bool(ctx.get("session_id")))
     failed = 0
     for name in names:
         agent = kittymux_launcher.resolve_agent(name)
@@ -1957,7 +2049,14 @@ def spawn(argv: list[str]) -> int:
             _notify(msg)
             failed += 1
             continue
-        relay = os.path.join(HOME_DIR, "bin", "mux-pty") if kittymux_switches.enabled("relay", kittymux_layout.state_dir()) else None
+        if use_rex and _spawn_in_rex(sock, agent, exe, where, cwd, source):
+            print(f"{OK} {agent} → persistent Rex {'tab' if where == 'tab' else 'split'}")
+            continue
+        if force_rex:
+            print(f"{BAD} kittymux spawn: local rex-server unavailable for --rex ({agent})", file=sys.stderr)
+            failed += 1
+            continue
+        relay = os.path.join(HOME_DIR, "bin", "mux-pty") if kittymux_switches.enabled("relay", sdir) else None
         make = lambda scratch, agent=agent, exe=exe: kittymux_launcher.launch_args(agent, exe, where, cwd, source, scratch and where == "tab", relay=relay)      # noqa: E731
         ok = _launch_tab_before_scratch(sock, make) if where == "tab" else _launch(sock, make(False))
         if ok:
@@ -4153,6 +4252,144 @@ def rex_cmd(argv: list[str]) -> int:
             print(ln, file=sys.stderr if rc else sys.stdout)
         return rc
 
+    if sub == "mode":
+        sdir = kittymux_layout.state_dir()
+        arg = argv[1] if len(argv) > 1 else "status"
+        if len(argv) > 2 or arg not in ("on", "off", "toggle", "status"):
+            print("usage: kittymux rex mode [on|off|toggle|status]", file=sys.stderr)
+            return 2
+        cur = kittymux_switches.enabled("rex-persist", sdir)
+        if arg == "status":
+            st = kittymux_rexclient.local_status()
+            print(f"rex-persist: {'on' if cur else 'off'} (local rex-server: {st['state']})")
+            return 0
+        want = (not cur) if arg == "toggle" else (arg == "on")
+        kittymux_switches.set_switch(sdir, "rex-persist", want)
+        st = kittymux_rexclient.local_status()
+        print(f"rex-persist: {'on' if want else 'off'} (local rex-server: {st['state']})")
+        return 0
+
+    if sub == "restore":
+        server, all_sessions, want_json = None, False, False
+        i = 1
+        while i < len(argv):
+            if argv[i] == "-S" and i + 1 < len(argv):
+                server = argv[i + 1]; i += 2
+            elif argv[i] == "--all":
+                all_sessions = True; i += 1
+            elif argv[i] == "--json":
+                want_json = True; i += 1
+            else:
+                print("usage: kittymux rex restore [--all] [-S SERVER] [--json]", file=sys.stderr)
+                return 2
+        sock = _own_kitty_socket()
+        if not sock:
+            return _no_socket("rex restore")
+        try:
+            res = kittymux_rexclient.restore_workspaces(sock, os.path.realpath(__file__), server, all_sessions=all_sessions)
+        except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux rex restore: {err}", file=sys.stderr)
+            return 1
+        if want_json:
+            print(json.dumps(res))
+        elif res["sessions"] == 0:
+            print("no live Rex sessions to restore")
+        else:
+            print(f"restored {res['sessions']} workspace(s): opened {res['opened']}, reused {res['reused']}")
+        return 0
+
+    if sub == "detach":
+        if len(argv) > 1:
+            print("usage: kittymux rex detach", file=sys.stderr)
+            return 2
+        sock = _own_kitty_socket()
+        if not sock:
+            return _no_socket("rex detach")
+        ctx = _rex_pane_ctx(sock)
+        if not ctx["block_id"]:
+            print("kittymux rex detach: current pane is not attached to a Rex block", file=sys.stderr)
+            return 2
+        pane = os.environ.get("KITTY_WINDOW_ID", "")
+        if pane.isdecimal():
+            _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{pane}"], 4)
+        print(f"detached {ctx['block_id']} (still running on rex-server)")
+        return 0
+
+    if sub == "run":
+        server, label, where, run_cwd, sid = None, "", "tab", "", ""
+        cmd_argv: list[str] = []
+        i = 1
+        while i < len(argv):
+            tok = argv[i]
+            if tok == "--":
+                cmd_argv = argv[i + 1:]
+                break
+            elif tok == "-S" and i + 1 < len(argv):
+                server = argv[i + 1]; i += 2
+            elif tok == "--label" and i + 1 < len(argv):
+                label = argv[i + 1]; i += 2
+            elif tok == "--cwd" and i + 1 < len(argv):
+                run_cwd = os.path.abspath(os.path.expanduser(argv[i + 1])); i += 2
+            elif tok in ("--session", "--session-id") and i + 1 < len(argv):
+                sid = argv[i + 1]; i += 2
+            elif tok in ("--tab", "--vsplit", "--hsplit", "--split"):
+                where = "vsplit" if tok == "--split" else tok[2:]; i += 1
+            elif tok.startswith("-"):
+                print("usage: kittymux rex run [--tab|--vsplit|--hsplit] [--label NAME] [--cwd DIR] [--session ID] [-S SERVER] -- CMD [ARGS...]", file=sys.stderr)
+                return 2
+            else:
+                cmd_argv = argv[i:]
+                break
+        if not cmd_argv:
+            print("usage: kittymux rex run [--tab|--vsplit|--hsplit] [--label NAME] [--cwd DIR] [--session ID] [-S SERVER] -- CMD [ARGS...]", file=sys.stderr)
+            return 2
+        sock = _own_kitty_socket()
+        if not sock:
+            return _no_socket("rex run")
+        ctx = _rex_pane_ctx(sock)
+        server = server or ctx["server"] or None
+        sid = sid or ctx["session_id"]
+        theme = kittymux_rexclient.active_theme_args(kittymux_layout.state_dir()) or None
+        try:
+            ctrl, srv = kittymux_rexclient.connect_client(server)
+            try:
+                use_cwd = run_cwd or (kittymux_rexclient.query_block_pwd(ctrl, ctx["session_id"], ctx["block_id"]) if ctx["session_id"] and ctx["block_id"] else "") or os.getcwd()
+                if not sid:
+                    sessions_list = ctrl.call("session.list", {}).get("sessions") or []
+                    if sessions_list:
+                        sid = sessions_list[0]["session_id"]
+                    else:
+                        sid, view = kittymux_rexclient.resolve_or_create_session(
+                            ctrl, create=True, label=label, cwd=use_cwd, command=cmd_argv, theme=theme, interactive=True)
+                        res = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)
+                        print(res["opened"][0] if res["opened"] else sid)
+                        return 0
+                title = label or os.path.basename(cmd_argv[0]) or "Rex"
+                if where == "tab":
+                    nwid, nbid = kittymux_rexclient.create_window(
+                        ctrl, sid, label=title, cwd=use_cwd, command=cmd_argv, theme=theme, interactive=True)
+                    loc, anchor = "tab", None
+                else:
+                    direction = "vertical" if where == "hsplit" else "horizontal"
+                    nbid = kittymux_rexclient.create_split(
+                        ctrl, sid, ctx["block_id"] or None, direction=direction, cwd=use_cwd,
+                        command=cmd_argv, theme=theme, interactive=True)
+                    nwid = ctx["window_id"] or ""
+                    loc = "hsplit" if where == "hsplit" else "vsplit"
+                    anchor = int(os.environ["KITTY_WINDOW_ID"]) if os.environ.get("KITTY_WINDOW_ID", "").isdecimal() else None
+            finally:
+                ctrl.ws.close(graceful=True)
+            kid = kittymux_rexclient.launch_attached_pane(
+                sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
+                location=loc, tab_title=title, pane_title=title, anchor_kitty_id=anchor)
+            if kid is None:
+                return 1
+            print(kid)
+            return 0
+        except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux rex run: {err}", file=sys.stderr)
+            return 1
+
     if sub == "workspace":
         server, label, create, want_json, pos = None, "", False, False, []
         i = 1
@@ -4176,11 +4413,12 @@ def rex_cmd(argv: list[str]) -> int:
         sock = _own_kitty_socket()
         if not sock:
             return _no_socket("rex workspace")
+        theme = kittymux_rexclient.active_theme_args(kittymux_layout.state_dir()) or None
         try:
             ctrl, srv = kittymux_rexclient.connect_client(server)
             try:
                 _sid, view = kittymux_rexclient.resolve_or_create_session(
-                    ctrl, pos[0] if pos else None, create=create, label=label, cwd=os.getcwd())
+                    ctrl, pos[0] if pos else None, create=create, label=label, cwd=os.getcwd(), theme=theme)
             finally:
                 ctrl.ws.close(graceful=True)
             res = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)
@@ -4224,6 +4462,7 @@ def rex_cmd(argv: list[str]) -> int:
                 return 2
             else:
                 pos.append(tok); i += 1
+        theme = kittymux_rexclient.active_theme_args(kittymux_layout.state_dir()) or None
         try:
             use_tok = sub in ("close", "undo-close")
             ctrl, srv = kittymux_rexclient.connect_client(server, use_token=use_tok)
@@ -4231,6 +4470,7 @@ def rex_cmd(argv: list[str]) -> int:
             try:
                 if sub == "undo-close":
                     res = kittymux_rexclient.undo_close(ctrl)
+                    kittymux_rexclient.clear_undo_mark(srv)
                     rsid = str(res.get("session_id") or "")
                     if rsid and sock:
                         view = ctrl.call("session.attach", {"session_id": rsid})["view"]
@@ -4246,7 +4486,8 @@ def rex_cmd(argv: list[str]) -> int:
                 if sub == "new-tab":
                     if not sock:
                         return _no_socket("rex new-tab")
-                    nwid, nbid = kittymux_rexclient.create_window(ctrl, sid, label=label, cwd=os.getcwd())
+                    live_cwd = (kittymux_rexclient.query_block_pwd(ctrl, sid, bid) if bid else "") or os.getcwd()
+                    nwid, nbid = kittymux_rexclient.create_window(ctrl, sid, label=label, cwd=live_cwd, theme=theme)
                     kid = kittymux_rexclient.launch_attached_pane(
                         sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
                         location="tab", tab_title=label or "Rex", pane_title=label or "Rex")
@@ -4257,7 +4498,8 @@ def rex_cmd(argv: list[str]) -> int:
                 if sub == "split":
                     if not sock:
                         return _no_socket("rex split")
-                    nbid = kittymux_rexclient.create_split(ctrl, sid, bid or None, direction=direction, cwd=os.getcwd())
+                    live_cwd = (kittymux_rexclient.query_block_pwd(ctrl, sid, bid) if bid else "") or os.getcwd()
+                    nbid = kittymux_rexclient.create_split(ctrl, sid, bid or None, direction=direction, cwd=live_cwd, theme=theme)
                     loc = "hsplit" if direction == "vertical" else "vsplit"
                     anchor = int(os.environ["KITTY_WINDOW_ID"]) if os.environ.get("KITTY_WINDOW_ID", "").isdecimal() else None
                     kid = kittymux_rexclient.launch_attached_pane(
@@ -4273,6 +4515,8 @@ def rex_cmd(argv: list[str]) -> int:
                         return 2
                     kittymux_rexclient.close_block(ctrl, sid, bid, undoable=undoable)
                     keep_alive_for_undo = undoable
+                    if undoable:
+                        kittymux_rexclient.mark_undo_close(srv)
                     if sock and os.environ.get("KITTY_WINDOW_ID", "").isdecimal():
                         _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{os.environ['KITTY_WINDOW_ID']}"], 4)
                     return 0

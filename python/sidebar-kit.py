@@ -450,6 +450,8 @@ class Collector:
                     progress = reports.get(tab.get("id")) or kittymux_progress.from_ls(tab, wins)
                 except Exception:
                     progress = None
+                rex_sessions = [str((w.get("user_vars") or {}).get("kittymux_rex_session") or "")
+                                for w in wins if (w.get("user_vars") or {}).get("kittymux_rex_block")]
                 rows.append(deck.RowData(
                     tab_id=tab["id"], win_id=jump_to, session=session,
                     title=shown or raw_title, raw_title=raw_title,
@@ -460,7 +462,8 @@ class Collector:
                     msg=kittymux_agents.resolve_msg(panes.get(str(deciding or aw["id"])), st) if st else "",
                     age=(lambda e: kittymux_agents.state_age(st, e.get("ts_state"), now, reset_at=e.get("reset_at"), wall=time.time()))(panes.get(str(deciding or aw["id"])) or {}) if st else "",
                     pr=self._pr.get(cwd, branch), ports=ports, pane_rows=pane_rows,
-                    win_ids=tuple(w["id"] for w in wins), progress=progress, muted=muted))
+                    win_ids=tuple(w["id"] for w in wins), progress=progress, muted=muted,
+                    rex_backed=bool(rex_sessions), rex_session=next((s for s in rex_sessions if s), "")))
         return Snapshot(rows, current_session)
 
 
@@ -558,6 +561,9 @@ class Sidebar(Handler):
         self._rex_checking = False
         self._rex_busy = False
         self._rex_stop_instance = ""
+        self._rex_feed = None
+        self._rex_row_regions: list[tuple[int, str]] = []
+        self._hover_rex_sid = ""
         self._settings_apply_handle = None          # the coalesced reload of the running kitties after a change
         self._tab_regions = []
         self._preview_timer = None
@@ -617,14 +623,45 @@ class Sidebar(Handler):
             self._preview_worker.close()
         if hasattr(self, "_resize_worker"):
             self._resize_worker.close(drain=True)  # release writes must outlive a closing UI
+        if hasattr(self, "_rex_feed") and self._rex_feed is not None:
+            self._rex_feed.close()
+            self._rex_feed = None
         if self._can_drag():
             self._pointer("")
         self._px_clear()
+
+    def _on_rex_feed(self) -> None:
+        if self._alive:
+            self._post(self.draw_screen)
+
+    def _rex_local_sessions(self) -> tuple:
+        feed = getattr(self, "_rex_feed", None)
+        if feed is None:
+            return ()
+        for host in feed.hosts():
+            if host.id == "local":
+                return host.sessions
+        return ()
+
+    def _open_rex_workspace(self, sid: str) -> None:
+        if not sid:
+            return
+        env = dict(os.environ)
+        if _TARGET:
+            env["KITTY_LISTEN_ON"] = _TARGET
+        try:
+            subprocess.Popen([sys.executable, self._kittymux_bin(), "rex", "workspace", sid],
+                             env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        except Exception:
+            _log_error()
 
     # ---- data (worker threads → event loop) -------------------------------
     def _request_refresh(self) -> None:
         if self._collecting or not self._alive:
             return
+        if self._rex_feed is None and not self._usage_overlay and not self._settings_card:
+            self._rex_feed = kittymux_rex.Feed(self._on_rex_feed)
         self._collecting = True
 
         def work() -> None:
@@ -2269,7 +2306,29 @@ class Sidebar(Handler):
                 w(set_cursor_position(0, y + off + 1) + l2)
                 drawn = off + 2
         dr = self._drawer_rows()
-        for yy in range(y + drawn, rows_n - dr):
+        self._rex_row_regions = []
+        rex_sessions = self._rex_local_sessions() if not self.query else ()
+        next_y = y + drawn
+        limit_y = rows_n - 1 - dr
+        if rex_sessions and next_y + 2 <= limit_y:
+            attached_sids = {r.rex_session for r in snap.rows if getattr(r, "rex_session", "")}
+            if drawn > 0 and next_y + 3 <= limit_y:
+                w(set_cursor_position(0, next_y) + blank)
+                next_y += 1
+            attn = sum(1 for s in rex_sessions if s.state in kittymux_agents.NEEDS_YOU)
+            w(set_cursor_position(0, next_y) + self._ansi(
+                kittymux_agentsview.header_row(self.kit, "Persistent (Rex)", len(rex_sessions), False, bar_w, attn)))
+            next_y += 1
+            for rs in rex_sessions:
+                if next_y >= limit_y:
+                    break
+                w(set_cursor_position(0, next_y) + self._ansi(
+                    kittymux_agentsview.rex_row(
+                        self.kit, rs.label, rs.counts, rs.state, rs.id in attached_sids,
+                        rs.id == self._hover_rex_sid, bar_w, self._motion())))
+                self._rex_row_regions.append((next_y, rs.id))
+                next_y += 1
+        for yy in range(next_y, rows_n - dr):
             w(set_cursor_position(0, yy) + blank)
         shown = sum(1 for _o, it in deck.visible(snap.items, self.scroll, avail) if it.kind == "row")
         hidden = sum(1 for it in snap.items[self.scroll:] if it.kind == "row") - shown
@@ -2616,6 +2675,12 @@ class Sidebar(Handler):
             return
         if mouse_event.cell_x >= self._geom()[2]:
             return
+        rex_hit = next((sid for ry, sid in getattr(self, "_rex_row_regions", ()) if ry == mouse_event.cell_y), "")
+        if rex_hit != getattr(self, "_hover_rex_sid", ""):
+            self._hover_rex_sid = rex_hit
+            self.draw_screen()
+            if rex_hit:
+                return
         idx = self._row_at(mouse_event.cell_y)
         hover = self._pane_at(mouse_event.cell_y) if idx < 0 else (-1, -1)
         if hover[0] >= 0:                                    # a child line: select its tab, preview THAT pane
@@ -2703,6 +2768,10 @@ class Sidebar(Handler):
             return
         if self._deckpx_on() and self._px_inside(mouse_event):
             self._px_click(mouse_event)
+            return
+        rex_hit = next((sid for ry, sid in getattr(self, "_rex_row_regions", ()) if ry == y), "")
+        if rex_hit:
+            self._open_rex_workspace(rex_hit)
             return
         line_row, line = deck.row_line_at(self.snap.items, self.scroll, self._avail(), mouse_event.cell_y - 2)
         if line_row >= 0 and line == 1 and 1 <= x <= 3 and len(self.snap.rows[line_row].pane_rows) >= 2:

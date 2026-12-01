@@ -48,6 +48,35 @@ def _can_ask_inline(boss, ids) -> bool:
     return False
 
 
+def _rex_undoable_close(window) -> None:
+    """When closing a Rex-attached pane, close the Rex block undoably (60s undo buffer) in the background."""
+    try:
+        uv = getattr(window, "user_vars", None) or {}
+        sid = str(uv.get("kittymux_rex_session") or "")
+        bid = str(uv.get("kittymux_rex_block") or "")
+        srv = str(uv.get("kittymux_rex_server") or "") or None
+        if not sid or not bid:
+            return
+        import threading
+
+        def _work():
+            try:
+                _paths()
+                import kittymux_rexclient as RC
+                ctrl, resolved = RC.connect_client(srv, use_token=True)
+                try:
+                    RC.close_block(ctrl, sid, bid, undoable=True)
+                    RC.mark_undo_close(resolved)
+                finally:
+                    ctrl.ws.close(graceful=False)
+            except Exception:
+                pass
+
+        threading.Thread(target=_work, daemon=True).start()
+    except Exception:
+        pass
+
+
 def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
     """Close as kitty's own action would. `answered`: the user already said yes to our question, so kitty does not ask again."""
     if what == "tab" and tab is not None:
@@ -58,6 +87,7 @@ def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
     elif confirm and not answered:
         boss.close_window_with_confirmation()    # kitty's dialog when a program runs, as this key always did
     else:
+        _rex_undoable_close(window)
         boss.mark_window_for_close(window)       # exactly kitty's close_window
 
 

@@ -1636,6 +1636,43 @@ def _socket_link() -> None:
         _debug()
 
 
+def _maybe_autoreattach_rex() -> None:
+    """When `rex-autoreattach` is on, restore live local Rex workspaces once per Kitty process on THIS Kitty's socket."""
+    try:
+        rt = vars(_RT)
+        if rt.get("rex_autoreattached"):
+            return
+        from kitty.fast_data_types import get_boss
+        boss = get_boss()
+        if boss is None:
+            return
+        listening = getattr(boss, "listening_on", "") or ""
+        if not listening:
+            return
+        rt["rex_autoreattached"] = True
+        _ensure_path()
+        import kittymux_switches
+        if not kittymux_switches.enabled("rex-autoreattach", state_dir()):
+            return
+        import kittymux_rexclient
+        if not kittymux_rexclient.is_local_rex_ready():
+            return
+        for w in getattr(boss, "all_windows", ()):
+            uv = getattr(w, "user_vars", None) or {}
+            if uv.get(kittymux_rexclient.VAR_BLOCK):
+                return
+        here = os.path.dirname(os.path.realpath(globals().get("__file__") or __file__))
+        bin_path = os.path.join(os.path.dirname(here), "bin", "kittymux")
+        if not os.path.isfile(bin_path):
+            return
+        env = dict(os.environ, KITTY_LISTEN_ON=listening)
+        subprocess.Popen([sys.executable, bin_path, "rex", "restore"], env=env,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except Exception:
+        _debug()
+
+
 def ensure_started() -> bool:
     """Start the scanner if it is not running. Idempotent and cheap — the tab bar calls it on
     every draw, so a freshly (re)loaded kitty config brings it up without a restart."""
@@ -1650,6 +1687,7 @@ def ensure_started() -> bool:
     except Exception:
         return False
     _socket_link()
+    _maybe_autoreattach_rex()
     _retime(SCAN_FAST)
     try:
         from kitty.fast_data_types import get_boss

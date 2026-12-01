@@ -148,7 +148,32 @@ UNDO_OUT=$(KITTY_LISTEN_ON="$SOCK2" KITTY_WINDOW_ID="$W2" KITTYMUX_STATE="$STATE
 printf '%s' "$UNDO_OUT" | grep -q "reopened block:" || fail "unexpected undo-close output: $UNDO_OUT"
 echo "  ok   kirx rex close + undo-close resurrected the closed Rex block ($UNDO_OUT)"
 
+# Verify kirx rex mode on/off, kirx rex run (persistent command), kirx rex detach, and kirx rex restore
+MODE_ON=$(KITTYMUX_STATE="$STATE" "$HOME_DIR/bin/kirx" rex mode on) || fail "kirx rex mode on failed"
+printf '%s' "$MODE_ON" | grep -q "rex-persist: on" || fail "unexpected rex mode on output: $MODE_ON"
+KITTYMUX_STATE="$STATE" "$HOME_DIR/bin/kirx" rex mode off >/dev/null || fail "kirx rex mode off failed"
+
+RUN_PANE=$(KITTY_LISTEN_ON="$SOCK2" KITTY_WINDOW_ID="$W2" KITTYMUX_STATE="$STATE" KITTYMUX_SOCKET_DIRS="$RUN2" \
+  "$HOME_DIR/bin/kirx" rex run --label runner -S "unix://$REX_SOCK" -- sh -c 'echo REX_RUN_99; exec sh') || fail "kirx rex run failed"
+[ -n "$RUN_PANE" ] || fail "kirx rex run returned no kitty window id"
+run_ok=0
+for _ in $(seq 30); do
+  if kitty @ --to "$SOCK2" get-text --match "id:$RUN_PANE" --extent screen 2>/dev/null | grep -q "REX_RUN_99"; then
+    run_ok=1; break
+  fi
+  sleep 0.2
+done
+[ "$run_ok" = 1 ] || fail "REX_RUN_99 did not appear in rex run pane"
+DET_OUT=$(KITTY_LISTEN_ON="$SOCK2" KITTY_WINDOW_ID="$RUN_PANE" KITTYMUX_STATE="$STATE" KITTYMUX_SOCKET_DIRS="$RUN2" \
+  "$HOME_DIR/bin/kirx" rex detach) || fail "kirx rex detach failed"
+printf '%s' "$DET_OUT" | grep -q "detached block:" || fail "unexpected detach output: $DET_OUT"
+REST_OUT=$(KITTY_LISTEN_ON="$SOCK2" KITTY_WINDOW_ID="$W2" KITTYMUX_STATE="$STATE" KITTYMUX_SOCKET_DIRS="$RUN2" \
+  "$HOME_DIR/bin/kirx" rex restore -S "unix://$REX_SOCK" --json) || fail "kirx rex restore failed"
+REST_OPENED=$(printf '%s' "$REST_OUT" | python3 -c 'import json,sys; print(json.load(sys.stdin)["opened"])')
+[ "$REST_OPENED" -ge 1 ] || fail "expected rex restore to reopen detached block (got $REST_OUT)"
+echo "  ok   kirx rex mode, rex run, rex detach, and rex restore all verified live"
+
 OTHERS_AFTER=$(others)
 [ "$OTHERS_BEFORE" = "$OTHERS_AFTER" ] || fail "another kitty changed ($OTHERS_BEFORE -> $OTHERS_AFTER)"
 echo "  ok   no other kitty on this machine was touched"
-echo "PASS: Level 3 local Rex persistence — workspace survives quitting Kitty, idempotent reattach, split, and undo-close"
+echo "PASS: Level 3 local Rex persistence — workspace survives quitting Kitty, idempotent reattach, split, undo-close, mode, run, detach, restore"

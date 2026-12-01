@@ -284,6 +284,8 @@ class LoopbackRexControlTests(unittest.TestCase):
                     elif method in ("session.set_window_label", "session.set_label", "session.float_block",
                                     f"{RA.TERMINAL_CREATOR}.set_theme"):
                         resp = {"revision": 6}
+                    elif method == f"{RA.TERMINAL_CREATOR}.pwd":
+                        resp = {"pwd": "file://localhost/tmp/demo%20dir"}
                     conn.sendall(_ws_server_frame(1, json.dumps({"type": "response", "id": rid, "payload": resp}).encode()))
 
     def test_level3_control_operations_and_theme_sync(self):
@@ -293,7 +295,9 @@ class LoopbackRexControlTests(unittest.TestCase):
             try:
                 sid, view = RC.resolve_or_create_session(ctrl, "calm-otter")
                 self.assertEqual(view["label"], "calm-otter")
-                wid, bid = RC.create_window(ctrl, sid, label="Logs", cwd="/tmp")
+                pwd = RC.query_block_pwd(ctrl, sid, "block:b1")
+                self.assertEqual(pwd, "/tmp/demo dir")
+                wid, bid = RC.create_window(ctrl, sid, label="Logs", cwd="/tmp", command=["zsh", "-i"], interactive=True)
                 self.assertEqual((wid, bid), ("window:w2", "block:b2"))
                 sbid = RC.create_split(ctrl, sid, "block:b1", direction="vertical", cwd="/tmp")
                 self.assertEqual(sbid, "block:b3")
@@ -321,6 +325,76 @@ class LoopbackRexControlTests(unittest.TestCase):
         self.assertIn("session.set_label", methods)
         self.assertIn("session.float_block", methods)
         self.assertIn(f"{RA.TERMINAL_CREATOR}.set_theme", methods)
+        self.assertIn(f"{RA.TERMINAL_CREATOR}.pwd", methods)
+
+
+class PowerUxTests(unittest.TestCase):
+    def test_parse_pwd_handles_file_url_and_plain_path(self):
+        self.assertEqual(RC.parse_pwd("file://host/home/demo/my%20repo"), "/home/demo/my repo")
+        self.assertEqual(RC.parse_pwd("/srv/work"), "/srv/work")
+        self.assertEqual(RC.parse_pwd(""), "")
+
+    def test_shell_layout_supports_command_interactive_and_theme(self):
+        lay = RC._shell_layout("/tmp", command=["claude", "--help"], theme={"scheme": "dark"}, interactive=True)
+        opts = lay["block"]["options"]
+        self.assertEqual(opts["cwd"], "/tmp")
+        self.assertEqual(opts["command"], ["claude", "--help"])
+        self.assertTrue(opts["interactive"])
+        self.assertEqual(opts["theme"], {"scheme": "dark"})
+
+    def test_undo_close_window_ttl_and_clear(self):
+        with tempfile.TemporaryDirectory() as d:
+            srv = "/tmp/fake-rex.sock"
+            RC.save_token(srv, "tok-abc", state_dir=d)
+            self.assertFalse(RC.undo_close_available(srv, state_dir=d, now=100.0))
+            RC.mark_undo_close(srv, state_dir=d, now=100.0)
+            self.assertTrue(RC.undo_close_available(srv, state_dir=d, now=120.0))
+            self.assertFalse(RC.undo_close_available(srv, state_dir=d, now=165.0))
+            RC.clear_undo_mark(srv, state_dir=d)
+            self.assertFalse(RC.undo_close_available(srv, state_dir=d, now=120.0))
+
+    def test_rex_switches_default_off_and_toggleable(self):
+        import kittymux_switches as S
+        with tempfile.TemporaryDirectory() as d:
+            self.assertFalse(S.enabled("rex-persist", d, env={}))
+            self.assertFalse(S.enabled("rex-autoreattach", d, env={}))
+            S.set_switch(d, "rex-persist", True)
+            S.set_switch(d, "rex-autoreattach", True)
+            self.assertTrue(S.enabled("rex-persist", d, env={}))
+            self.assertTrue(S.enabled("rex-autoreattach", d, env={}))
+
+    def test_rex_health_detects_stale_blocks(self):
+        ls = [{"tabs": [{"windows": [
+            {"id": 10, "user_vars": {RC.VAR_BLOCK: "block:live"}},
+            {"id": 11, "user_vars": {RC.VAR_BLOCK: "block:gone"}},
+        ]}]}]
+        fake_status = {
+            "installed": True, "binary": "/usr/bin/rex", "socket": "/tmp/rex.sock",
+            "socket_exists": True, "state": "Running", "uptime": "5m", "sessions": 1,
+            "systemd_unit": "enabled (rex.socket)", "linger": "yes", "install_url": RC.INSTALL_URL,
+        }
+        with tempfile.TemporaryDirectory() as d, \
+             mock.patch.object(RC, "local_status", return_value=fake_status), \
+             mock.patch.object(RC, "live_block_ids", return_value={"block:live"}), \
+             mock.patch("kittymux_rex.Client.discover", return_value=None):
+            h = RC.rex_health(ls_data=ls, state_dir=d)
+            self.assertEqual(h["stale_blocks"], [(11, "block:gone")])
+            self.assertFalse(h["persist_on"])
+
+    def test_sidebar_rex_badge_and_rex_row_render(self):
+        import kittymux_agentsview as AV
+        import kittymux_deck as D
+        import kittymux_theme as T
+        import kittymux_ui as U
+        kit = U.Kit(T.from_colors({}), cells=len)
+        row = D.RowData(tab_id=1, win_id=2, title="shell", cwd="/tmp", rex_backed=True, rex_session="session:0a1b2c3d-0000-4000-8000-000000000001")
+        ctx = "".join(s.text for s in AV.context_row(kit, row, True, False, 50))
+        self.assertIn("rex", ctx)
+        rline = "".join(s.text for s in AV.rex_row(kit, "calm-otter", "2 windows · 3 blocks", "working", True, False, 50, animate=False))
+        self.assertIn("calm-otter", rline)
+        self.assertIn("open", rline)
+        dline = "".join(s.text for s in AV.rex_row(kit, "brave-fox", "1 window · 1 block", "", False, False, 50, animate=False))
+        self.assertIn("attach", dline)
 
 
 class LocalSetupTests(unittest.TestCase):

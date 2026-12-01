@@ -198,6 +198,53 @@ def fetch_snapshot(fetch, state_dir, *, sleep, clock=None, key=''):
         os.close(lock)
 
 
+def _maybe_rex_newtab(c: Context, sock: str, state_dir: str, *, home: bool = False) -> int | None:
+    """When `rex-persist` is on or the current pane is Rex-backed and local rex-server is ready, open a persistent Rex tab."""
+    try:
+        import kittymux_rexclient as RC
+        import kittymux_switches as S
+    except Exception:
+        return None
+    uv = c.window.get("user_vars") if isinstance(c.window.get("user_vars"), dict) else {}
+    cur_sid = str(uv.get(RC.VAR_SESSION) or "")
+    cur_bid = str(uv.get(RC.VAR_BLOCK) or "")
+    cur_srv = str(uv.get(RC.VAR_SERVER) or "") or None
+    if not cur_sid and not S.enabled("rex-persist", state_dir):
+        return None
+    if not cur_srv and not RC.is_local_rex_ready():
+        return None
+    bin_path = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin", "kittymux")
+    if not os.path.isfile(bin_path):
+        return None
+    try:
+        ctrl, srv = RC.connect_client(cur_srv)
+        try:
+            cwd = os.path.expanduser("~") if home else ""
+            if not cwd and cur_sid and cur_bid:
+                cwd = RC.query_block_pwd(ctrl, cur_sid, cur_bid)
+            if not cwd:
+                cwd = str(c.window.get("cwd") or "")
+            theme = RC.active_theme_args(state_dir)
+            if cur_sid:
+                nwid, nbid = RC.create_window(ctrl, cur_sid, cwd=cwd, theme=theme or None)
+                sid = cur_sid
+            else:
+                sessions = ctrl.call("session.list", {}).get("sessions") or []
+                if sessions:
+                    sid = sessions[0]["session_id"]
+                    nwid, nbid = RC.create_window(ctrl, sid, cwd=cwd, theme=theme or None)
+                else:
+                    sid, view = RC.resolve_or_create_session(ctrl, create=True, cwd=cwd, theme=theme or None)
+                    res = RC.open_workspace_in_kitty(sock, bin_path, srv, view)
+                    return 0 if (res["opened"] or res["reused"]) else None
+        finally:
+            ctrl.ws.close(graceful=True)
+        kid = RC.launch_attached_pane(sock, bin_path, srv, sid, nwid, nbid, location="tab", tab_title="Rex", pane_title="Rex")
+        return 0 if kid is not None else None
+    except Exception:
+        return None
+
+
 def run(argv, sock, call, snapshot, state_dir):
     """call takes RC argv, returns (status, text); all paths remain argv elements."""
     if not argv:
@@ -249,8 +296,12 @@ def run(argv, sock, call, snapshot, state_dir):
             target = cycle(ids, c.tab_id, action)
         return rc('focus-tab', '--match', f'id:{target}')[0]
     if op == 'newtab':
-        if any(a not in ('--home', '--next') for a in args):
+        if any(a not in ('--home', '--next', '--local') for a in args):
             return 2
+        if '--local' not in args:
+            rex_rc = _maybe_rex_newtab(c, sock, state_dir, home='--home' in args)
+            if rex_rc is not None:
+                return rex_rc
         cwd = os.path.expanduser('~') if '--home' in args else 'current'
         scratch = next((t for t in c.host['tabs'] if scratch_record(t)), None)
         location, target = ('after', c.tab_id) if '--next' in args and c.tab is not scratch else ('before', scratch['id']) if scratch else ('last', c.tab_id)

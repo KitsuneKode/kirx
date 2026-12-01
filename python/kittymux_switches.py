@@ -109,6 +109,8 @@ CATALOG: tuple[Switch, ...] = (
            flag_on="pxcard-on"),
     Switch("trail", "Opt-in", "Cursor trail", "When the cursor jumps, a short trail follows it (kitty's own, drawn on the GPU).", False,
            flag_on="cursor-trail-on"),
+    Switch("rex-persist", "Opt-in", "Persistent Rex panes", "New tabs, splits and spawned agents run inside local rex-server.", False),
+    Switch("rex-autoreattach", "Opt-in", "Auto-reattach Rex on start", "Reopen live local rex-server workspaces when Kitty starts.", False),
 )
 
 BY_ID = {s.id: s for s in CATALOG}
