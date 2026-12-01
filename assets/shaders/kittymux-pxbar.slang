@@ -149,7 +149,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float2 r = (p - float2(cx, cy)) / sc;
     // Match this row's own surface (active card or bar) so hovering an active row never leaves a darker square around ×,
     // and feather the left edge of the cover so wider end marks (age, percent, wave) dissolve cleanly without jagged scraps.
-    float3 row_base = t.backbuffer.Sample(float2((x0 + 3.0 * sc) * px.x, (y1 - 3.0 * sc) * px.y)).rgb;
+    float3 row_base = t.backbuffer.Sample(float2((x0 + 5.0 * sc) * px.x, (y1 - 5.0 * sc) * px.y)).rgb;
     float3 base_ink = (enc(row_base) - eb) * 0.3;
     float3 cover_col = dec(clamp(lerp(enc(row_base), veil, lift) + base_ink, 0.0, 1.0));
     float cover_x = smoothstep(-20.0, -12.0, r.x) * (1.0 - smoothstep(10.0, 12.0, r.x));

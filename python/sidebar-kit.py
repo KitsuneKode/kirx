@@ -644,7 +644,8 @@ class Sidebar(Handler):
         return len([x for x in (self._usage_data.get("providers") if isinstance(self._usage_data, dict) else None) or [] if isinstance(x, dict)])
 
     def _usage_overlay_scroll(self, k: str) -> None:
-        delta = (-1 if k in ("K", "UP", "PAGE_UP") else 1) * (max(1, self.screen_size.rows - 3) if k.startswith("PAGE") else 1)
+        page = getattr(self, "_usage_page", 0) or max(1, self.screen_size.rows - 3)
+        delta = (-1 if k in ("K", "UP", "PAGE_UP") else 1) * (page if k.startswith("PAGE") else 1)
         if self._deckpx_on() and hasattr(self, "_panelpx_scroll"):
             self._panelpx_scroll["usage"] = max(0.0, self._panelpx_scroll["usage"] + delta * self.screen_size.cell_height)
         else:
@@ -1041,6 +1042,7 @@ class Sidebar(Handler):
         ox, oy, cw, ch = rect
         full = (cw, ch) == (cols, height)
         page = kittymux_modal.card_page(rect, full)
+        self._usage_page = page
         scroll = max(0, min(scroll, max(0, len(lines) - page)))
         self._card = (ox, oy, cw, ch, full)
         w(set_cursor_visible(False))                  # a popover has no text cursor (the loop shows it again on exit)
@@ -2435,6 +2437,11 @@ class Sidebar(Handler):
                 self._handle_hot = over
                 self._pointer("ew-resize" if over else "")     # the resize cursor, like a split border
                 self.draw_screen()
+        if getattr(self, "_usage_overlay", False) and mouse_event.buttons in (MouseButton.WHEEL_UP, MouseButton.WHEEL_DOWN):
+            step = -3 if mouse_event.buttons == MouseButton.WHEEL_UP else 3
+            self._usage_scroll = max(0, getattr(self, "_usage_scroll", 0) + step)
+            self.draw_screen()
+            return
         if self._deckpx_on() and not getattr(self, "_drag", False) and mouse_event.buttons in (MouseButton.WHEEL_UP, MouseButton.WHEEL_DOWN):
             cols = self.screen_size.cols
             over = self._can_drag() and deck.in_grab_zone(mouse_event.pixel_x // max(1, self.screen_size.cell_width), cols)

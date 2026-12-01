@@ -201,6 +201,7 @@ fi
 # quitting: kitty resets cairo on its way out and used to abort (core dump) on the fonts the picture still held
 kitty @ --to "$SOCK" action quit >/dev/null 2>&1
 for _ in $(seq 40); do kill -0 "$KPID" 2>/dev/null || break; sleep 0.25; done
+if kill -0 "$KPID" 2>/dev/null; then fail "kitty did not quit within 10s"; fi
 wait "$KPID" 2>/dev/null; rc=$?; KPID=""
 grep -q "cairo-hash\|Assertion" "$T/k.log" && fail "kitty aborted on quit ($(grep -m1 Assertion "$T/k.log"))"
 [ "$rc" -lt 128 ] || fail "kitty died on quit with signal $((rc - 128))"

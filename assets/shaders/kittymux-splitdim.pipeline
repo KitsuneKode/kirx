@@ -4,7 +4,9 @@
 # dim-inactive switch is on (kittymux_layout.gated_conf), before the bar's own pipeline.
 startgroup
     animation_start os-window-focus-in
-    animation_stop  os-window-focus-out   # an explicit stop: without one the group would end after cursor_stop_blinking_after
-    animation_step  0                     # static: redrawn when the screen changes, never on a timer, so nothing runs at rest
+    # an explicit stop: without one the group would end after cursor_stop_blinking_after
+    animation_stop  os-window-focus-out
+    # static: redrawn when the screen changes, never on a timer, so nothing runs at rest
+    animation_step  0
     shaders kittymux-splitdim
 endgroup

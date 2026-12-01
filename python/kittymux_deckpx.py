@@ -324,9 +324,14 @@ class Painter:
         if not os.path.exists(path):
             return False
         s, cr = self.s, self.cr
-        handle = self.resources.get(self.resources.icons, path, lambda: Rsvg.Handle.new_from_file(path))
         try:
-            k, cx, cy = ink_fit(ink_box(path, os.path.getmtime(path)))
+            st = os.stat(path)
+            ver = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            ver = (0, 0)
+        handle = self.resources.get(self.resources.icons, (path, ver), lambda: Rsvg.Handle.new_from_file(path))
+        try:
+            k, cx, cy = ink_fit(ink_box(path, ver))
         except Exception:
             k, cx, cy = 1.0, 0.5, 0.5
         full = size * k

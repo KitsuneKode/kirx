@@ -101,16 +101,18 @@ cat > "$T/guide.txt" <<'EOF'
 
 EOF
 AGENT="echo '· Pondering… (12s · ↓ 1.2k tokens)'; exec -a claude sleep 86400"
+GUIDE_LAUNCH=$(python3 -c 'import shlex, sys; print(shlex.join(["launch", "--title", "guide", "sh", "-c", "cat \"$1\"; exec \"$2\" -l", "_", sys.argv[1], sys.argv[2]]))' "$T/guide.txt" "$SH")
+SH_LAUNCH=$(python3 -c 'import shlex, sys; print(shlex.join(["launch", sys.argv[1], "-l"]))' "$SH")
 cat > "$T/session" <<EOF
 new_tab
 layout splits
 cd $ROOT
-launch --title guide $SH -c 'cat "$T/guide.txt"; exec "$SH" -l'
+$GUIDE_LAUNCH
 focus
 launch --location=vsplit --title agent bash -c "$AGENT"
 new_tab
 cd $ROOT
-launch $SH -l
+$SH_LAUNCH
 focus_tab 0
 EOF
 
@@ -123,20 +125,28 @@ python3 -c "import cairo, gi; gi.require_version('Pango','1.0'); gi.require_vers
   || { [ "$PXBAR" = 1 ] && say "note: python cairo/pango/rsvg are missing: the pixel bar falls back to cells"; }
 
 # your other kitties' window counts, before and after: the trial must not change them
-others() { for s in /tmp/mykitty-* "$REAL_RT"/mykitty*; do [ -S "$s" ] && kitty @ --to "unix:$s" ls 2>/dev/null \
-  | python3 -c 'import sys,json
+others() {
+  for s in /tmp/mykitty-* "$REAL_RT"/mykitty*; do
+    if [ -S "$s" ]; then
+      kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json
 try: print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))
-except Exception: print("?")' 2>/dev/null; done | tr '\n' ' '; }
+except Exception: print("?")' 2>/dev/null || true
+    fi
+  done | tr '\n' ' '
+}
 BEFORE=$(others)
 
 # KITTYMUX_DENSITY is unset: it would outrank the state file, and `kittymux density compact` inside the trial must work
+rc=0
 env -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTY_PUBLIC_KEY -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID -u KITTYMUX_DENSITY \
   KITTY_CONFIG_DIRECTORY="$T/cfg" KITTY_CACHE_DIRECTORY="$T/cache" KITTYMUX_STATE="$T/state" XDG_RUNTIME_DIR="$T/run" KITTYMUX_SOCKET_DIRS="$T/run" \
   KITTYMUX_HOME="$ROOT" PATH="$ROOT/bin:$PATH" \
-  kitty --class kittymux-trial --session "$T/session" > "$T/kitty.log" 2>&1 || true
+  kitty --class kittymux-trial --session "$T/session" > "$T/kitty.log" 2>&1 || rc=$?
 
 AFTER=$(others)
 if [ "$BEFORE" = "$AFTER" ]; then say "your other kitties: untouched (${BEFORE:-none running})"
 else say "WARNING: another kitty's window count changed while the trial ran (before: $BEFORE after: $AFTER) — closed a window yourself?"; fi
 grep -iE "error|failed|traceback" "$T/kitty.log" 2>/dev/null | head -5 | sed 's/^/  kitty: /' || true
+[ "$rc" -ne 0 ] && [ -s "$T/kitty.log" ] && { say "kitty exited $rc — log tail:"; tail -20 "$T/kitty.log" | sed 's/^/    /'; } || true
 [ -s "$T/state/tab_bar-error.log" ] && { say "the bar logged errors:"; tail -5 "$T/state/tab_bar-error.log" | sed 's/^/    /'; } || true
+exit "$rc"
