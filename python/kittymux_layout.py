@@ -97,6 +97,41 @@ PXBAR_COMPACT_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux
 # split focus (the dim switch): siblings step back, the pane you are in gets a rim on its shared edges; only while the OS window has
 # focus, never with one pane. Replaces kitty's `inactive_text_alpha`, which also fades a lone pane and every pane of an unfocused window.
 SPLITDIM_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-splitdim.pipeline")
+PANEFOCUS_SLANG = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-panefocus.slang")
+
+
+def panefocus_pipeline_text(rgb: int) -> str:
+    """Rex's active-pane outline in this highlight colour (gamma-encoded 0..1 floats, as the shader blends in that space)."""
+    r, g, b = ((rgb >> 16) & 255) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255
+    return ("# kittymux panefocus, written by the geninclude with your highlight colour (active_border_color)\n"
+            "startgroup\n    animation_step 0\n"
+            f"    var float HL_R = {r:.4f}\n    var float HL_G = {g:.4f}\n    var float HL_B = {b:.4f}\n"
+            "    shaders kittymux-panefocus\nendgroup\n")
+
+
+def panefocus_pipeline(sdir: str, rgb: int) -> str | None:
+    """Write the pipeline into `sdir`/shaders beside a link to the shipped slang (kitty finds a pipeline's shaders next to it);
+    rewritten only when the text changes. None on any I/O failure: the panes then keep kitty's own square border."""
+    try:
+        dest = os.path.join(sdir, "shaders")
+        os.makedirs(dest, mode=0o700, exist_ok=True)
+        link = os.path.join(dest, "kittymux-panefocus.slang")
+        if not (os.path.islink(link) and os.path.realpath(link) == os.path.realpath(PANEFOCUS_SLANG)):
+            if os.path.lexists(link):
+                os.unlink(link)
+            os.symlink(PANEFOCUS_SLANG, link)
+        path, text = os.path.join(dest, "kittymux-panefocus.pipeline"), panefocus_pipeline_text(rgb)
+        try:
+            old = open(path, encoding="utf-8").read()
+        except OSError:
+            old = None
+        if old != text:
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(path + ".tmp", path)
+        return path
+    except OSError:
+        return None
 
 DENSITIES = ("comfortable", "compact")
 DENSITY_DEFAULT = "comfortable"
@@ -275,6 +310,34 @@ PADDING_OWN_FLAG = "pane-padding-mine"
 # Rex's "cursor shaders": when the cursor jumps (a new prompt, a split, an editor's motion) a short trail follows it. kitty
 # 0.37 draws it natively; only jumps of 3+ cells trail, and it settles in about 0.1–0.35 s, so typing never smears.
 CURSOR_TRAIL_MIN = (0, 37, 0)
+
+# Rex's pane headers: a row above a pane with its mark and name ("Hide Pane Headers", "Always Show Pane Headers"). kitty draws
+# them as window title bars (kittymux_panetitle fills them); dragging one moves the pane. In card mode they show once a tab is
+# split, unless the state file says otherwise. Values: always | splits | never.
+HEADER_MODES = ("always", "splits", "never")
+HEADER_FILE = "pane-headers"
+HEADER_MIN_WINDOWS = {"always": 1, "splits": 2, "never": 0}
+
+
+def header_mode(sdir: str) -> str:
+    try:
+        with open(os.path.join(sdir, HEADER_FILE), encoding="utf-8") as f:
+            v = f.read().strip()
+        return v if v in HEADER_MODES else "splits"
+    except OSError:
+        return "splits"
+
+
+def set_header_mode(mode: str, sdir: str) -> str:
+    """Save a mode (`cycle` takes the next one); returns the mode now in force."""
+    if mode == "cycle":
+        mode = HEADER_MODES[(HEADER_MODES.index(header_mode(sdir)) + 1) % len(HEADER_MODES)]
+    if mode not in HEADER_MODES:
+        raise ValueError(mode)
+    os.makedirs(sdir, mode=0o700, exist_ok=True)
+    with open(os.path.join(sdir, HEADER_FILE), "w", encoding="utf-8") as f:
+        f.write(mode + "\n")
+    return mode
 CURSOR_TRAIL_CONF = ("cursor_trail 3", "cursor_trail_decay 0.1 0.35", "cursor_trail_start_threshold 3")
 _MAX_CONF_BYTES = 262_144                     # 256 KiB cap: never do unbounded reads on kitty's main thread
 _MAX_GLOB_MATCHES = 64                        # a globinclude naming more files than this is not read (padding unknown)
@@ -461,7 +524,7 @@ def conf_value(text: str | None, key: str) -> str:
     return out
 
 
-def card_spacing_conf(background: str = "") -> list[str]:
+def card_spacing_conf(background: str = "", foreground: str = "") -> list[str]:
     """kitty lines for a terminal drawn as a card: the gap around the card is window margin (no program can take it away), the
     space inside it is the card's own compact padding, the same for a lone window as for splits. A margin makes kitty draw every
     window's border (draw_minimal_borders gives way to it): the active one stays, the highlight on the pane you are in (Rex:
@@ -470,7 +533,19 @@ def card_spacing_conf(background: str = "") -> list[str]:
            "window_padding_width " + _pts(CARD_PADDING_PT), "single_window_padding_width -1"]
     if re.fullmatch(r"#[0-9a-fA-F]{6}", background or ""):
         out.append("inactive_border_color " + background)
+        # Rex's pane header carries the pane's own background; its text is bright on the pane you are in, quieter elsewhere
+        fg = foreground if re.fullmatch(r"#[0-9a-fA-F]{6}", foreground or "") else "#c0c0c0"
+        quiet = _mix(fg, background, 0.55)
+        out += ["window_title_bar_align left",
+                "window_title_bar_active_background " + background, "window_title_bar_inactive_background " + background,
+                "window_title_bar_active_foreground " + fg, "window_title_bar_inactive_foreground " + quiet]
     return out
+
+
+def _mix(a: str, b: str, w: float) -> str:
+    """`a` over `b` at weight `w`, as #rrggbb."""
+    x, y = int(a[1:], 16), int(b[1:], 16)
+    return "#" + "".join(f"{round(((x >> s) & 255) * w + ((y >> s) & 255) * (1 - w)):02x}" for s in (16, 8, 0))
 
 
 def pxbar_padding_conf(existing: tuple[float, float, float, float] | None = None,
@@ -516,15 +591,24 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
     if version >= DIM_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, DIM_FLAG)) and os.path.exists(SPLITDIM_PIPELINE):
         shaders.append(SPLITDIM_PIPELINE)             # first: the bar's card shader then sees the panes as they will look
     if version >= CARDS_SHADER_MIN and slangc and _pxbar_on(sdir) and os.path.exists(PXBAR_PIPELINE):
+        if resolved == "comfortable":                       # Rex's rounded highlight on the pane you are in (kitty's square one goes)
+            text, _complete = _read_conf_state()
+            hl = conf_value(text, "active_border_color")
+            focus = panefocus_pipeline(sdir, int(hl[1:], 16)) if re.fullmatch(r"#[0-9a-fA-F]{6}", hl) else panefocus_pipeline(sdir, 0x6194FF)
+            if focus:
+                shaders.append(focus)
+                lines.append("active_border_color none")
         shaders.append(_pxbar_pipeline(sdir, resolved))    # the pixel tab bar draws its own cards in comfortable density
         pxbar_shader = (resolved == "comfortable")         # compact density uses a 1px hairline divider, no inset card padding floor
     elif version >= CARDS_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, CARDS_FLAG)) and os.path.exists(CARDS_PIPELINE):
         shaders.append(cards_pipeline(sdir))
     if shaders:
         lines.append("custom_shaders " + " ".join(shaders))
+    if pxbar_shader and version >= PANE_TITLE_MIN:
+        lines.append(f"window_title_bar_min_windows {HEADER_MIN_WINDOWS[header_mode(sdir)]}")
     if pxbar_shader and not os.path.exists(os.path.join(sdir, PADDING_OWN_FLAG)):
         text, _complete = _read_conf_state()
-        lines.extend(card_spacing_conf(conf_value(text, "background")))
+        lines.extend(card_spacing_conf(conf_value(text, "background"), conf_value(text, "foreground")))
     elif pxbar_shader:
         lines.append("window_margin_width " + _pts(CARD_MARGIN_PT))
         for pad_line in pxbar_padding_conf(existing_padding, existing_single_padding).splitlines():

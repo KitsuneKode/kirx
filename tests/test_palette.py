@@ -241,11 +241,12 @@ class ValidateTests(unittest.TestCase):
         self.assertNotIn("ack", P.validate_action({"op": "jump", "pid": 1, "w": 2, "ack": "no spaces; allowed"}))
 
     def test_every_fixed_action_has_a_kittymux_argv_that_is_a_known_verb(self):
-        verbs = {"join", "peek", "panel", "pane-controls", "notify", "sessions", "settings", "dim", "density"}
+        verbs = {"join", "peek", "panel", "pane-controls", "notify", "sessions", "settings", "dim", "density", "headers"}
         # the look switches (Rex keeps every setting in its palette) may only flip a switch, never turn on one with a risk
         self.assertEqual(P.ACTIONS["trail"][2], ["settings", "toggle", "trail"])
         self.assertEqual(P.ACTIONS["splitfocus"][2], ["dim", "toggle"])
         self.assertEqual(P.ACTIONS["density"][2], ["density", "toggle"])
+        self.assertEqual(P.ACTIONS["headers"][2], ["headers", "cycle"])
         for key, (_title, _hint, argv) in P.ACTIONS.items():
             self.assertIn(argv[0], verbs, key)
             self.assertTrue(all(isinstance(a, str) and not a.startswith("-") or a == "--waiting" for a in argv), key)

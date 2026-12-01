@@ -576,6 +576,27 @@ class PxbarPaddingTests(unittest.TestCase):
         m = L.CARD_MARGIN_PT
         self.assertGreaterEqual(min(m[:3]) * 4 / 3, 5 * 1.5)      # pt -> px at 96 dpi covers CARD_M at the largest picture scale
 
+    def test_pane_headers_follow_the_mode_and_cycle(self):
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "pxbar-on"), "w").close()
+        self.assertEqual(L.header_mode(d), "splits")
+        for mode, n in (("always", 1), ("never", 0), ("splits", 2)):
+            L.set_header_mode(mode, d)
+            self.assertIn(f"window_title_bar_min_windows {n}", L.gated_conf((0, 50, 0), d, slangc=True))
+        self.assertEqual(L.set_header_mode("cycle", d), "never")
+        self.assertEqual(L.set_header_mode("cycle", d), "always")
+        with self.assertRaises(ValueError):
+            L.set_header_mode("sometimes", d)
+        self.assertNotIn("window_title_bar_min_windows", L.gated_conf((0, 49, 1), d, slangc=True))
+
+    def test_the_outline_pipeline_carries_the_highlight_colour(self):
+        text = L.panefocus_pipeline_text(0x9AD98A)
+        self.assertIn("var float HL_R = 0.6039", text)
+        self.assertIn("shaders kittymux-panefocus", text)
+        d = tempfile.mkdtemp()
+        path = L.panefocus_pipeline(d, 0x9AD98A)
+        self.assertTrue(os.path.islink(os.path.join(os.path.dirname(path), "kittymux-panefocus.slang")))
+
     def test_the_cursor_trail_is_opt_in_and_needs_kitty_0_37(self):
         d = tempfile.mkdtemp()
         self.assertNotIn("cursor_trail", L.gated_conf((0, 50, 0), d))
@@ -589,7 +610,11 @@ class PxbarPaddingTests(unittest.TestCase):
     def test_inactive_borders_take_the_background_and_the_last_line_wins(self):
         self.assertEqual(L.conf_value("background #000000\n# background #ffffff\nforeground #fff\nbackground   #16131f\n", "background"), "#16131f")
         self.assertEqual(L.conf_value("", "background"), "")
-        self.assertIn("inactive_border_color #16131f", L.card_spacing_conf("#16131f"))
+        conf = L.card_spacing_conf("#16131f", "#ece4d9")
+        self.assertIn("inactive_border_color #16131f", conf)
+        self.assertIn("window_title_bar_active_background #16131f", conf)       # Rex: the header is the pane's own background
+        self.assertIn("window_title_bar_active_foreground #ece4d9", conf)
+        self.assertIn("window_title_bar_inactive_foreground " + L._mix("#ece4d9", "#16131f", 0.55), conf)
         self.assertFalse(any(x.startswith("inactive_border_color") for x in L.card_spacing_conf("none")))
 
     def test_your_own_padding_can_stay_and_is_only_lifted(self):
@@ -613,7 +638,9 @@ class PxbarPaddingTests(unittest.TestCase):
         self.assertNotIn(L.PXBAR_CARD_PIPELINE, rail)
         open(os.path.join(d, "pxcard-on"), "w").close()
         card = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
-        self.assertIn("custom_shaders " + L.PXBAR_CARD_PIPELINE, card)
+        self.assertIn(" " + L.PXBAR_CARD_PIPELINE, [x for x in card.splitlines() if x.startswith("custom_shaders ")][0] + " ")
+        self.assertIn("kittymux-panefocus.pipeline", card)                # Rex's outline on the pane you are in
+        self.assertIn("active_border_color none", card)
         self.assertIn("window_margin_width", card)
         self.assertTrue(os.path.exists(L.PXBAR_CARD_PIPELINE))
         os.unlink(os.path.join(d, "pxbar-on"))

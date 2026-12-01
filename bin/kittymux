@@ -47,7 +47,8 @@
   kittymux keys        chords your own kitty config and kittymux both define (kittymux's wins: it loads later): keys [conflicts]
   kittymux dim         split focus: the panes you are not in step back (kitty ≥ 0.49.2): dim [on|off|toggle|show]
   kittymux cards       the vertical bar's cards in pixels (kitty ≥ 0.49.0): cards [on|off|toggle|show] | cards glass [on|off|toggle|show]
-  kittymux density     sidebar and terminal chrome density: density [comfortable|compact|show]
+  kittymux density     sidebar and terminal chrome density: density [comfortable|compact|toggle|show]
+  kittymux headers     pane headers with the card: headers [always|splits|never|cycle|show]
   kittymux screenshot  PNG of this kitty window (kitty's own renderer): screenshot [--tab|--window] [FILE]
   kittymux upgrade     after a git pull: refresh links, reload every running kitty twice, run doctor
   kittymux uninstall   show what install.sh added (dry run); --yes removes it, --purge also deletes the state dir
@@ -3152,6 +3153,22 @@ def cards(argv: list[str]) -> int:
     return rc
 
 
+def headers_cmd(argv: list[str]) -> int:
+    """`headers [always|splits|never|cycle|show]`: pane headers (kitty's title bars, filled by kittymux_panetitle) with the card."""
+    cmd = (argv[0] if argv else "show").strip().lower()
+    sdir = kittymux_layout.state_dir()
+    if cmd == "show" and len(argv) <= 1:
+        print(f"pane headers: {kittymux_layout.header_mode(sdir)}")
+        return 0
+    if len(argv) != 1 or cmd not in kittymux_layout.HEADER_MODES + ("cycle",):
+        print("usage: kittymux headers [always|splits|never|cycle|show]", file=sys.stderr)
+        return 2
+    mode = kittymux_layout.set_header_mode(cmd, sdir)
+    print(f"{OK} pane headers: {mode}")
+    print(c("2", f"  {_reloaded(_nudge_bars())}"))
+    return 0
+
+
 def density_cmd(argv: list[str]) -> int:
     """`density [comfortable|compact|toggle|show]`: set or show UI density (`comfortable` or `compact`)."""
     cmd = (argv[0] if argv else "show").strip().lower()
@@ -3743,6 +3760,8 @@ def _dispatch(argv: list[str]) -> int:
         return cards(argv[1:])
     if cmd == "density":
         return density_cmd(argv[1:])
+    if cmd == "headers":
+        return headers_cmd(argv[1:])
     if cmd == "explain":
         return explain(argv[1:])
     if cmd == "inbox":

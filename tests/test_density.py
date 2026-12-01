@@ -74,7 +74,9 @@ class GatedConfDensityTests(unittest.TestCase):
                 comf = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
                 # kitty's inactive_text_alpha fades a pane alone in its tab and every pane of an unfocused window: never emitted
                 self.assertNotIn("inactive_text_alpha", comf)
-                self.assertIn("custom_shaders " + L.PXBAR_PIPELINE, comf)
+                shader_line = [x for x in comf.splitlines() if x.startswith("custom_shaders ")][0]
+                self.assertTrue(shader_line.endswith(" " + L.PXBAR_PIPELINE), shader_line)
+                self.assertIn("window_title_bar_min_windows 2", comf)          # pane headers once a tab is split
                 self.assertIn("window_padding_width 3 8 3 8", comf)          # the card: compact padding inside, margin outside
                 self.assertIn("window_margin_width 6 6 6 0", comf)
 

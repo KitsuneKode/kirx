@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Panes look like Rex's.** With the terminal card, the pane you are in gets a thin rounded outline in your highlight colour (`active_border_color`, Rex's blue when you have none) and its corners are rounded off, instead of kitty's square border; the other panes sit apart as cards. Pane headers (`kittymux headers`, or the palette) show each pane's mark and name in its own background, its state on the right, once a tab is split; the folder line goes, since the sidebar already says where the tab is.
+
 - **The palette looks like Rex's.** A narrow panel; the letters you typed are lit in the title; the picked row is filled with the accent; shortcuts read as glyphs (`⌃⌥⇧J`); actions are plain text rows (no tiles); a ⊗ clears the search; the hints sit at the bottom right. It also lists three looks, as Rex lists its settings: the cursor trail, fading inactive panes, and comfortable/compact.
 
 - **The terminal card keeps its own spacing.** The gap around the card is kitty's window margin (no program can take it away: an nvim plugin that set its padding to 0 slid its first row under the card's edge), the padding inside it is compact (3 pt down, 8 pt across; a 25 pt theme padding inside the card read as dead space), and only the pane you are in keeps a border (the others take your background's colour). `pane-padding-mine` in the state folder keeps your own padding.

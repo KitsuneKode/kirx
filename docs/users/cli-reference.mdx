@@ -356,6 +356,14 @@ Choose between `comfortable` (the default: comfortable spacing, and the rounded 
 kittymux density [comfortable|compact|toggle|show]
 ```
 
+## `kittymux headers`
+
+Pane headers, as Rex draws them, with the terminal card (pixel bar, comfortable): a row above a pane with its mark and name, and its state on the right; it is the pane's own background, bright on the pane you are in. `splits` (the default) shows them once a tab has two panes, `always` on every pane, `never` hides them; `cycle` takes the next one (the palette's "Pane headers" action). Dragging a header moves the pane, as kitty does.
+
+```sh
+kittymux headers [always|splits|never|cycle|show]
+```
+
 ## `kittymux screenshot`
 
 A PNG of this kitty window, rendered by kitty.

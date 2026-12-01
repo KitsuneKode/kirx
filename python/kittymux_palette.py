@@ -37,6 +37,7 @@ ACTIONS = {
     "trail": ("Turn the cursor trail on or off", "", ["settings", "toggle", "trail"]),
     "splitfocus": ("Fade inactive panes on or off", "", ["dim", "toggle"]),
     "density": ("Switch between comfortable and compact", "", ["density", "toggle"]),
+    "headers": ("Pane headers: always, with several panes, or hidden", "", ["headers", "cycle"]),
 }
 
 _ID = re.compile(r"[0-9a-fA-F-]{1,64}")
