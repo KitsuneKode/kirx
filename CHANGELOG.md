@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Rex terminal panes.** `kittymux rex attach` connects this pane to a running Rex terminal block. `kittymux rex open` opens it in a new tab or split. Closing or detaching the pane leaves the block running on the server.
+
 - **Rex sessions and server settings.** The palette and pixel sidebar list sessions from a running Rex server and its reachable hosts, with live OSC 7501 activity. Use bare digits to open a numbered session from the palette, or type a new name to create one. The Settings card shows server state, uptime, Tailscale sign-in and the connected client count, with controls to start, sign in or confirm a stop.
 
 - **`kittymux settings preset rex`**: the look in the screenshots in one command: the pixel bar and panels, the terminal card beside the rail, the cursor trail, and split focus when `shader-slang` is installed.

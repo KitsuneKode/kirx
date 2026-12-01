@@ -149,6 +149,7 @@ OS window ──┬── session: work      (visible — bar shows these tabs o
 | `ctrl+alt+v` | **pick**: what needs you (longest-waiting first), every running agent, conversations you closed, a new agent — one searchable list (`kittymux pick --menu rofi` from your window manager) |
 | `ctrl+alt+shift+o` then `c` `x` `d` `u` `o` `a` `g` | **spawn** claude · codex · devin · cursor · opencode · agy · grok in a new tab (`shift` + letter: split right) in the current directory |
 | `ctrl+alt+shift+u` | reopen the agent conversation you closed last (it asks before resuming) |
+| Ctrl+backslash twice | detach from a Rex terminal inside `kittymux rex attach` |
 | `ctrl+alt+enter` · `ctrl+shift+enter` | split below · split to the right |
 | `ctrl+alt+space` | cycle layout — splits ↔ stack |
 | `ctrl+alt+d` / `+shift` | pane → new tab / chooser · `ctrl+alt+shift+c` shows/hides pane title bars (the drag handles) |
@@ -184,6 +185,13 @@ When tmux is focused, only the keys tmux actually binds pass through
 On Hyprland's scrolling layout the `ctrl+alt+` layer is WM-owned — kittymux
 uses `ctrl+alt+g` (not `+a`), `shift+alt+arrows`, `ctrl+alt+0`, `ctrl+alt+q` so
 nothing gets silently swallowed.
+
+## Attach a Rex terminal
+
+With a Rex server already running, use `kittymux rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
+Use `kittymux rex open work --split` to keep your shell and open the block beside it.
+You can also use a block ID or pass `-S` to select a server. Closing the pane leaves the block running.
+See the [Rex CLI reference](docs/users/cli-reference.mdx#kittymux-rex).
 
 ## Spawn, pick, reopen, mute
 

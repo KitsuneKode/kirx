@@ -81,6 +81,10 @@ features:
     label: Panes by number, swap and move
     status: shipped
     description: Number every pane, focus or swap by digit, turn a pane into a tab, drag title bars.
+  - id: rex-attach
+    label: Rex terminal attachment
+    status: beta
+    description: Open a running Rex terminal block in a Kitty pane. Local Unix attachment is tested with Rex control API revision 30.
   - id: agent-status
     label: Agent status
     status: shipped

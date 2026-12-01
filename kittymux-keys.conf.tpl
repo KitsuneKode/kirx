@@ -4,6 +4,8 @@
 # Panel-local Inbox keys (handled by sidebar-kit, no global binding):
 # d/Space expand, Page Up/Down scroll, Enter jump, x dismiss, z undo.
 
+# Rex attach handles Ctrl+backslash twice inside its client. Leave the chord unmapped so the client receives it.
+
 # ============================================
 # TMUX PASSTHROUGH — tmux owns ONLY keys it binds with `bind -n`.
 # Anything else passed through becomes a dead key inside tmux.

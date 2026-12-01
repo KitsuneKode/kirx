@@ -96,6 +96,22 @@ kittymux spawn claude,codex,devin [--tab|--hsplit|--vsplit] [--cwd DIR]
 kittymux spawn c x d u o a g
 ```
 
+## `kittymux rex`
+
+Attach a Kitty pane to a terminal on a running Rex server. The same commands are available as `kirx rex` through `bin/kirx` in the checkout. This is a beta feature for Rex control API revision 30, tested locally with Rex snapshot 2809.
+
+```bash
+kittymux rex attach work
+kittymux rex open work --split
+kittymux rex open work --tab -S unix:///path/to/rex.sock
+```
+
+Use a session name or ID to attach to its focused terminal, or pass a terminal block name or ID. If a name is ambiguous, use the full ID. `open` defaults to a new tab and uses the Kitty instance you ran it from. `--split` opens a pane in your current tab and works with Kitty's splits layout.
+
+By default the client uses `REX_SERVER` or the local Rex socket at `$XDG_RUNTIME_DIR/rex`. Use `-S` to select a Unix socket or a TCP `host:port`. TCP carries terminal input and output over plain HTTP WebSockets. Use it on a trusted connection, such as a loopback port forwarded over SSH. Start or configure the server separately.
+
+Press Ctrl+backslash twice to detach. Closing the Kitty pane also leaves the block running on the Rex server. After a connection drop, the client tries to resume the same stream while Rex retains it, then opens a fresh stream if needed. If the terminal program exits, press any key to close the attachment.
+
 ## `kittymux pick`
 
 One searchable list: what needs you, every running agent, conversations you closed and a new agent.

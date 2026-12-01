@@ -24,6 +24,8 @@
                          fanout "fix the login bug" claude,codex,devin [--name N] [--base REF]    fanout list | compare NAME | clean NAME [--yes] [--force]
   kittymux changes     what the agent in a window changed since its run started: `7 files +142 −30` + the biggest files (never writes into your repo):
                          changes [--window ID] [--files] [--diff] [--json] [--all]     (also shown on a finished tab and in `pick`)
+  kittymux rex         attach to a running Rex terminal in this pane or open it in this kitty:
+                         rex attach SESSION_OR_BLOCK [-S SERVER] | rex open SESSION_OR_BLOCK [--split|--tab] [-S SERVER]
   kittymux reopen      bring back the most recently closed agent conversation in a new tab (it asks before resuming)
   kittymux notify      quiet the popups and bells (everything still lands in the inbox): notify status | mute [1h] | unmute | off | on | done off|on
   kittymux snooze      no popups for ONE agent window for a while: snooze [1h] [--window ID] [--clear]
@@ -3795,6 +3797,35 @@ def tabs_cmd(argv: list[str]) -> int:
     return 0
 
 
+def rex_cmd(argv: list[str]) -> int:
+    import kittymux_rexattach
+
+    args = kittymux_rexattach.parse_args(argv)
+    if args.action == "attach":
+        try:
+            kittymux_rexattach.attach(args.endpoint, args.target)
+        except (OSError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux rex attach: {err}", file=sys.stderr)
+            return 1
+        return 0
+
+    sock = _own_kitty_socket()
+    pane = os.environ.get("KITTY_WINDOW_ID", "")
+    if not sock or not pane.isascii() or not pane.isdecimal():
+        print("kittymux rex open: run it from a Kitty pane with allow_remote_control socket-only "
+              "and listen_on unix:${XDG_RUNTIME_DIR}/mykitty", file=sys.stderr)
+        return 1
+    scope = ["--type=window", "--location=vsplit"] if args.split else ["--type=tab", "--tab-title=Rex"]
+    rc, window_id = _run(["kitty", "@", "--to", sock, "launch", *scope, "--match", f"window_id:{pane}",
+                          "--source-window", f"id:{pane}", "--title=Rex", "--", sys.executable,
+                          os.path.realpath(__file__), "rex", "attach", "-S", args.server, "--", args.target], 6)
+    if rc:
+        print("kittymux rex open: could not launch in the current kitty pane", file=sys.stderr)
+    elif window_id:
+        print(window_id.strip())
+    return rc
+
+
 def _dispatch(argv: list[str]) -> int:
     cmd = argv[0] if argv else "help"
     if cmd == "uninstall":
@@ -3831,6 +3862,8 @@ def _dispatch(argv: list[str]) -> int:
         return spawn(argv[1:])
     if cmd == "pick":
         return pick(argv[1:])
+    if cmd == "rex":
+        return rex_cmd(argv[1:])
     if cmd == "reopen":
         return reopen(argv[1:])
     if cmd == "notify":
