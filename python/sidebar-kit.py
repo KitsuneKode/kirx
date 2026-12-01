@@ -2088,7 +2088,7 @@ class Sidebar(Handler):
             return False
         snap = self.snap
         model = adapt.to_model(snap, self.sel, self._hover_pane, self._px_host(), snap.current_session or self._px_host(),
-                               project_of=self._collector.project_cached)
+                               project_of=self._collector.project_cached, rex_sessions=self._rex_local_sessions())
         self._px_model = model
         items = deckpx.body_items(model)
         keys = [(k, label) for k, label, _t in self._AGENT_KEYS]
@@ -2228,6 +2228,10 @@ class Sidebar(Handler):
             self._clear_pointer_hover()
             self.draw_screen()
             self._jump(row, pane)
+            return
+        rex_sid = adapt.hit_rex_session(model, kind, index)
+        if rex_sid:
+            self._open_rex_workspace(rex_sid)
             return
         row, pane = adapt.hit_target(model, kind, index)
         if row < 0:

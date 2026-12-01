@@ -121,6 +121,7 @@ class Agent:
     meta: str = ""           # quiet facts after the state word: "#123", ":3000"
     panes: int = 1
     muted: bool = False      # `kittymux mute`: a bell-slash, the state word quiet, never "needs you"
+    rex_session: str = ""    # non-empty for Persistent (Rex) workspace rows (row == -1)
 
 
 @dataclass

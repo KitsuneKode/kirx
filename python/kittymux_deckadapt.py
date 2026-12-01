@@ -66,12 +66,16 @@ def facts(row) -> str:
     ports = [int(p) for p in (getattr(row, "ports", ()) or ()) if str(p).isdigit()][:2]
     if ports:
         out.append(" ".join(f":{p}" for p in ports))
+    if getattr(row, "rex_backed", False):
+        out.append("rex")
     return " \u00b7 ".join(out)
 
 
 def first_waiting(model):
     """(row, pane) of the first tab or pane that asks for you, for the header's Needs-you chip; (-1, -1) when none."""
     for agent in model.agents:
+        if agent.row < 0:
+            continue
         if agent.state in ("waiting", "limited") and not agent.muted:
             return agent.row, -1
         for child in agent.children:
@@ -84,7 +88,7 @@ def _space_name(project: str) -> str:
     return "Home" if project == "~" else project
 
 
-def to_model(snap, sel: int, hover, host: str, session: str, project_of=None):
+def to_model(snap, sel: int, hover, host: str, session: str, project_of=None, rex_sessions=()):
     """Machine → Space → Agents. A space is a named session; with none, a repo (`project_of(cwd)`) heads the run of tabs
     that sit in it, in tab order (never re-sorted, so j/k still walk the list top to bottom). Closed splits stay one row:
     hover never opens them."""
@@ -160,6 +164,24 @@ def to_model(snap, sel: int, hover, host: str, session: str, project_of=None):
         elif agent.row == sel and not agent.children:
             agent.selected = agent.active = True
     query = getattr(snap, "query", "") or ""
+    if rex_sessions and not query:
+        attached_sids: set[str] = set()
+        for r in getattr(snap, "rows", ()) or ():
+            sids = getattr(r, "rex_sessions", ()) or ()
+            if sids:
+                attached_sids.update(sids)
+            elif getattr(r, "rex_session", ""):
+                attached_sids.add(r.rex_session)
+        rex_states = [_state(getattr(rs, "state", "")) for rs in rex_sessions]
+        rex_space = dp.Space("Persistent (Rex)", state=_loudest(rex_states), counts=dp.state_counts(rex_states))
+        spaces.append(rex_space)
+        for rs in rex_sessions:
+            tag = "open" if rs.id in attached_sids else "attach"
+            counts = getattr(rs, "counts", "") or ""
+            meta = f"{counts} \u00b7 {tag}" if counts else tag
+            agents.append(dp.Agent(
+                rs.label or "Rex", "shell", 0, rex_space.name,
+                state=_state(getattr(rs, "state", "")), meta=meta, row=-1, rex_session=rs.id))
     empty = empty_hint = ""
     if not agents:
         if query:
@@ -167,6 +189,13 @@ def to_model(snap, sel: int, hover, host: str, session: str, project_of=None):
         else:
             empty, empty_hint = "No tabs yet", "open a tab and it shows up here"
     return dp.Model(session or "kitty", host or "this machine", spaces, agents, empty, empty_hint)
+
+
+def hit_rex_session(model, kind: str, index: int) -> str:
+    """Rex session ID when a pixel hit lands on a Persistent (Rex) row, else ''."""
+    if kind == "agent" and 0 <= index < len(model.agents):
+        return getattr(model.agents[index], "rex_session", "") or ""
+    return ""
 
 
 def hit_target(model, kind: str, index: int):

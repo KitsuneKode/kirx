@@ -1129,6 +1129,36 @@ class SidebarTests(unittest.TestCase):
                 self.assertEqual(s.scroll, scrolled)
         s.finalize()
 
+    def test_deckpx_model_and_click_reach_rex_sessions(self):
+        import kittymux_deckadapt as adapt
+        import kittymux_deckpx as dp
+        s1 = "session:0a1b2c3d-0000-4000-8000-000000000001"
+        s2 = "session:0a1b2c3d-0000-4000-8000-000000000002"
+        rows = [self.m.deck.RowData(tab_id=1, win_id=10, title="main", current=True, rex_backed=True, rex_session=s1, rex_sessions=(s1,))]
+        snap = self.m.Snapshot(rows, "")
+        rex_sessions = (
+            self.m.kittymux_rex.Session(s1, "calm-otter", 1, 2, "working"),
+            self.m.kittymux_rex.Session(s2, "brave-fox", 2, 3, ""),
+        )
+        model = adapt.to_model(snap, 0, (-1, -1), "host", "host", rex_sessions=rex_sessions)
+        self.assertTrue(any(sp.name == "Persistent (Rex)" for sp in model.spaces))
+        rex_agents = [a for a in model.agents if a.rex_session]
+        self.assertEqual([a.rex_session for a in rex_agents], [s1, s2])
+        self.assertIn("open", rex_agents[0].meta)
+        self.assertIn("attach", rex_agents[1].meta)
+        self.assertIn("rex", model.agents[0].meta)
+        self.assertGreater(dp.content_height(model), 0)
+
+        s = self.sidebar()
+        s._px_model = model
+        rex_idx = next(i for i, a in enumerate(model.agents) if a.rex_session == s2)
+        with patch.object(s, "_px_hit", return_value=("agent", rex_idx)), \
+             patch.object(s, "_pxmods", return_value=(dp, adapt, None)), \
+             patch.object(s, "_open_rex_workspace") as open_ws:
+            s._px_click(types.SimpleNamespace(cell_x=5, cell_y=5, pixel_x=10, pixel_y=10))
+            open_ws.assert_called_once_with(s2)
+        s.finalize()
+
 
 if __name__ == "__main__":
     unittest.main()
