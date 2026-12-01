@@ -341,6 +341,19 @@ class SessionTests(unittest.TestCase):
         self.assertEqual(items[1]["action"], {"op": "session", "name": "quiet-harbor"})
         self.assertEqual(items[2]["action"], {"op": "run", "id": "newsession"})
 
+    def test_the_current_session_is_the_one_of_your_window_even_in_a_mixed_tab(self):
+        ls = [{"tabs": [{"windows": [{"id": 5, "session_name": "b-work"}, {"id": 6, "session_name": "a-moved"}]}]}]
+        got = P.sessions_from_ls(ls, 5)
+        self.assertEqual([x["name"] for x in got if x["current"]], ["b-work"])     # not the alphabetically first one
+
+    def test_an_unnamed_workspace_is_listed_as_the_current_one(self):
+        ls = [{"tabs": [{"windows": [{"id": 5}]}, {"windows": [{"id": 6, "session_name": "calm-canyon"}]}]}]
+        got = P.sessions_from_ls(ls, 5)
+        self.assertEqual(got[0], {"name": "", "tabs": 0, "current": True})
+        items = [it for it in P.build([], [], got) if it["group"] == "Sessions"]
+        self.assertEqual([it["title"] for it in items], ["This workspace", "calm-canyon", "New session"])
+        self.assertFalse(items[0]["action"])                                     # shown, not something to switch to
+
     def test_a_session_action_is_validated(self):
         self.assertEqual(P.validate_action({"op": "session", "name": "quiet-harbor"}), {"op": "session", "name": "quiet-harbor"})
         for bad in ("", "../etc", "x" * 80, "a;rm -rf /", "-flag"):

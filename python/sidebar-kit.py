@@ -1295,6 +1295,9 @@ class Sidebar(Handler):
         v = kittymux_settingsview.view(rows_, self._settings_sel, width, self.kit, asking=self._settings_asking, notice=self._settings_notice)
         self._settings_sel = v.sel
         page, top = max(1, height - 3), self._settings_scroll
+        if card:                                            # the card shows fewer rows than the window: follow the pick with ITS page
+            rect = kittymux_modal.card_rect(cols, height, len(v.lines))
+            page = kittymux_modal.card_page(rect, (rect[2], rect[3]) == (cols, height))
         picked = next(((y0, y1) for y0, y1, i in v.rows if i == v.ids[v.sel]), None)
         if picked:                                                         # keep the picked row (and what it opened) on screen
             y0, y1 = picked

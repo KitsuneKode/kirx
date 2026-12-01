@@ -1536,8 +1536,19 @@ def sessions_start(argv: list[str]) -> int:
     sdir = _sessions_dir()
     taken = {f[:-len(".kitty-session")] for f in (os.listdir(sdir) if os.path.isdir(sdir) else [])}
     name = argv[0] if argv else kittymux_names.session_name(taken)
-    rc = sessions_new([name, "--template", "plain"])
-    return rc if rc else sessions_restore([name])
+    if not TEMPLATE_NAME.match(name):
+        print("usage: kittymux sessions start [NAME]   (NAME: letters, digits, . _ -)", file=sys.stderr)
+        return 2
+    path = os.path.join(sdir, name + ".kitty-session")
+    if os.path.exists(path):
+        print(f"kittymux sessions: {path} exists", file=sys.stderr)
+        return 1
+    os.makedirs(sdir, mode=0o700, exist_ok=True)
+    shell = os.environ.get("SHELL") or "/bin/sh"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:            # the first tab carries the session's name: you see `calm-canyon`
+        f.write(f"# kittymux session {name} (kittymux sessions start)\nnew_tab {name}\ncd {os.getcwd()}\nlaunch {shell}\n")
+    return sessions_restore([name])
 
 
 def sessions_new(argv: list[str]) -> int:

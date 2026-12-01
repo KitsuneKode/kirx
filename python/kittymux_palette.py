@@ -107,6 +107,9 @@ def from_sessions(sessions) -> list:
     out = []
     for s in sessions if isinstance(sessions, list) else []:
         name = _text(s.get("name") if isinstance(s, dict) else "", 64)
+        if not name and isinstance(s, dict) and s.get("current"):
+            out.append(_item("Sessions", "This workspace", "current · no session name", ("●", "accent"), "", "", None))
+            continue
         if not name or not _SESSION.fullmatch(name):
             continue
         n = s.get("tabs") if isinstance(s.get("tabs"), int) and not isinstance(s.get("tabs"), bool) else 0
@@ -125,9 +128,13 @@ def sessions_from_ls(data, own_window: int) -> list:
             names = {str(w.get("session_name") or "") for w in tab.get("windows", []) if isinstance(w, dict)} - {""}
             for n in names:
                 found[n] = found.get(n, 0) + 1
-            if any(isinstance(w, dict) and w.get("id") == own_window for w in tab.get("windows", [])) and names:
-                current = sorted(names)[0]
-    return [{"name": n, "tabs": c, "current": n == current} for n, c in sorted(found.items())]
+            for w in tab.get("windows", []):
+                if isinstance(w, dict) and w.get("id") == own_window:
+                    current = str(w.get("session_name") or "")      # the session of the window you are in, not a guess from its tab
+    out = [{"name": n, "tabs": c, "current": n == current} for n, c in sorted(found.items())]
+    if not current:
+        out.insert(0, {"name": "", "tabs": 0, "current": True})      # tabs outside any named session are a workspace too
+    return out
 
 
 def actions() -> list:
