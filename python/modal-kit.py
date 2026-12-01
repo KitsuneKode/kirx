@@ -25,6 +25,8 @@ _SCRIPTS = {
     "palette": "palette-kit.py",
     "activity": "palette-kit.py",
     "themes": "palette-kit.py",
+    "goto": "palette-kit.py",
+    "forwards": "palette-kit.py",
     "usage": "sidebar-kit.py",
     "settings": "sidebar-kit.py",
 }
@@ -91,5 +93,9 @@ def handle_result(args, answer, target_window_id, boss):
         _launch_overlay(boss, host, plan["origin"], kit, ("--activity",))
     elif kind == "themes":
         _launch_overlay(boss, host, plan["origin"], kit, ("--themes",))
+    elif kind == "goto":
+        _launch_overlay(boss, host, plan["origin"], kit, ("--goto",))
+    elif kind == "forwards":
+        _launch_overlay(boss, host, plan["origin"], kit, ("--forwards",))
     else:
         _launch_overlay(boss, host, plan["origin"], kit, ("--settings",) if kind == "settings" else ("--usage",))

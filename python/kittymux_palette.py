@@ -46,6 +46,8 @@ ACTIONS = {
     "minfloats": ("Minimize floating panes, or bring them back", "ctrl+alt+shift+minus", ["float", "minimize"]),
     "quickterm": ("Quick terminal", "", ["quick"]),
     "themes": ("Change theme", "", ["modal", "themes"]),
+    "goto": ("Go to Directory", "", ["modal", "goto"]),
+    "forwards": ("Port forwards (Rex)", "", ["modal", "forwards"]),
     "trail": ("Turn the cursor trail on or off", "", ["settings", "toggle", "trail"]),
     "splitfocus": ("Fade inactive panes on or off", "", ["dim", "toggle"]),
     "density": ("Switch between comfortable and compact", "", ["density", "toggle"]),
@@ -345,6 +347,14 @@ def validate_action(obj, known_agents=()) -> dict | None:
             return {"op": op, "name": clean}
     if op == "theme-reset":
         return {"op": op}
+    if op == "goto-cd" and isinstance(obj.get("path"), str):
+        p = obj["path"].strip()
+        if p.startswith("/") and len(p) <= 512 and "\x00" not in p and "\n" not in p and "\r" not in p:
+            return {"op": op, "path": p}
+    if op == "rex-forward-close" and R.valid_host_id(obj.get("host")) and R.valid_session_id(obj.get("session")):
+        bid = obj.get("block")
+        if isinstance(bid, str) and 1 <= len(bid) <= 96 and all(c.isalnum() or c in ":_-" for c in bid):
+            return {"op": op, "host": obj["host"], "session": obj["session"], "block": bid}
     if op == "run" and isinstance(obj.get("id"), str) and obj["id"] in ACTIONS:
         return {"op": op, "id": obj["id"]}
     if op == "usage":

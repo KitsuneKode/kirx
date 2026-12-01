@@ -93,6 +93,10 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 - `python/kittymux_themes.py` + `palette-kit.py --themes` + `kittymux theme` — Rex-style Theme Picker card with live colour swatches, polarity cycling (`tab`: all/dark/light),
   discovery of custom `~/.config/kitty/themes/*.conf`, kitty's cached `themes.zip` and built-in dark/light presets. Persists strictly validated `#RRGGBB` directives to
   `$KITTYMUX_STATE/theme.conf` (included by `kittymux_layout.theme_conf`) and applies live across running kitties via `kitty @ set-colors --all --configured`.
+- `python/kittymux_goto.py` + `palette-kit.py --goto` + `kittymux goto` — Rex's Go to Directory: browses local directories (starting at the origin pane's `cwd`, with `→`/`Tab`
+  drill-in and `←`/`Backspace` step-up) or a remote Rex terminal's filesystem (`com.superlogical.terminal.list_dir`), and sends a shell-quoted `cd --` to the origin pane.
+- `python/kittymux_remote.py` + `palette-kit.py --forwards` + `kittymux rex forward|drop` — remote Rex port-forward discovery/control (`com.superlogical.tunnel.info`, `block.close`,
+  `rex forward -L/-R`) and batch file-drop uploads (`com.superlogical.terminal.upload_begin` + `rex.data.bytes.v1`).
 - `python/kittymux_palette.py` (pure) + `python/palette-kit.py` + `kittymux palette|act` (`ctrl+alt+shift+space`) — the command palette: `build(tabs, pick rows)` → items in groups (Needs you, Inbox, Tabs, Agents, Actions; `extra` rows — new agents past the
   first four, split variants — only show for a query), ranked by `score`, drawn with the shared kit. The kitten ONLY CHOOSES: `handle_result` runs `kittymux act JSON` from kitty (`boss.run_background_process`, so the CLI's parent is kitty and `_own_kitty_socket` works) AFTER
   the overlay is gone (a focus change made while it was open would be undone when it closes). `act` re-validates with `kittymux_palette.validate_action` (ids are ints, journal keys match one shape, agents must be installed, `run` ids are a fixed whitelist

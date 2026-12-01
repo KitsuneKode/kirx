@@ -24,8 +24,9 @@
                          fanout "fix the login bug" claude,codex,devin [--name N] [--base REF]    fanout list | compare NAME | clean NAME [--yes] [--force]
   kittymux changes     what the agent in a window changed since its run started: `7 files +142 −30` + the biggest files (never writes into your repo):
                          changes [--window ID] [--files] [--diff] [--json] [--all]     (also shown on a finished tab and in `pick`)
-  kittymux rex         attach to a running Rex terminal in this pane or open it in this kitty:
+  kittymux rex         attach to a running Rex terminal, manage port forwards, or drop/upload local files into a remote terminal:
                          rex attach SESSION_OR_BLOCK [-S SERVER] | rex open SESSION_OR_BLOCK [--split|--tab] [-S SERVER]
+                         rex forward [ls [--json] | new SPEC [--session NAME]] [-S SERVER] | rex drop TARGET FILE… [-S SERVER]
   kittymux reopen      bring back the most recently closed agent conversation in a new tab (it asks before resuming)
   kittymux notify      quiet the popups and bells (everything still lands in the inbox): notify status | mute [1h] | unmute | off | on | done off|on
   kittymux snooze      no popups for ONE agent window for a while: snooze [1h] [--window ID] [--clear]
@@ -48,6 +49,7 @@
   kittymux float       Rex's floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
   kittymux quick       drop-down quick terminal (`kitten quick-access-terminal`): quick [toggle] | set KEY VALUE | show [--json] | reset
   kittymux theme       Rex-style theme picker card and live colour switcher: theme | theme list [--dark|--light|--json] | theme set NAME | theme reset
+  kittymux goto        Rex-style Go to Directory card (browse local or remote Rex folders, cd this pane): goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [PATH]]
   kittymux palette     one searchable list of what needs you, every tab, agents to reopen or start, and a few actions (ctrl+alt+shift+space): palette
   kittymux join        move this tab's panes into another tab as splits: join [--to TAB_ID] [--side right|below|left|above|auto] [--pane]
   kittymux answer      answer an agent's prompt from outside its pane, only while that prompt is on screen: answer KEY allow|deny|text WORDS… [--expect Q]
@@ -87,6 +89,7 @@ import kittymux_switches  # noqa: E402
 import kittymux_diag  # noqa: E402
 import kittymux_fanout  # noqa: E402
 import kittymux_features  # noqa: E402
+import kittymux_goto  # noqa: E402
 import kittymux_inbox  # noqa: E402
 import kittymux_wmfocus  # noqa: E402
 import kittymux_journal  # noqa: E402
@@ -97,6 +100,7 @@ import kittymux_meters  # noqa: E402
 import kittymux_modal  # noqa: E402
 import kittymux_palette  # noqa: E402
 import kittymux_quickterm  # noqa: E402
+import kittymux_remote  # noqa: E402
 import kittymux_rex  # noqa: E402
 import kittymux_quiet  # noqa: E402
 import kittymux_resume  # noqa: E402
@@ -2761,10 +2765,11 @@ def _modal_launch(sock: str, kind: str, window_id: int, args=()) -> int:
         return 0
     if plan.get("action") != "open":
         return 1
-    if kind in ("palette", "activity", "themes"):
+    if kind in ("palette", "activity", "themes", "goto", "forwards"):
         kit = os.path.join(HOME_DIR, "python", "palette-kit.py")
         host = plan["host"]
-        extra = (["--activity"] if kind == "activity" else ["--themes"] if kind == "themes" else []) + list(args)
+        flag = {"activity": "--activity", "themes": "--themes", "goto": "--goto", "forwards": "--forwards"}.get(kind)
+        extra = ([flag] if flag else []) + list(args)
         return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{host}", kit, "--origin", str(plan["origin"]), *extra],
                               stdin=subprocess.DEVNULL, check=False).returncode
     if kind == "usage":
@@ -2777,8 +2782,8 @@ def _modal_launch(sock: str, kind: str, window_id: int, args=()) -> int:
 
 def modal_cmd(argv: list[str]) -> int:
     """`kittymux modal KIND` — one overlay per tab, hosted on the largest pane; `palette` is what ctrl+alt+shift+space opens."""
-    if len(argv) != 1 or argv[0] not in {"palette", "usage", "settings", "activity", "themes"}:
-        print("usage: kittymux modal palette|usage|settings|activity|themes", file=sys.stderr)
+    if len(argv) != 1 or argv[0] not in {"palette", "usage", "settings", "activity", "themes", "goto", "forwards"}:
+        print("usage: kittymux modal palette|usage|settings|activity|themes|goto|forwards", file=sys.stderr)
         return 2
     sock = _own_kitty_socket()
     if sock is None:
@@ -2971,6 +2976,79 @@ def theme_cmd(argv: list[str]) -> int:
     return 2
 
 
+def goto_cmd(argv: list[str]) -> int:
+    """`kittymux goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [-S SERVER] [PATH]]` — Rex's Go to Directory."""
+    if not argv:
+        return modal_cmd(["goto"])
+    if argv[0] == "--list":
+        want_json = "--json" in argv[1:]
+        pos = [a for a in argv[1:] if a != "--json"]
+        if len(pos) > 1:
+            print("usage: kittymux goto --list [DIR] [--json]", file=sys.stderr)
+            return 2
+        listing = kittymux_goto.list_local(pos[0] if pos else "")
+        if want_json:
+            print(json.dumps({"path": listing.path, "home": listing.home, "status": listing.status, "dirs": list(listing.dirs)}))
+        else:
+            for d in listing.dirs:
+                print(d)
+        return 0 if listing.status == "ok" else 1
+    if argv[0] in ("--cd", "--tab"):
+        if len(argv) != 2:
+            print(f"usage: kittymux goto {argv[0]} DIR", file=sys.stderr)
+            return 2
+        target_dir = os.path.abspath(os.path.expanduser(argv[1]))
+        if not os.path.isdir(target_dir):
+            print(f"kittymux goto: not a directory: {argv[1]}", file=sys.stderr)
+            return 1
+        sock = _own_kitty_socket()
+        if sock is None:
+            return _no_socket("goto")
+        if argv[0] == "--tab":
+            rc, _ = _run(["kitty", "@", "--to", sock, "launch", "--type=tab", f"--cwd={target_dir}"], 6)
+            return 0 if rc == 0 else 1
+        win = os.environ.get("KITTY_WINDOW_ID", "")
+        match = ["--match", f"id:{win}"] if win.isascii() and win.isdecimal() else []
+        cmd_text = kittymux_goto.cd_command(target_dir)
+        rc = subprocess.run(["kitty", "@", "--to", sock, "send-text", *match, "--stdin"],
+                            input=cmd_text, text=True, check=False).returncode
+        return 0 if rc == 0 else 1
+    if argv[0] == "--rex":
+        import kittymux_rexattach
+        server, rest = None, []
+        i = 1
+        while i < len(argv):
+            if argv[i] == "-S" and i + 1 < len(argv):
+                server = argv[i + 1]
+                i += 2
+            else:
+                rest.append(argv[i])
+                i += 1
+        want_json = "--json" in rest
+        pos = [a for a in rest if a != "--json"]
+        if not (1 <= len(pos) <= 2):
+            print("usage: kittymux goto --rex TARGET [-S SERVER] [PATH] [--json]", file=sys.stderr)
+            return 2
+        ep_str = server or (kittymux_rex.Client.discover().endpoint if kittymux_rex.Client.discover() else None)
+        if not ep_str:
+            print("kittymux goto --rex: no running Rex server found (pass -S SERVER)", file=sys.stderr)
+            return 1
+        try:
+            res = kittymux_remote.remote_list_dir(kittymux_rexattach.Endpoint.parse(ep_str), pos[0], pos[1] if len(pos) == 2 else "")
+        except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux goto --rex: {err}", file=sys.stderr)
+            return 1
+        listing = kittymux_goto.from_rex_result(res)
+        if want_json:
+            print(json.dumps({"path": listing.path, "home": listing.home, "status": listing.status, "dirs": list(listing.dirs)}))
+        else:
+            for d in listing.dirs:
+                print(d)
+        return 0 if listing.status == "ok" else 1
+    print("usage: kittymux goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [-S SERVER] [PATH]]", file=sys.stderr)
+    return 2
+
+
 def activity_cmd(argv: list[str]) -> int:
     """`kittymux activity [--json]` — every agent in every kitty, needs-you first (Rex's View Activity). Without --json it opens the card over this pane."""
     want_json = "--json" in argv
@@ -3036,6 +3114,21 @@ def act_cmd(argv: list[str]) -> int:
         return theme_cmd(["set", a["name"]])
     if op == "theme-reset":                              # restore kitty.conf colours from the Theme Picker card
         return theme_cmd(["reset"])
+    if op == "goto-cd":                                  # cd the origin pane from the Go to Directory card
+        return goto_cmd(["--cd", a["path"]])
+    if op == "rex-forward-close":                        # close an active Rex port forward from the Port Forwards card
+        import kittymux_rexattach
+        client = kittymux_rex.Client.discover()
+        client = client.for_host(a["host"]) if client else None
+        if not client:
+            print("kittymux act: Rex server not available", file=sys.stderr)
+            return 1
+        try:
+            kittymux_remote.close_forward(kittymux_rexattach.Endpoint.parse(client.endpoint), a["session"], a["block"])
+        except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux act: {err}", file=sys.stderr)
+            return 1
+        return 0
     if op == "session":                                  # switch this kitty to a session it already has open (kitty's goto_session)
         if not sock:
             print("kittymux act: no kitty to act on", file=sys.stderr)
@@ -3992,6 +4085,107 @@ def tabs_cmd(argv: list[str]) -> int:
 def rex_cmd(argv: list[str]) -> int:
     import kittymux_rexattach
 
+    if argv and argv[0] == "forward":
+        sub_argv = argv[1:]
+        if not sub_argv:
+            return modal_cmd(["forwards"])
+        server, rest = None, []
+        i = 0
+        while i < len(sub_argv):
+            if sub_argv[i] == "-S" and i + 1 < len(sub_argv):
+                server = sub_argv[i + 1]
+                i += 2
+            else:
+                rest.append(sub_argv[i])
+                i += 1
+        sub = rest[0] if rest else "ls"
+        if sub == "ls":
+            want_json = "--json" in rest[1:]
+            if [a for a in rest[1:] if a != "--json"]:
+                print("usage: kittymux rex forward ls [-S SERVER] [--json]", file=sys.stderr)
+                return 2
+            client = kittymux_rex.Client.discover()
+            ep_str = server or (client.endpoint if client else None)
+            if not ep_str:
+                print("kittymux rex forward ls: no running Rex server found (pass -S SERVER)", file=sys.stderr)
+                return 1
+            try:
+                fws = kittymux_remote.discover_forwards(kittymux_rexattach.Endpoint.parse(ep_str))
+            except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+                print(f"kittymux rex forward ls: {err}", file=sys.stderr)
+                return 1
+            if want_json:
+                print(json.dumps({"forwards": [
+                    {"session": f.session_id, "block": f.block_id, "host": f.host, "flavor": f.flavor,
+                     "local": f.local, "remote": f.remote, "connections": f.connections, "ssh_agent": f.ssh_agent}
+                    for f in fws
+                ]}))
+            else:
+                for f in fws:
+                    arrow = "->" if f.flavor == "dial" else "<-"
+                    print(f"{f.block_id}  {f.local} {arrow} {f.remote}  ({f.connections} active)")
+            return 0
+        if sub == "new":
+            session_name, specs = None, []
+            j = 1
+            while j < len(rest):
+                if rest[j] == "--session" and j + 1 < len(rest):
+                    session_name = rest[j + 1]
+                    j += 2
+                else:
+                    specs.append(rest[j])
+                    j += 1
+            if len(specs) != 1:
+                print("usage: kittymux rex forward new PORT|LOCAL:REMOTE|R:REMOTE:LOCAL [-S SERVER] [--session NAME]", file=sys.stderr)
+                return 2
+            parsed = kittymux_remote.parse_forward_spec(specs[0])
+            if parsed is None:
+                print(f"kittymux rex forward new: invalid port spec {specs[0]!r}", file=sys.stderr)
+                return 2
+            client = kittymux_rex.Client.discover()
+            rex_bin = client.binary if client else shutil.which("rex")
+            if not rex_bin:
+                print("kittymux rex forward new: rex binary not found on PATH", file=sys.stderr)
+                return 1
+            cmd = [rex_bin, "--autostart=false"]
+            if server:
+                cmd += ["-S", server]
+            cmd += ["forward"]
+            if session_name:
+                cmd += ["--session", session_name]
+            flag = "-R" if parsed.flavor == "listen" else "-L"
+            cmd += [flag, f"{parsed.local_host}:{parsed.local_port}:{parsed.remote_host}:{parsed.remote_port}"]
+            return 0 if subprocess.run(cmd, check=False).returncode == 0 else 1
+        print("usage: kittymux rex forward [ls [--json] | new SPEC [--session NAME]] [-S SERVER]", file=sys.stderr)
+        return 2
+
+    if argv and argv[0] == "drop":
+        server, rest = None, []
+        i = 1
+        while i < len(argv):
+            if argv[i] == "-S" and i + 1 < len(argv):
+                server = argv[i + 1]
+                i += 2
+            else:
+                rest.append(argv[i])
+                i += 1
+        if len(rest) < 2:
+            print("usage: kittymux rex drop SESSION_OR_BLOCK FILE [FILE…] [-S SERVER]", file=sys.stderr)
+            return 2
+        target, files = rest[0], rest[1:]
+        client = kittymux_rex.Client.discover()
+        ep_str = server or (client.endpoint if client else None)
+        if not ep_str:
+            print("kittymux rex drop: no running Rex server found (pass -S SERVER)", file=sys.stderr)
+            return 1
+        try:
+            names = kittymux_remote.upload_files(kittymux_rexattach.Endpoint.parse(ep_str), target, files)
+        except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux rex drop: {err}", file=sys.stderr)
+            return 1
+        print(f"uploaded {len(names)} file(s): {', '.join(names)}")
+        return 0
+
     args = kittymux_rexattach.parse_args(argv)
     if args.action == "attach":
         try:
@@ -4100,6 +4294,8 @@ def _dispatch(argv: list[str]) -> int:
         return quick_cmd(argv[1:])
     if cmd == "theme":
         return theme_cmd(argv[1:])
+    if cmd == "goto":
+        return goto_cmd(argv[1:])
     if cmd == "activity":
         return activity_cmd(argv[1:])
     if cmd == "answer":

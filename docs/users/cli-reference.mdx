@@ -375,6 +375,18 @@ kittymux theme show                         # print the active kittymux theme ov
 kittymux theme reset                        # remove the override and restore kitty.conf colours
 ```
 
+## `kittymux goto`
+
+Rex-style Go to Directory card: browse local folders (or a remote Rex terminal's filesystem) inside a centred card over your pane. Use `→` or `Tab` to drill into a folder, `←` or `Backspace` to step up, and `⏎` to `cd` the origin pane into it (safely shell-quoted).
+
+```sh
+kittymux goto                                    # open the Go to Directory card (also in the palette)
+kittymux goto --list [DIR] [--json]              # list subdirectories of DIR
+kittymux goto --cd DIR                           # cd the current pane into DIR
+kittymux goto --tab DIR                          # open a new tab in DIR
+kittymux goto --rex TARGET [-S SERVER] [PATH]    # list directories on a remote Rex terminal
+```
+
 ## `kittymux answer`
 
 Answers an agent's prompt from outside its pane, for a shell's Allow and Deny buttons (the rice notch).

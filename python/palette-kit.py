@@ -32,9 +32,12 @@ import kittymux_activity as A  # noqa: E402
 import kittymux_agents  # noqa: E402
 import kittymux_deck  # noqa: E402
 import kittymux_float  # noqa: E402
+import kittymux_goto as G  # noqa: E402
 import kittymux_modal as M  # noqa: E402
 import kittymux_palette as P  # noqa: E402
+import kittymux_remote as RM  # noqa: E402
 import kittymux_rex as R  # noqa: E402
+import kittymux_rexattach as RA  # noqa: E402
 import kittymux_theme  # noqa: E402
 import kittymux_themes as TH  # noqa: E402
 import kittymux_ui as U  # noqa: E402
@@ -133,21 +136,26 @@ class Palette(Handler):
         self._alive = True
         self.activity = "--activity" in _RT.origin_args          # Rex's View Activity: the same card, listing every agent
         self.themes_mode = "--themes" in _RT.origin_args         # Rex's Theme Picker: the same card, listing themes with swatches
+        self.goto_mode = "--goto" in _RT.origin_args             # Rex's Go to Directory: browse folders, cd origin pane
+        self.forwards_mode = "--forwards" in _RT.origin_args     # Rex's Port Forwards: list and close active Rex tunnels
         self.by = "priority"
         self.polarity = "all"
         self.act_data: dict = {}
         self.themes_list: list = []
         self.theme_active: str = ""
-        self._loading = 1 if (rex_detail or self.activity or self.themes_mode) else 2
+        self.goto_listing: G.DirListing | None = None
+        self.goto_recent: list[str] = []
+        self.forwards_list: list = []
+        self.forwards_err: str = ""
+        self._loading = 1 if (rex_detail or self.activity or self.themes_mode or self.goto_mode or self.forwards_mode) else 2
 
     def initialize(self) -> None:
         try:
-            kind = "activity" if self.activity else ("themes" if self.themes_mode else "palette")
+            kind = ("activity" if self.activity else "themes" if self.themes_mode else
+                    "goto" if self.goto_mode else "forwards" if self.forwards_mode else "palette")
             _rc(*M.marker_argv(kind))
-            if self.activity:
-                _rc("set-window-title", "kittymux-activity")
-            elif self.themes_mode:
-                _rc("set-window-title", "kittymux-themes")
+            if kind != "palette":
+                _rc("set-window-title", f"kittymux-{kind}")
         except Exception:
             pass
         self.pal = kittymux_theme.from_colors(kittymux_theme.parse_kitty_colors(_rc("get-colors", "--configured")))
@@ -170,6 +178,12 @@ class Palette(Handler):
         elif self.themes_mode:
             self._loading = 1
             threading.Thread(target=fetch, args=(lambda: (TH.discover(), TH.current_name(str(_STATE_DIR))), self._got_themes), daemon=True).start()
+        elif self.goto_mode:
+            self._loading = 1
+            threading.Thread(target=fetch, args=(self._read_goto_initial, self._got_goto), daemon=True).start()
+        elif self.forwards_mode:
+            self._loading = 1
+            threading.Thread(target=fetch, args=(self._read_forwards, self._got_forwards), daemon=True).start()
         else:
             threading.Thread(target=fetch, args=(collect_tabs, self._got_tabs), daemon=True).start()
             threading.Thread(target=fetch, args=(collect_rows, self._got_rows), daemon=True).start()
@@ -246,6 +260,53 @@ class Palette(Handler):
             (self.themes_list, self.theme_active), self._loading = got, 0
             self._rebuild()
 
+    def _read_goto_initial(self) -> tuple:
+        origin = _origin_window_id()
+        cwd = os.getcwd()
+        recent: list[str] = []
+        try:
+            data = json.loads(_rc("ls"))
+            for ow in data if isinstance(data, list) else []:
+                for tab in ow.get("tabs", []) if isinstance(ow, dict) else []:
+                    for win in tab.get("windows", []) if isinstance(tab, dict) else []:
+                        wcwd = win.get("cwd") if isinstance(win, dict) else None
+                        if isinstance(wcwd, str) and wcwd.startswith("/"):
+                            if win.get("id") == origin:
+                                cwd = wcwd
+                            elif wcwd not in recent:
+                                recent.append(wcwd)
+        except Exception:
+            pass
+        return G.list_local(cwd), recent[:8]
+
+    def _got_goto(self, got) -> None:
+        if self._alive:
+            (self.goto_listing, self.goto_recent), self._loading = got, 0
+            self._rebuild()
+
+    def _goto_browse(self, path: str) -> None:
+        self.goto_listing = G.list_local(path)
+        self.cur.clear()
+        self.cur.index, self.scroll = 0, 0
+        self._rebuild()
+
+    def _read_forwards(self) -> tuple:
+        client = R.Client.discover()
+        if client is None:
+            return [], "No running Rex server found"
+        out = []
+        for host_id, ep in [("local", client.endpoint)]:
+            try:
+                out.extend(RM.discover_forwards(RA.Endpoint.parse(ep), host=host_id))
+            except Exception as err:
+                return [], str(err)
+        return out, ""
+
+    def _got_forwards(self, got) -> None:
+        if self._alive:
+            (self.forwards_list, self.forwards_err), self._loading = got, 0
+            self._rebuild()
+
     def _rebuild(self) -> None:
         selected = self.shown[self.cur.index] if self.cur.index < len(self.shown) else {}
         if self.activity:
@@ -253,6 +314,10 @@ class Palette(Handler):
             self.items = A.items(d.get("windows"), d.get("events"), time.time(), by=self.by)
         elif self.themes_mode:
             self.items = TH.items(self.themes_list, active=self.theme_active, polarity=self.polarity)
+        elif self.goto_mode:
+            self.items = G.items(self.goto_listing, recent=self.goto_recent) if self.goto_listing else []
+        elif self.forwards_mode:
+            self.items = RM.forward_items(self.forwards_list, error=self.forwards_err)
         elif not self.rex_detail:
             self.items = P.build(self.tabs, self.rows, self.sessions, self.rex_hosts, floats=self.floats)
         self.shown = P.filter_items(self.items, self.cur.query)
@@ -298,16 +363,21 @@ class Palette(Handler):
         query = self.cur.query
         count = f"{len(self.shown)} " if (query or self._loading <= 0) else "… "
         caret = U.S("▏", kit.ink(p.accent, p.bar), p.bar)         # where you type: before the placeholder, after what you typed
+        placeholder = ("filter activity" if self.activity else
+                       "filter themes" if self.themes_mode else
+                       (f"go to {G.display_path(self.goto_listing.path, self.goto_listing.home)}" if self.goto_mode and self.goto_listing else "go to directory") if self.goto_mode else
+                       "filter port forwards" if self.forwards_mode else
+                       "search tabs, agents and actions")
         field = [U.S("  ⌕  ", kit.ink(p.accent, p.bar), p.bar, bold=True)] + (
             [U.S(query, kit.ink(p.text, p.bar), p.bar, bold=True), caret] if query else
-            [caret, U.S("filter activity" if self.activity else ("filter themes" if self.themes_mode else "search tabs, agents and actions"), kit.ink(p.faint, p.bar, 3.0), p.bar)])
+            [caret, U.S(placeholder, kit.ink(p.faint, p.bar, 3.0), p.bar)])
         if self.rex_detail:
             field = [U.S("  Rex session", kit.ink(p.text, p.bar), p.bar, bold=True)]
         elif self.activity and not query:
             count = (A.summary(self.items) if self._loading <= 0 else "…") + "  "
         elif self.themes_mode and not query:
             count = (f"{len(self.shown)} {self.polarity}" if self._loading <= 0 else "…") + "  "
-        elif not self.activity and not self.themes_mode and not query and any(host.id == "local" for host in self.rex_hosts):
+        elif not self.activity and not self.themes_mode and not self.goto_mode and not self.forwards_mode and not query and any(host.id == "local" for host in self.rex_hosts):
             field = field[:-1] + [U.S("Filter or create", kit.ink(p.faint, p.bar, 3.0), p.bar)]
         right = ([U.S("⊗  ", kit.ink(p.muted, p.bar), p.bar)] if query else [U.S(count, kit.ink(p.faint, p.bar, 3.0), p.bar)])
         self._search_y, self._clear_x = None, None
@@ -333,6 +403,8 @@ class Palette(Handler):
         hints = (" esc close " if self.rex_detail else
                  f" tab by {'session' if self.by == 'priority' else 'priority'} · esc close · Jump ↩ " if self.activity else
                  f" tab {next_pol} · esc close · Apply ↩ " if self.themes_mode else
+                 " →/tab open · ← up · esc close · cd ↩ " if self.goto_mode else
+                 " esc close · Close tunnel ↩ " if self.forwards_mode else
                  " ↑↓ choose · esc close · Action ↩ ")
         bottom = self._list_y + list_rows
         if full:
@@ -391,6 +463,14 @@ class Palette(Handler):
             self.polarity = TH.POLARITIES[(TH.POLARITIES.index(self.polarity) + 1) % len(TH.POLARITIES)]
             self.cur.index, self.scroll = 0, 0
             self._rebuild()
+        elif (k in ("TAB", "RIGHT")) and self.goto_mode and 0 <= self.cur.index < len(self.shown):
+            bp = self.shown[self.cur.index].get("browse_path")
+            if bp:
+                self._goto_browse(bp)
+        elif k == "LEFT" and self.goto_mode and self.goto_listing:
+            self._goto_browse(G.join_child(self.goto_listing.path, ".."))
+        elif k == "BACKSPACE" and self.goto_mode and not self.cur.query and self.goto_listing:
+            self._goto_browse(G.join_child(self.goto_listing.path, ".."))
         elif k == "ENTER":
             self._choose()
         elif k == "DOWN" or (ctrl and k == "N") or (ctrl and k == "J"):
