@@ -36,7 +36,9 @@ class ExistingModalsTests(unittest.TestCase):
         windows = [
             win(1),
             win(2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "palette"}),
-            win(3, cmdline=["kitten", "/x/peek-kit.py"]),
+            win(3, is_overlay=True, cmdline=["kitten", "/x/peek-kit.py"]),
+            win(4, is_overlay=True, cmdline=["nvim", "notes.md"]),
+            win(5, cmdline=["python3", "report.py", "--usage"]),
         ]
         found = M.existing_modals(windows)
         self.assertEqual({m["id"] for m in found}, {2, 3})
@@ -76,8 +78,15 @@ class ModalPlanTests(unittest.TestCase):
         self.assertEqual(plan["close"], [2])
 
     def test_usage_modal_kind_recognized_from_sidebar_args(self):
-        w = win(3, cmdline=["kitten", "/x/sidebar-kit.py", "--usage", "--origin", "1"])
+        w = win(3, is_overlay=True, cmdline=["kitten", "/x/sidebar-kit.py", "--usage", "--origin", "1"])
         self.assertEqual(M.modal_kind_of(w), "usage")
+
+    def test_explicit_overlay_origin_falls_back_to_eligible_pane(self):
+        windows = [win(1, is_focused=False), win(2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "usage"})]
+        plan = M.modal_plan(windows, 2, "palette")
+        self.assertEqual(plan["action"], "open")
+        self.assertEqual(plan["origin"], 1)
+        self.assertEqual(plan["close"], [2])
 
 
 def _load_palette():

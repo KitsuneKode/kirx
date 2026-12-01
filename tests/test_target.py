@@ -139,6 +139,24 @@ class TargetTests(unittest.TestCase):
         finally:
             os.environ.pop("KITTYMUX_STATE", None)
 
+    def test_superscript_digit_and_long_title_lookup(self):
+        doc = {
+            "windows": [{
+                "kitty_pid": 100,
+                "tabs": [{
+                    "tab_id": 1,
+                    "title": "t",
+                    "members": [
+                        {"window_id": 1, "kind": "pane", "title": "²"},
+                        {"window_id": 2, "kind": "pane", "title": "a" * 80, "full_title": "a" * 81},
+                    ],
+                }],
+            }]
+        }
+        rows = T.members_of(doc)
+        self.assertEqual(T.resolve(rows, "²")["window_id"], 1)
+        self.assertEqual(T.resolve(rows, "a" * 81)["window_id"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

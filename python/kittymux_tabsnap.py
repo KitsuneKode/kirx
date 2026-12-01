@@ -77,9 +77,34 @@ def _tab(kitty_pid: int, index: int, spec: dict, home: str, previous: dict, now:
     windows = [w for w in (spec.get("windows") or []) if isinstance(w, dict) and snap._wid(w.get("window_id")) is not None]
     if tid is None or not windows:
         return None
-    active = next((w for w in windows if w.get("active")), windows[0])
-    action = kittymux_palette.validate_action({"op": "jump", "pid": kitty_pid, "w": str(snap._wid(active.get("window_id")))})
-    if action is None:
+    members = []
+    for w in windows:
+        wid = snap._wid(w.get("window_id"))
+        if wid is None:
+            continue
+        kind = w.get("kind") if w.get("kind") in ("pane", "dock", "overlay") else "pane"
+        kid = str(w.get("kid") or "")
+        if not kittymux_target.KID.fullmatch(kid):
+            kid = ""
+        m_agent = str(w.get("agent") or "").strip().lower()
+        m_state = str(w.get("state") or "")
+        raw_t = w.get("title") or spec.get("title") or ""
+        full_t = snap._text(raw_t, 512)
+        m = {"window_id": wid, "active": bool(w.get("active")), "kind": kind, "kid": kid,
+             "title": snap._text(raw_t, 80),
+             "id": kittymux_target.address(kitty_pid, wid),
+             "agent": m_agent if _AGENT.fullmatch(m_agent) else "",
+             "state": m_state if m_state in LEAD else "", "muted": bool(w.get("muted"))}
+        if full_t != m["title"]:
+            m["full_title"] = full_t
+        members.append(m)
+    active_member = next((m for m in members if m["active"] and m["kind"] == "pane"), None)
+    if active_member is None:
+        active_member = next((m for m in members if m["kind"] == "pane"), None)
+    target_wid = active_member["window_id"] if active_member is not None else snap._wid(windows[0].get("window_id"))
+    active = next((w for w in windows if snap._wid(w.get("window_id")) == target_wid), windows[0])
+    action = kittymux_palette.validate_action({"op": "jump", "pid": kitty_pid, "w": str(target_wid)}) if active_member is not None else None
+    if active_member is not None and action is None:
         return None
     cwd_raw = str(active.get("cwd") or spec.get("cwd") or "")
     project = branch = ""
@@ -95,25 +120,6 @@ def _tab(kitty_pid: int, index: int, spec: dict, home: str, previous: dict, now:
     agent = str(lead.get("agent") or "").strip().lower() if lead else ""
     muted = bool(lead.get("muted")) if lead else False
     reason = snap._text(lead.get("reason") or "", 160) if lead else ""
-    members = []
-    for w in windows:
-        wid = snap._wid(w.get("window_id"))
-        if wid is None:
-            continue
-        kind = w.get("kind") if w.get("kind") in ("pane", "dock", "overlay") else "pane"
-        kid = str(w.get("kid") or "")
-        if not kittymux_target.KID.fullmatch(kid):
-            kid = ""
-        m_agent = str(w.get("agent") or "").strip().lower()
-        m_state = str(w.get("state") or "")
-        members.append({"window_id": wid, "active": bool(w.get("active")), "kind": kind, "kid": kid,
-                        "title": snap._text(w.get("title") or spec.get("title") or "", 80),
-                        "id": kittymux_target.address(kitty_pid, wid),
-                        "agent": m_agent if _AGENT.fullmatch(m_agent) else "",
-                        "state": m_state if m_state in LEAD else "", "muted": bool(w.get("muted"))})
-    active_member = next((m for m in members if m["active"] and m["kind"] == "pane"), None)
-    if active_member is None:
-        active_member = next((m for m in members if m["kind"] == "pane"), None)
     row = {
         "tab_id": tid,
         "index": index,

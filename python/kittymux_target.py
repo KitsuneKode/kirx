@@ -108,7 +108,7 @@ def _member(pid, tab: dict, window: dict) -> dict | None:
         return None
     kind = window.get("kind") if window.get("kind") in _KINDS else "pane"
     kid = str(window.get("kid") or "")
-    title = str(window.get("title") or tab.get("title") or "")
+    title = str(window.get("full_title") or window.get("title") or tab.get("title") or "")
     return {
         "id": address(pid, wid_n),
         "kid": kid if KID.fullmatch(kid) else "",
@@ -163,9 +163,13 @@ def resolve(rows: list, query: str) -> dict:
         return _pick([r for r in rows if r.get("kid") == query], query)
     if ADDR.fullmatch(query):
         return _pick([r for r in rows if r.get("id") == query], query)
-    if query.isdigit():
-        wid = int(query)
-        return _pick([r for r in rows if r.get("window_id") == wid], query)
+    if query.isascii() and query.isdecimal():
+        try:
+            wid = int(query)
+        except ValueError:
+            wid = None
+        if wid is not None:
+            return _pick([r for r in rows if r.get("window_id") == wid], query)
     return _pick([r for r in rows if r.get("title") == query], query)
 
 

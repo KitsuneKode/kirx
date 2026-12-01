@@ -74,9 +74,7 @@ def is_overlay(window) -> bool:
     if d is not None:
         if d.get("is_overlay") or d.get("overlay_window_id"):
             return True
-        if str(_user_vars(window).get(MODAL_VAR)) == "1":
-            return True
-        return any(mark in _cmdline(window) for mark in _CMDLINE_MARKS)
+        return str(_user_vars(window).get(MODAL_VAR)) == "1"
     return getattr(window, "overlay_parent", None) is not None or str(_user_vars(window).get(MODAL_VAR)) == "1"
 
 
@@ -156,7 +154,7 @@ def largest_pane(windows, origin_id: int | None = None) -> int | None:
 
 
 def existing_modals(windows) -> list[dict]:
-    """Open kittymux modal overlays in this tab, newest last."""
+    """Open kittymux modal overlays in this tab, newest last. Unrelated overlays are left alone."""
     out = []
     for w in windows or []:
         if not is_overlay(w):
@@ -164,7 +162,9 @@ def existing_modals(windows) -> list[dict]:
         wid = _window_id(w)
         if wid is None:
             continue
-        out.append({"id": wid, "kind": modal_kind_of(w) or "unknown"})
+        kind = modal_kind_of(w)
+        if kind and kind != "unknown":
+            out.append({"id": wid, "kind": kind})
     return out
 
 
@@ -211,8 +211,7 @@ def modal_plan(windows, origin_id: int | None, kind: str) -> dict:
         origin = int(origin_id) if origin_id is not None else None
     except (TypeError, ValueError):
         origin = None
-    if origin is None:
-        origin = origin_pane_id(windows, None)
+    origin = origin_pane_id(windows, origin)
     if origin is None:
         return {"action": "noop"}
     modals = existing_modals(windows)

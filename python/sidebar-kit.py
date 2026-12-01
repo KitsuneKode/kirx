@@ -369,6 +369,8 @@ class Collector:
                 return None
             rows, current = kittymux_paneltabs.rows_from_document(
                 doc, own_pid=os.getppid(), alive=kittymux_target.pid_alive, tidy=self._tidy)
+            if len(self._projects) > 512:
+                self._projects.clear()
             for row in rows:
                 if row.cwd and row.project:
                     self._projects[row.cwd] = row.project      # warm the pixel deck's project grouping
@@ -1533,17 +1535,29 @@ class Sidebar(Handler):
     def _apply_cover(self) -> None:
         self._cover_timer = None
         pid = self._cover_target()
-        if pid <= 0:
+        prev = getattr(self, "_covered_pid", 0)
+        want = bool(getattr(self, "_cover_want", False) and self._alive)
+        if pid <= 0 or not want:
+            target = prev if prev > 0 else pid
+            if target <= 0:
+                return
+            try:
+                changed = kittymux_layout.uncover(str(_STATE_DIR), target, os.getpid())
+            except Exception:
+                _log_error()
+                self._cover_want = None                  # unknown: the next draw tries again
+                return
+            self._covered_pid = 0
+            if changed:
+                self._reload_target()
             return
         try:
-            if getattr(self, "_cover_want", False) and self._alive:
-                changed = kittymux_layout.cover(str(_STATE_DIR), pid, os.getpid())
-            else:
-                changed = kittymux_layout.uncover(str(_STATE_DIR), pid, os.getpid())
+            changed = kittymux_layout.cover(str(_STATE_DIR), pid, os.getpid())
         except Exception:
             _log_error()
             self._cover_want = None                  # unknown: the next draw tries again
             return
+        self._covered_pid = pid
         if changed:
             self._reload_target()
 
@@ -1553,7 +1567,8 @@ class Sidebar(Handler):
             handle.cancel()
         self._cover_timer = None
         self._cover_want = False
-        pid = self._cover_target()
+        pid = getattr(self, "_covered_pid", 0) or self._cover_target()
+        self._covered_pid = 0
         try:
             if pid > 0 and kittymux_layout.uncover(str(_STATE_DIR), pid, os.getpid()):
                 self._reload_target()
@@ -2059,7 +2074,7 @@ class Sidebar(Handler):
     def draw_screen(self) -> None:
         view = getattr(self, "_view", "agents")
         pixel = False
-        if view in ("agents", "usage", "inbox") and not self._help:
+        if view in ("agents", "usage", "inbox") and not self._help and not (view == "usage" and getattr(self, "_usage_all", False)):
             try:
                 pixel = bool(self._draw_agents_px() if view == "agents" else self._draw_panel_px())
             except Exception:

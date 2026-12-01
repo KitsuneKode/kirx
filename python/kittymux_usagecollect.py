@@ -761,8 +761,16 @@ def _respawn(loader: Loader, data: dict) -> Loader:
 def main(argv=None) -> None:
     argv = argv if argv is not None else sys.argv[1:]
     if "--collect-only" in argv:
-        get_data(force=True)
-        return
+        d = collect()
+        deadline = time.monotonic() + 1.5
+        while True:
+            try:
+                _publish(d, live_enabled=C.LIVE)
+                return
+            except C.UsageLockBusy:
+                if time.monotonic() >= deadline:
+                    return
+                time.sleep(0.1)
     if "--once" in argv:
         for text, fg in build_all(get_data(force=False)):
             print(f"{_rgb(fg, 100)}{text}")

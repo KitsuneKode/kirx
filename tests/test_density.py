@@ -65,33 +65,35 @@ class DensityResolutionTests(unittest.TestCase):
 
 class GatedConfDensityTests(unittest.TestCase):
     def test_inactive_text_alpha_and_padding_contract(self):
-        with tempfile.TemporaryDirectory() as d:
-            open(os.path.join(d, "pxbar-on"), "w").close()
-            pads = dict(existing_padding=(0.0, 0.0, 0.0, 0.0), existing_single_padding=(-1.0, -1.0, -1.0, -1.0))
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(L.DENSITY_ENV, None)
+            with tempfile.TemporaryDirectory() as d:
+                open(os.path.join(d, "pxbar-on"), "w").close()
+                pads = dict(existing_padding=(0.0, 0.0, 0.0, 0.0), existing_single_padding=(-1.0, -1.0, -1.0, -1.0))
 
-            comf = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
-            self.assertIn("inactive_text_alpha 0.7", comf)
-            self.assertIn("custom_shaders " + L.PXBAR_PIPELINE, comf)
-            self.assertIn("window_padding_width 6 6 6 4", comf)
+                comf = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
+                self.assertIn("inactive_text_alpha 0.7", comf)
+                self.assertIn("custom_shaders " + L.PXBAR_PIPELINE, comf)
+                self.assertIn("window_padding_width 6 6 6 4", comf)
 
-            L.set_density("compact", d)
-            comp = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
-            self.assertIn("inactive_text_alpha 0.7", comp)
-            self.assertIn("custom_shaders " + L.PXBAR_COMPACT_PIPELINE, comp)
-            self.assertNotIn("window_padding_width", comp)
-            self.assertNotIn("single_window_padding_width", comp)
+                L.set_density("compact", d)
+                comp = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
+                self.assertIn("inactive_text_alpha 0.7", comp)
+                self.assertIn("custom_shaders " + L.PXBAR_COMPACT_PIPELINE, comp)
+                self.assertNotIn("window_padding_width", comp)
+                self.assertNotIn("single_window_padding_width", comp)
 
-            no_slang = L.gated_conf((0, 50, 0), d, slangc=False, **pads)
-            self.assertIn("inactive_text_alpha 0.7", no_slang)
-            self.assertNotIn("custom_shaders", no_slang)
-            self.assertNotIn("window_padding_width", no_slang)
+                no_slang = L.gated_conf((0, 50, 0), d, slangc=False, **pads)
+                self.assertIn("inactive_text_alpha 0.7", no_slang)
+                self.assertNotIn("custom_shaders", no_slang)
+                self.assertNotIn("window_padding_width", no_slang)
 
-            open(os.path.join(d, L.DIM_FLAG), "w").close()
-            both = [x for x in L.gated_conf((0, 50, 0), d, slangc=True, **pads).splitlines()
-                    if x.startswith("custom_shaders ")]
-            self.assertEqual(len(both), 1)
-            self.assertIn("dim-inactive-windows", both[0])
-            self.assertIn("kittymux-pxbar-compact.pipeline", both[0])
+                open(os.path.join(d, L.DIM_FLAG), "w").close()
+                both = [x for x in L.gated_conf((0, 50, 0), d, slangc=True, **pads).splitlines()
+                        if x.startswith("custom_shaders ")]
+                self.assertEqual(len(both), 1)
+                self.assertIn("dim-inactive-windows", both[0])
+                self.assertIn("kittymux-pxbar-compact.pipeline", both[0])
 
     def test_shaders_have_no_animation_step_66_and_support_compact_card_off(self):
         shaders = os.path.join(ROOT, "assets", "shaders")

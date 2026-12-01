@@ -2694,7 +2694,11 @@ def _tab_windows_for(sock: str, window_id: int) -> list | None:
         for tab in o.get("tabs", []) or []:
             wins = tab.get("windows") or []
             if any(isinstance(w, dict) and w.get("id") == window_id for w in wins):
-                return wins
+                dock_ids = {wid for g in (tab.get("groups") or []) if isinstance(g, dict) and g.get("is_dock")
+                            for wid in (g.get("windows") or [])}
+                if not dock_ids:
+                    return wins
+                return [{**w, "is_dock": True} if isinstance(w, dict) and w.get("id") in dock_ids else w for w in wins]
     return None
 
 
@@ -2730,14 +2734,12 @@ def _modal_launch(sock: str, kind: str, window_id: int) -> int:
 
 def modal_cmd(argv: list[str]) -> int:
     """`kittymux modal KIND` — one overlay per tab, hosted on the largest pane; `palette` is what ctrl+alt+shift+space opens."""
-    if len(argv) != 1 or argv[0] not in {"palette", "usage", "peek"}:
-        print("usage: kittymux modal palette|peek|usage", file=sys.stderr)
+    if len(argv) != 1 or argv[0] not in {"palette", "usage"}:
+        print("usage: kittymux modal palette|usage", file=sys.stderr)
         return 2
     sock = _own_kitty_socket()
     if sock is None:
-        print("kittymux modal: run it from a pane of the kitty you want to use "
-              "(needs allow_remote_control socket-only and listen_on unix:${XDG_RUNTIME_DIR}/mykitty)", file=sys.stderr)
-        return 1
+        return _no_socket("modal")
     win = _pane_to_cover(sock)
     if not win.isdigit():
         print("kittymux modal: no focused pane in this kitty", file=sys.stderr)
@@ -3167,7 +3169,11 @@ def density_cmd(argv: list[str]) -> int:
     if cmd not in kittymux_layout.DENSITIES:
         print(f"kittymux density: unknown density {argv[0]!r} (expected: comfortable, compact)", file=sys.stderr)
         return 2
-    val = kittymux_layout.set_density(cmd, sdir)
+    try:
+        val = kittymux_layout.set_density(cmd, sdir)
+    except OSError as err:
+        print(f"kittymux density: could not save density ({err})", file=sys.stderr)
+        return 1
     _, src = kittymux_layout.resolve_density(sdir)
     note = ""
     if src == "env":

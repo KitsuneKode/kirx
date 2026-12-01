@@ -98,7 +98,9 @@ K Escape; wait_closed || fail "one Esc with text in the query should close the p
 echo "  ok   typing filters; one Esc closes immediately; no window left behind"
 
 # 2b. in a split (focus the smaller pane), the palette covers the largest pane
-kitty @ --to "$SOCK" launch --match title:main-shell --location=vsplit sh --title small-pane >/dev/null 2>&1; sleep 0.8
+kitty @ --to "$SOCK" launch --match title:shell --location=vsplit --title small-pane sh >/dev/null 2>&1
+for _ in $(seq 30); do [ "$(nwin)" -gt "$base" ] && break; sleep 0.1; done
+[ "$(nwin)" -gt "$base" ] || fail "setup: second split pane did not open"
 read -r BIG SMALL BIGC SMALLC <<EOF
 $(kitty @ --to "$SOCK" ls | python3 -c '
 import json, sys
@@ -108,9 +110,14 @@ small = min(ws, key=lambda w: w["columns"] * w["lines"])
 print(big["id"], small["id"], big["columns"], small["columns"])
 ')
 EOF
-kitty @ --to "$SOCK" focus-window --match "id:$SMALL" >/dev/null 2>&1; sleep 0.3
-kitty @ --to "$SOCK" action --match "id:$SMALL" resize_window narrower 80 >/dev/null 2>&1; sleep 0.4
-read -r BIGC SMALLC <<EOF
+kitty @ --to "$SOCK" focus-window --match "id:$SMALL" >/dev/null 2>&1
+for _ in $(seq 20); do
+  kitty @ --to "$SOCK" ls | python3 -c 'import json,sys; sys.exit(0 if any(w.get("id")==int(sys.argv[1]) and w.get("is_focused") for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"]) else 1)' "$SMALL" && break
+  sleep 0.1
+done
+kitty @ --to "$SOCK" action --match "id:$SMALL" resize_window narrower 80 >/dev/null 2>&1
+for _ in $(seq 20); do
+  read -r BIGC SMALLC <<EOF
 $(kitty @ --to "$SOCK" ls | python3 -c '
 import json, sys
 ws = [w for o in json.load(sys.stdin) for t in o["tabs"] if t["is_active"] for w in t["windows"] if not w.get("is_overlay")]
@@ -119,6 +126,9 @@ small = min(ws, key=lambda w: w["columns"] * w["lines"])
 print(big["columns"], small["columns"])
 ')
 EOF
+  [ "$BIGC" -gt "$SMALLC" ] && break
+  sleep 0.1
+done
 K $CHORD; wait_open || fail "palette did not open in a split"
 if [ "$BIGC" -gt "$SMALLC" ]; then
   read -r OVLC <<EOF
@@ -137,12 +147,16 @@ EOF
 else
   echo "  note uneven split unavailable in this rig (big=$BIGC small=$SMALLC cols); largest-pane placement is unit-tested"
 fi
-rm -f "$T/geo.json"; kitty @ --to "$SOCK" kitten --match "id:$SMALL" "$HOME_DIR/tests/probe_geometry.py" "$T/geo.json" >/dev/null 2>&1; sleep 0.5
-python3 - "$T/geo.json" "$BIGC" "$SMALLC" <<'PY' || true
+rm -f "$T/geo.json"; kitty @ --to "$SOCK" kitten --match "id:$SMALL" "$HOME_DIR/tests/probe_geometry.py" "$T/geo.json" >/dev/null 2>&1
+for _ in $(seq 30); do [ -s "$T/geo.json" ] && break; sleep 0.1; done
+python3 - "$T/geo.json" "$BIGC" "$SMALLC" <<'PY' || fail "palette overlay geometry did not match the largest pane"
 import json, os, sys
 if int(sys.argv[2]) <= int(sys.argv[3]):
     sys.exit(0)
+if not os.path.isfile(sys.argv[1]):
+    sys.exit(1)
 d = json.load(open(sys.argv[1]))
+checked = False
 for tab in d.values():
     panes = [w for w in tab["windows"] if not w["overlay"]]
     if len(panes) < 2:
@@ -156,8 +170,9 @@ for tab in d.values():
     o = overlays[0]
     oa = (o["g"][2]-o["g"][0]) * (o["g"][3]-o["g"][1])
     ba = (big["g"][2]-big["g"][0]) * (big["g"][3]-big["g"][1])
+    checked = True
     sys.exit(0 if abs(oa - ba) < max(120, ba * 0.08) else 1)
-sys.exit(0)
+sys.exit(0 if checked else 1)
 PY
 X type --delay 70 "main"; sleep 0.4
 K Return; wait_closed || fail "Enter in a split should close the palette"
