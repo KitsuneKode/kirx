@@ -136,25 +136,25 @@ add_include() {
 }
 replace_checkout_include() {
     local prefix="$1" suffix="$2" line="$3"
-    # If migrating from an older checkout path (e.g. ~/kittymux -> ~/kirx), remove the stale
-    # include/geninclude pointing at the other checkout so kitty never loads two checkouts at once.
+    # If migrating from an older checkout path (e.g. ~/kittymux -> ~/kirx), replace the stale
+    # include/geninclude in place (preserving its order relative to include-tab-edge.conf) and
+    # drop any duplicates so kitty never loads two checkouts at once.
     python3 - "$KITTY_CONF" "$prefix" "$suffix" "$line" <<'PY'
 import os, sys
 conf, prefix, suffix, want = sys.argv[1:5]
 with open(conf, encoding="utf-8", errors="replace") as f:
     lines = f.read().splitlines(keepends=True)
 out = []
-have = False
+placed = False
 for raw in lines:
     s = raw.strip()
-    if s == want:
-        have = True
-        out.append(raw)
-        continue
-    if s.startswith(prefix + " ") and s.endswith(suffix):
+    if s == want or (s.startswith(prefix + " ") and s.endswith(suffix)):
+        if not placed:
+            out.append(want + "\n")
+            placed = True
         continue
     out.append(raw)
-if not have:
+if not placed:
     if out and not out[-1].endswith("\n"):
         out[-1] += "\n"
     out.append("\n" + want + "\n")
