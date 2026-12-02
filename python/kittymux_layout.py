@@ -246,6 +246,13 @@ def _pxbar_on(sdir: str) -> bool:
         return False
 
 
+def _card_padding_on(sdir: str) -> bool:
+    try:
+        return bool(_import_here("kittymux_switches").enabled("card-padding", sdir))
+    except Exception:
+        return False
+
+
 def resolve_density(sdir: str | None = None, env=None) -> tuple[str, str]:
     """Resolve UI density (`comfortable` or `compact`): env KITTYMUX_DENSITY > $KITTYMUX_STATE/density > default."""
     e = os.environ if env is None else env
@@ -297,15 +304,14 @@ def _pxbar_pipeline(sdir: str | None = None, dens: str | None = None) -> str:
     return PXBAR_CARD_PIPELINE if card and os.path.exists(PXBAR_CARD_PIPELINE) else PXBAR_PIPELINE
 
 
-PXBAR_MIN_PADDING = (6.0, 6.0, 6.0, 4.0)      # pt (top, right, bottom, left): clears kittymux-pxbar.slang CARD_M + CARD_R, beside the rail too (pxcard)
+PXBAR_MIN_PADDING = (6.0, 8.0, 6.0, 8.0)      # pt (top, right, bottom, left): clears CARD_M + CARD_R and holds kitty's native divider (8 pt = 10.7 px >= EDGE_MIN_PAD_PX)
 # The terminal card's gap is kitty's window MARGIN, not padding: a program may set its own padding (nvim plugins set it to 0 on
 # start) and then its first row slid under the card's edge. 6 pt is at least kittymux-pxbar.slang CARD_M (5 logical px) at the
 # largest picture scale (UI_SCALE_MAX 1.5): 5 × 1.5 px = 5.6 pt. No left margin: the card rests on the bar.
 CARD_MARGIN_PT = (6.0, 6.0, 6.0, 0.0)
-# inside the card the padding is Rex's (a pane's text sits close to its edge; Rex's default is 10 px across, 0 down): the card
-# already frames the text, and a large padding inside it read as dead space (25 pt from a theme). PADDING_OWN keeps yours.
+# Opt-in (`card-padding` switch / `preset rex`): Rex's tighter padding inside the card (3 pt down, 8 pt across). By default the
+# user's own `window_padding_width` is preserved and only lifted to PXBAR_MIN_PADDING when smaller.
 CARD_PADDING_PT = (3.0, 8.0, 3.0, 8.0)    # 8 pt = 10.7 px at 1x: room for kitty's native divider (EDGE_MIN_PAD_PX) on the bar's side
-PADDING_OWN_FLAG = "pane-padding-mine"
 
 # Rex's "cursor shaders": when the cursor jumps (a new prompt, a split, an editor's motion) a short trail follows it. kitty
 # 0.37 draws it natively; only jumps of 3+ cells trail, and it settles in about 0.1–0.35 s, so typing never smears.
@@ -524,21 +530,31 @@ def conf_value(text: str | None, key: str) -> str:
     return out
 
 
+def card_chrome_conf(background: str = "", foreground: str = "") -> list[str]:
+    """Border and pane-header colours for card mode. Non-zero window_margin_width makes kitty draw every window's border
+    (draw_minimal_borders gives way to it): inactive panes take the background's colour so they vanish instead of boxing
+    each split in kitty's default gray; pane headers carry the pane's own background with quieter text on inactive panes."""
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", background or ""):
+        return []
+    fg = foreground if re.fullmatch(r"#[0-9a-fA-F]{6}", foreground or "") else "#c0c0c0"
+    quiet = _mix(fg, background, 0.55)
+    return [
+        "inactive_border_color " + background,
+        "window_title_bar_align left",
+        "window_title_bar_active_background " + background,
+        "window_title_bar_inactive_background " + background,
+        "window_title_bar_active_foreground " + fg,
+        "window_title_bar_inactive_foreground " + quiet,
+    ]
+
+
 def card_spacing_conf(background: str = "", foreground: str = "") -> list[str]:
-    """kitty lines for a terminal drawn as a card: the gap around the card is window margin (no program can take it away), the
-    space inside it is the card's own compact padding, the same for a lone window as for splits. A margin makes kitty draw every
-    window's border (draw_minimal_borders gives way to it): the active one stays, the highlight on the pane you are in (Rex:
-    "Highlight active pane edges"); the others take the background's colour, so they vanish instead of boxing each split."""
+    """kitty lines for a terminal drawn as a card with opt-in compact Rex padding (`card-padding` switch): the gap around the
+    card is window margin (no program can take it away), the space inside it is the card's own compact padding, and inactive
+    split borders take the background's colour."""
     out = ["window_margin_width " + _pts(CARD_MARGIN_PT), "single_window_margin_width -1",
            "window_padding_width " + _pts(CARD_PADDING_PT), "single_window_padding_width -1"]
-    if re.fullmatch(r"#[0-9a-fA-F]{6}", background or ""):
-        out.append("inactive_border_color " + background)
-        # Rex's pane header carries the pane's own background; its text is bright on the pane you are in, quieter elsewhere
-        fg = foreground if re.fullmatch(r"#[0-9a-fA-F]{6}", foreground or "") else "#c0c0c0"
-        quiet = _mix(fg, background, 0.55)
-        out += ["window_title_bar_align left",
-                "window_title_bar_active_background " + background, "window_title_bar_inactive_background " + background,
-                "window_title_bar_active_foreground " + fg, "window_title_bar_inactive_foreground " + quiet]
+    out.extend(card_chrome_conf(background, foreground))
     return out
 
 
@@ -588,12 +604,14 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
         lines.extend(CURSOR_TRAIL_CONF)               # the trail switch: kitty's own cursor_trail, nothing runs while the cursor rests
     shaders = []                                     # ONE custom_shaders line: a second one would replace the first
     pxbar_shader = False
+    conf_text: str | None = None
+    conf_complete = True
     if version >= DIM_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, DIM_FLAG)) and os.path.exists(SPLITDIM_PIPELINE):
         shaders.append(SPLITDIM_PIPELINE)             # first: the bar's card shader then sees the panes as they will look
     if version >= CARDS_SHADER_MIN and slangc and _pxbar_on(sdir) and os.path.exists(PXBAR_PIPELINE):
         if resolved == "comfortable":                       # Rex's rounded highlight on the pane you are in (kitty's square one goes)
-            text, _complete = _read_conf_state()
-            hl = conf_value(text, "active_border_color")
+            conf_text, conf_complete = _read_conf_state()
+            hl = conf_value(conf_text, "active_border_color")
             focus = panefocus_pipeline(sdir, int(hl[1:], 16)) if re.fullmatch(r"#[0-9a-fA-F]{6}", hl) else panefocus_pipeline(sdir, 0x6194FF)
             if focus:
                 shaders.append(focus)
@@ -606,14 +624,20 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
         lines.append("custom_shaders " + " ".join(shaders))
     if pxbar_shader and version >= PANE_TITLE_MIN:
         lines.append(f"window_title_bar_min_windows {HEADER_MIN_WINDOWS[header_mode(sdir)]}")
-    if pxbar_shader and not os.path.exists(os.path.join(sdir, PADDING_OWN_FLAG)):
-        text, _complete = _read_conf_state()
-        lines.extend(card_spacing_conf(conf_value(text, "background"), conf_value(text, "foreground")))
-    elif pxbar_shader:
-        lines.append("window_margin_width " + _pts(CARD_MARGIN_PT))
-        for pad_line in pxbar_padding_conf(existing_padding, existing_single_padding).splitlines():
-            if pad_line.strip():
-                lines.append(pad_line.strip())
+    if pxbar_shader:
+        bg, fg = conf_value(conf_text, "background"), conf_value(conf_text, "foreground")
+        if _card_padding_on(sdir):
+            lines.extend(card_spacing_conf(bg, fg))
+        else:
+            lines.append("window_margin_width " + _pts(CARD_MARGIN_PT))
+            lines.append("single_window_margin_width -1")
+            if (existing_padding is not None and existing_single_padding is not None) or conf_complete:
+                ep = existing_padding if existing_padding is not None else (parse_padding(conf_text) if conf_text is not None else (0.0, 0.0, 0.0, 0.0))
+                es = existing_single_padding if existing_single_padding is not None else (parse_single_window_padding(conf_text) if conf_text is not None else (-1.0, -1.0, -1.0, -1.0))
+                for pad_line in pxbar_padding_conf(ep, es).splitlines():
+                    if pad_line.strip():
+                        lines.append(pad_line.strip())
+            lines.extend(card_chrome_conf(bg, fg))
     return "".join(line + "\n" for line in lines)
 
 

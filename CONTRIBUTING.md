@@ -6,7 +6,7 @@ the kitty internals we depend on). It is written for coding agents and is just a
 ## Set up
 
 ```sh
-git clone https://github.com/KitsuneKode/kittymux && cd kittymux
+git clone https://github.com/KitsuneKode/kirx && cd kirx
 git worktree add .worktrees/my-change -b my-change main      # work in a worktree; never edit what your kitty loads
 cd .worktrees/my-change
 python3 -m unittest discover -s tests && bash tests/test_mux_status.sh && bash tests/test_socket_lib.sh

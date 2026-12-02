@@ -260,6 +260,6 @@ class RexPresetTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             on = S.apply_preset(d, "rex")
-            for name in ("pxbar", "deckpx", "pxcard", "trail"):
+            for name in ("pxbar", "deckpx", "pxcard", "card-padding", "trail"):
                 self.assertIn(name, on)
                 self.assertTrue(S.enabled(name, d), name)

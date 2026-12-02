@@ -245,6 +245,7 @@ class ValidateTests(unittest.TestCase):
         self.assertEqual(P.ACTIONS["newsession"][2], ["sessions", "start"])
         # the look switches (Rex keeps every setting in its palette) may only flip a switch, never turn on one with a risk
         self.assertEqual(P.ACTIONS["trail"][2], ["settings", "toggle", "trail"])
+        self.assertEqual(P.ACTIONS["card-padding"][2], ["settings", "toggle", "card-padding"])
         self.assertEqual(P.ACTIONS["splitfocus"][2], ["dim", "toggle"])
         self.assertEqual(P.ACTIONS["density"][2], ["density", "toggle"])
         self.assertEqual(P.ACTIONS["headers"][2], ["headers", "cycle"])

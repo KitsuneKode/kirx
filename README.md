@@ -6,13 +6,13 @@
 
 **The agent-aware terminal workspace for Linux: a sidebar that knows which AI coding agent needs you, a command palette, Rex-style panes and named sessions, all inside [kitty](https://sw.kovidgoyal.net/kitty/).**
 
-kirX (formerly kirX) is a config layer for kitty, not another terminal and not a daemon. If you came from tmux or zellij, or you have been watching [Rex](https://www.superlogical.com/rex) and you run Linux, this is for you.
+kirX (formerly kittymux) is a config layer for kitty, not another terminal and not a daemon. If you came from tmux or zellij, or you have been watching [Rex](https://www.superlogical.com/rex) and you run Linux, this is for you.
 
 ## Try it without installing
 
 ```sh
-git clone https://github.com/KitsuneKode/kittymux ~/kittymux
-~/kittymux/tools/try-trial.sh
+git clone https://github.com/KitsuneKode/kirx ~/kirx
+~/kirx/tools/try-trial.sh
 ```
 
 The trial opens a kitty of its own with its own config, state and folder. Your `~/.config/kitty` and your running kitties are never touched, and everything it wrote is removed when you close it. It starts on a short guide beside a stand-in agent (a `sleep` named claude: no real agent runs).
@@ -24,7 +24,7 @@ The trial opens a kitty of its own with its own config, state and folder. Your `
 ## Install in 30 seconds
 
 ```sh
-~/kittymux/install.sh                # links `kirx` (and `kittymux`, the same command) into ~/.local/bin
+~/kirx/install.sh                    # links `kirx` (and `kittymux`, the same command) into ~/.local/bin
 kirx doctor                          # says exactly what, if anything, is off
 kirx settings preset rex             # the look in the screenshots: pixel sidebar, the card beside it, split focus
 ```
@@ -573,7 +573,7 @@ you reload or restart them.
 
 ## Support
 
-kirX is free and MIT-licensed. If it helps, a [star](https://github.com/KitsuneKode/kittymux) tells other kitty users it is worth a look, [sponsoring](https://github.com/sponsors/KitsuneKode) pays for the slow work of testing new agent CLIs against real sessions, and an [issue](https://github.com/KitsuneKode/kittymux/issues/new) with what was on an agent's screen is how its markers get verified.
+kirX is free and MIT-licensed. If it helps, a [star](https://github.com/KitsuneKode/kirx) tells other kitty users it is worth a look, [sponsoring](https://github.com/sponsors/KitsuneKode) pays for the slow work of testing new agent CLIs against real sessions, and an [issue](https://github.com/KitsuneKode/kirx/issues/new) with what was on an agent's screen is how its markers get verified.
 
 ## Brand
 

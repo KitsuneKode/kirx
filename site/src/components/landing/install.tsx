@@ -1,13 +1,13 @@
 import { CopyButton } from '../copy-button';
 
 /** The first command: a kitty of its own on this checkout, nothing installed, nothing of yours read or written; the folder goes when the window closes. */
-export const TRY_CMD = 'git clone https://github.com/KitsuneKode/kittymux ~/kittymux && ~/kittymux/tools/try-trial.sh';
+export const TRY_CMD = 'git clone https://github.com/KitsuneKode/kirx ~/kirx && ~/kirx/tools/try-trial.sh';
 /** Look first, then install, in one line for people who are already sure. */
-export const INSTALL_CMD = 'git clone https://github.com/KitsuneKode/kittymux ~/kittymux && ~/kittymux/install.sh';
+export const INSTALL_CMD = 'git clone https://github.com/KitsuneKode/kirx ~/kirx && ~/kirx/install.sh';
 
 const ROWS = [
   { step: '01', file: 'try-trial.sh', title: 'Try it without installing', cmd: TRY_CMD, note: 'Opens an isolated kitty with its own config and state. Your setup is never touched, and the trial folder is removed on close.' },
-  { step: '02', file: 'install.sh', title: 'Install in 30 seconds', cmd: '~/kittymux/install.sh', note: 'Checks dependencies, backs up kitty.conf, adds include lines and links kirx (plus kittymux). Never overwrites your keys.' },
+  { step: '02', file: 'install.sh', title: 'Install in 30 seconds', cmd: '~/kirx/install.sh', note: 'Checks dependencies, backs up kitty.conf, adds include lines and links kirx (plus kittymux). Never overwrites your keys.' },
   { step: '03', file: 'preset rex', title: 'Get the screenshot look', cmd: 'kirx settings preset rex', note: 'Turns on the pixel sidebar, card beside the rail, cursor trail and split focus. Split focus needs shader-slang.' },
   { step: '04', file: 'doctor', title: 'Verify your setup', cmd: 'kirx doctor', note: 'Checks kitty version, socket path, key conflicts with Hyprland and agent hooks, and says how to fix anything off.' },
 ] as const;

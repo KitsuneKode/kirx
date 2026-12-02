@@ -5,7 +5,7 @@ export const docsRoute = '/docs';
 
 export const gitConfig = {
   user: 'KitsuneKode',
-  repo: 'kittymux',
+  repo: 'kirx',
   branch: 'main',
 };
 

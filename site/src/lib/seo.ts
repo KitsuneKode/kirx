@@ -1,7 +1,7 @@
 import { gitConfig } from './shared'
 
 export const SITE_NAME = 'kirX'
-/** The old name, still the repository's and the command's: search engines and people who knew it should find the same thing. */
+/** The former name, still kept as the `kittymux` CLI alias: search engines and people who knew it should find the same thing. */
 export const FORMER_NAME = 'kittymux'
 export const KEYWORDS = ['kitty terminal multiplexer', 'tmux alternative for Linux', 'Rex terminal Linux', 'AI coding agents terminal', 'zellij alternative', 'Claude Code terminal', 'kitty sidebar']
 export const REPO_URL = `https://github.com/${gitConfig.user}/${gitConfig.repo}`

@@ -74,7 +74,7 @@ export function Hero() {
 
           <div className="flex max-w-full items-center gap-2 rounded-full bg-[var(--code-bg)]/90 py-1.5 ps-4 pe-1.5 shadow-[inset_0_1px_0_rgb(255_255_255/0.08),0_0_0_1px_rgb(255_255_255/0.12)]">
             <code className="t-mono min-w-0 truncate text-[0.8125rem] text-[var(--stage-fg)]">
-              <span className="text-pink" aria-hidden="true">$ </span>~/kittymux/tools/try-trial.sh
+              <span className="text-pink" aria-hidden="true">$ </span>~/kirx/tools/try-trial.sh
             </code>
             <CopyButton text={TRY_CMD} label="Copy trial" className="min-h-8 shrink-0 bg-white/10 px-3 text-xs text-onbrand hover:bg-white/16 sm:min-h-8" />
           </div>

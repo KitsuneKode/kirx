@@ -47,7 +47,7 @@ The **public address is a build-time setting**: `VITE_SITE_URL=https://kittymux.
 
 ## Deploying
 
-**A push to `main` deploys production**; every other branch and pull request gets a private preview. The Vercel project is connected to `KitsuneKode/kittymux` with Root Directory `site` and "include source files outside the Root Directory" on (the build reads `../docs`, `../tools`, `../bin/mux-keys.py`, the key template, `CHANGELOG.md` and `../assets`). `site/vercel.json` holds the rest, so nothing depends on dashboard settings except the root directory and the domain:
+**A push to `main` deploys production**; every other branch and pull request gets a private preview. The Vercel project is connected to `KitsuneKode/kirx` with Root Directory `site` and "include source files outside the Root Directory" on (the build reads `../docs`, `../tools`, `../bin/mux-keys.py`, the key template, `CHANGELOG.md` and `../assets`). `site/vercel.json` holds the rest, so nothing depends on dashboard settings except the root directory and the domain:
 
 - install `bun install --frozen-lockfile`, build `bun run build` (which first runs `sync`: docs → `content/`, facts from Python, the changelog, the GitHub star count);
 - `VITE_SITE_URL=https://kittymux.kitsunekode.in`, which turns on canonical URLs and the sitemap;

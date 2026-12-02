@@ -107,6 +107,8 @@ CATALOG: tuple[Switch, ...] = (
     Switch("pxbar", "Opt-in", "Pixel tab bar", "Draw the tab bar as a picture: real logos and fonts, hover from the shader.", False),
     Switch("pxcard", "Opt-in", "Terminal card beside the rail", "Beside the pixel bar's rail, the terminal is an inset rounded card again.", False,
            flag_on="pxcard-on"),
+    Switch("card-padding", "Opt-in", "Compact card padding", "Use tight Rex padding inside the pixel bar's terminal card instead of your own.", False,
+           flag_on="card-padding-on", flag_off="pane-padding-mine"),
     Switch("trail", "Opt-in", "Cursor trail", "When the cursor jumps, a short trail follows it (kitty's own, drawn on the GPU).", False,
            flag_on="cursor-trail-on"),
     Switch("rex-persist", "Opt-in", "Persistent Rex panes", "New tabs, splits and spawned agents run inside local rex-server.", False,
@@ -209,9 +211,9 @@ def apply_preset(sdir: str, preset: str) -> list[str]:
         return sorted(F.PRESETS[preset])
     if preset == "rex":
         on = apply_preset(sdir, "pixel")
-        for name in ("pxcard", "trail"):
+        for name in ("pxcard", "card-padding", "trail"):
             set_switch(sdir, name, True)
-        return sorted(set(on) | {"pxbar", "deckpx", "pxcover", "ring", "closeguard", "pxcard", "trail"})
+        return sorted(set(on) | {"pxbar", "deckpx", "pxcover", "ring", "closeguard", "pxcard", "card-padding", "trail"})
     if preset == "pixel":
         for name in F.FEATURES:
             set_switch(sdir, name, name in PIXEL_PRESET)

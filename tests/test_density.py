@@ -77,7 +77,7 @@ class GatedConfDensityTests(unittest.TestCase):
                 shader_line = [x for x in comf.splitlines() if x.startswith("custom_shaders ")][0]
                 self.assertTrue(shader_line.endswith(" " + L.PXBAR_PIPELINE), shader_line)
                 self.assertIn("window_title_bar_min_windows 2", comf)          # pane headers once a tab is split
-                self.assertIn("window_padding_width 3 8 3 8", comf)          # the card: compact padding inside, margin outside
+                self.assertIn("window_padding_width 6 8 6 8", comf)          # floor lifted from 0; user padding > floor is preserved
                 self.assertIn("window_margin_width 6 6 6 0", comf)
 
                 L.set_density("compact", d)

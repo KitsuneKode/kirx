@@ -57,6 +57,7 @@ ACTIONS = {
     "rex-persist": ("Persistent Rex mode on or off", "", ["rex", "mode", "toggle"]),
     "rex-autoreattach": ("Auto-reattach Rex on start on or off", "", ["settings", "toggle", "rex-autoreattach"]),
     "trail": ("Turn the cursor trail on or off", "", ["settings", "toggle", "trail"]),
+    "card-padding": ("Compact card padding on or off", "", ["settings", "toggle", "card-padding"]),
     "splitfocus": ("Fade inactive panes on or off", "", ["dim", "toggle"]),
     "density": ("Switch between comfortable and compact", "", ["density", "toggle"]),
     "headers": ("Pane headers: always, with several panes, or hidden", "", ["headers", "cycle"]),
