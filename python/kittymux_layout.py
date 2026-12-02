@@ -588,6 +588,20 @@ def pxbar_padding_conf(existing: tuple[float, float, float, float] | None = None
     return "".join(line + "\n" for line in out)
 
 
+def _read_theme_text(sdir: str) -> str:
+    """Read kirX's persisted theme override (`$KITTYMUX_STATE/theme.conf`) bounded to `_MAX_CONF_BYTES`, else ''."""
+    if not sdir:
+        return ""
+    path = os.path.join(sdir, "theme.conf")
+    try:
+        if os.stat(path).st_size > _MAX_CONF_BYTES:
+            return ""
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(_MAX_CONF_BYTES)
+    except OSError:
+        return ""
+
+
 def gated_conf(version: tuple, sdir: str, slangc: bool = False,
                existing_padding: tuple[float, float, float, float] | None = None,
                existing_single_padding: tuple[float, float, float, float] | None = None,
@@ -606,12 +620,15 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
     pxbar_shader = False
     conf_text: str | None = None
     conf_complete = True
+    colour_text = ""
     if version >= DIM_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, DIM_FLAG)) and os.path.exists(SPLITDIM_PIPELINE):
         shaders.append(SPLITDIM_PIPELINE)             # first: the bar's card shader then sees the panes as they will look
     if version >= CARDS_SHADER_MIN and slangc and _pxbar_on(sdir) and os.path.exists(PXBAR_PIPELINE):
         if resolved == "comfortable":                       # Rex's rounded highlight on the pane you are in (kitty's square one goes)
             conf_text, conf_complete = _read_conf_state()
-            hl = conf_value(conf_text, "active_border_color")
+            theme_text = _read_theme_text(sdir)
+            colour_text = (conf_text or "") + ("\n" + theme_text if theme_text else "")
+            hl = conf_value(colour_text, "active_border_color")
             focus = panefocus_pipeline(sdir, int(hl[1:], 16)) if re.fullmatch(r"#[0-9a-fA-F]{6}", hl) else panefocus_pipeline(sdir, 0x6194FF)
             if focus:
                 shaders.append(focus)
@@ -625,7 +642,7 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
     if pxbar_shader and version >= PANE_TITLE_MIN:
         lines.append(f"window_title_bar_min_windows {HEADER_MIN_WINDOWS[header_mode(sdir)]}")
     if pxbar_shader:
-        bg, fg = conf_value(conf_text, "background"), conf_value(conf_text, "foreground")
+        bg, fg = conf_value(colour_text, "background"), conf_value(colour_text, "foreground")
         if _card_padding_on(sdir):
             lines.extend(card_spacing_conf(bg, fg))
         else:

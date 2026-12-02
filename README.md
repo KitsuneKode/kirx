@@ -31,7 +31,7 @@ kirx settings preset rex             # the look in the screenshots: pixel sideba
 
 Needs kitty 0.48 or newer (0.49.1 and 0.49.2 are the tested ones), `jq`, `python3`, `fzf` and `git`. The installer backs up `kitty.conf`, adds a few `include` lines and never overwrites a key of yours. Add `--leader` for a tmux-style prefix on `ctrl+space` (or `--leader=ctrl+a`). Split focus in the `rex` preset needs the `shader-slang` package.
 
-If `kirx` is "not found", `~/.local/bin` is not on your `PATH`. `kirx uninstall --yes` removes what the installer added.
+If `kirx` is "not found", `~/.local/bin` is not on your `PATH`. Already installed from `~/kittymux`? Update in place with `git -C ~/kittymux pull && kirx upgrade` (or re-run `~/kirx/install.sh` — it replaces the old checkout's include lines automatically). `kirx uninstall --yes` removes what the installer added.
 
 Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](https://kittymux.kitsunekode.in/docs/users/coming-from-tmux-zellij-or-rex)**. All docs: **[kittymux.kitsunekode.in](https://kittymux.kitsunekode.in)**.
 

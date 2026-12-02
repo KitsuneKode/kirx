@@ -67,6 +67,7 @@ class GatedConfDensityTests(unittest.TestCase):
     def test_split_focus_and_padding_contract(self):
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop(L.DENSITY_ENV, None)
+            os.environ.pop("KITTYMUX_CARD_PADDING", None)
             with tempfile.TemporaryDirectory() as d:
                 open(os.path.join(d, "pxbar-on"), "w").close()
                 pads = dict(existing_padding=(0.0, 0.0, 0.0, 0.0), existing_single_padding=(-1.0, -1.0, -1.0, -1.0))

@@ -565,7 +565,8 @@ class PxbarPaddingTests(unittest.TestCase):
         """By default user padding is preserved (only lifted to PXBAR_MIN_PADDING); opting into `card-padding`
         switches to compact Rex card padding (3 8 3 8), and both paths keep inactive split borders matched to background."""
         import kittymux_switches as SW
-        with tempfile.TemporaryDirectory() as d:
+        with mock.patch.dict(os.environ, {}, clear=False), tempfile.TemporaryDirectory() as d:
+            os.environ.pop("KITTYMUX_CARD_PADDING", None)
             open(os.path.join(d, "pxbar-on"), "w").close()
             # Default (card-padding off): 25 pt user padding stays untouched; 0 pt is lifted to 6 8 6 8
             with mock.patch.object(L, "_read_conf_state", return_value=("background #16131f\nforeground #ece4d9\n", True)):
@@ -581,13 +582,25 @@ class PxbarPaddingTests(unittest.TestCase):
                 self.assertIn("window_padding_width 6 8 6 8", zero)
                 self.assertIn("inactive_border_color #16131f", zero)
 
+                # Selected theme override ($KITTYMUX_STATE/theme.conf) wins over kitty.conf for borders, headers & panefocus
+                with open(os.path.join(d, "theme.conf"), "w", encoding="utf-8") as f:
+                    f.write("background #1e1e2e\nforeground #cdd6f4\nactive_border_color #f38ba8\n")
+                themed = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(25.0,) * 4, existing_single_padding=(-1.0,) * 4)
+                self.assertIn("inactive_border_color #1e1e2e", themed)
+                self.assertIn("window_title_bar_active_background #1e1e2e", themed)
+                self.assertIn("window_title_bar_active_foreground #cdd6f4", themed)
+                with open(os.path.join(d, "shaders", "kittymux-panefocus.pipeline"), encoding="utf-8") as f:
+                    self.assertIn("var float HL_R = 0.9529", f.read())
+
             # Opt-in (`card-padding` on): compact 3 8 3 8 inside the card regardless of theme padding
             SW.set_switch(d, "card-padding", True)
-            for pads in ((0.0,) * 4, (25.0,) * 4):
-                out = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=pads, existing_single_padding=(-1.0,) * 4)
-                self.assertIn("window_margin_width 6 6 6 0", out)
-                self.assertIn("window_padding_width 3 8 3 8", out)
-                self.assertIn("single_window_padding_width -1", out)
+            with mock.patch.object(L, "_read_conf_state", return_value=("background #16131f\nforeground #ece4d9\n", True)):
+                for pads in ((0.0,) * 4, (25.0,) * 4):
+                    out = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=pads, existing_single_padding=(-1.0,) * 4)
+                    self.assertIn("window_margin_width 6 6 6 0", out)
+                    self.assertIn("window_padding_width 3 8 3 8", out)
+                    self.assertIn("single_window_padding_width -1", out)
+                    self.assertIn("inactive_border_color #1e1e2e", out)
         # the bar's side padding must hold kitty's native divider (at 1x: pt -> px is 4/3), or the cell divider's grab zone
         # takes back the row ends and the close cross cannot be clicked (smoke_pxbar caught it with 7 pt)
         self.assertGreaterEqual(L.CARD_PADDING_PT[3] * 4 / 3, L.EDGE_MIN_PAD_PX)
@@ -638,7 +651,8 @@ class PxbarPaddingTests(unittest.TestCase):
 
     def test_your_own_padding_can_stay_and_is_only_lifted(self):
         import kittymux_switches as SW
-        with tempfile.TemporaryDirectory() as d:
+        with mock.patch.dict(os.environ, {}, clear=False), tempfile.TemporaryDirectory() as d:
+            os.environ.pop("KITTYMUX_CARD_PADDING", None)
             open(os.path.join(d, "pxbar-on"), "w").close()
             SW.set_switch(d, "card-padding", True)
             open(os.path.join(d, SW.BY_ID["card-padding"].off_file()), "w").close()   # legacy pane-padding-mine overrides card-padding-on
