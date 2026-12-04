@@ -89,7 +89,7 @@ click() { X mousemove --window "$W" "$1" "$2" click 1; }
 
 screen() { kitty @ --to "$SOCK" get-text; }
 shot() {
-    local label=$1 previous=${2:-} deadline=$((SECONDS + 25))
+    local label=$1 previous=${2:-} deadline=$((SECONDS + 25)) moved=0
     rm -f "$RUN/candidate.png"
     while [ "$SECONDS" -lt "$deadline" ]; do
         kitty @ --to "$SOCK" screenshot "$RUN/frame.png" >/dev/null 2>&1 || continue
@@ -97,6 +97,7 @@ shot() {
             cp "$OUT/inbox-dismissed.png" "$RUN/frame.png"   # simulate a delayed restored UI despite the restored log count
         fi
         if [ -n "$previous" ] && cmp -s "$RUN/frame.png" "$OUT/$previous.png"; then sleep .1; continue; fi
+        moved=1
         if [ -f "$RUN/candidate.png" ] && cmp -s "$RUN/frame.png" "$RUN/candidate.png"; then
             if [[ "$label" = inbox-scroll || "$label" = inbox-restored || "$label" = inbox-dismissed ]]; then
                 reference=inbox
@@ -126,7 +127,10 @@ PYFRAME
         cp "$RUN/frame.png" "$RUN/candidate.png"
         sleep .1
     done
-    fail "timed out waiting for stable $label render"
+    # say which wait failed (CI flaked here twice, 2026-11-26, on 0.49.2 and 0.50.0, never locally): the key never reached
+    # the panel (the picture never left the previous one), or the view kept changing
+    [ -n "$previous" ] && [ "$moved" = 0 ] && fail "timed out: $label never left the $previous picture (the key did not reach the panel)"
+    fail "timed out waiting for stable $label render (the picture kept changing)"
 }
 usage_ready() { screen | grep -q 'Usage' && [ -z "$(screen | tail -n +2 | tr -d '[:space:]')" ]; }
 agents_ready() { screen | grep -qE 'Agents|tabs'; }
@@ -171,7 +175,8 @@ shot inbox-scroll inbox-restored
 key q
 panel_closed() { ! screen | grep -q 'Inbox'; }
 wait_until "panel close" panel_closed
-if kitty --version | grep -q '0\.50\.'; then
+# pane controls need kitty >= 0.50: compare the version as numbers (an unanchored grep matched the "49." of 0.49.1)
+if kitty --version | python3 -c 'import re,sys;v=tuple(map(int,re.search(r"(\d+)\.(\d+)\.(\d+)",sys.stdin.read()).groups()));sys.exit(0 if v>=(0,50,0) else 1)'; then
     KMX() { env -u KITTY_WINDOW_ID -u KITTY_PID -u KITTY_LISTEN_ON KITTYMUX_TARGET="$SOCK" KITTYMUX_STATE="$STATE" python3 "$ROOT/bin/kittymux" pane-controls "$@" --window 1; }
     KMX show
     KMX show
@@ -185,7 +190,7 @@ import json,sys
 print(next(w['id'] for o in json.load(open(sys.argv[1])) for t in o['tabs'] for w in t['windows'] if 'kittymux_pane_controls' in w.get('user_vars',{})))
 PY
 )
-    strip_ready() { kitty @ --to "$SOCK" get-text --match "id:$DOCK_ID" | grep -qE 'R (Right|Split)'; }
+    strip_ready() { kitty @ --to "$SOCK" get-text --match "id:$DOCK_ID" | grep -qE '◫ (Right|Split)'; }
     wait_until "pane controls UI initialization" strip_ready
     shot pane-controls
     windows() { kitty @ --to "$SOCK" ls | python3 -c 'import json,sys;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))'; }

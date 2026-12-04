@@ -1,9 +1,9 @@
 ---
 title: Customization
-description: Choose which pieces of kittymux you use, set colours, layout and behaviour with switches and environment variables, and add your own agents.
+description: Choose which pieces of kirX you use, set colours, layout and behaviour with switches and environment variables, and add your own agents.
 ---
 
-kittymux is built so you can use all of it, some of it or none. Most settings are a switch you can flip from a shell or an environment variable, never a file you must hand-edit.
+kirX is built so you can use all of it, some of it or none. Most settings are a switch you can flip from a shell or an environment variable, never a file you must hand-edit.
 
 ## How a setting is decided
 
@@ -24,7 +24,7 @@ kittymux settings on usage-live --yes  # asks for --yes: it talks to the provide
 kittymux settings reset all            # back to the defaults (an environment variable is not touched)
 ```
 
-In the panel (`ctrl+alt+shift+b`, or the deck on `ctrl+alt+b`), press `s` or click the gear pill. `space` turns the picked setting on or off, `p` cycles the presets, `r` puts the row back to its default (`R` the whole group), `?` lists the keys. A setting held by an environment variable shows `env` and is locked: kittymux never edits your shell. A setting that is risky to turn on asks first and says what will change; `esc` cancels. A burst of changes is one reload of your running kitties.
+In the panel (`ctrl+alt+shift+b`, or the deck on `ctrl+alt+b`), press `s` or click the gear pill. `space` turns the picked setting on or off, `p` cycles the presets, `r` puts the row back to its default (`R` the whole group), `?` lists the keys. A setting held by an environment variable shows `env` and is locked: kirX never edits your shell. A setting that is risky to turn on asks first and says what will change; `esc` cancels. A burst of changes is one reload of your running kitties.
 
 ## Choose the pieces of the bar
 
@@ -39,6 +39,8 @@ kittymux features -h               # help
 `folder`, `hue`, `collide`, `panetitle`, `motion`, `titles`, `ring`, `sudo`, `loginprompt`, `pkgprompt` and `socketlink` are live (the last three are notifications for a terminal waiting on you: see [Notifications and the inbox](/docs/users/notifications-and-inbox#when-a-plain-terminal-is-waiting-for-you)). `sheet` and `hover` are planned: the switch is saved and the command says so, but nothing reads it yet. See [The tab bar](/docs/users/the-tab-bar#choose-which-pieces-you-want).
 
 `kittymux settings on pxbar` draws the vertical tab bar itself as a picture: tabs grouped under their project, the real marks of agents and programs, a lift under the pointer with a close cross at the row's end, and a click on a folded group's label to open it. The header has search (the command palette) and a button that folds the bar to the rail; on the rail, the top tile opens it again. The footer is the keyboard's way in: a Filter field that opens the palette and shows its chord, then the inbox of what needs you, usage, and the keys sheet, each running exactly what its key runs. When the tabs don't all fit, the bar scrolls to keep the one you are in on screen and says how many are above and below; click either line to page. With `background_opacity` below 1 the bar is glass, a little denser than the terminal, and the terminal rests on it as a card with rounded corners. It needs cairo, pango and rsvg, and for the hover, the cross and the card kitty's custom shaders (kitty 0.49 or newer with `slangc` installed); without them there is no cross to click. It replaces your own `background_image` while it is on and gives it back when you turn it off. `kittymux settings off pxbar` puts the cell bar back.
+
+Folded to the rail, the pixel bar meets the terminal at one hairline, and the terminal fills the window up to it. `kittymux settings on pxcard` keeps the inset card beside the rail too: the terminal rests on the bar's material with a small margin and rounded corners, as it does beside the wide bar, and the rail has the wide bar's see-through instead of a denser one. It is off by default, and `KITTYMUX_PXCARD=1` turns it on the same way. Either way kirX gives the terminal at least `window_padding_width 6 8 6 8` while the pixel bar's shader runs, and never lowers a larger padding you set, in `kitty.conf` or in a file it includes, unless you opt into `kittymux settings on card-padding` (included in `preset rex`). `kittymux settings off pxcard` goes back to the one-frame rail.
 
 `kittymux settings on deckpx` draws the panel's Agents list in pixels. It is off by default, and `KITTYMUX_DECKPX=1` turns it on the same way. The other panel views stay cells. While a docked panel runs in pixels, the tab bar of the kitty it watches is hidden, since the panel already lists every tab. It stays hidden in the panel's other views and comes back when the panel closes. `kittymux settings off pxcover` (or `KITTYMUX_PXCOVER=0`) keeps the bar. [The panel](/docs/users/peek-deck-and-panel#agents) says what you see.
 
@@ -69,7 +71,11 @@ Every colour comes from your live kitty theme. To pin the accent, set `KITTYMUX_
 | `KITTYMUX_ROFI_THEME=user`     |                                  | Leave your own rofi theme in charge of `pick`.                      |
 | `KITTYMUX_PROJECTS`            |                                  | The root the project picker lists.                                  |
 | `KITTYMUX_PXCOVER=0`           | `pxcover-off`                    | Keep the tab bar while the pixel Agents panel shows.                |
+| `KITTYMUX_PXCARD=1`            | `pxcard-on`                      | Keep the terminal's inset card beside the pixel bar's rail.         |
+| `KITTYMUX_CARD_PADDING=1`      | `card-padding-on` / `pane-padding-mine` | Use tight Rex padding (`3 8 3 8`) inside the terminal card instead of your own `window_padding_width`. |
 | `KITTYMUX_USAGE_LIVE=1`        | `usage-live-on`                  | Let usage collectors fetch live quotas over the network. Only an explicit yes turns it on (`1`, `on`, `true`, `yes`). |
+| `KITTYMUX_REX_PERSIST=1`       | `rex-persist-on`                 | New tabs, splits and spawned agents run inside local `rex-server` (`kirx settings on rex-persist` or `kirx rex mode on`). Off by default. |
+| `KITTYMUX_REX_AUTOREATTACH=1`  | `rex-autoreattach-on`            | Reopen live local `rex-server` workspaces automatically when Kitty starts (`kirx settings on rex-autoreattach`). Off by default. |
 | `KITTYMUX_DEBUG=1`             |                                  | Log bar drag errors to `barsize-debug.log`.                         |
 | `KITTYMUX_STATE`               |                                  | Use another state directory.                                        |
 
@@ -78,13 +84,13 @@ Every colour comes from your live kitty theme. To pin the accent, set `KITTYMUX_
 These need kitty 0.49.2 or later, and are never written to an older kitty's configuration.
 
 - **Clickable `file:line`.** On by default when your kitty supports it. `install.sh` links `open-actions.conf` only if you have none; otherwise it prints the two lines to add.
-- **Rounded, shadowed bar cards.** `kittymux cards on` (or `off`, `toggle`, `show`) runs kittymux's own shader over the tab bar only: the active card gets anti-aliased corners, a top sheen and a soft shadow, and it glows briefly when you change tab. The row under the pointer lifts by a quieter step of the same colour, and a progress fill, the waiting tint and an error fill round at the card's outer corners. `kittymux cards glass on` lets the bar's own pixels go translucent so a compositor can blur behind the window; text and the cards stay opaque, and kitty's `background_opacity` has to be below 1. It reads your theme's colours, needs `shader-slang`, and works with `kittymux dim` on at the same time. Cards need only kitty 0.49.0.
-- **Dim the inactive pane.** `kittymux dim on`, `off`, `toggle` or `show`. It is off by default and needs the `shader-slang` package, because kitty compiles shaders with `slangc`. Without it, the command says so instead of failing on every reload.
+- **Rounded, shadowed bar cards.** `kittymux cards on` (or `off`, `toggle`, `show`) runs kirX's own shader over the tab bar only: the active card gets anti-aliased corners, a top sheen and a soft shadow, and it glows briefly when you change tab. The row under the pointer lifts by a quieter step of the same colour, and a progress fill, the waiting tint and an error fill round at the card's outer corners. `kittymux cards glass on` lets the bar's own pixels go translucent so a compositor can blur behind the window; text and the cards stay opaque, and kitty's `background_opacity` has to be below 1. It reads your theme's colours, needs `shader-slang`, and works with `kittymux dim` on at the same time. Cards need only kitty 0.49.0.
+- **Split focus.** `kittymux dim on`, `off`, `toggle` or `show`. In a tab with splits, the panes you are not in step back and the one you are in gets a thin rim on the edges it shares with them, the way Rex marks the focused pane. Only while the window has focus: leave the window and every pane renders plain again, and a pane alone in its tab is never dimmed. It is off by default and needs the `shader-slang` package, because kitty compiles shaders with `slangc`. Without it, the command says so instead of failing on every reload.
 - **Screenshot.** `kittymux screenshot [--tab|--window] [FILE]` writes a PNG that kitty renders itself, by default to `~/Pictures/kittymux-<time>.png` with mode `0600`, because it can show anything that was on screen.
 
 ## Usage HUD
 
-Press `ctrl+alt+u` for local numbers per provider. Each provider is one file in `python/collectors/`, found automatically. Codex reads its rollout rate-limit snapshots, Claude shows a reconstructed five-hour window and weekly burn, Cursor shows its plan and share of AI lines, and Devin shows session and token activity. Real local numbers or "unavailable", never made-up ones. The overlay paints at once with placeholders, then each provider fills in as it finishes.
+Press `ctrl+alt+u` for local numbers per provider, on a card over the pane you are in: as tall as what it shows, and Esc or a click beside it closes it. Each provider is one file in `python/collectors/`, found automatically. Codex reads its rollout rate-limit snapshots, Claude shows a reconstructed five-hour window and weekly burn, Cursor shows its plan and share of AI lines, and Devin shows session and token activity. Real local numbers or "unavailable", never made-up ones. The overlay paints at once with placeholders, then each provider fills in as it finishes.
 
 The local five-hour Claude bar is elapsed time, not quota consumed. Daily token charts use exact, dated Claude log counters, and old rolling-week totals are left out rather than relabelled as daily burn. Devin's local activity is the cumulative total for sessions modified today, so it is not recorded in the daily chart.
 

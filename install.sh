@@ -41,7 +41,7 @@ ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
 die()  { printf '  \033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
 
-echo "kittymux install — $KITTYMUX_HOME"
+echo "kirX (formerly kittymux) install — $KITTYMUX_HOME"
 echo
 
 # ── deps ────────────────────────────────────────────────────────────────────
@@ -134,9 +134,39 @@ add_include() {
     local line="$1"
     grep -qxF "$line" "$KITTY_CONF" || printf '\n%s\n' "$line" >> "$KITTY_CONF"
 }
+replace_checkout_include() {
+    local prefix="$1" suffix="$2" line="$3"
+    # If migrating from an older checkout path (e.g. ~/kittymux -> ~/kirx), replace the stale
+    # include/geninclude in place (preserving its order relative to include-tab-edge.conf) and
+    # drop any duplicates so kitty never loads two checkouts at once.
+    python3 - "$KITTY_CONF" "$prefix" "$suffix" "$line" <<'PY'
+import os, sys
+conf, prefix, suffix, want = sys.argv[1:5]
+with open(conf, encoding="utf-8", errors="replace") as f:
+    lines = f.read().splitlines(keepends=True)
+out = []
+placed = False
+for raw in lines:
+    s = raw.strip()
+    if s == want or (s.startswith(prefix + " ") and s.endswith(suffix)):
+        if not placed:
+            out.append(want + "\n")
+            placed = True
+        continue
+    out.append(raw)
+if not placed:
+    if out and not out[-1].endswith("\n"):
+        out[-1] += "\n"
+    out.append("\n" + want + "\n")
+tmp = f"{conf}.{os.getpid()}.tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    f.writelines(out)
+os.replace(tmp, conf)
+PY
+}
 add_include "include $KEYS_OUT"
 (( LEADER )) && add_include "include $LEADER_OUT"
-add_include "include $KITTYMUX_HOME/kittymux.conf"
+replace_checkout_include "include" "/kittymux.conf" "include $KITTYMUX_HOME/kittymux.conf"
 # kitty rejects a file included twice (and pops an error at every start). If your
 # config already includes the edge file (e.g. via another conf), leave it be — but it
 # must come AFTER kittymux.conf, or kittymux.conf's tab_bar_edge wins over the toggle.
@@ -149,7 +179,7 @@ fi
 # its output as config. It must come LAST so a saved layout wins; with none saved it prints
 # nothing and your own tab_bar_* settings stay in charge.
 chmod +x "$KITTYMUX_HOME/python/kittymux_layout.py" 2>/dev/null || true
-add_include "geninclude $KITTYMUX_HOME/python/kittymux_layout.py"
+replace_checkout_include "geninclude" "/python/kittymux_layout.py" "geninclude $KITTYMUX_HOME/python/kittymux_layout.py"
 ok "kitty.conf includes added (backup: kitty.conf.bak.*)"
 
 # ── the `kittymux` command on your PATH ─────────────────────────────────────
@@ -160,6 +190,13 @@ if [[ -e "$BIN_DIR/kittymux" && ! -L "$BIN_DIR/kittymux" ]]; then
 else
     ln -sfn "$KITTYMUX_HOME/bin/kittymux" "$BIN_DIR/kittymux"
     ok "kittymux command → $BIN_DIR/kittymux"
+fi
+# kirX is the product's name now; `kirx` is the same command under it (bin/kirx links to bin/kittymux)
+if [[ -e "$BIN_DIR/kirx" && ! -L "$BIN_DIR/kirx" ]]; then
+    warn "$BIN_DIR/kirx exists and is not a link — left alone (use $KITTYMUX_HOME/bin/kirx)"
+else
+    ln -sfn "$KITTYMUX_HOME/bin/kirx" "$BIN_DIR/kirx"
+    ok "kirx command → $BIN_DIR/kirx (the same as kittymux)"
 fi
 case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
@@ -181,5 +218,5 @@ say "    listen_on unix:\${XDG_RUNTIME_DIR}/mykitty"
 say "  to kitty.conf if you don't already have one."
 say "• live Claude quota is opt-in: export KITTYMUX_USAGE_LIVE=1"
 say "• project picker root: export KITTYMUX_PROJECTS=~/code"
-say "• try it:  kittymux doctor   ·   kittymux screenshot   ·   kittymux dim on   ·   kittymux demo"
-say "• uninstall: kittymux uninstall --yes   (removes the include lines, symlinks and the command; --purge also $STATE_DIR)"
+say "• try it:  kirx doctor   ·   kirx settings preset rex   ·   kirx screenshot   ·   kirx demo"
+say "• uninstall: kirx uninstall --yes   (removes the include lines, symlinks and the kittymux command; --purge also $STATE_DIR; then rm $BIN_DIR/kirx)"

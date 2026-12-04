@@ -1,3 +1,4 @@
+import kmx_tmp  # noqa: F401  (temp dirs made here are removed at exit)
 import io
 import json
 import shutil
@@ -9,6 +10,7 @@ import importlib.util
 import os
 import types
 import re
+import shlex
 import tempfile
 import unittest
 from unittest import mock
@@ -445,9 +447,10 @@ class SessionsCliTests(unittest.TestCase):
         rc, out, _ = self.run_cli(self.m.sessions_history, ["--json", "--since", "1h"])
         self.assertEqual(json.loads(out)["insights"]["sessions"], 2)
         recs2 = J.load(self.tmp.name)
-        recs2[f"claude:{sid}"]["argv"] = ["/usr/bin/claude", "--api-key", "hunter2hunter2"]
+        filler = "q" * 14                                                            # built at run time: nothing credential-shaped in the repository
+        recs2[f"claude:{sid}"]["argv"] = ["/usr/bin/claude", "--api-key", filler]
         J.flush(self.tmp.name, recs2, now)
-        self.assertNotIn("hunter2", self.run_cli(self.m.sessions_history, ["--json"])[1])             # pasted output carries no secret
+        self.assertNotIn(filler, self.run_cli(self.m.sessions_history, ["--json"])[1])             # pasted output carries no secret
         with mock.patch.object(self.m, "agent_enabled", lambda n, a, *k: True):
             rc, out, _ = self.run_cli(self.m.sessions_recover, ["--since", "1h"])
         self.assertEqual(rc, 0)
@@ -877,6 +880,8 @@ class DemoSessionTests(unittest.TestCase):
         text = self.m.DEMO_SESSION.format(home="/home/demo", project="/home/demo/project", twins="")
         self.assertNotIn("exec bash'", text)
         self.assertIn('exec "${SHELL:-bash}"', text)
+        self.assertIn("9;4;1;64", text)
+        self.assertIn("background #f5f7fb", self.m.DEMO_THEME_LIGHT)
 
 
 class OpenCodePluginTests(unittest.TestCase):
@@ -929,6 +934,12 @@ class HooksTests(unittest.TestCase):
     def test_adds_every_event_to_empty(self):
         merged, added = self.m.merge_hooks({})
         self.assertEqual(sorted(added), ["Notification", "PostToolUse", "SessionEnd", "Stop", "UserPromptSubmit"])
+        self.assertNotIn("PermissionRequest", merged["hooks"])     # opt-in: the agent waits for it before its own prompt
+        merged, added = self.m.merge_hooks({}, ask=True)
+        self.assertIn("PermissionRequest", added)
+        ask = merged["hooks"]["PermissionRequest"][0]["hooks"][0]
+        self.assertTrue(ask["command"].endswith("bin/mux-ask claude"))
+        self.assertGreater(ask["timeout"], 45)        # longer than mux-ask's own wait
         self.assertTrue(merged["hooks"]["PostToolUse"][0]["hooks"][0]["command"].endswith("bin/mux-status working"))
         self.assertTrue(merged["hooks"]["SessionEnd"][0]["hooks"][0]["command"].endswith("bin/mux-status idle"))
         cmd = merged["hooks"]["Notification"][0]["hooks"][0]["command"]
@@ -986,10 +997,43 @@ class HooksTests(unittest.TestCase):
 
     def test_remove_roundtrip_restores_original(self):
         cur = {"model": "opus", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo mine"}]}]}}
-        merged, _ = self.m.merge_hooks(cur)
+        merged, _ = self.m.merge_hooks(cur, ask=True)
         pruned, gone = self.m.remove_hooks(merged)
-        self.assertEqual(sorted(gone), ["Notification", "PostToolUse", "SessionEnd", "Stop", "UserPromptSubmit"])
+        self.assertEqual(sorted(gone), ["Notification", "PermissionRequest", "PostToolUse", "SessionEnd", "Stop", "UserPromptSubmit"])
         self.assertEqual(pruned, cur)
+
+    def test_remove_takes_our_scripts_by_name_only(self):
+        mine = {"hooks": {"PermissionRequest": [{"hooks": [{"command": "/usr/local/bin/tmux-ask claude"}]}],
+                          "Stop": [{"hooks": [{"command": "~/bin/my-mux-status-logger"}]}]}}
+        self.assertEqual(self.m.remove_hooks(mine), (mine, []))
+
+    def test_codex_remove_takes_only_the_ask_hook(self):
+        cur = {"hooks": {"Stop": [{"hooks": [{"command": "/opt/kittymux/bin/mux-status done"}]}]}}      # added by hand
+        merged, _ = self.m.merge_hooks(cur, "codex", status=False, ask=True)
+        pruned, gone = self.m.remove_hooks(merged, ("mux-ask",))
+        self.assertEqual((pruned, gone), (cur, ["PermissionRequest"]))
+
+    def test_the_codex_snippet_is_the_codex_hook(self):
+        rc, out, _ = self.run_cli(self.m.hooks, ["--codex"]) if hasattr(self, "run_cli") else (None, None, None)
+        if rc is None:
+            import io
+            from contextlib import redirect_stdout
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = self.m.hooks(["--codex"])
+            out = buf.getvalue()
+        self.assertEqual(rc, 0)
+        self.assertIn("mux-ask codex", out)
+        self.assertNotIn("mux-status", out)
+        self.assertNotIn("mux-ask claude", out)
+
+    def test_codex_gets_only_the_ask_hook(self):
+        merged, added = self.m.merge_hooks({"hooks": {"SessionStart": [{"hooks": [{"command": "x"}]}]}}, "codex", status=False, ask=True)
+        self.assertEqual(added, ["PermissionRequest"])
+        self.assertTrue(merged["hooks"]["PermissionRequest"][0]["hooks"][0]["command"].endswith("bin/mux-ask codex"))
+        self.assertEqual(merged["hooks"]["SessionStart"], [{"hooks": [{"command": "x"}]}])
+        again, added2 = self.m.merge_hooks(merged, "codex", status=False, ask=True)
+        self.assertEqual((again, added2), (merged, []))
 
     def test_remove_from_empty_or_foreign_is_noop(self):
         for cur in ({}, {"hooks": {}}, {"hooks": {"Stop": [{"hooks": [{"command": "echo x"}]}]}}, {"hooks": "junk"}):
@@ -1025,6 +1069,35 @@ class HooksTests(unittest.TestCase):
 
 
 class SocketListTests(unittest.TestCase):
+    def test_a_dead_kittys_left_over_socket_is_not_a_kitty(self):
+        # doctor warned "agent scanner is not running in kitty <pid>" and upgrade tried to reload a kitty that had exited
+        import socket, tempfile
+        m = load()
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        live, dead = os.path.join(d, f"mykitty-{os.getpid()}"), os.path.join(d, f"mykitty-{2 ** 22 + 777}")
+        servers = []
+        for path in (live, dead):
+            srv = socket.socket(socket.AF_UNIX)
+            srv.bind(path)
+            servers.append(srv)
+        self.addCleanup(lambda: [s.close() for s in servers])
+        with mock.patch.object(m, "_socket_dirs", return_value=[d]), mock.patch.dict(os.environ, {"KITTY_LISTEN_ON": ""}):
+            self.assertEqual(m._sockets(), ["unix:" + live])
+
+    def test_a_socket_name_without_a_pid_is_no_claim(self):
+        # `kitty --listen-on unix:…/mykitty-work` keeps the name as given: no pid to check, so the kitty is not dropped
+        import kittymux_sockets as KS
+        for name in ("mykitty-work", "mykitty-main-kitty", "mykitty"):
+            self.assertTrue(KS.pid_alive(name), name)
+        self.assertFalse(KS.pid_alive(f"mykitty-{2 ** 22 + 777}"))
+
+    def test_no_claim_when_proc_cannot_see_this_process(self):
+        import kittymux_sockets as KS
+        real = os.path.exists
+        with mock.patch.object(KS.os.path, "exists", side_effect=lambda p: False if str(p).startswith("/proc/") else real(p)):
+            self.assertTrue(KS.pid_alive(f"mykitty-{2 ** 22 + 777}"))      # macOS, a container: every kitty would look dead
+
     def test_a_socket_named_by_env_and_found_by_glob_is_listed_once(self):
         import socket, tempfile
         m = load()
@@ -1653,10 +1726,9 @@ class UsageLaunchTests(unittest.TestCase):
         self.assertNotIn("KITTYMUX_TARGET", kw["env"])
 
     def test_inside_kitty_usage_uses_own_socket(self):
-        with mock.patch.object(self.m, "_own_kitty_socket", return_value="unix:/own"), mock.patch.object(self.m.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)) as rc, mock.patch.dict(os.environ, KITTY_WINDOW_ID="8"):
+        with mock.patch.object(self.m, "_own_kitty_socket", return_value="unix:/own"), mock.patch.object(self.m, "_modal_launch", return_value=0) as launch, mock.patch.dict(os.environ, KITTY_WINDOW_ID="8"):
             self.assertEqual(self.m.usage_cmd([]), 0)
-        self.assertIn("unix:/own", rc.call_args.args[0])
-        self.assertIn("--match", rc.call_args.args[0])
+        launch.assert_called_once_with("unix:/own", "usage", 8)
 
 
 class PanelVerbTests(unittest.TestCase):
@@ -1990,3 +2062,249 @@ class MuteCommandTests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(self.m.mute_cmd(["--list"], True), 0)
         self.assertIn("pricing review", out.getvalue())
+
+
+_GIT_ENV = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}     # never act on an inherited GIT_DIR (a hook running the suite)
+_GIT_ENV.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+
+
+@unittest.skipUnless(shutil.which("git"), "git not installed")
+class LiveCheckoutTests(unittest.TestCase):
+    """Live kitties load whatever the checkout they are linked to has checked out. A feature branch left checked out there ran
+    as 'the release' for 10 days (2026-11-15..25) while main got fixes it never saw: doctor names the branch."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load()
+
+    def _git(self, repo, *args):
+        subprocess.run(["git", "-C", repo, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                       check=True, capture_output=True, env=_GIT_ENV)
+
+    def _root(self, name="root"):
+        root = os.path.join(tempfile.mkdtemp(), name)
+        os.makedirs(root)
+        self.addCleanup(shutil.rmtree, os.path.dirname(root), True)
+        return root
+
+    def _install(self, root=None, git=True):
+        root = root or self._root()
+        repo, cfg = os.path.join(root, "repo"), os.path.join(root, "cfg")
+        os.makedirs(os.path.join(repo, "python")); os.makedirs(cfg)
+        with open(os.path.join(repo, "python", "tab_bar.py"), "w") as f:
+            f.write("# bar\n")
+        if git:
+            self._git(repo, "init", "-q", "-b", "main")
+            self._git(repo, "add", "-A"); self._git(repo, "commit", "-q", "-m", "init")
+        os.symlink(os.path.join(repo, "python", "tab_bar.py"), os.path.join(cfg, "tab_bar.py"))
+        return repo, cfg
+
+    def _doctor(self, cfg):
+        r = self.m.Report()
+        out = io.StringIO()
+        with redirect_stdout(out), patch.dict(os.environ, {"GIT_DIR": "/nonexistent-git-dir"}):   # the doctor must ignore it too
+            self.m._doctor_live_checkout(r, cfg)
+        return r.warn, out.getvalue()
+
+    def test_main_checked_out_is_fine(self):
+        repo, cfg = self._install()
+        self.assertEqual(self.m.live_checkout(cfg), os.path.realpath(repo))
+        warn, out = self._doctor(cfg)
+        self.assertEqual(warn, 0)
+        self.assertIn("on main", out)
+
+    def test_a_feature_branch_checked_out_is_named(self):
+        repo, cfg = self._install()
+        self._git(repo, "switch", "-q", "-c", "feat/calm-otter")
+        warn, out = self._doctor(cfg)
+        self.assertEqual(warn, 1)
+        self.assertIn("feat/calm-otter", out)
+        self.assertIn("switch main", out)
+
+    def test_a_detached_head_is_named(self):
+        repo, cfg = self._install()
+        self._git(repo, "switch", "-q", "--detach")
+        warn, out = self._doctor(cfg)
+        self.assertEqual(warn, 1)
+        self.assertIn("detached", out)
+
+    def test_uncommitted_edits_are_live_too(self):
+        repo, cfg = self._install()
+        with open(os.path.join(repo, "python", "tab_bar.py"), "a") as f:
+            f.write("# half-edited\n")
+        warn, out = self._doctor(cfg)
+        self.assertEqual(warn, 1)
+        self.assertIn("uncommitted", out)
+
+    def test_a_tag_named_main_does_not_rename_the_branch(self):
+        repo, cfg = self._install()
+        self._git(repo, "tag", "main")
+        self.assertEqual(self._doctor(cfg)[0], 0)
+
+    def test_a_linked_worktree_is_told_to_upgrade_from_the_main_checkout(self):
+        repo, cfg = self._install()
+        wt = os.path.join(os.path.dirname(repo), "wt")
+        self._git(repo, "worktree", "add", "-q", "-b", "feat/calm-otter", wt)
+        os.unlink(os.path.join(cfg, "tab_bar.py"))
+        os.symlink(os.path.join(wt, "python", "tab_bar.py"), os.path.join(cfg, "tab_bar.py"))
+        warn, out = self._doctor(cfg)
+        self.assertEqual(warn, 1)
+        self.assertIn("worktree", out)
+        self.assertIn(os.path.realpath(repo), out)                  # where to run `kittymux upgrade` from
+        self.assertNotIn("switch main", out)                         # git refuses: main is checked out in the main checkout
+
+    def test_a_path_with_a_space_is_quoted_in_the_hint(self):
+        repo, cfg = self._install(self._root("my kitty"))
+        self._git(repo, "switch", "-q", "-c", "feat/calm-otter")
+        self.assertIn(shlex.quote(os.path.realpath(repo)), self._doctor(cfg)[1])
+
+    def test_a_copy_inside_some_other_repository_says_nothing(self):
+        root = self._root()
+        self._git(root, "init", "-q", "-b", "master")                 # e.g. a dotfiles repository holding a plain copy
+        repo, cfg = self._install(root, git=False)
+        self.assertEqual(self._doctor(cfg), (0, ""))
+
+    def test_a_failed_status_is_not_reported_as_clean(self):
+        repo, cfg = self._install()
+        real = self.m._git_live
+
+        def flaky(r, *args):
+            return (1, "") if args[:1] == ("status",) else real(r, *args)
+        with patch.object(self.m, "_git_live", side_effect=flaky):
+            warn, out = self._doctor(cfg)
+        self.assertNotIn("on main", out)
+
+    def test_not_a_git_checkout_says_nothing(self):
+        repo, cfg = self._install(git=False)
+        self.assertEqual(self._doctor(cfg), (0, ""))
+
+    def test_no_linked_bar_says_nothing(self):
+        root = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, root, True)
+        self.assertIsNone(self.m.live_checkout(root))
+        self.assertEqual(self._doctor(root), (0, ""))
+
+
+class MuxAskTests(unittest.TestCase):
+    """bin/mux-ask: a PermissionRequest hook answered by a desktop shell (asks/<pane>.answer)."""
+    BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "mux-ask")
+
+    def run_ask(self, payload, env_extra, answer=None, wait="3", focused_pid=0):
+        """bin/mux-ask, run from a temp bin beside a stub mux-status and a stub hyprctl: it must never reach a real kitty (the
+        real mux-status writes to the terminal or to KITTY_LISTEN_ON) nor depend on the compositor running the tests."""
+        import shutil, tempfile, threading, time
+        with tempfile.TemporaryDirectory() as root:
+            bindir, state = os.path.join(root, "bin"), os.path.join(root, "state")
+            os.makedirs(bindir)
+            shutil.copy(self.BIN, os.path.join(bindir, "mux-ask"))
+            calls = os.path.join(root, "mux-status.calls")
+            for name, body in (("mux-status", f'printf "%s\\n" "$*" >> {shlex.quote(calls)}\n'),
+                               ("hyprctl", f'printf \'{{"pid": %s}}\\n\' "$(cat {shlex.quote(os.path.join(root, "focused"))} 2>/dev/null || echo 0)"\n')):
+                with open(os.path.join(bindir, name), "w") as f:
+                    f.write("#!/usr/bin/env bash\n" + body)
+                os.chmod(os.path.join(bindir, name), 0o755)
+            with open(os.path.join(root, "focused"), "w") as f:
+                f.write(str(focused_pid))
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("KITTY_WINDOW_ID", "KITTY_PID", "KITTY_LISTEN_ON", "KITTYMUX_STATE", "XDG_STATE_HOME")}
+            env.update({"KITTYMUX_STATE": state, "MUX_ASK_WAIT": wait, "PATH": bindir + ":/usr/bin:/bin"}, **env_extra)
+            asks = os.path.join(state, "asks")
+            self.asks_root = root
+
+            def answer_it():
+                for _ in range(50):
+                    reqs = [f for f in os.listdir(asks)] if os.path.isdir(asks) else []
+                    reqs = [f for f in reqs if f.endswith(".json")]
+                    if reqs:
+                        with open(os.path.join(asks, reqs[0])) as f:
+                            req = json.load(f)
+                        if callable(answer) and getattr(answer, "focus_after", False):
+                            with open(os.path.join(root, "focused"), "w") as f:
+                                f.write(env_extra.get("KITTY_PID", "0"))
+                            return
+                        with open(os.path.join(asks, reqs[0][:-5] + ".answer"), "w") as f:
+                            f.write(answer(req) if callable(answer) else f"{answer} {req['id']}")
+                        return
+                    time.sleep(0.05)
+            t = threading.Thread(target=answer_it)
+            if answer:
+                t.start()
+            r = subprocess.run([os.path.join(bindir, "mux-ask"), "claude"], input=json.dumps(payload), capture_output=True,
+                               text=True, env=env, timeout=20, start_new_session=True)
+            if answer:
+                t.join()
+            left = sorted(os.listdir(asks)) if os.path.isdir(asks) else []
+            self.status_calls = open(calls).read().splitlines() if os.path.exists(calls) else []
+            return r, left
+
+    def test_outside_kitty_says_nothing(self):
+        r, _ = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {})
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+    def test_allow_and_deny_come_back_as_the_decision(self):
+        for choice in ("allow", "deny"):
+            r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "rm -rf node_modules"}},
+                                   {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=choice)
+            self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["decision"]["behavior"], choice)
+            self.assertEqual(left, [])                     # request and answer cleaned up
+
+    def test_an_answer_without_this_requests_id_is_ignored(self):
+        for stale, kept in (("allow", []), ("allowx", []), ("allow 0123456789abcdef", ["w1.7.answer"])):
+            # a malformed answer is dropped; one naming another id is left for that request (the next one clears it)
+            r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}},
+                                   {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=lambda req, s=stale: s, wait="2")
+            self.assertEqual((r.returncode, r.stdout, left), (0, "", kept), stale)        # wait 2: whole seconds, at least one of looking
+
+    def test_it_never_reaches_a_real_kitty_or_the_compositor(self):
+        r, _ = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"},
+                            answer="allow")
+        self.assertEqual(self.status_calls, ["--msg Allow? Run: ls waiting", "working"])      # the stub, not the real mux-status
+
+    def test_the_focused_kitty_shows_its_own_prompt_at_once_and_when_you_come_back(self):
+        r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "4242"},
+                               focused_pid=4242)
+        self.assertEqual((r.stdout, left, self.status_calls), ("", [], []))
+        import time
+
+        def come_back(req):
+            return ""
+        come_back.focus_after = True
+        t0 = time.monotonic()
+        r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "4242"},
+                               answer=come_back, wait="10")
+        self.assertEqual((r.stdout, left), ("", []))
+        self.assertLess(time.monotonic() - t0, 5, "coming back to the pane must release the hook, not wait out MUX_ASK_WAIT")
+
+    def test_control_characters_or_odd_ids_are_not_offered(self):
+        for payload in ({"tool_name": "Bash", "tool_input": {"command": "echo a\recho b"}},
+                        {"tool_name": "Bash", "tool_input": {"command": "echo \x1b[2Jhidden"}},
+                        {"tool_name": "Edit", "tool_input": {"file_path": "/tmp/a\nb"}}):
+            r, left = self.run_ask(payload, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"})
+            self.assertEqual((r.stdout, left), ("", []), payload)
+        r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {"KITTY_WINDOW_ID": "../x", "KITTY_PID": "1"})
+        self.assertEqual((r.stdout, left), ("", []))
+
+    def test_a_notebook_edit_names_its_notebook(self):
+        seen = {}
+        self.run_ask({"tool_name": "NotebookEdit", "tool_input": {"notebook_path": "/tmp/calm-otter.ipynb"}},
+                     {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=lambda req: (seen.update(req), "deny " + req["id"])[1])
+        self.assertEqual(seen.get("what"), "NotebookEdit: /tmp/calm-otter.ipynb")
+
+    def test_the_request_names_the_command_and_a_random_id(self):
+        seen = {}
+
+        def grab(req):
+            seen.update(req)
+            return "deny " + req["id"]
+        self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls -la"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=grab)
+        self.assertEqual(seen["what"], "Run: ls -la")
+        self.assertRegex(seen["id"], r"^[0-9a-f]{16}$")
+
+    def test_what_cannot_be_read_whole_is_not_offered(self):
+        for cmd in ("echo " + "x" * 300, "echo a\necho b"):
+            r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": cmd}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"})
+            self.assertEqual((r.stdout, left), ("", []))
+
+    def test_no_answer_falls_back_to_the_agents_prompt(self):
+        r, left = self.run_ask({"tool_name": "Edit", "tool_input": {"file_path": "/tmp/x"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, wait="1")
+        self.assertEqual((r.returncode, r.stdout, left), (0, "", []))

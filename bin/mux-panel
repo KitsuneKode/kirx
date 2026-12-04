@@ -16,7 +16,7 @@
 # (`kittymux_panelfocus`). The mode is remembered in $STATE/panel-mode (`summoned` | `docked`; anything else = docked).
 #
 # Env: KITTYMUX_PANEL_COLUMNS (default: your last width, else 32), KITTYMUX_PANEL_EDGE (left|right, default left),
-#      KITTYMUX_TARGET (kitty socket to watch; default: the active kitty, else the newest)
+#      KITTYMUX_TARGET (optional fallback kitty socket; the panel primarily reads shared tabs.json)
 # Notes: Wayland only (X11 ignores the exclusive zone). The panel is a separate kitty
 # instance — it needs no config of its own.
 
@@ -64,12 +64,12 @@ start() {   # start [summoned|docked]; a running panel is left alone
     alive && { echo "panel already running (pid $(cat "$PIDFILE"))"; return 0; }
     command -v kitten >/dev/null 2>&1 || { echo "mux-panel: kitten not found" >&2; return 1; }
     [[ -n "${WAYLAND_DISPLAY:-}" ]] || echo "mux-panel: no Wayland session — the panel will not reserve space" >&2
-    local target target_pid
+    local target target_pid=0
     target="$(pick_target)"
-    [[ -n "$target" ]] || { echo "mux-panel: no kitty remote-control socket found (set allow_remote_control socket-only and listen_on unix:${XDG_RUNTIME_DIR}/mykitty)" >&2; return 1; }
-    # ls window pid is the pane's child process, not kitty's PID. Verify its
-    # /proc parent executable; custom socket names need no numeric suffix.
-    target_pid="$(kitty @ --to "$target" ls 2>/dev/null | python3 -c '
+    if [[ -n "$target" ]]; then
+        # ls window pid is the pane's child process, not kitty's PID. Verify its
+        # /proc parent executable; custom socket names need no numeric suffix.
+        target_pid="$(kitty @ --to "$target" ls 2>/dev/null | python3 -c '
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import kittymux_deck
@@ -78,7 +78,10 @@ try:
 except Exception:
     print(0)
 ' "$(dirname -- "$DECK")")"
-    [[ "$target_pid" =~ ^[1-9][0-9]*$ ]] || { echo "mux-panel: could not verify target kitty owner" >&2; return 1; }
+        [[ "$target_pid" =~ ^[1-9][0-9]*$ ]] || { echo "mux-panel: could not verify target kitty owner" >&2; return 1; }
+    else
+        echo "mux-panel: no kitty socket yet — starting from tabs.json only" >&2
+    fi
     mkdir -p "$STATE"
     KITTYMUX_TARGET="$target" KITTYMUX_TARGET_PID="$target_pid" KITTYMUX_PANEL=1 KITTYMUX_PANEL_SOCK="$SOCK" KITTYMUX_PANEL_EDGE="$EDGE" setsid nohup kitten panel \
         --edge="$EDGE" --columns="$COLUMNS_N" --layer=top --focus-policy=$policy \
@@ -88,7 +91,7 @@ except Exception:
         kitty +runpy 'from kittens.runner import main; main()' "${KITTY_CONFIG_DIRECTORY:-${XDG_CONFIG_HOME:-$HOME/.config}/kitty}" "$DECK" >"$STATE/panel.log" 2>&1 &
     echo $! > "$PIDFILE"
     printf '%s' "$want" > "$MODEFILE"
-    echo "panel started → watching $target"
+    [[ -n "$target" ]] && echo "panel started → watching $target" || echo "panel started → watching tabs.json"
 }
 
 give_back_bars() {   # a killed panel cannot uncover the bar it hid (python/kittymux_layout.py cover): drop its cover, reload that kitty

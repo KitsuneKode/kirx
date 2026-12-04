@@ -32,6 +32,7 @@ class Row:
     muted: bool = False
     stack: tuple = ()              # the marks of the other agents in this tab's splits, most important first
     phase: int = 0                 # the working loader's frame (steps with kittymux_agents.SPINNER_FPS; 0 when motion is off)
+    rex_session: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,7 @@ class Group:
     branch: str
     rows: tuple = field(default_factory=tuple)
     hidden: int = 0                # rows folded away (the header says how many)
+    host_label: str = ""
 
 
 def settled(r: Row) -> bool:
@@ -72,11 +74,21 @@ def group(rows, *, collapse_after: int = COLLAPSE_AFTER, expanded: frozenset = f
     return out
 
 
+def rex_groups(hosts) -> list[Group]:
+    return [
+        Group("rex:" + host.id, "", tuple(
+            Row(0, session.label, "rex:" + host.id, state=session.state, rex_session=(host.id, session.id))
+            for session in host.sessions
+        ), host_label=host.label)
+        for host in hosts
+    ]
+
+
 def step(groups, active_tab_id: int, direction: int):
     """The tab ctrl+tab (direction 1) or ctrl+shift+tab (-1) goes to: the next row the bar DRAWS, wrapping, never one folded
     away (a folded group has no rows). An active tab that is not drawn steps to the first or the last row. None when there is
     nowhere else to go."""
-    ids = [r.tab_id for g in groups for r in g.rows]
+    ids = [r.tab_id for g in groups for r in g.rows if not r.rex_session]
     if not ids or ids == [active_tab_id]:
         return None
     if active_tab_id not in ids:
@@ -85,4 +97,4 @@ def step(groups, active_tab_id: int, direction: int):
 
 
 def needs_you(groups) -> int:
-    return sum(1 for g in groups for r in g.rows if r.state == "waiting" and not r.muted)
+    return sum(1 for g in groups for r in g.rows if r.state == "waiting" and not r.muted and not r.rex_session)

@@ -29,7 +29,7 @@ TINT = 0.09                    # how much of the warning colour a needs-you row 
 
 
 def _state_color(p, state: str):
-    return {"waiting": p.waiting, "working": p.working, "limited": p.alert, "error": p.alert, "done": T.blend(p.done, p.bg, 0.65), "unread": p.faint}.get(state)
+    return {"waiting": p.waiting, "working": p.working, "limited": p.waiting, "error": p.alert, "done": T.blend(p.done, p.bg, 0.65), "unread": p.faint}.get(state)
 
 
 def row_bg(p, r, selected: bool, hovered: bool) -> int:
@@ -100,6 +100,8 @@ def context_row(kit: U.Kit, r, selected: bool, hovered: bool, width: int, home: 
             detail.append(U.S(" ".join(f":{int(n)}" for n in r.ports[:3] if isinstance(n, int)), kit.ink(p.muted, bg), bg))
     if r.panes > 1:
         detail.append(U.S(f"{r.panes} panes", kit.ink(p.muted if lit else p.faint, bg, 3.0), bg))
+    if getattr(r, "rex_backed", False):
+        detail.append(U.S("rex", kit.ink(p.accent if lit else p.faint, bg, 3.0), bg))
     # the state's wording, longest first: the mark at the right edge already says "needs you", so the words give way before the place does
     word = "needs you" if r.status == "waiting" else "limit hit" if r.status == "limited" else "error" if r.status == "error" else "done" if r.status == "done" and r.age else ""
     short = "needs" if r.status == "waiting" else "limit" if r.status == "limited" else "error" if r.status == "error" else "done"
@@ -148,6 +150,34 @@ def pane_row(kit: U.Kit, r, j: int, hovered: bool, width: int, animate: bool = T
     shown = kittymux_titles.shorten(kittymux_place.clean(pd.title or pd.agent or "shell"), max(0, room), kit.cells)
     title = U.S(shown, kit.ink(p.text if lit else p.muted, bg), bg, bold=pd.active)
     return kit.fit_line(left + kit.fit_line([title], max(0, room), bg) + mark, width, bg)
+
+
+def rex_row(kit: U.Kit, label: str, counts: str, state: str, attached: bool, hovered: bool,
+            width: int, animate: bool = True) -> list:
+    """One persistent Rex workspace row under the PERSISTENT (REX) header: ` ● label   2 windows · 3 blocks  open`."""
+    p = kit.p
+    bg = p.surface if hovered else p.bar
+    needs = state in NEEDS
+    sc = _state_color(p, state)
+    dot_glyph = kittymux_agents.state_glyph(state, animate=animate) if sc is not None else ("●" if attached else "○")
+    dot_fg = sc if sc is not None else (p.accent if attached else p.faint)
+    left = [U.S("  ", None, bg), U.S(dot_glyph, kit.ink(dot_fg, bg, 3.0), bg, bold=needs), U.S(" ", None, bg)]
+    tag_text = " open " if attached else " attach "
+    tag = [U.S(tag_text, kit.ink(p.accent if (attached or hovered) else p.faint, bg, 3.0), bg)]
+    room = width - U.line_cells(left, kit.cells) - U.line_cells(tag, kit.cells)
+    clean_label = kittymux_place.clean(label or "Rex")
+    clean_counts = kittymux_place.clean(counts or "")
+    body: list = []
+    if clean_counts and room >= kit.cells(clean_label) + kit.cells(clean_counts) + 4:
+        body = [
+            U.S(clean_label, kit.ink(p.text if (hovered or attached or needs) else p.muted, bg), bg, bold=hovered or needs),
+            U.S("  ", None, bg),
+            U.S(clean_counts, kit.ink(p.faint, bg, 3.0), bg),
+        ]
+    else:
+        shown = kittymux_titles.shorten(clean_label, max(0, room), kit.cells)
+        body = [U.S(shown, kit.ink(p.text if (hovered or attached or needs) else p.muted, bg), bg, bold=hovered or needs)]
+    return kit.fit_line(left + kit.fit_line(body, max(0, room), bg) + tag, width, bg)
 
 
 def header_row(kit: U.Kit, label: str, count: int, current: bool, width: int, attn: int = 0) -> list:

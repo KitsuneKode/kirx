@@ -112,7 +112,7 @@ _ATTACH_CACHE: dict = {"at": -1.0, "on": False}       # kittymux_layout.attached
 
 
 def _attached() -> bool:
-    """The kittymux client draws over this kitty's vertical bar (kittymux_layout.attached): the bar keeps its place and its own
+    """An attached bar client draws over this kitty's vertical bar (kittymux_layout.attached): the bar keeps its place and its own
     background, and draws no tabs. The scanner redraws the bar when this changes (kittymux_scan._sync_attached)."""
     now = time.monotonic()
     if now - _ATTACH_CACHE["at"] >= 1.0:
@@ -298,14 +298,15 @@ def _title_keys(os_window_id: int) -> dict:
         tm = get_boss().os_window_map.get(os_window_id)
         for t in (tm.tabs if tm else []):
             cwd, foreground, last_cmd = _active_window_info(t.id)
-            sig = (t.name, t.title, cwd, last_cmd, repr(foreground), _features().get("titles", True))
+            title = _title_of(t)
+            sig = (t.name, title, cwd, last_cmd, repr(foreground), _features().get("titles", True))
             hit = _TITLE_KEY_CACHE.get(t.id)
             if hit is not None and hit[0] == sig:
                 key = hit[1]
             else:
                 # what kitty hands the bar as the tab's title (Tab.data_for_tab_bar): the name you gave it, else the window's title
                 info = _agent_from_fg(foreground)          # the row draws "web", not "Claude:web": compare what is DRAWN
-                key = _shown_title(types.SimpleNamespace(title=t.name or t.title or "", tab_id=t.id), 40, info, cwd)
+                key = _shown_title(types.SimpleNamespace(title=t.name or title, tab_id=t.id), 40, info, cwd)
             fresh[t.id] = (sig, key)
             out[t.id] = key
     except Exception:
@@ -489,6 +490,33 @@ def _leader_cmdlines(window) -> list[list[str]] | None:
 _SLOW_TTL = 3.0        # the /proc-scanning fallback is cached much longer
 
 
+def _base_window(window):
+    """The pane an overlay sits on. A palette, the Usage card, peek or one of kitty's own kittens is the tab's active window
+    while it is up; the row must keep naming the pane under it (it read "kittymux-usage" with a shell's mark)."""
+    for _ in range(4):                                   # an overlay over an overlay: walk down, but never forever
+        try:
+            parent = getattr(window, "overlay_parent", None)
+        except Exception:
+            parent = None
+        if parent is None:
+            break
+        window = parent
+    return window
+
+
+def _title_of(tab) -> str:
+    """The tab's title as the bar should show it: kitty's (the active window's), or the pane's under an overlay."""
+    title = getattr(tab, "title", "") or ""
+    try:
+        t = get_boss().tab_for_id(getattr(tab, "tab_id", None) or getattr(tab, "id", None))
+        w = t.active_window if t else None
+        if w is not None and getattr(w, "overlay_parent", None) is not None and not getattr(t, "name", ""):
+            return _base_window(w).title or title
+    except Exception:
+        pass
+    return title
+
+
 def _active_window_info(tab_id: int) -> tuple[str, list[list[str]], str]:
     now = time.monotonic()
     hit = _AWI_CACHE.get(tab_id)
@@ -498,7 +526,7 @@ def _active_window_info(tab_id: int) -> tuple[str, list[list[str]], str]:
     slow = False
     try:
         tab = get_boss().tab_for_id(tab_id)
-        window = tab.active_window if tab else None
+        window = _base_window(tab.active_window) if tab else None
         if window:
             cwd = window.child.current_cwd or window.child.cwd or ""
             last_cmd = getattr(window, "last_cmd_cmdline", "") or ""
@@ -640,7 +668,7 @@ def _tab_verdict(tab_id: int) -> tuple[str, dict | None]:
     entry of the pane that decided it (its message says what the agent wants)."""
     try:
         tab = get_boss().tab_for_id(tab_id)
-        window = tab.active_window if tab else None
+        window = _base_window(tab.active_window) if tab else None
         if window is None:
             return "", None
         has_agent = _agent_from_fg(_active_window_info(tab_id)[1]) is not None
@@ -656,7 +684,7 @@ class _MiniMap(tuple):
     """Cells (char, fg_rgb, bg_rgb) of a tab's layout picture — a subtitle piece drawn as it is, colours and all."""
 
 
-_STATE_TINT = {"working": "working", "waiting": "waiting", "limited": "alert", "error": "alert"}
+_STATE_TINT = {"working": "working", "waiting": "waiting", "limited": "waiting", "error": "alert"}
 
 
 @_per_pass
@@ -791,7 +819,7 @@ def _usage_alert() -> tuple[str, int] | None:
         try:
             subprocess.Popen(
                 ["python3", os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                         "..", "bin", "mux-usage.py"), "--collect-only"],
+                                         "kittymux_usagecollect.py"), "--collect-only"],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError:
             pass
@@ -836,7 +864,7 @@ def _shown_title(tab, limit: int, info, cwd: str) -> str:
 
 
 def _compact_title(tab: TabBarData, limit: int) -> str:
-    title = _clean_visible_title(tab.title or "")
+    title = _clean_visible_title(_title_of(tab))
     cwd, foreground, last_cmd = _active_window_info(tab.tab_id)
     process_label = _best_process_label(foreground, last_cmd)
     agent = _agent_from_fg(foreground)
@@ -886,7 +914,7 @@ def _os_window_active_cwd(tab_id: int) -> str:
         tab_obj = boss.tab_for_id(tab_id)
         tm = boss.os_window_map.get(tab_obj.os_window_id) if tab_obj else None
         active = tm.active_tab if tm else None
-        window = active.active_window if active else None
+        window = _base_window(active.active_window) if active else None
         if window is None:
             return ""
         return window.child.current_cwd or window.child.cwd or ""
@@ -1156,7 +1184,7 @@ def _state_color(state: str, pal) -> int | None:
     return {
         "working": pal.working,
         "waiting": pal.waiting,
-        "limited": pal.alert,
+        "limited": pal.waiting,
         "error": pal.alert,
         "done": kittymux_theme.blend(pal.done, pal.bg, 0.65),
         "unread": pal.faint,
@@ -1184,7 +1212,7 @@ def _session_stats(tab: TabBarData) -> tuple[int, dict[str, int]]:
         return 0, {}
 
 
-_ROW_WORD_COLOR = {"working": "working", "waiting": "waiting", "done": "done", "limited": "alert", "error": "alert"}
+_ROW_WORD_COLOR = {"working": "working", "waiting": "waiting", "done": "done", "limited": "waiting", "error": "alert"}
 
 
 def _state_word(state: str, pal) -> tuple[str, int] | None:
@@ -1396,7 +1424,7 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
         if subtitle and not extra_data.for_layout:
             _dump_row(tab.tab_id, legacy=True, pieces=[[subtitle[0][0], "legacy"]])
     # the folder line would only repeat a `~` title, so it hides — but only while the tab really is at home (a stale `~` title must not hide where it went)
-    home_only = _clean_visible_title(tab.title or "").strip() == "~" and bool(cwd) and os.path.realpath(cwd) == os.path.realpath(os.path.expanduser("~"))
+    home_only = _clean_visible_title(_title_of(tab)).strip() == "~" and bool(cwd) and os.path.realpath(cwd) == os.path.realpath(os.path.expanduser("~"))
     place_is_folder = bool(subtitle) and all(isinstance(t, _Place) for t, _c in subtitle)
     if not compact and kittymux_bartext.show_program(info is not None, bool(subtitle), home_only, place_is_folder):
         subtitle = []
@@ -1493,7 +1521,7 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
     rail = stripe or (active and compact)
     if rail or not (active and not compact):             # the card's left edge (column 0) stays the bar's colour
         _put(screen, 0, _RAIL if rail else " ",
-                 _rgb((pal.alert if state == "limited" else pal.waiting) if stripe else pal.accent))
+                 _rgb(pal.waiting if stripe else pal.accent))          # limited too: one colour for "needs you", alert is for errors
     if info:
         glyph, brand, _n = info
         _put(screen, gx, glyph, _rgb(brand if active else _mute(brand, pal)))
@@ -1667,6 +1695,11 @@ def _px_row(tab, pal) -> "kittymux_groups.Row":
         tool = kittymux_agents.tool_in(foreground)
         mark = kittymux_agents.TOOL_MARKS.get(tool or "", "")
         tint = kittymux_agents.TOOL_TINTS.get(mark)
+        if tool and facts and title and _features().get("titles", True):
+            # Strip redundant `:project` / ` - project` suffix (e.g. `nvim:kitsunesnipe` under group `kitsunesnipe`)
+            title = kittymux_bartext.strip_project_suffix(title, facts.project)
+            if cwd:                                     # `nvim:t3-f159fd72-983b…` in a worktree: the folder is the row's place, not its name
+                title = kittymux_bartext.strip_project_suffix(title, os.path.basename(os.path.realpath(cwd)))
         if not tool:
             # a plain shell says what it runs, and only where it is INSIDE its project: the group label already names it
             shell = next((_basename(c[0]).lstrip("-") for c in foreground or () if c), "") or "shell"
@@ -1727,11 +1760,8 @@ def _px_project(facts) -> str:
 
 
 def _px_phase(state: str) -> int:
-    """The working loader's frame: the same calm clock as the cell bar's spinner (kittymux_agents.SPINNER_FPS), still when the
-    motion switch is off. It is part of the picture's signature, so the picture changes once a step, never in between."""
-    if state != "working" or not _features().get("motion", True) or kittymux_pxbar.cross_shown():
-        return 0                              # still, or the shader animates the loader itself (kittymux-pxwave.slang)
-    return int(time.monotonic() * kittymux_agents.SPINNER_FPS) % 3
+    """The pixel bar's working mark stays still (phase 0), so nothing redraws just to animate it."""
+    return 0
 
 
 _STACK_ORDER = {"waiting": 0, "limited": 1, "error": 2, "working": 3, "done": 4}
@@ -1762,10 +1792,17 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
     if index == 1 and not extra_data.for_layout:
         try:
             tm = get_boss().os_window_map.get(osw)
-            rows = [_px_row(t, pal) for t in tm.tab_bar_data] if tm is not None else []
-            groups = kittymux_groups.group(rows, expanded=kittymux_pxbar.expanded())
-            kittymux_pxbar.prune_expanded(g.project for g in groups)
-            kittymux_pxbar.publish(osw, groups, pal, _host(), animate=_features().get("motion", True))
+            if tm is not None and not kittymux_barsize.bar_shown(tm):
+                # kitty's TabBar.update draws a hidden bar too (refresh_bar on every agent state change, an OSC 11
+                # background change): publishing here would put the picture back behind the terminal as a ghost sidebar
+                if kittymux_pxbar.active(osw):
+                    kittymux_pxbar.clear(osw)
+            else:
+                rows = [_px_row(t, pal) for t in tm.tab_bar_data] if tm is not None else []
+                groups = kittymux_groups.group(rows, expanded=kittymux_pxbar.expanded())
+                kittymux_pxbar.prune_expanded(g.project for g in groups)
+                groups.extend(kittymux_groups.rex_groups(kittymux_pxbar.rex_hosts()))
+                kittymux_pxbar.publish(osw, groups, pal, _host(), animate=False)
         except Exception:
             _log_exception(tab, index)
             _MEMO[("px_failed", osw)] = True              # this pass draws the cell bar: never a blank bar behind a bug
@@ -1914,7 +1951,7 @@ def _draw_safe(draw_data, screen, tab, index: int, max_title_length: int) -> int
         screen.cursor.fg = as_rgb(int(draw_data.tab_fg(tab)))
         screen.cursor.bold = bool(tab.is_active)
         room = max(4, min(max_title_length, screen.columns - 2))
-        text = f" {index}:{' '.join((tab.title or '').split())}"
+        text = f" {index}:{' '.join(_title_of(tab).split())}"
         screen.draw(text[:room] + ("…" if len(text) > room else "") + " ")
         screen.cursor.bold = False
         return screen.cursor.x

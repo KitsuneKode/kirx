@@ -4,7 +4,7 @@ pkgver=0
 pkgrel=1
 pkgdesc="Agent-aware workspace layer for kitty: vertical tabs, sidebar deck, live agent status, worktree-per-agent"
 arch=('any')
-url="https://github.com/KitsuneKode/kittymux"
+url="https://github.com/KitsuneKode/kirx"
 license=('MIT')
 depends=('kitty' 'jq' 'fzf' 'git' 'python' 'fontconfig')
 optdepends=('rofi: the global launcher — `kittymux pick --menu rofi` bound in your window manager'
@@ -17,22 +17,22 @@ optdepends=('rofi: the global launcher — `kittymux pick --menu rofi` bound in 
 makedepends=('git')
 provides=('kittymux')
 conflicts=('kittymux')
-source=("${pkgname}::git+${url}.git")
+source=("kirx-git::git+${url}.git")
 sha256sums=('SKIP')
 
 pkgver() {
-  cd "$pkgname"
+  cd "kirx-git"
   printf '0.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
 check() {
-  cd "$pkgname"
+  cd "kirx-git"
   python3 -m unittest discover -s tests
   bash tests/test_mux_status.sh
 }
 
 package() {
-  cd "$pkgname"
+  cd "kirx-git"
   install -dm755 "$pkgdir/usr/share/kittymux"
   cp -a bin lib python assets tools client install.sh kittymux.conf kittymux-keys.conf.tpl \
         kittymux-leader.conf.tpl open-actions.conf.tpl addons docs README.md SECURITY.md "$pkgdir/usr/share/kittymux/"

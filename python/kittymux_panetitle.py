@@ -170,7 +170,7 @@ def pane_icon(agent: str | None, cmd: str) -> tuple[str, int | None]:
 
 
 def _state_rgb(state: str, pal, bg: int, title_rgb: int) -> int:
-    rgb = {"waiting": pal.waiting, "limited": pal.alert, "error": pal.alert, "working": pal.working, "done": pal.done}.get(state, title_rgb)
+    rgb = {"waiting": pal.waiting, "limited": pal.waiting, "error": pal.alert, "working": pal.working, "done": pal.done}.get(state, title_rgb)
     return kittymux_theme.ensure_contrast(rgb, bg, 4.5)
 
 
@@ -226,7 +226,7 @@ def _styled(role: str, text: str, style: dict, *, bold_override: bool | None = N
 def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
            icon: str = "", name: str = "", cells=len, state: str = "",
            state_mark: str = "", progress: tuple[str, int] | None = None,
-           branch_icon: str = _ICON_BRANCH, state_word: str = "", pill: tuple[int, int] | None = None) -> str:
+           branch_icon: str = _ICON_BRANCH, state_word: str = "", pill: tuple[int, int] | None = None, place: bool = True) -> str:
     """One pane header: icon, bold name, the bar's place line, then progress and the state mark on the right.
 
     The place comes from `kittymux_place.layout`. What is given up, in order: the path (middle), the branch, the percent,
@@ -238,7 +238,7 @@ def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
     if state != "error" and kittymux_place.redundant(name, f) and "project" in style:
         style = dict(style)
         style["name"] = style["project"]
-    pieces = list(place_pieces(f, name, cells, branch_icon))
+    pieces = list(place_pieces(f, name, cells, branch_icon)) if place else []      # Rex's header: the mark and the name
     icon_seg = (icon + " ") if icon else ""
     name_text = name
     progress_on = bool(progress_text)
@@ -446,6 +446,18 @@ def close_question(window_id, columns: int, pal, bg: int, cells=len) -> str:
     return f"\x1b[1;38;2;{r};{g};{b}m {line}\x1b[22m"
 
 
+def _rex_headers() -> bool:
+    """With the terminal card (pixel bar, comfortable) the header is Rex's: the pane's mark and name, its state on the right.
+    The folder line goes: the sidebar row already says where the tab is."""
+    try:
+        import kittymux_layout
+        import kittymux_switches
+        sdir = kittymux_features.state_dir()
+        return bool(kittymux_switches.enabled("pxbar", sdir)) and kittymux_layout.density(sdir) == "comfortable"
+    except Exception:
+        return False
+
+
 def draw(data) -> str:
     try:
         if not _enabled():
@@ -455,6 +467,10 @@ def draw(data) -> str:
         window = get_boss().window_id_map.get(data.window_id)
         if window is None:
             return ""
+        title = data.title or ""
+        base = getattr(window, "overlay_parent", None)
+        if base is not None:                         # an overlay (Usage, Settings, the palette) keeps the header of the pane under it
+            window, title = base, base.title or title
         cwd = window.child.current_cwd or window.child.cwd or ""
         if not cwd:
             return ""
@@ -478,7 +494,7 @@ def draw(data) -> str:
         mark = "" if not state or state == "idle" else kittymux_agents.state_glyph(state, animate=False)
         word = "" if not mark else kittymux_agents.STATE_WORDS.get(state, "")
         titles = kittymux_features.enabled("titles")
-        name = pane_name(data.title or "", agent, hook.get("cmd") or "", f, titles=titles)
+        name = pane_name(title, agent, hook.get("cmd") or "", f, titles=titles)
         icon, brand = pane_icon(agent, hook.get("cmd") or "")
         progress = kittymux_progress.of_window(window)
         hue = False
@@ -488,7 +504,7 @@ def draw(data) -> str:
         style = derive_colours_full(fg, bg, pal, brand, active, state, project=f.project, hue=hue)
         pill = pill_colours(style["state"][0], bg) if word else None
         out = render(f, int(window.screen.columns), style, active=active, icon=icon, name=name, cells=cells,
-                     state=state, state_mark=mark, progress=progress, state_word=word, pill=pill)
+                     state=state, state_mark=mark, progress=progress, state_word=word, pill=pill, place=not _rex_headers())
         _dump(data.window_id, out)
         return out
     except Exception:

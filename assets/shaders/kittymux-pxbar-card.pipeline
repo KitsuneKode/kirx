@@ -1,0 +1,8 @@
+# kittymux pxbar with the terminal card beside the rail too (the pxcard switch): kittymux-pxbar.pipeline with one var.
+# Emitted by the geninclude instead of it; tests/test_pxbar.py keeps the two the same apart from RAIL_CARD.
+# hover, the close cross and the terminal's card: static, kitty redraws it when the pointer moves
+startgroup
+    animation_step 0
+    var bool RAIL_CARD = true
+    shaders kittymux-pxbar
+endgroup

@@ -84,7 +84,8 @@ class GatedCardsTests(unittest.TestCase):
             out = L.gated_conf((0, 49, 2), d, True)
             line = [x for x in out.splitlines() if x.startswith("custom_shaders ")]
             self.assertEqual(len(line), 1)
-            self.assertEqual(line[0], "custom_shaders " + L.PXBAR_PIPELINE)
+            self.assertTrue(line[0].endswith(" " + L.PXBAR_PIPELINE), line[0])   # the pixel bar last, after the pane outline
+            self.assertNotIn("kittymux-cards", line[0])
             self.assertIn("shaders kittymux-pxbar", open(L.PXBAR_PIPELINE, encoding="utf-8").read())
 
     def test_the_pixel_bar_needs_the_shader_compiler(self):

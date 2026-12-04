@@ -1,0 +1,262 @@
+import os
+import sys
+import types
+import unittest
+from unittest.mock import MagicMock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
+
+import kittymux_modal as M  # noqa: E402
+
+
+def win(wid, **kw):
+    base = {"id": wid, "columns": 40, "lines": 20, "cmdline": ["zsh"], "user_vars": {}}
+    base.update(kw)
+    return base
+
+
+class LargestPaneTests(unittest.TestCase):
+    def test_picks_the_largest_non_overlay_pane_and_ignores_docks_and_overlays(self):
+        windows = [
+            win(1, columns=20, lines=10),
+            win(2, columns=60, lines=30),
+            win(3, columns=80, lines=40, user_vars={M.MODAL_VAR: "1"}),
+            win(4, columns=99, lines=99, kind="dock"),
+        ]
+        self.assertEqual(M.largest_pane(windows), 2)
+
+    def test_tie_break_prefers_the_origin_pane(self):
+        windows = [win(1, columns=30, lines=20), win(2, columns=30, lines=20)]
+        self.assertEqual(M.largest_pane(windows, origin_id=1), 1)
+        self.assertEqual(M.largest_pane(windows, origin_id=2), 2)
+
+
+class ExistingModalsTests(unittest.TestCase):
+    def test_finds_modal_overlays_by_user_var_and_cmdline(self):
+        windows = [
+            win(1),
+            win(2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "palette"}),
+            win(3, user_vars={M.MODAL_VAR: "1"}, cmdline=["kitten", "/x/peek-kit.py"]),
+            win(4, is_overlay=True, cmdline=["nvim", "notes.md"]),
+            win(5, cmdline=["python3", "report.py", "--usage"]),
+        ]
+        found = M.existing_modals(windows)
+        self.assertEqual({m["id"] for m in found}, {2, 3})
+        kinds = {m["id"]: m["kind"] for m in found}
+        self.assertEqual(kinds[2], "palette")
+        self.assertEqual(kinds[3], "peek")
+
+    def test_peek_kit_marks_its_overlay_with_modal_user_var(self):
+        peek_path = os.path.join(os.path.dirname(__file__), "..", "python", "peek-kit.py")
+        with open(peek_path, encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn('kittymux_modal.marker_argv("peek")', src)
+
+
+class OriginTests(unittest.TestCase):
+    def test_origin_window_id_reads_explicit_arg(self):
+        self.assertEqual(M.origin_window_id(["--origin", "42", "x"], 7), 42)
+        self.assertEqual(M.origin_window_id([], 9), 9)
+
+    def test_origin_pane_skips_overlays_and_docks(self):
+        windows = [win(1, is_focused=True), win(2, user_vars={M.MODAL_VAR: "1"}, is_focused=False)]
+        self.assertEqual(M.origin_pane_id(windows, 2), 1)
+
+
+class ModalPlanTests(unittest.TestCase):
+    def test_toggle_closes_the_same_kind(self):
+        windows = [win(1), win(2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "palette"})]
+        plan = M.modal_plan(windows, 1, "palette")
+        self.assertEqual(plan["action"], "toggle")
+        self.assertEqual(plan["close"], [2])
+
+    def test_open_closes_a_different_modal_first(self):
+        windows = [win(1), win(2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "peek"})]
+        plan = M.modal_plan(windows, 1, "palette")
+        self.assertEqual(plan["action"], "open")
+        self.assertEqual(plan["close"], [2])
+        self.assertEqual(plan["origin"], 1)
+
+    def test_usage_toggle_closes_usage_overlay(self):
+        windows = [win(1), win(2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "usage"})]
+        plan = M.modal_plan(windows, 1, "usage")
+        self.assertEqual(plan["action"], "toggle")
+        self.assertEqual(plan["close"], [2])
+
+    def test_usage_modal_kind_recognized_from_sidebar_args(self):
+        w = win(3, user_vars={M.MODAL_VAR: "1"}, cmdline=["kitten", "/x/sidebar-kit.py", "--usage", "--origin", "1"])
+        self.assertEqual(M.modal_kind_of(w), "usage")
+
+    def test_explicit_overlay_origin_falls_back_to_eligible_pane(self):
+        windows = [win(1, is_focused=False), win(2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "usage"})]
+        plan = M.modal_plan(windows, 2, "palette")
+        self.assertEqual(plan["action"], "open")
+        self.assertEqual(plan["origin"], 1)
+        self.assertEqual(plan["close"], [2])
+
+    def test_opening_a_modal_never_closes_a_pane_that_only_mentions_one(self):
+        """Codex on the trial branch: a pane running `vim palette-kit.py` was planned for closing when Usage opened."""
+        windows = [win(1), win(2, cmdline=["vim", "palette-kit.py"]), win(3, cmdline=["kitten", "hints"], is_overlay=True)]
+        plan = M.modal_plan(windows, 1, "usage")
+        self.assertEqual(plan["action"], "open")
+        self.assertEqual(plan["close"], [])                     # neither the plain pane nor another kitten's overlay
+
+
+def _load_palette():
+    import importlib.util
+    from unittest.mock import patch
+    root = os.path.join(os.path.dirname(__file__), "..")
+    path = os.path.join(root, "python", "palette-kit.py")
+    spec = importlib.util.spec_from_file_location("palette_kit_test", path)
+    mod = importlib.util.module_from_spec(spec)
+    attrs = {
+        "kittens.tui.handler": dict(Handler=type("Handler", (), {"atomic_update": staticmethod(lambda f: f)}),
+                                    kitten_ui=lambda **kw: lambda fn: fn, result_handler=lambda **kw: lambda fn: fn),
+        "kittens.tui.loop": dict(Loop=MagicMock(), MouseButton=types.SimpleNamespace(LEFT=1)),
+        "kittens.tui.operations": dict(MouseTracking=types.SimpleNamespace(full=1), set_cursor_position=lambda *a: "", set_cursor_visible=lambda on: "", styled=lambda t, **kw: t),
+        "kitty.fast_data_types": dict(wcswidth=len),
+        "kitty.key_encoding": dict(EventType=types.SimpleNamespace(RELEASE="release")),
+        "kitty.rgb": dict(Color=MagicMock()),
+        "kitty.typing_compat": dict(BossType=object),
+    }
+    modules = {k: types.ModuleType(k) for k in attrs}
+    for name, values in attrs.items():
+        modules[name].__dict__.update(values)
+    with patch.dict(sys.modules, modules), patch.dict(os.environ, {"KITTYMUX_STATE": "/tmp"}):
+        spec.loader.exec_module(mod)
+    return mod
+
+
+class PaletteEscapeTests(unittest.TestCase):
+    def test_escape_with_text_closes_immediately(self):
+        mod = _load_palette()
+        palette = mod.Palette()
+        palette.cur.type("web")
+        palette.quit_loop = MagicMock()
+        palette.on_key_event(types.SimpleNamespace(type="press", key="ESCAPE", mods=0, text=""))
+        palette.quit_loop.assert_called_once()
+
+
+class MarkerTests(unittest.TestCase):
+    def test_marker_uses_set_user_vars_name_equals_value(self):
+        self.assertEqual(M.marker_argv("usage"), ["set-user-vars", "kittymux_modal=1", "kittymux_modal_kind=usage"])
+        self.assertEqual(M.marker_argv("palette")[0], "set-user-vars")
+
+    def test_a_live_overlay_is_usage_from_its_child_command_line(self):
+        class W:
+            id = 3
+            overlay_parent = object()
+            user_vars = {}
+            child = types.SimpleNamespace(cmdline=["kitty", "+runpy", "sidebar-kit.py", "--usage", "--origin", "1"])
+
+        self.assertEqual(M.modal_kind_of(W()), "usage")
+
+    def test_a_live_dock_is_not_a_pane_host(self):
+        class Group:
+            dock = object()
+
+        class Listed:
+            id = 9
+            overlay_parent = None
+            user_vars = {}
+            screen = types.SimpleNamespace(columns=99, lines=99)
+
+            def tabref(self):
+                return self
+
+            @property
+            def windows(self):
+                return self
+
+            def group_for_window(self, window):
+                return Group()
+
+        self.assertTrue(M.is_dock(Listed()))
+        self.assertEqual(M.largest_pane([Listed(), win(2, columns=10, lines=10)]), 2)
+        self.assertIsNone(M.largest_pane([Listed()]))
+
+
+class HandleResultTests(unittest.TestCase):
+    def test_handle_result_passes_origin_to_act(self):
+        mod = _load_palette()
+        boss = MagicMock()
+        mod.handle_result(["--origin", "55"], '{"op":"focus-tab","tab":3}', 99, boss)
+        env = boss.run_background_process.call_args.kwargs.get("env") or boss.run_background_process.call_args[1].get("env")
+        self.assertEqual(env["KITTY_WINDOW_ID"], "55")
+
+
+def _load_modal_kit():
+    import importlib.util
+    from unittest.mock import patch
+    path = os.path.join(os.path.dirname(__file__), "..", "python", "modal-kit.py")
+    spec = importlib.util.spec_from_file_location("modal_kit_test", path)
+    mod = importlib.util.module_from_spec(spec)
+    handler = types.ModuleType("kittens.tui.handler")
+    handler.result_handler = lambda **kw: (lambda fn: fn)
+    with patch.dict(sys.modules, {"kittens.tui.handler": handler}):
+        spec.loader.exec_module(mod)
+    return mod
+
+
+class Pane:
+    def __init__(self, wid, cols, lines, overlay_parent=None, user_vars=None):
+        self.id = wid
+        self.overlay_parent = overlay_parent
+        self.user_vars = user_vars or {}
+        self.screen = types.SimpleNamespace(columns=cols, lines=lines)
+        self.tab = None
+
+    def tabref(self):
+        return self.tab
+
+
+class ModalKitLaunchTests(unittest.TestCase):
+    def test_kitty_args_open_usage_on_the_largest_pane_with_origin(self):
+        mod = _load_modal_kit()
+        small, big = Pane(1, 20, 10), Pane(2, 80, 40)
+        tab = [small, big]
+        small.tab = big.tab = tab
+        boss = MagicMock()
+        boss.listening_on = ""
+        boss.window_id_map = {1: small, 2: big}
+        boss.active_window = small
+        mod.handle_result(["/repo/python/modal-kit.py", "usage"], "", 1, boss)
+        boss.run_kitten_with_metadata.assert_called_once()
+        kit = boss.run_kitten_with_metadata.call_args.args[0]
+        kw = boss.run_kitten_with_metadata.call_args.kwargs
+        self.assertTrue(kit.endswith("sidebar-kit.py"), kit)
+        self.assertEqual(kw["args"], ("--origin", "1", "--usage"))
+        self.assertIs(kw["window"], big)
+        boss.mark_window_for_close.assert_not_called()
+
+    def test_the_same_usage_modal_toggles_closed(self):
+        mod = _load_modal_kit()
+        origin = Pane(1, 20, 10)
+        overlay = Pane(3, 80, 40, overlay_parent=origin, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "usage"})
+        tab = [origin, overlay]
+        origin.tab = overlay.tab = tab
+        boss = MagicMock()
+        boss.listening_on = ""
+        boss.window_id_map = {1: origin, 3: overlay}
+        mod.handle_result(["/repo/python/modal-kit.py", "usage"], "", 1, boss)
+        boss.run_kitten_with_metadata.assert_not_called()
+        boss.mark_window_for_close.assert_called_once_with(overlay)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+class PaletteResultCwdTests(unittest.TestCase):
+    """Codex on the trial branch: New session from the palette opened in the background process's folder, not the pane's."""
+
+    def test_the_action_runs_in_the_origin_panes_folder(self):
+        import tempfile, types
+        pk = _load_palette()
+        calls = []
+        with tempfile.TemporaryDirectory() as d:
+            win = types.SimpleNamespace(child=types.SimpleNamespace(current_cwd=d, cwd="/"))
+            boss = types.SimpleNamespace(window_id_map={5: win},
+                                         run_background_process=lambda cmd, **kw: calls.append(kw))
+            pk.handle_result(["palette-kit.py", "--origin", "5"], '{"op": "run", "id": "newsession"}', 5, boss)
+        self.assertEqual(calls[0].get("cwd"), d)
+        self.assertEqual(calls[0]["env"], {"KITTY_WINDOW_ID": "5"})

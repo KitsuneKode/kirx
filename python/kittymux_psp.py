@@ -1,8 +1,10 @@
 """Program Status Protocol (OSC 7501) — what an agent says it is doing, read on its way to the terminal.
 
-kitty 0.49 drops OSC 7501, so `bin/mux-pty` sits between kitty and an agent kittymux started: it passes every byte
-through, answers the protocol's probe, keeps the records here, and hands the summary to kitty as a user variable
-(`kittymux_psp`, via OSC 1337 SetUserVar) that the scanner reads. Pure: no kitty imports, no I/O.
+kitty 0.50 implements the protocol itself (kitty/program_status.py, revision 0.4): it answers the probe and keeps
+each window's records, and `read_native` takes the summary from there, for every program in every window, whoever
+started it. kitty 0.49 drops OSC 7501, so there `bin/mux-pty` sits between kitty and an agent kittymux started: it
+passes every byte through, answers the probe, keeps the records here, and hands the summary to kitty as a user
+variable (`kittymux_psp`, via OSC 1337 SetUserVar) that the scanner reads. No kitty imports, no I/O.
 
 Spec (draft 0.4): ESC ] 7501 ; key=value[:key=value…] ST, ST = ESC \\ or BEL; probe ESC ] 7501 ; ? ST.
 """
@@ -12,6 +14,8 @@ import base64
 import binascii
 import json
 import re
+import sys
+import types
 
 STATES = ("idle", "working", "done", "blocked", "error", "clear")
 KINDS = ("permission", "question", "auth")
@@ -165,7 +169,7 @@ class Records:
         if not self.by_id:
             return None
         rank = {"blocked": 5, "error": 4, "working": 3, "done": 2, "idle": 1}
-        return max(self.by_id.values(), key=lambda r: (rank.get(r["state"], 0), r["t"]))
+        return max(self.by_id.values(), key=lambda r: (rank.get(r["state"], 0), r["t"], r.get("n", 0)))   # n: kitty's own order
 
 
 def user_var(summary: dict | None) -> bytes:
@@ -185,6 +189,101 @@ def read_var(user_vars: dict) -> dict | None:
     return rec if isinstance(rec, dict) and rec.get("state") in STATES else None
 
 
+# kitty's records carry no time; the summary ranks the newest first among equals, so a record's time is when it was
+# first seen in its current state. Keyed by window and record id. It lives in sys.modules["_kittymux_psp_rt"]: kitty re-runs
+# this module on every config reload, and fresh times for unchanged records would renew an old completion. A record that is
+# no longer listed is forgotten at once (it starts over if it comes back); a closed window's entries go past _SEEN_MAX.
+_RT = sys.modules.setdefault("_kittymux_psp_rt", types.SimpleNamespace(seen={}, stale={}))
+vars(_RT).setdefault("stale", {})                       # a runtime from before this field existed
+_SEEN: dict[tuple[int, str], tuple[str, float]] = _RT.seen
+_SEEN_MAX = 1024
+_STALE_MAX = 256
+# kitty's own ranking (program_status.URGENCY, ties to the most recently changed record): a finished root outranks a child
+# record left working, and the record kitty changed last speaks among equals.
+KITTY_URGENCY = {"idle": 0, "working": 1, "done": 2, "error": 3, "blocked": 4}
+
+
+def _fingerprint(r: dict) -> tuple:
+    return tuple(r.get(k) for k in ("id", "state", "kind", "msg", "title", "progress"))
+
+
+def mark_stale(window) -> None:
+    """The scanner saw no agent in this window: whatever kitty still holds for it is left over (kitty drops working and
+    blocked records only on a shell prompt mark or a process-exited report, so an agent killed in a shell without shell
+    integration leaves them for the next one). Those exact records are ignored until kitty changes or drops them."""
+    as_list = getattr(getattr(window, "program_status", None), "as_list", None)
+    if as_list is None:
+        return
+    try:
+        records = as_list()
+    except Exception:
+        return
+    wid = int(getattr(window, "id", 0) or 0)
+    if records:
+        _RT.stale.pop(wid, None)
+        _RT.stale[wid] = {_fingerprint(r) for r in records}
+        import kittymux_bounded
+        kittymux_bounded.cap_newest(_RT.stale, _STALE_MAX)
+    else:
+        _RT.stale.pop(wid, None)
+    for k in [k for k in _SEEN if k[0] == wid]:
+        del _SEEN[k]
+
+
+def read_window(window, now: float) -> dict | None:
+    """What the agent in this window reported: kitty's own records (0.50+) first, else bin/mux-pty's summary. A relay
+    summary stays on the window after its agent exits, so it must not hide what a later agent reports to kitty itself."""
+    return read_native(window, now) or read_var(getattr(window, "user_vars", None) or {})
+
+
+def read_native(window, now: float) -> dict | None:
+    """The summary from kitty's own records (kitty 0.50+: window.program_status), in read_var's shape, or None."""
+    ps = getattr(window, "program_status", None)
+    as_list = getattr(ps, "as_list", None)
+    if as_list is None:
+        return None
+    try:
+        records = as_list()
+    except Exception:
+        return None
+    wid = int(getattr(window, "id", 0) or 0)
+    stale = _RT.stale.get(wid)
+    if stale:
+        prints = {_fingerprint(r) for r in records or ()}
+        stale &= prints                                 # a left-over record that kitty changed or dropped is news again
+        if not stale:
+            _RT.stale.pop(wid, None)
+        records = [r for r in records or () if _fingerprint(r) not in stale]
+    listed = {r.get("id") or "" for r in records or ()}
+    for k in [k for k in _SEEN if k[0] == wid and k[1] not in listed]:
+        del _SEEN[k]                                    # gone from kitty's list: if it comes back, it is new
+    if not records:
+        return None
+    recs = Records()
+    for n, r in enumerate(records):                     # kitty lists them from least to most recently changed
+        state = r.get("state")
+        if state not in STATES or state == "clear":
+            continue
+        rid = r.get("id") or ""
+        first = _SEEN.get((wid, rid))
+        t = first[1] if first and first[0] == state else now
+        _SEEN.pop((wid, rid), None)                     # re-inserted: the newest for the cap
+        _SEEN[(wid, rid)] = (state, t)
+        rec = {"state": state, "id": rid}
+        for key in ("kind", "app", "title", "msg"):
+            if r.get(key):
+                rec[key] = r[key]
+        if r.get("progress") is not None:
+            rec["progress"] = r["progress"]
+        recs.by_id[rid] = {**rec, "t": t, "n": n}
+    import kittymux_bounded
+    kittymux_bounded.cap_newest(_SEEN, _SEEN_MAX)
+    if not recs.by_id:
+        return None
+    best = max(recs.by_id.values(), key=lambda r: (KITTY_URGENCY.get(r["state"], 0), r["n"]))   # as kitty ranks them
+    return {k: v for k, v in best.items() if k != "n"}
+
+
 def apply_to_view(rec: dict | None, view: dict, marker: str, line: str) -> tuple[str, str]:
     """Fold a reported status into the scanner's inputs, as the strongest evidence there is: `view` is the scanner's
     bookkeeping (as hooks fill it), `marker`/`line` what the screen showed. Returns the (marker, line) to resolve with."""
@@ -196,10 +295,21 @@ def apply_to_view(rec: dict | None, view: dict, marker: str, line: str) -> tuple
         if marker == "limited":                 # a usage limit on screen outranks a permission prompt (status contract)
             return "limited", line
         view["why"] = "it reports it is blocked (OSC 7501)"
-        return "waiting", text or line or ({"auth": "Needs a login", "question": "Has a question"}.get(rec.get("kind", ""), "Needs your permission"))
+        view["reported_blocked"] = True
+        ask = text or line or ({"auth": "Needs a login", "question": "Has a question"}.get(rec.get("kind", ""), "Needs your permission"))
+        # explicit evidence too, like a waiting hook: an agent whose screen is not read ignores the marker (resolve)
+        view["status"], view["ts_status"], view["msg"] = "waiting", t, ask
+        return "waiting", ask
     if state == "working":
+        # a record kitty still holds is current evidence, like a busy marker on screen: the hook grace (a few seconds for a
+        # TUI to draw) must not expire it. t stays the first-seen time, so the turn and its completion keep their real times.
+        if view.get("status") == "waiting":
+            view["handled_wait_ts"] = view.get("ts_status")   # it moved on: that hook request was handled, it must not return
         view["status"], view["ts_status"] = "working", t
-        return ("" if marker == "waiting" else marker), line
+        view["reported_working"] = True
+        # a prompt on screen still wins (classify_screen already ignores one above a live busy line): a report that missed
+        # a prompt, or one left over, must never hide it
+        return ("working" if marker == "" else marker), line
     if state == "done":
         if t > float(view.get("agent_done_ts") or 0):
             view["agent_done_ts"] = t

@@ -5,7 +5,6 @@ import { Logo } from './logo';
 import { SponsorButton } from './sponsor-button';
 import { Separator } from './ui/separator';
 import { ThemeToggle } from './theme-toggle';
-import { WeaveBand } from './weave-band';
 import { facts } from '@/lib/facts';
 import { ALL_PROJECTS_URL, AUTHOR_URL, github, ISSUES_URL, REPO, REPO_URL, SPONSOR_URL, stars } from '@/lib/links';
 import { PROJECTS } from '@/lib/projects';
@@ -29,13 +28,12 @@ function Ext({ href, children }: { href: string; children: React.ReactNode }) {
 
 export function SiteFooter({ themeToggle = false }: { themeToggle?: boolean }) {
   return (
-    <footer className="mt-24">
-      <WeaveBand id="foot" />
-      <div className="mx-auto w-full max-w-[1280px] px-5 py-12 md:px-8">
+    <footer className={themeToggle ? undefined : 'mt-24 border-t border-line'}>
+      <div className="mx-auto w-full max-w-[1220px] px-5 py-12 md:px-8">
         <div className="grid gap-10 md:grid-cols-12">
           <div className="md:col-span-5">
             <Logo size={44} textClassName="text-xl" />
-            <p className="mt-3 max-w-[40ch] text-pretty text-mute">Kitty as a multiplexer for AI coding agents. Free, MIT-licensed, and tested on the author’s own desktop.</p>
+            <p className="mt-3 max-w-[40ch] text-pretty text-mute">The agent-aware terminal workspace for Linux, built on kitty. Formerly kittymux. Free, MIT-licensed, and tested on the author’s own desktop.</p>
             <div className="mt-5 flex flex-wrap items-center gap-2">
               <GitHubStars repo={REPO} stargazersCount={stars} />
               <SponsorButton />
@@ -90,7 +88,7 @@ export function SiteFooter({ themeToggle = false }: { themeToggle?: boolean }) {
 
         <div className="flex flex-col gap-4 text-sm text-mute sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-col gap-1">
-            <p>kittymux <span className="tabular">{buildLabel(facts.version)}</span> · MIT license · made by KitsuneKode</p>
+            <p>kirX (formerly kittymux) <span className="tabular">{buildLabel(facts.version)}</span> · MIT license · made by KitsuneKode</p>
             <p className="max-w-[60ch] text-pretty">This site counts visits with Vercel Web Analytics: no cookies, nothing that identifies you, and nothing at all if your browser sends Do Not Track. <Link to="/docs/$" params={{ _splat: 'users/privacy-and-security' }} className="underline underline-offset-4 hover:text-ink">Read the privacy page</Link></p>
           </div>
           {themeToggle && <ThemeToggle className="self-start" />}

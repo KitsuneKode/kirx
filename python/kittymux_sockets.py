@@ -60,7 +60,7 @@ def target_how(own_socket, directories, owned, env=None):
     candidates = []
     for directory in directories:
         for path in glob.glob(os.path.join(directory, 'mykitty-*')):
-            if owned(path):
+            if owned(path) and pid_alive(os.path.basename(path)):      # a kitty that exited can leave its socket file behind
                 try:
                     candidates.append((os.stat(path).st_mtime_ns, path))
                 except OSError:
@@ -118,11 +118,15 @@ def legacy_link(listening_on, legacy_dir="/tmp"):
         return f"could not link: {type(e).__name__}"
 
 
-def _pid_alive(name):
-    try:
-        return os.path.exists("/proc/" + name.rsplit("-", 1)[1])
-    except Exception:
+def pid_alive(name):
+    """True unless the kitty a `mykitty-<pid>` name belongs to has exited. No claim (True) when the name carries no ASCII pid
+    (`kitty --listen-on …/mykitty-work` keeps the name as given) or when /proc cannot see this very process (macOS, no /proc).
+    Best effort: a reused pid reads as alive, and a container with its own procfs looking at a host's socket directory would
+    see every kitty there as gone."""
+    tail = name.rsplit("-", 1)[-1] if "-" in name else ""
+    if not (tail.isascii() and tail.isdigit()) or not os.path.exists(f"/proc/{os.getpid()}"):
         return True
+    return os.path.exists("/proc/" + tail)
 
 
 def prune_links(legacy_dir="/tmp", runtime_dir=None):
@@ -137,7 +141,7 @@ def prune_links(legacy_dir="/tmp", runtime_dir=None):
             info = os.lstat(path)
             if not stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid() or os.path.exists(path):
                 continue
-            if os.path.basename(os.readlink(path)) != name or _pid_alive(name):
+            if os.path.basename(os.readlink(path)) != name or pid_alive(name):
                 continue
             os.unlink(path)
             removed.append(name)

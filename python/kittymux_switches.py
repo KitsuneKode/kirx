@@ -105,6 +105,16 @@ CATALOG: tuple[Switch, ...] = (
     Switch("pxcover", "Opt-in", "Pixel panel hides the bar", "While the pixel Agents list shows, hide the cell tab bar it repeats.", True,
            flag_off="pxcover-off"),
     Switch("pxbar", "Opt-in", "Pixel tab bar", "Draw the tab bar as a picture: real logos and fonts, hover from the shader.", False),
+    Switch("pxcard", "Opt-in", "Terminal card beside the rail", "Beside the pixel bar's rail, the terminal is an inset rounded card again.", False,
+           flag_on="pxcard-on"),
+    Switch("card-padding", "Opt-in", "Compact card padding", "Use tight Rex padding inside the pixel bar's terminal card instead of your own.", False,
+           flag_on="card-padding-on", flag_off="pane-padding-mine"),
+    Switch("trail", "Opt-in", "Cursor trail", "When the cursor jumps, a short trail follows it (kitty's own, drawn on the GPU).", False,
+           flag_on="cursor-trail-on"),
+    Switch("rex-persist", "Opt-in", "Persistent Rex panes", "New tabs, splits and spawned agents run inside local rex-server.", False,
+           flag_on="rex-persist-on"),
+    Switch("rex-autoreattach", "Opt-in", "Auto-reattach Rex on start", "Reopen live local rex-server workspaces when Kitty starts.", False,
+           flag_on="rex-autoreattach-on"),
 )
 
 BY_ID = {s.id: s for s in CATALOG}
@@ -179,3 +189,35 @@ def reset(sdir: str, names) -> list[str]:
 
 def by_group() -> list[tuple[str, list[Switch]]]:
     return [(g, [s for s in CATALOG if s.group == g]) for g in GROUPS]
+
+
+PIXEL_PRESET = frozenset({
+    "folder", "hue", "collide", "panetitle", "motion", "titles",
+    "ring", "closeguard", "sudo", "loginprompt", "pkgprompt", "socketlink",
+    "pxbar", "deckpx", "pxcover",
+})
+
+
+def apply_preset(sdir: str, preset: str) -> list[str]:
+    """Apply a named preset (`minimal`, `default`, `full`, `pixel`, or `rex`). Returns sorted ids turned on. `rex` is the look
+    in the screenshots: the pixel preset, the terminal card beside the rail and the cursor trail (split focus is the CLI's part:
+    it needs the shader compiler)."""
+    import kittymux_features as F
+
+    if preset in F.PRESETS:
+        F.apply_preset(sdir, preset)
+        set_switch(sdir, "pxbar", False)
+        set_switch(sdir, "deckpx", False)
+        return sorted(F.PRESETS[preset])
+    if preset == "rex":
+        on = apply_preset(sdir, "pixel")
+        for name in ("pxcard", "card-padding", "trail"):
+            set_switch(sdir, name, True)
+        return sorted(set(on) | {"pxbar", "deckpx", "pxcover", "ring", "closeguard", "pxcard", "card-padding", "trail"})
+    if preset == "pixel":
+        for name in F.FEATURES:
+            set_switch(sdir, name, name in PIXEL_PRESET)
+        for name in ("pxbar", "deckpx", "pxcover", "ring", "closeguard"):
+            set_switch(sdir, name, True)
+        return sorted(PIXEL_PRESET)
+    raise ValueError(f"unknown preset {preset!r} (known: minimal, default, full, pixel, rex)")

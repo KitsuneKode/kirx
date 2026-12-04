@@ -1,3 +1,4 @@
+import kmx_tmp  # noqa: F401  (temp dirs made here are removed at exit)
 import os
 import stat
 import sys
@@ -520,9 +521,9 @@ class SweepCoverTests(CoverTests):
 
 
 class AttachTests(CoverTests):
-    """The client drawn over the bar (kittymux_layout.attach): the cover's record under its own name, never mistaken for a cover."""
+    """An attached bar client drawn over the bar (kittymux_layout.attach): the cover's record under its own name, never mistaken for a cover."""
 
-    def test_a_live_client_attaches_and_detaches(self):
+    def test_a_live_bar_client_attaches_and_detaches(self):
         self.assertTrue(L.attach(self.dir, self.k, os.getpid()))
         self.assertTrue(L.attached(self.dir, self.k))
         self.assertFalse(L.covered(self.dir, self.k))                         # attached is not covered: the bar keeps its place
@@ -531,9 +532,307 @@ class AttachTests(CoverTests):
         self.assertTrue(L.detach(self.dir, self.k, os.getpid()))
         self.assertFalse(L.attached(self.dir, self.k))
 
-    def test_a_dead_client_does_not_count_and_is_swept(self):
+    def test_a_dead_bar_client_does_not_count_and_is_swept(self):
         L.attach(self.dir, self.k, self.dead_pid())
         self.assertFalse(L.attached(self.dir, self.k))
         self.assertTrue(L.sweep_attached(self.dir, self.k))
         self.assertFalse(os.path.exists(os.path.join(self.dir, f"bar-attached-{self.k}")))
         self.assertFalse(L.sweep_attached(self.dir, self.k))
+
+
+class PxbarPaddingTests(unittest.TestCase):
+    def test_parse_padding_handles_one_two_three_and_four_values(self):
+        self.assertEqual(L.parse_padding("window_padding_width 10\n"), (10.0, 10.0, 10.0, 10.0))
+        self.assertEqual(L.parse_padding("window_padding_width 8 4\n"), (8.0, 4.0, 8.0, 4.0))
+        self.assertEqual(L.parse_padding("window_padding_width 2 4 6\n"), (2.0, 4.0, 6.0, 4.0))
+        self.assertEqual(L.parse_padding("window_padding_width 1 2 3 4 # comment\n"), (1.0, 2.0, 3.0, 4.0))
+
+    def test_pxbar_padding_lifts_zero_and_preserves_larger_user_padding(self):
+        inherit = (-1.0, -1.0, -1.0, -1.0)             # explicit: never the developer's own kitty.conf (CodeRabbit on #49)
+        self.assertEqual(L.pxbar_padding_conf((0.0, 0.0, 0.0, 0.0), inherit), "window_padding_width 6 8 6 8\n")
+        self.assertEqual(L.pxbar_padding_conf((10.0, 10.0, 10.0, 10.0), inherit), "")
+        self.assertEqual(L.pxbar_padding_conf((12.0, 2.0, 12.0, 0.0), inherit), "window_padding_width 12 8 12 8\n")
+        self.assertGreaterEqual(L.PXBAR_MIN_PADDING[1] * 4 / 3, L.EDGE_MIN_PAD_PX)
+        self.assertGreaterEqual(L.PXBAR_MIN_PADDING[3] * 4 / 3, L.EDGE_MIN_PAD_PX)
+
+    def test_a_small_negative_single_window_padding_is_explicit_as_kitty_reads_it(self):
+        # kitty uses single_window_padding_width when it is > -0.1: -0.0625 overrides, -0.1 and -1 inherit
+        big = (10.0, 10.0, 10.0, 10.0)
+        self.assertEqual(L.pxbar_padding_conf(big, (-0.0625, -1.0, -0.1, 20.0)), "single_window_padding_width 6 -1 -0.1 20\n")
+        self.assertEqual(L.pxbar_padding_conf(big, (-1.0, -0.1, -0.5, 30.0)), "")
+
+    def test_the_card_owns_its_spacing_margin_outside_and_opt_in_compact_padding_inside(self):
+        """By default user padding is preserved (only lifted to PXBAR_MIN_PADDING); opting into `card-padding`
+        switches to compact Rex card padding (3 8 3 8), and both paths keep inactive split borders matched to background."""
+        import kittymux_switches as SW
+        with mock.patch.dict(os.environ, {}, clear=False), tempfile.TemporaryDirectory() as d:
+            os.environ.pop("KITTYMUX_CARD_PADDING", None)
+            open(os.path.join(d, "pxbar-on"), "w").close()
+            # Default (card-padding off): 25 pt user padding stays untouched; 0 pt is lifted to 6 8 6 8
+            with mock.patch.object(L, "_read_conf_state", return_value=("background #16131f\nforeground #ece4d9\n", True)):
+                big = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(25.0,) * 4, existing_single_padding=(-1.0,) * 4)
+                self.assertIn("window_margin_width 6 6 6 0", big)
+                self.assertIn("single_window_margin_width -1", big)
+                self.assertNotIn("window_padding_width", big)
+                self.assertIn("inactive_border_color #16131f", big)
+                self.assertIn("window_title_bar_active_background #16131f", big)
+
+                zero = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(0.0,) * 4, existing_single_padding=(-1.0,) * 4)
+                self.assertIn("window_margin_width 6 6 6 0", zero)
+                self.assertIn("window_padding_width 6 8 6 8", zero)
+                self.assertIn("inactive_border_color #16131f", zero)
+
+                # Selected theme override ($KITTYMUX_STATE/theme.conf) wins over kitty.conf for borders, headers & panefocus
+                with open(os.path.join(d, "theme.conf"), "w", encoding="utf-8") as f:
+                    f.write("background #1e1e2e\nforeground #cdd6f4\nactive_border_color #f38ba8\n")
+                themed = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(25.0,) * 4, existing_single_padding=(-1.0,) * 4)
+                self.assertIn("inactive_border_color #1e1e2e", themed)
+                self.assertIn("window_title_bar_active_background #1e1e2e", themed)
+                self.assertIn("window_title_bar_active_foreground #cdd6f4", themed)
+                with open(os.path.join(d, "shaders", "kittymux-panefocus.pipeline"), encoding="utf-8") as f:
+                    self.assertIn("var float HL_R = 0.9529", f.read())
+
+            # Opt-in (`card-padding` on): compact 3 8 3 8 inside the card regardless of theme padding
+            SW.set_switch(d, "card-padding", True)
+            with mock.patch.object(L, "_read_conf_state", return_value=("background #16131f\nforeground #ece4d9\n", True)):
+                for pads in ((0.0,) * 4, (25.0,) * 4):
+                    out = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=pads, existing_single_padding=(-1.0,) * 4)
+                    self.assertIn("window_margin_width 6 6 6 0", out)
+                    self.assertIn("window_padding_width 3 8 3 8", out)
+                    self.assertIn("single_window_padding_width -1", out)
+                    self.assertIn("inactive_border_color #1e1e2e", out)
+        # the bar's side padding must hold kitty's native divider (at 1x: pt -> px is 4/3), or the cell divider's grab zone
+        # takes back the row ends and the close cross cannot be clicked (smoke_pxbar caught it with 7 pt)
+        self.assertGreaterEqual(L.CARD_PADDING_PT[3] * 4 / 3, L.EDGE_MIN_PAD_PX)
+        self.assertGreaterEqual(L.CARD_PADDING_PT[1] * 4 / 3, L.EDGE_MIN_PAD_PX)
+        m = L.CARD_MARGIN_PT
+        self.assertGreaterEqual(min(m[:3]) * 4 / 3, 5 * 1.5)      # pt -> px at 96 dpi covers CARD_M at the largest picture scale
+
+    def test_pane_headers_follow_the_mode_and_cycle(self):
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "pxbar-on"), "w").close()
+        self.assertEqual(L.header_mode(d), "splits")
+        for mode, n in (("always", 1), ("never", 0), ("splits", 2)):
+            L.set_header_mode(mode, d)
+            self.assertIn(f"window_title_bar_min_windows {n}", L.gated_conf((0, 50, 0), d, slangc=True))
+        self.assertEqual(L.set_header_mode("cycle", d), "never")
+        self.assertEqual(L.set_header_mode("cycle", d), "always")
+        with self.assertRaises(ValueError):
+            L.set_header_mode("sometimes", d)
+        self.assertNotIn("window_title_bar_min_windows", L.gated_conf((0, 49, 1), d, slangc=True))
+
+    def test_the_outline_pipeline_carries_the_highlight_colour(self):
+        text = L.panefocus_pipeline_text(0x9AD98A)
+        self.assertIn("var float HL_R = 0.6039", text)
+        self.assertIn("shaders kittymux-panefocus", text)
+        d = tempfile.mkdtemp()
+        path = L.panefocus_pipeline(d, 0x9AD98A)
+        self.assertTrue(os.path.islink(os.path.join(os.path.dirname(path), "kittymux-panefocus.slang")))
+
+    def test_the_cursor_trail_is_opt_in_and_needs_kitty_0_37(self):
+        d = tempfile.mkdtemp()
+        self.assertNotIn("cursor_trail", L.gated_conf((0, 50, 0), d))
+        import kittymux_switches as SW
+        open(os.path.join(d, SW.BY_ID["trail"].flag_on), "w").close()
+        out = L.gated_conf((0, 50, 0), d)
+        self.assertIn("cursor_trail 3", out)
+        self.assertIn("cursor_trail_start_threshold 3", out)
+        self.assertNotIn("cursor_trail", L.gated_conf((0, 36, 9), d))
+
+    def test_inactive_borders_take_the_background_and_the_last_line_wins(self):
+        self.assertEqual(L.conf_value("background #000000\n# background #ffffff\nforeground #fff\nbackground   #16131f\n", "background"), "#16131f")
+        self.assertEqual(L.conf_value("", "background"), "")
+        conf = L.card_spacing_conf("#16131f", "#ece4d9")
+        self.assertIn("inactive_border_color #16131f", conf)
+        self.assertIn("window_title_bar_active_background #16131f", conf)       # Rex: the header is the pane's own background
+        self.assertIn("window_title_bar_active_foreground #ece4d9", conf)
+        self.assertIn("window_title_bar_inactive_foreground " + L._mix("#ece4d9", "#16131f", 0.55), conf)
+        self.assertFalse(any(x.startswith("inactive_border_color") for x in L.card_spacing_conf("none")))
+
+    def test_your_own_padding_can_stay_and_is_only_lifted(self):
+        import kittymux_switches as SW
+        with mock.patch.dict(os.environ, {}, clear=False), tempfile.TemporaryDirectory() as d:
+            os.environ.pop("KITTYMUX_CARD_PADDING", None)
+            open(os.path.join(d, "pxbar-on"), "w").close()
+            SW.set_switch(d, "card-padding", True)
+            open(os.path.join(d, SW.BY_ID["card-padding"].off_file()), "w").close()   # legacy pane-padding-mine overrides card-padding-on
+            big = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(25.0,) * 4, existing_single_padding=(-1.0,) * 4)
+            self.assertIn("window_margin_width 6 6 6 0", big)
+            self.assertNotIn("window_padding_width", big)                   # yours stays
+            zero = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(0.0,) * 4, existing_single_padding=(-1.0,) * 4)
+            self.assertIn("window_padding_width 6 8 6 8", zero)
+        out_single_mix = L.pxbar_padding_conf((10.0, 10.0, 10.0, 10.0), (-1.0, 2.0, 12.0, -1.0))
+        self.assertEqual(out_single_mix, "single_window_padding_width -1 8 12 -1\n")
+
+    def test_the_card_switch_picks_the_card_pipeline(self):
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "pxbar-on"), "w").close()
+        pads = dict(existing_padding=(0.0, 0.0, 0.0, 0.0), existing_single_padding=(-1.0, -1.0, -1.0, -1.0))
+        rail = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
+        self.assertIn(L.PXBAR_PIPELINE, rail)
+        self.assertNotIn(L.PXBAR_CARD_PIPELINE, rail)
+        open(os.path.join(d, "pxcard-on"), "w").close()
+        card = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
+        self.assertIn(" " + L.PXBAR_CARD_PIPELINE, [x for x in card.splitlines() if x.startswith("custom_shaders ")][0] + " ")
+        self.assertIn("kittymux-panefocus.pipeline", card)                # Rex's outline on the pane you are in
+        self.assertIn("active_border_color none", card)
+        self.assertIn("window_margin_width", card)
+        self.assertTrue(os.path.exists(L.PXBAR_CARD_PIPELINE))
+        os.unlink(os.path.join(d, "pxbar-on"))
+        self.assertNotIn("kittymux-pxbar", L.gated_conf((0, 50, 0), d, slangc=True, **pads))      # the card alone draws nothing
+        self.assertNotIn("window_margin_width", L.gated_conf((0, 50, 0), d, slangc=True, **pads))
+
+    def test_bounded_config_read_skips_oversized_kitty_conf(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("window_padding_width 20\n" + ("# pad\n" * 60000))
+            self.assertIsNone(L._read_conf_bounded(cfg))
+            self.assertEqual(L.configured_padding(cfg), (0.0, 0.0, 0.0, 0.0))
+
+    def test_padding_set_in_an_included_file_is_the_users_padding(self):
+        # 2026-11-28: a padding of 25 in an included file (HyDE's hyde.conf) was not seen, so the geninclude lowered it to 6 6 6 4
+        with tempfile.TemporaryDirectory() as cfg:
+            os.makedirs(os.path.join(cfg, "themes"))
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("include hyde.conf\nglobinclude themes/*.conf\ninclude kitty.conf\ninclude missing.conf\ngeninclude gen.py\n")
+            with open(os.path.join(cfg, "hyde.conf"), "w", encoding="utf-8") as f:
+                f.write("window_padding_width 25\n")
+            with open(os.path.join(cfg, "themes", "a.conf"), "w", encoding="utf-8") as f:
+                f.write("single_window_padding_width 30 -1 -1 -1\n")
+            self.assertEqual(L.configured_padding(cfg), (25.0, 25.0, 25.0, 25.0))
+            text = L._read_conf_bounded(cfg)
+            self.assertEqual(L.parse_single_window_padding(text), (30.0, -1.0, -1.0, -1.0))
+            self.assertEqual(L.pxbar_padding_conf(L.parse_padding(text), L.parse_single_window_padding(text)), "")
+
+    def test_a_nested_include_is_relative_to_the_file_that_includes_it(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            os.makedirs(os.path.join(cfg, "sub"))
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("include sub/a.conf\n")
+            with open(os.path.join(cfg, "sub", "a.conf"), "w", encoding="utf-8") as f:
+                f.write("include b.conf\n")
+            with open(os.path.join(cfg, "sub", "b.conf"), "w", encoding="utf-8") as f:
+                f.write("window_padding_width 22\n")
+            self.assertEqual(L.configured_padding(cfg), (22.0, 22.0, 22.0, 22.0))
+
+    def test_globinclude_follows_a_recursive_pattern(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            os.makedirs(os.path.join(cfg, "themes", "deep"))
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("globinclude themes/**/*.conf\n")
+            with open(os.path.join(cfg, "themes", "deep", "pad.conf"), "w", encoding="utf-8") as f:
+                f.write("window_padding_width 18\n")
+            self.assertEqual(L.configured_padding(cfg), (18.0, 18.0, 18.0, 18.0))
+
+    def test_globinclude_double_star_also_matches_the_folder_itself(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            os.makedirs(os.path.join(cfg, "themes"))
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("globinclude themes/**/*.conf\n")
+            with open(os.path.join(cfg, "themes", "pad.conf"), "w", encoding="utf-8") as f:
+                f.write("window_padding_width 21\n")
+            self.assertEqual(L.configured_padding(cfg), (21.0, 21.0, 21.0, 21.0))
+
+    def test_a_globinclude_over_a_huge_tree_is_not_walked_and_the_padding_is_unknown(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            for i in range(L._MAX_GLOB_ENTRIES // 8 + 2):
+                os.makedirs(os.path.join(cfg, "themes", f"d{i}", "a", "b", "c", "d", "e", "f", "g"))
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("window_padding_width 2\nglobinclude themes/**/*.conf\n")
+            self.assertEqual(L._read_conf_state(cfg), (None, False))
+
+    def test_a_very_deep_folder_chain_stops_at_the_depth_limit(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            deep = os.path.join(cfg, "themes", *(["d"] * (L._MAX_GLOB_DEPTH + 4)))
+            os.makedirs(deep)
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("window_padding_width 2\nglobinclude themes/**/*.conf\n")
+            self.assertEqual(L._read_conf_state(cfg), (None, False))
+
+    def test_repeated_double_stars_are_one_and_never_recurse_without_bound(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            os.makedirs(os.path.join(cfg, "themes", "dark"))
+            with open(os.path.join(cfg, "themes", "dark", "pad.conf"), "w", encoding="utf-8") as f:
+                f.write("window_padding_width 17\n")
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("globinclude themes/" + "**/" * 2000 + "*.conf\n")
+            self.assertEqual(L.configured_padding(cfg), (17.0, 17.0, 17.0, 17.0))
+
+    def test_a_pattern_with_too_many_segments_is_not_read(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("window_padding_width 2\nglobinclude " + "*/" * (L._MAX_GLOB_DEPTH + 2) + "*.conf\n")
+            self.assertEqual(L._read_conf_state(cfg), (None, False))
+
+    def test_a_folder_full_of_other_files_is_not_read_past_the_budget(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            os.makedirs(os.path.join(cfg, "themes"))
+            for i in range(L._MAX_GLOB_ENTRIES + 1):
+                open(os.path.join(cfg, "themes", f"{i}.txt"), "w").close()
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("globinclude themes/*.conf\n")
+            self.assertEqual(L._read_conf_state(cfg), (None, False))
+
+    def test_a_wildcard_before_double_star_is_expanded(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            os.makedirs(os.path.join(cfg, "themes", "dark"))
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("globinclude themes/*/**/*.conf\n")
+            with open(os.path.join(cfg, "themes", "dark", "pad.conf"), "w", encoding="utf-8") as f:
+                f.write("window_padding_width 19\n")
+            self.assertEqual(L.configured_padding(cfg), (19.0, 19.0, 19.0, 19.0))
+
+    def test_a_globinclude_naming_too_many_files_is_not_read(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            os.makedirs(os.path.join(cfg, "themes"))
+            for i in range(L._MAX_GLOB_MATCHES + 1):
+                open(os.path.join(cfg, "themes", f"{i}.conf"), "w").close()
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("globinclude themes/*.conf\n")
+            self.assertEqual(L._read_conf_state(cfg), (None, False))
+
+    def test_padding_is_left_alone_when_an_include_is_too_big_to_read(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("window_padding_width 2\ninclude huge.conf\n")
+            with open(os.path.join(cfg, "huge.conf"), "w", encoding="utf-8") as f:
+                f.write("# " + "x" * (L._MAX_CONF_BYTES + 10) + "\nwindow_padding_width 30\n")
+            self.assertEqual(L._read_conf_state(cfg), (None, False))
+            with mock.patch.dict(os.environ, {"KITTY_CONFIG_DIRECTORY": cfg}):
+                self.assertEqual(L.pxbar_padding_conf(), "")
+
+    def test_a_later_line_after_an_include_still_wins(self):
+        with tempfile.TemporaryDirectory() as cfg:
+            with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
+                f.write("include base.conf\nwindow_padding_width 3\n")
+            with open(os.path.join(cfg, "base.conf"), "w", encoding="utf-8") as f:
+                f.write("window_padding_width 25\n")
+            self.assertEqual(L.configured_padding(cfg), (3.0, 3.0, 3.0, 3.0))
+
+    def test_install_checkout_migration_preserves_include_order(self):
+        import subprocess
+        install_sh = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "install.sh")
+        with tempfile.TemporaryDirectory() as td:
+            conf = os.path.join(td, "kitty.conf")
+            with open(conf, "w", encoding="utf-8") as f:
+                f.write(
+                    "include hyde.conf\n"
+                    "include /home/user/kittymux/kittymux.conf\n"
+                    "include /home/user/.config/kitty/include-tab-edge.conf\n"
+                    "geninclude /home/user/kittymux/python/kittymux_layout.py\n"
+                )
+            script = (
+                'set -euo pipefail; KITTY_CONF="$1"; '
+                f'eval "$(sed -n \'/^replace_checkout_include()/,/^}}/p\' "{install_sh}")"; '
+                'replace_checkout_include "include" "/kittymux.conf" "include /home/user/kirx/kittymux.conf"; '
+                'replace_checkout_include "geninclude" "/python/kittymux_layout.py" "geninclude /home/user/kirx/python/kittymux_layout.py"'
+            )
+            subprocess.run(["bash", "-c", script, "_", conf], check=True)
+            with open(conf, encoding="utf-8") as f:
+                lines = [ln.strip() for ln in f if ln.strip()]
+            self.assertEqual(lines, [
+                "include hyde.conf",
+                "include /home/user/kirx/kittymux.conf",
+                "include /home/user/.config/kitty/include-tab-edge.conf",
+                "geninclude /home/user/kirx/python/kittymux_layout.py",
+            ])

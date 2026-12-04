@@ -3,7 +3,7 @@ title: Sessions and restore
 description: Save a workspace and restore it, with each agent window asking to resume its own conversation. Autosave, templates and what does not come back.
 ---
 
-kitty already has excellent session support, and kittymux builds on it. It adds the one thing kitty cannot know: which conversation each agent window was in.
+kitty already has excellent session support, and kirX builds on it. It adds the one thing kitty cannot know: which conversation each agent window was in.
 
 ## Sessions as workspaces
 
@@ -16,13 +16,13 @@ A **session** is a named group of tabs for one project. Switching sessions parks
 | Go to the last session              | `ctrl+alt+shift+a`                                    |
 | Save now                            | `ctrl+alt+shift+s`                                    |
 
-## What kitty does, and kittymux uses as it is
+## What kitty does, and kirX uses as it is
 
-kitty's `save_as_session --use-foreground-process` saves tabs, windows, the exact split layout, titles, each tab's directory and the foreground command of every window. It is the one saver. kittymux never reimplements it. kitty alone restores an agent window as a fresh `claude` or `codex`: the layout and directory come back, the conversation does not.
+kitty's `save_as_session --use-foreground-process` saves tabs, windows, the exact split layout, titles, each tab's directory and the foreground command of every window. It is the one saver. kirX never reimplements it. kitty alone restores an agent window as a fresh `claude` or `codex`: the layout and directory come back, the conversation does not.
 
-## What kittymux adds
+## What kirX adds
 
-1. **Resume.** Before kitty saves, kittymux marks each agent window with its agent and, when known, its session id. After kitty writes the file, each agent's saved command becomes its resume command, keeping every flag it was started with. For example `claude --dangerously-skip-permissions --model opus` becomes the same command plus `--resume <id>`.
+1. **Resume.** Before kitty saves, kirX marks each agent window with its agent and, when known, its session id. After kitty writes the file, each agent's saved command becomes its resume command, keeping every flag it was started with. For example `claude --dangerously-skip-permissions --model opus` becomes the same command plus `--resume <id>`.
 2. **A prompt before resuming.** A restored agent window never silently re-enters a conversation. It shows what it would resume and waits for one key.
 3. **Autosave.** The scanner saves each kitty when its set of windows changes and has settled for 20 seconds, at most once a minute and at least every 15 minutes. The newest five periodic saves are kept. On a confirmed application quit in supported kitty versions, a reload-safe native callback also captures the latest layout before teardown. An offline worker rewrites verified exact agent resumes and atomically publishes it without using the closing socket. Cancelled quit prompts do not save; kills and crashes use the periodic save. Utility panels are excluded.
 4. **Templates.** A ready project session in one command.
@@ -94,7 +94,7 @@ The agent process restarts, so its in-flight tool calls, its scrollback and its 
 
 ## Add an agent
 
-Definitions are data: `assets/resume-agents.json` ships with kittymux, and `~/.config/kittymux/resume.json` is yours. An entry in yours replaces the shipped one. For a CLI whose `--help` shows `--resume <id>` and `--continue`:
+Definitions are data: `assets/resume-agents.json` ships with kirX, and `~/.config/kittymux/resume.json` is yours. An entry in yours replaces the shipped one. For a CLI whose `--help` shows `--resume <id>` and `--continue`:
 
 ```json
 { "myagent": {

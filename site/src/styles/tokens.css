@@ -1,60 +1,86 @@
-/* The kittymux site's palette, taken from the mascot (assets/brand/mascot.png): the slate-blue field, the cream half of the face, the pink half.
-   Light is warm paper with a blue brand band; dark is a full second theme (deep navy), not an inversion. Pink is an accent for fills and
-   marks (buttons, diamonds, stripes); text in pink uses --link, a deeper pink that clears 4.5:1 on the page.
-   Every text pair is checked by src/lib/contrast.test.ts: change a value here and that test tells you if it still reads. */
+/* The kirX palette. Grounded in the mascot (assets/brand/mascot.png: slate-blue field, cream face, pink accent)
+   and tuned for crisp developer-tool contrast. Light is cool slate-paper with deep ink; dark is deep obsidian-navy
+   (a full second theme, never an inversion). The hero stage is night in both themes: it is the terminal's world.
+   Every text pair is asserted >= 4.5:1 by src/lib/contrast.test.ts. */
 :root {
-  --bg: #FBF5EC;
-  --fg: #17202E;
-  --muted: #566070;
-  --surface: #FFFDF8;
-  --surface-hi: #F1E8DA;
-  --link: #C8264C;
-  --brand: #3F5B86;
-  --on-brand: #FBF3E8;
-  --on-brand-soft: #DCE6F3;
+  --bg: #F5F7FB;
+  --fg: #0D1424;
+  --muted: #4A5568;
+  --surface: #FFFFFF;
+  --surface-hi: #E9EDF5;
+  --link: #BC1A43;
+  --brand: #2B4570;
+  --on-brand: #F8F4EC;
+  --on-brand-soft: #D6E0F0;
   --pink: #FB4C74;
-  --on-pink: #17202E;
-  --code-bg: #141B28;
-  --code-fg: #F4EFE6;
-  --line: rgb(23 32 46 / 0.13);
+  --on-pink: #0D1424;
+  --code-bg: #0A0F1C;
+  --code-fg: #EDF1F8;
+  --line: rgb(13 20 36 / 0.10);
+  --line-strong: rgb(13 20 36 / 0.16);
+  /* the night stage: the product's world, dark in both themes */
+  --stage-bg: #050811;
+  --stage-fg: #EDF1F9;
+  --stage-muted: #94A1B9;
+  --stage-glass: #0C1322;
+  --stage-row: #141D31;
+  --st-working: #7AB0FF;
+  --st-waiting: #F5BA62;
+  --st-done: #6FD69D;
+  /* Emil Kowalski custom easing curves + durations */
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-out: var(--ease);
-  /* Tactile elevation (app.css: .tactile, .raised, .well). --ground is the surface a thing sits on: the page here, --surface on a .bg-card section. */
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-spring: cubic-bezier(0.22, 1.18, 0.36, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-micro: 140ms;
+  --dur-short: 220ms;
+  --dur-mid: 320ms;
+  /* Tactile elevation (--ground tracks the surface beneath) */
   --ground: var(--bg);
   --raised: var(--surface);
   --raised-hover: color-mix(in oklch, var(--fg) 3%, var(--surface));
   --card-fill: var(--surface);
   --card-hover: var(--surface-hi);
   --well-deep: color-mix(in oklch, var(--fg) 5%, var(--surface-hi));
-  --shadow-button: 0 0 0 1px color-mix(in oklch, var(--fg) 8%, transparent), 0 1px 2px 0 color-mix(in oklch, var(--fg) 12%, transparent);
-  --shadow-card: 0 0 0 1px color-mix(in oklch, var(--fg) 7%, transparent), 0 1px 2px 0 color-mix(in oklch, var(--fg) 12%, transparent), 0 3px 4px -2px color-mix(in oklch, var(--fg) 10%, transparent);
+  --shadow-button: 0 0 0 1px color-mix(in oklch, var(--fg) 9%, transparent), 0 1px 2px 0 color-mix(in oklch, var(--fg) 10%, transparent);
+  --shadow-card: 0 0 0 1px color-mix(in oklch, var(--fg) 8%, transparent), 0 1px 2px 0 color-mix(in oklch, var(--fg) 8%, transparent), 0 10px 28px -12px color-mix(in oklch, var(--fg) 14%, transparent);
   color-scheme: light;
 }
 
 .dark {
-  --bg: #0F1522;
-  --fg: #F4EFE6;
-  --muted: #A9B4C6;
-  --surface: #18202F;
-  --surface-hi: #222C3F;
-  --link: #FF8FA8;
-  --brand: #2B4468;
-  --on-brand: #FBF3E8;
-  --on-brand-soft: #D3DEEE;
+  --bg: #070B13;
+  --fg: #EFF3FA;
+  --muted: #9BA7BE;
+  --surface: #0E1422;
+  --surface-hi: #161F33;
+  --link: #FF8BA7;
+  --brand: #21375A;
+  --on-brand: #F8F4EC;
+  --on-brand-soft: #CFDCEE;
   --pink: #FB4C74;
-  --on-pink: #17202E;
-  --code-bg: #0A0F18;
-  --code-fg: #F4EFE6;
-  --line: rgb(244 239 230 / 0.14);
+  --on-pink: #0D1424;
+  --code-bg: #050810;
+  --code-fg: #EDF1F8;
+  --line: rgb(239 243 250 / 0.10);
+  --line-strong: rgb(239 243 250 / 0.18);
+  --stage-bg: #050811;
+  --stage-fg: #EDF1F9;
+  --stage-muted: #94A1B9;
+  --stage-glass: #0C1322;
+  --stage-row: #141D31;
+  --st-working: #7AB0FF;
+  --st-waiting: #F5BA62;
+  --st-done: #6FD69D;
   color-scheme: dark;
 }
-/* Dark elevation is a step of lightness from the ground plus one solid 0.5px outline (a fixed colour all round, never a lit top edge) and a black drop.
-   Declared again on every surface that sets --ground: custom properties inherit as resolved values, so a token built from --ground on the page would not follow a card. */
+
+/* Dark elevation uses cool-navy srgb mixes (avoiding oklch's hue:none maroon shift on near-black blues) + crisp hairlines + inner top specular highlight */
 .dark, .dark .bg-card {
-  --raised: color-mix(in oklch, var(--fg) 10%, var(--ground));
-  --raised-hover: color-mix(in oklch, var(--fg) 14%, var(--ground));
-  --card-fill: color-mix(in oklch, var(--fg) 5%, var(--ground));
-  --card-hover: color-mix(in oklch, var(--fg) 9%, var(--ground));
-  --shadow-button: 0 0 0 0.5px color-mix(in oklch, var(--fg) 30%, var(--ground)), 0 1px 2px 0 rgb(0 0 0 / 0.5);
-  --shadow-card: 0 0 0 0.5px color-mix(in oklch, var(--fg) 20%, var(--ground)), 0 1px 2px 0 rgb(0 0 0 / 0.5), 0 3px 4px -2px rgb(0 0 0 / 0.45);
+  --raised: color-mix(in srgb, var(--fg) 9%, var(--ground));
+  --raised-hover: color-mix(in srgb, var(--fg) 14%, var(--ground));
+  --card-fill: color-mix(in srgb, var(--fg) 4.5%, var(--ground));
+  --card-hover: color-mix(in srgb, var(--fg) 8%, var(--ground));
+  --shadow-button: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 0 0 1px rgb(255 255 255 / 0.12), 0 2px 4px 0 rgb(0 0 0 / 0.55);
+  --shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(255 255 255 / 0.08), 0 16px 40px -20px rgb(0 0 0 / 0.8);
 }

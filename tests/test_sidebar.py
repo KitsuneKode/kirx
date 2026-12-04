@@ -24,7 +24,7 @@ def load_sidebar(cfg=None, argv0=None):
         "kittens.tui.loop": dict(EventType=types.SimpleNamespace(MOVE="move", PRESS="press", RELEASE="release"),
                                 Loop=Mock(), MouseButton=types.SimpleNamespace(LEFT=1)),
         "kittens.tui.operations": dict(MouseTracking=types.SimpleNamespace(full=1),
-                                      set_cursor_position=Mock(), styled=Mock()),
+                                      set_cursor_position=Mock(), set_cursor_visible=lambda on: "", styled=Mock()),
         "kitty.fast_data_types": dict(wcswidth=len),
         "kitty.key_encoding": dict(EventType=types.SimpleNamespace(PRESS="press", RELEASE="release")),
         "kitty.rgb": dict(Color=Mock()), "kitty.typing_compat": dict(BossType=object),
@@ -661,6 +661,30 @@ class SidebarTests(unittest.TestCase):
             self.assertEqual(s.preview_for, 0)
             s.finalize()
 
+    def test_preview_identity_distinguishes_same_window_id_across_kitties(self):
+        s = self.sidebar()
+        r1 = types.SimpleNamespace(tab_id=1, source_tab_id=1, win_id=1, panes=1, pane_rows=[], kitty_pid=1001)
+        r2 = types.SimpleNamespace(tab_id=2, source_tab_id=1, win_id=1, panes=1, pane_rows=[], kitty_pid=2002)
+        s.snap = types.SimpleNamespace(rows=[r1, r2])
+        s.sel = 0
+        calls = []
+        def fake_rc(pid, *args):
+            calls.append((pid, args))
+            return f"pane-from-{pid}"
+        with patch.object(self.m, "_rc_for_kitty", side_effect=fake_rc):
+            s._request_preview()
+            fn, args = s.asyncio_loop.callbacks.get(timeout=1)
+            fn(*args)
+            self.assertEqual(s.preview, ["pane-from-1001"])
+            # Switching to a different kitty with the same window_id=1 must fetch a new preview
+            s.sel = 1
+            s._request_preview()
+            fn2, args2 = s.asyncio_loop.callbacks.get(timeout=1)
+            fn2(*args2)
+            self.assertEqual(s.preview, ["pane-from-2002"])
+            self.assertEqual([c[0] for c in calls], [1001, 2002])
+            s.finalize()
+
     def test_missing_or_invalid_target_pid_never_falls_back_to_panel_parent(self):
         for pid in ("", "0", "bad", "-1"):
             with patch.object(self.m, "_TARGET", "unix:/tmp/custom.sock"), \
@@ -1077,6 +1101,111 @@ class SidebarTests(unittest.TestCase):
              patch.object(self.m.kittymux_agents, "load_panes", return_value={}) as load:
             self.m._panes_state([])
             self.assertEqual(Path(load.call_args.args[0]).name, "panes-789.json")
+
+    def test_manual_scroll_into_rex_section_survives_refreshes(self):
+        s = self.sidebar()
+        self.draw_ready(s)
+        rows = [self.m.deck.RowData(tab_id=i, win_id=i * 10, title=f"tab-{i}", current=(i == 1)) for i in range(1, 9)]
+        snap = self.m.Snapshot(rows, "")
+        rex_sessions = tuple(
+            self.m.kittymux_rex.Session(f"session:0a1b2c3d-0000-4000-8000-00000000000{i}", f"rex-{i}", 1, 1, "")
+            for i in range(1, 4)
+        )
+        mb = types.SimpleNamespace(LEFT=1, RIGHT=4, WHEEL_UP=-1, WHEEL_DOWN=-2)
+        with patch.object(self.m, "MouseButton", mb), \
+             patch.object(s, "_rex_local_sessions", return_value=rex_sessions), \
+             patch.object(s, "_request_preview"), patch.object(s, "_schedule_spin"), \
+             patch.object(s, "_deckpx_on", return_value=False):
+            s._apply(snap)
+            self.assertEqual(s.scroll, 0)
+            wheel = types.SimpleNamespace(type=self.m.MouseEventType.PRESS, buttons=mb.WHEEL_DOWN, pixel_x=10)
+            for _ in range(5):
+                s.on_mouse_event(wheel)
+            scrolled = s.scroll
+            self.assertGreater(scrolled, 0)
+            self.assertTrue(s._user_scrolled)
+            for _ in range(3):
+                s._apply(self.m.Snapshot(list(rows), ""))
+                self.assertEqual(s.scroll, scrolled)
+        s.finalize()
+
+    def test_deckpx_model_and_click_reach_rex_sessions(self):
+        import kittymux_deckadapt as adapt
+        import kittymux_deckpx as dp
+        s1 = "session:0a1b2c3d-0000-4000-8000-000000000001"
+        s2 = "session:0a1b2c3d-0000-4000-8000-000000000002"
+        rows = [self.m.deck.RowData(tab_id=1, win_id=10, title="main", current=True, rex_backed=True, rex_session=s1, rex_sessions=(s1,))]
+        snap = self.m.Snapshot(rows, "")
+        rex_sessions = (
+            self.m.kittymux_rex.Session(s1, "calm-otter", 1, 2, "working"),
+            self.m.kittymux_rex.Session(s2, "brave-fox", 2, 3, ""),
+        )
+        model = adapt.to_model(snap, 0, (-1, -1), "host", "host", rex_sessions=rex_sessions)
+        self.assertTrue(any(sp.name == "Persistent (Rex)" for sp in model.spaces))
+        rex_agents = [a for a in model.agents if a.rex_session]
+        self.assertEqual([a.rex_session for a in rex_agents], [s1, s2])
+        self.assertIn("open", rex_agents[0].meta)
+        self.assertIn("attach", rex_agents[1].meta)
+        self.assertIn("rex", model.agents[0].meta)
+        self.assertGreater(dp.content_height(model), 0)
+
+        s = self.sidebar()
+        s._px_model = model
+        rex_idx = next(i for i, a in enumerate(model.agents) if a.rex_session == s2)
+        with patch.object(s, "_px_hit", return_value=("agent", rex_idx)), \
+             patch.object(s, "_pxmods", return_value=(dp, adapt, None)), \
+             patch.object(s, "_open_rex_workspace") as open_ws:
+            s._px_click(types.SimpleNamespace(cell_x=5, cell_y=5, pixel_x=10, pixel_y=10))
+            open_ws.assert_called_once_with(s2)
+
+        # Hovering a Persistent (Rex) row updates _px_hover instead of sticking on the previous tab
+        s.sel, s._px_hover, s._px_hpane, s._hover_pane = 0, 0, 0, (0, 0)
+        with patch.object(s, "_px_inside", return_value=True), \
+             patch.object(s, "_px_hit", return_value=("agent", rex_idx)), \
+             patch.object(s, "_pxmods", return_value=(dp, adapt, None)), \
+             patch.object(s, "draw_screen") as ds:
+            s._px_move(types.SimpleNamespace(pixel_x=10, pixel_y=40))
+            self.assertEqual(s._px_hover, rex_idx)
+            self.assertIsNone(s._px_hpane)
+            self.assertEqual(s._hover_pane, (-1, -1))
+            self.assertEqual(s.sel, 0)
+            ds.assert_called_once()
+
+        # Manual pixel scroll survives a refresh that clears a stale split-pane hover
+        self.draw_ready(s)
+        s.screen_size = types.SimpleNamespace(cols=36, rows=12, cell_width=10, cell_height=20, width=360, height=240)
+        s._gfx = "ok"
+        s._hover_pane = (0, 0)
+        s._px_sel_key = (0, (0, 0))
+        many_rows = [self.m.deck.RowData(tab_id=i, win_id=i * 10, title=f"t{i}", current=(i == 1)) for i in range(1, 9)]
+        mb = types.SimpleNamespace(LEFT=1, RIGHT=4, WHEEL_UP=-1, WHEEL_DOWN=-2)
+        fake_surf = types.SimpleNamespace(get_width=lambda: 360, get_height=lambda: 200)
+        fake_gfx = types.SimpleNamespace(show=lambda *a, **k: None, clear_spinner=lambda: None, spinner=lambda *a, **k: None)
+        fake_transport = types.SimpleNamespace(Graphics=lambda *a, **k: fake_gfx, rgba_of=lambda surf: b"")
+        with patch.object(self.m, "MouseButton", mb), \
+             patch.object(s, "_deckpx_enabled", return_value=True), \
+             patch.object(s, "_deckpx_on", return_value=True), \
+             patch.object(s, "_pxmods", return_value=(dp, adapt, fake_transport)), \
+             patch.object(s, "_rex_local_sessions", return_value=rex_sessions), \
+             patch.object(s, "_request_preview"), patch.object(s, "_schedule_spin"), \
+             patch.object(s, "_draw_agents_chrome"), \
+             patch.object(dp, "render", return_value=fake_surf):
+            s._apply(self.m.Snapshot(many_rows, ""))
+            s.on_mouse_event(types.SimpleNamespace(type=self.m.MouseEventType.PRESS, buttons=mb.WHEEL_DOWN, pixel_x=10))
+            s.on_mouse_event(types.SimpleNamespace(type=self.m.MouseEventType.PRESS, buttons=mb.WHEEL_DOWN, pixel_x=10))
+            self.assertFalse(s._user_scrolled)
+            self.assertTrue(s._px_user_scrolled)
+            s._draw_agents_px()
+            scrolled_px = s._px_scroll
+            self.assertGreater(scrolled_px, 0.0)
+            s._hover_pane = (0, 0)
+            s._px_sel_key = (0, (0, 0))
+            for _ in range(2):
+                s._apply(self.m.Snapshot(list(many_rows), ""))
+                self.assertTrue(s._px_user_scrolled)
+                s._draw_agents_px()
+                self.assertEqual(s._px_scroll, scrolled_px)
+        s.finalize()
 
 
 if __name__ == "__main__":

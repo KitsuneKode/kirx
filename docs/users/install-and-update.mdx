@@ -1,6 +1,6 @@
 ---
 title: Install and update
-description: Requirements, what the installer adds to your kitty configuration, the remote control settings kittymux recommends, and how to upgrade or remove it.
+description: Requirements, what the installer adds to your kitty configuration, the remote control settings kirX recommends, and how to upgrade or remove it.
 ---
 
 ## Requirements
@@ -26,10 +26,14 @@ Used when present:
 ## Install
 
 ```sh
-git clone https://github.com/KitsuneKode/kittymux ~/kittymux
-~/kittymux/install.sh
-kittymux doctor
+git clone https://github.com/KitsuneKode/kirx ~/kirx
+~/kirx/install.sh
+kirx doctor
 ```
+
+The installer links two commands into `~/.local/bin`: `kirx` and `kittymux`. They are the same program; kirX is the product's new name, and the old command keeps working, as do the `KITTYMUX_*` variables and the state in `~/.local/state/kittymux`. These pages often spell commands `kittymux`, because that is what the program prints.
+
+To get the look in the screenshots, run `kittymux settings preset rex` (or `kirx settings preset rex`) after installing.
 
 If the shell says `kittymux` is not found, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile. The installer prints this when it is needed.
 
@@ -38,7 +42,7 @@ If the shell says `kittymux` is not found, add `export PATH="$HOME/.local/bin:$P
 The installer touches only the lines and links it creates. Running it again is safe.
 
 - Checks `kitty`, `jq`, `python3`, `fzf` and `git`.
-- Backs up `kitty.conf` as `kitty.conf.bak.<time>` and appends `include` lines at the end, so kittymux's files load after yours.
+- Backs up `kitty.conf` as `kitty.conf.bak.<time>` and appends `include` lines at the end, so kirX's files load after yours.
 - Links `tab_bar.py` and the `kittymux_*.py` helper modules into your kitty configuration directory.
 - Renders `kittymux-keys.conf` from the template, with the install path filled in.
 - Links the `kittymux` command into `~/.local/bin`.
@@ -60,7 +64,7 @@ allow_remote_control socket-only
 listen_on unix:${XDG_RUNTIME_DIR}/mykitty
 ```
 
-Scripts of your own that look for `/tmp/mykitty-<pid>` keep working: kittymux links that path to the real socket (switch `socketlink`). `socket-only` stops programs inside a terminal, such as an agent's tool output or a file you `cat`, from controlling kitty with an escape sequence. Plain `yes` allows that. The runtime directory is private to you, unlike `/tmp`. kittymux works fully with this setting, and `kittymux doctor` warns about `yes` and about a socket in `/tmp`.
+Scripts of your own that look for `/tmp/mykitty-<pid>` keep working: kirX links that path to the real socket (switch `socketlink`). `socket-only` stops programs inside a terminal, such as an agent's tool output or a file you `cat`, from controlling kitty with an escape sequence. Plain `yes` allows that. The runtime directory is private to you, unlike `/tmp`. kirX works fully with this setting, and `kittymux doctor` warns about `yes` and about a socket in `/tmp`.
 
 ### Leader mode
 
@@ -92,7 +96,7 @@ kittymux uninstall --yes      # removes the include lines, links, generated file
 kittymux uninstall --yes --purge   # also deletes the state directory (saved layouts and caches)
 ```
 
-`kitty.conf` is backed up first. `--purge` refuses a state directory that does not look like kittymux's, so a mistyped path cannot delete your home directory. Running kitties keep working until you reload or restart them.
+`kitty.conf` is backed up first. `--purge` refuses a state directory that does not look like kirX's, so a mistyped path cannot delete your home directory. Running kitties keep working until you reload or restart them.
 
 ## Packaging
 

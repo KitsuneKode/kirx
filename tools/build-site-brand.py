@@ -7,7 +7,7 @@
   mascot-avatar-{64,128}.png   the master, square, as an avatar tile (keeps its own blue field: this IS the app-icon look)
   favicon-32.png, favicon-64.png, apple-touch-icon.png (180), icon-192.png, icon-512.png   from the avatar
   agents/<name>.png   the notification tile of each agent (its mark, with the mascot as a badge), 128 px, for the front page's row of supported agents
-  og.png   1200x630 link-preview card: the brand's own social card, cropped (the cat grows out of the lower-left corner)
+  (og.png, the link-preview card, is drawn by site/scripts/og.mjs since the rename to kirX)
 
 The cutout keeps the master's cropped lower-left edges: place it where an edge meets the edge of something (a window, a section), as the social card does.
 Needs Pillow + numpy.
@@ -57,9 +57,7 @@ def main() -> None:
     for name in AGENT_ROW:
         src = ROOT / "assets" / "notify" / f"{name}.png"
         Image.open(src).convert("RGBA").resize((128, 128), Image.LANCZOS).save(agents / f"{name}.png", optimize=True)
-    card = Image.open(ROOT / "assets" / "brand" / "social-preview.png").convert("RGB")                  # 1280x640 -> 1200x630
-    w, h = card.size
-    card.crop((0, 5, w, h - 5)).resize((1200, 630), Image.LANCZOS).save(pub / "og.png", optimize=True)
+    # og.png is no longer cropped from the kittymux social card: since the rename to kirX it is drawn by site/scripts/og.mjs (`bun scripts/og.mjs` in site/)
     print("wrote", ", ".join(sorted(p.name for p in OUT.iterdir())))
 
 

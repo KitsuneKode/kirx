@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 import time
 
+import kittymux_agents
 import kittymux_deckpx as D
 import kittymux_inboxview as I
 import kittymux_meters as M
@@ -326,8 +327,8 @@ def usage(data, history, selected, palette, width, height, *, now=None, details=
     offset, _ = _body(pt, height, scroll, content_height)
     pt.surface(PAD, PAD, max(1, width - PAD * 2), card_h, 14, .035, rim=.08)
     name = _clean(provider.get('name') or 'Local usage', 80)
-    icon = name.lower()
-    has_icon = pt.icon(icon, PAD * 2, PAD + 15, 18, _ink(pt, pt.p.muted)) if icon in ('codex', 'claude', 'cursor', 'devin') else False
+    icon = kittymux_agents.brand_of(name)        # the provider's mark by its agent name: Codex's file is openai.svg, not codex.svg
+    has_icon = pt.icon(icon, PAD * 2, PAD + 15, 18, _ink(pt, pt.p.muted)) if icon else False
     _text(pt, PAD * 2 + (26 if has_icon else 0), PAD + 24, name.title(), 15,
           width=max(1, inner - (26 if has_icon else 0)), bold=True)
     y = PAD + 49
@@ -413,7 +414,7 @@ def inbox(events, filter, selected, palette, width, height, *, now=None, expande
         hot = hover == ('select', id) or hover == ('expand', id)
         pt.surface(PAD, y, max(1, width - PAD * 2), card_h, 13, .085 if is_selected else .055 if hot else .03, rim=.11 if is_selected else .06)
         kind = event.get('kind')
-        color = pt.p.waiting if kind in ('permission', 'question') else pt.p.alert if kind in ('error', 'limit') else pt.p.done if kind == 'done' else pt.p.muted
+        color = pt.p.waiting if kind in ('permission', 'question', 'limit') else pt.p.alert if kind == 'error' else pt.p.done if kind == 'done' else pt.p.muted
         glyph = I.KIND.get(kind, ('·', 'muted'))[0]
         _text(pt, PAD * 2, y + 19, glyph, 13, color, width=14, bold=True)
         agent = _clean(event.get('agent') or 'Agent', 80).title()

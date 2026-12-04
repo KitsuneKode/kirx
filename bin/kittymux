@@ -24,6 +24,9 @@
                          fanout "fix the login bug" claude,codex,devin [--name N] [--base REF]    fanout list | compare NAME | clean NAME [--yes] [--force]
   kittymux changes     what the agent in a window changed since its run started: `7 files +142 −30` + the biggest files (never writes into your repo):
                          changes [--window ID] [--files] [--diff] [--json] [--all]     (also shown on a finished tab and in `pick`)
+  kittymux rex         attach to a running Rex terminal, manage port forwards, or drop/upload local files into a remote terminal:
+                         rex attach SESSION_OR_BLOCK [-S SERVER] | rex open SESSION_OR_BLOCK [--split|--tab] [-S SERVER]
+                         rex forward [ls [--json] | new SPEC [--session NAME]] [-S SERVER] | rex drop TARGET FILE… [-S SERVER]
   kittymux reopen      bring back the most recently closed agent conversation in a new tab (it asks before resuming)
   kittymux notify      quiet the popups and bells (everything still lands in the inbox): notify status | mute [1h] | unmute | off | on | done off|on
   kittymux snooze      no popups for ONE agent window for a while: snooze [1h] [--window ID] [--clear]
@@ -33,18 +36,28 @@
   kittymux features    pick which optional pieces of the bar you want — the project/branch line under each tab, a colour per project, emphasis on look-alike tabs:
                          features [list] | on NAME | off NAME | preset minimal|default|full     (kittymux features -h)
   kittymux settings    every on/off setting in one list (bar, notifications, safety, opt-in), what each does and why it is on or off:
-                         settings [list] | on NAME [--yes] | off NAME | reset NAME|GROUP|all | apply | open     (the panel's Settings view is the same list: press s)
+                         settings [list] | on NAME [--yes] | off NAME | preset minimal|default|full|pixel|rex | reset NAME|GROUP|all | apply | open     (the panel's Settings view is the same list: press s)
+  kittymux skill       install or print the kittymux agent skill for Claude Code, Codex, and OpenCode: skill [--print|--install|--remove]
+  kittymux tabs        list every live tab across running kitties from tabs.json (safe for agents and scripts): tabs [--json]
+  kittymux target      name one pane (kid:…, kitty:<pid>:<window>, a window number, or a title). Two matches exit 3 and name both.
   kittymux pane-controls optional top pane dock (running Kitty >= 0.50): pane-controls [show|hide|toggle] | split-right|split-down|zoom|move-to-tab|close
   kittymux panel       persistent agent-and-usage panel: panel [toggle|start|stop|status|summon|dock|wider|narrower|width N]
-  kittymux client      the Quickshell sidebar beside kitty (Wayland): client [start|stop|toggle|status]
   kittymux usage       provider quotas, resets and local usage: usage [--window] (Mod+N → Usage opens a separate window from any app)
   kittymux peek        the peek card (a right-click on a tab) from the keyboard: peek [TAB_ID | --waiting]  (--waiting: the agent that needs you longest)
+  kittymux activity    every agent in every kitty, needs-you first; tab groups them by session (--json: the data)
+  kittymux focus back|forward|reopen   back / forward through the panes you were in; reopen the pane you closed last
+  kittymux float       Rex's floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
+  kittymux quick       drop-down quick terminal (`kitten quick-access-terminal`): quick [toggle] | set KEY VALUE | show [--json] | reset
+  kittymux theme       Rex-style theme picker card and live colour switcher: theme | theme list [--dark|--light|--json] | theme set NAME | theme reset
+  kittymux goto        Rex-style Go to Directory card (browse local or remote Rex folders, cd this pane): goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [PATH]]
   kittymux palette     one searchable list of what needs you, every tab, agents to reopen or start, and a few actions (ctrl+alt+shift+space): palette
   kittymux join        move this tab's panes into another tab as splits: join [--to TAB_ID] [--side right|below|left|above|auto] [--pane]
   kittymux answer      answer an agent's prompt from outside its pane, only while that prompt is on screen: answer KEY allow|deny|text WORDS… [--expect Q]
   kittymux keys        chords your own kitty config and kittymux both define (kittymux's wins: it loads later): keys [conflicts]
-  kittymux dim         dim the panes that are not focused (kitty ≥ 0.49.2): dim [on|off|toggle|show]
+  kittymux dim         split focus: the panes you are not in step back (kitty ≥ 0.49.2): dim [on|off|toggle|show]
   kittymux cards       the vertical bar's cards in pixels (kitty ≥ 0.49.0): cards [on|off|toggle|show] | cards glass [on|off|toggle|show]
+  kittymux density     sidebar and terminal chrome density: density [comfortable|compact|toggle|show]
+  kittymux headers     pane headers with the card: headers [always|splits|never|cycle|show]
   kittymux screenshot  PNG of this kitty window (kitty's own renderer): screenshot [--tab|--window] [FILE]
   kittymux upgrade     after a git pull: refresh links, reload every running kitty twice, run doctor
   kittymux uninstall   show what install.sh added (dry run); --yes removes it, --purge also deletes the state dir
@@ -76,6 +89,7 @@ import kittymux_switches  # noqa: E402
 import kittymux_diag  # noqa: E402
 import kittymux_fanout  # noqa: E402
 import kittymux_features  # noqa: E402
+import kittymux_goto  # noqa: E402
 import kittymux_inbox  # noqa: E402
 import kittymux_wmfocus  # noqa: E402
 import kittymux_journal  # noqa: E402
@@ -83,15 +97,24 @@ import kittymux_keymap  # noqa: E402
 import kittymux_launcher  # noqa: E402
 import kittymux_ledger  # noqa: E402
 import kittymux_meters  # noqa: E402
+import kittymux_modal  # noqa: E402
 import kittymux_palette  # noqa: E402
+import kittymux_quickterm  # noqa: E402
+import kittymux_remote  # noqa: E402
+import kittymux_rex  # noqa: E402
+import kittymux_rexclient  # noqa: E402
 import kittymux_quiet  # noqa: E402
 import kittymux_resume  # noqa: E402
 import kittymux_layout  # noqa: E402
 import kittymux_place  # noqa: E402
+import kittymux_skill  # noqa: E402
+import kittymux_tabsnap  # noqa: E402
+import kittymux_target  # noqa: E402
 import kittymux_theme  # noqa: E402
+import kittymux_themes  # noqa: E402
 
 VERSION = "0.2.0"
-TESTED_KITTY_MINOR = 49          # the kitty 0.<minor>.x the smoke tests run against
+TESTED_KITTY_MINOR = 51          # the kitty 0.<minor>.x the smoke tests run against
 USE_COLOR = sys.stdout.isatty()
 
 
@@ -190,6 +213,62 @@ def _socket_dirs() -> list[str]:
     return dirs
 
 
+def live_checkout(cfg: str) -> str | None:
+    """The checkout running kitties load: where the linked tab_bar.py really lives (install.sh links it), or None."""
+    link = os.path.join(cfg, "tab_bar.py")
+    if not os.path.islink(link):
+        return None
+    real = os.path.realpath(link)
+    return os.path.dirname(os.path.dirname(real)) if os.path.isfile(real) else None
+
+
+def _git_live(repo: str, *args: str) -> tuple[int, str]:
+    """git in `repo`, never an inherited GIT_DIR/GIT_WORK_TREE (a hook running doctor), never taking index.lock in a live checkout."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        p = subprocess.run(["git", "--no-optional-locks", "-C", repo, *args], capture_output=True, text=True, timeout=3.0, env=env)
+        return p.returncode, p.stdout.strip()
+    except Exception:
+        return 1, ""
+
+
+def _doctor_live_checkout(r, cfg: str) -> None:
+    """Running kitties load whatever that checkout has checked out, at every reload. A feature branch left checked out there runs
+    as the release (and misses main's fixes); uncommitted edits are live the moment anything reloads. Develop in a worktree."""
+    repo = live_checkout(cfg)
+    if repo is None:
+        return
+    rc, top = _git_live(repo, "rev-parse", "--show-toplevel")
+    if rc != 0 or os.path.realpath(top) != repo:
+        return                    # not a git checkout of kittymux itself (a package, a copy inside a dotfiles repository): nothing to say
+    rc, branch = _git_live(repo, "branch", "--show-current")       # not rev-parse --abbrev-ref: a tag named main makes that heads/main
+    if rc != 0:
+        return
+    q = shlex.quote(repo)
+    worktree_hint = "develop in a worktree (git worktree add .worktrees/<name> -b <name> main)"
+    rc1, git_dir = _git_live(repo, "rev-parse", "--absolute-git-dir")
+    rc2, common = _git_live(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if rc1 == 0 and rc2 == 0 and os.path.realpath(git_dir) != os.path.realpath(common):
+        main_checkout = os.path.dirname(os.path.realpath(common))    # a linked worktree: `git switch main` there is refused (main is checked out)
+        r.warning(f"your kitties load the worktree {repo} ({branch or 'detached'}), not the main checkout: a reload runs that worktree's code",
+                  f"cd {shlex.quote(main_checkout)} && bin/kittymux upgrade  (re-links your kitties to the main checkout)")
+    elif not branch:
+        r.warning(f"your kitties load {repo} at a detached commit, not main", f"git -C {q} switch main, then `kittymux upgrade`; {worktree_hint}")
+    elif branch != "main":
+        r.warning(f"your kitties load {repo} on branch {branch}, not main: a reload runs that branch's code, without main's fixes",
+                  f"git -C {q} switch main, then `kittymux upgrade`; {worktree_hint}")
+    else:
+        rc, dirty = _git_live(repo, "status", "--porcelain", "--untracked-files=no")
+        if rc != 0:
+            return                                                     # could not tell (a timeout): no claim either way
+        if dirty:
+            n = len(dirty.splitlines())
+            r.warning(f"your kitties load {repo}, which has {n} uncommitted change(s): they are live at the next reload",
+                      f"commit or move them to a worktree; {worktree_hint}")
+        else:
+            r.ok(f"kitties load {repo} on main")
+
+
 def _doctor_legacy_scripts(r) -> None:
     """The socket lives in a private directory, but older scripts look for /tmp/mykitty-<pid> (what `listen_on unix:/tmp/mykitty` made). Say how many of
     YOUR scripts do, and whether the compatibility link that keeps them working is on (feature `socketlink`)."""
@@ -213,7 +292,9 @@ def _sockets() -> list[str]:
     """Kitty sockets we may trust: real sockets owned by us, in /tmp or $XDG_RUNTIME_DIR."""
     import glob
     import kittymux_sockets
-    socks = [s for d in _socket_dirs() for s in glob.glob(os.path.join(d, "mykitty-*")) if _owned_socket(s)]
+    # a kitty that exited can leave its socket file behind: it is not a kitty (doctor warned about it, upgrade tried to reload it)
+    socks = [s for d in _socket_dirs() for s in glob.glob(os.path.join(d, "mykitty-*"))
+             if _owned_socket(s) and kittymux_sockets.pid_alive(os.path.basename(s))]
     env = os.environ.get("KITTY_LISTEN_ON", "")
     ok_env = [env] if env.startswith("unix:") and _owned_socket(env[5:]) else []
     every = list(dict.fromkeys(ok_env + [f"unix:{s}" for s in socks]))
@@ -399,6 +480,7 @@ def doctor() -> int:
     for f in ["tab_bar.py"] + sorted(os.path.basename(g) for g in _glob.glob(os.path.join(HOME_DIR, "python", "kittymux_*.py"))):
         p = os.path.join(CFG, f)
         (r.ok(f"{f} → linked") if os.path.exists(p) else r.fail(f"{f} missing from {CFG}", "run ./install.sh"))
+    _doctor_live_checkout(r, CFG)
     fonts = _run(["fc-list", ":family=kittymux icons"])[1] if shutil.which("fc-list") else ""
     r.ok("brand icon font installed") if "kittymux" in fonts.lower() else \
         r.warning("brand icon font not found — agent logos will show as boxes", "run ./install.sh (copies it to ~/.local/share/fonts)")
@@ -516,6 +598,43 @@ def doctor() -> int:
     have = [n for n in kittymux_launcher.SPAWN_ORDER if shutil.which(n)]
     r.ok("spawn keys (ctrl+alt+shift+o): " + (", ".join(have) if have else "no agent CLI on PATH"))
 
+    print("\nrex (persistent sessions)")
+    try:
+        live_ls = _ls(socks[0]) if socks else None
+        rh = kittymux_rexclient.rex_health(live_ls)
+        if not rh["installed"]:
+            r.ok("rex not installed (optional — install for crash-proof persistent tabs: " + rh["install_url"] + ")")
+        else:
+            ver_s = f" {rh['version']}" if rh["version"] else ""
+            rev_s = f" (API rev {rh['api_revision']})" if rh["api_revision"] is not None else ""
+            if rh["state"] == "Running":
+                r.ok(f"local rex-server running{ver_s}{rev_s} · {rh['sessions']} session(s) · socket {rh['socket']}")
+            else:
+                r.warning(f"rex installed ({rh['binary']}) but local server is {rh['state']}",
+                          "start local persistence with `kirx rex setup --install-service --start --skills`")
+            if "enabled" in rh["systemd_unit"]:
+                r.ok(f"systemd user service {rh['systemd_unit']} · linger: {rh['linger']}")
+            else:
+                r.warning(f"rex systemd service is {rh['systemd_unit']} (linger: {rh['linger']})",
+                          "enable boot/logout persistence with `kirx rex setup --install-service --linger`")
+            if rh["linger"] not in ("yes", "unknown"):
+                r.warning(f"systemd linger is {rh['linger']} (rex-server stops on logout)",
+                          "run `kirx rex setup --linger` so sessions survive logout")
+            if rh["terminfo_ready"]:
+                r.ok("xterm-rex terminfo installed")
+            else:
+                r.warning("xterm-rex terminfo not detected", "run `rex terminfo setup` for full terminal capability reporting")
+            if rh["skills_current"] > 0:
+                r.ok(f"Rex agent skills current ({rh['skills_current']} agent(s))")
+            else:
+                r.warning("Rex agent skills not configured", "run `kirx rex setup --skills` for OSC 7501 / 7577 agent integration")
+            r.ok(f"modes: rex-persist {'on' if rh['persist_on'] else 'off'} · rex-autoreattach {'on' if rh['autoreattach_on'] else 'off'}")
+            if rh["stale_blocks"]:
+                r.warning(f"{len(rh['stale_blocks'])} Kitty pane(s) reference Rex blocks that are no longer on rex-server",
+                          "close or detach those stale panes and re-open with `kirx rex workspace`")
+    except Exception as e:
+        r.warning(f"could not inspect local Rex status: {e}")
+
     print("\nwindow manager")
     steals = kittymux_layout.hypr_focus_on_activate()
     if steals:
@@ -571,6 +690,32 @@ color14 #7dcfff
 color15 #c0caf5
 """
 
+DEMO_THEME_LIGHT = """\
+foreground #1f2335
+background #f5f7fb
+selection_foreground #f5f7fb
+selection_background #2e7de9
+cursor #1f2335
+active_border_color #2e7de9
+inactive_border_color #c4c8da
+color0 #e9e9ed
+color1 #f52a65
+color2 #587539
+color3 #8c6c3e
+color4 #2e7de9
+color5 #9854f1
+color6 #007197
+color7 #6172b0
+color8 #a1a6c5
+color9 #f52a65
+color10 #587539
+color11 #8c6c3e
+color12 #2e7de9
+color13 #9854f1
+color14 #007197
+color15 #3760bf
+"""
+
 DEMO_SESSION = """\
 new_tab api
 cd {home}
@@ -587,6 +732,9 @@ launch bash -c 'printf "  Thinking · 2m 4s (esc to interrupt)\\n"; exec -a agy 
 new_tab droid
 cd {home}
 launch bash -c 'printf "No active subscription found.\\nSubscribe to start using Droid.\\n"; exec -a droid sleep 86400'
+new_tab build
+cd {project}
+launch bash -c 'printf "\\033]9;4;1;64\\033\\\\\\n  Compiling workspace (64%%) — OSC 9;4 progress hairline in the tab bar\\n"; exec sleep 86400'
 new_tab review
 cd {home}
 launch
@@ -653,6 +801,8 @@ def _demo_events(sock: str, pid: int, state: str) -> None:
 
 def demo(argv: list[str]) -> int:
     edge = "bottom" if "--bottom" in argv else "left"
+    light = "--light" in argv
+    pixel = "--px" in argv or "--pixel" in argv
     if not shutil.which("kitty"):
         print("kitty not found", file=sys.stderr)
         return 1
@@ -668,8 +818,11 @@ def demo(argv: list[str]) -> int:
     ltpl = open(os.path.join(HOME_DIR, "kittymux-leader.conf.tpl"), encoding="utf-8").read()
     open(os.path.join(cfg, "kittymux-leader.conf"), "w").write(
         ltpl.replace("@KITTYMUX_HOME@", HOME_DIR).replace("@KITTYMUX_LEADER@", "ctrl+space"))
-    open(os.path.join(cfg, "theme.conf"), "w").write(DEMO_THEME)
+    open(os.path.join(cfg, "theme.conf"), "w").write(DEMO_THEME_LIGHT if light else DEMO_THEME)
     env = dict(os.environ, KITTY_CONFIG_DIRECTORY=cfg, KITTYMUX_STATE=state, KITTYMUX_NOTIFY="0")
+    if pixel:
+        import kittymux_switches
+        kittymux_switches.apply_preset(state, "pixel")
     world = _demo_world(tmp, state)                            # synthetic usage for the panel's Usage view: nothing of yours is read or shown
     if world:
         env["KITTYMUX_USAGE_HOME"] = world
@@ -716,8 +869,12 @@ def demo(argv: list[str]) -> int:
             subprocess.run(["git", "init", "-q", "-b", "main", os.path.join(twins, repo)], capture_output=True)
     otpl = open(os.path.join(HOME_DIR, "open-actions.conf.tpl"), encoding="utf-8").read()
     open(os.path.join(cfg, "open-actions.conf"), "w").write(otpl.replace("@KITTYMUX_HOME@", HOME_DIR))
+    workspace = os.path.join(tmp, "calm-otter")                # synthetic git repo so the demo never leaks your real $HOME
+    os.makedirs(workspace)
+    if shutil.which("git"):
+        subprocess.run(["git", "init", "-q", "-b", "feat/agent-ux", workspace], capture_output=True)
     session = os.path.join(tmp, "demo.kitty")
-    open(session, "w").write(DEMO_SESSION.format(home=os.path.expanduser("~"), project=project, twins=twins))
+    open(session, "w").write(DEMO_SESSION.format(home=workspace, project=project, twins=twins))
 
     banner()
     print(c("1", "kittymux demo") + " — an isolated window; your config is untouched.\n")
@@ -732,20 +889,20 @@ def demo(argv: list[str]) -> int:
     _demo_events(sock, proc.pid, state)
 
     print("  try:")
-    print(f"    {c('1', 'ctrl+alt+b')}       sidebar deck — hover, click, live preview; / to search, t to promote a pane")
-    print(f"    {c('1', 'ctrl+alt+y')}       jump to the agent that is waiting on you")
+    print(f"    {c('1', 'ctrl+alt+b')}       sidebar deck — hover, click, live preview; g groups by priority, / searches, t detaches a pane")
+    print(f"    {c('1', 'ctrl+alt+y')}       jump to the agent that is waiting on you  ·  {c('1', 'ctrl+alt+shift+q')} quick peek without leaving")
     print(f"    {c('1', 'ctrl+alt+shift+space')}  command palette — type to find a tab, an agent that needs you, a conversation or an action; ⏎ does it")
-    print(f"    {c('1', 'ctrl+alt+b')} then {c('1', 'u')} usage (provider tiles, gauges with a pace tick, a week of tokens) · {c('1', 'i')} inbox (Jump, Dismiss) · {c('1', 'a')} back — made-up numbers")
+    print(f"    {c('1', 'ctrl+alt+b')} then {c('1', 'u')} usage (quota meters + pace tick) · {c('1', 'i')} inbox (Jump, Dismiss, z undo) · {c('1', 's')} settings · {c('1', 'a')} back")
     print(f"    {c('1', 'ctrl+alt+/')}       every key, gesture and command — just type to search, esc closes")
     print(f"    {c('1', 'ctrl+space')} then {c('1', '?')}   leader mode card")
     print(f"  in the {c('1', 'panes')} tab:")
     print(f"    {c('1', 'ctrl+alt+e')}       number every pane, press a digit    {c('1', 'ctrl+alt+1..4')}        jump straight to pane N")
-    print(f"    {c('1', 'ctrl+alt+d')}       turn the focused pane into its own tab    {c('1', 'ctrl+alt+shift+c')}  show pane title bars (drag them)")
-    print(f"  in the {c('1', 'file-refs')} tab: {c('1', 'ctrl+shift+click')} src/app.py:42:7 — opens your editor at that line")
-    print(f"  in the two {c('1', 'app')} tabs: the same title, different projects — the bar says which (`kittymux features` turns pieces off)")
+    print(f"    {c('1', 'ctrl+alt+d')}       turn the focused pane into its own tab    {c('1', 'ctrl+alt+shift+c')}  toggle pane title bars")
+    print(f"  in the {c('1', 'build')} tab: live OSC 9;4 progress hairline in the bar · in {c('1', 'file-refs')}: {c('1', 'ctrl+shift+click')} src/app.py:42:7")
+    print(f"  in the two {c('1', 'app')} tabs: the same title, different projects — the bar says which (`kittymux settings` toggles every piece)")
     print(f"  in the {c('1', 'scrollback')} tab: {c('1', 'ctrl+alt+PgUp / PgDn')} page · {c('1', 'ctrl+alt+Home / End')} oldest / live · {c('1', 'ctrl+alt+[')} {c('1', ']')} prompts")
-    print(f"  the bar: drag its right edge to resize (try a fast flick) · click « to collapse · right-click a tab to peek")
-    print(f"  from a pane here:  {c('1', 'kittymux dim on')} (needs shader-slang) · {c('1', 'kittymux screenshot')} · {c('1', 'kittymux layout pick')}")
+    print(f"  the bar: drag its right edge to resize · click « to collapse · right-click a tab to peek · try closing a busy tab (closeguard asks first)")
+    print(f"  from a pane here:  {c('1', 'kittymux pane-controls show')} (Kitty 0.50+) · {c('1', 'kittymux settings')} · {c('1', 'kittymux demo --px --light')}")
     print(f"\n  status is read from each agent's screen — ! waiting on you, a spinner while it works — and from `mux-status` hooks if you add them.")
     print("  close the kitty window to end the demo.\n")
     try:
@@ -1424,6 +1581,28 @@ def list_templates() -> dict:
     return out
 
 
+def sessions_start(argv: list[str]) -> int:
+    """`sessions start [NAME]`: a new plain session (a shell in this pane's folder) with a fresh name, opened in this kitty: Rex's
+    "New Session". The palette's New session row runs it."""
+    import kittymux_names
+    sdir = _sessions_dir()
+    taken = {f[:-len(".kitty-session")] for f in (os.listdir(sdir) if os.path.isdir(sdir) else [])}
+    name = argv[0] if argv else kittymux_names.session_name(taken)
+    if not TEMPLATE_NAME.match(name):
+        print("usage: kittymux sessions start [NAME]   (NAME: letters, digits, . _ -)", file=sys.stderr)
+        return 2
+    path = os.path.join(sdir, name + ".kitty-session")
+    if os.path.exists(path):
+        print(f"kittymux sessions: {path} exists", file=sys.stderr)
+        return 1
+    os.makedirs(sdir, mode=0o700, exist_ok=True)
+    shell = os.environ.get("SHELL") or "/bin/sh"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:            # the first tab carries the session's name: you see `calm-canyon`
+        f.write(f"# kittymux session {name} (kittymux sessions start)\nnew_tab {name}\ncd {os.getcwd()}\nlaunch {shell}\n")
+    return sessions_restore([name])
+
+
 def sessions_new(argv: list[str]) -> int:
     opts, pos, it = {"template": "agent", "agent": "claude", "cwd": os.getcwd(), "agent2": "codex"}, [], iter(argv)
     for a in it:
@@ -1436,8 +1615,12 @@ def sessions_new(argv: list[str]) -> int:
             return 2
         else:
             pos.append(a)
+    if not pos:                                         # no name: one like Rex makes, `quiet-harbor` (kittymux_names)
+        import kittymux_names
+        taken = {f[:-len(".kitty-session")] for f in (os.listdir(_sessions_dir()) if os.path.isdir(_sessions_dir()) else [])}
+        pos = [kittymux_names.session_name(taken)]
     if len(pos) != 1 or not TEMPLATE_NAME.match(pos[0]):
-        print("usage: kittymux sessions new NAME [--template T] [--agent A] [--cwd DIR]   (NAME: letters, digits, . _ -)", file=sys.stderr)
+        print("usage: kittymux sessions new [NAME] [--template T] [--agent A] [--cwd DIR]   (NAME: letters, digits, . _ -)", file=sys.stderr)
         return 2
     templates = list_templates()
     if opts["template"] not in templates:
@@ -1657,7 +1840,7 @@ def sessions_recover(argv: list[str]) -> int:
 def sessions(argv: list[str]) -> int:
     cmd = argv[0] if argv and not argv[0].startswith("-") else "list"
     rest = argv[1:] if argv and not argv[0].startswith("-") else argv
-    table = {"list": sessions_list, "save": sessions_save, "restore": sessions_restore, "new": sessions_new, "check": sessions_check,
+    table = {"list": sessions_list, "save": sessions_save, "restore": sessions_restore, "new": sessions_new, "start": sessions_start, "check": sessions_check,
              "rewrite": sessions_rewrite, "history": sessions_history, "recover": sessions_recover}
     if cmd == "templates":
         for name, path in sorted(list_templates().items()):
@@ -1775,9 +1958,60 @@ def _launch_tab_before_scratch(sock: str, make) -> bool:
     return _launch(sock, make(True)) or _launch(sock, make(False))
 
 
+def _spawn_in_rex(sock: str, agent: str, exe: str, where: str, cwd: str | None, source: str | None) -> bool:
+    """Spawn an agent directly inside local rex-server (persistent across Kitty restarts/crashes) and attach Kitty."""
+    ctx = _rex_pane_ctx(sock) if sock else {"session_id": "", "window_id": "", "block_id": "", "server": ""}
+    srv_arg = ctx["server"] or None
+    if not srv_arg and not kittymux_rexclient.is_local_rex_ready():
+        return False
+    sdir = kittymux_layout.state_dir()
+    theme = kittymux_rexclient.active_theme_args(sdir) or None
+    try:
+        ctrl, srv = kittymux_rexclient.connect_client(srv_arg)
+        try:
+            use_cwd = cwd or ""
+            if not use_cwd and ctx["session_id"] and ctx["block_id"]:
+                use_cwd = kittymux_rexclient.query_block_pwd(ctrl, ctx["session_id"], ctx["block_id"])
+            if not use_cwd:
+                use_cwd = _focus_cwd(sock) or os.getcwd()
+            sid = ctx["session_id"]
+            if not sid:
+                sessions = ctrl.call("session.list", {}).get("sessions") or []
+                if sessions:
+                    sid = sessions[0]["session_id"]
+                else:
+                    sid, view = kittymux_rexclient.resolve_or_create_session(
+                        ctrl, create=True, cwd=use_cwd, command=[exe], theme=theme, interactive=True)
+                    res = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)
+                    return bool(res["opened"] or res["reused"])
+            if where == "tab":
+                nwid, nbid = kittymux_rexclient.create_window(
+                    ctrl, sid, label=agent, cwd=use_cwd, command=[exe], theme=theme, interactive=True)
+                loc, anchor = "tab", None
+            else:
+                direction = "vertical" if where == "hsplit" else "horizontal"
+                nbid = kittymux_rexclient.create_split(
+                    ctrl, sid, ctx["block_id"] or None, direction=direction, cwd=use_cwd,
+                    command=[exe], theme=theme, interactive=True)
+                nwid = ctx["window_id"] or ""
+                loc = "hsplit" if where == "hsplit" else "vsplit"
+                anchor = int(source) if source and source.isdigit() else None
+        finally:
+            ctrl.ws.close(graceful=True)
+        kid = kittymux_rexclient.launch_attached_pane(
+            sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
+            location=loc, tab_title=agent, pane_title=agent, anchor_kitty_id=anchor)
+        if kid is None:
+            kittymux_rexclient.best_effort_close_block(srv, sid, nbid, sock=sock)
+            return False
+        return True
+    except Exception:
+        return False
+
+
 def spawn(argv: list[str]) -> int:
-    """`kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR]` — start agents straight into a new tab or split of the focused kitty, in the current directory."""
-    where, cwd, names, wm = "tab", None, [], False
+    """`kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]` — start agents straight into a new tab or split of the focused kitty, in the current directory."""
+    where, cwd, names, wm, force_rex, no_rex = "tab", None, [], False, False, False
     it = iter(argv)
     for a in it:
         if a in ("--tab", "--hsplit", "--vsplit"):
@@ -1786,13 +2020,17 @@ def spawn(argv: list[str]) -> int:
             cwd = os.path.abspath(os.path.expanduser(kittymux_cliargs.take(it, a)))
         elif a == "--focus-wm":
             wm = True
+        elif a == "--rex":
+            force_rex = True
+        elif a == "--no-rex":
+            no_rex = True
         elif a.startswith("-"):
-            print("usage: kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR]", file=sys.stderr)
+            print("usage: kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]", file=sys.stderr)
             return 2
         else:
             names += [n for n in a.split(",") if n]
     if not names:
-        print("usage: kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR]   (agents: " + ", ".join(kittymux_launcher.SPAWN_ORDER) + ")", file=sys.stderr)
+        print("usage: kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]   (agents: " + ", ".join(kittymux_launcher.SPAWN_ORDER) + ")", file=sys.stderr)
         return 2
     if cwd is not None and not os.path.isdir(cwd):
         print(f"kittymux spawn: {cwd} is not a directory", file=sys.stderr)
@@ -1801,6 +2039,9 @@ def spawn(argv: list[str]) -> int:
     if not sock:
         return _no_socket("spawn")
     source = os.environ.get("KITTY_WINDOW_ID") if os.environ.get("KITTY_WINDOW_ID", "").isdigit() else None
+    sdir = kittymux_layout.state_dir()
+    ctx = _rex_pane_ctx(sock) if (not no_rex and not force_rex) else {"session_id": ""}
+    use_rex = (not no_rex) and (force_rex or kittymux_switches.enabled("rex-persist", sdir) or bool(ctx.get("session_id")))
     failed = 0
     for name in names:
         agent = kittymux_launcher.resolve_agent(name)
@@ -1811,7 +2052,14 @@ def spawn(argv: list[str]) -> int:
             _notify(msg)
             failed += 1
             continue
-        relay = os.path.join(HOME_DIR, "bin", "mux-pty") if kittymux_switches.enabled("relay", kittymux_layout.state_dir()) else None
+        if use_rex and _spawn_in_rex(sock, agent, exe, where, cwd, source):
+            print(f"{OK} {agent} → persistent Rex {'tab' if where == 'tab' else 'split'}")
+            continue
+        if force_rex:
+            print(f"{BAD} kittymux spawn: local rex-server unavailable for --rex ({agent})", file=sys.stderr)
+            failed += 1
+            continue
+        relay = os.path.join(HOME_DIR, "bin", "mux-pty") if kittymux_switches.enabled("relay", sdir) else None
         make = lambda scratch, agent=agent, exe=exe: kittymux_launcher.launch_args(agent, exe, where, cwd, source, scratch and where == "tab", relay=relay)      # noqa: E731
         ok = _launch_tab_before_scratch(sock, make) if where == "tab" else _launch(sock, make(False))
         if ok:
@@ -1919,6 +2167,7 @@ def _pick_data(now: float) -> tuple[list, list, list, list]:
                     jkey = kittymux_journal.key_for_window(records, pid, w["id"])
                     delta = kittymux_changes.format_summary(((changed.get(str(w["id"])) or {}).get("summary")))
                     windows.append({"pid": pid, "w": w["id"], "agent": v["agent"], "state": v.get("state", ""), "tab": tab.get("title", ""), "cwd": w.get("cwd", ""), "argv": argv,
+                                    "session": str(w.get("session_name") or ""),
                                     "jkey": jkey, "pinned": bool(jkey and records[jkey].get("pinned")), "changes": delta})
     return events, windows, _reopenable(now), _installed_agents()
 
@@ -2417,7 +2666,7 @@ def settings_cmd(argv: list[str]) -> int:
     SW = kittymux_switches
     sdir = SW.state_dir()
     cmd = argv[0] if argv else "list"
-    usage = "usage: kittymux settings [list] | on NAME [--yes] | off NAME | reset NAME|GROUP|all | apply | open"
+    usage = "usage: kittymux settings [list] | on NAME [NAME ...] [--yes] | off NAME [NAME ...] | toggle NAME [NAME ...] | preset minimal|default|full|pixel|rex | reset NAME|GROUP|all | apply | open"
     if cmd in ("-h", "--help", "help"):
         print(usage)
         return 0
@@ -2430,26 +2679,38 @@ def settings_cmd(argv: list[str]) -> int:
                     src = {"env": c("33", f"env {what}"), "flag": c("2", "file"), "default": c("2", "")}[where]
                     note = c("2", "  (planned: not built yet)") if sw.status == SW.PLANNED else ""
                     print(f"  {sw.id:<15} {'on ' if on else 'off'}  {src:<28} {sw.label}: {sw.help}{note}")
-            print(c("2", "\n  change one: kittymux settings on|off NAME · back to the default: kittymux settings reset NAME|GROUP|all · presets: kittymux features preset ..."))
+            print(c("2", "\n  change one: kittymux settings on|off NAME · presets: kittymux settings preset minimal|default|full|pixel|rex · reset: kittymux settings reset NAME|GROUP|all"))
             return 0
-        if cmd in ("on", "off") and len(argv) >= 2:
-            name = argv[1]
-            sw = SW.get(name)
-            extra = [a for a in argv[2:] if a != "--yes"]
-            if extra:
+        if cmd == "preset" and len(argv) == 2:
+            enabled = SW.apply_preset(sdir, argv[1])
+            if argv[1] == "rex" and kittymux_layout.have_slangc():      # split focus, Rex's fade of the panes you are not in
+                open(os.path.join(sdir, kittymux_layout.DIM_FLAG), "a").close()
+                enabled = enabled + ["split focus"]
+            print(f"{OK} preset {argv[1]}: " + ", ".join(enabled))
+            print(c("2", f"  {_reloaded(_nudge_bars())}"))
+            return 0
+        if cmd in ("on", "off", "toggle") and len(argv) >= 2:
+            yes = "--yes" in argv[1:]
+            names = [a for a in argv[1:] if a != "--yes"]
+            if not names:
                 print(usage, file=sys.stderr)
                 return 2
-            if cmd == "on" and sw.risk != SW.NONE and "--yes" not in argv:
-                print(f"{WARN} {sw.label}: {sw.consequence}", file=sys.stderr)
-                print(f"  to turn it on anyway: kittymux settings on {name} --yes", file=sys.stderr)
-                return 2
-            SW.set_switch(sdir, name, cmd == "on")
-            note = ""
-            if SW.source(name, sdir)[1] == "env":
-                note = f"  {WARN} {SW.resolve(name, sdir)[2]} is set in this shell's environment and wins over this (kitty's own environment may differ)"
-            if sw.status == SW.PLANNED:
-                note += f"  {WARN} not built yet: the choice is saved for when it exists"
-            print(f"{OK} {name} {cmd}{note}")
+            switches = [SW.get(n) for n in names]
+            want = {sw.id: (cmd == "on") if cmd != "toggle" else not SW.resolve(sw.id, sdir)[0] for sw in switches}
+            if not yes:
+                for sw in switches:
+                    if want[sw.id] and sw.risk != SW.NONE:
+                        print(f"{WARN} {sw.label}: {sw.consequence}", file=sys.stderr)
+                        print(f"  to turn it on anyway: kittymux settings on {sw.id} --yes", file=sys.stderr)
+                        return 2
+            for sw in switches:
+                SW.set_switch(sdir, sw.id, want[sw.id])
+                note = ""
+                if SW.source(sw.id, sdir)[1] == "env":
+                    note = f"  {WARN} {SW.resolve(sw.id, sdir)[2]} is set in this shell's environment and wins over this (kitty's own environment may differ)"
+                if sw.status == SW.PLANNED:
+                    note += f"  {WARN} not built yet: the choice is saved for when it exists"
+                print(f"{OK} {sw.id} {'on' if want[sw.id] else 'off'}{note}")
             print(c("2", f"  {_reloaded(_nudge_bars())}"))
             return 0
         if cmd == "reset" and len(argv) == 2:
@@ -2576,23 +2837,348 @@ def _pane_to_cover(sock: str) -> str:
     return mine if mine.isdigit() and any(w.get("id") == int(mine) for w in panes) else next((str(w["id"]) for w in panes if w.get("is_focused")), "")
 
 
+def _tab_windows_for(sock: str, window_id: int) -> list | None:
+    data = _ls(sock) or []
+    for o in data:
+        for tab in o.get("tabs", []) or []:
+            wins = tab.get("windows") or []
+            if any(isinstance(w, dict) and w.get("id") == window_id for w in wins):
+                dock_ids = {wid for g in (tab.get("groups") or []) if isinstance(g, dict) and g.get("is_dock")
+                            for wid in (g.get("windows") or [])}
+                if not dock_ids:
+                    return wins
+                return [{**w, "is_dock": True} if isinstance(w, dict) and w.get("id") in dock_ids else w for w in wins]
+    return None
+
+
+def _modal_launch(sock: str, kind: str, window_id: int, args=()) -> int:
+    """Open or toggle one modal overlay in the tab that contains `window_id` (via modal-kit when possible)."""
+    wins = _tab_windows_for(sock, window_id)
+    if not wins:
+        print(f"kittymux {kind}: that pane is gone", file=sys.stderr)
+        return 1
+    origin = kittymux_modal.origin_pane_id(wins, window_id)
+    if origin is None:
+        print(f"kittymux {kind}: no pane in this tab to open from", file=sys.stderr)
+        return 1
+    plan = kittymux_modal.modal_plan(wins, origin, kind)
+    for wid in plan.get("close") or []:
+        subprocess.run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{wid}"], stdin=subprocess.DEVNULL, check=False)
+    if plan.get("action") == "toggle":
+        return 0
+    if plan.get("action") != "open":
+        return 1
+    if kind in ("palette", "activity", "themes", "goto", "forwards"):
+        kit = os.path.join(HOME_DIR, "python", "palette-kit.py")
+        host = plan["host"]
+        flag = {"activity": "--activity", "themes": "--themes", "goto": "--goto", "forwards": "--forwards"}.get(kind)
+        extra = ([flag] if flag else []) + list(args)
+        return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{host}", kit, "--origin", str(plan["origin"]), *extra],
+                              stdin=subprocess.DEVNULL, check=False).returncode
+    if kind == "usage":
+        kit = os.path.join(HOME_DIR, "python", "modal-kit.py")
+        return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{origin}", kit, "usage"],
+                              stdin=subprocess.DEVNULL, check=False).returncode
+    kit = os.path.join(HOME_DIR, "python", "modal-kit.py")
+    return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{origin}", kit, kind], stdin=subprocess.DEVNULL, check=False).returncode
+
+
+def modal_cmd(argv: list[str]) -> int:
+    """`kittymux modal KIND` — one overlay per tab, hosted on the largest pane; `palette` is what ctrl+alt+shift+space opens."""
+    if len(argv) != 1 or argv[0] not in {"palette", "usage", "settings", "activity", "themes", "goto", "forwards"}:
+        print("usage: kittymux modal palette|usage|settings|activity|themes|goto|forwards", file=sys.stderr)
+        return 2
+    sock = _own_kitty_socket()
+    if sock is None:
+        return _no_socket("modal")
+    win = _pane_to_cover(sock)
+    if not win.isdigit():
+        print("kittymux modal: no focused pane in this kitty", file=sys.stderr)
+        return 1
+    return _modal_launch(sock, argv[0], int(win))
+
+
 def palette_cmd(argv: list[str]) -> int:
     """`kittymux palette` — the command palette over this pane (what ctrl+alt+shift+space opens): type to find a tab, an agent that needs you, a conversation to
     reopen, a new agent or a fixed action; ⏎ does it. It acts on the kitty it was started inside."""
     if argv:
         print("usage: kittymux palette", file=sys.stderr)
         return 2
+    return modal_cmd(["palette"])
+
+
+def _rex_act(action: dict) -> int:
+    # A Rex action from a palette must stay in the pane that opened it.
+    sock = _own_kitty_socket()
+    window = os.environ.get("KITTY_WINDOW_ID", "")
+    if not sock or not window.isdecimal() or not _tab_windows_for(sock, int(window)):
+        return 1
+    host, sid = action.get("host", "local"), action.get("id")
+    if action["op"] == "rex-create":
+        client = kittymux_rex.Client.discover()
+        client = client.for_host("local") if client else None
+        result = client.json("new", "--json", "--cwd", os.getcwd(), action["name"]) if client else None
+        sid = (result or {}).get("session_id")
+        if not kittymux_rex.valid_session_id(sid):
+            host, sid = "unavailable", ""
+    return _modal_launch(sock, "palette", int(window), ("--rex-detail", host, sid))
+
+
+def focus_cmd(argv: list[str]) -> int:
+    """`kittymux focus back|forward|reopen` — Rex's Back / Forward through the panes you were in, and Reopen Closed Pane, in the kitty this runs inside
+    (the keys run the same kitten directly: ctrl+alt+shift+comma / period / backspace)."""
+    if len(argv) != 1 or argv[0] not in ("back", "forward", "reopen"):
+        print("usage: kittymux focus back|forward|reopen", file=sys.stderr)
+        return 2
     sock = _own_kitty_socket()
     if sock is None:
-        print("kittymux palette: run it from a pane of the kitty you want to use "
-              "(needs allow_remote_control socket-only and listen_on unix:${XDG_RUNTIME_DIR}/mykitty)", file=sys.stderr)
+        return _no_socket("focus")
+    kit = os.path.join(HOME_DIR, "python", "focus-kit.py")
+    return 0 if _run(["kitty", "@", "--to", sock, "action", "kitten", kit, argv[0]], 6)[0] == 0 else 1
+
+
+def float_cmd(argv: list[str]) -> int:
+    """`kittymux float toggle|new|minimize|show WINDOW_ID` — Rex's floating panes in the kitty this runs inside (see kittymux_float)."""
+    ok = (len(argv) == 1 and argv[0] in ("toggle", "new", "minimize")) or (len(argv) == 2 and argv[0] == "show" and argv[1].isdigit())
+    if not ok:
+        print("usage: kittymux float toggle|new|minimize|show WINDOW_ID", file=sys.stderr)
+        return 2
+    sock = _own_kitty_socket()
+    if sock is None:
+        return _no_socket("float")
+    kit = os.path.join(HOME_DIR, "python", "float-kit.py")
+    match = ["--match", f"id:{os.environ['KITTY_WINDOW_ID']}"] if os.environ.get("KITTY_WINDOW_ID", "").isdigit() else []
+    return 0 if _run(["kitty", "@", "--to", sock, "kitten", *match, kit, *argv], 6)[0] == 0 else 1
+
+
+def quick_cmd(argv: list[str]) -> int:
+    """`kittymux quick [toggle|set KEY VALUE|show [--json]|reset]` — drop-down quick terminal backed by `kitten quick-access-terminal`."""
+    sdir = kittymux_layout.state_dir()
+    sub = argv[0] if argv else "toggle"
+    if sub in ("show", "status"):
+        want_json = "--json" in argv[1:]
+        if [a for a in argv[1:] if a != "--json"]:
+            print("usage: kittymux quick show [--json]", file=sys.stderr)
+            return 2
+        cfg = kittymux_quickterm.load(sdir)
+        if want_json:
+            print(json.dumps(cfg, sort_keys=True))
+        else:
+            for k, v in sorted(cfg.items()):
+                print(f"{k.replace('_', '-')}: {v}")
+        return 0
+    if sub == "reset":
+        if len(argv) != 1:
+            print("usage: kittymux quick reset", file=sys.stderr)
+            return 2
+        kittymux_quickterm.reset(sdir)
+        print("quick terminal reset to defaults")
+        return 0
+    if sub == "set":
+        if len(argv) != 3:
+            print("usage: kittymux quick set KEY VALUE", file=sys.stderr)
+            return 2
+        try:
+            cfg = kittymux_quickterm.apply_setting(kittymux_quickterm.load(sdir), argv[1], argv[2])
+            kittymux_quickterm.save(sdir, cfg)
+        except (OSError, ValueError) as err:
+            print(f"kittymux quick set: {err}", file=sys.stderr)
+            return 2 if isinstance(err, ValueError) else 1
+        print(f"quick terminal: {argv[1]} = {argv[2]}")
+        return 0
+    rest = argv[1:] if sub == "toggle" else argv
+    cwd, cmd = None, None
+    i = 0
+    while i < len(rest):
+        if rest[i] == "--":
+            cmd = rest[i + 1:]
+            break
+        if rest[i] == "--cwd" and i + 1 < len(rest):
+            cwd = rest[i + 1]
+            i += 2
+            continue
+        print("usage: kittymux quick [toggle] [--cwd DIR] [-- CMD…] | set KEY VALUE | show [--json] | reset", file=sys.stderr)
+        return 2
+    cfg = kittymux_quickterm.load(sdir)
+    tconf = kittymux_themes.conf_path(sdir)
+    argv_run = kittymux_quickterm.build_argv(cfg, cwd=cwd, cmd=cmd, theme_conf=tconf if os.path.isfile(tconf) else None)
+    try:
+        rc = subprocess.run(argv_run, stdin=subprocess.DEVNULL, check=False).returncode
+    except OSError as err:
+        print(f"kittymux quick: {err}", file=sys.stderr)
         return 1
-    win = _pane_to_cover(sock)
-    if not win:
-        print("kittymux palette: no focused pane in this kitty to open it over", file=sys.stderr)
-        return 1
-    kit = os.path.join(HOME_DIR, "python", "palette-kit.py")
-    return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{win}", kit], stdin=subprocess.DEVNULL, check=False).returncode
+    return 0 if rc == 0 else 1
+
+
+def theme_cmd(argv: list[str]) -> int:
+    """`kittymux theme [list [--dark|--light|--json]|set NAME|reset|show]` — Rex-style theme picker card and live kitty colour switcher."""
+    sdir = kittymux_layout.state_dir()
+    if not argv:
+        return modal_cmd(["themes"])
+    sub = argv[0]
+    if sub == "show":
+        if len(argv) != 1:
+            print("usage: kittymux theme show", file=sys.stderr)
+            return 2
+        print(kittymux_themes.current_name(sdir) or "kitty.conf (default)")
+        return 0
+    if sub == "list":
+        pol = "all"
+        want_json = False
+        for tok in argv[1:]:
+            if tok == "--dark":
+                pol = "dark"
+            elif tok == "--light":
+                pol = "light"
+            elif tok == "--json":
+                want_json = True
+            else:
+                print("usage: kittymux theme list [--dark|--light|--json]", file=sys.stderr)
+                return 2
+        active = kittymux_themes.current_name(sdir)
+        found = [t for t in kittymux_themes.discover() if pol == "all" or t.polarity == pol]
+        if want_json:
+            print(json.dumps({"active": active, "themes": [
+                {"name": t.name, "polarity": t.polarity, "source": t.source, "bg": t.bg, "fg": t.fg, "accent": t.accent}
+                for t in found
+            ]}))
+        else:
+            for t in found:
+                mark = "*" if active and t.name.lower() == active.lower() else " "
+                print(f"{mark} {t.name:<22} {t.polarity:<6} {t.source}")
+        return 0
+    if sub == "reset":
+        if len(argv) != 1:
+            print("usage: kittymux theme reset", file=sys.stderr)
+            return 2
+        kittymux_themes.clear_active(sdir)
+        for sock in _sockets():
+            _run(["kitty", "@", "--to", sock, "action", "load_config_file"], 4)
+        print("theme reset to kitty.conf")
+        return 0
+    if sub == "set":
+        name = " ".join(argv[1:]).strip()
+        if not name:
+            print("usage: kittymux theme set NAME", file=sys.stderr)
+            return 2
+        theme = kittymux_themes.find_theme(name)
+        if theme is None:
+            print(f"kittymux theme set: unknown theme {name!r} (run `kittymux theme list`)", file=sys.stderr)
+            return 2
+        try:
+            cpath = kittymux_themes.write_active(sdir, theme)
+        except OSError as err:
+            print(f"kittymux theme set: {err}", file=sys.stderr)
+            return 1
+        for sock in _sockets():
+            _run(["kitty", "@", "--to", sock, "set-colors", "--all", "--configured", cpath], 4)
+            _run(["kitty", "@", "--to", sock, "action", "load_config_file"], 4)
+        # Best-effort: if a local Rex server is running, push theme colors to attached Rex sessions.
+        try:
+            import kittymux_rexattach
+            st = kittymux_rexclient.local_status()
+            if st.get("state") == "Running" and st.get("socket_exists"):
+                ep = kittymux_rexattach.Endpoint.parse(st["socket"])
+                c_client = kittymux_rex.Client.discover()
+                for s in ((c_client.sessions() if c_client else None) or {}).get("sessions") or []:
+                    sid = s.get("session_id")
+                    if kittymux_rex.valid_session_id(sid):
+                        kittymux_rexclient.sync_theme_to_session(ep, sid, theme.colors, theme.polarity)
+        except Exception:
+            pass
+        print(f"theme: {theme.name}")
+        return 0
+    print("usage: kittymux theme [list [--dark|--light|--json] | set NAME | reset | show]", file=sys.stderr)
+    return 2
+
+
+def goto_cmd(argv: list[str]) -> int:
+    """`kittymux goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [-S SERVER] [PATH]]` — Rex's Go to Directory."""
+    if not argv:
+        return modal_cmd(["goto"])
+    if argv[0] == "--list":
+        want_json = "--json" in argv[1:]
+        pos = [a for a in argv[1:] if a != "--json"]
+        if len(pos) > 1:
+            print("usage: kittymux goto --list [DIR] [--json]", file=sys.stderr)
+            return 2
+        listing = kittymux_goto.list_local(pos[0] if pos else "")
+        if want_json:
+            print(json.dumps({"path": listing.path, "home": listing.home, "status": listing.status, "dirs": list(listing.dirs)}))
+        else:
+            for d in listing.dirs:
+                print(d)
+        return 0 if listing.status == "ok" else 1
+    if argv[0] in ("--cd", "--tab"):
+        if len(argv) != 2:
+            print(f"usage: kittymux goto {argv[0]} DIR", file=sys.stderr)
+            return 2
+        target_dir = os.path.abspath(os.path.expanduser(argv[1]))
+        if not os.path.isdir(target_dir):
+            print(f"kittymux goto: not a directory: {argv[1]}", file=sys.stderr)
+            return 1
+        sock = _own_kitty_socket()
+        if sock is None:
+            return _no_socket("goto")
+        if argv[0] == "--tab":
+            rc, _ = _run(["kitty", "@", "--to", sock, "launch", "--type=tab", f"--cwd={target_dir}"], 6)
+            return 0 if rc == 0 else 1
+        win = os.environ.get("KITTY_WINDOW_ID", "")
+        match = ["--match", f"id:{win}"] if win.isascii() and win.isdecimal() else []
+        cmd_text = kittymux_goto.cd_command(target_dir)
+        rc = subprocess.run(["kitty", "@", "--to", sock, "send-text", *match, "--stdin"],
+                            input=cmd_text, text=True, check=False).returncode
+        return 0 if rc == 0 else 1
+    if argv[0] == "--rex":
+        import kittymux_rexattach
+        server, rest = None, []
+        i = 1
+        while i < len(argv):
+            if argv[i] == "-S" and i + 1 < len(argv):
+                server = argv[i + 1]
+                i += 2
+            else:
+                rest.append(argv[i])
+                i += 1
+        want_json = "--json" in rest
+        pos = [a for a in rest if a != "--json"]
+        if not (1 <= len(pos) <= 2):
+            print("usage: kittymux goto --rex TARGET [-S SERVER] [PATH] [--json]", file=sys.stderr)
+            return 2
+        ep_str = server or (kittymux_rex.Client.discover().endpoint if kittymux_rex.Client.discover() else None)
+        if not ep_str:
+            print("kittymux goto --rex: no running Rex server found (pass -S SERVER)", file=sys.stderr)
+            return 1
+        try:
+            res = kittymux_remote.remote_list_dir(kittymux_rexattach.Endpoint.parse(ep_str), pos[0], pos[1] if len(pos) == 2 else "")
+        except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux goto --rex: {err}", file=sys.stderr)
+            return 1
+        listing = kittymux_goto.from_rex_result(res)
+        if want_json:
+            print(json.dumps({"path": listing.path, "home": listing.home, "status": listing.status, "dirs": list(listing.dirs)}))
+        else:
+            for d in listing.dirs:
+                print(d)
+        return 0 if listing.status == "ok" else 1
+    print("usage: kittymux goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [-S SERVER] [PATH]]", file=sys.stderr)
+    return 2
+
+
+def activity_cmd(argv: list[str]) -> int:
+    """`kittymux activity [--json]` — every agent in every kitty, needs-you first (Rex's View Activity). Without --json it opens the card over this pane."""
+    want_json = "--json" in argv
+    if [a for a in argv if a != "--json"]:
+        print("usage: kittymux activity [--json]", file=sys.stderr)
+        return 2
+    if not want_json:
+        return modal_cmd(["activity"])
+    now = time.time()
+    events, windows, _closed, _installed = _pick_data(now)
+    keep = ("id", "pid", "w", "severity", "t")
+    print(json.dumps({"windows": [{k: w.get(k) for k in ("pid", "w", "agent", "state", "tab", "cwd", "session")} for w in windows],
+                      "events": [{k: e.get(k) for k in keep} for e in events]}))
+    return 0
 
 
 def act_cmd(argv: list[str]) -> int:
@@ -2610,8 +3196,17 @@ def act_cmd(argv: list[str]) -> int:
     if a is None:
         print("kittymux act: not an action the palette can run", file=sys.stderr)
         return 2
-    sock = _own_kitty_socket() or _focused_socket()
     op = a["op"]
+    if op in ("rex-session", "rex-create"):
+        return _rex_act(a)
+    if op == "rex-workspace":
+        return rex_cmd(["workspace", a["id"]])
+    if op == "jump":
+        rc = inbox_jump({"pid": a["pid"], "w": a["w"]})
+        if rc == 0 and a.get("ack"):
+            kittymux_inbox.ack(kittymux_layout.state_dir(), time.time(), ids=[a["ack"]])
+        return rc
+    sock = _own_kitty_socket() or _focused_socket()
     if op == "focus-tab":
         if not sock:
             print("kittymux act: no kitty to act on", file=sys.stderr)
@@ -2620,107 +3215,44 @@ def act_cmd(argv: list[str]) -> int:
         if rc == 0:
             _focus_wm(_socket_pid(sock), sock)
         return 0 if rc == 0 else 1
-    if op == "jump":
-        rc = inbox_jump({"pid": a["pid"], "w": a["w"]})
-        if rc == 0 and a.get("ack"):
-            kittymux_inbox.ack(kittymux_layout.state_dir(), time.time(), ids=[a["ack"]])
-        return rc
     if op == "run":
-        return subprocess.run([os.path.join(HOME_DIR, "bin", "kittymux"), *kittymux_palette.ACTIONS[a["id"]][2]], check=False).returncode
-    return _do_row({"action": a}, "open", sock)               # reopen | spawn | usage: the same code `pick` runs
-
-
-def _client_running(path: str) -> list[int]:
-    """The pids of the Quickshell instances running the client's config."""
-    try:
-        out = subprocess.run(["qs", "list", "-j", "-p", path], capture_output=True, text=True, timeout=4).stdout
-        rows = json.loads(out or "[]")
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return []
-    rows = rows if isinstance(rows, list) else [rows]
-    return [int(r["pid"]) for r in rows if isinstance(r, dict) and str(r.get("pid", "")).isdigit()]
-
-
-def _client_attach(args: list[str], on: bool) -> int:
-    """`kittymux client attach|detach KITTY_PID OWNER_PID` — what the client runs (attach mode): it draws over that kitty's vertical bar
-    while OWNER_PID (the client) lives, so the bar draws no tabs (kittymux_layout.attach). Not meant to be typed."""
-    if len(args) != 2 or not all(a.isdigit() for a in args):
-        print("usage: kittymux client attach|detach KITTY_PID OWNER_PID   (run by the client)", file=sys.stderr)
-        return 2
-    kitty, owner = int(args[0]), int(args[1])
-    try:
-        with open(f"/proc/{kitty}/comm", encoding="utf-8") as f:
-            is_kitty = f.read().strip().startswith("kitty")
-    except OSError:
-        is_kitty = False
-    if on and (not is_kitty or not os.path.exists(f"/proc/{owner}")):
-        print(f"kittymux client attach: pid {kitty} is not a running kitty, or {owner} is not running", file=sys.stderr)
-        return 1
-    sdir = kittymux_layout.state_dir()
-    (kittymux_layout.attach if on else kittymux_layout.detach)(sdir, kitty, owner)
-    return 0
-
-
-def _client_release(owners: list[int]) -> None:
-    """The client was stopped: drop the bars it was drawing over, so each kitty draws its own again at its next scan."""
-    sdir = kittymux_layout.state_dir()
-    try:
-        names = os.listdir(sdir)
-    except OSError:
-        return
-    for name in names:
-        rest = name[len(kittymux_layout.ATTACH_PREFIX):] if name.startswith(kittymux_layout.ATTACH_PREFIX) else ""
-        if rest.isdigit():
-            for owner in owners:
-                kittymux_layout.detach(sdir, int(rest), owner)
-
-
-def client_cmd(argv: list[str]) -> int:
-    """`kittymux client [start|stop|toggle|status]` — the client in client/: a Quickshell sidebar beside kitty (software rendering unless KITTYMUX_CLIENT_GPU=1), from tabs.json.
-    It only reads kittymux's files and runs `kittymux act` / `kittymux mute --pid --window` on a click; it never starts or restarts a kitty."""
-    action = argv[0] if argv else "toggle"
-    if action in ("attach", "detach"):
-        return _client_attach(argv[1:], action == "attach")
-    if action not in ("start", "stop", "toggle", "status") or len(argv) > 1:
-        print("usage: kittymux client [start|stop|toggle|status]", file=sys.stderr)
-        return 2
-    if not shutil.which("qs"):
-        print("kittymux client: needs Quickshell (`qs`): https://quickshell.org (Arch: pacman -S quickshell)", file=sys.stderr)
-        return 1
-    path = os.path.join(HOME_DIR, "client")
-    running = _client_running(path)
-    if action == "status":
-        print(f"running (pid {', '.join(map(str, running))})" if running else "not running")
-        return 0 if running else 1
-    if running and action in ("stop", "toggle"):
-        failed = []
-        for pid in running:
-            try:
-                if subprocess.run(["qs", "kill", "--pid", str(pid)], capture_output=True, timeout=4).returncode != 0:
-                    failed.append(pid)
-            except (OSError, subprocess.SubprocessError):
-                failed.append(pid)
-        stopped = [p for p in running if p not in failed]
-        if stopped:
-            _client_release(stopped)
-        if failed:
-            print(f"kittymux client: could not stop pid {', '.join(map(str, failed))} (qs kill failed)", file=sys.stderr)
+        cmd, *args = kittymux_palette.ACTIONS[a["id"]][2]
+        if cmd == "modal":
+            return modal_cmd(args)                     # keep kitty as this process's parent for socket resolution
+        # the command is a grandchild of kitty: it cannot find its kitty by its parent's pid, so it is told (focus, float and sessions need it)
+        env = dict(os.environ, KITTY_LISTEN_ON=sock) if sock else None
+        return subprocess.run([os.path.join(HOME_DIR, "bin", "kittymux"), cmd, *args], check=False, env=env).returncode
+    if op == "float-show":                               # bring one floating pane back and focus it
+        if not sock:
+            print("kittymux act: no kitty to act on", file=sys.stderr)
             return 1
-        print(f"{OK} client stopped")
+        kit = os.path.join(HOME_DIR, "python", "float-kit.py")
+        return 0 if _run(["kitty", "@", "--to", sock, "kitten", kit, "show", str(a["window"])], 6)[0] == 0 else 1
+    if op == "theme-set":                                # apply and persist a theme from the Theme Picker card
+        return theme_cmd(["set", a["name"]])
+    if op == "theme-reset":                              # restore kitty.conf colours from the Theme Picker card
+        return theme_cmd(["reset"])
+    if op == "goto-cd":                                  # cd the origin pane from the Go to Directory card
+        return goto_cmd(["--cd", a["path"]])
+    if op == "rex-forward-close":                        # close an active Rex port forward from the Port Forwards card
+        import kittymux_rexattach
+        client = kittymux_rex.Client.discover()
+        client = client.for_host(a["host"]) if client else None
+        if not client:
+            print("kittymux act: Rex server not available", file=sys.stderr)
+            return 1
+        try:
+            kittymux_remote.close_forward(kittymux_rexattach.Endpoint.parse(client.endpoint), a["session"], a["block"])
+        except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux act: {err}", file=sys.stderr)
+            return 1
         return 0
-    if action == "stop" or running:
-        print("client is not running" if action == "stop" else "client is already running")
-        return 0
-    env = {**os.environ, "KITTYMUX_BIN": os.path.join(HOME_DIR, "bin", "kittymux"), "KITTYMUX_ICONS": os.path.join(HOME_DIR, "assets", "icons"),
-           "KITTYMUX_STATE": kittymux_layout.state_dir()}
-    if os.environ.get("KITTYMUX_CLIENT_GPU") != "1":
-        env.setdefault("QT_QUICK_BACKEND", "software")      # repaints only what changed: a turning ring costs ~1% CPU, nothing at rest (docs/agents/verify.md)
-    rc = subprocess.run(["qs", "-n", "-d", "-p", path], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10).returncode
-    if rc != 0:
-        print("kittymux client: Quickshell would not start it (see `qs log -p " + path + "`)", file=sys.stderr)
-        return 1
-    print(f"{OK} client started (kittymux client stop to close it)")
-    return 0
+    if op == "session":                                  # switch this kitty to a session it already has open (kitty's goto_session)
+        if not sock:
+            print("kittymux act: no kitty to act on", file=sys.stderr)
+            return 1
+        return 0 if _run(["kitty", "@", "--to", sock, "action", "goto_session", a["name"]], 6)[0] == 0 else 1
+    return _do_row({"action": a}, "open", sock)               # reopen | spawn | usage: the same code `pick` runs
 
 
 def panel_cmd(argv: list[str]) -> int:
@@ -2736,20 +3268,18 @@ def usage_cmd(argv: list[str]) -> int:
     if any(a != "--window" for a in argv):
         print("usage: kittymux usage [--window]", file=sys.stderr)
         return 2
-    program = os.path.join(HOME_DIR, "bin", "mux-usage.py")
+    kit = os.path.join(HOME_DIR, "python", "sidebar-kit.py")
     sock = _own_kitty_socket() if "--window" not in argv else None
     win = os.environ.get("KITTY_WINDOW_ID", "")
     try:
         if sock and win.isdigit():
-            r = subprocess.run(["kitty", "@", "--to", sock, "launch", "--match", f"id:{win}", "--type=overlay",
-                                "--title", "kittymux-usage", "python3", program], stdin=subprocess.DEVNULL, check=False)
-            return r.returncode
+            return _modal_launch(sock, "usage", int(win))
         child_env = dict(os.environ, KITTYMUX_AUTOSAVE="0")
         for key in ("KITTY_PID", "KITTY_WINDOW_ID", "KITTY_LISTEN_ON", "KITTYMUX_TARGET"):
             child_env.pop(key, None)
         subprocess.Popen(["kitty", "--class", "kittymux-usage", "--title", "kittymux-usage",
                           "-o", "tab_bar_min_tabs=9999", "-o", "initial_window_width=86c", "-o", "initial_window_height=32c",
-                          "python3", program], env=child_env, start_new_session=True,
+                          "kitten", kit, "--usage"], env=child_env, start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return 0
     except OSError:
@@ -3006,7 +3536,8 @@ def explain(argv: list[str]) -> int:
 
 # ── dim inactive panes / screenshots (kitty ≥ 0.49.2 features) ───────────────
 def dim(argv: list[str]) -> int:
-    """`dim [on|off|toggle|show]`: kitty's built-in `dim-inactive-windows` shader for panes that are not focused.
+    """`dim [on|off|toggle|show]`: split focus (assets/shaders/kittymux-splitdim): in a split, the panes you are not in step back
+    while the window has focus; a lone pane and an unfocused window render plain.
     A flag file turns it on for every kitty that understands it (kittymux_layout.gated_conf decides per version)."""
     cmd = argv[0] if argv else "toggle"
     flag = os.path.join(kittymux_layout.state_dir(), kittymux_layout.DIM_FLAG)
@@ -3086,6 +3617,57 @@ def cards(argv: list[str]) -> int:
     return rc
 
 
+def headers_cmd(argv: list[str]) -> int:
+    """`headers [always|splits|never|cycle|show]`: pane headers (kitty's title bars, filled by kittymux_panetitle) with the card."""
+    cmd = (argv[0] if argv else "show").strip().lower()
+    sdir = kittymux_layout.state_dir()
+    if cmd == "show" and len(argv) <= 1:
+        print(f"pane headers: {kittymux_layout.header_mode(sdir)}")
+        return 0
+    if len(argv) != 1 or cmd not in kittymux_layout.HEADER_MODES + ("cycle",):
+        print("usage: kittymux headers [always|splits|never|cycle|show]", file=sys.stderr)
+        return 2
+    mode = kittymux_layout.set_header_mode(cmd, sdir)
+    print(f"{OK} pane headers: {mode}")
+    print(c("2", f"  {_reloaded(_nudge_bars())}"))
+    return 0
+
+
+def density_cmd(argv: list[str]) -> int:
+    """`density [comfortable|compact|toggle|show]`: set or show UI density (`comfortable` or `compact`)."""
+    cmd = (argv[0] if argv else "show").strip().lower()
+    sdir = kittymux_layout.state_dir()
+    usage = "usage: kittymux density [comfortable|compact|toggle|show]"
+    if cmd in ("-h", "--help", "help") and len(argv) <= 1:
+        print(usage)
+        return 0
+    if len(argv) > 1:
+        print(usage, file=sys.stderr)
+        return 2
+    if cmd == "show":
+        val, src = kittymux_layout.resolve_density(sdir)
+        extra = "" if src == "default" else f"  ({src})"
+        print(f"density: {val}{extra}")
+        return 0
+    if cmd == "toggle":                                   # the palette's "Switch between comfortable and compact"
+        cmd = "compact" if kittymux_layout.resolve_density(sdir)[0] == "comfortable" else "comfortable"
+    if cmd not in kittymux_layout.DENSITIES:
+        print(f"kittymux density: unknown density {argv[0]!r} (expected: comfortable, compact)", file=sys.stderr)
+        return 2
+    try:
+        val = kittymux_layout.set_density(cmd, sdir)
+    except OSError as err:
+        print(f"kittymux density: could not save density ({err})", file=sys.stderr)
+        return 1
+    _, src = kittymux_layout.resolve_density(sdir)
+    note = ""
+    if src == "env":
+        note = f"  {WARN} {kittymux_layout.DENSITY_ENV} is set in this shell and overrides the saved setting"
+    print(f"{OK} density: {val}{note}")
+    print(c("2", f"  {_reloaded(_nudge_bars())}"))
+    return 0
+
+
 def screenshot(argv: list[str]) -> int:
     """`screenshot [--tab|--window] [FILE]`: kitty's own PNG of the OS window (tab bar included), the active tab, or the focused
     window. The file is private (0600): a screenshot of agent sessions can hold anything that was on screen."""
@@ -3126,12 +3708,40 @@ def hook_command(state: str) -> str:
     return f"{os.path.join(HOME_DIR, 'bin', 'mux-status')} {state}"
 
 
-def merge_hooks(settings: dict) -> tuple[dict, list[str]]:
-    """Add our three hooks to a Claude Code settings dict without disturbing anything
-    else. Idempotent. Returns (new settings, events added)."""
+# PermissionRequest → mux-ask: the agent's prompt can be answered from the desktop (a shell writes
+# asks/<pane>.answer); bin/mux-ask documents when it stays out of the way. Its timeout must exceed
+# mux-ask's own wait (45 s), or the agent kills the hook before the answer arrives.
+ASK_TIMEOUT = 60
+
+
+def ask_group(agent: str) -> dict:
+    return {"hooks": [{"type": "command", "command": f"{os.path.join(HOME_DIR, 'bin', 'mux-ask')} {agent}",
+                       "timeout": ASK_TIMEOUT}]}
+
+
+def _ours(cmd: str, names=("mux-status", "mux-ask")) -> bool:
+    """A hook command that runs one of our scripts (by the program's own name: `tmux-ask` is not ours)."""
+    first = cmd.split()[0] if cmd.split() else ""
+    return os.path.basename(first) in names
+
+
+def merge_hooks(settings: dict, agent: str = "claude", status: bool = True, ask: bool = False) -> tuple[dict, list[str]]:
+    """Add our hooks to a Claude Code (or, status=False, Codex) settings dict without
+    disturbing anything else. Idempotent. Returns (new settings, events added).
+    `ask` adds the PermissionRequest hook (bin/mux-ask): opt-in, because the agent waits for it
+    (up to 45 s) before showing its own prompt, which only helps when a desktop shell answers."""
     settings = json.loads(json.dumps(settings))            # deep copy
     hooks = settings.setdefault("hooks", {})
     added = []
+    if ask:
+        groups = hooks.setdefault("PermissionRequest", [])
+        if not any(_ours(h.get("command", ""), ("mux-ask",)) for g in groups for h in g.get("hooks", [])):
+            groups.append(ask_group(agent))
+            added.append("PermissionRequest")
+        if not groups:
+            hooks.pop("PermissionRequest")
+    if not status:
+        return settings, added
     for event, state in HOOK_EVENTS.items():
         groups = hooks.setdefault(event, [])
         already = any("mux-status" in h.get("command", "")
@@ -3142,7 +3752,7 @@ def merge_hooks(settings: dict) -> tuple[dict, list[str]]:
     return settings, added
 
 
-def remove_hooks(settings: dict) -> tuple[dict, list[str]]:
+def remove_hooks(settings: dict, names=("mux-status", "mux-ask")) -> tuple[dict, list[str]]:
     """Take exactly our hooks (commands that call mux-status) back out of a Claude Code
     settings dict, leaving every other hook untouched and dropping only the containers we
     emptied. Returns (new settings, events removed)."""
@@ -3158,7 +3768,7 @@ def remove_hooks(settings: dict) -> tuple[dict, list[str]]:
         kept_groups = []
         for g in groups:
             inner = g.get("hooks", []) if isinstance(g, dict) else []
-            keep = [h for h in inner if "mux-status" not in str(h.get("command", ""))]
+            keep = [h for h in inner if not _ours(str(h.get("command", "")), names)]
             if len(keep) != len(inner):
                 if event not in removed:
                     removed.append(event)
@@ -3245,16 +3855,21 @@ def opencode_hooks(argv: list[str]) -> int:
 def hooks(argv: list[str]) -> int:
     if "--opencode" in argv:
         return opencode_hooks([a for a in argv if a != "--opencode"])
-    path = os.path.expanduser("~/.claude/settings.json")
+    codex = "--codex" in argv
+    ask = codex or "--ask" in argv                          # Codex gets only the permission hook; Claude gets it on request
+    agent = "codex" if codex else "claude"
+    path = os.path.expanduser("~/.codex/hooks.json" if codex else "~/.claude/settings.json")
     if "--settings" in argv:
         it = iter(argv[argv.index("--settings"):])
         next(it)
         path = kittymux_cliargs.take(it, "--settings")
     if "--install" not in argv and "--remove" not in argv:
-        snippet, _ = merge_hooks({})
-        print(f"Add to {path} (or run: kittymux hooks --install):\n")
+        snippet, _ = merge_hooks({}, agent, status=not codex, ask=ask)
+        flags = " --codex" if codex else " --ask" if ask else ""
+        print(f"Add to {path} (or run: kittymux hooks{flags} --install):\n")
         print(json.dumps(snippet, indent=2))
-        print("\nRemove again any time with: kittymux hooks --remove (backs up first, touches only mux-status entries)")
+        print(f"\nRemove again any time with: kittymux hooks{' --codex' if codex else ''} --remove "
+              f"(backs up first, touches only {'mux-ask' if codex else 'mux-status and mux-ask'} entries)")
         return 0
     try:
         current = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
@@ -3262,20 +3877,24 @@ def hooks(argv: list[str]) -> int:
         print(f"{BAD} {path} is not valid JSON — not touching it", file=sys.stderr)
         return 1
     if "--remove" in argv:
-        pruned, gone = remove_hooks(current)
+        pruned, gone = remove_hooks(current, ("mux-ask",) if codex else ("mux-status", "mux-ask"))
         if not gone:
             print(f"{OK} no kittymux hooks in {path} — nothing to remove")
             return 0
         _write_settings(path, pruned)
         print(f"{OK} removed {', '.join(gone)} from {path} (other hooks untouched)")
         return 0
-    merged, added = merge_hooks(current)
+    merged, added = merge_hooks(current, agent, status=not codex, ask=ask)
     if not added:
         print(f"{OK} hooks already installed in {path}")
         return 0
     _write_settings(path, merged)
     print(f"{OK} added {', '.join(added)} → {path}")
-    print("  new Claude Code sessions pick this up; the tab dot flips working/waiting/done.")
+    if codex:
+        print("  new Codex sessions pick this up: a desktop shell can answer their permission prompts.")
+    else:
+        print("  new Claude Code sessions pick this up; the tab dot flips working/waiting/done"
+              + (", and a desktop shell can answer permission prompts." if ask else "."))
     return 0
 
 
@@ -3495,6 +4114,611 @@ def main(argv: list[str]) -> int:
         return 2
 
 
+def skill_cmd(argv: list[str]) -> int:
+    """`kittymux skill [--print|--install|--remove]` — install the kittymux agent skill for Claude Code, Codex, and OpenCode."""
+    usage = "usage: kittymux skill [--print | --install | --remove]"
+    if argv in (["-h"], ["--help"], ["help"]):
+        print(usage)
+        return 0
+    if not argv or argv == ["--print"]:
+        sys.stdout.write(kittymux_skill.SKILL_MD)
+        return 0
+    if argv == ["--install"]:
+        written, skipped = kittymux_skill.install()
+        for p in written:
+            print(f"{OK} installed {p}")
+        for p in skipped:
+            print(f"{WARN} skipped {p} (not kittymux-managed)", file=sys.stderr)
+        return 1 if skipped and not written else 0
+    if argv == ["--remove"]:
+        removed, skipped = kittymux_skill.remove()
+        for p in removed:
+            print(f"{OK} removed {p}")
+        for p in skipped:
+            print(f"{WARN} left {p} alone (not kittymux-managed)", file=sys.stderr)
+        if not removed and not skipped:
+            print("kittymux skill is not installed")
+        return 1 if skipped and not removed else 0
+    print(usage, file=sys.stderr)
+    return 2
+
+
+def target_cmd(argv: list[str]) -> int:
+    """`kittymux target QUERY` — the one pane that name belongs to. Exit 3 names every match and changes nothing."""
+    usage = "usage: kittymux target QUERY"
+    if argv in (["-h"], ["--help"], ["help"]) or not argv:
+        print(usage)
+        return 0 if argv else 2
+    if len(argv) != 1:
+        print(usage, file=sys.stderr)
+        return 2
+    path = kittymux_tabsnap.path_for(kittymux_switches.state_dir())
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.loads(fh.read())
+    except (OSError, ValueError):
+        doc = {}
+    try:
+        row = kittymux_target.resolve(kittymux_target.members_of(doc, kittymux_target.pid_alive), argv[0])
+    except kittymux_target.Ambiguous as e:
+        print(f"ambiguous: {len(e.candidates)} panes", file=sys.stderr)
+        for cand in e.candidates:
+            print(f"  {cand['kid'] or cand['id']}  {cand['title']}", file=sys.stderr)
+        return 3
+    except kittymux_target.Missing:
+        print(f"no pane named {argv[0]!r}", file=sys.stderr)
+        return 1
+    print(json.dumps(row))
+    return 0
+
+
+def tabs_cmd(argv: list[str]) -> int:
+    """`kittymux tabs [--json]` — print live tabs across running kitties from `$KITTYMUX_STATE/tabs.json`."""
+    usage = "usage: kittymux tabs [--json]"
+    if argv in (["-h"], ["--help"], ["help"]):
+        print(usage)
+        return 0
+    if any(a != "--json" for a in argv):
+        print(usage, file=sys.stderr)
+        return 2
+    windows = kittymux_skill.load_live_tabs(kittymux_switches.state_dir())
+    if "--json" in argv:
+        print(json.dumps({"version": 1, "windows": windows}, indent=2))
+        return 0
+    if not windows:
+        print("no live tabs published in tabs.json yet")
+        return 0
+    for win in windows:
+        host = win.get("host") or "kitty"
+        pid = win.get("kitty_pid", "?")
+        print(c("1", f"{host} (pid {pid})"))
+        for tab in win.get("tabs") or []:
+            state = tab.get("state") or "idle"
+            title = tab.get("title") or "tab"
+            proj = tab.get("project") or ""
+            branch = tab.get("branch") or ""
+            where = f"  {proj}" + (f" ({branch})" if branch else "") if proj else ""
+            print(f"  [{state:<7}] {title}{where}")
+    return 0
+
+
+def _rex_pane_ctx(sock: str) -> dict[str, str]:
+    pane = os.environ.get("KITTY_WINDOW_ID", "")
+    if not sock or not pane.isascii() or not pane.isdecimal():
+        return {"session_id": "", "window_id": "", "block_id": "", "server": ""}
+    rc, raw = _run(["kitty", "@", "--to", sock, "ls"], 4)
+    if rc != 0 or not raw:
+        return {"session_id": "", "window_id": "", "block_id": "", "server": ""}
+    try:
+        return kittymux_rexclient.current_pane_rex_context(json.loads(raw), int(pane))
+    except ValueError:
+        return {"session_id": "", "window_id": "", "block_id": "", "server": ""}
+
+
+def rex_cmd(argv: list[str]) -> int:
+    import kittymux_rexattach
+
+    sub = argv[0] if argv else ""
+    if sub == "status":
+        want_json = "--json" in argv[1:]
+        server = None
+        i = 1
+        while i < len(argv):
+            if argv[i] == "-S" and i + 1 < len(argv):
+                server = argv[i + 1]; i += 2
+            elif argv[i] == "--json":
+                i += 1
+            else:
+                print("usage: kittymux rex status [-S SERVER] [--json]", file=sys.stderr)
+                return 2
+        st = kittymux_rexclient.local_status(server)
+        if want_json:
+            print(json.dumps(st))
+        else:
+            up = f" ({st['uptime']})" if st["uptime"] else ""
+            print(f"Rex server: {st['state']}{up}")
+            print(f"  binary:   {st['binary'] or 'not installed (' + st['install_url'] + ')'}")
+            print(f"  socket:   {st['socket']} ({'present' if st['socket_exists'] else 'missing'})")
+            print(f"  sessions: {st['sessions']}")
+            print(f"  systemd:  {st['systemd_unit']} · linger: {st['linger']}")
+        return 0 if st["installed"] else 1
+
+    if sub == "setup":
+        start = "--start" in argv[1:]
+        inst = "--install-service" in argv[1:]
+        linger = "--linger" in argv[1:]
+        skills = "--skills" in argv[1:]
+        unknown = [a for a in argv[1:] if a not in ("--start", "--install-service", "--linger", "--skills")]
+        if unknown:
+            print("usage: kittymux rex setup [--start] [--install-service] [--linger] [--skills]", file=sys.stderr)
+            return 2
+        rc, lines = kittymux_rexclient.run_setup(start=start, install_service=inst, enable_linger=linger, setup_skills=skills)
+        for ln in lines:
+            print(ln, file=sys.stderr if rc else sys.stdout)
+        return rc
+
+    if sub == "mode":
+        sdir = kittymux_layout.state_dir()
+        arg = argv[1] if len(argv) > 1 else "status"
+        if len(argv) > 2 or arg not in ("on", "off", "toggle", "status"):
+            print("usage: kittymux rex mode [on|off|toggle|status]", file=sys.stderr)
+            return 2
+        cur, cur_where, cur_what = kittymux_switches.resolve("rex-persist", sdir)
+        if arg == "status":
+            st = kittymux_rexclient.local_status()
+            print(f"rex-persist: {'on' if cur else 'off'} (local rex-server: {st['state']})")
+            if cur_where == "env":
+                print(f"{WARN} {cur_what} is set in this shell's environment and wins over this setting", file=sys.stderr)
+            return 0
+        want = (not cur) if arg == "toggle" else (arg == "on")
+        try:
+            kittymux_switches.set_switch(sdir, "rex-persist", want)
+        except OSError as err:
+            print(f"kittymux rex mode: cannot save the setting in {sdir}: {err}", file=sys.stderr)
+            return 1
+        now, where, what = kittymux_switches.resolve("rex-persist", sdir)
+        st = kittymux_rexclient.local_status()
+        print(f"rex-persist: {'on' if now else 'off'} (local rex-server: {st['state']})")
+        if where == "env":
+            print(f"{WARN} {what} is set in this shell's environment and wins over this setting", file=sys.stderr)
+        return 0
+
+    if sub == "restore":
+        server, all_sessions, want_json = None, False, False
+        i = 1
+        while i < len(argv):
+            if argv[i] == "-S" and i + 1 < len(argv):
+                server = argv[i + 1]; i += 2
+            elif argv[i] == "--all":
+                all_sessions = True; i += 1
+            elif argv[i] == "--json":
+                want_json = True; i += 1
+            else:
+                print("usage: kittymux rex restore [--all] [-S SERVER] [--json]", file=sys.stderr)
+                return 2
+        sock = _own_kitty_socket()
+        if not sock:
+            return _no_socket("rex restore")
+        try:
+            res = kittymux_rexclient.restore_workspaces(sock, os.path.realpath(__file__), server, all_sessions=all_sessions)
+        except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux rex restore: {err}", file=sys.stderr)
+            return 1
+        if want_json:
+            print(json.dumps(res))
+        elif res["sessions"] == 0:
+            print("no live Rex sessions to restore")
+        else:
+            print(f"restored {res['sessions']} workspace(s): opened {res['opened']}, reused {res['reused']}")
+        return 0
+
+    if sub == "detach":
+        if len(argv) > 1:
+            print("usage: kittymux rex detach", file=sys.stderr)
+            return 2
+        sock = _own_kitty_socket()
+        if not sock:
+            return _no_socket("rex detach")
+        ctx = _rex_pane_ctx(sock)
+        if not ctx["block_id"]:
+            print("kittymux rex detach: current pane is not attached to a Rex block", file=sys.stderr)
+            return 2
+        pane = os.environ.get("KITTY_WINDOW_ID", "")
+        if not pane.isdecimal() or _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{pane}"], 4)[0] != 0:
+            print("kittymux rex detach: could not close this Kitty pane", file=sys.stderr)
+            return 1
+        print(f"detached {ctx['block_id']} (still running on rex-server)")
+        return 0
+
+    if sub == "run":
+        server, label, where, run_cwd, sid = None, "", "tab", "", ""
+        cmd_argv: list[str] = []
+        i = 1
+        while i < len(argv):
+            tok = argv[i]
+            if tok == "--":
+                cmd_argv = argv[i + 1:]
+                break
+            elif tok == "-S" and i + 1 < len(argv):
+                server = argv[i + 1]; i += 2
+            elif tok == "--label" and i + 1 < len(argv):
+                label = argv[i + 1]; i += 2
+            elif tok == "--cwd" and i + 1 < len(argv):
+                run_cwd = os.path.abspath(os.path.expanduser(argv[i + 1])); i += 2
+            elif tok in ("--session", "--session-id") and i + 1 < len(argv):
+                sid = argv[i + 1]; i += 2
+            elif tok in ("--tab", "--vsplit", "--hsplit", "--split"):
+                where = "vsplit" if tok == "--split" else tok[2:]; i += 1
+            elif tok.startswith("-"):
+                print("usage: kittymux rex run [--tab|--vsplit|--hsplit] [--label NAME] [--cwd DIR] [--session ID] [-S SERVER] -- CMD [ARGS...]", file=sys.stderr)
+                return 2
+            else:
+                cmd_argv = argv[i:]
+                break
+        if not cmd_argv:
+            print("usage: kittymux rex run [--tab|--vsplit|--hsplit] [--label NAME] [--cwd DIR] [--session ID] [-S SERVER] -- CMD [ARGS...]", file=sys.stderr)
+            return 2
+        sock = _own_kitty_socket()
+        if not sock:
+            return _no_socket("rex run")
+        ctx = _rex_pane_ctx(sock)
+        server = server or ctx["server"] or None
+        sid = sid or ctx["session_id"]
+        theme = kittymux_rexclient.active_theme_args(kittymux_layout.state_dir()) or None
+        try:
+            ctrl, srv = kittymux_rexclient.connect_client(server)
+            try:
+                use_cwd = run_cwd or (kittymux_rexclient.query_block_pwd(ctrl, ctx["session_id"], ctx["block_id"]) if ctx["session_id"] and ctx["block_id"] else "") or os.getcwd()
+                if not sid:
+                    sessions_list = ctrl.call("session.list", {}).get("sessions") or []
+                    if sessions_list:
+                        sid = sessions_list[0]["session_id"]
+                    else:
+                        sid, view = kittymux_rexclient.resolve_or_create_session(
+                            ctrl, create=True, label=label, cwd=use_cwd, command=cmd_argv, theme=theme, interactive=True)
+                        res = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)
+                        print(res["opened"][0] if res["opened"] else sid)
+                        return 0
+                title = label or os.path.basename(cmd_argv[0]) or "Rex"
+                if where == "tab":
+                    nwid, nbid = kittymux_rexclient.create_window(
+                        ctrl, sid, label=title, cwd=use_cwd, command=cmd_argv, theme=theme, interactive=True)
+                    loc, anchor = "tab", None
+                else:
+                    direction = "vertical" if where == "hsplit" else "horizontal"
+                    nbid = kittymux_rexclient.create_split(
+                        ctrl, sid, ctx["block_id"] or None, direction=direction, cwd=use_cwd,
+                        command=cmd_argv, theme=theme, interactive=True)
+                    nwid = ctx["window_id"] or ""
+                    loc = "hsplit" if where == "hsplit" else "vsplit"
+                    anchor = int(os.environ["KITTY_WINDOW_ID"]) if os.environ.get("KITTY_WINDOW_ID", "").isdecimal() else None
+            finally:
+                ctrl.ws.close(graceful=True)
+            kid = kittymux_rexclient.launch_attached_pane(
+                sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
+                location=loc, tab_title=title, pane_title=title, anchor_kitty_id=anchor)
+            if kid is None:
+                kittymux_rexclient.best_effort_close_block(srv, sid, nbid, sock=sock)
+                return 1
+            print(kid)
+            return 0
+        except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux rex run: {err}", file=sys.stderr)
+            return 1
+
+    if sub == "workspace":
+        server, label, create, want_json, pos = None, "", False, False, []
+        i = 1
+        while i < len(argv):
+            if argv[i] == "-S" and i + 1 < len(argv):
+                server = argv[i + 1]; i += 2
+            elif argv[i] == "--label" and i + 1 < len(argv):
+                label = argv[i + 1]; i += 2
+            elif argv[i] == "--new":
+                create = True; i += 1
+            elif argv[i] == "--json":
+                want_json = True; i += 1
+            elif argv[i].startswith("-"):
+                print("usage: kittymux rex workspace [SESSION] [--new] [--label NAME] [-S SERVER] [--json]", file=sys.stderr)
+                return 2
+            else:
+                pos.append(argv[i]); i += 1
+        if len(pos) > 1:
+            print("usage: kittymux rex workspace [SESSION] [--new] [--label NAME] [-S SERVER] [--json]", file=sys.stderr)
+            return 2
+        sock = _own_kitty_socket()
+        if not sock:
+            return _no_socket("rex workspace")
+        theme = kittymux_rexclient.active_theme_args(kittymux_layout.state_dir()) or None
+        try:
+            ctrl, srv = kittymux_rexclient.connect_client(server)
+            try:
+                _sid, view = kittymux_rexclient.resolve_or_create_session(
+                    ctrl, pos[0] if pos else None, create=create, label=label, cwd=os.getcwd(), theme=theme)
+            finally:
+                ctrl.ws.close(graceful=True)
+            res = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)
+        except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux rex workspace: {err}", file=sys.stderr)
+            return 1
+        if want_json:
+            print(json.dumps(res))
+        else:
+            print(f"workspace {res['label']} ({res['session_id']}): opened {len(res['opened'])}, reused {len(res['reused'])}")
+        return 0
+
+    if sub in ("new-tab", "split", "close", "undo-close", "rename", "zoom", "sync-theme"):
+        sock = _own_kitty_socket()
+        ctx = _rex_pane_ctx(sock) if sock else {"session_id": "", "window_id": "", "block_id": "", "server": ""}
+        server = ctx["server"] or None
+        sid, wid, bid = ctx["session_id"], ctx["window_id"], ctx["block_id"]
+        label, direction, undoable, rename_session = "", "horizontal", True, False
+        pos = []
+        i = 1
+        while i < len(argv):
+            tok = argv[i]
+            if tok == "-S" and i + 1 < len(argv):
+                server = argv[i + 1]; i += 2
+            elif tok in ("--session", "--session-id") and i + 1 < len(argv):
+                sid = argv[i + 1]; i += 2
+            elif tok == "--window" and i + 1 < len(argv):
+                wid = argv[i + 1]; i += 2
+            elif tok == "--block" and i + 1 < len(argv):
+                bid = argv[i + 1]; i += 2
+            elif tok == "--label" and i + 1 < len(argv):
+                label = argv[i + 1]; i += 2
+            elif tok == "--dir" and i + 1 < len(argv):
+                direction = argv[i + 1]; i += 2
+            elif tok == "--no-undo":
+                undoable = False; i += 1
+            elif tok == "--rename-session":
+                rename_session = True; i += 1
+            elif tok.startswith("-"):
+                print(f"kittymux rex {sub}: unknown flag {tok}", file=sys.stderr)
+                return 2
+            else:
+                pos.append(tok); i += 1
+        theme = kittymux_rexclient.active_theme_args(kittymux_layout.state_dir()) or None
+        try:
+            use_tok = sub in ("close", "undo-close")
+            ctrl, srv = kittymux_rexclient.connect_client(server, use_token=use_tok)
+            keep_alive_for_undo = False
+            try:
+                if sub == "undo-close":
+                    res = kittymux_rexclient.undo_close(ctrl)
+                    kittymux_rexclient.clear_undo_mark(srv)
+                    keep_alive_for_undo = kittymux_rexclient.undo_close_available(srv)
+                    rsid = str(res.get("session_id") or "")
+                    if rsid and sock:
+                        view = ctrl.call("session.attach", {"session_id": rsid})["view"]
+                        kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)
+                    print(f"reopened {res.get('block_id') or res.get('window_id') or rsid}")
+                    return 0
+                if not sid:
+                    sessions_list = ctrl.call("session.list", {}).get("sessions") or []
+                    if not sessions_list:
+                        print(f"kittymux rex {sub}: no Rex session found (start one with `kirx rex workspace --new`)", file=sys.stderr)
+                        return 1
+                    sid = sessions_list[0]["session_id"]
+                if sub == "new-tab":
+                    if not sock:
+                        return _no_socket("rex new-tab")
+                    live_cwd = (kittymux_rexclient.query_block_pwd(ctrl, sid, bid) if bid else "") or os.getcwd()
+                    nwid, nbid = kittymux_rexclient.create_window(ctrl, sid, label=label, cwd=live_cwd, theme=theme)
+                    kid = kittymux_rexclient.launch_attached_pane(
+                        sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
+                        location="tab", tab_title=label or "Rex", pane_title=label or "Rex")
+                    if kid is None:
+                        kittymux_rexclient.best_effort_close_block(srv, sid, nbid, sock=sock)
+                        return 1
+                    print(kid)
+                    return 0
+                if sub == "split":
+                    if not sock:
+                        return _no_socket("rex split")
+                    live_cwd = (kittymux_rexclient.query_block_pwd(ctrl, sid, bid) if bid else "") or os.getcwd()
+                    nbid = kittymux_rexclient.create_split(ctrl, sid, bid or None, direction=direction, cwd=live_cwd, theme=theme)
+                    loc = "hsplit" if direction == "vertical" else "vsplit"
+                    anchor = int(os.environ["KITTY_WINDOW_ID"]) if os.environ.get("KITTY_WINDOW_ID", "").isdecimal() else None
+                    kid = kittymux_rexclient.launch_attached_pane(
+                        sock, os.path.realpath(__file__), srv, sid, wid or "", nbid,
+                        location=loc, pane_title="Rex", anchor_kitty_id=anchor)
+                    if kid is None:
+                        kittymux_rexclient.best_effort_close_block(srv, sid, nbid, sock=sock)
+                        return 1
+                    print(kid)
+                    return 0
+                if sub == "close":
+                    if not bid:
+                        print("kittymux rex close: not in a Rex-attached pane (pass --block BLOCK_ID)", file=sys.stderr)
+                        return 2
+                    kittymux_rexclient.close_block(ctrl, sid, bid, undoable=undoable)
+                    keep_alive_for_undo = undoable
+                    if undoable:
+                        kittymux_rexclient.mark_undo_close(srv)
+                    if sock:
+                        close_kid = None
+                        if ctx["block_id"] == bid and os.environ.get("KITTY_WINDOW_ID", "").isdecimal():
+                            close_kid = int(os.environ["KITTY_WINDOW_ID"])
+                        else:
+                            close_kid = kittymux_rexclient.kitty_rex_map(_ls(sock) or []).get(bid)
+                        if close_kid is not None:
+                            _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{close_kid}"], 4)
+                    return 0
+                if sub == "rename":
+                    new_label = " ".join(pos).strip() or label
+                    if not new_label:
+                        print("usage: kittymux rex rename LABEL [--rename-session] [-S SERVER]", file=sys.stderr)
+                        return 2
+                    if rename_session or not wid:
+                        kittymux_rexclient.rename_session(ctrl, sid, new_label)
+                    else:
+                        kittymux_rexclient.rename_window(ctrl, sid, wid, new_label)
+                        if sock and os.environ.get("KITTY_WINDOW_ID", "").isdecimal():
+                            _run(["kitty", "@", "--to", sock, "set-tab-title", "--match", f"window_id:{os.environ['KITTY_WINDOW_ID']}", new_label], 4)
+                    print(new_label)
+                    return 0
+                if sub == "zoom":
+                    if not bid:
+                        print("kittymux rex zoom: not in a Rex-attached pane (pass --block BLOCK_ID)", file=sys.stderr)
+                        return 2
+                    zres = kittymux_rexclient.zoom_block(ctrl, sid, bid)
+                    if sock and os.environ.get("KITTY_WINDOW_ID", "").isdecimal():
+                        lay = "stack" if zres.get("zoomed") else "splits"
+                        _run(["kitty", "@", "--to", sock, "goto-layout", "--match", f"window_id:{os.environ['KITTY_WINDOW_ID']}", lay], 4)
+                    print("zoomed" if zres.get("zoomed") else "unzoomed")
+                    return 0
+                if sub == "sync-theme":
+                    cur = kittymux_themes.current_name(kittymux_layout.state_dir())
+                    th = kittymux_themes.find_theme(cur) if cur else None
+                    if th is None:
+                        print("kittymux rex sync-theme: no active kittymux theme set", file=sys.stderr)
+                        return 1
+                    n = kittymux_rexclient.sync_theme_to_session(kittymux_rexattach.Endpoint.parse(srv), sid, th.colors, th.polarity)
+                    print(f"synced {th.name} to {n} Rex block(s)")
+                    return 0
+            finally:
+                # Non-graceful close keeps the client ID + undo history alive on rex-server for 60s (see Reconnecting spec).
+                ctrl.ws.close(graceful=not keep_alive_for_undo)
+        except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux rex {sub}: {err}", file=sys.stderr)
+            return 1
+
+    if argv and argv[0] == "forward":
+        sub_argv = argv[1:]
+        if not sub_argv:
+            return modal_cmd(["forwards"])
+        server, rest = None, []
+        i = 0
+        while i < len(sub_argv):
+            if sub_argv[i] == "-S" and i + 1 < len(sub_argv):
+                server = sub_argv[i + 1]
+                i += 2
+            else:
+                rest.append(sub_argv[i])
+                i += 1
+        sub = rest[0] if rest else "ls"
+        if sub == "ls":
+            want_json = "--json" in rest[1:]
+            if [a for a in rest[1:] if a != "--json"]:
+                print("usage: kittymux rex forward ls [-S SERVER] [--json]", file=sys.stderr)
+                return 2
+            client = kittymux_rex.Client.discover()
+            ep_str = server or (client.endpoint if client and client.endpoint else kittymux_rexattach.default_socket())
+            try:
+                fws = kittymux_remote.discover_forwards(kittymux_rexattach.Endpoint.parse(ep_str))
+            except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+                print(f"kittymux rex forward ls: {err}", file=sys.stderr)
+                return 1
+            if want_json:
+                print(json.dumps({"forwards": [
+                    {"session": f.session_id, "block": f.block_id, "host": f.host, "flavor": f.flavor,
+                     "local": f.local, "remote": f.remote, "connections": f.connections, "ssh_agent": f.ssh_agent}
+                    for f in fws
+                ]}))
+            else:
+                for f in fws:
+                    arrow = "->" if f.flavor == "dial" else "<-"
+                    print(f"{f.block_id}  {f.local} {arrow} {f.remote}  ({f.connections} active)")
+            return 0
+        if sub == "new":
+            session_name, specs = None, []
+            j = 1
+            while j < len(rest):
+                if rest[j] == "--session" and j + 1 < len(rest):
+                    session_name = rest[j + 1]
+                    j += 2
+                else:
+                    specs.append(rest[j])
+                    j += 1
+            if len(specs) != 1:
+                print("usage: kittymux rex forward new PORT|LOCAL:REMOTE|R:REMOTE:LOCAL [-S SERVER] [--session NAME]", file=sys.stderr)
+                return 2
+            parsed = kittymux_remote.parse_forward_spec(specs[0])
+            if parsed is None:
+                print(f"kittymux rex forward new: invalid port spec {specs[0]!r}", file=sys.stderr)
+                return 2
+            client = kittymux_rex.Client.discover()
+            rex_bin = client.binary if client else shutil.which("rex")
+            if not rex_bin:
+                print("kittymux rex forward new: rex binary not found on PATH", file=sys.stderr)
+                return 1
+            cmd = [rex_bin, "--autostart=false"]
+            if server:
+                cmd += ["-S", server]
+            cmd += ["forward"]
+            if session_name:
+                cmd += ["--session", session_name]
+            flag = "-R" if parsed.flavor == "listen" else "-L"
+            cmd += [flag, f"{parsed.local_host}:{parsed.local_port}:{parsed.remote_host}:{parsed.remote_port}"]
+            return 0 if subprocess.run(cmd, check=False).returncode == 0 else 1
+        print("usage: kittymux rex forward [ls [--json] | new SPEC [--session NAME]] [-S SERVER]", file=sys.stderr)
+        return 2
+
+    if argv and argv[0] == "drop":
+        server, rest = None, []
+        i = 1
+        while i < len(argv):
+            if argv[i] == "-S" and i + 1 < len(argv):
+                server = argv[i + 1]
+                i += 2
+            else:
+                rest.append(argv[i])
+                i += 1
+        if len(rest) < 2:
+            print("usage: kittymux rex drop SESSION_OR_BLOCK FILE [FILE…] [-S SERVER]", file=sys.stderr)
+            return 2
+        target, files = rest[0], rest[1:]
+        client = kittymux_rex.Client.discover()
+        ep_str = server or (client.endpoint if client and client.endpoint else kittymux_rexattach.default_socket())
+        try:
+            names = kittymux_remote.upload_files(kittymux_rexattach.Endpoint.parse(ep_str), target, files)
+        except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux rex drop: {err}", file=sys.stderr)
+            return 1
+        print(f"uploaded {len(names)} file(s): {', '.join(names)}")
+        return 0
+
+    args = kittymux_rexattach.parse_args(argv)
+    if args.action == "attach":
+        try:
+            kittymux_rexattach.attach(args.endpoint, args.target)
+        except (OSError, kittymux_rexattach.ProtocolError) as err:
+            print(f"kittymux rex attach: {err}", file=sys.stderr)
+            return 1
+        return 0
+
+    sock = _own_kitty_socket()
+    pane = os.environ.get("KITTY_WINDOW_ID", "")
+    if not sock or not pane.isascii() or not pane.isdecimal():
+        print("kittymux rex open: run it from a Kitty pane with allow_remote_control socket-only "
+              "and listen_on unix:${XDG_RUNTIME_DIR}/mykitty", file=sys.stderr)
+        return 1
+    scope = ["--type=window", "--location=vsplit"] if args.split else ["--type=tab", "--tab-title=Rex"]
+    extra_vars = ["--var", f"{kittymux_rexclient.VAR_SERVER}={args.server}"]
+    attach_target = args.target
+    try:
+        rsid, rwid, rbid = kittymux_rexclient.resolve_target_ids(args.endpoint, args.target)
+        extra_vars += [
+            "--var", f"{kittymux_rexclient.VAR_SESSION}={rsid}",
+            "--var", f"{kittymux_rexclient.VAR_WINDOW}={rwid}",
+            "--var", f"{kittymux_rexclient.VAR_BLOCK}={rbid}",
+        ]
+        attach_target = rbid
+    except Exception:
+        pass
+    rc, window_id = _run(["kitty", "@", "--to", sock, "launch", *scope, "--match", f"window_id:{pane}",
+                          "--source-window", f"id:{pane}", "--title=Rex",
+                          *extra_vars,
+                          "--", sys.executable,
+                          os.path.realpath(__file__), "rex", "attach", "-S", args.server, "--", attach_target], 6)
+    if rc:
+        print("kittymux rex open: could not launch in the current kitty pane", file=sys.stderr)
+    elif window_id:
+        print(window_id.strip())
+    return rc
+
+
 def _dispatch(argv: list[str]) -> int:
     cmd = argv[0] if argv else "help"
     if cmd == "uninstall":
@@ -3515,6 +4739,10 @@ def _dispatch(argv: list[str]) -> int:
         return dim(argv[1:])
     if cmd == "cards":
         return cards(argv[1:])
+    if cmd == "density":
+        return density_cmd(argv[1:])
+    if cmd == "headers":
+        return headers_cmd(argv[1:])
     if cmd == "explain":
         return explain(argv[1:])
     if cmd == "inbox":
@@ -3527,6 +4755,8 @@ def _dispatch(argv: list[str]) -> int:
         return spawn(argv[1:])
     if cmd == "pick":
         return pick(argv[1:])
+    if cmd == "rex":
+        return rex_cmd(argv[1:])
     if cmd == "reopen":
         return reopen(argv[1:])
     if cmd == "notify":
@@ -3539,6 +4769,12 @@ def _dispatch(argv: list[str]) -> int:
         return features_cmd(argv[1:])
     if cmd == "settings":
         return settings_cmd(argv[1:])
+    if cmd == "skill":
+        return skill_cmd(argv[1:])
+    if cmd == "tabs":
+        return tabs_cmd(argv[1:])
+    if cmd == "target":
+        return target_cmd(argv[1:])
     if cmd == "keys":
         return keys_cmd(argv[1:])
     if cmd == "join":
@@ -3547,16 +4783,28 @@ def _dispatch(argv: list[str]) -> int:
         return pane_controls_cmd(argv[1:])
     if cmd == "panel":
         return panel_cmd(argv[1:])
-    if cmd == "client":
-        return client_cmd(argv[1:])
     if cmd == "usage":
         return usage_cmd(argv[1:])
     if cmd == "peek":
         return peek_cmd(argv[1:])
     if cmd == "palette":
         return palette_cmd(argv[1:])
+    if cmd == "modal":
+        return modal_cmd(argv[1:])
     if cmd == "act":
         return act_cmd(argv[1:])
+    if cmd == "focus":
+        return focus_cmd(argv[1:])
+    if cmd == "float":
+        return float_cmd(argv[1:])
+    if cmd == "quick":
+        return quick_cmd(argv[1:])
+    if cmd == "theme":
+        return theme_cmd(argv[1:])
+    if cmd == "goto":
+        return goto_cmd(argv[1:])
+    if cmd == "activity":
+        return activity_cmd(argv[1:])
     if cmd == "answer":
         return answer_cmd(argv[1:])
     if cmd == "fanout":

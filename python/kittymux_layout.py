@@ -15,6 +15,7 @@
 
 import json
 import os
+import re
 import sys
 import tempfile
 from dataclasses import asdict, dataclass
@@ -82,8 +83,8 @@ PANE_TITLE_MIN = (0, 49, 2)          # window_title_template with `{custom}` (wi
 # kitty's own default template with `{title}` swapped for `{custom or title}`: no hook file, a failing hook or the switch off leave `{custom}` empty,
 # and the pane title bar must then show the usual title — never a blank bar
 PANE_TITLE_TEMPLATE = '"{fmt.fg.red}{bell_symbol}{activity_symbol}{fmt.fg.window}{custom or title}"'
-DIM_SHADER_MIN = (0, 49, 2)          # dim-inactive-windows stopped dimming the tab bar here (custom_shaders itself is 0.49.0)
-DIM_FLAG = "dim-inactive"            # $KITTYMUX_STATE/dim-inactive present → dim the windows that are not focused
+DIM_SHADER_MIN = (0, 49, 2)          # custom shaders learnt central_area / active_window_padding here (custom_shaders itself is 0.49.0)
+DIM_FLAG = "dim-inactive"            # $KITTYMUX_STATE/dim-inactive present → in a split, the panes you are not in step back
 CARDS_SHADER_MIN = (0, 49, 0)        # custom_shaders
 CARDS_FLAG = "bar-cards"             # $KITTYMUX_STATE/bar-cards present → the bar's cards finished in pixels (assets/shaders)
 GLASS_FLAG = "bar-cards-glass"       # $KITTYMUX_STATE/bar-cards-glass → the bar's own pixels go translucent (text stays opaque)
@@ -91,6 +92,51 @@ GLASS_FLAG = "bar-cards-glass"       # $KITTYMUX_STATE/bar-cards-glass → the b
 # when cards are on, the geninclude writes a copy into the state dir with this kitty's cell height and fill colours.
 CARDS_PIPELINE = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "shaders", "kittymux-cards.pipeline")
 PXBAR_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-pxbar.pipeline")   # the pixel tab bar's hover (pxbar switch)
+PXBAR_CARD_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-pxbar-card.pipeline")   # the same, with the card beside the rail (pxcard)
+PXBAR_COMPACT_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-pxbar-compact.pipeline")   # compact density: hover & cross, hairline instead of card
+# split focus (the dim switch): siblings step back, the pane you are in gets a rim on its shared edges; only while the OS window has
+# focus, never with one pane. Replaces kitty's `inactive_text_alpha`, which also fades a lone pane and every pane of an unfocused window.
+SPLITDIM_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-splitdim.pipeline")
+PANEFOCUS_SLANG = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-panefocus.slang")
+
+
+def panefocus_pipeline_text(rgb: int) -> str:
+    """Rex's active-pane outline in this highlight colour (gamma-encoded 0..1 floats, as the shader blends in that space)."""
+    r, g, b = ((rgb >> 16) & 255) / 255, ((rgb >> 8) & 255) / 255, (rgb & 255) / 255
+    return ("# kittymux panefocus, written by the geninclude with your highlight colour (active_border_color)\n"
+            "startgroup\n    animation_step 0\n"
+            f"    var float HL_R = {r:.4f}\n    var float HL_G = {g:.4f}\n    var float HL_B = {b:.4f}\n"
+            "    shaders kittymux-panefocus\nendgroup\n")
+
+
+def panefocus_pipeline(sdir: str, rgb: int) -> str | None:
+    """Write the pipeline into `sdir`/shaders beside a link to the shipped slang (kitty finds a pipeline's shaders next to it);
+    rewritten only when the text changes. None on any I/O failure: the panes then keep kitty's own square border."""
+    try:
+        dest = os.path.join(sdir, "shaders")
+        os.makedirs(dest, mode=0o700, exist_ok=True)
+        link = os.path.join(dest, "kittymux-panefocus.slang")
+        if not (os.path.islink(link) and os.path.realpath(link) == os.path.realpath(PANEFOCUS_SLANG)):
+            if os.path.lexists(link):
+                os.unlink(link)
+            os.symlink(PANEFOCUS_SLANG, link)
+        path, text = os.path.join(dest, "kittymux-panefocus.pipeline"), panefocus_pipeline_text(rgb)
+        try:
+            old = open(path, encoding="utf-8").read()
+        except OSError:
+            old = None
+        if old != text:
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                f.write(text)
+            os.replace(path + ".tmp", path)
+        return path
+    except OSError:
+        return None
+
+DENSITIES = ("comfortable", "compact")
+DENSITY_DEFAULT = "comfortable"
+DENSITY_ENV = "KITTYMUX_DENSITY"
+DENSITY_FILE = "density"
 
 
 # POSIX-ERE for `path/to/file.py:42[:7]`; kittymux_openref.DETECT_REGEX must stay identical (a unit test pins it —
@@ -186,6 +232,13 @@ def cards_pipeline(sdir: str) -> str:
         return CARDS_PIPELINE
 
 
+def _trail_on(sdir: str) -> bool:
+    try:
+        return bool(_import_here("kittymux_switches").enabled("trail", sdir))
+    except Exception:
+        return False
+
+
 def _pxbar_on(sdir: str) -> bool:
     try:
         return bool(_import_here("kittymux_switches").enabled("pxbar", sdir))
@@ -193,23 +246,415 @@ def _pxbar_on(sdir: str) -> bool:
         return False
 
 
-def gated_conf(version: tuple, sdir: str, slangc: bool = False) -> str:
+def _card_padding_on(sdir: str) -> bool:
+    try:
+        return bool(_import_here("kittymux_switches").enabled("card-padding", sdir))
+    except Exception:
+        return False
+
+
+def resolve_density(sdir: str | None = None, env=None) -> tuple[str, str]:
+    """Resolve UI density (`comfortable` or `compact`): env KITTYMUX_DENSITY > $KITTYMUX_STATE/density > default."""
+    e = os.environ if env is None else env
+    raw_env = (e.get(DENSITY_ENV) or "").strip().lower()
+    if raw_env in DENSITIES:
+        return raw_env, "env"
+    d = state_dir() if sdir is None else sdir
+    if d:
+        try:
+            with open(os.path.join(d, DENSITY_FILE), encoding="utf-8", errors="replace") as f:
+                raw_file = f.read(64).strip().lower()
+            if raw_file in DENSITIES:
+                return raw_file, "file"
+        except OSError:
+            pass
+    return DENSITY_DEFAULT, "default"
+
+
+def density(sdir: str | None = None, env=None) -> str:
+    """Return the active UI density (`comfortable` or `compact`)."""
+    return resolve_density(sdir, env)[0]
+
+
+def set_density(value: str, sdir: str | None = None) -> str:
+    """Persist `value` (`comfortable` or `compact`) in `$KITTYMUX_STATE/density` cleanly."""
+    val = (value or "").strip().lower()
+    if val not in DENSITIES:
+        raise ValueError(f"unknown density {value!r} (expected one of: {', '.join(DENSITIES)})")
+    d = state_dir() if sdir is None else sdir
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    path = os.path.join(d, DENSITY_FILE)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(val + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    return val
+
+
+def _pxbar_pipeline(sdir: str | None = None, dens: str | None = None) -> str:
+    """The pxbar pipeline: compact uses no inset card; comfortable uses the card pipeline when pxcard is on, else rail frame."""
+    d = dens if dens in DENSITIES else density(sdir)
+    if d == "compact" and os.path.exists(PXBAR_COMPACT_PIPELINE):
+        return PXBAR_COMPACT_PIPELINE
+    try:
+        card = bool(_import_here("kittymux_switches").enabled("pxcard", sdir))
+    except Exception:
+        card = False
+    return PXBAR_CARD_PIPELINE if card and os.path.exists(PXBAR_CARD_PIPELINE) else PXBAR_PIPELINE
+
+
+PXBAR_MIN_PADDING = (6.0, 8.0, 6.0, 8.0)      # pt (top, right, bottom, left): clears CARD_M + CARD_R and holds kitty's native divider (8 pt = 10.7 px >= EDGE_MIN_PAD_PX)
+# The terminal card's gap is kitty's window MARGIN, not padding: a program may set its own padding (nvim plugins set it to 0 on
+# start) and then its first row slid under the card's edge. 6 pt is at least kittymux-pxbar.slang CARD_M (5 logical px) at the
+# largest picture scale (UI_SCALE_MAX 1.5): 5 × 1.5 px = 5.6 pt. No left margin: the card rests on the bar.
+CARD_MARGIN_PT = (6.0, 6.0, 6.0, 0.0)
+# Opt-in (`card-padding` switch / `preset rex`): Rex's tighter padding inside the card (3 pt down, 8 pt across). By default the
+# user's own `window_padding_width` is preserved and only lifted to PXBAR_MIN_PADDING when smaller.
+CARD_PADDING_PT = (3.0, 8.0, 3.0, 8.0)    # 8 pt = 10.7 px at 1x: room for kitty's native divider (EDGE_MIN_PAD_PX) on the bar's side
+
+# Rex's "cursor shaders": when the cursor jumps (a new prompt, a split, an editor's motion) a short trail follows it. kitty
+# 0.37 draws it natively; only jumps of 3+ cells trail, and it settles in about 0.1–0.35 s, so typing never smears.
+CURSOR_TRAIL_MIN = (0, 37, 0)
+
+# Rex's pane headers: a row above a pane with its mark and name ("Hide Pane Headers", "Always Show Pane Headers"). kitty draws
+# them as window title bars (kittymux_panetitle fills them); dragging one moves the pane. In card mode they show once a tab is
+# split, unless the state file says otherwise. Values: always | splits | never.
+HEADER_MODES = ("always", "splits", "never")
+HEADER_FILE = "pane-headers"
+HEADER_MIN_WINDOWS = {"always": 1, "splits": 2, "never": 0}
+
+
+def header_mode(sdir: str) -> str:
+    try:
+        with open(os.path.join(sdir, HEADER_FILE), encoding="utf-8") as f:
+            v = f.read().strip()
+        return v if v in HEADER_MODES else "splits"
+    except OSError:
+        return "splits"
+
+
+def set_header_mode(mode: str, sdir: str) -> str:
+    """Save a mode (`cycle` takes the next one); returns the mode now in force."""
+    if mode == "cycle":
+        mode = HEADER_MODES[(HEADER_MODES.index(header_mode(sdir)) + 1) % len(HEADER_MODES)]
+    if mode not in HEADER_MODES:
+        raise ValueError(mode)
+    os.makedirs(sdir, mode=0o700, exist_ok=True)
+    with open(os.path.join(sdir, HEADER_FILE), "w", encoding="utf-8") as f:
+        f.write(mode + "\n")
+    return mode
+CURSOR_TRAIL_CONF = ("cursor_trail 3", "cursor_trail_decay 0.1 0.35", "cursor_trail_start_threshold 3")
+_MAX_CONF_BYTES = 262_144                     # 256 KiB cap: never do unbounded reads on kitty's main thread
+_MAX_GLOB_MATCHES = 64                        # a globinclude naming more files than this is not read (padding unknown)
+_MAX_GLOB_ENTRIES = 4096                      # nor one that would examine more directory entries than this
+_MAX_GLOB_DEPTH = 64                          # nor one whose ** would go deeper than this many folders
+
+
+def _parse_pad_directive(text: str, directive: str, default: tuple[float, float, float, float],
+                         allow_negative: bool = False) -> tuple[float, float, float, float]:
+    pad = default
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        parts = line.split()
+        if not parts or parts[0] != directive:
+            continue
+        vals = []
+        for tok in parts[1:5]:
+            try:
+                v = float(tok)
+                vals.append(v if allow_negative else max(0.0, v))
+            except ValueError:
+                vals = []
+                break
+        if len(vals) == 1:
+            pad = (vals[0], vals[0], vals[0], vals[0])
+        elif len(vals) == 2:
+            pad = (vals[0], vals[1], vals[0], vals[1])
+        elif len(vals) == 3:
+            pad = (vals[0], vals[1], vals[2], vals[1])
+        elif len(vals) == 4:
+            pad = (vals[0], vals[1], vals[2], vals[3])
+    return pad
+
+
+def parse_padding(text: str) -> tuple[float, float, float, float]:
+    """Parse the last `window_padding_width` directive in a kitty.conf snippet into (top, right, bottom, left) floats."""
+    return _parse_pad_directive(text, "window_padding_width", (0.0, 0.0, 0.0, 0.0), allow_negative=False)
+
+
+def parse_single_window_padding(text: str) -> tuple[float, float, float, float]:
+    """Parse `single_window_padding_width` (negative inherits `window_padding_width` in kitty)."""
+    return _parse_pad_directive(text, "single_window_padding_width", (-1.0, -1.0, -1.0, -1.0), allow_negative=True)
+
+
+_MAX_INCLUDE_DEPTH = 8
+
+
+class _TooBig(Exception):
+    pass
+
+
+def _bounded_glob(pattern: str) -> list[str]:
+    """Files a globinclude names, sorted, matched one path segment at a time as kitty's Path.glob does (`*` within a name,
+    `**` any depth including none, symlinked folders not followed); raises _TooBig past _MAX_GLOB_ENTRIES directory entries
+    examined, _MAX_GLOB_DEPTH folders deep (never Python's recursion limit) or _MAX_GLOB_MATCHES files, so kitty's main thread never waits on a big folder."""
+    import fnmatch
+    import glob as _glob
+    parts = []
+    for p in pattern.split(os.sep):
+        if p and not (p == "**" and parts and parts[-1] == "**"):
+            parts.append(p)
+    if len(parts) > _MAX_GLOB_DEPTH:
+        raise _TooBig
+    hits: list[str] = []
+    examined = 0
+
+    def entries(d: str) -> list:
+        nonlocal examined
+        out = []
+        try:
+            with os.scandir(d) as it:
+                for e in it:
+                    examined += 1
+                    if examined > _MAX_GLOB_ENTRIES:
+                        raise _TooBig
+                    out.append(e)
+        except OSError:
+            return []
+        return out
+
+    def walk(base: str, i: int, depth: int = 0) -> None:
+        if depth > _MAX_GLOB_DEPTH:
+            raise _TooBig
+        if i == len(parts):
+            if os.path.isfile(base):
+                hits.append(base)
+                if len(hits) > _MAX_GLOB_MATCHES:
+                    raise _TooBig
+            return
+        part = parts[i]
+        if part == "**":
+            walk(base, i + 1, depth)
+            for e in entries(base):
+                if e.is_dir(follow_symlinks=False):
+                    walk(os.path.join(base, e.name), i, depth + 1)
+            return
+        if not _glob.has_magic(part):
+            walk(os.path.join(base, part), i + 1, depth + 1)
+            return
+        for e in entries(base):
+            if fnmatch.fnmatchcase(e.name, part):
+                walk(os.path.join(base, e.name), i + 1, depth + 1)
+
+    walk(os.sep if os.path.isabs(pattern) else os.curdir, 0)
+    return sorted(set(hits))
+
+
+def _read_conf_state(cfg_dir: str | None = None) -> tuple[str | None, bool]:
+    """(text, complete): kitty.conf with its `include` and `globinclude` files spliced in where kitty reads them (a relative
+    path against the directory of the file that names it, `**` as kitty's Path.glob, `~` and variables expanded; `geninclude`
+    and `envinclude` are not run). (None, True) when kitty.conf is missing or unreadable; (None, False) when any file would take
+    the whole past `_MAX_CONF_BYTES`, so the padding is unknown, not zero. A missing or unreadable included file is skipped, as kitty does."""
+    cdir = cfg_dir or os.environ.get("KITTY_CONFIG_DIRECTORY") or os.path.expanduser("~/.config/kitty")
+    seen: set[str] = set()
+    used = 0
+
+    def where(arg: str, base: str) -> str:
+        p = os.path.expanduser(os.path.expandvars(arg))
+        return p if os.path.isabs(p) else os.path.join(base, p)
+
+    def read(path: str, depth: int) -> str:
+        nonlocal used
+        real = os.path.realpath(path)
+        if real in seen or depth > _MAX_INCLUDE_DEPTH:
+            return ""
+        seen.add(real)
+        budget = _MAX_CONF_BYTES - used
+        if os.stat(path).st_size > budget:
+            raise _TooBig
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read(budget + 1)
+        used += len(text.encode("utf-8", errors="replace"))
+        if used > _MAX_CONF_BYTES:
+            raise _TooBig
+        out = []
+        for raw in text.splitlines(keepends=True):
+            parts = raw.split("#", 1)[0].split(None, 1)
+            if len(parts) == 2 and parts[0] in ("include", "globinclude"):
+                arg = parts[1].strip()
+                base = os.path.dirname(os.path.abspath(path))
+                target = where(arg, base)
+                for p in (_bounded_glob(target) if parts[0] == "globinclude" else [target]):
+                    try:
+                        out.append(read(p, depth + 1) + "\n")
+                    except OSError:
+                        pass
+                continue
+            out.append(raw)
+        return "".join(out)
+
+    try:
+        return read(os.path.join(cdir, "kitty.conf"), 0), True
+    except _TooBig:
+        return None, False
+    except OSError:
+        return None, True
+
+
+def _read_conf_bounded(cfg_dir: str | None = None) -> str | None:
+    """kitty.conf with its includes (see _read_conf_state); None when it is missing, unreadable or too big to read whole."""
+    return _read_conf_state(cfg_dir)[0]
+
+
+def configured_padding(cfg_dir: str | None = None) -> tuple[float, float, float, float]:
+    """Read the user's configured `window_padding_width` from kitty.conf (never raises)."""
+    text = _read_conf_bounded(cfg_dir)
+    return parse_padding(text) if text is not None else (0.0, 0.0, 0.0, 0.0)
+
+
+SINGLE_INHERITS = -0.1          # kitty: a single_window_padding_width side at or below this inherits window_padding_width
+
+
+def _pts(values) -> str:
+    return " ".join(str(int(v)) if v == int(v) else f"{v:g}" for v in values)
+
+
+def conf_value(text: str | None, key: str) -> str:
+    """The last `key value` in kitty config text (kitty's rule: a later line wins), "" when it is not set."""
+    out = ""
+    for raw in (text or "").splitlines():
+        parts = raw.strip().split(None, 1)                # kitty comments are whole lines; a colour itself starts with #
+        if len(parts) == 2 and parts[0] == key:
+            out = parts[1].split()[0]
+    return out
+
+
+def card_chrome_conf(background: str = "", foreground: str = "") -> list[str]:
+    """Border and pane-header colours for card mode. Non-zero window_margin_width makes kitty draw every window's border
+    (draw_minimal_borders gives way to it): inactive panes take the background's colour so they vanish instead of boxing
+    each split in kitty's default gray; pane headers carry the pane's own background with quieter text on inactive panes."""
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", background or ""):
+        return []
+    fg = foreground if re.fullmatch(r"#[0-9a-fA-F]{6}", foreground or "") else "#c0c0c0"
+    quiet = _mix(fg, background, 0.55)
+    return [
+        "inactive_border_color " + background,
+        "window_title_bar_align left",
+        "window_title_bar_active_background " + background,
+        "window_title_bar_inactive_background " + background,
+        "window_title_bar_active_foreground " + fg,
+        "window_title_bar_inactive_foreground " + quiet,
+    ]
+
+
+def card_spacing_conf(background: str = "", foreground: str = "") -> list[str]:
+    """kitty lines for a terminal drawn as a card with opt-in compact Rex padding (`card-padding` switch): the gap around the
+    card is window margin (no program can take it away), the space inside it is the card's own compact padding, and inactive
+    split borders take the background's colour."""
+    out = ["window_margin_width " + _pts(CARD_MARGIN_PT), "single_window_margin_width -1",
+           "window_padding_width " + _pts(CARD_PADDING_PT), "single_window_padding_width -1"]
+    out.extend(card_chrome_conf(background, foreground))
+    return out
+
+
+def _mix(a: str, b: str, w: float) -> str:
+    """`a` over `b` at weight `w`, as #rrggbb."""
+    x, y = int(a[1:], 16), int(b[1:], 16)
+    return "#" + "".join(f"{round(((x >> s) & 255) * w + ((y >> s) & 255) * (1 - w)):02x}" for s in (16, 8, 0))
+
+
+def pxbar_padding_conf(existing: tuple[float, float, float, float] | None = None,
+                       existing_single: tuple[float, float, float, float] | None = None) -> str:
+    """Ensure the terminal pane has enough padding for pxbar's rounded card frame without shrinking larger user padding."""
+    if existing is None or existing_single is None:
+        text, complete = _read_conf_state()
+        if not complete:
+            return ""
+        if existing is None:
+            existing = parse_padding(text) if text is not None else (0.0, 0.0, 0.0, 0.0)
+        if existing_single is None:
+            existing_single = parse_single_window_padding(text) if text is not None else (-1.0, -1.0, -1.0, -1.0)
+    fmt = lambda v: str(int(v)) if v == int(v) else f"{v:g}"
+    out = []
+    if not all(c >= m for c, m in zip(existing, PXBAR_MIN_PADDING)):
+        merged = tuple(max(c, m) for c, m in zip(existing, PXBAR_MIN_PADDING))
+        out.append("window_padding_width " + " ".join(fmt(v) for v in merged))
+    # kitty uses a single_window_padding_width side when it is > -0.1 (window.py), else it inherits window_padding_width:
+    # lift an explicit side below the minimum, keep the inheriting ones as they are (CodeRabbit on #49: -0.0625 is explicit)
+    if any(SINGLE_INHERITS < c < m for c, m in zip(existing_single, PXBAR_MIN_PADDING)):
+        merged_single = tuple(c if c <= SINGLE_INHERITS else max(c, m) for c, m in zip(existing_single, PXBAR_MIN_PADDING))
+        out.append("single_window_padding_width " + " ".join(fmt(v) for v in merged_single))
+    return "".join(line + "\n" for line in out)
+
+
+def _read_theme_text(sdir: str) -> str:
+    """Read kirX's persisted theme override (`$KITTYMUX_STATE/theme.conf`) bounded to `_MAX_CONF_BYTES`, else ''."""
+    if not sdir:
+        return ""
+    path = os.path.join(sdir, "theme.conf")
+    try:
+        if os.stat(path).st_size > _MAX_CONF_BYTES:
+            return ""
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read(_MAX_CONF_BYTES)
+    except OSError:
+        return ""
+
+
+def gated_conf(version: tuple, sdir: str, slangc: bool = False,
+               existing_padding: tuple[float, float, float, float] | None = None,
+               existing_single_padding: tuple[float, float, float, float] | None = None,
+               dens: str | None = None) -> str:
     """Config lines for features the asking kitty supports. `version` is that kitty's (major, minor, patch);
     `slangc` says the shader compiler is installed (custom shaders cannot build without it)."""
+    resolved = dens if dens in DENSITIES else density(sdir)
     lines = []
     if version >= DETECT_URL_MIN:
         lines.append(f"detect_url_regex {DETECT_URL_REGEX}")
     if version >= PANE_TITLE_MIN:
         lines.append(f"window_title_template {PANE_TITLE_TEMPLATE}")
+    if version >= CURSOR_TRAIL_MIN and _trail_on(sdir):
+        lines.extend(CURSOR_TRAIL_CONF)               # the trail switch: kitty's own cursor_trail, nothing runs while the cursor rests
     shaders = []                                     # ONE custom_shaders line: a second one would replace the first
-    if version >= DIM_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, DIM_FLAG)):
-        shaders.append("dim-inactive-windows")
+    pxbar_shader = False
+    conf_text: str | None = None
+    conf_complete = True
+    colour_text = ""
+    if version >= DIM_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, DIM_FLAG)) and os.path.exists(SPLITDIM_PIPELINE):
+        shaders.append(SPLITDIM_PIPELINE)             # first: the bar's card shader then sees the panes as they will look
     if version >= CARDS_SHADER_MIN and slangc and _pxbar_on(sdir) and os.path.exists(PXBAR_PIPELINE):
-        shaders.append(PXBAR_PIPELINE)               # the pixel tab bar draws its own cards: its shader replaces the cards one
+        if resolved == "comfortable":                       # Rex's rounded highlight on the pane you are in (kitty's square one goes)
+            conf_text, conf_complete = _read_conf_state()
+            theme_text = _read_theme_text(sdir)
+            colour_text = (conf_text or "") + ("\n" + theme_text if theme_text else "")
+            hl = conf_value(colour_text, "active_border_color")
+            focus = panefocus_pipeline(sdir, int(hl[1:], 16)) if re.fullmatch(r"#[0-9a-fA-F]{6}", hl) else panefocus_pipeline(sdir, 0x6194FF)
+            if focus:
+                shaders.append(focus)
+                lines.append("active_border_color none")
+        shaders.append(_pxbar_pipeline(sdir, resolved))    # the pixel tab bar draws its own cards in comfortable density
+        pxbar_shader = (resolved == "comfortable")         # compact density uses a 1px hairline divider, no inset card padding floor
     elif version >= CARDS_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, CARDS_FLAG)) and os.path.exists(CARDS_PIPELINE):
         shaders.append(cards_pipeline(sdir))
     if shaders:
         lines.append("custom_shaders " + " ".join(shaders))
+    if pxbar_shader and version >= PANE_TITLE_MIN:
+        lines.append(f"window_title_bar_min_windows {HEADER_MIN_WINDOWS[header_mode(sdir)]}")
+    if pxbar_shader:
+        bg, fg = conf_value(colour_text, "background"), conf_value(colour_text, "foreground")
+        if _card_padding_on(sdir):
+            lines.extend(card_spacing_conf(bg, fg))
+        else:
+            lines.append("window_margin_width " + _pts(CARD_MARGIN_PT))
+            lines.append("single_window_margin_width -1")
+            if (existing_padding is not None and existing_single_padding is not None) or conf_complete:
+                ep = existing_padding if existing_padding is not None else (parse_padding(conf_text) if conf_text is not None else (0.0, 0.0, 0.0, 0.0))
+                es = existing_single_padding if existing_single_padding is not None else (parse_single_window_padding(conf_text) if conf_text is not None else (-1.0, -1.0, -1.0, -1.0))
+                for pad_line in pxbar_padding_conf(ep, es).splitlines():
+                    if pad_line.strip():
+                        lines.append(pad_line.strip())
+            lines.extend(card_chrome_conf(bg, fg))
     return "".join(line + "\n" for line in lines)
 
 
@@ -608,7 +1053,7 @@ def cleanup_stale(sdir: str) -> int:
 # bar-covered-<kitty pid> holding its own pid and reloads that kitty. A cover whose panel is gone is ignored (and swept), so a
 # crashed panel can never leave a kitty without its bar for longer than the next reload. Switch: `pxcover` (default on).
 COVER_PREFIX = "bar-covered-"
-# The kittymux client attached over this kitty's vertical bar (client/, attach mode): while its owner lives, the bar keeps its place and
+# An attached bar client over this kitty's vertical bar: while its owner lives, the bar keeps its place and
 # its background but draws no tabs, so the client's pixels sit on kitty's own bar instead of beside a second copy of it. Same record as
 # a cover (owner pid, owner start, kitty start), so a dead or reused owner never counts.
 ATTACH_PREFIX = "bar-attached-"
@@ -759,6 +1204,14 @@ def cover_conf(sdir: str, kitty: int, env=None) -> str:
     return "tab_bar_min_tabs 9999\n" if covered(sdir, kitty) and cover_switch_on(sdir, env) else ""
 
 
+def theme_conf(sdir: str) -> str:
+    """Include kittymux's persisted colour theme when the user picked one via `kittymux theme`."""
+    path = os.path.join(sdir, "theme.conf")
+    if os.path.isfile(path) and "\n" not in path and "\r" not in path:
+        return f"include {path}\n"
+    return ""
+
+
 def kitty_pid() -> int:
     """PID of the kitty process asking for config. geninclude .py scripts run in kitty's
     embedded interpreter (getpid); a spawned script sees kitty as its parent."""
@@ -785,6 +1238,7 @@ def main() -> int:
     if layout is not None:                     # nothing saved → print nothing, change nothing
         sys.stdout.write(render_conf(layout))
     sys.stdout.write(cover_conf(sdir, pid))    # after the layout: the pixel panel's cover wins while it shows
+    sys.stdout.write(theme_conf(sdir))         # chosen theme override (only when saved via `kittymux theme`)
     sys.stdout.write(gated_conf(kitty_version(), sdir, have_slangc()))
     sys.stdout.write(attention_conf(sdir, hypr_focus_on_activate()))
     return 0

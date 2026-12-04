@@ -38,7 +38,7 @@ From a shell pane **inside the demo** (so the commands target the demo, not your
 
 ```sh
 kittymux screenshot            # → ~/Pictures/kittymux-<time>.png (mode 0600)
-kittymux dim on                # unfocused panes dim; needs the shader-slang package. `dim off` to undo
+kittymux dim on                # split focus: the panes you are not in step back; needs shader-slang. `dim off` to undo
 kittymux layout pick           # fzf list of bar layouts
 kittymux doctor                # install check, incl. window-manager key conflicts
 kittymux explain               # why each agent pane is in its state, and every recent decision (incl. notifications held back, and why)

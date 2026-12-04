@@ -3,7 +3,7 @@
 promotions:
   - agentPath: README.md
     publishedPath: docs/users/what-you-can-do.mdx
-    lastReviewed: "2026-10-03"
+    lastReviewed: "2026-12-01"
   - agentPath: docs/try-it.md
     publishedPath: docs/users/getting-started.mdx
     lastReviewed: "2026-10-03"

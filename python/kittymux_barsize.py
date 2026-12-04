@@ -395,6 +395,7 @@ PX_CONTROL_KEYS = {
     "search": "ctrl+alt+shift+space",   # the command palette
     "palette": "ctrl+alt+shift+space",  # the footer's filter field: the same palette
     "inbox": "ctrl+alt+shift+q",        # peek at what needs you
+    "waiting": "ctrl+alt+y",            # header attention count: jump to the agent that needs you
     "usage": "ctrl+alt+u",              # usage and limits
     "keys": "ctrl+alt+slash",           # the keys sheet
 }
@@ -465,6 +466,9 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
         if tid:
             _S.px_down = ("close", tid)
             return True
+        if band is not None and band.kind == "rex-session":
+            _S.px_down = ("rex-session", (osw, band.rex_session))
+            return True
         if band is not None and band.kind == "group":
             _S.px_down = ("group", band.project)
             return True
@@ -480,6 +484,14 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
         _S.px_down = None
         if kind == "close" and PX.close_hit(osw, x, y) == what:
             PX.close_tab(get_boss(), what)
+        elif kind == "rex-session":
+            band = PX.band_at(osw, x, y)
+            window = tm.active_tab.active_window if tm.active_tab is not None else None
+            if band is not None and band.kind == kind and (osw, band.rex_session) == what and window is not None:
+                host, sid = band.rex_session
+                root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+                kit = os.path.join(root, "python", "modal-kit.py")
+                get_boss().run_kitten_with_metadata(kit, args=("palette", "--rex-detail", host, sid), window=window)
         elif kind == "group":
             band = PX.band_at(osw, x, y)
             if band is not None and band.kind == "group" and band.project == what:
@@ -948,14 +960,17 @@ def _install_native_edge() -> None:
         _debug_exc()
 
 
+def bar_shown(tm) -> bool:
+    """Whether kitty shows this TabManager's bar (not `tab_bar_style hidden`, and enough tabs for `tab_bar_min_tabs`)."""
+    return not getattr(tm, "tab_bar_hidden", False) and bool(getattr(tm, "tab_bar_should_be_visible", True))
+
+
 def pxbar_after_layout(tm) -> None:
     """After kitty lays the tab bar out: a bar that is no longer shown (one tab under `tab_bar_min_tabs 2`, or hidden) takes
-    its picture away at once. kitty stops calling the bar's code while it is hidden, and the picture is the OS window's
-    background image, so it would stay behind the terminal's text as a ghost sidebar."""
+    its picture away at once. The picture is the OS window's background image, so it would stay behind the terminal's
+    text as a ghost sidebar. (A redraw of a hidden bar must not bring it back either: tab_bar._draw_px checks bar_shown.)"""
     import kittymux_pxbar as PX
-    if not PX.active(tm.os_window_id):
-        return
-    if getattr(tm, "tab_bar_hidden", False) or not tm.tab_bar_should_be_visible:
+    if PX.active(tm.os_window_id) and not bar_shown(tm):
         PX.clear(tm.os_window_id)
 
 

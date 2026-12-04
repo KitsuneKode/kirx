@@ -17,7 +17,7 @@ import kittymux_deckpx as dp
 import kittymux_groups as G
 import kittymux_theme as th
 
-UI = "Inter, SF Pro Text, Cantarell, sans-serif"
+UI = "SF Pro Text, Inter, Cantarell, sans-serif"     # kuwai's order: SF Pro when installed, else Inter
 MONO = "JetBrains Mono, SF Mono, monospace"
 PAD = 10            # the side gutter
 INSET = 5           # rows and the active card sit this far in from each edge
@@ -26,6 +26,11 @@ LABEL_H = 24
 GAP = 10            # extra space above every group label but the first
 ROW_H = 32
 ROW2_H = 46         # a row with a second line
+DENSITY_DEFAULT = "comfortable"
+DENSITIES = {
+    "comfortable": {"row_h": ROW_H, "row2_h": ROW2_H, "gap": GAP, "label_h": LABEL_H, "title_dy": 15, "meta_dy": 31},
+    "compact": {"row_h": 26, "row2_h": 38, "gap": 6, "label_h": 20, "title_dy": 12, "meta_dy": 26},
+}
 TILE = 20
 T_TITLE, T_META, T_LABEL = 13, 11, 11
 MAP_STEP = 6        # the row map's marker colours: the bar's red channel +6 and +12 (rows), +18 (the scale run)
@@ -48,6 +53,7 @@ class Hit:
     project: str = ""          # a group's project; for kind "act" the action ("search", "collapse", "palette")
     x0: int = 0                # device px; x0 == x1 == 0: the whole width
     x1: int = 0
+    rex_session: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -134,6 +140,37 @@ def _brand_rrect(pt: dp.Painter, x, y, w, h, r, mark: str, tint: int):
     pt.fill_rrect(x + r * 0.6, y + 0.6, w - r * 1.2, 0.8, 0.4, 0xFFFFFF, 0.16)     # light catching the tile's top edge
 
 
+def _slug(text: str) -> str:
+    return "".join(c if c.isalnum() else "-" for c in (text or "").lower()).strip("-")
+
+
+def shown_path(path: str, branch: str) -> str:
+    """What a row says after its name about where it is. A linked worktree's folder that only spells the branch the group's
+    header already shows goes (`t3-f159fd72-983b1ea757bb0654` under `t3/f159fd72` repeated the header and pushed the title
+    off the row); a subfolder inside it stays, and a worktree named for something else (`hue` on another branch) stays."""
+    parts = [x for x in (path or "").split("/") if x]
+    if parts and branch:
+        head, b = _slug(parts[0]), _slug(branch)
+        last = _slug(branch.rsplit("/", 1)[-1])
+        if b and (head.startswith(b) or (last and head == last)):
+            parts = parts[1:]
+    return "/".join(parts)
+
+
+def _active_card(pt, x: float, y: float, w: float, h: float) -> None:
+    """The row you are on, as Rex draws its selected tab. Dark: a faint lift with a 1 px rim (activePane fill white .05, stroke
+    .10). Light: a raised white card with a hairline and a soft shadow (tabSelection), not a darker band: on a light bar a
+    darker active row read as pressed, the opposite of "here"."""
+    if pt.dark:
+        pt.fill_rrect(x, y, w, h, ACTIVE_R, 0xFFFFFF, 0.055)
+        pt.stroke_rrect(x + .5, y + .5, w - 1, h - 1, ACTIVE_R - .5, 0xFFFFFF, 0.10, width=1)
+        return
+    pt.fill_rrect(x, y + 1.5, w, h, ACTIVE_R, 0x000000, 0.035)       # the shadow, two soft steps under the card
+    pt.fill_rrect(x, y + 0.75, w, h, ACTIVE_R, 0x000000, 0.03)
+    pt.fill_rrect(x, y, w, h, ACTIVE_R, 0xFFFFFF, 0.62)
+    pt.stroke_rrect(x + .5, y + .5, w - 1, h - 1, ACTIVE_R - .5, 0x000000, 0.07, width=1)
+
+
 def _tile(pt: dp.Painter, x, y, row: G.Row, p: th.Palette, side=TILE):
     r = 6 * side / TILE
     if row.tint is not None:
@@ -146,18 +183,19 @@ def _tile(pt: dp.Painter, x, y, row: G.Row, p: th.Palette, side=TILE):
     size = round(12 * side / TILE)
     if row.mark and pt.icon(row.mark, x + (side - size) / 2, y + (side - size) / 2, size, fg, alpha):
         return
-    _prompt(pt, x + (side - TILE) / 2, y + (side - TILE) / 2, fg)
+    _prompt(pt, x, y, fg, side)
 
 
-def _prompt(pt: dp.Painter, x, y, color):
-    """The shell's mark: a chevron and an underscore, drawn (no font needed)."""
-    s, cr = pt.s, pt.cr
+def _prompt(pt: dp.Painter, x, y, color, box=TILE):
+    """The shell's mark: a chevron and an underscore, drawn (no font needed), designed in a TILE box and scaled to `box`."""
+    s, cr, k = pt.s, pt.cr, box / TILE
     cr.set_source_rgba(*dp.rgb(color))
-    cr.set_line_width(1.6 * s)
+    cr.set_line_width(max(1.4, 1.6 * k ** 0.5) * s)
     cr.set_line_cap(cairo.LINE_CAP_ROUND)
     cr.set_line_join(cairo.LINE_JOIN_ROUND)
-    cr.move_to((x + 5.5) * s, (y + 6.5) * s); cr.line_to((x + 9) * s, (y + 10) * s); cr.line_to((x + 5.5) * s, (y + 13.5) * s)
-    cr.move_to((x + 10.5) * s, (y + 14) * s); cr.line_to((x + 15) * s, (y + 14) * s)
+    P = lambda px_, py_: ((x + px_ * k) * s, (y + py_ * k) * s)
+    cr.move_to(*P(5.5, 6.5)); cr.line_to(*P(9, 10)); cr.line_to(*P(5.5, 13.5))
+    cr.move_to(*P(10.5, 14)); cr.line_to(*P(15, 14))
     cr.stroke()
 
 
@@ -179,12 +217,12 @@ def _stack(pt: dp.Painter, x, y, marks, p, side=TILE):
         pt.text(bx + 1.5, by + bs / 2, f"+{len(marks)}", 7.5, p.text, weight=dp.Pango.Weight.BOLD, family=UI)
 
 
-WAVE = ((5, 10, 7), (8, 6, 10), (10, 8, 5))   # three frames: the bars rise and fall, one step per SPINNER_FPS tick
+WAVE = ((5, 10, 7), (8, 6, 10), (10, 8, 5))   # WAVE[0] is the still working mark (never animated)
 
 
 def _wave(pt: dp.Painter, right, cy, color, phase=0):
-    """The working loader: three bars, one frame per step of the bar's calm clock (never a continuous animation)."""
-    for i, h in enumerate(WAVE[phase % len(WAVE)]):
+    """The working mark: three still bars matching WAVE[0] (never an animation)."""
+    for i, h in enumerate(WAVE[0]):
         x = right - 12 + i * 4
         pt.fill_rrect(x, cy - h / 2, 2, h, 1, color)
 
@@ -370,30 +408,124 @@ def _progress(pt: dp.Painter, x, y, w, row: G.Row, p):
         pt.fill_rrect(x, y, max(2.0, w * frac), 2, 1, col)
 
 
-RAIL_MAX = 130      # logical px: narrower than this the bar is the rail (tiles only, a state dot on each tile)
-RAIL_ROW = 38
-RAIL_TILE = 26      # the rail's tiles: the 9-column rail kitty allows is ~80 logical px wide, so tiles fill it (owner, 2026-11-12)
-RAIL_CARD_W, RAIL_CARD_R = 42, 10    # the active (and hovered) tile's card; the shader draws the hover at the same size
-RAIL_BTN = 28       # the expand button in the rail's header
+RAIL_MAX = 130      # logical px: narrower than this the bar is the rail (marks only, a state dot on each)
+# The rail (2026-11-20 redesign). kitty makes a custom-drawn left bar title + 8 cells wide at the least, so the rail is ~80 px:
+# one column of marks with no chrome; the active row alone gets a tile, and the hover (kittymux-pxbar.slang) is the same
+# square. State is a dot inside the tile's top-right corner, clear of the mark, so nothing is ever cut into a tile.
+RAIL_ROW = 36       # one tab: its tile and 3 px above and below (Rex's sidebar rhythm: rows ~2.5× the text, not 3×)
+RAIL_TILE = 30      # the active tile and the hover square
+RAIL_TILE_R = 8     # their corner radius (kuwai's r1)
+RAIL_MARK = 16      # the mark inside a tile
+RAIL_PIP_IN = 4.5   # the state dot's centre, this far in from the tile's top and right edges
+RAIL_PIP_R = 3.0    # its radius (the working ring's too)
+RAIL_FOOT_ROW = 30  # the footer's controls, one per row
+RAIL_GAP = 10       # between groups: a short rule, the rail has no labels
+RAIL_DENSER = 0.5   # the rail keeps half the wide bar's see-through: small marks need a calm surface under them
 PIP = {"waiting": "waiting", "done": "done", "error": "alert", "limited": "waiting", "working": "working"}
+RAIL_FOOT = (("palette", _search_icon), ("inbox", _inbox_icon), ("keys", _keys_icon))
 
 
-def _render_rail(pt, cr, groups, pal, width, height, s, hits, start=0):
-    """Returns (start, shown, total)."""
+def rail_alpha(alpha: float) -> float:
+    return round(1.0 - (1.0 - alpha) * RAIL_DENSER, 3)
+
+
+def _rule(pt, cx, y):
+    c, a = pt.veil(0.10)
+    pt.fill_rrect(cx - 7, y, 14, 1, 0.5, c, a)
+
+
+def _rail_pip(pt, x, y, row: G.Row, pal):
+    """The row's state, in the tile's top-right corner: a dot, or for a working row an open ring the loader turns."""
+    tone = PIP.get(row.state) if not row.muted else None
+    if not tone:
+        return
+    cx, cy, color = x + RAIL_TILE - RAIL_PIP_IN, y + RAIL_PIP_IN, getattr(pal, tone)
+    if row.state == "working":
+        s, cr = pt.s, pt.cr
+        cr.new_path()
+        cr.arc(cx * s, cy * s, (RAIL_PIP_R - 0.3) * s, -1.5708, 3.1416)     # from the top round to the left: ¾ of a turn
+        cr.set_source_rgba(*dp.rgb(color))
+        cr.set_line_width(1.5 * s)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.stroke()
+        return
+    pt.dot(cx, cy, RAIL_PIP_R, color, 0.6 if row.state == "limited" else 1.0)
+
+
+def _rail_mark(pt, x, y, row: G.Row, pal):
+    """The tab's mark, monochrome: bright on the active row and on one that needs you, faint when muted, muted otherwise."""
+    if row.active or (row.state == "waiting" and not row.muted):
+        tone = pal.text
+    else:
+        tone = pal.faint if row.muted else pal.muted
+    m = RAIL_MARK
+    if row.mark and pt.icon(row.mark, x + (RAIL_TILE - m) / 2, y + (RAIL_TILE - m) / 2, m, tone):
+        return
+    box = TILE * m / 12                       # the prompt is drawn in a TILE box at the weight of a 12 px mark
+    _prompt(pt, x + (RAIL_TILE - box) / 2, y + (RAIL_TILE - box) / 2, tone, box)
+
+
+def _rail_progress(pt, x, y, row: G.Row, pal):
+    """OSC 9;4 progress along the tile's foot, inside it (the old bar under the tile clipped the active card's corners)."""
+    pst, pct = row.progress
+    frac = 1.0 if pst in ("error", "indeterminate") else max(0.0, min(1.0, (pct or 0) / 100))
+    col = {"error": pal.alert, "paused": pal.waiting}.get(pst, pal.working)
+    w, x0, y0 = RAIL_TILE - 16, x + 8, y + RAIL_TILE - 5
+    c, a = pt.veil(0.10)
+    pt.fill_rrect(x0, y0, w, 2, 1, c, a)
+    if frac > 0:
+        pt.fill_rrect(x0, y0, max(2.0, w * frac), 2, 1, col, 0.5 if pst == "indeterminate" else 1.0)
+
+
+def _rail_footer(pt, width, height, p, hits, s) -> float:
+    """The mouse's ways in, as in the wide footer: the palette, the inbox, the keys sheet. Returns the footer's top."""
+    top = height - BOTTOM - (RAIL_GAP + len(RAIL_FOOT) * RAIL_FOOT_ROW)
     cx = width / 2
-    by = (HEADER_H - RAIL_BTN) / 2                             # the way back open: the wide bar's sidebar icon, as a button
-    c, a = pt.veil(0.06)
-    pt.fill_rrect(cx - RAIL_BTN / 2, by, RAIL_BTN, RAIL_BTN, 8, c, a)
-    _sidebar_icon(pt, cx, HEADER_H / 2, pal.muted)
-    n = G.needs_you(groups)
-    if n:
-        pt.fill_rrect(cx + RAIL_BTN / 2 - 6.5, by - 2.5, 9, 9, 4.5, pal.bar)
-        pt.dot(cx + RAIL_BTN / 2 - 2, by + 2, 3.2, pal.waiting)
-    _action(hits, "collapse", 0, 0, width, HEADER_H, s)         # the whole header expands the sidebar again
+    _rule(pt, cx, top + RAIL_GAP / 2)
+    y = top + RAIL_GAP
+    for name, draw in RAIL_FOOT:
+        draw(pt, cx, y + RAIL_FOOT_ROW / 2, p.faint)
+        _action(hits, name, cx - RAIL_TILE / 2, y, RAIL_TILE, RAIL_FOOT_ROW, s)
+        y += RAIL_FOOT_ROW
+    return top
+
+
+def _hairline(pt, cr, width: int, height: int, s: float) -> None:
+    """One 1 px vertical divider where the sidebar meets the terminal."""
+    c, a = pt.veil(0.07)
+    cr.rectangle(width * s - 1, 0, 1, height * s)
+    cr.set_source_rgba(*dp.rgb(c, a))
+    cr.fill()
+
+
+def _row_hit(cr, hits, row, pal, tab_i, y0, y1):
+    if row.rex_session:
+        hits.append(Hit("rex-session", y0, y1, rex_session=row.rex_session))
+        return tab_i
+    cr.set_source_rgb(*_rgb(marker(pal.bar, tab_i, row.state == "working" and not row.muted)))
+    cr.rectangle(0, y0, 1, y1 - y0)
+    cr.fill()
+    hits.append(Hit("tab", y0, y1, tab_id=row.tab_id))
+    return tab_i + 1
+
+
+def _render_rail(pt, cr, groups, pal, width, height, s, hits, start=0, card=False, density: str = DENSITY_DEFAULT):
+    """Returns (start, shown, total). `card`: the terminal is an inset card beside the rail (pxcard), so no hairline."""
+    cx = width / 2
+    _sidebar_icon(pt, cx, HEADER_H / 2, pal.muted)                 # the way back open: the wide bar's sidebar icon
+    if G.needs_you(groups):
+        pt.dot(cx + 11, HEADER_H / 2 - 8, RAIL_PIP_R, pal.waiting)     # clear of the icon, as a row's dot is of its mark
+    _action(hits, "collapse", 0, 0, width, HEADER_H, s)            # the whole header expands the sidebar again
+    if density == "compact" or not card:
+        _hairline(pt, cr, width, height, s)
     total = sum(len(g.rows) for g in groups)
     start = max(0, min(start, max(0, total - 1)))
-    need = HEADER_H + sum((11 if gi else 0) + (20 if g.hidden else RAIL_ROW * len(g.rows)) for gi, g in enumerate(groups))
-    limit = height - BOTTOM
+    foot_h = RAIL_GAP + len(RAIL_FOOT) * RAIL_FOOT_ROW
+    bottom = height - BOTTOM
+    if bottom - foot_h - HEADER_H >= 3 * RAIL_ROW + MORE_H:        # a short window keeps its rows and loses the footer
+        bottom = _rail_footer(pt, width, height, pal, hits, s)
+    need = HEADER_H + sum((RAIL_GAP if gi else 0) + (20 if g.hidden else RAIL_ROW * len(g.rows)) for gi, g in enumerate(groups))
+    limit = bottom
     if start or need > limit:
         limit -= MORE_H
     y, tab_i, skip, shown, drew = HEADER_H, 0, start, 0, False
@@ -405,15 +537,14 @@ def _render_rail(pt, cr, groups, pal, width, height, s, hits, start=0):
             skip -= len(g.rows)
             continue
         if drew:
-            c, a = pt.veil(0.10)
-            pt.fill_rrect(cx - 8, y + 5, 16, 1, 0.5, c, a)         # a short rule between groups: the rail has no labels
-            y += 11
+            _rule(pt, cx, y + RAIL_GAP / 2)
+            y += RAIL_GAP
         drew = True
         if g.hidden:
             if y + 20 > limit:
                 break
             label = f"+{g.hidden}"
-            pt.text(cx - pt.text_w(label, 10, family=UI) / 2, y + 10, label, 10, pal.faint, family=UI)
+            pt.text(cx - pt.text_w(label, 10, family=UI, tnum=True) / 2, y + 10, label, 10, pal.faint, family=UI, tnum=True)
             hits.append(Hit("group", int(round(y * s)), int(round((y + 20) * s)), project=g.project))
             y += 20
             continue
@@ -427,41 +558,41 @@ def _render_rail(pt, cr, groups, pal, width, height, s, hits, start=0):
                 break
             shown += 1
             y0, y1 = int(round(y * s)), int(round((y + RAIL_ROW) * s))
+            tx, ty = cx - RAIL_TILE / 2, y + (RAIL_ROW - RAIL_TILE) / 2
             if row.active:
-                c, a = pt.veil(0.085)
-                pt.fill_rrect(cx - RAIL_CARD_W / 2, y + 2, RAIL_CARD_W, RAIL_ROW - 4, RAIL_CARD_R, c, a)
-            cr.set_source_rgb(*_rgb(marker(pal.bar, tab_i)))
-            cr.rectangle(0, y0, 1, y1 - y0)
-            cr.fill()
-            tab_i += 1
-            ty = y + (RAIL_ROW - RAIL_TILE) / 2
-            _tile(pt, cx - RAIL_TILE / 2, ty, row, pal, RAIL_TILE)
-            _stack(pt, cx - RAIL_TILE / 2, ty, row.stack, pal, RAIL_TILE)
-            tone = PIP.get(row.state) if not row.muted else None
-            if tone:
-                pt.fill_rrect(cx + RAIL_TILE / 2 - 6, ty - 3, 10, 10, 5, pal.bar)
-                pt.dot(cx + RAIL_TILE / 2 - 1, ty + 2, 3.4, getattr(pal, tone))
+                c, a = pt.veil(0.11)
+                pt.fill_rrect(tx, ty, RAIL_TILE, RAIL_TILE, RAIL_TILE_R, c, a)
+            tab_i = _row_hit(cr, hits, row, pal, tab_i, y0, y1)
+            _rail_mark(pt, tx, ty, row, pal)
+            _rail_pip(pt, tx, ty, row, pal)
             if row.progress:
-                pst, pct = row.progress
-                frac = 1.0 if pst in ("error", "indeterminate") else max(0.0, min(1.0, (pct or 0) / 100))
-                pt.fill_rrect(cx - RAIL_TILE / 2, y + RAIL_ROW - 3, RAIL_TILE * frac, 2, 1, {"error": pal.alert, "paused": pal.waiting}.get(pst, pal.working))
-            hits.append(Hit("tab", y0, y1, tab_id=row.tab_id))
+                _rail_progress(pt, tx, ty, row, pal)
             y += RAIL_ROW
         if full:
             break
     below = total - start - shown
     if below > 0:
-        _more(pt, cx, height - BOTTOM - MORE_H, f"↓{below}", pal, hits, "down", s)
+        _more(pt, cx, bottom - MORE_H, f"↓{below}", pal, hits, "down", s)
     return start, shown, total
 
 
 def render(groups, pal: th.Palette, width: int, height: int, *, host: str = "", scale: float = 1.0,
-           alpha: float = 1.0, resources=None, start: int = 0) -> Picture:
+           alpha: float = 1.0, resources=None, start: int = 0, card: bool = False,
+           density: str = DENSITY_DEFAULT) -> Picture:
     """Draw the bar. `width`/`height` are logical px; the picture is width*scale × height*scale device px. `start` tab rows
-    are scrolled off the top when the tabs don't all fit (kittymux_pxbar keeps the active one in view)."""
+    are scrolled off the top when the tabs don't all fit (kittymux_pxbar keeps the active one in view). `card` (the pxcard
+    switch): beside the rail the terminal is the shader's inset card, as beside the wide bar, so the rail keeps the wide bar's
+    material and has no hairline. `density`: `'comfortable'` or `'compact'`."""
+    if density not in DENSITIES:
+        raise ValueError(f"unknown density {density!r} (expected one of: {', '.join(DENSITIES)})")
+    dm = DENSITIES[density]
+    row_h, row2_h, gap, label_h = dm["row_h"], dm["row2_h"], dm["gap"], dm["label_h"]
+    title_dy, meta_dy = dm["title_dy"], dm["meta_dy"]
     W, H = int(round(width * scale)), int(round(height * scale))
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
     cr = cairo.Context(surf)
+    if width < RAIL_MAX and not (card and density == "comfortable"):
+        alpha = rail_alpha(alpha)
     cr.set_source_rgba(*_rgb(pal.bar), alpha)
     cr.paint()
     _scale_run(cr, pal.bar, H, scale)
@@ -471,8 +602,10 @@ def render(groups, pal: th.Palette, width: int, height: int, *, host: str = "", 
     narrow = width < 200
     right = width - PAD - INSET
     if width < RAIL_MAX:
-        st, shown, total = _render_rail(pt, cr, groups, pal, width, height, s, hits, start)
+        st, shown, total = _render_rail(pt, cr, groups, pal, width, height, s, hits, start, card, density=density)
         return Picture(_png(surf), tuple(hits), W, H, st, shown, total)
+    if density == "compact":
+        _hairline(pt, cr, width, height, s)
 
     # the header: the mascot on a neutral tile, the machine, the needs-you count
     y = 0
@@ -495,12 +628,13 @@ def render(groups, pal: th.Palette, width: int, height: int, *, host: str = "", 
         pt.fill_rrect(chip_right - w, HEADER_H / 2 - 9, w, 18, 9, pal.waiting, 0.18)
         pt.text(chip_right - w + (w - pt.text_w(label, 11, weight=dp.Pango.Weight.SEMIBOLD, family=UI, tnum=True)) / 2, HEADER_H / 2,
                 label, 11, pal.waiting, weight=dp.Pango.Weight.SEMIBOLD, family=UI, tnum=True)
+        _action(hits, "waiting", chip_right - w - 2, HEADER_H / 2 - 12, w + 4, 24, s)
     hits.append(Hit("header", 0, int(round(HEADER_H * s))))
     y = HEADER_H
 
     total = sum(len(g.rows) for g in groups)
     start = max(0, min(start, max(0, total - 1)))
-    need = HEADER_H + sum((GAP if gi else 0) + LABEL_H + sum(ROW2_H if r.meta else ROW_H for r in g.rows)
+    need = HEADER_H + sum((gap if gi else 0) + label_h + sum(row2_h if r.meta else row_h for r in g.rows)
                           for gi, g in enumerate(groups))
     limit = height - BOTTOM - FOOT_H
     _footer(pt, width, height, pal, hits, s, narrow)
@@ -516,50 +650,44 @@ def render(groups, pal: th.Palette, width: int, height: int, *, host: str = "", 
         if skip and (not g.rows or skip >= len(g.rows)):
             skip -= len(g.rows)               # the whole group is above the view (a folded one before it too)
             continue
-        first_h = (ROW2_H if g.rows[skip].meta else ROW_H) if g.rows else 0
-        if y + (GAP if drew else 0) + LABEL_H + first_h > limit:
+        first_h = (row2_h if g.rows[skip].meta else row_h) if g.rows else 0
+        if y + (gap if drew else 0) + label_h + first_h > limit:
             break                             # never a label without its first row
         if drew:
-            y += GAP
+            y += gap
         drew = True
         # the group label: the project (muted, semibold: the anchor you scan by); at the right its branch when it isn't the default
         # (one typeface, faint, a branch mark, cut in the MIDDLE so its distinctive end stays) or how many rows are folded
-        cy = y + LABEL_H / 2 + 2
-        tail = f"+{g.hidden}" if g.hidden else g.branch
+        cy = y + label_h / 2 + (1 if density == "compact" else 2)
+        tail = "Rex" if g.host_label else f"+{g.hidden}" if g.hidden else g.branch
         bw = 0.0
         if tail and not narrow:
             room = max(40.0, (right - PAD) * 0.48)
             tw = min(pt.text_w(tail, T_LABEL, family=UI), room)
             pt.text(right - tw, cy, tail, T_LABEL, pal.faint, family=UI, width=None if g.hidden else tw, mid=True)
             bw = tw
-            if not g.hidden:
+            if not g.hidden and not g.host_label:
                 _branch_icon(pt, right - tw - 7, cy, pal.faint)
                 bw += 13
-        pt.text(PAD + 2, cy, g.project, T_LABEL, pal.muted, weight=dp.Pango.Weight.SEMIBOLD, family=UI, track=0.2,
+        pt.text(PAD + 2, cy, g.host_label or g.project, T_LABEL, pal.muted, weight=dp.Pango.Weight.SEMIBOLD, family=UI, track=0.2,
                 width=max(20.0, right - PAD - 2 - bw - 10))
-        hits.append(Hit("group", int(round(y * s)), int(round((y + LABEL_H) * s)), project=g.project))
-        y += LABEL_H
+        hits.append(Hit("rex-host" if g.host_label else "group", int(round(y * s)), int(round((y + label_h) * s)), project=g.project))
+        y += label_h
         for row in g.rows:
             if skip:
                 skip -= 1
                 continue
-            h = ROW2_H if row.meta else ROW_H
+            h = row2_h if row.meta else row_h
             if y + h > limit:
                 full = True
                 break
             shown += 1
             y0, y1 = int(round(y * s)), int(round((y + h) * s))
             if row.active:
-                c, a = pt.veil(0.085)
-                pt.fill_rrect(INSET, y, width - 2 * INSET, h, ACTIVE_R, c, a)
-                hc, ha = pt.veil(0.06)
-                pt.fill_rrect(INSET + 8, y, width - 2 * INSET - 16, 1, 0.5, hc, ha)       # the card's top light
+                _active_card(pt, INSET, y, width - 2 * INSET, h)
             # the row map: column 0, this row's band
-            cr.set_source_rgb(*_rgb(marker(pal.bar, tab_i, row.state == "working" and not row.muted)))
-            cr.rectangle(0, y0, 1, y1 - y0)
-            cr.fill()
-            tab_i += 1
-            title_cy = y + (15 if row.meta else h / 2)
+            tab_i = _row_hit(cr, hits, row, pal, tab_i, y0, y1)
+            title_cy = y + (15 if row.meta else h / 2) if density == "comfortable" else y + (title_dy if row.meta else h / 2)
             tx = PAD + TILE + 9
             _tile(pt, PAD, title_cy - TILE / 2, row, pal)
             _stack(pt, PAD, title_cy - TILE / 2, row.stack, pal)
@@ -570,16 +698,16 @@ def render(groups, pal: th.Palette, width: int, height: int, *, host: str = "", 
             room = right - tx - (end_w + 8 if end_w else 0)
             title = row.title or "Untitled"                   # never a row with nothing to name it
             tw = pt.text(tx, title_cy, title, T_TITLE, tone if row.title else pal.faint, weight=weight, family=UI, width=max(10, room))
-            if row.path and not narrow and room - tw > 40:
-                pt.text(tx + tw + 5, title_cy, row.path, T_META, pal.faint, family=UI, width=room - tw - 5)
+            where = shown_path(row.path, g.branch)
+            if where and not narrow and room - tw > 40:              # a path keeps both ends: `api/…/handlers`, not `api/src/h…`
+                pt.text(tx + tw + 5, title_cy, where, T_META, pal.faint, family=UI, width=room - tw - 5, mid=True)
             if row.meta and row.meta_tone == "diff":
-                _diff_line(pt, tx, y + 31, row.meta, right - tx, pal)
+                _diff_line(pt, tx, y + meta_dy, row.meta, right - tx, pal)
             elif row.meta:
                 mt = {"waiting": pal.muted, "alert": pal.alert, "working": pal.muted}.get(row.meta_tone, pal.faint)
-                pt.text(tx, y + 31, row.meta, T_META, mt, family=UI, width=max(10, right - tx))
+                pt.text(tx, y + meta_dy, row.meta, T_META, mt, family=UI, width=max(10, right - tx))
             if row.progress:
                 _progress(pt, tx, y + h - 4, right - tx, row, pal)
-            hits.append(Hit("tab", y0, y1, tab_id=row.tab_id))
             y += h
     below = total - start - shown
     if below > 0:

@@ -22,7 +22,7 @@ export function keysIndex(keys: Facts['keys']): SiteIndex {
     id: '/keys',
     url: '/keys',
     title: 'Keys',
-    description: 'Every key kittymux binds, grouped by what it does.',
+    description: 'Every key kirX binds, grouped by what it does.',
     breadcrumbs: ['Reference'],
     structuredData: {
       headings: keys.map((s) => ({ id: `k-${slug(s.section)}`, content: s.section })),
@@ -38,7 +38,7 @@ export function changelogIndex(md: string): SiteIndex {
     id: '/changelog',
     url: '/changelog',
     title: 'Changelog',
-    description: 'What changed in kittymux, newest first.',
+    description: 'What changed in kirX, newest first.',
     breadcrumbs: ['Reference'],
     structuredData: {
       headings: releases.map((r) => ({ id: `r-${slug(r.heading)}`, content: r.heading })),
@@ -62,11 +62,11 @@ export function pageIndexes(): SiteIndex[] {
       id: '/#support',
       url: '/#support',
       title: 'Sponsor and star',
-      description: 'How to keep kittymux going: star it, sponsor it, open an issue.',
+      description: 'How to keep kirX going: star it, sponsor it, open an issue.',
       breadcrumbs: ['Home'],
       structuredData: {
         headings: [],
-        contents: [{ heading: undefined, content: 'Star kittymux on GitHub, sponsor the work on GitHub Sponsors, or open an issue with what broke or what is missing. kittymux is MIT licensed.' }],
+        contents: [{ heading: undefined, content: 'Star kirX on GitHub, sponsor the work on GitHub Sponsors, or open an issue with what broke or what is missing. kirX is MIT licensed.' }],
       },
     },
     {

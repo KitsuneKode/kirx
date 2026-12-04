@@ -11,7 +11,7 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
     <>
       <header className="border-b border-line">
         <div className="mx-auto flex h-14 w-full max-w-[1100px] items-center px-5 md:px-8">
-          <a href="/" aria-label="kittymux, front page" className="inline-flex min-h-11 items-center">
+          <a href="/" aria-label="kirX, front page" className="inline-flex min-h-11 items-center">
             <Logo size={32} />
           </a>
         </div>

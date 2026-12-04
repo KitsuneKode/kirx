@@ -74,7 +74,7 @@ class BuildTests(unittest.TestCase):
 
     def test_every_fixed_action_is_listed_and_points_at_a_known_id(self):
         acts = [it for it in P.actions()]
-        self.assertEqual({a["action"]["id"] for a in acts}, set(P.ACTIONS))
+        self.assertEqual({a["action"]["id"] for a in acts}, set(P.ACTIONS) - {"newsession"})      # New session sits with the sessions
         for it in acts:
             self.assertEqual(it["group"], "Actions")
 
@@ -241,7 +241,14 @@ class ValidateTests(unittest.TestCase):
         self.assertNotIn("ack", P.validate_action({"op": "jump", "pid": 1, "w": 2, "ack": "no spaces; allowed"}))
 
     def test_every_fixed_action_has_a_kittymux_argv_that_is_a_known_verb(self):
-        verbs = {"join", "peek", "panel", "pane-controls", "notify", "sessions"}
+        verbs = {"join", "peek", "panel", "pane-controls", "notify", "sessions", "settings", "dim", "density", "headers", "modal", "focus", "float", "quick", "theme", "rex"}
+        self.assertEqual(P.ACTIONS["newsession"][2], ["sessions", "start"])
+        # the look switches (Rex keeps every setting in its palette) may only flip a switch, never turn on one with a risk
+        self.assertEqual(P.ACTIONS["trail"][2], ["settings", "toggle", "trail"])
+        self.assertEqual(P.ACTIONS["card-padding"][2], ["settings", "toggle", "card-padding"])
+        self.assertEqual(P.ACTIONS["splitfocus"][2], ["dim", "toggle"])
+        self.assertEqual(P.ACTIONS["density"][2], ["density", "toggle"])
+        self.assertEqual(P.ACTIONS["headers"][2], ["headers", "cycle"])
         for key, (_title, _hint, argv) in P.ACTIONS.items():
             self.assertIn(argv[0], verbs, key)
             self.assertTrue(all(isinstance(a, str) and not a.startswith("-") or a == "--waiting" for a in argv), key)
@@ -273,11 +280,19 @@ class ViewTests(unittest.TestCase):
 
     def test_hits_map_rows_back_to_items_in_order_and_the_pick_is_marked(self):
         k = kit()
-        v = P.view(self.items(), "", 3, 0, 60, 30, k)
+        v = P.view(self.items(), "", 3, 0, 60, 60, k)                      # room for every row: the hits are the whole list
         self.assertEqual([i for _y, i in v.hits], list(range(v.count)))
         y = next(y for y, i in v.hits if i == 3)
-        self.assertTrue(U.plain(v.lines[y]).lstrip().startswith("▌") or "▌" in U.plain(v.lines[y])[:2])
-        self.assertEqual(sum("▌" in U.plain(line)[:1] for line in v.lines), 1)
+        filled = [n for n, line in enumerate(v.lines) if line and all(sp.bg == k.p.accent for sp in line)]
+        self.assertEqual(filled, [y])                     # the pick is the one row filled with the accent (Rex's selection)
+
+    def test_typed_letters_are_lit_and_shortcuts_are_glyphs(self):
+        k = kit()
+        items = self.items()
+        v = P.view(items, "join", 0, 0, 60, 10, k)
+        row = v.lines[v.hits[0][0]]
+        self.assertTrue(any(sp.text.lower() == "join" and sp.bold for sp in row))
+        self.assertIn("⌃⌥⇧J", U.plain(row))
 
     def test_scrolling_keeps_the_pick_visible_with_its_group_header(self):
         k = kit()
@@ -303,7 +318,7 @@ class ViewTests(unittest.TestCase):
 
     def test_an_empty_world_is_just_the_fixed_actions(self):
         v = P.view(P.build([], []), "", 0, 0, 60, 10, kit())
-        self.assertEqual(v.count, len(P.ACTIONS))
+        self.assertEqual(v.count, len(P.ACTIONS) - 1)
 
     def test_junk_arguments_never_raise(self):
         k = kit()
@@ -311,6 +326,109 @@ class ViewTests(unittest.TestCase):
             for scroll in (-9, 99):
                 P.view(self.items(), "", index, scroll, 1, 1, k)
                 P.view([], "x", index, scroll, 8, 0, k)
+
+
+class OverlayTitleTests(unittest.TestCase):
+    def test_the_tab_under_the_palette_keeps_its_panes_title(self):
+        """Grok on the trial branch: kitty names a tab after its active window, which is the palette while it is open."""
+        ls = [{"id": 1, "tabs": [{"id": 3, "title": "palette", "windows": [
+            {"id": 5, "title": "nvim notes.md", "cmdline": ["nvim"], "cwd": "/w"},
+            {"id": 9, "title": "palette", "cmdline": ["kitten", "/x/palette-kit.py"], "cwd": "/w"}]}]}]
+        tabs = P.tabs_from_ls(ls, {}, 9, 0.0)
+        self.assertEqual(tabs[0]["title"], "nvim notes.md")
+
+
+class SessionTests(unittest.TestCase):
+    """Rex's session picker, in the palette: the sessions this kitty has open, the current one marked, and New session."""
+
+    def test_sessions_come_from_ls_with_their_tab_counts_and_the_current_one(self):
+        ls = [{"tabs": [{"windows": [{"id": 5, "session_name": "quiet-harbor"}]},
+                        {"windows": [{"id": 6, "session_name": "quiet-harbor"}]},
+                        {"windows": [{"id": 7, "session_name": "amber-ridge"}]}]}]
+        got = P.sessions_from_ls(ls, 7)
+        self.assertEqual(got, [{"name": "amber-ridge", "tabs": 1, "current": True}, {"name": "quiet-harbor", "tabs": 2, "current": False}])
+        items = [it for it in P.build([], [], got) if it["group"] == "Sessions"]
+        self.assertEqual([it["title"] for it in items], ["amber-ridge", "quiet-harbor", "New session"])
+        self.assertEqual(items[1]["action"], {"op": "session", "name": "quiet-harbor"})
+        self.assertEqual(items[2]["action"], {"op": "run", "id": "newsession"})
+
+    def test_the_current_session_is_the_one_of_your_window_even_in_a_mixed_tab(self):
+        ls = [{"tabs": [{"windows": [{"id": 5, "session_name": "b-work"}, {"id": 6, "session_name": "a-moved"}]}]}]
+        got = P.sessions_from_ls(ls, 5)
+        self.assertEqual([x["name"] for x in got if x["current"]], ["b-work"])     # not the alphabetically first one
+
+    def test_an_unnamed_workspace_is_listed_as_the_current_one(self):
+        ls = [{"tabs": [{"windows": [{"id": 5}]}, {"windows": [{"id": 6, "session_name": "calm-canyon"}]}]}]
+        got = P.sessions_from_ls(ls, 5)
+        self.assertEqual(got[0], {"name": "", "tabs": 0, "current": True})
+        items = [it for it in P.build([], [], got) if it["group"] == "Sessions"]
+        self.assertEqual([it["title"] for it in items], ["This workspace", "calm-canyon", "New session"])
+        self.assertFalse(items[0]["action"])                                     # shown, not something to switch to
+
+    def test_a_session_action_is_validated(self):
+        self.assertEqual(P.validate_action({"op": "session", "name": "quiet-harbor"}), {"op": "session", "name": "quiet-harbor"})
+        for bad in ("", "../etc", "x" * 80, "a;rm -rf /", "-flag"):
+            self.assertIsNone(P.validate_action({"op": "session", "name": bad}), bad)
+
+    def test_without_sessions_there_is_no_group(self):
+        self.assertFalse(any(it["group"] == "Sessions" for it in P.build([], [])))
+
+
+class MiddleTests(unittest.TestCase):
+    def test_a_long_folder_keeps_both_ends(self):
+        out = P.middle("t3-f159fd72-983b1ea757bb0654", P.DETAIL_MAX)
+        self.assertEqual(len(out), P.DETAIL_MAX)
+        self.assertTrue(out.startswith("t3-f159") and out.endswith("0654") and "…" in out)
+        self.assertEqual(P.middle("api", P.DETAIL_MAX), "api")
+
+
+class GapTests(unittest.TestCase):
+    """The card version of the palette puts a blank line between groups; the line count it is sized by agrees with the view."""
+
+    def test_groups_are_spaced_and_the_count_matches(self):
+        import kittymux_ui as U
+        import kittymux_theme as TH
+        kit = U.Kit(TH.from_colors({}), cells=len)
+        items = P.build([{"id": 1, "title": "main", "cwd": "/a", "panes": 1}], [])
+        n = P.list_lines(items, "", gap=True)
+        v = P.view(items, "", 0, 0, 60, n, kit, gap=True)
+        self.assertEqual(len(v.lines), n)
+        texts = ["".join(s.text for s in line).strip() for line in v.lines]
+        i = texts.index("Actions")
+        self.assertEqual(texts[i - 1], "")                     # a blank line before every group but the first
+        self.assertNotEqual(texts[0], "")
+        self.assertEqual(P.list_lines(items, "main"), len(P.filter_items(items, "main")))
+
+
+class RexPaletteTests(unittest.TestCase):
+    def test_grouped_hosts_shortcuts_and_filter_or_create(self):
+        from kittymux_rex import Host, Session
+        session = "session:0a1b2c3d-0000-4000-8000-000000000001"
+        remote = "host:0a1b2c3d-0000-4000-8000-000000000002"
+        hosts = (Host("local", "laptop", (Session(session, "calm-otter", 2, 3, "waiting"),)),
+                 Host(remote, "studio", (Session(session, "build", 1, 1, "working"),)))
+        items = P.build([], [], [], hosts)
+        one = P.shortcut_item(P.filter_items(items, ""), "", "1")
+        self.assertEqual(one["action"], {"op": "rex-session", "host": "local", "id": session})
+        self.assertEqual(one["detail"], "2 windows · 3 blocks")
+        self.assertEqual(P.shortcut_item(items, "", "2")["action"]["host"], remote)
+        self.assertIsNone(P.shortcut_item(items, "build", "1"))
+        self.assertEqual(P.filter_items(items, "studio")[0]["title"], "build")
+        self.assertEqual(P.filter_items(items, "garden")[0]["action"], {"op": "rex-create", "name": "garden"})
+        self.assertFalse(P.filter_items(items, "--help"))
+        rendered = P.view(items, "", 0, 0, 64, 40, kit())
+        self.assertEqual(P.list_lines(items, "", gap=False), len(rendered.hits) + 4)
+        self.assertIn("Rex · studio", "".join(s.text for line in rendered.lines for s in line))
+
+    def test_rejects_short_rex_ids_and_arbitrary_endpoints(self):
+        session = "session:0a1b2c3d-0000-4000-8000-000000000001"
+        for action in [
+            {"op": "rex-session", "host": "unix:///tmp/elsewhere", "id": session},
+            {"op": "rex-session", "host": "local", "id": "calm-otter"},
+            {"op": "rex-session", "host": "local", "id": session + "\n"},
+            {"op": "rex-create", "name": "--help"},
+        ]:
+            self.assertIsNone(P.validate_action(action))
 
 
 if __name__ == "__main__":

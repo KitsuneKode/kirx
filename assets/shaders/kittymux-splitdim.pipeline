@@ -1,0 +1,12 @@
+# kittymux splitdim: in a tab with splits, the panes you are not in step back and the one you are in gets a thin rim on the
+# edges it shares with them. Only while this kitty's window has focus: when it loses focus the group stops and every pane
+# renders plain (a window you are not using has no "current pane" worth pointing at). Emitted by the geninclude when the
+# dim-inactive switch is on (kittymux_layout.gated_conf), before the bar's own pipeline.
+startgroup
+    animation_start os-window-focus-in
+    # an explicit stop: without one the group would end after cursor_stop_blinking_after
+    animation_stop  os-window-focus-out
+    # static: redrawn when the screen changes, never on a timer, so nothing runs at rest
+    animation_step  0
+    shaders kittymux-splitdim
+endgroup

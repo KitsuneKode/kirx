@@ -29,7 +29,7 @@ S
 mkdir -p "$RUN/bin"
 PYTHON_REAL=$(command -v python3)
 # shellcheck disable=SC2016 # Variables belong to the generated private wrapper.
-printf '#!/bin/sh\ncase "$1" in */mux-usage.py) sleep 20; exit 0;; esac\nexec "%s" "$@"\n' "$PYTHON_REAL" > "$RUN/bin/python3"
+printf '#!/bin/sh\ncase "$1" in */kittymux_usagecollect.py) sleep 20; exit 0;; esac\nexec "%s" "$@"\n' "$PYTHON_REAL" > "$RUN/bin/python3"
 chmod +x "$RUN/bin/python3"
 python3 - "$STATE/agent-usage.json" <<'PY'
 import json,sys,time
