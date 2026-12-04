@@ -404,7 +404,7 @@ def scan_window(window, now: float) -> bool:
     why = view.get("why", "")
     _RT.verdicts[wid] = {"state": new, "reason": reason, "agent": agent, "why": why,
                          "ts_state": now if changed else prev.get("ts_state", now), "ts_scan": now}
-    if new == "working":
+    if new == "working" and not _private():
         # what it is doing (plan 016 §2); not a change of state: the clock keeps running. Read only from a busy screen; a
         # repaint gap (still working, no marker this frame) keeps the last one instead of flickering back to "Working"
         if marker == "working" and text:
@@ -904,6 +904,7 @@ def _flush(now: float, force: bool = False, dirty: bool = True) -> None:
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.fchmod(fd, 0o600)                       # the verdicts hold screen words (reason, activity); a leftover .tmp keeps its old mode
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(_RT.verdicts, f)
         os.replace(tmp, path)

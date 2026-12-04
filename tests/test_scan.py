@@ -153,6 +153,21 @@ class VerdictTests(ScanBase):
         KS.scan_all()
         self.assertNotIn("activity", KS._RT.verdicts["3"])
 
+    def test_private_mode_keeps_the_activity_off_the_row_and_out_of_the_snapshot(self):
+        # CodeRabbit on #57: the activity is screen text; in private mode it is neither shown nor written to scan-<pid>.json
+        w = FakeWindow(4, "claude", "● Read(src/private-plans.md)\n  ⎿  Read 4 lines\n\n✻ Pondering… (2s · esc to interrupt)\n")
+        self.add(w)
+        with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}):
+            KS.scan_all()
+            self.assertEqual(KS._RT.verdicts["4"]["state"], "working")
+            self.assertNotIn("activity", KS._RT.verdicts["4"])
+            w.text = "● Read(src/private-plans.md)\n  ⎿  Read 4 lines\n"          # a repaint gap keeps nothing either
+            KS.scan_all()
+            self.assertNotIn("activity", KS._RT.verdicts["4"])
+        KS._flush(0.0, force=True)
+        with open(KS.scan_path(), encoding="utf-8") as f:
+            self.assertNotIn("private-plans", f.read())
+
     def test_a_waiting_verdict_has_no_activity(self):
         self.add(FakeWindow(2, "claude", PERMISSION))
         KS.scan_all()
@@ -441,6 +456,17 @@ class TimerTests(ScanBase):
 
 
 class FileTests(ScanBase):
+    def test_the_snapshot_stays_private_over_a_leftover_temp_file(self):
+        # it holds the verdicts' screen-derived words (reason, activity): 0600 even when a wider .tmp was left behind
+        path = KS.scan_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w") as f:
+            f.write("{}")
+        os.chmod(path + ".tmp", 0o644)
+        self.add(FakeWindow(1, "claude", "● Bash(npm test)\n\n✻ Pondering… (2s · esc to interrupt)\n"))
+        KS.scan_all()                                   # the first write reuses the leftover file
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+
     def test_verdict_file_is_private(self):
         self.add(FakeWindow(1, "claude", PERMISSION))
         KS.scan_all()

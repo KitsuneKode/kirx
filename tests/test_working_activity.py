@@ -92,6 +92,38 @@ class ActivityReviewTest(unittest.TestCase):
             self.assertNotIn(pw, out)
             self.assertTrue(out.startswith("Bash: "), out)
 
+    def test_an_env_assignment_before_the_command_is_never_kept(self):
+        # CodeRabbit on #57: "Bash(API_KEY=<value> curl …)" kept its whole first word, value and all
+        val = "z" * 12
+        for args in (f"API_KEY={val} curl https://api.example.invalid", f"TOKEN={val} npm publish",
+                     f"FOO=1 PASSWORD={val} ./deploy.sh"):
+            out = act(f"● Bash({args})\n  ⎿  Running…\n\n✻ Pondering… (3s · esc to interrupt)\n")
+            self.assertNotIn(val, out)
+            self.assertNotIn("=", out)
+            self.assertTrue(out.startswith("Bash: "), out)
+        self.assertEqual(act("● Bash(GH_TOKEN=" + val + " gh pr list)\n\n✻ Pondering… (3s · esc to interrupt)\n"), "Bash: gh …")
+
+    def test_a_secret_in_the_busy_line_is_filtered_too(self):
+        # CodeRabbit on #57: the busy line's own words skipped the filter the tool call goes through
+        token, pw = "sk-" + "x" * 30, "z" * 8
+        for line in (f"• Running deploy --api-key {token} (5s • esc to interrupt)",
+                     f"• Running deploy --pass" + f"word {pw} (5s • esc to interrupt)",
+                     f"• Running API_KEY={pw} make (5s • esc to interrupt)"):
+            out = act(line + "\n")
+            self.assertNotIn(token, out)
+            self.assertNotIn(pw, out)
+            self.assertTrue(out.startswith("Running"), out)
+        self.assertEqual(act("• Running tests (2m 3s • esc to interrupt)\n"), "Running tests")
+
+    def test_the_bound_is_in_display_cells(self):
+        # CodeRabbit on #57: 48 is a width on screen; a wide character takes two cells
+        out = act("• Reading " + "漢" * 30 + " (5s • esc to interrupt)\n")
+        self.assertLessEqual(S._cells(out), S.ACTIVITY_MAX)
+        self.assertTrue(out.endswith("…"), out)
+        self.assertEqual(S._cells("漢a\u0301"), 3)
+        short = act("• Reading " + "漢" * 10 + " (5s • esc to interrupt)\n")
+        self.assertEqual(short, "Reading " + "漢" * 10)
+
     def test_no_busy_line_no_activity(self):
         self.assertEqual(S.activity("Do you want to proceed?\n❯ 1. Yes\n", "Do you want to proceed?"), "")
 

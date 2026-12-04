@@ -15,6 +15,7 @@
 #   limited > waiting > error > working > done > idle
 
 import re
+import unicodedata
 
 STATES = ("limited", "waiting", "error", "working", "done", "idle")
 PRIORITY = {"limited": 6, "waiting": 5, "error": 4, "working": 3, "done": 2, "idle": 1, "": 0}
@@ -190,9 +191,53 @@ _SAYS_NOTHING = frozenset({"working", "working…", "working..."})
 _CTRL_CHARS = {c: " " for c in list(range(0, 32)) + [127] + list(range(0x80, 0xA0))}
 
 
+def _cell(ch: str) -> int:
+    if unicodedata.combining(ch) or unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+def _cells(text: str) -> int:
+    """Terminal cells a line takes (wide characters two, combining marks none), without kitty's wcswidth: this module
+    also runs under system Python."""
+    return sum(_cell(ch) for ch in text)
+
+
 def _bounded(text: str) -> str:
     text = " ".join(text.translate(_CTRL_CHARS).split())
-    return text if len(text) <= ACTIVITY_MAX else text[:ACTIVITY_MAX - 1].rstrip() + "…"
+    if _cells(text) <= ACTIVITY_MAX:
+        return text
+    out, used = [], 0
+    for ch in text:
+        w = _cell(ch)
+        if used + w > ACTIVITY_MAX - 1:                        # one cell is the ellipsis's
+            break
+        out.append(ch)
+        used += w
+    return "".join(out).rstrip() + "…"
+
+
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_URL_CRED_RE = re.compile(r"://[^/\s:@]+:[^@\s]+@")
+
+
+def _secretish(text: str) -> bool:
+    import kittymux_journal as J
+    low = text.lower()
+    return any(w in low for w in J._SECRET_FLAG) or bool(J._SECRET_VALUE.search(text)) or bool(_URL_CRED_RE.search(text))
+
+
+def _redact(text: str) -> str:
+    """Words for the bar with no secret in them: text carrying a secret-looking word or value keeps only its first plain
+    word ("curl …"). Leading `NAME=value` assignments are skipped, and a word that looks secret itself is never kept."""
+    text = " ".join(text.split())
+    if not _secretish(text):
+        return text
+    words = text.split()
+    while words and _ENV_ASSIGN_RE.match(words[0]):
+        words.pop(0)
+    first = words[0] if words else ""
+    return f"{first} …" if first and not _secretish(first) else "…"
 
 
 def _busy_words(line: str) -> str:
@@ -209,11 +254,7 @@ def _busy_words(line: str) -> str:
 def _safe_call(name: str, args: str) -> str:
     """A tool call for the bar, with no secret in it: arguments carrying a secret-looking word or value keep only their
     first word ("Bash: curl …"). The bar is always on screen, for every tab."""
-    import kittymux_journal as J
-    args = " ".join(args.split())
-    low = args.lower()
-    if any(w in low for w in J._SECRET_FLAG) or J._SECRET_VALUE.search(args) or re.search(r"://[^/\s:@]+:[^@\s]+@", args):
-        args = (args.split() or [""])[0] + " …"
+    args = _redact(args)
     return f"{name.strip()}: {args}" if args.strip() else name.strip()
 
 
@@ -238,7 +279,7 @@ def activity(text: str, line: str = "") -> str:
             break
     words = _busy_words(raw[busy])
     if words or not _HINTS_RE.search(raw[busy]):
-        return _bounded(words)
+        return _bounded(_redact(words))
     for j in range(busy - 1, max(-1, busy - 4), -1):             # the busy line was a footer: the spinner sits just above
         m = _SPINNER_RE.match(raw[j])
         if m:
