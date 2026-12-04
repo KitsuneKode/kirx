@@ -189,6 +189,52 @@ class VerdictTests(ScanBase):
         with open(KS.scan_path(), encoding="utf-8") as f:
             self.assertNotIn("private-plans", f.read())
 
+    def test_the_row_redrawn_on_a_dropped_activity_reads_the_new_snapshot(self):
+        # CodeRabbit on #57: the bar reads verdicts from scan-<pid>.json (kittymux_agents.merge_scan), so scan_all and poke
+        # write it BEFORE they redraw; with motion off nothing else redraws the row, so it must be right on that redraw
+        import kittymux_agents
+        drawn = []
+
+        class TM:
+            os_window_id = 1
+
+            def update_tab_bar_data(self):            # what the bar's draw would read now
+                try:
+                    with open(KS.scan_path(), encoding="utf-8") as f:
+                        snapshot = json.load(f)
+                except OSError:
+                    snapshot = {}                      # not written yet
+                entry = kittymux_agents.merge_scan({}, snapshot).get("6") or {}
+                drawn.append(entry.get("activity"))
+
+            def mark_tab_bar_dirty(self):
+                pass
+
+        tm = TM()
+        tab = types.SimpleNamespace(tab_manager_ref=lambda: tm)
+        busy = "● Read(src/private-plans.md)\n  ⎿  Read 4 lines\n\n✻ Pondering… (2s · esc to interrupt)\n"
+        w = FakeWindow(6, "claude", busy)
+        w.tabref = lambda: tab
+        self.add(w)
+        with mock.patch.object(KS, "_motion_on", return_value=False):
+            with mock.patch.object(KS.time, "monotonic", return_value=1000.0):
+                KS.scan_all()
+            self.assertEqual(drawn[-1], "Read: src/private-plans.md")
+            with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}), \
+                    mock.patch.object(KS.time, "monotonic", return_value=1001.0):
+                KS.scan_all()                          # no forced flush: the tick's own write
+            self.assertIsNone(drawn[-1])
+            n = len(drawn)
+            with mock.patch.object(KS.time, "monotonic", return_value=1002.0):
+                KS.scan_all()
+            self.assertEqual(drawn[-1], "Read: src/private-plans.md")
+            with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}), \
+                    mock.patch.object(KS.time, "monotonic", return_value=1003.0):
+                n = len(drawn)
+                KS.poke(w)                             # a hook fired: the same order
+            self.assertGreater(len(drawn), n)
+            self.assertIsNone(drawn[-1])
+
     def test_a_waiting_verdict_has_no_activity(self):
         self.add(FakeWindow(2, "claude", PERMISSION))
         KS.scan_all()

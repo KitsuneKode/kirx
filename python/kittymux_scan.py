@@ -413,9 +413,9 @@ def scan_window(window, now: float) -> bool:
             doing = prev.get("activity", "") if prev.get("state") == "working" else ""
         if doing:
             _RT.verdicts[wid]["activity"] = doing
-    # a dropped activity (private mode switched on, or the screen says nothing more) is redrawn and rewritten on this tick,
-    # without restarting the state's clock; a new activity is not (the working row's spinner redraws it)
-    dropped = bool(prev.get("activity")) and "activity" not in _RT.verdicts[wid]
+    # a new or dropped activity (a new step, private mode switched on, the screen says nothing more) is rewritten and
+    # redrawn on this tick, motion or not, without restarting the state's clock
+    stepped = (prev.get("activity") or "") != (_RT.verdicts[wid].get("activity") or "")
     if reset_at is not None and (marker == "limited" or new == "limited"):
         _RT.verdicts[wid]["reset_at"] = int(reset_at)
     if new != old_state:
@@ -480,7 +480,7 @@ def scan_window(window, now: float) -> bool:
     if focused and unread and wid in unread:       # you are looking at it: whatever it reported is seen
         unread.discard(wid)
         _inbox().ack(state_dir(), time.time(), window=wid, pid=os.getpid())
-    return changed or dropped
+    return changed or stepped
 
 
 def _tab_manager(window):
@@ -809,12 +809,12 @@ def scan_all(timer_id=None) -> None:
             tm = boss.os_window_map.get(osw)
             if tm is not None:
                 bars[id(tm)] = tm
+        _flush(now, force=bool(bars), dirty=dirty)            # first: the bar reads its verdicts from this file (merge_scan)
         for tm in bars.values():
             try:
                 refresh_bar(tm)
             except Exception:
                 pass
-        _flush(now, force=bool(bars), dirty=dirty)
         _publish_agents(boss)
         _retire_gone(now)
         _sync_spinner()
@@ -877,10 +877,10 @@ def poke(window) -> None:
     try:
         now = time.monotonic()
         if scan_window(window, now):
+            _flush(now, force=True)                            # first: the bar reads its verdicts from this file (merge_scan)
             tm = _tab_manager(window)
             if tm is not None:
                 refresh_bar(tm)
-            _flush(now, force=True)
             _sync_spinner()
         from kitty.fast_data_types import get_boss
         boss = get_boss()
