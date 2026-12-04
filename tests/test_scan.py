@@ -168,6 +168,27 @@ class VerdictTests(ScanBase):
         with open(KS.scan_path(), encoding="utf-8") as f:
             self.assertNotIn("private-plans", f.read())
 
+    def test_private_mode_switched_on_mid_work_drops_the_activity_at_once(self):
+        # CodeRabbit on #57: dropping the activity is a change; the snapshot is rewritten and the row redrawn on that tick,
+        # not at the next heartbeat, and the state's clock keeps running
+        w = FakeWindow(5, "claude", "● Read(src/private-plans.md)\n  ⎿  Read 4 lines\n\n✻ Pondering… (2s · esc to interrupt)\n")
+        self.add(w)
+        with mock.patch.object(KS.time, "monotonic", return_value=1000.0):
+            KS.scan_all()
+        self.assertEqual(KS._RT.verdicts["5"].get("activity"), "Read: src/private-plans.md")
+        with open(KS.scan_path(), encoding="utf-8") as f:
+            self.assertIn("private-plans", f.read())
+        with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}), \
+                mock.patch.object(KS.time, "monotonic", return_value=1001.0):
+            self.assertTrue(KS.scan_window(w, 1001.0))          # the row is redrawn
+            KS._RT.verdicts["5"]["activity"] = "Read: src/private-plans.md"     # as before this tick
+            KS.scan_all()
+        v = KS._RT.verdicts["5"]
+        self.assertNotIn("activity", v)
+        self.assertEqual((v["state"], v["ts_state"]), ("working", 1000.0))
+        with open(KS.scan_path(), encoding="utf-8") as f:
+            self.assertNotIn("private-plans", f.read())
+
     def test_a_waiting_verdict_has_no_activity(self):
         self.add(FakeWindow(2, "claude", PERMISSION))
         KS.scan_all()

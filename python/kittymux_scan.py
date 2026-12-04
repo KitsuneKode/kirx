@@ -413,6 +413,9 @@ def scan_window(window, now: float) -> bool:
             doing = prev.get("activity", "") if prev.get("state") == "working" else ""
         if doing:
             _RT.verdicts[wid]["activity"] = doing
+    # a dropped activity (private mode switched on, or the screen says nothing more) is redrawn and rewritten on this tick,
+    # without restarting the state's clock; a new activity is not (the working row's spinner redraws it)
+    dropped = bool(prev.get("activity")) and "activity" not in _RT.verdicts[wid]
     if reset_at is not None and (marker == "limited" or new == "limited"):
         _RT.verdicts[wid]["reset_at"] = int(reset_at)
     if new != old_state:
@@ -477,7 +480,7 @@ def scan_window(window, now: float) -> bool:
     if focused and unread and wid in unread:       # you are looking at it: whatever it reported is seen
         unread.discard(wid)
         _inbox().ack(state_dir(), time.time(), window=wid, pid=os.getpid())
-    return changed
+    return changed or dropped
 
 
 def _tab_manager(window):

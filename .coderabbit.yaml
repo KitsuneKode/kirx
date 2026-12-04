@@ -44,7 +44,7 @@ reviews:
         - Anything on the main thread that can block (a subprocess without a timeout, a lock without a deadline, a file read of unbounded size) is a bug. Timers go through `kittymux_timers.add`, never straight to `add_timer`.
         - Anything keyed by something that keeps arriving (a window id, an error text, a path) must be bounded (`kittymux_bounded`) or pruned where windows close. `tests/test_bounded_state.py` lists every module-level container.
         - Long-lived state lives in `sys.modules["_kittymux_scan_rt"]` (or the barsize equivalent), never in plain module globals: a config reload re-executes the module.
-        - No credential or screen text may be logged, stored or shown (the inbox body is bounded and empty in private mode). Text from a program or a directory name is `clean`ed before it is drawn.
+        - No credential or screen text may be logged, stored or shown, with two bounded exceptions: the inbox event body (bounded, empty in private mode) and a verdict's one-line `reason` (≤ 100 characters) and `activity` (≤ 48 cells, credential-filtered, never read in private mode), which live in `scan-<pid>.json` (0600) so the bar can draw them (docs/agents/status-contract.md). Nothing else from a screen is kept, and nothing from one is ever logged. Text from a program or a directory name is `clean`ed before it is drawn.
         - A state needs positive evidence; silence is never "waiting". A new state or suppression rule must set a static `why` / outcome.
         - Pure modules (`kittymux_*` without kitty imports) must stay importable under system python.
     - path: "bin/kittymux"
