@@ -13,19 +13,19 @@ kittymux doctor
 
 **Cause.** The chord never reached kitty, or another binding replaced it.
 
-1. **The window manager took it.** Hyprland handles a global chord before kitty. `kittymux doctor` lists chords Hyprland binds that kittymux also uses. Check one yourself with `hyprctl binds -j`.
-2. **Another binding replaced it.** kitty uses the last definition of a chord, and kittymux's keys load after yours. Run `kittymux keys` to list every chord both define. See [Your own shortcuts](/docs/users/your-own-shortcuts).
+1. **The window manager took it.** Hyprland handles a global chord before kitty. `kittymux doctor` lists chords Hyprland binds that kirX also uses. Check one yourself with `hyprctl binds -j`.
+2. **Another binding replaced it.** kitty uses the last definition of a chord, and kirX's keys load after yours. Run `kittymux keys` to list every chord both define. See [Your own shortcuts](/docs/users/your-own-shortcuts).
 3. **It is not bound.** Press `ctrl+alt+/` and search for it. If it is missing, run `kittymux upgrade`.
 4. **tmux has focus.** Only the keys tmux really binds pass through to it; everything else stays kitty's.
 5. **The key ran but could not reach kitty.** A key has no terminal to print an error to, so the failure used to be invisible. `kittymux doctor` now lists the last commands that could not reach a kitty (they are also in `cli-errors.log` in the state directory). The usual cause is the setup in [Doctor warns about the remote control socket](#doctor-warns-about-the-remote-control-socket).
 
-**Fix.** Rebind the chord in the template, or put your own `map` below the kittymux `include` lines. See [Resolve a clash](/docs/users/your-own-shortcuts#resolve-a-clash).
+**Fix.** Rebind the chord in the template, or put your own `map` below the kirX `include` lines. See [Resolve a clash](/docs/users/your-own-shortcuts#resolve-a-clash).
 
-## kittymux is not found
+## kirx is not found
 
 **Cause.** `~/.local/bin` is not on your `PATH`.
 
-**Fix.** Add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile and open a new shell. Until then, run `~/kittymux/bin/kittymux`. The installer prints this when it is needed.
+**Fix.** Add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile and open a new shell. Until then, run `~/kittymux/bin/kirx`. `kirx` and `kittymux` are the same command; the installer links both. The installer prints this when it is needed.
 
 ## The bar looks old after an upgrade
 
@@ -33,22 +33,28 @@ kittymux doctor
 
 **Fix.** Run `git pull && kittymux upgrade`. It refreshes the links and reloads every running kitty twice. A new kitty window picks up the new bar at once. If `doctor` says a kitty was updated while it was running, save with `ctrl+alt+shift+s`, quit that kitty and start it again.
 
+## Doctor says your kitties load a branch, not main
+
+**Cause.** Running kitties load the code of the checkout `install.sh` linked, whatever it has checked out, at every reload. A feature branch left checked out there runs as your release and misses the fixes on `main`. Uncommitted edits there go live at the next reload.
+
+**Fix.** In your kirX checkout run `git switch main`, then `kittymux upgrade`. Make changes in a separate worktree (`git worktree add .worktrees/<name> -b <name> main`) so the checkout your kitties load stays on `main`.
+
 ## Logos are missing or show as boxes
 
 **Cause.** The bundled icon font loads only when kitty starts. A glyph added to the font reaches a running kitty only after a restart.
 
-**Fix.** Restart kitty once after the first install, and after an upgrade that adds a logo. Until then kittymux leaves the logo out instead of drawing a box. Your sessions come back through `ctrl+alt+shift+s`.
+**Fix.** Restart kitty once after the first install, and after an upgrade that adds a logo. Until then kirX leaves the logo out instead of drawing a box. Your sessions come back through `ctrl+alt+shift+s`.
 
 ## Notifications are doubled or missing
 
-**Doubled.** You removed the `filter_notification` line in `kittymux.conf`, or a program titles its own notification with an agent's name. Put the line back to have kittymux own agent notifications.
+**Doubled.** You removed the `filter_notification` line in `kittymux.conf`, or a program titles its own notification with an agent's name. Put the line back to have kirX own agent notifications.
 
 **Missing.** Check these in order:
 
 1. `kittymux notify status` says whether notifications are off, or muted and for how long.
 2. `kittymux snooze` may be active for that window. Run it inside the window with `--clear`.
 3. You were looking at the agent, so nothing fires. Focusing an agent clears its cues.
-4. The run was shorter than 15 seconds, or kittymux did not know how long it ran. Finished notifications need 15 seconds of known work.
+4. The run was shorter than 15 seconds, or kirX did not know how long it ran. Finished notifications need 15 seconds of known work.
 5. You hit the rate limit: one per window every 10 seconds and five in total.
 6. Your notification daemon is not running or has no icon support.
 
@@ -64,7 +70,7 @@ kittymux doctor
 
 **Cause.** Scripts written for `listen_on unix:/tmp/mykitty` look for `/tmp/mykitty-<pid>` and nowhere else. When the socket moves to `${XDG_RUNTIME_DIR}`, they find no kitty. Their keys then seem to do nothing, with no error to read, because a key-bound background script has nowhere to print one.
 
-**What kittymux does.** It keeps a link at `/tmp/mykitty-<pid>` that points to the real socket, so those scripts keep working. The link grants nothing: the socket sits in your private directory, and only you can open it. kittymux never replaces anything that is already at that path, and it removes the links of kitties that have exited. `kittymux doctor` says how many of your scripts depend on it.
+**What kirX does.** It keeps a link at `/tmp/mykitty-<pid>` that points to the real socket, so those scripts keep working. The link grants nothing: the socket sits in your private directory, and only you can open it. kirX never replaces anything that is already at that path, and it removes the links of kitties that have exited. `kittymux doctor` says how many of your scripts depend on it.
 
 **Fix if it is missing.** `kittymux features on socketlink`, then reload kitty (`kittymux upgrade`). For one kitty, right now: `ln -s "$XDG_RUNTIME_DIR/mykitty-<pid>" /tmp/mykitty-<pid>`.
 
@@ -72,7 +78,7 @@ kittymux doctor
 
 **Cause.** A bell in an unfocused window makes kitty request attention, and some compositors answer by focusing that window and switching workspace. Hyprland does this when `misc:focus_on_activate` is on.
 
-**Fix.** kittymux reads that option and turns the bell request off, so this should not happen. `kittymux doctor` reports it. On sway, KDE or GNOME, which kittymux does not inspect, set `window_alert_on_bell no` in your `kitty.conf`. To keep attention requests on anyway, `touch ~/.local/state/kittymux/attention-on`. See [A notification never takes your focus](/docs/users/notifications-and-inbox#a-notification-never-takes-your-focus).
+**Fix.** kirX reads that option and turns the bell request off, so this should not happen. `kittymux doctor` reports it. On sway, KDE or GNOME, which kirX does not inspect, set `window_alert_on_bell no` in your `kitty.conf`. To keep attention requests on anyway, `touch ~/.local/state/kittymux/attention-on`. See [A notification never takes your focus](/docs/users/notifications-and-inbox#a-notification-never-takes-your-focus).
 
 ## The pointer is a hand over the bar edge
 
@@ -89,7 +95,7 @@ kittymux doctor
 - Resize from the keyboard with `ctrl+alt+shift+[` and `ctrl+alt+shift+]`, or collapse to the rail with the `«` button.
 - If the arrow in a **split** tab looks wrong, such as the wrong shape, offset or missing, the picture comes from your cursor theme. Check that the theme has `sb_h_double_arrow` and the aliases `ew-resize` and `col-resize`.
 
-kittymux cannot change this from Python. The roadmap explains what would fix it in kitty: [The resize arrow on the bar edge of a single-pane tab](/docs/developer/roadmap#the-resize-arrow-on-the-bar-edge-of-a-single-pane-tab).
+kirX cannot change this from Python. The roadmap explains what would fix it in kitty: [The resize arrow on the bar edge of a single-pane tab](/docs/developer/roadmap#the-resize-arrow-on-the-bar-edge-of-a-single-pane-tab).
 
 ## Join does not place panes as expected
 
@@ -103,7 +109,7 @@ kittymux cannot change this from Python. The roadmap explains what would fix it 
 
 **Cause.** The recommended settings are `allow_remote_control socket-only` and `listen_on unix:${XDG_RUNTIME_DIR}/mykitty`. `doctor` warns when you use `allow_remote_control yes` or a socket in `/tmp`.
 
-**Why it matters.** With `yes`, a program in a terminal can control kitty with an escape sequence, such as an agent's tool output or a file you `cat`. A socket in the world-writable `/tmp` can be created ahead of you by another local user. kittymux only talks to sockets you own.
+**Why it matters.** With `yes`, a program in a terminal can control kitty with an escape sequence, such as an agent's tool output or a file you `cat`. A socket in the world-writable `/tmp` can be created ahead of you by another local user. kirX only talks to sockets you own.
 
 **Fix.** Use the recommended lines. See [Install and update](/docs/users/install-and-update#recommended-remote-control-settings).
 
@@ -115,7 +121,7 @@ kittymux cannot change this from Python. The roadmap explains what would fix it 
 
 ## Collect evidence
 
-When something is still wrong, these show what kittymux sees:
+When something is still wrong, these show what kirX sees:
 
 ```sh
 kittymux version

@@ -18,20 +18,20 @@ test('absolute URLs have no trailing slash except the root, and are empty withou
 })
 
 test('a page without a site URL claims no canonical address and no absolute image', () => {
-  const h = pageHead({ title: 'T — kittymux', description: 'd', path: '/x', base: '' })
+  const h = pageHead({ title: 'T — kirX', description: 'd', path: '/x', base: '' })
   expect(h.links).toEqual([])
   expect(JSON.stringify(h.meta)).not.toContain('og:image')
   expect(h.meta.find((m) => m.name === 'twitter:card')?.content).toBe('summary')
 })
 
 test('a page with a site URL says where it lives and what its preview looks like', () => {
-  const h = pageHead({ title: 'T — kittymux', description: 'd', path: '/docs/users/shortcuts/', base: 'https://a.test' })
+  const h = pageHead({ title: 'T — kirX', description: 'd', path: '/docs/users/shortcuts/', base: 'https://a.test' })
   expect(h.links).toEqual([{ rel: 'canonical', href: 'https://a.test/docs/users/shortcuts' }])
   const by = (k: string) => h.meta.find((m) => m.property === k || m.name === k)?.content
   expect(by('og:url')).toBe('https://a.test/docs/users/shortcuts')
   expect(by('og:image')).toBe('https://a.test/og.png')
   expect(by('twitter:card')).toBe('summary_large_image')
-  expect(by('og:title')).toBe('T — kittymux')
+  expect(by('og:title')).toBe('T — kirX')
 })
 
 test('structured data cannot close its own script element', () => {

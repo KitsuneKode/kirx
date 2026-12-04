@@ -1,4 +1,4 @@
-"""tabs.json — every tab of every running kitty, for a client drawn outside kitty (the kittymux client, kuwai's Agents tab).
+"""tabs.json — every tab of every running kitty, for a panel or client drawn outside kitty (the docked panel, kuwai's Agents tab).
 
 agents.json lists agents; a client that draws the tab strip also needs the tabs nobody's agent runs in, which tab is active, and how
 many panes each has. The scanner (one pass per kitty) calls `publish` with that kitty's OS windows. The file is shared like
@@ -17,6 +17,7 @@ import kittymux_agentsnap as snap
 import kittymux_git
 import kittymux_palette
 import kittymux_place
+import kittymux_target
 import kittymux_theme
 
 VERSION = 1
@@ -28,7 +29,8 @@ _AGENT = re.compile(r"[a-z][a-z0-9-]{0,30}")
 _CLASS = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _PALETTE = ("bg", "fg", "bar", "muted", "faint", "accent", "working", "waiting", "done", "alert")
 _TAB_FIELDS = ("tab_id", "index", "active", "title", "cwd", "project", "branch", "hue", "panes", "agent", "agent_window", "brand", "state", "since",
-               "progress", "question", "limit_reset", "muted", "needs_you", "action")
+               "progress", "question", "limit_reset", "muted", "needs_you", "action", "id", "kid", "members",
+               "rex_backed", "rex_sessions")
 
 
 def path_for(state_dir: str) -> str:
@@ -76,9 +78,34 @@ def _tab(kitty_pid: int, index: int, spec: dict, home: str, previous: dict, now:
     windows = [w for w in (spec.get("windows") or []) if isinstance(w, dict) and snap._wid(w.get("window_id")) is not None]
     if tid is None or not windows:
         return None
-    active = next((w for w in windows if w.get("active")), windows[0])
-    action = kittymux_palette.validate_action({"op": "jump", "pid": kitty_pid, "w": str(snap._wid(active.get("window_id")))})
-    if action is None:
+    members = []
+    for w in windows:
+        wid = snap._wid(w.get("window_id"))
+        if wid is None:
+            continue
+        kind = w.get("kind") if w.get("kind") in ("pane", "dock", "overlay") else "pane"
+        kid = str(w.get("kid") or "")
+        if not kittymux_target.KID.fullmatch(kid):
+            kid = ""
+        m_agent = str(w.get("agent") or "").strip().lower()
+        m_state = str(w.get("state") or "")
+        raw_t = w.get("title") or spec.get("title") or ""
+        full_t = snap._text(raw_t, 512)
+        m = {"window_id": wid, "active": bool(w.get("active")), "kind": kind, "kid": kid,
+             "title": snap._text(raw_t, 80),
+             "id": kittymux_target.address(kitty_pid, wid),
+             "agent": m_agent if _AGENT.fullmatch(m_agent) else "",
+             "state": m_state if m_state in LEAD else "", "muted": bool(w.get("muted"))}
+        if full_t != m["title"]:
+            m["full_title"] = full_t
+        members.append(m)
+    active_member = next((m for m in members if m["active"] and m["kind"] == "pane"), None)
+    if active_member is None:
+        active_member = next((m for m in members if m["kind"] == "pane"), None)
+    target_wid = active_member["window_id"] if active_member is not None else snap._wid(windows[0].get("window_id"))
+    active = next((w for w in windows if snap._wid(w.get("window_id")) == target_wid), windows[0])
+    action = kittymux_palette.validate_action({"op": "jump", "pid": kitty_pid, "w": str(target_wid)}) if active_member is not None else None
+    if active_member is not None and action is None:
         return None
     cwd_raw = str(active.get("cwd") or spec.get("cwd") or "")
     project = branch = ""
@@ -103,7 +130,7 @@ def _tab(kitty_pid: int, index: int, spec: dict, home: str, previous: dict, now:
         "project": project,
         "branch": branch,
         "hue": _hue(project, colors or {}),
-        "panes": len(windows),
+        "panes": sum(1 for m in members if m["kind"] == "pane"),
         "agent": agent,
         "agent_window": snap._wid(lead.get("window_id")) if lead else None,      # what `kittymux mute --pid P --window W` mutes
         "brand": kittymux_agents.brand_of(agent) if agent else "",
@@ -115,6 +142,14 @@ def _tab(kitty_pid: int, index: int, spec: dict, home: str, previous: dict, now:
         "muted": muted,
         "needs_you": state in kittymux_agents.NEEDS_YOU and not muted,
         "action": action,
+        "id": active_member["id"] if active_member else "",
+        "kid": active_member["kid"] if active_member else "",
+        "members": members,
+        "rex_backed": any(bool(w.get("rex_block")) for w in windows),
+        "rex_sessions": list(dict.fromkeys(
+            snap._text(w.get("rex_session") or "", 80) for w in windows
+            if w.get("rex_block") and snap._text(w.get("rex_session") or "", 80)
+        )),
     }
     old = previous.get(tid)
     since = old.get("since") if isinstance(old, dict) and old.get("state") == state else None

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python" / "collectors"))
-spec = importlib.util.spec_from_file_location("mux_usage_test", ROOT / "bin" / "mux-usage.py")
+spec = importlib.util.spec_from_file_location("mux_usage_test", ROOT / "python" / "kittymux_usagecollect.py")
 usage = importlib.util.module_from_spec(spec)
 with patch.dict(os.environ, KITTYMUX_HOME=str(ROOT)):
     spec.loader.exec_module(usage)
@@ -115,6 +115,9 @@ class UsageTests(unittest.TestCase):
             finally:
                 release.set()
                 self.assertTrue(finished.wait(1))
+                # The source returning is not the end of the worker: it still
+                # publishes its private coordination memo before queueing.
+                self.assertEqual(loader.q.get(timeout=1)[0], "live")
 
     def test_sync_cache_persists_empty_failed_live_attempts_and_safe_errors(self):
         mod = SimpleNamespace(__name__="claude", collect=lambda: {

@@ -2,19 +2,18 @@
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
 @import './tokens.css';
+@import './stage.css';
 
-/* Three faces, latin subset only (the site is English; anything else falls through to the system font), straight from @fontsource-variable:
-   Bricolage Grotesque for headings (a soft, slightly quirky grotesque that rhymes with the mascot), Geist for text and interface (built for small sizes),
-   JetBrains Mono for anything you type and for the wordmark (it is the face on the brand's own social card).
-   Headings use font-display: swap and a fallback cut to the same metrics; text and mono use `optional`, preloaded (see __root.tsx): they are used when they
-   arrive with the first paint and otherwise not on that view, so body text is never laid out twice. The next page view finds them cached. */
-@font-face { font-family: 'Bricolage Grotesque Variable'; font-style: normal; font-display: swap; font-weight: 200 800; src: url('../../node_modules/@fontsource-variable/bricolage-grotesque/files/bricolage-grotesque-latin-wght-normal.woff2') format('woff2-variations'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+/* Three self-hosted variable faces (latin subset only, zero external requests):
+   Space Grotesk for architectural display headings (geometric technical sharpness matching a GPU terminal),
+   Geist for body copy and interface chrome (razor-clean legibility at small sizes),
+   JetBrains Mono for terminal text, commands, keycaps and the wordmark.
+   Exact fallback metrics computed by `python3 tools/font_fallback.py` keep CLS at 0.000. */
+@font-face { font-family: 'Space Grotesk Variable'; font-style: normal; font-display: swap; font-weight: 300 700; src: url('../../node_modules/@fontsource-variable/space-grotesk/files/space-grotesk-latin-wght-normal.woff2') format('woff2-variations'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
 @font-face { font-family: 'Geist Variable'; font-style: normal; font-display: optional; font-weight: 100 900; src: url('../../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2-variations'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
 @font-face { font-family: 'JetBrains Mono Variable'; font-style: normal; font-display: optional; font-weight: 100 800; src: url('../../node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2') format('woff2-variations'); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
 
-/* Fallbacks shaped like the web fonts, so a swap does not move the text (layout shift). Numbers from `python3 tools/font_fallback.py FONT.woff2`
-   (average advance over English letter frequencies; the vertical overrides keep each line the same height). */
-@font-face { font-family: 'Bricolage Fallback'; src: local('Arial'), local('Liberation Sans'), local('Helvetica Neue'), local('Helvetica'); size-adjust: 112.71%; ascent-override: 82.51%; descent-override: 23.95%; line-gap-override: 0%; }
+@font-face { font-family: 'Space Grotesk Fallback'; src: local('Arial'), local('Liberation Sans'), local('Helvetica Neue'), local('Helvetica'); size-adjust: 111.33%; ascent-override: 88.38%; descent-override: 26.23%; line-gap-override: 0%; }
 @font-face { font-family: 'Geist Fallback'; src: local('Arial'), local('Liberation Sans'), local('Helvetica Neue'), local('Helvetica'); size-adjust: 105.83%; ascent-override: 94.96%; descent-override: 27.87%; line-gap-override: 0%; }
 @font-face { font-family: 'JetBrains Mono Fallback'; src: local('Liberation Mono'), local('Menlo'), local('Consolas'), local('Courier New'); size-adjust: 99.98%; ascent-override: 102.02%; descent-override: 30%; line-gap-override: 0%; }
 
@@ -22,7 +21,7 @@
 
 @theme inline {
   --font-sans: 'Geist Variable', 'Geist Fallback', ui-sans-serif, system-ui, sans-serif;
-  --font-display: 'Bricolage Grotesque Variable', 'Bricolage Fallback', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Space Grotesk Variable', 'Space Grotesk Fallback', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono Fallback', ui-monospace, SFMono-Regular, monospace;
   --color-page: var(--bg);
   --color-ink: var(--fg);
@@ -36,7 +35,7 @@
   --color-onbrand: var(--on-brand);
   --color-onbrand-soft: var(--on-brand-soft);
   --color-line: var(--line);
-  /* the names shadcn components use, pointed at the same tokens */
+  /* shadcn aliases pointed at the same tokens */
   --color-background: var(--bg);
   --color-foreground: var(--fg);
   --color-muted: var(--surface-hi);
@@ -56,8 +55,7 @@
   --color-popover-foreground: var(--fg);
 }
 
-/* Fumadocs' own variables, pointed at our tokens. Declared on :root AND .dark so the preset's own .dark values never win;
-   the sidebar override in the preset (.dark #nd-sidebar) is answered below. */
+/* Fumadocs tokens mapped directly to our palette */
 :root, .dark {
   --color-fd-background: var(--bg);
   --color-fd-foreground: var(--fg);
@@ -82,69 +80,57 @@
   --color-fd-muted-foreground: var(--muted);
 }
 
-html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; font-family: var(--font-sans); font-optical-sizing: auto; interpolate-size: allow-keywords; text-wrap: pretty; overflow-wrap: break-word; }
-input, textarea, select { font-size: max(16px, 1rem); }   /* below 16px iOS zooms the page when a field gets focus */
+html, body { overflow-x: clip; }
+html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; font-family: var(--font-sans); font-optical-sizing: auto; interpolate-size: allow-keywords; text-wrap: pretty; overflow-wrap: break-word; scrollbar-gutter: stable; }
+input, textarea, select { font-size: max(16px, 1rem); }
 button, a, [role='button'] { touch-action: manipulation; }
-body { font-size: 1.0625rem; line-height: 1.62; font-kerning: normal; }
+body { font-size: 1.03125rem; line-height: 1.6; font-kerning: normal; }
 
-/* The type scale. A role is one decision (size, leading, tracking, weight): components name the role, never the numbers.
-   Tracking is in em so it scales with the size; leading is unitless; headings balance their lines and text avoids a lone last word. */
+/* Semantic type scale — tight architectural display paired with calm Swiss body */
 h1, h2, h3, .t-display, .t-h2, .t-h3 { font-family: var(--font-display); text-wrap: balance; }
-.t-display { font-size: clamp(2.5rem, 1.55rem + 3.6vw, 4.25rem); line-height: 1.02; letter-spacing: -0.035em; font-weight: 740; }
-.t-h2 { font-size: clamp(1.875rem, 1.45rem + 1.7vw, 2.875rem); line-height: 1.08; letter-spacing: -0.028em; font-weight: 700; }
-.t-h3 { font-size: 1.375rem; line-height: 1.22; letter-spacing: -0.014em; font-weight: 650; }
-.t-lead { font-size: clamp(1.125rem, 1.05rem + 0.4vw, 1.3125rem); line-height: 1.5; text-wrap: pretty; }
-.t-body { font-size: 1.0625rem; line-height: 1.62; text-wrap: pretty; }
+.t-display { font-size: clamp(2.5rem, 1.65rem + 3.2vw, 4.35rem); line-height: 0.99; letter-spacing: -0.04em; font-weight: 680; overflow-wrap: break-word; min-width: 0; }
+.t-h2 { font-size: clamp(1.75rem, 1.35rem + 1.5vw, 2.75rem); line-height: 1.07; letter-spacing: -0.032em; font-weight: 660; overflow-wrap: break-word; min-width: 0; }
+.t-h3 { font-size: 1.25rem; line-height: 1.24; letter-spacing: -0.018em; font-weight: 620; }
+.t-lead { font-size: clamp(1.0625rem, 1rem + 0.35vw, 1.25rem); line-height: 1.52; text-wrap: pretty; }
+.t-body { font-size: 1rem; line-height: 1.62; text-wrap: pretty; }
 .t-small { font-size: 0.9375rem; line-height: 1.5; text-wrap: pretty; }
 .t-caption { font-size: 0.8125rem; line-height: 1.45; }
 .t-mono { font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.55; }
-.t-label { font-size: 0.8125rem; line-height: 1.3; letter-spacing: 0.05em; text-transform: uppercase; font-weight: 600; }
+
 ::selection { background: var(--brand); color: var(--on-brand); }
 :focus-visible { outline: max(2px, 0.08em) solid var(--fg); outline-offset: 0.2em; }
 [data-brand] :focus-visible { outline-color: var(--on-brand); }
 [data-brand] ::selection { background: var(--on-brand); color: var(--brand); }
-
-html {
-  scrollbar-gutter: stable;
-}
 
 html > body[data-scroll-locked] {
   margin-right: 0px !important;
   --removed-body-scroll-bar-size: 0px !important;
 }
 
-/* Reading typography: a 60-72 character measure, relaxed leading, pretty wrapping. */
-.prose :where(p, li) { text-wrap: pretty; line-height: 1.65; }
-.prose :where(h1, h2, h3) { font-family: var(--font-display); text-wrap: balance; letter-spacing: -0.022em; font-weight: 700; }
-.prose :where(h1) { letter-spacing: -0.032em; }
+/* Docs reading typography */
+.prose :where(p, li) { text-wrap: pretty; line-height: 1.66; }
+.prose :where(h1, h2, h3) { font-family: var(--font-display); text-wrap: balance; letter-spacing: -0.028em; font-weight: 660; }
+.prose :where(h1) { letter-spacing: -0.036em; }
 .prose :where(td, th) { font-variant-numeric: tabular-nums; }
-.prose :where(a):not([data-card]) { color: var(--link); text-decoration-line: underline; text-decoration-color: color-mix(in oklch, var(--link) 45%, transparent); text-underline-offset: 0.2em; text-decoration-thickness: from-font; }   /* a link reads as a link: the link colour (4.5:1 on every surface, checked in contrast.test), a softer underline that firms up on hover */
+.prose :where(a):not([data-card]) { color: var(--link); text-decoration-line: underline; text-decoration-color: color-mix(in oklch, var(--link) 45%, transparent); text-underline-offset: 0.2em; text-decoration-thickness: from-font; }
 @media (hover: hover) and (pointer: fine) {
   .prose :where(a):not([data-card]):hover { text-decoration-color: currentColor; text-decoration-thickness: 2px; }
 }
 .prose :where(a):not([data-card]):active { opacity: 0.8; }
-/* Code blocks stay dark in both themes (one frame, the figure): they sit well on cream and match the terminal screenshots. */
-figure.shiki { background: var(--code-bg); color: var(--code-fg); border-color: transparent; border-radius: 0.75rem; outline: 1px solid rgb(0 0 0 / 0.1); outline-offset: -1px; box-shadow: none; }
+
+figure.shiki { background: var(--code-bg); color: var(--code-fg); border-color: transparent; border-radius: 0.875rem; outline: 1px solid rgb(0 0 0 / 0.12); outline-offset: -1px; box-shadow: 0 12px 32px -18px rgb(0 0 0 / 0.35); }
 .dark figure.shiki { outline-color: rgb(255 255 255 / 0.1); }
 figure.shiki pre { background: transparent !important; }
-/* a code block's scroll box is a tab stop: on the dark figure the page's dark ring is 1:1, and its outset outline is clipped by the figure's overflow */
 figure.shiki { --color-fd-ring: var(--code-fg); }
 figure.shiki :focus-visible { outline-color: var(--code-fg); outline-offset: -2px; }
-.prose :where(code):not(pre code) { font-family: var(--font-mono); font-size: 0.875em; background: var(--surface-hi); padding: 0.1em 0.35em; border-radius: 0.35rem; }
+.prose :where(code):not(pre code) { font-family: var(--font-mono); font-size: 0.875em; background: var(--surface-hi); padding: 0.12em 0.38em; border-radius: 0.375rem; }
 .tabular { font-variant-numeric: tabular-nums; }
 
-/* Motion: one easing, a press scale of 0.96, a clip-path wipe on the primary action; all of it off under reduced motion. */
-/* Interaction, after the "good CSS" entries: hover only where hover exists, press feedback on everything pressable, motion only for people who allow it
-   (fades of colour stay outside the query: they are not motion), named properties, never ease-in. */
-/* Tactile surfaces (the tactile-design rules): a thing takes its fill, edge and drop from the surface beneath it (--ground, set per
-   surface below). Light: raised = the warm white + a 1px ring + a crisp 1px drop. Dark: raised = a step or two lighter than its
-   ground + one solid 0.5px outline + a tight black drop, so elevation never rests on the shadow alone. Fields are wells. */
+/* Tactile surfaces */
 .bg-card { --ground: var(--surface); }
-/* a card of rows (tables): ring, 1px drop, one short drop */
 .tactile { background: var(--card-fill); box-shadow: var(--shadow-card); }
-.tactile :where(tr) { transition: background-color 150ms var(--ease-out); }
+.tactile :where(tr) { transition: background-color var(--dur-micro) var(--ease-out); }
 .tactile tr { border-top-width: 0.5px; }
-/* a docs table: the prose styles give the table its own margin, frame and radius; inside a card that is a second border and a gap, so the card is the frame */
 .tactile > table { margin: 0; border: 0; border-radius: 0; }
 .tactile > table :where(th, td) { border-width: 0.5px; }
 .tactile > table :where(tr > :first-child) { border-inline-start-width: 0; }
@@ -154,38 +140,96 @@ figure.shiki :focus-visible { outline-color: var(--code-fg); outline-offset: -2p
 @media (hover: hover) and (pointer: fine) {
   .tactile :where(tbody tr:hover) { background: var(--card-hover); }
 }
-/* a secondary control or a key chip: raised one step, no border */
-.raised { background: var(--raised); box-shadow: var(--shadow-button); border-color: transparent; transition: background-color 150ms var(--ease-out); }
+
+.raised { background: var(--raised); box-shadow: var(--shadow-button); border-color: transparent; transition: background-color var(--dur-micro) var(--ease-out), box-shadow var(--dur-micro) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) {
   :where(a, button).raised:hover { background: var(--raised-hover); }
 }
-/* a field (or a button that opens one): a well, no border; focus deepens it, the focus outline still marks the keyboard */
-.well { background: var(--surface-hi); border-color: transparent; transition: background-color 150ms var(--ease-out); }
+
+.well { background: var(--surface-hi); border-color: transparent; transition: background-color var(--dur-micro) var(--ease-out); }
 @media (hover: hover) and (pointer: fine) {
   .well:hover { background: var(--well-deep); }
 }
 .well:focus-visible { background: var(--well-deep); }
-[data-cta] { position: relative; isolation: isolate; overflow: clip; background: var(--on-brand); color: var(--brand); }
-[data-cta]::before { content: ''; position: absolute; inset: 0; z-index: -1; background: var(--fg); clip-path: inset(0 100% 0 0); }
+
+/* Physical 3D keycap for shortcuts */
+.kbd-cap {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.3;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  padding: 0.25rem 0.55rem;
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.85),
+    0 0 0 1px color-mix(in oklch, var(--fg) 13%, transparent),
+    0 2px 0 0 color-mix(in oklch, var(--fg) 14%, transparent),
+    0 3px 5px -2px color-mix(in oklch, var(--fg) 18%, transparent);
+}
+.dark .kbd-cap {
+  background: var(--surface-hi);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    0 0 0 1px rgb(255 255 255 / 0.12),
+    0 2px 0 0 rgb(0 0 0 / 0.65),
+    0 4px 8px -2px rgb(0 0 0 / 0.6);
+}
+
+/* Primary CTA clip-path wipe (Emil Kowalski pattern) */
+[data-cta] {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  background: var(--on-brand);
+  color: var(--stage-bg);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.4) inset, 0 12px 30px -12px rgb(0 0 0 / 0.65);
+}
+[data-cta]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--pink);
+  clip-path: inset(0 100% 0 0);
+}
 @media (hover: hover) and (pointer: fine) {
-  [data-cta]:hover { color: var(--bg); }
+  [data-cta]:hover { color: var(--on-pink); }
   [data-cta]:hover::before { clip-path: inset(0); }
 }
-@keyframes rise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: no-preference) {
-  [data-press] { transition: transform 150ms var(--ease-out), background-color 150ms var(--ease-out), color 150ms var(--ease-out), border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out); }
-  [data-press]:active { transform: scale(0.97); }
-  [data-cta]::before { transition: clip-path 220ms var(--ease-out); }
-  [data-rise] { animation: rise 600ms var(--ease-out) both; }
 
-  /* the FAQ: <details> opens and closes with its height (Chrome today; elsewhere it simply opens) */
+/* Choreographed hero entrance & snappy blur-masked view swap */
+@keyframes rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes view-swap {
+  from { opacity: 0; filter: blur(2px); transform: translateY(4px); }
+  to { opacity: 1; filter: blur(0); transform: none; }
+}
+@keyframes pop-in {
+  from { opacity: 0; transform: scale(0.95); filter: blur(2px); }
+  to { opacity: 1; transform: scale(1); filter: blur(0); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-press] {
+    transition: transform var(--dur-micro) var(--ease-out), background-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out), box-shadow var(--dur-micro) var(--ease-out);
+  }
+  [data-press]:active { transform: scale(0.97); }
+  [data-cta]::before { transition: clip-path var(--dur-short) var(--ease-out); }
+  [data-rise] { animation: rise 540ms var(--ease-out) both; }
+  .view-swap { animation: view-swap 200ms var(--ease-out) both; }
+  .pop-in { animation: pop-in 190ms var(--ease-out) both; }
+
   details::details-content { block-size: 0; overflow: clip; transition: block-size 240ms var(--ease-out), content-visibility 240ms allow-discrete; }
   details[open]::details-content { block-size: auto; }
 }
 @media (forced-colors: active) { [data-cta], [data-press] { border: 1px solid CanvasText; } }
 
-
-/* the loading bar (src/components/nav-progress.tsx): a fixed strip, so it moves nothing; reduced motion gets a still bar */
+/* Navigation progress bar */
 .nav-progress {
   position: fixed;
   inset-inline: 0;
@@ -198,11 +242,21 @@ figure.shiki :focus-visible { outline-color: var(--code-fg); outline-offset: -2p
   pointer-events: none;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .nav-progress {
-    animation: nav-progress 1.4s var(--ease-out) forwards;
-  }
+  .nav-progress { animation: nav-progress 1.4s var(--ease-out) forwards; }
 }
 @keyframes nav-progress {
   from { transform: scaleX(0.06); }
   to { transform: scaleX(0.92); }
+}
+
+/* Docs chrome aligned to kirX's pixel-panel language */
+#nd-sidebar a[data-active='true'] {
+  background: color-mix(in oklch, var(--pink) 10%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--pink) 42%, transparent);
+  color: var(--link);
+}
+#nd-page h1 {
+  font-family: var(--font-display);
+  letter-spacing: -0.036em;
+  font-weight: 680;
 }

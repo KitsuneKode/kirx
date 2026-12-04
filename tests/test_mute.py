@@ -1,4 +1,5 @@
 """Mute an agent (Rex adoption): no notifications, no needs-you chip, still listed with a quiet bell-slash; every event still reaches the inbox."""
+import kmx_tmp  # noqa: F401  (temp dirs made here are removed at exit)
 import os
 import stat
 import sys

@@ -71,7 +71,7 @@ _LABELS = {
     "tab-edge-toggle": "tab bar edge",
     "font-toggle": "font size toggle",
     "snap": "screenshot → ~/Pictures",
-    "mux-usage": "agent usage HUD",
+    "kittymux_usagecollect": "usage collection (background)",
     "mux-agents": "agent picker",
     "mux-send": "send prompt to agent pane",
     "mux-jump": "cycle agent panes",
@@ -130,6 +130,8 @@ def _humanize(rest: str) -> str:
     action = parts[0] if parts else ""
     if "mux-newtab" in rest and "--home" in rest:
         return "new tab in your home directory"
+    if "modal-kit.py" in rest and parts[-1:] == ["usage"]:
+        return "agent usage HUD"
     for stem, label in _LABELS.items():
         if stem in rest:
             tail = parts[-1] if parts else ""

@@ -34,13 +34,13 @@ export function StatusPage({ kind, path, detail, primary }: Props) {
   const missing = kind === '404';
   return (
     <main id="main" className="flex-1">
-      <title>{missing ? 'Page not found | kittymux' : 'Something went wrong | kittymux'}</title>
+      <title>{missing ? 'Page not found | kirX' : 'Something went wrong | kirX'}</title>
       <meta name="robots" content="noindex" />
       <section data-brand="" aria-labelledby="status-title" className="relative overflow-clip bg-brand text-onbrand">
         <div className="mx-auto flex w-full max-w-[1100px] flex-col px-5 pt-14 md:px-8 md:pt-20 lg:pt-24">
           <p className="t-mono w-fit max-w-full rounded-lg bg-[var(--code-bg)] px-3.5 py-2.5 text-sm text-[var(--code-fg)] [overflow-wrap:anywhere]">
             <span className="text-pink" aria-hidden="true">$ </span>
-            {missing ? <>kittymux open <span>{showPath(path)}</span></> : <>kittymux render <span>{showPath(path)}</span></>}
+            {missing ? <>kirx open <span>{showPath(path)}</span></> : <>kirx render <span>{showPath(path)}</span></>}
             <br />
             <span className="text-pink" aria-hidden="true">✗ </span>
             {missing ? 'no such pane' : 'the pane crashed'}

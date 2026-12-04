@@ -1,0 +1,41 @@
+#language slang 2026
+// kittymux panefocus: Rex's "highlight active pane edges". In a tab with splits, the pane you are in gets a rounded outline in
+// the highlight colour (HL_R/G/B, written by the geninclude from your active_border_color) and its corners are rounded off to
+// the gap, so it reads as a card among the others. With one pane showing nothing changes (the terminal card frames it).
+// kitty's own square border on that pane is turned off in card mode (active_border_color none).
+import kitty_custom_shader_types;
+
+static const float HL_R = 0.38;
+static const float HL_G = 0.58;
+static const float HL_B = 1.0;
+static const float LINE = 1.5;       // device px
+static const float R = 10.0;         // device px: the outline's corner radius (Rex's pane radius)
+static const float SLACK = 3.0;
+
+float3 enc(float3 c) { return pow(max(c, float3(0.0)), float3(1.0 / 2.2)); }
+float3 dec(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
+
+public float4
+fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
+    float4 a = d.central_area;
+    if (any(t.pos < a.xy) || any(t.pos > a.xy + a.zw)) return color;
+    float4 g = d.active_window_geometry;
+    if (g.z <= 0.0 || g.w <= 0.0) return color;
+    float2 px = 1.0 / float2(d.viewport_size_pixels);
+    float2 lo = (g.xy - d.active_window_padding.xy) / px;
+    float2 hi = (g.xy + g.zw + d.active_window_padding.zw) / px;
+    float2 alo = a.xy / px, ahi = (a.xy + a.zw) / px;
+    bool split = lo.x - alo.x > SLACK || lo.y - alo.y > SLACK || ahi.x - hi.x > SLACK || ahi.y - hi.y > SLACK;
+    if (!split) return color;                                       // one pane: the card is the frame
+    float2 p = t.pos / px;
+    if (any(p < lo - 1.0) || any(p > hi + 1.0)) return color;
+    float2 c = clamp(p, lo + R, hi - R);
+    float dist = length(p - c) - R;                                 // < 0 inside the rounded pane
+    float3 bg = enc(d.background.rgb);
+    float3 e = enc(color.rgb);
+    float out_ = smoothstep(-0.6, 0.6, dist);
+    e = lerp(e, bg, out_);                                          // round the pane's corners off into the gap
+    float ring = 1.0 - smoothstep(LINE * 0.5 - 0.6, LINE * 0.5 + 0.6, abs(dist + LINE * 0.5));
+    e = lerp(e, float3(HL_R, HL_G, HL_B), ring);
+    return float4(dec(clamp(e, 0.0, 1.0)), color.a);
+}

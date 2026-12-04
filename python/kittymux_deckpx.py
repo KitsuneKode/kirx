@@ -13,6 +13,7 @@
 #     only draws them), and state changes cross-fade (`crossfade`) for about 150 ms;
 #   * near-black glass, 1 px hairlines, depth from lighter surfaces and no shadows or gradients.
 
+import functools
 import math
 import os
 from collections import OrderedDict
@@ -30,6 +31,43 @@ import kittymux_place  # noqa: E402   (program text is cleaned before it is draw
 import kittymux_theme as th  # noqa: E402
 
 ICONS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icons")
+
+INK_GROW_MAX = 1.5       # a mark drawn small inside its own box (goose fills 70 %) grows to fill it, at most this much
+WIDE_REACH = 1.15        # a very wide mark (Go: 100 % x 38 %) may run this far past the box's width, so it is not a sliver
+
+
+@functools.lru_cache(maxsize=128)
+def ink_box(path: str, mtime: float = 0.0) -> tuple[float, float, float, float]:
+    """(x0, y0, x1, y1): where a mark's visible ink sits in its own square, as fractions of it. Measured once per file
+    (`mtime` keys a changed file), so every mark is sized by what you see, not by the padding its author left around it."""
+    n = 96
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, n, n)
+    vp = Rsvg.Rectangle()
+    vp.x, vp.y, vp.width, vp.height = 0, 0, n, n
+    Rsvg.Handle.new_from_file(path).render_document(cairo.Context(surf), vp)
+    surf.flush()
+    data, stride = surf.get_data(), surf.get_stride()
+    xs, ys = [], []
+    for y in range(n):
+        row = data[y * stride:y * stride + n * 4]
+        hit = [x for x in range(n) if row[x * 4 + 3] > 24]
+        if hit:
+            xs += (hit[0], hit[-1])
+            ys.append(y)
+    if not xs:
+        return 0.0, 0.0, 1.0, 1.0
+    return min(xs) / n, min(ys) / n, (max(xs) + 1) / n, (max(ys) + 1) / n
+
+
+def ink_fit(box: tuple[float, float, float, float]) -> tuple[float, float, float]:
+    """(scale, cx, cy) for a mark whose ink is `box`: the scale that makes its longer side fill the square (never smaller, at
+    most INK_GROW_MAX; a very wide mark reaches WIDE_REACH across), and the ink's centre, which is put on the square's centre."""
+    x0, y0, x1, y1 = box
+    w, h = max(1e-3, x1 - x0), max(1e-3, y1 - y0)
+    k = 1.0 / max(w, h)
+    if w >= 1.6 * h:
+        k = max(k, WIDE_REACH / w)
+    return max(1.0, min(INK_GROW_MAX, k)), (x0 + x1) / 2, (y0 + y1) / 2
 
 UI_FONT = "Inter, SF Pro Text, Cantarell, sans-serif"
 DISPLAY_FONT = "Inter, SF Pro Display, Cantarell, sans-serif"
@@ -83,6 +121,7 @@ class Agent:
     meta: str = ""           # quiet facts after the state word: "#123", ":3000"
     panes: int = 1
     muted: bool = False      # `kittymux mute`: a bell-slash, the state word quiet, never "needs you"
+    rex_session: str = ""    # non-empty for Persistent (Rex) workspace rows (row == -1)
 
 
 @dataclass
@@ -286,10 +325,20 @@ class Painter:
         if not os.path.exists(path):
             return False
         s, cr = self.s, self.cr
-        handle = self.resources.get(self.resources.icons, path, lambda: Rsvg.Handle.new_from_file(path))
+        try:
+            st = os.stat(path)
+            ver = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            ver = (0, 0)
+        handle = self.resources.get(self.resources.icons, (path, ver), lambda: Rsvg.Handle.new_from_file(path))
+        try:
+            k, cx, cy = ink_fit(ink_box(path, ver))
+        except Exception:
+            k, cx, cy = 1.0, 0.5, 0.5
+        full = size * k
         cr.push_group()
         vp = Rsvg.Rectangle()
-        vp.x, vp.y, vp.width, vp.height = x * s, y * s, size * s, size * s
+        vp.x, vp.y, vp.width, vp.height = (x + size / 2 - cx * full) * s, (y + size / 2 - cy * full) * s, full * s, full * s
         handle.render_document(cr, vp)
         mask = cr.pop_group()
         cr.set_source_rgba(*rgb(color, alpha))

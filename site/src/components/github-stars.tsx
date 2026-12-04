@@ -24,14 +24,14 @@ const TONES = {
  */
 export function GitHubStars({ repo, stargazersCount, tone = "page", className, locales = "en-US" }: GitHubStarsProps) {
   const known = stargazersCount !== null
-  const full = known ? `${new Intl.NumberFormat(locales).format(stargazersCount)} ${stargazersCount === 1 ? "star" : "stars"} on GitHub${stargazersCount === 0 ? ": be the first" : ""}` : "Star kittymux on GitHub"
+  const full = known ? `${new Intl.NumberFormat(locales).format(stargazersCount)} ${stargazersCount === 1 ? "star" : "stars"} on GitHub${stargazersCount === 0 ? ": be the first" : ""}` : "Star kirX on GitHub"
   return (
     <a
       href={`https://github.com/${repo}`}
       target="_blank"
       rel="noopener"
       title={full}
-      aria-label={known ? `Star kittymux on GitHub (${stargazersCount} ${stargazersCount === 1 ? "star" : "stars"})` : "Star kittymux on GitHub"}
+      aria-label={known ? `Star kirX on GitHub (${stargazersCount} ${stargazersCount === 1 ? "star" : "stars"})` : "Star kirX on GitHub"}
       data-press=""
       className={cn("inline-flex min-h-11 items-stretch overflow-clip rounded-full border text-sm font-semibold sm:min-h-10", TONES[tone], className)}
     >

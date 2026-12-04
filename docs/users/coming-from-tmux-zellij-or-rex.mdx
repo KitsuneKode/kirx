@@ -1,0 +1,121 @@
+---
+title: Coming from tmux, zellij or Rex
+description: "What maps to what when you move to kirX: prefix keys and chords, sessions, windows and panes, detach and attach, copy mode, and what does not persist yet."
+---
+
+kirX (formerly kittymux) is a multiplexer that lives inside [kitty](https://sw.kovidgoyal.net/kitty/) instead of between you and it. kitty draws the panes; kirX adds the agent-aware sidebar, the command palette, sessions with names and the keys that move things around. This page maps what your hands already know to where it lives now, and says plainly what does not carry over.
+
+<Callout type="info" title="Try it before you change anything">
+  `tools/try-trial.sh` in a clone opens kirX in a kitty of its own, with its own config and state. Your kitty config is never touched, and the trial folder is removed when you close it.
+</Callout>
+
+## The one difference that matters
+
+tmux, zellij and Rex each run a server that owns your shells. Close the terminal and the shells keep running; attach again and they are still there.
+
+kirX has no server. kitty owns the shells, so they live as long as that kitty does. What kirX gives you instead:
+
+- **Parking.** Switching sessions hides the old one; its tabs and processes keep running in the same kitty.
+- **Saving.** A saved session brings back its tabs, splits, folders and each agent's conversation (the agent asks before it resumes). The processes themselves start fresh.
+- **Autosave.** Each kitty is checkpointed when its windows change, so a crash costs you minutes, not a layout.
+
+If you need shells that outlive the terminal, keep tmux inside a kirX tab for that work. kirX passes tmux's own keys through while tmux has focus.
+
+## Prefix keys and chords
+
+tmux and zellij put a prefix or a mode in front of most actions. kirX uses direct chords, mostly `ctrl+alt+` plus a letter, so one press does one thing. If you miss the prefix, turn on leader mode: tap `ctrl+space`, then one key, as in tmux.
+
+```sh
+~/kittymux/install.sh --leader            # leader mode on ctrl+space
+~/kittymux/install.sh --leader=ctrl+a     # or on tmux's ctrl+a, if your hands expect it
+```
+
+With leader mode on, `ctrl+space` then `?` shows every leader key. The full list of chords is on [Shortcuts](/docs/users/shortcuts#leader-mode).
+
+## From tmux
+
+| tmux                               | kirX chord                          | kirX leader key |
+| ---------------------------------- | ----------------------------------- | --------------- |
+| `prefix c` new window              | `ctrl+alt+t` new tab                | `c`             |
+| `prefix %` split right             | `ctrl+shift+enter`                  | `\`             |
+| `prefix "` split below             | `ctrl+alt+enter`                    | `-`             |
+| `prefix` arrows, select pane       | `ctrl+alt+h` `j` `k` `l`            | `h` `j` `k` `l` |
+| `prefix z` zoom                    | `ctrl+alt+z`                        | `z`             |
+| `prefix q` display-panes           | `ctrl+alt+e`, then the pane's digit | none            |
+| `prefix n` / `p` next, previous    | `shift+→` / `shift+←`               | `n` / `p`       |
+| `prefix 1`..`9` window by number   | `alt+1`..`9`                        | `1`..`9`        |
+| `prefix ,` rename window           | kitty's own rename                  | `r`             |
+| `prefix x` kill pane               | `ctrl+alt+q` (asks if busy)         | `x`             |
+| `prefix !` break pane              | `ctrl+alt+d`                        | `d`             |
+| `join-pane`                        | `ctrl+alt+shift+j`                  | none            |
+| `prefix space` next layout         | `ctrl+alt+space`                    | `space`         |
+| `prefix s` choose a session        | `ctrl+shift+space` (Kitty Home)     | `s`             |
+| `prefix (` / `)` previous, next session | `ctrl+alt+,` / `ctrl+alt+.`    | none            |
+| `prefix ?` list keys               | `ctrl+alt+/`                        | `?`             |
+
+The names change a little: a tmux **window** is a kirX **tab**, and a tmux **pane** is a **pane**. A tmux session is a kirX **session**.
+
+## From zellij
+
+zellij's modes become chords: there is no pane mode or tab mode to enter and leave.
+
+| zellij                            | kirX                                                                 |
+| --------------------------------- | -------------------------------------------------------------------- |
+| Pane mode, new pane               | `ctrl+shift+enter` or `ctrl+alt+enter`                                |
+| Pane mode, move focus             | `ctrl+alt+h` `j` `k` `l`                                              |
+| Resize mode                       | `alt+shift+h` `j` `k` `l`, about three columns a press                 |
+| Tab mode                          | `ctrl+alt+t`, `shift+←` and `shift+→`, `alt+1`..`9`                    |
+| Session manager                   | `ctrl+shift+space`, or the Sessions group in the command palette      |
+| Scroll and search mode            | `ctrl+shift+h`, the scrollback in a pager where `/` searches           |
+| Layouts in KDL                    | session templates: `kirx sessions new api --template duo`             |
+| Floating panes                    | none yet                                                             |
+| Session resurrection              | `kirx sessions restore`, autosave, and resume prompts for agents       |
+
+## From Rex
+
+Rex is the terminal kirX takes its cues from. On Linux, Rex ships the server only, with no app to look at it. kirX is the Linux side of that idea, built on kitty.
+
+| Rex                                 | kirX                                                                                  |
+| ----------------------------------- | ------------------------------------------------------------------------------------- |
+| Command palette                     | `ctrl+alt+shift+space`: what needs you, every tab, sessions, a new agent, actions     |
+| Sessions with generated names       | `kirx sessions start`, or New session in the palette: `quiet-harbor`, `amber-ridge`   |
+| Agent status in tab headers         | the sidebar, the pane title bars, the deck and the docked panel all show one state    |
+| Rounded pane highlight and headers  | `kirx settings preset rex`: the pixel sidebar, the card beside it, split focus        |
+| Server-owned sessions               | not yet: kitty owns the processes (see the first section)                             |
+| Floating panes                      | not yet                                                                               |
+| Remote hosts                        | not yet: run ssh or tmux in a tab                                                     |
+
+`kirx settings preset rex` turns on the look in the screenshots in one command. Split focus needs the `shader-slang` package; without it the rest of the preset still applies.
+
+## Detach and attach
+
+There is no detach. Instead:
+
+| You want to                                     | Do this                                                                 |
+| ----------------------------------------------- | ----------------------------------------------------------------------- |
+| Put a project away and keep it running          | Switch session with `ctrl+alt+,` or `ctrl+alt+.`: it parks, still alive |
+| Close kitty and come back to the same layout    | `kirx sessions save work`, later `kirx sessions restore work`           |
+| Recover after a crash or a reboot               | `kirx sessions restore last`, or `kirx sessions recover`                |
+| Keep a shell running with no terminal at all    | tmux, inside a kirX tab                                                 |
+
+Restored agents show a prompt first and resume only when you press a key. [Sessions and restore](/docs/users/sessions-and-restore#what-does-not-come-back) lists what comes back and what does not.
+
+## Copy mode
+
+kitty has no tmux-style copy mode, and kirX does not add one. What you use instead:
+
+- Select with the mouse, then `ctrl+shift+c` copies. On Linux the selection is also ready for a middle-click paste.
+- `ctrl+shift+h` opens the whole scrollback in a pager. `/` searches, and you can copy from there.
+- `ctrl+alt+[` and `ctrl+alt+]` jump between shell prompts.
+- `ctrl+shift+g` shows the last command's output on its own.
+- `ctrl+alt+PgUp` and `ctrl+alt+PgDn` scroll a page.
+
+## What does not carry over yet
+
+- **Persistence without a terminal.** Close kitty and its processes end. Saved sessions bring back the layout and the conversations, not running programs.
+- **Floating panes.** Panes tile; there is no pane that floats over the others.
+- **Remote hosts.** kirX works on the machine in front of you. For a remote box, run ssh or tmux in a tab.
+- **Typing into several panes at once.** tmux's synchronize-panes has no equivalent. `kirx fanout` starts one task in several worktrees, which covers the agent case.
+- **macOS and Windows.** Agent detection reads `/proc`, so kirX is for Linux. See [Platforms](/docs/users/platforms).
+
+The [roadmap](/docs/developer/roadmap) says which of these are being worked on.

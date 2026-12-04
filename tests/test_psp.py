@@ -107,9 +107,11 @@ class ViewTests(unittest.TestCase):
                          ("limited", "usage limit reached"))
         self.assertNotIn("why", view)
 
-    def test_working_clears_a_stale_prompt(self):
+    def test_a_prompt_on_screen_outranks_a_working_report(self):
         view = {}
-        self.assertEqual(P.apply_to_view({"state": "working", "t": 3}, view, "waiting", "old"), ("", "old"))
+        # a report that missed a prompt, or one left over, must never hide it; a quiet screen takes the report as its busy marker
+        self.assertEqual(P.apply_to_view({"state": "working", "t": 3}, view, "waiting", "old"), ("waiting", "old"))
+        self.assertEqual(P.apply_to_view({"state": "working", "t": 3}, {}, "", ""), ("working", ""))
         self.assertEqual(view["status"], "working")
 
     def test_done_feeds_the_agent_done_path(self):
@@ -162,6 +164,189 @@ class BoundaryTests(unittest.TestCase):
         self.assertFalse(b.feed(euro[1:2]))                          # a continuation byte alone used to look complete
         self.assertTrue(b.feed(euro[2:]))
         self.assertTrue(b.feed(b"ok"))
+
+
+
+class _Status:
+    def __init__(self, records):
+        self.records = records
+
+    def as_list(self):
+        return list(self.records)
+
+
+class _Window:
+    def __init__(self, wid, records):
+        self.id = wid
+        self.program_status = _Status(records)
+
+
+class NativeTests(unittest.TestCase):
+    """kitty 0.50 keeps the records itself (window.program_status.as_list()); read_native summarises them."""
+
+    def setUp(self):
+        P._SEEN.clear()
+
+    def test_most_urgent_record_speaks(self):
+        w = _Window(7, [
+            {"id": "", "state": "working", "kind": None, "progress": 40, "app": "claude", "title": "", "msg": ""},
+            {"id": "sub", "state": "blocked", "kind": "permission", "progress": None, "app": "claude",
+             "title": "", "msg": "Allow rm?"},
+        ])
+        rec = P.read_native(w, 100.0)
+        self.assertEqual((rec["state"], rec["kind"], rec["msg"]), ("blocked", "permission", "Allow rm?"))
+
+    def test_time_is_when_the_state_was_first_seen(self):
+        w = _Window(7, [{"id": "", "state": "working", "kind": None, "progress": None, "app": "", "title": "", "msg": ""}])
+        self.assertEqual(P.read_native(w, 100.0)["t"], 100.0)
+        self.assertEqual(P.read_native(w, 160.0)["t"], 100.0)              # still working: unchanged
+        w.program_status.records[0]["state"] = "done"
+        self.assertEqual(P.read_native(w, 200.0)["t"], 200.0)              # a new state: its own time
+
+    def test_nothing_reported_or_old_kitty(self):
+        self.assertIsNone(P.read_native(_Window(7, []), 1.0))
+        self.assertIsNone(P.read_native(object(), 1.0))                    # kitty 0.49: no program_status
+
+    def test_feeds_the_scanner_like_the_relay(self):
+        w = _Window(3, [{"id": "", "state": "blocked", "kind": "question", "progress": None, "app": "pi",
+                         "title": "", "msg": ""}])
+        view = {}
+        marker, line = P.apply_to_view(P.read_native(w, 5.0), view, "", "")
+        self.assertEqual((marker, line), ("waiting", "Has a question"))
+
+
+def _rec(rid, state, msg=""):
+    return {"id": rid, "state": state, "kind": "permission" if state == "blocked" else None, "progress": None, "app": "claude",
+            "title": "", "msg": msg}
+
+
+class NativeReviewTests(unittest.TestCase):
+    """CodeRabbit on #47: what kitty's records say must hold for as long as kitty holds them, survive a reload, forget a record
+    that went away, and keep kitty's own order when two records were first seen together."""
+
+    def setUp(self):
+        P._SEEN.clear()
+
+    def test_a_working_record_keeps_a_quiet_screen_working_past_the_hook_grace(self):
+        import kittymux_state as S
+        w = _Window(4, [_rec("", "working")])
+        view = {}
+        P.apply_to_view(P.read_native(w, 100.0), view, "", "")
+        view = {}
+        marker, _line = P.apply_to_view(P.read_native(w, 105.0), view, "", "")      # first seen at 100: 5 s later, still held
+        self.assertEqual(S.resolve(view, "claude", marker, 105.0, False), "working")
+        self.assertIn("OSC 7501", view.get("why", ""))
+
+    def test_blocked_reaches_the_resolver_for_an_agent_whose_screen_is_not_read(self):
+        import kittymux_state as S
+        self.assertNotIn("pi", S.SCREEN_AGENTS)
+        w = _Window(5, [_rec("", "blocked", "Allow rm?")])
+        view = {}
+        marker, _line = P.apply_to_view(P.read_native(w, 50.0), view, "", "")
+        self.assertEqual(S.resolve(view, "pi", marker, 50.0, False), "waiting")
+        self.assertEqual(view.get("msg"), "Allow rm?")
+
+    def test_first_seen_times_survive_a_config_reload(self):
+        import importlib
+        w = _Window(6, [_rec("", "done")])
+        self.assertEqual(P.read_native(w, 100.0)["t"], 100.0)
+        importlib.reload(P)                                   # kitty re-runs the module on every config reload
+        self.assertEqual(P.read_native(w, 300.0)["t"], 100.0, "an unchanged done must not get a new completion time")
+
+    def test_a_record_that_went_away_starts_over_when_it_comes_back(self):
+        w = _Window(8, [_rec("a", "blocked", "first")])
+        P.read_native(w, 100.0)
+        w.program_status.records = [_rec("a", "blocked", "first"), _rec("b", "blocked", "second")]
+        P.read_native(w, 110.0)
+        w.program_status.records = [_rec("b", "blocked", "second")]                 # a answered; b still asks
+        P.read_native(w, 120.0)
+        w.program_status.records = [_rec("b", "blocked", "second"), _rec("a", "blocked", "third")]
+        rec = P.read_native(w, 130.0)
+        self.assertEqual((rec["id"], rec["t"]), ("a", 130.0), "the new request is the newest, not a ghost from 100")
+
+    def test_records_first_seen_together_keep_kittys_order(self):
+        # kitty lists records from least to most recently changed: the last one is the newest
+        w = _Window(9, [_rec("old", "blocked", "older question"), _rec("new", "blocked", "newer question")])
+        self.assertEqual(P.read_native(w, 100.0)["id"], "new")
+
+
+class NativeSecondReviewTests(unittest.TestCase):
+    """Fable's review of 1ff67aa: a report must never hide a prompt on screen or a finished root, nor outlive the agent."""
+
+    def setUp(self):
+        P._SEEN.clear()
+        P._RT.stale.clear()
+
+    def _resolve(self, records, screen_marker, now, agent="claude", wid=11, view=None):
+        import kittymux_state as S
+        view = {} if view is None else view
+        marker, _line = P.apply_to_view(P.read_native(_Window(wid, records), now), view, screen_marker, "Do you want to proceed?")
+        return S.resolve(view, agent, marker, now, False), view
+
+    def test_a_prompt_on_screen_outranks_a_working_report_however_long_it_stays(self):
+        for now in (100.0, 105.0, 4000.0):
+            self.assertEqual(self._resolve([_rec("", "working")], "waiting", now)[0], "waiting", now)
+
+    def test_a_root_done_outranks_a_leaked_child_working_as_kitty_ranks_them(self):
+        rec = P.read_native(_Window(12, [_rec("sub/1", "working"), _rec("", "done")]), 50.0)
+        self.assertEqual(rec["state"], "done")
+
+    def test_kittys_order_decides_between_equals_not_the_first_seen_time(self):
+        w = _Window(13, [_rec("a", "blocked", "first")])
+        P.read_native(w, 100.0)
+        w.program_status.records = [_rec("a", "blocked", "first"), _rec("b", "blocked", "second")]
+        P.read_native(w, 110.0)
+        w.program_status.records = [_rec("b", "blocked", "second"), _rec("a", "blocked", "asked again")]   # a changed last
+        self.assertEqual(P.read_native(w, 120.0)["id"], "a")
+
+    def test_a_record_left_behind_by_an_agent_that_is_gone_is_ignored_until_it_changes(self):
+        w = _Window(14, [_rec("", "working")])
+        P.mark_stale(w)                              # the scanner saw no agent in this window: whatever kitty holds is left over
+        self.assertIsNone(P.read_native(w, 10.0))
+        w.program_status.records = [_rec("", "blocked", "Allow rm?")]    # the new agent reports: that is news
+        self.assertEqual(P.read_native(w, 11.0)["state"], "blocked")
+
+    def test_a_blocked_report_is_the_agents_own_word(self):
+        state, view = self._resolve([_rec("", "blocked", "Allow rm?")], "", 5.0)
+        self.assertEqual(state, "waiting")
+        self.assertIn("OSC 7501", view["why"])
+
+    def test_working_over_a_hook_request_marks_that_request_handled(self):
+        import kittymux_state as S
+        view = {"status": "waiting", "ts_status": 40.0, "msg": "Allow rm?"}
+        P.apply_to_view({"state": "working", "t": 41.0}, view, "", "")
+        self.assertEqual(view.get("handled_wait_ts"), 40.0)
+
+
+class RelayAndNativeTests(unittest.TestCase):
+    """CodeRabbit on #47: a relay summary left on the window by an agent that exited must not hide what a newer agent
+    reports to kitty itself; the relay speaks only where kitty holds no record."""
+
+    def setUp(self):
+        P._SEEN.clear()
+        P._RT.stale.clear()
+
+    def _relayed(self, wid, records, state):
+        import json
+        w = _Window(wid, records)
+        w.user_vars = {P.VAR: json.dumps({"state": state, "t": 1.0})}
+        return w
+
+    def test_a_native_report_outranks_a_left_over_relay_summary(self):
+        w = self._relayed(21, [_rec("", "blocked", "Allow rm?")], "done")
+        rec = P.read_window(w, 50.0)
+        self.assertEqual((rec["state"], rec["msg"]), ("blocked", "Allow rm?"))
+
+    def test_the_relay_speaks_where_kitty_holds_nothing(self):
+        self.assertEqual(P.read_window(self._relayed(22, [], "working"), 50.0)["state"], "working")
+
+    def test_kitty_049_reads_the_relay(self):
+        import json
+        class Old:
+            id = 23
+            user_vars = {P.VAR: json.dumps({"state": "done", "t": 2.0})}
+        self.assertEqual(P.read_window(Old(), 50.0)["state"], "done")
+        self.assertIsNone(P.read_window(object(), 50.0))
 
 
 if __name__ == "__main__":

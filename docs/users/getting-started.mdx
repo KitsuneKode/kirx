@@ -1,9 +1,9 @@
 ---
 title: Getting started
-description: Try kittymux in an isolated window, install it, run the health check and spend your first five minutes with the bar, the deck, agents and split panes.
+description: Try kirX in an isolated window, install it, run the health check and spend your first five minutes with the bar, the deck, agents and split panes.
 ---
 
-The fastest way to see what kittymux does is the demo. It opens its own kitty window with its own configuration and state, a sample session and a few fake agents in different states. Your real configuration is never read or changed, and closing the window removes it.
+The fastest way to see what kirX does is the demo. It opens its own kitty window with its own configuration and state, a sample session and a few fake agents in different states. Your real configuration is never read or changed, and closing the window removes it.
 
 <Callout type="info" title="Before you start">
   You need kitty 0.48 or later on Linux, plus `jq`, `python3`, `fzf` and `git`. kitty 0.49.2 adds
@@ -20,8 +20,8 @@ The fastest way to see what kittymux does is the demo. It opens its own kitty wi
 ### Try the demo
 
 ```sh
-git clone https://github.com/KitsuneKode/kittymux ~/kittymux
-~/kittymux/bin/kittymux demo
+git clone https://github.com/KitsuneKode/kirx ~/kirx
+~/kirx/bin/kirx demo
 ```
 Press `ctrl+alt+b` for the deck and `ctrl+alt+y` to jump to the agent that is waiting. Press `ctrl+space`, then `?`, to see leader mode. Close the window when you are done.
 
@@ -32,7 +32,7 @@ Press `ctrl+alt+b` for the deck and `ctrl+alt+y` to jump to the agent that is wa
 ### Install
 
 ```sh
-~/kittymux/install.sh
+~/kirx/install.sh
 ```
 The installer checks its dependencies, backs up `kitty.conf` and adds a few `include` lines. It never overwrites a file of yours. Add `--leader` to also turn on the tmux-style prefix.
 

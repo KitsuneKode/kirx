@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report it **privately**: <https://github.com/KitsuneKode/kittymux/security/advisories/new> (GitHub private vulnerability reporting). Do not open a public issue for something
+Please report it **privately**: <https://github.com/KitsuneKode/kirx/security/advisories/new> (GitHub private vulnerability reporting). Do not open a public issue for something
 exploitable. Include what you saw, the kitty and kittymux versions (`kittymux version`, `kitty --version`), and a minimal way to reproduce it. I aim to answer within a week;
 a fix and an advisory follow once it is confirmed. Only the latest release (and `main`) is supported.
 

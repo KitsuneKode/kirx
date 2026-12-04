@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const REPO = 'KitsuneKode/kittymux'
+const REPO = 'KitsuneKode/kirx'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const out = join(root, 'src/generated/github.json')
 

@@ -1,0 +1,34 @@
+# kittymux Back / Forward / Reopen Closed Pane (Rex's navigation history). A no-UI kitten: it runs inside kitty, beside the history it walks.
+#   map ctrl+alt+shift+comma  kitten focus-kit.py back
+#   map ctrl+alt+shift+period kitten focus-kit.py forward
+#   map ctrl+alt+shift+o      kitten focus-kit.py reopen
+# The history and the closed panes are kept by kittymux_focushist (installed by the scanner on every config load).
+import os
+import sys
+
+from kittens.tui.handler import result_handler
+
+
+def main(args):
+    return ""
+
+
+def _paths() -> None:
+    here = os.path.dirname(os.path.realpath(_paths.__code__.co_filename))   # kitty runs a kitten without __file__
+    for d in (os.environ.get("KITTY_CONFIG_DIRECTORY") or os.path.expanduser("~/.config/kitty"), here):
+        if d and d not in sys.path:
+            sys.path.insert(0, d)
+
+
+@result_handler(no_ui=True)
+def handle_result(args, answer, target_window_id, boss):
+    what = args[1] if len(args) > 1 else ""
+    if what not in ("back", "forward", "reopen"):
+        return
+    _paths()
+    import kittymux_focushist as F
+    F.install()                                  # a kitty whose scanner has not run yet still gets the watchers
+    if what == "reopen":
+        F.reopen(boss)
+    else:
+        F.step(boss, -1 if what == "back" else 1)

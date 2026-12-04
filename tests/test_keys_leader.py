@@ -220,7 +220,12 @@ class OverlayCloseBindTests(unittest.TestCase):
               "ctrl+alt+q": "close-kit.py has no window", "ctrl+shift+w": "close-kit.py has no window",
               "ctrl+shift+q": "close-kit.py has no window", "ctrl+alt+shift+w": "close-kit.py has no window",
               # tab navigation is a no-UI kitten too: it switches tabs and opens nothing
-              "ctrl+tab": "tabnav-kit.py has no window", "ctrl+shift+tab": "tabnav-kit.py has no window"}
+              "ctrl+tab": "tabnav-kit.py has no window", "ctrl+shift+tab": "tabnav-kit.py has no window",
+              # back / forward / reopen are no-UI kittens: they move focus or open a pane, never an overlay
+              "ctrl+alt+shift+comma": "focus-kit.py has no window", "ctrl+alt+shift+period": "focus-kit.py has no window",
+              "ctrl+alt+shift+backspace": "focus-kit.py has no window",
+              # floats are no-UI kittens too: they move a pane to its own OS window, never an overlay
+              "ctrl+alt+shift+equal": "float-kit.py has no window", "ctrl+alt+shift+minus": "float-kit.py has no window"}
 
     def binds(self):
         tpl = open(os.path.join(ROOT, "kittymux-keys.conf.tpl"), encoding="utf-8").read()

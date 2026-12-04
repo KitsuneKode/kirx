@@ -1,7 +1,9 @@
 """The pixel tab bar's glue: clicks land on the tab drawn under the pointer, never on the blank cells beneath it."""
+import kmx_tmp  # noqa: F401  (temp dirs made here are removed at exit)
 import os
 import re
 import sys
+import tempfile
 import types
 import unittest
 from collections import namedtuple
@@ -135,6 +137,13 @@ class BackgroundTest(unittest.TestCase):
         opts = types.SimpleNamespace(background_image="/home/u/wall.png", background_image_layout="scaled")
         self.assertEqual(PX.configured_background(opts), ("/home/u/wall.png", "scaled"))
 
+    def test_kitty_0_51_gives_the_configured_image_as_a_tuple(self):
+        # kitty 0.51's background_image is tuple[str, ...] (kitty itself reads [0]): str() of the tuple was passed as a path
+        opts = types.SimpleNamespace(background_image=("/home/u/wall.png",), background_image_layout="tiled")
+        self.assertEqual(PX.configured_background(opts), ("/home/u/wall.png", "tiled"))
+        self.assertEqual(PX.configured_background(types.SimpleNamespace(background_image=())), (None, None))
+        self.assertEqual(PX.configured_background(types.SimpleNamespace(background_image=("none",))), (None, None))
+
     def test_no_configured_image_clears(self):
         for v in (None, "", "none"):
             self.assertEqual(PX.configured_background(types.SimpleNamespace(background_image=v)), (None, None))
@@ -154,6 +163,53 @@ class BackgroundTest(unittest.TestCase):
         finally:
             PX._S.windows.clear()
             PX._S.windows.update(saved)
+
+
+class HiddenBarRedrawTest(unittest.TestCase):
+    """2026-11-20, the owner's screen: one tab left under `tab_bar_min_tabs 2`, kitty hid the bar, and the rail stayed behind
+    the terminal's text. kitty still runs the bar's draw while it is hidden, and its geometry is the last one laid out, so
+    every redraw put the picture back right after the visibility hook took it away."""
+    def fdt(self, tm):
+        return types.SimpleNamespace(
+            get_boss=lambda: types.SimpleNamespace(os_window_map={4: tm}),
+            get_os_window_size=lambda _osw: {"framebuffer_height": 900, "xscale": 1.0})
+
+    def tm(self, **kw):
+        bar = types.SimpleNamespace(window_geometry=types.SimpleNamespace(left=0, right=82, bottom=900))
+        return types.SimpleNamespace(tab_bar=bar, tab_bar_hidden=kw.get("hidden", False), tab_bar_should_be_visible=kw.get("visible", True))
+
+    def test_a_shown_bar_has_metrics(self):
+        from unittest.mock import patch
+        with patch.dict(sys.modules, {"kitty.fast_data_types": self.fdt(self.tm())}):
+            self.assertEqual(PX.metrics(4), (82, 900, 1.0))
+
+    def test_a_hidden_bar_has_none_so_publish_takes_the_picture_away(self):
+        from unittest.mock import patch
+        for kw in ({"visible": False}, {"hidden": True}):
+            with patch.dict(sys.modules, {"kitty.fast_data_types": self.fdt(self.tm(**kw))}):
+                self.assertIsNone(PX.metrics(4), kw)
+
+
+class HiddenBarWaveTest(unittest.TestCase):
+    def test_a_hidden_bar_never_starts_the_loader(self):
+        # publish fired kmx-wave-on (kitty then redraws at 15 fps) before it found the bar hidden, then clear fired it off:
+        # an on/off pair on every scanner pass while an agent worked in a window whose bar was hidden
+        from unittest.mock import patch
+        import kittymux_groups as G
+        fired = []
+        saved = dict(PX._S.wave)
+        try:
+            PX._S.wave.clear()
+            groups = G.group([G.Row(1, "t", "p", state="working")])
+            with patch.object(PX, "metrics", return_value=None), patch.object(PX, "cross_shown", return_value=True), \
+                    patch.object(PX, "wave", side_effect=lambda osw, on, fire=None: fired.append(on)), \
+                    patch.dict(sys.modules, {"kitty.fast_data_types": types.SimpleNamespace(
+                        get_boss=lambda: types.SimpleNamespace(os_window_map={6: None}))}):
+                for _ in range(3):
+                    PX.publish(6, groups, None)
+            self.assertNotIn(True, fired)
+        finally:
+            PX._S.wave.clear(); PX._S.wave.update(saved)
 
 
 class DividerFirstTest(unittest.TestCase):
@@ -185,7 +241,7 @@ class ViewportFollowTest(unittest.TestCase):
         PX._S.windows.clear()
         PX._S.view.clear()
 
-        def fake_render(groups, pal, width, height, scale, host, resources, start, alpha=1.0):
+        def fake_render(groups, pal, width, height, scale, host, resources, start, alpha=1.0, card=False):
             total = sum(len(g.rows) for g in groups)
             start = max(0, min(start, total - 1))
             shown = min(10, total - start)
@@ -219,6 +275,29 @@ class ViewportFollowTest(unittest.TestCase):
         PX.publish(3, self.groups(2), None)
         self.assertEqual(PX._S.view[3]["start"], 0)           # you went to tab 2 (row index 1): back in view, one row of context above
 
+    def test_paging_a_list_that_fits_does_nothing_and_never_runs_past_the_end(self):
+        # Fable on #59: leader . paged 6 of 6 shown tabs to "↑ 5 above" and one row
+        PX._S.windows[4] = {"shown": 6, "total": 6}
+        PX._S.view[4] = {"start": 0, "user": False, "active": 1}
+        PX.page(4, 1)
+        self.assertEqual((PX._S.view[4]["start"], PX._S.view[4]["user"]), (0, False))
+        PX._S.windows[4] = {"shown": 10, "total": 25}
+        for _ in range(5):
+            PX.page(4, 1)
+        self.assertEqual(PX._S.view[4]["start"], 15)          # the last full page, not one row at the bottom
+
+    def test_folding_back_touches_only_this_windows_groups(self):
+        # Fable on #59: leader f folded back every window's opened groups, not only the ones this window's bar shows
+        from unittest.mock import patch
+        import types as T
+        saved = set(PX._S.expanded)
+        self.addCleanup(lambda: (PX._S.expanded.clear(), PX._S.expanded.update(saved)))
+        PX._S.expanded.clear(); PX._S.expanded.update({"here", "elsewhere"})
+        drawn = [T.SimpleNamespace(project="here", hidden=False)]
+        with patch.object(PX, "drawn_groups", return_value=drawn):
+            self.assertTrue(PX.toggle_folds(4))
+        self.assertEqual(PX._S.expanded, {"elsewhere"})
+
     def test_clearing_the_picture_forgets_the_view(self):
         PX.publish(3, self.groups(35), None)
         PX.clear(3)
@@ -240,7 +319,7 @@ class UiScaleTest(unittest.TestCase):
         from unittest.mock import patch
         seen = {}
 
-        def fake_render(groups, pal, width, height, scale, host, resources, start, alpha=1.0):
+        def fake_render(groups, pal, width, height, scale, host, resources, start, alpha=1.0, card=False):
             seen.update(width=width, height=height, scale=scale)
             return types.SimpleNamespace(png=b"", hits=(), start=0, shown=1, total=1)
         fdt = types.SimpleNamespace(get_boss=lambda: types.SimpleNamespace(set_background_image=lambda *a, **k: None),
@@ -258,6 +337,29 @@ class UiScaleTest(unittest.TestCase):
         self.assertAlmostEqual(seen["width"], 320 / k)
         self.assertAlmostEqual(seen["height"], 900 / k)
 
+
+    def test_publish_draws_the_frame_the_card_switch_chose_and_redraws_when_it_flips(self):
+        from unittest.mock import patch
+        cards = []
+
+        def fake_render(groups, pal, width, height, scale, host, resources, start, alpha=1.0, card=False):
+            cards.append(card)
+            return types.SimpleNamespace(png=b"", hits=(), start=0, shown=1, total=1)
+        fdt = types.SimpleNamespace(get_boss=lambda: types.SimpleNamespace(set_background_image=lambda *a, **k: None),
+                                    mark_os_window_dirty=lambda *_: None, wakeup_main_loop=lambda: None)
+        import kittymux_groups as G
+        saved = (dict(PX._S.windows), dict(PX._S.view))
+        self.addCleanup(lambda: (PX._S.windows.clear(), PX._S.windows.update(saved[0]), PX._S.view.clear(), PX._S.view.update(saved[1])))
+        groups = G.group([G.Row(tab_id=1, title="t", project="p", active=True)])
+        with patch.object(PX, "metrics", return_value=(80, 900, 1.0)), patch.object(PX, "_resources", return_value=None), \
+                patch.object(PX, "font_points", return_value=None), \
+                patch.dict(sys.modules, {"kitty.fast_data_types": fdt, "kittymux_barpx": types.SimpleNamespace(render=fake_render)}):
+            with patch.object(PX, "card_on", return_value=False):
+                self.assertTrue(PX.publish(9, groups, None))
+                self.assertFalse(PX.publish(9, groups, None))         # nothing changed: no redraw
+            with patch.object(PX, "card_on", return_value=True):
+                self.assertTrue(PX.publish(9, groups, None))          # the switch flipped: the rail is drawn for the card
+        self.assertEqual(cards, [False, True])
 
 class RowEndSlotTest(unittest.TestCase):
     """The × replaces the end mark in ITS slot (2026-11-12: on a two-line row the × sat 8 px below the working wave, with the
@@ -294,11 +396,12 @@ class ActionsTest(unittest.TestCase):
         boss = types.SimpleNamespace(combine=lambda action, window_for_dispatch=None: ran.append(action))
         with patch.object(BS, "_toggle_collapsed") as tog, \
                 patch.dict(sys.modules, {"kitty.fast_data_types": types.SimpleNamespace(get_boss=lambda: boss)}):
-            for name in ("collapse", "search", "palette", "inbox", "usage", "keys", "nothing"):
+            for name in ("collapse", "search", "palette", "inbox", "waiting", "usage", "keys", "nothing"):
                 BS._px_action(tm, name)
         tog.assert_called_once_with(tm)
-        self.assertEqual(len(ran), 5)
-        self.assertTrue(ran[0].startswith("kitten ") and ran[0].endswith("python/palette-kit.py"))
+        self.assertEqual(len(ran), 6)
+        self.assertTrue(ran[0].startswith("kitten ") and ran[0].endswith("python/modal-kit.py palette"))
+        self.assertTrue(any("mux-agents.sh --next-waiting" in a for a in ran))
         self.assertNotIn("@KITTYMUX_HOME@", " ".join(ran))
 
     def test_every_control_names_a_chord_the_template_maps(self):
@@ -324,7 +427,7 @@ class ActionsTest(unittest.TestCase):
 
 
 class WaveTest(unittest.TestCase):
-    """The working loader's animation runs only while a shown row works, motion is on and the shader is there; events fire on changes only."""
+    """The working mark stays still: wants_wave is False, kmx-wave-on never fires, and pipelines stay at animation_step 0."""
     def setUp(self):
         self.saved = dict(PX._S.wave)
         PX._S.wave.clear()
@@ -336,29 +439,33 @@ class WaveTest(unittest.TestCase):
         import kittymux_groups as G
         return G.group([G.Row(tab_id=i, title="t", project="p", state=s, muted=muted) for i, s in enumerate(states, 1)])
 
-    def test_it_wants_a_working_row_motion_and_the_shader(self):
-        self.assertTrue(PX.wants_wave(self.groups("idle", "working"), True, True))
+    def test_it_never_requests_wave_animation(self):
+        self.assertFalse(PX.wants_wave(self.groups("idle", "working"), True, True))
         self.assertFalse(PX.wants_wave(self.groups("idle", "done"), True, True))
-        self.assertFalse(PX.wants_wave(self.groups("working"), False, True))        # motion off
-        self.assertFalse(PX.wants_wave(self.groups("working"), True, False))        # no shader: nothing to animate
+        self.assertFalse(PX.wants_wave(self.groups("working"), False, True))
+        self.assertFalse(PX.wants_wave(self.groups("working"), True, False))
         self.assertFalse(PX.wants_wave(self.groups("working", muted=True), True, True))
 
-    def test_events_fire_only_when_the_answer_changes(self):
+    def test_wave_never_fires_on_and_stops_only_when_previously_on(self):
         fired = []
         f = lambda name, osw: fired.append((name, osw))
-        for on in (True, True, False, False, True):
-            PX.wave(4, on, fire=f)
-        self.assertEqual(fired, [("kmx-wave-on", 4), ("kmx-wave-off", 4), ("kmx-wave-on", 4)])
+        self.assertFalse(PX.wave(4, True, fire=f))
+        self.assertFalse(PX.wave(4, False, fire=f))
+        PX._S.wave[4] = True
+        self.assertTrue(PX.wave(4, False, fire=f))
+        self.assertFalse(PX.wave(4, False, fire=f))
+        self.assertEqual(fired, [("kmx-wave-off", 4)])
 
-    def test_the_pipeline_declares_both_events_and_a_calm_step(self):
-        pl = open(os.path.join(os.path.dirname(__file__), "..", "assets", "shaders", "kittymux-pxbar.pipeline"), encoding="utf-8").read()
-        self.assertIn("animation_start user:kmx-wave-on", pl)
-        self.assertIn("animation_stop user:kmx-wave-off", pl)
-        self.assertIn("shaders kittymux-pxwave", pl)
-        wave_group = pl[pl.index("animation_start user:kmx-wave-on"):]
-        wave_group = wave_group[:wave_group.index("endgroup")]
-        step = int(re.search(r"animation_step\s+(\d+)", wave_group).group(1))
-        self.assertGreaterEqual(step, 50)                                            # 20 fps at most: a loader, not a video
+    def test_the_pipelines_drop_animation_step_66_and_pxwave(self):
+        shaders = os.path.join(os.path.dirname(__file__), "..", "assets", "shaders")
+        for name in ("kittymux-pxbar.pipeline", "kittymux-pxbar-card.pipeline", "kittymux-pxbar-compact.pipeline"):
+            pl = open(os.path.join(shaders, name), encoding="utf-8").read()
+            self.assertNotIn("animation_step 66", pl, name)
+            self.assertNotIn("kmx-wave-on", pl, name)
+            self.assertNotIn("kmx-wave-off", pl, name)
+            self.assertNotIn("kittymux-pxwave", pl, name)
+            steps = [int(m.group(1)) for m in re.finditer(r"animation_step\s+(\d+)", pl)]
+            self.assertEqual(steps, [0], (name, steps))
 
 
 class HiddenBarTest(unittest.TestCase):
@@ -413,16 +520,93 @@ class RailCrossTest(unittest.TestCase):
         self.assertIn(f"RAIL_MAX = {BP.RAIL_MAX}.0", shader)
 
 
+class KeyboardFoldsTest(unittest.TestCase):
+    """Folded groups and paging were click-only (2026-11-20): leader f opens every folded group, or folds them back."""
+    def test_open_all_then_fold_back(self):
+        import kittymux_groups as G
+        saved_w, saved_e = dict(PX._S.windows), set(PX._S.expanded)
+        try:
+            PX._S.expanded.clear()
+            groups = (G.Group("api", "", (), hidden=3), G.Group("web", "", (G.Row(1, "t", "web"),)), G.Group("docs", "", (), hidden=2))
+            PX._S.windows[5] = {"sig": (groups, None, 60, 900, 1.0, "")}
+            self.assertTrue(PX.toggle_folds(5))
+            self.assertEqual(PX.expanded(), {"api", "docs"})
+            PX._S.windows[5] = {"sig": (tuple(G.Group(g.project, "", g.rows) for g in groups), None, 60, 900, 1.0, "")}
+            self.assertTrue(PX.toggle_folds(5))                   # nothing folded on screen: fold back what was opened
+            self.assertEqual(PX.expanded(), frozenset())
+            self.assertFalse(PX.toggle_folds(5))
+            self.assertFalse(PX.toggle_folds(99))                 # a window with no picture
+        finally:
+            PX._S.windows.clear(); PX._S.windows.update(saved_w)
+            PX._S.expanded.clear(); PX._S.expanded.update(saved_e)
+
+
+class RailShaderTest(unittest.TestCase):
+    """The rail is one frame: no inset terminal card beside it, and its working loader is drawn where the picture puts it."""
+    def src(self, name):
+        with open(os.path.join(os.path.dirname(__file__), "..", "assets", "shaders", name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_the_rail_has_no_terminal_card(self):
+        card = self.src("kittymux-pxbar.slang").split("float4 card(", 1)[1].split("public float4", 1)[0]
+        self.assertIn("if (!RAIL_CARD && span.y / px.x < RAIL_MAX * sc) return color;", card)      # RAIL_CARD is false by default
+
+    def test_the_card_switch_brings_the_terminal_card_back_beside_the_rail(self):
+        # pxcard: the same shaders, one pipeline var. The rail's guard is skipped when RAIL_CARD is set, nothing else changes
+        card = self.src("kittymux-pxbar.slang").split("float4 card(", 1)[1].split("public float4", 1)[0]
+        self.assertIn("if (!RAIL_CARD && span.y / px.x < RAIL_MAX * sc) return color;", card)
+        self.assertIn("static const bool RAIL_CARD = false;", self.src("kittymux-pxbar.slang"))
+        plain, with_card = self.src("kittymux-pxbar.pipeline"), self.src("kittymux-pxbar-card.pipeline")
+        group = with_card.split("startgroup", 1)[1].split("shaders kittymux-pxbar", 1)[0]
+        self.assertIn("var bool RAIL_CARD = true", group)
+        strip = lambda t: [ln for ln in t.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+        self.assertEqual([ln for ln in strip(with_card) if "RAIL_CARD" not in ln], strip(plain))
+
+    def test_the_card_keeps_the_margin_and_radius_it_had(self):
+        src = self.src("kittymux-pxbar.slang")
+        self.assertIn("static const float CARD_M = 5.0;", src)
+        self.assertIn("static const float CARD_R = 9.0;", src)
+
+    def test_publish_draws_the_rail_for_the_frame_the_switch_chose(self):
+        from unittest import mock
+        d = tempfile.mkdtemp()
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("KITTYMUX_PXCARD", None)
+            self.assertFalse(PX.card_on(d))
+            open(os.path.join(d, "pxcard-on"), "w").close()
+            self.assertTrue(PX.card_on(d))
+
+    def test_the_rail_draws_no_card_when_the_card_pipeline_is_missing(self):
+        from unittest import mock
+        import kittymux_layout as L
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "pxcard-on"), "w").close()
+        with mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(L, "PXBAR_CARD_PIPELINE", os.path.join(d, "missing.pipeline")):
+            os.environ.pop("KITTYMUX_PXCARD", None)
+            self.assertFalse(PX.card_on(d))
+
+    def test_the_loader_knows_the_rail_geometry(self):
+        try:
+            import kittymux_barpx as BP
+        except (ImportError, ValueError):
+            self.skipTest("cairo/pango/rsvg not installed")
+        wave = self.src("kittymux-pxwave.slang")
+        for name in ("RAIL_MAX", "RAIL_ROW", "RAIL_TILE", "RAIL_PIP_IN", "RAIL_PIP_R"):
+            self.assertIn(f"static const float {name} = {float(getattr(BP, name)):.1f};", wave)
+
+
 class ReviewFixesTest(unittest.TestCase):
     def test_a_failed_wave_event_is_not_recorded_so_the_next_pass_retries(self):
         saved = dict(PX._S.wave)
         try:
             PX._S.wave.clear()
+            PX._S.wave[3] = True
             def boom(name, osw):
                 raise RuntimeError("no pipeline")
-            self.assertFalse(PX.wave(3, True, fire=boom))
-            self.assertNotIn(3, PX._S.wave)
-            self.assertTrue(PX.wave(3, True, fire=lambda n, o: None))
+            self.assertFalse(PX.wave(3, False, fire=boom))
+            self.assertTrue(PX._S.wave.get(3))
+            self.assertTrue(PX.wave(3, False, fire=lambda n, o: None))
+            self.assertFalse(PX._S.wave.get(3))
         finally:
             PX._S.wave.clear(); PX._S.wave.update(saved)
 
@@ -431,8 +615,8 @@ class ReviewFixesTest(unittest.TestCase):
         g = G.group([G.Row(tab_id=i, title="t", project="p", state="working" if i == 30 else "idle") for i in range(1, 41)],
                     collapse_after=99)
         self.assertFalse(PX.wants_wave(g, True, True, start=0, shown=20))
-        self.assertTrue(PX.wants_wave(g, True, True, start=20, shown=20))
-        self.assertTrue(PX.wants_wave(g, True, True))                               # no picture yet: all rows
+        self.assertFalse(PX.wants_wave(g, True, True, start=20, shown=20))
+        self.assertFalse(PX.wants_wave(g, True, True))
 
     def test_the_key_template_read_is_bounded_and_cached(self):
         import tempfile
@@ -474,6 +658,85 @@ class EllipsisTest(unittest.TestCase):
         with patch.object(PX, "active", return_value=False):
             BS.pxbar_after_vertical(bar, list(range(9)))
         self.assertEqual(drawn, [])
+
+
+class HiddenBarDrawTest(unittest.TestCase):
+    """kitty's TabBar.update draws a bar it has laid out once even while it is hidden (kittymux_scan.refresh_bar, and
+    kitty's own default_bg_changed_for, call update_tab_bar_data for every state change). With one tab under
+    tab_bar_min_tabs 2 that draw must not publish the picture: it is the OS window's background image and would sit
+    behind the terminal's text as a ghost sidebar, with nothing to take it away until the bar is laid out again."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # test_tab_bar_header, under discover and -m alike
+        from test_tab_bar_header import RecordingScreen, load_tab_bar
+        cls.tb, cls.boss = load_tab_bar()
+        cls.Screen = RecordingScreen
+
+    def _draw(self, visible, hidden=False, picture_up=True):
+        from unittest.mock import patch
+        tm = types.SimpleNamespace(os_window_id=7, tab_bar_hidden=hidden, tab_bar_should_be_visible=visible, tab_bar_data=[])
+        self.boss.os_window_map[7] = tm
+        self.addCleanup(self.boss.os_window_map.pop, 7, None)
+        self.tb._MEMO.pop(("px_failed", 7), None)
+        screen = self.Screen()
+        with patch.object(self.tb.kittymux_pxbar, "publish") as pub, patch.object(self.tb.kittymux_pxbar, "clear") as cl, \
+                patch.object(self.tb.kittymux_pxbar, "active", return_value=picture_up), \
+                patch.object(self.tb, "_host", return_value="box"), patch.object(self.tb, "_features", return_value={}):
+            self.tb._draw_px(types.SimpleNamespace(os_window_id=7), screen, types.SimpleNamespace(tab_id=1), 1,
+                             types.SimpleNamespace(for_layout=False), None)
+        self.assertFalse(self.tb._MEMO.get(("px_failed", 7)), "the hidden-bar path must not count as a failed draw")
+        self.assertEqual(screen.drawn, [(0, 0, " " * screen.columns)], "blank default-background cells, as for a shown bar")
+        return pub.called, cl.called
+
+    def test_a_hidden_bar_redrawn_does_not_publish_and_drops_the_picture(self):
+        self.assertEqual(self._draw(visible=False), (False, True))
+        self.assertEqual(self._draw(visible=True, hidden=True), (False, True))
+
+    def test_a_hidden_bar_with_no_picture_up_does_nothing(self):
+        self.assertEqual(self._draw(visible=False, picture_up=False), (False, False))
+
+    def test_control_a_shown_bar_publishes(self):
+        self.assertEqual(self._draw(visible=True), (True, False))
+
+
+class PictureHeightTests(unittest.TestCase):
+    """A window taller than kitty will take a background PNG for (18860 px under Xvfb with a remembered size) left the bar black,
+    and the bar retried the rejected picture on every redraw."""
+
+    def test_a_window_too_tall_for_kitty_gets_a_capped_picture(self):
+        import kittymux_pxbar as P
+        self.assertEqual(P.picture_height(18860), P.PIC_MAX_PX)
+        self.assertLess(P.PIC_MAX_PX * 1.0, 10000)
+
+    def test_a_normal_window_keeps_its_height(self):
+        import kittymux_pxbar as P
+        self.assertEqual(P.picture_height(1440), 1440)
+        self.assertEqual(P.picture_height(None), 1)
+
+
+class ExitHookTests(unittest.TestCase):
+    """kitty resets cairo after Boss.destroy(); the picture's fonts must be gone by then or kitty aborts on quit."""
+
+    def test_the_hook_runs_after_destroy_once(self):
+        import types
+        import kittymux_pxbar as P
+        calls = []
+        boss = types.SimpleNamespace(destroy=lambda: calls.append("destroy"))
+        real = P.release_cairo
+        P.release_cairo = lambda: calls.append("release")
+        try:
+            P.hook_exit(boss)
+            P.hook_exit(boss)                      # a second publish does not wrap it twice
+            boss.destroy()
+        finally:
+            P.release_cairo = real
+        self.assertEqual(calls, ["destroy", "release"])
+
+    def test_release_is_safe_without_pango(self):
+        import kittymux_pxbar as P
+        P.release_cairo()
+        self.assertIsNone(P._S.resources)
 
 
 if __name__ == "__main__":

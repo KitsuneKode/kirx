@@ -5,7 +5,7 @@ export function Logo({ size = 36, className, textClassName }: { size?: number; c
   return (
     <span className={cn('inline-flex items-center gap-2.5', className)}>
       <img src={size > 40 ? '/brand/mascot-avatar-128.png' : '/brand/mascot-avatar-64.png'} width={size} height={size} alt="" decoding="async" className="shrink-0 rounded-[24%] ring-1 ring-black/10 dark:ring-white/15" style={{ width: size, height: size }} />
-      <span className={cn('font-mono text-[1.0625rem] font-extrabold tracking-[-0.02em]', textClassName)}>kittymux</span>
+      <span className={cn('font-mono text-[1.0625rem] font-extrabold tracking-[-0.02em]', textClassName)}>kirX</span>
     </span>
   );
 }

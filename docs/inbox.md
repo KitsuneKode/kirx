@@ -99,7 +99,7 @@ Rows are ordered by importance (`limited`, `waiting`, `error`, `working`, `done`
 
 ## tabs.json — every tab, for a client drawn outside kitty
 
-`$KITTYMUX_STATE/tabs.json` lists every tab of every running kitty, with or without an agent: what a client needs to draw the tab strip (the kittymux client,
+`$KITTYMUX_STATE/tabs.json` lists every tab of every running kitty, with or without an agent: what a panel or widget needs to draw the tab strip (the docked panel,
 kuwai's Agents tab). The scanner writes it beside `agents.json` and the same way: each kitty replaces only its own entries and keeps those of kitties that are still
 alive, mode `0600`, atomic, and only when the document apart from `t` changed. Schema version **1**.
 
@@ -128,10 +128,28 @@ alive, mode `0600`, atomic, and only when the document apart from `t` changed. S
 | `agent_window` | That pane's window id: what `kittymux mute --pid <kitty_pid> --window <agent_window>` mutes. `null` without an agent. |
 | `needs_you` | The tab asks for you (`waiting` or `limited`, not muted). The top-level `needs_you` counts these tabs. |
 | `action` | `kittymux act` jumps to the tab's active pane. |
-
-A client that draws over a kitty's vertical bar tells that kitty with `kittymux client attach KITTY_PID OWNER_PID` (`bar-attached-<pid>`, the same record as the panel's cover): while the owner lives, the bar keeps its place and background and draws no tabs.
+| `id` | Current address of the pane a jump opens: `kitty:<pid>:<window>`. It changes when kitty renumbers the window. |
+| `kid` | Persistent id `kid:<16 hex>` from the window's `kittymux_id` user variable. Empty until a scan has seen the window. Restore keeps it. |
+| `members` | Every pane in the tab: `window_id`, `id`, `kid`, `title`, `kind` (`pane`, `dock`, or `overlay`), `active`, plus that pane's `agent`, `state` and `muted` when it runs an agent. `kittymux target` uses these and ignores docks. |
 
 A kitty that exits last leaves its entries behind (no other kitty is left to prune them): a client checks that `kitty_pid` still runs before it draws them.
+
+## asks/ — answering a permission prompt from the desktop {#asks}
+
+With the `PermissionRequest` hook installed (opt-in: `kittymux hooks --install --ask`, or `--codex --install`), `bin/mux-ask` publishes each request it can show whole as `$KITTYMUX_STATE/asks/<key>.json` (the directory is 0700) and waits up to 45 seconds for an answer beside it. The agent then gets the answer as the hook's decision; nothing is typed into the pane.
+
+| Field | Meaning |
+|---|---|
+| `version` | `2` |
+| `id` | 16 hex characters, new for every request |
+| `key` | `w<kitty pid>.<window id>`: the pane, the same key as `agents.json` |
+| `agent` | `claude` or `codex` |
+| `tool`, `what` | the tool and the one line to show: `Run: <command>` or `<tool>: <file>` |
+| `cwd`, `at`, `until` | where it runs; when it was asked and when it stops waiting (epoch seconds) |
+
+To answer, write `allow <id>` or `deny <id>` to `asks/<key>.answer` atomically (a temp file in `asks/`, then rename), with the `id` of the request you showed; do not offer a request past its `until` (a hook killed hard leaves its file behind). A bare `allow`, an answer for another id, or one that arrives after the request file is gone is ignored, so a late click can never approve the next request on the same pane. The request file disappears when it is answered, withdrawn or out of time.
+
+It stays out of the way (the agent shows its own prompt) outside kitty, without `jq`, on Hyprland when the pane's kitty is the focused window (checked again while it waits; other compositors have no such check), and when the request cannot be read whole: a command over 240 characters or with a control character, a file path with one, or a tool that is neither a command nor a file edit. The wait is `MUX_ASK_WAIT` seconds (45).
 
 ## Notification hints
 

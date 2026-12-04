@@ -400,6 +400,48 @@ class IdleComposerTest(unittest.TestCase):
         self.assertEqual(S.classify_screen(OPENCODE_QUESTION)[0], "waiting")
         self.assertEqual(S.classify_screen(AGY_TRUST)[0], "waiting")
 
+    # Cursor Agent (captured live 2026-11-13, retyped): its composer reads "→ Add a follow-up", with "ctrl+c to stop" on the same
+    # line while it works; its approval menu REPLACES the composer, so a bare composer is drawn only while it is idle.
+    CURSOR_IDLE = ("  I added the check. The script now asks: Do you want to proceed? (y/n)\n"
+                   " ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\n  → Add a follow-up\n ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n"
+                   "  Composer 2 · 6%           Run Everything\n  ~/work/calm-otter · main\n")
+    CURSOR_WORKING = (" ⠰⠳ Working\n ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\n  → Add a follow-up             ctrl+c to stop\n"
+                      " ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n  Composer 2                    Run Everything\n")
+    CURSOR_APPROVAL = ("  Running that command.\n  $ touch notes.txt Waiting for approval...\n──────────────────────────────────────\n"
+                       " $  touch notes.txt in .\n Run this command?\n Not in allowlist: touch\n  → Run (once) (y)\n"
+                       "    Add Shell(touch) to allowlist? (tab)\n    Run Everything (shift+tab)\n"
+                       "    Skip & tell the agent what to do instead (esc or n)\n")
+
+    def test_cursor_a_quoted_prompt_above_its_idle_composer_is_not_waiting(self):
+        self.assertNotEqual(S.classify_screen(self.CURSOR_IDLE)[0], "waiting")
+
+    def test_a_live_prompt_below_a_spinner_is_not_hidden_by_a_quoted_one_above(self):
+        # Fable on #58: the waiting scan runs top-down; a quoted question above a live spinner ended it, so a chromeless prompt
+        # below the spinner was missed
+        screen = "  It asks: Do you want to proceed? (y/n)\n⠋ Thinking… (3s · esc to interrupt)\nRun rm -rf build? (y/n)\n"
+        self.assertEqual(S.classify_screen(screen)[0], "waiting")
+        self.assertEqual(S.classify_screen("  It asks: Do you want to proceed? (y/n)\n⠋ Thinking… (3s · esc to interrupt)\n")[0], "working")
+
+    def test_a_real_approval_below_a_stale_idle_composer_still_waits(self):
+        # CodeRabbit on #53: a quoted question and an old bare composer above the live approval menu must not hide it
+        screen = "  It asks: Do you want to proceed? (y/n)\n  → Add a follow-up\n" + self.CURSOR_APPROVAL
+        self.assertEqual(S.classify_screen(screen)[0], "waiting")
+        self.assertEqual(S.classify_screen(self.CURSOR_IDLE)[0] != "waiting", True)      # the idle case stays suppressed
+
+    def test_cursor_only_the_bare_placeholder_counts_as_idle(self):
+        # control: a decision pending swaps the placeholder (cursor-agent 2026.11.22's bundle: "Waiting for decision (y/n/p)...");
+        # that composer must NOT hide the question above it, so a later loosening of the pattern's `$` fails here
+        for composer in ("  → Waiting for decision (y/n/p)...", "  → Add a follow-up             ctrl+c to stop"):
+            screen = self.CURSOR_IDLE.replace("  → Add a follow-up\n", composer + "\n")
+            self.assertNotEqual(screen, self.CURSOR_IDLE)
+            self.assertIn(S.classify_screen(screen)[0], ("waiting", "working"), composer)
+
+    def test_cursor_working_and_its_real_approval_are_unchanged(self):
+        self.assertEqual(S.classify_screen(self.CURSOR_WORKING)[0], "working")
+        self.assertEqual(S.classify_screen(self.CURSOR_APPROVAL)[0], "waiting")
+        # a quoted prompt in a reply while Cursor still works is working, not waiting
+        self.assertEqual(S.classify_screen("  It asks: Do you want to proceed? (y/n)\n" + self.CURSOR_WORKING)[0], "working")
+
     def test_a_real_dialog_over_a_shared_footer_still_waits(self):
         # Claude's and Codex's idle footer is also "? for shortcuts": a real approval has its chrome under the question
         self.assertEqual(S.classify_screen(CODEX_APPROVAL + "? for shortcuts\n")[0], "waiting")

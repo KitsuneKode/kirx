@@ -106,10 +106,10 @@ On kitty 0.49.2 and later the divider is drawn by kitty's own border renderer an
 - In a tab with **two or more panes**, the pointer over the divider is kitty's native resize arrow.
 - In a tab with **one pane**, kitty does not hit-test borders, so there is no arrow. The bar's last two columns are the grab zone instead, and over the bar kitty always shows a hand.
 
-This is kitty's behaviour and kittymux cannot change it. See [The pointer is a hand over the bar edge](/docs/users/troubleshooting#the-pointer-is-a-hand-over-the-bar-edge).
+This is kitty's behaviour and kirX cannot change it. See [The pointer is a hand over the bar edge](/docs/users/troubleshooting#the-pointer-is-a-hand-over-the-bar-edge).
 
 ## Colours
 
-kittymux hardcodes no palette. Every colour is derived from your live kitty theme: pane, sidebar tint, active row, separator and the state colours (from the ANSI colours, checked for contrast). Set `KITTYMUX_ACCENT=#rrggbb` to pin the accent. The default is your theme's `active_border_color`.
+kirX hardcodes no palette. Every colour is derived from your live kitty theme: pane, sidebar tint, active row, separator and the state colours (from the ANSI colours, checked for contrast). Set `KITTYMUX_ACCENT=#rrggbb` to pin the accent. The default is your theme's `active_border_color`.
 
 The folder line remains visible when a question or limit appears. Its message gets a separate row when the configured height permits; the state glyph always remains on the title. A split tab keeps its pane count at narrow widths. The tiny layout picture is shown only when its sampling includes every visible pane; use Peek for the numbered diagram and full details.

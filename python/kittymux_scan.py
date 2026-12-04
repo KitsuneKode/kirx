@@ -339,6 +339,11 @@ def scan_window(window, now: float) -> bool:
     wid = str(window.id)
     prev = _RT.verdicts.get(wid) or {}
     if agent is None:
+        try:
+            import kittymux_psp
+            kittymux_psp.mark_stale(window)            # what kitty still holds here is left over from an agent that is gone
+        except Exception:
+            pass
         if prev.get("state"):
             _RT.verdicts[wid] = {"state": "", "reason": "", "ts_state": now, "ts_scan": now}
             _RT.book.pop(wid, None)
@@ -359,10 +364,12 @@ def scan_window(window, now: float) -> bool:
     book = _RT.book.setdefault(wid, {})
     view = {**entry, **book}
     focused = bool(getattr(window, "is_focused", False))
-    # What the agent itself reported (OSC 7501, through bin/mux-pty): the strongest evidence, folded in like a hook.
+    # What the agent itself reported (OSC 7501: kitty's own records on 0.50+ first, else bin/mux-pty's user variable): the
+    # strongest evidence, folded in like a hook.
     try:
         import kittymux_psp
-        marker, line = kittymux_psp.apply_to_view(kittymux_psp.read_var(getattr(window, "user_vars", None) or {}), view, marker, line)
+        rec = kittymux_psp.read_window(window, now)
+        marker, line = kittymux_psp.apply_to_view(rec, view, marker, line)
     except Exception:
         pass
     if view.get("status") != "error":                          # an error is not a completion; a stale done time must not turn it into one
@@ -417,7 +424,7 @@ def scan_window(window, now: float) -> bool:
             kind = _inbox().classify_text("", text)[0]
             kind = kind if kind in ("permission", "question") else "permission"
         reset = reset_at if kind == "limit" else None
-        source = "hook" if "hook" in why else "screen"
+        source = "hook" if "hook" in why or "OSC 7501" in why else "screen"     # a report is the agent's own word, like a hook
         if kind == "limit" and _same_limit_episode(book, reset, wall):
             outcome = "suppressed: the same usage-limit episode was already announced"
         else:
@@ -564,9 +571,25 @@ def _agent_spec(window) -> dict | None:
             "progress": _fraction(window), "limit_reset": verdict.get("reset_at")}
 
 
+def _is_panel_kitty(boss) -> bool:
+    """True when this scan runs inside the docked panel: that kitty is chrome and publishes no rows of its own."""
+    if os.environ.get("KITTYMUX_PANEL") == "1":
+        return True
+    for tm in (getattr(boss, "os_window_map", None) or {}).values():
+        wm_class = getattr(tm, "wm_class", "")
+        if isinstance(wm_class, (tuple, list)):
+            if "kittymux-panel" in wm_class:
+                return True
+        elif wm_class == "kittymux-panel":
+            return True
+    return False
+
+
 def _publish_agents(boss) -> None:
     """Replace this kitty's rows in the shared agents.json. Never raises, and the publisher skips a write that would change nothing but the timestamp."""
     try:
+        if _is_panel_kitty(boss):
+            return
         _ensure_path()
         import kittymux_agentsnap
         import kittymux_quiet
@@ -614,6 +637,7 @@ def _publish_tabs(boss, muted) -> None:
     """This kitty's OS windows and tabs into the shared tabs.json (kittymux_tabsnap), for a client drawn outside kitty."""
     try:
         import kittymux_tabsnap
+        import kittymux_target
         # Focus as the compositor sees it: 0 when no window of THIS kitty has it, so two kitties never both claim it (the boss's
         # active tab manager is only this process's last one). Unknown (an older kitty) falls back to that.
         try:
@@ -641,10 +665,14 @@ def _publish_tabs(boss, muted) -> None:
                     spec = _agent_spec(w) or {}
                     child = getattr(w, "child", None)
                     cwd = (getattr(child, "current_cwd", None) or getattr(child, "cwd", None) or "") if child is not None else ""
+                    uv = getattr(w, "user_vars", None) or {}
                     wins.append({"window_id": w.id, "active": w is lead, "cwd": cwd, "agent": spec.get("agent") or "",
                                  "state": spec.get("state") or "", "reason": spec.get("reason") or "",
                                  "progress": spec.get("progress"), "limit_reset": spec.get("limit_reset"),
-                                 "muted": str(w.id) in muted})
+                                 "muted": str(w.id) in muted, "kind": kittymux_target.window_kind(w),
+                                 "kid": kittymux_target.ensure_kid(w), "title": getattr(w, "title", "") or "",
+                                 "rex_block": str(uv.get("kittymux_rex_block") or ""),
+                                 "rex_session": str(uv.get("kittymux_rex_session") or "")})
                 tabs.append({"tab_id": tab.id, "title": getattr(tab, "name", "") or getattr(tab, "title", "") or "",
                              "active": tab is active_tab, "windows": wins})
             specs.append({"os_window_id": osw, "wm_class": getattr(tm, "wm_class", "") or "kitty", "focused": (osw == focused_id) if focused_id is not None else tm is getattr(boss, "active_tab_manager", None),
@@ -712,6 +740,7 @@ def scan_all(timer_id=None) -> None:
         from kitty.fast_data_types import get_boss
         boss = get_boss()
         _socket_link()                                       # a flag check once it has run; retries until kitty is listening
+        _maybe_autoreattach_rex()                            # a flag check once restored; retries if rex starts after kitty
         now = time.monotonic()
         live, bars, n_agents, dirty = set(), {}, 0, False
         age_due = now - vars(_RT).get("age_refresh", 0.0) >= AGE_REFRESH
@@ -763,6 +792,11 @@ def scan_all(timer_id=None) -> None:
         for table in (_RT.notified, vars(_RT).get("alerted", {})):
             for wid in [k for k in table if k not in live]:
                 table.pop(wid, None)
+        import kittymux_pxbar
+        for osw in kittymux_pxbar.changed_rex_windows():
+            tm = boss.os_window_map.get(osw)
+            if tm is not None:
+                bars[id(tm)] = tm
         for tm in bars.values():
             try:
                 refresh_bar(tm)
@@ -788,7 +822,7 @@ def _prune_mutes(live) -> None:
 
 
 def _sync_attached(boss, sweep: bool) -> None:
-    """The kittymux client attached over this kitty's bar, or left it (kittymux_layout.attached): redraw the bar so it draws its tabs
+    """A bar client attached over this kitty's bar, or left it (kittymux_layout.attached): redraw the bar so it draws its tabs
     or stops drawing them. A client that died leaves a record the sweep drops (every AGE_REFRESH). One stat a tick."""
     try:
         import kittymux_layout
@@ -1367,6 +1401,15 @@ def _closure_value(fn, name):
         return None
 
 
+def _install_focus_history() -> None:
+    """kittymux_focushist's watchers, in kitty's global list and every live window (kitty caches the `watcher` module, so they cannot live there)."""
+    try:
+        import kittymux_focushist
+        kittymux_focushist.install()
+    except Exception:
+        _debug()
+
+
 def _install_notification_tap() -> None:
     """Observe every notification kitty is about to filter/show, once per process: wrap NotificationManager.is_notification_filtered (it receives
     the finalised notification, with the window it came from, before our filter_notification rule drops the agents' own popups — we show our own).
@@ -1597,10 +1640,48 @@ def _socket_link() -> None:
         _debug()
 
 
+def _maybe_autoreattach_rex() -> None:
+    """When `rex-autoreattach` is on, restore live local Rex workspaces once per Kitty process on THIS Kitty's socket."""
+    try:
+        rt = vars(_RT)
+        if rt.get("rex_autoreattached"):
+            return
+        from kitty.fast_data_types import get_boss
+        boss = get_boss()
+        if boss is None:
+            return
+        listening = getattr(boss, "listening_on", "") or ""
+        if not listening:
+            return
+        _ensure_path()
+        import kittymux_switches
+        if not kittymux_switches.enabled("rex-autoreattach", state_dir()):
+            return
+        import kittymux_rexclient
+        if not kittymux_rexclient.is_local_rex_ready():
+            return
+        rt["rex_autoreattached"] = True
+        for w in getattr(boss, "all_windows", ()):
+            uv = getattr(w, "user_vars", None) or {}
+            if uv.get(kittymux_rexclient.VAR_BLOCK):
+                return
+        here = os.path.dirname(os.path.realpath(globals().get("__file__") or __file__))
+        bin_path = os.path.join(os.path.dirname(here), "bin", "kittymux")
+        if not os.path.isfile(bin_path):
+            return
+        env = dict(os.environ, KITTY_LISTEN_ON=listening)
+        subprocess.Popen([sys.executable, bin_path, "rex", "restore"], env=env,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except Exception:
+        _debug()
+
+
 def ensure_started() -> bool:
     """Start the scanner if it is not running. Idempotent and cheap — the tab bar calls it on
     every draw, so a freshly (re)loaded kitty config brings it up without a restart."""
     _install_notification_tap()        # cheap when current; after a hot reload it upgrades an older wrapper
+    _install_focus_history()           # Back / Forward / Reopen Closed Pane: cheap when current
     if _RT.scan_timer is not None:
         return True
     try:
@@ -1610,6 +1691,7 @@ def ensure_started() -> bool:
     except Exception:
         return False
     _socket_link()
+    _maybe_autoreattach_rex()
     _retime(SCAN_FAST)
     try:
         from kitty.fast_data_types import get_boss
@@ -1626,6 +1708,7 @@ def restart() -> None:
     NEW code rather than the function objects of the previous version."""
     stop()
     vars(_RT).pop("socklink_done", None)                     # a reload re-checks the link (cheap): the user may have removed it, or a kitty may have exited
+    vars(_RT).pop("rex_autoreattached", None)                # a reload re-checks rex-autoreattach if the user just turned it on
     _install_quit_capture()
     ensure_started()
 

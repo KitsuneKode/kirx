@@ -3,7 +3,7 @@ title: Roadmap
 description: "What to work on next, in order: why each item matters, what blocks it and what done looks like. The docked panel on a real desktop comes first."
 ---
 
-This list is ordered by value to someone who lives in kittymux all day. Each item says what blocks it and how you know it is done. Nothing here is promised for a date. The [feature status list](/docs/users/what-you-can-do#status-at-a-glance) shows what is planned.
+This list is ordered by value to someone who lives in kirX all day. Each item says what blocks it and how you know it is done. Nothing here is promised for a date. The [feature status list](/docs/users/what-you-can-do#status-at-a-glance) shows what is planned.
 
 ## 1. Check the docked panel on a real desktop
 
@@ -45,7 +45,7 @@ This list is ordered by value to someone who lives in kittymux all day. Each ite
 
 ## 5. Type into several panes
 
-**Why.** tmux's synchronize-panes is the multiplexer feature people ask for that kittymux lacks. For agents, `kittymux fanout` covers starting the same task in several worktrees, but not typing into running panes together.
+**Why.** tmux's synchronize-panes is the multiplexer feature people ask for that kirX lacks. For agents, `kittymux fanout` covers starting the same task in several worktrees, but not typing into running panes together.
 
 **Design notes.** kitty has `broadcast`. The work is a clear on and off state in the bar, so you cannot type into the wrong panes without seeing it.
 
@@ -69,7 +69,7 @@ See the [release checklist](/docs/developer/release-checklist): a passing contin
 - A second Wayland compositor, and X11 with a real window manager.
 - macOS, which needs agent detection without `/proc`.
 
-## What cannot be done from kittymux, and why
+## What cannot be done from kirX, and why
 
 ### A sheet that opens when you hover a tab
 
@@ -85,7 +85,7 @@ In a tab with two or more panes, the pointer over the bar's divider is the nativ
 
 **What you can do today.** Use the docked panel, which is its own window and shows a resize cursor on its edge in every tab. Or resize with `ctrl+alt+shift+[` and `ctrl+alt+shift+]`, or the `«` button for the rail.
 
-**What would fix it.** A change in kitty. Either run border hit-testing for a tab's registered border rectangles when only one window is visible, or let a tab bar declare a pointer shape for a region of it. Either lets kittymux drop its bar-side grab zone. This is a good upstream request, and it needs someone to file it.
+**What would fix it.** A change in kitty. Either run border hit-testing for a tab's registered border rectangles when only one window is visible, or let a tab bar declare a pointer shape for a region of it. Either lets kirX drop its bar-side grab zone. This is a good upstream request, and it needs someone to file it.
 
 **Approaches that were considered and rejected.**
 

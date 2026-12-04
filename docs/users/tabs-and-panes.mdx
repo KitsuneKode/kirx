@@ -48,7 +48,7 @@ So a big pane with a stack of two beside it arrives as a big pane with a stack, 
 
 ### Limits
 
-- The shape-keeping placement needs the target tab to use kitty's **splits** layout, which is kittymux's default. In another layout, such as `tall`, `grid` or `stack`, kitty places the panes itself. They all arrive, but not in their old arrangement.
+- The shape-keeping placement needs the target tab to use kitty's **splits** layout, which is kirX's default. In another layout, such as `tall`, `grid` or `stack`, kitty places the panes itself. They all arrive, but not in their old arrangement.
 - You cannot join a tab into itself, so it is never listed.
 - There is no single undo. Press `ctrl+alt+d` on a pane to give it its own tab again, or `ctrl+alt+shift+d` to send it to a tab you choose.
 - The list opens over the active pane. In a narrow pane it drops the pane count, then the folder line, before it shortens a title.
@@ -68,7 +68,7 @@ The same mover also runs from the deck. Open it with `ctrl+alt+b`, select a tab 
 
 ## Number, focus and swap panes
 
-Every pane in a tab has a number, counted in the order the tab lists them. kittymux follows tmux's `display-panes`: press one key and every pane shows its digit.
+Every pane in a tab has a number, counted in the order the tab lists them. kirX follows tmux's `display-panes`: press one key and every pane shows its digit.
 
 ![A tab with four panes: a large one on the left, one on the top right and two beneath it. Pane 1 has a pink border because it is focused.](/assets/panes-layout-dark.png)
 
@@ -136,4 +136,4 @@ To move a tab with the keyboard, use `ctrl+alt+shift+‚Üê` and `ctrl+alt+shift+‚Ü
 
 Drag a pane title bar onto another tab to move that pane, or onto the empty tab-bar area / **+** to give it its own tab. A pane dropped outside the OS window becomes its own OS window when another pane remains. Dragging a whole tab out creates an OS window with that tab's panes; a single-pane tab dragged onto a pane can become a split. Kitty owns these operations and the platform drop result; cancelled drags change nothing. With a lone pane in a lone tab there is no remaining source window to split away from.
 
-For a whole multi-pane merge, use the join picker (`ctrl+alt+shift+j`) or the deck's `a`: kittymux preserves the source arrangement using kitty's native attach API. Native drag of a multi-pane tab reorders/moves the tab; it is not the shape-preserving multi-pane join. See [Join a tab into another](/docs/users/tabs-and-panes#join-a-tab-into-another).
+For a whole multi-pane merge, use the join picker (`ctrl+alt+shift+j`) or the deck's `a`: kirX preserves the source arrangement using kitty's native attach API. Native drag of a multi-pane tab reorders/moves the tab; it is not the shape-preserving multi-pane join. See [Join a tab into another](/docs/users/tabs-and-panes#join-a-tab-into-another).

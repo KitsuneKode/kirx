@@ -49,8 +49,21 @@ def rows(sdir: str | None = None, env=None) -> list[Row]:
     return out
 
 
-def ids_in_order() -> list[str]:
-    return [sw.id for _, group in SW.by_group() for sw in group]
+def server_ids(server) -> list[str]:
+    if server is None:
+        return []
+    ids = ["rex-info"]
+    if server.state == "Stopped":
+        ids.append("rex-start")
+    elif server.state == "Running":
+        if server.tailscale and (not server.login or server.tailscale == "needs_login"):
+            ids.append("rex-login")
+        ids.append("rex-stop")
+    return ids
+
+
+def ids_in_order(server=None) -> list[str]:
+    return [sw.id for _, group in SW.by_group() for sw in group] + server_ids(server)
 
 
 def locked(row: Row) -> bool:
@@ -199,12 +212,61 @@ def _presets(kit: U.Kit, current: str | None, cols: int) -> tuple:
     return kit.blank(cols, p.bar), []
 
 
-def view(rows_: list[Row], sel: int, cols: int, kit: U.Kit, asking: str | None = None, notice=None) -> SettingsView:
+_SERVER_ACTIONS = {"rex-start": "Start server", "rex-login": "Sign in to Tailscale", "rex-stop": "Stop server…"}
+
+
+def _server_rows(kit, server, selected, cols, start, asking, notice):
+    p = kit.p
+    lines = [kit.blank(cols, p.bar),
+             kit.fit_line([U.S(" SERVER", kit.ink(p.faint, p.bar, 3.0), p.bar, bold=True)], cols, p.bar)]
+    regions, toggles, buttons = [], [], []
+    for sid in server_ids(server):
+        y = start + len(lines)
+        bg = p.card_hi if sid == selected else p.bar
+
+        def add_line(value, ink=p.text, bold=False):
+            lines.append(kit.fit_line([U.S("  " + value, kit.ink(ink, bg), bg, bold=bold)], cols, bg))
+
+        if sid == "rex-info":
+            uptime = server.uptime()
+            add_line("Rex Server · " + server.state + (f" · {uptime}" if uptime else ""), bold=True)
+            login = f"Signed in as {server.login}" if server.login else "Not signed in"
+            for line in _wrap(kit, "Tailscale · " + login, cols - 2, 3):
+                add_line(line, p.muted)
+            clients = "—" if server.clients is None else str(server.clients)
+            add_line(f"Connected clients · {clients}", p.muted)
+        else:
+            label = "Enable Tailscale and sign in" if sid == "rex-login" and server.tailscale == "disabled" else _SERVER_ACTIONS[sid]
+            add_line(label, p.accent, bold=sid == selected)
+            toggles.append((2, min(cols, 2 + kit.cells(label)), y, sid))
+            if sid == "rex-login" and sid == selected and server.tailscale == "disabled":
+                for line in _wrap(kit, "Enable the Tailscale node and open sign-in.", cols - 2, 2):
+                    add_line(line, p.muted)
+            if asking == sid == "rex-stop":
+                for line in _wrap(kit, "Stopping Rex ends shells and other programs in its sessions.", cols - 2, 3):
+                    add_line(line, p.waiting)
+                parts, x = [U.S("  ", None, bg)], 2
+                for action, label in (("confirm", "Stop"), ("cancel", "Cancel")):
+                    button = kit.button(label, primary=action == "confirm", on=bg)
+                    width = U.line_cells(button, kit.cells)
+                    if x + width <= cols:
+                        buttons.append((x, x + width, start + len(lines), action))
+                        parts += button + [U.S(" ", None, bg)]
+                        x += width + 1
+                lines.append(kit.fit_line(parts, cols, bg))
+        if notice and notice[0] == sid:
+            for line in _wrap(kit, notice[1], cols - 2, 3):
+                add_line(line, p.alert if notice[2] == "error" else p.muted)
+        regions.append((y, start + len(lines), sid))
+    return lines, regions, toggles, buttons
+
+
+def view(rows_: list[Row], sel: int, cols: int, kit: U.Kit, asking: str | None = None, notice=None, *, server=None) -> SettingsView:
     """Never raises. `sel` indexes `ids_in_order()` (clamped). `asking` is the id of a risky switch waiting for its confirmation; `notice` is (id, text, 'ok'|'error')
     shown under that row. All regions are in body coordinates (the line under the tab strip is y = 0)."""
     p = kit.p
     cols = max(8, int(cols))
-    ids = [r.sw.id for r in rows_]
+    ids = [r.sw.id for r in rows_] + server_ids(server)
     by_id = {r.sw.id: r for r in rows_}
     sel = max(0, min(int(sel) if isinstance(sel, (int, float)) else 0, max(0, len(ids) - 1)))
     n = changed(rows_)
@@ -235,4 +297,10 @@ def view(rows_: list[Row], sel: int, cols: int, kit: U.Kit, asking: str | None =
             toggles.append((1 + px0, 1 + px1, y0, sw.id))
             if brow is not None:
                 buttons += [(1 + a, 1 + b, y0 + brow, act) for a, b, act in regions]
+    if server is not None:
+        body, locations, actions, confirm = _server_rows(kit, server, ids[sel], cols, len(lines), asking, notice)
+        lines += body
+        row_regions += locations
+        toggles += actions
+        buttons += confirm
     return SettingsView(header, lines, row_regions, toggles, presets, buttons, sel, len(ids), ids)

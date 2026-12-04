@@ -1,0 +1,18 @@
+{
+  "revision": 3,
+  "session_id": "session:0a1b2c3d-0000-4000-8000-000000000001",
+  "label": "calm-otter",
+  "windows": [
+    {
+      "window_id": "window:0a1b2c3d-0000-4000-8000-000000000003",
+      "label": "Editor",
+      "layers": [
+        {"kind": "tiled", "blocks": [
+          {"block_id": "block:0a1b2c3d-0000-4000-8000-000000000002", "label": "Shell", "creator_name": "com.superlogical.terminal"},
+          {"block_id": "block:0a1b2c3d-0000-4000-8000-000000000004", "label": "Tests", "creator_name": "com.superlogical.terminal"}
+        ]}
+      ]
+    },
+    {"window_id": "window:0a1b2c3d-0000-4000-8000-000000000005", "label": "Logs", "layers": []}
+  ]
+}

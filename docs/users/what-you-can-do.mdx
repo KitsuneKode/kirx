@@ -1,9 +1,9 @@
 ---
 title: What you can do
-description: A map of everything kittymux adds to kitty, grouped by task, with what is shipped, in beta or planned. Start here to see if it can do something.
+description: A map of everything kirX adds to kitty, grouped by task, with what is shipped, in beta or planned. Start here to see if it can do something.
 ---
 
-kittymux is a set of small pieces on top of kitty. Each section below names a task and points to the page that covers it.
+kirX is a set of small pieces on top of kitty. Each section below names a task and points to the page that covers it.
 
 ## Know where each tab is
 
@@ -31,7 +31,8 @@ See [Tabs and panes](/docs/users/tabs-and-panes).
 
 - Six states, decided from the screen, hooks and the agent's own report, and shown the same way everywhere. See [Agent status](/docs/users/agent-status).
 - One desktop notification per event, an inbox for everything, and a key that jumps to the agent that has waited longest. See [Notifications and inbox](/docs/users/notifications-and-inbox).
-- Spawn agents, pick any of them from one list, reopen one you closed, fan one prompt out to several in separate worktrees and see what each changed. See [Launch and find agents](/docs/users/launch-and-find-agents).
+- Spawn agents, pick any of them from one list, see every agent in every kitty on one card (needs you first), reopen one you closed, fan one prompt out to several in separate worktrees and see what each changed. See [Launch and find agents](/docs/users/launch-and-find-agents).
+- Go back and forward through the panes you were in, across tabs, and reopen the pane you closed last in its folder.
 
 ## Get your work back
 
@@ -66,7 +67,8 @@ Works, with a stated gap.
 
 | Feature | What it does |
 | --- | --- |
-| Docked panel | The deck as an always-visible column on Wayland layer-shell compositors; placement is verified on Hyprland by hand only. |
+| Docked panel | Every live kitty in an always-visible column on Wayland layer-shell compositors; placement is verified on Hyprland by hand only. |
+| Rex terminal attachment | Open a running Rex terminal block in a Kitty pane. Local Unix attachment is tested with Rex control API revision 30. |
 | Quickshell and waybar samples | The waybar module uses the tested CLI; the Quickshell sample follows the documented contract but is untested. |
 
 ### Shipped
@@ -112,7 +114,7 @@ Works today and is covered by a test.
 | Leader mode | Opt-in tmux-style prefix on kitty's modal mappings. |
 | Usage HUD | Local usage and opt-in live quotas, with provider cards, quota meters and recorded trends in the persistent Agents and Usage panel; overlay and separate window also available. |
 | Clickable file references | Ctrl+shift+click path/file.py:42:7 to open it in your editor at the line (kitty 0.49.2 and later). |
-| Dim inactive panes | kittymux dim uses kitty's own shader; off by default and needs the shader-slang package. |
+| Split focus | kittymux dim: in a split, the panes you are not in step back while the window has focus; off by default and needs the shader-slang package. |
 | Screenshot | A PNG rendered by kitty itself, written with mode 0600. |
 | Keymap overlay | Every key, mouse gesture and command in one searchable overlay, including your own kitty and Hyprland shortcuts. |
 | Shortcut clash report | kittymux keys and kittymux doctor list every chord both your config and kittymux define. |
@@ -120,9 +122,9 @@ Works today and is covered by a test.
 
 {/* kittymux:status-table:end */}
 
-## How kittymux compares
+## How kirX compares
 
-|                 | kittymux                         | [cmux](https://github.com/manaflow-ai/cmux) | [herdr](https://terminaltrove.com/herdr/) |
+|                 | kirX                         | [cmux](https://github.com/manaflow-ai/cmux) | [herdr](https://terminaltrove.com/herdr/) |
 | --------------- | -------------------------------- | ------------------------------------------- | ----------------------------------------- |
 | What it is      | A configuration layer for kitty  | Its own macOS terminal, based on Ghostty    | A multiplexer that runs inside a terminal |
 | Platform        | Linux (Wayland and X11)          | macOS                                       | Cross-platform                            |
@@ -130,4 +132,4 @@ Works today and is covered by a test.
 | Background daemon | None                           | An app                                      | One binary                                |
 | Agent state     | Hooks, plus the screen           | Notifications and hooks                     | Process detection                         |
 
-Choose kittymux if you already live in kitty and do not want a second multiplexer between you and your terminal. tmux stays the right tool for remote work.
+Choose kirX if you already live in kitty and do not want a second multiplexer between you and your terminal. tmux stays the right tool for remote work.

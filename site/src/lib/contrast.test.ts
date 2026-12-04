@@ -20,6 +20,13 @@ const PAIRS: [string, string, number, string][] = [
   ['--on-pink', '--pink', 4.5, 'text on a pink button'],
   ['--link', '--code-bg', 3, 'a link-coloured mark on code'],
   ['--code-fg', '--code-bg', 4.5, 'code'],
+  ['--stage-fg', '--stage-glass', 4.5, 'text in the hero stage'],
+  ['--stage-muted', '--stage-glass', 4.5, 'secondary text in the hero stage'],
+  ['--stage-muted', '--stage-row', 4.5, 'secondary text on a stage row'],
+  ['--st-working', '--stage-row', 4.5, 'a working label on a stage row'],
+  ['--st-waiting', '--stage-row', 4.5, 'a needs-you label on a stage row'],
+  ['--st-done', '--stage-row', 4.5, 'a finished label on a stage row'],
+  ['--on-brand', '--stage-bg', 4.5, 'hero text on the night stage'],
 ]
 
 describe('theme contrast', () => {

@@ -46,8 +46,8 @@ export const Route = createFileRoute('/_docs/docs/$')({
     const path = params._splat ? `/docs/${params._splat}` : '/docs';
     const title = loaderData?.title ?? 'Documentation';
     return pageHead({
-      title: `${title} | kittymux`,
-      description: loaderData?.description || 'kittymux documentation',
+      title: `${title} | kirX`,
+      description: loaderData?.description || 'kirX documentation',
       path,
       type: 'article',
       ldJson: [breadcrumbLd([{ name: 'Docs', path: '/docs' }, ...(path === '/docs' ? [] : [{ name: title, path }])])].filter((x): x is NonNullable<typeof x> => x !== null),

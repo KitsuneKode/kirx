@@ -34,7 +34,7 @@ offer (2) upstream.
 | `kitten @ ls` reports `last_focused_at` per window | 0.47 | our own focus-history bookkeeping for MRU jumps ("back to the agent I was in") |
 | `kitten @ ls` reports `neighbors` per window | 0.45 | geometry guessing for directional moves and the deck's pane map |
 | global watcher event `on_tab_bar_dirty` | 0.43 | timer-driven tab bar refreshes: redraw only when kitty says the bar changed (less CPU, no stale frame) |
-| `inactive_text_alpha` (negative: fade only unfocused OS windows) | 0.47 | the `dim-inactive-windows` custom shader for the common case: cheaper, no shader |
+| `inactive_text_alpha` (negative: fade only unfocused OS windows) | 0.47 | not used: it fades a pane alone in its tab and every pane of an unfocused window. Split focus is `assets/shaders/kittymux-splitdim` (runs only between `os-window-focus-in` and `-out`, `animation_step 0`) |
 | `launch --next-to` / `--source-window` | 0.40 | "spawn next to the agent I mean, not whatever has focus": the rule we enforce by hand in spawn/fanout |
 | `launch --wait-for-child-to-exit` (via `kitty +launch`) | 0.42 | polling for a fanned-out job to finish; we get its exit code directly |
 | `kitten @ screenshot` (window, tab or OS window, pixel perfect) | 0.49 | our screenshot path and the rigs' `shot_*` captures |

@@ -9,6 +9,8 @@ HOME_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 THEME=${1:-dark}; OUT=${2:-bar-$THEME.png}; WSTEP=${3:-22}; MODE=${4:-full}
 for dep in Xvfb xdotool kitty git import convert python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-shot.XXXXXX"); CFG=$T/cfg STATE=$T/state SOCK=unix:$T/sock
+if [ -z "${KMX_SHOT_REX_ROWS:-}" ]; then export KITTYMUX_REX_ENDPOINT=unix://$T/unused-rex.sock; fi
+export KITTY_CACHE_DIRECTORY=$T/cache    # not ~/.cache/kitty: a size remembered there (18860 px tall) broke the pixel bar
 mkdir -p "$CFG" "$STATE" "$T/data/fonts" && chmod 700 "$STATE"
 XPID="" KPID=""
 cleanup() { [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
@@ -17,6 +19,8 @@ for n in $(seq 320 349); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; don
 Xvfb "$DISP" -screen 0 1400x900x24 >/dev/null 2>&1 & XPID=$!
 sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
 for _ in $(seq 40); do [ -S "/tmp/.X11-unix/X${DISP#:}" ] && break; sleep 0.25; done
+# KMX_SHOT_DPI=128: the display reports Xft.dpi 128, so kitty runs at 1.33x like a fractionally scaled laptop screen
+[ -n "${KMX_SHOT_DPI:-}" ] && DISPLAY=$DISP xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi:	${KMX_SHOT_DPI}" 2>/dev/null
 for f in tab_bar.py kittymux_*.py; do ln -s "$HOME_DIR/python/$f" "$CFG/$f"; done
 cp "$HOME_DIR/assets/kittymux-icons.ttf" "$T/data/fonts/" 2>/dev/null
 if [ "$THEME" = light ]; then
@@ -75,6 +79,8 @@ fi
 printf 'font_family JetBrainsMono Nerd Font Mono\nfont_size 11\nwindow_padding_width 10\nconfirm_os_window_close 0\nallow_remote_control socket-only\ninclude %s/theme.conf\ninclude %s/kittymux.conf\nwatcher %s/python/pane-state.py\ntab_bar_edge left\ntab_bar_min_tabs 1\ngeninclude %s/python/kittymux_layout.py\n' \
   "$CFG" "$HOME_DIR" "$HOME_DIR" "$HOME_DIR" > "$CFG/kitty.conf"
 [ "${KMX_SHOT_CARDS:-}" = 1 ] && : > "$STATE/bar-cards"                      # kittymux cards on, through the real geninclude path
+[ "${KMX_SHOT_PXBAR:-}" = 1 ] && : > "$STATE/pxbar-on"                      # the pixel tab bar (pxbar switch) and its card shader
+[ "${KMX_SHOT_DIM:-}" = 1 ] && : > "$STATE/dim-inactive"                    # split focus (kittymux dim)
 [ "${KMX_SHOT_GLASS:-}" = 1 ] && : > "$STATE/bar-cards-glass"                # kittymux cards glass: bar pixels go translucent
 [ "${KMX_SHOT_GLASS:-}" = 1 ] && printf 'background_opacity 0.8\n' >> "$CFG/kitty.conf"
 [ -n "${KMX_SHOT_CONF:-}" ] && printf '%s\n' "$KMX_SHOT_CONF" >> "$CFG/kitty.conf"     # extra lines, e.g. a custom shader
@@ -185,8 +191,43 @@ if [ -n "${KMX_SHOT_TAB:-}" ]; then
   kitty @ --to "$SOCK" focus-tab --match "index:${KMX_SHOT_TAB}" || true
   sleep "${KMX_SHOT_TAB_SLEEP:-0.08}"
 fi
+if [ -n "${KMX_SHOT_REX_ROWS:-}" ]; then
+    REX_Y=""
+    for _ in $(seq 40); do
+        kitty @ --to "$SOCK" kitten "$HOME_DIR/tests/probe_pxbar.py" "$T/px.json" >/dev/null 2>&1
+        REX_Y=$(python3 - "$T/px.json" "$KMX_SHOT_REX_ROWS" 2>/dev/null <<'PY'
+import json, sys
+from pathlib import Path
+probe = json.loads(Path(sys.argv[1]).read_text())
+window = probe["windows"][str(probe["os_window_id"])]
+rows = [h for h in window["hits"] if h[0] == "rex-session"]
+if len(rows) >= int(sys.argv[2]):
+    print((rows[0][1] + rows[0][2]) // 2)
+PY
+        )
+        [ -z "$REX_Y" ] || break
+        sleep .25
+    done
+    [ -n "$REX_Y" ] || { echo "FAIL: Rex session hit bands did not appear"; tail -8 "$T/k.log"; exit 1; }
+fi
 DISPLAY=$DISP import -window root "$T/full.png"
 convert "$T/full.png" -crop 380x900+0+0 +repage "$OUT"
+if [ -n "${KMX_SHOT_REX_ROWS:-}" ]; then
+    X windowfocus "$WID"
+    X mousemove --window "$WID" 24 "$REX_Y"
+    sleep .15
+    X mousedown 1
+    sleep .08
+    X mouseup 1
+    for _ in $(seq 30); do
+        kitty @ --to "$SOCK" get-text --match cmdline:palette-kit.py 2>/dev/null | grep -q "1 block" && break
+        sleep .25
+    done
+    kitty @ --to "$SOCK" get-text --match cmdline:palette-kit.py 2>/dev/null | grep -q "1 block" || {
+        echo "FAIL: clicking a Rex sidebar row did not open the session card"; tail -8 "$T/k.log"; exit 1;
+    }
+    echo "  ok   Rex session rows use their own hit bands and open the session card"
+fi
 # kitty's own framebuffer, which keeps alpha; the root import above composites onto Xvfb and flattens it
 [ -n "${KMX_SHOT_ALPHA:-}" ] && kitty @ --to "$SOCK" screenshot "$KMX_SHOT_ALPHA" >/dev/null 2>&1
 [ -n "${KMX_SHOT_PIPELINE:-}" ] && cp "$STATE/shaders/kittymux-cards.pipeline" "$KMX_SHOT_PIPELINE" 2>/dev/null || true

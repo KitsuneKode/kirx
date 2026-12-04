@@ -1,13 +1,13 @@
 ---
 title: Shortcuts
-description: Every kittymux key and mouse gesture in one place, grouped by task, plus leader mode and the keymap overlay that lists your own shortcuts too.
+description: Every kirX key and mouse gesture in one place, grouped by task, plus leader mode and the keymap overlay that lists your own shortcuts too.
 ---
 
 Press `ctrl+alt+/` at any time to open the keymap overlay. It reads your generated configuration, so it cannot drift from what is really bound. This page is the same information, grouped by what you want to do.
 
-<Callout type="info" title="Where kittymux's keys live">
+<Callout type="info" title="Where kirX's keys live">
   `kittymux-keys.conf` is rendered from `kittymux-keys.conf.tpl`. To change a key, edit the template
-  and run `install.sh` again, or override a chord in your own `kitty.conf` below the kittymux
+  and run `install.sh` again, or override a chord in your own `kitty.conf` below the kirX
   `include` lines. See [Your own shortcuts](/docs/users/your-own-shortcuts).
 </Callout>
 
@@ -93,7 +93,7 @@ When tmux has focus, only the keys tmux really binds pass through: `shift+←`, 
 | Gesture                                          | Result                                                                         |
 | ------------------------------------------------ | ------------------------------------------------------------------------------ |
 | Click a tab                                      | Activate it. A click still counts if your hand drifts up to about 14 pixels or you hold the button up to 1.5 seconds. |
-| Right-click a tab                                | Open its peek card.                                                            |
+| Right-click a tab                                | Open its peek card, with rename, split, mute and close for that tab (`r` `s` `m` `x`, or click). |
 | Double-click a tab                               | Rename it (kitty's own).                                                       |
 | Middle-click a tab                               | Close a plain tab. A tab running an agent ignores it.                          |
 | Drag a tab                                       | Reorder.                                                                       |
@@ -118,6 +118,7 @@ With leader mode installed, the direct chords it covers are left out of your key
 | `s`, `P`                | Kitty Home, project picker.                                             |
 | `a` `w` `g` `;`         | Agent picker, next waiting agent, new worktree agent, send prompt.      |
 | `b` `B` `u` `i` `e`     | Deck, docked panel, usage HUD, location pill, bar edge.                 |
+| `f`, `,` `.`            | Pixel bar: open every folded group (again: fold them back), page the tab list up, down. |
 | `?`                     | The full card, generated from your leader configuration.                |
 
 ## The keymap overlay

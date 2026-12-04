@@ -26,6 +26,75 @@ if not hasattr(_S, "view"):
     _S.view = {}                          # os window id → {"start", "user", "active"}: where the picture is scrolled to; dropped by clear()
 
 
+def rex_hosts() -> tuple:
+    feed = getattr(_S, "rex_feed", None)
+    if feed is None:
+        from kittymux_rex import Feed
+        feed = _S.rex_feed = Feed()
+    return feed.hosts()
+
+
+def changed_rex_windows() -> tuple:
+    feed = getattr(_S, "rex_feed", None)
+    if feed is None:
+        return ()
+    if not _S.windows:
+        stop_rex()
+        return ()
+    hosts = feed.hosts()
+    if hosts == getattr(_S, "rex_snapshot", None):
+        return ()
+    _S.rex_snapshot = hosts
+    return tuple(_S.windows)
+
+
+def stop_rex() -> None:
+    feed = vars(_S).pop("rex_feed", None)
+    if feed is not None:
+        feed.close()
+    _S.rex_snapshot = None
+
+
+def release_cairo() -> None:
+    """Let go of every cairo object the picture keeps alive, before kitty exits. kitty calls cairo_debug_reset_static_data() on
+    its way out, which asserts that cairo's font caches are empty: pango's shared font map still held the fonts the picture
+    was drawn with, so every kitty with the pixel bar dumped core on quit (`_cairo_hash_table_destroy: Assertion`)."""
+    _S.resources = None
+    try:
+        import gc
+        gc.collect()
+        if "gi.repository.PangoCairo" in sys.modules:          # only if the picture ever loaded pango
+            from gi.repository import PangoCairo
+            PangoCairo.FontMap.set_default(PangoCairo.FontMap.new())   # an empty one: the old map and the cairo fonts it cached go (None is refused by gi)
+        gc.collect()
+    except Exception:
+        pass
+
+
+def hook_exit(boss) -> None:
+    """Run release_cairo right after Boss.destroy(): kitty resets cairo in main()'s `finally`, after destroy and BEFORE Python's
+    atexit (an atexit hook ran too late). Once per kitty; the wrapper looks this module up when it runs, so a hot reload's
+    newer release_cairo is the one called."""
+    original = getattr(boss, "destroy", None)
+    if not callable(original) or getattr(boss, "_kittymux_cairo_hooked", False):
+        return
+
+    def destroy(*args, **kwargs):
+        try:
+            return original(*args, **kwargs)
+        finally:
+            mod = sys.modules.get(__name__)
+            if mod is not None:
+                mod.stop_rex()
+                mod.release_cairo()
+
+    try:
+        boss.destroy = destroy
+        boss._kittymux_cairo_hooked = True
+    except Exception:                     # never let the exit hook cost a frame of the bar
+        pass
+
+
 def _resources():
     if _S.resources is None:
         import kittymux_deckpx as dp
@@ -34,10 +103,15 @@ def _resources():
 
 
 def metrics(os_window_id: int):
-    """(bar_right_px, window_height_px, scale) for an OS window whose bar is on the left, else None."""
+    """(bar_right_px, window_height_px, scale) for an OS window whose bar is on the left and shown, else None (publish then
+    takes the picture away). A hidden bar (one tab under `tab_bar_min_tabs 2`, or hidden) still gets drawn by kitty, with
+    the geometry of its last layout: without this check every redraw put the picture back behind the terminal's text."""
     from kitty.fast_data_types import get_boss, get_os_window_size
     tm = get_boss().os_window_map.get(os_window_id)
     if tm is None or getattr(tm, "tab_bar", None) is None:
+        return None
+    import kittymux_barsize
+    if not kittymux_barsize.bar_shown(tm):
         return None
     g = tm.tab_bar.window_geometry
     size = get_os_window_size(os_window_id) or {}
@@ -48,6 +122,18 @@ def metrics(os_window_id: int):
     return int(g.right), fb_h, scale
 
 
+PIC_MAX_PX = 8192          # kitty refuses a background PNG past 10000 px a side ("PNG image is too large"), and then the bar retried on
+                           # every redraw. No screen is this tall; a window that is (Xvfb with a remembered size) gets the top of it
+
+
+def picture_height(fb_h) -> int:
+    """The picture's height in device px for a window `fb_h` tall: the window's own, capped where kitty would refuse it."""
+    try:
+        return max(1, min(int(fb_h), PIC_MAX_PX))
+    except (TypeError, ValueError):
+        return 1
+
+
 def prune(live) -> None:
     """Forget OS windows that are gone (their picture, scroll and wave): the state is keyed by something that keeps arriving."""
     for table in (_S.windows, _S.view, _S.wave):
@@ -56,53 +142,67 @@ def prune(live) -> None:
 
 
 def wave(os_window_id: int, on: bool, fire=None) -> bool:
-    """Start or stop the working loader's animation (kittymux-pxwave.slang) for one OS window, only when that changes.
-    Returns True when it fired."""
-    if _S.wave.get(os_window_id) == on:
+    """Stop the removed working wave if still active on `os_window_id`. Never fires `kmx-wave-on`."""
+    if on or not _S.wave.get(os_window_id):
         return False
     try:
         if fire is None:
             from kitty.fast_data_types import fire_custom_shader_event as fire
-        fire("kmx-wave-on" if on else "kmx-wave-off", os_window_id)
+        fire("kmx-wave-off", os_window_id)
     except Exception:
         return False                         # not recorded: the next pass tries again
-    _S.wave[os_window_id] = on
+    _S.wave[os_window_id] = False
     return True
 
 
 def wants_wave(groups, animate: bool, shader: bool, start: int = 0, shown: int | None = None) -> bool:
-    """The loader moves when motion is on, the pxbar shader runs, and a row IN VIEW is working (a muted one is still; a
-    working tab scrolled off the picture has no wave to move). `start`/`shown` are the picture's viewport."""
-    rows = [r for g in groups for r in g.rows]
-    if shown is not None:
-        rows = rows[start:start + shown]
-    return bool(animate and shader and any(r.state == "working" and not r.muted for r in rows))
+    """Working marks are always still; the 15 fps wave shader animation is retired."""
+    return False
 
 
-def publish(os_window_id: int, groups, pal, host: str = "", animate: bool = True) -> bool:
+def _density() -> str:
+    try:
+        import kittymux_layout
+        return kittymux_layout.density()
+    except Exception:
+        return "comfortable"
+
+
+def card_on(sdir: str | None = None) -> bool:
+    """The pxcard switch: the terminal is an inset card beside the rail too. The geninclude picks the matching pipeline at the
+    same reload (`kittymux settings` reloads), so the picture and the shader agree."""
+    try:
+        import kittymux_layout
+        return kittymux_layout._pxbar_pipeline(sdir) == kittymux_layout.PXBAR_CARD_PIPELINE
+    except Exception:
+        return False
+
+
+def publish(os_window_id: int, groups, pal, host: str = "", animate: bool = False) -> bool:
     """Render and show the picture when what it shows changed. Returns True when it swapped."""
-    shader = cross_shown()
-    seen = _S.windows.get(os_window_id) or {}
-    view0 = _S.view.get(os_window_id) or {}
-    wave(os_window_id, wants_wave(groups, animate, shader, view0.get("start", 0), seen.get("shown")))
     try:
         from kitty.fast_data_types import get_boss
         prune(get_boss().os_window_map)
     except Exception:
         pass
     m = metrics(os_window_id)
-    if m is None:                             # no bar on the left (moved to the right edge): no picture, no hit bands
-        clear(os_window_id)
+    if m is None:                             # no bar shown on the left (hidden, or on another edge): no picture, no hit bands,
+        clear(os_window_id)                   # and no loader animating a picture nobody sees
         return False
+    if _S.wave.get(os_window_id):
+        wave(os_window_id, False)
     right, fb_h, scale = m
+    fb_h = picture_height(fb_h)
     scale = round(scale * ui_scale(font_points()) * 8) / 8   # device px per drawn px, in eighths: the scale run the shaders read encodes it exactly
     alpha = material_alpha()
+    card = card_on()
+    dens = _density()
     rows = [r for g in groups for r in g.rows]
     active = next((r.tab_id for r in rows if r.active), 0)
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
     if view["active"] != active:                 # you moved to another tab: the view follows it again
         view.update(user=False, active=active)
-    sig = (tuple(groups), pal, right, fb_h, scale, host, view["start"], view["user"], alpha)
+    sig = (tuple(groups), pal, right, fb_h, scale, host, view["start"], view["user"], alpha, card, dens)
     w = _S.windows.get(os_window_id)
     if w is not None and w.get("sig") == sig:
         return False
@@ -110,8 +210,9 @@ def publish(os_window_id: int, groups, pal, host: str = "", animate: bool = True
     t0 = time.perf_counter()
     pic = None
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
+        kw = {"density": dens} if dens != "comfortable" else {}
         pic = bp.render(groups, pal, width=right / scale, height=fb_h / scale, scale=scale, host=host,
-                        resources=_resources(), start=view["start"], alpha=alpha)
+                        resources=_resources(), start=view["start"], alpha=alpha, card=card, **kw)
         i = next((k for k, r in enumerate(rows) if r.tab_id == active), None)
         if view["user"] or i is None or pic.start <= i < pic.start + max(1, pic.shown):
             break
@@ -119,14 +220,14 @@ def publish(os_window_id: int, groups, pal, host: str = "", animate: bool = True
         margin = min(MARGIN, max(0, shown - 1) // 2)          # a little context around the active tab, never past the ends
         view["start"] = max(0, i - margin) if i < pic.start else max(0, i - shown + 1 + min(margin, len(rows) - 1 - i))
     view["start"] = pic.start
-    sig = (tuple(groups), pal, right, fb_h, scale, host, view["start"], view["user"], alpha)
+    sig = (tuple(groups), pal, right, fb_h, scale, host, view["start"], view["user"], alpha, card, dens)
     from kitty.fast_data_types import get_boss, mark_os_window_dirty, wakeup_main_loop
+    hook_exit(get_boss())
     get_boss().set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=pic.png)
     mark_os_window_dirty(os_window_id)
     wakeup_main_loop()
     _S.last_ms = (time.perf_counter() - t0) * 1000
     _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "right": right, "shown": pic.shown, "total": pic.total}
-    wave(os_window_id, wants_wave(groups, animate, shader, pic.start, pic.shown))      # the viewport may have moved
     return True
 
 
@@ -136,8 +237,11 @@ def page(os_window_id: int, direction: int) -> None:
     view = _S.view.get(os_window_id)
     if w is None or view is None:
         return
-    step = max(1, int(w.get("shown") or 1) - 1)
-    view["start"] = max(0, min(int(w.get("total") or 0) - 1, view["start"] + direction * step))
+    shown, total = max(1, int(w.get("shown") or 1)), int(w.get("total") or 0)
+    if total <= shown and view["start"] == 0:
+        return                                    # everything fits: nothing to page to (leader . on a short list)
+    step = max(1, shown - 1)
+    view["start"] = max(0, min(max(0, total - shown), view["start"] + direction * step))     # the last full page, not past it
     view["user"] = True
 
 
@@ -190,6 +294,8 @@ def material_alpha() -> float:
 def configured_background(opts) -> tuple:
     """(path, layout) of the background_image in kitty.conf, or (None, None): what the window shows without the picture."""
     path = getattr(opts, "background_image", None)
+    if isinstance(path, (tuple, list)):        # kitty 0.51: tuple[str, ...]; kitty itself shows the first (boss.py)
+        path = path[0] if path else None
     if not path or str(path).lower() == "none":
         return None, None
     return str(path), getattr(opts, "background_image_layout", None)
@@ -284,6 +390,21 @@ def toggle_group(project: str) -> None:
         _S.expanded.add(project)
 
 
+def toggle_folds(os_window_id: int) -> bool:
+    """The keyboard's way to the folds (leader f): open every group this window's bar shows folded, or, when none is, fold
+    back the ones opened. True when something changed (the next pass redraws)."""
+    groups = drawn_groups(os_window_id) or ()
+    folded = {g.project for g in groups if g.hidden}
+    if folded:
+        _S.expanded |= folded
+        return True
+    mine = _S.expanded & {g.project for g in groups}          # only what THIS window's bar shows: another window keeps its own
+    if mine:
+        _S.expanded -= mine
+        return True
+    return False
+
+
 def expanded() -> frozenset:
     return frozenset(_S.expanded)
 
@@ -293,7 +414,7 @@ def prune_expanded(live_projects) -> None:
     _S.expanded &= set(live_projects)
 
 
-def close_tab(boss, tab_id: int) -> None:
+def close_tab(boss, tab_id: int, again: str = "click ×") -> None:
     """The close cross: closes the tab, except that a tab with a busy agent asks on its row first and a second click inside
     the guard's window closes it (kittymux_closeguard, the same rule as the close keys; no dialog)."""
     tab = boss.tab_for_id(tab_id)
@@ -313,7 +434,7 @@ def close_tab(boss, tab_id: int) -> None:
             (boss.close_tab_no_confirm if busy else boss.close_tab)(tab)
             return
         state, agent = states[str(busy[0])]
-        guard.set_text(guard.question(kittymux_agents.product_label(agent) if agent else "", state, "click ×", "tab", len(busy) - 1),
+        guard.set_text(guard.question(kittymux_agents.product_label(agent) if agent else "", state, again, "tab", len(busy) - 1),
                        guard.short("click ×"))
         guard.refresh(boss, busy)
         import kittymux_timers

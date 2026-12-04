@@ -4,6 +4,8 @@
 # Panel-local Inbox keys (handled by sidebar-kit, no global binding):
 # d/Space expand, Page Up/Down scroll, Enter jump, x dismiss, z undo.
 
+# Rex attach handles Ctrl+backslash twice inside its client. Leave the chord unmapped so the client receives it.
+
 # ============================================
 # TMUX PASSTHROUGH — tmux owns ONLY keys it binds with `bind -n`.
 # Anything else passed through becomes a dead key inside tmux.
@@ -104,8 +106,9 @@ map ctrl+alt+shift+y     swap_with_window
 # ctrl+alt+shift+; — pane controls: h/j/k/l swap with a neighbor · r rotate · s swap split sides · e equalize · a choose a pane · esc cancel
 map ctrl+alt+shift+semicolon kitten @KITTYMUX_HOME@/python/pane-kit.py
 map --when-focus-on title:kittymux-panes ctrl+alt+shift+semicolon close_window
-# ctrl+alt+shift+space — command palette: find a tab, an agent that needs you, a conversation to reopen, a new agent or an action (type to filter · ⏎ does it · esc)
-map ctrl+alt+shift+space kitten @KITTYMUX_HOME@/python/palette-kit.py
+# ctrl+alt+shift+space — command palette: find a tab, an agent that needs you, a conversation to reopen, a new agent or an action (type to filter · ⏎ does it · esc closes)
+# In the palette, bare 1–9 opens the numbered Rex session while the search field is empty.
+map ctrl+alt+shift+space kitten @KITTYMUX_HOME@/python/modal-kit.py palette
 map --when-focus-on cmdline:palette-kit.py ctrl+alt+shift+space close_window
 # ctrl+alt+shift+j — join this tab into another as splits: pick the tab (type to filter · ⏎ joins · tab = side · ctrl+t = whole tab / this pane)
 map ctrl+alt+shift+j     kitten @KITTYMUX_HOME@/python/join-kit.py
@@ -123,7 +126,7 @@ map ctrl+alt+i           launch --type=overlay --title kittymux-cwd --cwd=curren
 map --when-focus-on title:kittymux-cwd ctrl+alt+i close_window
 map ctrl+alt+shift+i     launch --type=overlay --title kittymux-cwd --cwd=current @KITTYMUX_HOME@/bin/mux-cwd.sh --detail
 map --when-focus-on title:kittymux-cwd ctrl+alt+shift+i close_window
-map ctrl+alt+u           launch --type=overlay --title=kittymux-usage python3 @KITTYMUX_HOME@/bin/mux-usage.py
+map ctrl+alt+u           kitten @KITTYMUX_HOME@/python/modal-kit.py usage
 map --when-focus-on title:kittymux-usage ctrl+alt+u close_window
 # agent picker: every agent pane across windows/sessions + live preview
 # (ctrl+alt+g, not +a — ctrl+alt+a is Hyprland's swapcol on this setup)
@@ -149,6 +152,15 @@ map --when-focus-on title:kittymux-pick ctrl+alt+v close_window
 # ctrl+alt+shift+u — reopen the agent conversation you closed last (it asks before resuming)
 # kittymux:leader-covers y
 map ctrl+alt+shift+u     launch --type=background @KITTYMUX_HOME@/bin/kittymux reopen
+# ctrl+alt+shift+backspace — reopen the pane you closed last, in its folder, beside the pane it was next to (Rex's Reopen Closed)
+map ctrl+alt+shift+backspace kitten @KITTYMUX_HOME@/python/focus-kit.py reopen
+# ctrl+alt+shift+equal — float this pane over the kitty window (Rex's floating pane; on Hyprland kittymux floats and places it); again: back in its tab
+map ctrl+alt+shift+equal kitten @KITTYMUX_HOME@/python/float-kit.py toggle
+# ctrl+alt+shift+minus — minimize every floating pane (they keep running), or bring them back
+map ctrl+alt+shift+minus kitten @KITTYMUX_HOME@/python/float-kit.py minimize
+# ctrl+alt+shift+comma / period — back / forward through the panes you were in, across tabs, like a browser (Rex's Back and Forward)
+map ctrl+alt+shift+comma  kitten @KITTYMUX_HOME@/python/focus-kit.py back
+map ctrl+alt+shift+period kitten @KITTYMUX_HOME@/python/focus-kit.py forward
 # ctrl+alt+shift+o — spawn mode: then a letter starts that agent in a new tab (shift+letter: split right) — c claude · x codex · d devin · u cursor · o opencode · a agy · g grok
 map --new-mode spawn --on-action end --on-unknown end --timeout 3.0 ctrl+alt+shift+o
 # spawn claude in a new tab (shift: split right)

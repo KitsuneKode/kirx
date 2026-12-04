@@ -1,3 +1,4 @@
+import kmx_tmp  # noqa: F401  (temp dirs made here are removed at exit)
 import json
 import os
 import stat
@@ -389,7 +390,7 @@ class TimerTests(ScanBase):
         self.assertEqual(KS._RT.spin_timer, spin)                # one spinner, not one per scan
         w.screen = IDLE
         w.is_focused = True
-        with mock.patch.object(KS.time, "monotonic", return_value=10 ** 6):
+        with mock.patch.object(KS.time, "monotonic", return_value=KS.time.monotonic() + 10 ** 6):
             KS.scan_all()
         self.assertIsNone(KS._RT.spin_timer)
 
