@@ -151,6 +151,9 @@ def merge_key(ev: dict) -> tuple:
     return (ev.get("kind"), ev.get("pid"), ev.get("w"))
 
 
+SHOWN = ("title", "body", "tag")   # what an event's card shows of the request (the header's agent and tab are the pane, not the request)
+
+
 def fold(ops: list[dict]) -> list[dict]:
     """Replay the append-only log into the current events in append order. Unknown/damaged operations are ignored."""
     events: dict[str, dict] = {}
@@ -171,15 +174,26 @@ def fold(ops: list[dict]) -> list[dict]:
                 prev["sources"] = sorted(set(prev.get("sources", [])) | set(op.get("sources", [])))
                 if op.get("confidence") == "high":
                     prev["confidence"] = "high"                      # any authoritative source upgrades it
-                # one subject: the agent travels with the source. The prompt binding is the request the card was made for: a report
-                # with none yet gives it one, the same request seen again changes nothing, and another request is never swapped in
-                # under a card that may still show the old one (private mode, a stock line): the event becomes Jump-only
-                if op.get("prompt_fp"):
-                    if not prev.get("prompt_fp"):
-                        prev["prompt_fp"], prev["prompt_cols"] = op["prompt_fp"], op.get("prompt_cols")   # a pair, never mixed
-                    elif (op["prompt_fp"], op.get("prompt_cols")) != (prev["prompt_fp"], prev.get("prompt_cols")):
+                # one subject: the agent travels with the source. The prompt binding is the request the card was made for, and the
+                # card shows only what that binding was made with: the report that binds it sets the card's words (an earlier report,
+                # about whatever, never stays on a bound card); after that only a report carrying the same pair may change them, any
+                # other report adds to the count but cannot change the card, and another request (a different pair) makes the
+                # event Jump-only. So Allow / Deny always answer the request the card shows.
+                bound = (prev.get("prompt_fp"), prev.get("prompt_cols")) if prev.get("prompt_fp") else None
+                same = bound is not None and (op.get("prompt_fp"), op.get("prompt_cols")) == bound
+                fields = ("body", "title", "tab", "reset_at", "tag", "source", "agent")
+                if op.get("prompt_fp") and bound is None:
+                    prev["prompt_fp"], prev["prompt_cols"] = op["prompt_fp"], op.get("prompt_cols")   # a pair, never mixed
+                    for field in SHOWN:
+                        prev[field] = op.get(field) or ""
+                    if not prev["tag"]:
+                        del prev["tag"]
+                    fields = ("tab", "reset_at", "source", "agent")
+                elif bound is not None and not same:
+                    if op.get("prompt_fp"):
                         prev["prompt_changed"] = True
-                for field in ("body", "title", "tab", "reset_at", "tag", "source", "agent"):
+                    fields = ("tab", "reset_at", "source", "agent")      # it cannot change what a bound card shows
+                for field in fields:
                     if op.get(field):
                         # the question read off the screen beats the agent's stock line for the same moment
                         if field == "body" and prev.get("body") and generic_body(op["body"]) and not generic_body(prev["body"]):

