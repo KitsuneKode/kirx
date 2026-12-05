@@ -1132,7 +1132,7 @@ def answer_cmd(argv: list[str]) -> int:
         return 1
     cols = None                                   # the pane's width now: a bound answer refuses a resized pane
     if prompt_id is not None:
-        rc, listing = _run(["kitty", "@", "--to", sock, "ls", "--match", f"id:{wid}"], 4)
+        rc, listing = _run(["kitty", "@", "--to", sock, "ls"], 4)   # the whole list, found by id: no --match needed on any kitty
         cols = kittymux_answer.window_columns(listing, wid) if rc == 0 else None
     keys, why = kittymux_answer.plan(how, row, screen, expect=expect, text=" ".join(argv[2:]), prompt_id=prompt_id, cols=cols)
     if keys is None:

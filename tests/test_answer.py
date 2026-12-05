@@ -210,9 +210,23 @@ class RequestBindingTests(unittest.TestCase):
         self.refused(codex, codex.replace('"build cache"', '"build\tcache"'), agent="codex")
         self.assertEqual(self.allow(one, one), ("1", ""))
 
-    def test_only_padding_at_line_ends_and_empty_rows_below_are_dropped(self):
-        padded = "\n".join(ln + "   " for ln in T.CLAUDE_PERMISSION.splitlines()) + "\n\n\n"
-        self.assertEqual(self.allow(T.CLAUDE_PERMISSION, padded), ("1", ""))
+    def test_spaces_drawn_at_a_line_end_are_part_of_the_request(self):
+        # CodeRabbit on #51: a command over two lines, differing only in the spaces drawn before the break, is another request.
+        # kitty keeps drawn spaces at a line's end and leaves out cells nothing was drawn in (tests/smoke_answer.sh)
+        two = T.CLAUDE_PERMISSION.replace("   rm -rf node_modules", '   rm -rf "build \n   cache"')
+        for other in ('   rm -rf "build  \n   cache"', '   rm -rf "build\n   cache"', '   rm -rf "build \t\n   cache"'):
+            with self.subTest(other=other):
+                self.refused(two, two.replace('   rm -rf "build \n   cache"', other))
+        padded = "\n".join(ln + "   " for ln in T.CLAUDE_PERMISSION.split("\n")[:-1]) + "\n"
+        self.refused(T.CLAUDE_PERMISSION, padded)
+        self.assertEqual(self.allow(two, two), ("1", ""))
+
+    def test_only_the_empty_rows_under_a_request_are_dropped(self):
+        self.assertEqual(self.allow(T.CLAUDE_PERMISSION, T.CLAUDE_PERMISSION + "\n\n\n"), ("1", ""))
+
+    def test_a_line_separator_inside_a_command_is_not_a_row_break(self):
+        one = T.CLAUDE_PERMISSION.replace("rm -rf node_modules", "rm -rf a\u2028b")
+        self.refused(one, T.CLAUDE_PERMISSION.replace("rm -rf node_modules", "rm -rf a\nb"))
 
     def test_a_resized_pane_is_refused_not_guessed(self):
         long = T.CLAUDE_PERMISSION.replace("rm -rf node_modules", "rm -rf node_modules dist .cache coverage build/tmp out/artifacts")

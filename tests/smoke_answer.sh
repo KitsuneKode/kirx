@@ -22,7 +22,7 @@ sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPI
 cat > "$BIN/claude" <<'S'
 #!/usr/bin/env bash
 sleep 3                                       # after the scanner's first look: a prompt seen then is not replayed
-printf ' Bash command\n   rm -rf node_modules\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don'"'"'t ask again for rm commands\n   3. No, and tell Claude what to do differently (esc)\n'
+printf ' Bash command\n   rm -rf "build  \n   cache"\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don'"'"'t ask again for rm commands\n   3. No, and tell Claude what to do differently (esc)\n'
 IFS= read -rsn1 k
 printf '\033[2J\033[HGOT:%q\n' "$k"
 while :; do sleep 1; done
@@ -56,8 +56,16 @@ out=$(ans "$KEY" allow --prompt-id "${PIN%%:*}:$(( ${PIN##*:} + 1 ))"); rc=$?
 [ $rc = 3 ] && printf '%s' "$out" | grep -q "resized" || fail "a pin made at another width was not refused as a resize (rc $rc: $out)"
 out=$(ans "$KEY" allow --prompt-id "0123456789abcdef:${PIN##*:}"); rc=$?
 [ $rc = 3 ] && printf '%s' "$out" | grep -q "prompt changed" || fail "a pin for another request was not refused (rc $rc: $out)"
+# the request is read exactly as drawn: the two spaces the fake Claude drew before its line break are there, a line with nothing drawn
+# after it has no padding, and a pin made for the same request with ONE space there is another request
+pane | grep -q 'rm -rf "build  $' || fail "kitty did not keep the spaces drawn at a line's end ($(pane | grep -n build | cat -A))"
+pane | grep -q '^ Bash command$' || fail "kitty padded a line past what was drawn ($(pane | grep -n Bash | cat -A))"
+ONE=$(pane | PYTHONPATH="$HOME_DIR/python" python3 -c "import sys, kittymux_inbox as I, kittymux_state as S
+print(I.prompt_fp(S.request_text(sys.stdin.read().replace('build  \n', 'build \n'))))")
+out=$(ans "$KEY" allow --prompt-id "$ONE:${PIN##*:}"); rc=$?
+[ $rc = 3 ] && printf '%s' "$out" | grep -q "prompt changed" || fail "one space less at a line's end was not refused (rc $rc: $out)"
 pane | grep -q "GOT:" && fail "a refused bound answer still typed into the pane"
-echo "  ok   the Inbox's pin ($PIN) matches the live pane; another width or request is refused and nothing is typed"
+echo "  ok   the Inbox's pin ($PIN) matches the live pane; another width, request or line-end space is refused and nothing is typed"
 out=$(ans "$KEY" allow --expect "Delete the database?"); rc=$?
 [ $rc = 3 ] || fail "a different question was not refused (rc $rc: $out)"
 pane | grep -q "GOT:" && fail "a refused answer still typed into the pane"
