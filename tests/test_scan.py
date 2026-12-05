@@ -125,6 +125,183 @@ class ScanBase(unittest.TestCase):
 
 
 class VerdictTests(ScanBase):
+    def test_a_working_verdict_says_what_it_is_doing_and_keeps_its_clock(self):
+        # plan 016 §2: the row's second line comes from here; a new activity is not a new state, so "Working · 6m" keeps counting
+        w = FakeWindow(1, "claude", "⏺ Bash(npm test)\n  ⎿  Running…\n\n✻ Pondering… (2s · esc to interrupt)\n\n> \n")
+        self.add(w)
+        with mock.patch.object(KS.time, "monotonic", return_value=1000.0):
+            KS.scan_all()
+        v = KS._RT.verdicts["1"]
+        self.assertEqual((v["state"], v.get("activity")), ("working", "Bash: npm test"))
+        w.text = "⏺ Read(src/cache.ts)\n  ⎿  Read 40 lines\n\n✻ Pondering… (9s · esc to interrupt)\n\n> \n"
+        with mock.patch.object(KS.time, "monotonic", return_value=1010.0):
+            KS.scan_all()
+        v = KS._RT.verdicts["1"]
+        self.assertEqual(v.get("activity"), "Read: src/cache.ts")
+        self.assertEqual(v["ts_state"], 1000.0)
+
+    def test_a_repaint_gap_keeps_the_activity_and_a_bare_working_line_drops_it(self):
+        w = FakeWindow(3, "claude", "● Bash(npm test)\n  ⎿  Running…\n\n✻ Pondering… (2s · esc to interrupt)\n")
+        self.add(w)
+        KS.scan_all()
+        self.assertEqual(KS._RT.verdicts["3"].get("activity"), "Bash: npm test")
+        w.text = "● Bash(npm test)\n  ⎿  Running…\n"                   # one frame without the busy line: still working (grace)
+        KS.scan_all()
+        if KS._RT.verdicts["3"]["state"] == "working":
+            self.assertEqual(KS._RT.verdicts["3"].get("activity"), "Bash: npm test")
+        w.text = "• Working (4s • esc to interrupt)\n"                  # the screen says nothing more: no stale activity
+        KS.scan_all()
+        self.assertNotIn("activity", KS._RT.verdicts["3"])
+
+    def test_private_mode_keeps_the_activity_off_the_row_and_out_of_the_snapshot(self):
+        # CodeRabbit on #57: the activity is screen text; in private mode it is neither shown nor written to scan-<pid>.json
+        w = FakeWindow(4, "claude", "● Read(src/private-plans.md)\n  ⎿  Read 4 lines\n\n✻ Pondering… (2s · esc to interrupt)\n")
+        self.add(w)
+        with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}):
+            KS.scan_all()
+            self.assertEqual(KS._RT.verdicts["4"]["state"], "working")
+            self.assertNotIn("activity", KS._RT.verdicts["4"])
+            w.text = "● Read(src/private-plans.md)\n  ⎿  Read 4 lines\n"          # a repaint gap keeps nothing either
+            KS.scan_all()
+            self.assertNotIn("activity", KS._RT.verdicts["4"])
+        KS._flush(0.0, force=True)
+        with open(KS.scan_path(), encoding="utf-8") as f:
+            self.assertNotIn("private-plans", f.read())
+
+    def test_private_mode_switched_on_mid_work_drops_the_activity_at_once(self):
+        # CodeRabbit on #57: dropping the activity is a change; the snapshot is rewritten and the row redrawn on that tick,
+        # not at the next heartbeat, and the state's clock keeps running
+        w = FakeWindow(5, "claude", "● Read(src/private-plans.md)\n  ⎿  Read 4 lines\n\n✻ Pondering… (2s · esc to interrupt)\n")
+        self.add(w)
+        with mock.patch.object(KS.time, "monotonic", return_value=1000.0):
+            KS.scan_all()
+        self.assertEqual(KS._RT.verdicts["5"].get("activity"), "Read: src/private-plans.md")
+        with open(KS.scan_path(), encoding="utf-8") as f:
+            self.assertIn("private-plans", f.read())
+        with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}), \
+                mock.patch.object(KS.time, "monotonic", return_value=1001.0):
+            self.assertTrue(KS.scan_window(w, 1001.0))          # the row is redrawn
+            KS._RT.verdicts["5"]["activity"] = "Read: src/private-plans.md"     # as before this tick
+            KS.scan_all()
+        v = KS._RT.verdicts["5"]
+        self.assertNotIn("activity", v)
+        self.assertEqual((v["state"], v["ts_state"]), ("working", 1000.0))
+        with open(KS.scan_path(), encoding="utf-8") as f:
+            self.assertNotIn("private-plans", f.read())
+
+    def test_the_row_redrawn_on_a_dropped_activity_reads_the_new_snapshot(self):
+        # CodeRabbit on #57: the bar reads verdicts from scan-<pid>.json (kittymux_agents.merge_scan), so scan_all and poke
+        # write it BEFORE they redraw; with motion off nothing else redraws the row, so it must be right on that redraw
+        import kittymux_agents
+        drawn = []
+
+        class TM:
+            os_window_id = 1
+
+            def update_tab_bar_data(self):            # what the bar's draw would read now
+                try:
+                    with open(KS.scan_path(), encoding="utf-8") as f:
+                        snapshot = json.load(f)
+                except OSError:
+                    snapshot = {}                      # not written yet
+                entry = kittymux_agents.merge_scan({}, snapshot).get("6") or {}
+                drawn.append(entry.get("activity"))
+
+            def mark_tab_bar_dirty(self):
+                pass
+
+        tm = TM()
+        tab = types.SimpleNamespace(tab_manager_ref=lambda: tm)
+        busy = "● Read(src/private-plans.md)\n  ⎿  Read 4 lines\n\n✻ Pondering… (2s · esc to interrupt)\n"
+        w = FakeWindow(6, "claude", busy)
+        w.tabref = lambda: tab
+        self.add(w)
+        with mock.patch.object(KS, "_motion_on", return_value=False):
+            with mock.patch.object(KS.time, "monotonic", return_value=1000.0):
+                KS.scan_all()
+            self.assertEqual(drawn[-1], "Read: src/private-plans.md")
+            with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}), \
+                    mock.patch.object(KS.time, "monotonic", return_value=1001.0):
+                KS.scan_all()                          # no forced flush: the tick's own write
+            self.assertIsNone(drawn[-1])
+            n = len(drawn)
+            with mock.patch.object(KS.time, "monotonic", return_value=1002.0):
+                KS.scan_all()
+            self.assertEqual(drawn[-1], "Read: src/private-plans.md")
+            with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}), \
+                    mock.patch.object(KS.time, "monotonic", return_value=1003.0):
+                n = len(drawn)
+                KS.poke(w)                             # a hook fired: the same order
+            self.assertGreater(len(drawn), n)
+            self.assertIsNone(drawn[-1])
+
+    def test_the_pixel_row_follows_private_mode_through_the_real_bar_path(self):
+        # CodeRabbit on #57: the real path, motion off: scan_all writes the snapshot, its redraw builds the pixel row with
+        # tab_bar._px_row, which reads the verdict through _panes_state -> kittymux_agents.merge_scan
+        from pathlib import Path
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from test_tab_bar_header import load_tab_bar
+        with mock.patch("importlib.reload", side_effect=lambda m: m):     # loading tab_bar reloads every kittymux module: keep this test's patches
+            tb, tb_boss = load_tab_bar()
+        busy = "● Read(src/private-plans.md)\n  ⎿  Read 4 lines\n\n✻ Pondering… (2s · esc to interrupt)\n"
+        w = FakeWindow(7, "claude", busy)
+        bar_tab = types.SimpleNamespace(tab_id=1, is_active=True, needs_attention=False, has_activity_since_last_focus=False)
+        kitty_tab = types.SimpleNamespace(active_window=w, windows=[w])
+        tb_boss.tab_for_id = lambda tid: kitty_tab if tid == 1 else None
+        rows = []
+
+        class TM:
+            os_window_id = 1
+
+            def update_tab_bar_data(self):            # kitty's TabManager: the bar's draw runs here
+                tb._new_pass()
+                rows.append(tb._px_row(bar_tab, None))
+
+            def mark_tab_bar_dirty(self):
+                pass
+
+        tm = TM()
+        w.tabref = lambda: types.SimpleNamespace(tab_manager_ref=lambda: tm)
+        self.add(w)
+        with mock.patch.object(tb, "_SCAN_JSON", Path(KS.scan_path())), \
+                mock.patch.object(tb, "_PANES_JSON", Path(self.state) / "panes-none.json"), \
+                mock.patch.object(tb, "_active_window_info", return_value=("", [["claude"]], "")), \
+                mock.patch.object(tb, "_shown_title", return_value="plans"), \
+                mock.patch.object(tb, "_close_ask", return_value=""), mock.patch.object(tb, "_px_stack", return_value=()), \
+                mock.patch.object(KS, "_motion_on", return_value=False):
+            with mock.patch.object(KS.time, "monotonic", return_value=1000.0):
+                KS.scan_all()
+            self.assertEqual((rows[-1].state, rows[-1].meta.split(" · ")[0]), ("working", "Read: src/private-plans.md"))
+            with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}), \
+                    mock.patch.object(KS.time, "monotonic", return_value=1001.0):
+                KS.scan_all()                          # private mode on, mid-work: the redraw on this tick
+            self.assertEqual((rows[-1].state, rows[-1].meta.split(" · ")[0]), ("working", "Working"))
+            self.assertNotIn("private-plans", rows[-1].meta)
+
+    def test_a_working_report_over_a_quiet_screen_keeps_the_last_activity(self):
+        # CodeRabbit on #57: an OSC 7501 `working` report makes the marker "working" over a screen with no busy line; that
+        # screen says nothing, so the last step stays (like a repaint gap) instead of dropping back to "Working"
+        w = FakeWindow(8, "claude", "● Bash(npm test)\n  ⎿  Running…\n\n✻ Pondering… (2s · esc to interrupt)\n")
+        w.user_vars = {}
+        self.add(w)
+        KS.scan_all()
+        self.assertEqual(KS._RT.verdicts["8"].get("activity"), "Bash: npm test")
+        w.user_vars = {"kittymux_psp": json.dumps({"state": "working", "t": time.time()})}
+        w.text = "● Bash(npm test)\n  ⎿  Running…\n"
+        KS.scan_all()
+        self.assertEqual((KS._RT.verdicts["8"]["state"], KS._RT.verdicts["8"].get("activity")), ("working", "Bash: npm test"))
+        with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}):
+            KS.scan_all()                                   # the carry is gated on private mode like the repaint gap's
+        self.assertNotIn("activity", KS._RT.verdicts["8"])
+        w.text = "• Working (4s • esc to interrupt)\n"     # the screen itself says nothing more: dropped, report or not
+        KS.scan_all()
+        self.assertNotIn("activity", KS._RT.verdicts["8"])
+
+    def test_a_waiting_verdict_has_no_activity(self):
+        self.add(FakeWindow(2, "claude", PERMISSION))
+        KS.scan_all()
+        self.assertNotIn("activity", KS._RT.verdicts["2"])
+
     def test_devin_thinking_is_working_not_waiting(self):      # the screenshot bug
         w = FakeWindow(1, "devin", DEVIN_THINKING)
         self.add(w)
@@ -408,6 +585,17 @@ class TimerTests(ScanBase):
 
 
 class FileTests(ScanBase):
+    def test_the_snapshot_stays_private_over_a_leftover_temp_file(self):
+        # it holds the verdicts' screen-derived words (reason, activity): 0600 even when a wider .tmp was left behind
+        path = KS.scan_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w") as f:
+            f.write("{}")
+        os.chmod(path + ".tmp", 0o644)
+        self.add(FakeWindow(1, "claude", "● Bash(npm test)\n\n✻ Pondering… (2s · esc to interrupt)\n"))
+        KS.scan_all()                                   # the first write reuses the leftover file
+        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+
     def test_verdict_file_is_private(self):
         self.add(FakeWindow(1, "claude", PERMISSION))
         KS.scan_all()
