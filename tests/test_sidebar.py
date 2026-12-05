@@ -1328,6 +1328,13 @@ class ExitDecodeTests(unittest.TestCase):
         bad = {"no write buffer": (self.LOOP, "loop", self.LINE.replace("self.write_buf", "[b'\\x96']"), self.kitty_self(None)),
                "bytes differ from the buffer": (self.LOOP, "loop", other, self.kitty_self([b"abc"])),
                "event loop still running": (self.LOOP, "loop", self.LINE, self.kitty_self([b"\x96"], running=True)),
+               "no event loop object": (self.LOOP, "loop", self.LINE, types.SimpleNamespace(write_buf=[b"\x96"])),
+               "is_running missing": (self.LOOP, "loop", self.LINE,
+                                      types.SimpleNamespace(write_buf=[b"\x96"], asyncio_loop=types.SimpleNamespace())),
+               "is_running not callable": (self.LOOP, "loop", self.LINE,
+                                           types.SimpleNamespace(write_buf=[b"\x96"], asyncio_loop=types.SimpleNamespace(is_running=False))),
+               "is_running raises": (self.LOOP, "loop", self.LINE,
+                                     types.SimpleNamespace(write_buf=[b"\x96"], asyncio_loop=types.SimpleNamespace(is_running=lambda: 1 / 0))),
                "another function": (self.LOOP, "other", self.LINE, self.kitty_self([b"\x96"])),
                "another file": ("/nonexistent/kittymux/python/sidebar-kit.py", "loop", self.LINE, self.kitty_self([b"\x96"]))}
         for why, (filename, name, line, me) in bad.items():

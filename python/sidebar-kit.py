@@ -3065,7 +3065,8 @@ def _split_write_on_exit(e: UnicodeDecodeError) -> bool:
     none of which needs kitty's source (frozen and .pyc-only builds have none):
       - the last frame is kitty's `loop` in kittens/tui/loop.py (or the frozen `kittens.tui.loop`);
       - that frame's `self.write_buf` is there and the bytes that failed are exactly its contents (no buffer: re-raised);
-      - kitty's event loop has stopped (`self.asyncio_loop` not running), i.e. the loop is already finalising.
+      - kitty's event loop has stopped (`self.asyncio_loop.is_running()` read and False), i.e. the loop is already finalising;
+        no loop object, no callable is_running, or any error reading it: re-raised.
     When the source line is readable it must also be the extra_finalize one. The one assumption left: `loop` decodes write_buf
     exactly once, so these facts pin that line. Verified for kitty 0.49.0-0.51.1, and checked against the installed kitty by
     tests/test_sidebar.py KittyLoopGuardTests (run on every CI kitty), so a kitty that adds a second decode fails loudly."""
@@ -3088,8 +3089,10 @@ def _split_write_on_exit(e: UnicodeDecodeError) -> bool:
             return False
     except TypeError:
         return False
-    running = getattr(getattr(me, "asyncio_loop", None), "is_running", None)
-    if callable(running) and running():
+    try:                                           # the loop's state must be read and say stopped: anything else re-raises
+        if me.asyncio_loop.is_running() is not False:
+            return False
+    except Exception:
         return False
     line = linecache.getline(code.co_filename, tb.tb_lineno)
     return not line.strip() or "extra_finalize" in line
