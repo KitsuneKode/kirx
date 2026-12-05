@@ -3042,12 +3042,31 @@ def main(args: list[str]) -> str:
     handler = Sidebar()
     try:
         loop.loop(handler)
+    except UnicodeDecodeError as e:
+        if not _split_write_on_exit(e):
+            _log_error()
+            raise
+        try:
+            _append_log("exit: kitty's loop could not decode a partly written redraw; the card closed anyway\n")
+        except Exception:
+            pass
     except Exception:
         _log_error()
         raise
     finally:
         handler.finalize()
     return ""
+
+
+def _split_write_on_exit(e: UnicodeDecodeError) -> bool:
+    """kitty's TUI loop keeps the rest of a partial os.writev, which can start inside a UTF-8 character, and decodes what is
+    left when the loop has ended (`term_manager.extra_finalize = b''.join(self.write_buf).decode('utf-8')`): a UnicodeDecodeError
+    there kills an exit that was already happening and leaves the card's window open (#80). Only that line counts."""
+    import traceback
+    frames = traceback.extract_tb(e.__traceback__)
+    last = frames[-1] if frames else None
+    return bool(last and last.name == "loop" and last.filename.replace(os.sep, "/").endswith("kittens/tui/loop.py")
+                and "extra_finalize" in (last.line or ""))
 
 
 @result_handler()

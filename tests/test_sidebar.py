@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 import queue
+import shutil
 import time
 from pathlib import Path
 import sys
@@ -1210,3 +1211,46 @@ class SidebarTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExitDecodeTests(unittest.TestCase):
+    """#80: kitty's TUI loop decodes the rest of a partial write as the loop ends; a split UTF-8 character there must not
+    keep the card's window open. Only that exact line is forgiven."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = load_sidebar()
+
+    def _raiser(self, rel: str, line: str):
+        """A `loop` function whose frame sits in a real file at <tmp>/rel, as kitty's does (the traceback reads its line)."""
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        path = root / rel
+        path.parent.mkdir(parents=True)
+        src = "def loop(self, handler):\n    term_manager = type('T', (), {})()\n    " + line + "\n"
+        path.write_text(src)
+        ns: dict = {}
+        exec(compile(src, str(path), "exec"), ns)
+        return ns["loop"]
+
+    def _main(self, loop_fn, tmp):
+        handler = Mock()
+        with patch.object(self.m, "Loop", return_value=types.SimpleNamespace(loop=lambda h: loop_fn(None, h))), \
+                patch.object(self.m, "Sidebar", return_value=handler), \
+                patch.object(self.m, "_STATE_DIR", Path(tmp)), patch.object(self.m, "_ERR_LOG", Path(tmp) / "sidebar-kit-err.log"):
+            out = self.m.main([])
+        handler.finalize.assert_called_once()
+        return out
+
+    def test_a_split_character_left_by_kitty_s_loop_on_exit_ends_cleanly(self):
+        fn = self._raiser("kitty/kittens/tui/loop.py", "term_manager.extra_finalize = b''.join([b'\\x96\\x96']).decode('utf-8')")
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self._main(fn, tmp), "")
+
+    def test_any_other_decode_error_still_fails(self):
+        for path, line in (("kitty/kittens/tui/loop.py", "b'\\x96'.decode('utf-8')"),             # the loop, another line
+                           ("kittymux/python/sidebar-kit.py", "term_manager.extra_finalize = b'\\x96'.decode('utf-8')")):
+            fn = self._raiser(path, line)
+            with tempfile.TemporaryDirectory() as tmp, self.subTest(path=path, line=line):
+                with self.assertRaises(UnicodeDecodeError):
+                    self._main(fn, tmp)
