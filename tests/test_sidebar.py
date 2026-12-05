@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import types
+import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
@@ -1209,6 +1210,44 @@ class SidebarTests(unittest.TestCase):
         s.finalize()
 
 
+class KittyLoopGuardTests(unittest.TestCase):
+    """sidebar-kit._split_write_on_exit rests on one assumption it cannot check without kitty's source: kitty's `loop` decodes
+    write_buf exactly once (the extra_finalize line). Here the installed kitty's loop.py is read and that is counted, so a kitty
+    that adds a second decode fails loudly. CI's smoke jobs run this on every tested kitty with KMX_REQUIRE_KITTY_LOOP=1."""
+
+    def loop_source(self):
+        required = os.environ.get("KMX_REQUIRE_KITTY_LOOP") == "1"
+        kitty = shutil.which("kitty")
+        path = ""
+        if kitty:
+            try:      # kitty's own Python, standalone: it talks to no running kitty
+                path = subprocess.run([kitty, "+runpy", "import kittens.tui.loop as m; print(m.__file__)"], capture_output=True,
+                                      text=True, timeout=30, stdin=subprocess.DEVNULL).stdout.strip()
+            except (OSError, subprocess.TimeoutExpired):
+                path = ""
+        if not path or not os.path.isfile(path):
+            if required:
+                self.fail(f"kitty's kittens/tui/loop.py could not be read (kitty: {kitty!r}, path: {path!r})")
+            self.skipTest("no installed kitty with a readable kittens/tui/loop.py")
+        with open(path, encoding="utf-8") as f:
+            return path, f.read()
+
+    def test_kitty_s_loop_decodes_its_write_buffer_exactly_once(self):
+        import ast
+        path, src = self.loop_source()
+        loops = [n for n in ast.walk(ast.parse(src)) if isinstance(n, ast.FunctionDef) and n.name == "loop"]
+        self.assertEqual(len(loops), 1, f"{path}: expected one `loop` function")
+
+        def reads_write_buf(node):
+            return any(isinstance(x, ast.Attribute) and x.attr == "write_buf" for x in ast.walk(node))
+
+        decodes = [n for n in ast.walk(loops[0]) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                   and n.func.attr == "decode" and reads_write_buf(n.func.value)]
+        self.assertEqual(len(decodes), 1, f"{path}: `loop` decodes write_buf {len(decodes)} times; _split_write_on_exit assumes once")
+        line = src.splitlines()[decodes[0].lineno - 1]
+        self.assertIn("extra_finalize", line, f"{path}:{decodes[0].lineno}: the one decode is not the extra_finalize line")
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -1233,9 +1272,9 @@ class ExitDecodeTests(unittest.TestCase):
         exec(compile(src, str(path), "exec"), ns)
         return ns["loop"]
 
-    def _main(self, loop_fn, tmp):
+    def _main(self, loop_fn, tmp, me=None):
         handler = Mock()
-        with patch.object(self.m, "Loop", return_value=types.SimpleNamespace(loop=lambda h: loop_fn(None, h))), \
+        with patch.object(self.m, "Loop", return_value=types.SimpleNamespace(loop=lambda h: loop_fn(me, h))), \
                 patch.object(self.m, "Sidebar", return_value=handler), \
                 patch.object(self.m, "_STATE_DIR", Path(tmp)), patch.object(self.m, "_ERR_LOG", Path(tmp) / "sidebar-kit-err.log"):
             out = self.m.main([])
@@ -1243,9 +1282,9 @@ class ExitDecodeTests(unittest.TestCase):
         return out
 
     def test_a_split_character_left_by_kitty_s_loop_on_exit_ends_cleanly(self):
-        fn = self._raiser("kitty/kittens/tui/loop.py", "term_manager.extra_finalize = b''.join([b'\\x96\\x96']).decode('utf-8')")
+        fn = self._raiser("kitty/kittens/tui/loop.py", "term_manager.extra_finalize = b''.join(self.write_buf).decode('utf-8')")
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(self._main(fn, tmp), "")
+            self.assertEqual(self._main(fn, tmp, self.kitty_self([b"ok ", b"\x96\x96"])), "")
 
     def _no_source(self, filename: str, name: str, line: str, module: str = "kittens.tui.loop"):
         """A `name` function compiled as `filename` that does not exist on disk (a frozen or .pyc-only kitty): no source to read."""
@@ -1254,8 +1293,15 @@ class ExitDecodeTests(unittest.TestCase):
         exec(compile(src, filename, "exec"), ns)
         return ns[name]
 
-    def _caught(self, fn, write_buf=None):
-        me = types.SimpleNamespace(write_buf=write_buf) if write_buf is not None else None
+    @staticmethod
+    def kitty_self(write_buf=None, running=False):
+        """What kitty's Loop holds at that line: the rest of the write buffer and a stopped event loop."""
+        me = types.SimpleNamespace(asyncio_loop=types.SimpleNamespace(is_running=lambda: running))
+        if write_buf is not None:
+            me.write_buf = write_buf
+        return me
+
+    def _caught(self, fn, me):
         try:
             fn(me, None)
         except UnicodeDecodeError as e:
@@ -1264,28 +1310,33 @@ class ExitDecodeTests(unittest.TestCase):
             return self.m._split_write_on_exit(e)
         self.fail("no decode error")
 
-    def test_without_source_the_frame_alone_identifies_kitty_s_exit_decode(self):
-        # CodeRabbit on #81: kitty's frozen / bundled builds have no readable loop.py, so the line cannot be required
-        line = "term_manager.extra_finalize = b''.join(self.write_buf).decode('utf-8')"
-        for filename, module in (("/nonexistent/kitty/kittens/tui/loop.py", "kittens.tui.loop"),
-                                 ("<frozen kittens.tui.loop>", "kittens.tui.loop")):
-            with self.subTest(filename=filename):
-                self.assertTrue(self._caught(self._no_source(filename, "loop", line, module), write_buf=[b"ok ", b"\x96\x96"]))
-        with tempfile.TemporaryDirectory() as tmp:                                # through main: the card ends cleanly
-            fn = self._no_source("/nonexistent/kitty/kittens/tui/loop.py", "loop", "term_manager.extra_finalize = b'\\x96'.decode('utf-8')")
-            self.assertEqual(self._main(fn, tmp), "")
+    LINE = "term_manager.extra_finalize = b''.join(self.write_buf).decode('utf-8')"
+    LOOP = "/nonexistent/kitty/kittens/tui/loop.py"
 
-    def test_without_source_anything_else_still_fails(self):
-        bad = (("/nonexistent/kitty/kittens/tui/loop.py", "other", "kittens.tui.loop", "b'\\x96'.decode('utf-8')", None),   # another function
-               ("/nonexistent/kittymux/python/sidebar-kit.py", "loop", "sidebar", "b'\\x96'.decode('utf-8')", None),    # another file
-               ("/nonexistent/kitty/kittens/tui/loop.py", "loop", "kittens.tui.loop", "b'\\x96x'.decode('utf-8')", [b"abc"]))  # not its buffer
-        for filename, name, module, line, buf in bad:
-            with self.subTest(filename=filename, name=name, buf=buf):
-                self.assertFalse(self._caught(self._no_source(filename, name, line, module), write_buf=buf))
+    def test_without_source_kitty_s_exit_decode_of_its_own_buffer_is_forgiven_and_logged(self):
+        # CodeRabbit on #81: kitty's frozen / bundled builds have no readable loop.py, so the line cannot be required
+        for filename in (self.LOOP, "<frozen kittens.tui.loop>"):
+            with self.subTest(filename=filename):
+                self.assertTrue(self._caught(self._no_source(filename, "loop", self.LINE), self.kitty_self([b"ok ", b"\x96\x96"])))
+        with tempfile.TemporaryDirectory() as tmp:                                # through main: the card ends cleanly, and says why
+            self.assertEqual(self._main(self._no_source(self.LOOP, "loop", self.LINE), tmp, self.kitty_self([b"\x96"])), "")
+            log = Path(tmp) / "sidebar-kit-err.log"
+            self.assertIn("could not decode a partly written redraw", log.read_text() if log.exists() else "")
+
+    def test_without_source_anything_short_of_that_still_fails(self):
+        other = "b'\\x96x'.decode('utf-8')"
+        bad = {"no write buffer": (self.LOOP, "loop", self.LINE.replace("self.write_buf", "[b'\\x96']"), self.kitty_self(None)),
+               "bytes differ from the buffer": (self.LOOP, "loop", other, self.kitty_self([b"abc"])),
+               "event loop still running": (self.LOOP, "loop", self.LINE, self.kitty_self([b"\x96"], running=True)),
+               "another function": (self.LOOP, "other", self.LINE, self.kitty_self([b"\x96"])),
+               "another file": ("/nonexistent/kittymux/python/sidebar-kit.py", "loop", self.LINE, self.kitty_self([b"\x96"]))}
+        for why, (filename, name, line, me) in bad.items():
+            module = "kittens.tui.loop" if filename == self.LOOP else "sidebar"
+            with self.subTest(why):
+                self.assertFalse(self._caught(self._no_source(filename, name, line, module), me))
         with tempfile.TemporaryDirectory() as tmp:
-            fn = self._no_source("/nonexistent/kitty/kittens/tui/other.py", "loop", "b'\\x96'.decode('utf-8')", "kittens.tui.other")
             with self.assertRaises(UnicodeDecodeError):
-                self._main(fn, tmp)
+                self._main(self._no_source(self.LOOP, "loop", self.LINE.replace("self.write_buf", "[b'\\x96']")), tmp, self.kitty_self(None))
 
     def test_any_other_decode_error_still_fails(self):
         for path, line in (("kitty/kittens/tui/loop.py", "b'\\x96'.decode('utf-8')"),             # the loop, another line
