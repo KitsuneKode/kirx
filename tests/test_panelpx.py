@@ -11,6 +11,7 @@ except (ImportError, ValueError):
     dp = None
 if dp is not None:
     import kittymux_panelpx as px
+import kittymux_answer as A
 import kittymux_theme as th
 
 
@@ -41,7 +42,7 @@ class PanelTests(unittest.TestCase):
 
     def assert_hits(self, result, width, height):
         for kind, value, x, y, w, h in result.hits:
-            self.assertIn(kind, ('provider', 'filter', 'select', 'expand', 'jump', 'dismiss', 'key'))
+            self.assertIn(kind, ('provider', 'filter', 'select', 'expand', 'allow', 'deny', 'jump', 'dismiss', 'key'))
             self.assertGreaterEqual(x, 0)
             self.assertGreaterEqual(y, 0)
             self.assertGreater(w, 0)
@@ -121,7 +122,79 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(repr(events), before)
         for kind in ('select', 'expand', 'jump', 'dismiss'):
             self.assertIn((kind, 'calm-otter'), [(h[0], h[1]) for h in result.hits])
+        self.assertNotIn('allow', [h[0] for h in result.hits])
         self.assert_hits(result, 260, 600)
+
+    def test_expanded_verified_permission_shows_allow_deny_buttons_and_notice(self):
+        perm = self.event(id='perm-1', agent='claude', kind='permission', severity='needs-you',
+                          title='Do you want to proceed?', body='git status', pid=4242, w=7, prompt_fp='0123456789abcdef', prompt_cols=80)
+        result, text = self.capture(px.inbox, [perm], 'all', 'perm-1', self.pal, 260, 600,
+                                    now=self.now, expanded='perm-1', notice=('Allowed Claude · project', False))
+        self.assertIn('Allow Y', text)
+        self.assertIn('Deny N', text)
+        self.assertIn('Allowed Claude · project', text)
+        for kind in ('allow', 'deny', 'jump', 'dismiss'):
+            self.assertIn((kind, 'perm-1'), [(h[0], h[1]) for h in result.hits])
+        self.assert_hits(result, 260, 600)
+        # Unverified agent or read permission never gets Allow/Deny buttons
+        for bad in (self.event(id='p2', agent='opencode', kind='permission', pid=4242, w=7, prompt_fp='0123456789abcdef', prompt_cols=80),
+                    self.event(id='p3', agent='claude', kind='permission', status='read', pid=4242, w=7, prompt_fp='0123456789abcdef', prompt_cols=80),
+                    self.event(id='p4', agent='claude', kind='permission', pid=4242, w=7)):        # not bound to a prompt
+            res, _ = self.capture(px.inbox, [bad], 'all', bad['id'], self.pal, 260, 600, now=self.now, expanded=bad['id'])
+            self.assertNotIn('allow', [h[0] for h in res.hits])
+            self.assertNotIn('deny', [h[0] for h in res.hits])
+
+    def test_a_permission_whose_request_changed_is_jump_only_and_says_why(self):
+        ev = self.event(id='p5', agent='claude', kind='permission', title='Do you want to proceed?', pid=4242, w=7,
+                        prompt_fp='0123456789abcdef', prompt_cols=80, prompt_changed=True)
+        res, text = self.capture(px.inbox, [ev], 'all', 'p5', self.pal, 260, 600, now=self.now, expanded='p5')
+        self.assertIn('The request changed: open its pane to answer', text)
+        self.assertEqual({h[0] for h in res.hits if h[1] == 'p5'} & {'allow', 'deny'}, set())
+        self.assertIn(('jump', 'p5'), [(h[0], h[1]) for h in res.hits])
+        self.assert_hits(res, 260, 600)
+
+    def test_a_request_whose_spacing_the_card_cannot_show_is_jump_only_and_says_why(self):
+        ev = self.event(id='p6', agent='claude', kind='permission', title='claude needs permission', pid=4242, w=7,
+                        body='Bash command rm -rf "build cache" Do you want to proceed?', prompt_fp='0123456789abcdef', prompt_cols=80,
+                        prompt_jump='spacing')
+        res, text = self.capture(px.inbox, [ev], 'all', 'p6', self.pal, 260, 600, now=self.now, expanded='p6')
+        self.assertIn("This request has spacing the card can't show: open its pane to answer", text)
+        self.assertNotIn('Allow Y', text)
+        self.assertEqual({h[0] for h in res.hits if h[1] == 'p6'} & {'allow', 'deny'}, set())
+        self.assert_hits(res, 260, 600)
+        plain = dict(ev, id='p7')
+        del plain['prompt_jump']                                                   # the same card, spacing it can show: answerable
+        res, text = self.capture(px.inbox, [plain], 'all', 'p7', self.pal, 260, 600, now=self.now, expanded='p7')
+        self.assertIn('Allow Y', text)
+
+    def test_a_bound_request_is_drawn_row_by_row_as_plain_text(self):
+        # each row its own line, never joined or reflowed; markup is text (Pango set_text); the card's own wraps are marked
+        long = '  echo "' + 'x' * 60 + 'buildcache"'
+        body = 'Bash command\n  rm -rf "build\n  cache"\n  echo <b>&amp;</b>\n' + long
+        ev = self.event(id='p8', agent='claude', kind='permission', title='claude needs permission', pid=4242, w=7, body=body,
+                        prompt_fp='0123456789abcdef', prompt_cols=80)
+        res, text = self.capture(px.inbox, [ev], 'all', 'p8', self.pal, 260, 600, now=self.now, expanded='p8')
+        drawn = text.split('\n')
+        for row in ('Bash command', '  rm -rf "build', '  cache"', '  echo <b>&amp;</b>'):
+            self.assertIn(row, drawn)
+        self.assertNotIn('build cache', text)
+        self.assertIn(A.CONTINUED, drawn)
+        start = next(i for i, t in enumerate(drawn) if t.startswith('  echo "x'))
+        joined = ''
+        for t in drawn[start:]:                                                    # the row's pieces, the marks between them left out
+            if t != A.CONTINUED:
+                joined += t
+            if len(joined) >= len(long):
+                break
+        self.assertEqual(joined, long)                                             # nothing added or dropped by the card's wraps
+        self.assertIn('Allow Y', text)
+        self.assert_hits(res, 260, 600)
+
+    def test_a_narrow_footer_keeps_jump_and_dismiss(self):
+        # the footer drops from the end: jump and dismiss go first, as in the cell Inbox (Fable on #51: at 200-260 px dismiss went)
+        for width, undo in ((200, False), (220, False), (260, True)):
+            keys = [h[1] for h in px.inbox([self.event()], 'all', 'calm-otter', self.pal, width, 600, undo=undo).hits if h[0] == 'key']
+            self.assertTrue({'ENTER', 'X'} <= set(keys), (width, undo, keys))
 
     def test_undo_uses_the_existing_inbox_undo_key_not_usage_navigation(self):
         result = px.inbox([self.event()], 'all', 'calm-otter', self.pal, 260, 600, undo=True)
@@ -139,6 +212,18 @@ class PanelTests(unittest.TestCase):
         self.assertIn('dismiss', [h[0] for h in last.hits])
         self.assert_hits(first, 260, 230)
         self.assert_hits(last, 260, 230)
+
+    def test_filter_chips_keep_a_count_before_they_drop_to_bare_labels(self):
+        # CodeRabbit on #51: "Needs you 1" → "Needs 1" → "! 1" → "!"; the bare words never win over a counted glyph that fits,
+        # and each chip chooses for itself
+        tally = {'all': 3, 'needs': 1, 'done': 2, 'limits': 1}
+        self.assertEqual(px._filter_labels(tally, lambda t: len(t) <= 6), ['All 3', '! 1', 'Done 2', '⊘ 1'])
+        self.assertEqual(px._filter_labels(tally, lambda t: len(t) <= 8), ['All 3', 'Needs 1', 'Done 2', 'Limits 1'])
+        self.assertEqual(px._filter_labels(tally, lambda t: len(t) <= 1), ['All', '!', '✓', '⊘'])
+        many = {'all': 100, 'needs': 1, 'done': 0, 'limits': 0}            # "All 100" is too wide: the Needs count stays
+        self.assertEqual(px._filter_labels(many, lambda t: len(t) <= 6), ['All', '! 1', 'Done', 'Limits'])
+        self.assertEqual(px._filter_labels({'all': 0, 'needs': 0, 'done': 0, 'limits': 0}, lambda t: len(t) <= 6),
+                         ['All', 'Needs', 'Done', 'Limits'])
 
     def test_collapsed_filter_and_identity(self):
         events = [self.event('old', t=self.now - 500), self.event('new', t=self.now)]

@@ -167,6 +167,80 @@ def classify_screen(text: str) -> tuple[str, str]:
     return "", ""
 
 
+_EDGE_RE = re.compile(r"^[\s╭╮╰╯─━┌┐└┘├┤┬┴┼═]*[─━═][\s╭╮╰╯─━┌┐└┘├┤┬┴┼═]*$")   # a rule or a box's top/bottom: chrome as wide as the pane
+
+
+def _request_bounds(text: str):
+    """(rows, top, first) of a waiting prompt's request: the screen's rows, the dialog's top row and the first prompt row; None
+    when no prompt is on screen."""
+    if classify_screen(text)[0] != "waiting":
+        return None
+    lines = (text or "").split("\n")              # rows only: splitlines() would also split at U+2028 and the like inside a command
+    first = next((i for i, ln in enumerate(lines) if WAITING_RE.search(ln)), None)
+    if first is None:
+        return None
+    top = next((i + 1 for i in range(first - 1, -1, -1) if _EDGE_RE.match(lines[i])), 0)
+    return lines, top, first
+
+
+REQUEST_MAX = 2000                      # the longest request a card holds whole (kittymux_inbox keeps a bound body to it)
+CONTINUED = "↪"                         # the card's mark on a row it wrapped itself (kittymux_answer.request_lines): never request text
+_UNSHOWN = {"Cc", "Cf", "Zl", "Zp", "Co", "Cn", "Cs"}   # controls, format (zero-width, bidi), separators, private-use, unassigned
+
+
+def request_card(text: str) -> tuple:
+    """(rows, loss): what an Inbox card shows of the request a prompt makes, and why it cannot show it exactly ('' when it can).
+    The rows are request_text's rows, the very string the binding fingerprints: kitty's text has a line break only where a row
+    really ends (a row the pane wrapped comes back whole), so each row stays its own line on the card and nothing joins them. The
+    only change is a uniform dedent (the indentation every row shares), so each row keeps its indentation relative to the others.
+    `loss`, when not '', makes the event Jump-only (kittymux_answer.jump_only_reason):
+      - 'chars': a control, format (zero-width, bidi), separator, private-use or unassigned character, or the card's own wrap mark;
+      - 'spacing': a tab, a run of spaces after a row's indentation, or a space at a row's end (cards never show those exactly;
+        a box's padding before its right side is one, so a boxed dialog is Jump-only);
+      - 'long': longer than REQUEST_MAX, which the event does not keep whole.
+    It errs toward Jump: a false Jump-only only means opening the pane; a false Allow answers a request the card does not show."""
+    request = request_text(text)
+    if not request:
+        return [], ""
+    rows = request.split("\n")
+    losses = set()
+    for row in rows:
+        if CONTINUED in row or any(unicodedata.category(ch) in _UNSHOWN for ch in row if ch != "\t"):
+            losses.add("chars")
+        body = row.lstrip(" ")
+        if "\t" in row or "  " in body or body != body.rstrip(" ") or (row and not body):
+            losses.add("spacing")
+    if len(request) > REQUEST_MAX:
+        losses.add("long")
+    indent = min((len(row) - len(row.lstrip(" ")) for row in rows if row.strip(" ")), default=0)
+    loss = next((code for code in ("chars", "spacing", "long") if code in losses), "")
+    return [row[indent:] for row in rows], loss
+
+
+def request_summary(text: str) -> str:
+    """The request as one line, for a popup or a list that has one line per event (never an answer surface): request_card's rows
+    joined by a space. '' when no prompt is on screen."""
+    return " ".join(" ".join(row.split()) for row in request_card(text)[0] if row.strip())
+
+
+def request_text(text: str) -> str:
+    """The whole request a waiting prompt makes, exactly as drawn: from the dialog's top (the rule or box edge above the first prompt
+    line, else the screen's top) to the screen's bottom, so the tool, the command or path, the question and the options are all in it.
+    Lines are kept exactly as kitty holds them: every drawn cell, space and tab, at a line's end too ("build  " then "cache" is not
+    "build " then "cache"); cells nothing was drawn in, or erased, are absent from kitty's text already (tests/smoke_answer.sh checks
+    it on every supported kitty). Only the empty rows under the request are dropped. The agents wrap their own text, so a redraw at
+    another width reads differently: the binding keeps the pane's width too and refuses a resized pane (kittymux_answer.plan).
+    '' when no prompt is on screen. Only its fingerprint is kept (kittymux_inbox.prompt_fp)."""
+    bounds = _request_bounds(text)
+    if bounds is None:
+        return ""
+    lines, top, _first = bounds
+    rows = lines[top:]
+    while rows and not rows[-1]:
+        rows.pop()
+    return "\n".join(rows)
+
+
 # A hook "waiting" is a real request when its message reads like one. Claude also fires a
 # Notification ~60 s after it finishes ("Claude is waiting for your input") — that is idleness, not a
 # request, and must not turn a finished agent into a permanent "!".

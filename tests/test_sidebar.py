@@ -457,6 +457,15 @@ class SidebarTests(unittest.TestCase):
         s.snap = self.m.Snapshot([self.m.deck.RowData(1, 11), self.m.deck.RowData(2, 22)], "")
         return s
 
+    def test_an_unconfirmed_answer_s_warning_comes_before_a_long_label(self):
+        # CodeRabbit on #51: the notice keeps 120 characters; a long tab name must lose its tail, not the warning
+        s = self.sidebar()
+        s._alive = True
+        s._inbox_answer_done("ev-1", "Claude · " + "a-very-long-tab-name-" * 8, "allow", None, "sent, unconfirmed: check its pane")
+        self.assertTrue(s._inbox_notice[0].startswith("Sent, unconfirmed: check its pane · Allow Claude"), s._inbox_notice[0])
+        self.assertFalse(s._inbox_notice[1])
+        s.finalize()
+
     def test_absorb_keeps_the_shape_by_handing_over_to_the_join_kitten(self):
         """`a` pulls the selected tab into the tab you are in. One `detach-window` for all its windows splits the same pane again and again
         (slivers); the join kitten places each pane next to its old neighbour (tests/smoke_join.sh measures the result)."""
@@ -832,6 +841,23 @@ class SidebarTests(unittest.TestCase):
             ack.assert_not_called()
         s.finalize()
 
+    def test_y_on_a_collapsed_card_opens_it_and_answers_nothing(self):
+        # a collapsed card shows the request cut short (an ellipsis): y and n answer only the expanded card, which shows it whole
+        import kittymux_inbox as I
+        s = self.sidebar()
+        e = I.make_event("permission", "claude", 7, "screen", time.time() - 60, pid=1, tab="web", title="claude needs permission",
+                         body="Bash command\n  rm -rf build\nDo you want to proceed?", prompt="Do you want to proceed?\n❯ 1. Yes", prompt_cols=80)
+        e.pop("op")
+        s._view, s._inbox = "inbox", [e]
+        with patch.object(self.m.threading, "Thread") as thread, patch.object(s, "draw_screen"):
+            s._inbox_key("Y", False)
+            thread.assert_not_called()                                     # nothing sent
+            self.assertEqual(s._inbox_expanded, e["id"])                   # the card is open, its request whole
+            self.assertIn("Read the request", s._inbox_notice[0])
+            s._inbox_key("Y", False)
+            thread.assert_called_once()                                    # expanded: now it answers
+        s.finalize()
+
     def test_pixel_inbox_pointer_actions_keep_event_ids_and_expansion_is_not_jump(self):
         s = self.sidebar()
         s._view, s._inbox = "inbox", self.inbox_events()
@@ -1071,6 +1097,22 @@ class SidebarTests(unittest.TestCase):
             self.assertTrue({'ENTER', 'X'} <= tokens, (width, tokens))
         s.finalize()
 
+    def test_undo_with_an_answerable_event_keeps_jump_and_dismiss(self):
+        # Fable on #51: the undo footer keeps footer[:2], which was allow/deny while they came first: jump and dismiss vanished
+        import kittymux_answer
+        s = self.sidebar()
+        s.draw_screen = type(s).draw_screen.__get__(s)
+        self.draw_ready(s)
+        s._view, s._inbox = 'inbox', self.inbox_events()
+        s._inbox_undo = ([s._inbox[1]["id"]], time.monotonic() + 60)
+        s.screen_size.cols = 50                     # wide enough for undo + jump + dismiss (at 38 the undo label leaves room for two)
+        with patch.object(kittymux_answer, "can_allow_deny", return_value=True), \
+                patch.object(self.m, 'set_cursor_position', lambda x, y: f'@{x},{y}:'):
+            s.draw_screen()
+        tokens = [region[2] for region in s._foot_regions]
+        self.assertEqual(tokens[:3], ['Z', 'ENTER', 'X'], tokens)
+        s.finalize()
+
     def test_an_empty_inbox_and_empty_usage_draw_without_error(self):
         s = self.sidebar()
         s.draw_screen = type(s).draw_screen.__get__(s)
@@ -1208,6 +1250,51 @@ class SidebarTests(unittest.TestCase):
                 s._draw_agents_px()
                 self.assertEqual(s._px_scroll, scrolled_px)
         s.finalize()
+
+
+class AnswerRunTests(unittest.TestCase):
+    """CodeRabbit on #51: a run the Inbox stops waiting for can never type afterwards (its whole process group is killed), and one
+    stopped after it said "sending" is reported as sent but unconfirmed, not as a failure."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load_sidebar()
+
+    def sh(self, script, wait=5.0):
+        return self.mod._run_answer(["sh", "-c", script], wait)
+
+    def test_a_finished_run_reports_its_last_line(self):
+        self.assertEqual(self.sh("echo 'sending allow to w1.2'; echo 'answered w1.2: allow'"), (True, "answered w1.2: allow"))
+        self.assertEqual(self.sh("echo 'kittymux answer: not sent: the prompt changed' >&2; exit 3"),
+                         (False, "kittymux answer: not sent: the prompt changed"))
+
+    def test_a_run_waited_out_before_sending_typed_nothing_and_leaves_nothing_running(self):
+        pidfile = os.path.join(tempfile.mkdtemp(), "pid")
+        ok, why = self.sh(f"sleep 30 & echo $! > {pidfile}; wait", wait=0.5)
+        self.assertEqual((ok, why), (False, "answer timed out; nothing was typed"))
+        with open(pidfile, encoding="utf-8") as f:
+            child = int(f.read())
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            try:
+                if open(f"/proc/{child}/stat").read().split()[2] == "Z":
+                    break
+            except OSError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("what the run started (send-text) outlived it")
+
+    def test_a_send_that_started_and_then_failed_or_overran_is_sent_but_unconfirmed(self):
+        self.assertEqual(self.sh("echo 'sending allow to w1.2'; echo 'kittymux answer: sent, unconfirmed: check its pane' >&2; exit 4"),
+                         (None, "sent, unconfirmed: check its pane"))
+
+    def test_a_run_waited_out_after_it_began_sending_is_sent_but_unconfirmed(self):
+        self.assertEqual(self.sh("echo 'sending allow to w1.2'; sleep 30", wait=0.5), (None, "sent, unconfirmed: check its pane"))
 
 
 class KittyLoopGuardTests(unittest.TestCase):

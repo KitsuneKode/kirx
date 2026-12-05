@@ -12,6 +12,7 @@ import types
 import re
 import shlex
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -1271,6 +1272,114 @@ class UninstallTests(unittest.TestCase):
             self.m.CFG, self.m.HOME_DIR = old
         self.assertEqual(open(os.path.join(cfg, "kitty.conf")).read(), before)
         self.assertIn("dry run", out.getvalue())
+
+
+class AnswerOrderTests(unittest.TestCase):
+    """CodeRabbit on #51: kitty's send-text takes no condition, so the gap between the last screen read and the keys is kept as short
+    as the calls allow: the width first, the screen last, and send-text straight after the check."""
+
+    SCREEN = " Bash command\n   rm -rf node_modules\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+
+    def setUp(self):
+        self.K = load()
+        import kittymux_agentsnap
+        import kittymux_answer
+        import kittymux_inbox
+        import kittymux_state
+        self.A = kittymux_answer
+        self.state = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.state, True)
+        env = mock.patch.dict(os.environ, {"KITTYMUX_STATE": self.state})
+        env.start()
+        self.addCleanup(env.stop)
+        with open(kittymux_agentsnap.path_for(self.state), "w", encoding="utf-8") as f:
+            json.dump({"agents": [{"key": "w4242.7", "agent": "claude", "state": "waiting", "window_id": 7}]}, f)
+        ev = kittymux_inbox.make_event("permission", "claude", 7, "screen", 1000.0, pid=4242,
+                                       prompt=kittymux_state.request_text(self.SCREEN), prompt_cols=80)
+        self.pin = kittymux_answer.event_expect(ev)
+        self.calls = []
+
+    def run_answer(self, *extra, real_send=False):
+        def fake_run(cmd, timeout=3.0):
+            self.calls.append(cmd[4])
+            if cmd[4] == "ls":
+                return 0, json.dumps([{"tabs": [{"windows": [{"id": 7, "columns": 80}]}]}])
+            return 0, self.SCREEN
+
+        def fake_input(cmd, data, timeout=4.0):
+            self.calls.append(cmd[4])
+            return True, 0
+
+        out = io.StringIO()
+        with mock.patch.object(self.K, "_inbox_socket", return_value="unix:/nonexistent"), \
+             mock.patch.object(self.K, "_run", side_effect=fake_run), \
+             mock.patch.object(self.K, "_run_input", side_effect=None if real_send else fake_input, wraps=self.K._run_input if real_send else None), \
+             redirect_stdout(out), redirect_stderr(err := io.StringIO()):
+            rc = self.K.answer_cmd(["w4242.7", "allow", "--prompt-id", self.pin, *extra])
+        self.err = err.getvalue()
+        return rc, out.getvalue()
+
+    def fake_kitty(self, body):
+        """A `kitty` first on PATH for send-text: it stores what it was given (the keys delivered), then does `body`."""
+        bindir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, bindir, True)
+        self.got = os.path.join(bindir, "got")
+        with open(os.path.join(bindir, "kitty"), "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\ncat > "{self.got}"\n{body}\n')
+        os.chmod(os.path.join(bindir, "kitty"), 0o755)
+        return mock.patch.dict(os.environ, {"PATH": bindir + os.pathsep + os.environ.get("PATH", "")})
+
+    def test_a_sender_that_delivers_then_hangs_is_sent_unconfirmed_not_refused(self):
+        # CodeRabbit on #51: once send-text has started, a timeout may follow keys that were delivered
+        with self.fake_kitty("sleep 30"), mock.patch.object(self.A, "SEND_S", 0.5):
+            started = time.monotonic()
+            rc, out = self.run_answer(real_send=True)
+        self.assertLess(time.monotonic() - started, 10)
+        with open(self.got, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "1")                                      # the keys did land
+        self.assertEqual(rc, 4)
+        self.assertIn("sent, unconfirmed", self.err)
+        self.assertNotIn("did not take", self.err)
+
+    def test_a_sender_that_fails_after_starting_is_sent_unconfirmed(self):
+        with self.fake_kitty("exit 1"):
+            rc, _ = self.run_answer(real_send=True)
+        self.assertEqual((rc, "sent, unconfirmed" in self.err), (4, True))
+
+    def test_a_sender_killed_by_a_signal_after_delivering_is_sent_unconfirmed(self):
+        # CodeRabbit on #51: a signal's negative returncode is not "could not start"
+        for sig in ("HUP", "TERM", "KILL"):
+            with self.subTest(sig=sig), self.fake_kitty(f"kill -{sig} $$"):
+                rc, _ = self.run_answer(real_send=True)
+                with open(self.got, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), "1")
+                self.assertEqual(rc, 4)
+                self.assertIn("sent, unconfirmed", self.err)
+                self.assertNotIn("did not take", self.err)
+
+    def test_only_a_sender_that_never_started_is_not_taken(self):
+        empty = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, empty, True)
+        with mock.patch.dict(os.environ, {"PATH": empty}):
+            rc, _ = self.run_answer(real_send=True)
+        self.assertEqual(rc, 1)
+        self.assertIn("did not take the keys", self.err)
+
+    def test_the_width_is_read_first_and_the_keys_follow_the_screen_read(self):
+        rc, out = self.run_answer()
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.calls, ["ls", "get-text", "send-text"])
+        self.assertTrue(out.startswith("sending allow to w4242.7\n"), out)       # said before the keys, for a caller that stops waiting
+
+    def test_reads_past_their_deadline_type_nothing(self):
+        with mock.patch.object(self.A, "READ_S", -1.0):
+            rc, out = self.run_answer()
+        self.assertEqual(rc, 3)
+        self.assertNotIn("send-text", self.calls)
+        self.assertNotIn("sending", out)
+
+    def test_the_inbox_waits_longer_than_a_run_can_take(self):
+        self.assertGreater(self.A.WAIT_S, self.A.READ_S + self.A.SEND_S + 1.0)       # + the CLI's own start
 
 
 if __name__ == "__main__":

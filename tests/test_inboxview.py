@@ -108,6 +108,43 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("RECOVERY_END", expanded)
         self.assertEqual(event["status"], "unread")
 
+    def test_expanded_verified_permission_exposes_allow_and_deny_buttons_and_notice(self):
+        perm = ev("permission", agent="claude", title="Allow Bash?", body="git status", prompt="Allow Bash?", prompt_cols=80)
+        read_perm = ev("permission", agent="claude", status="read", title="Old prompt")
+        tool_perm = ev("permission", agent="sudo", title="Password required")
+        tool_perm["source"] = "tool"
+        v_open = IV.view([perm], "all", 0, 38, kit(), NOW, expanded=perm["id"], notice=("Allowed Claude · web", False))
+        self.assertEqual([b[4] for b in v_open.buttons], ["allow", "deny", "jump", "dismiss"])
+        self.assertIn("Allowed Claude · web", U.plain(v_open.header))
+        for line in [v_open.header] + v_open.lines:
+            self.assertEqual(U.line_cells(line, kit().cells), 38)
+        for non_answerable in (read_perm, tool_perm):
+            v_na = IV.view([non_answerable], "all", 0, 38, kit(), NOW, expanded=non_answerable["id"])
+            self.assertEqual([b[4] for b in v_na.buttons], ["jump", "dismiss"])
+        spaced = {**perm, "prompt_jump": "spacing"}                                # spacing its card cannot show: Jump only, and why
+        v_sp = IV.view([spaced], "all", 0, 38, kit(), NOW, expanded=spaced["id"])
+        self.assertEqual([b[4] for b in v_sp.buttons], ["jump", "dismiss"])
+        self.assertIn("This request has spacing the card", " ".join(U.plain(line) for line in v_sp.lines))
+        for line in [v_sp.header] + v_sp.lines:
+            self.assertEqual(U.line_cells(line, kit().cells), 38)
+        bound = {**perm, "prompt_fp": "0123456789abcdef", "prompt_cols": 80,
+                 "body": 'Bash command\n  rm -rf "build\n  cache"\n  echo <b>&amp;</b>\n  echo "' + "x" * 50 + '"'}
+        v_b = IV.view([bound], "all", 0, 38, kit(), NOW, expanded=bound["id"])     # a bound request: row by row, wraps marked
+        shown = [U.plain(line).removeprefix(" ▌").rstrip() for line in v_b.lines]
+        for row in ('Bash command', '  rm -rf "build', '  cache"', '  echo <b>&amp;</b>'):
+            self.assertIn(row, shown)
+        self.assertNotIn("build cache", " ".join(shown))
+        self.assertTrue(any(line.startswith("↪") for line in shown))
+        self.assertFalse(any("…" in line for line in shown))                       # nothing cut short on the expanded card
+        for line in [v_b.header] + v_b.lines:
+            self.assertEqual(U.line_cells(line, kit().cells), 38)
+        changed = {**perm, "prompt_changed": True}                                 # another request merged in: Jump only, and why
+        v_ch = IV.view([changed], "all", 0, 38, kit(), NOW, expanded=changed["id"])
+        self.assertEqual([b[4] for b in v_ch.buttons], ["jump", "dismiss"])
+        self.assertIn("The request changed", " ".join(U.plain(line) for line in v_ch.lines))
+        for line in [v_ch.header] + v_ch.lines:
+            self.assertEqual(U.line_cells(line, kit().cells), 38)
+
     def test_every_line_is_exactly_the_panel_width(self):
         for colors in (TOKYO, LATTE):
             for kw in ({}, {"cells": wide, "rounded": False}):

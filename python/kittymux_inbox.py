@@ -16,6 +16,7 @@ rewritten atomically after every change: the single file a shell widget (Quicksh
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -34,6 +35,15 @@ TITLE_MAX = 80
 
 _I = re.IGNORECASE
 _CTRL = {c: " " for c in list(range(0, 32)) + [127] + list(range(0x80, 0xA0))}
+
+
+REQUEST_MAX = 2000   # kittymux_state.REQUEST_MAX: a bound request's rows are kept whole up to this, or the event is Jump-only
+
+
+def clean_rows(text, limit: int = REQUEST_MAX) -> str:
+    """A bound request's rows as its card shows them (kittymux_state.request_card): each row kept as drawn, one per line, no control
+    characters (a request with any is Jump-only already), bounded (a longer one is Jump-only already)."""
+    return "\n".join(row.translate(_CTRL) for row in str(text or "").split("\n"))[:limit]
 
 
 def clean(text, limit: int) -> str:
@@ -104,20 +114,37 @@ def parse_reset(text: str, now: float, tz_offset_s: float = 0.0) -> float | None
 _SEQ = [0]
 
 
+def prompt_fp(text) -> str:
+    """A fingerprint of a request exactly as the scanner read it off the screen (kittymux_state.request_text); '' for none. It binds an
+    inline Allow / Deny to that request (kittymux_answer) and holds no words, so private mode keeps it."""
+    text = str(text or "")
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16] if text.strip() else ""
+
+
+def _bound(prompt, prompt_cols) -> bool:
+    return bool(prompt_fp(prompt)) and isinstance(prompt_cols, int) and 0 < prompt_cols < 10000
+
+
 def make_event(kind: str, agent: str, window: int | str, source: str, now: float, *, pid: int = 0, tab: str = "", title: str = "",
                body: str = "", confidence: str = "high", reset_at: float | None = None, private: bool = False, tag: str = "",
-               origin: str = "agent") -> dict:
+               origin: str = "agent", prompt: str = "", prompt_cols: int = 0, prompt_jump: str = "") -> dict:
     """A new event dict. `source` is who reported it (agent, hook, screen). `origin` is what it is about (`source` on the event: agent or tool).
-    `private` drops the body (the agent's own words may contain a command or a path)."""
+    `private` drops the body (the agent's own words may contain a command or a path). `prompt` is the prompt the scanner read off the
+    screen for this moment, `prompt_cols` the pane's width then: only the fingerprint and the width are kept (`prompt_fp`, `prompt_cols`),
+    and only together."""
     if kind not in KINDS:
         kind = "info"
     _SEQ[0] += 1
     ev = {"op": "add", "id": f"{int(now * 1000):x}-{pid}-{_SEQ[0]}", "t": round(now, 1), "pid": pid, "w": str(window), "kind": kind,
           "severity": SEVERITY[kind], "agent": clean(agent, 24), "tab": clean(tab, TITLE_MAX), "title": clean(title, TITLE_MAX),
-          "body": "" if private else clean(body, BODY_MAX), "sources": [source], "source": origin if origin in ("agent", "tool") else "agent",
+          "body": "" if private else clean_rows(body) if _bound(prompt, prompt_cols) else clean(body, BODY_MAX), "sources": [source], "source": origin if origin in ("agent", "tool") else "agent",
           "confidence": confidence, "status": "unread", "count": 1}
     if tag:
         ev["tag"] = clean(tag, 24)
+    if _bound(prompt, prompt_cols):
+        ev["prompt_fp"], ev["prompt_cols"] = prompt_fp(prompt), prompt_cols
+        if prompt_jump in PROMPT_JUMPS:
+            ev["prompt_jump"] = prompt_jump     # bound, but its card cannot show it as drawn: Jump-only (kittymux_answer.jump_only_reason)
     if reset_at:
         ev["reset_at"] = round(reset_at)
     return ev
@@ -137,6 +164,10 @@ def merge_key(ev: dict) -> tuple:
     if ev.get("kind") == "limit":
         return ("limit", ev.get("pid"), ev.get("agent"), ev.get("reset_at", 0) // 3600)
     return (ev.get("kind"), ev.get("pid"), ev.get("w"))
+
+
+PROMPT_JUMPS = ("spacing", "chars", "long")   # why a bound event is still Jump-only (kittymux_state.request_card, same screen read)
+SHOWN = ("title", "body", "tag")   # what an event's card shows of the request (the header's agent and tab are the pane, not the request)
 
 
 def fold(ops: list[dict]) -> list[dict]:
@@ -159,7 +190,28 @@ def fold(ops: list[dict]) -> list[dict]:
                 prev["sources"] = sorted(set(prev.get("sources", [])) | set(op.get("sources", [])))
                 if op.get("confidence") == "high":
                     prev["confidence"] = "high"                      # any authoritative source upgrades it
-                for field in ("body", "title", "tab", "reset_at", "tag", "source", "agent"):   # one subject: the agent travels with the source
+                # one subject: the agent travels with the source. The prompt binding is the request the card was made for, and the
+                # card shows only what that binding was made with: the report that binds it sets the card's words (an earlier report,
+                # about whatever, never stays on a bound card); after that only a report carrying the same pair may change them, any
+                # other report adds to the count but cannot change the card, and another request (a different pair) makes the
+                # event Jump-only. So Allow / Deny always answer the request the card shows.
+                bound = (prev.get("prompt_fp"), prev.get("prompt_cols")) if prev.get("prompt_fp") else None
+                same = bound is not None and (op.get("prompt_fp"), op.get("prompt_cols")) == bound
+                fields = ("body", "title", "tab", "reset_at", "tag", "source", "agent")
+                if op.get("prompt_fp") and bound is None:
+                    prev["prompt_fp"], prev["prompt_cols"] = op["prompt_fp"], op.get("prompt_cols")   # a pair, never mixed
+                    if op.get("prompt_jump"):
+                        prev["prompt_jump"] = op["prompt_jump"]
+                    for field in SHOWN:
+                        prev[field] = op.get(field) or ""
+                    if not prev["tag"]:
+                        del prev["tag"]
+                    fields = ("tab", "reset_at", "source", "agent")
+                elif bound is not None and not same:
+                    if op.get("prompt_fp"):
+                        prev["prompt_changed"] = True
+                    fields = ("tab", "reset_at", "source", "agent")      # it cannot change what a bound card shows
+                for field in fields:
                     if op.get(field):
                         # the question read off the screen beats the agent's stock line for the same moment
                         if field == "body" and prev.get("body") and generic_body(op["body"]) and not generic_body(prev["body"]):

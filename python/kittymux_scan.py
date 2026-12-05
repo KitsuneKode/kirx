@@ -174,6 +174,15 @@ def _clean(text, limit: int = 100) -> str:
     return " ".join(str(text).translate(_CTRL).split())[:limit]
 
 
+def _screen_cols(window) -> int:
+    """The pane's width in cells (kitty's Screen.columns); 0 when unknown, and then a prompt is not bound."""
+    try:
+        cols = getattr(getattr(window, "screen", None), "columns", 0)
+        return cols if isinstance(cols, int) and cols > 0 else 0
+    except Exception:
+        return 0
+
+
 def _screen_text(window) -> str:
     """The pane's LIVE screen, whatever the scroll position. window.as_text() is the visual view: scrolled up, it is the
     old output you are reading, so a prompt vanished from the scan (measured in kitty 0.50, 2026-11-13). Screen's
@@ -360,6 +369,10 @@ def scan_window(window, now: float) -> bool:
             marker, line = st.classify_screen(text)
         except Exception:
             marker, line, text = "", "", ""
+    screen_prompt = st.request_text(text) if marker == "waiting" else ""   # the whole request on screen, before a report is folded in
+    screen_cols = _screen_cols(window) if screen_prompt else 0               # and the width it was drawn at: a resize redraws it
+    screen_rows, screen_jump = st.request_card(text) if screen_prompt else ([], "")   # what its card shows, from that same read,
+    screen_words = "\n".join(screen_rows) if any(row.strip() for row in screen_rows) else ""   # and why it cannot (Jump-only)
     screen_marker = marker                         # what the screen itself showed, before a report is folded in
     entry = dict(_panes().get(wid) or {})
     book = _RT.book.setdefault(wid, {})
@@ -442,7 +455,12 @@ def scan_window(window, now: float) -> bool:
         if kind == "limit" and _same_limit_episode(book, reset, wall):
             outcome = "suppressed: the same usage-limit episode was already announced"
         else:
-            outcome = _announce(window, kind, agent, source, text, confidence="high" if source == "hook" else "low", reset_at=reset)
+            # a binding and its card come from ONE screen read: a hook's message may still describe an earlier request, so a bound
+            # card says what the screen said; with no words from that read the event goes unbound (Jump-only)
+            bound = kind == "permission" and bool(screen_prompt and screen_cols and screen_words)
+            outcome = _announce(window, kind, agent, source, screen_words if bound else text, confidence="high" if source == "hook" else "low",
+                                reset_at=reset, prompt=screen_prompt if bound else "", prompt_cols=screen_cols if bound else 0,
+                                prompt_jump=screen_jump if bound else "")
             if kind == "limit":
                 book["limit_announced"] = {"reset": reset, "t": wall}
         _record("notify", wid, agent, state=new, source=source, outcome=outcome)
@@ -1320,16 +1338,19 @@ def _inbox():
 
 
 def _announce(window, kind: str, agent: str, source: str, detail: str, *, confidence: str = "high", worked=None, reset_at=None, tag: str = "",
-              origin: str = "agent") -> str:
+              origin: str = "agent", prompt: str = "", prompt_cols: int = 0, prompt_jump: str = "") -> str:
     """Record the event and, if it is new and the policy allows, show the popup. Returns the outcome for the decision log. Never raises.
-    `source` is who reported it. `origin` is what it is about (`agent`, or `tool` for a sudo/ssh/git/pacman prompt)."""
+    `source` is who reported it. `origin` is what it is about (`agent`, or `tool` for a sudo/ssh/git/pacman prompt). `prompt` is the
+    permission request read off the screen for this moment and `prompt_cols` the pane's width: the event keeps the fingerprint and the
+    width, which an inline Allow / Deny must match."""
     try:
         agents = _mods()[0]
         inbox = _inbox()
         wid = str(window.id)
         tab = agents.strip_agent_prefix(agents.strip_title_prefix(window.title or ""), agent) or agent
         ev = inbox.make_event(kind, agent, wid, source, time.time(), pid=os.getpid(), tab=tab, title=f"{agent or 'agent'} {_TEXT_BY_KIND.get(kind, kind)}",
-                              body=detail, confidence=confidence, reset_at=reset_at, private=_private(), tag=tag, origin=origin)
+                              body=detail, confidence=confidence, reset_at=reset_at, private=_private(), tag=tag, origin=origin, prompt=prompt,
+                              prompt_cols=prompt_cols, prompt_jump=prompt_jump)
         # A text-only error is inbox-only. If the agent's own OSC 7501 error then merges into it, the
         # popup was never sent. A different message is a different report even inside the merge window.
         prior = inbox.matching_unread(state_dir(), ev) if kind == "error" and tag == "psp" else None

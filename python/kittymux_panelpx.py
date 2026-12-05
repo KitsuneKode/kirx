@@ -11,6 +11,7 @@ from datetime import datetime
 import time
 
 import kittymux_agents
+import kittymux_answer as A
 import kittymux_deckpx as D
 import kittymux_inboxview as I
 import kittymux_meters as M
@@ -58,6 +59,29 @@ def _paragraph(pt, text, width, size=12):
     lo.set_wrap(D.Pango.WrapMode.WORD_CHAR)
     _ink_rect, logical = lo.get_pixel_extents()
     return lo, logical.height
+
+
+def _request_block(pt, body, width, size=12):
+    """A bound request's rows as its card shows them (kittymux_answer.request_lines): [(continued, layout, y)] and the height. Each row
+    is its own line, never joined to the next or reflowed; a row the card has to wrap goes on in lines marked with A.CONTINUED."""
+    def measure(text):
+        return pt.layout(text, size).get_pixel_extents()[1].width
+    rows = '\n'.join(kittymux_place.clean_line(row) for row in str(body or '').split('\n'))
+    line_h = pt.layout(' ', size).get_pixel_extents()[1].height
+    out, y = [], 0
+    for continued, text in A.request_lines(rows, width, measure):
+        out.append((continued, pt.layout(text, size), y))
+        y += line_h
+    return out, y
+
+
+def _draw_request(pt, block, x, y, color=None):
+    mark = pt.layout(A.CONTINUED, 12)
+    mark_w = mark.get_pixel_extents()[1].width
+    for continued, lo, dy in block:
+        if continued:
+            _draw_paragraph(pt, mark, x, y + dy, pt.p.faint)
+        _draw_paragraph(pt, lo, x + (mark_w if continued else 0), y + dy, color)
 
 
 def _draw_paragraph(pt, lo, x, y, color=None):
@@ -352,12 +376,25 @@ def _event_identity(event):
     return event.get('id') if isinstance(event.get('id'), str) else ''
 
 
-def inbox(events, filter, selected, palette, width, height, *, now=None, expanded=None, scroll=0, hover=None, undo=False, resources=None):
+def _filter_labels(tally, fits) -> list:
+    """Each Inbox filter chip's label, the widest that fits that chip: it keeps its count while any counted label fits it
+    ("Needs you 2" → "Needs 2" → "! 2"), and only then goes bare ("Needs" → "!"). Chips choose apart, so a count too wide
+    for one chip never costs another its count."""
+    labels = []
+    for (key, label), short in zip(I.FILTERS, ('All', 'Needs', 'Done', 'Limits')):
+        n = f' {tally[key]}' if tally[key] else ''
+        options = (label + n, short + n, I.GLYPH_LABELS[key] + n, short, I.GLYPH_LABELS[key])
+        labels.append(next((o for o in options if fits(o)), options[-1]))
+    return labels
+
+
+def inbox(events, filter, selected, palette, width, height, *, now=None, expanded=None, scroll=0, hover=None, undo=False, notice=None, resources=None):
     """Compact event summaries with deliberate expansion, keyed by event ID.
 
     Selection accepts an event ID (preferred) or a visible-list index. Expansion
-    accepts one ID or a collection of IDs. Jump/Dismiss exist on expanded cards;
-    expansion itself never reads, dismisses or focuses an event.
+    accepts one ID or a collection of IDs. Jump/Dismiss exist on expanded cards
+    (and Allow/Deny on expanded verified-agent permissions); expansion itself
+    never reads, dismisses, answers or focuses an event.
     """
     now = time.time() if now is None else _number(now)
     events = events if isinstance(events, list) else []
@@ -368,12 +405,12 @@ def inbox(events, filter, selected, palette, width, height, *, now=None, expande
         selected = _event_identity(items[index]) if items else None
     opened = {expanded} if isinstance(expanded, str) else set(expanded) if isinstance(expanded, (list, tuple, set, frozenset)) else set()
     surf, pt, width, height, hits = _start(palette, width, height, resources)
-    _header(pt, 'Inbox', f'{I.unread(events)} unread · {I.needs_you(events)} need you', width)
+    notice_text, notice_err = (notice[0], bool(notice[1])) if isinstance(notice, (tuple, list)) and len(notice) >= 2 and notice[0] else ('', False)
+    subtitle = _clean(notice_text, 120) if notice_text else f'{I.unread(events)} unread · {I.needs_you(events)} need you'
+    _header(pt, 'Inbox', subtitle, width, notice_err)
     tally = I.counts(events, now)
-    full = [label + (f' {tally[key]}' if tally[key] else '') for key, label in I.FILTERS]
-    if sum(pt.text_w(t, 11) + 16 for t in full) + 15 > width - PAD * 2:
-        full = ['All', 'Needs', 'Done', 'Limits']
     per = max(1, (width - PAD * 2 - 15) / 4)
+    full = _filter_labels(tally, lambda t: pt.text_w(t, 11) + 16 <= per)
     x = PAD
     for (key, _label), label in zip(I.FILTERS, full):
         _button(pt, hits, 'filter', key, label, x, 66, per, 26, width, 0,
@@ -384,6 +421,7 @@ def inbox(events, filter, selected, palette, width, height, *, now=None, expande
     for event in items:
         id = _event_identity(event)
         is_open = id in opened
+        answerable = is_open and A.can_allow_deny(event)
         title = _clean(event.get('title') or event.get('body') or 'No message', MESSAGE_MAX)
         if is_open:
             summary, summary_h = _paragraph(pt, title, inner, 12)
@@ -392,12 +430,15 @@ def inbox(events, filter, selected, palette, width, height, *, now=None, expande
             summary_h = summary.get_pixel_extents()[1].height
         body = _clean(event.get('body'), MESSAGE_MAX)
         body_layout, body_h = (None, 0)
-        if is_open and body and body != title:
+        if is_open and body and body != title and event.get('prompt_fp'):
+            body_layout, body_h = _request_block(pt, event.get('body'), inner, 12)   # a bound request: as drawn, row by row
+        elif is_open and body and body != title:
             body_layout, body_h = _paragraph(pt, body, inner, 12)
         reset = M.num(event.get('reset_at')) if event.get('kind') == 'limit' else None
-        detail_h = (body_h + 16 if body_layout is not None else 0) + (24 if reset is not None else 0)
-        card_h = 42 + summary_h + detail_h + (45 if is_open else 12)
-        cards.append((event, id, y, card_h, summary, summary_h, body_layout, body_h, reset, is_open))
+        why = A.jump_only_reason(event) if is_open else ''
+        detail_h = (body_h + 16 if body_layout is not None else 0) + (24 if reset is not None else 0) + (24 if why else 0)
+        card_h = 42 + summary_h + detail_h + ((77 if answerable else 45) if is_open else 12)
+        cards.append((event, id, y, card_h, summary, summary_h, body_layout, body_h, reset, is_open, answerable, why))
         if id == selected:
             selected_bounds = (y, y + card_h)
         y += card_h + 8
@@ -407,7 +448,7 @@ def inbox(events, filter, selected, palette, width, height, *, now=None, expande
         pt.surface(PAD, PAD, max(1, width - PAD * 2), 86, 14, .035, rim=.08)
         _text(pt, PAD * 2, 37, 'All clear', 16, width=inner, bold=True)
         _text(pt, PAD * 2, 63, 'Nothing in this filter' if filter != 'all' else 'Nothing waits on you', 11, pt.p.muted, width=inner)
-    for event, id, y, card_h, summary, summary_h, body, body_h, reset, is_open in cards:
+    for event, id, y, card_h, summary, summary_h, body, body_h, reset, is_open, answerable, why in cards:
         if HEADER_END + y + card_h - offset <= HEADER_END or HEADER_END + y - offset >= height - FOOTER_H:
             continue
         is_selected = id == selected
@@ -433,21 +474,40 @@ def inbox(events, filter, selected, palette, width, height, *, now=None, expande
         _body_hit(hits, 'expand', id, PAD, y + 36, width - PAD * 2, expand_h, width, height, offset)
         if body is not None:
             detail_y += 14
-            _draw_paragraph(pt, body, PAD * 2, detail_y, pt.p.muted)
+            if isinstance(body, list):
+                _draw_request(pt, body, PAD * 2, detail_y, pt.p.muted)
+            else:
+                _draw_paragraph(pt, body, PAD * 2, detail_y, pt.p.muted)
             detail_y += body_h + 2
         if reset is not None:
             _text(pt, PAD * 2, detail_y + 12, 'resets ' + V.fmt_span(reset - now), 10, pt.p.waiting, width=inner)
             detail_y += 24
+        if why:
+            _text(pt, PAD * 2, detail_y + 12, why, 10, pt.p.waiting, width=inner)
+            detail_y += 24
         if is_open:
-            button_y = y + card_h - 36
             bw = max(1, (inner - 7) / 2)
+            if answerable:
+                ans_y = y + card_h - 68
+                for action, label, tone_col, bx in (
+                    ('allow', 'Allow Y', pt.p.done, PAD * 2),
+                    ('deny', 'Deny N', pt.p.alert, PAD * 2 + bw + 7),
+                ):
+                    is_hov = hover == (action, id)
+                    bg = th.blend(tone_col, pt.p.bar, .26 if is_hov else .18)
+                    pt.fill_rrect(bx, ans_y, bw, 25, 9, bg)
+                    pt.stroke_rrect(bx, ans_y, bw, 25, 9, tone_col, .55 if is_hov else .32, 1.0)
+                    _text(pt, bx + 8, ans_y + 12.5, label, 11, th.ensure_contrast(tone_col, bg, 4.5), width=max(1, bw - 16), bold=action == 'allow')
+                    _body_hit(hits, action, id, bx, ans_y, bw, 25, width, height, offset)
+            button_y = y + card_h - 36
             for action, label, bx in (('jump', 'Jump ↵', PAD * 2), ('dismiss', 'Dismiss X', PAD * 2 + bw + 7)):
-                pt.surface(bx, button_y, bw, 25, 9, .09 if action == 'jump' else .04, rim=.08)
+                is_hov = hover == (action, id)
+                pt.surface(bx, button_y, bw, 25, 9, (.13 if is_hov else .09) if action == 'jump' else (.08 if is_hov else .04), rim=.12 if is_hov else .08)
                 _text(pt, bx + 8, button_y + 12.5, label, 11, width=max(1, bw - 16), bold=action == 'jump')
                 _body_hit(hits, action, id, bx, button_y, bw, 25, width, height, offset)
     pt.cr.restore()
     keys = [('Z', 'Z Undo')] if undo else []
-    keys += [('D', 'D detail'), ('ENTER', '↵ jump'), ('X', 'X dismiss'), ('?', '?')]
+    keys += [('ENTER', '↵ jump'), ('X', 'X dismiss'), ('D', 'D detail'), ('?', '?')]     # drops from the end: jump and dismiss stay
     _footer(pt, hits, keys, width, height)
     surf.flush()
     return Rendered(surf, hits, content_height, selected_bounds)
