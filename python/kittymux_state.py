@@ -15,6 +15,7 @@
 #   limited > waiting > error > working > done > idle
 
 import re
+import unicodedata
 
 STATES = ("limited", "waiting", "error", "working", "done", "idle")
 PRIORITY = {"limited": 6, "waiting": 5, "error": 4, "working": 3, "done": 2, "idle": 1, "": 0}
@@ -194,6 +195,126 @@ def request_text(text: str) -> str:
 # Notification ~60 s after it finishes ("Claude is waiting for your input") — that is idleness, not a
 # request, and must not turn a finished agent into a permanent "!".
 _REQUEST_RE = re.compile(r"permission|approv|confirm|needs\s+your|\ballow\b|proceed|authori[sz]|\?\s*$", _I)
+
+
+# ── what a working agent is doing (plan 016 §2): the second line of a working row ─────────────────────────────────────
+ACTIVITY_MAX = 48
+_TOOL_LOOKBACK = 30                                  # lines above the busy line: further up is an earlier step, not this one
+_STEP_RE = re.compile(r"^[⏺●•] ")                    # a new step, drawn at column 0 (Claude: ⏺ on macOS, ● elsewhere; Codex: •)
+# Claude's tool call: "● Bash(npm test)", "● github - create_issue (MCP)(title: …)"; a name never ends in a space before "("
+_TOOL_CALL_RE = re.compile(r"^[⏺●] ((?:[^()\n]|\(MCP\)){1,60}?)(?<! )\((.*?)\)?\s*$")
+_PLACEHOLDER_RE = re.compile(r"\bguide\s+devin\s+while\s+it\s+works\b", _I)    # the marker in an input box, not a busy line
+_SPINNER_RE = re.compile(r"^\s*[^\w\s]{1,3}\s+([A-Z][\w'-]{1,30}(?:…|\.\.\.))")      # "✻ Pondering… (3s)"
+_HINTS_RE = re.compile(r"(?:shift|ctrl|alt|cmd|meta)\+\w|\bto\s+cycle\b|\baccept\s+edits\b|\bbypass\s+permissions\b"
+                       r"|\bplan\s+mode\b|⏵", _I)                        # a footer of key hints or a mode label
+_HINT_PAREN_RE = re.compile(r"\([^()]*(?:\besc\b|ctrl\+c|interrupt|cancel|tokens|\b\d+\s*[hms]\b)[^()]*\)|\(\s*\d+\s*[a-z]?\s*\)", _I)
+_TIMER_RE = re.compile(r"[·•]\s*(?:\d+\s*[hms]\s*)+", _I)
+_LEAD_RE = re.compile(r"^[^\w(\[\"']+")
+_TRAIL_RE = re.compile(r"[\s·•,:;|-]+$")
+_SAYS_NOTHING = frozenset({"working", "working…", "working..."})
+_CTRL_CHARS = {c: " " for c in list(range(0, 32)) + [127] + list(range(0x80, 0xA0))}
+
+
+def _cell(ch: str) -> int:
+    if unicodedata.combining(ch) or unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+def _cells(text: str) -> int:
+    """Terminal cells a line takes (wide characters two, combining marks none), without kitty's wcswidth: this module
+    also runs under system Python."""
+    return sum(_cell(ch) for ch in text)
+
+
+def _bounded(text: str) -> str:
+    text = " ".join(text.translate(_CTRL_CHARS).split())
+    if _cells(text) <= ACTIVITY_MAX:
+        return text
+    out, used = [], 0
+    for ch in text:
+        w = _cell(ch)
+        if used + w > ACTIVITY_MAX - 1:                        # one cell is the ellipsis's
+            break
+        out.append(ch)
+        used += w
+    return "".join(out).rstrip() + "…"
+
+
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_URL_CRED_RE = re.compile(r"://[^/\s:@]+:[^@\s]+@")
+
+
+def _secretish(text: str) -> bool:
+    import kittymux_journal as J
+    low = text.lower()
+    return any(w in low for w in J._SECRET_FLAG) or bool(J._SECRET_VALUE.search(text)) or bool(_URL_CRED_RE.search(text))
+
+
+def _redact(text: str) -> str:
+    """Words for the bar with no secret in them: text carrying a secret-looking word or value keeps only its first plain
+    word ("curl …"). Leading `NAME=value` assignments are skipped, and a word that looks secret itself is never kept."""
+    text = " ".join(text.split())
+    if not _secretish(text):
+        return text
+    words = text.split()
+    while words and _ENV_ASSIGN_RE.match(words[0]):
+        words.pop(0)
+    first = words[0] if words else ""
+    return f"{first} …" if first and not _secretish(first) else "…"
+
+
+def _busy_words(line: str) -> str:
+    """A busy line without its spinner, timer, token count and interrupt hint: "✻ Pondering… (12s · esc to interrupt)" →
+    "Pondering…". '' when nothing but the busy marker is left (a bare "Working"), or when it is a footer of key hints."""
+    s = " ".join(line.translate(_CTRL_CHARS).split())
+    s = _HINT_PAREN_RE.sub(" ", s)
+    s = WORKING_RE.sub(" ", s)
+    s = _TIMER_RE.sub(" ", s)
+    s = _TRAIL_RE.sub("", _LEAD_RE.sub("", " ".join(s.split())))
+    return "" if not s or s.lower() in _SAYS_NOTHING or _HINTS_RE.search(s) else s
+
+
+def _safe_call(name: str, args: str) -> str:
+    """A tool call for the bar, with no secret in it: a name or arguments carrying a secret-looking word or value keep only
+    their first plain word ("Bash: curl …"). The bar is always on screen, for every tab."""
+    name, args = _redact(name), _redact(args)            # the name too: its pattern accepts "API_KEY=<value>"
+    return f"{name}: {args}" if args.strip() else name
+
+
+def activity(text: str, line: str = "") -> str:
+    """What a working agent is doing, from its screen, in one bounded clean line ('' when the screen does not say).
+    The busy line is the lowest one in the classifier's tail (`_TAIL_LINES`), skipping an input box's placeholder. Above it,
+    the newest step speaks only if it is a tool call (Claude: "Bash: npm test"); prose or a finished summary does not, and
+    the search stops there. Otherwise the busy line's own words ("Running tests"), or, when that line is only a footer of
+    key hints, the spinner verb above it. `line` is accepted for the caller's convenience and not trusted: a status that
+    came from a report can carry a stale prompt."""
+    raw = [ln for ln in (text or "").splitlines() if ln.strip()]
+    tail_from = max(0, len(raw) - _TAIL_LINES)
+    busy = next((i for i in range(len(raw) - 1, tail_from - 1, -1)
+                 if WORKING_RE.search(raw[i]) and not _PLACEHOLDER_RE.search(raw[i])), None)
+    if busy is None:
+        return ""
+    for j in range(busy - 1, max(-1, busy - 1 - _TOOL_LOOKBACK), -1):
+        if _STEP_RE.match(raw[j]):
+            m = _TOOL_CALL_RE.match(raw[j].rstrip())
+            if m:
+                return _bounded(_safe_call(m.group(1), m.group(2)))
+            break
+    words = _busy_words(raw[busy])
+    if words or not _HINTS_RE.search(raw[busy]):
+        return _said(words)
+    for j in range(busy - 1, max(-1, busy - 4), -1):             # the busy line was a footer: the spinner sits just above
+        m = _SPINNER_RE.match(raw[j])
+        if m:
+            return _said(m.group(1))
+    return ""
+
+
+def _said(words: str) -> str:
+    """Screen words for the row, through the credential filter; '' (the row says "Working") when nothing safe is left."""
+    words = _redact(words)
+    return "" if words in ("", "…") else _bounded(words)
 
 
 def is_request(msg: str) -> bool:
