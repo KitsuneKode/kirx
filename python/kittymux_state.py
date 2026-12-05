@@ -170,6 +170,36 @@ def classify_screen(text: str) -> tuple[str, str]:
 _EDGE_RE = re.compile(r"^[\s╭╮╰╯─━┌┐└┘├┤┬┴┼═]*[─━═][\s╭╮╰╯─━┌┐└┘├┤┬┴┼═]*$")   # a rule or a box's top/bottom: chrome as wide as the pane
 
 
+def _request_bounds(text: str):
+    """(rows, top, first) of a waiting prompt's request: the screen's rows, the dialog's top row and the first prompt row; None
+    when no prompt is on screen."""
+    if classify_screen(text)[0] != "waiting":
+        return None
+    lines = (text or "").split("\n")              # rows only: splitlines() would also split at U+2028 and the like inside a command
+    first = next((i for i, ln in enumerate(lines) if WAITING_RE.search(ln)), None)
+    if first is None:
+        return None
+    top = next((i + 1 for i in range(first - 1, -1, -1) if _EDGE_RE.match(lines[i])), 0)
+    return lines, top, first
+
+
+def request_summary(text: str) -> str:
+    """The words an Inbox card shows for the request a prompt makes, from the same screen read as its binding (request_text): the
+    dialog from its top (Claude's tool, command and question); when no rule or box marks a top, from the first prompt line and the
+    up to 3 lines right above it that no blank line parts from it (Codex's question then its command; a bare Claude dialog's tool
+    and command), as one line. '' when no prompt is on screen; the event then goes unbound (Jump-only)."""
+    bounds = _request_bounds(text)
+    if bounds is None:
+        return ""
+    lines, top, first = bounds
+    start = top
+    if top == 0:
+        start = first
+        while start > 0 and first - start < 3 and lines[start - 1].strip(_BOX) and not _EDGE_RE.match(lines[start - 1]):
+            start -= 1
+    return " ".join(" ".join(ln.strip(_BOX).split()) for ln in lines[start:] if ln.strip(_BOX) and not _EDGE_RE.match(ln))
+
+
 def request_text(text: str) -> str:
     """The whole request a waiting prompt makes, exactly as drawn: from the dialog's top (the rule or box edge above the first prompt
     line, else the screen's top) to the screen's bottom, so the tool, the command or path, the question and the options are all in it.
@@ -178,13 +208,10 @@ def request_text(text: str) -> str:
     it on every supported kitty). Only the empty rows under the request are dropped. The agents wrap their own text, so a redraw at
     another width reads differently: the binding keeps the pane's width too and refuses a resized pane (kittymux_answer.plan).
     '' when no prompt is on screen. Only its fingerprint is kept (kittymux_inbox.prompt_fp)."""
-    if classify_screen(text)[0] != "waiting":
+    bounds = _request_bounds(text)
+    if bounds is None:
         return ""
-    lines = (text or "").split("\n")              # rows only: splitlines() would also split at U+2028 and the like inside a command
-    first = next((i for i, ln in enumerate(lines) if WAITING_RE.search(ln)), None)
-    if first is None:
-        return ""
-    top = next((i + 1 for i in range(first - 1, -1, -1) if _EDGE_RE.match(lines[i])), 0)
+    lines, top, _first = bounds
     rows = lines[top:]
     while rows and not rows[-1]:
         rows.pop()

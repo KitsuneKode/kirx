@@ -371,6 +371,7 @@ def scan_window(window, now: float) -> bool:
             marker, line, text = "", "", ""
     screen_prompt = st.request_text(text) if marker == "waiting" else ""   # the whole request on screen, before a report is folded in
     screen_cols = _screen_cols(window) if screen_prompt else 0               # and the width it was drawn at: a resize redraws it
+    screen_words = st.request_summary(text) if screen_prompt else ""         # and what its card says, from that same read
     screen_marker = marker                         # what the screen itself showed, before a report is folded in
     entry = dict(_panes().get(wid) or {})
     book = _RT.book.setdefault(wid, {})
@@ -453,8 +454,11 @@ def scan_window(window, now: float) -> bool:
         if kind == "limit" and _same_limit_episode(book, reset, wall):
             outcome = "suppressed: the same usage-limit episode was already announced"
         else:
-            outcome = _announce(window, kind, agent, source, text, confidence="high" if source == "hook" else "low", reset_at=reset,
-                                prompt=screen_prompt if kind == "permission" else "", prompt_cols=screen_cols)
+            # a binding and its card come from ONE screen read: a hook's message may still describe an earlier request, so a bound
+            # card says what the screen said; with no words from that read the event goes unbound (Jump-only)
+            bound = kind == "permission" and bool(screen_prompt and screen_cols and screen_words)
+            outcome = _announce(window, kind, agent, source, screen_words if bound else text, confidence="high" if source == "hook" else "low",
+                                reset_at=reset, prompt=screen_prompt if bound else "", prompt_cols=screen_cols if bound else 0)
             if kind == "limit":
                 book["limit_announced"] = {"reset": reset, "t": wall}
         _record("notify", wid, agent, state=new, source=source, outcome=outcome)

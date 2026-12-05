@@ -338,6 +338,16 @@ class RequestBindingTests(unittest.TestCase):
                 self.refused(screen, "\n".join(spaced) + "\n")                                    # one space more inside it
                 self.refused(screen, screen, why="resized", live_cols=79)
 
+    def test_a_card_s_words_come_from_the_request_on_screen(self):
+        ruled = " " + "─" * 40 + "\n" + T.CLAUDE_PERMISSION
+        self.assertTrue(S.request_summary(ruled).startswith("Bash command rm -rf node_modules Do you want to proceed?"))
+        self.assertTrue(S.request_summary(T.CLAUDE_PERMISSION).startswith("Bash command rm -rf node_modules Do you want to proceed?"))
+        self.assertTrue(S.request_summary(CODEX_COMMAND).startswith("Would you like to run the following command? Reason: clean"))
+        self.assertIn("$ rm -rf node_modules", S.request_summary(CODEX_COMMAND))
+        above = "old reply line one\n\n" + CODEX_COMMAND                           # a blank line parts the transcript from the dialog
+        self.assertNotIn("old reply", S.request_summary(above))
+        self.assertEqual(S.request_summary(T.CLAUDE_WORKING), "")
+
     def test_no_prompt_on_screen_is_no_request(self):
         self.assertEqual(S.request_text(T.CLAUDE_WORKING), "")
         self.assertEqual(S.request_text(""), "")
