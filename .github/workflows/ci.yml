@@ -94,6 +94,8 @@ jobs:
           ./kitty/launcher/kitty --version
           ./kitty/launcher/kitty +runpy 'import cairo, gi; gi.require_version("PangoCairo", "1.0"); gi.require_version("Rsvg", "2.0"); from gi.repository import PangoCairo, Rsvg'
           echo "$PWD/kitty/launcher" >> "$GITHUB_PATH"
+      - name: kitty's loop decodes its write buffer once (sidebar-kit's exit-decode guard rests on it)
+        run: KMX_REQUIRE_KITTY_LOOP=1 python3 -m unittest -v tests.test_sidebar.KittyLoopGuardTests
       - name: fresh-machine install / uninstall
         run: bash tests/test_install.sh
       - name: agent states, spinner, tab hit-testing (real kitty)

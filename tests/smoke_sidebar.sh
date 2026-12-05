@@ -132,6 +132,17 @@ before=$(tabs_of)
 kitty @ --to "$SOCK" kitten "$HOME_DIR/python/sidebar-kit.py" >/dev/null 2>&1
 sleep 3
 X key j a                                   # select the next tab ("three"), absorb it into the current one ("two")
+# the deck closes itself after the action; count panes only once its own window is gone, so a deck that failed to close
+# reads as that, not as a wrong pane count (#80)
+deck_open() { kitty @ --to "$SOCK" ls | python3 -c '
+import sys, json
+print(sum(1 for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if any("sidebar-kit.py" in str(a) for a in w.get("cmdline") or [])))'; }
+deadline=$((SECONDS + 25))
+while [ "$(deck_open)" != 0 ] && [ "$SECONDS" -lt "$deadline" ]; do sleep .2; done
+if [ "$(deck_open)" != 0 ]; then
+  [ ! -s "$STATE/sidebar-kit-err.log" ] || tail -20 "$STATE/sidebar-kit-err.log"
+  fail "absorb: the deck did not close after its action (tabs: $(tabs_of))"
+fi
 deadline=$((SECONDS + 25))
 while [ "$(tabs_of)" != "one:1 two:2" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep .2; done
 after=$(tabs_of)

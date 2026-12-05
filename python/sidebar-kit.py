@@ -3152,12 +3152,60 @@ def main(args: list[str]) -> str:
     handler = Sidebar()
     try:
         loop.loop(handler)
+    except UnicodeDecodeError as e:
+        if not _split_write_on_exit(e):
+            _log_error()
+            raise
+        try:
+            _append_log("exit: kitty's loop could not decode a partly written redraw; the card closed anyway\n")
+        except Exception:
+            pass
     except Exception:
         _log_error()
         raise
     finally:
         handler.finalize()
     return ""
+
+
+def _split_write_on_exit(e: UnicodeDecodeError) -> bool:
+    """kitty's TUI loop keeps the rest of a partial os.writev, which can start inside a UTF-8 character, and decodes what is
+    left when the loop has ended (`term_manager.extra_finalize = b''.join(self.write_buf).decode('utf-8')`): a UnicodeDecodeError
+    there kills an exit that was already happening and leaves the card's window open (#80). Forgiven only when all of these hold,
+    none of which needs kitty's source (frozen and .pyc-only builds have none):
+      - the last frame is kitty's `loop` in kittens/tui/loop.py (or the frozen `kittens.tui.loop`);
+      - that frame's `self.write_buf` is there and the bytes that failed are exactly its contents (no buffer: re-raised);
+      - kitty's event loop has stopped (`self.asyncio_loop.is_running()` read and False), i.e. the loop is already finalising;
+        no loop object, no callable is_running, or any error reading it: re-raised.
+    When the source line is readable it must also be the extra_finalize one. The one assumption left: `loop` decodes write_buf
+    exactly once, so these facts pin that line. Verified for kitty 0.49.0-0.51.1, and checked against the installed kitty by
+    tests/test_sidebar.py KittyLoopGuardTests (run on every CI kitty), so a kitty that adds a second decode fails loudly."""
+    import linecache
+    tb = e.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    if tb is None:
+        return False
+    frame, code = tb.tb_frame, tb.tb_frame.f_code
+    where = code.co_filename.replace(os.sep, "/")
+    if code.co_name != "loop" or not (where.endswith("kittens/tui/loop.py") or frame.f_globals.get("__name__") == "kittens.tui.loop"):
+        return False
+    me = frame.f_locals.get("self")
+    buf = getattr(me, "write_buf", None)
+    if not isinstance(buf, (list, tuple)):
+        return False
+    try:
+        if b"".join(buf) != e.object:
+            return False
+    except TypeError:
+        return False
+    try:                                           # the loop's state must be read and say stopped: anything else re-raises
+        if me.asyncio_loop.is_running() is not False:
+            return False
+    except Exception:
+        return False
+    line = linecache.getline(code.co_filename, tb.tb_lineno)
+    return not line.strip() or "extra_finalize" in line
 
 
 @result_handler()
