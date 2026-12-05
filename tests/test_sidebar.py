@@ -1247,6 +1247,46 @@ class ExitDecodeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(self._main(fn, tmp), "")
 
+    def _no_source(self, filename: str, name: str, line: str, module: str = "kittens.tui.loop"):
+        """A `name` function compiled as `filename` that does not exist on disk (a frozen or .pyc-only kitty): no source to read."""
+        src = f"def {name}(self, handler):\n    term_manager = type('T', (), {{}})()\n    {line}\n"
+        ns: dict = {"__name__": module}
+        exec(compile(src, filename, "exec"), ns)
+        return ns[name]
+
+    def _caught(self, fn, write_buf=None):
+        me = types.SimpleNamespace(write_buf=write_buf) if write_buf is not None else None
+        try:
+            fn(me, None)
+        except UnicodeDecodeError as e:
+            import linecache
+            self.assertEqual(linecache.getline(e.__traceback__.tb_next.tb_frame.f_code.co_filename, 3), "")   # really no source
+            return self.m._split_write_on_exit(e)
+        self.fail("no decode error")
+
+    def test_without_source_the_frame_alone_identifies_kitty_s_exit_decode(self):
+        # CodeRabbit on #81: kitty's frozen / bundled builds have no readable loop.py, so the line cannot be required
+        line = "term_manager.extra_finalize = b''.join(self.write_buf).decode('utf-8')"
+        for filename, module in (("/nonexistent/kitty/kittens/tui/loop.py", "kittens.tui.loop"),
+                                 ("<frozen kittens.tui.loop>", "kittens.tui.loop")):
+            with self.subTest(filename=filename):
+                self.assertTrue(self._caught(self._no_source(filename, "loop", line, module), write_buf=[b"ok ", b"\x96\x96"]))
+        with tempfile.TemporaryDirectory() as tmp:                                # through main: the card ends cleanly
+            fn = self._no_source("/nonexistent/kitty/kittens/tui/loop.py", "loop", "term_manager.extra_finalize = b'\\x96'.decode('utf-8')")
+            self.assertEqual(self._main(fn, tmp), "")
+
+    def test_without_source_anything_else_still_fails(self):
+        bad = (("/nonexistent/kitty/kittens/tui/loop.py", "other", "kittens.tui.loop", "b'\\x96'.decode('utf-8')", None),   # another function
+               ("/nonexistent/kittymux/python/sidebar-kit.py", "loop", "sidebar", "b'\\x96'.decode('utf-8')", None),    # another file
+               ("/nonexistent/kitty/kittens/tui/loop.py", "loop", "kittens.tui.loop", "b'\\x96x'.decode('utf-8')", [b"abc"]))  # not its buffer
+        for filename, name, module, line, buf in bad:
+            with self.subTest(filename=filename, name=name, buf=buf):
+                self.assertFalse(self._caught(self._no_source(filename, name, line, module), write_buf=buf))
+        with tempfile.TemporaryDirectory() as tmp:
+            fn = self._no_source("/nonexistent/kitty/kittens/tui/other.py", "loop", "b'\\x96'.decode('utf-8')", "kittens.tui.other")
+            with self.assertRaises(UnicodeDecodeError):
+                self._main(fn, tmp)
+
     def test_any_other_decode_error_still_fails(self):
         for path, line in (("kitty/kittens/tui/loop.py", "b'\\x96'.decode('utf-8')"),             # the loop, another line
                            ("kittymux/python/sidebar-kit.py", "term_manager.extra_finalize = b'\\x96'.decode('utf-8')")):
