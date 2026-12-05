@@ -1067,9 +1067,10 @@ def _inbox_socket(pid) -> str | None:
     return None
 
 
-def _run_input(cmd: list[str], data: bytes, timeout: float = 4.0) -> int:
-    """_run with bytes on stdin (kitty @ send-text --stdin: sent exactly, no escape processing). Its exit status; -1 only when it
-    could not be started (nothing was sent). Once it has started, a timeout or any error may still have delivered the bytes."""
+def _run_input(cmd: list[str], data: bytes, timeout: float = 4.0) -> tuple[bool, int]:
+    """_run with bytes on stdin (kitty @ send-text --stdin: sent exactly, no escape processing). (started, status): started is False
+    only when it could not be started (nothing was sent); once it has started, any status, a signal's negative one or a timeout
+    (124) included, may follow bytes that were delivered."""
     inherited = {}
     try:
         if "--to" in cmd and cmd.index("--to") + 1 < len(cmd):
@@ -1079,14 +1080,14 @@ def _run_input(cmd: list[str], data: bytes, timeout: float = 4.0) -> int:
                 inherited["pass_fds"] = (fd,)
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **inherited)
     except Exception:
-        return -1
+        return False, 0
     try:
         proc.communicate(data, timeout=timeout)
-        return proc.returncode
+        return True, proc.returncode
     except Exception:
         proc.kill()
         proc.wait()
-        return 124
+        return True, 124
 
 
 def answer_cmd(argv: list[str]) -> int:
@@ -1162,11 +1163,12 @@ def answer_cmd(argv: list[str]) -> int:
         print(f"would type {keys!r} into {argv[0]} ({how})")
         return 0
     print(f"sending {how} to {argv[0]}", flush=True)  # the keys may land from here on, even if the caller stops waiting
-    sent = _run_input(["kitty", "@", "--to", sock, "send-text", "--match", f"id:{wid}", "--stdin"], keys.encode(), kittymux_answer.SEND_S)
-    if sent == -1:
+    started, status = _run_input(["kitty", "@", "--to", sock, "send-text", "--match", f"id:{wid}", "--stdin"], keys.encode(),
+                                 kittymux_answer.SEND_S)
+    if not started:
         print("kittymux answer: kitty did not take the keys", file=sys.stderr)
         return 1
-    if sent != 0:                                  # it started: the keys may be in, whatever it says or however long it hangs
+    if status != 0:                                # it started: the keys may be in, whatever it says, however it ends or hangs
         print("kittymux answer: sent, unconfirmed: check its pane", file=sys.stderr)
         return 4
     kittymux_inbox.ack(sdir, time.time(), window=wid, pid=pid)

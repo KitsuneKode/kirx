@@ -1308,7 +1308,7 @@ class AnswerOrderTests(unittest.TestCase):
 
         def fake_input(cmd, data, timeout=4.0):
             self.calls.append(cmd[4])
-            return 0
+            return True, 0
 
         out = io.StringIO()
         with mock.patch.object(self.K, "_inbox_socket", return_value="unix:/nonexistent"), \
@@ -1345,6 +1345,17 @@ class AnswerOrderTests(unittest.TestCase):
         with self.fake_kitty("exit 1"):
             rc, _ = self.run_answer(real_send=True)
         self.assertEqual((rc, "sent, unconfirmed" in self.err), (4, True))
+
+    def test_a_sender_killed_by_a_signal_after_delivering_is_sent_unconfirmed(self):
+        # CodeRabbit on #51: a signal's negative returncode is not "could not start"
+        for sig in ("HUP", "TERM", "KILL"):
+            with self.subTest(sig=sig), self.fake_kitty(f"kill -{sig} $$"):
+                rc, _ = self.run_answer(real_send=True)
+                with open(self.got, encoding="utf-8") as f:
+                    self.assertEqual(f.read(), "1")
+                self.assertEqual(rc, 4)
+                self.assertIn("sent, unconfirmed", self.err)
+                self.assertNotIn("did not take", self.err)
 
     def test_only_a_sender_that_never_started_is_not_taken(self):
         empty = tempfile.mkdtemp()
