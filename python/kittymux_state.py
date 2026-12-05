@@ -183,21 +183,37 @@ def _request_bounds(text: str):
     return lines, top, first
 
 
-def request_summary(text: str) -> str:
-    """The words an Inbox card shows for the request a prompt makes, from the same screen read as its binding (request_text): the
-    dialog from its top (Claude's tool, command and question); when no rule or box marks a top, from the first prompt line and the
-    up to 3 lines right above it that no blank line parts from it (Codex's question then its command; a bare Claude dialog's tool
-    and command), as one line. '' when no prompt is on screen; the event then goes unbound (Jump-only)."""
+_BORDER = "│┃╭╮╰╯┌┐└┘├┤▌▍▎▏▐ \t"   # what frames a dialog's line: box sides, quote bars, indentation, padding (never `|` or `─`, which commands use)
+
+
+def _summary_rows(text: str) -> list:
+    """The lines an Inbox card's words are made of (request_summary), each without its frame (_BORDER at either end)."""
     bounds = _request_bounds(text)
     if bounds is None:
-        return ""
+        return []
     lines, top, first = bounds
     start = top
     if top == 0:
         start = first
-        while start > 0 and first - start < 3 and lines[start - 1].strip(_BOX) and not _EDGE_RE.match(lines[start - 1]):
+        while start > 0 and first - start < 3 and lines[start - 1].strip(_BORDER) and not _EDGE_RE.match(lines[start - 1]):
             start -= 1
-    return " ".join(" ".join(ln.strip(_BOX).split()) for ln in lines[start:] if ln.strip(_BOX) and not _EDGE_RE.match(ln))
+    return [ln.strip(_BORDER) for ln in lines[start:] if ln.strip(_BORDER) and not _EDGE_RE.match(ln)]
+
+
+def request_summary(text: str) -> str:
+    """The words an Inbox card shows for the request a prompt makes, from the same screen read as its binding (request_text): the
+    dialog from its top (Claude's tool, command and question); when no rule or box marks a top, from the first prompt line and the
+    up to 3 lines right above it that no blank line parts from it (Codex's question then its command; a bare Claude dialog's tool
+    and command), as one line. Each line loses only its frame; lines are joined by one space. '' when no prompt is on screen; the
+    event then goes unbound (Jump-only)."""
+    return " ".join(_summary_rows(text))
+
+
+def request_spacing_lost(text: str) -> bool:
+    """True when the card's one line would not show the request as drawn: a run of spaces or a tab inside one of its lines (a
+    command's `"build  cache"`). Indentation, padding and line breaks are the dialog's layout and do not count. Such an event stays
+    bound but is Jump-only (kittymux_answer.jump_only_reason), since Allow would answer a request the card cannot show."""
+    return any("  " in row or "\t" in row for row in _summary_rows(text))
 
 
 def request_text(text: str) -> str:

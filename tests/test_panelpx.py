@@ -152,6 +152,20 @@ class PanelTests(unittest.TestCase):
         self.assertIn(('jump', 'p5'), [(h[0], h[1]) for h in res.hits])
         self.assert_hits(res, 260, 600)
 
+    def test_a_request_whose_spacing_the_card_cannot_show_is_jump_only_and_says_why(self):
+        ev = self.event(id='p6', agent='claude', kind='permission', title='claude needs permission', pid=4242, w=7,
+                        body='Bash command rm -rf "build cache" Do you want to proceed?', prompt_fp='0123456789abcdef', prompt_cols=80,
+                        prompt_jump='spacing')
+        res, text = self.capture(px.inbox, [ev], 'all', 'p6', self.pal, 260, 600, now=self.now, expanded='p6')
+        self.assertIn("This request has spacing the card can't show: open its pane to answer", text)
+        self.assertNotIn('Allow Y', text)
+        self.assertEqual({h[0] for h in res.hits if h[1] == 'p6'} & {'allow', 'deny'}, set())
+        self.assert_hits(res, 260, 600)
+        plain = dict(ev, id='p7')
+        del plain['prompt_jump']                                                   # the same card, spacing it can show: answerable
+        res, text = self.capture(px.inbox, [plain], 'all', 'p7', self.pal, 260, 600, now=self.now, expanded='p7')
+        self.assertIn('Allow Y', text)
+
     def test_a_narrow_footer_keeps_jump_and_dismiss(self):
         # the footer drops from the end: jump and dismiss go first, as in the cell Inbox (Fable on #51: at 200-260 px dismiss went)
         for width, undo in ((200, False), (220, False), (260, True)):

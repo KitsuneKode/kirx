@@ -1148,6 +1148,44 @@ class InboxIntegrationTests(ScanBase):
                 self.assertEqual(kittymux_answer.plan("allow", {"agent": "claude"}, a_screen, prompt_id=kittymux_answer.event_expect(ev),
                                                       cols=80), ("1", ""))
 
+    def scan_permission(self, screen, private=False):
+        for name in os.listdir(self.state):
+            os.remove(os.path.join(self.state, name)) if os.path.isfile(os.path.join(self.state, name)) else None
+        KS._RT.verdicts.clear()
+        KS._RT.book.clear()
+        self.k.boss.all_windows.clear()
+        w = FakeWindow(1, "claude", IDLE)
+        self.add(w)
+        KS.scan_all()
+        w.screen = screen
+        with mock.patch.object(KS, "_notify", return_value="sent"), \
+                mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"} if private else {}):
+            KS.scan_all()
+        ev = [e for e in self.inbox() if e["kind"] == "permission"]
+        self.assertEqual(len(ev), 1, ev)
+        return ev[0]
+
+    def test_a_request_whose_spacing_the_card_cannot_show_is_bound_but_jump_only(self):
+        # CodeRabbit on #51: the card's one line collapses "build  cache" to "build cache"; Allow would answer the two-space request
+        import kittymux_answer
+        import kittymux_state
+        single = "Bash command\n  rm -rf \"build cache\"\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n"
+        for spaced in (single.replace("build cache", "build  cache"), single.replace("build cache", "build\tcache")):
+            for private in (False, True):
+                with self.subTest(spaced=spaced.split("\n")[1], private=private):
+                    ev = self.scan_permission(spaced, private=private)
+                    self.assertEqual(ev.get("prompt_fp"), KS._inbox().prompt_fp(kittymux_state.request_text(spaced)))   # still bound
+                    self.assertEqual(ev.get("prompt_jump"), "spacing")
+                    self.assertFalse(kittymux_answer.can_allow_deny(ev))
+                    self.assertIsNone(kittymux_answer.event_expect(ev))                  # the Inbox has no pin: nothing is typed
+                    reason = "This request has spacing the card can't show: open its pane to answer"
+                    self.assertEqual(kittymux_answer.jump_only_reason(ev), reason)
+                    self.assertEqual(ev["body"], "" if private else 'Bash command rm -rf "build cache" Do you want to proceed? ❯ 1. Yes 2. No')
+        ok = self.scan_permission(single)                                         # one space: shown as drawn, answered
+        self.assertNotIn("prompt_jump", ok)
+        self.assertEqual(kittymux_answer.plan("allow", {"agent": "claude"}, single, prompt_id=kittymux_answer.event_expect(ok), cols=80),
+                         ("1", ""))
+
     def test_a_permission_the_scanner_has_no_words_for_goes_unbound(self):
         import kittymux_answer
         w = FakeWindow(1, "claude", IDLE)

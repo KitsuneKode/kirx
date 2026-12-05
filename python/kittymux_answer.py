@@ -66,8 +66,8 @@ def event_expect(event) -> str | None:
     """The request an event was made for, as `FINGERPRINT:COLUMNS`: the fingerprint the scanner took of the whole request when it read
     it off the screen (kittymux_inbox.prompt_fp), whoever reported the moment first (screen, hook or the agent), and the pane's width
     then. It goes to `kittymux answer --prompt-id`; None when the event is not bound to a request, and then it offers no Allow / Deny."""
-    if not isinstance(event, dict) or event.get("prompt_changed"):
-        return None                               # another request merged into it: the card cannot show what Allow would answer
+    if not isinstance(event, dict) or event.get("prompt_changed") or event.get("prompt_jump"):
+        return None                               # another request merged into it, or its card cannot show it as drawn
     cols = event.get("prompt_cols")
     if type(cols) is not int:
         return None
@@ -77,9 +77,14 @@ def event_expect(event) -> str | None:
 
 def jump_only_reason(event) -> str:
     """Why an expanded permission card offers Jump but not Allow / Deny, when that is not plain: another request reached the same
-    pane while this one was unread (kittymux_inbox.fold keeps the first request's binding and marks the change). '' otherwise."""
-    if isinstance(event, dict) and event.get("kind") == "permission" and event.get("status") == "unread" and event.get("prompt_changed"):
+    pane while this one was unread (kittymux_inbox.fold keeps the first request's binding and marks the change), or the request has
+    spacing its one-line card cannot show (kittymux_state.request_spacing_lost). '' otherwise."""
+    if not (isinstance(event, dict) and event.get("kind") == "permission" and event.get("status") == "unread"):
+        return ""
+    if event.get("prompt_changed"):
         return "The request changed: open its pane to answer"
+    if event.get("prompt_jump") == "spacing" and str(event.get("agent") or "").lower() in KEYS:   # others never had the buttons
+        return "This request has spacing the card can't show: open its pane to answer"
     return ""
 
 

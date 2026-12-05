@@ -121,6 +121,12 @@ class LayoutTests(unittest.TestCase):
         for non_answerable in (read_perm, tool_perm):
             v_na = IV.view([non_answerable], "all", 0, 38, kit(), NOW, expanded=non_answerable["id"])
             self.assertEqual([b[4] for b in v_na.buttons], ["jump", "dismiss"])
+        spaced = {**perm, "prompt_jump": "spacing"}                                # spacing its card cannot show: Jump only, and why
+        v_sp = IV.view([spaced], "all", 0, 38, kit(), NOW, expanded=spaced["id"])
+        self.assertEqual([b[4] for b in v_sp.buttons], ["jump", "dismiss"])
+        self.assertIn("This request has spacing the card", " ".join(U.plain(line) for line in v_sp.lines))
+        for line in [v_sp.header] + v_sp.lines:
+            self.assertEqual(U.line_cells(line, kit().cells), 38)
         changed = {**perm, "prompt_changed": True}                                 # another request merged in: Jump only, and why
         v_ch = IV.view([changed], "all", 0, 38, kit(), NOW, expanded=changed["id"])
         self.assertEqual([b[4] for b in v_ch.buttons], ["jump", "dismiss"])

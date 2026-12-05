@@ -114,7 +114,7 @@ def prompt_fp(text) -> str:
 
 def make_event(kind: str, agent: str, window: int | str, source: str, now: float, *, pid: int = 0, tab: str = "", title: str = "",
                body: str = "", confidence: str = "high", reset_at: float | None = None, private: bool = False, tag: str = "",
-               origin: str = "agent", prompt: str = "", prompt_cols: int = 0) -> dict:
+               origin: str = "agent", prompt: str = "", prompt_cols: int = 0, prompt_jump: str = "") -> dict:
     """A new event dict. `source` is who reported it (agent, hook, screen). `origin` is what it is about (`source` on the event: agent or tool).
     `private` drops the body (the agent's own words may contain a command or a path). `prompt` is the prompt the scanner read off the
     screen for this moment, `prompt_cols` the pane's width then: only the fingerprint and the width are kept (`prompt_fp`, `prompt_cols`),
@@ -130,6 +130,8 @@ def make_event(kind: str, agent: str, window: int | str, source: str, now: float
         ev["tag"] = clean(tag, 24)
     if prompt_fp(prompt) and isinstance(prompt_cols, int) and 0 < prompt_cols < 10000:
         ev["prompt_fp"], ev["prompt_cols"] = prompt_fp(prompt), prompt_cols
+        if prompt_jump in PROMPT_JUMPS:
+            ev["prompt_jump"] = prompt_jump     # bound, but its card cannot show it as drawn: Jump-only (kittymux_answer.jump_only_reason)
     if reset_at:
         ev["reset_at"] = round(reset_at)
     return ev
@@ -151,6 +153,7 @@ def merge_key(ev: dict) -> tuple:
     return (ev.get("kind"), ev.get("pid"), ev.get("w"))
 
 
+PROMPT_JUMPS = ("spacing",)       # why a bound event may still be Jump-only (set by the scanner from the same screen read)
 SHOWN = ("title", "body", "tag")   # what an event's card shows of the request (the header's agent and tab are the pane, not the request)
 
 
@@ -184,6 +187,8 @@ def fold(ops: list[dict]) -> list[dict]:
                 fields = ("body", "title", "tab", "reset_at", "tag", "source", "agent")
                 if op.get("prompt_fp") and bound is None:
                     prev["prompt_fp"], prev["prompt_cols"] = op["prompt_fp"], op.get("prompt_cols")   # a pair, never mixed
+                    if op.get("prompt_jump"):
+                        prev["prompt_jump"] = op["prompt_jump"]
                     for field in SHOWN:
                         prev[field] = op.get(field) or ""
                     if not prev["tag"]:

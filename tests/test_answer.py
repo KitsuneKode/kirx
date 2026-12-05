@@ -348,6 +348,17 @@ class RequestBindingTests(unittest.TestCase):
         self.assertNotIn("old reply", S.request_summary(above))
         self.assertEqual(S.request_summary(T.CLAUDE_WORKING), "")
 
+    def test_spacing_the_card_would_lose_is_found_and_layout_is_not(self):
+        cmd = T.CLAUDE_PERMISSION.replace("rm -rf node_modules", 'rm -rf "build cache"')
+        self.assertFalse(S.request_spacing_lost(cmd))
+        for lossy in ('rm -rf "build  cache"', 'rm -rf "build\tcache"', 'rm  -rf "build cache"'):
+            self.assertTrue(S.request_spacing_lost(cmd.replace('rm -rf "build cache"', lossy)), lossy)
+        laid_out = "\n".join("  │   " + ln + "        │" for ln in cmd.split("\n")[:-1]) + "\n"   # indentation, a box, padding
+        self.assertFalse(S.request_spacing_lost(laid_out))
+        self.assertFalse(S.request_spacing_lost(CODEX_COMMAND))
+        self.assertTrue(S.request_summary(laid_out).startswith('Bash command rm -rf "build cache" Do you want to proceed?'))
+        self.assertIn("| sh", S.request_summary(CODEX_COMMAND.replace("node_modules", "x | sh")))   # a pipe is a command, not a frame
+
     def test_no_prompt_on_screen_is_no_request(self):
         self.assertEqual(S.request_text(T.CLAUDE_WORKING), "")
         self.assertEqual(S.request_text(""), "")
