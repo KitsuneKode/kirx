@@ -18,10 +18,11 @@ fail() { echo "FAIL: $*"; tripwire; exit 1; }
 for n in $(seq 281 319); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
 Xvfb "$DISP" -screen 0 1300x820x24 >/dev/null 2>&1 & XPID=$!
 sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
-# the fake Claude: its real permission menu (a moment after it starts), then one key read raw; it prints what it got and draws a plain screen
+# the fake Claude: its real permission menu (once the rig says the scanner has seen it), then one key read raw; it prints what it got and draws a plain screen
 cat > "$BIN/claude" <<'S'
 #!/usr/bin/env bash
-sleep 3                                       # after the scanner's first look: a prompt seen then is not replayed
+GO="$(dirname "$0")/../draw"                  # the rig makes it once the scanner has seen this pane: a prompt seen at first sight is not
+for _ in $(seq 600); do [ -e "$GO" ] && break; sleep 0.1; done                          # replayed (deadline: the rig fails long before)
 printf ' Bash command\n   rm -rf "build  \n   cache"\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don'"'"'t ask again for rm commands\n   3. No, and tell Claude what to do differently (esc)\n'
 IFS= read -rsn1 k
 printf '\033[2J\033[HGOT:%q\n' "$k"
@@ -42,6 +43,11 @@ pane() { kitty @ --to "$SOCK" get-text --match "id:$WID" 2>/dev/null; }
 WID=$(kitty @ --to "$SOCK" ls | python3 -c 'import sys,json
 print(next(w["id"] for o in json.load(sys.stdin) for t in o["tabs"] if t["title"].startswith("claude") for w in t["windows"]))')
 # the scanner publishes the waiting row (control: without it nothing below proves anything)
+# the scanner has seen the pane (its row is published, nothing drawn yet): only now the prompt, so it is news, not a first sight
+SEEN=""; for _ in $(seq 80); do SEEN=$(python3 -c "import json;d=json.load(open('$STATE/agents.json'));print(next((r['state'] or 'seen' for r in d['agents'] if r['window_id']==$WID),''))" 2>/dev/null); [ -n "$SEEN" ] && break; sleep 0.25; done
+[ -n "$SEEN" ] || fail "the scanner never published the fake Claude's pane"
+[ "$SEEN" != waiting ] || fail "the fake Claude read as waiting before it drew its prompt"
+: > "$T/draw"
 KEY=""; for _ in $(seq 80); do KEY=$(python3 -c "import json,sys;d=json.load(open('$STATE/agents.json'));print(next((r['key'] for r in d['agents'] if r['state']=='waiting' and r['window_id']==$WID),''))" 2>/dev/null); [ -n "$KEY" ] && break; sleep 0.25; done
 [ -n "$KEY" ] || fail "the fake Claude never read as waiting in agents.json"
 echo "  ok   $KEY reads as waiting"

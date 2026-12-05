@@ -1087,6 +1087,13 @@ def answer_cmd(argv: list[str]) -> int:
     The pane's screen is read again first; nothing is typed unless the same prompt is still there (kittymux_answer.plan). The Inbox
     passes --prompt-id FINGERPRINT:COLUMNS, the fingerprint of the whole request its event was made for (kittymux_inbox.prompt_fp) and the
     pane's width then (kittymux_answer.event_expect); a resized pane is refused.
+    Order: the width (`kitty @ ls`), then the screen (`get-text`), the check, and `send-text` straight after, so the screen read is the
+    last thing before the keys go. kitty's send-text takes no condition, so the check and the send are not one step: the keys reach
+    the window about 20 ms after kitty read the screen (kitty 0.51.1: the check 0.3 ms, send-text ~20 ms, the read itself up to
+    ~22 ms, so at most ~45 ms). A second read before sending would not shrink it (it costs the same as the first). Another request in
+    that gap would need the agent to dismiss this one and draw a new one within those milliseconds; it is one key, and agents show
+    one prompt at a time. The gap is narrowed, not closed. The reads must finish within kittymux_answer.READ_S, or nothing is typed;
+    "sending" goes to stdout just before the keys, so a caller that gives up can tell "maybe sent" from "nothing typed".
     --dry-run checks the same and prints the keys instead of typing them.
     Exit 0 sent, 3 refused (the reason on stderr), 1 that kitty or pane is gone, 2 usage."""
     import kittymux_agentsnap
@@ -1126,22 +1133,26 @@ def answer_cmd(argv: list[str]) -> int:
     if sock is None:
         print("kittymux answer: that kitty is no longer running (or has no control socket)", file=sys.stderr)
         return 1
-    rc, screen = _run(["kitty", "@", "--to", sock, "get-text", "--match", f"id:{wid}"], 4)
+    deadline = time.monotonic() + kittymux_answer.READ_S   # both reads within this, or nothing is typed (the Inbox waits kittymux_answer.WAIT_S)
+    cols = None                                   # the pane's width now: a bound answer refuses a resized pane
+    if prompt_id is not None:                     # read before the screen: the screen read is the last thing before the keys
+        rc, listing = _run(["kitty", "@", "--to", sock, "ls"], max(0.1, deadline - time.monotonic()))   # found by id: no --match
+        cols = kittymux_answer.window_columns(listing, wid) if rc == 0 else None
+    rc, screen = _run(["kitty", "@", "--to", sock, "get-text", "--match", f"id:{wid}"], max(0.1, deadline - time.monotonic()))
     if rc != 0:
         print("kittymux answer: that pane is gone", file=sys.stderr)
         return 1
-    cols = None                                   # the pane's width now: a bound answer refuses a resized pane
-    if prompt_id is not None:
-        rc, listing = _run(["kitty", "@", "--to", sock, "ls"], 4)   # the whole list, found by id: no --match needed on any kitty
-        cols = kittymux_answer.window_columns(listing, wid) if rc == 0 else None
     keys, why = kittymux_answer.plan(how, row, screen, expect=expect, text=" ".join(argv[2:]), prompt_id=prompt_id, cols=cols)
+    if keys is not None and time.monotonic() > deadline:
+        keys, why = None, "the pane took too long to read; nothing was typed"
     if keys is None:
         print(f"kittymux answer: not sent: {why}", file=sys.stderr)
         return 3
     if dry:
         print(f"would type {keys!r} into {argv[0]} ({how})")
         return 0
-    if _run_input(["kitty", "@", "--to", sock, "send-text", "--match", f"id:{wid}", "--stdin"], keys.encode()) != 0:
+    print(f"sending {how} to {argv[0]}", flush=True)  # the keys may land from here on, even if the caller stops waiting
+    if _run_input(["kitty", "@", "--to", sock, "send-text", "--match", f"id:{wid}", "--stdin"], keys.encode(), kittymux_answer.SEND_S) != 0:
         print("kittymux answer: kitty did not take the keys", file=sys.stderr)
         return 1
     kittymux_inbox.ack(sdir, time.time(), window=wid, pid=pid)

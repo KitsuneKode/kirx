@@ -55,6 +55,10 @@ def can_allow_deny(event) -> bool:
     return agent in KEYS and event_key(event) is not None and event_expect(event) is not None
 
 
+READ_S = 3.0   # `kittymux answer`: the width and screen reads together, or nothing is typed
+SEND_S = 2.0   # the send-text call after them
+WAIT_S = 8.0   # how long the Inbox waits for a run: above both and the CLI's start, so it never gives up on a run that can still type
+
 _ID_RE = re.compile(r"([0-9a-f]{16}):([1-9][0-9]{0,3})")
 
 

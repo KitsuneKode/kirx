@@ -167,11 +167,14 @@ class PanelTests(unittest.TestCase):
         self.assert_hits(last, 260, 230)
 
     def test_filter_chips_keep_a_count_before_they_drop_to_bare_labels(self):
-        # CodeRabbit on #51: "Needs you 1" → "Needs 1" → "! 1" → "!"; the bare words never win over a counted glyph that fits
+        # CodeRabbit on #51: "Needs you 1" → "Needs 1" → "! 1" → "!"; the bare words never win over a counted glyph that fits,
+        # and each chip chooses for itself
         tally = {'all': 3, 'needs': 1, 'done': 2, 'limits': 1}
-        self.assertEqual(px._filter_labels(tally, lambda t: len(t) <= 6), ['All 3', '! 1', '✓ 2', '⊘ 1'])
+        self.assertEqual(px._filter_labels(tally, lambda t: len(t) <= 6), ['All 3', '! 1', 'Done 2', '⊘ 1'])
         self.assertEqual(px._filter_labels(tally, lambda t: len(t) <= 8), ['All 3', 'Needs 1', 'Done 2', 'Limits 1'])
         self.assertEqual(px._filter_labels(tally, lambda t: len(t) <= 1), ['All', '!', '✓', '⊘'])
+        many = {'all': 100, 'needs': 1, 'done': 0, 'limits': 0}            # "All 100" is too wide: the Needs count stays
+        self.assertEqual(px._filter_labels(many, lambda t: len(t) <= 6), ['All', '! 1', 'Done', 'Limits'])
         self.assertEqual(px._filter_labels({'all': 0, 'needs': 0, 'done': 0, 'limits': 0}, lambda t: len(t) <= 6),
                          ['All', 'Needs', 'Done', 'Limits'])
 

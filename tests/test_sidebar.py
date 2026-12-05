@@ -1224,5 +1224,46 @@ class SidebarTests(unittest.TestCase):
         s.finalize()
 
 
+class AnswerRunTests(unittest.TestCase):
+    """CodeRabbit on #51: a run the Inbox stops waiting for can never type afterwards (its whole process group is killed), and one
+    stopped after it said "sending" is reported as sent but unconfirmed, not as a failure."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load_sidebar()
+
+    def sh(self, script, wait=5.0):
+        return self.mod._run_answer(["sh", "-c", script], wait)
+
+    def test_a_finished_run_reports_its_last_line(self):
+        self.assertEqual(self.sh("echo 'sending allow to w1.2'; echo 'answered w1.2: allow'"), (True, "answered w1.2: allow"))
+        self.assertEqual(self.sh("echo 'kittymux answer: not sent: the prompt changed' >&2; exit 3"),
+                         (False, "kittymux answer: not sent: the prompt changed"))
+
+    def test_a_run_waited_out_before_sending_typed_nothing_and_leaves_nothing_running(self):
+        pidfile = os.path.join(tempfile.mkdtemp(), "pid")
+        ok, why = self.sh(f"sleep 30 & echo $! > {pidfile}; wait", wait=0.5)
+        self.assertEqual((ok, why), (False, "answer timed out; nothing was typed"))
+        with open(pidfile, encoding="utf-8") as f:
+            child = int(f.read())
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            try:
+                if open(f"/proc/{child}/stat").read().split()[2] == "Z":
+                    break
+            except OSError:
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("what the run started (send-text) outlived it")
+
+    def test_a_run_waited_out_after_it_began_sending_is_sent_but_unconfirmed(self):
+        self.assertEqual(self.sh("echo 'sending allow to w1.2'; sleep 30", wait=0.5), (None, "sent, unconfirmed: check its pane"))
+
+
 if __name__ == "__main__":
     unittest.main()

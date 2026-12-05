@@ -10,6 +10,7 @@
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -121,6 +122,30 @@ _TARGET = os.environ.get("KITTYMUX_TARGET", "")
 _PANEL = os.environ.get("KITTYMUX_PANEL") == "1"
 _PANEL_SOCK = os.environ.get("KITTYMUX_PANEL_SOCK", "")       # the panel's own RC socket (for drag-resize)
 _PANEL_EDGE = os.environ.get("KITTYMUX_PANEL_EDGE", "left")
+
+
+def _run_answer(cmd: list, wait: float) -> tuple:
+    """Run `kittymux answer` in its own process group, waiting up to `wait` s. (True, line) sent; (False, why) refused or failed,
+    nothing typed; (None, why) stopped after it said "sending": the keys may have landed, unconfirmed. A run waited out is killed
+    with everything it started, so it can never type after the Inbox has reported it."""
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                start_new_session=True)
+    except OSError:
+        return False, "could not run kittymux answer"
+    try:
+        out, err = proc.communicate(timeout=wait)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        out, err = proc.communicate()
+        if any(line.startswith("sending ") for line in (out or "").splitlines()):
+            return None, "sent, unconfirmed: check its pane"
+        return False, "answer timed out; nothing was typed"
+    text = (err or out or "").strip()
+    return proc.returncode == 0, text.splitlines()[-1] if text else ""
 
 
 def _rc(*args: str) -> str:
@@ -893,11 +918,15 @@ class Sidebar(Handler):
             if self._view == "inbox":
                 self.draw_screen()
 
-    def _inbox_answer_done(self, ev_id: str, label: str, action: str, ok: bool, detail: str) -> None:
+    def _inbox_answer_done(self, ev_id: str, label: str, action: str, ok, detail: str) -> None:
+        """ok: True sent, False nothing typed, None sent but unconfirmed (the run was stopped after it began sending)."""
         self._inbox_answering = False
         if not self._alive:
             return
-        if ok:
+        if ok is None:
+            self._inbox_reload()
+            self._set_inbox_notice(f"{action.title()} {label}: {detail}", is_error=False, ttl=4.5)
+        elif ok:
             self._inbox_reload()
             if self._inbox_expanded == ev_id:
                 self._inbox_expanded = None
@@ -941,16 +970,11 @@ class Sidebar(Handler):
             cmd = [str(root / "bin" / "kittymux"), "answer", key, action]
             cmd += ["--prompt-id", expect or ""]          # the prompt this event was made for; refused unless it is still on screen
             self._inbox_answering = True
-            self._set_inbox_notice(f"Sending {action} to {label}…", is_error=False, ttl=6.0)
+            self._set_inbox_notice(f"Sending {action} to {label}…", is_error=False, ttl=kittymux_answer.WAIT_S)
             self.draw_screen()
 
             def _work():
-                try:
-                    proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=6)
-                    ok = proc.returncode == 0
-                    detail = (proc.stderr or proc.stdout or "").strip().splitlines()[-1] if (proc.stderr or proc.stdout or "").strip() else ""
-                except (OSError, subprocess.TimeoutExpired):
-                    ok, detail = False, "answer timed out"
+                ok, detail = _run_answer(cmd, kittymux_answer.WAIT_S)
                 self._post(self._inbox_answer_done, ids[0], label, action, ok, detail)
 
             threading.Thread(target=_work, daemon=True).start()

@@ -354,16 +354,15 @@ def _event_identity(event):
 
 
 def _filter_labels(tally, fits) -> list:
-    """The Inbox filter chips' labels, the widest set that fits: a count is kept as long as any label can carry it
-    ("Needs you 2" → "Needs 2" → "! 2"), and only then the bare labels ("Needs" → "!")."""
-    tiers = (
-        [label + (f' {tally[key]}' if tally[key] else '') for key, label in I.FILTERS],
-        [lbl + (f' {tally[key]}' if tally[key] else '') for (key, _), lbl in zip(I.FILTERS, ('All', 'Needs', 'Done', 'Limits'))],
-        [I.GLYPH_LABELS[key] + (f' {tally[key]}' if tally[key] else '') for key, _ in I.FILTERS],
-        ['All', 'Needs', 'Done', 'Limits'],
-        [I.GLYPH_LABELS[key] for key, _ in I.FILTERS],
-    )
-    return next((cand for cand in tiers if all(fits(t) for t in cand)), tiers[-1])
+    """Each Inbox filter chip's label, the widest that fits that chip: it keeps its count while any counted label fits it
+    ("Needs you 2" → "Needs 2" → "! 2"), and only then goes bare ("Needs" → "!"). Chips choose apart, so a count too wide
+    for one chip never costs another its count."""
+    labels = []
+    for (key, label), short in zip(I.FILTERS, ('All', 'Needs', 'Done', 'Limits')):
+        n = f' {tally[key]}' if tally[key] else ''
+        options = (label + n, short + n, I.GLYPH_LABELS[key] + n, short, I.GLYPH_LABELS[key])
+        labels.append(next((o for o in options if fits(o)), options[-1]))
+    return labels
 
 
 def inbox(events, filter, selected, palette, width, height, *, now=None, expanded=None, scroll=0, hover=None, undo=False, notice=None, resources=None):
