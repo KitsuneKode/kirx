@@ -964,6 +964,11 @@ class Sidebar(Handler):
                 self._set_inbox_notice("Open its pane to answer", is_error=True, ttl=3.0)
                 self.draw_screen()
                 return
+            if self._inbox_expanded != ev.get("id"):       # only the expanded card shows the whole request: open it, answer next time
+                self._inbox_expanded = ev.get("id")
+                self._set_inbox_notice(f"Read the request, then {'y' if action == 'allow' else 'n'} to {action}", is_error=False, ttl=4.0)
+                self.draw_screen()
+                return
             key = kittymux_answer.event_key(ev)
             expect = kittymux_answer.event_expect(ev)
             agent = kittymux_place.clean(str(ev.get("agent") or "Agent")).title()
@@ -1287,7 +1292,7 @@ class Sidebar(Handler):
             top = y0 if y1 - y0 > page else 0 if v.sel == 0 else len(v.lines) if v.sel == v.count - 1 else y0 if y0 < top else y1 - page if y1 > top + page else top
         self._inbox_follow = follow
         footer = [("⏎", "jump", "ENTER", "go"), ("x", "dismiss", "X"), ("d", "hide" if self._inbox_expanded else "details", "D"), ("j k", "move"), ("tab", "filter", "TAB")]
-        if cur is not None and kittymux_answer.can_allow_deny(cur):
+        if cur is not None and self._inbox_expanded == cur.get("id") and kittymux_answer.can_allow_deny(cur):
             # after jump and dismiss: a narrow footer drops from the end, and those two must stay (y and n still work as keys)
             footer = footer[:2] + [("y", "allow", "Y"), ("n", "deny", "N")] + footer[2:]
         if self._undo_live():                                             # the way back is offered where the hand just was, replacing what it does not need

@@ -1052,7 +1052,7 @@ def format_event(ev: dict, now: float, width: int = 110) -> str:
         extra = f" (resets in {left // 3600}h {left % 3600 // 60:02d}m)" if left else " (reset time passed)"
     if ev.get("kind") == "done" and ev.get("confidence") == "low":
         extra += " (judged from the screen)"
-    said = ev.get("body") or ev.get("title") or ""
+    said = " ".join(str(ev.get("body") or ev.get("title") or "").split())   # one line: a bound request's rows are kept as rows
     srcs = "+".join(ev.get("sources", []))
     count = f" ×{ev['count']}" if ev.get("count", 1) > 1 else ""
     line = "%s %s  %-9s %-11s %-22s %s%s%s  [%s]" % (mark, clock, ev.get("agent", "")[:9], ev.get("kind", ""), (ev.get("tab") or "")[:22], said, extra, count, srcs)

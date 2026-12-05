@@ -130,7 +130,13 @@ def _event_rows(kit: U.Kit, ev: dict, inner: int, selected: bool, now: float, ex
     title_lines = kittymux_deck.wrap_words(kittymux_place.clean(text), inner, kit.cells) if expanded else _wrap(kit, text, inner, TEXT_ROWS)
     for line in title_lines:
         rows.append(kit.fit_line([U.S(line, kit.ink(p.muted if dim else p.text, bg), bg)], inner, bg))
-    if body and title and body != title:
+    if body and title and body != title and expanded and ev.get("prompt_fp"):
+        # a bound request: its rows as drawn, one line each, the card's own wraps marked (an answer is offered only expanded)
+        request = "\n".join(kittymux_place.clean_line(row) for row in str(ev.get("body") or "").split("\n"))
+        for continued, line in A.request_lines(request, inner, kit.cells):
+            mark = [U.S(A.CONTINUED, kit.ink(p.faint, bg, 3.0), bg)] if continued else []
+            rows.append(kit.fit_line(mark + [U.S(line, kit.ink(p.text, bg), bg)], inner, bg))
+    elif body and title and body != title:
         body_lines = kittymux_deck.wrap_words(body, inner, kit.cells) if expanded else _wrap(kit, body, inner, TEXT_ROWS)
         for line in body_lines:
             rows.append(kit.fit_line([U.S(line, kit.ink(p.text, bg), bg)], inner, bg))

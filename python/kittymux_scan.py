@@ -371,8 +371,8 @@ def scan_window(window, now: float) -> bool:
             marker, line, text = "", "", ""
     screen_prompt = st.request_text(text) if marker == "waiting" else ""   # the whole request on screen, before a report is folded in
     screen_cols = _screen_cols(window) if screen_prompt else 0               # and the width it was drawn at: a resize redraws it
-    screen_words = st.request_summary(text) if screen_prompt else ""         # and what its card says, from that same read
-    screen_jump = "spacing" if screen_prompt and st.request_spacing_lost(text) else ""   # words the card would lose: Jump-only
+    screen_rows, screen_jump = st.request_card(text) if screen_prompt else ([], "")   # what its card shows, from that same read,
+    screen_words = "\n".join(screen_rows) if any(row.strip() for row in screen_rows) else ""   # and why it cannot (Jump-only)
     screen_marker = marker                         # what the screen itself showed, before a report is folded in
     entry = dict(_panes().get(wid) or {})
     book = _RT.book.setdefault(wid, {})

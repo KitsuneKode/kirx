@@ -11,6 +11,7 @@ except (ImportError, ValueError):
     dp = None
 if dp is not None:
     import kittymux_panelpx as px
+import kittymux_answer as A
 import kittymux_theme as th
 
 
@@ -165,6 +166,29 @@ class PanelTests(unittest.TestCase):
         del plain['prompt_jump']                                                   # the same card, spacing it can show: answerable
         res, text = self.capture(px.inbox, [plain], 'all', 'p7', self.pal, 260, 600, now=self.now, expanded='p7')
         self.assertIn('Allow Y', text)
+
+    def test_a_bound_request_is_drawn_row_by_row_as_plain_text(self):
+        # each row its own line, never joined or reflowed; markup is text (Pango set_text); the card's own wraps are marked
+        long = '  echo "' + 'x' * 60 + 'buildcache"'
+        body = 'Bash command\n  rm -rf "build\n  cache"\n  echo <b>&amp;</b>\n' + long
+        ev = self.event(id='p8', agent='claude', kind='permission', title='claude needs permission', pid=4242, w=7, body=body,
+                        prompt_fp='0123456789abcdef', prompt_cols=80)
+        res, text = self.capture(px.inbox, [ev], 'all', 'p8', self.pal, 260, 600, now=self.now, expanded='p8')
+        drawn = text.split('\n')
+        for row in ('Bash command', '  rm -rf "build', '  cache"', '  echo <b>&amp;</b>'):
+            self.assertIn(row, drawn)
+        self.assertNotIn('build cache', text)
+        self.assertIn(A.CONTINUED, drawn)
+        start = next(i for i, t in enumerate(drawn) if t.startswith('  echo "x'))
+        joined = ''
+        for t in drawn[start:]:                                                    # the row's pieces, the marks between them left out
+            if t != A.CONTINUED:
+                joined += t
+            if len(joined) >= len(long):
+                break
+        self.assertEqual(joined, long)                                             # nothing added or dropped by the card's wraps
+        self.assertIn('Allow Y', text)
+        self.assert_hits(res, 260, 600)
 
     def test_a_narrow_footer_keeps_jump_and_dismiss(self):
         # the footer drops from the end: jump and dismiss go first, as in the cell Inbox (Fable on #51: at 200-260 px dismiss went)

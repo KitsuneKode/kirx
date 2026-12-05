@@ -77,15 +77,46 @@ def event_expect(event) -> str | None:
 
 def jump_only_reason(event) -> str:
     """Why an expanded permission card offers Jump but not Allow / Deny, when that is not plain: another request reached the same
-    pane while this one was unread (kittymux_inbox.fold keeps the first request's binding and marks the change), or the request has
-    spacing its one-line card cannot show (kittymux_state.request_spacing_lost). '' otherwise."""
+    pane while this one was unread (kittymux_inbox.fold keeps the first request's binding and marks the change), or its card cannot
+    show the request exactly (kittymux_state.request_card: spacing, characters, length). '' otherwise."""
     if not (isinstance(event, dict) and event.get("kind") == "permission" and event.get("status") == "unread"):
         return ""
     if event.get("prompt_changed"):
         return "The request changed: open its pane to answer"
-    if event.get("prompt_jump") == "spacing" and str(event.get("agent") or "").lower() in KEYS:   # others never had the buttons
-        return "This request has spacing the card can't show: open its pane to answer"
+    if str(event.get("agent") or "").lower() in KEYS:   # others never had the buttons
+        return _JUMP_WHY.get(event.get("prompt_jump"), "")
     return ""
+
+
+CONTINUED = kittymux_state.CONTINUED
+_JUMP_WHY = {"spacing": "This request has spacing the card can't show: open its pane to answer",
+             "chars": "This request has characters the card can't show: open its pane to answer",
+             "long": "This request is too long for the card: open its pane to answer"}
+
+
+def request_lines(body, width, measure=len) -> list:
+    """A bound request's card lines: [(continued, text)]. Each row of the request (kittymux_state.request_card) starts a line of its
+    own; a row wider than `width` (as `measure` counts it) goes on in lines that the card marks with CONTINUED (continued=True), the
+    mark never being request text. A row is cut before a space, which then begins the next line, or, when a word alone is wider than
+    the line, inside the word, so a reader tells the two apart (`↪ cache` against `↪cache`) and no character is added or dropped:
+    joining a row's pieces gives the row back."""
+    mark = measure(CONTINUED)
+    out = []
+    for row in str(body or "").split("\n"):
+        rest, first = row, True
+        while True:
+            room = max(1, width if first else width - mark)
+            if measure(rest) <= room:
+                out.append((not first, rest))
+                break
+            lo, hi = 1, len(rest)                        # the longest prefix that fits (at least one character, so it ends)
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                lo, hi = (mid, hi) if measure(rest[:mid]) <= room else (lo, mid - 1)
+            cut = next((i for i in range(min(lo, len(rest) - 1), 0, -1) if rest[i] == " " and rest[:i].strip(" ")), lo)
+            out.append((not first, rest[:cut]))
+            rest, first = rest[cut:], False
+    return out
 
 
 def window_columns(ls_json, wid) -> int | None:

@@ -127,6 +127,17 @@ class LayoutTests(unittest.TestCase):
         self.assertIn("This request has spacing the card", " ".join(U.plain(line) for line in v_sp.lines))
         for line in [v_sp.header] + v_sp.lines:
             self.assertEqual(U.line_cells(line, kit().cells), 38)
+        bound = {**perm, "prompt_fp": "0123456789abcdef", "prompt_cols": 80,
+                 "body": 'Bash command\n  rm -rf "build\n  cache"\n  echo <b>&amp;</b>\n  echo "' + "x" * 50 + '"'}
+        v_b = IV.view([bound], "all", 0, 38, kit(), NOW, expanded=bound["id"])     # a bound request: row by row, wraps marked
+        shown = [U.plain(line).removeprefix(" ▌").rstrip() for line in v_b.lines]
+        for row in ('Bash command', '  rm -rf "build', '  cache"', '  echo <b>&amp;</b>'):
+            self.assertIn(row, shown)
+        self.assertNotIn("build cache", " ".join(shown))
+        self.assertTrue(any(line.startswith("↪") for line in shown))
+        self.assertFalse(any("…" in line for line in shown))                       # nothing cut short on the expanded card
+        for line in [v_b.header] + v_b.lines:
+            self.assertEqual(U.line_cells(line, kit().cells), 38)
         changed = {**perm, "prompt_changed": True}                                 # another request merged in: Jump only, and why
         v_ch = IV.view([changed], "all", 0, 38, kit(), NOW, expanded=changed["id"])
         self.assertEqual([b[4] for b in v_ch.buttons], ["jump", "dismiss"])

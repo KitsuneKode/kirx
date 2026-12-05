@@ -37,6 +37,15 @@ _I = re.IGNORECASE
 _CTRL = {c: " " for c in list(range(0, 32)) + [127] + list(range(0x80, 0xA0))}
 
 
+REQUEST_MAX = 2000   # kittymux_state.REQUEST_MAX: a bound request's rows are kept whole up to this, or the event is Jump-only
+
+
+def clean_rows(text, limit: int = REQUEST_MAX) -> str:
+    """A bound request's rows as its card shows them (kittymux_state.request_card): each row kept as drawn, one per line, no control
+    characters (a request with any is Jump-only already), bounded (a longer one is Jump-only already)."""
+    return "\n".join(row.translate(_CTRL) for row in str(text or "").split("\n"))[:limit]
+
+
 def clean(text, limit: int) -> str:
     """One line, no control characters, bounded (what an agent sends is untrusted text)."""
     return " ".join(str(text or "").translate(_CTRL).split())[:limit]
@@ -112,6 +121,10 @@ def prompt_fp(text) -> str:
     return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16] if text.strip() else ""
 
 
+def _bound(prompt, prompt_cols) -> bool:
+    return bool(prompt_fp(prompt)) and isinstance(prompt_cols, int) and 0 < prompt_cols < 10000
+
+
 def make_event(kind: str, agent: str, window: int | str, source: str, now: float, *, pid: int = 0, tab: str = "", title: str = "",
                body: str = "", confidence: str = "high", reset_at: float | None = None, private: bool = False, tag: str = "",
                origin: str = "agent", prompt: str = "", prompt_cols: int = 0, prompt_jump: str = "") -> dict:
@@ -124,11 +137,11 @@ def make_event(kind: str, agent: str, window: int | str, source: str, now: float
     _SEQ[0] += 1
     ev = {"op": "add", "id": f"{int(now * 1000):x}-{pid}-{_SEQ[0]}", "t": round(now, 1), "pid": pid, "w": str(window), "kind": kind,
           "severity": SEVERITY[kind], "agent": clean(agent, 24), "tab": clean(tab, TITLE_MAX), "title": clean(title, TITLE_MAX),
-          "body": "" if private else clean(body, BODY_MAX), "sources": [source], "source": origin if origin in ("agent", "tool") else "agent",
+          "body": "" if private else clean_rows(body) if _bound(prompt, prompt_cols) else clean(body, BODY_MAX), "sources": [source], "source": origin if origin in ("agent", "tool") else "agent",
           "confidence": confidence, "status": "unread", "count": 1}
     if tag:
         ev["tag"] = clean(tag, 24)
-    if prompt_fp(prompt) and isinstance(prompt_cols, int) and 0 < prompt_cols < 10000:
+    if _bound(prompt, prompt_cols):
         ev["prompt_fp"], ev["prompt_cols"] = prompt_fp(prompt), prompt_cols
         if prompt_jump in PROMPT_JUMPS:
             ev["prompt_jump"] = prompt_jump     # bound, but its card cannot show it as drawn: Jump-only (kittymux_answer.jump_only_reason)
@@ -153,7 +166,7 @@ def merge_key(ev: dict) -> tuple:
     return (ev.get("kind"), ev.get("pid"), ev.get("w"))
 
 
-PROMPT_JUMPS = ("spacing",)       # why a bound event may still be Jump-only (set by the scanner from the same screen read)
+PROMPT_JUMPS = ("spacing", "chars", "long")   # why a bound event is still Jump-only (kittymux_state.request_card, same screen read)
 SHOWN = ("title", "body", "tag")   # what an event's card shows of the request (the header's agent and tab are the pane, not the request)
 
 

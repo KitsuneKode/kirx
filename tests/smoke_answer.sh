@@ -23,7 +23,7 @@ cat > "$BIN/claude" <<'S'
 #!/usr/bin/env bash
 GO="$(dirname "$0")/../draw"                  # the rig makes it once the scanner has seen this pane: a prompt seen at first sight is not
 for _ in $(seq 600); do [ -e "$GO" ] && break; sleep 0.1; done                          # replayed (deadline: the rig fails long before)
-printf ' Bash command\n   rm -rf "build  \n   cache"\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don'"'"'t ask again for rm commands\n   3. No, and tell Claude what to do differently (esc)\n'
+printf ' Bash command\n   rm -rf "build  \n   cache"\n   Clears the build cache, %s\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don'"'"'t ask again for rm commands\n   3. No, and tell Claude what to do differently (esc)\n' "$(printf 'z%.0s' $(seq 230))"   # one row wider than the pane
 IFS= read -rsn1 k
 printf '\033[2J\033[HGOT:%q\n' "$k"
 while :; do sleep 1; done
@@ -60,6 +60,14 @@ print(f\"{e['prompt_fp']}:{e['prompt_cols']}:{e.get('prompt_jump', '')}:{A.event
 [ -n "$PIN" ] || fail "the scanner made no bound permission event for the fake Claude"
 case $PIN in *:*:spacing:None) PIN=${PIN%:spacing:None} ;; *) fail "the wrapped two-space request was not Jump-only for spacing ($PIN)" ;; esac
 echo "  ok   the two spaces drawn at the wrap make the event Jump-only (bound, no Allow/Deny)"
+# a row wider than the pane wraps on screen but is one row in kitty's text, for the scanner and for `kitty @ get-text` alike: the pin
+# below matches only if they agree, and the card keeps it one row (kittymux_state.request_card), never two joined by a space
+LONG="Clears the build cache, $(printf 'z%.0s' $(seq 230))"
+pane | grep -qx "   $LONG" || fail "kitty's text split a row the pane wrapped ($(pane | grep -c zzz) lines with it)"
+PYTHONPATH="$HOME_DIR/python" python3 -c "import kittymux_inbox as I, sys
+e = next(e for e in I.load('$STATE') if e.get('kind') == 'permission' and str(e.get('w')) == '$WID' and e.get('prompt_fp'))
+sys.exit(0 if '$LONG' in [r.strip() for r in e['body'].split(chr(10))] else 1)" || fail "the card did not keep the wrapped row whole"
+echo "  ok   a row the pane wrapped is one row in kitty's text and on the card"
 out=$(ans "$KEY" allow --prompt-id "$PIN" --dry-run); rc=$?
 [ $rc = 0 ] && printf '%s' "$out" | grep -q "would type '1'" || fail "the scanner's pin $PIN did not match the live pane (rc $rc: $out)"
 out=$(ans "$KEY" allow --prompt-id "${PIN%%:*}:$(( ${PIN##*:} + 1 ))"); rc=$?

@@ -841,6 +841,23 @@ class SidebarTests(unittest.TestCase):
             ack.assert_not_called()
         s.finalize()
 
+    def test_y_on_a_collapsed_card_opens_it_and_answers_nothing(self):
+        # a collapsed card shows the request cut short (an ellipsis): y and n answer only the expanded card, which shows it whole
+        import kittymux_inbox as I
+        s = self.sidebar()
+        e = I.make_event("permission", "claude", 7, "screen", time.time() - 60, pid=1, tab="web", title="claude needs permission",
+                         body="Bash command\n  rm -rf build\nDo you want to proceed?", prompt="Do you want to proceed?\n❯ 1. Yes", prompt_cols=80)
+        e.pop("op")
+        s._view, s._inbox = "inbox", [e]
+        with patch.object(self.m.threading, "Thread") as thread, patch.object(s, "draw_screen"):
+            s._inbox_key("Y", False)
+            thread.assert_not_called()                                     # nothing sent
+            self.assertEqual(s._inbox_expanded, e["id"])                   # the card is open, its request whole
+            self.assertIn("Read the request", s._inbox_notice[0])
+            s._inbox_key("Y", False)
+            thread.assert_called_once()                                    # expanded: now it answers
+        s.finalize()
+
     def test_pixel_inbox_pointer_actions_keep_event_ids_and_expansion_is_not_jump(self):
         s = self.sidebar()
         s._view, s._inbox = "inbox", self.inbox_events()

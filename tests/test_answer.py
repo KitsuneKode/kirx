@@ -338,34 +338,75 @@ class RequestBindingTests(unittest.TestCase):
                 self.refused(screen, "\n".join(spaced) + "\n")                                    # one space more inside it
                 self.refused(screen, screen, why="resized", live_cols=79)
 
-    def test_a_card_s_words_come_from_the_request_on_screen(self):
+    def test_a_card_shows_the_bound_request_row_by_row(self):
+        # the card renders request_text, the very string the binding fingerprints: one line per row, no join, only a uniform dedent
         ruled = " " + "─" * 40 + "\n" + T.CLAUDE_PERMISSION
-        self.assertTrue(S.request_summary(ruled).startswith("Bash command rm -rf node_modules Do you want to proceed?"))
-        self.assertTrue(S.request_summary(T.CLAUDE_PERMISSION).startswith("Bash command rm -rf node_modules Do you want to proceed?"))
-        self.assertTrue(S.request_summary(CODEX_COMMAND).startswith("Would you like to run the following command? Reason: clean"))
-        self.assertIn("$ rm -rf node_modules", S.request_summary(CODEX_COMMAND))
-        above = "old reply line one\n\n" + CODEX_COMMAND                           # a blank line parts the transcript from the dialog
-        self.assertNotIn("old reply", S.request_summary(above))
+        rows, loss = S.request_card(ruled)
+        self.assertEqual(loss, "")
+        self.assertEqual(rows, ["Bash command", "  rm -rf node_modules", "Do you want to proceed?", "❯ 1. Yes",
+                                "  2. Yes, and don't ask again for rm commands", "  3. No, and tell Claude what to do differently (esc)"])
+        self.assertEqual("\n".join(" " + r for r in rows), S.request_text(ruled))       # the dedent is all that changed
+        self.assertEqual(S.request_card(CODEX_COMMAND)[0][:5], ["Would you like to run the following command?", "", "  Reason: clean the build",
+                                                                "", "  $ rm -rf node_modules"])   # blank rows stay
+        above = "old reply line one\n\n" + CODEX_COMMAND                           # no rule marks the top: the bound text starts at
+        self.assertEqual(S.request_card(above)[0][0], "old reply line one")          # the screen's top, so the card shows it all
+        self.assertTrue(S.request_summary(ruled).startswith("Bash command rm -rf node_modules Do you want to proceed?"))   # popups only
+        self.assertEqual(S.request_card(T.CLAUDE_WORKING), ([], ""))
         self.assertEqual(S.request_summary(T.CLAUDE_WORKING), "")
 
-    def test_spacing_the_card_would_lose_is_found_and_layout_is_not(self):
+    def test_a_row_break_is_never_a_space_on_the_card(self):
+        # CodeRabbit on #51 (r4809787039): "buildcache" drawn as `"build` + `cache"` once read "build cache" on the card
+        cmd = T.CLAUDE_PERMISSION.replace("rm -rf node_modules", 'rm -rf "build\n   cache"')
+        rows, loss = S.request_card(cmd)
+        self.assertEqual(loss, "")
+        self.assertIn('  rm -rf "build', rows)
+        self.assertIn('  cache"', rows)
+        self.assertNotIn("build cache", "\n".join(rows))
+
+    def test_what_a_card_cannot_show_exactly_is_jump_only(self):
         cmd = T.CLAUDE_PERMISSION.replace("rm -rf node_modules", 'rm -rf "build cache"')
-        self.assertFalse(S.request_spacing_lost(cmd))
-        for lossy in ('rm -rf "build  cache"', 'rm -rf "build\tcache"', 'rm  -rf "build cache"'):
-            self.assertTrue(S.request_spacing_lost(cmd.replace('rm -rf "build cache"', lossy)), lossy)
-        indented = "\n".join("  ▎   " + ln for ln in cmd.split("\n")[:-1]) + "\n"   # a quote bar and indentation: layout only
-        self.assertFalse(S.request_spacing_lost(indented))
-        self.assertTrue(S.request_summary(indented).startswith('Bash command rm -rf "build cache" Do you want to proceed?'))
-        laid_out = "\n".join("  │   " + ln + "        │" for ln in cmd.split("\n")[:-1]) + "\n"   # a box's padding can hide spaces
-        self.assertTrue(S.request_spacing_lost(laid_out))                          # cautious: Jump-only
-        def wrapped(row_end, next_row):                                            # "rm -rf" wrapped inside its quotes
-            return cmd.replace('rm -rf "build cache"', 'rm -rf "' + row_end + "\n" + next_row)
-        self.assertFalse(S.request_spacing_lost(wrapped("build", '   cache"')))   # no space drawn at the wrap: layout only
-        for row_end, next_row in (("build  ", '   cache"'), ("build\t", '   cache"'), ("build ", '    cache"')):
-            self.assertTrue(S.request_spacing_lost(wrapped(row_end, next_row)), repr(row_end))   # the row's end is read as drawn
-        self.assertFalse(S.request_spacing_lost(CODEX_COMMAND))
-        self.assertTrue(S.request_summary(laid_out).startswith('Bash command rm -rf "build cache" Do you want to proceed?'))
-        self.assertIn("| sh", S.request_summary(CODEX_COMMAND.replace("node_modules", "x | sh")))   # a pipe is a command, not a frame
+        self.assertEqual(S.request_card(cmd)[1], "")
+        cases = {
+            "spacing": ['rm -rf "build  cache"', 'rm -rf "build\tcache"', 'rm -rf "build \n   cache"', 'rm -rf "build  \n   cache"',
+                        'rm -rf "build cache" ', 'rm -rf "build cache"\n   '],   # a run, a tab, a space at a row's end, a row of spaces
+            "chars": ['rm -rf "build\u200bcache"', 'rm -rf "build\u202ecache"', 'rm -rf "build\u2028cache"', 'rm -rf "build\x07cache"',
+                      'rm -rf "build ↪ cache"'],   # zero-width, bidi override, line separator, a control, the card's own wrap mark
+            "long": ['rm -rf "' + "x" * S.REQUEST_MAX + '"'],
+        }
+        for loss, commands in cases.items():
+            for command in commands:
+                with self.subTest(command=command[:40]):
+                    self.assertEqual(S.request_card(cmd.replace('rm -rf "build cache"', command))[1], loss)
+        boxed = "\n".join("  │   " + ln + "        │" for ln in cmd.split("\n")[:-1]) + "\n"   # a box's padding can hide spaces
+        self.assertEqual(S.request_card(boxed)[1], "spacing")
+        barred = "\n".join("  ▎ " + ln.strip() for ln in cmd.split("\n")[:-1]) + "\n"   # a quote bar is drawn text: shown as is
+        self.assertEqual(S.request_card(barred), (["▎ " + ln.strip() for ln in cmd.split("\n")[:-1]], ""))
+        self.assertEqual(S.request_card(barred.replace("▎ ", "▎   "))[1], "spacing")   # a run of spaces after it is a run all the same
+        self.assertEqual(I.REQUEST_MAX, S.REQUEST_MAX)
+
+    def test_a_bound_event_keeps_the_rows_whole(self):
+        rows = "Bash command\n  rm -rf \"build\n  cache\"\n" + "  " + "y" * 300
+        ev = I.make_event("permission", "claude", 1, "screen", 1000.0, body=rows, prompt="x", prompt_cols=80)
+        self.assertEqual(ev["body"], rows)                                         # no join, no collapse, no 160-character cut
+        free = I.make_event("permission", "claude", 1, "hook", 1000.0, body=rows)    # unbound: one line, as before
+        self.assertEqual(free["body"], I.clean(rows, I.BODY_MAX))
+        self.assertEqual(I.clean_rows("a\x1bb\nc", 3), "a b")
+
+    def test_the_card_s_own_wraps_are_marked_and_add_or_drop_nothing(self):
+        rows = '  rm -rf "' + "x" * 30 + 'buildcache" now\nshort\n\n  rm -rf "build cache" and then some more words'
+        for width in (6, 10, 17, 38):
+            lines = A.request_lines(rows, width)
+            back = []
+            for continued, text in lines:
+                self.assertLessEqual(len(text) + (1 if continued else 0), width)
+                if continued:
+                    back[-1] += text
+                else:
+                    back.append(text)
+            self.assertEqual("\n".join(back), rows, width)                        # every piece put back gives the rows exactly
+        lines = A.request_lines('rm -rf "build cache"', 10)
+        self.assertEqual(lines, [(False, 'rm -rf'), (True, ' "build'), (True, ' cache"')])   # a cut before a space keeps it, shown
+        self.assertEqual(A.request_lines('rm -rf "buildcache"', 10), [(False, 'rm -rf'), (True, ' "buildca'), (True, 'che"')])  # a word
 
     def test_no_prompt_on_screen_is_no_request(self):
         self.assertEqual(S.request_text(T.CLAUDE_WORKING), "")

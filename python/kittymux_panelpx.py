@@ -61,6 +61,29 @@ def _paragraph(pt, text, width, size=12):
     return lo, logical.height
 
 
+def _request_block(pt, body, width, size=12):
+    """A bound request's rows as its card shows them (kittymux_answer.request_lines): [(continued, layout, y)] and the height. Each row
+    is its own line, never joined to the next or reflowed; a row the card has to wrap goes on in lines marked with A.CONTINUED."""
+    def measure(text):
+        return pt.layout(text, size).get_pixel_extents()[1].width
+    rows = '\n'.join(kittymux_place.clean_line(row) for row in str(body or '').split('\n'))
+    line_h = pt.layout(' ', size).get_pixel_extents()[1].height
+    out, y = [], 0
+    for continued, text in A.request_lines(rows, width, measure):
+        out.append((continued, pt.layout(text, size), y))
+        y += line_h
+    return out, y
+
+
+def _draw_request(pt, block, x, y, color=None):
+    mark = pt.layout(A.CONTINUED, 12)
+    mark_w = mark.get_pixel_extents()[1].width
+    for continued, lo, dy in block:
+        if continued:
+            _draw_paragraph(pt, mark, x, y + dy, pt.p.faint)
+        _draw_paragraph(pt, lo, x + (mark_w if continued else 0), y + dy, color)
+
+
 def _draw_paragraph(pt, lo, x, y, color=None):
     pt.cr.set_source_rgba(*D.rgb(_ink(pt, color)))
     pt.cr.move_to(x, y)
@@ -407,7 +430,9 @@ def inbox(events, filter, selected, palette, width, height, *, now=None, expande
             summary_h = summary.get_pixel_extents()[1].height
         body = _clean(event.get('body'), MESSAGE_MAX)
         body_layout, body_h = (None, 0)
-        if is_open and body and body != title:
+        if is_open and body and body != title and event.get('prompt_fp'):
+            body_layout, body_h = _request_block(pt, event.get('body'), inner, 12)   # a bound request: as drawn, row by row
+        elif is_open and body and body != title:
             body_layout, body_h = _paragraph(pt, body, inner, 12)
         reset = M.num(event.get('reset_at')) if event.get('kind') == 'limit' else None
         why = A.jump_only_reason(event) if is_open else ''
@@ -449,7 +474,10 @@ def inbox(events, filter, selected, palette, width, height, *, now=None, expande
         _body_hit(hits, 'expand', id, PAD, y + 36, width - PAD * 2, expand_h, width, height, offset)
         if body is not None:
             detail_y += 14
-            _draw_paragraph(pt, body, PAD * 2, detail_y, pt.p.muted)
+            if isinstance(body, list):
+                _draw_request(pt, body, PAD * 2, detail_y, pt.p.muted)
+            else:
+                _draw_paragraph(pt, body, PAD * 2, detail_y, pt.p.muted)
             detail_y += body_h + 2
         if reset is not None:
             _text(pt, PAD * 2, detail_y + 12, 'resets ' + V.fmt_span(reset - now), 10, pt.p.waiting, width=inner)

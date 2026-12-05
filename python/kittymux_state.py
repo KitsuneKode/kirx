@@ -183,70 +183,44 @@ def _request_bounds(text: str):
     return lines, top, first
 
 
-_BORDER = "│┃╭╮╰╯┌┐└┘├┤▌▍▎▏▐ \t"   # what frames a dialog's line: box sides, quote bars, indentation, padding (never `|` or `─`, which commands use)
+REQUEST_MAX = 2000                      # the longest request a card holds whole (kittymux_inbox keeps a bound body to it)
+CONTINUED = "↪"                         # the card's mark on a row it wrapped itself (kittymux_answer.request_lines): never request text
+_UNSHOWN = {"Cc", "Cf", "Zl", "Zp", "Co", "Cn", "Cs"}   # controls, format (zero-width, bidi), separators, private-use, unassigned
 
 
-def _summary_span(text: str):
-    """(rows, start) of the request an Inbox card's words are made of: the dialog from its top; when no rule or box marks a top, the
-    first prompt row and the up to 3 rows right above it that no blank row parts from it. None when no prompt is on screen."""
-    bounds = _request_bounds(text)
-    if bounds is None:
-        return None
-    lines, top, first = bounds
-    start = top
-    if top == 0:
-        start = first
-        while start > 0 and first - start < 3 and lines[start - 1].strip(_BORDER) and not _EDGE_RE.match(lines[start - 1]):
-            start -= 1
-    return lines, start
-
-
-def _summary_rows(text: str) -> list:
-    """The lines an Inbox card's words are made of (request_summary), each without its frame (_BORDER at either end)."""
-    span = _summary_span(text)
-    if span is None:
-        return []
-    lines, start = span
-    return [ln.strip(_BORDER) for ln in lines[start:] if ln.strip(_BORDER) and not _EDGE_RE.match(ln)]
+def request_card(text: str) -> tuple:
+    """(rows, loss): what an Inbox card shows of the request a prompt makes, and why it cannot show it exactly ('' when it can).
+    The rows are request_text's rows, the very string the binding fingerprints: kitty's text has a line break only where a row
+    really ends (a row the pane wrapped comes back whole), so each row stays its own line on the card and nothing joins them. The
+    only change is a uniform dedent (the indentation every row shares), so each row keeps its indentation relative to the others.
+    `loss`, when not '', makes the event Jump-only (kittymux_answer.jump_only_reason):
+      - 'chars': a control, format (zero-width, bidi), separator, private-use or unassigned character, or the card's own wrap mark;
+      - 'spacing': a tab, a run of spaces after a row's indentation, or a space at a row's end (cards never show those exactly;
+        a box's padding before its right side is one, so a boxed dialog is Jump-only);
+      - 'long': longer than REQUEST_MAX, which the event does not keep whole.
+    It errs toward Jump: a false Jump-only only means opening the pane; a false Allow answers a request the card does not show."""
+    request = request_text(text)
+    if not request:
+        return [], ""
+    rows = request.split("\n")
+    losses = set()
+    for row in rows:
+        if CONTINUED in row or any(unicodedata.category(ch) in _UNSHOWN for ch in row if ch != "\t"):
+            losses.add("chars")
+        body = row.lstrip(" ")
+        if "\t" in row or "  " in body or body != body.rstrip(" ") or (row and not body):
+            losses.add("spacing")
+    if len(request) > REQUEST_MAX:
+        losses.add("long")
+    indent = min((len(row) - len(row.lstrip(" ")) for row in rows if row.strip(" ")), default=0)
+    loss = next((code for code in ("chars", "spacing", "long") if code in losses), "")
+    return [row[indent:] for row in rows], loss
 
 
 def request_summary(text: str) -> str:
-    """The words an Inbox card shows for the request a prompt makes, from the same screen read as its binding (request_text): the
-    dialog from its top (Claude's tool, command and question); when no rule or box marks a top, from the first prompt line and the
-    up to 3 lines right above it that no blank line parts from it (Codex's question then its command; a bare Claude dialog's tool
-    and command), as one line. Each line loses only its frame; lines are joined by one space. '' when no prompt is on screen; the
-    event then goes unbound (Jump-only)."""
-    return " ".join(_summary_rows(text))
-
-
-_SIDES = "│┃╭╮╰╯┌┐└┘├┤▌▍▎▏▐"   # _BORDER without the blanks: the frame's drawn sides
-
-
-def request_spacing_lost(text: str) -> bool:
-    """True when the card's one line may not show the request as drawn, read off the rows exactly as kitty holds them (every drawn
-    space, at a row's end too), each without only its frame's sides (_SIDES) and its indentation:
-      - a run of spaces or a tab inside a row (a command's `"build  cache"`);
-      - a row that ends in two or more drawn spaces or a tab (`"build  ` wrapped before `cache"`);
-      - a row that ends in a drawn space when the next row starts with a blank, which its indentation may hide.
-    The card joins rows with one space, so each of these can read the same there as a request with one space less. It is cautious on
-    purpose: a box's padding before its right side counts too, so a boxed dialog is Jump-only; a false Jump-only only means opening
-    the pane, a false Allow answers a request the card does not show. Indentation and line breaks alone do not count. Such an event
-    stays bound but is Jump-only (kittymux_answer.jump_only_reason)."""
-    span = _summary_span(text)
-    if span is None:
-        return False
-    lines, start = span
-    for i in range(start, len(lines)):
-        raw = lines[i]
-        if _EDGE_RE.match(raw) or not raw.strip(_BORDER):
-            continue
-        row = raw.lstrip(_BORDER).rstrip(_SIDES)
-        if "  " in row or "\t" in row:
-            return True
-        nxt = lines[i + 1].lstrip(_SIDES) if i + 1 < len(lines) else ""
-        if row.endswith(" ") and nxt[:1] in (" ", "\t"):
-            return True
-    return False
+    """The request as one line, for a popup or a list that has one line per event (never an answer surface): request_card's rows
+    joined by a space. '' when no prompt is on screen."""
+    return " ".join(" ".join(row.split()) for row in request_card(text)[0] if row.strip())
 
 
 def request_text(text: str) -> str:
