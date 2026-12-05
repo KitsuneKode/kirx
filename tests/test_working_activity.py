@@ -135,6 +135,15 @@ class ActivityReviewTest(unittest.TestCase):
         self.assertEqual(act("● github - create_issue (MCP)(title: flaky test)\n\n✻ Pondering… (3s · esc to interrupt)\n"),
                          "github - create_issue (MCP): title: flaky test")
 
+    def test_the_spinner_verb_above_a_footer_goes_through_the_filter_too(self):
+        # CodeRabbit on #57: the last fallback (the spinner verb above a footer of key hints) skipped the filter
+        footer = "\n> \n  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt\n"
+        key = "AKIA" + "X" * 16
+        out = act(f"✻ {key}… (3s)" + footer)
+        self.assertNotIn(key, out)
+        self.assertEqual(out, "")                       # nothing safe left: the row says "Working"
+        self.assertEqual(act("✻ Pondering… (3s)" + footer), "Pondering…")
+
     def test_no_busy_line_no_activity(self):
         self.assertEqual(S.activity("Do you want to proceed?\n❯ 1. Yes\n", "Do you want to proceed?"), "")
 

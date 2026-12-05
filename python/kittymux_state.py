@@ -279,12 +279,18 @@ def activity(text: str, line: str = "") -> str:
             break
     words = _busy_words(raw[busy])
     if words or not _HINTS_RE.search(raw[busy]):
-        return _bounded(_redact(words))
+        return _said(words)
     for j in range(busy - 1, max(-1, busy - 4), -1):             # the busy line was a footer: the spinner sits just above
         m = _SPINNER_RE.match(raw[j])
         if m:
-            return _bounded(m.group(1))
+            return _said(m.group(1))
     return ""
+
+
+def _said(words: str) -> str:
+    """Screen words for the row, through the credential filter; '' (the row says "Working") when nothing safe is left."""
+    words = _redact(words)
+    return "" if words in ("", "…") else _bounded(words)
 
 
 def is_request(msg: str) -> bool:
