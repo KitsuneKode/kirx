@@ -235,6 +235,49 @@ class VerdictTests(ScanBase):
             self.assertGreater(len(drawn), n)
             self.assertIsNone(drawn[-1])
 
+    def test_the_pixel_row_follows_private_mode_through_the_real_bar_path(self):
+        # CodeRabbit on #57: the real path, motion off: scan_all writes the snapshot, its redraw builds the pixel row with
+        # tab_bar._px_row, which reads the verdict through _panes_state -> kittymux_agents.merge_scan
+        from pathlib import Path
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from test_tab_bar_header import load_tab_bar
+        with mock.patch("importlib.reload", side_effect=lambda m: m):     # loading tab_bar reloads every kittymux module: keep this test's patches
+            tb, tb_boss = load_tab_bar()
+        busy = "● Read(src/private-plans.md)\n  ⎿  Read 4 lines\n\n✻ Pondering… (2s · esc to interrupt)\n"
+        w = FakeWindow(7, "claude", busy)
+        bar_tab = types.SimpleNamespace(tab_id=1, is_active=True, needs_attention=False, has_activity_since_last_focus=False)
+        kitty_tab = types.SimpleNamespace(active_window=w, windows=[w])
+        tb_boss.tab_for_id = lambda tid: kitty_tab if tid == 1 else None
+        rows = []
+
+        class TM:
+            os_window_id = 1
+
+            def update_tab_bar_data(self):            # kitty's TabManager: the bar's draw runs here
+                tb._new_pass()
+                rows.append(tb._px_row(bar_tab, None))
+
+            def mark_tab_bar_dirty(self):
+                pass
+
+        tm = TM()
+        w.tabref = lambda: types.SimpleNamespace(tab_manager_ref=lambda: tm)
+        self.add(w)
+        with mock.patch.object(tb, "_SCAN_JSON", Path(KS.scan_path())), \
+                mock.patch.object(tb, "_PANES_JSON", Path(self.state) / "panes-none.json"), \
+                mock.patch.object(tb, "_active_window_info", return_value=("", [["claude"]], "")), \
+                mock.patch.object(tb, "_shown_title", return_value="plans"), \
+                mock.patch.object(tb, "_close_ask", return_value=""), mock.patch.object(tb, "_px_stack", return_value=()), \
+                mock.patch.object(KS, "_motion_on", return_value=False):
+            with mock.patch.object(KS.time, "monotonic", return_value=1000.0):
+                KS.scan_all()
+            self.assertEqual((rows[-1].state, rows[-1].meta.split(" · ")[0]), ("working", "Read: src/private-plans.md"))
+            with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}), \
+                    mock.patch.object(KS.time, "monotonic", return_value=1001.0):
+                KS.scan_all()                          # private mode on, mid-work: the redraw on this tick
+            self.assertEqual((rows[-1].state, rows[-1].meta.split(" · ")[0]), ("working", "Working"))
+            self.assertNotIn("private-plans", rows[-1].meta)
+
     def test_a_waiting_verdict_has_no_activity(self):
         self.add(FakeWindow(2, "claude", PERMISSION))
         KS.scan_all()
