@@ -124,6 +124,17 @@ class ActivityReviewTest(unittest.TestCase):
         short = act("• Reading " + "漢" * 10 + " (5s • esc to interrupt)\n")
         self.assertEqual(short, "Reading " + "漢" * 10)
 
+    def test_a_tool_name_goes_through_the_filter_too(self):
+        # CodeRabbit on #57: the name group of a call accepts '=', so "● API_KEY=<value>(deploy)" read as a tool named that
+        val = "z" * 12
+        for line in (f"● API_KEY={val}(deploy)", f"● sk-{'x' * 30}(deploy)"):
+            out = act(line + "\n\n✻ Pondering… (3s · esc to interrupt)\n")
+            self.assertNotIn(val, out)
+            self.assertNotIn("x" * 30, out)
+        self.assertEqual(act("● Bash(npm test)\n\n✻ Pondering… (3s · esc to interrupt)\n"), "Bash: npm test")
+        self.assertEqual(act("● github - create_issue (MCP)(title: flaky test)\n\n✻ Pondering… (3s · esc to interrupt)\n"),
+                         "github - create_issue (MCP): title: flaky test")
+
     def test_no_busy_line_no_activity(self):
         self.assertEqual(S.activity("Do you want to proceed?\n❯ 1. Yes\n", "Do you want to proceed?"), "")
 

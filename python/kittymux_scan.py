@@ -360,6 +360,7 @@ def scan_window(window, now: float) -> bool:
             marker, line = st.classify_screen(text)
         except Exception:
             marker, line, text = "", "", ""
+    screen_marker = marker                         # what the screen itself showed, before a report is folded in
     entry = dict(_panes().get(wid) or {})
     book = _RT.book.setdefault(wid, {})
     view = {**entry, **book}
@@ -405,9 +406,10 @@ def scan_window(window, now: float) -> bool:
     _RT.verdicts[wid] = {"state": new, "reason": reason, "agent": agent, "why": why,
                          "ts_state": now if changed else prev.get("ts_state", now), "ts_scan": now}
     if new == "working" and not _private():
-        # what it is doing (plan 016 §2); not a change of state: the clock keeps running. Read only from a busy screen; a
-        # repaint gap (still working, no marker this frame) keeps the last one instead of flickering back to "Working"
-        if marker == "working" and text:
+        # what it is doing (plan 016 §2); not a change of state: the clock keeps running. Read only from a screen that shows
+        # its busy line; a screen that does not (a repaint gap, or a quiet screen under an OSC 7501 `working` report) keeps
+        # the last one instead of flickering back to "Working"
+        if screen_marker == "working" and text:
             doing = st.activity(text)
         else:
             doing = prev.get("activity", "") if prev.get("state") == "working" else ""

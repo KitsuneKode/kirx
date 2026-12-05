@@ -252,10 +252,10 @@ def _busy_words(line: str) -> str:
 
 
 def _safe_call(name: str, args: str) -> str:
-    """A tool call for the bar, with no secret in it: arguments carrying a secret-looking word or value keep only their
-    first word ("Bash: curl …"). The bar is always on screen, for every tab."""
-    args = _redact(args)
-    return f"{name.strip()}: {args}" if args.strip() else name.strip()
+    """A tool call for the bar, with no secret in it: a name or arguments carrying a secret-looking word or value keep only
+    their first plain word ("Bash: curl …"). The bar is always on screen, for every tab."""
+    name, args = _redact(name), _redact(args)            # the name too: its pattern accepts "API_KEY=<value>"
+    return f"{name}: {args}" if args.strip() else name
 
 
 def activity(text: str, line: str = "") -> str:

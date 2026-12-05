@@ -278,6 +278,25 @@ class VerdictTests(ScanBase):
             self.assertEqual((rows[-1].state, rows[-1].meta.split(" · ")[0]), ("working", "Working"))
             self.assertNotIn("private-plans", rows[-1].meta)
 
+    def test_a_working_report_over_a_quiet_screen_keeps_the_last_activity(self):
+        # CodeRabbit on #57: an OSC 7501 `working` report makes the marker "working" over a screen with no busy line; that
+        # screen says nothing, so the last step stays (like a repaint gap) instead of dropping back to "Working"
+        w = FakeWindow(8, "claude", "● Bash(npm test)\n  ⎿  Running…\n\n✻ Pondering… (2s · esc to interrupt)\n")
+        w.user_vars = {}
+        self.add(w)
+        KS.scan_all()
+        self.assertEqual(KS._RT.verdicts["8"].get("activity"), "Bash: npm test")
+        w.user_vars = {"kittymux_psp": json.dumps({"state": "working", "t": time.time()})}
+        w.text = "● Bash(npm test)\n  ⎿  Running…\n"
+        KS.scan_all()
+        self.assertEqual((KS._RT.verdicts["8"]["state"], KS._RT.verdicts["8"].get("activity")), ("working", "Bash: npm test"))
+        with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}):
+            KS.scan_all()                                   # the carry is gated on private mode like the repaint gap's
+        self.assertNotIn("activity", KS._RT.verdicts["8"])
+        w.text = "• Working (4s • esc to interrupt)\n"     # the screen itself says nothing more: dropped, report or not
+        KS.scan_all()
+        self.assertNotIn("activity", KS._RT.verdicts["8"])
+
     def test_a_waiting_verdict_has_no_activity(self):
         self.add(FakeWindow(2, "claude", PERMISSION))
         KS.scan_all()
