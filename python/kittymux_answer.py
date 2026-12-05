@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 
+import kittymux_inbox
 import kittymux_state
 
 # allow / deny keys per agent, for the permission menus captured live (tests/test_state.py's screens)
@@ -50,24 +51,32 @@ def can_allow_deny(event) -> bool:
     if event.get("source") == "tool":
         return False
     agent = str(event.get("agent") or "").lower()
-    return agent in KEYS and event_key(event) is not None
+    return agent in KEYS and event_key(event) is not None and event_expect(event) is not None
+
+
+_FP_RE = re.compile(r"[0-9a-f]{16}")
 
 
 def event_expect(event) -> str | None:
-    """Prompt wording to pin via `--expect` when the event came from screen classification."""
+    """The prompt an event was made for, as the fingerprint the scanner took when it read it off the screen (kittymux_inbox.prompt_fp),
+    whoever reported the moment first (screen, hook or the agent). It goes to `kittymux answer --prompt-id`; None when the event is not
+    bound to a prompt, and then it offers no Allow / Deny."""
     if not isinstance(event, dict):
         return None
-    sources = event.get("sources")
-    if not isinstance(sources, (list, tuple, set)) or "screen" not in sources:
-        return None
-    title = _norm(event.get("title"))
-    return title or None
+    fp = event.get("prompt_fp")
+    return fp if isinstance(fp, str) and _FP_RE.fullmatch(fp) else None
 
 
-def plan(how: str, row: dict, screen: str, expect=None, text: str = ""):
-    """(keys, "") to send, or (None, why) when nothing may be typed."""
+def plan(how: str, row: dict, screen: str, expect=None, text: str = "", prompt_id=None):
+    """(keys, "") to send, or (None, why) when nothing may be typed. `prompt_id` (an Inbox answer) binds allow/deny to the prompt
+    its event was made for: the live screen must show that very prompt, or nothing is typed."""
     agent = str((row or {}).get("agent") or "")
     marker, question = kittymux_state.classify_screen(screen or "")
+    if prompt_id is not None and how in ("allow", "deny"):
+        if not prompt_id:
+            return None, "not bound to a prompt: answer it in its pane"
+        if marker == "waiting" and kittymux_inbox.prompt_fp(question) != prompt_id:
+            return None, f"the prompt changed: it now asks {question!r}"
     if expect is not None and how in ("allow", "deny") and marker == "waiting" and _norm(question) != _norm(expect):
         return None, f"the prompt changed: it now asks {question!r}"
     if how in ("allow", "deny"):

@@ -126,7 +126,7 @@ class PanelTests(unittest.TestCase):
 
     def test_expanded_verified_permission_shows_allow_deny_buttons_and_notice(self):
         perm = self.event(id='perm-1', agent='claude', kind='permission', severity='needs-you',
-                          title='Do you want to proceed?', body='git status', pid=4242, w=7)
+                          title='Do you want to proceed?', body='git status', pid=4242, w=7, prompt_fp='0123456789abcdef')
         result, text = self.capture(px.inbox, [perm], 'all', 'perm-1', self.pal, 260, 600,
                                     now=self.now, expanded='perm-1', notice=('Allowed Claude · project', False))
         self.assertIn('Allow Y', text)
@@ -136,8 +136,9 @@ class PanelTests(unittest.TestCase):
             self.assertIn((kind, 'perm-1'), [(h[0], h[1]) for h in result.hits])
         self.assert_hits(result, 260, 600)
         # Unverified agent or read permission never gets Allow/Deny buttons
-        for bad in (self.event(id='p2', agent='opencode', kind='permission', pid=4242, w=7),
-                    self.event(id='p3', agent='claude', kind='permission', status='read', pid=4242, w=7)):
+        for bad in (self.event(id='p2', agent='opencode', kind='permission', pid=4242, w=7, prompt_fp='0123456789abcdef'),
+                    self.event(id='p3', agent='claude', kind='permission', status='read', pid=4242, w=7, prompt_fp='0123456789abcdef'),
+                    self.event(id='p4', agent='claude', kind='permission', pid=4242, w=7)):        # not bound to a prompt
             res, _ = self.capture(px.inbox, [bad], 'all', bad['id'], self.pal, 260, 600, now=self.now, expanded=bad['id'])
             self.assertNotIn('allow', [h[0] for h in res.hits])
             self.assertNotIn('deny', [h[0] for h in res.hits])
@@ -164,6 +165,15 @@ class PanelTests(unittest.TestCase):
         self.assertIn('dismiss', [h[0] for h in last.hits])
         self.assert_hits(first, 260, 230)
         self.assert_hits(last, 260, 230)
+
+    def test_filter_chips_keep_a_count_before_they_drop_to_bare_labels(self):
+        # CodeRabbit on #51: "Needs you 1" → "Needs 1" → "! 1" → "!"; the bare words never win over a counted glyph that fits
+        tally = {'all': 3, 'needs': 1, 'done': 2, 'limits': 1}
+        self.assertEqual(px._filter_labels(tally, lambda t: len(t) <= 6), ['All 3', '! 1', '✓ 2', '⊘ 1'])
+        self.assertEqual(px._filter_labels(tally, lambda t: len(t) <= 8), ['All 3', 'Needs 1', 'Done 2', 'Limits 1'])
+        self.assertEqual(px._filter_labels(tally, lambda t: len(t) <= 1), ['All', '!', '✓', '⊘'])
+        self.assertEqual(px._filter_labels({'all': 0, 'needs': 0, 'done': 0, 'limits': 0}, lambda t: len(t) <= 6),
+                         ['All', 'Needs', 'Done', 'Limits'])
 
     def test_collapsed_filter_and_identity(self):
         events = [self.event('old', t=self.now - 500), self.event('new', t=self.now)]

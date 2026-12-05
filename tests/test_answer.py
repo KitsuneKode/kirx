@@ -7,6 +7,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kittymux_answer as A  # noqa: E402
+import kittymux_inbox as I   # noqa: E402
+import kittymux_state as S   # noqa: E402
 import test_state as T       # noqa: E402  (real screens, captured)
 
 ROW = {"agent": "claude", "state": "waiting", "question": "Do you want to proceed?"}
@@ -63,8 +65,8 @@ class PlanTests(unittest.TestCase):
 
 class InboxEligibilityTests(unittest.TestCase):
     def _ev(self, **kw):
-        base = {"id": "e1", "kind": "permission", "status": "unread", "agent": "claude",
-                "source": "agent", "sources": ["screen"], "pid": 4242, "w": 7, "title": "Do you want to proceed?"}
+        base = {"id": "e1", "kind": "permission", "status": "unread", "agent": "claude", "source": "agent", "sources": ["screen"],
+                "pid": 4242, "w": 7, "title": "Do you want to proceed?", "prompt_fp": I.prompt_fp("Do you want to proceed?")}
         base.update(kw)
         return base
 
@@ -83,11 +85,63 @@ class InboxEligibilityTests(unittest.TestCase):
         self.assertFalse(A.can_allow_deny(self._ev(source="tool")))
         self.assertFalse(A.can_allow_deny(self._ev(agent="opencode")))
         self.assertFalse(A.can_allow_deny(self._ev(pid=None)))
+        self.assertFalse(A.can_allow_deny(self._ev(prompt_fp=None)))         # not bound to a prompt the scanner read
 
-    def test_event_expect_only_pins_screen_sourced_titles(self):
-        self.assertEqual(A.event_expect(self._ev(sources=["screen"], title="  Do you want to proceed? ")), "Do you want to proceed?")
-        self.assertIsNone(A.event_expect(self._ev(sources=["hook"], title="Claude needs permission")))
-        self.assertIsNone(A.event_expect(self._ev(sources=["screen"], title="   ")))
+    def test_event_expect_is_the_prompt_the_event_was_made_for(self):
+        fp = I.prompt_fp("Do you want to proceed?")
+        self.assertEqual(A.event_expect(self._ev(prompt_fp=fp)), fp)
+        self.assertIsNone(A.event_expect(self._ev(prompt_fp=None)))
+        self.assertIsNone(A.event_expect(self._ev(prompt_fp="not a fingerprint")))
+
+
+class BoundAnswerTests(unittest.TestCase):
+    """CodeRabbit on #51: an inline Allow / Deny answers only the prompt its event was made for. The scanner fingerprints the
+    prompt it read off the screen when it made the event (whatever reported it first: screen, hook or the agent), and the
+    answer is refused unless the live screen shows the same prompt; an event with no fingerprint offers no Allow / Deny."""
+
+    def event(self, screen, sources, private=False):
+        question = S.classify_screen(screen)[1]          # what the scanner reads (kittymux_scan.scan_window)
+        ev = I.make_event("permission", "claude", 7, sources[0], 1000.0, pid=4242, title="claude needs permission",
+                          body="", private=private, prompt=question)
+        ev["sources"] = list(sources)
+        return ev
+
+    def answer(self, ev, live_screen):
+        self.assertTrue(A.can_allow_deny(ev))
+        return A.plan("allow", ROW, live_screen, prompt_id=A.event_expect(ev))
+
+    def test_a_screen_sourced_event_whose_prompt_is_unchanged_is_answered(self):
+        self.assertEqual(self.answer(self.event(T.CLAUDE_PERMISSION, ["screen"]), T.CLAUDE_PERMISSION), ("1", ""))
+
+    def test_a_hook_sourced_event_whose_live_prompt_changed_is_refused(self):
+        ev = self.event(T.CLAUDE_PERMISSION, ["hook"])
+        other = T.CLAUDE_PERMISSION.replace("Do you want to", "Do you really want to")
+        self.assertNotEqual(S.classify_screen(other)[1], S.classify_screen(T.CLAUDE_PERMISSION)[1])
+        keys, why = self.answer(ev, other)
+        self.assertIsNone(keys)
+        self.assertIn("prompt changed", why)
+        self.assertEqual(self.answer(ev, T.CLAUDE_PERMISSION), ("1", ""))      # the one it was made for still goes
+
+    def test_the_binding_holds_in_private_mode(self):
+        ev = self.event(T.CLAUDE_PERMISSION, ["screen"], private=True)
+        self.assertEqual(ev["body"], "")
+        self.assertNotIn("proceed", str(ev).lower())                            # a fingerprint, not the words
+        self.assertEqual(self.answer(ev, T.CLAUDE_PERMISSION), ("1", ""))
+
+    def test_an_event_without_a_fingerprint_offers_no_allow_deny(self):
+        ev = I.make_event("permission", "claude", 7, "agent", 1000.0, pid=4242, title="claude needs permission")
+        self.assertFalse(A.can_allow_deny(ev))
+
+    def test_allow_deny_without_a_pin_types_nothing(self):
+        keys, why = A.plan("allow", ROW, T.CLAUDE_PERMISSION, prompt_id="")
+        self.assertIsNone(keys)
+
+    def test_a_merged_report_carries_the_scanner_s_fingerprint(self):
+        agent_first = I.make_event("permission", "claude", 7, "agent", 1000.0, pid=4242, title="claude needs permission")
+        scanner = self.event(T.CLAUDE_PERMISSION, ["screen"])
+        folded = I.fold([agent_first, {**scanner, "t": 1001.0, "id": "later"}])
+        self.assertEqual(len(folded), 1)
+        self.assertEqual(folded[0].get("prompt_fp"), scanner["prompt_fp"])
 
 
 if __name__ == "__main__":

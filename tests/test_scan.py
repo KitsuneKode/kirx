@@ -891,6 +891,48 @@ class InboxIntegrationTests(ScanBase):
         self.assertEqual([(e["kind"], e["severity"], e["agent"]) for e in ev], [("permission", "needs-you", "claude")])
         self.assertEqual(notify.call_count, 1)
 
+    def test_a_permission_event_is_bound_to_the_prompt_the_scanner_read(self):
+        # CodeRabbit on #51: the inline Allow / Deny is pinned to this prompt's fingerprint, whoever reported it first
+        import kittymux_answer
+        import kittymux_state
+        fp = KS._inbox().prompt_fp(kittymux_state.classify_screen(PERMISSION)[1])
+        cases = (("screen", None), ("agent", "Claude needs your permission to use Bash"), ("hook", None))
+        for how, said in cases:
+            with self.subTest(reported_first_by=how):
+                for name in os.listdir(self.state):
+                    os.remove(os.path.join(self.state, name)) if os.path.isfile(os.path.join(self.state, name)) else None
+                KS._RT.verdicts.clear()
+                KS._RT.book.clear()
+                self.k.boss.all_windows.clear()
+                w = FakeWindow(1, "claude", IDLE)
+                self.add(w)
+                KS.scan_all()
+                with mock.patch.object(KS, "_notify", return_value="sent"):
+                    if how == "agent":
+                        self.k.boss.window_id_map[1] = w
+                        KS._on_agent_notification(types.SimpleNamespace(channel_id=1, title="Claude Code", body=said, urgency=None))
+                    if how == "hook":
+                        with open(KS._panes_path(), "w") as f:
+                            json.dump({"1": {"status": "waiting", "ts_status": time.time(), "msg": "Claude needs your permission"}}, f)
+                        KS._RT.panes = (0.0, {})
+                    w.screen = PERMISSION
+                    KS.scan_all()
+                ev = [e for e in self.inbox() if e["kind"] == "permission"]
+                self.assertEqual(len(ev), 1, ev)
+                self.assertEqual(ev[0].get("prompt_fp"), fp)
+                self.assertTrue(kittymux_answer.can_allow_deny(ev[0]))
+
+    def test_private_mode_keeps_the_binding_but_not_the_words(self):
+        w = FakeWindow(1, "claude", IDLE)
+        self.add(w)
+        KS.scan_all()
+        w.screen = PERMISSION
+        with mock.patch.object(KS, "_notify", return_value="sent"), mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}):
+            KS.scan_all()
+        ev = self.inbox()[0]
+        self.assertEqual(ev["body"], "")
+        self.assertRegex(ev.get("prompt_fp", ""), r"^[0-9a-f]{16}$")
+
     def test_the_agents_own_notification_and_the_screen_scan_are_one_occurrence(self):
         w = FakeWindow(1, "claude", IDLE)
         self.add(w)

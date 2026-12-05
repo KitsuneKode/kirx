@@ -360,6 +360,7 @@ def scan_window(window, now: float) -> bool:
             marker, line = st.classify_screen(text)
         except Exception:
             marker, line, text = "", "", ""
+    screen_prompt = line if marker == "waiting" else ""          # the prompt on screen, before a report is folded in
     entry = dict(_panes().get(wid) or {})
     book = _RT.book.setdefault(wid, {})
     view = {**entry, **book}
@@ -428,7 +429,8 @@ def scan_window(window, now: float) -> bool:
         if kind == "limit" and _same_limit_episode(book, reset, wall):
             outcome = "suppressed: the same usage-limit episode was already announced"
         else:
-            outcome = _announce(window, kind, agent, source, text, confidence="high" if source == "hook" else "low", reset_at=reset)
+            outcome = _announce(window, kind, agent, source, text, confidence="high" if source == "hook" else "low", reset_at=reset,
+                                prompt=screen_prompt if kind == "permission" else "")
             if kind == "limit":
                 book["limit_announced"] = {"reset": reset, "t": wall}
         _record("notify", wid, agent, state=new, source=source, outcome=outcome)
@@ -1305,16 +1307,17 @@ def _inbox():
 
 
 def _announce(window, kind: str, agent: str, source: str, detail: str, *, confidence: str = "high", worked=None, reset_at=None, tag: str = "",
-              origin: str = "agent") -> str:
+              origin: str = "agent", prompt: str = "") -> str:
     """Record the event and, if it is new and the policy allows, show the popup. Returns the outcome for the decision log. Never raises.
-    `source` is who reported it. `origin` is what it is about (`agent`, or `tool` for a sudo/ssh/git/pacman prompt)."""
+    `source` is who reported it. `origin` is what it is about (`agent`, or `tool` for a sudo/ssh/git/pacman prompt). `prompt` is the
+    permission prompt read off the screen for this moment: the event keeps its fingerprint, which an inline Allow / Deny must match."""
     try:
         agents = _mods()[0]
         inbox = _inbox()
         wid = str(window.id)
         tab = agents.strip_agent_prefix(agents.strip_title_prefix(window.title or ""), agent) or agent
         ev = inbox.make_event(kind, agent, wid, source, time.time(), pid=os.getpid(), tab=tab, title=f"{agent or 'agent'} {_TEXT_BY_KIND.get(kind, kind)}",
-                              body=detail, confidence=confidence, reset_at=reset_at, private=_private(), tag=tag, origin=origin)
+                              body=detail, confidence=confidence, reset_at=reset_at, private=_private(), tag=tag, origin=origin, prompt=prompt)
         # A text-only error is inbox-only. If the agent's own OSC 7501 error then merges into it, the
         # popup was never sent. A different message is a different report even inside the merge window.
         prior = inbox.matching_unread(state_dir(), ev) if kind == "error" and tag == "psp" else None

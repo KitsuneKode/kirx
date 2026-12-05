@@ -939,8 +939,7 @@ class Sidebar(Handler):
             label = f"{agent} · {tab}" if tab and tab.lower() != agent.lower() else agent
             root = Path(deck.__file__).resolve().parent.parent
             cmd = [str(root / "bin" / "kittymux"), "answer", key, action]
-            if expect:
-                cmd += ["--expect", expect]
+            cmd += ["--prompt-id", expect or ""]          # the prompt this event was made for; refused unless it is still on screen
             self._inbox_answering = True
             self._set_inbox_notice(f"Sending {action} to {label}…", is_error=False, ttl=6.0)
             self.draw_screen()

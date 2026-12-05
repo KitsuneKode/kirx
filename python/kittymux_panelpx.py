@@ -353,6 +353,19 @@ def _event_identity(event):
     return event.get('id') if isinstance(event.get('id'), str) else ''
 
 
+def _filter_labels(tally, fits) -> list:
+    """The Inbox filter chips' labels, the widest set that fits: a count is kept as long as any label can carry it
+    ("Needs you 2" → "Needs 2" → "! 2"), and only then the bare labels ("Needs" → "!")."""
+    tiers = (
+        [label + (f' {tally[key]}' if tally[key] else '') for key, label in I.FILTERS],
+        [lbl + (f' {tally[key]}' if tally[key] else '') for (key, _), lbl in zip(I.FILTERS, ('All', 'Needs', 'Done', 'Limits'))],
+        [I.GLYPH_LABELS[key] + (f' {tally[key]}' if tally[key] else '') for key, _ in I.FILTERS],
+        ['All', 'Needs', 'Done', 'Limits'],
+        [I.GLYPH_LABELS[key] for key, _ in I.FILTERS],
+    )
+    return next((cand for cand in tiers if all(fits(t) for t in cand)), tiers[-1])
+
+
 def inbox(events, filter, selected, palette, width, height, *, now=None, expanded=None, scroll=0, hover=None, undo=False, notice=None, resources=None):
     """Compact event summaries with deliberate expansion, keyed by event ID.
 
@@ -375,14 +388,7 @@ def inbox(events, filter, selected, palette, width, height, *, now=None, expande
     _header(pt, 'Inbox', subtitle, width, notice_err)
     tally = I.counts(events, now)
     per = max(1, (width - PAD * 2 - 15) / 4)
-    tiers = (
-        [label + (f' {tally[key]}' if tally[key] else '') for key, label in I.FILTERS],
-        [lbl + (f' {tally[key]}' if tally[key] else '') for (key, _), lbl in zip(I.FILTERS, ('All', 'Needs', 'Done', 'Limits'))],
-        ['All', 'Needs', 'Done', 'Limits'],
-        [I.GLYPH_LABELS[key] + (f' {tally[key]}' if tally[key] else '') for key, _ in I.FILTERS],
-        [I.GLYPH_LABELS[key] for key, _ in I.FILTERS],
-    )
-    full = next((cand for cand in tiers if not any(pt.text_w(t, 11) + 16 > per for t in cand)), tiers[-1])
+    full = _filter_labels(tally, lambda t: pt.text_w(t, 11) + 16 <= per)
     x = PAD
     for (key, _label), label in zip(I.FILTERS, full):
         _button(pt, hits, 'filter', key, label, x, 66, per, 26, width, 0,

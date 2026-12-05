@@ -16,6 +16,7 @@ rewritten atomically after every change: the single file a shell widget (Quicksh
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -104,11 +105,19 @@ def parse_reset(text: str, now: float, tz_offset_s: float = 0.0) -> float | None
 _SEQ = [0]
 
 
+def prompt_fp(text) -> str:
+    """A fingerprint of a prompt as the scanner read it off the screen (kittymux_state.classify_screen), whitespace-insensitive;
+    '' for none. It binds an inline Allow / Deny to that prompt (kittymux_answer) and holds no words, so private mode keeps it."""
+    norm = " ".join(str(text or "").split())
+    return hashlib.sha256(norm.encode("utf-8", "replace")).hexdigest()[:16] if norm else ""
+
+
 def make_event(kind: str, agent: str, window: int | str, source: str, now: float, *, pid: int = 0, tab: str = "", title: str = "",
                body: str = "", confidence: str = "high", reset_at: float | None = None, private: bool = False, tag: str = "",
-               origin: str = "agent") -> dict:
+               origin: str = "agent", prompt: str = "") -> dict:
     """A new event dict. `source` is who reported it (agent, hook, screen). `origin` is what it is about (`source` on the event: agent or tool).
-    `private` drops the body (the agent's own words may contain a command or a path)."""
+    `private` drops the body (the agent's own words may contain a command or a path). `prompt` is the prompt the scanner read off the
+    screen for this moment; only its fingerprint is kept (`prompt_fp`)."""
     if kind not in KINDS:
         kind = "info"
     _SEQ[0] += 1
@@ -118,6 +127,8 @@ def make_event(kind: str, agent: str, window: int | str, source: str, now: float
           "confidence": confidence, "status": "unread", "count": 1}
     if tag:
         ev["tag"] = clean(tag, 24)
+    if prompt_fp(prompt):
+        ev["prompt_fp"] = prompt_fp(prompt)
     if reset_at:
         ev["reset_at"] = round(reset_at)
     return ev
@@ -159,7 +170,8 @@ def fold(ops: list[dict]) -> list[dict]:
                 prev["sources"] = sorted(set(prev.get("sources", [])) | set(op.get("sources", [])))
                 if op.get("confidence") == "high":
                     prev["confidence"] = "high"                      # any authoritative source upgrades it
-                for field in ("body", "title", "tab", "reset_at", "tag", "source", "agent"):   # one subject: the agent travels with the source
+                # one subject: the agent travels with the source; the prompt binding follows the newest prompt the scanner read
+                for field in ("body", "title", "tab", "reset_at", "tag", "source", "agent", "prompt_fp"):
                     if op.get(field):
                         # the question read off the screen beats the agent's stock line for the same moment
                         if field == "body" and prev.get("body") and generic_body(op["body"]) and not generic_body(prev["body"]):
