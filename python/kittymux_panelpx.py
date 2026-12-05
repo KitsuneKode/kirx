@@ -410,9 +410,10 @@ def inbox(events, filter, selected, palette, width, height, *, now=None, expande
         if is_open and body and body != title:
             body_layout, body_h = _paragraph(pt, body, inner, 12)
         reset = M.num(event.get('reset_at')) if event.get('kind') == 'limit' else None
-        detail_h = (body_h + 16 if body_layout is not None else 0) + (24 if reset is not None else 0)
+        why = A.jump_only_reason(event) if is_open else ''
+        detail_h = (body_h + 16 if body_layout is not None else 0) + (24 if reset is not None else 0) + (24 if why else 0)
         card_h = 42 + summary_h + detail_h + ((77 if answerable else 45) if is_open else 12)
-        cards.append((event, id, y, card_h, summary, summary_h, body_layout, body_h, reset, is_open, answerable))
+        cards.append((event, id, y, card_h, summary, summary_h, body_layout, body_h, reset, is_open, answerable, why))
         if id == selected:
             selected_bounds = (y, y + card_h)
         y += card_h + 8
@@ -422,7 +423,7 @@ def inbox(events, filter, selected, palette, width, height, *, now=None, expande
         pt.surface(PAD, PAD, max(1, width - PAD * 2), 86, 14, .035, rim=.08)
         _text(pt, PAD * 2, 37, 'All clear', 16, width=inner, bold=True)
         _text(pt, PAD * 2, 63, 'Nothing in this filter' if filter != 'all' else 'Nothing waits on you', 11, pt.p.muted, width=inner)
-    for event, id, y, card_h, summary, summary_h, body, body_h, reset, is_open, answerable in cards:
+    for event, id, y, card_h, summary, summary_h, body, body_h, reset, is_open, answerable, why in cards:
         if HEADER_END + y + card_h - offset <= HEADER_END or HEADER_END + y - offset >= height - FOOTER_H:
             continue
         is_selected = id == selected
@@ -452,6 +453,9 @@ def inbox(events, filter, selected, palette, width, height, *, now=None, expande
             detail_y += body_h + 2
         if reset is not None:
             _text(pt, PAD * 2, detail_y + 12, 'resets ' + V.fmt_span(reset - now), 10, pt.p.waiting, width=inner)
+            detail_y += 24
+        if why:
+            _text(pt, PAD * 2, detail_y + 12, why, 10, pt.p.waiting, width=inner)
             detail_y += 24
         if is_open:
             bw = max(1, (inner - 7) / 2)

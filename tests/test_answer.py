@@ -146,6 +146,38 @@ class BoundAnswerTests(unittest.TestCase):
         self.assertNotIn("prompt_fp", ev)
         self.assertFalse(A.can_allow_deny(ev))
 
+    def merged(self, first_screen, then_screen, private=False):
+        first = self.event(first_screen, ["screen"], private=private)
+        then = {**self.event(then_screen, ["screen"], private=private), "t": 1005.0, "id": "later"}
+        folded = I.fold([first, then])
+        self.assertEqual(len(folded), 1)                                          # one occurrence: merged inside the window
+        return first, folded[0]
+
+    def test_another_request_merged_into_an_unread_event_makes_it_jump_only(self):
+        # CodeRabbit on #51: the card may still show the first request (private mode, a stock line), so Allow is never moved
+        other = T.CLAUDE_PERMISSION.replace("rm -rf node_modules", "rm -rf ~/projects")
+        for private in (False, True):
+            with self.subTest(private=private):
+                first, ev = self.merged(T.CLAUDE_PERMISSION, other, private=private)
+                self.assertEqual((ev["prompt_fp"], ev["prompt_cols"]), (first["prompt_fp"], 80))   # the binding it was made for
+                self.assertTrue(ev.get("prompt_changed"))
+                self.assertFalse(A.can_allow_deny(ev))
+                self.assertIsNone(A.event_expect(ev))
+                self.assertEqual(A.jump_only_reason(ev), "The request changed: open its pane to answer")
+                keys, why = A.plan("allow", ROW, other, prompt_id=A.event_expect(first), cols=80)      # the new one on screen
+                self.assertIsNone(keys)
+                self.assertIn("prompt changed", why)
+                if private:
+                    self.assertNotIn("projects", json.dumps(ev))
+
+    def test_the_same_request_merged_again_keeps_its_buttons(self):
+        for private in (False, True):
+            with self.subTest(private=private):
+                _, ev = self.merged(T.CLAUDE_PERMISSION, T.CLAUDE_PERMISSION, private=private)
+                self.assertFalse(ev.get("prompt_changed"))
+                self.assertEqual(A.jump_only_reason(ev), "")
+                self.assertEqual(self.answer(ev, T.CLAUDE_PERMISSION), ("1", ""))
+
     def test_a_merged_report_carries_the_scanner_s_fingerprint(self):
         agent_first = I.make_event("permission", "claude", 7, "agent", 1000.0, pid=4242, title="claude needs permission")
         scanner = self.event(T.CLAUDE_PERMISSION, ["screen"])

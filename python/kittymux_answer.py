@@ -66,13 +66,21 @@ def event_expect(event) -> str | None:
     """The request an event was made for, as `FINGERPRINT:COLUMNS`: the fingerprint the scanner took of the whole request when it read
     it off the screen (kittymux_inbox.prompt_fp), whoever reported the moment first (screen, hook or the agent), and the pane's width
     then. It goes to `kittymux answer --prompt-id`; None when the event is not bound to a request, and then it offers no Allow / Deny."""
-    if not isinstance(event, dict):
-        return None
+    if not isinstance(event, dict) or event.get("prompt_changed"):
+        return None                               # another request merged into it: the card cannot show what Allow would answer
     cols = event.get("prompt_cols")
     if type(cols) is not int:
         return None
     pin = f"{event.get('prompt_fp')}:{cols}"
     return pin if _ID_RE.fullmatch(pin) else None
+
+
+def jump_only_reason(event) -> str:
+    """Why an expanded permission card offers Jump but not Allow / Deny, when that is not plain: another request reached the same
+    pane while this one was unread (kittymux_inbox.fold keeps the first request's binding and marks the change). '' otherwise."""
+    if isinstance(event, dict) and event.get("kind") == "permission" and event.get("status") == "unread" and event.get("prompt_changed"):
+        return "The request changed: open its pane to answer"
+    return ""
 
 
 def window_columns(ls_json, wid) -> int | None:

@@ -455,6 +455,15 @@ class SidebarTests(unittest.TestCase):
         s.snap = self.m.Snapshot([self.m.deck.RowData(1, 11), self.m.deck.RowData(2, 22)], "")
         return s
 
+    def test_an_unconfirmed_answer_s_warning_comes_before_a_long_label(self):
+        # CodeRabbit on #51: the notice keeps 120 characters; a long tab name must lose its tail, not the warning
+        s = self.sidebar()
+        s._alive = True
+        s._inbox_answer_done("ev-1", "Claude · " + "a-very-long-tab-name-" * 8, "allow", None, "sent, unconfirmed: check its pane")
+        self.assertTrue(s._inbox_notice[0].startswith("Sent, unconfirmed: check its pane · Allow Claude"), s._inbox_notice[0])
+        self.assertFalse(s._inbox_notice[1])
+        s.finalize()
+
     def test_absorb_keeps_the_shape_by_handing_over_to_the_join_kitten(self):
         """`a` pulls the selected tab into the tab you are in. One `detach-window` for all its windows splits the same pane again and again
         (slivers); the join kitten places each pane next to its old neighbour (tests/smoke_join.sh measures the result)."""

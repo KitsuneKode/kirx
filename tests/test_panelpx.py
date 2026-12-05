@@ -143,6 +143,15 @@ class PanelTests(unittest.TestCase):
             self.assertNotIn('allow', [h[0] for h in res.hits])
             self.assertNotIn('deny', [h[0] for h in res.hits])
 
+    def test_a_permission_whose_request_changed_is_jump_only_and_says_why(self):
+        ev = self.event(id='p5', agent='claude', kind='permission', title='Do you want to proceed?', pid=4242, w=7,
+                        prompt_fp='0123456789abcdef', prompt_cols=80, prompt_changed=True)
+        res, text = self.capture(px.inbox, [ev], 'all', 'p5', self.pal, 260, 600, now=self.now, expanded='p5')
+        self.assertIn('The request changed: open its pane to answer', text)
+        self.assertEqual({h[0] for h in res.hits if h[1] == 'p5'} & {'allow', 'deny'}, set())
+        self.assertIn(('jump', 'p5'), [(h[0], h[1]) for h in res.hits])
+        self.assert_hits(res, 260, 600)
+
     def test_a_narrow_footer_keeps_jump_and_dismiss(self):
         # the footer drops from the end: jump and dismiss go first, as in the cell Inbox (Fable on #51: at 200-260 px dismiss went)
         for width, undo in ((200, False), (220, False), (260, True)):

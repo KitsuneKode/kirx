@@ -927,7 +927,8 @@ class Sidebar(Handler):
             return
         if ok is None:
             self._inbox_reload()
-            self._set_inbox_notice(f"{action.title()} {label}: {detail}", is_error=False, ttl=4.5)
+            warn = (detail or "sent, unconfirmed: check its pane")
+            self._set_inbox_notice(f"{warn[:1].upper()}{warn[1:]} · {action.title()} {label}", is_error=False, ttl=4.5)   # the warning first: a long label is cut, not it
         elif ok:
             self._inbox_reload()
             if self._inbox_expanded == ev_id:

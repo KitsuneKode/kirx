@@ -139,6 +139,9 @@ def _event_rows(kit: U.Kit, ev: dict, inner: int, selected: bool, now: float, ex
         rows.append(kit.gauge(100.0, inner, bg, tone="warm"))
         if reset:
             rows.append(kit.fit_line(kit.chip("↻ " + V.fmt_span(reset - now), "muted", on=bg), inner, bg))
+    why = A.jump_only_reason(ev) if expanded else ""
+    for line in kittymux_deck.wrap_words(why, inner, kit.cells) if why else []:
+        rows.append(kit.fit_line([U.S(line, kit.ink(kit.tone(tone), bg), bg)], inner, bg))
     button_rows = []
     if selected:
         def _place_buttons(tiers):

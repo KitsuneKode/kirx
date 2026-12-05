@@ -171,9 +171,14 @@ def fold(ops: list[dict]) -> list[dict]:
                 prev["sources"] = sorted(set(prev.get("sources", [])) | set(op.get("sources", [])))
                 if op.get("confidence") == "high":
                     prev["confidence"] = "high"                      # any authoritative source upgrades it
-                # one subject: the agent travels with the source; the prompt binding follows the newest prompt the scanner read
+                # one subject: the agent travels with the source. The prompt binding is the request the card was made for: a report
+                # with none yet gives it one, the same request seen again changes nothing, and another request is never swapped in
+                # under a card that may still show the old one (private mode, a stock line): the event becomes Jump-only
                 if op.get("prompt_fp"):
-                    prev["prompt_fp"], prev["prompt_cols"] = op["prompt_fp"], op.get("prompt_cols")   # a pair: never one report's hash at another's width
+                    if not prev.get("prompt_fp"):
+                        prev["prompt_fp"], prev["prompt_cols"] = op["prompt_fp"], op.get("prompt_cols")   # a pair, never mixed
+                    elif (op["prompt_fp"], op.get("prompt_cols")) != (prev["prompt_fp"], prev.get("prompt_cols")):
+                        prev["prompt_changed"] = True
                 for field in ("body", "title", "tab", "reset_at", "tag", "source", "agent"):
                     if op.get(field):
                         # the question read off the screen beats the agent's stock line for the same moment

@@ -121,6 +121,12 @@ class LayoutTests(unittest.TestCase):
         for non_answerable in (read_perm, tool_perm):
             v_na = IV.view([non_answerable], "all", 0, 38, kit(), NOW, expanded=non_answerable["id"])
             self.assertEqual([b[4] for b in v_na.buttons], ["jump", "dismiss"])
+        changed = {**perm, "prompt_changed": True}                                 # another request merged in: Jump only, and why
+        v_ch = IV.view([changed], "all", 0, 38, kit(), NOW, expanded=changed["id"])
+        self.assertEqual([b[4] for b in v_ch.buttons], ["jump", "dismiss"])
+        self.assertIn("The request changed", " ".join(U.plain(line) for line in v_ch.lines))
+        for line in [v_ch.header] + v_ch.lines:
+            self.assertEqual(U.line_cells(line, kit().cells), 38)
 
     def test_every_line_is_exactly_the_panel_width(self):
         for colors in (TOKYO, LATTE):
