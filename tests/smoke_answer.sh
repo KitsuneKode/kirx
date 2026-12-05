@@ -52,10 +52,14 @@ KEY=""; for _ in $(seq 80); do KEY=$(python3 -c "import json,sys;d=json.load(ope
 [ -n "$KEY" ] || fail "the fake Claude never read as waiting in agents.json"
 echo "  ok   $KEY reads as waiting"
 # the Inbox's binding: the scanner's fingerprint of the whole request (as kitty's watcher read it) at the pane's width must be what
-# `answer` reads back through `kitty @ get-text` and `kitty @ ls`; a wrong width or fingerprint is refused before anything is typed
+# `answer` reads back through `kitty @ get-text` and `kitty @ ls`; a wrong width or fingerprint is refused before anything is typed.
+# The two spaces drawn where the command wraps are spacing the card cannot show, so the Inbox offers only Jump (no pin of its own).
 PIN=""; for _ in $(seq 80); do PIN=$(PYTHONPATH="$HOME_DIR/python" python3 -c "import kittymux_inbox as I, kittymux_answer as A
-print(next((A.event_expect(e) or '' for e in I.load('$STATE') if e.get('kind') == 'permission' and str(e.get('w')) == '$WID'), ''))" 2>/dev/null); [ -n "$PIN" ] && break; sleep 0.25; done
+e = next((e for e in I.load('$STATE') if e.get('kind') == 'permission' and str(e.get('w')) == '$WID' and e.get('prompt_fp')), None)
+print(f\"{e['prompt_fp']}:{e['prompt_cols']}:{e.get('prompt_jump', '')}:{A.event_expect(e)}\" if e else '')" 2>/dev/null); [ -n "$PIN" ] && break; sleep 0.25; done
 [ -n "$PIN" ] || fail "the scanner made no bound permission event for the fake Claude"
+case $PIN in *:*:spacing:None) PIN=${PIN%:spacing:None} ;; *) fail "the wrapped two-space request was not Jump-only for spacing ($PIN)" ;; esac
+echo "  ok   the two spaces drawn at the wrap make the event Jump-only (bound, no Allow/Deny)"
 out=$(ans "$KEY" allow --prompt-id "$PIN" --dry-run); rc=$?
 [ $rc = 0 ] && printf '%s' "$out" | grep -q "would type '1'" || fail "the scanner's pin $PIN did not match the live pane (rc $rc: $out)"
 out=$(ans "$KEY" allow --prompt-id "${PIN%%:*}:$(( ${PIN##*:} + 1 ))"); rc=$?

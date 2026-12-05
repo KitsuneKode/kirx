@@ -186,17 +186,27 @@ def _request_bounds(text: str):
 _BORDER = "│┃╭╮╰╯┌┐└┘├┤▌▍▎▏▐ \t"   # what frames a dialog's line: box sides, quote bars, indentation, padding (never `|` or `─`, which commands use)
 
 
-def _summary_rows(text: str) -> list:
-    """The lines an Inbox card's words are made of (request_summary), each without its frame (_BORDER at either end)."""
+def _summary_span(text: str):
+    """(rows, start) of the request an Inbox card's words are made of: the dialog from its top; when no rule or box marks a top, the
+    first prompt row and the up to 3 rows right above it that no blank row parts from it. None when no prompt is on screen."""
     bounds = _request_bounds(text)
     if bounds is None:
-        return []
+        return None
     lines, top, first = bounds
     start = top
     if top == 0:
         start = first
         while start > 0 and first - start < 3 and lines[start - 1].strip(_BORDER) and not _EDGE_RE.match(lines[start - 1]):
             start -= 1
+    return lines, start
+
+
+def _summary_rows(text: str) -> list:
+    """The lines an Inbox card's words are made of (request_summary), each without its frame (_BORDER at either end)."""
+    span = _summary_span(text)
+    if span is None:
+        return []
+    lines, start = span
     return [ln.strip(_BORDER) for ln in lines[start:] if ln.strip(_BORDER) and not _EDGE_RE.match(ln)]
 
 
@@ -209,11 +219,34 @@ def request_summary(text: str) -> str:
     return " ".join(_summary_rows(text))
 
 
+_SIDES = "│┃╭╮╰╯┌┐└┘├┤▌▍▎▏▐"   # _BORDER without the blanks: the frame's drawn sides
+
+
 def request_spacing_lost(text: str) -> bool:
-    """True when the card's one line would not show the request as drawn: a run of spaces or a tab inside one of its lines (a
-    command's `"build  cache"`). Indentation, padding and line breaks are the dialog's layout and do not count. Such an event stays
-    bound but is Jump-only (kittymux_answer.jump_only_reason), since Allow would answer a request the card cannot show."""
-    return any("  " in row or "\t" in row for row in _summary_rows(text))
+    """True when the card's one line may not show the request as drawn, read off the rows exactly as kitty holds them (every drawn
+    space, at a row's end too), each without only its frame's sides (_SIDES) and its indentation:
+      - a run of spaces or a tab inside a row (a command's `"build  cache"`);
+      - a row that ends in two or more drawn spaces or a tab (`"build  ` wrapped before `cache"`);
+      - a row that ends in a drawn space when the next row starts with a blank, which its indentation may hide.
+    The card joins rows with one space, so each of these can read the same there as a request with one space less. It is cautious on
+    purpose: a box's padding before its right side counts too, so a boxed dialog is Jump-only; a false Jump-only only means opening
+    the pane, a false Allow answers a request the card does not show. Indentation and line breaks alone do not count. Such an event
+    stays bound but is Jump-only (kittymux_answer.jump_only_reason)."""
+    span = _summary_span(text)
+    if span is None:
+        return False
+    lines, start = span
+    for i in range(start, len(lines)):
+        raw = lines[i]
+        if _EDGE_RE.match(raw) or not raw.strip(_BORDER):
+            continue
+        row = raw.lstrip(_BORDER).rstrip(_SIDES)
+        if "  " in row or "\t" in row:
+            return True
+        nxt = lines[i + 1].lstrip(_SIDES) if i + 1 < len(lines) else ""
+        if row.endswith(" ") and nxt[:1] in (" ", "\t"):
+            return True
+    return False
 
 
 def request_text(text: str) -> str:

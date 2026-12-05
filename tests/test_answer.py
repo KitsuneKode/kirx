@@ -353,8 +353,16 @@ class RequestBindingTests(unittest.TestCase):
         self.assertFalse(S.request_spacing_lost(cmd))
         for lossy in ('rm -rf "build  cache"', 'rm -rf "build\tcache"', 'rm  -rf "build cache"'):
             self.assertTrue(S.request_spacing_lost(cmd.replace('rm -rf "build cache"', lossy)), lossy)
-        laid_out = "\n".join("  │   " + ln + "        │" for ln in cmd.split("\n")[:-1]) + "\n"   # indentation, a box, padding
-        self.assertFalse(S.request_spacing_lost(laid_out))
+        indented = "\n".join("  ▎   " + ln for ln in cmd.split("\n")[:-1]) + "\n"   # a quote bar and indentation: layout only
+        self.assertFalse(S.request_spacing_lost(indented))
+        self.assertTrue(S.request_summary(indented).startswith('Bash command rm -rf "build cache" Do you want to proceed?'))
+        laid_out = "\n".join("  │   " + ln + "        │" for ln in cmd.split("\n")[:-1]) + "\n"   # a box's padding can hide spaces
+        self.assertTrue(S.request_spacing_lost(laid_out))                          # cautious: Jump-only
+        def wrapped(row_end, next_row):                                            # "rm -rf" wrapped inside its quotes
+            return cmd.replace('rm -rf "build cache"', 'rm -rf "' + row_end + "\n" + next_row)
+        self.assertFalse(S.request_spacing_lost(wrapped("build", '   cache"')))   # no space drawn at the wrap: layout only
+        for row_end, next_row in (("build  ", '   cache"'), ("build\t", '   cache"'), ("build ", '    cache"')):
+            self.assertTrue(S.request_spacing_lost(wrapped(row_end, next_row)), repr(row_end))   # the row's end is read as drawn
         self.assertFalse(S.request_spacing_lost(CODEX_COMMAND))
         self.assertTrue(S.request_summary(laid_out).startswith('Bash command rm -rf "build cache" Do you want to proceed?'))
         self.assertIn("| sh", S.request_summary(CODEX_COMMAND.replace("node_modules", "x | sh")))   # a pipe is a command, not a frame
