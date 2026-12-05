@@ -166,6 +166,24 @@ def classify_screen(text: str) -> tuple[str, str]:
     return "", ""
 
 
+_EDGE_RE = re.compile(r"^[\s╭╮╰╯─━┌┐└┘├┤┬┴┼═]*[─━═][\s╭╮╰╯─━┌┐└┘├┤┬┴┼═]*$")   # a rule or a box's top/bottom: chrome as wide as the pane
+
+
+def request_text(text: str) -> str:
+    """The whole request a waiting prompt makes, as one line: from the dialog's top (the rule or box edge above the first prompt
+    line, else the screen's top) to the screen's bottom, so the tool, the command or path, the question and the options are all in it.
+    Box borders at a line's ends, rules and runs of whitespace are dropped, so the same request redrawn at another width reads the
+    same; nothing else is. '' when no prompt is on screen. Only its fingerprint is kept (kittymux_inbox.prompt_fp)."""
+    if classify_screen(text)[0] != "waiting":
+        return ""
+    lines = (text or "").splitlines()
+    first = next((i for i, ln in enumerate(lines) if WAITING_RE.search(ln)), None)
+    if first is None:
+        return ""
+    top = next((i + 1 for i in range(first - 1, -1, -1) if _EDGE_RE.match(lines[i])), 0)
+    return " ".join(" ".join(ln.strip(_BOX).split()) for ln in lines[top:] if not _EDGE_RE.match(ln) and ln.strip(_BOX))
+
+
 # A hook "waiting" is a real request when its message reads like one. Claude also fires a
 # Notification ~60 s after it finishes ("Claude is waiting for your input") — that is idleness, not a
 # request, and must not turn a finished agent into a permanent "!".

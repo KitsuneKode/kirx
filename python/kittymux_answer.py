@@ -75,8 +75,8 @@ def plan(how: str, row: dict, screen: str, expect=None, text: str = "", prompt_i
     if prompt_id is not None and how in ("allow", "deny"):
         if not prompt_id:
             return None, "not bound to a prompt: answer it in its pane"
-        if marker == "waiting" and kittymux_inbox.prompt_fp(question) != prompt_id:
-            return None, f"the prompt changed: it now asks {question!r}"
+        if marker == "waiting" and kittymux_inbox.prompt_fp(kittymux_state.request_text(screen or "")) != prompt_id:
+            return None, "the prompt changed: the request on screen is not the one this was for"
     if expect is not None and how in ("allow", "deny") and marker == "waiting" and _norm(question) != _norm(expect):
         return None, f"the prompt changed: it now asks {question!r}"
     if how in ("allow", "deny"):

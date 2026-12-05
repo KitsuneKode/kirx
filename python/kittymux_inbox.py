@@ -106,7 +106,7 @@ _SEQ = [0]
 
 
 def prompt_fp(text) -> str:
-    """A fingerprint of a prompt as the scanner read it off the screen (kittymux_state.classify_screen), whitespace-insensitive;
+    """A fingerprint of a request as the scanner read it off the screen (kittymux_state.request_text), whitespace-insensitive;
     '' for none. It binds an inline Allow / Deny to that prompt (kittymux_answer) and holds no words, so private mode keeps it."""
     norm = " ".join(str(text or "").split())
     return hashlib.sha256(norm.encode("utf-8", "replace")).hexdigest()[:16] if norm else ""

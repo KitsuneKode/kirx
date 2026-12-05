@@ -895,7 +895,8 @@ class InboxIntegrationTests(ScanBase):
         # CodeRabbit on #51: the inline Allow / Deny is pinned to this prompt's fingerprint, whoever reported it first
         import kittymux_answer
         import kittymux_state
-        fp = KS._inbox().prompt_fp(kittymux_state.classify_screen(PERMISSION)[1])
+        fp = KS._inbox().prompt_fp(kittymux_state.request_text(PERMISSION))
+        self.assertNotEqual(fp, KS._inbox().prompt_fp(kittymux_state.classify_screen(PERMISSION)[1]))   # the whole request, not the question
         cases = (("screen", None), ("agent", "Claude needs your permission to use Bash"), ("hook", None))
         for how, said in cases:
             with self.subTest(reported_first_by=how):

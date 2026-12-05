@@ -360,7 +360,7 @@ def scan_window(window, now: float) -> bool:
             marker, line = st.classify_screen(text)
         except Exception:
             marker, line, text = "", "", ""
-    screen_prompt = line if marker == "waiting" else ""          # the prompt on screen, before a report is folded in
+    screen_prompt = st.request_text(text) if marker == "waiting" else ""   # the whole request on screen, before a report is folded in
     entry = dict(_panes().get(wid) or {})
     book = _RT.book.setdefault(wid, {})
     view = {**entry, **book}
