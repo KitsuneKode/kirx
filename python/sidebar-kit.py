@@ -145,6 +145,8 @@ def _run_answer(cmd: list, wait: float) -> tuple:
             return None, "sent, unconfirmed: check its pane"
         return False, "answer timed out; nothing was typed"
     text = (err or out or "").strip()
+    if proc.returncode == 4:                       # send-text started, then failed or overran: the keys may be in
+        return None, "sent, unconfirmed: check its pane"
     return proc.returncode == 0, text.splitlines()[-1] if text else ""
 
 

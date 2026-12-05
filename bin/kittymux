@@ -1068,17 +1068,25 @@ def _inbox_socket(pid) -> str | None:
 
 
 def _run_input(cmd: list[str], data: bytes, timeout: float = 4.0) -> int:
-    """_run with bytes on stdin (kitty @ send-text --stdin: sent exactly, no escape processing)."""
+    """_run with bytes on stdin (kitty @ send-text --stdin: sent exactly, no escape processing). Its exit status; -1 only when it
+    could not be started (nothing was sent). Once it has started, a timeout or any error may still have delivered the bytes."""
+    inherited = {}
     try:
-        inherited = {}
         if "--to" in cmd and cmd.index("--to") + 1 < len(cmd):
             import kittymux_sockets
             fd = kittymux_sockets.socket_fd(cmd[cmd.index("--to") + 1])
             if fd is not None:
                 inherited["pass_fds"] = (fd,)
-        return subprocess.run(cmd, input=data, capture_output=True, timeout=timeout, **inherited).returncode
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **inherited)
     except Exception:
-        return 1
+        return -1
+    try:
+        proc.communicate(data, timeout=timeout)
+        return proc.returncode
+    except Exception:
+        proc.kill()
+        proc.wait()
+        return 124
 
 
 def answer_cmd(argv: list[str]) -> int:
@@ -1089,13 +1097,15 @@ def answer_cmd(argv: list[str]) -> int:
     pane's width then (kittymux_answer.event_expect); a resized pane is refused.
     Order: the width (`kitty @ ls`), then the screen (`get-text`), the check, and `send-text` straight after, so the screen read is the
     last thing before the keys go. kitty's send-text takes no condition, so the check and the send are not one step: the keys reach
-    the window about 20 ms after kitty read the screen (kitty 0.51.1: the check 0.3 ms, send-text ~20 ms, the read itself up to
-    ~22 ms, so at most ~45 ms). A second read before sending would not shrink it (it costs the same as the first). Another request in
+    the window about 20 ms after kitty read the screen, up to about 45 ms, measured on the test rig (kitty 0.51.1, three runs: the
+    check 0.3 ms, send-text ~20 ms, the read itself up to ~22 ms); it can be longer under load. A second read before sending would not
+    shrink it (it costs the same as the first). Another request in
     that gap would need the agent to dismiss this one and draw a new one within those milliseconds; it is one key, and agents show
     one prompt at a time. The gap is narrowed, not closed. The reads must finish within kittymux_answer.READ_S, or nothing is typed;
     "sending" goes to stdout just before the keys, so a caller that gives up can tell "maybe sent" from "nothing typed".
     --dry-run checks the same and prints the keys instead of typing them.
-    Exit 0 sent, 3 refused (the reason on stderr), 1 that kitty or pane is gone, 2 usage."""
+    Exit 0 sent, 4 sent but unconfirmed (send-text started, then failed or overran SEND_S), 3 refused (the reason on stderr),
+    1 that kitty or pane is gone (or send-text could not start: nothing typed), 2 usage."""
     import kittymux_agentsnap
     import kittymux_answer
     dry = "--dry-run" in argv                     # check everything, print what would be typed, type nothing
@@ -1152,9 +1162,13 @@ def answer_cmd(argv: list[str]) -> int:
         print(f"would type {keys!r} into {argv[0]} ({how})")
         return 0
     print(f"sending {how} to {argv[0]}", flush=True)  # the keys may land from here on, even if the caller stops waiting
-    if _run_input(["kitty", "@", "--to", sock, "send-text", "--match", f"id:{wid}", "--stdin"], keys.encode(), kittymux_answer.SEND_S) != 0:
+    sent = _run_input(["kitty", "@", "--to", sock, "send-text", "--match", f"id:{wid}", "--stdin"], keys.encode(), kittymux_answer.SEND_S)
+    if sent == -1:
         print("kittymux answer: kitty did not take the keys", file=sys.stderr)
         return 1
+    if sent != 0:                                  # it started: the keys may be in, whatever it says or however long it hangs
+        print("kittymux answer: sent, unconfirmed: check its pane", file=sys.stderr)
+        return 4
     kittymux_inbox.ack(sdir, time.time(), window=wid, pid=pid)
     print(f"{OK} answered {argv[0]}: {how}")
     return 0

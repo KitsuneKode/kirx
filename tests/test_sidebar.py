@@ -1261,6 +1261,10 @@ class AnswerRunTests(unittest.TestCase):
         else:
             self.fail("what the run started (send-text) outlived it")
 
+    def test_a_send_that_started_and_then_failed_or_overran_is_sent_but_unconfirmed(self):
+        self.assertEqual(self.sh("echo 'sending allow to w1.2'; echo 'kittymux answer: sent, unconfirmed: check its pane' >&2; exit 4"),
+                         (None, "sent, unconfirmed: check its pane"))
+
     def test_a_run_waited_out_after_it_began_sending_is_sent_but_unconfirmed(self):
         self.assertEqual(self.sh("echo 'sending allow to w1.2'; sleep 30", wait=0.5), (None, "sent, unconfirmed: check its pane"))
 

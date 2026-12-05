@@ -12,6 +12,7 @@ import types
 import re
 import shlex
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -1298,7 +1299,7 @@ class AnswerOrderTests(unittest.TestCase):
         self.pin = kittymux_answer.event_expect(ev)
         self.calls = []
 
-    def run_answer(self, *extra):
+    def run_answer(self, *extra, real_send=False):
         def fake_run(cmd, timeout=3.0):
             self.calls.append(cmd[4])
             if cmd[4] == "ls":
@@ -1311,10 +1312,47 @@ class AnswerOrderTests(unittest.TestCase):
 
         out = io.StringIO()
         with mock.patch.object(self.K, "_inbox_socket", return_value="unix:/nonexistent"), \
-             mock.patch.object(self.K, "_run", side_effect=fake_run), mock.patch.object(self.K, "_run_input", side_effect=fake_input), \
-             redirect_stdout(out), redirect_stderr(io.StringIO()):
+             mock.patch.object(self.K, "_run", side_effect=fake_run), \
+             mock.patch.object(self.K, "_run_input", side_effect=None if real_send else fake_input, wraps=self.K._run_input if real_send else None), \
+             redirect_stdout(out), redirect_stderr(err := io.StringIO()):
             rc = self.K.answer_cmd(["w4242.7", "allow", "--prompt-id", self.pin, *extra])
+        self.err = err.getvalue()
         return rc, out.getvalue()
+
+    def fake_kitty(self, body):
+        """A `kitty` first on PATH for send-text: it stores what it was given (the keys delivered), then does `body`."""
+        bindir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, bindir, True)
+        self.got = os.path.join(bindir, "got")
+        with open(os.path.join(bindir, "kitty"), "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\ncat > "{self.got}"\n{body}\n')
+        os.chmod(os.path.join(bindir, "kitty"), 0o755)
+        return mock.patch.dict(os.environ, {"PATH": bindir + os.pathsep + os.environ.get("PATH", "")})
+
+    def test_a_sender_that_delivers_then_hangs_is_sent_unconfirmed_not_refused(self):
+        # CodeRabbit on #51: once send-text has started, a timeout may follow keys that were delivered
+        with self.fake_kitty("sleep 30"), mock.patch.object(self.A, "SEND_S", 0.5):
+            started = time.monotonic()
+            rc, out = self.run_answer(real_send=True)
+        self.assertLess(time.monotonic() - started, 10)
+        with open(self.got, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "1")                                      # the keys did land
+        self.assertEqual(rc, 4)
+        self.assertIn("sent, unconfirmed", self.err)
+        self.assertNotIn("did not take", self.err)
+
+    def test_a_sender_that_fails_after_starting_is_sent_unconfirmed(self):
+        with self.fake_kitty("exit 1"):
+            rc, _ = self.run_answer(real_send=True)
+        self.assertEqual((rc, "sent, unconfirmed" in self.err), (4, True))
+
+    def test_only_a_sender_that_never_started_is_not_taken(self):
+        empty = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, empty, True)
+        with mock.patch.dict(os.environ, {"PATH": empty}):
+            rc, _ = self.run_answer(real_send=True)
+        self.assertEqual(rc, 1)
+        self.assertIn("did not take the keys", self.err)
 
     def test_the_width_is_read_first_and_the_keys_follow_the_screen_read(self):
         rc, out = self.run_answer()
