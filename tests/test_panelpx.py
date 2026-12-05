@@ -126,7 +126,7 @@ class PanelTests(unittest.TestCase):
 
     def test_expanded_verified_permission_shows_allow_deny_buttons_and_notice(self):
         perm = self.event(id='perm-1', agent='claude', kind='permission', severity='needs-you',
-                          title='Do you want to proceed?', body='git status', pid=4242, w=7, prompt_fp='0123456789abcdef')
+                          title='Do you want to proceed?', body='git status', pid=4242, w=7, prompt_fp='0123456789abcdef', prompt_cols=80)
         result, text = self.capture(px.inbox, [perm], 'all', 'perm-1', self.pal, 260, 600,
                                     now=self.now, expanded='perm-1', notice=('Allowed Claude · project', False))
         self.assertIn('Allow Y', text)
@@ -136,8 +136,8 @@ class PanelTests(unittest.TestCase):
             self.assertIn((kind, 'perm-1'), [(h[0], h[1]) for h in result.hits])
         self.assert_hits(result, 260, 600)
         # Unverified agent or read permission never gets Allow/Deny buttons
-        for bad in (self.event(id='p2', agent='opencode', kind='permission', pid=4242, w=7, prompt_fp='0123456789abcdef'),
-                    self.event(id='p3', agent='claude', kind='permission', status='read', pid=4242, w=7, prompt_fp='0123456789abcdef'),
+        for bad in (self.event(id='p2', agent='opencode', kind='permission', pid=4242, w=7, prompt_fp='0123456789abcdef', prompt_cols=80),
+                    self.event(id='p3', agent='claude', kind='permission', status='read', pid=4242, w=7, prompt_fp='0123456789abcdef', prompt_cols=80),
                     self.event(id='p4', agent='claude', kind='permission', pid=4242, w=7)):        # not bound to a prompt
             res, _ = self.capture(px.inbox, [bad], 'all', bad['id'], self.pal, 260, 600, now=self.now, expanded=bad['id'])
             self.assertNotIn('allow', [h[0] for h in res.hits])

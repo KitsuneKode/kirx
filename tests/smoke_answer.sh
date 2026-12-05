@@ -18,9 +18,10 @@ fail() { echo "FAIL: $*"; tripwire; exit 1; }
 for n in $(seq 281 319); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
 Xvfb "$DISP" -screen 0 1300x820x24 >/dev/null 2>&1 & XPID=$!
 sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
-# the fake Claude: its real permission menu, then one key read raw; it prints what it got and draws a plain screen
+# the fake Claude: its real permission menu (a moment after it starts), then one key read raw; it prints what it got and draws a plain screen
 cat > "$BIN/claude" <<'S'
 #!/usr/bin/env bash
+sleep 3                                       # after the scanner's first look: a prompt seen then is not replayed
 printf ' Bash command\n   rm -rf node_modules\n Do you want to proceed?\n ❯ 1. Yes\n   2. Yes, and don'"'"'t ask again for rm commands\n   3. No, and tell Claude what to do differently (esc)\n'
 IFS= read -rsn1 k
 printf '\033[2J\033[HGOT:%q\n' "$k"
@@ -29,7 +30,7 @@ S
 chmod +x "$BIN/claude"
 for f in "$HOME_DIR"/python/tab_bar.py "$HOME_DIR"/python/kittymux_*.py; do ln -s "$f" "$CFG/$(basename "$f")"; done
 printf 'allow_remote_control socket-only\nlisten_on unix:%s/mykitty\ninclude %s/kittymux.conf\nwatcher %s/python/pane-state.py\ntab_bar_edge left\ntab_bar_min_tabs 1\n' "$T" "$HOME_DIR" "$HOME_DIR" > "$CFG/kitty.conf"   # listen_on in the conf: kitty names it mykitty-<pid>
-printf 'new_tab claude\nlaunch %s/claude\nnew_tab shell\nlaunch\nfocus_tab 1\n' "$BIN" > "$T/session"
+printf 'new_tab claude\nlaunch %s/claude\nnew_tab shell\nlaunch\nfocus_tab 2\n' "$BIN" > "$T/session"   # you are elsewhere: the prompt is an Inbox event
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
   KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_SOCKET_DIRS=$T KITTYMUX_NOTIFY=0 \
   kitty -o linux_display_server=x11 --class kmx-answer --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
@@ -44,6 +45,19 @@ print(next(w["id"] for o in json.load(sys.stdin) for t in o["tabs"] if t["title"
 KEY=""; for _ in $(seq 80); do KEY=$(python3 -c "import json,sys;d=json.load(open('$STATE/agents.json'));print(next((r['key'] for r in d['agents'] if r['state']=='waiting' and r['window_id']==$WID),''))" 2>/dev/null); [ -n "$KEY" ] && break; sleep 0.25; done
 [ -n "$KEY" ] || fail "the fake Claude never read as waiting in agents.json"
 echo "  ok   $KEY reads as waiting"
+# the Inbox's binding: the scanner's fingerprint of the whole request (as kitty's watcher read it) at the pane's width must be what
+# `answer` reads back through `kitty @ get-text` and `kitty @ ls`; a wrong width or fingerprint is refused before anything is typed
+PIN=""; for _ in $(seq 80); do PIN=$(PYTHONPATH="$HOME_DIR/python" python3 -c "import kittymux_inbox as I, kittymux_answer as A
+print(next((A.event_expect(e) or '' for e in I.load('$STATE') if e.get('kind') == 'permission' and str(e.get('w')) == '$WID'), ''))" 2>/dev/null); [ -n "$PIN" ] && break; sleep 0.25; done
+[ -n "$PIN" ] || fail "the scanner made no bound permission event for the fake Claude"
+out=$(ans "$KEY" allow --prompt-id "$PIN" --dry-run); rc=$?
+[ $rc = 0 ] && printf '%s' "$out" | grep -q "would type '1'" || fail "the scanner's pin $PIN did not match the live pane (rc $rc: $out)"
+out=$(ans "$KEY" allow --prompt-id "${PIN%%:*}:$(( ${PIN##*:} + 1 ))"); rc=$?
+[ $rc = 3 ] && printf '%s' "$out" | grep -q "resized" || fail "a pin made at another width was not refused as a resize (rc $rc: $out)"
+out=$(ans "$KEY" allow --prompt-id "0123456789abcdef:${PIN##*:}"); rc=$?
+[ $rc = 3 ] && printf '%s' "$out" | grep -q "prompt changed" || fail "a pin for another request was not refused (rc $rc: $out)"
+pane | grep -q "GOT:" && fail "a refused bound answer still typed into the pane"
+echo "  ok   the Inbox's pin ($PIN) matches the live pane; another width or request is refused and nothing is typed"
 out=$(ans "$KEY" allow --expect "Delete the database?"); rc=$?
 [ $rc = 3 ] || fail "a different question was not refused (rc $rc: $out)"
 pane | grep -q "GOT:" && fail "a refused answer still typed into the pane"

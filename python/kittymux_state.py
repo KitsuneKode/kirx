@@ -170,10 +170,12 @@ _EDGE_RE = re.compile(r"^[\s╭╮╰╯─━┌┐└┘├┤┬┴┼═]*[�
 
 
 def request_text(text: str) -> str:
-    """The whole request a waiting prompt makes, as one line: from the dialog's top (the rule or box edge above the first prompt
+    """The whole request a waiting prompt makes, exactly as drawn: from the dialog's top (the rule or box edge above the first prompt
     line, else the screen's top) to the screen's bottom, so the tool, the command or path, the question and the options are all in it.
-    Box borders at a line's ends, rules and runs of whitespace are dropped, so the same request redrawn at another width reads the
-    same; nothing else is. '' when no prompt is on screen. Only its fingerprint is kept (kittymux_inbox.prompt_fp)."""
+    Only the padding at each line's end and the empty rows under it are dropped; every other cell, space and tab is kept, since
+    "build cache" and "build  cache" are different paths. The agents wrap their own text, so a redraw at another width reads
+    differently: the binding keeps the pane's width too and refuses a resized pane (kittymux_answer.plan). '' when no prompt is on
+    screen. Only its fingerprint is kept (kittymux_inbox.prompt_fp)."""
     if classify_screen(text)[0] != "waiting":
         return ""
     lines = (text or "").splitlines()
@@ -181,7 +183,10 @@ def request_text(text: str) -> str:
     if first is None:
         return ""
     top = next((i + 1 for i in range(first - 1, -1, -1) if _EDGE_RE.match(lines[i])), 0)
-    return " ".join(" ".join(ln.strip(_BOX).split()) for ln in lines[top:] if not _EDGE_RE.match(ln) and ln.strip(_BOX))
+    rows = [ln.rstrip() for ln in lines[top:]]
+    while rows and not rows[-1]:
+        rows.pop()
+    return "\n".join(rows)
 
 
 # A hook "waiting" is a real request when its message reads like one. Claude also fires a

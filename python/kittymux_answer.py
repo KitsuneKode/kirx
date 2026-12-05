@@ -6,6 +6,7 @@ agents whose prompts were captured live answer allow/deny (docs/compatibility.md
 """
 from __future__ import annotations
 
+import json
 import re
 
 import kittymux_inbox
@@ -54,28 +55,48 @@ def can_allow_deny(event) -> bool:
     return agent in KEYS and event_key(event) is not None and event_expect(event) is not None
 
 
-_FP_RE = re.compile(r"[0-9a-f]{16}")
+_ID_RE = re.compile(r"([0-9a-f]{16}):([1-9][0-9]{0,3})")
 
 
 def event_expect(event) -> str | None:
-    """The prompt an event was made for, as the fingerprint the scanner took when it read it off the screen (kittymux_inbox.prompt_fp),
-    whoever reported the moment first (screen, hook or the agent). It goes to `kittymux answer --prompt-id`; None when the event is not
-    bound to a prompt, and then it offers no Allow / Deny."""
+    """The request an event was made for, as `FINGERPRINT:COLUMNS`: the fingerprint the scanner took of the whole request when it read
+    it off the screen (kittymux_inbox.prompt_fp), whoever reported the moment first (screen, hook or the agent), and the pane's width
+    then. It goes to `kittymux answer --prompt-id`; None when the event is not bound to a request, and then it offers no Allow / Deny."""
     if not isinstance(event, dict):
         return None
-    fp = event.get("prompt_fp")
-    return fp if isinstance(fp, str) and _FP_RE.fullmatch(fp) else None
+    cols = event.get("prompt_cols")
+    if type(cols) is not int:
+        return None
+    pin = f"{event.get('prompt_fp')}:{cols}"
+    return pin if _ID_RE.fullmatch(pin) else None
 
 
-def plan(how: str, row: dict, screen: str, expect=None, text: str = "", prompt_id=None):
-    """(keys, "") to send, or (None, why) when nothing may be typed. `prompt_id` (an Inbox answer) binds allow/deny to the prompt
-    its event was made for: the live screen must show that very prompt, or nothing is typed."""
+def window_columns(ls_json, wid) -> int | None:
+    """The width in cells of kitty window `wid`, from `kitty @ ls` output; None when it is not there."""
+    try:
+        for osw in json.loads(ls_json):
+            for tab in osw.get("tabs") or []:
+                for w in tab.get("windows") or []:
+                    if str(w.get("id")) == str(wid) and isinstance(w.get("columns"), int):
+                        return w["columns"]
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return None
+
+
+def plan(how: str, row: dict, screen: str, expect=None, text: str = "", prompt_id=None, cols=None):
+    """(keys, "") to send, or (None, why) when nothing may be typed. `prompt_id` (an Inbox answer, `event_expect`) binds allow/deny to
+    the request its event was made for: the live pane (`screen`, `cols` cells wide) must be as wide as it was and show that very
+    request, cell for cell, or nothing is typed. A resized pane redraws the request differently, so it is refused, never guessed."""
     agent = str((row or {}).get("agent") or "")
     marker, question = kittymux_state.classify_screen(screen or "")
     if prompt_id is not None and how in ("allow", "deny"):
-        if not prompt_id:
+        pin = _ID_RE.fullmatch(str(prompt_id))
+        if pin is None:
             return None, "not bound to a prompt: answer it in its pane"
-        if marker == "waiting" and kittymux_inbox.prompt_fp(kittymux_state.request_text(screen or "")) != prompt_id:
+        if marker == "waiting" and cols != int(pin.group(2)):
+            return None, "the window was resized since this was asked; jump to it"
+        if marker == "waiting" and kittymux_inbox.prompt_fp(kittymux_state.request_text(screen or "")) != pin.group(1):
             return None, "the prompt changed: the request on screen is not the one this was for"
     if expect is not None and how in ("allow", "deny") and marker == "waiting" and _norm(question) != _norm(expect):
         return None, f"the prompt changed: it now asks {question!r}"

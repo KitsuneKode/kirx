@@ -72,7 +72,7 @@ class FakeWindow:
     @property
     def screen(self):
         live = getattr(self, "screen_live", None)
-        ns = types.SimpleNamespace(bell=self._bell)
+        ns = types.SimpleNamespace(bell=self._bell, columns=getattr(self, "columns", 80))
         if live is not None:                       # a real kitty Screen: the live lines, whatever the scroll position
             ns.as_text_non_visual = lambda cb, as_ansi=False, wrap=False: [cb(l + "\n") for l in live.splitlines()]
         return ns
@@ -920,7 +920,7 @@ class InboxIntegrationTests(ScanBase):
                     KS.scan_all()
                 ev = [e for e in self.inbox() if e["kind"] == "permission"]
                 self.assertEqual(len(ev), 1, ev)
-                self.assertEqual(ev[0].get("prompt_fp"), fp)
+                self.assertEqual((ev[0].get("prompt_fp"), ev[0].get("prompt_cols")), (fp, 80))   # the pane's width rides with it
                 self.assertTrue(kittymux_answer.can_allow_deny(ev[0]))
 
     def test_private_mode_keeps_the_binding_but_not_the_words(self):
@@ -933,6 +933,8 @@ class InboxIntegrationTests(ScanBase):
         ev = self.inbox()[0]
         self.assertEqual(ev["body"], "")
         self.assertRegex(ev.get("prompt_fp", ""), r"^[0-9a-f]{16}$")
+        self.assertEqual(ev.get("prompt_cols"), 80)
+        self.assertNotIn("proceed", json.dumps(ev).lower())
 
     def test_the_agents_own_notification_and_the_screen_scan_are_one_occurrence(self):
         w = FakeWindow(1, "claude", IDLE)

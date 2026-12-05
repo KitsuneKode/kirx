@@ -109,7 +109,7 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(event["status"], "unread")
 
     def test_expanded_verified_permission_exposes_allow_and_deny_buttons_and_notice(self):
-        perm = ev("permission", agent="claude", title="Allow Bash?", body="git status", prompt="Allow Bash?")
+        perm = ev("permission", agent="claude", title="Allow Bash?", body="git status", prompt="Allow Bash?", prompt_cols=80)
         read_perm = ev("permission", agent="claude", status="read", title="Old prompt")
         tool_perm = ev("permission", agent="sudo", title="Password required")
         tool_perm["source"] = "tool"

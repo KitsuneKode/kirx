@@ -106,18 +106,19 @@ _SEQ = [0]
 
 
 def prompt_fp(text) -> str:
-    """A fingerprint of a request as the scanner read it off the screen (kittymux_state.request_text), whitespace-insensitive;
-    '' for none. It binds an inline Allow / Deny to that prompt (kittymux_answer) and holds no words, so private mode keeps it."""
-    norm = " ".join(str(text or "").split())
-    return hashlib.sha256(norm.encode("utf-8", "replace")).hexdigest()[:16] if norm else ""
+    """A fingerprint of a request exactly as the scanner read it off the screen (kittymux_state.request_text); '' for none. It binds an
+    inline Allow / Deny to that request (kittymux_answer) and holds no words, so private mode keeps it."""
+    text = str(text or "")
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()[:16] if text.strip() else ""
 
 
 def make_event(kind: str, agent: str, window: int | str, source: str, now: float, *, pid: int = 0, tab: str = "", title: str = "",
                body: str = "", confidence: str = "high", reset_at: float | None = None, private: bool = False, tag: str = "",
-               origin: str = "agent", prompt: str = "") -> dict:
+               origin: str = "agent", prompt: str = "", prompt_cols: int = 0) -> dict:
     """A new event dict. `source` is who reported it (agent, hook, screen). `origin` is what it is about (`source` on the event: agent or tool).
     `private` drops the body (the agent's own words may contain a command or a path). `prompt` is the prompt the scanner read off the
-    screen for this moment; only its fingerprint is kept (`prompt_fp`)."""
+    screen for this moment, `prompt_cols` the pane's width then: only the fingerprint and the width are kept (`prompt_fp`, `prompt_cols`),
+    and only together."""
     if kind not in KINDS:
         kind = "info"
     _SEQ[0] += 1
@@ -127,8 +128,8 @@ def make_event(kind: str, agent: str, window: int | str, source: str, now: float
           "confidence": confidence, "status": "unread", "count": 1}
     if tag:
         ev["tag"] = clean(tag, 24)
-    if prompt_fp(prompt):
-        ev["prompt_fp"] = prompt_fp(prompt)
+    if prompt_fp(prompt) and isinstance(prompt_cols, int) and 0 < prompt_cols < 10000:
+        ev["prompt_fp"], ev["prompt_cols"] = prompt_fp(prompt), prompt_cols
     if reset_at:
         ev["reset_at"] = round(reset_at)
     return ev
@@ -171,7 +172,9 @@ def fold(ops: list[dict]) -> list[dict]:
                 if op.get("confidence") == "high":
                     prev["confidence"] = "high"                      # any authoritative source upgrades it
                 # one subject: the agent travels with the source; the prompt binding follows the newest prompt the scanner read
-                for field in ("body", "title", "tab", "reset_at", "tag", "source", "agent", "prompt_fp"):
+                if op.get("prompt_fp"):
+                    prev["prompt_fp"], prev["prompt_cols"] = op["prompt_fp"], op.get("prompt_cols")   # a pair: never one report's hash at another's width
+                for field in ("body", "title", "tab", "reset_at", "tag", "source", "agent"):
                     if op.get(field):
                         # the question read off the screen beats the agent's stock line for the same moment
                         if field == "body" and prev.get("body") and generic_body(op["body"]) and not generic_body(prev["body"]):
