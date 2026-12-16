@@ -183,14 +183,13 @@ def _beat_due(current: dict, kitty_pid: int, now: float) -> bool:
     return False
 
 
-def _read(path: str) -> list:
+def _read(path: str) -> dict:
     try:
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
     except (OSError, ValueError, UnicodeError):
-        return []
-    rows = doc.get("agents") if isinstance(doc, dict) else None
-    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+        return {}
+    return doc if isinstance(doc, dict) else {}
 
 
 def _keep(row: dict, kitty_pid: int, alive, now: float | None = None) -> bool:
@@ -258,9 +257,10 @@ def publish(state_dir: str, kitty_pid: int, specs, now: float, alive=None, home:
         os.makedirs(state_dir, mode=0o700, exist_ok=True)
         lock = os.open(os.path.join(state_dir, "agents.lock"), os.O_RDWR | os.O_CREAT, 0o600)
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             dest = path_for(state_dir)
-            old = _read(dest)
+            current = _read(dest)
+            old = [r for r in current["agents"] if isinstance(r, dict)] if isinstance(current.get("agents"), list) else []
             previous = {r.get("key"): r for r in old if r.get("kitty_pid") == pid}
             for row in fresh:
                 _apply_since(row, previous, now)
@@ -269,18 +269,11 @@ def publish(state_dir: str, kitty_pid: int, specs, now: float, alive=None, home:
             rows.sort(key=lambda r: (RANK.index(r["state"]) if r.get("state") in RANK else len(RANK), str(r.get("key") or "")))
             doc = {"version": VERSION, "t": round(float(now), 1), "agents": rows, "counts": _counts(rows),
                    "needs_you": sum(1 for r in rows if r.get("state") in kittymux_agents.NEEDS_YOU and not r.get("muted"))}
-            if os.path.isfile(dest):
-                try:
-                    with open(dest, encoding="utf-8") as handle:
-                        current = json.load(handle)
-                    if isinstance(current, dict) and _signature(current) == _signature(doc) and not _beat_due(current, pid, now):
-                        return False
-                except (OSError, ValueError, UnicodeError):
-                    pass
+            if _signature(current) == _signature(doc) and not _beat_due(current, pid, now):
+                return False
             _write(dest, json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n")
             return True
         finally:
-            fcntl.flock(lock, fcntl.LOCK_UN)
             os.close(lock)
     except Exception:
         return False

@@ -134,7 +134,7 @@ Switch it off with `KITTYMUX_CHANGES=0` or `touch ~/.local/state/kittymux/change
 cd ~/code/api
 kittymux fanout "fix the login redirect bug; keep the tests green" claude,codex,devin --name login
 kittymux fanout compare login     # what each did, relative to the same base commit
-kittymux fanout clean login --yes # tidy up. Keeps a worktree with uncommitted work unless you add --force
+kittymux fanout clean login --yes # tidy up. Keeps dirty or unmerged work unless you add --force
 ```
 
 Each agent gets its own git worktree and branch (`<repo>/.worktrees/login-claude`, branch `login-claude`, all from one base commit, set with `--base REF` and defaulting to `HEAD`) and its own tab titled `claude · login`, with the prompt already given. They cannot overwrite each other, and you compare real results.

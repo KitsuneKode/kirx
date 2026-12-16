@@ -124,6 +124,20 @@ type_command echo kirx-ok
 wait_for text_has "$ATTACHED" kirx-ok
 echo "  ok   real keystrokes reached Rex and Kitty displayed the command output"
 
+status_is() {
+    K ls | python3 -c '
+import json,sys
+pane = next(w for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if str(w["id"]) == sys.argv[1])
+rec = json.loads(pane.get("user_vars", {}).get("kittymux_psp") or "{}")
+sys.exit(0 if rec.get("state", "") == sys.argv[2] and (not sys.argv[2] or rec.get("app") == "codex") else 1)
+' "$ATTACHED" "$1"
+}
+type_command printf '\033]7501;app=codex:state=blocked:kind=permission\007'
+wait_for status_is blocked
+type_command printf '\033]7501;state=clear\007'
+wait_for status_is ""
+echo "  ok   attached program status reached Kitty and cleared"
+
 rex_size() {
     R block call -s rex-smoke -b "$BLOCK" size | python3 -c '
 import json, sys

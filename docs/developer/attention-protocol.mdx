@@ -1,0 +1,43 @@
+---
+title: Desktop attention protocol
+description: Read kirX agent, tab and inbox snapshots, publish a desktop heartbeat and bind a permission decision to the exact request the user saw.
+---
+
+A desktop client can show activity from every Kitty process without parsing terminal output. Read the state directory from `KITTYMUX_STATE`, falling back to `$XDG_STATE_HOME/kittymux` or `~/.local/state/kittymux`. Keep it private to the user. Treat titles, paths, messages and commands as untrusted plain text. Never evaluate them.
+
+Watch the directory for file replacements and reopen each snapshot by name. Files are independent, so a pane may disappear between reads. Each document has its own integer `version`. New fields can appear within a version. Removing or renaming a field or changing its meaning requires a new version. Ignore unknown fields. Disable actions on missing, invalid or unsupported data. Times are Unix seconds.
+
+## Live panes and tabs
+
+| File | Version | What to read |
+| --- | --- | --- |
+| `agents.json` | 1 | `t`, `agents`, state totals in `counts` and the unmuted `needs_you` count |
+| `tabs.json` | 1 | `t`, `windows` and the count of tabs needing attention in `needs_you` |
+| `inbox-snapshot.json` | 1 | `updated`, `unread`, `needs_you` and up to 60 `events` |
+
+Each agent row has a `key` of the form `w<PID>.<WINDOW_ID>`, e.g. `w1234.7`. Use both `kitty_pid` and `window_id` to identify a pane. Display `agent`, `title`, `account`, `state` and `since`. Optional details include `question`, `error`, `progress` and `limit_reset`. States are `limited`, `waiting`, `error`, `working`, `done` and `idle`. Only unmuted waiting and limited rows need attention. Publishers refresh `published_at` every 10 seconds while they have rows. Discard rows older than 30 seconds or whose Kitty process has exited.
+
+Each OS window includes `kitty_pid`, `os_window_id`, `focused`, `palette`, `geometry` and `tabs`. A tab has `tab_id`, `active`, `title`, `members`, `state` and `agent_window`. A background pane may supply its state. The tab's `action` targets its active pane. A jump action contains `op` set to `jump`, integer `pid` and decimal string `w`. Only move focus on user action. Tabs have no periodic heartbeat.
+
+## Inbox events
+
+Counts cover the retained store. The snapshot prioritizes unread requests and then lists selected events newest first. Key cards by `id`. Multiple reports can merge under one ID. Read `pid` and `w` for the pane, `t` for the latest report and `status` for unread, read or dismissed. The `kind` is permission, question, limit, done, error or info. The subject is `source` (agent or tool). Reporters appear in `sources`. Private mode can omit the details needed to decide. Offer a jump whenever the full request cannot be shown.
+
+## Hook requests in asks/
+
+A desktop ready to display permission requests creates `asks/` with mode 0700 and touches `asks/.answerer` every three seconds. Stop refreshing and remove the heartbeat when the answerer stops. A missing heartbeat, an age of 10 seconds or more, a future timestamp, unavailable Hyprland focus data or a focused Kitty returns control to the agent's terminal prompt. The hook rechecks while waiting.
+
+With the Claude or Codex permission hook installed, `asks/<key>.json` **version 2** contains `key`, a random 16-hex-digit `id`, `agent`, `tool`, `what`, `cwd`, `at` and `until`. Show the complete request. Withdraw it if the file disappears, changes ID or reaches `until`. The default wait is 45 seconds, configurable with `MUX_ASK_WAIT`.
+
+After an explicit choice, recheck the ID and deadline. Atomically rename a private temporary file in the same directory to `asks/<key>.answer` containing `allow <id>` or `deny <id>`. The hook checks the ID and returns the decision directly to the agent. A stale answer cannot approve a replacement request.
+
+## Answering a visible menu
+
+For an unread Claude or Codex agent permission event with a complete, readable request, build the pin from the displayed event's `prompt_fp` (16 lowercase hex digits) and `prompt_cols` (the positive pane width). If either field is missing, `prompt_changed` or `prompt_jump` is set, or the subject is a tool, offer only a jump. Keep the original pin while the card is open. Hook request IDs and inbox event IDs are invalid here.
+
+```sh
+kittymux answer "$key" allow --prompt-id "$prompt_fp:$prompt_cols"
+kittymux answer "$key" deny  --prompt-id "$prompt_fp:$prompt_cols"
+```
+
+Invoke only the selected action, passing arguments separately. The CLI rereads the pane width and visible request before sending keys. Use `--dry-run` to check without sending. Exit 0 means success, 1 means unavailable or failed, 2 indicates invalid arguments, and 3 means the safety check refused the answer. Exit 4 means delivery is uncertain. Never retry automatically. Ask the user to check the pane.

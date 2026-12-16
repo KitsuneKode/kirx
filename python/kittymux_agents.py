@@ -165,10 +165,25 @@ def command_argv(argv: Iterable[str]) -> tuple[list[str], int]:
     return args, 0
 
 
-def agent_in(cmdline_args: Iterable[str]) -> str | None:
+def agent_in(cmdline_args: Iterable[str], user_vars=None, status=None) -> str | None:
     """The known agent CLI this command line runs, else None. Ordinary agent names match any
     argument's basename (lowercased); the short common ones in _STRICT only where a command goes."""
     args, _shift = command_argv(cmdline_args)
+    if "rex" in args and "attach" in args:
+        i = args.index("rex")
+        if i in (1, 2) and args[i + 1:i + 2] == ["attach"] and os.path.basename(args[i - 1]) in ("kittymux", "kirx"):
+            # A target, label or socket name in the attach argv is never an agent command.
+            import kittymux_psp
+            uv = user_vars or {}
+            rec = status or kittymux_psp.read_var(uv) or {}
+            for value in (rec.get("app"), rec.get("id")):
+                name = str(value or "").lower().split("/", 1)[0]
+                if name in AGENTS:
+                    return name
+            if uv.get("kittymux_rex_session") and uv.get("kittymux_rex_block") == args[-1]:
+                name = str(uv.get("kittymux_rex_agent") or "").lower()
+                return name if name in AGENTS else None
+            return None
     for i, arg in enumerate(args):
         name = os.path.basename(arg).lower()
         if name not in AGENTS:
@@ -229,7 +244,7 @@ def identify(window: dict) -> tuple[str | None, str | None]:
     only reported when no agent runs there."""
     procs = window.get("foreground_processes") or []
     for proc in procs:
-        name = agent_in(proc.get("cmdline") or [])
+        name = agent_in(proc.get("cmdline") or [], window.get("user_vars"))
         if name:
             return name, None
     return None, tool_in(p.get("cmdline") or [] for p in procs)
@@ -534,7 +549,7 @@ def running_label(window: dict) -> str:
     process. Never an inline script, an assignment or anything credential-shaped: the label is drawn in the panel."""
     procs = (window or {}).get("foreground_processes") or []
     for proc in procs:
-        name = agent_in(proc.get("cmdline") or [])
+        name = agent_in(proc.get("cmdline") or [], window.get("user_vars"))
         if name:
             return product_label(name)
     shell = ""

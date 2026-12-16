@@ -29,7 +29,7 @@ kirx doctor                          # says exactly what, if anything, is off
 kirx settings preset rex             # the look in the screenshots: pixel sidebar, the card beside it, split focus
 ```
 
-Needs kitty 0.48 or newer (0.49.1 and 0.49.2 are the tested ones), `jq`, `python3`, `fzf` and `git`. The installer backs up `kitty.conf`, adds a few `include` lines and never overwrites a key of yours. Add `--leader` for a tmux-style prefix on `ctrl+space` (or `--leader=ctrl+a`). Split focus in the `rex` preset needs the `shader-slang` package.
+Needs kitty 0.48 or newer (tested range 0.49.1–0.51.1), `jq`, `python3`, `fzf` and `git`. The installer backs up `kitty.conf`, adds a few `include` lines and never overwrites a key of yours. Add `--leader` for a tmux-style prefix on `ctrl+space` (or `--leader=ctrl+a`). Split focus in the `rex` preset needs the `shader-slang` package.
 
 If `kirx` is "not found", `~/.local/bin` is not on your `PATH`. Already installed from `~/kittymux`? Update in place with `git -C ~/kittymux pull && kirx upgrade` (or re-run `~/kirx/install.sh` — it replaces the old checkout's include lines automatically). `kirx uninstall --yes` removes what the installer added.
 
@@ -54,21 +54,20 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 | A window to look at on Linux | yes, kitty | inside any terminal | inside any terminal | no client yet |
 | Knows which AI agent needs you | yes: state per tab, its question, limits | no | no | agent states, in the macOS app |
 | Command palette | yes | no | no | yes |
-| Sessions survive closing the terminal | no: save and restore instead | yes, server-owned | yes, server-owned | yes, server-owned |
-| Floating panes | no | popups | yes | not in its docs |
-| Remote hosts | no: run ssh or tmux in a tab | yes | yes | remote servers |
+| Sessions survive closing the terminal | yes for Rex-backed workspaces, save and restore for ordinary tabs | yes, server-owned | yes, server-owned | yes, server-owned |
+| Floating panes | yes, in separate OS windows | popups | yes | not in its docs |
+| Remote hosts | attach to a reachable Rex server or use SSH | yes | yes | remote servers |
 | Rendering | kitty's GPU renderer, images, ligatures | your terminal's | your terminal's | its own app |
 | Licence | MIT, open source | ISC, open source | MIT, open source | a beta for testers |
 
 Pick the one that fits. kirX is for people who want kitty's renderer and an agent-aware workspace on Linux today. Keep tmux for remote boxes; kirX passes tmux's keys through when tmux has focus.
 
-## What is not Rex yet
+## Floating panes and persistent workspaces
 
-kirX takes its cues from Rex. What it does not do yet:
+Use `ctrl+alt+shift+equal` to move a pane into its own floating OS window and back. `ctrl+alt+shift+minus` minimizes or restores all floats. Placement depends on the window manager.
 
-- **No server-owned persistence.** kitty owns your processes. Close kitty and they end; a saved or autosaved session brings back the layout and the conversations, not the running programs.
-- **No floating panes.** Panes tile.
-- **No remote hosts.** kirX works on the machine in front of you.
+Ordinary tabs run under kitty. Saving a session restores the layout and can resume conversations after kitty closes. For processes that stay alive, start a workspace on a running local Rex server with `kirx rex workspace --new`. Use `kirx rex detach` to close the view and `kirx rex restore` to reconnect while the server is still running. Persistent launches (`kirx rex mode on`) and startup restore (`kirx settings on rex-autoreattach`) are separate opt-ins.
+
 - **Linux only.** Agent detection reads `/proc`; macOS and Windows are not supported.
 
 The [roadmap](https://kittymux.kitsunekode.in/docs/developer/roadmap) says what is being worked on.
@@ -174,6 +173,8 @@ nothing gets silently swallowed.
 With a Rex server already running, use `kittymux rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
 Use `kittymux rex open work --split` to keep your shell and open the block beside it.
 You can also use a block ID or pass `-S` to select a server. Closing the pane leaves the block running.
+Workspace and restore commands report opened, reused and failed panes. A partial failure exits nonzero. Retry to reuse panes already open.
+
 See the [Rex CLI reference](docs/users/cli-reference.mdx#kittymux-rex).
 
 ## Spawn, pick, reopen, mute

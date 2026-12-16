@@ -84,7 +84,8 @@ class CreateTests(GitCase):
             self.assertEqual(F.resolve_base(m["path"], "HEAD"), self.base)               # all start from the same commit
         status = subprocess.run(["git", "status", "--porcelain"], cwd=self.repo, capture_output=True, text=True).stdout
         self.assertEqual(status.strip(), "")                                               # .worktrees/ is excluded locally, nothing tracked was touched
-        self.assertIn(".worktrees/", open(os.path.join(self.repo, ".git", "info", "exclude")).read().split())
+        with open(os.path.join(self.repo, ".git", "info", "exclude")) as handle:
+            self.assertIn(".worktrees/", handle.read().split())
 
     def test_it_is_all_or_nothing_and_never_reuses_an_existing_path_or_branch(self):
         os.makedirs(os.path.join(self.repo, ".worktrees", "fix-codex"))
@@ -170,6 +171,70 @@ class CompareAndCleanTests(GitCase):
         F.remove(self.repo, made[:1], force=True)
         self.assertFalse(os.path.exists(made[0]["path"]))
         self.assertTrue(os.path.isdir(self.repo))
+
+    def test_clean_refuses_unique_history_until_merged_or_forced(self):
+        items, _ = F.create(self.repo, "fix", self.base, ["claude", "codex"])
+        for it in items:
+            sh(GIT + ["commit", "--allow-empty", "-qm", it["agent"]], it["path"])
+        F.save(self.state, "fix", self.repo, self.base, "task", items)
+        cmd = [sys.executable, os.path.join(ROOT, "bin", "kittymux"), "fanout", "clean", "fix", "--yes"]
+        env = dict(os.environ, KITTYMUX_STATE=self.state)
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unmerged", result.stdout)
+        self.assertIn("fix", F.load(self.state))
+        for it in items:
+            self.assertTrue(os.path.isdir(it["path"]))
+            self.assertIsNotNone(F.resolve_base(self.repo, it["branch"]))
+        sh(GIT + ["merge", "--ff-only", "fix-claude"], self.repo)
+        self.assertTrue(F.remove(self.repo, items[:1])[0].startswith("removed"))
+        subprocess.run(cmd + ["--force"], env=env, check=True, capture_output=True)
+        self.assertFalse(F.load(self.state))
+        for it in items:
+            self.assertFalse(os.path.exists(it["path"]))
+            self.assertIsNone(F.resolve_base(self.repo, it["branch"]))
+
+    def test_switching_the_main_checkout_does_not_change_the_merge_target(self):
+        items, _ = F.create(self.repo, "fix", self.base, ["claude"])
+        sh(GIT + ["commit", "--allow-empty", "-qm", "work"], items[0]["path"])
+        sh(["git", "switch", "-qc", "temporary", "fix-claude"], self.repo)
+        self.assertIn("unmerged", F.remove(self.repo, items)[0])
+        self.assertTrue(os.path.isdir(items[0]["path"]))
+
+    def test_force_never_removes_another_branch_or_worktree(self):
+        items, _ = F.create(self.repo, "fix", self.base, ["claude", "codex"])
+        path = items[0]["path"]
+        sh(["git", "switch", "-qc", "other"], path)
+        for item in (items[0], dict(items[1], path=path), dict(items[1], path=self.repo)):
+            self.assertTrue(F.remove(self.repo, [item], force=True)[0].startswith("kept"))
+        self.assertTrue(os.path.isdir(path))
+        self.assertIsNotNone(F.resolve_base(self.repo, "fix-claude"))
+
+    def test_stale_registration_cannot_remove_a_replacement_directory(self):
+        items, _ = F.create(self.repo, "fix", self.base, ["claude"])
+        path = items[0]["path"]
+        os.rename(path, path + ".saved")
+        os.mkdir(path)
+        with open(os.path.join(path, "unrelated"), "w") as handle:
+            handle.write("keep")
+        self.assertTrue(F.remove(self.repo, items, force=True)[0].startswith("kept"))
+        self.assertTrue(os.path.isfile(os.path.join(path, "unrelated")))
+        self.assertEqual(F.resolve_base(self.repo, "fix-claude"), self.base)
+
+    def test_failure_at_either_deletion_step_keeps_branch_and_reports_error(self):
+        from unittest.mock import patch
+        real = F._git
+        for agent, step in (("claude", "worktree"), ("codex", "branch")):
+            items, _ = F.create(self.repo, "fix", self.base, [agent])
+            def fail(args, cwd):
+                if args[0] == step and args[1] in ("remove", "-d", "-D"):
+                    return 1, "", "deletion failed"
+                return real(args, cwd)
+            with patch.object(F, "_git", side_effect=fail):
+                note = F.remove(self.repo, items)[0]
+            self.assertTrue(note.startswith("kept"), note)
+            self.assertIn("deletion failed", note)
+            self.assertIsNotNone(F.resolve_base(self.repo, items[0]["branch"]))
 
     def test_the_record_is_private_bounded_and_a_corrupt_file_is_empty(self):
         for i in range(60):

@@ -35,6 +35,18 @@ class AccountFromProcessTests(unittest.TestCase):
             self.skipTest("this machine's /proc does not show a child's environment")
         return types.SimpleNamespace(foreground_processes=[{"pid": p.pid, "cmdline": ["sleep", "30"]}])
 
+    def test_account_lookup_is_cached_and_bounded(self):
+        from unittest.mock import patch
+        child = types.SimpleNamespace(foreground_processes=[{"pid": 1}])
+        with patch.object(S, "_RT", types.SimpleNamespace()), patch.object(S, "_env_var", return_value="/srv/.claude_alt") as read:
+            for _ in range(3):
+                self.assertEqual(S._account(child, "claude"), "alt")
+            read.assert_called_once()
+            for pid in range(2, 400):
+                child.foreground_processes[0]["pid"] = pid
+                S._account(child, "claude")
+            self.assertLessEqual(len(S._RT.accounts), 256)
+
     def test_a_pane_started_with_another_config_dir_names_its_account(self):
         child = self.run_with({"CLAUDE_CONFIG_DIR": "/srv/agents/.claude_alt"})
         self.assertEqual(S._account(child, "claude"), "alt")

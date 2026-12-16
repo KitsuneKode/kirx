@@ -25,6 +25,7 @@ VAR_SESSION = "kittymux_rex_session"
 VAR_WINDOW = "kittymux_rex_window"
 VAR_BLOCK = "kittymux_rex_block"
 VAR_SERVER = "kittymux_rex_server"
+VAR_AGENT = "kittymux_rex_agent"
 
 INSTALL_URL = "https://www.superlogical.com/rex/docs/installation"
 SHELL_FLAVOR = "com.superlogical.terminal.shell"
@@ -689,9 +690,11 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
                          window_id: str, block_id: str, *,
                          location: str = "tab", tab_title: str = "Rex",
                          pane_title: str = "Rex", anchor_kitty_id: int | None = None,
-                         bias: int = 50) -> int | None:
+                         bias: int = 50, agent: str = "") -> int | None:
     """Launch one kitty tab/split/float attached to a Rex terminal block with Rex metadata user_vars."""
     cmd = ["launch"]
+    if agent:
+        cmd += ["--var", f"{VAR_AGENT}={agent}"]
     if location == "tab":
         cmd += ["--type=tab", f"--tab-title={tab_title}"]
     elif location == "float":
@@ -715,7 +718,7 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
     return int(out)
 
 
-def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict) -> dict:
+def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict, *, agent: str = "") -> dict:
     """Materialize a Rex session's full window/split layout inside kitty (idempotent for already-attached blocks)."""
     ls_data = _kitty_ls(sock)
     existing = kitty_rex_map(ls_data)
@@ -723,6 +726,7 @@ def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict) -
     block_to_kitty = dict(existing)
     opened: list[int] = []
     reused: list[int] = []
+    failed: list[str] = []
     focus_kitty_id: int | None = None
 
     for wp in plan.windows:
@@ -740,9 +744,10 @@ def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict) -
                 kid = launch_attached_pane(
                     sock, bin_path, server, plan.session_id, wp.window_id, pane.block_id,
                     location=loc, tab_title=wp.label, pane_title=pane.label,
-                    anchor_kitty_id=anchor_kid, bias=pane.bias,
+                    anchor_kitty_id=anchor_kid, bias=pane.bias, agent=agent,
                 )
                 if kid is None:
+                    failed.append(pane.block_id)
                     continue
                 opened.append(kid)
             block_to_kitty[pane.block_id] = kid
@@ -763,6 +768,7 @@ def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict) -
         "label": plan.label,
         "opened": opened,
         "reused": reused,
+        "failed": failed,
         "focused": focus_kitty_id,
     }
 
@@ -867,7 +873,7 @@ def restore_workspaces(sock: str, bin_path: str, server: str | None = None, *,
     """Reattach live Rex workspaces into `sock` (idempotent; skips already-attached blocks; serialized per Kitty socket)."""
     srv = server or RA.default_socket()
     if not server and not is_local_rex_ready(srv):
-        return {"restored": [], "opened": 0, "reused": 0, "sessions": 0}
+        return {"restored": [], "opened": 0, "reused": 0, "failed": 0, "sessions": 0, "skipped": "server unavailable"}
     sdir = Path(state_dir or kittymux_layout.state_dir())
     sdir.mkdir(parents=True, exist_ok=True)
     lock_path = sdir / f"rex-restore-{hashlib.sha1(sock.encode()).hexdigest()[:12]}.lock"
@@ -876,7 +882,7 @@ def restore_workspaces(sock: str, bin_path: str, server: str | None = None, *,
         try:
             fcntl.flock(lfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            return {"restored": [], "opened": 0, "reused": 0, "sessions": 0}
+            return {"restored": [], "opened": 0, "reused": 0, "failed": 0, "sessions": 0, "skipped": "restore already running"}
         ctrl, srv = connect_client(srv)
         views: list[dict] = []
         try:
@@ -902,6 +908,7 @@ def restore_workspaces(sock: str, bin_path: str, server: str | None = None, *,
             "restored": restored,
             "opened": opened_total,
             "reused": reused_total,
+            "failed": sum(len(r["failed"]) for r in restored),
             "sessions": len(views),
         }
     finally:

@@ -18,17 +18,27 @@
 #   - the request can't be shown whole: a command over 240 characters or on
 #     more than one line, or a tool that isn't a command or a file edit
 #     (Panacea's rule: never approve what you couldn't read)
+#   - no fresh desktop heartbeat, or focus cannot be established
 #   - this pane's kitty is the focused window: you're looking at the prompt
 #   - nothing answers within MUX_ASK_WAIT seconds (45)
 # Any error ends the same way. The agent's hook timeout must exceed the wait
 # (kittymux hooks --install writes 60).
 set -u
+umask 077
 agent="${1:-agent}"
 dir="${KITTYMUX_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/kittymux}/asks"
 wait_s="${MUX_ASK_WAIT:-45}"
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 
 case "${KITTY_WINDOW_ID:-}:${KITTY_PID:-}" in *[!0-9:]*|:*|*:) exit 0 ;; esac   # both set, both numbers (they name a file)
+answerer_alive() {
+    local stamp age
+    [ -f "$dir/.answerer" ] && [ ! -L "$dir/.answerer" ] || return 1
+    stamp="$(stat -c %Y -- "$dir/.answerer" 2>/dev/null)" || return 1
+    age=$(( $(date +%s) - stamp ))
+    (( age >= 0 && age < 10 ))
+}
+answerer_alive || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 payload="$(timeout 1 head -c 2000000 2>/dev/null)" || exit 0
 [ -n "$payload" ] || exit 0
@@ -51,10 +61,11 @@ esac
 
 # Looking at it already: the focused window is this pane's kitty (Hyprland only; a read-only query, focus never moves).
 looking() {
-    command -v hyprctl >/dev/null 2>&1 || return 1
+    command -v hyprctl >/dev/null 2>&1 || return 0
     local fpid
     fpid="$(timeout 1 hyprctl -j activewindow 2>/dev/null | jq -r '.pid // 0' 2>/dev/null)"
-    [ "${fpid:-0}" = "$KITTY_PID" ]
+    [[ "$fpid" =~ ^[1-9][0-9]*$ ]] || return 0
+    [ "$fpid" = "$KITTY_PID" ]
 }
 looking && exit 0
 
@@ -79,7 +90,10 @@ deadline=$(( now + wait_s ))
 ticks=0
 while [ "$(date +%s)" -lt "$deadline" ]; do
     ticks=$(( ticks + 1 ))
-    if [ $(( ticks % 5 )) -eq 0 ] && looking; then exit 0; fi   # you came back to it: the agent shows its own prompt
+    if (( ticks % 5 == 0 )); then
+        answerer_alive || exit 0
+        looking && exit 0
+    fi
     if [ -s "$ans" ]; then
         reply="$(head -c 64 "$ans")"
         choice=""

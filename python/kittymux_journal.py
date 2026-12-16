@@ -116,7 +116,7 @@ def _lock(state_dir: str, wait: float):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return fd
         except BlockingIOError:
-            if time.monotonic() >= deadline:
+            if wait <= 0 or time.monotonic() >= deadline:
                 os.close(fd)
                 return None
             time.sleep(0.01)
@@ -131,7 +131,7 @@ def _write(state_dir: str, records: dict) -> None:
     os.replace(tmp, path)
 
 
-def flush(state_dir: str, mine: dict, now: float, wait: float = 0.25) -> bool:
+def flush(state_dir: str, mine: dict, now: float, wait: float = 0.0) -> bool:
     """Merge `mine` into the shared file (a record from another process wins when it is newer; pin/settle flags win by their own timestamp), prune, write atomically 0600.
     Never raises, never waits longer than `wait`."""
     try:

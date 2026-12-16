@@ -2022,8 +2022,8 @@ def _spawn_in_rex(sock: str, agent: str, exe: str, where: str, cwd: str | None, 
                 else:
                     sid, view = kittymux_rexclient.resolve_or_create_session(
                         ctrl, create=True, cwd=use_cwd, command=[exe], theme=theme, interactive=True)
-                    res = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)
-                    return bool(res["opened"] or res["reused"])
+                    res = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view, agent=agent)
+                    return bool(res["opened"] or res["reused"]) and not res["failed"]
             if where == "tab":
                 nwid, nbid = kittymux_rexclient.create_window(
                     ctrl, sid, label=agent, cwd=use_cwd, command=[exe], theme=theme, interactive=True)
@@ -2040,7 +2040,7 @@ def _spawn_in_rex(sock: str, agent: str, exe: str, where: str, cwd: str | None, 
             ctrl.ws.close(graceful=True)
         kid = kittymux_rexclient.launch_attached_pane(
             sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
-            location=loc, tab_title=agent, pane_title=agent, anchor_kitty_id=anchor)
+            location=loc, tab_title=agent, pane_title=agent, anchor_kitty_id=anchor, agent=agent)
         if kid is None:
             kittymux_rexclient.best_effort_close_block(srv, sid, nbid, sock=sock)
             return False
@@ -2431,13 +2431,14 @@ def fanout(argv: list[str]) -> int:
         if not opts.get("yes"):
             print(c("2", "dry run — nothing is removed (add --yes)"))
             for it_ in rec["agents"]:
-                print(f"  would remove worktree {it_['path']} and branch {it_['branch']}" + ("" if opts.get("force") else "   (kept if it has uncommitted changes)"))
+                print(f"  would remove worktree {it_['path']} and branch {it_['branch']}" + ("" if opts.get("force") else "   (kept if dirty or unmerged)"))
             return 0
-        notes = kittymux_fanout.remove(rec["repo"], rec["agents"], force=bool(opts.get("force")))
+        notes = kittymux_fanout.remove(rec["repo"], rec["agents"], force=bool(opts.get("force")), name=pos[1])
         for n in notes:
             print(f"  {n}")
-        if not any(n.startswith("kept") for n in notes):
-            kittymux_fanout.forget(sdir, pos[1])
+        if any(n.startswith("kept") for n in notes):
+            return 1
+        kittymux_fanout.forget(sdir, pos[1])
         return 0
     if len(pos) != 2:
         print(usage, file=sys.stderr)
@@ -2480,7 +2481,7 @@ def fanout(argv: list[str]) -> int:
     sock = _focused_socket()
     if not sock:
         return _no_socket("fanout")
-    items, err = kittymux_fanout.create(repo, name, base, agents)
+    items, err = kittymux_fanout.create(repo, name, base, agents, base_ref=opts.get("base") or "HEAD")
     if err:
         print(f"{BAD} kittymux fanout: {err}", file=sys.stderr)
         return 1
@@ -4346,11 +4347,13 @@ def rex_cmd(argv: list[str]) -> int:
             return 1
         if want_json:
             print(json.dumps(res))
+        elif res.get("skipped"):
+            print(f"kittymux rex restore: {res['skipped']}", file=sys.stderr)
         elif res["sessions"] == 0:
             print("no live Rex sessions to restore")
         else:
-            print(f"restored {res['sessions']} workspace(s): opened {res['opened']}, reused {res['reused']}")
-        return 0
+            print(f"{res['sessions']} workspace(s): opened {res['opened']}, reused {res['reused']}, failed {res['failed']}")
+        return int(bool(res["failed"] or res.get("skipped")))
 
     if sub == "detach":
         if len(argv) > 1:
@@ -4404,6 +4407,7 @@ def rex_cmd(argv: list[str]) -> int:
         ctx = _rex_pane_ctx(sock)
         server = server or ctx["server"] or None
         sid = sid or ctx["session_id"]
+        agent = kittymux_agents.agent_in(cmd_argv[:1]) or ""
         theme = kittymux_rexclient.active_theme_args(kittymux_layout.state_dir()) or None
         try:
             ctrl, srv = kittymux_rexclient.connect_client(server)
@@ -4416,7 +4420,10 @@ def rex_cmd(argv: list[str]) -> int:
                     else:
                         sid, view = kittymux_rexclient.resolve_or_create_session(
                             ctrl, create=True, label=label, cwd=use_cwd, command=cmd_argv, theme=theme, interactive=True)
-                        res = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)
+                        res = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view, agent=agent)
+                        if res["failed"]:
+                            print(f"kittymux rex run: {len(res['failed'])} pane launch(es) failed", file=sys.stderr)
+                            return 1
                         print(res["opened"][0] if res["opened"] else sid)
                         return 0
                 title = label or os.path.basename(cmd_argv[0]) or "Rex"
@@ -4436,7 +4443,7 @@ def rex_cmd(argv: list[str]) -> int:
                 ctrl.ws.close(graceful=True)
             kid = kittymux_rexclient.launch_attached_pane(
                 sock, os.path.realpath(__file__), srv, sid, nwid, nbid,
-                location=loc, tab_title=title, pane_title=title, anchor_kitty_id=anchor)
+                location=loc, tab_title=title, pane_title=title, anchor_kitty_id=anchor, agent=agent)
             if kid is None:
                 kittymux_rexclient.best_effort_close_block(srv, sid, nbid, sock=sock)
                 return 1
@@ -4484,8 +4491,8 @@ def rex_cmd(argv: list[str]) -> int:
         if want_json:
             print(json.dumps(res))
         else:
-            print(f"workspace {res['label']} ({res['session_id']}): opened {len(res['opened'])}, reused {len(res['reused'])}")
-        return 0
+            print(f"workspace {res['label']} ({res['session_id']}): opened {len(res['opened'])}, reused {len(res['reused'])}, failed {len(res['failed'])}")
+        return int(bool(res["failed"]))
 
     if sub in ("new-tab", "split", "close", "undo-close", "rename", "zoom", "sync-theme"):
         sock = _own_kitty_socket()
@@ -4531,7 +4538,10 @@ def rex_cmd(argv: list[str]) -> int:
                     rsid = str(res.get("session_id") or "")
                     if rsid and sock:
                         view = ctrl.call("session.attach", {"session_id": rsid})["view"]
-                        kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)
+                        opened = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)
+                        if opened["failed"]:
+                            print(f"kittymux rex undo-close: {len(opened['failed'])} pane launch(es) failed", file=sys.stderr)
+                            return 1
                     print(f"reopened {res.get('block_id') or res.get('window_id') or rsid}")
                     return 0
                 if not sid:

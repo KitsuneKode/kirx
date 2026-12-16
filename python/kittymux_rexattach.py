@@ -18,6 +18,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+import kittymux_psp as psp
+
 CONTROL = "rex.control.v1"
 TERMINAL = "rex.data.terminal.v1"
 TERMINAL_CREATOR = "com.superlogical.terminal"
@@ -379,6 +381,7 @@ class RexControl:
     def __init__(self, endpoint, reconnect_token=None):
         self.ws = WebSocket.open(endpoint, "/api/control", CONTROL)
         self.request_id = 0
+        self.on_event = None
         hello = {"type": "hello", "api_revision": 30, "api_min_revision": 30,
                  "client": {"kind": "cli", "name": "kirx"}}
         if reconnect_token:
@@ -415,6 +418,8 @@ class RexControl:
         deadline = time.monotonic() + HANDSHAKE_TIMEOUT
         while True:
             reply = self.receive(deadline)
+            if self.on_event and reply.get("type") == "event":
+                self.on_event(reply)
             if reply.get("type") == "response" and reply.get("id") == request_id:
                 if reply.get("error"):
                     raise ProtocolError(f"Rex declined {method}")
@@ -423,10 +428,17 @@ class RexControl:
                     raise ProtocolError(f"invalid Rex result for {method}")
                 return result
 
-    def drain(self):
-        self.ws.read()
-        while self.ws.message() is not None:
-            pass
+    def drain(self, *, readable=True):
+        if readable:
+            self.ws.read()
+        while (message := self.ws.message()) is not None:
+            if self.on_event and message[0] == 1:
+                try:
+                    event = json.loads(message[1])
+                except (ValueError, RecursionError):
+                    continue
+                if isinstance(event, dict):
+                    self.on_event(event)
 
 
 def match_id(item, key, query):
@@ -521,6 +533,52 @@ class Attachment:
         self.resized = True
         self.input = TerminalInput()
         self.painted = False
+        self.status = psp.Records()
+        self.boundary = psp.Boundary()
+        self.status_pending = False
+
+    def _record_status(self, record):
+        if not isinstance(record, dict) or record.get("state") not in psp.STATES or not isinstance(record.get("id", ""), str):
+            return
+        clean = {k: record[k][:limit] for k, limit in (("id", 128), ("app", 32), ("kind", 32), ("title", 192), ("msg", 2048))
+                 if isinstance(record.get(k), str) and record[k].isprintable()}
+        self.status.apply(dict(clean, state=record["state"]), time.monotonic())
+
+    def publish_status(self):
+        # Never splice an OSC into a split UTF-8 character or escape sequence.
+        if self.boundary.feed(b""):
+            self.status_pending = False
+            self.write(psp.user_var(self.status.summary()))
+        else:
+            self.status_pending = True
+
+    def status_event(self, event):
+        """Follow only this attachment's block on the existing control connection."""
+        if event.get("type") == "event":
+            event = event.get("payload")
+        if not isinstance(event, dict) or event.get("type") != "session_event":
+            return
+        data = event.get("payload")
+        if not isinstance(data, dict) or data.get("session_id") != self.target["session_id"]:
+            return
+        inner = data.get("event")
+        if not isinstance(inner, dict) or inner.get("type") != "block_event":
+            return
+        block = inner.get("payload")
+        if not isinstance(block, dict) or block.get("creator_name") != TERMINAL_CREATOR or block.get("block_id") != self.target["block_id"]:
+            return
+        payload = block.get("payload")
+        if not isinstance(payload, dict):
+            return
+        if block.get("name") == "program_status_changed":
+            self._record_status(payload.get("record"))
+        elif block.get("name") == "program_status_removed" and isinstance(payload.get("ids"), list):
+            for key in payload["ids"]:
+                if isinstance(key, str):
+                    self.status.by_id.pop(key, None)
+        else:
+            return
+        self.publish_status()
 
     def connect_control(self, query=None):
         self.control = RexControl(self.endpoint, self.control_token)
@@ -535,6 +593,16 @@ class Attachment:
                                                    "block_ids": [self.target["block_id"]], "mode": "request"})
             self.size = None
             self.resize()
+            self.status = psp.Records()
+            try:
+                records = self.terminal("program_status").get("records")
+            except ProtocolError:
+                records = None  # older servers may decline this optional method
+            if isinstance(records, list):
+                for record in records:
+                    self._record_status(record)
+            self.control.on_event = self.status_event
+            self.publish_status()
         except BaseException:
             self.drop_control()
             raise
@@ -553,12 +621,15 @@ class Attachment:
             self.size = size
 
     def write(self, data):
+        clean = self.boundary.feed(data)
         view = memoryview(data)
         try:
             while view:
                 view = view[os.write(self.stdout, view):]
         except OSError as err:
             raise Detach() from err
+        if clean and self.status_pending:
+            self.publish_status()
 
     def fresh_stream(self):
         result = self.control.call("data.connect", {**self.target, "data_ref_id": "terminal",
@@ -651,6 +722,8 @@ class Attachment:
             raise Detach()
 
     def wait_for_key(self, notice):
+        self.status = psp.Records()
+        self.publish_status()
         self.write(b"\x1b[0m\x1b[?25h\r\n" + notice.encode("ascii") + b" Press any key to close.\r\n")
         os.read(self.stdin, 1)
 
@@ -676,8 +749,8 @@ class Attachment:
                 continue
 
             try:
-                if control in ready:
-                    self.control.drain()
+                # A response and the next status event may share one socket read.
+                self.control.drain(readable=control in ready)
                 if self.resized:
                     self.resize()
                 stdin = os.read(self.stdin, 4096) if self.stdin in ready else b""
@@ -697,6 +770,8 @@ class Attachment:
         self.drop_data(graceful=True)
         self.drop_control(graceful=True)
         if self.painted:
+            self.status = psp.Records()
+            self.publish_status()
             self.write(b"\x1b[?1049l\x1b[!p\x1b[?1000;1002;1003;1004;1006;2004l\x1b[=0u\x1b[0m\x1b[?25h")
 
 

@@ -63,6 +63,15 @@ class QueuedLoop:
 
 
 class SidebarTests(unittest.TestCase):
+    def test_log_uses_runtime_state_override(self):
+        with tempfile.TemporaryDirectory() as before, tempfile.TemporaryDirectory() as after:
+            with patch.dict(os.environ, KITTYMUX_STATE=before):
+                mod = load_sidebar()
+            with patch.dict(os.environ, KITTYMUX_STATE=after):
+                mod._append_log("test")
+            self.assertFalse(list(Path(before).iterdir()))
+            self.assertEqual((Path(after) / "sidebar-kit-err.log").read_text(), "test")
+
     def test_usage_bridge_is_loaded_while_the_runner_source_path_is_available(self):
         mod = load_sidebar()
         self.assertTrue(callable(mod.kittymux_usagebridge.shared))
@@ -1363,7 +1372,7 @@ class ExitDecodeTests(unittest.TestCase):
         handler = Mock()
         with patch.object(self.m, "Loop", return_value=types.SimpleNamespace(loop=lambda h: loop_fn(me, h))), \
                 patch.object(self.m, "Sidebar", return_value=handler), \
-                patch.object(self.m, "_STATE_DIR", Path(tmp)), patch.object(self.m, "_ERR_LOG", Path(tmp) / "sidebar-kit-err.log"):
+                patch.object(self.m, "_STATE_DIR", Path(tmp)):
             out = self.m.main([])
         handler.finalize.assert_called_once()
         return out

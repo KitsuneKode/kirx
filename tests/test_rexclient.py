@@ -329,6 +329,99 @@ class LoopbackRexControlTests(unittest.TestCase):
 
 
 class PowerUxTests(unittest.TestCase):
+    def test_partial_and_total_launch_failures_reach_workspace_restore_and_cli(self):
+        from test_kittymux_cli import load
+        import io
+        cli = load()
+        view = json.loads((Path(__file__).parent / "fixtures/rex-session-view.json").read_text())
+        blocks = view["windows"][0]["layers"][0]["blocks"]
+        for first in (None, 42):
+            ctrl = mock.Mock()
+            ctrl.call.side_effect = [{"sessions": [{"session_id": view["session_id"]}]}, {"view": view}]
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(RC, "connect_client", return_value=(ctrl, "fake")), \
+                 mock.patch.object(RC, "_kitty_ls", return_value=[]), mock.patch.object(RC, "_kitty_rc"), \
+                 mock.patch.object(RC, "launch_attached_pane", side_effect=[first, None]):
+                result = RC.restore_workspaces("fake", "fake", "fake", state_dir=d)
+            failed = [b["block_id"] for b in blocks[int(bool(first)):]]
+            self.assertEqual(result["restored"][0]["failed"], failed)
+            self.assertEqual(result["failed"], len(failed))
+            self.assertEqual(result["opened"], int(bool(first)))
+            with mock.patch.object(cli, "_own_kitty_socket", return_value="fake"), \
+                 mock.patch.object(RC, "restore_workspaces", return_value=result), \
+                 mock.patch.object(RC, "connect_client", return_value=(ctrl, "fake")), \
+                 mock.patch.object(RC, "resolve_or_create_session", return_value=("s", view)), \
+                 mock.patch.object(RC, "open_workspace_in_kitty", return_value=result["restored"][0]), \
+                 mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+                for cmd in ("restore", "workspace"):
+                    self.assertEqual(cli.rex_cmd([cmd, "--json"]), 1)
+                    self.assertTrue(json.loads(out.getvalue())["failed"])
+                    out.seek(0)
+                    out.truncate()
+
+    def test_reattach_retries_spawn_and_child_failure_with_a_cap(self):
+        import types
+        import kittymux_scan as scan
+        boss = types.SimpleNamespace(listening_on="unix:/fake", all_windows=[])
+        fdt = types.SimpleNamespace(get_boss=lambda: boss)
+        rt = types.SimpleNamespace()
+        with mock.patch.dict(sys.modules, {"kitty.fast_data_types": fdt}), mock.patch.object(scan, "_RT", rt), \
+             mock.patch.object(RC.kittymux_switches, "enabled", return_value=True), \
+             mock.patch.object(RC, "is_local_rex_ready", return_value=True), mock.patch.object(scan, "_debug"), \
+             mock.patch.object(scan.time, "monotonic") as now, \
+             mock.patch.object(scan.subprocess, "Popen", side_effect=[OSError(), mock.Mock(poll=lambda: 1), OSError()]) as spawn:
+            for tick in range(10):
+                now.return_value = tick * 30
+                scan._maybe_autoreattach_rex()
+                scan._maybe_autoreattach_rex()
+                self.assertFalse(vars(rt).get("rex_autoreattached"))
+            self.assertEqual(spawn.call_count, 3)
+
+    def test_status_event_buffered_after_a_reply_does_not_wait_for_more_input(self):
+        ctrl = RA.RexControl.__new__(RA.RexControl)
+        ctrl.ws = mock.Mock()
+        ctrl.on_event = mock.Mock()
+        event = {"type": "event", "payload": {}}
+        ctrl.ws.message.side_effect = [(1, json.dumps(event).encode()), None]
+        ctrl.drain(readable=False)
+        ctrl.ws.read.assert_not_called()
+        ctrl.on_event.assert_called_once_with(event)
+
+    def test_attached_program_status_reaches_scanner_and_clears(self):
+        import types
+        import kittymux_scan as scan
+        import kittymux_psp as psp
+        import kittymux_agents as agents
+        event = json.loads((Path(__file__).parent / "fixtures/rex-events.jsonl").read_text().splitlines()[1])
+        payload = event["payload"]["event"]["payload"]
+        payload["payload"]["record"]["app"] = "codex"
+        attachment = RA.Attachment(None, 0, 1)
+        attachment.target = {"session_id": event["payload"]["session_id"], "block_id": payload["block_id"]}
+        uv = {RC.VAR_BLOCK: payload["block_id"], RC.VAR_SESSION: event["payload"]["session_id"]}
+        window = types.SimpleNamespace(id=79, user_vars=uv, child=types.SimpleNamespace(child_fd=5), title="Rex", as_text=lambda: "")
+        argv = ["python3", "/bin/kirx", "rex", "attach", "--", payload["block_id"]]
+        with mock.patch.object(attachment, "write") as write:
+            attachment.status_event(dict(event, payload=dict(event["payload"], session_id="other")))
+            write.assert_not_called()
+            attachment.status_event(event)
+            value = write.call_args.args[0].split(b"=", 2)[2].rstrip(b"\x07")
+            uv[psp.VAR] = base64.b64decode(value).decode()
+            payload.update(name="program_status_removed", payload={"ids": [""]})
+            attachment.status_event(event)
+            write.assert_called_with(psp.user_var(None))
+        with mock.patch.object(os, "tcgetpgrp", return_value=123), \
+             mock.patch("builtins.open", mock.mock_open(read_data="\0".join(argv).encode())), \
+             mock.patch.object(scan, "_RT", types.SimpleNamespace(book={}, verdicts={})), \
+             mock.patch.object(scan, "_panes", return_value={}), mock.patch.object(scan, "_journal_note"), \
+             mock.patch.object(scan, "_record"), mock.patch.object(scan, "_announce"):
+            self.assertEqual(agents.identify({"foreground_processes": [{"cmdline": argv}], "user_vars": uv})[0], "codex")
+            scan.scan_window(window, 100)
+            self.assertEqual(scan._RT.verdicts["79"]["state"], "waiting")
+            uv.pop(psp.VAR)
+            self.assertIsNone(scan.agent_of(window))
+            uv[RC.VAR_AGENT] = "claude"
+            self.assertEqual(scan.agent_of(window), "claude")
+            self.assertIsNone(agents.agent_in(["sh"], uv))
+
     def test_parse_pwd_handles_file_url_and_plain_path(self):
         self.assertEqual(RC.parse_pwd("file://host/home/demo/my%20repo"), "/home/demo/my repo")
         self.assertEqual(RC.parse_pwd("/srv/work"), "/srv/work")
@@ -475,10 +568,13 @@ class PowerUxTests(unittest.TestCase):
                 KS.scan_all()
                 popen.assert_not_called()
                 self.assertFalse(rt.get("rex_autoreattached"))
-                # Rex comes up before next scan_all() tick: spawns once and latches
+                # Launch is in flight until the child exits successfully.
+                popen.return_value.poll.return_value = 0
                 ready[0] = True
                 KS.scan_all()
                 popen.assert_called_once()
+                self.assertFalse(rt.get("rex_autoreattached"))
+                KS.scan_all()
                 self.assertTrue(rt.get("rex_autoreattached"))
                 # Subsequent scan_all() ticks are no-ops
                 KS.scan_all()

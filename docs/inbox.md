@@ -149,7 +149,7 @@ With the `PermissionRequest` hook installed (opt-in: `kittymux hooks --install -
 
 To answer, write `allow <id>` or `deny <id>` to `asks/<key>.answer` atomically (a temp file in `asks/`, then rename), with the `id` of the request you showed; do not offer a request past its `until` (a hook killed hard leaves its file behind). A bare `allow`, an answer for another id, or one that arrives after the request file is gone is ignored, so a late click can never approve the next request on the same pane. The request file disappears when it is answered, withdrawn or out of time.
 
-It stays out of the way (the agent shows its own prompt) outside kitty, without `jq`, on Hyprland when the pane's kitty is the focused window (checked again while it waits; other compositors have no such check), and when the request cannot be read whole: a command over 240 characters or with a control character, a file path with one, or a tool that is neither a command nor a file edit. The wait is `MUX_ASK_WAIT` seconds (45).
+It stays out of the way (the agent shows its own prompt) outside kitty, without `jq`, without a fresh desktop heartbeat (touch `asks/.answerer` every 3 seconds, expires at 10 seconds), when Hyprland cannot establish focus or this kitty has focus (checked again while waiting), and when the request cannot be read whole: a command over 240 characters or with a control character, a file path with one, or a tool that is neither a command nor a file edit. The wait is `MUX_ASK_WAIT` seconds (45).
 
 ## Notification hints
 

@@ -2139,6 +2139,18 @@ class ClosedEventsTests(unittest.TestCase):
 
 
 class AgentsFileTests(ScanBase):
+    def test_tab_and_agent_snapshots_share_one_spec_per_window(self):
+        w = FakeWindow(19, "claude", WORKING)
+        self.add(w)
+        tab = mock.MagicMock(id=1, name="test", active_window=w)
+        tab.__iter__.return_value = iter([w])
+        self.k.boss.os_window_map = {1: types.SimpleNamespace(tabs=[tab])}
+        KS._RT.verdicts["19"] = {"agent": "claude", "state": "working"}
+        with mock.patch.object(KS, "_agent_spec", wraps=KS._agent_spec) as spec, mock.patch("kittymux_tabsnap.publish") as publish:
+            KS._publish_agents(self.k.boss)
+            spec.assert_called_once_with(w)
+            self.assertEqual(publish.call_args.args[2][0]["tabs"][0]["windows"][0]["agent"], "claude")
+
     """The scanner publishes the same states the resolver decided, and does not rewrite the file when they hold."""
 
     def test_working_waiting_done_and_error_each_rewrite_the_file(self):

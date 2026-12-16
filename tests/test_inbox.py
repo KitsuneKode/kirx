@@ -231,6 +231,50 @@ class SettleTests(unittest.TestCase):
 
 
 class StoreTests(unittest.TestCase):
+    def test_scanner_contention_never_sleeps_and_retries_in_order(self):
+        import fcntl
+        import types
+        import kittymux_agentsnap as agents
+        import kittymux_journal as journal
+        import kittymux_scan as scan
+        from contextlib import ExitStack
+        window = types.SimpleNamespace(id=7, title="task")
+        with mock.patch.object(scan, "_RT", types.SimpleNamespace()), mock.patch.object(scan, "state_dir", return_value=self.d), \
+             mock.patch.object(scan, "_private", return_value=False), mock.patch.object(scan, "_notify") as notify:
+            with ExitStack() as stack:
+                for name in ("agents", "inbox", "agent-sessions"):
+                    lock = stack.enter_context(open(os.path.join(self.d, name + ".lock"), "w"))
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                original = fcntl.flock
+                def checked(fd, flags):
+                    if flags & fcntl.LOCK_EX and not flags & fcntl.LOCK_NB:
+                        raise RuntimeError("blocking lock")
+                    original(fd, flags)
+                with mock.patch.object(fcntl, "flock", side_effect=checked) as locks, mock.patch("time.sleep") as sleep:
+                    start = time.monotonic()
+                    self.assertFalse(agents.publish(self.d, 123, [], 1))
+                    self.assertFalse(journal.flush(self.d, {}, 1))
+                    self.assertIsNone(I.add(self.d, ev(), wait=False))
+                    self.assertIn("deferred", scan._announce(window, "permission", "claude", "screen", "edit?"))
+                    scan._settle_prompts("7", "finished")
+                    self.assertLess(time.monotonic() - start, 0.2)
+                    sleep.assert_not_called()
+                    self.assertTrue(all(args[1] & fcntl.LOCK_NB for args, _ in locks.call_args_list if args[1] & fcntl.LOCK_EX))
+                    notify.assert_not_called()
+            scan._drain_inbox()
+            self.assertEqual([e["status"] for e in I.load(self.d)], ["read"])
+            self.assertTrue(agents.publish(self.d, 123, [], 1))
+            self.assertTrue(journal.flush(self.d, {}, 1))
+
+    def test_add_only_folds_once_even_on_merge(self):
+        first = ev()
+        I.add(self.d, first)
+        with mock.patch.object(I, "fold", wraps=I.fold) as fold:
+            new, canonical = I.add(self.d, ev())
+            self.assertFalse(new)
+            self.assertEqual(canonical["id"], first["id"])
+            self.assertEqual(fold.call_count, 1)
+
     def test_compaction_preserves_delayed_event_ids_and_snapshot_time_order(self):
         with mock.patch.object(I, 'STORE_MAX_BYTES', 1):
             reports = [ev('error', t=t) for t in (100, 200, 110)]

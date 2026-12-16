@@ -1,6 +1,6 @@
 ---
 title: Coming from tmux, zellij or Rex
-description: "What maps to what when you move to kirX: prefix keys and chords, sessions, windows and panes, detach and attach, copy mode, and what does not persist yet."
+description: "Map tmux, zellij and Rex shortcuts to kirX, float a pane, and learn which processes survive closing the terminal."
 ---
 
 kirX (formerly kittymux) is a multiplexer that lives inside [kitty](https://sw.kovidgoyal.net/kitty/) instead of between you and it. kitty draws the panes; kirX adds the agent-aware sidebar, the command palette, sessions with names and the keys that move things around. This page maps what your hands already know to where it lives now, and says plainly what does not carry over.
@@ -13,13 +13,13 @@ kirX (formerly kittymux) is a multiplexer that lives inside [kitty](https://sw.k
 
 tmux, zellij and Rex each run a server that owns your shells. Close the terminal and the shells keep running; attach again and they are still there.
 
-kirX has no server. kitty owns the shells, so they live as long as that kitty does. What kirX gives you instead:
+kirX runs inside kitty (tested range 0.49.1–0.51.1). By default kitty owns the shells. Ordinary sessions support three ways to return to your work.
 
 - **Parking.** Switching sessions hides the old one; its tabs and processes keep running in the same kitty.
 - **Saving.** A saved session brings back its tabs, splits, folders and each agent's conversation (the agent asks before it resumes). The processes themselves start fresh.
 - **Autosave.** Each kitty is checkpointed when its windows change, so a crash costs you minutes, not a layout.
 
-If you need shells that outlive the terminal, keep tmux inside a kirX tab for that work. kirX passes tmux's own keys through while tmux has focus.
+For live processes that outlast kitty, run `kirx rex workspace --new` with a local Rex server running. Rex owns those processes until they exit or its server stops. `kirx rex mode on` opts into persistent launches. It leaves existing ordinary tabs alone. To reconnect at startup, enable `kirx settings on rex-autoreattach`.
 
 ## Prefix keys and chords
 
@@ -68,7 +68,7 @@ zellij's modes become chords: there is no pane mode or tab mode to enter and lea
 | Session manager                   | `ctrl+shift+space`, or the Sessions group in the command palette      |
 | Scroll and search mode            | `ctrl+shift+h`, the scrollback in a pager where `/` searches           |
 | Layouts in KDL                    | session templates: `kirx sessions new api --template duo`             |
-| Floating panes                    | none yet                                                             |
+| Floating panes                    | `ctrl+alt+shift+equal` toggles a float, `ctrl+alt+shift+minus` minimizes or restores all                                                             |
 | Session resurrection              | `kirx sessions restore`, autosave, and resume prompts for agents       |
 
 ## From Rex
@@ -81,24 +81,24 @@ Rex is the terminal kirX takes its cues from. On Linux, Rex ships the server onl
 | Sessions with generated names       | `kirx sessions start`, or New session in the palette: `quiet-harbor`, `amber-ridge`   |
 | Agent status in tab headers         | the sidebar, the pane title bars, the deck and the docked panel all show one state    |
 | Rounded pane highlight and headers  | `kirx settings preset rex`: the pixel sidebar, the card beside it, split focus        |
-| Server-owned sessions               | not yet: kitty owns the processes (see the first section)                             |
-| Floating panes                      | not yet                                                                               |
-| Remote hosts                        | not yet: run ssh or tmux in a tab                                                     |
+| Server-owned sessions               | `kirx rex workspace` opens a server-owned workspace                             |
+| Floating panes                      | `kirx float toggle` moves a pane to a separate OS window and back                                                                               |
+| Remote hosts                        | `kirx rex attach TARGET -S SERVER` or SSH in a tab                                                     |
 
 `kirx settings preset rex` turns on the look in the screenshots in one command. Split focus needs the `shader-slang` package; without it the rest of the preset still applies.
 
 ## Detach and attach
 
-There is no detach. Instead:
+Use `kirx rex detach` in a Rex-backed pane to close its view. In an ordinary session, switching away parks your work inside the same kitty.
 
 | You want to                                     | Do this                                                                 |
 | ----------------------------------------------- | ----------------------------------------------------------------------- |
 | Put a project away and keep it running          | Switch session with `ctrl+alt+,` or `ctrl+alt+.`: it parks, still alive |
 | Close kitty and come back to the same layout    | `kirx sessions save work`, later `kirx sessions restore work`           |
 | Recover after a crash or a reboot               | `kirx sessions restore last`, or `kirx sessions recover`                |
-| Keep a shell running with no terminal at all    | tmux, inside a kirX tab                                                 |
+| Keep a shell running with no terminal at all    | `kirx rex detach`, later `kirx rex restore`                                                 |
 
-Restored agents show a prompt first and resume only when you press a key. [Sessions and restore](/docs/users/sessions-and-restore#what-does-not-come-back) lists what comes back and what does not.
+Agents restored from a saved kitty session show a prompt first and resume only when you press a key. [Sessions and restore](/docs/users/sessions-and-restore#what-does-not-come-back) lists what comes back and what does not.
 
 ## Copy mode
 
@@ -112,9 +112,6 @@ kitty has no tmux-style copy mode, and kirX does not add one. What you use inste
 
 ## What does not carry over yet
 
-- **Persistence without a terminal.** Close kitty and its processes end. Saved sessions bring back the layout and the conversations, not running programs.
-- **Floating panes.** Panes tile; there is no pane that floats over the others.
-- **Remote hosts.** kirX works on the machine in front of you. For a remote box, run ssh or tmux in a tab.
 - **Typing into several panes at once.** tmux's synchronize-panes has no equivalent. `kirx fanout` starts one task in several worktrees, which covers the agent case.
 - **macOS and Windows.** Agent detection reads `/proc`, so kirX is for Linux. See [Platforms](/docs/users/platforms).
 

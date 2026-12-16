@@ -192,6 +192,12 @@ class AccountTests(PublishTests):
 
 
 class HeartbeatTests(PublishTests):
+    def test_signature_and_previous_rows_share_one_read(self):
+        self.assertTrue(self.pub([spec("working")]))
+        with mock.patch.object(S.json, "load", wraps=json.load) as read:
+            self.assertFalse(self.pub([spec("working")]))
+            self.assertEqual(read.call_count, 1)
+
     """A kitty that stays alive but stops publishing must not keep its rows (2026-11-12: a closed drop-down kitty's agy kept
     reading 'working' in the rice notch for 40 minutes, because rows were kept while the kitty's PID lived)."""
 

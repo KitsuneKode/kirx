@@ -32,7 +32,7 @@ kittymux hooks --remove              # remove exactly those entries, after a bac
 kittymux hooks --codex --install     # Codex: only the permission hook, in ~/.codex/hooks.json (--codex --remove takes it out)
 ```
 
-`--ask` adds a `PermissionRequest` hook (`bin/mux-ask`) so a desktop shell can answer the agent's permission prompt with Allow or Deny, without typing into the pane. It is opt-in because the agent waits for the hook before it shows its own prompt: install it only with a shell that answers. The hook steps aside, and the agent shows its own prompt at once, when the request cannot be read whole (a command of at most 240 characters with no control characters, or a file edit), outside kitty, without `jq`, and on Hyprland when that pane's kitty is the focused window (also when you come back to it while it waits). Otherwise it waits up to 45 seconds (`MUX_ASK_WAIT`) for an answer. The files a shell reads and writes are described in [the inbox reference](https://github.com/KitsuneKode/kirx/blob/main/docs/inbox.md#asks).
+`--ask` installs a Claude permission hook. `--codex` installs the Codex equivalent. A desktop can offer Allow and Deny while it refreshes `asks/.answerer` and Hyprland confirms another window has focus. Without both signals the terminal shows the prompt immediately. See the [desktop attention protocol](/docs/developer/attention-protocol) for heartbeat, timeout and answer formats.
 
 
 `kittymux hooks --opencode --install` adds a plugin to OpenCode (`~/.config/opencode/plugins/kittymux-agent-state.js`) so it reports its own state from its events: working, waiting with the permission or question it asked, and done. `--opencode --remove` takes it out again; a file of that name you wrote yourself is never touched.
@@ -142,6 +142,8 @@ kittymux fanout list
 kittymux fanout compare NAME
 kittymux fanout clean NAME [--yes] [--force]
 ```
+
+Cleanup previews the paths until you add `--yes`. It keeps dirty worktrees and checks for unmerged commits against the configured upstream or the original base and current checkout. Use `--force` only to discard that work. If ownership cannot be verified or deletion fails, the command returns nonzero and retains the record.
 
 ## `kittymux changes`
 

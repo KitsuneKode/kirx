@@ -723,6 +723,9 @@ class LauncherTargetTests(unittest.TestCase):
         self.env.start()
         for k in ("KITTYMUX_TARGET", "KITTY_LISTEN_ON", "KITTY_PID"):
             os.environ.pop(k, None)
+        parent = mock.patch.object(os, "getppid", return_value=42)
+        parent.start()
+        self.addCleanup(parent.stop)
         self.owned = mock.patch.object(self.m, "_owned_socket", lambda p: p in ("/run/u/mykitty-1", "/run/u/mykitty-2"))        # exactly these two exist
         self.owned.start()
         self.dirs = mock.patch.object(self.m, "_socket_dirs", lambda: ["/run/u"])
@@ -1158,6 +1161,8 @@ class TargetSocketTests(unittest.TestCase):
     def setUp(self):
         self.m = load()
         self.saved = (self.m._owned_socket, os.getppid, dict(os.environ))
+        os.environ.pop("KITTYMUX_SOCKET_DIRS", None)
+        self.m._socket_dirs = lambda: ["/tmp"]  # synthetic paths checked by the stub below
         for k in ("KITTYMUX_TARGET", "KITTY_LISTEN_ON", "KITTY_PID"):
             os.environ.pop(k, None)
 
@@ -2298,7 +2303,7 @@ class MuxAskTests(unittest.TestCase):
     """bin/mux-ask: a PermissionRequest hook answered by a desktop shell (asks/<pane>.answer)."""
     BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "mux-ask")
 
-    def run_ask(self, payload, env_extra, answer=None, wait="3", focused_pid=0):
+    def run_ask(self, payload, env_extra, answer=None, wait="3", focused_pid=999, heartbeat=True, hypr=True):
         """bin/mux-ask, run from a temp bin beside a stub mux-status and a stub hyprctl: it must never reach a real kitty (the
         real mux-status writes to the terminal or to KITTY_LISTEN_ON) nor depend on the compositor running the tests."""
         import shutil, tempfile, threading, time
@@ -2318,6 +2323,17 @@ class MuxAskTests(unittest.TestCase):
                    if k not in ("KITTY_WINDOW_ID", "KITTY_PID", "KITTY_LISTEN_ON", "KITTYMUX_STATE", "XDG_STATE_HOME")}
             env.update({"KITTYMUX_STATE": state, "MUX_ASK_WAIT": wait, "PATH": bindir + ":/usr/bin:/bin"}, **env_extra)
             asks = os.path.join(state, "asks")
+            if heartbeat:
+                os.makedirs(asks)
+                beat = os.path.join(asks, ".answerer")
+                open(beat, "w").close()
+                if heartbeat == "stale":
+                    os.utime(beat, (1, 1))
+            if not hypr:
+                os.unlink(os.path.join(bindir, "hyprctl"))
+                for tool in "bash dirname readlink jq timeout head stat date mkdir chmod od tr mv grep rm sleep".split():
+                    os.symlink(shutil.which(tool), os.path.join(bindir, tool))
+                env["PATH"] = bindir
             self.asks_root = root
 
             def answer_it():
@@ -2342,9 +2358,21 @@ class MuxAskTests(unittest.TestCase):
                                text=True, env=env, timeout=20, start_new_session=True)
             if answer:
                 t.join()
-            left = sorted(os.listdir(asks)) if os.path.isdir(asks) else []
-            self.status_calls = open(calls).read().splitlines() if os.path.exists(calls) else []
+            left = sorted(set(os.listdir(asks)) - {".answerer"}) if os.path.isdir(asks) else []
+            self.status_calls = []
+            if os.path.exists(calls):
+                with open(calls) as handle:
+                    self.status_calls = handle.read().splitlines()
             return r, left
+
+    def test_missing_or_stale_answerer_and_unknown_focus_pass_through(self):
+        import time
+        for opts in (dict(heartbeat=False), dict(heartbeat="stale"), dict(hypr=False), dict(focused_pid=0)):
+            start = time.monotonic()
+            r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}},
+                                   {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, wait="4", **opts)
+            self.assertEqual((r.returncode, r.stdout, left, self.status_calls), (0, "", [], []), opts)
+            self.assertLess(time.monotonic() - start, 2)
 
     def test_outside_kitty_says_nothing(self):
         r, _ = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {})

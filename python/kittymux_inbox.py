@@ -362,34 +362,36 @@ def _locked(state_dir: str, wait: bool = True):
     return fd
 
 
-def _refresh(state_dir: str, now: float, keep_id: str | None = None) -> list[dict]:
+def _refresh(state_dir: str, now: float, keep_id: str | None = None, events=None) -> list[dict]:
     """Fold the log, compact it if it grew past STORE_MAX_BYTES, rewrite the snapshot. Caller holds the lock."""
     path = store_path(state_dir)
-    events = fold(read_ops(path))
+    if events is None:
+        events = fold(read_ops(path))
     try:
         if os.path.getsize(path) > STORE_MAX_BYTES:
             _write_atomic(path, "".join(json.dumps(op, separators=(",", ":")) + "\n" for op in compact(events, keep_id)))
-            events = fold(read_ops(path))
+            events = _retained(events, KEEP_EVENTS, keep_id)
     except OSError:
         pass
     _write_atomic(snapshot_path(state_dir), json.dumps(snapshot(events, now), separators=(",", ":")))
     return events
 
 
-def add(state_dir: str, ev: dict) -> tuple[bool, dict]:
-    """Record an event. Return (is_new, canonical folded event), whose ID survives a merge and this write's compaction.
-    is_new is False for a merge into an unread event inside MERGE_WINDOW_S. On failure, return the input event; never raise."""
+def add(state_dir: str, ev: dict, *, wait: bool = True) -> tuple[bool, dict] | None:
+    """Return (is_new, canonical event), or None on contention when wait=False."""
     try:
-        fd = _locked(state_dir)
+        fd = _locked(state_dir, wait)
+        if fd is None:
+            return None
         try:
-            existing = fold(read_ops(store_path(state_dir)))
-            previous = next((old for old in reversed(existing) if merge_key(old) == merge_key(ev)), None)
-            dup = previous is not None and previous.get("status") == "unread" and abs(ev.get("t", 0) - previous.get("t", 0)) <= MERGE_WINDOW_S
-            canonical_id = previous["id"] if dup else ev["id"]
-            _append(store_path(state_dir), ev)
-            events = _refresh(state_dir, ev["t"], keep_id=canonical_id)
-            canonical = next(event for event in events if event["id"] == canonical_id)
-            return (not dup), canonical
+            path = store_path(state_dir)
+            _append(path, ev)
+            events = fold(read_ops(path))
+            # The last add either created the last occurrence of this key or merged into it.
+            key = merge_key(ev)
+            canonical = next(event for event in reversed(events) if merge_key(event) == key)
+            _refresh(state_dir, ev["t"], canonical["id"], events)
+            return canonical["id"] == ev["id"], canonical
         finally:
             os.close(fd)
     except Exception:
@@ -429,7 +431,7 @@ def ack(state_dir: str, now: float, *, ids: list | None = None, window: str | in
 NEEDS_YOU_KINDS = tuple(k for k, sev in SEVERITY.items() if sev == "needs-you")
 
 
-def settle(state_dir: str, now: float, *, window: str | int, pid: int | None = None) -> int:
+def settle(state_dir: str, now: float, *, window: str | int, pid: int | None = None, wait: bool = True) -> int | None:
     """The agent in this window stopped asking (its prompt was answered, or it exited): its unread prompts are read.
     Only the "needs you" kinds; a completion or an error it reported stays news. Returns how many were settled."""
     try:
@@ -437,8 +439,8 @@ def settle(state_dir: str, now: float, *, window: str | int, pid: int | None = N
                and str(e.get("w")) == str(window) and (pid is None or e.get("pid") == pid) and e.get("id")]
     except Exception:
         return 0
-    if ids:
-        ack(state_dir, now, ids=ids)
+    if ids and not ack(state_dir, now, ids=ids, wait=wait):
+        return None
     return len(ids)
 
 

@@ -76,13 +76,21 @@ def _exclude_worktrees(repo: str) -> None:
         pass
 
 
-def create(repo: str, name: str, base: str, agents: list[str]) -> tuple[list[dict], str | None]:
+def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str = "HEAD") -> tuple[list[dict], str | None]:
     """Make the worktrees. All or nothing: returns (made, None) or ([], why) after removing whatever it had made. Refuses an existing path or branch (never reuses someone's work)."""
     items = plan(repo, name, agents)
+    # Remember the named base even if the main checkout switches branches before cleanup.
+    rc, target, err = _git(["rev-parse", "--symbolic-full-name", "--verify", "--end-of-options", base_ref.strip()], repo)
+    if rc:
+        return [], err or "cannot verify fanout base"
     for it in items:
+        it["base_ref"] = target if target.startswith("refs/") else base
         if os.path.exists(it["path"]):
             return [], f"{it['path']} already exists (pick another --name)"
-        if _git(["rev-parse", "--verify", "-q", f"refs/heads/{it['branch']}"], repo)[0] == 0:
+        rc, _, err = _git(["rev-parse", "--verify", "-q", f"refs/heads/{it['branch']}"], repo)
+        if rc not in (0, 1):
+            return [], err or "could not verify branch availability"
+        if rc == 0:
             return [], f"branch {it['branch']} already exists (pick another --name)"
         if not valid_branch(it["branch"], repo):
             return [], f"'{it['branch']}' is not a valid branch name"
@@ -91,24 +99,69 @@ def create(repo: str, name: str, base: str, agents: list[str]) -> tuple[list[dic
     for it in items:
         rc, _out, err = _git(["worktree", "add", "-q", "-b", it["branch"], it["path"], base], repo)
         if rc != 0:
-            remove(repo, made, force=True)
-            return [], f"git could not create the worktree for {it['agent']}: {err.splitlines()[-1] if err else 'unknown error'}"
+            kept = [note for note in remove(repo, made, name=name) if note.startswith("kept")]
+            detail = "; " + "; ".join(kept) if kept else ""
+            return [], f"git could not create the worktree for {it['agent']}: {err.splitlines()[-1] if err else 'unknown error'}{detail}"
         made.append(it)
     return made, None
 
 
-def remove(repo: str, items: list[dict], force: bool = False) -> list[str]:
-    """Remove worktrees and their branches that `create` made. Without `force`, a worktree with uncommitted changes is kept (git refuses) and said so. Returns messages."""
+def _remove_one(repo: str, item: dict, force: bool, name: str | None) -> str | None:
+    branch, path, agent = item["branch"], item["path"], item["agent"]
+    expected = os.path.join(repo, ".worktrees", branch)
+    if (not branch.endswith("-" + agent) or (name and branch != f"{name}-{agent}")
+            or "/" in branch or path != expected or os.path.realpath(path) != expected
+            or not valid_branch(branch, repo)):
+        return "worktree path or branch does not match the fanout"
+    ref = f"refs/heads/{branch}"
+    rc, listing, err = _git(["worktree", "list", "--porcelain", "-z"], repo)
+    if rc:
+        return err or "cannot verify worktree registration"
+    entries = [row.split("\0") for row in listing.split("\0\0")]
+    entry = next((row for row in entries[1:] if row[0] == "worktree " + path), None)
+    rc, tip, err = _git(["rev-parse", "--verify", "-q", ref], repo)
+    if rc == 1 and not entry and not os.path.lexists(path):
+        return None  # a previously completed item in a partial cleanup
+    if rc or not entry or "branch " + ref not in entry or "HEAD " + tip not in entry:
+        return err or "cannot verify registered worktree and branch ownership"
+    # An old registration can outlive the checkout. Never remove a replacement directory.
+    rc, identity, err = _git(["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir",
+                              "--symbolic-full-name", "HEAD"], path)
+    if rc or identity.splitlines() != [path, os.path.join(repo, ".git"), ref]:
+        return err or "worktree checkout no longer matches its registration"
+    if not force:
+        # Match git branch -d's merge target before removing even a clean worktree.
+        rc, upstream, err = _git(["for-each-ref", "--format=%(upstream)", ref], repo)
+        if rc:
+            return err or "cannot verify upstream"
+        # Older records have no named base. Check Git's deletion target as well,
+        # so a checkout switch cannot strand a branch without its worktree.
+        targets = [upstream] if upstream else [item.get("base_ref", "HEAD"), "HEAD"]
+        for target in dict.fromkeys(targets):
+            if not target or target.startswith("-") or target == ref:
+                return "cannot verify merge target"
+            rc, _, err = _git(["merge-base", "--is-ancestor", tip, target], repo)
+            if rc:
+                return err or "unmerged commits (merge first or use --force to discard)"
+    rc, _, err = _git(["worktree", "remove", *(["--force"] if force else []), path], repo)
+    if rc:
+        return err or "could not remove worktree"
+    rc, _, err = _git(["branch", "-D" if force else "-d", "--", branch], repo)
+    if rc:
+        return "worktree removed but branch deletion failed: " + (err or branch)
+    return None
+
+
+def remove(repo: str, items: list[dict], force: bool = False, *, name: str | None = None) -> list[str]:
+    """Refuse ambiguous ownership even with force. Keep a diagnostic for every failed deletion."""
     notes = []
-    for it in items:
-        if os.path.exists(it["path"]):
-            rc, _o, err = _git(["worktree", "remove", *(["--force"] if force else []), it["path"]], repo)
-            if rc != 0:
-                notes.append(f"kept {it['agent']}: {err.splitlines()[-1] if err else 'could not remove'} (use --force to discard its changes)")
-                continue
-        if _git(["rev-parse", "--verify", "-q", f"refs/heads/{it['branch']}"], repo)[0] == 0:
-            _git(["branch", "-D", it["branch"]], repo)
-        notes.append(f"removed {it['agent']} ({it['branch']})")
+    for item in items:
+        try:
+            error = _remove_one(repo, item, force, name)
+            label = f"{item['agent']} ({item['branch']})"
+            notes.append(f"kept {label}: {error}" if error else f"removed {label}")
+        except (KeyError, TypeError, ValueError, AttributeError, OSError):
+            notes.append("kept item: invalid fanout record")
     return notes
 
 

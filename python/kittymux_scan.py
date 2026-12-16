@@ -21,6 +21,7 @@
 # Privacy: only a matched marker and one short line (the prompt's question / the limit notice,
 # control characters stripped, <= 100 chars) are stored, in a 0600 file inside the 0700 state dir.
 
+from collections import deque
 import json
 import os
 import re
@@ -210,6 +211,10 @@ def agent_of(window):
         return None
     with open(f"/proc/{pgrp}/cmdline", "rb") as f:
         args = [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+    if "attach" in args and "rex" in args:
+        import kittymux_psp
+        uv = getattr(window, "user_vars", None) or {}
+        return agents.agent_in(args, uv, kittymux_psp.read_window(window, time.monotonic()))
     return agents.agent_in(args)
 
 
@@ -269,7 +274,7 @@ def scan_prompt(window, now: float) -> None:
             if cur:
                 table.pop(wid, None)
                 if cur.get("announced"):
-                    _inbox().ack(state_dir(), time.time(), window=wid, pid=os.getpid())
+                    _ack_window(wid)
                     rt.setdefault("unread", set()).discard(wid)
                 _record("prompt", wid, cur["who"], rule=cur["rule"], outcome="cleared: the prompt is gone")
             return
@@ -284,7 +289,7 @@ def scan_prompt(window, now: float) -> None:
         unread = rt.get("unread")
         if getattr(window, "is_focused", False) and unread and wid in unread:
             unread.discard(wid)                    # you are looking at it
-            _inbox().ack(state_dir(), time.time(), window=wid, pid=os.getpid())
+            _ack_window(wid)
     except Exception:
         _debug()
 
@@ -320,7 +325,7 @@ RETIRE_EVERY = 60.0
 def _settle_prompts(wid: str, why: str) -> None:
     """The agent in this window stopped asking: its unread prompts leave the inbox's "needs you" (kittymux_inbox.settle)."""
     try:
-        n = _inbox().settle(state_dir(), time.time(), window=wid, pid=os.getpid())
+        n = _submit_inbox(lambda: _inbox().settle(state_dir(), time.time(), window=wid, pid=os.getpid(), wait=False))
         if n:                                      # the unread marker stays: a done or error of this window may still be unread
             _record("inbox", wid, "", outcome=f"settled {n} prompt(s): {why}")
     except Exception:
@@ -499,7 +504,7 @@ def scan_window(window, now: float) -> bool:
     unread = vars(_RT).get("unread")
     if focused and unread and wid in unread:       # you are looking at it: whatever it reported is seen
         unread.discard(wid)
-        _inbox().ack(state_dir(), time.time(), window=wid, pid=os.getpid())
+        _ack_window(wid)
     return changed or stepped
 
 
@@ -569,9 +574,18 @@ def _account(child, agent: str) -> str:
         if not var or child is None:
             return ""
         for proc in list(getattr(child, "foreground_processes", None) or [])[:8]:
-            value = _env_var(proc.get("pid"), var)
-            if value:
-                return kittymux_agentsnap.account_label(agent, {var: value}, os.path.expanduser("~"))
+            key = (proc.get("pid"), agent)
+            cache = vars(_RT).setdefault("accounts", {})
+            now = time.monotonic()
+            if key not in cache or now - cache[key][0] >= 10:  # bound stale labels after PID reuse
+                import kittymux_bounded
+                value = _env_var(key[0], var)
+                label = kittymux_agentsnap.account_label(agent, {var: value}, os.path.expanduser("~")) if value else None
+                cache.pop(key, None)
+                cache[key] = now, label
+                kittymux_bounded.cap_newest(cache, 256)
+            if cache[key][1] is not None:
+                return cache[key][1]
     except Exception:
         pass
     return ""
@@ -633,7 +647,7 @@ def _publish_agents(boss) -> None:
                 spec["muted"] = str(spec.get("window_id")) in muted
                 specs.append(spec)
         kittymux_agentsnap.publish(state_dir(), os.getpid(), specs, time.time())
-        _publish_tabs(boss, muted)
+        _publish_tabs(boss, muted, {spec["window_id"]: spec for spec in specs})
     except Exception:
         _debug()
 
@@ -665,7 +679,7 @@ def layout_changed(boss) -> None:
         _debug()
 
 
-def _publish_tabs(boss, muted) -> None:
+def _publish_tabs(boss, muted, by_window) -> None:
     """This kitty's OS windows and tabs into the shared tabs.json (kittymux_tabsnap), for a client drawn outside kitty."""
     try:
         import kittymux_tabsnap
@@ -694,9 +708,9 @@ def _publish_tabs(boss, muted) -> None:
                 lead = getattr(tab, "active_window", None)
                 wins = []
                 for w in list(tab):
-                    spec = _agent_spec(w) or {}
+                    spec = by_window.get(w.id, {})
                     child = getattr(w, "child", None)
-                    cwd = (getattr(child, "current_cwd", None) or getattr(child, "cwd", None) or "") if child is not None else ""
+                    cwd = spec["cwd"] if spec else (getattr(child, "current_cwd", None) or getattr(child, "cwd", None) or "")
                     uv = getattr(w, "user_vars", None) or {}
                     wins.append({"window_id": w.id, "active": w is lead, "cwd": cwd, "agent": spec.get("agent") or "",
                                  "state": spec.get("state") or "", "reason": spec.get("reason") or "",
@@ -771,6 +785,7 @@ def scan_all(timer_id=None) -> None:
     try:
         from kitty.fast_data_types import get_boss
         boss = get_boss()
+        _drain_inbox()
         _socket_link()                                       # a flag check once it has run; retries until kitty is listening
         _maybe_autoreattach_rex()                            # a flag check once restored; retries if rex starts after kitty
         now = time.monotonic()
@@ -1337,6 +1352,32 @@ def _inbox():
     return kittymux_inbox
 
 
+def _submit_inbox(write):
+    """Keep adds, focus acknowledgements and settlements ordered across a busy lock."""
+    pending = vars(_RT).setdefault("pending_inbox", deque(maxlen=256))
+    if not pending:
+        result = write()
+        if result is not None:
+            return result
+    pending.append(write)
+    return None
+
+
+def _drain_inbox():
+    pending = vars(_RT).get("pending_inbox")
+    for _ in range(min(len(pending or ()), 8)):
+        try:
+            if pending[0]() is None:
+                break
+        except Exception:
+            _debug()
+        pending.popleft()
+
+
+def _ack_window(wid):
+    _submit_inbox(lambda: _inbox().ack(state_dir(), time.time(), window=wid, pid=os.getpid(), wait=False) or None)
+
+
 def _announce(window, kind: str, agent: str, source: str, detail: str, *, confidence: str = "high", worked=None, reset_at=None, tag: str = "",
               origin: str = "agent", prompt: str = "", prompt_cols: int = 0, prompt_jump: str = "") -> str:
     """Record the event and, if it is new and the policy allows, show the popup. Returns the outcome for the decision log. Never raises.
@@ -1351,10 +1392,26 @@ def _announce(window, kind: str, agent: str, source: str, detail: str, *, confid
         ev = inbox.make_event(kind, agent, wid, source, time.time(), pid=os.getpid(), tab=tab, title=f"{agent or 'agent'} {_TEXT_BY_KIND.get(kind, kind)}",
                               body=detail, confidence=confidence, reset_at=reset_at, private=_private(), tag=tag, origin=origin, prompt=prompt,
                               prompt_cols=prompt_cols, prompt_jump=prompt_jump)
+
+        def write():
+            result = inbox.add(state_dir(), ev, wait=False)
+            if result is None:
+                return None
+            return _announce_saved(window, ev, result, prior, detail, worked, origin)
+
         # A text-only error is inbox-only. If the agent's own OSC 7501 error then merges into it, the
         # popup was never sent. A different message is a different report even inside the merge window.
         prior = inbox.matching_unread(state_dir(), ev) if kind == "error" and tag == "psp" else None
-        is_new, canonical = inbox.add(state_dir(), ev)
+        outcome = _submit_inbox(write)
+        return "inbox busy: deferred" if outcome is None else outcome
+    except Exception:
+        return "error: could not record the event"
+
+
+def _announce_saved(window, ev, result, prior, detail, worked, origin):
+    try:
+        wid, agent, kind, confidence, tag = ev["w"], ev["agent"], ev["kind"], ev["confidence"], ev.get("tag")
+        is_new, canonical = result
         if is_new:
             vars(_RT).setdefault("unread", set()).add(wid)
         if not is_new:
@@ -1414,8 +1471,9 @@ def _on_agent_notification(cmd) -> bool:
     detail = body or title
     now = time.time()
     if tag == "idle-notice":                      # the agent has been idle since it finished: not a new event, but worth keeping in the inbox
-        inbox.add(state_dir(), inbox.make_event("info", agent, wid, "agent", now, pid=os.getpid(), tab=window.title or "", title=title, body=detail,
-                                                private=_private(), tag=tag))
+        ev = inbox.make_event("info", agent, wid, "agent", now, pid=os.getpid(), tab=window.title or "", title=title, body=detail,
+                              private=_private(), tag=tag)
+        _submit_inbox(lambda: inbox.add(state_dir(), ev, wait=False))
         _record("agent-notification", wid, agent, what="info", tag=tag, outcome="inbox only: its idle notice (it finished earlier)")
         return True
     reset = inbox.parse_reset(f"{title} {body}", now, float(time.localtime().tm_gmtoff or 0)) if kind == "limit" else None
@@ -1682,6 +1740,20 @@ def _maybe_autoreattach_rex() -> None:
         rt = vars(_RT)
         if rt.get("rex_autoreattached"):
             return
+        child = rt.get("rex_restore_child")
+        if child is not None:
+            code = child.poll()
+            if code is None:
+                return
+            rt.pop("rex_restore_child")
+            if code == 0:
+                rt["rex_autoreattached"] = True
+                rt.pop("rex_restore_attempts", None)
+                rt.pop("rex_retry_at", None)
+                return
+        attempts = rt.get("rex_restore_attempts", 0)
+        if attempts >= 3 or time.monotonic() < rt.get("rex_retry_at", 0):
+            return
         from kitty.fast_data_types import get_boss
         boss = get_boss()
         if boss is None:
@@ -1696,19 +1768,21 @@ def _maybe_autoreattach_rex() -> None:
         import kittymux_rexclient
         if not kittymux_rexclient.is_local_rex_ready():
             return
-        rt["rex_autoreattached"] = True
-        for w in getattr(boss, "all_windows", ()):
-            uv = getattr(w, "user_vars", None) or {}
-            if uv.get(kittymux_rexclient.VAR_BLOCK):
-                return
+        # After a partial failure, retry even with attached blocks. Restore reuses them.
+        if not attempts and any((getattr(w, "user_vars", None) or {}).get(kittymux_rexclient.VAR_BLOCK)
+                                for w in getattr(boss, "all_windows", ())):
+            rt["rex_autoreattached"] = True
+            return
         here = os.path.dirname(os.path.realpath(globals().get("__file__") or __file__))
         bin_path = os.path.join(os.path.dirname(here), "bin", "kittymux")
         if not os.path.isfile(bin_path):
             return
         env = dict(os.environ, KITTY_LISTEN_ON=listening)
-        subprocess.Popen([sys.executable, bin_path, "rex", "restore"], env=env,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+        rt["rex_restore_attempts"] = attempts + 1
+        rt["rex_retry_at"] = time.monotonic() + 2 ** (attempts + 1)
+        rt["rex_restore_child"] = subprocess.Popen(
+            [bin_path, "rex", "restore"], env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     except Exception:
         _debug()
 
@@ -1744,6 +1818,9 @@ def restart() -> None:
     NEW code rather than the function objects of the previous version."""
     stop()
     vars(_RT).pop("socklink_done", None)                     # a reload re-checks the link (cheap): the user may have removed it, or a kitty may have exited
+    if not vars(_RT).get("rex_restore_child"):
+        vars(_RT).pop("rex_restore_attempts", None)
+        vars(_RT).pop("rex_retry_at", None)
     vars(_RT).pop("rex_autoreattached", None)                # a reload re-checks rex-autoreattach if the user just turned it on
     _install_quit_capture()
     ensure_started()

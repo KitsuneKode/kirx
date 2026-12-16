@@ -70,9 +70,12 @@ import kittymux_tabsnap  # noqa: E402
 import kittymux_target  # noqa: E402
 import kittymux_sockets  # noqa: E402
 
-_STATE_DIR = Path(os.environ["KITTYMUX_STATE"]) if os.environ.get("KITTYMUX_STATE") else \
-    Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state"))) / "kittymux"
-_ERR_LOG = _STATE_DIR / "sidebar-kit-err.log"
+_STATE_DIR = None
+
+
+def _state_dir() -> Path:
+    return _STATE_DIR or Path(kittymux_layout.state_dir())
+
 
 _ICON_BRANCH = ""
 _ICON_FOLDER = ""
@@ -208,7 +211,7 @@ def _panes_state(data: list) -> dict:
             pid = int(os.environ.get("KITTYMUX_TARGET_PID", "0"))
             if pid <= 0 or deck.target_pid(data) != pid:
                 return {}
-        return kittymux_agents.load_panes(str(_STATE_DIR / f"panes-{pid}.json"))
+        return kittymux_agents.load_panes(str(_state_dir() / f"panes-{pid}.json"))
     except Exception:
         return {}
 
@@ -297,16 +300,16 @@ _GROUP_FILE = "panel-group"          # "state" = the Agents list grouped by stat
 
 def _group_mode() -> str:
     try:
-        return (_STATE_DIR / _GROUP_FILE).read_text(encoding="utf-8").strip()
+        return (_state_dir() / _GROUP_FILE).read_text(encoding="utf-8").strip()
     except OSError:
         return ""
 
 
 def _set_group_mode(by_state: bool) -> None:
-    path = _STATE_DIR / _GROUP_FILE
+    path = _state_dir() / _GROUP_FILE
     try:
         if by_state:
-            _STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+            _state_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
             tmp = path.with_name(path.name + ".tmp")
             tmp.write_text("state\n", encoding="utf-8")
             os.chmod(tmp, 0o600)
@@ -393,11 +396,11 @@ class Collector:
         document is a real empty list, not an error.
         """
         try:
-            self._tidy = kittymux_features.enabled("titles", str(_STATE_DIR))
+            self._tidy = kittymux_features.enabled("titles", str(_state_dir()))
         except Exception:
             self._tidy = True
         try:
-            doc = kittymux_tabsnap._load(kittymux_tabsnap.path_for(str(_STATE_DIR)))
+            doc = kittymux_tabsnap._load(kittymux_tabsnap.path_for(str(_state_dir())))
             if doc is None:
                 return None
             rows, current = kittymux_paneltabs.rows_from_document(
@@ -425,11 +428,11 @@ class Collector:
             return None
         panes = _panes_state(data)
         try:
-            mutes = kittymux_quiet.load_mutes(str(_STATE_DIR), _watched_kitty_pid())
+            mutes = kittymux_quiet.load_mutes(str(_state_dir()), _watched_kitty_pid())
         except Exception:
             mutes = set()
         try:
-            self._tidy = kittymux_features.enabled("titles", str(_STATE_DIR))
+            self._tidy = kittymux_features.enabled("titles", str(_state_dir()))
         except Exception:
             self._tidy = True
         children = deck.children_map(_proc_ppids())
@@ -519,7 +522,7 @@ def _progress_reports(data: list) -> dict:
         pid = _kitty_pid(data)
         if not pid:
             return {}
-        return kittymux_progress.load_reports(_STATE_DIR / f"progress-{pid}.json")
+        return kittymux_progress.load_reports(_state_dir() / f"progress-{pid}.json")
     except Exception:
         return {}
 
@@ -732,9 +735,9 @@ class Sidebar(Handler):
                 # Usage and Inbox need no agent ls/PR/ports scan. Read files on this worker only.
                 if getattr(self, "_view", "agents") == "agents":
                     snap = self._collector.collect()
-                usage = kittymux_files.read_json(_STATE_DIR / "agent-usage.json", {})
-                usage = kittymux_usagebridge.shared(_STATE_DIR, usage)
-                trends = kittymux_files.read_json(_STATE_DIR / "agent-usage-trends.json", {})
+                usage = kittymux_files.read_json(_state_dir() / "agent-usage.json", {})
+                usage = kittymux_usagebridge.shared(_state_dir(), usage)
+                trends = kittymux_files.read_json(_state_dir() / "agent-usage-trends.json", {})
                 self._post(self._apply_usage, usage, trends)
                 self._post(self._apply_side, *self._load_side())
             except Exception:
@@ -999,7 +1002,7 @@ class Sidebar(Handler):
             else:
                 self._release_grab()
             return
-        kittymux_inbox.ack(str(_STATE_DIR), time.time(), ids=ids, status="dismissed")
+        kittymux_inbox.ack(str(_state_dir()), time.time(), ids=ids, status="dismissed")
         self._inbox_reload()
         self._inbox_sel = min(self._inbox_sel, max(0, len(self._inbox_items()) - 1))
         self._inbox_undo = (ids, time.monotonic() + _UNDO_S)
@@ -1008,9 +1011,9 @@ class Sidebar(Handler):
         self.draw_screen()
 
     def _inbox_reload(self) -> None:
-        self._replace_inbox(kittymux_inbox.load(str(_STATE_DIR)))
+        self._replace_inbox(kittymux_inbox.load(str(_state_dir())))
         try:
-            self._inbox_mtime = os.stat(kittymux_inbox.store_path(str(_STATE_DIR))).st_mtime
+            self._inbox_mtime = os.stat(kittymux_inbox.store_path(str(_state_dir()))).st_mtime
         except OSError:
             self._inbox_mtime = 0.0
 
@@ -1041,7 +1044,7 @@ class Sidebar(Handler):
             return
         ids, _ = self._inbox_undo
         self._inbox_undo = None
-        kittymux_inbox.restore(str(_STATE_DIR), time.time(), ids)
+        kittymux_inbox.restore(str(_state_dir()), time.time(), ids)
         self._inbox_reload()
         self.draw_screen()
 
@@ -1052,13 +1055,13 @@ class Sidebar(Handler):
         mtime = self._inbox_mtime
         try:
             if getattr(self, "_view", "agents") == "usage":
-                history = kittymux_meters.load_history(str(_STATE_DIR))
+                history = kittymux_meters.load_history(str(_state_dir()))
             try:
-                mtime = os.stat(kittymux_inbox.store_path(str(_STATE_DIR))).st_mtime
+                mtime = os.stat(kittymux_inbox.store_path(str(_state_dir()))).st_mtime
             except OSError:
                 mtime = 0.0
             if mtime != self._inbox_mtime:
-                events = kittymux_inbox.load(str(_STATE_DIR))
+                events = kittymux_inbox.load(str(_state_dir()))
         except Exception:
             _log_error()
         return history, events, mtime
@@ -1302,7 +1305,7 @@ class Sidebar(Handler):
 
     # ---- the Settings view: the switch catalog (kittymux_switches), edited as flag files in the state directory ----
     def _settings_rows(self) -> list:
-        return kittymux_settingsview.rows(str(_STATE_DIR))
+        return kittymux_settingsview.rows(str(_state_dir()))
 
     def _settings_ids(self) -> list:
         return kittymux_settingsview.ids_in_order(self._rex_summary)
@@ -1435,7 +1438,7 @@ class Sidebar(Handler):
 
     def _settings_set(self, sw_id: str, on: bool) -> None:
         try:
-            kittymux_switches.set_switch(str(_STATE_DIR), sw_id, on)
+            kittymux_switches.set_switch(str(_state_dir()), sw_id, on)
         except OSError as e:
             self._settings_say(sw_id, f"Cannot save: {e.strerror or e}", "error")
         else:
@@ -1451,7 +1454,7 @@ class Sidebar(Handler):
 
     def _settings_preset(self, name: str) -> None:
         try:
-            kittymux_features.apply_preset(str(_STATE_DIR), name)
+            kittymux_features.apply_preset(str(_state_dir()), name)
         except (OSError, ValueError) as e:
             self._settings_say("", f"Cannot apply {name}: {getattr(e, 'strerror', None) or e}", "error")
         else:
@@ -1465,7 +1468,7 @@ class Sidebar(Handler):
             sw = kittymux_switches.get(sw_id)
             ids = [s.id for s in kittymux_switches.CATALOG if s.group == sw.group]
         try:
-            gone = kittymux_switches.reset(str(_STATE_DIR), ids)
+            gone = kittymux_switches.reset(str(_state_dir()), ids)
         except OSError as e:
             self._settings_say(sw_id, f"Cannot reset: {e.strerror or e}", "error")
         else:
@@ -1611,7 +1614,7 @@ class Sidebar(Handler):
         if now - getattr(self, "_motion_at", -9.0) >= 1.0:
             self._motion_at = now
             try:
-                self._motion_on = kittymux_features.enabled("motion", str(_STATE_DIR))
+                self._motion_on = kittymux_features.enabled("motion", str(_state_dir()))
             except Exception:
                 self._motion_on = True
         return self._motion_on
@@ -1702,7 +1705,7 @@ class Sidebar(Handler):
         if not _PANEL:
             return False
         try:
-            return kittymux_panelfocus.parse_mode((_STATE_DIR / "panel-mode").read_text()) == kittymux_panelfocus.SUMMONED
+            return kittymux_panelfocus.parse_mode((_state_dir() / "panel-mode").read_text()) == kittymux_panelfocus.SUMMONED
         except OSError:
             return False
 
@@ -1719,7 +1722,7 @@ class Sidebar(Handler):
 
     def _take_view_request(self) -> None:
         """`kittymux settings open` asks the running panel to show a view by writing its name to `panel-view`: take it once and show it."""
-        req = _STATE_DIR / "panel-view"
+        req = _state_dir() / "panel-view"
         try:
             name = req.read_text().strip()
             req.unlink()
@@ -1842,7 +1845,7 @@ class Sidebar(Handler):
         except Exception:
             on = False
         return (on and getattr(self, "_gfx", None) == "ok" and bool(getattr(self, "_px_fits", False))
-                and kittymux_layout.cover_switch_on(str(_STATE_DIR)))
+                and kittymux_layout.cover_switch_on(str(_state_dir())))
 
     def _sync_cover(self) -> None:
         want = self._want_cover()
@@ -1868,7 +1871,7 @@ class Sidebar(Handler):
             if target <= 0:
                 return
             try:
-                changed = kittymux_layout.uncover(str(_STATE_DIR), target, os.getpid())
+                changed = kittymux_layout.uncover(str(_state_dir()), target, os.getpid())
             except Exception:
                 _log_error()
                 self._cover_want = None                  # unknown: the next draw tries again
@@ -1878,7 +1881,7 @@ class Sidebar(Handler):
                 self._reload_target()
             return
         try:
-            changed = kittymux_layout.cover(str(_STATE_DIR), pid, os.getpid())
+            changed = kittymux_layout.cover(str(_state_dir()), pid, os.getpid())
         except Exception:
             _log_error()
             self._cover_want = None                  # unknown: the next draw tries again
@@ -1896,7 +1899,7 @@ class Sidebar(Handler):
         pid = getattr(self, "_covered_pid", 0) or self._cover_target()
         self._covered_pid = 0
         try:
-            if pid > 0 and kittymux_layout.uncover(str(_STATE_DIR), pid, os.getpid()):
+            if pid > 0 and kittymux_layout.uncover(str(_state_dir()), pid, os.getpid()):
                 self._reload_target()
         except Exception:
             _log_error()
@@ -1939,7 +1942,7 @@ class Sidebar(Handler):
 
     def _deckpx_enabled(self) -> bool:
         try:
-            on = kittymux_switches.enabled("deckpx", str(_STATE_DIR))
+            on = kittymux_switches.enabled("deckpx", str(_state_dir()))
         except Exception:
             on = False
         if on and not getattr(self, "_px_switch", False) and getattr(self, "_gfx", None) == "no":
@@ -2799,8 +2802,8 @@ class Sidebar(Handler):
         finally:
             if final:
                 try:
-                    _STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-                    (_STATE_DIR / "panel-columns").write_text(str(cols))
+                    _state_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
+                    (_state_dir() / "panel-columns").write_text(str(cols))
                 except OSError:
                     pass
 
@@ -3016,7 +3019,7 @@ class Sidebar(Handler):
         ids = [p.win_id for p in r.pane_rows if p.agent] or list(r.win_ids or (r.win_id,))
         try:
             for wid in ids:
-                kittymux_quiet.set_muted(str(_STATE_DIR), pid, wid, want)
+                kittymux_quiet.set_muted(str(_state_dir()), pid, wid, want)
         except OSError:
             _log_error()
             return
@@ -3125,10 +3128,11 @@ def _px_states(model) -> tuple:
 
 def _append_log(text: str) -> None:
     """Append to the error log, never letting it grow past 64 KB."""
-    _STATE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if _ERR_LOG.exists() and _ERR_LOG.stat().st_size > 64 * 1024:
-        _ERR_LOG.write_text("")
-    fd = os.open(_ERR_LOG, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    log = _state_dir() / "sidebar-kit-err.log"
+    log.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if log.exists() and log.stat().st_size > 64 * 1024:
+        log.write_text("")
+    fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(fd, "a") as f:
         f.write(text)
 
