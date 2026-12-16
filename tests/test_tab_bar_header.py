@@ -1,7 +1,9 @@
 """Vertical bar header: focused session name and host line room for attention badges."""
 import importlib.util
+import json
 import os
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
@@ -50,6 +52,19 @@ def load_tab_bar():
         with patch("kittymux_scan.restart", create=True), patch("kittymux_barsize.install", create=True):
             spec.loader.exec_module(mod)
     return mod, boss
+
+
+class BarDumpTests(unittest.TestCase):
+    def test_reader_keeps_complete_snapshot_across_redraw(self):
+        bar, _ = load_tab_bar()
+        with tempfile.TemporaryDirectory() as state, patch.dict(os.environ, KITTYMUX_STATE=state):
+            bar._BAR_DUMP = True
+            bar._dump_row(1, emphasised=False)
+            path = Path(state, "bar-dump.json")
+            with path.open() as reader:
+                bar._dump_row(1, emphasised=True)
+                self.assertIs(json.load(reader)["1"]["emphasised"], False)
+            self.assertIs(json.loads(path.read_text())["1"]["emphasised"], True)
 
 
 class HeaderSessionTests(unittest.TestCase):

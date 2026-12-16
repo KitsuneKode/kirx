@@ -360,8 +360,11 @@ def _dump_row(tab_id: int, **row) -> None:
         return
     try:
         _dump_rows.setdefault(str(tab_id), {}).update(row)
-        with open(os.path.join(kittymux_features.state_dir(), "bar-dump.json"), "w") as f:
+        path = os.path.join(kittymux_features.state_dir(), "bar-dump.json")
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w") as f:
             json.dump(_dump_rows, f)
+        os.replace(tmp, path)
     except Exception:
         pass
 

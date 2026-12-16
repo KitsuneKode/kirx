@@ -1,0 +1,238 @@
+"""KirX stdio and tool boundaries. All state and Kitty responses are synthetic."""
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "python"))
+import kittymux_mcp as mcp
+
+KEY = "w1234.7"
+PIN = "ab" * 8
+AGENT = dict(key=KEY, kitty_pid=1234, window_id=7, agent="claude", state="waiting", since=42)
+EVENT = dict(pid=1234, w="7", status="unread", kind="permission", source="agent", agent="claude",
+             prompt_fp=PIN, prompt_cols=80, body="Allow this action?")
+
+
+def request(method, **params):
+    return dict(jsonrpc="2.0", id=1, method=method, params=params)
+
+
+class ServerTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.enterContext(patch.dict(os.environ, KITTYMUX_STATE=temp.name, KITTYMUX_SOCKET_DIRS=""))
+        self.enterContext(patch.object(mcp.snap, "_alive", side_effect=lambda pid: pid == 1234))
+        self.run_cmd = self.enterContext(patch.object(mcp.subprocess, "run"))
+        self.agent = dict(AGENT, published_at=time.time())
+        self.write("agents", agents=[self.agent])
+
+    def write(self, name, version=1, **data):
+        (self.root / (name + ".json")).write_text(json.dumps(dict(data, version=version)))
+
+    def call(self, name, **args):
+        reply = mcp.handle(request("tools/call", name="kirx_" + name, arguments=args))
+        self.assertNotIn("error", reply)
+        result = reply["result"]
+        self.assertFalse(result.get("isError"), result)
+        self.assertEqual(json.loads(result["content"][0]["text"]), result["structuredContent"])
+        return result["structuredContent"]
+
+    def refused(self, name, **args):
+        reply = mcp.handle(request("tools/call", name="kirx_" + name, arguments=args))
+        self.assertTrue("error" in reply or reply["result"]["isError"], reply)
+
+    def test_stdio(self):
+        lines = [b"{", b"x" * 100000, json.dumps(request("initialize", protocolVersion="2025-06-18")).encode(),
+                 b'{"jsonrpc":"2.0","method":"notifications/initialized"}',
+                 json.dumps(request("tools/list")).encode(), json.dumps(request("tools/call", name="kirx_inbox")).encode(),
+                 json.dumps(request("ping")).encode()]
+        with subprocess.Popen([ROOT / "bin/kirx-mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as proc:
+            out, err = proc.communicate(b"\n".join(lines) + b"\n", timeout=5)
+        self.assertEqual((proc.returncode, err), (0, b""))
+        bad, huge, init, listing, inbox, ping = map(json.loads, out.splitlines())
+        self.assertEqual(bad["error"]["code"], -32700)
+        self.assertIn("error", huge)
+        self.assertEqual(init["result"]["protocolVersion"], "2025-06-18")
+        self.assertIn("tools", init["result"]["capabilities"])
+        self.assertEqual({t["name"] for t in listing["result"]["tools"]},
+                         {"kirx_tabs", "kirx_inbox", "kirx_read_pane", "kirx_wait_state", "kirx_answer"})
+        self.assertEqual(inbox["result"]["structuredContent"]["events"], [])
+        self.assertEqual(ping, {"jsonrpc": "2.0", "id": 1, "result": {}})
+
+    def test_invalid_and_notification_cannot_execute(self):
+        self.assertEqual(mcp.handle(request("unknown"))["error"]["code"], -32601)
+        self.refused("unknown")
+        self.refused("tabs", path="/etc")
+        msg = request("tools/call", name="kirx_answer", arguments=dict(key=KEY, decision="allow", prompt_id=PIN+":80"))
+        del msg["id"]
+        self.assertIsNone(mcp.handle(msg))
+        self.run_cmd.assert_not_called()
+
+    def test_tabs_project_live_only_and_bound(self):
+        secret = "ghp_" + "x" * 25
+        self.write("agents", agents=[dict(self.agent, title=secret, env="private"), dict(AGENT, published_at=time.time()-60)])
+        tab = dict(tab_id=1, members=[dict(window_id=7, kind="pane")], title="build")
+        self.write("tabs", windows=[dict(kitty_pid=1234, tabs=[tab]*200), dict(kitty_pid=999, tabs=[tab])])
+        result = self.call("tabs")
+        self.assertEqual(len(result["tabs"]), 100)
+        self.assertEqual(result["tabs"][0]["keys"], [KEY])
+        self.assertEqual([a["key"] for a in result["agents"]], [KEY])
+        self.assertNotIn(secret, str(result))
+        self.assertNotIn("private", str(result))
+
+    def test_inbox_unread_limit_and_pins(self):
+        self.write("inbox-snapshot", events=[dict(EVENT, status="read"), dict(EVENT, prompt_changed=True)] + [EVENT]*60)
+        events = self.call("inbox")["events"]
+        self.assertEqual(len(events), 20)
+        self.assertNotIn("prompt_id", events[0])
+        self.assertEqual(events[1]["prompt_id"], PIN + ":80")
+        self.assertEqual(events[1]["key"], KEY)
+        self.assertEqual(len(self.call("inbox", limit=500)["events"]), 50)
+        self.refused("inbox", limit=False)
+
+    def test_bad_snapshots(self):
+        self.write("agents", version=2, agents=[AGENT])
+        self.refused("tabs")
+        (self.root / "agents.json").write_bytes(b"{" + b" " * 3000000)
+        self.refused("tabs")
+
+    def test_invalid_pane(self):
+        for key in ("", 7, "w0.1", "w1.0", "w1.2\n", "w1.2 or all", "../w1.2", "w１.2", "w1234.7/.."):
+            with self.subTest(key=key):
+                self.refused("read_pane", key=key)
+                self.refused("wait_state", key=key, states=["idle"], timeout=0)
+                self.refused("answer", key=key, request_id=PIN, decision="allow")
+        self.run_cmd.assert_not_called()
+
+    def test_pane_tail_and_target(self):
+        with patch.object(mcp, "pane_text", return_value="\n".join(map(str, range(250)))) as read:
+            self.assertEqual(self.call("read_pane", key=KEY)["text"].splitlines(), list(map(str, range(190, 250))))
+            self.assertEqual(len(self.call("read_pane", key=KEY, max_lines=201)["text"].splitlines()), 200)
+            self.refused("read_pane", key=KEY, max_lines=0)
+            self.assertEqual(read.call_count, 2)
+        self.refused("read_pane", key=KEY)
+        self.run_cmd.assert_not_called()
+
+    def test_only_known_panes_on_the_exact_socket(self):
+        sock = self.root / "mykitty-1234"
+        with socket.socket(socket.AF_UNIX) as endpoint:
+            endpoint.bind(str(sock))
+            fake = self.root / "kitty"
+            fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+            fake.chmod(0o700)
+            with patch.dict(os.environ, PATH=str(self.root), KITTYMUX_SOCKET_DIRS=str(self.root)):
+                self.refused("read_pane", key="w1234.8")
+                args = self.call("read_pane", key=KEY)["text"].splitlines()
+                self.assertEqual(args[:6], ["@", "--to", "unix:" + str(sock), "get-text", "--match", "id:7"])
+                fake.write_text("#!/bin/sh\necho unsafe-output\nexit 1\n")
+                self.refused("read_pane", key=KEY)
+                with patch.object(mcp, "MAX_FILE", 4):
+                    fake.write_text("#!/bin/sh\necho too-long\n")
+                    with self.assertRaises(mcp.Unavailable):
+                        mcp.pane_text(KEY)
+
+    def test_pane_redacts_before_tail(self):
+        secret = "sensitive"
+        pem = "-----BEGIN " + "RSA PRIVATE KEY-----"
+        lines = ["before", pem, secret, "-----END RSA PRIVATE KEY-----", "after"]
+        with patch.object(mcp, "pane_text", return_value="\n".join(lines)):
+            out = self.call("read_pane", key=KEY, max_lines=3)["text"]
+            self.assertNotIn(secret, out)
+            self.assertIn("after", out)
+        self.assertNotIn(secret, mcp.redact(pem + "\n" + secret))
+        self.assertNotIn(secret, mcp.redact(secret + "\n-----END RSA PRIVATE KEY-----"))
+        self.assertNotIn(secret, mcp.redact("API_KEY=\r" + secret))
+
+    def test_redaction(self):
+        value = "sensitive" * 3
+        for prefix in ("sk-", "sk-proj-", "sk-ant-api03-", "ghp_", "ghr_", "github_pat_", "AKIA", "ASIA", "AIza",
+                       "Authorization: Bearer ", "Bearer ", "export DB_URL=", "MY_PASSWORD = ", "api-key: ", "--token ",
+                       "https://user:", "AWS_SECRET_ACCESS_KEY=", '{"apiKey": "', "xoxb-", "GITHUB_TOKEN="):
+            with self.subTest(prefix=prefix):
+                raw = prefix + value + ("@host" if prefix.startswith("https") else "")
+                self.assertEqual(mcp.redact("ok\n"+raw+"\nready"), "ok\n[REDACTED]\nready")
+
+    def test_multiline_environment_value_is_masked_before_tailing(self):
+        screen = 'export SERVICE_CONFIG="first\nsecond\nthird"\nfinished'
+        with patch.object(mcp, "pane_text", return_value=screen):
+            self.assertEqual(self.call("read_pane", key=KEY, max_lines=3)["text"],
+                             "[REDACTED]\n[REDACTED]\nfinished")
+
+    def test_wait_state_and_since(self):
+        self.assertFalse(self.call("wait_state", key=KEY, states=["waiting"])["timed_out"])
+        self.assertFalse(self.call("wait_state", key=KEY, since=41)["timed_out"])
+        self.assertTrue(self.call("wait_state", key=KEY, since=42, timeout=0)["timed_out"])
+        self.refused("wait_state", key=KEY, states=["working"])
+        self.refused("wait_state", key=KEY, timeout=0)
+        with patch.object(mcp.time, "monotonic", side_effect=[0, 30]):
+            self.assertTrue(self.call("wait_state", key=KEY, states=["done"], timeout=999)["timed_out"])
+
+    def test_answers_require_one_exact_binding(self):
+        for args in ({}, {"expect": "allow?"}, {"prompt_id": PIN}, {"prompt_id": PIN+":0"},
+                     {"prompt_id": PIN+":80", "request_id": PIN}, {"request_id": PIN}, {"prompt_id": PIN+":80", "expect": ""}):
+            self.refused("answer", key=KEY, decision="allow", **args)
+        self.refused("answer", key=KEY, decision="text", prompt_id=PIN+":80")
+        self.run_cmd.assert_not_called()
+
+    def test_hook_rejects_stale_and_replaced(self):
+        (self.root / "asks").mkdir()
+        path = self.root / "asks" / (KEY + ".answer")
+        active = dict(version=2, id=PIN, key=KEY, at=time.time()-1, until=time.time()+10)
+        for changes in (dict(version=1), dict(id="c"*16), dict(until=0), dict(key="w2.1"), dict(at=time.time()+5)):
+            self.write("asks/"+KEY, **{**active, **changes})
+            self.refused("answer", key=KEY, decision="allow", request_id=PIN)
+            self.assertFalse(path.exists())
+        self.write("asks/"+KEY, **active)
+        self.call("answer", key=KEY, decision="deny", request_id=PIN)
+        self.assertEqual(path.read_text().strip(), "deny " + PIN)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.refused("answer", key=KEY, decision="allow", request_id=PIN)
+        self.assertEqual(path.read_text().strip(), "deny " + PIN)
+        self.run_cmd.assert_not_called()
+
+    def test_incomplete_or_redacted_request_cannot_authorize_an_answer(self):
+        for body in ("", "KEY=hidden", "word " * 401):
+            self.write("inbox-snapshot", events=[dict(EVENT, body=body)])
+            self.assertNotIn("prompt_id", self.call("inbox")["events"][0])
+            self.refused("answer", key=KEY, decision="allow", prompt_id=PIN + ":80")
+        self.run_cmd.assert_not_called()
+        body = "word " * 100
+        self.write("inbox-snapshot", events=[dict(EVENT, body=body)])
+        event = self.call("inbox")["events"][0]
+        self.assertEqual((event["body"], event["prompt_id"]), (body, PIN + ":80"))
+
+    def test_wait_reopens_snapshot(self):
+        def change(_):
+            self.write("agents", agents=[dict(self.agent, state="done", since=43)])
+
+        with patch.object(mcp.time, "sleep", side_effect=change):
+            result = self.call("wait_state", key=KEY, states=["done"], timeout=1)
+        self.assertFalse(result["timed_out"])
+        self.assertEqual(result["agent"]["since"], 43)
+
+    def test_menu_uses_bound_cli_only(self):
+        args = dict(key=KEY, decision="deny", prompt_id=PIN+":80")
+        self.write("inbox-snapshot", events=[dict(EVENT, prompt_jump="long")])
+        self.refused("answer", **args)
+        self.write("inbox-snapshot", events=[EVENT])
+        self.write("agents", agents=[dict(self.agent, state="done")])
+        self.refused("answer", **args)
+        self.run_cmd.assert_not_called()
+        self.write("agents", agents=[self.agent])
+        self.run_cmd.return_value.returncode = 0
+        self.call("answer", **args)
+        self.assertEqual(self.run_cmd.call_args.args[0][1:], ["answer", KEY, "deny", "--prompt-id", PIN+":80"])
+        self.run_cmd.return_value.returncode = 4
+        self.refused("answer", **args)
+        self.assertEqual(self.run_cmd.call_count, 2)

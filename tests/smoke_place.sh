@@ -24,7 +24,8 @@ printf 'window_padding_width 10\nconfirm_os_window_close 0\nallow_remote_control
 mkdir -p "$T/work/alpha/app" "$T/work/bravo/app" "$T/work/alpha/pane" "$T/plain/notes"
 for r in alpha bravo; do git -C "$T/work/$r" init -q -b main || fail "git init"; done
 # a repo of its own with a linked worktree (a repo needs a commit before it can have one)
-mkdir -p "$T/work/delta" && git -C "$T/work/delta" init -q -b main || fail "git init delta"
+mkdir -p "$T/work/delta" || fail "mkdir delta"
+git -C "$T/work/delta" init -q -b main || fail "git init delta"
 git -C "$T/work/delta" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m init || fail "git commit"
 git -C "$T/work/delta" worktree add -q -b wtbranch "$T/work/wt" || fail "git worktree add"
 cat > "$T/session" <<S
@@ -55,8 +56,8 @@ S
 REAL_RUNTIME=${XDG_RUNTIME_DIR:-/nonexistent}      # the README's recommended socket home: the tripwire must watch it too
 others() { for s in /tmp/mykitty-* "${REAL_RUNTIME:-/nonexistent}"/mykitty-*; do [ -S "$s" ] && [ "$s" != "${SOCK#unix:}" ] && kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))'; done | tr '\n' ' '; }
 OTHERS_BEFORE=$(others)
-env -u WAYLAND_DISPLAY __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
-  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_BAR_DUMP=1 \
+env -u WAYLAND_DISPLAY __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY="$DISP" \
+  KITTY_CONFIG_DIRECTORY="$CFG" KITTYMUX_STATE="$STATE" KITTYMUX_NOTIFY=0 KITTYMUX_BAR_DUMP=1 \
   kitty -o linux_display_server=x11 --class kmx-place --listen-on "$SOCK" --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 240); do [ -S "$T/sock" ] && break; sleep 0.25; done; sleep 3
 X() { DISPLAY=$DISP xdotool "$@"; }
@@ -68,22 +69,55 @@ kitty @ --to "$SOCK" load-config >/dev/null 2>&1; sleep 1; kitty @ --to "$SOCK" 
 reload() { kitty @ --to "$SOCK" load-config >/dev/null 2>&1; sleep 2.5; }
 # `kittymux features` reloads every kitty it can find: confine its discovery to NOTHING (and drop KITTY_LISTEN_ON, which points at the kitty this rig was started from),
 # so only this rig's own `reload` below touches a kitty
-FEAT() { env -u KITTY_LISTEN_ON KITTYMUX_SOCKET_DIRS="$T/no-sockets" KITTYMUX_STATE=$STATE "$HOME_DIR/bin/kittymux" features "$@" >/dev/null 2>&1; }
-# check KIND — prints the rows as one line per tab:  text|roles|emphasised|hue|legacy|hidden
-rows() { python3 - "$STATE/bar-dump.json" <<'PY'
-import json, sys
-d = json.load(open(sys.argv[1]))
-for k in sorted(d, key=int):
-    r = d[k]
-    print("%s|%s|%s|%s|%s|%s" % ("".join(t for t, _ in r["pieces"]), ",".join(role for _, role in r["pieces"]),
-          r.get("emphasised"), "none" if r.get("hue") is None else "hue", r["legacy"], r.get("hidden")))
+FEAT() { env -u KITTY_LISTEN_ON KITTYMUX_SOCKET_DIRS="$T/no-sockets" KITTYMUX_STATE="$STATE" "$HOME_DIR/bin/kittymux" features "$@" >/dev/null 2>&1; }
+# Wait for a complete redraw with the expected rows. Keep the same snapshot for the split check.
+rows() { python3 - "$STATE/bar-dump.json" "$T/rows.json" "$@" <<'PY'
+import json, sys, time
+from pathlib import Path
+
+def render(r):
+    return "%s|%s|%s|%s|%s|%s" % ("".join(t for t, _ in r["pieces"]), ",".join(role for _, role in r["pieces"]),
+          r.get("emphasised"), "none" if r.get("hue") is None else "hue", r["legacy"], r.get("hidden"))
+
+def ready(lines):
+    def twin(project, suffix):
+        return any(project + "/app" in line and line.endswith(suffix) for line in lines)
+
+    mode = sys.argv[3]
+    if mode == "twins":
+        return all(twin(project, "|True|hue|False|False") for project in ("alpha", "bravo"))
+    if mode == "single":
+        return twin("alpha", "|False|hue|False|False")
+    if mode == "no-hue":
+        return all("|hue|" not in line for line in lines)
+    if mode == "minimal":
+        return twin("alpha", "|False|none|False|False")
+    if mode == "legacy":
+        return sum(line.endswith("|legacy|None|none|True|None") for line in lines) >= 4 and "alpha" not in "".join(lines)
+    raise SystemExit("unknown bar check")
+
+deadline = time.monotonic() + 15
+last = "no dump"
+while True:
+    try:
+        raw = Path(sys.argv[1]).read_text()
+        dump = json.loads(raw)
+        lines = [render(dump[k]) for k in sorted(dump, key=int)]
+        last = "\n".join(lines)
+        if len(lines) >= 7 and ready(lines):
+            Path(sys.argv[2]).write_text(raw)
+            print(last)
+            break
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        last = str(error)
+    if time.monotonic() >= deadline:
+        sys.exit("Timed out waiting for bar rows: " + last)
+    time.sleep(0.1)
 PY
 }
-for _ in $(seq 80); do [ -s "$STATE/bar-dump.json" ] && [ "$(rows 2>/dev/null | wc -l)" -ge 7 ] && break; sleep 0.25; done
-[ "$(rows | wc -l)" -ge 7 ] || fail "the bar drew fewer than 7 folder lines"
 
 # 1. defaults: project highlighted, the twins ("app" in alpha and bravo) emphasised, hue on
-R=$(rows)
+R=$(rows twins) || fail "initial folder lines"
 echo "$R" | grep -q "^[^|]*alpha/app[^|]*|icon,project,inner,branch|True|hue|False|False$" || fail "alpha/app line wrong:
 $R"
 echo "$R" | grep -q "^[^|]*bravo/app[^|]*|icon,project,inner,branch|True|hue|False|False$" || fail "bravo/app line wrong:
@@ -110,18 +144,14 @@ for o in json.load(sys.stdin):
     for t in o["tabs"]:
         if any(w["cwd"].endswith("/work/bravo/app") for w in t["windows"]): print(t["id"])')
 [ -n "$BRAVO" ] || fail "could not find the bravo tab"
-kitty @ --to "$SOCK" set-tab-title --match "id:$BRAVO" renamed >/dev/null 2>&1; sleep 2.5
-R=$(rows)
-echo "$R" | grep "alpha/app" | grep -q "|False|hue|False|False$" || fail "after renaming one twin the other should lose its emphasis:
-$R"
-kitty @ --to "$SOCK" set-tab-title --match "id:$BRAVO" "" >/dev/null 2>&1; sleep 2.5
-R=$(rows)
-echo "$R" | grep "alpha/app" | grep -q "|True|hue|False|False$" || fail "after clearing the name the twins should be emphasised again:
-$R"
+kitty @ --to "$SOCK" set-tab-title --match "id:$BRAVO" renamed >/dev/null 2>&1
+rows single >/dev/null || fail "after renaming one twin the other should lose its emphasis"
+kitty @ --to "$SOCK" set-tab-title --match "id:$BRAVO" "" >/dev/null 2>&1
+rows twins >/dev/null || fail "after clearing the name the twins should be emphasised again"
 echo "  ok   renaming a twin clears the emphasis, clearing the name brings it back"
 
 # 1c. a split tab keeps the room its pane map needs: the folder line is laid out in what is left AFTER the pieces drawn behind it
-python3 - "$STATE/bar-dump.json" <<'PY' || fail "the folder line ignores the pieces drawn after it (see above)"
+python3 - "$T/rows.json" <<'PY' || fail "the folder line ignores the pieces drawn after it (see above)"
 import json, sys
 rows = list(json.load(open(sys.argv[1])).values())
 def where(r): return "".join(t for t, role in r["pieces"] if role in ("project", "inner"))
@@ -140,34 +170,24 @@ echo "  ok   a split tab reserves room for its pane map and still shows its proj
 
 # 2. collide off: the twins lose their emphasis, everything else stays
 FEAT off collide; reload
-R=$(rows)
-echo "$R" | grep "alpha/app" | grep -q "|False|hue|False|False$" || fail "collide off should clear the emphasis:
-$R"
+rows single >/dev/null || fail "collide off should clear the emphasis"
 echo "  ok   features off collide: no emphasis, the rest unchanged"
 FEAT on collide
 
 # 3. hue off: no hue anywhere
 FEAT off hue; reload
-R=$(rows)
-echo "$R" | grep -q "|hue|" && fail "hue off left a hue in a row:
-$R"
+rows no-hue >/dev/null || fail "hue off left a hue in a row"
 echo "  ok   features off hue: no hue"
 FEAT on hue
 
 # 4. minimal preset = folder only
 FEAT preset minimal; reload
-R=$(rows)
-echo "$R" | grep "alpha/app" | grep -q "|False|none|False|False$" || fail "preset minimal should leave the folder line without hue or emphasis:
-$R"
+rows minimal >/dev/null || fail "preset minimal should leave the folder line without hue or emphasis"
 echo "  ok   preset minimal: the folder line alone"
 
 # 5. everything off: the line this bar always drew (branch, or folder outside a repo) — no project, no roles
 FEAT preset default; FEAT off folder; reload
-R=$(rows)
-[ "$(echo "$R" | grep -c '^[^|]*|legacy|None|none|True|None$')" -ge 4 ] || fail "folder off should draw the legacy line on every tab:
-$R"
-echo "$R" | grep -q "alpha" && fail "folder off still shows a project name:
-$R"
+rows legacy >/dev/null || fail "folder off should draw the original branch or location with no project"
 echo "  ok   features off folder: the original branch / folder line, nothing new"
 
 # 6. no other kitty on this machine was touched

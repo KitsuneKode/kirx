@@ -309,6 +309,8 @@ pipeline), its hooks, and what the screen shows — de-duplicated into one event
 long); a finish inferred from a quiet screen is in the inbox and the bar but does not interrupt you. `~/.local/state/kittymux/inbox-snapshot.json` is the stable file a shell panel watches:
 see [docs/inbox.md](docs/inbox.md) and the Quickshell sample in [`addons/quickshell/`](addons/quickshell/README.md) (a sample against the documented contract; untested here).
 
+For a local MCP client, set the stdio command to the absolute path of `bin/kirx-mcp` in your checkout. It lists live tabs and unread events, reads a redacted screen tail, waits for state changes and submits permission decisions tied to a specific request. Keep confirmation enabled for answers. See the [MCP setup and tool limits](docs/developer/attention-protocol.mdx#connect-an-mcp-client).
+
 ### `kittymux explain` — why is it in that state?
 
 A "finished" or "needs you" you did not expect is now diagnosable instead of a guess:

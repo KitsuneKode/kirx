@@ -4,9 +4,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- Fanout cleanup keeps unmerged commits and checks worktree ownership. Failed deletions return a nonzero status.
-- Desktop permission hooks require a fresh `asks/.answerer` heartbeat and known background focus. The scanner defers contested inbox and journal writes and shares snapshot lookups.
-- Rex startup restore retries failed launches, reports failed panes, and relays attached agents’ program status to Kitty.
+### v0.3.0 release candidate
+
+- **Agent tools.** Run `bin/kirx-mcp` to list tabs, read unread events, inspect a redacted pane tail and wait for an agent. Permission decisions require an active hook ID or an exact menu fingerprint and width.
+- **Desktop prompts.** Hooks require a fresh desktop heartbeat and a background pane. The scanner defers contested inbox and journal writes and shares snapshot lookups.
+- **Fanout recovery.** Cleanup preserves unmerged commits, verifies worktree ownership and reports failed deletions.
+- **Rex sessions.** Restore retries failed launches, identifies panes that need attention and relays attached agents’ status to Kitty.
+- **Reliability.** The deck closes cleanly after an interrupted redraw on Kitty 0.49.x. The folder-line smoke test waits for a complete, atomically published redraw.
+
+### Workspace and interface changes
 
 - **Fixed: the deck could stay open after an action.** kitty's own TUI loop keeps the rest of a partly written redraw and decodes it when the card closes; a character split in two made that raise and left the card's window open (seen on kitty 0.49.x in CI). The deck now ends cleanly on that one error, and `smoke_sidebar` waits for it to close before counting panes (#80).
 
