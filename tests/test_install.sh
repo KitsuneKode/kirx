@@ -13,7 +13,8 @@ command -v kitty >/dev/null 2>&1 || { echo "SKIP: kitty not installed"; exit 0; 
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-install.XXXXXX")
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_DATA_HOME=$T/home/.local/share XDG_STATE_HOME=$T/home/.local/state
-unset KITTY_CONFIG_DIRECTORY KITTYMUX_STATE KITTY_LISTEN_ON KITTY_PID
+unset KITTY_CONFIG_DIRECTORY KITTYMUX_STATE KITTY_LISTEN_ON KITTY_PID XDG_BIN_HOME
+export KITTYMUX_SOCKET_DIRS=$T
 mkdir -p "$HOME"
 CONF=$XDG_CONFIG_HOME/kitty
 fail() { echo "FAIL: $*"; exit 1; }
@@ -29,7 +30,10 @@ grep -q '^font_size 12$' "$CONF/kitty.conf" || fail "the user's own kitty.conf l
 ok "fresh install: links, keys, font, 0700 state dir; the existing kitty.conf line is kept"
 
 [ -L "$HOME/.local/bin/kittymux" ] && [ "$("$HOME/.local/bin/kittymux" version)" = "kittymux $(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$HOME_DIR/bin/kittymux")" ] || fail "the kittymux command was not put on PATH"
-ok "kittymux command linked into ~/.local/bin and runs"
+for cmd in kirx kirx-mcp; do
+  [ -L "$HOME/.local/bin/$cmd" ] && [ -x "$HOME/.local/bin/$cmd" ] || fail "$cmd not linked"
+done
+ok "kirx, kittymux and kirx-mcp linked into ~/.local/bin"
 [ -f "$CONF/open-actions.conf" ] && ! grep -q '@KITTYMUX_HOME@' "$CONF/open-actions.conf" \
   && grep -q "$HOME_DIR/bin/mux-open-ref" "$CONF/open-actions.conf" || fail "open-actions.conf was not rendered"
 ok "open-actions.conf rendered with this checkout's mux-open-ref"
@@ -82,10 +86,12 @@ ok "doctor runs without crashing"
 
 "$HOME_DIR/bin/kittymux" uninstall >"$T/dry.out" 2>&1
 [ -L "$CONF/tab_bar.py" ] || fail "the dry run removed something"
-"$HOME_DIR/bin/kittymux" uninstall --yes --purge >"$T/un.out" 2>&1 || { cat "$T/un.out"; fail "uninstall failed"; }
+"$HOME/.local/bin/kirx" uninstall --yes --purge >"$T/un.out" 2>&1 || { cat "$T/un.out"; fail "uninstall failed"; }
 left=$(grep -c kittymux "$CONF/kitty.conf" || true)
 [ "$left" = 0 ] || fail "uninstall left $left kittymux lines in kitty.conf"
-[ ! -e "$HOME/.local/bin/kittymux" ] || fail "uninstall left the kittymux command behind"
+for cmd in kittymux kirx kirx-mcp; do
+  [ ! -L "$HOME/.local/bin/$cmd" ] || fail "uninstall left the $cmd command behind"
+done
 [ ! -e "$CONF/tab_bar.py" ] && [ ! -e "$CONF/kittymux_state.py" ] && [ ! -e "$CONF/kittymux-keys.conf" ] \
   && [ ! -e "$XDG_DATA_HOME/fonts/kittymux-icons.ttf" ] && [ ! -e "$XDG_STATE_HOME/kittymux" ] || fail "uninstall left files behind"
 grep -q '^font_size 12$' "$CONF/kitty.conf" || fail "uninstall damaged the user's own config"
@@ -103,4 +109,15 @@ grep -q "open-actions" "$T/install2.out" || fail "install did not tell the user 
 "$HOME_DIR/bin/kittymux" uninstall --yes >/dev/null 2>&1
 grep -q 'mime text/\*' "$CONF/open-actions.conf" || fail "uninstall deleted the user's open-actions.conf"
 ok "a user's own open-actions.conf is kept by install and uninstall"
+(
+  set -e
+  cd "$T"
+  ln -s "$HOME_DIR" kirx-git
+  pkgdir=$T/pkg
+  source "$HOME_DIR/packaging/PKGBUILD"
+  package
+  "$pkgdir/usr/share/kittymux/bin/kirx" hooks --opencode --install
+  grep -Fq "$pkgdir/usr/share/kittymux" "$XDG_CONFIG_HOME/opencode/plugins/kittymux-agent-state.js"
+) || fail "the Arch payload could not install the OpenCode plugin"
+ok "the staged Arch package installs the OpenCode plugin"
 echo "PASS: install → reinstall → config valid → doctor → uninstall, in a fresh \$HOME"

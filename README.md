@@ -24,7 +24,7 @@ The trial opens a kitty of its own with its own config, state and folder. Your `
 ## Install in 30 seconds
 
 ```sh
-~/kirx/install.sh                    # links `kirx` (and `kittymux`, the same command) into ~/.local/bin
+~/kirx/install.sh                    # links `kirx`, `kittymux` and `kirx-mcp` into ~/.local/bin
 kirx doctor                          # says exactly what, if anything, is off
 kirx settings preset kirx             # the look in the screenshots: pixel sidebar, the card beside it, split focus
 ```
@@ -309,7 +309,7 @@ pipeline), its hooks, and what the screen shows — de-duplicated into one event
 long); a finish inferred from a quiet screen is in the inbox and the bar but does not interrupt you. `~/.local/state/kittymux/inbox-snapshot.json` is the stable file a shell panel watches:
 see [docs/inbox.md](docs/inbox.md) and the Quickshell sample in [`addons/quickshell/`](addons/quickshell/README.md) (a sample against the documented contract; untested here).
 
-For a local MCP client, set the stdio command to the absolute path of `bin/kirx-mcp` in your checkout. It lists live tabs and unread events, reads a redacted screen tail, waits for state changes and submits permission decisions tied to a specific request. Keep confirmation enabled for answers. See the [MCP setup and tool limits](docs/developer/attention-protocol.mdx#connect-an-mcp-client).
+Use `kirx-mcp` as a local stdio server to list tabs and unread events, read a redacted screen tail and wait for state changes. It is read-only by default. If you set `KIRX_MCP_ALLOW_ANSWER=1` for the server, you must still confirm each decision in a local Zenity dialog. See the [MCP setup and tool limits](docs/developer/attention-protocol.mdx#connect-an-mcp-client).
 
 ### `kirx explain` — why is it in that state?
 

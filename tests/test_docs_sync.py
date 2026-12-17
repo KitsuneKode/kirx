@@ -108,7 +108,9 @@ class CommandTests(unittest.TestCase):
 
     def test_version_and_legacy_executable(self):
         version = re.search(r'^VERSION = "([^"]+)"', CLI, re.M)[1]
-        self.assertEqual(self.cli("--version"), f"kirX {version}\n")
+        for exe in ("kirx", "kittymux"):
+            self.assertEqual(self.cli("--version", exe=exe), f"{version}\n")
+        self.assertEqual(self.cli("version"), f"kirX {version}\n")
         self.assertEqual(self.cli("version", exe="kittymux"), f"kittymux {version}\n")
 
     def test_features_shares_settings_and_state(self):

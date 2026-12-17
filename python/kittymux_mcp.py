@@ -1,6 +1,7 @@
 """Local kirX tools. Only a request-bound permission decision can change a pane."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from itertools import islice
 import json
 import math
@@ -12,6 +13,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 import kittymux_agentsnap as snap
@@ -28,6 +30,7 @@ STATES = ("waiting", "done", "error", "limited", "idle")
 MAX_INPUT = 65536
 MAX_FILE = 2 * 1024 * 1024
 MAX_ROWS = 100
+MAX_WAITS = 8
 MAX_TEXT = 32768
 PROTOCOLS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -195,7 +198,7 @@ def read_pane(root, key, max_lines=60):
     return {"key": key, "text": "\n".join(lines[-min(max_lines, 200):])[-MAX_TEXT:]}
 
 
-def wait_state(root, key, states=(), since=None, timeout=10):
+def wait_state(root, key, states=(), since=None, timeout=10, *, cancelled=None):
     if not states and since is None:
         raise Unavailable("Supply states or a since timestamp.")
     deadline = time.monotonic() + min(timeout, 30)
@@ -206,34 +209,63 @@ def wait_state(root, key, states=(), since=None, timeout=10):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             return {"agent": row, "timed_out": True}
-        time.sleep(min(remaining, 0.25))
+        if cancelled is None:
+            time.sleep(min(remaining, 0.25))
+        elif cancelled.wait(min(remaining, 0.25)):
+            raise Unavailable("Wait cancelled.")
+
+
+def answer_enabled():
+    return os.environ.get("KIRX_MCP_ALLOW_ANSWER") == "1"
+
+
+def hook_request(directory, key, request_id):
+    req = document(directory / (key + ".json"), version=2)
+    if (req.get("key") != key or req.get("id") != request_id
+            or not all(type(req.get(k)) in (float, int) and math.isfinite(req[k]) for k in ("at", "until"))
+            or not req["at"] <= time.time() < req["until"]):
+        raise Unavailable("Hook request expired or changed.")
+    return req
 
 
 def hook_reply(directory, key, decision, request_id):
+    req = hook_request(directory, key, request_id)
+    details = {k: req.get(k) for k in ("agent", "tool", "cwd", "what")}
+    if not answer.confirm_mcp_answer(key, decision, request_id, details):
+        raise Unavailable("Human confirmation required. No answer sent.")
     with tempfile.NamedTemporaryFile(dir=directory) as tmp:
         tmp.write(f"{decision} {request_id}\n".encode())
         tmp.flush()
-        req = document(directory / (key + ".json"), version=2)
-        now = time.time()
-        if (req.get("key") != key or req.get("id") != request_id
-                or not all(type(req.get(k)) in (float, int) and math.isfinite(req[k]) for k in ("at", "until"))
-                or not req["at"] <= now < req["until"]):
-            raise Unavailable("Hook request expired or changed.")
+        if hook_request(directory, key, request_id) != req:
+            raise Unavailable("Hook request changed.")
         # Publish atomically without overwriting a decision from the desktop.
         os.link(tmp.name, directory / (key + ".answer"))
 
 
+def menu_request(root, key, prompt_id):
+    row = next((r for r in agents(root) if r["key"] == key), None)
+    if row and row.get("state") == "waiting":
+        for event in unread(root):
+            if (event.get("key") == key and event.get("agent") == row.get("agent")
+                    and event.get("prompt_id") == prompt_id):
+                return event
+    raise Unavailable("No matching waiting permission prompt.")
+
+
 def decide(root, key, decision, request_id=None, prompt_id=None):
+    if not answer_enabled():
+        raise Unavailable("MCP answers are disabled by default.")
     if (request_id is None) == (prompt_id is None):
         raise Unavailable("Supply exactly one request_id or prompt_id.")
     if request_id is not None:
         hook_reply(root / "asks", key, decision, request_id)
     else:
-        row = next((r for r in agents(root) if r["key"] == key), None)
-        if not row or row.get("state") != "waiting" or not any(
-                e.get("key") == key and e.get("agent") == row.get("agent") and e.get("prompt_id") == prompt_id
-                for e in unread(root)):
-            raise Unavailable("No matching waiting permission prompt.")
+        event = menu_request(root, key, prompt_id)
+        details = {"agent": event["agent"], "request": event["body"]}
+        if not answer.confirm_mcp_answer(key, decision, prompt_id, details):
+            raise Unavailable("Human confirmation required. No answer sent.")
+        if menu_request(root, key, prompt_id) != event:
+            raise Unavailable("Permission prompt changed.")
         cmd = [str(CLI), "answer", key, decision, "--prompt-id", prompt_id]
         try:
             result = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -256,7 +288,7 @@ TOOLS = {
                         {"key": KEY, "states": {"type": "array", "items": {"type": "string", "enum": list(STATES)}},
                          "since": {"type": "number"}, "timeout": {"type": "number", "minimum": 0, "maximum": 30, "default": 10}},
                         ["key"]),
-    "kirx_answer": (decide, "Only after explicit user approval. Supply exactly one request_id or prompt_id. Never retry.",
+    "kirx_answer": (decide, "Requires local human confirmation for every decision. Supply exactly one request_id or prompt_id. Never retry.",
                     {"key": KEY, "decision": {"type": "string", "enum": ["allow", "deny"]},
                      "request_id": {"type": "string", "pattern": "^" + HEX + "$"},
                      "prompt_id": {"type": "string", "pattern": "^" + answer._ID_RE.pattern + "$"}}, ["key", "decision"]),
@@ -274,16 +306,22 @@ def valid(value, schema):
             and math.isfinite(value) and value >= schema.get("minimum", 0))
 
 
-def call(params):
+def call(params, cancelled=None):
     name, args = params.get("name"), params.get("arguments", {})
     if not isinstance(name, str) or name not in TOOLS or not isinstance(args, dict):
         raise ValueError
+    if name == "kirx_answer" and not answer_enabled():
+        message = "kirx_answer is disabled by default. Enabling it requires KIRX_MCP_ALLOW_ANSWER=1 and human confirmation for each decision."
+        return {"isError": True, "structuredContent": {"code": "disabled_by_default", "message": message},
+                "content": [{"type": "text", "text": message}]}
     handler, _, properties, required = TOOLS[name]
     if args.keys() - properties.keys() or set(required) - args.keys():
         raise ValueError
     if not all(valid(v, properties[k]) for k, v in args.items()):
         raise ValueError
     try:
+        if name == "kirx_wait_state":
+            args = dict(args, cancelled=cancelled)
         data = handler(Path(layout.state_dir()), **args)
     except Unavailable as exc:
         return {"isError": True, "content": [{"type": "text", "text": str(exc)}]}
@@ -296,7 +334,7 @@ def error(code, message, ident=None):
     return {"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": message}}
 
 
-def handle(msg):
+def handle(msg, cancelled=None):
     if not isinstance(msg, dict) or msg.get("jsonrpc") != "2.0" or not isinstance(msg.get("method"), str):
         return error(-32600, "Invalid Request")
     if "id" not in msg:
@@ -315,10 +353,10 @@ def handle(msg):
     elif method == "tools/list":
         result = {"tools": [{"name": name, "description": desc, "inputSchema": {
             "type": "object", "properties": props, "required": required, "additionalProperties": False}}
-            for name, (_, desc, props, required) in TOOLS.items()]}
+            for name, (_, desc, props, required) in TOOLS.items() if name != "kirx_answer" or answer_enabled()]}
     elif method == "tools/call":
         try:
-            result = call(params)
+            result = call(params, cancelled)
         except (ValueError, OverflowError):
             return error(-32602, "Invalid params", ident)
     else:
@@ -328,15 +366,57 @@ def handle(msg):
 
 def main():
     stream = sys.stdin.buffer
-    while line := stream.readline(MAX_INPUT + 1):
-        if len(line) > MAX_INPUT:
-            while line and not line.endswith(b"\n"):
-                line = stream.readline(MAX_INPUT + 1)
-            reply = error(-32600, "Request too large")
-        else:
-            try:
-                reply = handle(json.loads(line))
-            except (ValueError, RecursionError):
-                reply = error(-32700, "Parse error")
-        if reply is not None:
-            print(json.dumps(reply), flush=True)
+    lock = threading.Lock()
+    pending = {}
+
+    def write(reply, finished=None):
+        with lock:
+            if finished is not None and pending.pop(finished).is_set():
+                return
+            if reply is not None:
+                print(json.dumps(reply), flush=True)
+
+    def wait(msg, cancelled):
+        try:
+            reply = handle(msg, cancelled)
+        except Exception:
+            reply = error(-32603, "Wait failed", msg["id"])
+        write(reply, msg["id"])
+
+    def dispatch(msg):
+        if isinstance(msg, dict) and msg.get("jsonrpc") == "2.0" and isinstance(msg.get("params"), dict):
+            params = msg["params"]
+            if msg.get("method") == "notifications/cancelled" and "id" not in msg:
+                target = params.get("requestId")
+                with lock:
+                    if type(target) in (int, str) and target in pending:
+                        pending[target].set()
+                return
+            ident = msg.get("id")
+            if (msg.get("method") == "tools/call" and params.get("name") == "kirx_wait_state"
+                    and type(ident) in (int, str)):
+                with lock:
+                    if ident not in pending and len(pending) < MAX_WAITS:
+                        pending[ident] = threading.Event()
+                        workers.submit(wait, msg, pending[ident])
+                        return
+                write(error(-32000, "Too many waits or duplicate request ID", ident))
+                return
+        write(handle(msg))
+
+    with ThreadPoolExecutor(max_workers=MAX_WAITS) as workers:
+        try:
+            while line := stream.readline(MAX_INPUT + 1):
+                if len(line) > MAX_INPUT:
+                    while line and not line.endswith(b"\n"):
+                        line = stream.readline(MAX_INPUT + 1)
+                    write(error(-32600, "Request too large"))
+                    continue
+                try:
+                    dispatch(json.loads(line))
+                except (ValueError, RecursionError):
+                    write(error(-32700, "Parse error"))
+        finally:
+            with lock:
+                for cancelled in pending.values():
+                    cancelled.set()

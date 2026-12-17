@@ -9,9 +9,7 @@
 #      helpers there too)
 #   4. Adds `include` lines to kitty.conf — AFTER backing it up
 #   5. Creates $KITTYMUX_STATE (0700) and the tab-edge include file
-#
-# What it never does: overwrite kitty.conf, remove options, or touch
-# anything outside ~/.config/kitty and the state dir.
+#   6. Links kirx, kittymux and kirx-mcp into the user bin directory and installs the icon font.
 
 set -euo pipefail
 
@@ -182,22 +180,17 @@ chmod +x "$KITTYMUX_HOME/python/kittymux_layout.py" 2>/dev/null || true
 replace_checkout_include "geninclude" "/python/kittymux_layout.py" "geninclude $KITTYMUX_HOME/python/kittymux_layout.py"
 ok "kitty.conf includes added (backup: kitty.conf.bak.*)"
 
-# ── the `kittymux` command on your PATH ─────────────────────────────────────
+# ── commands on your PATH ──────────────────────────────────────────────────
 BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
 mkdir -p "$BIN_DIR"
-if [[ -e "$BIN_DIR/kittymux" && ! -L "$BIN_DIR/kittymux" ]]; then
-    warn "$BIN_DIR/kittymux exists and is not a link — left alone (use $KITTYMUX_HOME/bin/kittymux)"
-else
-    ln -sfn "$KITTYMUX_HOME/bin/kittymux" "$BIN_DIR/kittymux"
-    ok "kittymux command → $BIN_DIR/kittymux"
-fi
-# kirX is the product's name now; `kirx` is the same command under it (bin/kirx links to bin/kittymux)
-if [[ -e "$BIN_DIR/kirx" && ! -L "$BIN_DIR/kirx" ]]; then
-    warn "$BIN_DIR/kirx exists and is not a link — left alone (use $KITTYMUX_HOME/bin/kirx)"
-else
-    ln -sfn "$KITTYMUX_HOME/bin/kirx" "$BIN_DIR/kirx"
-    ok "kirx command → $BIN_DIR/kirx (the same as kittymux)"
-fi
+for cmd in kittymux kirx kirx-mcp; do
+    if [[ -e "$BIN_DIR/$cmd" && ! -L "$BIN_DIR/$cmd" ]]; then
+        warn "$BIN_DIR/$cmd exists and is not a link — left alone (use $KITTYMUX_HOME/bin/$cmd)"
+    else
+        ln -sfn "$KITTYMUX_HOME/bin/$cmd" "$BIN_DIR/$cmd"
+        ok "$cmd command → $BIN_DIR/$cmd"
+    fi
+done
 case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
     *) warn "$BIN_DIR is not on your PATH — add  export PATH=\"$BIN_DIR:\$PATH\"  to your shell profile (then: kirx doctor)" ;;
@@ -219,4 +212,4 @@ say "  to kitty.conf if you don't already have one."
 say "• live Claude quota is opt-in: export KITTYMUX_USAGE_LIVE=1"
 say "• project picker root: export KITTYMUX_PROJECTS=~/code"
 say "• try it:  kirx doctor   ·   kirx settings preset rex   ·   kirx screenshot   ·   kirx demo"
-say "• uninstall: kirx uninstall --yes   (removes the include lines, symlinks and the kittymux command; --purge also $STATE_DIR; then rm $BIN_DIR/kirx)"
+say "• uninstall: kirx uninstall --yes   (removes the include lines and links for kirx, kittymux and kirx-mcp. Add --purge to remove $STATE_DIR)"

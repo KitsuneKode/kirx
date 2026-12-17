@@ -852,15 +852,18 @@ class DimAndScreenshotTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             home, cfg, fonts, binp = (os.path.join(d, n) for n in ("home", "cfg", "fonts", "bin"))
             os.makedirs(os.path.join(home, "bin")), os.makedirs(cfg), os.makedirs(fonts), os.makedirs(binp)
-            open(os.path.join(home, "bin", "kittymux"), "w").close()
-            os.symlink(os.path.join(home, "bin", "kittymux"), os.path.join(binp, "kittymux"))
-            self.assertIn(os.path.join(binp, "kittymux"), self.m.plan_uninstall(cfg, home, fonts, binp)["links"])
-            os.unlink(os.path.join(binp, "kittymux"))
-            open(os.path.join(binp, "kittymux"), "w").close()               # a file of the user's with that name
-            self.assertNotIn(os.path.join(binp, "kittymux"), self.m.plan_uninstall(cfg, home, fonts, binp)["links"])
-            os.unlink(os.path.join(binp, "kittymux"))
-            os.symlink("/usr/bin/true", os.path.join(binp, "kittymux"))     # a link to something else
-            self.assertNotIn(os.path.join(binp, "kittymux"), self.m.plan_uninstall(cfg, home, fonts, binp)["links"])
+            for name in ("kittymux", "kirx", "kirx-mcp"):
+                cmd = os.path.join(binp, name)
+                target = os.path.join(home, "bin", name)
+                open(target, "w").close()
+                os.symlink(target, cmd)
+                self.assertIn(cmd, self.m.plan_uninstall(cfg, home, fonts, binp)["links"])
+                os.unlink(cmd)
+                open(cmd, "w").close()
+                self.assertNotIn(cmd, self.m.plan_uninstall(cfg, home, fonts, binp)["links"])
+                os.unlink(cmd)
+                os.symlink("/usr/bin/true", cmd)
+                self.assertNotIn(cmd, self.m.plan_uninstall(cfg, home, fonts, binp)["links"])
 
     def test_dim_rejects_nonsense(self):
         with mock.patch("sys.stderr"):

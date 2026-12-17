@@ -10,7 +10,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 - **Appearance.** Use `kirx settings preset kirx` for the pixel sidebar, terminal card and split focus. Existing preset and theme names still work. Rex is optional and handles terminal persistence.
 - **Compatibility.** kitty tested range 0.49.1–0.51.1. The `kittymux` command, `KITTYMUX_*` variables, Python modules and state paths are unchanged.
 
-- **Agent tools.** Run `bin/kirx-mcp` to list tabs, read unread events, inspect a redacted pane tail and wait for an agent. Permission decisions require an active hook ID or an exact menu fingerprint and width.
+- **Agent tools.** Run `bin/kirx-mcp` to list tabs, read unread events, inspect a redacted pane tail and wait for an agent. Waits run concurrently and support cancellation. Answers are disabled by default. With `KIRX_MCP_ALLOW_ANSWER=1`, each decision requires local Zenity confirmation and a matching live request.
+- **Installation.** The Arch package includes the OpenCode plugin. The installer links all three commands and uninstall removes those links. Both CLI names print the same bare release number with `--version`.
 - **Desktop prompts.** Hooks require a fresh desktop heartbeat and a background pane. The scanner defers contested inbox and journal writes and shares snapshot lookups.
 - **Fanout recovery.** Cleanup preserves unmerged commits, verifies worktree ownership and reports failed deletions.
 - **Rex sessions.** Restore retries failed launches, identifies panes that need attention and relays attached agents’ status to Kitty.

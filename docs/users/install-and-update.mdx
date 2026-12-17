@@ -31,7 +31,7 @@ git clone https://github.com/KitsuneKode/kirx ~/kirx
 kirx doctor
 ```
 
-The installer links two commands into `~/.local/bin`: `kirx` and `kittymux`. They are the same program; kirX is the product's new name, and the old command keeps working, as do the `KITTYMUX_*` variables and the state in `~/.local/state/kittymux`.
+The installer links `kirx`, its alias `kittymux` and the local [MCP server](/docs/developer/attention-protocol#connect-an-mcp-client) into `~/.local/bin`. Both `kirx --version` and `kittymux --version` print the release number alone. The `KITTYMUX_*` variables and the state in `~/.local/state/kittymux` keep working.
 
 To get the look in the screenshots, run `kirx settings preset kirx` after installing.
 
@@ -45,7 +45,7 @@ The installer touches only the lines and links it creates. Running it again is s
 - Backs up `kitty.conf` as `kitty.conf.bak.<time>` and appends `include` lines at the end, so kirX's files load after yours.
 - Links `tab_bar.py` and the `kittymux_*.py` helper modules into your kitty configuration directory.
 - Renders `kittymux-keys.conf` from the template, with the install path filled in.
-- Links `kirx` and `kittymux` into `~/.local/bin`.
+- Links `kirx`, `kittymux` and `kirx-mcp` into `~/.local/bin`.
 - Creates the state directory (`~/.local/state/kittymux`, mode `0700`).
 - Installs the icon font to `~/.local/share/fonts`.
 - Links `open-actions.conf` for clickable file references only when you have none of your own. Otherwise it prints the two lines to add.
@@ -100,4 +100,4 @@ kirx uninstall --yes --purge   # also deletes the state directory (saved layouts
 
 ## Packaging
 
-On Arch Linux, `packaging/PKGBUILD` builds `kittymux-git`. The package installs `kirx`, its `kittymux` alias and `kirx-mcp` in `/usr/bin`.
+On Arch Linux, `packaging/PKGBUILD` builds `kittymux-git`. The package installs `kirx`, its `kittymux` alias and `kirx-mcp` in `/usr/bin`. It includes the plugin for `kirx hooks --opencode --install`.

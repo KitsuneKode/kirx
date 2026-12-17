@@ -3958,9 +3958,12 @@ def plan_uninstall(cfg_dir: str, home_dir: str, font_dir: str, bin_dir: str | No
                 links.append(path)
     except OSError:
         pass
-    cmd = os.path.join(bin_dir, "kittymux") if bin_dir else ""
-    if cmd and os.path.islink(cmd) and os.path.realpath(cmd) == os.path.realpath(os.path.join(home_dir, "bin", "kittymux")):
-        links.append(cmd)                          # the PATH command install.sh made (a file of yours by that name is not touched)
+    if bin_dir:
+        for name in ("kittymux", "kirx", "kirx-mcp"):
+            cmd = os.path.join(bin_dir, name)
+            target = os.path.join(home_dir, "bin", name)
+            if os.path.islink(cmd) and os.path.realpath(cmd) == os.path.realpath(target):
+                links.append(cmd)
     files = [os.path.join(cfg_dir, n) for n in _MANAGED_FILES if os.path.isfile(os.path.join(cfg_dir, n))
              and (n != "open-actions.conf" or _is_ours(os.path.join(cfg_dir, n)))]
     font = os.path.join(font_dir, "kittymux-icons.ttf")
@@ -4827,7 +4830,10 @@ def _dispatch(argv: list[str]) -> int:
         return lifecycle_verb(cmd, argv[1:])
     if cmd == "screenshot":
         return screenshot(argv[1:])
-    if cmd in ("version", "--version", "-V"):
+    if cmd == "--version":
+        print(VERSION)
+        return 0
+    if cmd in ("version", "-V"):
         name = "kittymux" if os.path.basename(sys.argv[0]) == "kittymux" else "kirX"
         print(f"{name} {VERSION}")
         return 0

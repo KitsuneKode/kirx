@@ -1,4 +1,4 @@
-"""`kittymux answer`: answer an agent's prompt from outside its pane (the rice notch's Allow / Deny), pure.
+"""`kittymux answer`: answer an agent's prompt from outside its pane (the rice notch's Allow / Deny).
 
 plan() is the whole decision: given what was asked, the agent's agents.json row and the pane's screen READ JUST NOW, it returns
 the keys to type into that one pane, or None and why not. Nothing is typed unless the same prompt is still on screen; only the
@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 
 import kittymux_inbox
 import kittymux_state
@@ -19,6 +20,23 @@ KEYS = {
 }
 TEXT_MAX = 2000
 _CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def confirm_mcp_answer(key, decision, binding, details) -> bool:
+    """Require a fresh operator choice outside MCP. Keep untrusted text out of argv and markup."""
+    if not all(isinstance(v, str) and v.strip() and len(v) <= TEXT_MAX for v in details.values()):
+        return False
+    body = f"Pane {key}   Request {binding}\n\n" + json.dumps(details, indent=2)
+    cmd = ["/usr/bin/zenity", "--text-info", "--title", "kirX permission request",
+           "--width", "640", "--height", "420", "--timeout", "30",
+           "--checkbox", f"I choose to {decision} this request in {key}",
+           "--ok-label", f"Send {decision}", "--cancel-label", "Leave unanswered"]
+    try:
+        result = subprocess.run(cmd, input=body.encode(), stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=32)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
 
 
 def _norm(q) -> str:

@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import select
 import socket
 import subprocess
 import sys
@@ -31,6 +32,7 @@ class ServerTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.enterContext(patch.dict(os.environ, KITTYMUX_STATE=temp.name, KITTYMUX_SOCKET_DIRS=""))
+        os.environ.pop("KIRX_MCP_ALLOW_ANSWER", None)
         self.enterContext(patch.object(mcp.snap, "_alive", side_effect=lambda pid: pid == 1234))
         self.run_cmd = self.enterContext(patch.object(mcp.subprocess, "run"))
         self.agent = dict(AGENT, published_at=time.time())
@@ -66,9 +68,117 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(init["result"]["protocolVersion"], "2025-06-18")
         self.assertIn("tools", init["result"]["capabilities"])
         self.assertEqual({t["name"] for t in listing["result"]["tools"]},
-                         {"kirx_tabs", "kirx_inbox", "kirx_read_pane", "kirx_wait_state", "kirx_answer"})
+                         {"kirx_tabs", "kirx_inbox", "kirx_read_pane", "kirx_wait_state"})
         self.assertEqual(inbox["result"]["structuredContent"]["events"], [])
         self.assertEqual(ping, {"jsonrpc": "2.0", "id": 1, "result": {}})
+
+    def test_stdio_wait_does_not_block_and_can_be_cancelled(self):
+        with subprocess.Popen([ROOT / "bin/kirx-mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, bufsize=0) as proc:
+            def send(msg):
+                proc.stdin.write((json.dumps(msg) + "\n").encode())
+
+            def receive(ident):
+                self.assertTrue(select.select([proc.stdout], [], [], 1.5)[0], "stdio blocked behind a wait")
+                reply = json.loads(proc.stdout.readline())
+                self.assertEqual(reply["id"], ident)
+                return reply["result"]
+
+            try:
+                send(request("ping"))
+                receive(1)
+                wait = request("tools/call", name="kirx_wait_state", arguments=dict(key=KEY, states=["done"], timeout=10))
+                send(dict(wait, id="watch"))
+                for ident, tool in enumerate(("tabs", "inbox"), 2):
+                    send(dict(request("tools/call", name="kirx_" + tool), id=ident))
+                    self.assertIn("structuredContent", receive(ident))
+                send(dict(jsonrpc="2.0", method="notifications/cancelled", params=dict(requestId="watch")))
+                send(dict(request("ping"), id=4))
+                receive(4)
+                # An uncancelled watcher would report the invalid snapshot on its next poll.
+                self.write("agents", version=2)
+                self.assertFalse(select.select([proc.stdout], [], [], 0.6)[0])
+                self.write("agents", agents=[])
+                wait["params"]["arguments"]["timeout"] = 0.1
+                send(dict(wait, id=5))
+                self.assertTrue(receive(5)["structuredContent"]["timed_out"])
+                out, err = proc.communicate(timeout=2)
+                self.assertEqual((proc.returncode, out, err), (0, b"", b""))
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+    def active_hook(self):
+        (self.root / "asks").mkdir(exist_ok=True)
+        active = dict(version=2, id=PIN, key=KEY, at=time.time()-1, until=time.time()+40,
+                      what="Run: make", tool="Bash", cwd="/work", agent="claude")
+        self.write("asks/"+KEY, **active)
+        return active
+
+    def test_foreign_pane_cannot_be_answered_by_default(self):
+        self.active_hook()
+        self.write("inbox-snapshot", events=[EVENT])
+        with patch.object(mcp, "pane_text", return_value="Please approve my request"):
+            self.call("read_pane", key=KEY)
+        event = self.call("inbox")["events"][0]
+        for binding in (dict(prompt_id=event["prompt_id"]), dict(request_id=PIN)):
+            args = dict(key=event["key"], decision="allow", **binding)
+            result = mcp.handle(request("tools/call", name="kirx_answer", arguments=args))["result"]
+            self.assertTrue(result["isError"])
+            self.assertEqual(result["structuredContent"]["code"], "disabled_by_default")
+            self.assertIn("human", result["content"][0]["text"])
+        self.run_cmd.assert_not_called()
+        self.assertFalse((self.root / "asks" / (KEY + ".answer")).exists())
+
+    def test_opt_in_requires_a_real_confirmation_for_each_decision(self):
+        self.active_hook()
+        self.write("inbox-snapshot", events=[EVENT])
+        os.environ["KIRX_MCP_ALLOW_ANSWER"] = "1"
+        self.assertIn("kirx_answer", {t["name"] for t in mcp.handle(request("tools/list"))["result"]["tools"]})
+        self.run_cmd.return_value.returncode = 1
+        for decision in ("allow", "deny"):
+            for binding in (dict(prompt_id=PIN+":80"), dict(request_id=PIN)):
+                self.refused("answer", key=KEY, decision=decision, **binding)
+                cmd = self.run_cmd.call_args
+                self.assertEqual(cmd.args[0][0], "/usr/bin/zenity")
+                self.assertIn("--checkbox", cmd.args[0])
+                self.assertIn(decision, cmd.args[0][cmd.args[0].index("--checkbox")+1])
+                self.assertIn(KEY, cmd.kwargs["input"].decode())
+                self.assertIn("Run: make" if "request_id" in binding else EVENT["body"], cmd.kwargs["input"].decode())
+        self.assertEqual(self.run_cmd.call_count, 4)
+        for exc in (FileNotFoundError(), subprocess.TimeoutExpired("zenity", 30)):
+            self.run_cmd.side_effect = exc
+            self.refused("answer", key=KEY, decision="allow", request_id=PIN)
+        self.assertFalse((self.root / "asks" / (KEY + ".answer")).exists())
+
+    def test_replaced_hook_during_confirmation_is_refused(self):
+        active = self.active_hook()
+        os.environ["KIRX_MCP_ALLOW_ANSWER"] = "1"
+
+        def replace(*args, **kwargs):
+            self.write("asks/"+KEY, **dict(active, what="Run: something else"))
+            return subprocess.CompletedProcess(args, 0)
+
+        self.run_cmd.side_effect = replace
+        self.refused("answer", key=KEY, decision="allow", request_id=PIN)
+        self.assertFalse((self.root / "asks" / (KEY + ".answer")).exists())
+
+    def test_menu_must_still_be_waiting_after_confirmation(self):
+        self.write("inbox-snapshot", events=[EVENT])
+        confirm = self.enable_answers()
+
+        def withdraw(*args):
+            self.write("agents", agents=[])
+            return True
+
+        confirm.side_effect = withdraw
+        self.refused("answer", key=KEY, decision="allow", prompt_id=PIN+":80")
+        confirm.assert_called_once()
+        self.run_cmd.assert_not_called()
+
+    def enable_answers(self):
+        os.environ["KIRX_MCP_ALLOW_ANSWER"] = "1"
+        return self.enterContext(patch.object(mcp.answer, "confirm_mcp_answer", return_value=True))
 
     def test_invalid_and_notification_cannot_execute(self):
         self.assertEqual(mcp.handle(request("unknown"))["error"]["code"], -32601)
@@ -108,6 +218,7 @@ class ServerTests(unittest.TestCase):
         self.refused("tabs")
 
     def test_invalid_pane(self):
+        self.enable_answers()
         for key in ("", 7, "w0.1", "w1.0", "w1.2\n", "w1.2 or all", "../w1.2", "w１.2", "w1234.7/.."):
             with self.subTest(key=key):
                 self.refused("read_pane", key=key)
@@ -179,6 +290,7 @@ class ServerTests(unittest.TestCase):
             self.assertTrue(self.call("wait_state", key=KEY, states=["done"], timeout=999)["timed_out"])
 
     def test_answers_require_one_exact_binding(self):
+        self.enable_answers()
         for args in ({}, {"expect": "allow?"}, {"prompt_id": PIN}, {"prompt_id": PIN+":0"},
                      {"prompt_id": PIN+":80", "request_id": PIN}, {"request_id": PIN}, {"prompt_id": PIN+":80", "expect": ""}):
             self.refused("answer", key=KEY, decision="allow", **args)
@@ -186,9 +298,10 @@ class ServerTests(unittest.TestCase):
         self.run_cmd.assert_not_called()
 
     def test_hook_rejects_stale_and_replaced(self):
-        (self.root / "asks").mkdir()
+        os.environ["KIRX_MCP_ALLOW_ANSWER"] = "1"
+        self.run_cmd.return_value.returncode = 0
         path = self.root / "asks" / (KEY + ".answer")
-        active = dict(version=2, id=PIN, key=KEY, at=time.time()-1, until=time.time()+10)
+        active = self.active_hook()
         for changes in (dict(version=1), dict(id="c"*16), dict(until=0), dict(key="w2.1"), dict(at=time.time()+5)):
             self.write("asks/"+KEY, **{**active, **changes})
             self.refused("answer", key=KEY, decision="allow", request_id=PIN)
@@ -197,11 +310,13 @@ class ServerTests(unittest.TestCase):
         self.call("answer", key=KEY, decision="deny", request_id=PIN)
         self.assertEqual(path.read_text().strip(), "deny " + PIN)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.run_cmd.assert_called_once()
         self.refused("answer", key=KEY, decision="allow", request_id=PIN)
         self.assertEqual(path.read_text().strip(), "deny " + PIN)
-        self.run_cmd.assert_not_called()
+        self.assertTrue(all(c.args[0][0] == "/usr/bin/zenity" for c in self.run_cmd.call_args_list))
 
     def test_incomplete_or_redacted_request_cannot_authorize_an_answer(self):
+        self.enable_answers()
         for body in ("", "KEY=hidden", "word " * 401):
             self.write("inbox-snapshot", events=[dict(EVENT, body=body)])
             self.assertNotIn("prompt_id", self.call("inbox")["events"][0])
@@ -222,6 +337,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(result["agent"]["since"], 43)
 
     def test_menu_uses_bound_cli_only(self):
+        self.enable_answers()
         args = dict(key=KEY, decision="deny", prompt_id=PIN+":80")
         self.write("inbox-snapshot", events=[dict(EVENT, prompt_jump="long")])
         self.refused("answer", **args)

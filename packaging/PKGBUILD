@@ -8,14 +8,13 @@ url="https://github.com/KitsuneKode/kirx"
 license=('MIT')
 depends=('kitty' 'jq' 'fzf' 'git' 'python' 'fontconfig')
 optdepends=('rofi: the global launcher — `kirx pick --menu rofi` bound in your window manager'
-            'fzf: the launcher inside kitty (ctrl+alt+v)'
+            'zenity: confirm individual MCP permission decisions when enabled'
             'libnotify: desktop notification when an agent starts waiting'
             'github-cli: PR numbers in the sidebar deck'
             'iproute2: listening ports in the sidebar deck'
             'ttf-nerd-fonts-symbols-mono: branch/folder glyphs')
-makedepends=('git')
-provides=('kittymux')
-conflicts=('kittymux')
+provides=('kittymux' 'kirx')
+conflicts=('kittymux' 'kirx')
 source=("kirx-git::git+${url}.git")
 sha256sums=('SKIP')
 
@@ -33,7 +32,7 @@ check() {
 package() {
   cd "kirx-git"
   install -dm755 "$pkgdir/usr/share/kittymux"
-  cp -a bin lib python assets tools install.sh kittymux.conf kittymux-keys.conf.tpl \
+  cp -a bin lib python assets integrations tools install.sh kittymux.conf kittymux-keys.conf.tpl \
         kittymux-leader.conf.tpl open-actions.conf.tpl addons docs README.md SECURITY.md "$pkgdir/usr/share/kittymux/"
   find "$pkgdir/usr/share/kittymux" -name __pycache__ -type d -prune -exec rm -rf {} +
   install -dm755 "$pkgdir/usr/bin"

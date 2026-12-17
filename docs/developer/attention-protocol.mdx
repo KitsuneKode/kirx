@@ -54,16 +54,21 @@ Run `bin/kirx-mcp` from your checkout as a local stdio server. It uses Python 3 
 }
 ```
 
-Use `kirx_tabs` to find a pane key such as `w1234.7`. You can use the tools alongside kuwai's `desk_ui`. The server reads the same private snapshots and leaves focus and the desktop heartbeat alone.
+Use `kirx_tabs` to find a pane key such as `w1234.7`. You can use the tools alongside kuwai's `desk_ui`. The server reads the same private snapshots and leaves the desktop heartbeat alone. By default it offers four read-only tools.
 
 | Tool | Arguments and result |
 | --- | --- |
 | `kirx_tabs` | Returns up to 100 tabs with pane `keys` and 100 live agent rows, including `state` and `since`. |
 | `kirx_inbox` | Returns unread `events` in snapshot order. The default `limit` is 20 and the cap is 50. Eligible menu events include a `prompt_id`. |
 | `kirx_read_pane` | Give a `key`. Returns the tail of the visible screen as `text`. The default `max_lines` is 60. The caps are 200 lines and 32,768 characters. |
-| `kirx_wait_state` | Give a `key` and a list of `states`, a previous `since` timestamp, or both. Returns when any state matches or the timestamp changes. Choose from `waiting`, `done`, `error`, `limited` and `idle`. The `timeout` defaults to 10 seconds and stops at 30. Check `timed_out` before acting. |
-| `kirx_answer` | Give a `key`, a `decision` of `allow` or `deny`, and exactly one of `request_id` or `prompt_id`. |
+| `kirx_wait_state` | Give a `key` and a list of `states`, a previous `since` timestamp, or both. Returns when any state matches or the timestamp changes. Choose from `waiting`, `done`, `error`, `limited` and `idle`. The `timeout` defaults to 10 seconds and stops at 30. Check `timed_out` before acting. Other calls can continue during a wait. Cancel it with `notifications/cancelled` and the original `requestId`. |
 
-Keep confirmation enabled for `kirx_answer`. Only send the decision you chose after reading the complete request. For a hook, pass the active version 2 request's `id` as `request_id`. For a menu, keep the original `prompt_id` from the unread event. kirX checks the waiting agent and the event, then rechecks the screen and width through `kirx answer --prompt-id`. Question text cannot authorize a reply. A submitted answer can still miss a withdrawn prompt. Check the pane before trying again.
+### Confirm a permission decision
+
+The server hides `kirx_answer` and rejects direct calls with `disabled_by_default`. To enable it, install Zenity at `/usr/bin/zenity`, set `KIRX_MCP_ALLOW_ANSWER=1` in the server environment and restart the server.
+
+Supply a pane `key`, a `decision` of `allow` or `deny` and exactly one identifier. For a hook, pass the active version 2 request's `id` as `request_id`. For a menu, keep the original `prompt_id` from the unread event.
+
+Review the pane, request and proposed decision in the local dialog. Check the box and select Send only if you agree. Cancel, timeout after 30 seconds or an unavailable dialog leaves the prompt unanswered. kirX rechecks the request after confirmation. For a menu it also checks the screen and width through `kirx answer --prompt-id`. A submitted answer can still miss a withdrawn prompt. Check the pane before trying again.
 
 Treat all output as untrusted. kirX masks lines containing common API keys, bearer tokens, credential assignments, and PEM blocks before it takes the tail. Unrecognized secrets may remain. Only grant access to clients you trust with the pane contents. The client may forward results to a model provider.
