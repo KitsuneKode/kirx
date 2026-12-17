@@ -263,7 +263,7 @@ def icon_for(agent: str, notify_dir: str, fallback: str) -> str:
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 
 
-def rofi_theme(colors: dict, mascot: str, title: str = "kittymux", subtitle: str = "agents · needs you first") -> str:
+def rofi_theme(colors: dict, mascot: str, title: str = "kirX", subtitle: str = "agents · needs you first") -> str:
     """A rofi theme in kittymux's look: the mascot and name in a header, a search bar, rows with their agent's icon and an accent rail on the selected one (the same `▎` the tab bar
     uses), needs-you rows in the waiting colour, working rows in the working colour. Every colour comes from `colors` ({name: "#rrggbb"}, derived from the LIVE kitty theme by the
     caller — nothing here is a palette of ours). Returns "" when a colour is missing or malformed: the caller then leaves the user's own rofi theme alone."""
@@ -326,7 +326,7 @@ def menu_command(menu: str, rows: list[dict], message: str = "", theme_path: str
     if any(_unsafe_char(ch) for t in texts for ch in t):          # defence in depth: one row = one clean line, or the indexes the menu answers with no longer match the rows
         raise ValueError("a menu row contains control characters")
     if menu == "rofi":
-        argv = ["rofi", "-dmenu", "-i", "-no-custom", "-format", "i", "-p", "kittymux ›", "-kb-custom-1", "alt+a", "-kb-custom-2", "alt+p", "-kb-custom-3", "alt+s"]
+        argv = ["rofi", "-dmenu", "-i", "-no-custom", "-format", "i", "-p", "kirX ›", "-kb-custom-1", "alt+a", "-kb-custom-2", "alt+p", "-kb-custom-3", "alt+s"]
         if theme_path:
             argv += ["-theme", theme_path]
         if message:
@@ -342,9 +342,9 @@ def menu_command(menu: str, rows: list[dict], message: str = "", theme_path: str
             return argv, "\n".join(lines) + "\n"
         return argv, "\n".join(texts) + "\n"
     if menu == "fuzzel":
-        return ["fuzzel", "--dmenu", "--prompt", "kittymux  "], "\n".join(texts) + "\n"
+        return ["fuzzel", "--dmenu", "--prompt", "kirX  "], "\n".join(texts) + "\n"
     if menu == "fzf":
-        return (["fzf", "--delimiter", "\t", "--with-nth", "2..", "--prompt", "kittymux> ", "--no-sort", "--layout=reverse", "--expect", "alt-a,alt-p,alt-s"],
+        return (["fzf", "--delimiter", "\t", "--with-nth", "2..", "--prompt", "kirX> ", "--no-sort", "--layout=reverse", "--expect", "alt-a,alt-p,alt-s"],
                 "\n".join(f"{i}\t{t}" for i, t in enumerate(texts)) + "\n")
     raise ValueError(menu)
 

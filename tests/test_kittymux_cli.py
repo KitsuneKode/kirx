@@ -1555,7 +1555,7 @@ class FeaturesTests(unittest.TestCase):
     def test_usage_on_garbage(self):
         rc, _o, err, _ = self.run_cmd("frobnicate")
         self.assertEqual(rc, 2)
-        self.assertIn("usage: kittymux features", err)
+        self.assertIn("usage: kirx settings", err)
 
     def test_an_env_override_is_called_out(self):
         import contextlib
@@ -1588,7 +1588,7 @@ class FeaturesTests(unittest.TestCase):
         for flag in ("-h", "--help", "help"):
             rc, out, err, _ = self.run_cmd(flag)
             self.assertEqual(rc, 0, flag)
-            self.assertIn("usage: kittymux features", out)
+            self.assertIn("usage: kirx settings", out)
             self.assertEqual(err, "")
 
     def test_features_is_in_the_help_the_cli_prints(self):
@@ -1601,7 +1601,7 @@ class FeaturesTests(unittest.TestCase):
         self.assertIn("KITTYMUX_HUE", out)
 
     def test_an_unwritable_state_dir_is_a_message_not_a_traceback(self):
-        with mock.patch.object(self.m.kittymux_features, "set_feature", side_effect=PermissionError("denied")):
+        with mock.patch.object(self.m.kittymux_switches, "set_switch", side_effect=PermissionError("denied")):
             rc, out, err, _ = self.run_cmd("off", "hue")
         self.assertEqual(rc, 1)
         self.assertIn("denied", err)
@@ -1655,7 +1655,7 @@ class KeysCmdTests(unittest.TestCase):
         self.assertIn("scratch-tab.sh", out)
         self.assertIn("toggle_window_title_bars", out)
         self.assertNotIn("ctrl+alt+q", out)                           # same action in both: not a clash
-        self.assertIn("kittymux", out.split("ctrl+alt+shift+h")[0])   # the header says kittymux's wins
+        self.assertIn("kirX", out.split("ctrl+alt+shift+h")[0])   # the header says kittymux's wins
 
     def test_it_says_so_when_nothing_clashes(self):
         with open(os.path.join(self.tmp.name, "userprefs.conf"), "w") as f:
@@ -1673,7 +1673,7 @@ class KeysCmdTests(unittest.TestCase):
     def test_junk_arguments_get_usage(self):
         rc, _o, err = self.run_keys("frobnicate")
         self.assertEqual(rc, 2)
-        self.assertIn("usage: kittymux keys", err)
+        self.assertIn("usage: kirx keys", err)
 
 
 class JoinCmdTests(unittest.TestCase):
@@ -1702,7 +1702,7 @@ class JoinCmdTests(unittest.TestCase):
         for argv in (["--to"], ["--to", "abc"], ["--to", "-3"], ["--side", "sideways"], ["--side"], ["nope"], ["--pane", "--what"]):
             rc, err, calls = self.run_join(argv)
             self.assertEqual(rc, 2, argv)
-            self.assertIn("usage: kittymux join", err)
+            self.assertIn("usage: kirx join", err)
             self.assertEqual(calls, [], "nothing may run for bad input")
 
     def test_outside_a_kitty_it_says_so_and_runs_nothing(self):
@@ -1760,7 +1760,7 @@ class PeekCmdTests(unittest.TestCase):
         for argv in (["abc"], ["-3"], ["--tab"], ["12", "13"], ["--waiting", "12"], ["--what"]):
             rc, err, calls, _ = self.run_peek(argv)
             self.assertEqual(rc, 2, argv)
-            self.assertIn("usage: kittymux peek", err)
+            self.assertIn("usage: kirx peek", err)
             self.assertEqual(calls, [])
 
     def test_outside_a_kitty_it_says_so_and_runs_nothing(self):
@@ -1990,7 +1990,7 @@ class OneNoSocketMessageTests(unittest.TestCase):
             err.isatty.return_value = True
             self.assertEqual(self.m._no_socket("spawn"), 1)
         said = "".join(c.args[0] for c in err.write.call_args_list)
-        self.assertIn("kittymux spawn: no kitty remote-control socket found (looked in /x, /y)", said)
+        self.assertIn("kirx spawn: no kitty remote-control socket found (looked in /x, /y)", said)
 
     def test_a_command_without_a_terminal_leaves_a_line_doctor_can_show(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(self.m.kittymux_layout, "state_dir", return_value=d), \

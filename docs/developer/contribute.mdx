@@ -67,7 +67,7 @@ Add a real brand mark as an SVG in `assets/icons/`, then run `tools/build-icons.
 Every new chord is checked against all of these:
 
 1. `kittymux-keys.conf.tpl`, `kittymux.conf` and your own kitty configuration. Modifier order differs: `ctrl+shift+alt+r` is `ctrl+alt+shift+r`.
-2. Your window manager, with `hyprctl binds -j`. `kittymux doctor` checks every chord.
+2. Your window manager, with `hyprctl binds -j`. `kirx doctor` checks every chord.
 3. A real key press, in a rig such as `tests/smoke_spawn.sh`.
 
 Then update `kittymux-keys.conf.tpl` and the README key table in the same commit. A test compares the two. If an overlay opens on a chord, give it a title and add `map --when-focus-on title:<name> <same chord> close_window`, or the chord stacks another overlay on top. See [Your own shortcuts](/docs/users/your-own-shortcuts) for what you must not take from a user.

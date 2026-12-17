@@ -72,6 +72,11 @@ class BuildTests(unittest.TestCase):
         new = next(it for it in P.build([], ROWS) if it["action"].get("op") == "spawn")
         self.assertIn("◔ 5h 99% used", new["title"])
 
+    def test_features_finds_the_single_settings_action(self):
+        matches = P.filter_items(P.actions(), "features")
+        self.assertEqual([item["title"] for item in matches], ["Settings"])
+        self.assertEqual(matches[0]["action"], {"op": "run", "id": "settings"})
+
     def test_every_fixed_action_is_listed_and_points_at_a_known_id(self):
         acts = [it for it in P.actions()]
         self.assertEqual({a["action"]["id"] for a in acts}, set(P.ACTIONS) - {"newsession"})      # New session sits with the sessions

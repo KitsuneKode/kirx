@@ -210,7 +210,7 @@ def hypr_rows(binds) -> list[tuple[str, str]]:
 def yours_groups(kitty_rows: list, hypr: list) -> list[tuple[str, list[tuple[str, str]]]]:
     out = []
     if kitty_rows:
-        out.append(("YOURS · KITTY  (your own config — kittymux leaves these alone)", list(kitty_rows)))
+        out.append(("YOURS · KITTY  (your own config — kirX leaves these alone)", list(kitty_rows)))
     if hypr:
         out.append(("YOURS · HYPRLAND  (terminals & scratchpads — Hyprland sees these first)", list(hypr)))
     return out

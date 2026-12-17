@@ -19,7 +19,7 @@ def _clean(text, limit: int) -> str:
 
 def no_socket_message(cmd: str, dirs: list[str]) -> str:
     where = ", ".join(_clean(d, 80) for d in dirs) or "nowhere (no socket directory exists)"
-    return f"kittymux {_clean(cmd, 24)}: no kitty remote-control socket found (looked in {where}). {SETUP_HINT}; `kittymux doctor` checks it."
+    return f"kirx {_clean(cmd, 24)}: no kitty remote-control socket found (looked in {where}). {SETUP_HINT}; `kirx doctor` checks it."
 
 
 def describe_failure(rc: int, err: str, exc: BaseException | None) -> str:

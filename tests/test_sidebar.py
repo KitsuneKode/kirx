@@ -976,6 +976,15 @@ class SidebarTests(unittest.TestCase):
         ack.assert_not_called()
         s.finalize()
 
+    def test_legacy_feature_view_request_opens_settings(self):
+        s = self.quiet(self.sidebar())
+        request = self.m._STATE_DIR / "panel-view"
+        request.write_text("features")
+        with patch.object(s, "_request_rex_summary"):
+            s._take_view_request()
+        self.assertEqual(s._view, "settings")
+        self.assertFalse(request.exists())
+
     def test_clicking_the_tab_strip_switches_views_in_every_view(self):
         s = self.quiet(self.sidebar())
         s._tab_regions = [(0, 5, "agents"), (5, 12, "usage"), (12, 20, "inbox")]

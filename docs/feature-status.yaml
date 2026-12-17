@@ -8,7 +8,7 @@ features:
   - id: bar-layouts
     label: Bar modes, edges and presets
     status: shipped
-    description: Full, rail and hidden modes, four edges and named presets, set per kitty with kittymux layout.
+    description: Full, rail and hidden modes, four edges and named presets, set per kitty with kirx layout.
   - id: bar-resize
     label: Drag to resize the bar
     status: shipped
@@ -26,9 +26,9 @@ features:
     status: shipped
     description: Tabs that show the same title get their project emphasised.
   - id: features-switchboard
-    label: Feature switches
+    label: Settings
     status: shipped
-    description: Turn each optional piece of the bar on or off with kittymux features, by flag file or environment.
+    description: Open Settings from the palette or run kirx settings to manage the bar, notifications, safety and opt-in switches.
   - id: terminal-prompts
     label: Password and yes/no prompts
     status: shipped
@@ -44,7 +44,7 @@ features:
   - id: quick-look
     label: Quick look from the keyboard
     status: shipped
-    description: ctrl+alt+shift+q opens the peek card of the agent that has waited longest, and kittymux peek opens it for any tab of this kitty.
+    description: ctrl+alt+shift+q opens the peek card of the agent that has waited longest, and kirx peek opens it for any tab of this kitty.
   - id: deck
     label: Sidebar deck
     status: shipped
@@ -56,11 +56,11 @@ features:
   - id: command-palette
     label: Command palette
     status: shipped
-    description: ctrl+alt+shift+space is one searchable list of what needs you, every tab, conversations to reopen, new agents with their quota headroom and a few actions.
+    description: Start with kirx palette or ctrl+alt+shift+space to find tabs, agents, sessions, actions and Settings.
   - id: wait-ledger
     label: Wait ledger
     status: shipped
-    description: How long agents waited on you, from when their event first appeared to when you first looked at it, as a card in the panel's Inbox view and as kittymux inbox ledger.
+    description: How long agents waited on you, from when their event first appeared to when you first looked at it, as a card in the panel's Inbox view and as kirx inbox ledger.
   - id: panel-usage
     label: Usage view in the panel
     status: shipped
@@ -72,7 +72,7 @@ features:
   - id: motion-switch
     label: Still spinner (motion off)
     status: shipped
-    description: kittymux features off motion holds the working spinner on one frame in the bar and the panel and stops the redraw timers that turn it.
+    description: kirx settings off motion holds the working spinner on one frame in the bar and the panel and stops the redraw timers that turn it.
   - id: join
     label: Join a tab into another
     status: shipped
@@ -92,11 +92,11 @@ features:
   - id: agent-hooks
     label: Agent hooks
     status: shipped
-    description: Claude Code hooks installed and removed with kittymux hooks; other agents call mux-status.
+    description: Claude Code hooks installed and removed with kirx hooks; other agents call mux-status.
   - id: explain
     label: Explain a state
     status: shipped
-    description: kittymux explain says why each pane is in its state and why each notification was sent or held back.
+    description: kirx explain says why each pane is in its state and why each notification was sent or held back.
   - id: notifications
     label: Desktop notifications
     status: shipped
@@ -164,7 +164,7 @@ features:
   - id: dim-inactive
     label: Split focus
     status: shipped
-    description: "kittymux dim: in a split, the panes you are not in step back while the window has focus; off by default and needs the shader-slang package."
+    description: "kirx dim: in a split, the panes you are not in step back while the window has focus; off by default and needs the shader-slang package."
   - id: screenshot
     label: Screenshot
     status: shipped
@@ -176,7 +176,7 @@ features:
   - id: shortcut-clash-report
     label: Shortcut clash report
     status: shipped
-    description: kittymux keys and kittymux doctor list every chord both your config and kittymux define.
+    description: kirx keys and kirx doctor list every chord both your config and kirX define.
   - id: side-sheet
     label: Side sheet beside the bar
     status: planned
@@ -203,5 +203,5 @@ features:
     description: A visible native picker swaps neighbours, rotates the current split, exchanges its sides and equalizes; ctrl+alt+space cycles layouts.
   - id: docs-site
     label: Documentation site
-    status: planned
+    status: shipped
     description: The docs in this folder rendered by a TanStack Start and Fumadocs app.

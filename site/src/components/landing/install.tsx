@@ -8,7 +8,7 @@ export const INSTALL_CMD = 'git clone https://github.com/KitsuneKode/kirx ~/kirx
 const ROWS = [
   { step: '01', file: 'try-trial.sh', title: 'Try it without installing', cmd: TRY_CMD, note: 'Opens an isolated kitty with its own config and state. Your setup is never touched, and the trial folder is removed on close.' },
   { step: '02', file: 'install.sh', title: 'Install in 30 seconds', cmd: '~/kirx/install.sh', note: 'Checks dependencies, backs up kitty.conf, adds include lines and links kirx (plus kittymux). Never overwrites your keys.' },
-  { step: '03', file: 'preset rex', title: 'Get the screenshot look', cmd: 'kirx settings preset rex', note: 'Turns on the pixel sidebar, card beside the rail, cursor trail and split focus. Split focus needs shader-slang.' },
+  { step: '03', file: 'preset kirx', title: 'Get the screenshot look', cmd: 'kirx settings preset kirx', note: 'Turns on the pixel sidebar, card beside the rail, cursor trail and split focus. Split focus needs shader-slang.' },
   { step: '04', file: 'doctor', title: 'Verify your setup', cmd: 'kirx doctor', note: 'Checks kitty version, socket path, key conflicts with Hyprland and agent hooks, and says how to fix anything off.' },
 ] as const;
 

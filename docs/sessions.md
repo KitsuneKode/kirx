@@ -1,31 +1,31 @@
 # Sessions that come back — with their agents' conversations
 
-kitty already has excellent session support; kittymux builds on it rather than replacing it, and adds the one thing it cannot know: **which conversation each
+kitty already has excellent session support; kirX builds on it rather than replacing it, and adds the one thing it cannot know: **which conversation each
 agent window was in**.
 
 ## What kitty does natively (and we use as is)
 
-| kitty feature | what it gives you | how kittymux uses it |
+| kitty feature | what it gives you | how kirX uses it |
 |---|---|---|
-| `save_as_session --use-foreground-process` | tabs, windows, exact split layout (`set_layout_state`), titles, per-tab cwd, the foreground command of every window | the one saver: `kittymux sessions save` and the save key call it; we never reimplement serialization |
+| `save_as_session --use-foreground-process` | tabs, windows, exact split layout (`set_layout_state`), titles, per-tab cwd, the foreground command of every window | the one saver: `kirx sessions save` and the save key call it; we never reimplement serialization |
 | `--var=` in saved `launch` lines | kitty serialises **window user variables** into the file | we mark each agent window with its agent / session id just before saving, so the file is self-describing (no window-id matching) |
-| `goto_session`, `close_session`, `startup_session`, `kitty --session` | switch/restore/close sessions | `kittymux sessions restore` uses `goto_session` inside kitty, `kitty --session` otherwise |
+| `goto_session`, `close_session`, `startup_session`, `kitty --session` | switch/restore/close sessions | `kirx sessions restore` uses `goto_session` inside kitty, `kitty --session` otherwise |
 | session file syntax (`layout`, `cd`, `launch --cwd/--env/--var`, `new_tab`, `focus`, …) | declarative project layouts | our templates are plain kitty session files |
 | `{session_name}` in `tab_title_template` | the session in the tab title | the bar already shows it |
 
 kitty alone restores an agent window as a **fresh** `claude`/`codex`: layout and cwd come back, the conversation does not.
 
-## What kittymux adds
+## What kirX adds
 
-1. **Resume.** Before kitty saves, `kittymux sessions prepare` marks every agent window with `kittymux_agent`, `kittymux_resume` (`exact`/`latest`/`none`) and, when
-   known, `kittymux_sid`. After kitty writes the file, `kittymux sessions rewrite` turns each agent's saved command into its resume command, keeping every flag it was started with
+1. **Resume.** Before kitty saves, `kirx sessions prepare` marks every agent window with `kittymux_agent`, `kittymux_resume` (`exact`/`latest`/`none`) and, when
+   known, `kittymux_sid`. After kitty writes the file, `kirx sessions rewrite` turns each agent's saved command into its resume command, keeping every flag it was started with
    (`claude --dangerously-skip-permissions --model opus` → `… --resume <id>`) and stripping stale hook state. Nothing is guessed: see "How the session id is found".
    **A restored window asks first** (see below) — it never silently re-enters a conversation.
 2. **Autosave — the last state of things.** The scanner saves this kitty (`autosave-<pid>.kitty-session`, newest 5 kept) when the set of windows changes and has settled for 20 s (at most
-   once a minute) and at least every 15 minutes. A confirmed application quit also captures Kitty’s native session while its panes are alive and publishes it through an offline writer, so it does not depend on the closing socket. Cancelled quits do not save; uncatchable kills use the last periodic snapshot. `kittymux sessions restore last` brings the newest back. Off: `touch ~/.local/state/kittymux/autosave-off` or `KITTYMUX_AUTOSAVE=0`.
-3. **Templates.** `kittymux sessions new api --template agent --agent claude --cwd ~/code/api` writes a ready session (an agent with a shell beside it). Shipped: `plain`, `agent`, `duo`
+   once a minute) and at least every 15 minutes. A confirmed application quit also captures Kitty’s native session while its panes are alive and publishes it through an offline writer, so it does not depend on the closing socket. Cancelled quits do not save; uncatchable kills use the last periodic snapshot. `kirx sessions restore last` brings the newest back. Off: `touch ~/.local/state/kittymux/autosave-off` or `KITTYMUX_AUTOSAVE=0`.
+3. **Templates.** `kirx sessions new api --template agent --agent claude --cwd ~/code/api` writes a ready session (an agent with a shell beside it). Shipped: `plain`, `agent`, `duo`
    (two agents + a shell), `review` (agent + the working-tree diff + a shell). Your own `~/.config/kittymux/templates/<name>.kitty-session` wins. Every template is checked against kitty's own parser in the tests.
-4. **The restore prompt.** In the saved file an agent window's command is `kittymux resume-prompt --info <json>` (the json carries the agent, the session id, the original command
+4. **The restore prompt.** In the saved file an agent window's command is `kirx resume-prompt --info <json>` (the json carries the agent, the session id, the original command
    and the resume command). The window shows what it would resume and what the journal knows about it, then waits for one key:
 
    ```
@@ -42,22 +42,22 @@ kitty alone restores an agent window as a **fresh** `claude`/`codex`: layout and
 5. **The journal — nothing is lost between saves.** The scanner keeps `agent-sessions.json`: one record per agent session (agent, session id when the agent exposes it, directory, tab title, the
    command with its flags, first/last seen, last state, runs finished, time spent working, whether it is open). It is updated on every state change and at least once a minute while the agent
    runs (a session id that appears late, a `cd`, a renamed tab), written at most every 5 s, merged under a lock so several kitties share it, bounded (300 records, 90 days), private (0600).
-   `kittymux sessions history [--since 7d]` is the insight view (sessions, runs, work time, per agent); `kittymux sessions recover [NAME] [--since 6h]` builds a session file with a tab per agent
+   `kirx sessions history [--since 7d]` is the insight view (sessions, runs, work time, per agent); `kirx sessions recover [NAME] [--since 6h]` builds a session file with a tab per agent
    conversation that was active recently and is not running now (a crash, a closed kitty) — each comes back through the prompt. Off: `touch ~/.local/state/kittymux/journal-off` or `KITTYMUX_JOURNAL=0`.
-6. **`kittymux sessions list`** shows what a save would do for each agent window, and why. **`kittymux sessions check`** probes each installed CLI's own `--help` for the flags we use.
+6. **`kirx sessions list`** shows what a save would do for each agent window, and why. **`kirx sessions check`** probes each installed CLI's own `--help` for the flags we use.
 
 ## Commands
 
 ```
-kittymux sessions list [--json]                         agent windows in this kitty: exact / latest / new, the command each would resume with, and why
-kittymux sessions save [NAME] [--all] [--direct]        save the focused OS window (--all: every one) as NAME (default saved-<time>); agents come back asking (--direct: resuming at once)
-kittymux sessions history [--since 7d] [--json]         every agent session recorded while kitty ran: runs, work time, running or closed
-kittymux sessions recover [NAME] [--since 6h]           a session file with a tab per recently active agent conversation that is no longer running
-kittymux sessions restore [NAME|last] [--new-window]    goto_session inside kitty; a new kitty otherwise (or with --new-window)
-kittymux sessions new NAME [--template T] [--agent A] [--agent2 B] [--cwd DIR] [--force]
-kittymux sessions templates                             the available templates
-kittymux sessions check                                 probe each installed agent CLI's --help for the resume flags it needs
-kittymux sessions rewrite FILE | --recent               rewrite an already saved file (the save key does this for you)
+kirx sessions list [--json]                         agent windows in this kitty: exact / latest / new, the command each would resume with, and why
+kirx sessions save [NAME] [--all] [--direct]        save the focused OS window (--all: every one) as NAME (default saved-<time>); agents come back asking (--direct: resuming at once)
+kirx sessions history [--since 7d] [--json]         every agent session recorded while kitty ran: runs, work time, running or closed
+kirx sessions recover [NAME] [--since 6h]           a session file with a tab per recently active agent conversation that is no longer running
+kirx sessions restore [NAME|last] [--new-window]    goto_session inside kitty; a new kitty otherwise (or with --new-window)
+kirx sessions new NAME [--template T] [--agent A] [--agent2 B] [--cwd DIR] [--force]
+kirx sessions templates                             the available templates
+kirx sessions check                                 probe each installed agent CLI's --help for the resume flags it needs
+kirx sessions rewrite FILE | --recent               rewrite an already saved file (the save key does this for you)
 ```
 
 `ctrl+alt+shift+s` (the existing save key) now does prepare → kitty's save → rewrite.
@@ -76,7 +76,7 @@ kittymux sessions rewrite FILE | --recent               rewrite an already saved
 | Antigravity (`agy`) | no conversation file is held open before the first message; `~/.gemini/antigravity-cli/cache/last_conversations.json` maps a directory to its last conversation id (`conversations/<uuid>.db`): used when that conversation was **touched since the process started**; or `--conversation <id>` on its command line | `--continue` (scope not stated) | `agy --conversation <id>` | yes (files seen on disk) |
 | Gemini, Amp | not installed here | from public docs, enabled only if the probe passes | | no |
 
-"Verified" = the flag is in that CLI's own `--help` on the author's machine; on yours, `kittymux sessions check` probes again (cached 12 h per executable) and an agent whose help does
+"Verified" = the flag is in that CLI's own `--help` on the author's machine; on yours, `kirx sessions check` probes again (cached 12 h per executable) and an agent whose help does
 not show the flags is **not** rewritten. The rules that keep this safe:
 
 - **Exact beats latest.** Claude and Devin get their real ids; any agent started on an id (`-s`, `--resume <id>`, `--conversation <id>`) keeps it. opencode, Cursor and agy get the directory's
@@ -105,7 +105,7 @@ Definitions are data: `assets/resume-agents.json` (shipped) and `~/.config/kitty
 ```
 
 `form: "subcommand"` is for `agent [flags] resume <id>` (Codex). `names` are aliases for the binary. `helpers` are subcommands that are not the interactive agent. Then run
-`kittymux sessions check`: it confirms the flags exist in the installed CLI before anything is rewritten. `kittymux doctor` lists installed agents that still have no definition.
+`kirx sessions check`: it confirms the flags exist in the installed CLI before anything is rewritten. `kirx doctor` lists installed agents that still have no definition.
 
 ## Privacy and files
 

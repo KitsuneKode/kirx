@@ -7,7 +7,7 @@ This list is ordered by value to someone who lives in kirX all day. Each item sa
 
 ## 1. Check the docked panel on a real desktop
 
-**Why.** The panel's placement beside the bar has only been tested in a virtual display, which cannot show a compositor's behaviour. Until a person checks, the panel stays beta.
+**Why.** Panel placement has been checked by hand on Hyprland. The docked panel stays beta until placement is verified across compositors and outputs.
 
 **Blocked by.** A person on the real compositor. `tests/probe_panel.sh` is written and has not been run.
 
@@ -15,27 +15,19 @@ This list is ordered by value to someone who lives in kirX all day. Each item sa
 
 **Done when.** The result is recorded in [Platforms and compatibility](/docs/users/platforms), and the panel's status in `docs/feature-status.yaml` is updated.
 
-## 2. Build the docs site
-
-**Why.** The pages are written and checked. A site makes them searchable and linkable.
-
-**Blocked by.** Nothing. See [Docs maintenance](/docs/developer/docs-maintenance#the-docs-site) for the contract.
-
-**Done when.** `/docs` renders every page with working navigation, search and images, `Steps` renders correctly, and the docs checks run in continuous integration.
-
-## 3. Workspace switcher
+## 2. Workspace switcher
 
 **Why.** A recent-first list with each place's agent state, as one key, is what tmux's choose-tree and cmux's workspace list give you.
 
-**What already exists.** The [deck](/docs/users/peek-deck-and-panel#deck) and `kittymux pick` list every tab of every session and every OS window, with states. Kitty Home switches, restores, creates and deletes named sessions, but it shows no agent state.
+**What already exists.** The [deck](/docs/users/peek-deck-and-panel#deck) and `kirx pick` list every tab of every session and every OS window, with states. Kitty Home switches, restores, creates and deletes named sessions, but it shows no agent state.
 
 **Design notes.** Many people keep one OS window per desktop workspace and use no named sessions, so a switcher that lists only sessions would show them nothing. It has to list OS windows too, grouped by workspace where the window manager says so. A kitten like the join list: filter by typing, hover and click, `⏎` to switch, needs-you places first. It reads the same merged state as the bar and must not move focus on its own.
 
-**Blocked by.** A decision on the key. Few chords that use ctrl, alt and shift are still free, so check `kittymux keys`, the template and `hyprctl binds -j` first.
+**Blocked by.** A decision on the key. Few chords that use ctrl, alt and shift are still free, so check `kirx keys`, the template and `hyprctl binds -j` first.
 
 **Done when.** A rig drives it with real keys and mouse like `tests/smoke_join_ui.sh`, and the keymap overlay lists it.
 
-## 4. Rename a session safely
+## 3. Rename a session safely
 
 **Why.** Renaming a session today leaves the tab titles, the saved file and the journal out of step, and a resumed or renamed title can show the wrong thing.
 
@@ -43,27 +35,27 @@ This list is ordered by value to someone who lives in kirX all day. Each item sa
 
 **Done when.** A rig renames a session, saves, restores in a second kitty, and checks the titles and the journal.
 
-## 5. Type into several panes
+## 4. Type into several panes
 
-**Why.** tmux's synchronize-panes is the multiplexer feature people ask for that kirX lacks. For agents, `kittymux fanout` covers starting the same task in several worktrees, but not typing into running panes together.
+**Why.** tmux's synchronize-panes is the multiplexer feature people ask for that kirX lacks. For agents, `kirx fanout` covers starting the same task in several worktrees, but not typing into running panes together.
 
 **Design notes.** kitty has `broadcast`. The work is a clear on and off state in the bar, so you cannot type into the wrong panes without seeing it.
 
 **Done when.** A rig shows one keystroke reaching every pane of the tab and none of any other.
 
-## 6. Rotate and move panes
+## 5. Rotate and move panes
 
-**Why.** `ctrl+alt+space` already cycles layouts. What is missing is rotating a split and moving a pane in a direction without the mouse.
+**Why.** `ctrl+alt+space` already cycles layouts. Native pane controls already rotate a split. Dedicated directional keyboard shortcuts are still missing.
 
 **Design notes.** Mostly kitty's own layout actions behind a few chords. The `splits` layout is the one [join](/docs/users/tabs-and-panes#join-a-tab-into-another) keeps the shape in, so these keys should not leave it by surprise.
 
 **Done when.** The keys are in the template, the README table and the overlay, and a rig presses them.
 
-## 7. Release
+## 6. Release
 
 See the [release checklist](/docs/developer/release-checklist): a passing continuous integration run on the release commit, a tag and changelog, a checked `PKGBUILD`, recordings in more than one theme.
 
-## 8. Wider verification
+## 7. Wider verification
 
 - Screen markers for Gemini, Cursor, OpenCode, Amp and Antigravity against live sessions.
 - A second Wayland compositor, and X11 with a real window manager.

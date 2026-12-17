@@ -135,7 +135,7 @@ def _run_answer(cmd: list, wait: float) -> tuple:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                 start_new_session=True)
     except OSError:
-        return False, "could not run kittymux answer"
+        return False, "could not run kirx answer"
     try:
         out, err = proc.communicate(timeout=wait)
     except subprocess.TimeoutExpired:
@@ -940,7 +940,7 @@ class Sidebar(Handler):
             self._set_inbox_notice(f"{verb} {label}", is_error=False, ttl=3.5)
         else:
             msg = detail or "Could not answer prompt"
-            for prefix in ("kittymux answer: not sent: ", "kittymux answer: "):
+            for prefix in ("kirx answer: not sent: ", "kirx answer: ", "kittymux answer: not sent: ", "kittymux answer: "):
                 if msg.startswith(prefix):
                     msg = msg[len(prefix):]
                     break
@@ -1376,7 +1376,7 @@ class Sidebar(Handler):
         if row.sw.status == kittymux_switches.PLANNED:
             self._settings_say(sw_id, "Not built yet: nothing reads it today.", "error")
         elif kittymux_settingsview.locked(row):
-            self._settings_say(sw_id, f"Held by {row.what} in your environment: kittymux does not edit your shell.", "error")
+            self._settings_say(sw_id, f"Held by {row.what} in your environment: kirX does not edit your shell.", "error")
         elif kittymux_settingsview.needs_confirm(row) and self._settings_asking != sw_id:
             self._settings_asking = sw_id
         else:
@@ -1728,6 +1728,8 @@ class Sidebar(Handler):
             req.unlink()
         except OSError:
             return
+        if name == "features":
+            name = "settings"
         if name in ("agents", "usage", "inbox", "settings") and name != getattr(self, "_view", "agents"):
             self._set_view(name)
 

@@ -89,7 +89,7 @@ if [[ ! -e "$OPEN_OUT" ]] || grep -q '^# kittymux — click a file reference' "$
     sed "s|@KITTYMUX_HOME@|$(sed_esc "$KITTYMUX_HOME")|g" "$KITTYMUX_HOME/open-actions.conf.tpl" > "$OPEN_OUT"
     ok "rendered open-actions → $OPEN_OUT (click src/app.py:42 to open it in \$EDITOR)"
 else
-    warn "you already have $OPEN_OUT — add kittymux's two lines from open-actions.conf.tpl to use file:line clicks"
+    warn "you already have $OPEN_OUT — add kirX's two lines from open-actions.conf.tpl to use file:line clicks"
 fi
 
 # ── python symlinks (kitty auto-loads tab_bar.py from the config dir; the
@@ -200,7 +200,7 @@ else
 fi
 case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
-    *) warn "$BIN_DIR is not on your PATH — add  export PATH=\"$BIN_DIR:\$PATH\"  to your shell profile (then: kittymux doctor)" ;;
+    *) warn "$BIN_DIR is not on your PATH — add  export PATH=\"$BIN_DIR:\$PATH\"  to your shell profile (then: kirx doctor)" ;;
 esac
 
 # ── state dir + exec bits ───────────────────────────────────────────────────

@@ -33,7 +33,7 @@ Claude, Codex, Devin, Gemini, Cursor, OpenCode, Amp, Antigravity and Factory `dr
 
 Claude Code, Pi and Crush report what they are doing with the Program Status Protocol (OSC 7501): working, blocked on a permission or a question, done, error. kitty 0.50 reads it itself, and kirX takes the report from kitty for every agent in every window, however it was started. On kitty 0.49, which drops it, kirX can run agents it starts behind a small relay, `mux-pty`, that passes every byte through unchanged and hands the report to the scanner. A reported status is the strongest evidence there is: "blocked" shows as waiting with the agent's own question, "done" counts as the agent's word, and "error" is its own state (`✕`, the alert colour) with the message kept. A quiet screen does not turn that error into a finished run, and a screen that still looks busy does not hide it. A permission prompt or a usage limit still comes first. The screen markers above remain the fallback for agents that don't report.
 
-It is off by default. Turn it on with `kittymux settings` (the **Agent status relay** switch, in Opt-in) or the panel's Settings view; agents you spawn or fan out after that run behind the relay. Agents you start by hand can use it too: `mux-pty -- claude`.
+It is off by default. Turn it on with `kirx settings` (the **Agent status relay** switch, in Opt-in) or the panel's Settings view; agents you spawn or fan out after that run behind the relay. Agents you start by hand can use it too: `mux-pty -- claude`.
 
 ### When is something "done"?
 
@@ -52,21 +52,21 @@ A false "finished" is worse than none, so the rules are strict.
 Hooks add what the screen cannot say: the exact message an agent is waiting on, and instant transitions. They are optional and used alongside the screen.
 
 ```sh
-kittymux hooks --install    # merges the Claude Code hooks into ~/.claude/settings.json, after a backup
-kittymux hooks --remove     # takes exactly those entries back out; every other hook is untouched
-kittymux hooks              # only prints the snippet
+kirx hooks --install    # merges the Claude Code hooks into ~/.claude/settings.json, after a backup
+kirx hooks --remove     # takes exactly those entries back out; every other hook is untouched
+kirx hooks              # only prints the snippet
 ```
 
-The Claude Code events are `UserPromptSubmit` and `PostToolUse` for working, `Notification` for waiting, `Stop` for done and `SessionEnd` for idle. `kittymux doctor` tells you when one is missing. To add them by hand:
+The Claude Code events are `UserPromptSubmit` and `PostToolUse` for working, `Notification` for waiting, `Stop` for done and `SessionEnd` for idle. `kirx doctor` tells you when one is missing. To add them by hand:
 
 ```json
 {
   "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/kittymux/bin/mux-status working" }] }],
-    "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "~/kittymux/bin/mux-status working" }] }],
-    "Notification":     [{ "hooks": [{ "type": "command", "command": "~/kittymux/bin/mux-status waiting" }] }],
-    "Stop":             [{ "hooks": [{ "type": "command", "command": "~/kittymux/bin/mux-status done" }] }],
-    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "~/kittymux/bin/mux-status idle" }] }]
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status working" }] }],
+    "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status working" }] }],
+    "Notification":     [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status waiting" }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status done" }] }],
+    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status idle" }] }]
   }
 }
 ```
@@ -80,7 +80,7 @@ Inside tmux the escape needs passthrough. kirX then falls back to kitty's remote
 When a state is not what you expected, ask:
 
 ```sh
-kittymux explain
+kirx explain
 ```
 
 ```

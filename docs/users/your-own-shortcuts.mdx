@@ -19,21 +19,21 @@ Hyprland adds a second layer. A global chord that the window manager binds is ha
   - **YOURS · HYPRLAND** is the Hyprland binds that open terminals or scratchpads, because Hyprland sees those chords first.
   
   A built-in row is dropped when one of your shortcuts takes its chord, so the overlay never lists something that does not run.
-- **It reports clashes.** `kittymux keys` lists every chord that both your files and kirX define with different actions, naming your file, your action and kirX's. `kittymux doctor` has the same check in its "your shortcuts" section.
+- **It reports clashes.** `kirx keys` lists every chord that both your files and kirX define with different actions, naming your file, your action and kirX's. `kirx doctor` has the same check in its "your shortcuts" section.
 
 ```sh
-kittymux keys
+kirx keys
 ```
 
 ```
-! 2 chords are defined by both your kitty config and kittymux — kittymux's loads later, so ITS action is the one in effect:
+! 2 chords are defined by both your kitty config and kirX — kirX's loads later, so ITS action is the one in effect:
 
   ctrl+alt+t
       yours (session-keybinds.conf): launch --type=background ~/.config/kitty/new-tab-before-scratch.sh --next
-      ours:  launch --type=background ~/kittymux/bin/mux-newtab.sh --next
+      ours:  launch --type=background ~/kirx/bin/mux-newtab.sh --next
   ctrl+alt+shift+t
       yours (session-keybinds.conf): launch --type=background ~/.config/kitty/new-tab-before-scratch.sh
-      ours:  launch --type=background ~/kittymux/bin/mux-newtab.sh
+      ours:  launch --type=background ~/kirx/bin/mux-newtab.sh
 ```
 
 A clash is not always a problem. When kirX's script replaces an older script of yours that does the same job, as in the example, the shared chord is intended.
@@ -86,7 +86,7 @@ Edit the chord in `kittymux-keys.conf.tpl` and run `install.sh` again. Never edi
 Check it against all of these before you rely on it:
 
 1. The template, `kittymux.conf` and your own kitty configuration. Modifier order differs between files: `ctrl+shift+alt+r` is the same chord as `ctrl+alt+shift+r`.
-2. Your window manager. `kittymux doctor` checks every chord against `hyprctl binds -j`. Hyprland on HyDE's scrolling layout takes `ctrl+alt` plus `a`, `s`, `f`, `c`, `x`, `p`, `w`, `m`, the arrow keys, `=` and `-`.
+2. Your window manager. `kirx doctor` checks every chord against `hyprctl binds -j`. Hyprland on HyDE's scrolling layout takes `ctrl+alt` plus `a`, `s`, `f`, `c`, `x`, `p`, `w`, `m`, the arrow keys, `=` and `-`.
 3. A real key press, not only a test of the mapping.
 
 `ctrl+alt+p` once shipped and was dead on arrival, because Hyprland took it first.

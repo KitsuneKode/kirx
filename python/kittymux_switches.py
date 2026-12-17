@@ -2,7 +2,7 @@
 #
 # Pure Python, no kitty imports. A switch is DATA: what a person calls it, one sentence about it, its default, how much it can change, and how it was spelled
 # before this module existed (an environment variable and a flag file whose names are older than the catalog). `resolve` answers "on or off, and why"; `set_switch`
-# writes at most one flag file. The settings view, `kittymux features` and `kittymux settings` all read this, so none of them owns a file name.
+# writes at most one flag file. The Settings view and `kirx settings` all read this, so none of them owns a file name.
 #
 # Precedence, unchanged: environment variable > flag file in the state directory > default. If both flag files exist the `-off` one wins.
 # `tests/test_switches.py` keeps the OLD inline expressions as the specification and checks the catalog against them for every combination.
@@ -99,7 +99,7 @@ CATALOG: tuple[Switch, ...] = (
            **_legacy_on("KITTYMUX_RESUME", ("auto",), "resume-auto")),
     Switch("relay", "Opt-in", "Agent status relay", "Spawned agents run behind a small relay that hears the status they report (OSC 7501).", False),
     Switch("usage-live", "Opt-in", "Live usage requests", "Ask each provider for your quota, with your own login.", False, risk=NETWORK,
-           consequence="kittymux will contact each provider's API with your own login to read your quotas, about every 5 minutes.",
+           consequence="kirX will contact each provider's API with your own login to read your quotas, about every 5 minutes.",
            **_legacy_on("KITTYMUX_USAGE_LIVE", ("1", "on", "true", "yes"), "usage-live-on")),
     Switch("deckpx", "Opt-in", "Pixel panel views", "Draw Agents, Usage and Inbox in pixels. Off keeps the cell views.", False),
     Switch("pxcover", "Opt-in", "Pixel panel hides the bar", "While the pixel Agents list shows, hide the cell tab bar it repeats.", True,
@@ -107,7 +107,7 @@ CATALOG: tuple[Switch, ...] = (
     Switch("pxbar", "Opt-in", "Pixel tab bar", "Draw the tab bar as a picture: real logos and fonts, hover from the shader.", False),
     Switch("pxcard", "Opt-in", "Terminal card beside the rail", "Beside the pixel bar's rail, the terminal is an inset rounded card again.", False,
            flag_on="pxcard-on"),
-    Switch("card-padding", "Opt-in", "Compact card padding", "Use tight Rex padding inside the pixel bar's terminal card instead of your own.", False,
+    Switch("card-padding", "Opt-in", "Compact card padding", "Use compact padding inside the pixel bar's terminal card instead of your own.", False,
            flag_on="card-padding-on", flag_off="pane-padding-mine"),
     Switch("trail", "Opt-in", "Cursor trail", "When the cursor jumps, a short trail follows it (kitty's own, drawn on the GPU).", False,
            flag_on="cursor-trail-on"),
@@ -198,18 +198,21 @@ PIXEL_PRESET = frozenset({
 })
 
 
+def preset_name(name: str) -> str:
+    return "kirx" if name == "rex" else name
+
+
 def apply_preset(sdir: str, preset: str) -> list[str]:
-    """Apply a named preset (`minimal`, `default`, `full`, `pixel`, or `rex`). Returns sorted ids turned on. `rex` is the look
-    in the screenshots: the pixel preset, the terminal card beside the rail and the cursor trail (split focus is the CLI's part:
-    it needs the shader compiler)."""
+    """Return enabled switch IDs. The CLI handles split focus, which needs the shader compiler."""
     import kittymux_features as F
 
+    preset = preset_name(preset)
     if preset in F.PRESETS:
         F.apply_preset(sdir, preset)
         set_switch(sdir, "pxbar", False)
         set_switch(sdir, "deckpx", False)
         return sorted(F.PRESETS[preset])
-    if preset == "rex":
+    if preset == "kirx":
         on = apply_preset(sdir, "pixel")
         for name in ("pxcard", "card-padding", "trail"):
             set_switch(sdir, name, True)
@@ -220,4 +223,4 @@ def apply_preset(sdir: str, preset: str) -> list[str]:
         for name in ("pxbar", "deckpx", "pxcover", "ring", "closeguard"):
             set_switch(sdir, name, True)
         return sorted(PIXEL_PRESET)
-    raise ValueError(f"unknown preset {preset!r} (known: minimal, default, full, pixel, rex)")
+    raise ValueError(f"unknown preset {preset!r} (known: minimal, default, full, pixel, kirx)")

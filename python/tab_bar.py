@@ -1301,7 +1301,7 @@ def _draw_header(screen: Screen, y: int, rows: int, cols: int, tab, pal, bar: in
             screen.cursor.bg = bar
             _put(screen, 1, _fit(badge, cols - 3), _rgb(pal.waiting), True)
         return
-    # Rex-style: the focused session's name, in full weight, over this machine and how many tabs (it said `TABS` / `N tabs`).
+    # The focused session's name, in full weight, over this machine and how many tabs (it said `TABS` / `N tabs`).
     name = _compact_session_name(getattr(tab, "active_session_name", "") or getattr(tab, "session_name", "") or "")
     unnamed = name == "—"                              # no session: the machine names the bar, the count sits underneath
     name = (_host() or "Tabs") if unnamed else name
@@ -1397,7 +1397,7 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
         screen.cursor.y = y0
         lines_avail -= 1
     active = tab.is_active
-    # Full bar: the active tab is an inset card (one bar-coloured column each side, Rex-style), so content sits one
+    # Full bar: the active tab is an inset card (one bar-coloured column each side), so content sits one
     # column further in: the waiting stripe at 0, the logo at 2, the title at 4. The rail keeps its tight layout.
     ins = 0 if compact else 1
     gx, tx = 1 + ins, 3 + ins

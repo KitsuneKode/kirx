@@ -29,7 +29,7 @@ The peek card is a small overlay over your active pane. It answers "what is goin
 
 | To                                                    | Keyboard           | Mouse                  |
 | ----------------------------------------------------- | ------------------ | ---------------------- |
-| Open the card                                         | `ctrl+alt+shift+q` for the agent that has waited longest. `kittymux peek 12` for tab id 12. | Right-click the tab.   |
+| Open the card                                         | `ctrl+alt+shift+q` for the agent that has waited longest. `kirx peek 12` for tab id 12. | Right-click the tab.   |
 | Jump to the tab. If a pane is asking, land on that pane | `⏎`              |                        |
 | Preview a pane                                       | `1`–`9`           | Click its pane row. |
 | Scroll details                                       | `↑` `↓`, Page Up/Down | |
@@ -40,22 +40,22 @@ Selecting a pane changes its preview. The card moves focus only when you press `
 You can also open it by hand for a tab id from `kitty @ ls`:
 
 ```sh
-kitten ~/kittymux/python/peek-kit.py 12
+kitten ~/kirx/python/peek-kit.py 12
 ```
 
 ### Quick look from the keyboard
 
-Press `ctrl+alt+shift+q`. The card opens over the pane you are in, about the agent in this kitty that has waited on you longest: the same order as [`kittymux pick`](/docs/users/launch-and-find-agents#find-an-agent-with-pick) and `ctrl+alt+y`. Read its question, then press `⏎` to go there or `esc` to stay where you are. Press the chord again to close the card. If nothing in this kitty needs you, it opens nothing and shows a short desktop notification.
+Press `ctrl+alt+shift+q`. The card opens over the pane you are in, about the agent in this kitty that has waited on you longest: the same order as [`kirx pick`](/docs/users/launch-and-find-agents#find-an-agent-with-pick) and `ctrl+alt+y`. Read its question, then press `⏎` to go there or `esc` to stay where you are. Press the chord again to close the card. If nothing in this kitty needs you, it opens nothing and shows a short desktop notification.
 
-For any other tab, run `kittymux peek` from a shell:
+For any other tab, run `kirx peek` from a shell:
 
 ```sh
-kittymux peek                # the tab of this pane
-kittymux peek 12             # tab id 12 of this kitty (see kitty @ ls)
-kittymux peek --waiting      # the agent that has waited longest, what the chord runs
+kirx peek                # the tab of this pane
+kirx peek 12             # tab id 12 of this kitty (see kitty @ ls)
+kirx peek --waiting      # the agent that has waited longest, what the chord runs
 ```
 
-The card can only show windows of the kitty it runs in, so `--waiting` looks at this kitty only. Use `kittymux pick` to find an agent in another kitty.
+The card can only show windows of the kitty it runs in, so `--waiting` looks at this kitty only. Use `kirx pick` to find an agent in another kitty.
 
 To look at a tab by choosing it from a list, open the deck instead. It previews whatever you select.
 
@@ -86,16 +86,16 @@ Press `ctrl+alt+b`. The deck lists every tab across every session, grouped, each
 Press `ctrl+alt+shift+b`. The deck becomes a persistent column: the compositor reserves its width, so tiled windows sit beside it. It reads `tabs.json`, so it lists every live kitty rather than only the kitty that opened it; the panel itself is never a row, and rows of a kitty that died disappear. A click or Enter focuses that row's own kitty and pane. It stays open after a jump and uses about one percent of a CPU when idle. Press the chord again to remove it.
 
 - Keys work as in the deck, except that `esc` does not close it. Press `q` to quit the panel.
-- **Summoned, then docked.** Opening the panel with its chord (or `kittymux panel summon`) takes the keyboard at once, so `j`, `k`, `/` and the rest work without a click. `esc`, `q`, a jump, `kittymux panel dock`, or 12 seconds without a key hands the keyboard back; the panel stays on screen and takes keys again after a click or the next summon. While it is summoned, the chord removes it. The 12-second limit exists so a forgotten summon can never swallow your typing.
+- **Summoned, then docked.** Opening the panel with its chord (or `kirx panel summon`) takes the keyboard at once, so `j`, `k`, `/` and the rest work without a click. `esc`, `q`, a jump, `kirx panel dock`, or 12 seconds without a key hands the keyboard back; the panel stays on screen and takes keys again after a click or the next summon. While it is summoned, the chord removes it. The 12-second limit exists so a forgotten summon can never swallow your typing.
 - Hover previews a tab or pane in a drawer under the list.
 - Drag the panel's inner edge to resize it. The pointer turns into a resize cursor there, and the width is remembered.
 
 ### Open it from anywhere
 
-The chords above work inside kitty. To open the panel from any app, bind `kittymux panel toggle` in your window manager. On Hyprland, with Super and N:
+The chords above work inside kitty. To open the panel from any app, bind `kirx panel toggle` in your window manager. On Hyprland, with Super and N:
 
 ```ini
-bind = SUPER, N, exec, kittymux panel toggle
+bind = SUPER, N, exec, kirx panel toggle
 
 # optional: slide in from the screen edge instead of the compositor's default layer animation
 layerrule {
@@ -118,18 +118,18 @@ Separate from the cards above, `ctrl+alt+i` shows a small pill with the current 
 - You are in the middle of something and want one fact about one tab: **peek**.
 - You are hunting across many tabs, or want to act on one by keyboard: **deck**.
 - You want agent states always in view on a wide screen: **panel**.
-- You want a list that sorts by what needs you, from anywhere on the desktop: [`kittymux pick`](/docs/users/launch-and-find-agents#find-an-agent-with-pick).
+- You want a list that sorts by what needs you, from anywhere on the desktop: [`kirx pick`](/docs/users/launch-and-find-agents#find-an-agent-with-pick).
 
 
 ## The panel's three views
 
-The panel has three views. A strip of three pills at the top switches between them: **Agents**, **Usage** (a dial) and **Inbox** (an envelope, with a count when something is unread). Click a pill, or press `a`, `u` or `i`. The picked pill carries its name and the others show an icon, so the strip stays one short row. `esc` returns to Agents. `q` or the global toggle closes the panel, so bind `kittymux panel toggle` to a key in your window manager to reach it from any app.
+The panel has three views. A strip of three pills at the top switches between them: **Agents**, **Usage** (a dial) and **Inbox** (an envelope, with a count when something is unread). Click a pill, or press `a`, `u` or `i`. The picked pill carries its name and the others show an icon, so the strip stays one short row. `esc` returns to Agents. `q` or the global toggle closes the panel, so bind `kirx panel toggle` to a key in your window manager to reach it from any app.
 
 ### Agents
 
 The list you look at most is built to stay calm until something needs you.
 
-- **A tab is called by what it is about.** The agent's own conversation title when it has a real one, cleaned up (no markdown, no quotes, no trailing full stop, and no ` | folder` that an agent appended when it is exactly the tab's own project) and cut at a word, not in the middle of one. When an agent has no title of its own (it shows only its product name, "Claude Code") or has set a sentence of its *reply* as the title ("I can't do that. I don't have access…"), the tab is called by its **project** instead, the repo or folder it is in. The text you type into a tab name is never touched. `kittymux features off titles` turns this off and shows the raw title again. The `/` search still matches the raw title.
+- **A tab is called by what it is about.** The agent's own conversation title when it has a real one, cleaned up (no markdown, no quotes, no trailing full stop, and no ` | folder` that an agent appended when it is exactly the tab's own project) and cut at a word, not in the middle of one. When an agent has no title of its own (it shows only its product name, "Claude Code") or has set a sentence of its *reply* as the title ("I can't do that. I don't have access…"), the tab is called by its **project** instead, the repo or folder it is in. The text you type into a tab name is never touched. `kirx settings off titles` turns this off and shows the raw title again. The `/` search still matches the raw title.
 - **One bright thing per row: the title.** A state is a mark at the right edge (a spinner, `!`, `⊘`, `✓`), not a sentence.
 - **What needs you is findable without reading.** A row that is asking for you has a stripe on its left edge, a faint warm tint across it, and how long it has waited (`needs you 4m`; when the panel is narrow the words shorten to `needs 4m`, then `4m`, before they take room from the branch). A tab at its limit is tinted red and says `limit hit 1h`. A finished run says `done 3m` in a quiet tone.
 - **Detail appears where you point.** The branch (or folder) is always there. The pull request and listening ports show on the picked or hovered row, in a neutral tone: a PR number never wears a state colour.
@@ -137,7 +137,7 @@ The list you look at most is built to stay calm until something needs you.
 - **Sessions.** With only unnamed tabs there is no header. Next to a named session they are grouped under `OTHER TABS`. A header shows how many of its tabs ask for you (`! 2`) and how many tabs it has.
 - **Buttons look like buttons.** Under the list a row of keycaps does what its key does when you click it: `⏎ jump`, `/ find`, `a join`, `t detach`. The one under the pointer lights up in your accent colour. A narrow panel drops buttons from the right, so the most useful stay. A `?` keycap at the right edge of every footer opens a card with the keys of the view you are in, inside the panel; any key or click closes it.
 - **Empty states say why.** No tabs yet, or no tab matching your search (and `esc clears the search`).
-- **Pixels, if you ask.** `kittymux settings on deckpx` draws this list as one image: the same rows and the same keys. The key hints along the bottom are part of the image (click one to press it), and there is no preview under the list: the pane already shows its prompt. While the panel runs in pixels and lists one kitty, that kitty's tab bar is hidden, because the panel lists the same tabs. When several kitties are live no bar is hidden: no one bar is the same list. It stays hidden when you switch the panel to Usage, Inbox or Settings, so your panes do not resize as you change views; it comes back when the panel closes or `deckpx` is turned off (`kittymux settings off pxcover` keeps it all along). A split's panes are listed by what runs in them (Codex, `pnpm dev`, zsh), not by the repo again. Usage and Inbox share the pixel renderer; Settings stays in cells. The header has two lines (the session, then the machine and the tab count) and an orange **N need you** chip that jumps to the first question. Each space (a named session, or else the repo and branch a run of tabs sits in) heads its own tabs, with its loudest state as a count in a ring. Each tab is a pill: the agent's mark inside a state ring, the title, and a short word under it (Working, Needs you, Finished, Error, Limited) followed by its age, progress percent, pull request and ports. Colour is only for state; the accent is a dimmed hairline around the tab you are in. A working ring steps a quarter turn every 3 s and a state change cross-fades in about 150 ms; nothing else moves. The switch is off until you turn it on. If this terminal cannot draw images, the cell list stays. `kittymux settings off deckpx` puts the cell list back.
+- **Pixels, if you ask.** `kirx settings on deckpx` draws this list as one image: the same rows and the same keys. The key hints along the bottom are part of the image (click one to press it), and there is no preview under the list: the pane already shows its prompt. While the panel runs in pixels and lists one kitty, that kitty's tab bar is hidden, because the panel lists the same tabs. When several kitties are live no bar is hidden: no one bar is the same list. It stays hidden when you switch the panel to Usage, Inbox or Settings, so your panes do not resize as you change views; it comes back when the panel closes or `deckpx` is turned off (`kirx settings off pxcover` keeps it all along). A split's panes are listed by what runs in them (Codex, `pnpm dev`, zsh), not by the repo again. Usage and Inbox share the pixel renderer; Settings stays in cells. The header has two lines (the session, then the machine and the tab count) and an orange **N need you** chip that jumps to the first question. Each space (a named session, or else the repo and branch a run of tabs sits in) heads its own tabs, with its loudest state as a count in a ring. Each tab is a pill: the agent's mark inside a state ring, the title, and a short word under it (Working, Needs you, Finished, Error, Limited) followed by its age, progress percent, pull request and ports. Colour is only for state; the accent is a dimmed hairline around the tab you are in. A working ring steps a quarter turn every 3 s and a state change cross-fades in about 150 ms; nothing else moves. The switch is off until you turn it on. If this terminal cannot draw images, the cell list stays. `kirx settings off deckpx` puts the cell list back.
 
 Every view has the same kind of button row at the bottom: Usage has `r refresh` and `d details`, Inbox has `⏎ jump`, `x dismiss` and `tab filter`. Greyed-out hints such as `j k move` are labels, not buttons.
 
@@ -145,7 +145,7 @@ The preview drawer under the list shows the last lines of the hovered tab's scre
 
 ### Usage
 
-Turn on **Pixel panel views** in Settings, or run `kittymux features on deckpx`, to draw Usage and Inbox with the same proportional text and graphical surfaces as Agents. Unsupported graphics fall back to the cell views. Cairo and GI must be available to Kitty's own Python interpreter; a self-contained Kitty binary may fall back even when system Python can import them. The switch remains opt-in.
+Turn on **Pixel panel views** in Settings, or run `kirx settings on deckpx`, to draw Usage and Inbox with the same proportional text and graphical surfaces as Agents. Unsupported graphics fall back to the cell views. Cairo and GI must be available to Kitty's own Python interpreter; a self-contained Kitty binary may fall back even when system Python can import them. The switch remains opt-in.
 
 Graphical Usage says **remaining** beside the quota, with a reset time and pace marker when known. If rice has a recent T3 Code cache beside the kirX state directory, each account has its own segment. This reads the existing cache, makes no provider connection, and shows its sample age. Missing or invalid account timestamps say the sample age is unknown. Expired windows await a new sample instead of claiming fresh capacity. Local collectors still supply providers absent from that cache. Missing quota data stays unknown; token totals are not quota percentages.
 
@@ -165,7 +165,7 @@ Pick a provider with `←` `→` (or `h` `l`, or the digits `1` to `9`), or clic
 
 Press `d` or Space to expand the selected message; press it again to collapse it. Page Up and Page Down scroll long details. In the pixel view, select a card's header and click its summary to expand it. Expansion keeps the event unread and leaves focus where it was. Enter or **Jump** goes to the agent. `x` dismisses, and `z` undoes the last dismissal while offered. New arrivals preserve the selected event's identity.
 
-Every event from the [inbox](/docs/users/notifications-and-inbox) is a card, with what needs you first and the newest first inside each group: a badge for its kind, the agent and its tab, how long ago, what it said, and for a limit a full gauge with the time to reset. Read events stay under the unread ones, dimmed, for a day (`kittymux inbox --all` lists the rest). Four chips filter the list: All, Needs you, Done and Limits.
+Every event from the [inbox](/docs/users/notifications-and-inbox) is a card, with what needs you first and the newest first inside each group: a badge for its kind, the agent and its tab, how long ago, what it said, and for a limit a full gauge with the time to reset. Read events stay under the unread ones, dimmed, for a day (`kirx inbox --all` lists the rest). Four chips filter the list: All, Needs you, Done and Limits.
 
 | To | Keyboard | Mouse |
 | --- | --- | --- |
@@ -193,9 +193,9 @@ The view reports local refresh age and each live provider’s last-success age. 
 
 ### Controls on a pane
 
-Run `kittymux pane-controls` inside a pane, or search for **pane controls** in the command palette. On a running Kitty 0.50 or newer, a three-row strip appears above that pane. Click Split right, Split down, Zoom, Move to tab, Close or Hide. Narrow panes use Right, Down and Tab; hover shows the full label. Typing stays in the terminal.
+Run `kirx pane-controls` inside a pane, or search for **pane controls** in the command palette. On a running Kitty 0.50 or newer, a three-row strip appears above that pane. Click Split right, Split down, Zoom, Move to tab, Close or Hide. Narrow panes use Right, Down and Tab; hover shows the full label. Typing stays in the terminal.
 
-The strip targets its original pane even if you change focus. Move to tab stays in that pane's OS window; Zoom restores both side-by-side and stacked two-pane splits. Close uses the existing busy-agent confirmation. Keyboard users can run `kittymux pane-controls split-right`, `split-down`, `zoom`, `move-to-tab`, `close` or `hide`. Older running Kitty processes refuse the command without changing the layout.
+The strip targets its original pane even if you change focus. Move to tab stays in that pane's OS window; Zoom restores both side-by-side and stacked two-pane splits. Close uses the existing busy-agent confirmation. Keyboard users can run `kirx pane-controls split-right`, `split-down`, `zoom`, `move-to-tab`, `close` or `hide`. Older running Kitty processes refuse the command without changing the layout.
 
 
 ## Rex server settings

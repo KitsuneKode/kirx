@@ -309,7 +309,7 @@ PXBAR_MIN_PADDING = (6.0, 8.0, 6.0, 8.0)      # pt (top, right, bottom, left): c
 # start) and then its first row slid under the card's edge. 6 pt is at least kittymux-pxbar.slang CARD_M (5 logical px) at the
 # largest picture scale (UI_SCALE_MAX 1.5): 5 × 1.5 px = 5.6 pt. No left margin: the card rests on the bar.
 CARD_MARGIN_PT = (6.0, 6.0, 6.0, 0.0)
-# Opt-in (`card-padding` switch / `preset rex`): Rex's tighter padding inside the card (3 pt down, 8 pt across). By default the
+# Opt-in (`card-padding` switch / `preset kirx`): tighter padding inside the card (3 pt down, 8 pt across). By default the
 # user's own `window_padding_width` is preserved and only lifted to PXBAR_MIN_PADDING when smaller.
 CARD_PADDING_PT = (3.0, 8.0, 3.0, 8.0)    # 8 pt = 10.7 px at 1x: room for kitty's native divider (EDGE_MIN_PAD_PX) on the bar's side
 

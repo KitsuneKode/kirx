@@ -9,6 +9,8 @@ kirX (formerly kittymux) is a multiplexer that lives inside [kitty](https://sw.k
   `tools/try-trial.sh` in a clone opens kirX in a kitty of its own, with its own config and state. Your kitty config is never touched, and the trial folder is removed when you close it.
 </Callout>
 
+Start with **`kirx palette`** (`ctrl+alt+shift+space`). Search for Settings to change the workspace. Existing `kittymux features` commands still work.
+
 ## The one difference that matters
 
 tmux, zellij and Rex each run a server that owns your shells. Close the terminal and the shells keep running; attach again and they are still there.
@@ -26,8 +28,8 @@ For live processes that outlast kitty, run `kirx rex workspace --new` with a loc
 tmux and zellij put a prefix or a mode in front of most actions. kirX uses direct chords, mostly `ctrl+alt+` plus a letter, so one press does one thing. If you miss the prefix, turn on leader mode: tap `ctrl+space`, then one key, as in tmux.
 
 ```sh
-~/kittymux/install.sh --leader            # leader mode on ctrl+space
-~/kittymux/install.sh --leader=ctrl+a     # or on tmux's ctrl+a, if your hands expect it
+~/kirx/install.sh --leader            # leader mode on ctrl+space
+~/kirx/install.sh --leader=ctrl+a     # or on tmux's ctrl+a, if your hands expect it
 ```
 
 With leader mode on, `ctrl+space` then `?` shows every leader key. The full list of chords is on [Shortcuts](/docs/users/shortcuts#leader-mode).
@@ -73,19 +75,9 @@ zellij's modes become chords: there is no pane mode or tab mode to enter and lea
 
 ## From Rex
 
-Rex is the terminal kirX takes its cues from. On Linux, Rex ships the server only, with no app to look at it. kirX is the Linux side of that idea, built on kitty.
+**Rex terminal attachment (beta)** connects a kitty pane to an optional Rex server. Use `kirx rex workspace` to open a persistent workspace or `kirx rex attach TARGET -S SERVER` for one terminal. Ordinary tabs, floating panes and the appearance preset work without Rex.
 
-| Rex                                 | kirX                                                                                  |
-| ----------------------------------- | ------------------------------------------------------------------------------------- |
-| Command palette                     | `ctrl+alt+shift+space`: what needs you, every tab, sessions, a new agent, actions     |
-| Sessions with generated names       | `kirx sessions start`, or New session in the palette: `quiet-harbor`, `amber-ridge`   |
-| Agent status in tab headers         | the sidebar, the pane title bars, the deck and the docked panel all show one state    |
-| Rounded pane highlight and headers  | `kirx settings preset rex`: the pixel sidebar, the card beside it, split focus        |
-| Server-owned sessions               | `kirx rex workspace` opens a server-owned workspace                             |
-| Floating panes                      | `kirx float toggle` moves a pane to a separate OS window and back                                                                               |
-| Remote hosts                        | `kirx rex attach TARGET -S SERVER` or SSH in a tab                                                     |
-
-`kirx settings preset rex` turns on the look in the screenshots in one command. Split focus needs the `shader-slang` package; without it the rest of the preset still applies.
+`kirx settings preset kirx` turns on the look in the screenshots in one command. Split focus needs the `shader-slang` package; without it the rest of the preset still applies.
 
 ## Detach and attach
 

@@ -7,21 +7,21 @@ description: Requirements, what the installer adds to your kitty configuration, 
 
 | Needed             | Why                                                                    |
 | ------------------ | ---------------------------------------------------------------------- |
-| kitty 0.48 or later | The vertical tab bar. `kittymux doctor` refuses anything older.        |
+| kitty 0.48 or later | The vertical tab bar. `kirx doctor` refuses anything older.        |
 | `python3`, `jq`, `fzf`, `git` | Helper scripts, pickers and the branch and worktree line.   |
 
-kitty 0.49.2 or later unlocks the pieces that need newer kitty: clickable `file:line` references, the native resize divider, pane title bars and `kittymux dim`. On an older kitty these options are never written to your configuration, so an older kitty never reports a config error.
+kitty 0.49.2 or later unlocks the pieces that need newer kitty: clickable `file:line` references, the native resize divider, pane title bars and `kirx dim`. On an older kitty these options are never written to your configuration, so an older kitty never reports a config error.
 
 Used when present:
 
 | Tool                  | What it adds                                                          |
 | --------------------- | --------------------------------------------------------------------- |
 | `notify-send` and a notification daemon | Desktop notifications. A daemon with action support adds the Jump to it action. |
-| `rofi` or `fuzzel`    | `kittymux pick --menu rofi`, a picker from your window manager.       |
+| `rofi` or `fuzzel`    | `kirx pick --menu rofi`, a picker from your window manager.       |
 | `hyprctl`             | Focusing the right window on Hyprland when you jump.                  |
 | `gh`                  | Pull request numbers in the deck.                                     |
 | `ss`                  | Listening ports (`:3000`) in the deck.                                |
-| `shader-slang`        | `kittymux dim`, which kitty compiles with `slangc`.                   |
+| `shader-slang`        | `kirx dim`, which kitty compiles with `slangc`.                   |
 
 ## Install
 
@@ -31,11 +31,11 @@ git clone https://github.com/KitsuneKode/kirx ~/kirx
 kirx doctor
 ```
 
-The installer links two commands into `~/.local/bin`: `kirx` and `kittymux`. They are the same program; kirX is the product's new name, and the old command keeps working, as do the `KITTYMUX_*` variables and the state in `~/.local/state/kittymux`. These pages often spell commands `kittymux`, because that is what the program prints.
+The installer links two commands into `~/.local/bin`: `kirx` and `kittymux`. They are the same program; kirX is the product's new name, and the old command keeps working, as do the `KITTYMUX_*` variables and the state in `~/.local/state/kittymux`.
 
-To get the look in the screenshots, run `kittymux settings preset rex` (or `kirx settings preset rex`) after installing.
+To get the look in the screenshots, run `kirx settings preset kirx` after installing.
 
-If the shell says `kittymux` is not found, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile. The installer prints this when it is needed.
+If the shell says `kirx` is not found, add `export PATH="$HOME/.local/bin:$PATH"` to your shell profile. The installer prints this when it is needed.
 
 ### What the installer changes
 
@@ -45,7 +45,7 @@ The installer touches only the lines and links it creates. Running it again is s
 - Backs up `kitty.conf` as `kitty.conf.bak.<time>` and appends `include` lines at the end, so kirX's files load after yours.
 - Links `tab_bar.py` and the `kittymux_*.py` helper modules into your kitty configuration directory.
 - Renders `kittymux-keys.conf` from the template, with the install path filled in.
-- Links the `kittymux` command into `~/.local/bin`.
+- Links `kirx` and `kittymux` into `~/.local/bin`.
 - Creates the state directory (`~/.local/state/kittymux`, mode `0700`).
 - Installs the icon font to `~/.local/share/fonts`.
 - Links `open-actions.conf` for clickable file references only when you have none of your own. Otherwise it prints the two lines to add.
@@ -64,7 +64,7 @@ allow_remote_control socket-only
 listen_on unix:${XDG_RUNTIME_DIR}/mykitty
 ```
 
-Scripts of your own that look for `/tmp/mykitty-<pid>` keep working: kirX links that path to the real socket (switch `socketlink`). `socket-only` stops programs inside a terminal, such as an agent's tool output or a file you `cat`, from controlling kitty with an escape sequence. Plain `yes` allows that. The runtime directory is private to you, unlike `/tmp`. kirX works fully with this setting, and `kittymux doctor` warns about `yes` and about a socket in `/tmp`.
+Scripts of your own that look for `/tmp/mykitty-<pid>` keep working: kirX links that path to the real socket (switch `socketlink`). `socket-only` stops programs inside a terminal, such as an agent's tool output or a file you `cat`, from controlling kitty with an escape sequence. Plain `yes` allows that. The runtime directory is private to you, unlike `/tmp`. kirX works fully with this setting, and `kirx doctor` warns about `yes` and about a socket in `/tmp`.
 
 ### Leader mode
 
@@ -73,15 +73,15 @@ Scripts of your own that look for `/tmp/mykitty-<pid>` keep working: kirX links 
 ## Update
 
 ```sh
-cd ~/kittymux && git pull
-kittymux upgrade
+cd ~/kirx && git pull    # use ~/kittymux if that is where you installed it
+kirx upgrade
 ```
 
 `upgrade` refreshes the links, reloads every running kitty twice and runs `doctor`. Reloading is enough for the tab bar, the scanner and the helpers. Your sessions and processes are untouched.
 
 <Callout type="warn" title="A kitty that was updated while it ran">
   A running kitty keeps its old binary even after the package is updated, but it loads Python files
-  from the new install. That mixed state is unsupported. `kittymux doctor` warns when a running
+  from the new install. That mixed state is unsupported. `kirx doctor` warns when a running
   kitty's binary was replaced. Save your sessions with `ctrl+alt+shift+s`, quit that kitty and start
   it again.
 </Callout>
@@ -91,13 +91,13 @@ Options that only exist in newer kitty are enabled from the version of the kitty
 ## Remove
 
 ```sh
-kittymux uninstall            # dry run: lists exactly what the installer added
-kittymux uninstall --yes      # removes the include lines, links, generated files, icon font and the Claude Code hooks
-kittymux uninstall --yes --purge   # also deletes the state directory (saved layouts and caches)
+kirx uninstall            # dry run: lists exactly what the installer added
+kirx uninstall --yes      # removes the include lines, links, generated files, icon font and the Claude Code hooks
+kirx uninstall --yes --purge   # also deletes the state directory (saved layouts and caches)
 ```
 
 `kitty.conf` is backed up first. `--purge` refuses a state directory that does not look like kirX's, so a mistyped path cannot delete your home directory. Running kitties keep working until you reload or restart them.
 
 ## Packaging
 
-On Arch Linux, `packaging/PKGBUILD` builds `kittymux-git`.
+On Arch Linux, `packaging/PKGBUILD` builds `kittymux-git`. The package installs `kirx`, its `kittymux` alias and `kirx-mcp` in `/usr/bin`.

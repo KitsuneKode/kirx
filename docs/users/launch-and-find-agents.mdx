@@ -3,15 +3,17 @@ title: Launch and find agents
 description: Start agents in a tab or split, find any of them in one searchable list, reopen a closed conversation, and fan a prompt out to several agents.
 ---
 
+Start with **`kirx palette`** (`ctrl+alt+shift+space`). Search for an agent, tab, session or action. Choose **Settings** to manage switches.
+
 A tab is a thread of work, so starting one, finding the one that needs you, bringing back one you closed and quieting the noise should each take one keystroke.
 
 ## Start an agent with spawn
 
 ```sh
-kittymux spawn claude                    # a new tab, in the current directory
-kittymux spawn codex --vsplit            # a split next to this pane (--hsplit: below)
-kittymux spawn claude,codex,devin        # several at once, one tab each
-kittymux spawn c x d u o a g             # one-letter names
+kirx spawn claude                    # a new tab, in the current directory
+kirx spawn codex --vsplit            # a split next to this pane (--hsplit: below)
+kirx spawn claude,codex,devin        # several at once, one tab each
+kirx spawn c x d u o a g             # one-letter names
 ```
 
 The agent starts in the focused pane's directory. A new tab goes before the `!scratch` tab, so scratch stays last. The window is marked so a later save restores the agent with its conversation. Only known, installed agents start; the name is never treated as a path or an option, and anything else is refused with the reason.
@@ -32,7 +34,7 @@ Hold `shift` with the letter to open a split on the right instead of a new tab. 
 
 ## Find an agent with pick
 
-One searchable list, most pressing first.
+Use `kirx pick` as a standalone launcher from a shell or window manager. Inside kitty, start with the [command palette](#the-command-palette).
 
 | Row                                                       | Meaning                                                                   | `⏎` does                                       |
 | --------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------- |
@@ -47,16 +49,16 @@ An agent started without approvals, with a flag such as `--dangerously-skip-perm
 Each **new agent** row also shows how much room its provider has, taken from the usage numbers the panel already keeps: `◔ 5h 99% used`, or `◔ limit hit, resets 3h 50m`. It lets you start the agent that still has room instead of the one you always start. Nothing is fetched for it, and providers with no limit to measure show nothing.
 
 ```sh
-kittymux pick                      # in kitty: fzf in an overlay (ctrl+alt+v). Uses rofi or fuzzel when fzf is missing
-kittymux pick --menu rofi          # from anywhere: a rofi window. alt+a marks the selected event read without jumping
-kittymux pick --menu fuzzel
-kittymux pick --list               # the rows as text. --json prints them as data, each with its action
+kirx pick                      # in kitty: fzf in an overlay (ctrl+alt+v). Uses rofi or fuzzel when fzf is missing
+kirx pick --menu rofi          # from anywhere: a rofi window. alt+a marks the selected event read without jumping
+kirx pick --menu fuzzel
+kirx pick --list               # the rows as text. --json prints them as data, each with its action
 ```
 
 Press `ctrl+alt+v` inside kitty. To reach any agent from anywhere on the desktop, bind it in your window manager. On Hyprland, check the chord is free first with `hyprctl binds -j`:
 
 ```
-bind = SUPER, A, exec, kittymux pick --menu rofi
+bind = SUPER, A, exec, kirx pick --menu rofi
 ```
 
 The focused kitty is decided before the menu opens, because a menu takes the keyboard focus. So "new claude" starts in the directory you were just in. The rofi menu wears kirX: the mascot, a search bar, each agent's icon and an accent rail on the selected row. Every colour is read from your live kitty theme when it opens. `--no-theme`, or `KITTYMUX_ROFI_THEME=user`, leaves your own rofi theme in charge. It needs rofi 2.x.
@@ -65,14 +67,14 @@ The focused kitty is decided before the menu opens, because a menu takes the key
 
 Two flags on a conversation's journal record, so they outlive the tab.
 
-- **Pin** with `alt+p` in the list, or `kittymux pin [KEY | --window ID]`. The conversation stays at the top with a `★`, running or closed, and is never aged out of the journal. `alt+p` again, or `kittymux unpin`, undoes it.
-- **Settle** with `alt+s`, or `kittymux settle KEY`. A settled conversation folds away behind one row, `⋯ 4 settled conversations — show`. A closed conversation also settles itself after three days untouched (`KITTYMUX_SETTLE_DAYS`, 1 to 365). `kittymux pick --all` shows settled ones. Nothing is deleted. `alt+s` on a settled row brings it back.
+- **Pin** with `alt+p` in the list, or `kirx pin [KEY | --window ID]`. The conversation stays at the top with a `★`, running or closed, and is never aged out of the journal. `alt+p` again, or `kirx unpin`, undoes it.
+- **Settle** with `alt+s`, or `kirx settle KEY`. A settled conversation folds away behind one row, `⋯ 4 settled conversations — show`. A closed conversation also settles itself after three days untouched (`KITTYMUX_SETTLE_DAYS`, 1 to 365). `kirx pick --all` shows settled ones. Nothing is deleted. `alt+s` on a settled row brings it back.
 
 Pinning does not reorder the tab bar, because kitty has no pinned tabs. It changes what `pick` offers you.
 
 ## The command palette
 
-Press `ctrl+alt+shift+space` for one searchable list of everything you can go to or do, inside kitty. It is the same idea as `pick`, drawn in the kitty you are in, with your tabs and a few actions added. It is a card high over the pane you were in, as tall as what it lists: the search on top, the groups under it with a blank line between them, and the keys in its bottom edge.
+Press `ctrl+alt+shift+space` for one searchable list of everything you can go to or do, inside kitty. Type `settings` or `features` to reach the same Settings card. It is a card high over the pane you were in, as tall as what it lists: the search on top, the groups under it with a blank line between them, and the keys in its bottom edge.
 
 | Group | What is in it | `⏎` does |
 | --- | --- | --- |
@@ -84,11 +86,11 @@ Press `ctrl+alt+shift+space` for one searchable list of everything you can go to
 
 Type to filter. Every word has to match somewhere, and a word that begins a title ranks above one in the middle. `↑` `↓` (or `ctrl+n` and `ctrl+p`) choose, a click does it, one `esc` closes it even with text typed, and so does a click beside the card. The chord pressed again closes it too.
 
-The palette only chooses. It hands the choice to `kittymux act`, which checks it again (a tab id, an agent that is installed, one of the fixed actions) before it does anything, and it acts after the overlay has closed so the focus change is not undone. It never types into an agent. kitty has its own command palette on `ctrl+shift+f3` that searches kitty's actions; this one searches your work.
+The palette only chooses. It hands the choice to `kirx act`, which checks it again (a tab id, an agent that is installed, one of the fixed actions) before it does anything, and it acts after the overlay has closed so the focus change is not undone. It never types into an agent. kitty has its own command palette on `ctrl+shift+f3` that searches kitty's actions; this one searches your work.
 
 ### Rex sessions
 
-With `rex` installed and a local server already running, the palette shows Rex sessions under their host names. Each row shows its window and block counts and a state mark when a program reports activity over OSC 7501. With an empty search field, press the digit shown on one of the first nine rows. You can also choose a row with Enter or a click. The card lists that session’s windows and block counts. Terminal attachment is outside this integration.
+With `rex` installed and a local server already running, the palette shows Rex sessions under their host names. Each row shows its window and block counts and a state mark when a program reports activity over OSC 7501. With an empty search field, press the digit shown on one of the first nine rows. You can also choose a row with Enter or a click. The card lists that session’s windows and block counts. To attach from a shell, run `kirx rex attach TARGET`.
 
 To create a session on the local Rex server, enter a name with up to 64 letters, digits, spaces, dots, hyphens or underscores. Start with a letter or digit. If nothing matches, choose **New session** with that name. The first shell opens on Rex in the directory of the pane you opened the palette from.
 
@@ -96,27 +98,27 @@ The full pixel sidebar also groups Rex sessions by host. Click a session to open
 
 ## Reopen what you closed
 
-Press `ctrl+alt+shift+u`, or run `kittymux reopen`. It reopens the agent conversation you closed last, in a new tab in its directory, through the same prompt as any restore. It reads the journal, so it also works after a crash or a closed kitty. `kittymux pick` lists the last eight.
+Press `ctrl+alt+shift+u`, or run `kirx reopen`. It reopens the agent conversation you closed last, in a new tab in its directory, through the same prompt as any restore. It reads the journal, so it also works after a crash or a closed kitty. `kirx pick` lists the last eight.
 
-`ctrl+alt+shift+backspace` (or `kittymux focus reopen`) reopens the pane you closed last, of any kind: a shell in its folder, in its tab, beside the pane it was next to. It brings back the place, not the program that ran there; an agent's conversation comes back with `ctrl+alt+shift+u`. It remembers the last twenty panes this kitty closed in the last six hours.
+`ctrl+alt+shift+backspace` (or `kirx focus reopen`) reopens the pane you closed last, of any kind: a shell in its folder, in its tab, beside the pane it was next to. It brings back the place, not the program that ran there; an agent's conversation comes back with `ctrl+alt+shift+u`. It remembers the last twenty panes this kitty closed in the last six hours.
 
 ## See every agent at once
 
-"View activity" in the palette, or `kittymux activity`, opens a card with every agent in every kitty: what needs you first, with how long it has waited, then what is working, what finished while you were away, and what is idle. `tab` groups the same rows by session. `⏎` or a click jumps to the agent and marks its event read, and one `esc` closes the card. It follows the agents while it is open.
+"View activity" in the palette, or `kirx activity`, opens a card with every agent in every kitty: what needs you first, with how long it has waited, then what is working, what finished while you were away, and what is idle. `tab` groups the same rows by session. `⏎` or a click jumps to the agent and marks its event read, and one `esc` closes the card. It follows the agents while it is open.
 
 ## Go back to where you were
 
-`ctrl+alt+shift+,` goes back to the pane you were in before, even in another tab, and `ctrl+alt+shift+.` forward again, like a browser's history. A pane you only passed through, for an instant, on the way to another tab is not kept. The palette has both as "Go back" and "Go forward"; `kittymux focus back|forward` does it from a shell.
+`ctrl+alt+shift+,` goes back to the pane you were in before, even in another tab, and `ctrl+alt+shift+.` forward again, like a browser's history. A pane you only passed through, for an instant, on the way to another tab is not kept. The palette has both as "Go back" and "Go forward"; `kirx focus back|forward` does it from a shell.
 
 ## See what an agent changed
 
 When an agent's run starts, kirX remembers the state of the repository around that window. When the run ends or needs you, it compares again and reports, for example, `7 files +142 −30`, with the biggest files.
 
 ```sh
-kittymux changes                 # this window: files and lines changed since its run started
-kittymux changes --files --json  # every file, machine-readable
-kittymux changes --diff          # bounded patch since the run baseline
-kittymux changes --all           # the cached summary of every window in this kitty
+kirx changes                 # this window: files and lines changed since its run started
+kirx changes --files --json  # every file, machine-readable
+kirx changes --diff          # bounded patch since the run baseline
+kirx changes --all           # the cached summary of every window in this kitty
 ```
 
 The summary also shows on a finished tab in the bar and on that agent's row in `pick`, so you see what a long run did before you jump to it.
@@ -132,14 +134,14 @@ Switch it off with `KITTYMUX_CHANGES=0` or `touch ~/.local/state/kittymux/change
 
 ```sh
 cd ~/code/api
-kittymux fanout "fix the login redirect bug; keep the tests green" claude,codex,devin --name login
-kittymux fanout compare login     # what each did, relative to the same base commit
-kittymux fanout clean login --yes # tidy up. Keeps dirty or unmerged work unless you add --force
+kirx fanout "fix the login redirect bug; keep the tests green" claude,codex,devin --name login
+kirx fanout compare login     # what each did, relative to the same base commit
+kirx fanout clean login --yes # tidy up. Keeps dirty or unmerged work unless you add --force
 ```
 
 Each agent gets its own git worktree and branch (`<repo>/.worktrees/login-claude`, branch `login-claude`, all from one base commit, set with `--base REF` and defaulting to `HEAD`) and its own tab titled `claude · login`, with the prompt already given. They cannot overwrite each other, and you compare real results.
 
-`compare` diffs each worktree against the base whether or not the agent committed, new untracked files included: `claude 7 files +142 −30 · codex 3 files +40 −2 · devin no changes`. It only reads, so your main checkout is never touched. `kittymux fanout list` shows past fan-outs.
+`compare` diffs each worktree against the base whether or not the agent committed, new untracked files included: `claude 7 files +142 −30 · codex 3 files +40 −2 · devin no changes`. It only reads, so your main checkout is never touched. `kirx fanout list` shows past fan-outs.
 
 How the prompt is given differs per CLI and is read from each CLI's own `--help`. Claude, Codex, Cursor, grok and droid take it as the last argument, Devin after `--`, opencode as `--prompt` and agy as `--prompt-interactive`. An agent with no verified form is refused, never guessed. Add yours in `~/.config/kittymux/prompt.json`.
 
@@ -153,4 +155,4 @@ fanout refuses to run outside a git repository, with an existing name, branch or
 
 ## Quiet the noise
 
-`kittymux notify mute 1h` and `kittymux snooze` quiet popups and bells without losing anything. See [Notifications and inbox](/docs/users/notifications-and-inbox#quiet-things-down).
+`kirx notify mute 1h` and `kirx snooze` quiet popups and bells without losing anything. See [Notifications and inbox](/docs/users/notifications-and-inbox#quiet-things-down).

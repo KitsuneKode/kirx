@@ -7,9 +7,11 @@ This page separates what has been run from what is only expected to work. A gues
 
 ## kitty, desktops and systems
 
+The kitty smoke tests cover 0.49.1, 0.49.2, 0.50.0 and 0.51.1 (tested range 0.49.1–0.51.1).
+
 | Area                                | Status                                                                                                                                                              |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| kitty 0.49.2                        | Tested. All the real-kitty smoke tests pass. Continuous integration runs 0.49.1 and 0.49.2.                                                                          |
+| kitty 0.49.2                        | Tested. All the real-kitty smoke tests pass.                                                                          |
 | kitty 0.49.1                        | Tested. kirX patches 0.49.1's tab drag so the dragged tab does not jump or cascade, and does not enable the 0.49.2-only options.                                 |
 | kitty 0.48.x                        | Untested. The vertical bar exists; native drag and drop for splits and tabs is newer and may be missing.                                                            |
 | Arch Linux with Hyprland (Wayland)  | Tested. This is the daily driver, including the docked panel.                                                                                                        |
@@ -20,7 +22,7 @@ This page separates what has been run from what is only expected to work. A gues
 
 ### Window manager keys
 
-Hyprland, as configured by HyDE's scrolling layout, takes `ctrl+alt` plus `a`, `s`, `f`, `c`, `x`, `p`, `w`, `m`, the arrow keys, `=` and `-`. kirX avoids those chords, and a unit test pins the list. `kittymux doctor` checks your live Hyprland binds. Hyprland sees a global chord before kitty does, so a chord it owns never reaches kitty. See [Your own shortcuts](/docs/users/your-own-shortcuts).
+Hyprland, as configured by HyDE's scrolling layout, takes `ctrl+alt` plus `a`, `s`, `f`, `c`, `x`, `p`, `w`, `m`, the arrow keys, `=` and `-`. kirX avoids those chords, and a unit test pins the list. `kirx doctor` checks your live Hyprland binds. Hyprland sees a global chord before kitty does, so a chord it owns never reaches kitty. See [Your own shortcuts](/docs/users/your-own-shortcuts).
 
 ## What kitty does and does not send
 
@@ -40,7 +42,7 @@ Status is read from each agent's screen, so it depends on what the interface pri
 
 | Agent                                       | Screen markers                                                                                                                       | Hooks                                |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------ |
-| Claude Code                                 | Tested: working, permission prompt and usage limit.                                                                                  | `kittymux hooks --install`           |
+| Claude Code                                 | Tested: working, permission prompt and usage limit.                                                                                  | `kirx hooks --install`           |
 | Codex CLI                                   | Tested: working and usage limit. Some status lines match by shape and have not been seen live.                                       | `notify`, calling `mux-status`       |
 | Devin                                       | Tested: working, idle prompt. Whether subagent footers mean running subagents is unverified.                                         | None                                 |
 | OpenCode                                    | The idle screen was checked live. The working marker follows the documented hint.                                                    | None                                 |

@@ -4,9 +4,9 @@
 
 # kirX
 
-**The agent-aware terminal workspace for Linux: a sidebar that knows which AI coding agent needs you, a command palette, Rex-style panes and named sessions, all inside [kitty](https://sw.kovidgoyal.net/kitty/).**
+**kirX turns [kitty](https://sw.kovidgoyal.net/kitty/) into a Linux workspace for coding agents.** The sidebar shows who needs you. Press **`ctrl+alt+shift+space`** or run **`kirx palette`** to jump to a tab, start an agent, reopen a session or find an action. Search for **Settings** to change the workspace.
 
-kirX (formerly kittymux) is a config layer for kitty, not another terminal and not a daemon. If you came from tmux or zellij, or you have been watching [Rex](https://www.superlogical.com/rex) and you run Linux, this is for you.
+kirX (formerly kittymux) runs inside kitty. Ordinary tabs need no server. For shells that survive closing kitty, you can opt into a Rex server.
 
 ## Try it without installing
 
@@ -26,10 +26,10 @@ The trial opens a kitty of its own with its own config, state and folder. Your `
 ```sh
 ~/kirx/install.sh                    # links `kirx` (and `kittymux`, the same command) into ~/.local/bin
 kirx doctor                          # says exactly what, if anything, is off
-kirx settings preset rex             # the look in the screenshots: pixel sidebar, the card beside it, split focus
+kirx settings preset kirx             # the look in the screenshots: pixel sidebar, the card beside it, split focus
 ```
 
-Needs kitty 0.48 or newer (tested range 0.49.1–0.51.1), `jq`, `python3`, `fzf` and `git`. The installer backs up `kitty.conf`, adds a few `include` lines and never overwrites a key of yours. Add `--leader` for a tmux-style prefix on `ctrl+space` (or `--leader=ctrl+a`). Split focus in the `rex` preset needs the `shader-slang` package.
+Needs kitty 0.48 or newer (tested range 0.49.1–0.51.1), `jq`, `python3`, `fzf` and `git`. The installer backs up `kitty.conf`, adds a few `include` lines and never overwrites a key of yours. Add `--leader` for a tmux-style prefix on `ctrl+space` (or `--leader=ctrl+a`). Split focus in the `kirx` preset needs the `shader-slang` package.
 
 If `kirx` is "not found", `~/.local/bin` is not on your `PATH`. Already installed from `~/kittymux`? Update in place with `git -C ~/kittymux pull && kirx upgrade` (or re-run `~/kirx/install.sh` — it replaces the old checkout's include lines automatically). `kirx uninstall --yes` removes what the installer added.
 
@@ -38,27 +38,27 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 ## What you get
 
 - **A sidebar that knows who needs you.** Every tab is a row: agent logo, task, folder and branch, and one state: **◐ working**, **! needs you** (with its question), **⊘ limited** (with when it resets), **✓ done**. Shape and colour both carry it. Colours come from your kitty theme.
-- **A command palette** (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Type to filter, Enter does it, one Esc closes it.
-- **Rex-style panes.** Rounded highlight on the focused pane, pane title bars you can drag, split focus that dims the panes you are not in, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
+- **Command palette (shipped)** (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Type to filter, Enter does it, one Esc closes it.
+- **Pane controls.** Rounded highlight on the focused pane, pane title bars you can drag, split focus that dims the panes you are not in, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
 - **Sessions with names.** `kirx sessions start` or New session in the palette gives a fresh name like `quiet-harbor`. Switching parks a session with its processes alive; saving brings back the layout and each agent's conversation, asking before it resumes.
 - **Usage and Settings cards.** Each provider's limits as gauges with a pace notch and a reset countdown, and every switch in one list. Real local numbers or "unavailable", never made up; live quotas are opt-in.
 - **Notifications that never steal focus.** A desktop notification when an agent you are not looking at starts waiting, an inbox of every question and finished run, and `ctrl+alt+y` to jump to whoever has waited longest.
 - **The agents you run.** Claude Code, Codex, Devin, Gemini, Cursor, OpenCode, Amp, Antigravity and Factory Droid with no setup; grok, qwen, kimi, goose and others through hooks or their window title.
-- **Nothing leaves your machine.** No server, no network listener, no always-on daemon.
+- **Local by default.** Live quotas and persistent Rex workspaces are opt-in. See the [feature status table](docs/users/what-you-can-do.mdx#status-at-a-glance) for beta and planned work.
 
 ## How it compares
 
-|  | kirX | tmux | zellij | Rex on Linux |
-|---|---|---|---|---|
-| What it is | a config layer inside kitty | a terminal multiplexer | a terminal multiplexer | a terminal app and server (macOS app; Linux runs the server only) |
-| A window to look at on Linux | yes, kitty | inside any terminal | inside any terminal | no client yet |
-| Knows which AI agent needs you | yes: state per tab, its question, limits | no | no | agent states, in the macOS app |
-| Command palette | yes | no | no | yes |
-| Sessions survive closing the terminal | yes for Rex-backed workspaces, save and restore for ordinary tabs | yes, server-owned | yes, server-owned | yes, server-owned |
-| Floating panes | yes, in separate OS windows | popups | yes | not in its docs |
-| Remote hosts | attach to a reachable Rex server or use SSH | yes | yes | remote servers |
-| Rendering | kitty's GPU renderer, images, ligatures | your terminal's | your terminal's | its own app |
-| Licence | MIT, open source | ISC, open source | MIT, open source | a beta for testers |
+|  | kirX | tmux | zellij |
+|---|---|---|--- |
+| What it is | a config layer inside kitty | a terminal multiplexer | a terminal multiplexer |
+| A window to look at on Linux | yes, kitty | inside any terminal | inside any terminal |
+| Knows which AI agent needs you | yes: state per tab, its question, limits | no | no |
+| Command palette | yes | no | no |
+| Sessions survive closing the terminal | yes for Rex-backed workspaces, save and restore for ordinary tabs | yes, server-owned | yes, server-owned |
+| Floating panes | yes, in separate OS windows | popups | yes |
+| Remote hosts | attach to a reachable Rex server or use SSH | yes | yes |
+| Rendering | kitty's GPU renderer, images, ligatures | your terminal's | your terminal's |
+| Licence | MIT, open source | ISC, open source | MIT, open source |
 
 Pick the one that fits. kirX is for people who want kitty's renderer and an agent-aware workspace on Linux today. Keep tmux for remote boxes; kirX passes tmux's keys through when tmux has focus.
 
@@ -121,14 +121,14 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | `ctrl+alt+\`` | flip to previously active tab (MRU) |
 | `ctrl+alt+h j k l` | pane nav (`shift+alt+arrows`) · `ctrl+alt+o` last pane |
 | `ctrl+alt+1..9` · `ctrl+alt+0` | focus pane **N** of this tab straight away (the digit `ctrl+alt+e` draws on each pane) · `ctrl+alt+0` = the last pane |
-| `ctrl+alt+shift+space` | **command palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent (with its provider's quota headroom) and a few actions — a card high over your pane, sized to what it lists; `⏎` does it, a click does it, one `esc` (or a click beside it) closes even with text in the filter (Ctrl+U clears the filter). With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty (`kittymux palette` from a shell) |
-| `ctrl+alt+shift+j` | **join**: move this tab's panes into another tab as splits, keeping their shape — you pick the tab in a list (its keys are in its footer; `kittymux join` from a shell) |
+| `ctrl+alt+shift+space` | **command palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent (with its provider's quota headroom) and a few actions — a card high over your pane, sized to what it lists; `⏎` does it, a click does it, one `esc` (or a click beside it) closes even with text in the filter (Ctrl+U clears the filter). With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty (`kirx palette` from a shell) |
+| `ctrl+alt+shift+j` | **join**: move this tab's panes into another tab as splits, keeping their shape — you pick the tab in a list (its keys are in its footer; `kirx join` from a shell) |
 | `ctrl+alt+shift+semicolon` | pane controls: `h/j/k/l` swap neighbours · `r` rotate · `s` swap split sides · `e` equalize · `a` choose a pane; Escape cancels |
 | `ctrl+alt+e` · `ctrl+alt+shift+y` | number every pane on screen, press its digit to **focus** it · to **swap** with it (tmux's display-panes) |
-| `ctrl+alt+v` | **pick**: what needs you (longest-waiting first), every running agent, conversations you closed, a new agent — one searchable list (`kittymux pick --menu rofi` from your window manager) |
+| `ctrl+alt+v` | **pick**: what needs you (longest-waiting first), every running agent, conversations you closed, a new agent — one searchable list (`kirx pick --menu rofi` from your window manager) |
 | `ctrl+alt+shift+o` then `c` `x` `d` `u` `o` `a` `g` | **spawn** claude · codex · devin · cursor · opencode · agy · grok in a new tab (`shift` + letter: split right) in the current directory |
 | `ctrl+alt+shift+u` | reopen the agent conversation you closed last (it asks before resuming) |
-| Ctrl+backslash twice | detach from a Rex terminal inside `kittymux rex attach` |
+| Ctrl+backslash twice | detach from a Rex terminal inside `kirx rex attach` |
 | `ctrl+alt+shift+backspace` | reopen the pane you closed last: a shell in its folder, beside the pane it was next to (an agent's conversation comes back with `ctrl+alt+shift+u`) |
 | `ctrl+alt+shift+,` / `ctrl+alt+shift+.` | back / forward through the panes you were in, across tabs, like a browser's history |
 | `ctrl+alt+shift+equal` · `ctrl+alt+shift+minus` | float this pane over the kitty window (again: back in its tab) · minimize every floating pane, or bring them back (they keep running) |
@@ -140,7 +140,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | `ctrl+alt+u` | agent usage, as a card over the pane (esc or a click beside it closes) |
 | `ctrl+alt+g` | agent picker — every agent pane, live preview + status + message |
 | `ctrl+alt+y` | jump to the next agent waiting on you (round-robin, longest-waiting first) |
-| `ctrl+alt+shift+q` | **quick look**: the peek card of the agent that has waited longest, without leaving this tab (`⏎` goes there, `esc` stays; `kittymux peek [TAB_ID]` for any tab) |
+| `ctrl+alt+shift+q` | **quick look**: the peek card of the agent that has waited longest, without leaving this tab (`⏎` goes there, `esc` stays; `kirx peek [TAB_ID]` for any tab) |
 | `ctrl+alt+shift+g` | new agent in its own git worktree + tab |
 | `ctrl+alt+b` | sidebar deck — tabs grouped by session, hover/click, live pane preview (`J`/`K` jump sessions · `/` search by title, branch, folder, agent, state or message · `a` pulls the selected tab's panes into this tab · `t` turns the hovered/focused pane into its own tab) |
 | Panel Inbox: `d` / Space · Page Up/Down | expand/collapse details · scroll; Enter jumps, `x` dismisses, `z` undoes |
@@ -158,7 +158,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | *kitty's own, still on* | `ctrl+shift+↑↓` or `j k` a line · `ctrl+shift+z` / `x` prompts · `ctrl+shift+h` scrollback in a pager (`/` searches) · `ctrl+shift+g` last command's output · `ctrl+shift+e` open a URL by letter · `ctrl+shift+p` then `n` pick a `file:line` · `ctrl+shift+f3` command palette (search every action) |
 | `alt+shift+hjkl` | resize pane (about 3 columns a press) |
 | `ctrl+alt+q` | close pane (confirms if a process runs) |
-| `ctrl+shift+w` · `ctrl+shift+q` / `ctrl+alt+shift+w` | close pane · close tab, as kitty does. If the agent in it is **working or needs you**, its row in the bar asks first ("Close? Press again"; a pane title bar, when shown, says "Close Claude Code? It is working · ctrl+shift+w again") and the same key within 4 s closes. No dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kittymux settings off closeguard` stops asking |
+| `ctrl+shift+w` · `ctrl+shift+q` / `ctrl+alt+shift+w` | close pane · close tab, as kitty does. If the agent in it is **working or needs you**, its row in the bar asks first ("Close? Press again"; a pane title bar, when shown, says "Close Claude Code? It is working · ctrl+shift+w again") and the same key within 4 s closes. No dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings off closeguard` stops asking |
 | `ctrl+alt+shift+s` | save session now |
 | `ctrl+space` then a key | **leader mode** (opt-in: `install.sh --leader`) — `?` shows the card |
 
@@ -170,18 +170,18 @@ nothing gets silently swallowed.
 
 ## Attach a Rex terminal
 
-With a Rex server already running, use `kittymux rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
-Use `kittymux rex open work --split` to keep your shell and open the block beside it.
+With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
+Use `kirx rex open work --split` to keep your shell and open the block beside it.
 You can also use a block ID or pass `-S` to select a server. Closing the pane leaves the block running.
 Workspace and restore commands report opened, reused and failed panes. A partial failure exits nonzero. Retry to reuse panes already open.
 
-See the [Rex CLI reference](docs/users/cli-reference.mdx#kittymux-rex).
+See the [Rex CLI reference](docs/users/cli-reference.mdx#kirx-rex).
 
 ## Spawn, pick, reopen, mute
 
-`ctrl+alt+shift+o` then `c`/`x`/`d`/`u`/`o`/`a`/`g` starts claude/codex/devin/cursor/opencode/agy/grok in a new tab (with `shift`: a split) in the current directory — `kittymux spawn claude,codex,devin` opens several.
-`ctrl+alt+v` (or `kittymux pick --menu rofi` bound in your window manager) is one searchable list of what needs you (longest-waiting first), every running agent, conversations you closed and a new agent;
-`ctrl+alt+shift+u` reopens the one you closed last. `kittymux notify mute 1h` / `kittymux snooze 1h` quiet popups and bells without losing anything (the inbox keeps it all). `alt+p` pins a conversation to the top of the list (never aged out), `alt+s` settles it away (old closed ones settle after 3 days). The bar shows how long a tab has been waiting/working (`1m !`) and flags agents started with approvals off (`⚠`). [docs/launcher.md](docs/launcher.md)
+`ctrl+alt+shift+o` then `c`/`x`/`d`/`u`/`o`/`a`/`g` starts claude/codex/devin/cursor/opencode/agy/grok in a new tab (with `shift`: a split) in the current directory — `kirx spawn claude,codex,devin` opens several.
+`ctrl+alt+v` (or `kirx pick --menu rofi` bound in your window manager) is one searchable list of what needs you (longest-waiting first), every running agent, conversations you closed and a new agent;
+`ctrl+alt+shift+u` reopens the one you closed last. `kirx notify mute 1h` / `kirx snooze 1h` quiet popups and bells without losing anything (the inbox keeps it all). `alt+p` pins a conversation to the top of the list (never aged out), `alt+s` settles it away (old closed ones settle after 3 days). The bar shows how long a tab has been waiting/working (`1m !`) and flags agents started with approvals off (`⚠`). [docs/launcher.md](docs/launcher.md)
 
 ## Agent status
 
@@ -230,11 +230,11 @@ never the only cue.
   instead of repeating the name.
 - Narrow bar? The branch goes first, then the path; a long name is cut in the middle (`kit…ux:hue`), never dropped.
 - The slim rail has no room for a line, so it tints the tab number with the project's colour.
-- **Pane title bars** (`ctrl+alt+shift+c` shows them on every pane) lead with the program and then the same place as the tab: `nvim src/main.rs  alpha/src/ui  ⑂ main`, the project in its own colour. A plain shell is named by the project, so the name is not repeated (`alpha  ⑂ main`, and `src/ui` rather than a leading slash). The state mark and any progress percent sit on the right. A focused pane is bright; the others recede. `kittymux features off panetitle` hands the bars back to kitty's own title. Renaming a tab never changes them (a tab name and a pane title are different things).
+- **Pane title bars** (`ctrl+alt+shift+c` shows them on every pane) lead with the program and then the same place as the tab: `nvim src/main.rs  alpha/src/ui  ⑂ main`, the project in its own colour. A plain shell is named by the project, so the name is not repeated (`alpha  ⑂ main`, and `src/ui` rather than a leading slash). The state mark and any progress percent sit on the right. A focused pane is bright; the others recede. `kirx settings off panetitle` hands the bars back to kitty's own title. Renaming a tab never changes them (a tab name and a pane title are different things).
 
-### Pick what you want
+### Settings
 
-Every optional piece is its own switch — use all of it, some of it, or none (the last two are planned: the switch is saved, nothing reads it yet):
+Choose **Settings** in the palette, press `s` in the panel or run `kirx settings`. The old `kittymux features` command still works. The `sheet` and `hover` switches save your choice for later.
 
 | Switch | What it does | Default |
 |---|---|---|
@@ -252,9 +252,9 @@ Every optional piece is its own switch — use all of it, some of it, or none (t
 | `socketlink` | a link at `/tmp/mykitty-<pid>` to kitty's real control socket, so scripts written for `listen_on unix:/tmp/mykitty` still find it | on |
 
 ```bash
-kittymux features                 # what is on, and where each setting comes from
-kittymux features off hue         # one piece off (flag file in ~/.local/state/kittymux)
-kittymux features preset minimal  # folder line only   (presets: minimal · default · full)
+kirx settings                 # what is on, and where each setting comes from
+kirx settings off hue         # one piece off (flag file in ~/.local/state/kittymux)
+kirx settings preset minimal  # simplify the bar and switch to cell rendering
 KITTYMUX_HUE=off kitty            # or per process, by environment — the environment wins
 ```
 
@@ -294,29 +294,29 @@ stripped) are kept, in `scan-<pid>.json` (mode 0600, inside the 0700 state dir).
 
 ### Sessions that come back — with their conversations
 
-`ctrl+alt+shift+s` (or `kittymux sessions save NAME`) saves with kitty's own `save_as_session` and then rewrites every agent window to its resume command — `claude … --resume <id>`,
-`codex resume <id>`, `grok --resume`, `droid -r`, `agy --conversation`, … — keeping the flags it was started with — and a restored agent window **asks** first (Enter resume · n new · s shell · a all; `KITTYMUX_RESUME=auto` skips the question). kirX **autosaves** too (`kittymux sessions restore last` after a crash or a
-reboot). Confirmed application quit also captures the latest layout natively before teardown, then publishes it through an offline worker; cancellation leaves it alone. `kittymux sessions new api --template agent` makes a ready project session (templates: plain, agent, duo, review). Nothing is guessed: each CLI's own `--help` is probed first, ambiguous
-cases (two windows, no exposed id) are restored as saved rather than opening one conversation twice, and `kittymux sessions list` shows what would happen and why. Details, the per-agent table and how
-to add an agent: [docs/sessions.md](docs/sessions.md). Every agent session is also **journaled** as it runs (`kittymux sessions history` for the numbers, `kittymux sessions recover`
+`ctrl+alt+shift+s` (or `kirx sessions save NAME`) saves with kitty's own `save_as_session` and then rewrites every agent window to its resume command — `claude … --resume <id>`,
+`codex resume <id>`, `grok --resume`, `droid -r`, `agy --conversation`, … — keeping the flags it was started with — and a restored agent window **asks** first (Enter resume · n new · s shell · a all; `KITTYMUX_RESUME=auto` skips the question). kirX **autosaves** too (`kirx sessions restore last` after a crash or a
+reboot). Confirmed application quit also captures the latest layout natively before teardown, then publishes it through an offline worker; cancellation leaves it alone. `kirx sessions new api --template agent` makes a ready project session (templates: plain, agent, duo, review). Nothing is guessed: each CLI's own `--help` is probed first, ambiguous
+cases (two windows, no exposed id) are restored as saved rather than opening one conversation twice, and `kirx sessions list` shows what would happen and why. Details, the per-agent table and how
+to add an agent: [docs/sessions.md](docs/sessions.md). Every agent session is also **journaled** as it runs (`kirx sessions history` for the numbers, `kirx sessions recover`
 after a crash).
 
 ### The inbox — questions, permissions, usage limits, finished runs
 
 Everything that wants your attention is a typed event in one private store — what the agent announced **itself** (its own OSC 9/99 notification, captured natively from kitty's notification
-pipeline), its hooks, and what the screen shows — de-duplicated into one event and one popup per occurrence. `kittymux inbox` lists them (`!` needs you, `⊘` a limit with its reset countdown),
-`kittymux inbox jump` focuses the one that needs you, `ack`/`clear` tidy up, focusing a window acknowledges it. A completion is a popup only if the agent said it finished itself (or the run was
+pipeline), its hooks, and what the screen shows — de-duplicated into one event and one popup per occurrence. `kirx inbox` lists them (`!` needs you, `⊘` a limit with its reset countdown),
+`kirx inbox jump` focuses the one that needs you, `ack`/`clear` tidy up, focusing a window acknowledges it. A completion is a popup only if the agent said it finished itself (or the run was
 long); a finish inferred from a quiet screen is in the inbox and the bar but does not interrupt you. `~/.local/state/kittymux/inbox-snapshot.json` is the stable file a shell panel watches:
 see [docs/inbox.md](docs/inbox.md) and the Quickshell sample in [`addons/quickshell/`](addons/quickshell/README.md) (a sample against the documented contract; untested here).
 
 For a local MCP client, set the stdio command to the absolute path of `bin/kirx-mcp` in your checkout. It lists live tabs and unread events, reads a redacted screen tail, waits for state changes and submits permission decisions tied to a specific request. Keep confirmation enabled for answers. See the [MCP setup and tool limits](docs/developer/attention-protocol.mdx#connect-an-mcp-client).
 
-### `kittymux explain` — why is it in that state?
+### `kirx explain` — why is it in that state?
 
 A "finished" or "needs you" you did not expect is now diagnosable instead of a guess:
 
 ```
-$ kittymux explain
+$ kirx explain
 kitty 4062
   win 77    claude       working  Kitty lightweight tm         the screen shows a busy marker
   win 192   codex        limited  Audit codebase securit       the screen shows a usage-limit message
@@ -338,10 +338,10 @@ Hooks add what the screen cannot say — the exact message an agent is waiting o
 transitions — and are used as an input alongside the screen.
 
 ```sh
-kittymux hooks --install      # merges the Claude Code hooks into ~/.claude/settings.json (backup first, idempotent)
-kittymux hooks --install --ask  # also answer permission prompts from a desktop shell (opt-in; see docs/inbox.md)
-kittymux hooks --remove       # takes exactly those entries back out (backup first; every other hook untouched)
-kittymux hooks                # or just print the snippet
+kirx hooks --install      # merges the Claude Code hooks into ~/.claude/settings.json (backup first, idempotent)
+kirx hooks --install --ask  # also answer permission prompts from a desktop shell (opt-in; see docs/inbox.md)
+kirx hooks --remove       # takes exactly those entries back out (backup first; every other hook untouched)
+kirx hooks                # or just print the snippet
 ```
 
 `bin/mux-status <working|waiting|done|idle>` is what the hooks call. It sets two window
@@ -359,11 +359,11 @@ Claude Code hooks, by hand:
 ```json
 {
   "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/kittymux/bin/mux-status working" }] }],
-    "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "~/kittymux/bin/mux-status working" }] }],
-    "Notification":     [{ "hooks": [{ "type": "command", "command": "~/kittymux/bin/mux-status waiting" }] }],
-    "Stop":             [{ "hooks": [{ "type": "command", "command": "~/kittymux/bin/mux-status done" }] }],
-    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "~/kittymux/bin/mux-status idle" }] }]
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status working" }] }],
+    "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status working" }] }],
+    "Notification":     [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status waiting" }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status done" }] }],
+    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status idle" }] }]
   }
 }
 ```
@@ -402,9 +402,9 @@ theme's `active_border_color`).
 
 ## Agent usage collectors
 
-The panel's **Pixel panel views** setting (`kittymux features on deckpx`) gives Agents, Usage and Inbox a consistent graphical view. Usage shows quota remaining, resets, pace and freshness. A recent rice T3 cache supplies separate account segments without another provider connection. In Inbox, `d` or Space expands a message without marking it read; Page Up/Down scrolls, Enter jumps, `x` dismisses and `z` undoes.
+The panel's **Pixel panel views** setting (`kirx settings on deckpx`) gives Agents, Usage and Inbox a consistent graphical view. Usage shows quota remaining, resets, pace and freshness. A recent rice T3 cache supplies separate account segments without another provider connection. In Inbox, `d` or Space expands a message without marking it read; Page Up/Down scrolls, Enter jumps, `x` dismisses and `z` undoes.
 
-For controls beside a pane, run `kittymux pane-controls` on a running Kitty 0.50 or newer. Its optional top strip offers split, zoom, move-to-tab and guarded close; `kittymux pane-controls --help` lists the keyboard-equivalent commands. No new global chord is installed.
+For controls beside a pane, run `kirx pane-controls` on a running Kitty 0.50 or newer. Its optional top strip offers split, zoom, move-to-tab and guarded close; `kirx pane-controls --help` lists the keyboard-equivalent commands. No new global chord is installed.
 
 `python/collectors/*.py` — one file per provider, auto-discovered:
 
@@ -435,8 +435,8 @@ not exact daily consumption, so it is not recorded in the daily-burn chart.
 ## Tab bar layout & resizing
 
 Layout is **per kitty instance** (all OS windows of one kitty share it), takes effect
-instantly and survives config reloads: `kittymux layout <mode|edge|width|preset|pick|default|show>`.
-A new kitty starts the way you last left one (and with your own kitty.conf if you never chose a layout); `kittymux layout default` pins a layout as the start instead, `kittymux layout default clear` goes back to following your last choice.
+instantly and survives config reloads: `kirx layout <mode|edge|width|preset|pick|default|show>`.
+A new kitty starts the way you last left one (and with your own kitty.conf if you never chose a layout); `kirx layout default` pins a layout as the start instead, `kirx layout default clear` goes back to following your last choice.
 
 **Layout shortcuts** (all act on this kitty only):
 
@@ -447,7 +447,7 @@ A new kitty starts the way you last left one (and with your own kitty.conf if yo
 | `ctrl+alt+shift+e` | move the bar: left → bottom → top → right (vertical sidebar or horizontal bar, top included) |
 | `ctrl+alt+shift+l` | pick a preset: sidebar, rail, right-sidebar, bottom, top, zen |
 | `ctrl+alt+shift+[` / `]` · drag the edge | narrower / wider sidebar |
-| `kittymux layout …` | the same from a shell: `mode`, `edge top`, `width 30`, `preset rail`, `show` |
+| `kirx layout …` | the same from a shell: `mode`, `edge top`, `width 30`, `preset rail`, `show` |
 
 **Collapse button.** The header row of the vertical bar ends in a `«` button: click it and the sidebar
 shrinks to the 9-column icon rail (just each tab's logo, number and state mark, plus the `!2 ⊘1` badges) (like shadcn's collapsible sidebar); the rail's header row is a `»`
@@ -494,17 +494,17 @@ Kitty has native drag and drop; kirX makes it work in the vertical bar:
   at that line (`nvim`/`vim`/`nano`: `+42`; `hx`/`micro`/`zed`: `file:42:7`; `code`/`cursor`: `--goto`). Relative paths resolve against the pane's folder,
   then its git root. The text is validated and never run by a shell; a missing file opens nothing. `install.sh` links `open-actions.conf` for you only
   if you have none (yours is never touched; otherwise it prints the two lines to add).
-- **`kittymux dim on|off|toggle`** — split focus. In a tab with splits, the panes you are not in step back and the one you are in gets a thin rim on the edges it shares with them, the way Rex marks the focused pane. Only while the window has focus: leave the window and every pane renders plain again, and a pane alone in its tab is never dimmed. Off by default;
+- **`kirx dim on|off|toggle`** — split focus. In a tab with splits, the panes you are not in step back and the one you are in gets a thin rim on the edges it shares with them. Only while the window has focus: leave the window and every pane renders plain again, and a pane alone in its tab is never dimmed. Off by default;
   needs the `shader-slang` package (kitty compiles shaders with `slangc`) — without it the command says so instead of failing on every reload.
   It costs nothing at rest: the shader redraws only when the screen does.
-- **`kittymux screenshot [--tab|--window] [file]`** — a PNG rendered by kitty itself (default `~/Pictures/kittymux-<time>.png`, mode 0600: it can show anything that was on screen).
+- **`kirx screenshot [--tab|--window] [file]`** — a PNG rendered by kitty itself (default `~/Pictures/kittymux-<time>.png`, mode 0600: it can show anything that was on screen).
 
-On kitty 0.49.1 none of these options are written to your config at all (they would be config errors there); `kittymux doctor` suggests updating — 0.49.2 also fixes a
+On kitty 0.49.1 none of these options are written to your config at all (they would be config errors there); `kirx doctor` suggests updating — 0.49.2 also fixes a
 file-transfer confirmation bypass.
 
 ## The keymap overlay (`ctrl+alt+/`)
 
-Every key, mouse gesture and `kittymux` command in one place, read live from your generated conf so it cannot drift. **Just type to search** (all words must match, any of
+Every key, mouse gesture and `kirx` command in one place, read live from your generated conf so it cannot drift. **Just type to search** (all words must match, any of
 section / key / description), `↑↓ j k` or the wheel scroll, `PgUp/PgDn`/space/`b` page, `g`/`G` ends, **`esc` clears the search first and then closes**, as do `q` and pressing
 `ctrl+alt+/` again. 1, 2 or 3 columns by width. kitty can only bind a *chord*, never a held modifier, so there is no "hold ctrl+alt to show it" — the overlay is one chord away.
 
@@ -514,7 +514,7 @@ overlay (same numbers). Want letters instead? `visual_window_select_characters a
 ## Upgrading
 
 ```sh
-git pull && kittymux upgrade     # refreshes the links, reloads every running kitty twice, runs doctor
+git pull && kirx upgrade     # refreshes the links, reloads every running kitty twice, runs doctor
 ```
 
 Reloading is enough for the tab bar, scanner and helpers — your sessions and processes are untouched.
@@ -524,7 +524,7 @@ nothing user-visible depends on restarting.)
 ## Layout
 
 ```
-kittymux/
+kirx/
 ├── kittymux.conf          # options (path-free)
 ├── kittymux-keys.conf.tpl # keybinds → rendered by install.sh
 ├── install.sh
@@ -565,10 +565,10 @@ or UI smoke test against your everyday config to test a change.
 ## Uninstall
 
 ```sh
-kittymux uninstall            # dry run: lists exactly what install.sh added
-kittymux uninstall --yes      # removes the include lines (kitty.conf is backed up first), symlinks,
+kirx uninstall            # dry run: lists exactly what install.sh added
+kirx uninstall --yes      # removes the include lines (kitty.conf is backed up first), symlinks,
                               # generated files, icon font and the Claude Code hooks
-kittymux uninstall --yes --purge   # …and the state dir (saved layouts, caches)
+kirx uninstall --yes --purge   # …and the state dir (saved layouts, caches)
 ```
 
 Only the exact lines and links `install.sh` created are touched. Running kitties keep working until
@@ -589,9 +589,9 @@ to identify those tools.
 
 ### Persistent agents and usage
 
-`kittymux panel toggle` opens the native kitty Wayland panel from any app. Its Agents view lists every live kitty and acts on the row's own kitty. Bind it to Mod+N in your window manager (a Hyprland snippet, with an optional slide-in rule, is in [Peek, deck and panel](docs/users/peek-deck-and-panel.mdx)). It stays open after jumping, merging or detaching panes. Click **Agents / Usage** or press `u` to switch views; Usage shows provider limits, local activity and reset times, with `↑/↓` to scroll and `r` to refresh. Escape returns to Agents; `q` or the global toggle closes the panel. Its colours follow kitty's theme; quotas marked elapsed describe time, not consumed tokens. Live provider requests remain opt-in (`KITTYMUX_USAGE_LIVE=1`).
+`kirx panel toggle` opens the native kitty Wayland panel from any app. Its Agents view lists every live kitty and acts on the row's own kitty. Bind it to Mod+N in your window manager (a Hyprland snippet, with an optional slide-in rule, is in [Peek, deck and panel](docs/users/peek-deck-and-panel.mdx)). It stays open after jumping, merging or detaching panes. Click **Agents / Usage** or press `u` to switch views; Usage shows provider limits, local activity and reset times, with `↑/↓` to scroll and `r` to refresh. Escape returns to Agents; `q` or the global toggle closes the panel. Its colours follow kitty's theme; quotas marked elapsed describe time, not consumed tokens. Live provider requests remain opt-in (`KITTYMUX_USAGE_LIVE=1`).
 
-`kittymux pick` keeps the searchable agent menu and adds a **Usage** entry. `kittymux usage` opens an overlay inside kitty, or its own window from another app; `--window` always opens a separate window.
+`kirx pick` keeps the searchable agent menu and adds a **Usage** entry. `kirx usage` opens an overlay inside kitty, or its own window from another app; `--window` always opens a separate window.
 
 The bar keeps the folder line when an alert arrives and gives the alert its own row when the height cap permits. A split count survives narrow bars; the tiny layout map is drawn only when it represents every visible pane. Peek and the deck show a numbered native layout; digit/click selection in Peek changes the preview without focusing the target. Full titles and folders wrap in Peek; arrows scroll.
 
@@ -602,4 +602,4 @@ Hover previews work in the deck and panel. Kitty 0.49.2 sends no idle motion to 
 
 Mod+N's persistent Agents and Usage panel uses theme-derived provider cards, distinct quota segments, reset times and recorded history. Press `u` for Usage, `d` for source details, `r` to refresh and Escape to return to Agents. Graph gaps are unrecorded samples; elapsed windows are not quota percentages. Usage skips agent/PR/port scans while visible. Live requests stay opt-in.
 
-`kittymux changes --diff` displays a bounded patch from the run's private baseline. `kittymux doctor --bundle [DIRECTORY]` creates a private local archive of generated versions, feature switches and counts, excluding logs, paths, commands, titles and agent identities. Nav/newtab/scratch and selected session helpers now delegate to validated Python workflows while retaining their shell entry points.
+`kirx changes --diff` displays a bounded patch from the run's private baseline. `kirx doctor --bundle [DIRECTORY]` creates a private local archive of generated versions, feature switches and counts, excluding logs, paths, commands, titles and agent identities. Nav/newtab/scratch and selected session helpers now delegate to validated Python workflows while retaining their shell entry points.

@@ -43,9 +43,9 @@ Each rig starts its own kitty, usually in a virtual display (Xvfb) with a privat
 | `smoke_socket.sh`           | `socket-only` refuses a printed escape sequence while `yes` obeys it, and the runtime directory socket is found.       |
 | `smoke_inbox.sh`            | Real OSC 99 notifications become typed inbox events, and focus acknowledges.                                           |
 | `smoke_workflows.sh`        | Two kitties with overlapping ids: scratch isolation, target pid checks and an attention jump.                          |
-| `smoke_demo.sh`             | `kittymux demo` opens every showcase tab.                                                                              |
+| `smoke_demo.sh`             | `kirx demo` opens every showcase tab.                                                                              |
 | `smoke_openref.sh`          | `ctrl+shift+click` on `src/app.py:42:7` opens the editor at line 42.                                                   |
-| `smoke_extras.sh`           | `kittymux screenshot`, and `kittymux dim` when `slangc` exists.                                                        |
+| `smoke_extras.sh`           | `kirx screenshot`, and `kirx dim` when `slangc` exists.                                                        |
 
 Run display-sharing rigs one after another. Use `SMOKE_SHOT=<absolute path prefix>` with `smoke_sidebar.sh` to keep screenshots. To look at a visual change, render the bar with `tests/shot_bar.sh` in dark and light and at the narrowest width, then read the picture. For the panel use `tests/shot_panel.sh dark|light OUT_DIR [COLS] [LINES]` (`KITTYMUX_USAGE_HOME=DIR` points the usage collectors at the synthetic home it builds; unset, they read yours): it runs the real panel in a private kitty on a synthetic world (`tools/demo_world.py`), drives it with real key events, checks the text of the Agents, Usage and Inbox views and saves a PNG of each. Unit tests did not catch a hue palette of four near-identical greens. `tests/shot_premium.sh dark|light OUT_DIR [PANEL_COLS]` shows the whole look at once (the bar, pane title pills and the pixel panel next to it, with fake agents working, waiting, finished and idle) and prints each kitty's CPU at rest; run it on the old and the new tree to compare.
 

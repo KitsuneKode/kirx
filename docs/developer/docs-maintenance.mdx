@@ -5,11 +5,6 @@ description: How the docs are structured, written and checked, how the status ta
 
 The published pages live in the repository's `docs/` folder as MDX: `docs/index.mdx`, `docs/users/` and `docs/developer/`. They are written to be rendered by a documentation site as they are, and the same folder reads fine on GitHub. The older flat notes in `docs/*.md` stay as the source documents the pages promote.
 
-<Callout type="info" title="The site is planned, not built">
-  Nothing in this folder needs a site to be correct. The tests in `tests/test_docs.py` already
-  check what the site would depend on, so the site can be added later without reworking a page.
-</Callout>
-
 ## Add a page
 
 <Steps>
@@ -18,7 +13,7 @@ The published pages live in the repository's `docs/` folder as MDX: `docs/index.
 
 ### Write the page
 
-Add an `.mdx` file under `docs/users/` or `docs/developer/` with `title` and `description` frontmatter. Titles and descriptions must be unique, and a description is 60 to 220 characters.
+Add an `.mdx` file under `docs/users/` or `docs/developer/` with `title` and `description` frontmatter. Titles and descriptions must be unique, and a description is 70 to 158 characters.
 
 </Step>
 
@@ -122,22 +117,9 @@ Only components that Fumadocs ships, so the site needs no custom ones:
 
 ## The docs site
 
-This section is a plan. The site does not exist yet.
+The TanStack Start and Fumadocs app in `site/` reads these pages. Run `bun run check` there to sync, test, typecheck, build and crawl the site.
 
-**Stack.** TanStack Start with Fumadocs, which has a documented manual installation for TanStack Start. Fumadocs reads `title` and `description` frontmatter and `meta.json` navigation, which is what these pages use.
-
-**Layout.** An `apps/docs` package, like the one kitsunesnipe has. Its Fumadocs source points at the repository's `docs/` folder. The docs app must not become a dependency of packaging kirX itself.
-
-**What the site must do with this folder.**
-
-1. Serve `docs/` as `/docs` using `meta.json` for the sidebar, with `users` and `developer` as root sections.
-2. Register `Steps` and `Step` next to the default MDX components.
-3. Serve the repository's `assets/` folder at `/assets/`, because pages reference images that way.
-4. Add search over every page.
-5. Emit FAQ structured data from `docs/troubleshooting-symptoms.yaml`.
-6. Run the checks in `tests/test_docs.py`, or their TypeScript equivalent, in continuous integration.
-
-**Generated pages worth adding later.** Both can be derived from code instead of written twice: the CLI reference from the `kittymux help` text, and the shortcuts tables from the `# key — description` comments in `kittymux-keys.conf.tpl`, which the keymap overlay already parses. Until then, the tests catch drift in both.
+Keep summary labels in the form `**Feature label (status)**`, using the exact label and status from `docs/feature-status.yaml`. Run `python3 -m unittest tests.test_docs tests.test_docs_sync` after changing a summary, release note or the tested kitty range.
 
 ## Build boundaries
 

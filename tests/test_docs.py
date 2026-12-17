@@ -115,7 +115,7 @@ class PageTests(unittest.TestCase):
             raw = re.search(r"^description:\s*(.*)$", read(p), re.M).group(1)
             if (": " in raw or " #" in raw) and not raw.startswith('"'):
                 self.fail(f"{p}: a description containing ': ' or ' #' must be quoted, or the frontmatter is not valid YAML")
-            self.assertLessEqual(len(fm["title"]) + len(" — kittymux"), 60, f"{p}: the page title is too long for a search result")
+            self.assertLessEqual(len(fm["title"]) + len(" — kirX"), 60, f"{p}: the page title is too long for a search result")
 
     def test_titles_and_descriptions_are_unique(self):
         for field in ("title", "description"):
@@ -289,13 +289,13 @@ class CliReferenceTests(unittest.TestCase):
     def test_every_command_in_the_help_has_a_reference_entry(self):
         src = read(os.path.join(ROOT, "bin", "kittymux"))
         doc = src.split('"""', 2)[1]
-        commands = re.findall(r"(?m)^  kittymux (\w+)\s", doc)
+        commands = re.findall(r"(?m)^  kirx ([\w-]+)\s", doc)
         self.assertGreater(len(commands), 15)
         ref = read(os.path.join(DOCS, "users", "cli-reference.mdx"))
         for c in commands:
             if c == "version":
                 continue
-            self.assertRegex(ref, rf"(?m)^#{{2,4}} `kittymux {c}\b", f"cli-reference.mdx has no entry for `kittymux {c}`")
+            self.assertRegex(ref, rf"(?m)^#{{2,4}} `kirx {c}\b", f"cli-reference.mdx has no entry for `kirx {c}`")
 
 
 class YamlTests(unittest.TestCase):
@@ -389,7 +389,7 @@ class FactTests(unittest.TestCase):
         for p, text in self.pages.items():
             code = "\n".join(re.findall(r"```[\w]*\n(.*?)```", text, flags=re.S)) + "\n" + "\n".join(self.code_spans(re.sub(r"```.*?```", "", text, flags=re.S)))
             code = "\n".join(re.sub(r"(^|\s)#.*$", "", line) for line in code.splitlines())              # shell comments are prose
-            for cmd in set(re.findall(r"\bkittymux ([a-z][a-z-]+)\b", code)):
+            for cmd in set(re.findall(r"\b(?:kittymux|kirx) ([a-z][a-z-]+)\b", code)):
                 self.assertIn(cmd, known, f"{p}: `kittymux {cmd}` is not a command")
 
     def test_every_repository_path_named_exists(self):

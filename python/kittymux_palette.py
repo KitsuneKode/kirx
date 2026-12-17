@@ -34,9 +34,8 @@ ACTIONS = {
     "mute": ("Quiet popups and bells for an hour (the inbox keeps everything)", "", ["notify", "mute", "1h"]),
     "unmute": ("Bring popups and bells back", "", ["notify", "unmute"]),
     "save": ("Save this session with its agent conversations", "", ["sessions", "save"]),
-    # Rex keeps every look in the palette: these flip one switch and reload (the settings view and `kittymux settings` say the same)
-    "newsession": ("New session", "", ["sessions", "start"]),     # Rex's New Session: a fresh name, a shell, switched to
-    "settings": ("Settings", "", ["modal", "settings"]),          # Rex's settings window, as a card over the pane
+    "newsession": ("New session", "", ["sessions", "start"]),
+    "settings": ("Settings", "", ["modal", "settings"]),
     "activity": ("View activity", "", ["modal", "activity"]),     # every agent in every kitty, by priority or by session
     "back": ("Go back to the pane you were in", "ctrl+alt+shift+comma", ["focus", "back"]),
     "forward": ("Go forward again", "ctrl+alt+shift+period", ["focus", "forward"]),
@@ -263,6 +262,7 @@ def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: fl
 # ── matching ──────────────────────────────────────────────────────────────────
 def _haystack(it: dict) -> str:
     return " ".join((it["title"], it["detail"], it["agent"], it["group"], it.get("section", ""),
+                     "features" if it["action"] == {"op": "run", "id": "settings"} else "",
                      "" if it["action"].get("op") == "rex-session" else it["right"])).lower()
 
 

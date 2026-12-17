@@ -47,26 +47,26 @@ claude was running here — resume session 0a1b2c3d?
 
 The prompt then replaces itself with your answer, so the agent is the window's foreground process exactly as if you had typed it. A lone `esc` is a shell, not a pause.
 
-To skip the question, set `KITTYMUX_RESUME=auto`, or `touch ~/.local/state/kittymux/resume-auto`, or save with `kittymux sessions save --direct`.
+To skip the question, set `KITTYMUX_RESUME=auto`, or `touch ~/.local/state/kittymux/resume-auto`, or save with `kirx sessions save --direct`.
 
 A session file is editable, so the record is validated before anything runs. Only string commands whose program matches are accepted, and the session id must be a plain token. Anything else opens a shell. With no terminal to ask, the original command runs. A missing agent binary opens a shell.
 
 ## Commands
 
 ```sh
-kittymux sessions list                      # each agent window: exact, latest or new, the command it would resume with, and why
-kittymux sessions save mytest               # save the focused OS window (--all for every one); agents come back asking
-kittymux sessions restore mytest            # goto_session inside kitty; a new kitty otherwise. "restore last" is the newest autosave
-kittymux sessions new api --template agent --agent claude --cwd ~/code/api
-kittymux sessions templates                 # plain, agent, duo, review
-kittymux sessions check                     # probe each installed agent CLI's --help for the flags kittymux uses
-kittymux sessions history --since 7d        # every agent session recorded: runs, work time, running or closed
-kittymux sessions recover --since 6h        # a session with a tab per recently active conversation that is no longer running
+kirx sessions list                      # each agent window: exact, latest or new, the command it would resume with, and why
+kirx sessions save mytest               # save the focused OS window (--all for every one); agents come back asking
+kirx sessions restore mytest            # goto_session inside kitty; a new kitty otherwise. "restore last" is the newest autosave
+kirx sessions new api --template agent --agent claude --cwd ~/code/api
+kirx sessions templates                 # plain, agent, duo, review
+kirx sessions check                     # probe each installed agent CLI's --help for the flags kirX uses
+kirx sessions history --since 7d        # every agent session recorded: runs, work time, running or closed
+kirx sessions recover --since 6h        # a session with a tab per recently active conversation that is no longer running
 ```
 
 Templates: `plain`, `agent` (an agent with a shell beside it), `duo` (two agents and a shell) and `review` (an agent, the working-tree diff and a shell). A file in `~/.config/kittymux/templates/<name>.kitty-session` wins over a shipped one.
 
-After a crash or a reboot, run `kittymux sessions restore last`, or `kittymux sessions recover` to rebuild from the journal.
+After a crash or a reboot, run `kirx sessions restore last`, or `kirx sessions recover` to rebuild from the journal.
 
 ## How the session id is found
 
@@ -86,7 +86,7 @@ The rules that keep this safe:
 - **Never one conversation twice.** Two windows of one agent in one directory with no exposed ids are restored as saved, a new conversation each, not both as "continue".
 - **Ids are validated.** They are plain tokens, never an option, and the saved line is rebuilt as separate arguments, never through a shell.
 - **Flags are kept.** The agent's old resume flags are removed first so none is doubled. A prompt argument is never replayed.
-- **Each CLI is probed.** `kittymux sessions check` reads the installed CLI's own `--help`. An agent whose help does not show the flags is not rewritten. The result is cached for 12 hours.
+- **Each CLI is probed.** `kirx sessions check` reads the installed CLI's own `--help`. An agent whose help does not show the flags is not rewritten. The result is cached for 12 hours.
 
 ## What does not come back
 
@@ -105,7 +105,7 @@ Definitions are data: `assets/resume-agents.json` ships with kirX, and `~/.confi
     "probe": { "args": ["--help"], "expect": ["--resume", "--continue"] } } }
 ```
 
-Then run `kittymux sessions check`. It confirms the flags exist in the installed CLI before anything is rewritten. `kittymux doctor` lists installed agents that still have no definition. Never add a flag you did not read in that CLI's own help.
+Then run `kirx sessions check`. It confirms the flags exist in the installed CLI before anything is rewritten. `kirx doctor` lists installed agents that still have no definition. Never add a flag you did not read in that CLI's own help.
 
 ## The journal
 

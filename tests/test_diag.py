@@ -11,7 +11,7 @@ import kittymux_diag as D  # noqa: E402
 class MessageTests(unittest.TestCase):
     def test_the_message_names_the_command_the_places_and_the_fix(self):
         m = D.no_socket_message("spawn", ["/run/user/1000", "/tmp"])
-        self.assertIn("kittymux spawn", m)
+        self.assertIn("kirx spawn", m)
         self.assertIn("/run/user/1000", m)
         self.assertIn("allow_remote_control socket-only", m)
         self.assertNotIn("\n", m)

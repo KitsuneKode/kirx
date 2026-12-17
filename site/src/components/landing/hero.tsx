@@ -56,7 +56,7 @@ export function Hero() {
         </h1>
 
         <p data-rise="" className="t-lead mt-5 max-w-[56ch] text-onbrand-soft [animation-delay:95ms]">
-          kirX turns kitty into a multiplexer for AI coding agents: a glassy sidebar that knows who needs you, a command palette, Rex-style panes and named sessions. Nothing leaves your machine.
+          kirX turns kitty into a multiplexer for AI coding agents: the sidebar shows who needs you. Open the command palette to switch tabs, start an agent or change Settings.
         </p>
 
         <div data-rise="" className="mt-7 flex w-full flex-col gap-4 [animation-delay:145ms] lg:flex-row lg:items-center lg:justify-between">

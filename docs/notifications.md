@@ -2,29 +2,29 @@
 
 ## Who sends what
 
-| Source | Path | Shown by kittymux? |
+| Source | Path | Shown by kirX? |
 |---|---|---|
-| **kittymux** ("needs you", "hit a limit", "finished") | the scanner reads the agent's screen → `bin/mux-notify` → `notify-send` | yes — the one notification per event |
+| **kirX** ("needs you", "hit a limit", "finished") | the scanner reads the agent's screen → `bin/mux-notify` → `notify-send` | yes — the one notification per event |
 | **The agent itself** (Claude Code's "waiting for your input", Codex, Devin…) | the agent writes an OSC 9 / 99 / 777 escape → kitty turns it into a desktop notification | **dropped** by `filter_notification` in `kittymux.conf` |
 | **kitty's own** (`notify_on_cmd_finish`, config reload) | kitty itself | untouched (kitty's logo, kitty's click-to-focus) |
 | **Any other program** in a terminal (a build tool, a script) | OSC escapes | untouched unless its *title* starts with an agent name |
 
 ## What changed, and what we broke
 
-Before kittymux filtered anything, each event could notify **twice**: once from the agent (via kitty, source
+Before kirX filtered anything, each event could notify **twice**: once from the agent (via kitty, source
 `kitty`, title "Claude Code") and once from kittymux. Two fixes, and one regression we then fixed:
 
-1. **Duplicates.** kittymux owns notifications now. The rule drops notifications whose title (or app name) starts
+1. **Duplicates.** kirX owns notifications now. The rule drops notifications whose title (or app name) starts
    with a known agent name. kitty re-reads `filter_notification` on config reload, so no restart is needed.
-2. **Regression: the logo.** kittymux's first notifications used a generic terminal icon, so they no longer looked
+2. **Regression: the logo.** kirX's first notifications used a generic terminal icon, so they no longer looked
    like "from Claude" / "from Codex", and the kitty logo was gone too. Now every notification wears **its agent's
    mark** (`assets/notify/<agent>.png`, built by `tools/build-notify-icons.py`; with a mascot present a small
-   mascot badge sits in the corner). Unknown agents get kittymux's mascot, else the `kitty` icon from your theme.
+   mascot badge sits in the corner). Unknown agents get kirX's mascot, else the `kitty` icon from your theme.
 3. **Click behaviour.** kitty's native notifications focus the window when clicked. Ours carry a "Jump to it"
    action (`bin/mux-notify` → `kitty @ focus-window` → `hyprctl`), which lands on the pane that is asking.
    The same hints a shell can read are `x-kittymux-pid`, `x-kittymux-window`, `x-kittymux-event`, `x-kittymux-agent`,
    `x-kittymux-brand`, `x-kittymux-state` and `x-kittymux-source`. Jump with an event id focuses that window and
-   acknowledges it, the same end state as `kittymux inbox jump`. With dunst the action is middle-click (or `dunstctl action`); other daemons differ.
+   acknowledges it, the same end state as `kirx inbox jump`. With dunst the action is middle-click (or `dunstctl action`); other daemons differ.
 
 ## When is something "finished"? (false completions)
 
@@ -41,27 +41,27 @@ A notification that says "finished" while the agent is still working is worse th
    dialog (it has `esc to cancel` / `(esc)` chrome) still wins even with a spinner drawn nearby.
 4. **Unknown duration, no notification.** A completion is announced only when we saw it work ≥ 15 s.
 
-`kittymux explain` shows, per pane, the reason for its current state and the recent decisions — including every notification that was held back and why. Run `kittymux hooks --install` once (it backs up `~/.claude/settings.json`) and `kittymux doctor` tells you if an event is missing.
+`kirx explain` shows, per pane, the reason for its current state and the recent decisions — including every notification that was held back and why. Run `kirx hooks --install` once (it backs up `~/.claude/settings.json`) and `kirx doctor` tells you if an event is missing.
 What this cannot know: whether an agent's *own* terminal notification (OSC 9/99) slips past the title/app filter — those are dropped by
 `filter_notification` only when they name a known agent.
 
 ## A notification must never move your focus
 
 A bell in an unfocused window makes kitty ask the window manager for attention (`window_alert_on_bell`; on Wayland an xdg-activation request). Some compositors answer that by **focusing the window and
-switching workspace** — Hyprland with `misc:focus_on_activate = true`. Then every bell becomes a forced focus change: kittymux's own "needs you" hint, but also an agent's terminal bell or a failed tab-complete.
+switching workspace** — Hyprland with `misc:focus_on_activate = true`. Then every bell becomes a forced focus change: kirX's own "needs you" hint, but also an agent's terminal bell or a failed tab-complete.
 That was the "it suddenly jumps to that window" bug. Now:
 
-- when the compositor would do that (kittymux reads Hyprland's option when kitty loads its config), kittymux emits `window_alert_on_bell no` and does not ring its own bell;
-- `kittymux doctor` says so; `kittymux explain` records each skipped bell and why;
-- the only things that move focus are things you do: a click, `kittymux inbox jump`, `ctrl+alt+y`, or invoking a notification's "Jump to it" action.
+- when the compositor would do that (kirX reads Hyprland's option when kitty loads its config), kirX emits `window_alert_on_bell no` and does not ring its own bell;
+- `kirx doctor` says so; `kirx explain` records each skipped bell and why;
+- the only things that move focus are things you do: a click, `kirx inbox jump`, `ctrl+alt+y`, or invoking a notification's "Jump to it" action.
 
-Override: `touch ~/.local/state/kittymux/attention-on` (or `KITTYMUX_ATTENTION=1`) to keep attention requests on anyway; `bell-off` / `KITTYMUX_BELL=0` switches kittymux's own bell off everywhere.
+Override: `touch ~/.local/state/kittymux/attention-on` (or `KITTYMUX_ATTENTION=1`) to keep attention requests on anyway; `bell-off` / `KITTYMUX_BELL=0` switches kirX's own bell off everywhere.
 Other compositors (sway's `focus_on_window_activation`, KDE/GNOME focus-stealing prevention) are not inspected: if a bell steals focus there, set `window_alert_on_bell no` in your kitty.conf.
 
 ## The inbox (everything, typed, de-duplicated)
 
-Popups are one delivery channel of a larger system: every important event is recorded as a typed event in the inbox (`kittymux inbox`, [inbox.md](inbox.md)) from the most authoritative source
-available — the agent's own notification first. The rules above (who may pop up, when a "finished" counts) are applied by `kittymux_scan._announce`; `kittymux explain` shows the outcome of each.
+Popups are one delivery channel of a larger system: every important event is recorded as a typed event in the inbox (`kirx inbox`, [inbox.md](inbox.md)) from the most authoritative source
+available — the agent's own notification first. The rules above (who may pop up, when a "finished" counts) are applied by `kittymux_scan._announce`; `kirx explain` shows the outcome of each.
 
 ## Security and privacy measures
 
@@ -99,6 +99,6 @@ available — the agent's own notification first. The rules above (who may pop u
 - **Daemon differences.** Tested with dunst on Hyprland. The "Jump to it" action needs a daemon with action support;
   without it you get the text and icon only. Icons need PNG support (all common daemons have it).
 - **The control socket.** The jump action talks to kitty's own socket (`listen_on`). If it lives in world-writable
-  `/tmp`, other local users could squat the name; `kittymux doctor` warns about this.
+  `/tmp`, other local users could squat the name; `kirx doctor` warns about this.
 - **The budget drops silently.** The 6th notification inside 10 s is not shown (the bar still shows the state).
 - **Not tested:** macOS, GNOME's notification daemon, KDE, mako, swaync.

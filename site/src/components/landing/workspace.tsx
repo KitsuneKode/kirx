@@ -93,7 +93,7 @@ function AgentMark({ mark, className }: { mark: Mark; className?: string }) {
   );
 }
 
-/** Interactive Stageshow preview of kirX (pixel sidebar, Rex-style panes, command palette, pane numbers, Usage, Inbox). */
+/** Interactive Stageshow preview of kirX (pixel sidebar, panes, command palette, pane numbers, Usage, Inbox). */
 export function Workspace({ className }: { className?: string }) {
   const [sideTab, setSideTab] = useState<SideTab>('agents');
   const [selectedId, setSelectedId] = useState('claude');

@@ -1,5 +1,5 @@
 """Go to Directory (Rex's): browse local directories (or a remote Rex terminal's filesystem via `com.superlogical.terminal.list_dir`) inside the
-Rex-style palette card, drill in/out with arrows or Tab/Backspace, and `cd` the origin pane or open a new tab there.
+palette card, drill in/out with arrows or Tab/Backspace, and `cd` the origin pane or open a new tab there.
 
 Pure helpers (no kitty imports); unit-tested in tests/test_goto.py."""
 from __future__ import annotations

@@ -16,7 +16,7 @@ Use isolated demo state and fake prompts, not live work:
 2. **5–12 s:** a permission question appears; the tab and header attention count update.
 3. **12–20 s:** one attention-jump shortcut lands on the asking pane. Show the actual question.
 4. **20–27 s:** open the deck and hover a pane to show its preview; briefly collapse the bar.
-5. **27–35 s:** show the mascot, repo name and `kittymux demo`. End on a readable URL.
+5. **27–35 s:** show the mascot, repo name and `kirx demo`. End on a readable URL.
 
 Keep cursor movement deliberate and text legible on a phone. Export one clean landscape clip;
 make a tighter crop only if it still shows the relationship between the status and the target pane.
@@ -27,12 +27,12 @@ The recording is not proof of unverified agent markers or cross-platform support
 
 > I kept checking every terminal tab to see which coding agent needed me.
 >
-> So I built kittymux: agent-aware tabs and pane previews for kitty, with one shortcut to jump to the agent asking for approval.
+> So I built kirX: agent-aware tabs and pane previews for kitty, with one shortcut to jump to the agent asking for approval.
 >
 > Linux + kitty. No extra multiplexer daemon. Try it without changing your config:
-> `kittymux demo`
+> `kirx demo`
 >
-> https://github.com/KitsuneKode/kittymux
+> https://github.com/KitsuneKode/kirx
 
 Attach the short clip. Keep installation details in the repo, not in the first frame.
 A follow-up can explain that the screen scanner and hooks share one status resolver, with

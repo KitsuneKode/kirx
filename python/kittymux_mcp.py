@@ -1,4 +1,4 @@
-"""Local KirX tools. Only a request-bound permission decision can change a pane."""
+"""Local kirX tools. Only a request-bound permission decision can change a pane."""
 from __future__ import annotations
 
 from itertools import islice
@@ -288,7 +288,7 @@ def call(params):
     except Unavailable as exc:
         return {"isError": True, "content": [{"type": "text", "text": str(exc)}]}
     except (OSError, subprocess.SubprocessError, ValueError, OverflowError, RecursionError):
-        return {"isError": True, "content": [{"type": "text", "text": "Invalid arguments or unavailable KirX data."}]}
+        return {"isError": True, "content": [{"type": "text", "text": "Invalid arguments or unavailable kirX data."}]}
     return {"content": [{"type": "text", "text": json.dumps(data)}], "structuredContent": data}
 
 

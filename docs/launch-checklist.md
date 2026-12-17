@@ -5,9 +5,9 @@ announcing; items marked ☐ are not done.
 
 ## Must (a stranger can install it and it works)
 - [x] `./install.sh` is idempotent, backs up `kitty.conf`, never overwrites user keys
-- [x] `kittymux doctor` explains every failure with the fix
-- [x] `kittymux demo` shows everything in an isolated window (your config untouched)
-- [x] `kittymux upgrade` (re-link, reload twice, doctor) and `kittymux hooks --remove` (clean undo)
+- [x] `kirx doctor` explains every failure with the fix
+- [x] `kirx demo` shows everything in an isolated window (your config untouched)
+- [x] `kirx upgrade` (re-link, reload twice, doctor) and `kirx hooks --remove` (clean undo)
 - [x] Unit and shell regression suites, shellcheck `-S error`, CI workflow
 - [x] Edge-case guide (`testing.md`) and draft demo/social copy (`social-launch.md`)
 - [x] Real-kitty smoke tests: states, spinner frame rate, spacer-row click, upgrade-under-a-running-kitty

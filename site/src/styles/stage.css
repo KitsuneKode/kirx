@@ -343,7 +343,7 @@
   box-shadow: 0 0 0 1px rgb(0 0 0 / 0.45);
 }
 
-/* Panes area: Rex-style rounded panes, unobstructed, focused ring + dim inactive */
+/* Panes area: rounded panes, unobstructed, focused ring + dim inactive */
 .ws-main {
   position: relative;
   display: grid;

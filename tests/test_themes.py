@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 import zipfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
@@ -54,10 +55,17 @@ class ThemeDiscoveryAndPersistenceTests(unittest.TestCase):
             found = TH.discover(extra_dirs=[custom_dir], cache_dir=cache_dir)
             names = [t.name for t in found]
             self.assertIn("My Custom", names)
-            self.assertIn("Rex Dark", names)
-            self.assertIn("Rex Light", names)
+            self.assertIn("kirX Dark", names)
+            self.assertIn("kirX Light", names)
             self.assertIn("Cached Ocean", names)
             self.assertEqual(found[0].source, "custom")
+
+    def test_old_saved_theme_name_still_marks_the_builtin_active(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(TH.name_path(d), "w") as f:
+                f.write("Rex Dark\n")
+            with unittest.mock.patch.object(TH, "discover", return_value=list(TH.BUILTINS)):
+                self.assertEqual(TH.current_name(d), "kirX Dark")
 
     def test_write_clear_and_layout_theme_conf(self):
         with tempfile.TemporaryDirectory() as d:
@@ -66,7 +74,7 @@ class ThemeDiscoveryAndPersistenceTests(unittest.TestCase):
             self.assertIsNotNone(theme)
             path = TH.write_active(d, theme)
             self.assertTrue(os.path.isfile(path))
-            self.assertEqual(TH.current_name(d), "Rex Light")
+            self.assertEqual(TH.current_name(d), "kirX Light")
             self.assertEqual(L.theme_conf(d), f"include {path}\n")
             body = open(path, encoding="utf-8").read()
             self.assertIn("background #f6f8fa", body)
@@ -78,16 +86,16 @@ class ThemeDiscoveryAndPersistenceTests(unittest.TestCase):
 
 class ThemePickerViewTests(unittest.TestCase):
     def test_items_filter_polarity_validate_action_and_draw_swatches(self):
-        all_items = TH.items(list(TH.BUILTINS), active="Rex Dark", polarity="all")
-        dark_items = TH.items(list(TH.BUILTINS), active="Rex Dark", polarity="dark")
-        light_items = TH.items(list(TH.BUILTINS), active="Rex Dark", polarity="light")
-        self.assertTrue(any(it["title"] == "Rex Dark" and it["detail"] == "active" for it in all_items))
+        all_items = TH.items(list(TH.BUILTINS), active="kirX Dark", polarity="all")
+        dark_items = TH.items(list(TH.BUILTINS), active="kirX Dark", polarity="dark")
+        light_items = TH.items(list(TH.BUILTINS), active="kirX Dark", polarity="light")
+        self.assertTrue(any(it["title"] == "kirX Dark" and it["detail"] == "active" for it in all_items))
         self.assertTrue(any(it["action"] == {"op": "theme-reset"} for it in all_items))
         self.assertEqual(P.validate_action({"op": "theme-reset"}), {"op": "theme-reset"})
         self.assertTrue(all(it["right"] == "dark" for it in dark_items if it["group"] != "Actions"))
         self.assertTrue(all(it["right"] == "light" for it in light_items if it["group"] != "Actions"))
-        rex_dark = next(it for it in all_items if it["title"] == "Rex Dark")
-        self.assertEqual(P.validate_action(rex_dark["action"]), {"op": "theme-set", "name": "Rex Dark"})
+        kirx_dark = next(it for it in all_items if it["title"] == "kirX Dark")
+        self.assertEqual(P.validate_action(kirx_dark["action"]), {"op": "theme-set", "name": "kirX Dark"})
         self.assertIsNone(P.validate_action({"op": "theme-set", "name": ""}))
         self.assertIsNone(P.validate_action({"op": "theme-set", "name": "bad\nline"}))
         kit = U.Kit(T.from_colors({}))

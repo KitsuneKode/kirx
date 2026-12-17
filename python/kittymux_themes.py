@@ -1,4 +1,4 @@
-"""Theme picker (Rex's) for kitty: discover user themes, kitty's cached themes and built-in presets; render picker rows with colour swatches;
+"""Theme picker for kitty: discover user themes, kitty's cached themes and built-in presets; render picker rows with colour swatches;
 persist the active theme safely to `$KITTYMUX_STATE/theme.conf` (strictly colour directives only — never arbitrary kitty config).
 
 Pure helpers (no kitty imports); unit-tested in tests/test_themes.py."""
@@ -116,12 +116,12 @@ def _make_builtin(name: str, bg: str, fg: str, accent: str, cursor: str, sel_bg:
 
 BUILTINS: tuple[Theme, ...] = (
     _make_builtin(
-        "Rex Dark", "#14161a", "#e6edf3", "#58a6ff", "#58a6ff", "#264f78", "#e6edf3",
+        "kirX Dark", "#14161a", "#e6edf3", "#58a6ff", "#58a6ff", "#264f78", "#e6edf3",
         ("#1c2026", "#f85149", "#3fb950", "#d29922", "#58a6ff", "#bc8cff", "#39c5cf", "#b1bac4",
          "#6e7681", "#ff7b72", "#56d364", "#e3b341", "#79c0ff", "#d2a8ff", "#56d4dd", "#f0f6fc"),
     ),
     _make_builtin(
-        "Rex Light", "#f6f8fa", "#1f2328", "#0969da", "#0969da", "#b6e3ff", "#1f2328",
+        "kirX Light", "#f6f8fa", "#1f2328", "#0969da", "#0969da", "#b6e3ff", "#1f2328",
         ("#24292f", "#cf222e", "#116329", "#4d2d00", "#0969da", "#8250df", "#1b7c83", "#6e7781",
          "#57606a", "#a40e26", "#1a7f37", "#633c01", "#218bff", "#a475f9", "#3192aa", "#8c959f"),
     ),
@@ -270,6 +270,9 @@ def discover(extra_dirs: list[str] | None = None, cache_dir: str | None = None) 
     return sorted(seen.values(), key=lambda t: (order.get(t.source, 9), t.polarity != "dark", t.name.lower()))
 
 
+_OLD_NAMES = {"rex dark": "kirX Dark", "rex light": "kirX Light"}
+
+
 def find_theme(name: str, themes: list[Theme] | None = None) -> Theme | None:
     target = (name or "").strip().lower()
     if not target:
@@ -278,6 +281,8 @@ def find_theme(name: str, themes: list[Theme] | None = None) -> Theme | None:
     for t in pool:
         if t.name.lower() == target:
             return t
+    if target in _OLD_NAMES:
+        return next((t for t in pool if t.name == _OLD_NAMES[target]), None)
     return None
 
 
@@ -292,7 +297,12 @@ def name_path(state_dir: str) -> str:
 def current_name(state_dir: str) -> str:
     try:
         with open(name_path(state_dir), encoding="utf-8") as f:
-            return P._text(f.read().strip(), 80)
+            name = P._text(f.read().strip(), 80)
+            if name.lower() in _OLD_NAMES:
+                theme = find_theme(name)
+                if theme:
+                    return theme.name
+            return name
     except OSError:
         return ""
 
@@ -331,7 +341,7 @@ def items(themes: list[Theme], *, active: str = "", polarity: str = "all") -> li
         it["swatches"] = t.swatches
         out.append(it)
     if act:
-        reset_it = P._item("Actions", "Reset to kitty.conf theme", "clear kittymux theme override",
+        reset_it = P._item("Actions", "Reset to kitty.conf theme", "clear kirX theme override",
                            ("↺", "muted"), "reset default", "", {"op": "theme-reset"})
         out.append(reset_it)
     order = {"Custom": 0, "Dark": 1, "Light": 2, "Actions": 3}

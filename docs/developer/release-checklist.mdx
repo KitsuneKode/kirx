@@ -8,9 +8,9 @@ The honest state today is early-adopter ready, not ready for every terminal. Tic
 ## Must: a stranger can install it and it works
 
 - [x] `install.sh` is idempotent, backs up `kitty.conf` and never overwrites your keys.
-- [x] `kittymux doctor` explains every failure with the fix.
-- [x] `kittymux demo` shows everything in an isolated window.
-- [x] `kittymux upgrade` and `kittymux hooks --remove` give a clean path in and out.
+- [x] `kirx doctor` explains every failure with the fix.
+- [x] `kirx demo` shows everything in an isolated window.
+- [x] `kirx upgrade` and `kirx hooks --remove` give a clean path in and out.
 - [x] Unit and shell suites, `shellcheck -S error` and a continuous integration workflow.
 - [x] A fresh-home install, reinstall, validation and uninstall test.
 - [x] Real-kitty rigs for states, clicks, drags, resize, the native divider, titles, join and the keymap overlay.
@@ -61,7 +61,7 @@ Add a line under *Unreleased* in `CHANGELOG.md` for each user-visible change, th
 
 ### Apply it to your own kitties by reload only
 
-Record window, tab and pane counts for every live kitty, run `kittymux upgrade`, and compare. Never restart a live kitty to apply a change.
+Record window, tab and pane counts for every live kitty, run `kirx upgrade`, and compare. Never restart a live kitty to apply a change.
 
 </Step>
 

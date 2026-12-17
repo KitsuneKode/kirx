@@ -1,6 +1,6 @@
 # The inbox — one place for everything that wants your attention
 
-kittymux turns every important thing an agent does into a **typed event** in one shared, private store, decides separately whether it also
+kirX turns every important thing an agent does into a **typed event** in one shared, private store, decides separately whether it also
 pops up, and exposes the result as a stable file + CLI so other tools (a Quickshell panel, waybar, a script) can build on it.
 
 ## Where events come from, most authoritative first
@@ -26,7 +26,7 @@ completion. Claude's "waiting for your input" is its idle notice (it finished a 
 | `info` | info | anything else the agent said | inbox only |
 
 The same occurrence reported by several sources inside 45 s is **one** event (`sources: ["agent","screen"]`, `count` > 1) and **one** popup. Focusing a window
-acknowledges everything it reported (`status: read`). `kittymux explain` shows, per decision, why a popup was or was not shown.
+acknowledges everything it reported (`status: read`). `kirx explain` shows, per decision, why a popup was or was not shown.
 
 `sources` (plural) is who reported the event: `agent`, `hook` or `screen`. `source` (singular) is what the event is about: `agent` for an agent, `tool` for a
 password or yes/no prompt (`sudo`, `ssh`, `git`, `pacman`, `paru`, a login). A sudo prompt is therefore `sources: ["screen"]` and `source: "tool"`, with `agent`
@@ -47,7 +47,7 @@ set to the program name. An event written before this field has no `source`; tre
 
 `events` is newest first among the included events (at most 60). Unread needs-you events are retained before other unread events, then read history; recency decides within each priority. Counts cover the retained store, not only this projection. Log compaction keeps up to 200 events using the same priority, always retaining the current added event. At capacity, one new event may therefore replace an older unread event. Notification actions use the retained canonical ID after merging. Compaction preserves replay order and marks stored adds with `_folded: true`: these are already-folded occurrences and must not be merged again when intervening history was discarded. The marker is removed from public events and snapshots. `pid` + `w` identify the kitty process and window. In **private mode** (`notify-private`) `body` is empty.
 `id` is stable. New fields may be added; consumers must ignore unknown ones (bumping `version` only for breaking changes). Two optional fields come from folding the log: `t0`, when the
-event first appeared (`t` moves to the newest report of a merged event), and `ack_t`, when it first stopped being unread (you focused its window, read or dismissed it). `kittymux inbox ledger`
+event first appeared (`t` moves to the newest report of a merged event), and `ack_t`, when it first stopped being unread (you focused its window, read or dismissed it). `kirx inbox ledger`
 turns them into how long agents waited on you.
 
 ## agents.json — who is working, without parsing a menu
@@ -88,10 +88,10 @@ rename) and only when the document apart from `t` changed, so a poll does not re
 | `progress` | OSC 9;4 as a fraction from 0 to 1 when the program reported an amount. `null` when it did not, including an indeterminate report. |
 | `limit_reset` | Epoch seconds when a `limited` row lifts, when that time is known. Otherwise `null`. |
 | `error` | The message when `state` is `error`. Otherwise `null`. |
-| `action` | The object `kittymux act` accepts: `{"op":"jump","pid":<int>,"w":"<digits>"}`. |
-| `muted` | `true` when you muted this agent (`kittymux mute`, `m` or a right-click in the panel). It is still listed and its `state` is still true, but it sends no popup or bell and does not need you: a shell should show it quietly and leave it out of any "needs you" badge. Added in version 1. |
+| `action` | The object `kirx act` accepts: `{"op":"jump","pid":<int>,"w":"<digits>"}`. |
+| `muted` | `true` when you muted this agent (`kirx mute`, `m` or a right-click in the panel). It is still listed and its `state` is still true, but it sends no popup or bell and does not need you: a shell should show it quietly and leave it out of any "needs you" badge. Added in version 1. |
 | `account` | Which account the agent runs under: `""` for its default config dir, else a short label from the dir it was started with (`CLAUDE_CONFIG_DIR=~/.claude_personal` → `"personal"`; Codex: `CODEX_HOME`). Read from the agent process's own environment; the path itself is never written. Other agents: `""`. Added in version 1. |
-| `published_at` | When the kitty that owns this row last wrote it (epoch seconds). A kitty with rows rewrites at least every 10 s, and kittymux drops another kitty's rows once they are 30 s old, even while that kitty runs; a reader should treat a row older than 30 s as gone. Rows from an older kittymux have no `published_at`. Added in version 1. |
+| `published_at` | When the kitty that owns this row last wrote it (epoch seconds). A kitty with rows rewrites at least every 10 s, and kirX drops another kitty's rows once they are 30 s old, even while that kitty runs; a reader should treat a row older than 30 s as gone. Rows from an older kirX have no `published_at`. Added in version 1. |
 | `counts` | How many rows are in each state. The keys are always `working`, `waiting`, `done`, `idle`, `limited`, `error`. Muted rows count in their state. |
 | `needs_you` | How many rows ask for you: `waiting` or `limited`, and not `muted`. The number for a badge. Added in version 1. |
 
@@ -125,18 +125,18 @@ alive, mode `0600`, atomic, and only when the document apart from `t` changed. S
 | `project`, `branch`, `hue` | The git project (or folder) and branch of the tab's active pane, and the project's colour as the bar gives its space. |
 | `panes` | How many panes the tab has. |
 | `agent`, `brand`, `state`, `since`, `progress`, `question`, `limit_reset`, `muted` | From the pane that speaks for the tab: the one that needs you, then one in error, then one working, then the rest; a muted agent speaks only when nothing else in the tab does. Empty `agent` and `state` when no pane runs an agent. Field meanings as in `agents.json`. |
-| `agent_window` | That pane's window id: what `kittymux mute --pid <kitty_pid> --window <agent_window>` mutes. `null` without an agent. |
+| `agent_window` | That pane's window id: what `kirx mute --pid <kitty_pid> --window <agent_window>` mutes. `null` without an agent. |
 | `needs_you` | The tab asks for you (`waiting` or `limited`, not muted). The top-level `needs_you` counts these tabs. |
-| `action` | `kittymux act` jumps to the tab's active pane. |
+| `action` | `kirx act` jumps to the tab's active pane. |
 | `id` | Current address of the pane a jump opens: `kitty:<pid>:<window>`. It changes when kitty renumbers the window. |
 | `kid` | Persistent id `kid:<16 hex>` from the window's `kittymux_id` user variable. Empty until a scan has seen the window. Restore keeps it. |
-| `members` | Every pane in the tab: `window_id`, `id`, `kid`, `title`, `kind` (`pane`, `dock`, or `overlay`), `active`, plus that pane's `agent`, `state` and `muted` when it runs an agent. `kittymux target` uses these and ignores docks. |
+| `members` | Every pane in the tab: `window_id`, `id`, `kid`, `title`, `kind` (`pane`, `dock`, or `overlay`), `active`, plus that pane's `agent`, `state` and `muted` when it runs an agent. `kirx target` uses these and ignores docks. |
 
 A kitty that exits last leaves its entries behind (no other kitty is left to prune them): a client checks that `kitty_pid` still runs before it draws them.
 
 ## asks/ — answering a permission prompt from the desktop {#asks}
 
-With the `PermissionRequest` hook installed (opt-in: `kittymux hooks --install --ask`, or `--codex --install`), `bin/mux-ask` publishes each request it can show whole as `$KITTYMUX_STATE/asks/<key>.json` (the directory is 0700) and waits up to 45 seconds for an answer beside it. The agent then gets the answer as the hook's decision; nothing is typed into the pane.
+With the `PermissionRequest` hook installed (opt-in: `kirx hooks --install --ask`, or `--codex --install`), `bin/mux-ask` publishes each request it can show whole as `$KITTYMUX_STATE/asks/<key>.json` (the directory is 0700) and waits up to 45 seconds for an answer beside it. The agent then gets the answer as the hook's decision; nothing is typed into the pane.
 
 | Field | Meaning |
 |---|---|
@@ -157,28 +157,28 @@ It stays out of the way (the agent shows its own prompt) outside kitty, without 
 
 | Hint | Value |
 |---|---|
-| `x-kittymux-event` | The inbox event id, so a shell can `kittymux inbox jump ID` or `ack` that id. |
+| `x-kittymux-event` | The inbox event id, so a shell can `kirx inbox jump ID` or `ack` that id. |
 | `x-kittymux-agent` | The agent or the tool (`sudo`, `pacman`, …). |
 | `x-kittymux-brand` | The `assets/icons` basename. Omitted when we have no mark. |
 | `x-kittymux-state` | `working`, `waiting`, `limited`, `error`, `done` or `idle`. |
 | `x-kittymux-source` | `agent` or `tool`. |
 
-Invoking the notification's Jump action focuses that window and, when `x-kittymux-event` was set, acknowledges that window's events. That is the same end state as `kittymux inbox jump ID` (focus, then ack by window and pid). A notification with no event id only focuses, as before. The click does not shell out to `inbox jump`: a private kitty's socket is not named `mykitty-<pid>`, and the helper was given the socket directly.
+Invoking the notification's Jump action focuses that window and, when `x-kittymux-event` was set, acknowledges that window's events. That is the same end state as `kirx inbox jump ID` (focus, then ack by window and pid). A notification with no event id only focuses, as before. The click does not shell out to `inbox jump`: a private kitty's socket is not named `mykitty-<pid>`, and the helper was given the socket directly.
 
 ## CLI (what an add-on calls)
 
 ```
-kittymux inbox [--all] [--json] [--limit N]    list unread (or all) newest first; --json prints the snapshot
-kittymux inbox ack ID… | --all                 mark read
-kittymux inbox clear [--all]                   dismiss unread (or everything)
-kittymux inbox jump [ID]                       focus the window (kitty remote control + hyprctl); no ID = the most pressing unread one; marks it read
-kittymux inbox watch                           one JSON line per NEW event (a convenience for scripts)
-kittymux inbox ledger [--json]                 how long agents waited on you (first appeared → first looked at); today, this week, median, longest
+kirx inbox [--all] [--json] [--limit N]    list unread (or all) newest first; --json prints the snapshot
+kirx inbox ack ID… | --all                 mark read
+kirx inbox clear [--all]                   dismiss unread (or everything)
+kirx inbox jump [ID]                       focus the window (kitty remote control + hyprctl); no ID = the most pressing unread one; marks it read
+kirx inbox watch                           one JSON line per NEW event (a convenience for scripts)
+kirx inbox ledger [--json]                 how long agents waited on you (first appeared → first looked at); today, this week, median, longest
 ```
 
 ## Building an add-on
 
-A shell panel needs only: **watch `inbox-snapshot.json`** for events, **`agents.json`** for who is working and **`tabs.json`** for the tab list, render those, and run `kittymux inbox jump ID` / `ack ID` (or the row's `action`) on click. See
+A shell panel needs only: **watch `inbox-snapshot.json`** for events, **`agents.json`** for who is working and **`tabs.json`** for the tab list, render those, and run `kirx inbox jump ID` / `ack ID` (or the row's `action`) on click. See
 [`addons/quickshell/`](../addons/quickshell/README.md) — a minimal Quickshell sample following exactly this contract. It is **not tested here** (Quickshell is not installed on the
 author's machine); the contract above is what is tested (`tests/test_inbox.py`, `tests/smoke_inbox.sh`).
 

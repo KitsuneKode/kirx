@@ -58,9 +58,9 @@ Every optional piece has its own switch. Use all of it, some of it or none.
 | `hover`      | Open the sheet on hover. **Planned.**                                             | Planned |
 
 ```sh
-kittymux features                  # what is on, and where each setting comes from
-kittymux features off hue          # turn one piece off
-kittymux features preset minimal   # the folder line only (presets: minimal, default, full)
+kirx settings                  # what is on, and where each setting comes from
+kirx settings off hue          # turn one piece off
+kirx settings preset minimal   # use the cell bar without project colours or emphasis
 KITTYMUX_HUE=off kitty             # per process, by environment; the environment wins
 ```
 
@@ -81,12 +81,12 @@ The layout belongs to one kitty instance and takes effect at once. A new kitty s
 The same from a shell:
 
 ```sh
-kittymux layout mode cycle          # full, compact, hidden
-kittymux layout edge top
-kittymux layout width 30
-kittymux layout preset rail
-kittymux layout show
-kittymux layout default             # start new windows like this one; "default clear" goes back to following your last choice
+kirx layout mode cycle          # full, compact, hidden
+kirx layout edge top
+kirx layout width 30
+kirx layout preset rail
+kirx layout show
+kirx layout default             # start new windows like this one; "default clear" goes back to following your last choice
 ```
 
 The rail is nine columns wide and shows each tab's logo, number and state mark, plus the `!2 ⊘1` badges. The collapse button acts when you release the mouse, like a button, and never activates a tab.

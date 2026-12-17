@@ -1,69 +1,69 @@
 #!/usr/bin/env python3
-"""kittymux — helper CLI.
+"""kirX — agent-aware workspaces inside kitty.
 
-  kittymux doctor      check your install; doctor --bundle [DIR] writes generated, private support facts
-  kittymux demo        try kittymux in an isolated window (your config is never touched)
-  kittymux hooks       print the Claude Code hook config;  --install merges it (backup first)
-  kittymux layout      switch this kitty's bar on the fly:
+  kirx palette     start here (ctrl+alt+shift+space). Find tabs, agents, sessions, actions and Settings.
+
+  kirx doctor      check your install; doctor --bundle [DIR] writes generated, private support facts
+  kirx demo        try kirX in an isolated window (your config is never touched)
+  kirx hooks       print the Claude Code hook config;  --install merges it (backup first)
+  kirx layout      switch this kitty's bar on the fly:
                          layout mode [full|compact|hidden|cycle]   layout edge [left|right|bottom|top|cycle]
                          layout width [+N|-N|N]   layout preset NAME   layout pick   layout show
                          layout default [clear]   (pin the current layout as the start for new windows; otherwise new kitties start with your last choice)
-  kittymux inbox       everything that wants your attention (questions, permissions, usage limits, finished runs), newest first:
+  kirx inbox       everything that wants your attention (questions, permissions, usage limits, finished runs), newest first:
                          inbox [--all] [--json] [--limit N] [--waybar]   inbox ack [ID… | --all]   inbox clear   inbox jump [ID]   inbox watch   inbox ledger [--json]
-  kittymux sessions    save/restore sessions WITH the agents' conversations (claude --resume <id>, codex resume <id>, …) and make new ones from templates:
+  kirx sessions    save/restore sessions WITH the agents' conversations (claude --resume <id>, codex resume <id>, …) and make new ones from templates:
                          sessions [list] | save [NAME] [--all] [--direct] | restore [NAME|last] | autosave | new NAME [--template T] [--agent A] [--cwd DIR] | templates | check | prepare | rewrite FILE|--recent
                          sessions history [--since 7d] [--json]   sessions recover [NAME] [--since 6h]   (every agent session is journaled as it runs)
                          Restored agent windows ASK before resuming (Enter resume · n new · s shell · a all); KITTYMUX_RESUME=auto or `touch $STATE/resume-auto` skips the question
-  kittymux spawn       start agents straight into a new tab or split of the focused kitty (current directory), several at once:
+  kirx spawn       start agents straight into a new tab or split of the focused kitty (current directory), several at once:
                          spawn claude | spawn claude,codex,devin [--tab|--hsplit|--vsplit] [--cwd DIR]     (names or c x d u o a g)
-  kittymux pick        ONE searchable list: what needs you (longest-waiting first), every running agent, conversations you closed, a new agent — type, Enter, you are there:
-                         pick [--menu rofi|fuzzel|fzf] [--list|--json]      (bind `kittymux pick --menu rofi` in your window manager to reach any agent from anywhere)
-  kittymux pin         keep a conversation at the top of `pick` and out of the age limits; also unpin | settle | unsettle (settled ones fold away; `pick --all` shows them):
+  kirx pick        agent launcher for your window manager or shell: what needs you (longest-waiting first), every running agent, conversations you closed, a new agent — type, Enter, you are there:
+                         pick [--menu rofi|fuzzel|fzf] [--list|--json]      (bind `kirx pick --menu rofi` in your window manager to reach any agent from anywhere)
+  kirx pin         keep a conversation at the top of `pick` and out of the age limits; also unpin | settle | unsettle (settled ones fold away; `pick --all` shows them):
                          pin [KEY | --window ID]      (alt+p / alt+s in the picker do the same on the selected row)
-  kittymux fanout      ONE task to several agents at once, each in its own git worktree + branch + tab (they cannot collide), then compare what each did:
+  kirx fanout      ONE task to several agents at once, each in its own git worktree + branch + tab (they cannot collide), then compare what each did:
                          fanout "fix the login bug" claude,codex,devin [--name N] [--base REF]    fanout list | compare NAME | clean NAME [--yes] [--force]
-  kittymux changes     what the agent in a window changed since its run started: `7 files +142 −30` + the biggest files (never writes into your repo):
+  kirx changes     what the agent in a window changed since its run started: `7 files +142 −30` + the biggest files (never writes into your repo):
                          changes [--window ID] [--files] [--diff] [--json] [--all]     (also shown on a finished tab and in `pick`)
-  kittymux rex         attach to a running Rex terminal, manage port forwards, or drop/upload local files into a remote terminal:
+  kirx rex         optional persistence: attach to a running Rex terminal, manage port forwards, or drop/upload local files into a remote terminal:
                          rex attach SESSION_OR_BLOCK [-S SERVER] | rex open SESSION_OR_BLOCK [--split|--tab] [-S SERVER]
                          rex forward [ls [--json] | new SPEC [--session NAME]] [-S SERVER] | rex drop TARGET FILE… [-S SERVER]
-  kittymux reopen      bring back the most recently closed agent conversation in a new tab (it asks before resuming)
-  kittymux notify      quiet the popups and bells (everything still lands in the inbox): notify status | mute [1h] | unmute | off | on | done off|on
-  kittymux snooze      no popups for ONE agent window for a while: snooze [1h] [--window ID] [--clear]
-  kittymux mute        mute ONE agent until you unmute it (listed with a bell-slash, never "needs you"): mute [TAB] | mute --list | unmute [TAB]
-  kittymux explain     why each agent pane is in its state, and every recent decision (state changes, notifications sent or held back):
+  kirx reopen      bring back the most recently closed agent conversation in a new tab (it asks before resuming)
+  kirx notify      quiet the popups and bells (everything still lands in the inbox): notify status | mute [1h] | unmute | off | on | done off|on
+  kirx snooze      no popups for ONE agent window for a while: snooze [1h] [--window ID] [--clear]
+  kirx mute        mute ONE agent until you unmute it (listed with a bell-slash, never "needs you"): mute [TAB] | mute --list | unmute [TAB]
+  kirx explain     why each agent pane is in its state, and every recent decision (state changes, notifications sent or held back):
                          explain [--window ID] [--last N] [--all] [--json]
-  kittymux features    pick which optional pieces of the bar you want — the project/branch line under each tab, a colour per project, emphasis on look-alike tabs:
-                         features [list] | on NAME | off NAME | preset minimal|default|full     (kittymux features -h)
-  kittymux settings    every on/off setting in one list (bar, notifications, safety, opt-in), what each does and why it is on or off:
-                         settings [list] | on NAME [--yes] | off NAME | preset minimal|default|full|pixel|rex | reset NAME|GROUP|all | apply | open     (the panel's Settings view is the same list: press s)
-  kittymux skill       install or print the kittymux agent skill for Claude Code, Codex, and OpenCode: skill [--print|--install|--remove]
-  kittymux tabs        list every live tab across running kitties from tabs.json (safe for agents and scripts): tabs [--json]
-  kittymux target      name one pane (kid:…, kitty:<pid>:<window>, a window number, or a title). Two matches exit 3 and name both.
-  kittymux pane-controls optional top pane dock (running Kitty >= 0.50): pane-controls [show|hide|toggle] | split-right|split-down|zoom|move-to-tab|close
-  kittymux panel       persistent agent-and-usage panel: panel [toggle|start|stop|status|summon|dock|wider|narrower|width N]
-  kittymux usage       provider quotas, resets and local usage: usage [--window] (Mod+N → Usage opens a separate window from any app)
-  kittymux peek        the peek card (a right-click on a tab) from the keyboard: peek [TAB_ID | --waiting]  (--waiting: the agent that needs you longest)
-  kittymux activity    every agent in every kitty, needs-you first; tab groups them by session (--json: the data)
-  kittymux focus back|forward|reopen   back / forward through the panes you were in; reopen the pane you closed last
-  kittymux float       Rex's floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
-  kittymux quick       drop-down quick terminal (`kitten quick-access-terminal`): quick [toggle] | set KEY VALUE | show [--json] | reset
-  kittymux theme       Rex-style theme picker card and live colour switcher: theme | theme list [--dark|--light|--json] | theme set NAME | theme reset
-  kittymux goto        Rex-style Go to Directory card (browse local or remote Rex folders, cd this pane): goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [PATH]]
-  kittymux palette     one searchable list of what needs you, every tab, agents to reopen or start, and a few actions (ctrl+alt+shift+space): palette
-  kittymux join        move this tab's panes into another tab as splits: join [--to TAB_ID] [--side right|below|left|above|auto] [--pane]
-  kittymux answer      answer an agent's prompt from outside its pane, only while that prompt is on screen: answer KEY allow|deny|text WORDS… [--expect Q] [--prompt-id ID]
-  kittymux keys        chords your own kitty config and kittymux both define (kittymux's wins: it loads later): keys [conflicts]
-  kittymux dim         split focus: the panes you are not in step back (kitty ≥ 0.49.2): dim [on|off|toggle|show]
-  kittymux cards       the vertical bar's cards in pixels (kitty ≥ 0.49.0): cards [on|off|toggle|show] | cards glass [on|off|toggle|show]
-  kittymux density     sidebar and terminal chrome density: density [comfortable|compact|toggle|show]
-  kittymux headers     pane headers with the card: headers [always|splits|never|cycle|show]
-  kittymux screenshot  PNG of this kitty window (kitty's own renderer): screenshot [--tab|--window] [FILE]
-  kittymux upgrade     after a git pull: refresh links, reload every running kitty twice, run doctor
-  kittymux uninstall   show what install.sh added (dry run); --yes removes it, --purge also deletes the state dir
-  kittymux workflow    internal nav, newtab, scratch and session helpers used by the shell shims
-  kittymux version
+  kirx settings    every on/off setting in one list (bar, notifications, safety, opt-in), what each does and why it is on or off:
+                         settings [list] | on NAME [--yes] | off NAME | toggle NAME [--yes] | preset minimal|default|full|pixel|kirx | reset NAME|GROUP|all | apply | open     (the panel's Settings view is the same list: press s)
+  kirx skill       install or print the kirX agent skill for Claude Code, Codex, and OpenCode: skill [--print|--install|--remove]
+  kirx tabs        list every live tab across running kitties from tabs.json (safe for agents and scripts): tabs [--json]
+  kirx target      name one pane (kid:…, kitty:<pid>:<window>, a window number, or a title). Two matches exit 3 and name both.
+  kirx pane-controls optional top pane dock (running Kitty >= 0.50): pane-controls [show|hide|toggle] | split-right|split-down|zoom|move-to-tab|close
+  kirx panel       persistent agent-and-usage panel: panel [toggle|start|stop|status|summon|dock|wider|narrower|width N]
+  kirx usage       provider quotas, resets and local usage: usage [--window] (Mod+N → Usage opens a separate window from any app)
+  kirx peek        the peek card (a right-click on a tab) from the keyboard: peek [TAB_ID | --waiting]  (--waiting: the agent that needs you longest)
+  kirx activity    every agent in every kitty, needs-you first; tab groups them by session (--json: the data)
+  kirx focus back|forward|reopen   back / forward through the panes you were in; reopen the pane you closed last
+  kirx float       floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
+  kirx quick       drop-down quick terminal (`kitten quick-access-terminal`): quick [toggle] | set KEY VALUE | show [--json] | reset
+  kirx theme       theme picker card and live colour switcher: theme | theme list [--dark|--light|--json] | theme set NAME | theme reset
+  kirx goto        Go to Directory card (browse local or remote Rex folders, cd this pane): goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [PATH]]
+  kirx join        move this tab's panes into another tab as splits: join [--to TAB_ID] [--side right|below|left|above|auto] [--pane]
+  kirx answer      answer an agent's prompt from outside its pane, only while that prompt is on screen: answer KEY allow|deny|text WORDS… [--expect Q] [--prompt-id ID]
+  kirx keys        chords your own kitty config and kirX both define (kirX's wins: it loads later): keys [conflicts]
+  kirx dim         split focus: the panes you are not in step back (kitty ≥ 0.49.2): dim [on|off|toggle|show]
+  kirx cards       the vertical bar's cards in pixels (kitty ≥ 0.49.0): cards [on|off|toggle|show] | cards glass [on|off|toggle|show]
+  kirx density     sidebar and terminal chrome density: density [comfortable|compact|toggle|show]
+  kirx headers     pane headers with the card: headers [always|splits|never|cycle|show]
+  kirx screenshot  PNG of this kitty window (kitty's own renderer): screenshot [--tab|--window] [FILE]
+  kirx upgrade     after a git pull: refresh links, reload every running kitty twice, run doctor
+  kirx uninstall   show what install.sh added (dry run); --yes removes it, --purge also deletes the state dir
+  kirx workflow    internal nav, newtab, scratch and session helpers used by the shell shims
+  kirx version
 
+Compatibility: `kittymux` is the same command. `kittymux features` opens the settings list.
 `demo` is the 30-second tour: a scratch kitty with a sample session, fake agents in
 different states, and the real key bindings. Close the window when you're done.
 """
@@ -113,7 +113,7 @@ import kittymux_target  # noqa: E402
 import kittymux_theme  # noqa: E402
 import kittymux_themes  # noqa: E402
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 TESTED_KITTY_MINOR = 51          # the kitty 0.<minor>.x the smoke tests run against
 USE_COLOR = sys.stdout.isatty()
 
@@ -253,10 +253,10 @@ def _doctor_live_checkout(r, cfg: str) -> None:
         r.warning(f"your kitties load the worktree {repo} ({branch or 'detached'}), not the main checkout: a reload runs that worktree's code",
                   f"cd {shlex.quote(main_checkout)} && bin/kittymux upgrade  (re-links your kitties to the main checkout)")
     elif not branch:
-        r.warning(f"your kitties load {repo} at a detached commit, not main", f"git -C {q} switch main, then `kittymux upgrade`; {worktree_hint}")
+        r.warning(f"your kitties load {repo} at a detached commit, not main", f"git -C {q} switch main, then `kirx upgrade`; {worktree_hint}")
     elif branch != "main":
         r.warning(f"your kitties load {repo} on branch {branch}, not main: a reload runs that branch's code, without main's fixes",
-                  f"git -C {q} switch main, then `kittymux upgrade`; {worktree_hint}")
+                  f"git -C {q} switch main, then `kirx upgrade`; {worktree_hint}")
     else:
         rc, dirty = _git_live(repo, "status", "--porcelain", "--untracked-files=no")
         if rc != 0:
@@ -283,9 +283,9 @@ def _doctor_legacy_scripts(r) -> None:
     if not n:
         return
     if kittymux_features.enabled("socketlink", STATE):
-        r.ok(f"{n} of your scripts in {CFG} look for /tmp/mykitty-<pid>: kittymux keeps a link there, so they still find kitty")
+        r.ok(f"{n} of your scripts in {CFG} look for /tmp/mykitty-<pid>: kirX keeps a link there, so they still find kitty")
     else:
-        r.warning(f"{n} of your scripts in {CFG} look for /tmp/mykitty-<pid>, and the socket is elsewhere", "turn the link back on:  kittymux features on socketlink  (then reload)")
+        r.warning(f"{n} of your scripts in {CFG} look for /tmp/mykitty-<pid>, and the socket is elsewhere", "turn the link back on:  kirx settings on socketlink  (then reload)")
 
 
 def _sockets() -> list[str]:
@@ -394,10 +394,10 @@ def doctor_cmd(argv: list[str]) -> int:
     if not argv:
         return doctor()
     if argv == ["--help"]:
-        print("usage: kittymux doctor [--bundle [DIRECTORY]]")
+        print("usage: kirx doctor [--bundle [DIRECTORY]]")
         return 0
     if argv[0] != "--bundle" or len(argv) > 2:
-        print("usage: kittymux doctor [--bundle [DIRECTORY]]", file=sys.stderr)
+        print("usage: kirx doctor [--bundle [DIRECTORY]]", file=sys.stderr)
         return 2
     import kittymux_diagnostics
     facts = kittymux_diagnostics.summary(kittymux_layout.state_dir(), VERSION, _run(["kitty", "--version"])[1],
@@ -405,7 +405,7 @@ def doctor_cmd(argv: list[str]) -> int:
     try:
         path = kittymux_diagnostics.bundle(argv[1] if len(argv) == 2 else os.getcwd(), facts)
     except (OSError, ValueError):
-        print("kittymux doctor: could not write bundle; choose a writable directory", file=sys.stderr)
+        print("kirx doctor: could not write bundle; choose a writable directory", file=sys.stderr)
         return 1
     print(f"saved {path} (generated facts only; no raw logs or private content)")
     return 0
@@ -414,7 +414,7 @@ def doctor_cmd(argv: list[str]) -> int:
 def doctor() -> int:
     r = Report()
     banner()
-    print(c("1", "kittymux doctor") + c("2", f"  {HOME_DIR}"))
+    print(c("1", "kirx doctor") + c("2", f"  {HOME_DIR}"))
 
     print("\nrequirements")
     ver = _kitty_version()
@@ -424,8 +424,8 @@ def doctor() -> int:
         r.fail(f"kitty {'.'.join(map(str, ver))} is too old", "vertical tabs need ≥ 0.48; 0.49+ recommended")
     elif ver >= (0, TESTED_KITTY_MINOR + 1, 0):
         r.warning(f"kitty {'.'.join(map(str, ver))} is newer than the tested 0.{TESTED_KITTY_MINOR}.x",
-                  "kittymux wraps a few kitty internals (tab-bar mouse handling, tab hit-testing); if the bar "
-                  "misbehaves after a kitty update, run `kittymux upgrade` and report it")
+                  "kirX wraps a few kitty internals (tab-bar mouse handling, tab hit-testing); if the bar "
+                  "misbehaves after a kitty update, run `kirx upgrade` and report it")
     elif ver < (0, 49, 2):
         r.warning(f"kitty {'.'.join(map(str, ver))}: update to 0.49.2 or newer",
                   "0.49.2 fixes a file-transfer confirmation bypass by a malicious remote program, lowers input latency, "
@@ -436,18 +436,19 @@ def doctor() -> int:
                      ("python3", "tab bar helpers")):
         r.ok(dep) if shutil.which(dep) else r.fail(f"{dep} missing ({why})", f"install {dep}")
     for dep, why in (("notify-send", "desktop notifications when an agent waits"),
-                     ("slangc", "dim unfocused panes (`kittymux dim`) and other kitty shaders"),
+                     ("slangc", "dim unfocused panes (`kirx dim`) and other kitty shaders"),
                      ("gh", "PR numbers in the deck"), ("ss", "listening ports in the deck")):
         r.ok(f"{dep} (optional)") if shutil.which(dep) else r.warning(f"{dep} not found — {why} disabled")
 
     print("\ninstall")
-    on_path = shutil.which("kittymux")
-    if on_path and os.path.realpath(on_path) == os.path.realpath(os.path.join(HOME_DIR, "bin", "kittymux")):
-        r.ok(f"`kittymux` command on PATH ({on_path})")
-    elif on_path:
-        r.warning(f"`kittymux` on PATH is a different copy: {os.path.realpath(on_path)}", "run ./install.sh to point it at this checkout")
-    else:
-        r.warning("`kittymux` is not on your PATH", "run ./install.sh (it links ~/.local/bin/kittymux) and make sure ~/.local/bin is on PATH")
+    for command in ("kirx", "kittymux"):
+        on_path = shutil.which(command)
+        if on_path and os.path.realpath(on_path) == os.path.realpath(os.path.join(HOME_DIR, "bin", "kittymux")):
+            r.ok(f"`{command}` command on PATH ({on_path})")
+        elif on_path:
+            r.warning(f"`{command}` on PATH is a different copy: {os.path.realpath(on_path)}", "run ./install.sh to point it at this checkout")
+        else:
+            r.warning(f"`{command}` is not on your PATH", "run ./install.sh and make sure ~/.local/bin is on PATH")
     conf = os.path.join(CFG, "kitty.conf")
     text = _conf_text(conf)
     if not text:
@@ -468,10 +469,10 @@ def doctor() -> int:
             r.ok("remote control + listen_on enabled")
             if rc.group(1) == "yes":
                 r.warning("allow_remote_control yes lets any program in a terminal (an agent's output, a file you cat) control kitty with an escape sequence",
-                          "use  allow_remote_control socket-only  — kittymux only needs the socket")
+                          "use  allow_remote_control socket-only  — kirX only needs the socket")
             if listen.group(1).startswith("/tmp/"):
                 r.warning("listen_on puts the control socket in /tmp, which any local user can write to",
-                          "prefer  listen_on unix:${XDG_RUNTIME_DIR}/mykitty  (private 0700 directory; kittymux finds it there too)")
+                          "prefer  listen_on unix:${XDG_RUNTIME_DIR}/mykitty  (private 0700 directory; kirX finds it there too)")
         else:
             r.warning("remote control may be off", "add to kitty.conf: allow_remote_control socket-only / listen_on unix:${XDG_RUNTIME_DIR}/mykitty")
         if listen and not listen.group(1).startswith("/tmp/"):
@@ -516,9 +517,9 @@ def doctor() -> int:
         age = scanner_age(STATE, pid)
         if age is None:
             r.warning(f"agent scanner is not running in kitty {pid} (statuses fall back to hooks/titles)",
-                      "reload that kitty twice (kittymux upgrade) — the tab bar starts the scanner on load")
+                      "reload that kitty twice (kirx upgrade) — the tab bar starts the scanner on load")
         elif age > 10:
-            r.warning(f"agent scanner in kitty {pid} last reported {age:.0f}s ago", "reload it twice (kittymux upgrade)")
+            r.warning(f"agent scanner in kitty {pid} last reported {age:.0f}s ago", "reload it twice (kirx upgrade)")
         else:
             r.ok(f"agent scanner alive in kitty {pid}")
 
@@ -543,12 +544,12 @@ def doctor() -> int:
                                                      if isinstance(g, dict) for h in g.get("hooks", []))]
         if missing:
             r.warning(f"Claude Code hooks lack {', '.join(missing)}",
-                      "run `kittymux hooks --install` (backs up settings.json first): Claude then reports a finished "
+                      "run `kirx hooks --install` (backs up settings.json first): Claude then reports a finished "
                       "tool call / ended session itself, so a quiet screen is never mistaken for a completion")
         else:
             r.ok("Claude Code hooks call mux-status (all events)")
     elif shutil.which("claude"):
-        r.warning("Claude Code found but no mux-status hooks", "see README → Agent status hooks (or: kittymux hooks)")
+        r.warning("Claude Code found but no mux-status hooks", "see README → Agent status hooks (or: kirx hooks)")
     cx = os.path.expanduser("~/.codex/config.toml")
     if os.path.exists(cx) and "mux-status" in open(cx, encoding="utf-8", errors="replace").read():
         r.ok("Codex notify calls mux-status")
@@ -561,15 +562,15 @@ def doctor() -> int:
         if not shutil.which(name) and not any(shutil.which(a) for a in resume_defs[name].get("names", [])):
             continue
         ok, detail, _ = probe_agent(name, resume_defs[name])
-        r.ok(f"{name}: resume flags confirmed in its --help") if ok else r.warning(f"{name}: {detail}", "kittymux will restore it as a new conversation; adjust ~/.config/kittymux/resume.json (docs/sessions.md)")
+        r.ok(f"{name}: resume flags confirmed in its --help") if ok else r.warning(f"{name}: {detail}", "kirX will restore it as a new conversation; adjust ~/.config/kittymux/resume.json (docs/sessions.md)")
     known = {kittymux_agents.AGENTS[a].name if hasattr(kittymux_agents.AGENTS[a], "name") else a for a in kittymux_agents.AGENTS}
     covered = set(resume_defs) | {a for d in resume_defs.values() for a in d.get("names", [])}
     for name in sorted(k for k in kittymux_agents.AGENTS if k not in covered):
         if shutil.which(name):
             r.warning(f"{name} is installed but has no resume definition",
-                      f"`{name} --help` shows its resume flags; add them to ~/.config/kittymux/resume.json (docs/sessions.md) and `kittymux sessions check` will verify them")
+                      f"`{name} --help` shows its resume flags; add them to ~/.config/kittymux/resume.json (docs/sessions.md) and `kirx sessions check` will verify them")
 
-    print("\nfeatures (kittymux features)")
+    print("\nbar settings (kirx settings)")
     try:
         live = [n for n in kittymux_features.FEATURES if n in kittymux_features.live()]
         r.ok("  ".join(f"{n} {'on' if kittymux_features.enabled(n) else 'off'}" for n in live)
@@ -577,24 +578,24 @@ def doctor() -> int:
     except Exception as e:                                   # a status line must never break doctor
         r.warning(f"could not read the feature switches: {e}")
 
-    print("\nyour shortcuts (kittymux keys)")
+    print("\nyour shortcuts (kirx keys)")
     clashes = _key_clashes()
     if not clashes:
-        r.ok("no chord is defined by both your kitty config and kittymux")
+        r.ok("no chord is defined by both your kitty config and kirX")
     else:
         shown = ", ".join(cl[0] for cl in clashes[:6]) + (" …" if len(clashes) > 6 else "")
-        r.warning(f"{len(clashes)} chords are defined by both your kitty config and kittymux — kittymux's wins (it loads later): {shown}",
-                  "`kittymux keys` lists them with both actions; most are kittymux's scripts replacing your older ones — rebind ours or remove yours for the rest")
+        r.warning(f"{len(clashes)} chords are defined by both your kitty config and kirX — kirX's wins (it loads later): {shown}",
+                  "`kirx keys` lists them with both actions; most are kirX's scripts replacing your older ones — rebind ours or remove yours for the rest")
 
-    print("\nlauncher (kittymux pick)")
+    print("\nlauncher (kirx pick)")
     menus = [m for m in ("rofi", "fuzzel", "fzf") if shutil.which(m)]
     gui = [m for m in menus if m != "fzf"]
     if gui:
-        r.ok(f"{gui[0]} found — bind `kittymux pick --menu {gui[0]}` in your window manager to reach any agent from anywhere")
+        r.ok(f"{gui[0]} found — bind `kirx pick --menu {gui[0]}` in your window manager to reach any agent from anywhere")
     elif "fzf" in menus:
-        r.warning("no rofi or fuzzel: `kittymux pick` works inside kitty (ctrl+alt+v, fzf) but not from your window manager", "install rofi or fuzzel for a global launcher")
+        r.warning("no rofi or fuzzel: `kirx pick` works inside kitty (ctrl+alt+v, fzf) but not from your window manager", "install rofi or fuzzel for a global launcher")
     else:
-        r.warning("no fzf, rofi or fuzzel: `kittymux pick` has no menu to show", "install fzf (inside kitty) or rofi / fuzzel (global)")
+        r.warning("no fzf, rofi or fuzzel: `kirx pick` has no menu to show", "install fzf (inside kitty) or rofi / fuzzel (global)")
     have = [n for n in kittymux_launcher.SPAWN_ORDER if shutil.which(n)]
     r.ok("spawn keys (ctrl+alt+shift+o): " + (", ".join(have) if have else "no agent CLI on PATH"))
 
@@ -639,8 +640,8 @@ def doctor() -> int:
     steals = kittymux_layout.hypr_focus_on_activate()
     if steals:
         if kittymux_layout.attention_allowed(kittymux_layout.state_dir(), steals):
-            r.warning("Hyprland `misc:focus_on_activate` is on and kittymux attention requests are forced on",
-                      "any bell then pulls focus to that window; remove `attention-on` from the state dir to let kittymux switch them off")
+            r.warning("Hyprland `misc:focus_on_activate` is on and kirX attention requests are forced on",
+                      "any bell then pulls focus to that window; remove `attention-on` from the state dir to let kirX switch them off")
         else:
             r.ok("attention bells are off: Hyprland `misc:focus_on_activate` would turn a bell into a focus steal")
     conflicts = _hypr_conflicts()
@@ -648,7 +649,7 @@ def doctor() -> int:
         if conflicts:
             hints = twin_hints(conflicts)
             r.warning("Hyprland already binds: " + ", ".join(conflicts),
-                      "those kittymux keys will never reach kitty — remap them in kittymux-keys.conf.tpl, or use leader mode (install.sh --leader)"
+                      "those kirX keys will never reach kitty — remap them in kittymux-keys.conf.tpl, or use leader mode (install.sh --leader)"
                       + ("; these jobs still have a key: " + "; ".join(hints) if hints else ""))
         else:
             r.ok("no ctrl+alt key conflicts with Hyprland")
@@ -877,7 +878,7 @@ def demo(argv: list[str]) -> int:
     open(session, "w").write(DEMO_SESSION.format(home=workspace, project=project, twins=twins))
 
     banner()
-    print(c("1", "kittymux demo") + " — an isolated window; your config is untouched.\n")
+    print(c("1", "kirx demo") + " — an isolated window; your config is untouched.\n")
     proc = subprocess.Popen(["kitty", "--class", "kittymux-demo", "--session", session], env=env,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     sock = f"unix:/tmp/mykitty-{proc.pid}"
@@ -899,10 +900,10 @@ def demo(argv: list[str]) -> int:
     print(f"    {c('1', 'ctrl+alt+e')}       number every pane, press a digit    {c('1', 'ctrl+alt+1..4')}        jump straight to pane N")
     print(f"    {c('1', 'ctrl+alt+d')}       turn the focused pane into its own tab    {c('1', 'ctrl+alt+shift+c')}  toggle pane title bars")
     print(f"  in the {c('1', 'build')} tab: live OSC 9;4 progress hairline in the bar · in {c('1', 'file-refs')}: {c('1', 'ctrl+shift+click')} src/app.py:42:7")
-    print(f"  in the two {c('1', 'app')} tabs: the same title, different projects — the bar says which (`kittymux settings` toggles every piece)")
+    print(f"  in the two {c('1', 'app')} tabs: the same title, different projects — the bar says which (`kirx settings` toggles every piece)")
     print(f"  in the {c('1', 'scrollback')} tab: {c('1', 'ctrl+alt+PgUp / PgDn')} page · {c('1', 'ctrl+alt+Home / End')} oldest / live · {c('1', 'ctrl+alt+[')} {c('1', ']')} prompts")
     print(f"  the bar: drag its right edge to resize · click « to collapse · right-click a tab to peek · try closing a busy tab (closeguard asks first)")
-    print(f"  from a pane here:  {c('1', 'kittymux pane-controls show')} (Kitty 0.50+) · {c('1', 'kittymux settings')} · {c('1', 'kittymux demo --px --light')}")
+    print(f"  from a pane here:  {c('1', 'kirx pane-controls show')} (Kitty 0.50+) · {c('1', 'kirx settings')} · {c('1', 'kirx demo --px --light')}")
     print(f"\n  status is read from each agent's screen — ! waiting on you, a spinner while it works — and from `mux-status` hooks if you add them.")
     print("  close the kitty window to end the demo.\n")
     try:
@@ -956,7 +957,7 @@ def _note_guess(sock: str | None, which: str) -> None:
     try:
         if sock and sys.stderr.isatty():
             pid = _socket_pid(sock)
-            print(f"kittymux: acting on {'kitty ' + str(pid) if pid else 'a kitty'} ({which}: this command was not started inside a kitty)", file=sys.stderr)
+            print(f"kirX: acting on {'kitty ' + str(pid) if pid else 'a kitty'} ({which}: this command was not started inside a kitty)", file=sys.stderr)
     except Exception:
         pass
 
@@ -1002,7 +1003,7 @@ def layout(argv: list[str]) -> int:
     try:
         new = kittymux_layout.apply_command(current, cmd, arg)
     except ValueError as e:
-        print(f"kittymux layout: {e}", file=sys.stderr)
+        print(f"kirx layout: {e}", file=sys.stderr)
         return 2
     return _apply_layout(sock, sdir, pid, new)
 
@@ -1091,7 +1092,7 @@ def _run_input(cmd: list[str], data: bytes, timeout: float = 4.0) -> tuple[bool,
 
 
 def answer_cmd(argv: list[str]) -> int:
-    """`kittymux answer KEY allow|deny [--expect QUESTION | --prompt-id ID]` or `kittymux answer KEY text WORDS… [--expect QUESTION]` — answer an
+    """`kirx answer KEY allow|deny [--expect QUESTION | --prompt-id ID]` or `kirx answer KEY text WORDS… [--expect QUESTION]` — answer an
     agent's prompt from outside its pane (the rice notch's buttons). KEY is the agents.json row's `key` (w<kitty pid>.<window>).
     The pane's screen is read again first; nothing is typed unless the same prompt is still there (kittymux_answer.plan). The Inbox
     passes --prompt-id FINGERPRINT:COLUMNS, the fingerprint of the whole request its event was made for (kittymux_inbox.prompt_fp) and the
@@ -1115,19 +1116,19 @@ def answer_cmd(argv: list[str]) -> int:
     if "--expect" in argv:
         i = argv.index("--expect")
         if i + 1 >= len(argv):
-            print("kittymux answer: --expect needs the question", file=sys.stderr)
+            print("kirx answer: --expect needs the question", file=sys.stderr)
             return 2
         expect, argv = argv[i + 1], argv[:i] + argv[i + 2:]
     prompt_id = None                              # the Inbox: allow/deny only the prompt its event was made for
     if "--prompt-id" in argv:
         i = argv.index("--prompt-id")
         if i + 1 >= len(argv):
-            print("kittymux answer: --prompt-id needs the event's request pin (FINGERPRINT:COLUMNS)", file=sys.stderr)
+            print("kirx answer: --prompt-id needs the event's request pin (FINGERPRINT:COLUMNS)", file=sys.stderr)
             return 2
         prompt_id, argv = argv[i + 1], argv[:i] + argv[i + 2:]
     m = re.fullmatch(r"w(\d+)\.(\d+)", argv[0]) if argv else None
     if m is None or len(argv) < 2 or argv[1] not in ("allow", "deny", "text") or (argv[1] != "text" and len(argv) != 2):
-        print("usage: kittymux answer KEY allow|deny [--expect Q | --prompt-id ID] [--dry-run]  |  kittymux answer KEY text WORDS… [--expect Q] [--dry-run]", file=sys.stderr)
+        print("usage: kirx answer KEY allow|deny [--expect Q | --prompt-id ID] [--dry-run]  |  kirx answer KEY text WORDS… [--expect Q] [--dry-run]", file=sys.stderr)
         return 2
     pid, wid, how = m.group(1), m.group(2), argv[1]
     sdir = kittymux_layout.state_dir()
@@ -1138,11 +1139,11 @@ def answer_cmd(argv: list[str]) -> int:
         rows = []
     row = next((r for r in rows if isinstance(r, dict) and r.get("key") == argv[0]), None)
     if row is None:
-        print(f"kittymux answer: no agent {argv[0]} in agents.json", file=sys.stderr)
+        print(f"kirx answer: no agent {argv[0]} in agents.json", file=sys.stderr)
         return 1
     sock = _inbox_socket(pid)
     if sock is None:
-        print("kittymux answer: that kitty is no longer running (or has no control socket)", file=sys.stderr)
+        print("kirx answer: that kitty is no longer running (or has no control socket)", file=sys.stderr)
         return 1
     deadline = time.monotonic() + kittymux_answer.READ_S   # both reads within this, or nothing is typed (the Inbox waits kittymux_answer.WAIT_S)
     cols = None                                   # the pane's width now: a bound answer refuses a resized pane
@@ -1151,13 +1152,13 @@ def answer_cmd(argv: list[str]) -> int:
         cols = kittymux_answer.window_columns(listing, wid) if rc == 0 else None
     rc, screen = _run(["kitty", "@", "--to", sock, "get-text", "--match", f"id:{wid}"], max(0.1, deadline - time.monotonic()))
     if rc != 0:
-        print("kittymux answer: that pane is gone", file=sys.stderr)
+        print("kirx answer: that pane is gone", file=sys.stderr)
         return 1
     keys, why = kittymux_answer.plan(how, row, screen, expect=expect, text=" ".join(argv[2:]), prompt_id=prompt_id, cols=cols)
     if keys is not None and time.monotonic() > deadline:
         keys, why = None, "the pane took too long to read; nothing was typed"
     if keys is None:
-        print(f"kittymux answer: not sent: {why}", file=sys.stderr)
+        print(f"kirx answer: not sent: {why}", file=sys.stderr)
         return 3
     if dry:
         print(f"would type {keys!r} into {argv[0]} ({how})")
@@ -1166,10 +1167,10 @@ def answer_cmd(argv: list[str]) -> int:
     started, status = _run_input(["kitty", "@", "--to", sock, "send-text", "--match", f"id:{wid}", "--stdin"], keys.encode(),
                                  kittymux_answer.SEND_S)
     if not started:
-        print("kittymux answer: kitty did not take the keys", file=sys.stderr)
+        print("kirx answer: kitty did not take the keys", file=sys.stderr)
         return 1
     if status != 0:                                # it started: the keys may be in, whatever it says, however it ends or hangs
-        print("kittymux answer: sent, unconfirmed: check its pane", file=sys.stderr)
+        print("kirx answer: sent, unconfirmed: check its pane", file=sys.stderr)
         return 4
     kittymux_inbox.ack(sdir, time.time(), window=wid, pid=pid)
     print(f"{OK} answered {argv[0]}: {how}")
@@ -1180,12 +1181,12 @@ def inbox_jump(ev: dict) -> int:
     """Focus the window an event is about (kitty remote control, then the window manager), and mark that window's events read."""
     sock = _inbox_socket(ev.get("pid"))
     if sock is None or not str(ev.get("w", "")).isdigit():
-        print("kittymux inbox: that kitty is no longer running (or has no control socket)", file=sys.stderr)
+        print("kirx inbox: that kitty is no longer running (or has no control socket)", file=sys.stderr)
         return 1
     # kitty focuses the window (and its tab), then the compositor gets THAT OS window: one kitty often has several, on
     # other workspaces, and `focuswindow pid:` took whichever Hyprland listed first (kittymux_wmfocus).
     if not kittymux_wmfocus.focus(sock, ev["w"], ev.get("pid"), run=_wm_run):
-        print("kittymux inbox: that window is gone, or its OS window could not be raised", file=sys.stderr)
+        print("kirx inbox: that window is gone, or its OS window could not be raised", file=sys.stderr)
         return 1
     kittymux_inbox.ack(kittymux_layout.state_dir(), time.time(), window=ev["w"], pid=ev.get("pid"))
     return 0
@@ -1201,7 +1202,7 @@ def inbox(argv: list[str]) -> int:
         if "--all" in rest:
             ids = [e["id"] for e in kittymux_inbox.load(sdir) if e.get("status") == "unread"]
         if not ids:
-            print("usage: kittymux inbox ack ID… | --all", file=sys.stderr)
+            print("usage: kirx inbox ack ID… | --all", file=sys.stderr)
             return 2
         kittymux_inbox.ack(sdir, now, ids=ids)
         print(f"{OK} marked {len(ids)} read")
@@ -1218,7 +1219,7 @@ def inbox(argv: list[str]) -> int:
             ranked = sorted(events, key=lambda e: (e.get("severity") != "needs-you", -float(e.get("t", 0))))
             target = ranked[0] if ranked else None
         if target is None:
-            print("kittymux inbox: nothing to jump to", file=sys.stderr)
+            print("kirx inbox: nothing to jump to", file=sys.stderr)
             return 1
         return inbox_jump(target)
     if cmd == "ledger":
@@ -1249,14 +1250,14 @@ def inbox(argv: list[str]) -> int:
         except KeyboardInterrupt:
             return 0
     if cmd != "list":
-        print("usage: kittymux inbox [--all] [--json] [--limit N] | ack | clear | jump | watch | ledger", file=sys.stderr)
+        print("usage: kirx inbox [--all] [--json] [--limit N] | ack | clear | jump | watch | ledger", file=sys.stderr)
         return 2
     show_all, as_json, limit = "--all" in rest, "--json" in rest, 30
     if "--limit" in rest:
         try:
             limit = int(rest[rest.index("--limit") + 1])
         except (ValueError, IndexError):
-            print("kittymux inbox: --limit needs a number", file=sys.stderr)
+            print("kirx inbox: --limit needs a number", file=sys.stderr)
             return 2
     events = kittymux_inbox.load(sdir)
     if not show_all:
@@ -1391,7 +1392,7 @@ def prompt_wrapper() -> list[str]:
 
 
 def rewrite_file(path: str, direct: bool = False) -> list[str]:
-    """Rewrite one saved session file in place (0600, atomic). Returns what changed. By default each agent window comes back ASKING (`kittymux resume-prompt`)
+    """Rewrite one saved session file in place (0600, atomic). Returns what changed. By default each agent window comes back ASKING (`kirx resume-prompt`)
     whether to resume its conversation; `direct` writes the resume command itself (it resumes without asking)."""
     agents = _resume_agents()
     with open(path, encoding="utf-8") as f:
@@ -1424,7 +1425,7 @@ def _wait_for_write(paths_before: dict, directory: str, seconds: float = 6.0) ->
 def sessions_save(argv: list[str], directory: str | None = None) -> int:
     name = next((a for a in argv if not a.startswith("-")), "")
     if name and not TEMPLATE_NAME.match(name):
-        print("kittymux sessions: a session name is letters, digits, . _ - (up to 60)", file=sys.stderr)
+        print("kirx sessions: a session name is letters, digits, . _ - (up to 60)", file=sys.stderr)
         return 2
     sock = _focused_socket()
     if not sock:
@@ -1440,7 +1441,7 @@ def sessions_save(argv: list[str], directory: str | None = None) -> int:
     rc, _ = _run(["kitty", "@", "--to", sock, "action", "save_as_session", args], 8)
     changed = _wait_for_write(before, sdir) if rc == 0 else []
     if not changed:
-        print("kittymux sessions: kitty did not write the session file", file=sys.stderr)
+        print("kirx sessions: kitty did not write the session file", file=sys.stderr)
         return 1
     report = []
     for p in changed:
@@ -1562,14 +1563,14 @@ def sessions_rewrite(argv: list[str]) -> int:
     else:
         files = [a for a in argv if not a.startswith("-")]
     if not files:
-        print("kittymux sessions: no session file to rewrite", file=sys.stderr)
+        print("kirx sessions: no session file to rewrite", file=sys.stderr)
         return 1
     for p in files:
         try:
             for line in rewrite_file(p, direct="--direct" in argv):
                 print(f"  {line}")
         except OSError as e:
-            print(f"kittymux sessions: {p}: {e}", file=sys.stderr)
+            print(f"kirx sessions: {p}: {e}", file=sys.stderr)
             return 1
     return 0
 
@@ -1587,7 +1588,7 @@ def _find_session(arg: str) -> str | None:
 def sessions_restore(argv: list[str]) -> int:
     path = _find_session(next((a for a in argv if not a.startswith("-")), "last"))
     if not path:
-        print("kittymux sessions: no such saved session (kittymux sessions save NAME first)", file=sys.stderr)
+        print("kirx sessions: no such saved session (kirx sessions save NAME first)", file=sys.stderr)
         return 1
     sock = _focused_socket()
     if sock and "--new-window" not in argv:
@@ -1629,17 +1630,17 @@ def sessions_start(argv: list[str]) -> int:
     taken = {f[:-len(".kitty-session")] for f in (os.listdir(sdir) if os.path.isdir(sdir) else [])}
     name = argv[0] if argv else kittymux_names.session_name(taken)
     if not TEMPLATE_NAME.match(name):
-        print("usage: kittymux sessions start [NAME]   (NAME: letters, digits, . _ -)", file=sys.stderr)
+        print("usage: kirx sessions start [NAME]   (NAME: letters, digits, . _ -)", file=sys.stderr)
         return 2
     path = os.path.join(sdir, name + ".kitty-session")
     if os.path.exists(path):
-        print(f"kittymux sessions: {path} exists", file=sys.stderr)
+        print(f"kirx sessions: {path} exists", file=sys.stderr)
         return 1
     os.makedirs(sdir, mode=0o700, exist_ok=True)
     shell = os.environ.get("SHELL") or "/bin/sh"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:            # the first tab carries the session's name: you see `calm-canyon`
-        f.write(f"# kittymux session {name} (kittymux sessions start)\nnew_tab {name}\ncd {os.getcwd()}\nlaunch {shell}\n")
+        f.write(f"# kittymux session {name} (kirx sessions start)\nnew_tab {name}\ncd {os.getcwd()}\nlaunch {shell}\n")
     return sessions_restore([name])
 
 
@@ -1651,46 +1652,46 @@ def sessions_new(argv: list[str]) -> int:
         elif a == "--force":
             continue
         elif a.startswith("-"):
-            print("usage: kittymux sessions new NAME [--template T] [--agent A] [--cwd DIR]", file=sys.stderr)
+            print("usage: kirx sessions new NAME [--template T] [--agent A] [--cwd DIR]", file=sys.stderr)
             return 2
         else:
             pos.append(a)
-    if not pos:                                         # no name: one like Rex makes, `quiet-harbor` (kittymux_names)
+    if not pos:                                         # no name: generate one, e.g. `quiet-harbor` (kittymux_names)
         import kittymux_names
         taken = {f[:-len(".kitty-session")] for f in (os.listdir(_sessions_dir()) if os.path.isdir(_sessions_dir()) else [])}
         pos = [kittymux_names.session_name(taken)]
     if len(pos) != 1 or not TEMPLATE_NAME.match(pos[0]):
-        print("usage: kittymux sessions new [NAME] [--template T] [--agent A] [--cwd DIR]   (NAME: letters, digits, . _ -)", file=sys.stderr)
+        print("usage: kirx sessions new [NAME] [--template T] [--agent A] [--cwd DIR]   (NAME: letters, digits, . _ -)", file=sys.stderr)
         return 2
     templates = list_templates()
     if opts["template"] not in templates:
-        print(f"kittymux sessions: no template '{opts['template']}' (have: {', '.join(sorted(templates))})", file=sys.stderr)
+        print(f"kirx sessions: no template '{opts['template']}' (have: {', '.join(sorted(templates))})", file=sys.stderr)
         return 2
     for key in ("agent", "agent2"):
         if not TEMPLATE_NAME.match(opts[key] or ""):
-            print(f"kittymux sessions: --{key} must be a command name", file=sys.stderr)
+            print(f"kirx sessions: --{key} must be a command name", file=sys.stderr)
             return 2
     cwd = os.path.abspath(os.path.expanduser(opts["cwd"]))
     if not os.path.isdir(cwd):
-        print(f"kittymux sessions: {cwd} is not a directory", file=sys.stderr)
+        print(f"kirx sessions: {cwd} is not a directory", file=sys.stderr)
         return 2
     with open(templates[opts["template"]], encoding="utf-8") as f:
         text = f.read()
     shell = os.environ.get("SHELL") or "/bin/sh"
     body = kittymux_resume.render_template(text, {"NAME": pos[0], "CWD": cwd, "AGENT": opts["agent"], "AGENT2": opts["agent2"], "SHELL": shell})
     if "@" in re.sub(r"#.*", "", body) and re.search(r"@[A-Z_0-9]+@|@Q:[A-Z_0-9]+@", re.sub(r"#.*", "", body)):
-        print("kittymux sessions: the template has a placeholder this command does not know", file=sys.stderr)
+        print("kirx sessions: the template has a placeholder this command does not know", file=sys.stderr)
         return 2
     sdir = _sessions_dir()
     os.makedirs(sdir, mode=0o700, exist_ok=True)
     path = os.path.join(sdir, pos[0] + ".kitty-session")
     if os.path.exists(path) and "--force" not in argv:
-        print(f"kittymux sessions: {path} exists (--force to replace it)", file=sys.stderr)
+        print(f"kirx sessions: {path} exists (--force to replace it)", file=sys.stderr)
         return 1
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(body)
-    print(f"{OK} {path}\n    open it with: kittymux sessions restore {pos[0]}")
+    print(f"{OK} {path}\n    open it with: kirx sessions restore {pos[0]}")
     return 0
 
 
@@ -1737,7 +1738,7 @@ def resume_summary(info: dict, records: dict | None = None, now: float | None = 
 
 
 def resume_prompt(argv: list[str]) -> int:
-    """`kittymux resume-prompt --info JSON` — what a restored agent window runs instead of the agent. Asks once, then REPLACES itself with the answer
+    """`kirx resume-prompt --info JSON` — what a restored agent window runs instead of the agent. Asks once, then REPLACES itself with the answer
     (exec), so the agent is the window's foreground process exactly as if it had been started directly. Enter/r resume · n new conversation · s shell ·
     a resume this and every other waiting prompt · i show the commands."""
     info = None
@@ -1745,7 +1746,7 @@ def resume_prompt(argv: list[str]) -> int:
         info = kittymux_resume.parse_info(argv[1])
     shell = [os.environ.get("SHELL") or "/bin/sh"]
     if info is None:
-        print("kittymux: this restored window has a resume record I do not understand — opening a shell instead.", file=sys.stderr)
+        print("kirX: this restored window has a resume record I do not understand — opening a shell instead.", file=sys.stderr)
         os.execvp(shell[0], shell)
     choice = "resume" if _auto_resume() else None
     tty = None
@@ -1767,7 +1768,7 @@ def resume_prompt(argv: list[str]) -> int:
         choice = "resume"
     target = {"resume": info["resume"], "new": info["orig"], "shell": shell}[choice]
     if shutil.which(target[0]) is None:
-        print(f"kittymux: {target[0]} is not on PATH — opening a shell instead.", file=sys.stderr)
+        print(f"kirX: {target[0]} is not on PATH — opening a shell instead.", file=sys.stderr)
         target = shell
     os.execvp(target[0], target)
     return 1
@@ -1839,11 +1840,11 @@ def sessions_history(argv: list[str]) -> int:
 
 def sessions_recover(argv: list[str]) -> int:
     """A session file with one tab per agent conversation that was active recently and is not running now (a crash, a closed kitty). Each comes back
-    through the resume prompt. `kittymux sessions restore recovered` opens it."""
+    through the resume prompt. `kirx sessions restore recovered` opens it."""
     span = kittymux_journal.parse_span(next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--since"), "6h"), 6 * 3600)
     name = next((a for a in argv if not a.startswith("-") and not re.fullmatch(r"\d+[smhd]", a)), "recovered")
     if not TEMPLATE_NAME.match(name):
-        print("kittymux sessions: a session name is letters, digits, . _ - (up to 60)", file=sys.stderr)
+        print("kirx sessions: a session name is letters, digits, . _ - (up to 60)", file=sys.stderr)
         return 2
     agents = _resume_agents()
     now = time.time()
@@ -1873,7 +1874,7 @@ def sessions_recover(argv: list[str]) -> int:
     print(f"{OK} {path}")
     for e in shown:
         print(f"    {e['agent']:<13} {(e.get('cwd') or '').replace(os.path.expanduser('~'), '~')}  (last active {kittymux_journal.human_span(now - e.get('last', now))} ago)")
-    print(f"  open it with: kittymux sessions restore {name}")
+    print(f"  open it with: kirx sessions restore {name}")
     return 0
 
 
@@ -1898,7 +1899,7 @@ def sessions(argv: list[str]) -> int:
         sessions_prepare(sock)
         return 0
     if cmd not in table:
-        print("usage: kittymux sessions [list|save|restore|new|templates|check|prepare|rewrite|history|recover]", file=sys.stderr)
+        print("usage: kirx sessions [list|save|restore|new|templates|check|prepare|rewrite|history|recover]", file=sys.stderr)
         return 2
     return table[cmd](rest)
 
@@ -2050,7 +2051,7 @@ def _spawn_in_rex(sock: str, agent: str, exe: str, where: str, cwd: str | None, 
 
 
 def spawn(argv: list[str]) -> int:
-    """`kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]` — start agents straight into a new tab or split of the focused kitty, in the current directory."""
+    """`kirx spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]` — start agents straight into a new tab or split of the focused kitty, in the current directory."""
     where, cwd, names, wm, force_rex, no_rex = "tab", None, [], False, False, False
     it = iter(argv)
     for a in it:
@@ -2065,15 +2066,15 @@ def spawn(argv: list[str]) -> int:
         elif a == "--no-rex":
             no_rex = True
         elif a.startswith("-"):
-            print("usage: kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]", file=sys.stderr)
+            print("usage: kirx spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]", file=sys.stderr)
             return 2
         else:
             names += [n for n in a.split(",") if n]
     if not names:
-        print("usage: kittymux spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]   (agents: " + ", ".join(kittymux_launcher.SPAWN_ORDER) + ")", file=sys.stderr)
+        print("usage: kirx spawn AGENT[,AGENT…] [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]   (agents: " + ", ".join(kittymux_launcher.SPAWN_ORDER) + ")", file=sys.stderr)
         return 2
     if cwd is not None and not os.path.isdir(cwd):
-        print(f"kittymux spawn: {cwd} is not a directory", file=sys.stderr)
+        print(f"kirx spawn: {cwd} is not a directory", file=sys.stderr)
         return 2
     sock = _focused_socket()
     if not sock:
@@ -2088,7 +2089,7 @@ def spawn(argv: list[str]) -> int:
         exe = shutil.which(agent) if agent else None
         if not agent or not exe:
             msg = f"{name}: " + ("not a known agent" if not agent else "not installed (not on PATH)")
-            print(f"{BAD} kittymux spawn: {msg}", file=sys.stderr)
+            print(f"{BAD} kirx spawn: {msg}", file=sys.stderr)
             _notify(msg)
             failed += 1
             continue
@@ -2096,7 +2097,7 @@ def spawn(argv: list[str]) -> int:
             print(f"{OK} {agent} → persistent Rex {'tab' if where == 'tab' else 'split'}")
             continue
         if force_rex:
-            print(f"{BAD} kittymux spawn: local rex-server unavailable for --rex ({agent})", file=sys.stderr)
+            print(f"{BAD} kirx spawn: local rex-server unavailable for --rex ({agent})", file=sys.stderr)
             failed += 1
             continue
         relay = os.path.join(HOME_DIR, "bin", "mux-pty") if kittymux_switches.enabled("relay", sdir) else None
@@ -2105,7 +2106,7 @@ def spawn(argv: list[str]) -> int:
         if ok:
             print(f"{OK} {agent} → new {'tab' if where == 'tab' else 'split'}")
         else:
-            print(f"{BAD} kittymux spawn: kitty did not start {agent}", file=sys.stderr)
+            print(f"{BAD} kirx spawn: kitty did not start {agent}", file=sys.stderr)
             failed += 1
     if wm and not failed and _socket_pid(sock):
         _focus_wm(_socket_pid(sock), sock)
@@ -2141,7 +2142,7 @@ def reopen_entry(e: dict, sock: str) -> bool:
     mode = "exact" if e.get("sid") else "latest"
     new = hit and kittymux_resume.resume_argv(agents[hit[0]], e["argv"], e.get("sid") or None, mode, hit[1])
     if not new:
-        print(f"{BAD} kittymux reopen: no safe way to reopen {e.get('agent')} (see `kittymux sessions check`)", file=sys.stderr)
+        print(f"{BAD} kirx reopen: no safe way to reopen {e.get('agent')} (see `kirx sessions check`)", file=sys.stderr)
         return False
     wrapper = prompt_wrapper() + ["--info", kittymux_resume.prompt_info(hit[0], mode, e.get("sid"), e["argv"], new)]
     title = kittymux_launcher.clean_text(e.get("tab") or e["agent"], 40) or e["agent"]
@@ -2152,13 +2153,13 @@ def reopen_entry(e: dict, sock: str) -> bool:
 
 
 def reopen(argv: list[str]) -> int:
-    """`kittymux reopen [KEY]` — bring back the most recently closed agent conversation in a new tab (it asks before resuming, like any restore)."""
+    """`kirx reopen [KEY]` — bring back the most recently closed agent conversation in a new tab (it asks before resuming, like any restore)."""
     now = time.time()
     keys = [a for a in argv if not a.startswith("-")]
     rows = _reopenable(now)
     target = next((e for e in rows if e["key"] == keys[0]), None) if keys else (rows[0] if rows else None)
     if target is None:
-        print("kittymux reopen: no closed agent session to bring back" + (f" matching {keys[0]}" if keys else ""), file=sys.stderr)
+        print("kirx reopen: no closed agent session to bring back" + (f" matching {keys[0]}" if keys else ""), file=sys.stderr)
         return 1
     sock = _focused_socket()
     if not sock:
@@ -2225,7 +2226,7 @@ def _toggle_flag(row: dict, field: str) -> int:
     """pin / settle the conversation a picker row stands for (a toggle: pinning a pinned one unpins it)."""
     key = row.get("jkey")
     if not key:
-        print(f"kittymux pick: nothing to {field} on this row" + (" (only agent windows and conversations can be)" if field != "ack" else ""), file=sys.stderr)
+        print(f"kirx pick: nothing to {field} on this row" + (" (only agent windows and conversations can be)" if field != "ack" else ""), file=sys.stderr)
         return 1
     if field == "pinned" and not (row.get("pinned")) and not kittymux_journal.set_flag(kittymux_layout.state_dir(), key, "pinned", True):
         return 1
@@ -2233,7 +2234,7 @@ def _toggle_flag(row: dict, field: str) -> int:
         return 1
     if field == "settled":
         if row["kind"] != "closed":
-            print("kittymux pick: only a closed conversation can be settled (a running one is live)", file=sys.stderr)
+            print("kirx pick: only a closed conversation can be settled (a running one is live)", file=sys.stderr)
             return 1
         if not kittymux_journal.set_flag(kittymux_layout.state_dir(), key, "settled", not row.get("settled")):
             return 1
@@ -2248,7 +2249,7 @@ def _do_row(row: dict, how: str, sock: str | None) -> int:
             kittymux_inbox.ack(sdir, time.time(), ids=[row["event"]])
             print(f"{OK} marked read")
             return 0
-        print("kittymux pick: only attention events can be marked read", file=sys.stderr)
+        print("kirx pick: only attention events can be marked read", file=sys.stderr)
         return 1
     if how == "pin":
         return _toggle_flag(row, "pinned")
@@ -2297,8 +2298,8 @@ def _write_rofi_theme(sock: str | None) -> str | None:
 
 
 def pick(argv: list[str]) -> int:
-    """`kittymux pick [--menu rofi|fuzzel|fzf|auto] [--list|--json]` — one searchable list of everything that wants you, every running agent, every conversation you closed,
-    and a new agent: type to filter, Enter goes there. Bind it in your window manager (`kittymux pick --menu rofi`) to reach any agent from anywhere."""
+    """`kirx pick [--menu rofi|fuzzel|fzf|auto] [--list|--json]` — one searchable list of everything that wants you, every running agent, every conversation you closed,
+    and a new agent: type to filter, Enter goes there. Bind it in your window manager (`kirx pick --menu rofi`) to reach any agent from anywhere."""
     menu_pref = next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--menu"), "auto")
     focused = _focused_socket()                  # decided BEFORE the menu opens: a menu takes the keyboard focus away from kitty
     if focused:
@@ -2321,12 +2322,12 @@ def pick(argv: list[str]) -> int:
                 print(r["text"])
             return 0
         if not rows:
-            print("kittymux pick: nothing to show (no agents installed, running or closed)", file=sys.stderr)
+            print("kirx pick: nothing to show (no agents installed, running or closed)", file=sys.stderr)
             return 1
         if menu is None:
             menu = _choose_menu(menu_pref)
             if menu is None:
-                print("kittymux pick: no menu program (install rofi or fuzzel for a window-manager launcher, or run it inside kitty with fzf)", file=sys.stderr)
+                print("kirx pick: no menu program (install rofi or fuzzel for a window-manager launcher, or run it inside kitty with fzf)", file=sys.stderr)
                 return 1
             if menu == "rofi" and "--no-theme" not in argv and os.environ.get("KITTYMUX_ROFI_THEME") != "user":
                 theme = _write_rofi_theme(focused)
@@ -2338,7 +2339,7 @@ def pick(argv: list[str]) -> int:
         try:
             r = subprocess.run(cmd, input=stdin, stdout=subprocess.PIPE, text=True, timeout=600)
         except (OSError, subprocess.SubprocessError):
-            print(f"kittymux pick: could not run {menu}", file=sys.stderr)
+            print(f"kirx pick: could not run {menu}", file=sys.stderr)
             return 1
         choice = kittymux_launcher.parse_choice(menu, rows, r.returncode, r.stdout)
         if choice is None:
@@ -2357,7 +2358,7 @@ def _resolve_journal_key(args: list[str], verb: str) -> str | None:
     """The journal record a `pin`-style verb means: an explicit KEY, `--window ID`, or (inside a window) this window's agent session."""
     unknown = [a for a in args if a.startswith("-") and a != "--window"]
     if unknown:
-        print(f"kittymux {verb}: unknown option {unknown[0]}   usage: kittymux {verb} [KEY | --window ID]", file=sys.stderr)
+        print(f"kirx {verb}: unknown option {unknown[0]}   usage: kirx {verb} [KEY | --window ID]", file=sys.stderr)
         return None
     keys = [a for i, a in enumerate(args) if not a.startswith("-") and not (i and args[i - 1] == "--window")]
     records = kittymux_journal.load(kittymux_layout.state_dir())
@@ -2365,25 +2366,25 @@ def _resolve_journal_key(args: list[str], verb: str) -> str | None:
         match = [k for k in records if k == keys[0] or k.startswith(keys[0])]
         if len(match) == 1:
             return match[0]
-        print(f"kittymux {verb}: " + ("no conversation matches " if not match else "several conversations match ") + f"'{keys[0]}' (see `kittymux sessions history`)", file=sys.stderr)
+        print(f"kirx {verb}: " + ("no conversation matches " if not match else "several conversations match ") + f"'{keys[0]}' (see `kirx sessions history`)", file=sys.stderr)
         return None
     wid = next((args[i + 1] for i, a in enumerate(args[:-1]) if a == "--window"), os.environ.get("KITTY_WINDOW_ID", ""))
     sock = _target_socket()
     pid = _socket_pid(sock) if sock else None
     key = kittymux_journal.key_for_window(records, pid, wid) if str(wid).isdigit() and pid else None
     if key is None:
-        print(f"kittymux {verb}: run it inside an agent window, or give --window ID or a conversation KEY (`kittymux sessions history` lists them)", file=sys.stderr)
+        print(f"kirx {verb}: run it inside an agent window, or give --window ID or a conversation KEY (`kirx sessions history` lists them)", file=sys.stderr)
     return key
 
 
 def lifecycle_verb(verb: str, args: list[str]) -> int:
-    """`kittymux pin|unpin|settle|unsettle [KEY | --window ID]` — keep a conversation at the top of `pick` and out of the age limits (pin), or fold it away / bring it back (settle)."""
+    """`kirx pin|unpin|settle|unsettle [KEY | --window ID]` — keep a conversation at the top of `pick` and out of the age limits (pin), or fold it away / bring it back (settle)."""
     key = _resolve_journal_key(args, verb)
     if key is None:
         return 1
     field, value = {"pin": ("pinned", True), "unpin": ("pinned", False), "settle": ("settled", True), "unsettle": ("settled", False)}[verb]
     if not kittymux_journal.set_flag(kittymux_layout.state_dir(), key, field, value):
-        print(f"kittymux {verb}: could not update {key}", file=sys.stderr)
+        print(f"kirx {verb}: could not update {key}", file=sys.stderr)
         return 1
     print(f"{OK} {verb}: {key}")
     return 0
@@ -2396,10 +2397,10 @@ def _prompt_forms() -> dict:
 
 
 def fanout(argv: list[str]) -> int:
-    """`kittymux fanout "PROMPT" claude,codex,devin [--name N] [--base REF] [--cwd DIR]` — the same task to several agents at once, each in its OWN git worktree and branch
+    """`kirx fanout "PROMPT" claude,codex,devin [--name N] [--base REF] [--cwd DIR]` — the same task to several agents at once, each in its OWN git worktree and branch
     (`<repo>/.worktrees/<name>-<agent>`, from one base commit), one tab each, so they cannot step on each other. Then `fanout compare NAME` to see what each did.
     Also: `fanout list` · `fanout compare NAME` · `fanout clean NAME [--yes] [--force]`."""
-    usage = "usage: kittymux fanout \"PROMPT\" AGENT[,AGENT…] [--name N] [--base REF] [--cwd DIR]   |   fanout list | compare NAME | clean NAME [--yes] [--force]"
+    usage = "usage: kirx fanout \"PROMPT\" AGENT[,AGENT…] [--name N] [--base REF] [--cwd DIR]   |   fanout list | compare NAME | clean NAME [--yes] [--force]"
     opts, pos, it = {}, [], iter(argv)
     for a in it:
         if a in ("--name", "--base", "--cwd"):
@@ -2407,7 +2408,7 @@ def fanout(argv: list[str]) -> int:
         elif a in ("--yes", "--force"):
             opts[a[2:]] = True
         elif a.startswith("-") and a != "-":
-            print(f"kittymux fanout: unknown option {a}\n{usage}", file=sys.stderr)
+            print(f"kirx fanout: unknown option {a}\n{usage}", file=sys.stderr)
             return 2
         else:
             pos.append(a)
@@ -2449,41 +2450,41 @@ def fanout(argv: list[str]) -> int:
     for n in agent_arg.split(","):
         a = kittymux_launcher.resolve_agent(n)
         if not a:
-            print(f"{BAD} kittymux fanout: '{n}' is not a known agent ({', '.join(kittymux_launcher.SPAWN_ORDER)})", file=sys.stderr)
+            print(f"{BAD} kirx fanout: '{n}' is not a known agent ({', '.join(kittymux_launcher.SPAWN_ORDER)})", file=sys.stderr)
             return 2
         if a not in seen:
             seen.add(a)
             agents.append(a)
     for a in agents:
         if not shutil.which(a):
-            print(f"{BAD} kittymux fanout: {a} is not installed (not on PATH)", file=sys.stderr)
+            print(f"{BAD} kirx fanout: {a} is not installed (not on PATH)", file=sys.stderr)
             return 1
         if a not in forms:
-            print(f"{BAD} kittymux fanout: no verified way to give {a} a first prompt (add it to ~/.config/kittymux/prompt.json)", file=sys.stderr)
+            print(f"{BAD} kirx fanout: no verified way to give {a} a first prompt (add it to ~/.config/kittymux/prompt.json)", file=sys.stderr)
             return 1
     if kittymux_launcher.validate_prompt(prompt) is None:
-        print(f"{BAD} kittymux fanout: the prompt must be 1–{kittymux_launcher.PROMPT_MAX} characters and not start with '-'", file=sys.stderr)
+        print(f"{BAD} kirx fanout: the prompt must be 1–{kittymux_launcher.PROMPT_MAX} characters and not start with '-'", file=sys.stderr)
         return 2
     prompt = kittymux_launcher.validate_prompt(prompt)
     cwd = os.path.abspath(os.path.expanduser(opts.get("cwd") or os.getcwd()))
     repo = kittymux_fanout.main_repo(cwd)
     if repo is None:
-        print(f"{BAD} kittymux fanout: {cwd} is not inside a git repository (parallel agents need a worktree each)", file=sys.stderr)
+        print(f"{BAD} kirx fanout: {cwd} is not inside a git repository (parallel agents need a worktree each)", file=sys.stderr)
         return 1
     name = opts.get("name") or time.strftime("fanout-%m%d-%H%M")
     if not kittymux_fanout.NAME_RE.match(name):
-        print(f"{BAD} kittymux fanout: --name is letters, digits, . _ - (up to 41)", file=sys.stderr)
+        print(f"{BAD} kirx fanout: --name is letters, digits, . _ - (up to 41)", file=sys.stderr)
         return 2
     base = kittymux_fanout.resolve_base(repo, opts.get("base"))
     if base is None:
-        print(f"{BAD} kittymux fanout: --base {kittymux_launcher.clean_text(opts.get('base') or 'HEAD', 60)} is not a commit in {repo}", file=sys.stderr)
+        print(f"{BAD} kirx fanout: --base {kittymux_launcher.clean_text(opts.get('base') or 'HEAD', 60)} is not a commit in {repo}", file=sys.stderr)
         return 1
     sock = _focused_socket()
     if not sock:
         return _no_socket("fanout")
     items, err = kittymux_fanout.create(repo, name, base, agents, base_ref=opts.get("base") or "HEAD")
     if err:
-        print(f"{BAD} kittymux fanout: {err}", file=sys.stderr)
+        print(f"{BAD} kirx fanout: {err}", file=sys.stderr)
         return 1
     kittymux_fanout.save(sdir, name, repo, base, prompt, items)
     relay = os.path.join(HOME_DIR, "bin", "mux-pty") if kittymux_switches.enabled("relay", kittymux_layout.state_dir()) else None
@@ -2498,18 +2499,18 @@ def fanout(argv: list[str]) -> int:
         else:
             failed += 1
             print(f"{BAD} kitty did not start {it_['agent']} (its worktree is ready: {it_['path']})", file=sys.stderr)
-    print(c("2", f"  base {base[:8]} · see what each did: kittymux fanout compare {name} · tidy up: kittymux fanout clean {name} --yes"))
+    print(c("2", f"  base {base[:8]} · see what each did: kirx fanout compare {name} · tidy up: kirx fanout clean {name} --yes"))
     return 1 if failed else 0
 
 
 # ── what did the agent change? ──────────────────────────────────────────────
 def checkpoint(argv: list[str]) -> int:
-    """`kittymux checkpoint start|finish --pid KITTY_PID --window ID --cwd DIR` — internal: the scanner runs it detached when an agent's run starts / ends (kittymux_changes)."""
+    """`kirx checkpoint start|finish --pid KITTY_PID --window ID --cwd DIR` — internal: the scanner runs it detached when an agent's run starts / ends (kittymux_changes)."""
     kind = argv[0] if argv else ""
     opt = lambda name: next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a == name), "")       # noqa: E731
     pid, wid, cwd = opt("--pid"), opt("--window"), opt("--cwd")
     if kind not in ("start", "finish") or not pid.isdigit() or not wid.isdigit() or not os.path.isdir(cwd):
-        print("usage: kittymux checkpoint start|finish --pid KITTY_PID --window ID --cwd DIR", file=sys.stderr)
+        print("usage: kirx checkpoint start|finish --pid KITTY_PID --window ID --cwd DIR", file=sys.stderr)
         return 2
     sdir = kittymux_layout.state_dir()
     ok = kittymux_changes.start(sdir, int(pid), int(wid), cwd) if kind == "start" else kittymux_changes.finish(sdir, int(pid), int(wid), cwd) is not None
@@ -2519,14 +2520,14 @@ def checkpoint(argv: list[str]) -> int:
 
 
 def changes_cmd(argv: list[str]) -> int:
-    """`kittymux changes [--window ID] [--files] [--diff] [--json] [--all]` — what the agent in a window changed since its run started (or since HEAD when kittymux was not watching
+    """`kirx changes [--window ID] [--files] [--diff] [--json] [--all]` — what the agent in a window changed since its run started (or since HEAD when kittymux was not watching
     at the start): `7 files +142 −30` and the biggest files. Computed now, so it is right even mid-run. `--all`: the cached summary of every window in this kitty (no git)."""
     unknown = [a for a in argv if a.startswith("-") and a not in ("--files", "--json", "--all", "--window", "--diff")]
     if unknown:
-        print(f"kittymux changes: unknown option {unknown[0]}   usage: kittymux changes [--window ID] [--files] [--diff] [--json] [--all]", file=sys.stderr)
+        print(f"kirx changes: unknown option {unknown[0]}   usage: kirx changes [--window ID] [--files] [--diff] [--json] [--all]", file=sys.stderr)
         return 2
     if "--diff" in argv and "--all" in argv:
-        print("kittymux changes: --diff selects one window; omit --all", file=sys.stderr)
+        print("kirx changes: --diff selects one window; omit --all", file=sys.stderr)
         return 2
     sock = _focused_socket()
     pid = _socket_pid(sock) if sock else None
@@ -2547,18 +2548,18 @@ def changes_cmd(argv: list[str]) -> int:
         return 0
     wid = next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--window"), os.environ.get("KITTY_WINDOW_ID", ""))
     if not str(wid).isdigit() or wid not in wins:
-        print("kittymux changes: run it inside an agent window, or give --window ID", file=sys.stderr)
+        print("kirx changes: run it inside an agent window, or give --window ID", file=sys.stderr)
         return 2
     cwd = wins[wid][0].get("cwd", "")
     summary = kittymux_changes.finish(sdir, pid, int(wid), cwd)
     if summary is None:
-        print(f"kittymux changes: {kittymux_launcher.clean_text(cwd, 80) or 'this window'} is not a git repository (or git could not read it)", file=sys.stderr)
+        print(f"kirx changes: {kittymux_launcher.clean_text(cwd, 80) or 'this window'} is not a git repository (or git could not read it)", file=sys.stderr)
         return 1
     entry = kittymux_changes.load(sdir, pid).get(wid, {})
     since = f"since its run started {kittymux_journal.human_span(time.time() - entry['base_ts'])} ago" if entry.get("vs") == "run" and entry.get("base_ts") else "compared with HEAD (kittymux was not watching when the run started)"
     patch = kittymux_changes.patch(entry, sdir) if "--diff" in argv else None
     if "--diff" in argv and patch is None:
-        print("kittymux changes: checkpoint patch unavailable; refresh the checkpoint and retry", file=sys.stderr)
+        print("kirx changes: checkpoint patch unavailable; refresh the checkpoint and retry", file=sys.stderr)
         return 1
     if patch is not None:
         patch["text"] = "\n".join(kittymux_place.clean_line(line) for line in patch["text"].split("\n"))
@@ -2593,17 +2594,17 @@ def mute_remaining(now: float | None = None) -> float:
 
 
 def notify_cmd(argv: list[str]) -> int:
-    """`kittymux notify status|mute [1h]|unmute|off|on|done off|done on` — quiet the popups and bells; everything still lands in the inbox, so nothing is lost."""
+    """`kirx notify status|mute [1h]|unmute|off|on|done off|done on` — quiet the popups and bells; everything still lands in the inbox, so nothing is lost."""
     sdir = kittymux_layout.state_dir()
     os.makedirs(sdir, mode=0o700, exist_ok=True)
     cmd = argv[0] if argv else "status"
     if cmd == "mute":
         span = parse_duration(argv[1] if len(argv) > 1 else "1h")
         if span is None or span <= 0 or span > kittymux_quiet.MAX_SPAN_S:
-            print("usage: kittymux notify mute [30m|1h|2d]   (up to 30 days)", file=sys.stderr)
+            print("usage: kirx notify mute [30m|1h|2d]   (up to 30 days)", file=sys.stderr)
             return 2
         until = kittymux_quiet.set_mute(sdir, span)
-        print(f"{OK} popups and bells muted until {time.strftime('%H:%M', time.localtime(until))} — everything is still collected in `kittymux inbox`")
+        print(f"{OK} popups and bells muted until {time.strftime('%H:%M', time.localtime(until))} — everything is still collected in `kirx inbox`")
         return 0
     if cmd == "unmute":
         kittymux_quiet.clear_mute(sdir)
@@ -2626,24 +2627,8 @@ def notify_cmd(argv: list[str]) -> int:
         unread = [e for e in kittymux_inbox.load(sdir) if e.get("status") == "unread"]
         print(f"inbox: {len(unread)} unread ({sum(1 for e in unread if e.get('severity') == 'needs-you')} need you)")
         return 0
-    print("usage: kittymux notify status | mute [30m|1h|2d] | unmute | off | on | done off|on", file=sys.stderr)
+    print("usage: kirx notify status | mute [30m|1h|2d] | unmute | off | on | done off|on", file=sys.stderr)
     return 2
-
-
-FEATURE_HELP = {
-    "folder": "project[:worktree]/inner and branch under each tab (off: just the branch, as before)",
-    "hue": "a stable colour per project (folder icon, active name, rail number)",
-    "collide": "emphasise the project of tabs that show the same title",
-    "sheet": "(planned — not built yet) the side sheet for a tab",
-    "hover": "(planned — not built yet) open the sheet on hover, inside the sheet only: kitty sends the bar no idle motion",
-    "panetitle": "icon, bold name, faint folder, state and progress in each pane's title bar (ctrl+alt+shift+c shows the bars; kitty ≥ 0.49.2)",
-    "titles": "a tab is called by its task or its project, never by an agent's reply or its product name; long titles are cut at a word",
-    "sudo": "a desktop notification when sudo, doas, su or pkexec waits for your password in a pane you are not looking at",
-    "loginprompt": "the same for ssh and git asking for a passphrase, a password or to trust a host",
-    "pkgprompt": "the same for pacman, paru, yay, apt and dnf waiting for a yes or a no",
-    "socketlink": "a link at /tmp/mykitty-<pid> to kitty's real control socket, so scripts written for listen_on in /tmp still find this kitty",
-    "motion": "the working spinner turns (off: one still frame, and nothing redraws a bar just to animate it)",
-}
 
 
 def _nudge_bars() -> int:
@@ -2661,53 +2646,16 @@ def _reloaded(n: int) -> str:
 
 
 def features_cmd(argv: list[str]) -> int:
-    """`kittymux features [list] | on|off NAME | preset minimal|default|full` — pick which optional pieces are on."""
-    KF = kittymux_features
-    sdir = KF.state_dir()
-    cmd = argv[0] if argv else "list"
-    usage = "usage: kittymux features [list] | on NAME | off NAME | preset minimal|default|full"
-    if cmd in ("-h", "--help", "help"):
-        print(usage)
-        return 0
-    try:
-        if cmd in ("on", "off") and len(argv) == 2:
-            KF.set_feature(sdir, argv[1], cmd == "on")
-            note = ""
-            if KF.source(argv[1], sdir)[1] == "env":         # only a value the resolver actually honours "wins"
-                note = f"  {WARN} KITTYMUX_{argv[1].upper()} is set in this shell's environment and wins over this (kitty's own environment may differ)"
-            if argv[1] in KF.PLANNED:
-                note += f"  {WARN} not built yet — the choice is saved for when it exists, nothing changes today"
-            print(f"{OK} {argv[1]} {cmd}{note}")
-            print(c("2", f"  {_reloaded(_nudge_bars())}"))
-            return 0
-        if cmd == "preset" and len(argv) == 2:
-            KF.apply_preset(sdir, argv[1])
-            print(f"{OK} preset {argv[1]}: " + ", ".join(sorted(KF.PRESETS[argv[1]], key=KF.FEATURES.index)))
-            print(c("2", f"  {_reloaded(_nudge_bars())}"))
-            return 0
-        if cmd in ("list", "status") and len(argv) <= 1:
-            for name in KF.FEATURES:
-                on, where = KF.source(name, sdir)
-                print(f"  {name:<12} {'on ' if on else 'off'}  {c('2', where):<18} {FEATURE_HELP[name]}")
-            print(c("2", "\n  presets: minimal (folder only) · default · full     kittymux features off hue"))
-            return 0
-    except ValueError as e:
-        print(f"{BAD} {e}", file=sys.stderr)
-        return 2
-    except OSError as e:                                     # a read-only state directory, a directory named `hue-off`, …
-        print(f"{BAD} cannot save the setting in {sdir}: {e}", file=sys.stderr)
-        return 1
-    print(usage, file=sys.stderr)
-    return 2
+    return settings_cmd(argv, legacy_features=True)
 
 
-def settings_cmd(argv: list[str]) -> int:
-    """`kittymux settings [list] | on NAME [--yes] | off NAME | reset NAME|GROUP|all | apply | open` — every switch in kittymux_switches, one list. The panel's Settings
+def settings_cmd(argv: list[str], *, legacy_features: bool = False) -> int:
+    """`kirx settings [list] | on NAME [--yes] | off NAME | reset NAME|GROUP|all | apply | open` — every switch in kittymux_switches, one list. The panel's Settings
     view (press `s`) edits the same flag files, so the two always agree."""
     SW = kittymux_switches
     sdir = SW.state_dir()
     cmd = argv[0] if argv else "list"
-    usage = "usage: kittymux settings [list] | on NAME [NAME ...] [--yes] | off NAME [NAME ...] | toggle NAME [NAME ...] | preset minimal|default|full|pixel|rex | reset NAME|GROUP|all | apply | open"
+    usage = "usage: kirx settings [list] | on NAME [NAME ...] [--yes] | off NAME [NAME ...] | toggle NAME [NAME ...] | preset minimal|default|full|pixel|kirx | reset NAME|GROUP|all | apply | open"
     if cmd in ("-h", "--help", "help"):
         print(usage)
         return 0
@@ -2720,14 +2668,20 @@ def settings_cmd(argv: list[str]) -> int:
                     src = {"env": c("33", f"env {what}"), "flag": c("2", "file"), "default": c("2", "")}[where]
                     note = c("2", "  (planned: not built yet)") if sw.status == SW.PLANNED else ""
                     print(f"  {sw.id:<15} {'on ' if on else 'off'}  {src:<28} {sw.label}: {sw.help}{note}")
-            print(c("2", "\n  change one: kittymux settings on|off NAME · presets: kittymux settings preset minimal|default|full|pixel|rex · reset: kittymux settings reset NAME|GROUP|all"))
+            print(c("2", "\n  change one: kirx settings on|off NAME · presets: kirx settings preset minimal|default|full|pixel|kirx · reset: kirx settings reset NAME|GROUP|all"))
             return 0
         if cmd == "preset" and len(argv) == 2:
-            enabled = SW.apply_preset(sdir, argv[1])
-            if argv[1] == "rex" and kittymux_layout.have_slangc():      # split focus, Rex's fade of the panes you are not in
+            preset = SW.preset_name(argv[1])
+            if legacy_features and preset in kittymux_features.PRESETS:
+                # Old feature presets never changed the pixel bar or panel.
+                kittymux_features.apply_preset(sdir, preset)
+                enabled = sorted(kittymux_features.PRESETS[preset], key=kittymux_features.FEATURES.index)
+            else:
+                enabled = SW.apply_preset(sdir, preset)
+            if preset == "kirx" and kittymux_layout.have_slangc():
                 open(os.path.join(sdir, kittymux_layout.DIM_FLAG), "a").close()
                 enabled = enabled + ["split focus"]
-            print(f"{OK} preset {argv[1]}: " + ", ".join(enabled))
+            print(f"{OK} preset {preset}: " + ", ".join(enabled))
             print(c("2", f"  {_reloaded(_nudge_bars())}"))
             return 0
         if cmd in ("on", "off", "toggle") and len(argv) >= 2:
@@ -2738,11 +2692,12 @@ def settings_cmd(argv: list[str]) -> int:
                 return 2
             switches = [SW.get(n) for n in names]
             want = {sw.id: (cmd == "on") if cmd != "toggle" else not SW.resolve(sw.id, sdir)[0] for sw in switches}
-            if not yes:
+            # The original single-switch features command accepted this form without --yes.
+            if not yes and not (legacy_features and cmd == "on" and len(argv) == 2):
                 for sw in switches:
                     if want[sw.id] and sw.risk != SW.NONE:
                         print(f"{WARN} {sw.label}: {sw.consequence}", file=sys.stderr)
-                        print(f"  to turn it on anyway: kittymux settings on {sw.id} --yes", file=sys.stderr)
+                        print(f"  to turn it on anyway: kirx settings on {sw.id} --yes", file=sys.stderr)
                         return 2
             for sw in switches:
                 SW.set_switch(sdir, sw.id, want[sw.id])
@@ -2801,17 +2756,17 @@ def _key_clashes() -> list:
 
 
 def keys_cmd(argv: list[str]) -> int:
-    """`kittymux keys [conflicts]` — the chords your own kitty config and kittymux both define. kitty reads kittymux-keys.conf AFTER your files and the
-    last definition wins, so for each of these kittymux's action is the one in effect and yours is switched off. (Most are intended: kittymux's scripts
+    """`kirx keys [conflicts]` — the chords your own kitty config and kirX both define. kitty reads kittymux-keys.conf AFTER your files and the
+    last definition wins, so for each of these kittymux's action is the one in effect and yours is switched off. (Most are intended: kirX's scripts
     replace your older ones. Anything else: rebind ours in the template, or remove yours.)"""
     if argv and argv[0] not in ("conflicts",):
-        print("usage: kittymux keys [conflicts]", file=sys.stderr)
+        print("usage: kirx keys [conflicts]", file=sys.stderr)
         return 2
     clashes = _key_clashes()
     if not clashes:
-        print(f"{OK} no chord is defined by both your kitty config and kittymux")
+        print(f"{OK} no chord is defined by both your kitty config and kirX")
         return 0
-    print(f"{WARN} {len(clashes)} chords are defined by both your kitty config and kittymux — kittymux's loads later, so ITS action is the one in effect:\n")
+    print(f"{WARN} {len(clashes)} chords are defined by both your kitty config and kirX — kirX's loads later, so ITS action is the one in effect:\n")
     short = lambda s: s if len(s) <= 96 else s[:95] + "…"        # noqa: E731
     for chord, source, yours, ours in clashes:
         print(f"  {c('1', chord)}")
@@ -2821,16 +2776,16 @@ def keys_cmd(argv: list[str]) -> int:
 
 
 def peek_cmd(argv: list[str]) -> int:
-    """`kittymux peek [TAB_ID | --waiting]` — open the peek card (what a right-click on a tab opens) over this pane: for this tab, for a tab of this kitty, or for the agent that
+    """`kirx peek [TAB_ID | --waiting]` — open the peek card (what a right-click on a tab opens) over this pane: for this tab, for a tab of this kitty, or for the agent that
     has waited on you longest (`--waiting`, what ctrl+alt+shift+q does). The card shows the tab's state, the question, branch, folder, panes and the tail of its screen;
     ⏎ jumps there, esc closes. It acts on the kitty it was started inside, because the card can only show windows of the kitty it runs in."""
-    usage = "usage: kittymux peek [TAB_ID | --waiting]"
+    usage = "usage: kirx peek [TAB_ID | --waiting]"
     if len(argv) > 1 or (argv and not (argv[0] == "--waiting" or argv[0].isdigit())):
         print(usage, file=sys.stderr)
         return 2
     sock = _own_kitty_socket()
     if sock is None:
-        print("kittymux peek: run it from a pane of the kitty you want to look at "
+        print("kirx peek: run it from a pane of the kitty you want to look at "
               "(needs allow_remote_control socket-only and listen_on unix:${XDG_RUNTIME_DIR}/mykitty)", file=sys.stderr)
         return 1
     data = _ls(sock) or []
@@ -2839,7 +2794,7 @@ def peek_cmd(argv: list[str]) -> int:
     # $KITTY_WINDOW_ID is the pane you ran it from in a shell; a key-bound `launch --type=background` gets the id of its own hidden window instead, which is no pane of any tab
     win = mine if mine.isdigit() and any(w.get("id") == int(mine) for w in panes) else next((str(w["id"]) for w in panes if w.get("is_focused")), "")
     if not win:
-        print("kittymux peek: no focused pane in this kitty to show the card over", file=sys.stderr)
+        print("kirx peek: no focused pane in this kitty to show the card over", file=sys.stderr)
         return 1
 
     def tab_of_window(window_id: int):
@@ -2851,19 +2806,19 @@ def peek_cmd(argv: list[str]) -> int:
         rows = kittymux_launcher.build_rows(events, windows, closed, installed, now, home=os.path.expanduser("~"))
         target = kittymux_launcher.needs_you_target(rows, _socket_pid(sock))
         if target is None:
-            print("kittymux peek: no agent in this kitty needs you (`kittymux pick` also lists other kitties)", file=sys.stderr)
+            print("kirx peek: no agent in this kitty needs you (`kirx pick` also lists other kitties)", file=sys.stderr)
             _notify("nothing needs you")
             return 1
         tab = tab_of_window(int(target))
     elif argv:
         tab = int(argv[0]) if any(t.get("id") == int(argv[0]) for o in data for t in o.get("tabs", [])) else None
         if tab is None:
-            print(f"kittymux peek: no tab {argv[0]} in this kitty (see `kitty @ ls`)", file=sys.stderr)
+            print(f"kirx peek: no tab {argv[0]} in this kitty (see `kitty @ ls`)", file=sys.stderr)
             return 1
     else:
         tab = tab_of_window(int(win))
     if tab is None:
-        print("kittymux peek: that tab is gone", file=sys.stderr)
+        print("kirx peek: that tab is gone", file=sys.stderr)
         return 1
     kit = os.path.join(HOME_DIR, "python", "peek-kit.py")
     r = subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{win}", kit, str(tab)], stdin=subprocess.DEVNULL, check=False)
@@ -2896,11 +2851,11 @@ def _modal_launch(sock: str, kind: str, window_id: int, args=()) -> int:
     """Open or toggle one modal overlay in the tab that contains `window_id` (via modal-kit when possible)."""
     wins = _tab_windows_for(sock, window_id)
     if not wins:
-        print(f"kittymux {kind}: that pane is gone", file=sys.stderr)
+        print(f"kirx {kind}: that pane is gone", file=sys.stderr)
         return 1
     origin = kittymux_modal.origin_pane_id(wins, window_id)
     if origin is None:
-        print(f"kittymux {kind}: no pane in this tab to open from", file=sys.stderr)
+        print(f"kirx {kind}: no pane in this tab to open from", file=sys.stderr)
         return 1
     plan = kittymux_modal.modal_plan(wins, origin, kind)
     for wid in plan.get("close") or []:
@@ -2925,25 +2880,30 @@ def _modal_launch(sock: str, kind: str, window_id: int, args=()) -> int:
 
 
 def modal_cmd(argv: list[str]) -> int:
-    """`kittymux modal KIND` — one overlay per tab, hosted on the largest pane; `palette` is what ctrl+alt+shift+space opens."""
+    """`kirx modal KIND` — one overlay per tab, hosted on the largest pane; `palette` is what ctrl+alt+shift+space opens."""
+    if argv == ["features"]:
+        argv = ["settings"]
     if len(argv) != 1 or argv[0] not in {"palette", "usage", "settings", "activity", "themes", "goto", "forwards"}:
-        print("usage: kittymux modal palette|usage|settings|activity|themes|goto|forwards", file=sys.stderr)
+        print("usage: kirx modal palette|usage|settings|activity|themes|goto|forwards", file=sys.stderr)
         return 2
     sock = _own_kitty_socket()
     if sock is None:
         return _no_socket("modal")
     win = _pane_to_cover(sock)
     if not win.isdigit():
-        print("kittymux modal: no focused pane in this kitty", file=sys.stderr)
+        print("kirx modal: no focused pane in this kitty", file=sys.stderr)
         return 1
     return _modal_launch(sock, argv[0], int(win))
 
 
 def palette_cmd(argv: list[str]) -> int:
-    """`kittymux palette` — the command palette over this pane (what ctrl+alt+shift+space opens): type to find a tab, an agent that needs you, a conversation to
+    """`kirx palette` — the command palette over this pane (what ctrl+alt+shift+space opens): type to find a tab, an agent that needs you, a conversation to
     reopen, a new agent or a fixed action; ⏎ does it. It acts on the kitty it was started inside."""
+    if argv in (["--help"], ["-h"], ["help"]):
+        print("usage: kirx palette   (ctrl+alt+shift+space)\nSearch tabs, agents, sessions and actions. Choose Settings to change switches.")
+        return 0
     if argv:
-        print("usage: kittymux palette", file=sys.stderr)
+        print("usage: kirx palette", file=sys.stderr)
         return 2
     return modal_cmd(["palette"])
 
@@ -2966,10 +2926,10 @@ def _rex_act(action: dict) -> int:
 
 
 def focus_cmd(argv: list[str]) -> int:
-    """`kittymux focus back|forward|reopen` — Rex's Back / Forward through the panes you were in, and Reopen Closed Pane, in the kitty this runs inside
+    """`kirx focus back|forward|reopen` — Back / Forward through the panes you were in, and Reopen Closed Pane, in the kitty this runs inside
     (the keys run the same kitten directly: ctrl+alt+shift+comma / period / backspace)."""
     if len(argv) != 1 or argv[0] not in ("back", "forward", "reopen"):
-        print("usage: kittymux focus back|forward|reopen", file=sys.stderr)
+        print("usage: kirx focus back|forward|reopen", file=sys.stderr)
         return 2
     sock = _own_kitty_socket()
     if sock is None:
@@ -2979,10 +2939,10 @@ def focus_cmd(argv: list[str]) -> int:
 
 
 def float_cmd(argv: list[str]) -> int:
-    """`kittymux float toggle|new|minimize|show WINDOW_ID` — Rex's floating panes in the kitty this runs inside (see kittymux_float)."""
+    """`kirx float toggle|new|minimize|show WINDOW_ID` — floating panes in the kitty this runs inside (see kittymux_float)."""
     ok = (len(argv) == 1 and argv[0] in ("toggle", "new", "minimize")) or (len(argv) == 2 and argv[0] == "show" and argv[1].isdigit())
     if not ok:
-        print("usage: kittymux float toggle|new|minimize|show WINDOW_ID", file=sys.stderr)
+        print("usage: kirx float toggle|new|minimize|show WINDOW_ID", file=sys.stderr)
         return 2
     sock = _own_kitty_socket()
     if sock is None:
@@ -2993,13 +2953,13 @@ def float_cmd(argv: list[str]) -> int:
 
 
 def quick_cmd(argv: list[str]) -> int:
-    """`kittymux quick [toggle|set KEY VALUE|show [--json]|reset]` — drop-down quick terminal backed by `kitten quick-access-terminal`."""
+    """`kirx quick [toggle|set KEY VALUE|show [--json]|reset]` — drop-down quick terminal backed by `kitten quick-access-terminal`."""
     sdir = kittymux_layout.state_dir()
     sub = argv[0] if argv else "toggle"
     if sub in ("show", "status"):
         want_json = "--json" in argv[1:]
         if [a for a in argv[1:] if a != "--json"]:
-            print("usage: kittymux quick show [--json]", file=sys.stderr)
+            print("usage: kirx quick show [--json]", file=sys.stderr)
             return 2
         cfg = kittymux_quickterm.load(sdir)
         if want_json:
@@ -3010,20 +2970,20 @@ def quick_cmd(argv: list[str]) -> int:
         return 0
     if sub == "reset":
         if len(argv) != 1:
-            print("usage: kittymux quick reset", file=sys.stderr)
+            print("usage: kirx quick reset", file=sys.stderr)
             return 2
         kittymux_quickterm.reset(sdir)
         print("quick terminal reset to defaults")
         return 0
     if sub == "set":
         if len(argv) != 3:
-            print("usage: kittymux quick set KEY VALUE", file=sys.stderr)
+            print("usage: kirx quick set KEY VALUE", file=sys.stderr)
             return 2
         try:
             cfg = kittymux_quickterm.apply_setting(kittymux_quickterm.load(sdir), argv[1], argv[2])
             kittymux_quickterm.save(sdir, cfg)
         except (OSError, ValueError) as err:
-            print(f"kittymux quick set: {err}", file=sys.stderr)
+            print(f"kirx quick set: {err}", file=sys.stderr)
             return 2 if isinstance(err, ValueError) else 1
         print(f"quick terminal: {argv[1]} = {argv[2]}")
         return 0
@@ -3038,7 +2998,7 @@ def quick_cmd(argv: list[str]) -> int:
             cwd = rest[i + 1]
             i += 2
             continue
-        print("usage: kittymux quick [toggle] [--cwd DIR] [-- CMD…] | set KEY VALUE | show [--json] | reset", file=sys.stderr)
+        print("usage: kirx quick [toggle] [--cwd DIR] [-- CMD…] | set KEY VALUE | show [--json] | reset", file=sys.stderr)
         return 2
     cfg = kittymux_quickterm.load(sdir)
     tconf = kittymux_themes.conf_path(sdir)
@@ -3046,20 +3006,20 @@ def quick_cmd(argv: list[str]) -> int:
     try:
         rc = subprocess.run(argv_run, stdin=subprocess.DEVNULL, check=False).returncode
     except OSError as err:
-        print(f"kittymux quick: {err}", file=sys.stderr)
+        print(f"kirx quick: {err}", file=sys.stderr)
         return 1
     return 0 if rc == 0 else 1
 
 
 def theme_cmd(argv: list[str]) -> int:
-    """`kittymux theme [list [--dark|--light|--json]|set NAME|reset|show]` — Rex-style theme picker card and live kitty colour switcher."""
+    """`kirx theme [list [--dark|--light|--json]|set NAME|reset|show]` — theme picker card and live kitty colour switcher."""
     sdir = kittymux_layout.state_dir()
     if not argv:
         return modal_cmd(["themes"])
     sub = argv[0]
     if sub == "show":
         if len(argv) != 1:
-            print("usage: kittymux theme show", file=sys.stderr)
+            print("usage: kirx theme show", file=sys.stderr)
             return 2
         print(kittymux_themes.current_name(sdir) or "kitty.conf (default)")
         return 0
@@ -3074,7 +3034,7 @@ def theme_cmd(argv: list[str]) -> int:
             elif tok == "--json":
                 want_json = True
             else:
-                print("usage: kittymux theme list [--dark|--light|--json]", file=sys.stderr)
+                print("usage: kirx theme list [--dark|--light|--json]", file=sys.stderr)
                 return 2
         active = kittymux_themes.current_name(sdir)
         found = [t for t in kittymux_themes.discover() if pol == "all" or t.polarity == pol]
@@ -3090,7 +3050,7 @@ def theme_cmd(argv: list[str]) -> int:
         return 0
     if sub == "reset":
         if len(argv) != 1:
-            print("usage: kittymux theme reset", file=sys.stderr)
+            print("usage: kirx theme reset", file=sys.stderr)
             return 2
         kittymux_themes.clear_active(sdir)
         for sock in _sockets():
@@ -3100,16 +3060,16 @@ def theme_cmd(argv: list[str]) -> int:
     if sub == "set":
         name = " ".join(argv[1:]).strip()
         if not name:
-            print("usage: kittymux theme set NAME", file=sys.stderr)
+            print("usage: kirx theme set NAME", file=sys.stderr)
             return 2
         theme = kittymux_themes.find_theme(name)
         if theme is None:
-            print(f"kittymux theme set: unknown theme {name!r} (run `kittymux theme list`)", file=sys.stderr)
+            print(f"kirx theme set: unknown theme {name!r} (run `kirx theme list`)", file=sys.stderr)
             return 2
         try:
             cpath = kittymux_themes.write_active(sdir, theme)
         except OSError as err:
-            print(f"kittymux theme set: {err}", file=sys.stderr)
+            print(f"kirx theme set: {err}", file=sys.stderr)
             return 1
         for sock in _sockets():
             _run(["kitty", "@", "--to", sock, "set-colors", "--all", "--configured", cpath], 4)
@@ -3129,19 +3089,19 @@ def theme_cmd(argv: list[str]) -> int:
             pass
         print(f"theme: {theme.name}")
         return 0
-    print("usage: kittymux theme [list [--dark|--light|--json] | set NAME | reset | show]", file=sys.stderr)
+    print("usage: kirx theme [list [--dark|--light|--json] | set NAME | reset | show]", file=sys.stderr)
     return 2
 
 
 def goto_cmd(argv: list[str]) -> int:
-    """`kittymux goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [-S SERVER] [PATH]]` — Rex's Go to Directory."""
+    """`kirx goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [-S SERVER] [PATH]]` — Go to Directory."""
     if not argv:
         return modal_cmd(["goto"])
     if argv[0] == "--list":
         want_json = "--json" in argv[1:]
         pos = [a for a in argv[1:] if a != "--json"]
         if len(pos) > 1:
-            print("usage: kittymux goto --list [DIR] [--json]", file=sys.stderr)
+            print("usage: kirx goto --list [DIR] [--json]", file=sys.stderr)
             return 2
         listing = kittymux_goto.list_local(pos[0] if pos else "")
         if want_json:
@@ -3152,11 +3112,11 @@ def goto_cmd(argv: list[str]) -> int:
         return 0 if listing.status == "ok" else 1
     if argv[0] in ("--cd", "--tab"):
         if len(argv) != 2:
-            print(f"usage: kittymux goto {argv[0]} DIR", file=sys.stderr)
+            print(f"usage: kirx goto {argv[0]} DIR", file=sys.stderr)
             return 2
         target_dir = os.path.abspath(os.path.expanduser(argv[1]))
         if not os.path.isdir(target_dir):
-            print(f"kittymux goto: not a directory: {argv[1]}", file=sys.stderr)
+            print(f"kirx goto: not a directory: {argv[1]}", file=sys.stderr)
             return 1
         sock = _own_kitty_socket()
         if sock is None:
@@ -3184,16 +3144,16 @@ def goto_cmd(argv: list[str]) -> int:
         want_json = "--json" in rest
         pos = [a for a in rest if a != "--json"]
         if not (1 <= len(pos) <= 2):
-            print("usage: kittymux goto --rex TARGET [-S SERVER] [PATH] [--json]", file=sys.stderr)
+            print("usage: kirx goto --rex TARGET [-S SERVER] [PATH] [--json]", file=sys.stderr)
             return 2
         ep_str = server or (kittymux_rex.Client.discover().endpoint if kittymux_rex.Client.discover() else None)
         if not ep_str:
-            print("kittymux goto --rex: no running Rex server found (pass -S SERVER)", file=sys.stderr)
+            print("kirx goto --rex: no running Rex server found (pass -S SERVER)", file=sys.stderr)
             return 1
         try:
             res = kittymux_remote.remote_list_dir(kittymux_rexattach.Endpoint.parse(ep_str), pos[0], pos[1] if len(pos) == 2 else "")
         except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
-            print(f"kittymux goto --rex: {err}", file=sys.stderr)
+            print(f"kirx goto --rex: {err}", file=sys.stderr)
             return 1
         listing = kittymux_goto.from_rex_result(res)
         if want_json:
@@ -3202,15 +3162,15 @@ def goto_cmd(argv: list[str]) -> int:
             for d in listing.dirs:
                 print(d)
         return 0 if listing.status == "ok" else 1
-    print("usage: kittymux goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [-S SERVER] [PATH]]", file=sys.stderr)
+    print("usage: kirx goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [-S SERVER] [PATH]]", file=sys.stderr)
     return 2
 
 
 def activity_cmd(argv: list[str]) -> int:
-    """`kittymux activity [--json]` — every agent in every kitty, needs-you first (Rex's View Activity). Without --json it opens the card over this pane."""
+    """`kirx activity [--json]` — every agent in every kitty, needs-you first. Without --json it opens the card over this pane."""
     want_json = "--json" in argv
     if [a for a in argv if a != "--json"]:
-        print("usage: kittymux activity [--json]", file=sys.stderr)
+        print("usage: kirx activity [--json]", file=sys.stderr)
         return 2
     if not want_json:
         return modal_cmd(["activity"])
@@ -3223,19 +3183,19 @@ def activity_cmd(argv: list[str]) -> int:
 
 
 def act_cmd(argv: list[str]) -> int:
-    """`kittymux act JSON` — do ONE command-palette action. The palette's kitten calls it after it closes; it is not meant to be typed. The action is validated again (a tab id,
+    """`kirx act JSON` — do ONE command-palette action. The palette's kitten calls it after it closes; it is not meant to be typed. The action is validated again (a tab id,
     an agent that is installed, one of a few fixed ids): anything else is refused and nothing runs."""
     if len(argv) != 1:
-        print("usage: kittymux act JSON   (what the command palette runs; see `kittymux palette`)", file=sys.stderr)
+        print("usage: kirx act JSON   (what the command palette runs; see `kirx palette`)", file=sys.stderr)
         return 2
     try:
         obj = json.loads(argv[0])
     except ValueError:
-        print("kittymux act: not JSON", file=sys.stderr)
+        print("kirx act: not JSON", file=sys.stderr)
         return 2
     a = kittymux_palette.validate_action(obj, known_agents=tuple(_installed_agents()))
     if a is None:
-        print("kittymux act: not an action the palette can run", file=sys.stderr)
+        print("kirx act: not an action the palette can run", file=sys.stderr)
         return 2
     op = a["op"]
     if op in ("rex-session", "rex-create"):
@@ -3250,7 +3210,7 @@ def act_cmd(argv: list[str]) -> int:
     sock = _own_kitty_socket() or _focused_socket()
     if op == "focus-tab":
         if not sock:
-            print("kittymux act: no kitty to act on", file=sys.stderr)
+            print("kirx act: no kitty to act on", file=sys.stderr)
             return 1
         rc, _ = _run(["kitty", "@", "--to", sock, "focus-tab", "--match", f"id:{a['tab']}"], 4)
         if rc == 0:
@@ -3265,7 +3225,7 @@ def act_cmd(argv: list[str]) -> int:
         return subprocess.run([os.path.join(HOME_DIR, "bin", "kittymux"), cmd, *args], check=False, env=env).returncode
     if op == "float-show":                               # bring one floating pane back and focus it
         if not sock:
-            print("kittymux act: no kitty to act on", file=sys.stderr)
+            print("kirx act: no kitty to act on", file=sys.stderr)
             return 1
         kit = os.path.join(HOME_DIR, "python", "float-kit.py")
         return 0 if _run(["kitty", "@", "--to", sock, "kitten", kit, "show", str(a["window"])], 6)[0] == 0 else 1
@@ -3280,17 +3240,17 @@ def act_cmd(argv: list[str]) -> int:
         client = kittymux_rex.Client.discover()
         client = client.for_host(a["host"]) if client else None
         if not client:
-            print("kittymux act: Rex server not available", file=sys.stderr)
+            print("kirx act: Rex server not available", file=sys.stderr)
             return 1
         try:
             kittymux_remote.close_forward(kittymux_rexattach.Endpoint.parse(client.endpoint), a["session"], a["block"])
         except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
-            print(f"kittymux act: {err}", file=sys.stderr)
+            print(f"kirx act: {err}", file=sys.stderr)
             return 1
         return 0
     if op == "session":                                  # switch this kitty to a session it already has open (kitty's goto_session)
         if not sock:
-            print("kittymux act: no kitty to act on", file=sys.stderr)
+            print("kirx act: no kitty to act on", file=sys.stderr)
             return 1
         return 0 if _run(["kitty", "@", "--to", sock, "action", "goto_session", a["name"]], 6)[0] == 0 else 1
     return _do_row({"action": a}, "open", sock)               # reopen | spawn | usage: the same code `pick` runs
@@ -3299,7 +3259,7 @@ def act_cmd(argv: list[str]) -> int:
 def panel_cmd(argv: list[str]) -> int:
     action = argv[0] if argv else "toggle"
     if action not in {"toggle", "start", "stop", "status", "summon", "dock", "wider", "narrower", "width"} or (action == "width" and (len(argv) != 2 or not argv[1].isdigit())) or (action != "width" and len(argv) > 1):
-        print("usage: kittymux panel [toggle|start|stop|status|summon|dock|wider|narrower|width N]", file=sys.stderr)
+        print("usage: kirx panel [toggle|start|stop|status|summon|dock|wider|narrower|width N]", file=sys.stderr)
         return 2
     return subprocess.run([os.path.join(HOME_DIR, "bin/mux-panel"), *(argv or ["toggle"])], check=False).returncode
 
@@ -3307,7 +3267,7 @@ def panel_cmd(argv: list[str]) -> int:
 def usage_cmd(argv: list[str]) -> int:
     """Usage overlay inside this kitty, or a separate window accessible from any app."""
     if any(a != "--window" for a in argv):
-        print("usage: kittymux usage [--window]", file=sys.stderr)
+        print("usage: kirx usage [--window]", file=sys.stderr)
         return 2
     kit = os.path.join(HOME_DIR, "python", "sidebar-kit.py")
     sock = _own_kitty_socket() if "--window" not in argv else None
@@ -3324,14 +3284,14 @@ def usage_cmd(argv: list[str]) -> int:
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return 0
     except OSError:
-        print("kittymux usage: could not open kitty", file=sys.stderr)
+        print("kirx usage: could not open kitty", file=sys.stderr)
         return 1
 
 
 def join_cmd(argv: list[str]) -> int:
-    """`kittymux join [--to TAB] [--side right|below|left|above|auto] [--pane]` — move this tab's panes into another tab as splits, keeping their shape.
+    """`kirx join [--to TAB] [--side right|below|left|above|auto] [--pane]` — move this tab's panes into another tab as splits, keeping their shape.
     Without --to it opens the picker over this pane (what ctrl+alt+shift+j does). Acts on the kitty it was started inside and on THIS pane's tab."""
-    usage = "usage: kittymux join [--to TAB_ID] [--side right|below|left|above|auto] [--pane]"
+    usage = "usage: kirx join [--to TAB_ID] [--side right|below|left|above|auto] [--pane]"
     args, it = [], iter(argv)
     for a in it:
         if a == "--to":
@@ -3353,7 +3313,7 @@ def join_cmd(argv: list[str]) -> int:
             return 2
     sock, win = _own_kitty_socket(), os.environ.get("KITTY_WINDOW_ID", "")
     if sock is None or not win.isdigit():
-        print("kittymux join: run it from a pane of the kitty whose tab you want to move "
+        print("kirx join: run it from a pane of the kitty whose tab you want to move "
               "(needs allow_remote_control socket-only and listen_on unix:${XDG_RUNTIME_DIR}/mykitty)", file=sys.stderr)
         return 1
     kit = os.path.join(HOME_DIR, "python", "join-kit.py")
@@ -3362,23 +3322,23 @@ def join_cmd(argv: list[str]) -> int:
 
 
 def snooze(argv: list[str]) -> int:
-    """`kittymux snooze [1h] [--window ID] [--clear]` — no popups or bells for ONE agent window for a while (its events still reach the inbox). Stored in the private state dir
+    """`kirx snooze [1h] [--window ID] [--clear]` — no popups or bells for ONE agent window for a while (its events still reach the inbox). Stored in the private state dir
     (kittymux_quiet), never as a window variable: a program in the window could set that itself and silence its own "needs you"."""
     clear = "--clear" in argv
     wid = next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--window"), os.environ.get("KITTY_WINDOW_ID", ""))
     span = parse_duration(next((a for a in argv if _DURATION.match(a)), "1h"))
     if not str(wid).isdigit():
-        print("usage: kittymux snooze [30m|1h|2d] [--window ID] [--clear]   (run it inside the window, or give --window)", file=sys.stderr)
+        print("usage: kirx snooze [30m|1h|2d] [--window ID] [--clear]   (run it inside the window, or give --window)", file=sys.stderr)
         return 2
     if span is None or span <= 0 or span > kittymux_quiet.MAX_SPAN_S:
-        print("kittymux snooze: a duration like 30m, 1h or 2d (up to 30 days)", file=sys.stderr)
+        print("kirx snooze: a duration like 30m, 1h or 2d (up to 30 days)", file=sys.stderr)
         return 2
     sock = _focused_socket()
     pid = _socket_pid(sock) if sock else None
     if not sock or pid is None:
         return _no_socket("snooze")
     if not any(str(w.get("id")) == str(wid) for o in (_ls(sock) or []) for t in o.get("tabs", []) for w in t.get("windows", [])):
-        print(f"kittymux snooze: kitty has no window {wid}", file=sys.stderr)
+        print(f"kirx snooze: kitty has no window {wid}", file=sys.stderr)
         return 1
     sdir = kittymux_layout.state_dir()
     if clear:
@@ -3400,11 +3360,11 @@ def _mute_direct(argv: list[str], on: bool, verb: str) -> int | None:
         i = argv.index(flag) if flag in argv else -1
         v = argv[i + 1] if 0 <= i < len(argv) - 1 else ""
         if not v.isdigit() or argv.count(flag) != 1:
-            print(f"usage: kittymux {verb} --pid KITTY_PID --window WINDOW_ID", file=sys.stderr)
+            print(f"usage: kirx {verb} --pid KITTY_PID --window WINDOW_ID", file=sys.stderr)
             return 2
         vals[flag] = int(v)
     if len(argv) != 4:      # exactly the two options: `--list`, a tab or a repeated flag beside them is a mistake, not a guess
-        print(f"usage: kittymux {verb} --pid KITTY_PID --window WINDOW_ID   (nothing else on the line)", file=sys.stderr)
+        print(f"usage: kirx {verb} --pid KITTY_PID --window WINDOW_ID   (nothing else on the line)", file=sys.stderr)
         return 2
     pid = vals["--pid"]
     try:
@@ -3413,7 +3373,7 @@ def _mute_direct(argv: list[str], on: bool, verb: str) -> int | None:
     except OSError:
         alive = False
     if not alive:
-        print(f"kittymux {verb}: no kitty runs as pid {pid}", file=sys.stderr)
+        print(f"kirx {verb}: no kitty runs as pid {pid}", file=sys.stderr)
         return 1
     changed = kittymux_quiet.set_muted(kittymux_layout.state_dir(), pid, vals["--window"], on)
     print(f"{OK} {verb}d window {vals['--window']}" if changed else f"window {vals['--window']} was {'already' if on else 'not'} muted")
@@ -3421,13 +3381,13 @@ def _mute_direct(argv: list[str], on: bool, verb: str) -> int | None:
 
 
 def mute_cmd(argv: list[str], on: bool) -> int:
-    """`kittymux mute [TAB] [--list]` / `kittymux unmute [TAB]` — one agent stays listed (with a bell-slash) but sends no popup or bell and never counts as
+    """`kirx mute [TAB] [--list]` / `kirx unmute [TAB]` — one agent stays listed (with a bell-slash) but sends no popup or bell and never counts as
     "needs you", until you unmute it. TAB: nothing = the tab you run it in, a number (the focused window's Nth tab), `id:N`, or words of its title.
     Stored per kitty in the private state dir (kittymux_quiet), never as a window variable. `agents.json` carries `muted` for other surfaces."""
     verb = "mute" if on else "unmute"
     if any(a in ("-h", "--help") for a in argv):
-        print(f"usage: kittymux {verb} [TAB]   (TAB: a number, id:N, or words of the title; none = the tab you are in)"
-              f"\n       kittymux {verb} --pid KITTY_PID --window WINDOW_ID" + ("\n       kittymux mute --list" if on else ""))
+        print(f"usage: kirx {verb} [TAB]   (TAB: a number, id:N, or words of the title; none = the tab you are in)"
+              f"\n       kirx {verb} --pid KITTY_PID --window WINDOW_ID" + ("\n       kirx mute --list" if on else ""))
         return 0
     direct = _mute_direct(argv, on, verb)
     if direct is not None:
@@ -3455,7 +3415,7 @@ def mute_cmd(argv: list[str], on: bool) -> int:
     here = os.environ.get("KITTY_WINDOW_ID") if sock == _own_kitty_socket() else None
     found = kittymux_quiet.tab_windows(data, spec, here)
     if found is None:
-        print(f"kittymux {verb}: no tab matches {spec!r}" if spec else f"usage: kittymux {verb} [TAB]   (run it inside the tab, or name the tab)", file=sys.stderr)
+        print(f"kirx {verb}: no tab matches {spec!r}" if spec else f"usage: kirx {verb} [TAB]   (run it inside the tab, or name the tab)", file=sys.stderr)
         return 1 if spec else 2
     title, ids = found
     changed = [w for w in ids if kittymux_quiet.set_muted(sdir, pid, w, on)]
@@ -3516,17 +3476,17 @@ def explain(argv: list[str]) -> int:
             try:
                 last = int(kittymux_cliargs.take(it, a))
             except ValueError:
-                print("kittymux explain: --last needs a number", file=sys.stderr)
+                print("kirx explain: --last needs a number", file=sys.stderr)
                 return 2
         elif a == "--all":
             every = True
         elif a == "--json":
             as_json = True
         else:
-            print("usage: kittymux explain [--window ID] [--last N] [--all] [--json]", file=sys.stderr)
+            print("usage: kirx explain [--window ID] [--last N] [--all] [--json]", file=sys.stderr)
             return 2
     if wid is not None and not wid.isdigit():
-        print("kittymux explain: --window needs a window id (kitty @ ls)", file=sys.stderr)
+        print("kirx explain: --window needs a window id (kitty @ ls)", file=sys.stderr)
         return 2
     socks = _sockets() if every else ([s] if (s := _focused_socket()) else [])
     if not socks:
@@ -3587,7 +3547,7 @@ def dim(argv: list[str]) -> int:
         print("dim inactive panes: " + ("on" if on else "off"))
         return 0
     if cmd not in ("on", "off", "toggle"):
-        print("usage: kittymux dim [on|off|toggle|show]", file=sys.stderr)
+        print("usage: kirx dim [on|off|toggle|show]", file=sys.stderr)
         return 2
     want = (not on) if cmd == "toggle" else cmd == "on"
     if want and not kittymux_layout.have_slangc():
@@ -3619,7 +3579,7 @@ def _cards_flag(argv: list[str], flag_name: str, label: str) -> int:
         print(label + ": " + ("on" if on else "off"))
         return 0
     if cmd not in ("on", "off", "toggle"):
-        print("usage: kittymux cards [on|off|toggle|show] | cards glass [on|off|toggle|show]", file=sys.stderr)
+        print("usage: kirx cards [on|off|toggle|show] | cards glass [on|off|toggle|show]", file=sys.stderr)
         return 2
     want = (not on) if cmd == "toggle" else cmd == "on"
     if want and not kittymux_layout.have_slangc():
@@ -3666,7 +3626,7 @@ def headers_cmd(argv: list[str]) -> int:
         print(f"pane headers: {kittymux_layout.header_mode(sdir)}")
         return 0
     if len(argv) != 1 or cmd not in kittymux_layout.HEADER_MODES + ("cycle",):
-        print("usage: kittymux headers [always|splits|never|cycle|show]", file=sys.stderr)
+        print("usage: kirx headers [always|splits|never|cycle|show]", file=sys.stderr)
         return 2
     mode = kittymux_layout.set_header_mode(cmd, sdir)
     print(f"{OK} pane headers: {mode}")
@@ -3678,7 +3638,7 @@ def density_cmd(argv: list[str]) -> int:
     """`density [comfortable|compact|toggle|show]`: set or show UI density (`comfortable` or `compact`)."""
     cmd = (argv[0] if argv else "show").strip().lower()
     sdir = kittymux_layout.state_dir()
-    usage = "usage: kittymux density [comfortable|compact|toggle|show]"
+    usage = "usage: kirx density [comfortable|compact|toggle|show]"
     if cmd in ("-h", "--help", "help") and len(argv) <= 1:
         print(usage)
         return 0
@@ -3693,12 +3653,12 @@ def density_cmd(argv: list[str]) -> int:
     if cmd == "toggle":                                   # the palette's "Switch between comfortable and compact"
         cmd = "compact" if kittymux_layout.resolve_density(sdir)[0] == "comfortable" else "comfortable"
     if cmd not in kittymux_layout.DENSITIES:
-        print(f"kittymux density: unknown density {argv[0]!r} (expected: comfortable, compact)", file=sys.stderr)
+        print(f"kirx density: unknown density {argv[0]!r} (expected: comfortable, compact)", file=sys.stderr)
         return 2
     try:
         val = kittymux_layout.set_density(cmd, sdir)
     except OSError as err:
-        print(f"kittymux density: could not save density ({err})", file=sys.stderr)
+        print(f"kirx density: could not save density ({err})", file=sys.stderr)
         return 1
     _, src = kittymux_layout.resolve_density(sdir)
     note = ""
@@ -3718,7 +3678,7 @@ def screenshot(argv: list[str]) -> int:
         if a in ("--tab", "--window"):
             scope = a[2:]
         elif a.startswith("-"):
-            print("usage: kittymux screenshot [--tab|--window] [FILE]", file=sys.stderr)
+            print("usage: kirx screenshot [--tab|--window] [FILE]", file=sys.stderr)
             return 2
         else:
             rest.append(a)
@@ -3731,7 +3691,7 @@ def screenshot(argv: list[str]) -> int:
     match = {"os": [], "tab": ["--match-tab", "state:focused"], "window": ["--match", "state:focused"]}[scope]
     rc, _ = _run(["kitten", "@", "--to", sock, "screenshot", *match, out], 15)
     if rc != 0 or not os.path.exists(out):
-        print("kittymux screenshot: kitty could not take it (needs kitty ≥ 0.49 and a visible window)", file=sys.stderr)
+        print("kirx screenshot: kitty could not take it (needs kitty ≥ 0.49 and a visible window)", file=sys.stderr)
         return 1
     os.chmod(out, 0o600)
     print(out)
@@ -3856,7 +3816,7 @@ def opencode_plugin_path() -> str:
 
 
 def opencode_hooks(argv: list[str]) -> int:
-    """`kittymux hooks --opencode --install|--remove`: OpenCode reports its own state (a plugin beside your others in
+    """`kirx hooks --opencode --install|--remove`: OpenCode reports its own state (a plugin beside your others in
     ~/.config/opencode/plugins). Only kittymux's own file is written or removed."""
     path = opencode_plugin_path()
     ours = False
@@ -3867,19 +3827,19 @@ def opencode_hooks(argv: list[str]) -> int:
         pass
     if "--remove" in argv:
         if not os.path.exists(path):
-            print(f"{OK} no kittymux OpenCode plugin at {path} — nothing to remove")
+            print(f"{OK} no kirX OpenCode plugin at {path} — nothing to remove")
             return 0
         if not ours:
-            print(f"{BAD} {path} is not kittymux's — not touching it", file=sys.stderr)
+            print(f"{BAD} {path} is not kirX's — not touching it", file=sys.stderr)
             return 1
         os.remove(path)
         print(f"{OK} removed {path}")
         return 0
     if "--install" not in argv:
-        print(f"kittymux hooks --opencode --install   writes {path}: OpenCode reports working / waiting (with its question) / done")
+        print(f"kirx hooks --opencode --install   writes {path}: OpenCode reports working / waiting (with its question) / done")
         return 0
     if os.path.exists(path) and not ours:
-        print(f"{BAD} {path} exists and is not kittymux's — not overwriting it", file=sys.stderr)
+        print(f"{BAD} {path} exists and is not kirX's — not overwriting it", file=sys.stderr)
         return 1
     with open(os.path.join(HOME_DIR, "integrations", "opencode", OPENCODE_PLUGIN), encoding="utf-8") as f:
         text = f.read().replace("@KITTYMUX_HOME@", HOME_DIR)
@@ -3907,9 +3867,9 @@ def hooks(argv: list[str]) -> int:
     if "--install" not in argv and "--remove" not in argv:
         snippet, _ = merge_hooks({}, agent, status=not codex, ask=ask)
         flags = " --codex" if codex else " --ask" if ask else ""
-        print(f"Add to {path} (or run: kittymux hooks{flags} --install):\n")
+        print(f"Add to {path} (or run: kirx hooks{flags} --install):\n")
         print(json.dumps(snippet, indent=2))
-        print(f"\nRemove again any time with: kittymux hooks{' --codex' if codex else ''} --remove "
+        print(f"\nRemove again any time with: kirx hooks{' --codex' if codex else ''} --remove "
               f"(backs up first, touches only {'mux-ask' if codex else 'mux-status and mux-ask'} entries)")
         return 0
     try:
@@ -3920,7 +3880,7 @@ def hooks(argv: list[str]) -> int:
     if "--remove" in argv:
         pruned, gone = remove_hooks(current, ("mux-ask",) if codex else ("mux-status", "mux-ask"))
         if not gone:
-            print(f"{OK} no kittymux hooks in {path} — nothing to remove")
+            print(f"{OK} no kirx hooks in {path} — nothing to remove")
             return 0
         _write_settings(path, pruned)
         print(f"{OK} removed {', '.join(gone)} from {path} (other hooks untouched)")
@@ -4053,16 +4013,16 @@ def uninstall(argv: list[str]) -> int:
     font_dir = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "fonts")
     bin_dir = os.environ.get("XDG_BIN_HOME") or os.path.expanduser("~/.local/bin")
     plan = plan_uninstall(CFG, HOME_DIR, font_dir, bin_dir)
-    print(c("1", "kittymux uninstall") + ("" if yes else c("2", "  (dry run — nothing is changed)")))
+    print(c("1", "kirx uninstall") + ("" if yes else c("2", "  (dry run — nothing is changed)")))
     for ln in plan["conf_lines"]:
         print(f"  kitty.conf  - {ln}")
     for path in plan["links"] + plan["files"] + ([plan["font"]] if plan["font"] else []):
         print(f"  remove      {path}")
-    print(f"  Claude Code hooks: `kittymux hooks --remove`" + ("" if yes else " (would run)"))
+    print(f"  Claude Code hooks: `kirx hooks --remove`" + ("" if yes else " (would run)"))
     if purge:
         print(f"  state dir   {STATE}")
     if not (plan["conf_lines"] or plan["links"] or plan["files"] or plan["font"]):
-        print(f"  {OK} nothing of kittymux is installed in {CFG}")
+        print(f"  {OK} nothing of kirX is installed in {CFG}")
     if not yes:
         print("\nrerun with --yes to do it" + (" (and --purge also deletes the state dir)" if not purge else ""))
         return 0
@@ -4084,7 +4044,7 @@ def uninstall(argv: list[str]) -> int:
 def pane_controls_cmd(argv: list[str]) -> int:
     """Optional native dock; keyboard equivalents never give the dock focus."""
     import kittymux_panecontrols as controls
-    usage = ("usage: kittymux pane-controls [show|hide|toggle|split-right|split-down|zoom|move-to-tab|close] [--window ID]\n"
+    usage = ("usage: kirx pane-controls [show|hide|toggle|split-right|split-down|zoom|move-to-tab|close] [--window ID]\n"
              "Inside Kitty: acts on your own pane. Outside: set KITTYMUX_TARGET=unix:/owned/socket and --window ID.\n"
              "Requires running Kitty >= 0.50. The dock keeps typing in your pane; use these commands for keyboard actions.\n"
              "Close uses the existing busy-agent guard; repeat close to confirm. Zoom selects the parent pane.")
@@ -4131,7 +4091,7 @@ def pane_controls_cmd(argv: list[str]) -> int:
 def workflow_cmd(argv: list[str]) -> int:
     """Internal shared entry point for nav/newtab/scratch and session shell shims."""
     if not argv or argv == ["--help"]:
-        print("usage: kittymux workflow nav|newtab|scratch|find-session|save-session|session-names|session-current|session-active|session-cycle|session-last [ARGS]")
+        print("usage: kirx workflow nav|newtab|scratch|find-session|save-session|session-names|session-current|session-active|session-cycle|session-last [ARGS]")
         return 0 if argv else 2
     sock = _target_socket()
     if not sock:
@@ -4140,7 +4100,7 @@ def workflow_cmd(argv: list[str]) -> int:
     try:
         return kittymux_workflows.run(argv, sock, _run, _ls(sock), kittymux_layout.state_dir())
     except (OSError, ValueError, TypeError, KeyError) as e:
-        print("kittymux workflow: source context unavailable or invalid; no other kitty was selected", file=sys.stderr)
+        print("kirx workflow: source context unavailable or invalid; no other kitty was selected", file=sys.stderr)
         if not sys.stderr.isatty():
             kittymux_diag.log_failure(kittymux_layout.state_dir(), "workflow " + argv[0], f"{type(e).__name__}: {e}")
         return 1
@@ -4151,13 +4111,13 @@ def main(argv: list[str]) -> int:
     try:
         return _dispatch(argv)
     except kittymux_cliargs.UsageError as e:
-        print(f"kittymux {argv[0] if argv else ''}: {e}", file=sys.stderr)
+        print(f"kirx {argv[0] if argv else ''}: {e}", file=sys.stderr)
         return 2
 
 
 def skill_cmd(argv: list[str]) -> int:
-    """`kittymux skill [--print|--install|--remove]` — install the kittymux agent skill for Claude Code, Codex, and OpenCode."""
-    usage = "usage: kittymux skill [--print | --install | --remove]"
+    """`kirx skill [--print|--install|--remove]` — install the kirX agent skill for Claude Code, Codex, and OpenCode."""
+    usage = "usage: kirx skill [--print | --install | --remove]"
     if argv in (["-h"], ["--help"], ["help"]):
         print(usage)
         return 0
@@ -4169,24 +4129,24 @@ def skill_cmd(argv: list[str]) -> int:
         for p in written:
             print(f"{OK} installed {p}")
         for p in skipped:
-            print(f"{WARN} skipped {p} (not kittymux-managed)", file=sys.stderr)
+            print(f"{WARN} skipped {p} (not kirX-managed)", file=sys.stderr)
         return 1 if skipped and not written else 0
     if argv == ["--remove"]:
         removed, skipped = kittymux_skill.remove()
         for p in removed:
             print(f"{OK} removed {p}")
         for p in skipped:
-            print(f"{WARN} left {p} alone (not kittymux-managed)", file=sys.stderr)
+            print(f"{WARN} left {p} alone (not kirX-managed)", file=sys.stderr)
         if not removed and not skipped:
-            print("kittymux skill is not installed")
+            print("kirx skill is not installed")
         return 1 if skipped and not removed else 0
     print(usage, file=sys.stderr)
     return 2
 
 
 def target_cmd(argv: list[str]) -> int:
-    """`kittymux target QUERY` — the one pane that name belongs to. Exit 3 names every match and changes nothing."""
-    usage = "usage: kittymux target QUERY"
+    """`kirx target QUERY` — the one pane that name belongs to. Exit 3 names every match and changes nothing."""
+    usage = "usage: kirx target QUERY"
     if argv in (["-h"], ["--help"], ["help"]) or not argv:
         print(usage)
         return 0 if argv else 2
@@ -4214,8 +4174,8 @@ def target_cmd(argv: list[str]) -> int:
 
 
 def tabs_cmd(argv: list[str]) -> int:
-    """`kittymux tabs [--json]` — print live tabs across running kitties from `$KITTYMUX_STATE/tabs.json`."""
-    usage = "usage: kittymux tabs [--json]"
+    """`kirx tabs [--json]` — print live tabs across running kitties from `$KITTYMUX_STATE/tabs.json`."""
+    usage = "usage: kirx tabs [--json]"
     if argv in (["-h"], ["--help"], ["help"]):
         print(usage)
         return 0
@@ -4270,7 +4230,7 @@ def rex_cmd(argv: list[str]) -> int:
             elif argv[i] == "--json":
                 i += 1
             else:
-                print("usage: kittymux rex status [-S SERVER] [--json]", file=sys.stderr)
+                print("usage: kirx rex status [-S SERVER] [--json]", file=sys.stderr)
                 return 2
         st = kittymux_rexclient.local_status(server)
         if want_json:
@@ -4291,7 +4251,7 @@ def rex_cmd(argv: list[str]) -> int:
         skills = "--skills" in argv[1:]
         unknown = [a for a in argv[1:] if a not in ("--start", "--install-service", "--linger", "--skills")]
         if unknown:
-            print("usage: kittymux rex setup [--start] [--install-service] [--linger] [--skills]", file=sys.stderr)
+            print("usage: kirx rex setup [--start] [--install-service] [--linger] [--skills]", file=sys.stderr)
             return 2
         rc, lines = kittymux_rexclient.run_setup(start=start, install_service=inst, enable_linger=linger, setup_skills=skills)
         for ln in lines:
@@ -4302,7 +4262,7 @@ def rex_cmd(argv: list[str]) -> int:
         sdir = kittymux_layout.state_dir()
         arg = argv[1] if len(argv) > 1 else "status"
         if len(argv) > 2 or arg not in ("on", "off", "toggle", "status"):
-            print("usage: kittymux rex mode [on|off|toggle|status]", file=sys.stderr)
+            print("usage: kirx rex mode [on|off|toggle|status]", file=sys.stderr)
             return 2
         cur, cur_where, cur_what = kittymux_switches.resolve("rex-persist", sdir)
         if arg == "status":
@@ -4315,7 +4275,7 @@ def rex_cmd(argv: list[str]) -> int:
         try:
             kittymux_switches.set_switch(sdir, "rex-persist", want)
         except OSError as err:
-            print(f"kittymux rex mode: cannot save the setting in {sdir}: {err}", file=sys.stderr)
+            print(f"kirx rex mode: cannot save the setting in {sdir}: {err}", file=sys.stderr)
             return 1
         now, where, what = kittymux_switches.resolve("rex-persist", sdir)
         st = kittymux_rexclient.local_status()
@@ -4335,7 +4295,7 @@ def rex_cmd(argv: list[str]) -> int:
             elif argv[i] == "--json":
                 want_json = True; i += 1
             else:
-                print("usage: kittymux rex restore [--all] [-S SERVER] [--json]", file=sys.stderr)
+                print("usage: kirx rex restore [--all] [-S SERVER] [--json]", file=sys.stderr)
                 return 2
         sock = _own_kitty_socket()
         if not sock:
@@ -4343,12 +4303,12 @@ def rex_cmd(argv: list[str]) -> int:
         try:
             res = kittymux_rexclient.restore_workspaces(sock, os.path.realpath(__file__), server, all_sessions=all_sessions)
         except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
-            print(f"kittymux rex restore: {err}", file=sys.stderr)
+            print(f"kirx rex restore: {err}", file=sys.stderr)
             return 1
         if want_json:
             print(json.dumps(res))
         elif res.get("skipped"):
-            print(f"kittymux rex restore: {res['skipped']}", file=sys.stderr)
+            print(f"kirx rex restore: {res['skipped']}", file=sys.stderr)
         elif res["sessions"] == 0:
             print("no live Rex sessions to restore")
         else:
@@ -4357,18 +4317,18 @@ def rex_cmd(argv: list[str]) -> int:
 
     if sub == "detach":
         if len(argv) > 1:
-            print("usage: kittymux rex detach", file=sys.stderr)
+            print("usage: kirx rex detach", file=sys.stderr)
             return 2
         sock = _own_kitty_socket()
         if not sock:
             return _no_socket("rex detach")
         ctx = _rex_pane_ctx(sock)
         if not ctx["block_id"]:
-            print("kittymux rex detach: current pane is not attached to a Rex block", file=sys.stderr)
+            print("kirx rex detach: current pane is not attached to a Rex block", file=sys.stderr)
             return 2
         pane = os.environ.get("KITTY_WINDOW_ID", "")
         if not pane.isdecimal() or _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{pane}"], 4)[0] != 0:
-            print("kittymux rex detach: could not close this Kitty pane", file=sys.stderr)
+            print("kirx rex detach: could not close this Kitty pane", file=sys.stderr)
             return 1
         print(f"detached {ctx['block_id']} (still running on rex-server)")
         return 0
@@ -4393,13 +4353,13 @@ def rex_cmd(argv: list[str]) -> int:
             elif tok in ("--tab", "--vsplit", "--hsplit", "--split"):
                 where = "vsplit" if tok == "--split" else tok[2:]; i += 1
             elif tok.startswith("-"):
-                print("usage: kittymux rex run [--tab|--vsplit|--hsplit] [--label NAME] [--cwd DIR] [--session ID] [-S SERVER] -- CMD [ARGS...]", file=sys.stderr)
+                print("usage: kirx rex run [--tab|--vsplit|--hsplit] [--label NAME] [--cwd DIR] [--session ID] [-S SERVER] -- CMD [ARGS...]", file=sys.stderr)
                 return 2
             else:
                 cmd_argv = argv[i:]
                 break
         if not cmd_argv:
-            print("usage: kittymux rex run [--tab|--vsplit|--hsplit] [--label NAME] [--cwd DIR] [--session ID] [-S SERVER] -- CMD [ARGS...]", file=sys.stderr)
+            print("usage: kirx rex run [--tab|--vsplit|--hsplit] [--label NAME] [--cwd DIR] [--session ID] [-S SERVER] -- CMD [ARGS...]", file=sys.stderr)
             return 2
         sock = _own_kitty_socket()
         if not sock:
@@ -4422,7 +4382,7 @@ def rex_cmd(argv: list[str]) -> int:
                             ctrl, create=True, label=label, cwd=use_cwd, command=cmd_argv, theme=theme, interactive=True)
                         res = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view, agent=agent)
                         if res["failed"]:
-                            print(f"kittymux rex run: {len(res['failed'])} pane launch(es) failed", file=sys.stderr)
+                            print(f"kirx rex run: {len(res['failed'])} pane launch(es) failed", file=sys.stderr)
                             return 1
                         print(res["opened"][0] if res["opened"] else sid)
                         return 0
@@ -4450,7 +4410,7 @@ def rex_cmd(argv: list[str]) -> int:
             print(kid)
             return 0
         except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
-            print(f"kittymux rex run: {err}", file=sys.stderr)
+            print(f"kirx rex run: {err}", file=sys.stderr)
             return 1
 
     if sub == "workspace":
@@ -4466,12 +4426,12 @@ def rex_cmd(argv: list[str]) -> int:
             elif argv[i] == "--json":
                 want_json = True; i += 1
             elif argv[i].startswith("-"):
-                print("usage: kittymux rex workspace [SESSION] [--new] [--label NAME] [-S SERVER] [--json]", file=sys.stderr)
+                print("usage: kirx rex workspace [SESSION] [--new] [--label NAME] [-S SERVER] [--json]", file=sys.stderr)
                 return 2
             else:
                 pos.append(argv[i]); i += 1
         if len(pos) > 1:
-            print("usage: kittymux rex workspace [SESSION] [--new] [--label NAME] [-S SERVER] [--json]", file=sys.stderr)
+            print("usage: kirx rex workspace [SESSION] [--new] [--label NAME] [-S SERVER] [--json]", file=sys.stderr)
             return 2
         sock = _own_kitty_socket()
         if not sock:
@@ -4486,7 +4446,7 @@ def rex_cmd(argv: list[str]) -> int:
                 ctrl.ws.close(graceful=True)
             res = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)
         except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
-            print(f"kittymux rex workspace: {err}", file=sys.stderr)
+            print(f"kirx rex workspace: {err}", file=sys.stderr)
             return 1
         if want_json:
             print(json.dumps(res))
@@ -4521,7 +4481,7 @@ def rex_cmd(argv: list[str]) -> int:
             elif tok == "--rename-session":
                 rename_session = True; i += 1
             elif tok.startswith("-"):
-                print(f"kittymux rex {sub}: unknown flag {tok}", file=sys.stderr)
+                print(f"kirx rex {sub}: unknown flag {tok}", file=sys.stderr)
                 return 2
             else:
                 pos.append(tok); i += 1
@@ -4540,14 +4500,14 @@ def rex_cmd(argv: list[str]) -> int:
                         view = ctrl.call("session.attach", {"session_id": rsid})["view"]
                         opened = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)
                         if opened["failed"]:
-                            print(f"kittymux rex undo-close: {len(opened['failed'])} pane launch(es) failed", file=sys.stderr)
+                            print(f"kirx rex undo-close: {len(opened['failed'])} pane launch(es) failed", file=sys.stderr)
                             return 1
                     print(f"reopened {res.get('block_id') or res.get('window_id') or rsid}")
                     return 0
                 if not sid:
                     sessions_list = ctrl.call("session.list", {}).get("sessions") or []
                     if not sessions_list:
-                        print(f"kittymux rex {sub}: no Rex session found (start one with `kirx rex workspace --new`)", file=sys.stderr)
+                        print(f"kirx rex {sub}: no Rex session found (start one with `kirx rex workspace --new`)", file=sys.stderr)
                         return 1
                     sid = sessions_list[0]["session_id"]
                 if sub == "new-tab":
@@ -4580,7 +4540,7 @@ def rex_cmd(argv: list[str]) -> int:
                     return 0
                 if sub == "close":
                     if not bid:
-                        print("kittymux rex close: not in a Rex-attached pane (pass --block BLOCK_ID)", file=sys.stderr)
+                        print("kirx rex close: not in a Rex-attached pane (pass --block BLOCK_ID)", file=sys.stderr)
                         return 2
                     kittymux_rexclient.close_block(ctrl, sid, bid, undoable=undoable)
                     keep_alive_for_undo = undoable
@@ -4598,7 +4558,7 @@ def rex_cmd(argv: list[str]) -> int:
                 if sub == "rename":
                     new_label = " ".join(pos).strip() or label
                     if not new_label:
-                        print("usage: kittymux rex rename LABEL [--rename-session] [-S SERVER]", file=sys.stderr)
+                        print("usage: kirx rex rename LABEL [--rename-session] [-S SERVER]", file=sys.stderr)
                         return 2
                     if rename_session or not wid:
                         kittymux_rexclient.rename_session(ctrl, sid, new_label)
@@ -4610,7 +4570,7 @@ def rex_cmd(argv: list[str]) -> int:
                     return 0
                 if sub == "zoom":
                     if not bid:
-                        print("kittymux rex zoom: not in a Rex-attached pane (pass --block BLOCK_ID)", file=sys.stderr)
+                        print("kirx rex zoom: not in a Rex-attached pane (pass --block BLOCK_ID)", file=sys.stderr)
                         return 2
                     zres = kittymux_rexclient.zoom_block(ctrl, sid, bid)
                     if sock and os.environ.get("KITTY_WINDOW_ID", "").isdecimal():
@@ -4622,7 +4582,7 @@ def rex_cmd(argv: list[str]) -> int:
                     cur = kittymux_themes.current_name(kittymux_layout.state_dir())
                     th = kittymux_themes.find_theme(cur) if cur else None
                     if th is None:
-                        print("kittymux rex sync-theme: no active kittymux theme set", file=sys.stderr)
+                        print("kirx rex sync-theme: no active kirX theme set", file=sys.stderr)
                         return 1
                     n = kittymux_rexclient.sync_theme_to_session(kittymux_rexattach.Endpoint.parse(srv), sid, th.colors, th.polarity)
                     print(f"synced {th.name} to {n} Rex block(s)")
@@ -4631,7 +4591,7 @@ def rex_cmd(argv: list[str]) -> int:
                 # Non-graceful close keeps the client ID + undo history alive on rex-server for 60s (see Reconnecting spec).
                 ctrl.ws.close(graceful=not keep_alive_for_undo)
         except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
-            print(f"kittymux rex {sub}: {err}", file=sys.stderr)
+            print(f"kirx rex {sub}: {err}", file=sys.stderr)
             return 1
 
     if argv and argv[0] == "forward":
@@ -4651,14 +4611,14 @@ def rex_cmd(argv: list[str]) -> int:
         if sub == "ls":
             want_json = "--json" in rest[1:]
             if [a for a in rest[1:] if a != "--json"]:
-                print("usage: kittymux rex forward ls [-S SERVER] [--json]", file=sys.stderr)
+                print("usage: kirx rex forward ls [-S SERVER] [--json]", file=sys.stderr)
                 return 2
             client = kittymux_rex.Client.discover()
             ep_str = server or (client.endpoint if client and client.endpoint else kittymux_rexattach.default_socket())
             try:
                 fws = kittymux_remote.discover_forwards(kittymux_rexattach.Endpoint.parse(ep_str))
             except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
-                print(f"kittymux rex forward ls: {err}", file=sys.stderr)
+                print(f"kirx rex forward ls: {err}", file=sys.stderr)
                 return 1
             if want_json:
                 print(json.dumps({"forwards": [
@@ -4682,16 +4642,16 @@ def rex_cmd(argv: list[str]) -> int:
                     specs.append(rest[j])
                     j += 1
             if len(specs) != 1:
-                print("usage: kittymux rex forward new PORT|LOCAL:REMOTE|R:REMOTE:LOCAL [-S SERVER] [--session NAME]", file=sys.stderr)
+                print("usage: kirx rex forward new PORT|LOCAL:REMOTE|R:REMOTE:LOCAL [-S SERVER] [--session NAME]", file=sys.stderr)
                 return 2
             parsed = kittymux_remote.parse_forward_spec(specs[0])
             if parsed is None:
-                print(f"kittymux rex forward new: invalid port spec {specs[0]!r}", file=sys.stderr)
+                print(f"kirx rex forward new: invalid port spec {specs[0]!r}", file=sys.stderr)
                 return 2
             client = kittymux_rex.Client.discover()
             rex_bin = client.binary if client else shutil.which("rex")
             if not rex_bin:
-                print("kittymux rex forward new: rex binary not found on PATH", file=sys.stderr)
+                print("kirx rex forward new: rex binary not found on PATH", file=sys.stderr)
                 return 1
             cmd = [rex_bin, "--autostart=false"]
             if server:
@@ -4702,7 +4662,7 @@ def rex_cmd(argv: list[str]) -> int:
             flag = "-R" if parsed.flavor == "listen" else "-L"
             cmd += [flag, f"{parsed.local_host}:{parsed.local_port}:{parsed.remote_host}:{parsed.remote_port}"]
             return 0 if subprocess.run(cmd, check=False).returncode == 0 else 1
-        print("usage: kittymux rex forward [ls [--json] | new SPEC [--session NAME]] [-S SERVER]", file=sys.stderr)
+        print("usage: kirx rex forward [ls [--json] | new SPEC [--session NAME]] [-S SERVER]", file=sys.stderr)
         return 2
 
     if argv and argv[0] == "drop":
@@ -4716,7 +4676,7 @@ def rex_cmd(argv: list[str]) -> int:
                 rest.append(argv[i])
                 i += 1
         if len(rest) < 2:
-            print("usage: kittymux rex drop SESSION_OR_BLOCK FILE [FILE…] [-S SERVER]", file=sys.stderr)
+            print("usage: kirx rex drop SESSION_OR_BLOCK FILE [FILE…] [-S SERVER]", file=sys.stderr)
             return 2
         target, files = rest[0], rest[1:]
         client = kittymux_rex.Client.discover()
@@ -4724,7 +4684,7 @@ def rex_cmd(argv: list[str]) -> int:
         try:
             names = kittymux_remote.upload_files(kittymux_rexattach.Endpoint.parse(ep_str), target, files)
         except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
-            print(f"kittymux rex drop: {err}", file=sys.stderr)
+            print(f"kirx rex drop: {err}", file=sys.stderr)
             return 1
         print(f"uploaded {len(names)} file(s): {', '.join(names)}")
         return 0
@@ -4734,14 +4694,14 @@ def rex_cmd(argv: list[str]) -> int:
         try:
             kittymux_rexattach.attach(args.endpoint, args.target)
         except (OSError, kittymux_rexattach.ProtocolError) as err:
-            print(f"kittymux rex attach: {err}", file=sys.stderr)
+            print(f"kirx rex attach: {err}", file=sys.stderr)
             return 1
         return 0
 
     sock = _own_kitty_socket()
     pane = os.environ.get("KITTY_WINDOW_ID", "")
     if not sock or not pane.isascii() or not pane.isdecimal():
-        print("kittymux rex open: run it from a Kitty pane with allow_remote_control socket-only "
+        print("kirx rex open: run it from a Kitty pane with allow_remote_control socket-only "
               "and listen_on unix:${XDG_RUNTIME_DIR}/mykitty", file=sys.stderr)
         return 1
     scope = ["--type=window", "--location=vsplit"] if args.split else ["--type=tab", "--tab-title=Rex"]
@@ -4763,7 +4723,7 @@ def rex_cmd(argv: list[str]) -> int:
                           "--", sys.executable,
                           os.path.realpath(__file__), "rex", "attach", "-S", args.server, "--", attach_target], 6)
     if rc:
-        print("kittymux rex open: could not launch in the current kitty pane", file=sys.stderr)
+        print("kirx rex open: could not launch in the current kitty pane", file=sys.stderr)
     elif window_id:
         print(window_id.strip())
     return rc
@@ -4868,7 +4828,8 @@ def _dispatch(argv: list[str]) -> int:
     if cmd == "screenshot":
         return screenshot(argv[1:])
     if cmd in ("version", "--version", "-V"):
-        print(f"kittymux {VERSION}")
+        name = "kittymux" if os.path.basename(sys.argv[0]) == "kittymux" else "kirX"
+        print(f"{name} {VERSION}")
         return 0
     print(__doc__)
     return 0 if cmd in ("help", "-h", "--help") else 2

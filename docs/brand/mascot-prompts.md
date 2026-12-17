@@ -1,4 +1,4 @@
-# kittymux mascot — directions and prompts
+# kirX mascot — directions and prompts
 
 Claude Code cannot generate images, so these are ready to paste into an image model (best: **GPT Image 2**;
 also Nano Banana Pro, Nano Banana 2, Seedance 5.0 Pro). Generate **each prompt once, as its own 1:1 image**
@@ -6,13 +6,13 @@ also Nano Banana Pro, Nano Banana 2, Seedance 5.0 Pro). Generate **each prompt o
 `ip-as-logo` skill (simplest possible cute IP, recognisable at 32×32, three semantic colours: two for the character, one background).
 
 ## The product, in one paragraph (what the mascot must stand for)
-kittymux turns the kitty terminal into a calm workspace for running many AI coding agents at once: a sidebar
+kirX turns the kitty terminal into a calm workspace for running many AI coding agents at once: a sidebar
 that shows which agent is working, which needs you, which is out of quota, and which has finished; one
 notification per event; one key to jump to the agent that is asking. Audience: developers living in the terminal.
 Feeling: friendly, attentive, quietly competent — a companion that watches the herd so you don't have to.
 
 ## Three directions
-- **A · Kitten** — the "kitty" in kittymux; the friendly host — big round head, two blunt ears, face split into two colours (two panes).
+- **A · Kitten** — the kitty terminal; the friendly host — big round head, two blunt ears, face split into two colours (two panes).
 - **B · Owl chick** — attention: it notices when you are needed — round body, one broad rounded brow, two big eyes.
 - **C · Baby octopus** — many agents at once, one calm head — round head with three short blunt arm stubs.
 
@@ -109,7 +109,7 @@ Picked from the six candidates (kept locally in `assets/brand/candidates/`, git-
 1. Save it as `assets/brand/mascot.png` (square; keep the native size).
 2. `python3 tools/build-brand.py` — writes the 512/256/128/64/32 px versions, a 32 px readability check and a black-silhouette check.
 3. `python3 tools/build-notify-icons.py` — every agent's notification icon gets a small round mascot badge, and
-   `assets/notify/kittymux.png` becomes the icon for kittymux's own notifications.
-4. Where the mascot then goes: README header (use the 256 px), the deck/panel empty state, `kittymux demo` banner,
+   `assets/notify/kittymux.png` becomes the icon for kirX notifications.
+4. Where the mascot then goes: README header (use the 256 px), the deck/panel empty state, `kirx demo` banner,
    GitHub social preview (1280×640: mascot on its background colour + the wordmark you set in your own type),
    the AUR/Arch package icon, and — traced to a single-colour silhouette — one glyph in the icon font for the bar header.

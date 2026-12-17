@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Theme picker card (`kittymux theme` / palette "Change theme") and live theme switching in a real kitty (socket-only, private state/socket):
-# opens the Theme Picker card from the palette, filters to Light with tab, selects Rex Light, verifies kitty's live background changed to
+# opens the Theme Picker card from the palette, filters to Light with tab, selects kirX Light, verifies kitty's live background changed to
 # #f6f8fa and persisted in $STATE/theme.conf, resets cleanly, and verifies no other kitty was touched.
 # Control: SMOKE_THEMES_CONTROL=1 skips selecting a theme and MUST FAIL. Needs Xvfb, xdotool, kitty >= 0.49, python3; else SKIP.
 set -u
@@ -38,19 +38,19 @@ for _ in $(seq 40); do screen | grep -q "search tabs" && break; sleep 0.25; done
 X type --delay 60 "change theme"; sleep 0.5; K Return
 for _ in $(seq 40); do screen | grep -q "filter themes" && break; sleep 0.25; done
 screen | grep -q "filter themes" || fail "Change theme did not open the Theme Picker card"
-screen | grep -q "Rex Dark" || fail "Theme Picker did not list Rex Dark"
+screen | grep -q "kirX Dark" || fail "Theme Picker did not list kirX Dark"
 echo "  ok   palette 'Change theme' opens the Theme Picker card"
 
-# 2. Filter to Rex Light and apply it (unless control)
+# 2. Filter to kirX Light and apply it (unless control)
 if [ "${SMOKE_THEMES_CONTROL:-0}" != "1" ]; then
-  X type --delay 60 "rex light"; sleep 0.5; K Return
+  X type --delay 60 "kirx light"; sleep 0.5; K Return
 else
   K Escape
 fi
 for _ in $(seq 30); do [ "$(bg_color)" = "#f6f8fa" ] && break; sleep 0.25; done
-[ "$(bg_color)" = "#f6f8fa" ] || fail "live kitty background did not switch to Rex Light #f6f8fa (got $(bg_color))"
+[ "$(bg_color)" = "#f6f8fa" ] || fail "live kitty background did not switch to kirX Light #f6f8fa (got $(bg_color))"
 [ -f "$STATE/theme.conf" ] && grep -q "background #f6f8fa" "$STATE/theme.conf" || fail "theme.conf was not persisted in state dir"
-echo "  ok   selecting Rex Light applied #f6f8fa live and persisted theme.conf"
+echo "  ok   selecting kirX Light applied #f6f8fa live and persisted theme.conf"
 
 # 3. Reset restores kitty.conf background #111111
 KITTYMUX_STATE=$STATE XDG_RUNTIME_DIR=$RUN KITTYMUX_SOCKET_DIRS=$RUN "$HOME_DIR/bin/kittymux" theme reset >/dev/null || fail "kittymux theme reset failed"

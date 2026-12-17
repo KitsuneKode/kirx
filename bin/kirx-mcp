@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the local KirX MCP server over stdio."""
+"""Run the local kirX MCP server over stdio."""
 from pathlib import Path
 import sys
 

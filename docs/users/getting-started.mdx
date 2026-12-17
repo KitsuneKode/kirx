@@ -3,6 +3,8 @@ title: Getting started
 description: Try kirX in an isolated window, install it, run the health check and spend your first five minutes with the bar, the deck, agents and split panes.
 ---
 
+Start with **`kirx palette`** (`ctrl+alt+shift+space`). Search for an agent, tab, session or action. Choose **Settings** to manage switches.
+
 The fastest way to see what kirX does is the demo. It opens its own kitty window with its own configuration and state, a sample session and a few fake agents in different states. Your real configuration is never read or changed, and closing the window removes it.
 
 <Callout type="info" title="Before you start">
@@ -43,7 +45,7 @@ The installer checks its dependencies, backs up `kitty.conf` and adds a few `inc
 ### Check the install
 
 ```sh
-kittymux doctor
+kirx doctor
 ```
 `doctor` lists anything that is off and says how to fix it: a missing dependency, a remote control socket that is too open, a shortcut that clashes with your window manager, or a kitty that was updated while it kept running.
 
@@ -54,9 +56,9 @@ kittymux doctor
 ### Add agent hooks
 
 ```sh
-kittymux hooks --install
+kirx hooks --install
 ```
-This merges Claude Code's status hooks into `~/.claude/settings.json`, after making a backup. The hooks let an agent say "tool finished, still working" and "session ended", which keeps a quiet screen from being mistaken for "finished". Other agents work from the screen alone. `kittymux hooks --remove` takes exactly those entries back out.
+This merges Claude Code's status hooks into `~/.claude/settings.json`, after making a backup. The hooks let an agent say "tool finished, still working" and "session ended", which keeps a quiet screen from being mistaken for "finished". Other agents work from the screen alone. `kirx hooks --remove` takes exactly those entries back out.
 
 </Step>
 
@@ -72,7 +74,7 @@ Do these in a normal kitty window after installing.
 4. **Jump to the one that needs you.** Press `ctrl+alt+y`. Repeat to go to the next one, longest-waiting first.
 5. **Look without leaving.** Right-click a tab for its peek card, press `ctrl+alt+shift+q` for a quick look at the agent that has waited longest, or press `ctrl+alt+b` for the deck. See [Peek, deck and panel](/docs/users/peek-deck-and-panel).
 6. **Split, then join.** Press `ctrl+alt+enter` to split a pane below. Press `ctrl+alt+shift+j` in another tab to move all of its panes into the tab you pick. See [Tabs and panes](/docs/users/tabs-and-panes).
-7. **Save the workspace.** Press `ctrl+alt+shift+s`. After a crash, `kittymux sessions restore last` brings it back, and each agent asks before resuming its conversation. See [Sessions and restore](/docs/users/sessions-and-restore).
+7. **Save the workspace.** Press `ctrl+alt+shift+s`. After a crash, `kirx sessions restore last` brings it back, and each agent asks before resuming its conversation. See [Sessions and restore](/docs/users/sessions-and-restore).
 
 ## More to try in the demo
 
@@ -87,7 +89,7 @@ Do these in a normal kitty window after installing.
 | any        | Right-click a tab                            | A peek card with the tab's state, panes and the tail of its screen. |
 
 <Callout type="warn" title="Run commands inside the demo">
-  `kittymux screenshot`, `kittymux dim` and similar commands act on the kitty they are started
+  `kirx screenshot`, `kirx dim` and similar commands act on the kitty they are started
   from. Start them from a shell pane inside the demo, or they will act on your real window.
 </Callout>
 

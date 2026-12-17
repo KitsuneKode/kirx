@@ -1,11 +1,11 @@
 # Trying the new features
 
-Two ways, depending on whether you want to touch your real sessions.
+Run `kirx palette` in a kirX window, or try the palette with `ctrl+alt+shift+space` inside the isolated demo.
 
-## 1. The demo — safe, everything works (kitty 0.49.2)
+## 1. The isolated demo
 
 ```sh
-kittymux demo          # an isolated window: its own config and state, your kitty.conf is never touched
+kirx demo          # an isolated window: its own config and state, your kitty.conf is never touched
 ```
 
 It opens ten tabs. What to do in each:
@@ -37,40 +37,40 @@ The bar itself:
 From a shell pane **inside the demo** (so the commands target the demo, not your real kitty):
 
 ```sh
-kittymux screenshot            # → ~/Pictures/kittymux-<time>.png (mode 0600)
-kittymux dim on                # split focus: the panes you are not in step back; needs shader-slang. `dim off` to undo
-kittymux layout pick           # fzf list of bar layouts
-kittymux doctor                # install check, incl. window-manager key conflicts
-kittymux explain               # why each agent pane is in its state, and every recent decision (incl. notifications held back, and why)
+kirx screenshot            # → ~/Pictures/kittymux-<time>.png (mode 0600)
+kirx dim on                # split focus: the panes you are not in step back; needs shader-slang. `dim off` to undo
+kirx layout pick           # fzf list of bar layouts
+kirx doctor                # install check, incl. window-manager key conflicts
+kirx explain               # why each agent pane is in its state, and every recent decision (incl. notifications held back, and why)
 ```
 
 Close the window and the demo is gone.
 
 ## 2. Your real kitties
 
-Your running kitties keep the binary they started with. If kitty was updated while they ran (`kittymux doctor` says so), they still *are* 0.49.1 — and kittymux deliberately does not enable 0.49.2-only options there.
+Your running kitties keep the binary they started with. For example, after an update from 0.49.1 to 0.49.2, a running 0.49.1 process cannot use the newer options until you restart it.
 
 | Feature | In a running (old-binary) kitty | After you restart it |
 |---|---|---|
 | No false "finished" notifications, answered-permission fix | works (the scanner reloaded) | works |
 | `ctrl+alt+e`, `ctrl+alt+1..9`, scroll keys, keymap overlay | works (keys are re-read on reload) | works |
 | Bar resize catching up with the pointer, two-tone divider, header fix | works (modules reload) | works |
-| `kittymux` on your PATH | works | works |
-| Clickable `file:line`, `kittymux dim`, `kittymux screenshot` | **off** (needs the 0.49.2 process) | works |
+| `kirx` on your PATH | works | works |
+| Clickable `file:line`, `kirx dim`, `kirx screenshot` | **off** (needs the 0.49.2 process) | works |
 | Native tab-insertion drag + drop marker | **off** | works |
 
-To restart safely: save sessions (`ctrl+alt+shift+s`), quit that kitty, start it again. Then `kittymux doctor` should have no "was updated while it was running" warning.
+To restart safely: save sessions (`ctrl+alt+shift+s`), quit that kitty, start it again. Then `kirx doctor` should have no "was updated while it was running" warning.
 
-One thing only you can do: `kittymux hooks --install` adds `PostToolUse`/`SessionEnd` to `~/.claude/settings.json` (backup first). It makes Claude itself report "tool finished, still working" and "session ended", which is what stops a quiet screen being mistaken for "finished". `kittymux doctor` tells you when it is missing.
+One thing only you can do: `kirx hooks --install` adds `PostToolUse`/`SessionEnd` to `~/.claude/settings.json` (backup first). It makes Claude itself report "tool finished, still working" and "session ended", which is what stops a quiet screen being mistaken for "finished". `kirx doctor` tells you when it is missing.
 
 ## Sessions that resume agents
 
-1. In a kitty with a Claude/Codex/… tab running: `kittymux sessions list` — each agent window with `exact session` / `latest in dir` / `new session` and the command it would come back as.
-2. `kittymux sessions check` — each installed agent CLI's `--help` probed for the resume flags.
-3. `kittymux sessions save mytest` (or `ctrl+alt+shift+s`), close that kitty, then `kittymux sessions restore mytest`: the agents should reopen **in their conversations** (Claude shows the previous transcript).
-4. `kittymux sessions new demo --template agent --agent claude --cwd ~/some/project` then `kittymux sessions restore demo`: a ready project session.
-5. After a crash or reboot: `kittymux sessions restore last` (kittymux autosaves).
+1. In a kitty with a Claude/Codex/… tab running: `kirx sessions list` — each agent window with `exact session` / `latest in dir` / `new session` and the command it would come back as.
+2. `kirx sessions check` — each installed agent CLI's `--help` probed for the resume flags.
+3. `kirx sessions save mytest` (or `ctrl+alt+shift+s`), close that kitty, then `kirx sessions restore mytest`: the agents should reopen **in their conversations** (Claude shows the previous transcript).
+4. `kirx sessions new demo --template agent --agent claude --cwd ~/some/project` then `kirx sessions restore demo`: a ready project session.
+5. After a crash or reboot: `kirx sessions restore last` (kirX autosaves).
 
 ## If something does not work
 
-`kittymux doctor` first. Then, for the bar: `KITTYMUX_DEBUG=1` writes drag errors to `~/.local/state/kittymux/barsize-debug.log`. A missing key is almost always the window manager: `kittymux doctor` lists chords Hyprland binds that kittymux also uses.
+`kirx doctor` first. Then, for the bar: `KITTYMUX_DEBUG=1` writes drag errors to `~/.local/state/kittymux/barsize-debug.log`. A missing key is almost always the window manager: `kirx doctor` lists chords Hyprland binds that kirX also uses.

@@ -3,7 +3,7 @@ import { gitConfig } from './shared'
 export const SITE_NAME = 'kirX'
 /** The former name, still kept as the `kittymux` CLI alias: search engines and people who knew it should find the same thing. */
 export const FORMER_NAME = 'kittymux'
-export const KEYWORDS = ['kitty terminal multiplexer', 'tmux alternative for Linux', 'Rex terminal Linux', 'AI coding agents terminal', 'zellij alternative', 'Claude Code terminal', 'kitty sidebar']
+export const KEYWORDS = ['kitty terminal multiplexer', 'tmux alternative for Linux', 'terminal persistence', 'AI coding agents terminal', 'zellij alternative', 'Claude Code terminal', 'kitty sidebar']
 export const REPO_URL = `https://github.com/${gitConfig.user}/${gitConfig.repo}`
 /** Social preview, 1200x630 (scripts/og.mjs draws it from the site's own screenshots). */
 export const OG_IMAGE = { path: '/og.png', width: 1200, height: 630, alt: 'kirX, formerly kittymux: a pink and cream kitten beside the name and the line the agent-aware terminal workspace for Linux, over a kirX sidebar and command palette.' }
@@ -63,7 +63,7 @@ export function softwareLd(base: string = siteUrl()) {
     '@type': 'SoftwareApplication',
     name: SITE_NAME,
     alternateName: FORMER_NAME,
-    description: 'An agent-aware terminal workspace for Linux, built on kitty: a sidebar that shows which AI coding agent is working, waiting or done, a command palette, Rex-style panes, named sessions with restore, usage cards and notifications. A tmux and zellij alternative for the terminal in front of you.',
+    description: 'An agent-aware terminal workspace for Linux, built on kitty: a sidebar that shows which AI coding agent is working, waiting or done, a command palette, panes, named sessions with restore, usage cards and notifications. A tmux and zellij alternative for the terminal in front of you.',
     applicationCategory: 'DeveloperApplication',
     applicationSubCategory: 'Terminal multiplexer',
     operatingSystem: 'Linux',
@@ -71,7 +71,7 @@ export function softwareLd(base: string = siteUrl()) {
     softwareRequirements: 'kitty 0.48 or newer, python3, jq, fzf, git',
     downloadUrl: REPO_URL,
     installUrl: REPO_URL + '#install-in-30-seconds',
-    featureList: ['Agent-aware sidebar with working, needs-you, limited and done states', 'Command palette', 'Rex-style panes with headers and split focus', 'Sessions with generated names, save and restore', 'Usage and Settings cards', 'Desktop notifications and an inbox that never move focus'],
+    featureList: ['Agent-aware sidebar with working, needs-you, limited and done states', 'Command palette', 'panes with headers and split focus', 'Sessions with generated names, save and restore', 'Usage and Settings cards', 'Desktop notifications and an inbox that never move focus'],
     author: { '@type': 'Person', name: 'KitsuneKode', url: 'https://github.com/KitsuneKode' },
     license: 'https://opensource.org/license/mit',
     isAccessibleForFree: true,

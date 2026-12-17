@@ -369,12 +369,14 @@ def extra_groups() -> list[tuple[str, list[tuple[str, str]]]]:
         ("FILE REFERENCES", [
             ("ctrl+shift+click", "src/app.py:42 → open in $EDITOR at that line (kitty ≥ 0.49.2)"),
         ]),
-        ("COMMANDS  (kittymux …)", [
+        ("COMMANDS  (kirx …)", [
+            ("palette", "start here: search tabs, agents, sessions, actions and Settings"),
+            ("settings", "list switches, their values and where each value comes from"),
             ("doctor", "check the install and your window manager's key conflicts"),
             ("inbox [ack|jump|clear|watch]", "questions, permissions, usage limits and finished runs — jump to the one that needs you"),
             ("sessions save|restore|new|list", "save/restore sessions WITH agent conversations (--resume), new ones from templates; autosaves too"),
             ("spawn claude,codex [--vsplit]", "start agents straight into a new tab / split in the current directory (keys: ctrl+alt+shift+o, then c x d u o a g)"),
-            ("pick [--menu rofi]", "ONE searchable list: needs you (longest-waiting first), agents, closed conversations, new agent — bind it in your WM"),
+            ("pick [--menu rofi]", "agent launcher: needs you (longest-waiting first), agents, closed conversations, new agent — bind it in your WM"),
             ("fanout \"PROMPT\" claude,codex", "ONE task to several agents, each in its own worktree + branch + tab; then `fanout compare NAME`"),
             ("changes", "what the agent in this window changed since its run started (7 files +142 −30)"),
             ("reopen", "bring back the conversation you closed last (asks before resuming)"),

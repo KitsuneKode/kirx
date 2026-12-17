@@ -2,18 +2,17 @@
 pkgname=kittymux-git
 pkgver=0
 pkgrel=1
-pkgdesc="Agent-aware workspace layer for kitty: vertical tabs, sidebar deck, live agent status, worktree-per-agent"
+pkgdesc="kirX agent workspace for kitty with a command palette, sidebar and live agent status"
 arch=('any')
 url="https://github.com/KitsuneKode/kirx"
 license=('MIT')
 depends=('kitty' 'jq' 'fzf' 'git' 'python' 'fontconfig')
-optdepends=('rofi: the global launcher — `kittymux pick --menu rofi` bound in your window manager'
+optdepends=('rofi: the global launcher — `kirx pick --menu rofi` bound in your window manager'
             'fzf: the launcher inside kitty (ctrl+alt+v)'
             'libnotify: desktop notification when an agent starts waiting'
             'github-cli: PR numbers in the sidebar deck'
             'iproute2: listening ports in the sidebar deck'
-            'ttf-nerd-fonts-symbols-mono: branch/folder glyphs'
-            'quickshell: the GPU sidebar (kittymux client)')
+            'ttf-nerd-fonts-symbols-mono: branch/folder glyphs')
 makedepends=('git')
 provides=('kittymux')
 conflicts=('kittymux')
@@ -34,10 +33,12 @@ check() {
 package() {
   cd "kirx-git"
   install -dm755 "$pkgdir/usr/share/kittymux"
-  cp -a bin lib python assets tools client install.sh kittymux.conf kittymux-keys.conf.tpl \
+  cp -a bin lib python assets tools install.sh kittymux.conf kittymux-keys.conf.tpl \
         kittymux-leader.conf.tpl open-actions.conf.tpl addons docs README.md SECURITY.md "$pkgdir/usr/share/kittymux/"
   find "$pkgdir/usr/share/kittymux" -name __pycache__ -type d -prune -exec rm -rf {} +
   install -dm755 "$pkgdir/usr/bin"
   ln -sf /usr/share/kittymux/bin/kittymux "$pkgdir/usr/bin/kittymux"
+  ln -sf /usr/share/kittymux/bin/kirx "$pkgdir/usr/bin/kirx"
+  ln -sf /usr/share/kittymux/bin/kirx-mcp "$pkgdir/usr/bin/kirx-mcp"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

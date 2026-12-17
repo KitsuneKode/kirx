@@ -16,7 +16,7 @@ import { THEME_PROPS } from '@/lib/theme-props';
 import { faqLd, pageHead, softwareLd } from '@/lib/seo';
 
 const TITLE = 'kirX: the agent-aware kitty terminal multiplexer';
-const DESCRIPTION = 'kirX (formerly kittymux) turns kitty into a tmux alternative for Linux built for AI coding agents: a sidebar that knows who needs you, Rex-style panes.';
+const DESCRIPTION = 'kirX turns kitty into a Linux workspace for AI coding agents. See who needs you in the sidebar and use the command palette to switch tabs or start an agent.';
 
 export const Route = createFileRoute('/')({
   head: () => pageHead({ title: TITLE, description: DESCRIPTION, path: '/', ldJson: [softwareLd(), faqLd(FAQ)] }),

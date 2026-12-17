@@ -65,9 +65,9 @@ export function Bento() {
           </Frame>
         </Tile>
 
-        {/* Rex panes — always framed in dark terminal chrome so the high-contrast pane numbers read razor-sharp in both themes */}
+        {/* Numbered panes — always framed in dark terminal chrome so the high-contrast pane numbers read razor-sharp in both themes */}
         <Tile
-          title="Panes, the Rex way"
+          title="Focus and number panes"
           text="Rounded highlight on the focused pane, draggable pane title bars, split focus dimming, and instant numbers on ctrl+alt+e to jump or swap by digit."
           className="lg:col-span-7"
         >

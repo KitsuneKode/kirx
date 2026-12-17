@@ -3,25 +3,25 @@
 promotions:
   - agentPath: README.md
     publishedPath: docs/users/what-you-can-do.mdx
-    lastReviewed: "2026-12-01"
+    lastReviewed: "2026-12-17"
   - agentPath: docs/try-it.md
     publishedPath: docs/users/getting-started.mdx
-    lastReviewed: "2026-10-03"
+    lastReviewed: "2026-12-17"
   - agentPath: docs/compatibility.md
     publishedPath: docs/users/platforms.mdx
-    lastReviewed: "2026-10-03"
+    lastReviewed: "2026-12-17"
   - agentPath: docs/launcher.md
     publishedPath: docs/users/launch-and-find-agents.mdx
-    lastReviewed: "2026-10-03"
+    lastReviewed: "2026-12-17"
   - agentPath: docs/sessions.md
     publishedPath: docs/users/sessions-and-restore.mdx
-    lastReviewed: "2026-10-03"
+    lastReviewed: "2026-12-17"
   - agentPath: docs/inbox.md
     publishedPath: docs/users/notifications-and-inbox.mdx
-    lastReviewed: "2026-11-05"
+    lastReviewed: "2026-12-17"
   - agentPath: docs/notifications.md
     publishedPath: docs/users/notifications-and-inbox.mdx
-    lastReviewed: "2026-11-05"
+    lastReviewed: "2026-12-17"
   - agentPath: SECURITY.md
     publishedPath: docs/users/privacy-and-security.mdx
     lastReviewed: "2026-10-03"
