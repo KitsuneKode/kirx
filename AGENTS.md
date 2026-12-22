@@ -1,4 +1,6 @@
-# kittymux
+# kirX (formerly kittymux)
+
+The product, repository and main command are `kirx`. This checkout, the Python modules, the state paths and the compatibility command keep the name `kittymux`.
 
 Kitty-as-multiplexer config pack: tabs, panes, session restore, an agent-aware tab bar, a sidebar and a docked panel, and overlays for keys, usage and
 folders. It is a config layer for kitty, not a daemon. tmux stays for remote work.
@@ -49,8 +51,8 @@ When a page and the code disagree, the code and this file win; fix the page.
 1. **Isolate.** `git worktree add .worktrees/<name> -b <name> main`; never edit `main` in place (live kitties load it).
 2. **Test first where a test can see the bug**, and give a rig a control that must fail (it proves the rig can see).
 3. **Look at anything visual**: render it, read the PNG, light and dark, narrow.
-4. **Merge** to `main` with a fast-forward, then **reload live kitties only** (`kittymux upgrade`); record `kitty @ ls` window counts before and after. Never restart a live kitty.
-5. **Open the PR for review, and ask CodeRabbit.** It reads `.coderabbit.yaml` and this file, but a public repository with fewer than 10 stars gets no automatic review: comment `@coderabbitai review` on the PR (`gh pr comment N --body '@coderabbitai review'`). Answer or fix each finding before the merge; a finding you disagree with gets a one-line reply saying why. CI has to be green as well: they check different things, and merge only after the check list for the PR's LAST commit is green.
+4. **Open the PR for review, and ask CodeRabbit.** It reads `.coderabbit.yaml` and this file, but a public repository with fewer than 10 stars gets no automatic review: comment `@coderabbitai review` on the PR (`gh pr comment N --body '@coderabbitai review'`). Answer or fix each finding before the merge; a finding you disagree with gets a one-line reply saying why. CI has to be green as well: they check different things, and merge only after the check list for the PR's LAST commit is green.
+5. **Merge** to `main` with a fast-forward, only once step 4 is done, then **reload live kitties only** (`kittymux upgrade`); record `kitty @ ls` window counts before and after. Never restart a live kitty.
 6. **Pushing `main` deploys the docs site**: the Vercel project `kittymux` builds `site/` on every push (previews on other branches are private). Do not push what you would not publish. Nothing else is deployed by a push.
 7. **Say what you did not verify.** A mocked response or an Xvfb run is not a live-provider or a compositor check, and the docs must not claim it.
 
@@ -71,7 +73,7 @@ When a page and the code disagree, the code and this file win; fix the page.
 - Recommend `allow_remote_control socket-only` + `listen_on unix:${XDG_RUNTIME_DIR}/mykitty` everywhere (README, install hint, doctor, error messages); every smoke rig runs under `socket-only` — never write a rig or doc that needs `yes`. Printed output that may be pasted (`sessions list/history --json`) goes through `kittymux_journal.redact_argv`.
 - **A test must never touch another kitty on the machine.** The author is usually typing in a live kitty while tests run, and `kitty @ launch` follows focus: a rig once spawned fake agents (and, via a different PATH, the REAL `claude`) into the live kitty, which also polluted the real journal. Rigs: set `KITTYMUX_SOCKET_DIRS=$RUN` for their own kitty and end with a tripwire that compares every OTHER kitty's window count (see `smoke_spawn.sh`). Code: a command started inside a kitty acts on THAT kitty (`_own_kitty_socket`), never on 'the focused one'; focus-guessing is only for launchers started outside every kitty.
 - Never restart the user's live kitties. Work in an isolated worktree INSIDE the repo — `git worktree add .worktrees/<name> -b <name> main`
-  (`.worktrees/` is git-ignored, and editors/agents scoped to this folder can see it) — test with the smoke rigs, merge to `main`, then apply
+  (`.worktrees/` is git-ignored, and editors/agents scoped to this folder can see it) — test with the smoke rigs, open the PR and get it green, merge to `main`, then apply
   to live by reload only (`kittymux upgrade`); record `kitty @ ls` window counts before/after. `main` is what live kitties load, so never
   leave it half-edited.
 - Icons come from real brand marks: `assets/icons/*.svg` → `tools/build-icons.py` (append-only codepoints; fits non-square
