@@ -22,7 +22,6 @@ FOOT_H = 40
 RADIUS = 14         # the rows' radius and the inset around them, so the corners nest
 METER_W, METER_H = 96, 4
 T_FIELD = 15
-VEIL = 0.55         # how much of the pane's own colour lies over its text while the card is up
 
 
 class Card(NamedTuple):
@@ -36,22 +35,24 @@ class Card(NamedTuple):
     scroll: int
 
 
-def surface(p: th.Palette) -> int:
-    return th.blend(p.fg, p.bg, 0.065) if th.luminance(p.bg) < 0.4 else 0xFFFFFF
-
-
 def scale_for(cell_h: int) -> float:
     """Device px per drawn px, in eighths, so the card's text sits with the terminal's (the sidebar follows the font too)."""
     return max(1.0, round(cell_h * 0.0478 * 8) / 8)
 
 
-def veil_png(p: th.Palette) -> bytes:
-    """One pixel of the pane's colour; kitty stretches it over the pane."""
-    s = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
-    cr = cairo.Context(s)
-    cr.set_source_rgba(*dp.rgb(p.bg, VEIL))
-    cr.paint()
-    return B._png(s)
+def _rows_room(pane_h: float) -> float:
+    """The most px the list may take in a pane `pane_h` drawn px high."""
+    return max(ROW_H, pane_h - max(MARGIN, round(pane_h / 7)) - MARGIN - HEAD_H - FOOT_H)
+
+
+def list_room(pane_h: float) -> int:
+    """How many rows fit without scrolling, beside one group label."""
+    return int((_rows_room(pane_h) - LABEL_H) // ROW_H)
+
+
+def mono_columns(pane_w: float) -> int:
+    """How many characters of a monospaced line a row holds."""
+    return int((min(WIDTH, pane_w - 2 * MARGIN) - 2 * (B.PAD + B.STEP)) / (B.T_TITLE * 0.62))
 
 
 def _heights(flat) -> list:
@@ -127,8 +128,7 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     heights = _heights(flat)
     width = min(WIDTH, pane_w / s - 2 * MARGIN)
     top = max(MARGIN, round(pane_h / s / 7))
-    room = max(ROW_H, pane_h / s - top - MARGIN - HEAD_H - FOOT_H)
-    body = min(sum(heights) or ROW_H, room)
+    body = min(sum(heights) or ROW_H, _rows_room(pane_h / s))
     pos = next((n for n, (k, v) in enumerate(flat) if k == "item" and v == index), 0)
     first = max(0, min(scroll, max(0, len(flat) - 1)))
     if pos < first:
@@ -144,7 +144,7 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
     cr = cairo.Context(surf)
     pt = dp.Painter(cr, s, pal, resources)
-    base = surface(pal)
+    base = th.raised(pal)
     pt.fill_rrect(0, 0, width, height, RADIUS, base)
     left, right, cy = B.PAD + B.STEP, width - B.PAD - B.STEP, HEAD_H / 2
     B._search_icon(pt, left + 7, cy, pal.muted)

@@ -5,7 +5,7 @@ Sources, in the order the list shows them:
   Inbox       the other unread events (finished runs, limits)                                      → jump to the agent
   Tabs        every tab of this kitty with its state and folder                                    → focus the tab
   Agents      conversations you closed (reopen) and a new agent per installed CLI (spawn)         → `kittymux act`
-  Actions     a short fixed list (join, quiet popups, the panel, …)                                → `kittymux act`
+  Actions     a short fixed list; some open a page of the palette (Activity, Usage, Settings, Keys)  → `kittymux act`
 
 Every item carries ONE `action` dict. The kitten hands it to `kittymux act`, which re-validates it (`validate_action`): the palette only ever asks
 for things on a whitelist, with ids and names shaped like ids and names. Text from tabs, agents and events is untrusted and is cleaned before it
@@ -13,56 +13,71 @@ is drawn. Nothing here talks to kitty or reads a file."""
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import NamedTuple
 
 import kittymux_agents
 import kittymux_place
 import kittymux_rex as R
+import kittymux_theme as T
 import kittymux_ui as U
-import kittymux_usageview as V
 
-GROUPS = ("Needs you", "Inbox", "Tabs", "Floating", "Sessions", "Agents", "Actions")
+GROUPS = ("Needs you", "Inbox", "Tabs", "Floating", "Sessions", "Closed", "New agent", "Actions")
 TITLE_MAX = 160
-NEW_VISIBLE = 4                   # new-agent rows shown before you type (in a tab); the rest wait for a query
+NEW_VISIBLE = 3                   # new-agent rows shown before you type (in a tab); the rest wait for a query
 
 # Fixed actions: id -> (title, hint, kittymux argv). `act` runs exactly these argvs and nothing else.
 ACTIONS = {
-    "join": ("Join this tab into another", "ctrl+alt+shift+j", ["join"]),
-    "peek": ("Quick look at the agent that has waited longest", "ctrl+alt+shift+q", ["peek", "--waiting"]),
-    "panel": ("Show or hide the docked panel", "ctrl+alt+shift+b", ["panel", "toggle"]),
-    "pane-controls": ("Show or hide this pane's controls (Kitty 0.50+)", "", ["pane-controls", "toggle"]),
-    "mute": ("Quiet popups and bells for an hour (the inbox keeps everything)", "", ["notify", "mute", "1h"]),
-    "unmute": ("Bring popups and bells back", "", ["notify", "unmute"]),
-    "save": ("Save this session with its agent conversations", "", ["sessions", "save"]),
-    "newsession": ("New session", "", ["sessions", "start"]),
+    "activity": ("Activity", "ctrl+alt+g", ["modal", "activity"]),
+    "goto": ("Go to folder", "", ["modal", "goto"]),
+    "usage": ("Usage", "ctrl+alt+u", ["modal", "usage"]),
+    "themes": ("Themes", "", ["modal", "themes"]),
     "settings": ("Settings", "", ["modal", "settings"]),
-    "activity": ("View activity", "", ["modal", "activity"]),     # every agent in every kitty, by priority or by session
-    "back": ("Go back to the pane you were in", "ctrl+alt+shift+comma", ["focus", "back"]),
-    "forward": ("Go forward again", "ctrl+alt+shift+period", ["focus", "forward"]),
-    "reopenpane": ("Reopen the pane you closed last", "ctrl+alt+shift+backspace", ["focus", "reopen"]),
-    "float": ("Float this pane (again: back in its tab)", "ctrl+alt+shift+equal", ["float", "toggle"]),
+    "keys": ("Keys", "ctrl+alt+slash", ["modal", "keys"]),
+    "join": ("Join this tab into another", "ctrl+alt+shift+j", ["join"]),
+    "mute": ("Mute notifications for an hour", "", ["notify", "mute", "1h"]),
+    "unmute": ("Unmute notifications", "", ["notify", "unmute"]),
+    "save": ("Save this session", "", ["sessions", "save"]),
+    "newsession": ("New session", "", ["sessions", "start"]),
+    "back": ("Back to the last pane", "ctrl+alt+shift+comma", ["focus", "back"]),
+    "forward": ("Forward again", "ctrl+alt+shift+period", ["focus", "forward"]),
+    "reopenpane": ("Reopen the last closed pane", "ctrl+alt+shift+backspace", ["focus", "reopen"]),
+    "float": ("Float this pane, or put it back", "ctrl+alt+shift+equal", ["float", "toggle"]),
     "newfloat": ("New floating pane", "", ["float", "new"]),
-    "minfloats": ("Minimize floating panes, or bring them back", "ctrl+alt+shift+minus", ["float", "minimize"]),
+    "minfloats": ("Hide or show floating panes", "ctrl+alt+shift+minus", ["float", "minimize"]),
     "quickterm": ("Quick terminal", "", ["quick"]),
-    "themes": ("Change theme", "", ["modal", "themes"]),
-    "goto": ("Go to Directory", "", ["modal", "goto"]),
+    "headers": ("Pane headers: always, with several panes, or never", "", ["headers", "cycle"]),
+    "trail": ("Cursor trail on or off", "", ["settings", "toggle", "trail"]),
     "forwards": ("Port forwards (Rex)", "", ["modal", "forwards"]),
-    "rex-workspace": ("Open persistent Rex workspace", "", ["rex", "workspace"]),
+    "rex-workspace": ("Open a persistent workspace (Rex)", "", ["rex", "workspace"]),
     "rex-new-tab": ("New persistent tab (Rex)", "", ["rex", "new-tab"]),
-    "rex-split": ("New side pane (Rex)", "", ["rex", "split"]),
-    "rex-undo-close": ("Undo closed Rex pane", "", ["rex", "undo-close"]),
-    "rex-restore": ("Restore persistent Rex workspaces", "", ["rex", "restore"]),
-    "rex-detach": ("Detach Rex pane (keep running)", "", ["rex", "detach"]),
-    "rex-persist": ("Persistent Rex mode on or off", "", ["rex", "mode", "toggle"]),
-    "rex-autoreattach": ("Auto-reattach Rex on start on or off", "", ["settings", "toggle", "rex-autoreattach"]),
-    "trail": ("Turn the cursor trail on or off", "", ["settings", "toggle", "trail"]),
-    "headers": ("Pane headers: always, with several panes, or hidden", "", ["headers", "cycle"]),
+    "rex-split": ("New persistent pane (Rex)", "", ["rex", "split"]),
+    "rex-undo-close": ("Undo a closed pane (Rex)", "", ["rex", "undo-close"]),
+    "rex-restore": ("Restore workspaces (Rex)", "", ["rex", "restore"]),
+    "rex-detach": ("Detach this pane, keep it running (Rex)", "", ["rex", "detach"]),
+    "rex-persist": ("Persistent mode on or off (Rex)", "", ["rex", "mode", "toggle"]),
+    "rex-autoreattach": ("Reattach on start on or off (Rex)", "", ["settings", "toggle", "rex-autoreattach"]),
 }
+ALWAYS = 6                        # the first actions are listed at once; the rest wait for a query
+
+
+def page_of(action: dict) -> str:
+    """The palette page an action opens, or ""."""
+    if action.get("op") == "usage":
+        return "usage"
+    argv = ACTIONS[action["id"]][2] if action.get("op") == "run" and action.get("id") in ACTIONS else ()
+    return argv[1] if argv and argv[0] == "modal" else ""
+
 
 _ID = re.compile(r"[0-9a-fA-F-]{1,64}")
 _KEY = re.compile(r"[a-z][a-z0-9-]{0,23}:[A-Za-z0-9][A-Za-z0-9._-]{0,127}")        # a journal key: agent:session-id or agent:w<pid>.<window>
 _AGENT = re.compile(r"[a-z][a-z0-9-]{0,23}")
 _WHERE = ("tab", "vsplit", "hsplit")
+
+
+def wide(text: str) -> int:
+    """How many cells `text` takes in a monospaced font."""
+    return sum(0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
 
 
 def _text(value, limit: int = TITLE_MAX) -> str:
@@ -102,17 +117,19 @@ def from_rows(rows) -> list:
         agent = _text(r.get("agent"), 24).lower()
         if kind == "event":
             urgent = r.get("tone") == "urgent"
-            out.append(_item("Needs you" if urgent else "Inbox", body, "", ("!", "warm") if urgent else ("✓", "calm"), agent, "", dict(a)))
-        elif kind == "closed":
-            out.append(_item("Agents", body, "", ("↺", "muted"), agent, "reopen", dict(a)))
-        elif kind == "new":
-            it = _item("Agents", body, "", ("+", "accent"), agent, "", dict(a))
-            seen_new = sum(1 for x in out if x["action"].get("op") == "spawn" and x["action"].get("where") == "tab")
-            # by default each of the first few agents once, in a tab; the others and the split variants appear when you type for them
-            it["extra"] = a.get("where") != "tab" or seen_new >= NEW_VISIBLE
+            it = _item("Needs you" if urgent else "Inbox", body, "", ("!", "warm") if urgent else ("✓", "calm"), agent, "", dict(a))
+            it["extra"] = not urgent                     # what finished has its own page
             out.append(it)
-        elif kind == "utility" and a.get("op") == "usage":
-            out.append(_item("Actions", "Open the usage overlay", "", ("◔", "muted"), "", "", dict(a)))
+        elif kind == "closed":
+            out.append(_item("Closed", body, "", ("↺", "muted"), agent, "reopen", dict(a)))
+        elif kind == "new":
+            where = {"vsplit": ", split right", "hsplit": ", split below"}.get(a.get("where"), "")
+            used = re.search(r"(\d+)% used", body)
+            it = _item("New agent", kittymux_agents.product_label(agent) + where, f"{used[1]}% used" if used and int(used[1]) >= 80 else "", ("+", "accent"), agent, "", dict(a))
+            it["words"] = f"new {agent}"
+            # by default each of the first few agents once, in a tab; the others and the split variants appear when you type for them
+            it["extra"] = a.get("where") != "tab" or sum(1 for x in out if x["action"].get("op") == "spawn" and not x["extra"]) >= NEW_VISIBLE
+            out.append(it)
     return out
 
 
@@ -124,16 +141,14 @@ def from_sessions(sessions) -> list:
     out = []
     for s in sessions if isinstance(sessions, list) else []:
         name = _text(s.get("name") if isinstance(s, dict) else "", 64)
-        if not name and isinstance(s, dict) and s.get("current"):
-            out.append(_item("Sessions", "This workspace", "current · no session name", ("●", "accent"), "", "", None))
-            continue
         if not name or not _SESSION.fullmatch(name):
             continue
         n = s.get("tabs") if isinstance(s.get("tabs"), int) and not isinstance(s.get("tabs"), bool) else 0
         current = bool(s.get("current"))
         out.append(_item("Sessions", name, "current" if current else "", ("●" if current else "○", "accent" if current else "muted"),
                          "", f"{n} tabs" if n > 1 else "", {"op": "session", "name": name}))
-    out.append(_item("Sessions", "New session", "", ("+", "accent"), "", "", {"op": "run", "id": "newsession"}))
+    new = _item("Sessions" if out else "Actions", "New session", "", ("+", "accent"), "", "", {"op": "run", "id": "newsession"})
+    out.append(dict(new, extra=not out))             # a group of its own only when there are sessions to list
     return out
 
 
@@ -213,8 +228,14 @@ def from_floats(floats) -> list:
 
 
 def actions() -> list:
-    return [_item("Actions", title, "", ("▸", "muted"), "", hint, {"op": "run", "id": key}) for key, (title, hint, _argv) in ACTIONS.items()
-            if key != "newsession"]                  # New session sits with the sessions
+    out = []
+    for n, (key, (title, hint, _argv)) in enumerate(ACTIONS.items()):
+        if key == "newsession":                          # it sits with the sessions
+            continue
+        it = _item("Actions", title, "", ("▸", "muted"), "", hint, {"op": "run", "id": key})
+        it["extra"], it["sub"] = n >= ALWAYS, bool(page_of(it["action"]))
+        out.append(it)
+    return out
 
 
 def build(tabs, rows, sessions=None, rex_hosts=(), floats=None) -> list:
@@ -258,7 +279,7 @@ def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: fl
 
 # ── matching ──────────────────────────────────────────────────────────────────
 def _haystack(it: dict) -> str:
-    return " ".join((it["title"], it["detail"], it["agent"], it["group"], it.get("section", ""),
+    return " ".join((it["title"], it.get("words", ""), it["detail"], it["agent"], it["group"], it.get("section", ""),
                      "features" if it["action"] == {"op": "run", "id": "settings"} else "",
                      "" if it["action"].get("op") == "rex-session" else it["right"])).lower()
 
@@ -388,12 +409,8 @@ def list_lines(items: list, query: str, gap: bool = False) -> int:
 class PaletteView(NamedTuple):
     lines: list            # the list region, one Line per row, each exactly `cols` wide
     hits: list             # [(y, index into the filtered items)] for the item rows
-    preview: list          # up to PREVIEW_ROWS lines about the picked item
     scroll: int
     count: int
-
-
-PREVIEW_ROWS = 3
 
 
 DETAIL_MAX = 22                   # a folder after a tab's name: `t3-f159fd72-983b1ea757bb0654` reads `t3-f159fd72-…757bb0654`
@@ -443,43 +460,42 @@ def match_spans(text: str, query: str) -> list:
 
 
 def _mark(kit: U.Kit, it: dict, bg: int) -> list:
-    """An agent's own mark; a tab's state glyph; nothing for an action (Rex's palette rows are text)."""
+    """An agent's own mark in one ink; a tab's state when it asks for you or failed. An action is only its words."""
     glyph, tone = it["mark"]
-    if it["agent"] and it["agent"] in kittymux_agents.AGENTS and (it["group"] in ("Agents", "Needs you", "Inbox") or it.get("brand")):
-        return V.mark(it["agent"], kit, bg) + [U.S(" ", None, bg)]
-    if it["group"] == "Actions":
-        return []
-    return [U.S(glyph + " ", kit.ink(kit.tone(tone), bg), bg)]
+    agent = kittymux_agents.AGENTS.get(it["agent"])
+    if agent is not None and agent.glyph:
+        return [U.S(agent.glyph + "  ", kit.ink(kit.p.muted, bg), bg)]
+    if it["group"] in ("Tabs", "Sessions") and tone in ("warm", "hot"):
+        return [U.S(glyph + "  ", kit.ink(kit.tone(tone), bg), bg)]
+    return []
+
+
+METER = 10
 
 
 def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> list:
-    """One palette row as Rex draws it: the mark (if any), the title with the typed letters lit, its detail quietly after it,
-    the shortcut at the right edge. The picked row is filled with the accent and its text turns to the colour on the accent."""
+    """One row in text cells: the mark, the title (what you typed in full ink, the rest quiet), its detail, and at the right the
+    meter, the switch or the shortcut. The picked row is a lighter surface."""
     p = kit.p
-    bg = p.accent if selected else p.bar
-    ink = (lambda c, ratio=4.5: kit.ink(p.on_accent, bg, ratio)) if selected else (lambda c, ratio=4.5: kit.ink(c, bg, ratio))
-    lit = p.on_accent if selected else p.accent
+    bg = T.blend(p.text, p.bar, 0.14) if selected else p.bar
+    plain = it["action"] or it.get("mono") or it.get("meter") is not None
     left = [U.S("  ", None, bg)] + _mark(kit, it, bg)
     for piece, hit in match_spans(it["title"], query):
-        left.append(U.S(piece, kit.ink(lit, bg) if hit else ink(p.text), bg, bold=hit or selected))
+        left.append(U.S(piece, kit.ink(p.text if plain and (hit or not query) else p.muted, bg), bg, bold=hit))
     if it["detail"]:
-        left.append(U.S("  " + middle(it["detail"], DETAIL_MAX), ink(p.faint, 3.0), bg))
-    hint = "" if query and it.get("section") else it["right"]
-    tone = it.get("right_tone")
-    right = []
-    swatches = it.get("swatches")
-    if isinstance(swatches, (list, tuple)):
-        for h in swatches[:4]:
-            if isinstance(h, str) and len(h) == 7 and h.startswith("#"):
-                try:
-                    right.append(U.S("●", int(h[1:], 16), bg))
-                except ValueError:
-                    pass
-        if right:
-            right.append(U.S("  ", None, bg))
-    if hint:
-        right.append(U.S(chord_glyphs(hint) + "  ", ink(kit.tone(tone) if tone else p.muted), bg))
-    return V._row(kit, left, right, cols, bg)
+        left.append(U.S("  " + middle(it["detail"], DETAIL_MAX), kit.ink(p.faint, bg, 3.0), bg))
+    right = [U.S("●", int(h[1:], 16), bg) for h in list(it.get("swatches") or ())[:4] if isinstance(h, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", h)]
+    if it.get("meter") is not None:
+        n = max(0, min(METER, round(it["meter"] * METER / 100)))
+        tone = {"hot": p.alert, "warm": p.accent}.get(it.get("tone"), p.text)
+        right += [U.S("━" * n, tone, bg), U.S("━" * (METER - n) + " ", T.blend(p.text, bg, 0.2), bg)]
+    if it.get("toggle") is not None:
+        right.append(U.S("on" if it["toggle"] else "off", kit.ink(p.text if it["toggle"] else p.faint, bg, 3.0), bg))
+    elif it["right"] and not (query and it.get("section")):
+        right.append(U.S(chord_glyphs(it["right"]), kit.ink(p.faint, bg, 3.0), bg))
+    if it.get("sub"):
+        right.append(U.S(" ›", kit.ink(p.faint, bg, 3.0), bg))
+    return kit.spread(left, right + [U.S("  ", None, bg)], cols, bg)
 
 
 def rows_of(items: list, query: str, gap: bool = False) -> list:
@@ -531,22 +547,4 @@ def view(items: list, query: str, index: int, scroll: int, cols: int, rows: int,
             hits.append((y, v))
     while len(lines) < rows:
         lines.append(kit.blank(cols, p.bar))
-    preview = []
-    if shown:
-        it = shown[index]
-        words = it["title"].split()
-        cur, wrapped = "", []
-        for w in words:
-            cand = (cur + " " + w).strip()
-            if kit.cells(cand) <= cols - 4:
-                cur = cand
-            else:
-                wrapped.append(cur)
-                cur = w
-        if cur:
-            wrapped.append(cur)
-        for line in wrapped[:PREVIEW_ROWS]:
-            preview.append(kit.fit_line([U.S("  " + line, kit.ink(p.text, p.bar), p.bar)], cols, p.bar))
-    elif (query or "").strip():
-        preview = [kit.fit_line([U.S("  nothing matches “" + _text(query, 60) + "”", kit.ink(p.muted, p.bar), p.bar)], cols, p.bar)]
-    return PaletteView(lines, hits, preview, scroll, len(shown))
+    return PaletteView(lines, hits, scroll, len(shown))

@@ -1,19 +1,18 @@
-"""Rex's View Activity (pure): every agent in every kitty, as palette items, by priority (Needs you → Working → Done → Idle) or by session.
+"""The Activity page (pure): every agent in every kitty as palette items: what needs you, what is working, what finished, the rest.
 
-Input is what `kittymux activity --json` prints: the live agent windows across every kitty ({pid, w, agent, state, tab, cwd, session}) and the
-unread inbox events ({id, pid, w, severity, t}). An event says how long an agent has waited, and that a finished run is still unseen. Every item
-jumps to its agent (`{"op": "jump", pid, w}`, which `kittymux act` validates again) and marks its event read. Text from tabs is untrusted: it is
-cleaned (kittymux_palette._item) before it is drawn."""
+Input is what `kirx activity --json` prints: the live agent windows across every kitty ({pid, w, agent, state, tab, cwd, session}), and the
+inbox's unread events ({id, pid, w, severity, t, tab, agent, body}). An event says what an agent asks, how long it has waited, and that a
+finished run is still unseen; one whose pane is gone still has its row. Every item jumps to its agent (`{"op": "jump", pid, w}`, which
+`kirx act` validates again) and marks its event read. Text from tabs is untrusted: kittymux_palette._item cleans it."""
 from __future__ import annotations
 
+import kittymux_answer
 import kittymux_palette as P
 
-PRIORITY = (("Needs you", ("waiting", "limited", "error")), ("Working", ("working",)), ("Done", ("done",)), ("Idle", ("idle", "")))
-STATE_WORD = {"waiting": "waiting", "limited": "limited", "error": "error", "working": "working", "done": "done", "idle": "", "": ""}
+GROUPS = (("Needs you", ("waiting", "limited", "error")), ("Working", ("working",)), ("Finished", ("done",)), ("Idle", ("idle", "")))
+STATES = {s for _g, states in GROUPS for s in states}
 TONE = {"waiting": "warm", "limited": "warm", "error": "hot", "working": "work", "done": "calm"}
 GLYPH = {"waiting": "◆", "limited": "⊘", "error": "✕", "working": "◐", "done": "✓", "idle": "·", "": "·"}
-NO_SESSION = "No session"
-MODES = ("priority", "session")
 
 
 def _age(seconds: float) -> str:
@@ -25,15 +24,21 @@ def _num(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40
 
 
-def _rank(state: str) -> int:
-    return next((i for i, (_g, states) in enumerate(PRIORITY) if state in states), len(PRIORITY))
+def _item(rank: int, state: str, title: str, detail: str, agent: str, since, now: float, action: dict, ev) -> tuple:
+    it = P._item(GROUPS[rank][0], title, detail, (GLYPH[state], TONE.get(state, "muted")), agent, _age(now - since) if since else "", action)
+    if ev is not None:
+        it["event"] = ev
+        if rank == 0:
+            it["help"] = "Tab reads the whole request" if kittymux_answer.can_allow_deny(ev) else "Tab reads it"
+        it["help"] = it.get("help") or "Delete marks it as seen"
+    return rank, -(now - since) if since else 0.0, it["title"].lower(), it
 
 
-def items(windows, events, now: float, by: str = "priority") -> list:
-    """Palette items for the activity card, in the order it lists them."""
+def items(windows, events, now: float) -> list:
+    """Palette items in the order the page lists them: by group, the longest wait first."""
     unread: dict = {}
     for e in events if isinstance(events, list) else []:
-        if not isinstance(e, dict) or not str(e.get("pid", "")).isdigit() or not str(e.get("w", "")).isdigit():
+        if not isinstance(e, dict) or not str(e.get("pid", "")).isdigit() or not str(e.get("w", "")).isdigit() or e.get("status", "unread") != "unread":
             continue
         key = (str(e["pid"]), str(e["w"]))                    # the inbox keeps the window number as text
         if key not in unread or float(e.get("t", 0) or 0) < float(unread[key].get("t", 0) or 0):
@@ -42,37 +47,21 @@ def items(windows, events, now: float, by: str = "priority") -> list:
     for w in windows if isinstance(windows, list) else []:
         if not isinstance(w, dict) or not _num(w.get("pid")) or not _num(w.get("w")):
             continue
-        state = w.get("state") if w.get("state") in STATE_WORD else ""
-        ev = unread.get((str(w["pid"]), str(w["w"])))
+        state = w.get("state") if w.get("state") in STATES else ""
+        ev = unread.pop((str(w["pid"]), str(w["w"])), None)
         if ev is not None and state in ("idle", "") and ev.get("severity") != "needs-you":
             state = "done"                                    # finished while you were away, and not looked at yet
-        session = P._text(w.get("session"), 64)
-        word = STATE_WORD[state]
-        age = _age(now - float(ev.get("t") or now)) if ev is not None and state in ("waiting", "limited", "error", "done") else ""
+        rank = next(i for i, (_g, states) in enumerate(GROUPS) if state in states)
         action = {"op": "jump", "pid": w["pid"], "w": w["w"]}
         if ev is not None and isinstance(ev.get("id"), str):
             action["ack"] = ev["id"]
         folder = P._text(w.get("cwd"), 200).rstrip("/").rsplit("/", 1)[-1]
-        group = next(g for g, states in PRIORITY if state in states) if by != "session" else (session or NO_SESSION)
-        detail = " · ".join(x for x in (folder, session if by != "session" else "") if x)
-        it = P._item(group, w.get("tab") or w.get("agent") or "agent", detail, (GLYPH[state], TONE.get(state, "muted")), w.get("agent") or "",
-                     " ".join(x for x in (word, age) if x), action)
-        it["brand"] = True                                    # the agent's own mark, like Rex's program icon
-        it["right_tone"] = TONE.get(state, "")
-        rows.append((_rank(state), it))
-    if by == "session":
-        order = sorted({it["group"] for _r, it in rows}, key=lambda g: (g == NO_SESSION, g.lower()))
-        pos = {g: i for i, g in enumerate(order)}
-        rows.sort(key=lambda x: (pos[x[1]["group"]], x[0], x[1]["title"].lower()))
-    else:
-        rows.sort(key=lambda x: (x[0], x[1]["title"].lower()))
-    return [it for _r, it in rows]
-
-
-def summary(its: list) -> str:
-    """The card's quiet count line: '2 need you · 3 working' (only what is non-zero)."""
-    need = sum(1 for it in its if it["mark"][0] in ("◆", "⊘", "✕"))
-    work = sum(1 for it in its if it["mark"][0] == "◐")
-    done = sum(1 for it in its if it["mark"][0] == "✓")
-    bits = [f"{need} need you" if need else "", f"{work} working" if work else "", f"{done} done" if done else ""]
-    return " · ".join(b for b in bits if b) or ("no agents running" if not its else "all quiet")
+        said = ev.get("body") or "" if ev is not None and rank in (0, 2) else ""
+        rows.append(_item(rank, state, w.get("tab") or w.get("agent") or "agent", str(said).split("\n", 1)[0] or folder, w.get("agent") or "",
+                          float(ev.get("t") or 0) if ev is not None and state in ("waiting", "limited", "error", "done") else 0, now, action, ev))
+    for (pid, win), ev in unread.items():                     # its pane is gone, or its agent left: still something you have not seen
+        need = ev.get("severity") == "needs-you"
+        rows.append(_item(0 if need else 2, "waiting" if need else "done", ev.get("tab") or ev.get("title") or ev.get("agent") or "agent",
+                          str(ev.get("body") or "").split("\n", 1)[0], str(ev.get("agent") or ""), float(ev.get("t") or 0), now,
+                          {"op": "jump", "pid": int(pid), "w": win, "ack": str(ev.get("id") or "")}, ev))
+    return [row[3] for row in sorted(rows, key=lambda r: r[:3])]

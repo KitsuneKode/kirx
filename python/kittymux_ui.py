@@ -104,6 +104,13 @@ class Kit:
         """`color` nudged until it reads on `on` (text is held to 4.5:1 wherever it sits)."""
         return _ink(color, on, minimum)
 
+    def spread(self, left: list, right: list, width: int, bg: int) -> list:
+        """`left` at the left edge, `right` at the right one; the right side gives way first when they meet."""
+        lw, rw = line_cells(left, self.cells), line_cells(right, self.cells)
+        if lw + rw + 1 > width:
+            right, rw = [], 0
+        return self.fit_line(left + [S(" " * max(0, width - lw - rw), None, bg)] + right, width, bg)
+
     # ── primitives ───────────────────────────────────────────────────────────
     def text(self, text, fg: int | None = None, bg: int | None = None, bold: bool = False, dim: bool = False) -> S:
         return S(kittymux_place.clean_line(str(text)), fg, bg, bold, dim)

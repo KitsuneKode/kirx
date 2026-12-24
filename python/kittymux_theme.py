@@ -44,6 +44,11 @@ def _lin(c: int) -> float:
     return s / 12.92 if s <= 0.03928 else ((s + 0.055) / 1.055) ** 2.4
 
 
+def raised(p: Palette) -> int:
+    """The surface of something that floats over a pane: a little lighter than it on a dark theme, white on a light one."""
+    return blend(p.fg, p.bg, 0.065) if luminance(p.bg) < 0.4 else 0xFFFFFF
+
+
 def luminance(rgb: int) -> float:
     r, g, b = (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF
     return 0.2126 * _lin(r) + 0.7152 * _lin(g) + 0.0722 * _lin(b)

@@ -2843,7 +2843,7 @@ def _tab_windows_for(sock: str, window_id: int) -> list | None:
 
 
 def _modal_launch(sock: str, kind: str, window_id: int, args=()) -> int:
-    """Open or toggle one modal overlay in the tab that contains `window_id` (via modal-kit when possible)."""
+    """Open, replace or close the card in the tab that contains `window_id` (python/modal-kit.py)."""
     wins = _tab_windows_for(sock, window_id)
     if not wins:
         print(f"kirx {kind}: that pane is gone", file=sys.stderr)
@@ -2852,34 +2852,16 @@ def _modal_launch(sock: str, kind: str, window_id: int, args=()) -> int:
     if origin is None:
         print(f"kirx {kind}: no pane in this tab to open from", file=sys.stderr)
         return 1
-    plan = kittymux_modal.modal_plan(wins, origin, kind)
-    for wid in plan.get("close") or []:
-        subprocess.run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{wid}"], stdin=subprocess.DEVNULL, check=False)
-    if plan.get("action") == "toggle":
-        return 0
-    if plan.get("action") != "open":
-        return 1
-    if kind in ("palette", "activity", "themes", "goto", "forwards"):
-        kit = os.path.join(HOME_DIR, "python", "palette-kit.py")
-        host = plan["host"]
-        flag = {"activity": "--activity", "themes": "--themes", "goto": "--goto", "forwards": "--forwards"}.get(kind)
-        extra = ([flag] if flag else []) + list(args)
-        return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{host}", kit, "--origin", str(plan["origin"]), *extra],
-                              stdin=subprocess.DEVNULL, check=False).returncode
-    if kind == "usage":
-        kit = os.path.join(HOME_DIR, "python", "modal-kit.py")
-        return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{origin}", kit, "usage"],
-                              stdin=subprocess.DEVNULL, check=False).returncode
     kit = os.path.join(HOME_DIR, "python", "modal-kit.py")
-    return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{origin}", kit, kind], stdin=subprocess.DEVNULL, check=False).returncode
+    return subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{origin}", kit, kind, *args], stdin=subprocess.DEVNULL, check=False).returncode
 
 
 def modal_cmd(argv: list[str]) -> int:
     """`kirx modal KIND` — one overlay per tab, hosted on the largest pane; `palette` is what ctrl+alt+shift+space opens."""
     if argv == ["features"]:
         argv = ["settings"]
-    if len(argv) != 1 or argv[0] not in {"palette", "usage", "settings", "activity", "themes", "goto", "forwards"}:
-        print("usage: kirx modal palette|usage|settings|activity|themes|goto|forwards", file=sys.stderr)
+    if len(argv) != 1 or argv[0] not in kittymux_modal.PAGES:
+        print("usage: kirx modal " + "|".join(kittymux_modal.PAGES), file=sys.stderr)
         return 2
     sock = _own_kitty_socket()
     if sock is None:

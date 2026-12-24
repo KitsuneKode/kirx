@@ -30,7 +30,7 @@ import kittymux_agents  # noqa: E402
 import kittymux_place  # noqa: E402   (program text is cleaned before it is drawn)
 import kittymux_theme as th  # noqa: E402
 
-ICONS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icons")
+ICONS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "icons")
 
 INK_GROW_MAX = 1.5       # a mark drawn small inside its own box (goose fills 70 %) grows to fill it, at most this much
 WIDE_REACH = 1.15        # a very wide mark (Go: 100 % x 38 %) may run this far past the box's width, so it is not a sliver

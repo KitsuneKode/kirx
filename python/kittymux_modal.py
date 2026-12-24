@@ -3,26 +3,40 @@
 Pure helpers (no kitty imports); unit-tested in tests/test_modal.py."""
 from __future__ import annotations
 
+import base64
+import re
+
 MODAL_VAR = "kittymux_modal"
 MODAL_KIND_VAR = "kittymux_modal_kind"
 
 
-def marker_argv(kind: str) -> list[str]:
-    """Remote-control words that mark this overlay. kitty's command is `set-user-vars NAME=VALUE`."""
-    return ["set-user-vars", f"{MODAL_VAR}=1", f"{MODAL_KIND_VAR}={kind}"]
+def marker(kind: str) -> str:
+    """What this overlay writes to mark itself (OSC 1337 SetUserVar: no round trip to kitty)."""
+    return "".join(f"\x1b]1337;SetUserVar={name}={base64.b64encode(value.encode()).decode()}\x07" for name, value in ((MODAL_VAR, "1"), (MODAL_KIND_VAR, kind)))
 
-_KIND_HINTS = {
-    "activity": ("kittymux-activity", "--activity"),          # before palette: its cmdline also names palette-kit.py
-    "themes": ("kittymux-themes", "--themes"),                # before palette: its cmdline also names palette-kit.py
-    "goto": ("kittymux-goto", "--goto"),                      # before palette: its cmdline also names palette-kit.py
-    "forwards": ("kittymux-forwards", "--forwards"),          # before palette: its cmdline also names palette-kit.py
-    "palette": ("palette-kit.py",),
-    "peek": ("peek-kit.py",),
-    "settings": ("kittymux-settings", "--settings"),        # before usage: its cmdline also names sidebar-kit.py
-    "usage": ("kittymux-usage", "sidebar-kit.py", "--usage"),
-}
 
-_CMDLINE_MARKS = tuple(h for hints in _KIND_HINTS.values() for h in hints)
+PAGES = ("palette", "activity", "inbox", "usage", "settings", "keys", "themes", "goto", "forwards")      # what may be opened from outside
+KINDS = PAGES + ("request", "session")
+_HINT = "palette-kit.py"
+
+
+def word_after(args, flag: str) -> str:
+    """The word that follows `flag` in a kitten's arguments, or ""."""
+    args = [str(a) for a in args or []]
+    return args[args.index(flag) + 1] if flag in args[:-1] else ""
+
+
+_SGR = re.compile(r"\x1b\[[0-9;:]*m")
+_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|[\]P_^X][^\x07\x1b]*(?:\x07|\x1b\\)?|[ -/]*[0-~])")
+_CTRL = re.compile(r"[\x00-\x09\x0b-\x1a\x1c-\x1f\x7f-\x9f]")
+
+
+def dimmed(text: str) -> str:
+    """`text` (a pane's screen from kitty, with its colours) as it lies behind the card: dim, ready to print from the top left. Only its
+    colours stay: no link, title, cursor move or control character of the program that wrote it reaches the overlay."""
+    out = _ESC.sub(lambda m: m.group() if _SGR.fullmatch(m.group()) else "", text or "")
+    out = _SGR.sub(lambda m: "\x1a" + m.group()[1:] + "\x1a[2m", _CTRL.sub("", out)).replace("\x1b", "").replace("\x1a", "\x1b")
+    return "\x1b[0;2m" + out.rstrip("\n").replace("\n", "\r\n") + "\x1b[0m"
 
 
 def _as_dict(window) -> dict | None:
@@ -88,21 +102,13 @@ def modal_kind_of(window) -> str | None:
     if not is_overlay(window):
         return None
     kind = str(_user_vars(window).get(MODAL_KIND_VAR) or "").strip()
-    if kind in _KIND_HINTS:
+    if kind in KINDS:
         return kind
     text = _cmdline(window)
-    for name, hints in _KIND_HINTS.items():
-        if any(h in text for h in hints):
-            return name
-    title = ""
-    if isinstance(window, dict):
-        title = str(window.get("title") or "")
-    else:
-        title = str(getattr(window, "title", "") or "")
-    for name, hints in _KIND_HINTS.items():
-        if any(h in title for h in hints):
-            return name
-    return "unknown"
+    if _HINT not in text:
+        return "unknown"
+    page = word_after(text.split(), "--page")
+    return page if page in KINDS else "palette"
 
 
 def pane_area(window) -> int:
@@ -167,7 +173,7 @@ def existing_modals(windows) -> list[dict]:
         if not is_overlay(w):
             continue
         kind = modal_kind_of(w)
-        if kind not in _KIND_HINTS:
+        if kind not in KINDS:
             continue
         wid = _window_id(w)
         if wid is None:
@@ -214,7 +220,7 @@ def modal_plan(windows, origin_id: int | None, kind: str) -> dict:
 
     Returns {"action": "toggle", "close": [ids]} or {"action": "open", "host": int, "origin": int, "close": [ids]}.
     """
-    kind = kind if kind in _KIND_HINTS else "palette"
+    kind = kind if kind in KINDS else "palette"
     try:
         origin = int(origin_id) if origin_id is not None else None
     except (TypeError, ValueError):
@@ -229,34 +235,10 @@ def modal_plan(windows, origin_id: int | None, kind: str) -> dict:
     host = largest_pane(windows, origin_id=origin) or origin
     return {"action": "open", "host": host, "origin": origin, "close": [m["id"] for m in modals]}
 
-# ---- the floating card a modal draws (Usage today): sized to what it holds, never stretched over the pane ----
-CARD_MAX_COLS = 64          # wide enough for a provider's meters; past this a card only gets emptier
-CARD_FULL_BELOW = 48        # narrower than this, the whole window is the card (like Rex on a narrow screen)
-CARD_CHROME_ROWS = 5        # border, header, label, footer, border: the rows a card spends on itself
 
-
-def card_rect(cols: int, rows: int, body_rows: int) -> tuple[int, int, int, int]:
-    """(x, y, width, height) of a card holding `body_rows` lines, in cells, inside a `cols` x `rows` window.
-
-    Horizontally centred, a little above the middle (a popover's optical centre), never closer than one cell to
-    the window's edge, never taller than the window. A window too narrow for a card gets the whole window."""
-    cols, rows, body_rows = max(1, int(cols)), max(1, int(rows)), max(0, int(body_rows))
-    if cols < CARD_FULL_BELOW or rows < CARD_CHROME_ROWS + 3:
-        return 0, 0, cols, rows
-    width = min(CARD_MAX_COLS, cols - 4)
-    height = min(body_rows + CARD_CHROME_ROWS, rows - 2)
-    x = (cols - width) // 2
-    y = max(1, (rows - height) * 2 // 5)
-    return x, y, width, height
-
-
-def card_page(rect: tuple[int, int, int, int], full: bool) -> int:
-    """How many body lines fit in the card (`full`: the card is the whole window and draws no border)."""
-    return max(1, rect[3] - (3 if full else CARD_CHROME_ROWS))
-
-
+CARD_FULL_BELOW = 48        # narrower than this, the whole window is the card
 PALETTE_MAX_COLS = 62       # Rex's palette is a narrow panel: a mark, a title, its detail and a shortcut; wider only spreads them
-PALETTE_CHROME_ROWS = 4     # border, search, rule, border (the key hints ride in the bottom border)
+PALETTE_CHROME_ROWS = 4     # the search field, a blank row, a blank row, the help and the keys
 
 
 def palette_rect(cols: int, rows: int, list_rows: int) -> tuple[int, int, int, int]:
@@ -270,9 +252,3 @@ def palette_rect(cols: int, rows: int, list_rows: int) -> tuple[int, int, int, i
     y = max(1, rows // 6)
     height = min(list_rows + PALETTE_CHROME_ROWS, rows - y - 1)
     return (cols - width) // 2, y, width, max(PALETTE_CHROME_ROWS + 1, height)
-
-
-def palette_list_room(cols: int, rows: int) -> int:
-    """The most list lines the palette card can show in this window."""
-    x, y, w, h = palette_rect(cols, rows, 10_000)
-    return max(1, h - (3 if (w, h) == (max(1, int(cols)), max(1, int(rows))) else PALETTE_CHROME_ROWS))

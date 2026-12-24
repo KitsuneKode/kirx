@@ -4,6 +4,7 @@ off) and `help` (one line shown at the foot while the row is picked)."""
 from __future__ import annotations
 
 import time
+from typing import NamedTuple
 
 import kittymux_agents
 import kittymux_answer
@@ -14,10 +15,28 @@ import kittymux_switches as SW
 
 PERIOD = {"5h": "5 hours", "day": "Today", "today": "Today", "wk": "Week", "week": "Week", "mo": "Month", "cap": "Limit"}
 STALE_S = 3600.0
-TITLES = {"activity": "Activity", "inbox": "Inbox", "request": "Request", "usage": "Usage", "settings": "Settings", "keys": "Keys",
-          "themes": "Themes", "goto": "Go to folder", "forwards": "Port forwards"}
-EMPTY = {"activity": "No agent is running.", "inbox": "Nothing needs you.", "usage": "No usage data yet.", "forwards": "No port is forwarded.",
-         "request": "This request is gone."}
+
+
+class Page(NamedTuple):
+    title: str                 # beside the search field; "" on the palette itself
+    hint: str                  # the empty field's words
+    keys: str = "Enter opens it"      # at the foot, right
+    empty: str = "Nothing here."
+
+
+PAGES = {
+    "palette": Page("", "Search tabs, agents and actions", ""),
+    "activity": Page("Activity", "Search", "Enter goes there", "No agent is running."),
+    "request": Page("Request", "", "", "This request is gone."),
+    "usage": Page("Usage", "Search", "", "No usage data yet."),
+    "settings": Page("Settings", "Search", "Enter switches it"),
+    "keys": Page("Keys", "Search", ""),
+    "themes": Page("Themes", "Search", "Tab dark, light · Enter uses it"),
+    "goto": Page("Go to folder", "Search", "→ opens · ← goes up · Enter goes there"),
+    "forwards": Page("Port forwards", "Search", "Enter closes it", "No port is forwarded."),
+    "session": Page("Rex session", "Search", "Enter opens it"),
+}
+ALIAS = {"inbox": "activity"}      # what waits for you is one page
 
 
 def span(seconds) -> str:
@@ -77,37 +96,18 @@ def usage(data, now: float | None = None) -> list:
     return out
 
 
-def _event(ev: dict, now: float) -> dict:
-    agent = str(ev.get("agent") or "")
-    urgent = ev.get("severity") == "needs-you"
-    body = kittymux_place.clean(str(ev.get("body") or ev.get("title") or ""))
-    who = kittymux_agents.product_label(agent) if agent in kittymux_agents.AGENTS else (agent.title() or "Agent")
-    act = {}
-    if isinstance(ev.get("pid"), int) and str(ev.get("window", "")).isdigit():
-        act = {"op": "jump", "pid": ev["pid"], "w": str(ev["window"]), "ack": str(ev.get("id") or "")}
-    it = P._item("Needs you" if urgent else "Finished", body or who, str(ev.get("tab") or ""), ("!", "warm") if urgent else ("✓", "calm"), agent,
-                 span(now - ev["ts"]) if M.num(ev.get("ts")) else "", act)
-    it.update(brand=True, event=ev, help="Tab reads the whole request" if kittymux_answer.can_allow_deny(ev) else "")
-    return it
-
-
-def inbox(events, now: float | None = None) -> list:
-    """What you have not seen yet, what needs you first, newest first."""
-    now = time.time() if now is None else now
-    unread = [e for e in events or [] if isinstance(e, dict) and e.get("status") == "unread"]
-    unread.sort(key=lambda e: (e.get("severity") != "needs-you", -(M.num(e.get("ts")) or 0)))
-    return [_event(e, now) for e in unread]
-
-
-def request(ev: dict, width: int = 64) -> list:
-    """One agent's whole request, then what you can do about it. Opening its pane is first: an answer is never one key away."""
-    who = _event(ev, 0)
-    out = [dict(P._item("Asks", ""), title=(kittymux_answer.CONTINUED if more else "") + line, mono=True)      # as drawn: not one space changes
-           for more, line in kittymux_answer.request_lines(str(ev.get("body") or ""), width)]
-    out.append(P._item("Answer", "Open its pane", "", action=who["action"]))
-    if kittymux_answer.can_allow_deny(ev):
+def request(ev: dict, width: int = 56, room: int = 99) -> list:
+    """One agent's whole request, then what you can do about it. Opening its pane is first: an answer is never one key away, and
+    none is offered when the request does not fit `room` rows, so you never allow what you could not see."""
+    lines = kittymux_answer.request_lines(str(ev.get("body") or ev.get("title") or ""), width, P.wide)
+    out = [dict(P._item("", ""), title=(kittymux_answer.CONTINUED if more else "") + line, mono=True) for more, line in lines]      # as drawn: not one space changes
+    go = {"op": "jump", "pid": int(ev.get("pid") or 0), "w": str(ev.get("w") or ""), "ack": str(ev.get("id") or "")}
+    out.append(P._item("Answer", "Go to its pane", "", action=go))
+    if kittymux_answer.can_allow_deny(ev) and len(out) + 2 <= room:
         out.append(P._item("Answer", "Allow", "", action={"op": "answer", "how": "allow"}))
         out.append(P._item("Answer", "Deny", "", action={"op": "answer", "how": "deny"}))
+    else:
+        out[-1]["help"] = kittymux_answer.jump_only_reason(ev)
     return out
 
 

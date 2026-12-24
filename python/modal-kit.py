@@ -1,7 +1,7 @@
-# One modal overlay per tab: remember where the user was, host the UI on the largest pane, never stack modals.
-#   kitten modal-kit.py palette
-#   kitten modal-kit.py usage
-# A no-UI kitten: it runs inside kitty and launches the real overlay kitten.
+# Opens the card (palette-kit.py) on one page, over the largest pane of this tab, remembering the pane you were in. The same key again closes it;
+# another page's key replaces it. A no-UI kitten: it runs inside kitty.
+#   kitten modal-kit.py [palette|activity|usage|settings|keys|themes|goto|forwards] [--rex-detail HOST ID]
+import json
 import os
 import subprocess
 import sys
@@ -21,39 +21,13 @@ def _paths() -> str:
     return here
 
 
-_SCRIPTS = {
-    "palette": "palette-kit.py",
-    "activity": "palette-kit.py",
-    "themes": "palette-kit.py",
-    "goto": "palette-kit.py",
-    "forwards": "palette-kit.py",
-    "usage": "sidebar-kit.py",
-    "settings": "sidebar-kit.py",
-}
-
-
-def _kind(args) -> str:
-    """kitty passes handle_result `[kitten path, …user args]`. The kind is whichever of those words names one."""
-    for token in reversed(list(args or [])):
-        if token in _SCRIPTS:
-            return token
-    return "palette"
-
-
-def _close(boss, window_id: int) -> None:
-    window = boss.window_id_map.get(int(window_id))
-    if window is not None:
-        boss.mark_window_for_close(window)
-
-
-def _launch_overlay(boss, host, origin_id: int, kit: str, extra: tuple[str, ...] = ()) -> None:
-    sock = getattr(boss, "listening_on", "") or ""
-    args = ("--origin", str(origin_id), *extra)
-    if not sock:
-        boss.run_kitten_with_metadata(kit, args=args, window=host)
-        return
-    argv = ["kitty", "@", "--to", sock, "kitten", "--match", f"id:{host.id}", kit, *args]
-    subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+def _colors() -> str:
+    """kitty's colours as the card wants them, so it need not ask for them."""
+    from kitty.fast_data_types import get_options
+    from kitty.rgb import color_as_int
+    import kittymux_theme as T
+    o = get_options()
+    return json.dumps(T.colors_from_options(o, color_as_int(o.background), color_as_int))
 
 
 @result_handler(no_ui=True)
@@ -61,41 +35,31 @@ def handle_result(args, answer, target_window_id, boss):
     here = _paths()
     import kittymux_modal as M
 
-    kind = _kind(args)
-    detail = ()
-    if kind == "palette" and "--rex-detail" in args:
+    args = [str(a) for a in args or []]
+    kind = next((a for a in reversed(args) if a in M.PAGES), "palette")
+    extra = ("--page", kind)
+    if "--rex-detail" in args:
         from kittymux_palette import validate_action
-        host, sid = (list(args[args.index("--rex-detail") + 1:]) + ["", ""])[:2]
-        selected = validate_action({"op": "rex-session", "host": host, "id": sid})
-        if selected is None:
+        host, sid = (args[args.index("--rex-detail") + 1:] + ["", ""])[:2]
+        if validate_action({"op": "rex-session", "host": host, "id": sid}) is None:
             return
-        detail = ("--rex-detail", selected["host"], selected["id"])
-    origin_window = boss.window_id_map.get(target_window_id) or boss.active_window
-    if origin_window is None:
-        return
-    tab = origin_window.tabref()
+        extra = ("--rex-detail", host, sid)
+    origin = boss.window_id_map.get(target_window_id) or boss.active_window
+    tab = origin.tabref() if origin is not None else None
     if tab is None:
         return
-    windows = list(tab)
-    plan = M.modal_plan(windows, origin_window.id, kind)
+    plan = M.modal_plan(list(tab), origin.id, kind)
     for wid in plan.get("close") or []:
-        _close(boss, wid)
-    if plan.get("action") == "toggle":
-        return
+        window = boss.window_id_map.get(int(wid))
+        if window is not None:
+            boss.mark_window_for_close(window)
     if plan.get("action") != "open":
         return
-    host = boss.window_id_map.get(plan["host"]) or origin_window
-    script = _SCRIPTS[kind]
-    kit = os.path.join(here, script) if not script.startswith("/") else os.path.join(here, script)
-    if kind == "palette":
-        _launch_overlay(boss, host, plan["origin"], kit, detail)
-    elif kind == "activity":
-        _launch_overlay(boss, host, plan["origin"], kit, ("--activity",))
-    elif kind == "themes":
-        _launch_overlay(boss, host, plan["origin"], kit, ("--themes",))
-    elif kind == "goto":
-        _launch_overlay(boss, host, plan["origin"], kit, ("--goto",))
-    elif kind == "forwards":
-        _launch_overlay(boss, host, plan["origin"], kit, ("--forwards",))
-    else:
-        _launch_overlay(boss, host, plan["origin"], kit, ("--settings",) if kind == "settings" else ("--usage",))
+    host = boss.window_id_map.get(plan["host"]) or origin
+    kit, words = os.path.join(here, "palette-kit.py"), ("--origin", str(plan["origin"]), "--colors", _colors(), *extra)
+    sock = getattr(boss, "listening_on", "") or ""
+    if not sock:
+        boss.run_kitten_with_metadata(kit, args=words, window=host)
+        return
+    subprocess.Popen(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{host.id}", kit, *words], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

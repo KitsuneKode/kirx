@@ -8,16 +8,22 @@
 set -u
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TREE=${KMX_TREE:-$REPO}; THEME=${1:-dark}; OUT=${2:-look}; shift $(($# < 2 ? $# : 2))
-SCENES=${*:-"eight eight-26 eight-38 by-activity rail one empty two four palette palette-typed activity inbox usage settings themes"}
+SCENES=${*:-"eight eight-26 eight-38 by-activity rail one empty two four palette palette-typed activity request usage settings keys themes goto palette-cells"}
 for dep in Xvfb xdotool kitty git import python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
-T=$(mktemp -d "${TMPDIR:-/tmp}/kl.XXXXXX"); CFG=$T/cfg SOCK=unix:$T/s STATE=$T/world/state W=$T/home/code
+T=$(mktemp -d "${TMPDIR:-/tmp}/kl.XXXXXX"); CFG=$T/cfg SOCK="" STATE=$T/world/state W=$T/home/code
 XPID="" KPID=""
 cleanup() { for p in $KPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; if [ -n "${KEEP:-}" ]; then echo "kept $T"; else rm -rf "$T"; fi; }
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; tail -8 "$T/k.log" 2>/dev/null; for l in "$STATE"/*error.log "$STATE"/*err.log; do [ -s "$l" ] && tail -15 "$l"; done; exit 1; }
 mkdir -p "$CFG" "$W" "$T/data/fonts" "$T/run"; chmod 700 "$T/run"
 python3 "$REPO/tools/demo_world.py" "$T/world" >/dev/null || fail "demo world"
+cat > "$STATE/agent-usage.json" <<C
+{"ts": $(date +%s), "live": {}, "providers": [
+ {"name": "codex", "note": "plus", "sample_ts": $(date +%s), "rows": [{"label": "5h", "pct": 99, "rem_s": 2640, "window_s": 18000}, {"label": "wk", "pct": 62, "rem_s": 370000, "window_s": 604800}]},
+ {"name": "claude", "sample_ts": $(date +%s), "rows": [{"label": "5h", "pct": 48, "rem_s": 9000, "window_s": 18000}, {"label": "wk", "pct": 21, "rem_s": 512000, "window_s": 604800}]},
+ {"name": "devin", "rows": [{"label": "today", "text": "5 sess · 37.6M tok", "tok": 37600000, "sess": 5}]}]}
+C
 printf 'KMX\n' > "$STATE/host-label"                       # the machine's own name never reaches a picture
 cp "$TREE/assets/kittymux-icons.ttf" "$T/data/fonts/"
 for d in "$HOME/.local/share/fonts/Inter"; do [ -d "$d" ] && ln -s "$d" "$T/data/fonts/"; done
@@ -70,6 +76,7 @@ font_size 10.5
 window_padding_width 8
 confirm_os_window_close 0
 allow_remote_control socket-only
+listen_on unix:$T/run/mykitty
 remember_window_size no
 include theme.conf
 include $TREE/kittymux.conf
@@ -138,14 +145,15 @@ Xvfb "$DISP" -screen 0 1240x800x24 >/dev/null 2>&1 & XPID=$!
 for _ in $(seq 40); do [ -S "/tmp/.X11-unix/X${DISP#:}" ] && break; sleep 0.1; done
 [ -n "${KMX_DPI:-}" ] && DISPLAY=$DISP xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi:	$KMX_DPI" 2>/dev/null
 boot() {
-session "$1" > "$T/session"; rm -f "$T/s"
+session "$1" > "$T/session"
 env -i PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
   KITTY_CONFIG_DIRECTORY="$CFG" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_PROFILE="${KMX_CPU:+1}" \
-  KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 KITTYMUX_HOST_LABEL=workstation PYTHONDONTWRITEBYTECODE=1 \
-  kitty -o linux_display_server=x11 --listen-on "$SOCK" --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
-for _ in $(seq 200); do [ -S "$T/s" ] && break; sleep 0.1; done
-[ -S "$T/s" ] || fail "kitty never opened its socket"
+  KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 KITTYMUX_HOST_LABEL=workstation PYTHONPYCACHEPREFIX="$T/pyc" \
+  kitty -o linux_display_server=x11 --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
+SOCK=unix:$T/run/mykitty-$KPID
+for _ in $(seq 200); do [ -S "${SOCK#unix:}" ] && break; sleep 0.1; done
+[ -S "${SOCK#unix:}" ] || fail "kitty never opened its socket"
 }
 stop() { kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null; KPID=""; }
 X() { DISPLAY=$DISP xdotool "$@"; }
@@ -160,9 +168,10 @@ cols() { [ "$COLS_NOW" = "$1" ] && return; COLS_NOW=$1; python3 "$T/set.py" "$TR
 pane() { K ls | python3 -c 'import sys,json
 print([w["id"] for o in json.load(sys.stdin) for t in o["tabs"] if t["is_active"] for w in t["windows"] if w["is_active"]][0])'; }
 snap() { DISPLAY=$DISP import -window root "$OUT/$THEME-$1.png" && echo "  $THEME-$1.png"; }
-page() {   # page NAME KIND [TEXT]: open a palette page over the window, picture it, close it
+page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, picture it, close it
   K kitten --match "id:$(pane)" "$TREE/python/modal-kit.py" "$2" >/dev/null 2>&1
-  sleep 1.6; [ -n "${3:-}" ] && { X type --delay 40 "$3"; sleep 0.6; }
+  for _ in $(seq 40); do K ls | grep -q kittymux_modal && break; sleep 0.1; done; sleep "${LOOK_WAIT:-1.8}"; [ -n "${3:-}" ] && { X type --delay 40 "$3"; sleep 0.6; }
+  [ -n "${4:-}" ] && { X key "$4"; sleep 0.8; }
   snap "$1"; X key Escape; sleep 0.4; [ -n "${3:-}" ] && { X key Escape; sleep 0.3; }
 }
 idle() {   # CPU over KMX_CPU seconds with nothing happening, memory, and the time one redraw of the sidebar takes
@@ -183,6 +192,8 @@ for s in $SCENES; do
     by-activity) : > "$STATE/bar-activity"; cols 30; K load-config; sleep 0.8; snap "$s"; rm "$STATE/bar-activity" ;;
     rail) cols rail; snap "$s" ;;
     palette-typed) cols 30; page "$s" palette "pane" ;;
+    request) cols 30; page "$s" activity "" Tab ;;
+    *-cells) cols 30; : > "$STATE/pxbar-off"; page "$s" "${s%-cells}"; rm "$STATE/pxbar-off" ;;
     *) cols 30; page "$s" "$s" ;;
   esac
 done
