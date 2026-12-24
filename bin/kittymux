@@ -820,7 +820,7 @@ def demo(argv: list[str]) -> int:
     open(os.path.join(cfg, "kittymux-leader.conf"), "w").write(
         ltpl.replace("@KITTYMUX_HOME@", HOME_DIR).replace("@KITTYMUX_LEADER@", "ctrl+space"))
     open(os.path.join(cfg, "theme.conf"), "w").write(DEMO_THEME_LIGHT if light else DEMO_THEME)
-    env = dict(os.environ, KITTY_CONFIG_DIRECTORY=cfg, KITTYMUX_STATE=state, KITTYMUX_NOTIFY="0")
+    env = dict(os.environ, KITTY_CONFIG_DIRECTORY=cfg, KITTYMUX_STATE=state, KITTYMUX_NOTIFY="0", KITTYMUX_REX="0")
     if pixel:
         import kittymux_switches
         kittymux_switches.apply_preset(state, "pixel")

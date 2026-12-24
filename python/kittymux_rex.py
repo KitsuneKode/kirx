@@ -216,6 +216,8 @@ class Client:
 
     @classmethod
     def discover(cls) -> Client | None:
+        if os.environ.get("KITTYMUX_REX") == "0":
+            return None
         binary = shutil.which("rex")
         return cls(binary, os.environ.get("KITTYMUX_REX_ENDPOINT", "")) if binary else None
 
