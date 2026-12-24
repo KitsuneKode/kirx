@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# Pictures of the whole of kirX from ONE private kitty: the sidebar with nothing, one agent and eight agents in every state, long names, two and
+# four panes, and every page of the palette. Look at them; that is what this is for.
+#   bash tests/look.sh dark|light OUT_DIR [SCENE...]      no scene = all of them (about 40 s)
+#   KMX_TREE=/other/checkout draws another tree (before/after); KMX_CPU=10 also prints the idle CPU, memory and redraw time
+# HOME, state, cache, sockets and the Rex endpoint are all private: nothing of yours can appear in a picture. Invented names only.
+# Needs Xvfb, xdotool, kitty, git, ImageMagick (`import`); else SKIP.
+set -u
+REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+TREE=${KMX_TREE:-$REPO}; THEME=${1:-dark}; OUT=${2:-look}; shift $(($# < 2 ? $# : 2))
+SCENES=${*:-"eight eight-26 eight-38 rail one empty two four palette palette-typed activity inbox usage settings themes"}
+for dep in Xvfb xdotool kitty git import python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
+mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kl.XXXXXX"); CFG=$T/cfg SOCK=unix:$T/s STATE=$T/world/state W=$T/home/code
+XPID="" KPID=""
+cleanup() { for p in $KPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; if [ -n "${KEEP:-}" ]; then echo "kept $T"; else rm -rf "$T"; fi; }
+trap cleanup EXIT
+fail() { echo "FAIL: $*"; tail -8 "$T/k.log" 2>/dev/null; for l in "$STATE"/*error.log "$STATE"/*err.log; do [ -s "$l" ] && tail -15 "$l"; done; exit 1; }
+mkdir -p "$CFG" "$W" "$T/data/fonts" "$T/run"; chmod 700 "$T/run"
+python3 "$REPO/tools/demo_world.py" "$T/world" >/dev/null || fail "demo world"
+printf 'KMX\n' > "$STATE/host-label"                       # the machine's own name never reaches a picture
+cp "$TREE/assets/kittymux-icons.ttf" "$T/data/fonts/"
+for d in "$HOME/.local/share/fonts/Inter"; do [ -d "$d" ] && ln -s "$d" "$T/data/fonts/"; done
+for f in tab_bar.py window_title_bar.py $(cd "$TREE/python" && ls kittymux_*.py); do ln -s "$TREE/python/$f" "$CFG/$f"; done
+
+if [ "$THEME" = light ]; then cat > "$CFG/theme.conf" <<'C'
+foreground #1f2328
+background #ffffff
+cursor #1f2328
+selection_foreground #ffffff
+selection_background #0969da
+active_border_color #0969da
+inactive_border_color #d1d9e0
+active_tab_background #f6f8fa
+inactive_tab_background #f6f8fa
+color1 #cf222e
+color2 #1a7f37
+color3 #9a6700
+color4 #0969da
+color8 #6e7781
+color9 #d1242f
+color10 #1a7f37
+color11 #bc6c00
+color12 #0969da
+C
+else cat > "$CFG/theme.conf" <<'C'
+foreground #dce0e5
+background #0d1116
+cursor #dce0e5
+selection_foreground #0d1116
+selection_background #dce0e5
+active_border_color #4c9df3
+inactive_border_color #2a2f36
+active_tab_background #0a0d13
+inactive_tab_background #0a0d13
+color1 #f47067
+color2 #57ab5a
+color3 #c69026
+color4 #539bf5
+color8 #6b737c
+color9 #ff7b72
+color10 #56d364
+color11 #e3b341
+color12 #6cb6ff
+C
+fi
+cat > "$CFG/kitty.conf" <<C
+font_family JetBrainsMono Nerd Font Mono
+font_size 10.5
+window_padding_width 8
+confirm_os_window_close 0
+allow_remote_control socket-only
+remember_window_size no
+include theme.conf
+include $TREE/kittymux.conf
+watcher $TREE/python/pane-state.py
+tab_bar_edge left
+tab_bar_min_tabs 1
+window_title_bar_min_windows 1
+window_title_bar_align left
+geninclude $TREE/python/kittymux_layout.py
+C
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+for r in web api site infra; do mkdir -p "$W/$r/src"; git -C "$W/$r" init -q -b main; git -C "$W/$r" commit -q --allow-empty -m init; done
+git -C "$W/site" checkout -q -b feat/onboarding
+
+# a stand-in agent: AGENT STATE TITLE MESSAGE [KIND]. It reports its state the way real ones do (OSC 7501), then sleeps under the agent's name.
+cat > "$T/agent" <<'A'
+#!/usr/bin/env bash
+b() { printf %s "$1" | base64 -w0 | tr -d =; }
+printf '\033]2;%s\033\\' "$3"
+printf '\n  \033[1m%s\033[0m\n  \033[2m%s\033[0m\n' "$3" "$4"
+sleep "${6:-0.4}"
+[ "$2" = idle ] || printf '\033]7501;state=%s:app=%s%s:msg=%s\033\\' "$2" "$1" "${5:+:kind=$5}" "$(b "$4")"
+exec -a "$1" sleep 86400
+A
+chmod +x "$T/agent"
+A() { printf 'new_tab\ncd %s\nlaunch %s/agent %s\n' "$W/$1" "$T" "$2"; }
+P() { printf 'launch --location=%s %s/agent %s\n' "$1" "$T" "$2"; }
+session() {   # the one window a group of scenes needs
+  printf 'os_window_class kl-look\n'
+  case $1 in
+  eight)
+    A web   "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"
+    A api   "codex blocked 'Write the migration tests' 'Run the migration against the staging copy?' permission"
+    A site  "claude blocked 'Build the onboarding flow with the new sign-up steps' 'Which plan should a trial start on, Team or Solo?' question"
+    A infra "gemini working 'Roll out the new region' 'Applying manifests'"
+    A api   "codex done 'Fix the flaky sync test' 'All 214 tests pass'"
+    A web   "claude error 'Upgrade the bundler' 'npm registry timed out'"
+    A infra "cursor-agent idle 'Profile the sync loop' ''"
+    A site  "opencode done 'Tidy the changelog' 'Wrote 3 entries'"
+    printf 'new_tab\ncd %s\nlaunch sh\nnew_tab\ncd %s\nlaunch bash -c "exec -a nvim sleep 86400"\nfocus_tab 0\n' "$W/web" "$W/api" ;;
+  one)
+    A web   "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"
+    printf 'new_tab\ncd %s\nlaunch sh\nfocus_tab 0\n' "$W/web" ;;
+  empty) printf 'new_tab\ncd %s\nlaunch sh\n' "$W/web" ;;
+  two|four)
+    A web   "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"; P vsplit "codex blocked 'Write the migration tests' 'Run the migration?' permission"
+    [ "$1" = two ] || { P hsplit "gemini done 'Roll out the new region' 'Applied'"; printf 'focus_matching_window title:pricing\nlaunch --location=hsplit sh\n'; } ;;
+  esac
+}
+cat > "$T/set.py" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1] + "/python")
+import kittymux_layout as L, kittymux_switches as S
+state, pid, cols = sys.argv[2], int(sys.argv[3]), sys.argv[4]
+if cols == "preset":
+    S.apply_preset(state, "kirx")
+elif cols == "rail":
+    L.save(state, pid, L.Layout("left", "compact", 22))
+else:
+    L.save(state, pid, L.Layout("left", "full", int(cols) - 8))
+PY
+[ -n "${KMX_NO_PRESET:-}" ] || python3 "$T/set.py" "$TREE" "$STATE" 0 preset || fail "preset"
+
+for n in $(seq 420 449); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
+Xvfb "$DISP" -screen 0 1240x800x24 >/dev/null 2>&1 & XPID=$!
+for _ in $(seq 40); do [ -S "/tmp/.X11-unix/X${DISP#:}" ] && break; sleep 0.1; done
+[ -n "${KMX_DPI:-}" ] && DISPLAY=$DISP xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi:	$KMX_DPI" 2>/dev/null
+boot() {
+session "$1" > "$T/session"; rm -f "$T/s"
+env -i PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 \
+  XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
+  KITTY_CONFIG_DIRECTORY="$CFG" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_PROFILE="${KMX_CPU:+1}" \
+  KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 KITTYMUX_HOST_LABEL=workstation PYTHONDONTWRITEBYTECODE=1 \
+  kitty -o linux_display_server=x11 --listen-on "$SOCK" --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
+for _ in $(seq 200); do [ -S "$T/s" ] && break; sleep 0.1; done
+[ -S "$T/s" ] || fail "kitty never opened its socket"
+}
+stop() { kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null; KPID=""; }
+X() { DISPLAY=$DISP xdotool "$@"; }
+K() { kitty @ --to "$SOCK" "$@"; }
+win() { X search --class kl-look 2>/dev/null | head -1; }
+place() {   # full screen, resized twice so kitty lays everything out, then let the agents report
+  for _ in $(seq 60); do [ -n "$(win)" ] && break; sleep 0.1; done
+  X windowmove "$(win)" 0 0 windowsize "$(win)" 1230 790; sleep 0.3; X windowsize "$(win)" 1240 800 mousemove 900 700; X windowfocus "$(win)" 2>/dev/null; COLS_NOW=""
+}
+COLS_NOW=""
+cols() { [ "$COLS_NOW" = "$1" ] && return; COLS_NOW=$1; python3 "$T/set.py" "$TREE" "$STATE" "$KPID" "$1"; K load-config; sleep 0.4; K load-config; sleep 0.8; }
+pane() { K ls | python3 -c 'import sys,json
+print([w["id"] for o in json.load(sys.stdin) for t in o["tabs"] if t["is_active"] for w in t["windows"] if w["is_active"]][0])'; }
+snap() { DISPLAY=$DISP import -window root "$OUT/$THEME-$1.png" && echo "  $THEME-$1.png"; }
+page() {   # page NAME KIND [TEXT]: open a palette page over the window, picture it, close it
+  K kitten --match "id:$(pane)" "$TREE/python/modal-kit.py" "$2" >/dev/null 2>&1
+  sleep 1.6; [ -n "${3:-}" ] && { X type --delay 40 "$3"; sleep 0.6; }
+  snap "$1"; X key Escape; sleep 0.4; [ -n "${3:-}" ] && { X key Escape; sleep 0.3; }
+}
+idle() {   # CPU over KMX_CPU seconds with nothing happening, memory, and the time one redraw of the sidebar takes
+  local hz t0 t1; cols 38; sleep 4; hz=$(getconf CLK_TCK); t0=$(awk '{print $14+$15}' "/proc/$KPID/stat"); sleep "$KMX_CPU"; t1=$(awk '{print $14+$15}' "/proc/$KPID/stat")
+  echo "$1: idle CPU $(python3 -c "print(round(($t1-$t0)*100/$hz/$KMX_CPU,2))") %   RSS $(awk '/^Rss:/{print int($2/1024)}' "/proc/$KPID/smaps_rollup") MB   private $(awk '/^Private_(Clean|Dirty):/{s+=$2} END{print int(s/1024)}' "/proc/$KPID/smaps_rollup") MB"
+  tail -1 "$STATE/tab_bar-profile.log" 2>/dev/null
+  if [ -n "${KMX_HOOK:-}" ]; then "$KMX_HOOK" "$KPID" "$T"; fi      # a profiler of your own: gets kitty's pid and the rig's folder
+}
+group() { case $1 in one|empty|two|four) echo "$1" ;; *) echo eight ;; esac; }
+NOW=""
+for s in $SCENES; do
+  g=$(group "$s")
+  if [ "$g" != "$NOW" ]; then [ -n "$NOW" ] && stop; boot "$g"; place; NOW=$g; cols 30; sleep 2.5; [ -n "${KMX_CPU:-}" ] && idle "$g"; fi
+  case $s in
+    eight|one|empty|two|four) cols 30; snap "$s" ;;
+    eight-26) cols 26; snap "$s" ;;
+    eight-38) cols 38; snap "$s" ;;
+    rail) cols rail; snap "$s" ;;
+    palette-typed) cols 30; page "$s" palette "pane" ;;
+    *) cols 30; page "$s" "$s" ;;
+  esac
+done
+[ -s "$STATE/tab_bar-error.log" ] && { echo "the bar raised:"; tail -15 "$STATE/tab_bar-error.log"; }
+kill -0 "$KPID" 2>/dev/null || fail "kitty died"
+exit 0
