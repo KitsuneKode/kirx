@@ -662,10 +662,10 @@ def header_rows(bar_lines: int, max_title_lines: int, compact: bool = False) -> 
     return HEADER_ROWS if bar_lines >= HEADER_MIN_LINES and max_title_lines >= needed else 1
 
 
-def toggle_collapsed(layout: Layout) -> Layout:
-    """The sidebar's collapse button: full → slim rail, rail or hidden → full (width kept)."""
+def toggle_collapsed(layout: Layout, small: str = "compact") -> Layout:
+    """The sidebar's collapse button: full → slim rail (its key: → hidden), rail or hidden → full (width kept)."""
     lay = layout.normalized()
-    return Layout(lay.edge, "compact" if lay.mode == "full" else "full", lay.width)
+    return Layout(lay.edge, small if lay.mode == "full" else "full", lay.width)
 
 
 def in_toggle_zone(x_px: float, y_px: float, left: float, right: float, top: float,
@@ -857,16 +857,12 @@ def cleanup_stale(sdir: str) -> int:
     except OSError:
         return 0
     for name in names:
-        prefix = next((p for p in (COVER_PREFIX, ATTACH_PREFIX) if name.startswith(p) and name[len(p):].isdigit()), "")
-        if prefix:
-            kitty = int(name[len(prefix):])
-            # only a record whose KITTY is gone: a live kitty's dead-owner record is swept by that kitty's scanner, which then redraws
-            if not _same(kitty, _attach_record(sdir, kitty, prefix)[2]):
-                try:
-                    os.unlink(os.path.join(sdir, name))
-                    removed += 1
-                except OSError:
-                    pass
+        if LEFT_BEHIND.fullmatch(name):
+            try:
+                os.unlink(os.path.join(sdir, name))
+                removed += 1
+            except OSError:
+                pass
             continue
         if name.startswith("layout-") and name.endswith(".json") and name != "layout-default.json":
             try:
@@ -883,103 +879,7 @@ def cleanup_stale(sdir: str) -> int:
 
 
 # ── a client that draws over the bar ─────────────────────────────────────────
-# While the attached bar client (process `owner`) lives, the vertical bar keeps its place and its background but draws no tabs, so
-# the client's pixels sit on kitty's own bar instead of beside a second copy of it. The record holds owner pid, owner start and kitty
-# start, so a dead or reused owner never counts.
-ATTACH_PREFIX = "bar-attached-"
-COVER_PREFIX = "bar-covered-"      # what the retired panel left behind: cleaned up with the dead ones, never written
-
-
-def _attach_path(sdir: str, pid: int, prefix: str = ATTACH_PREFIX) -> str:
-    return os.path.join(sdir, f"{prefix}{int(pid)}")
-
-
-def _alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if os.path.isdir("/proc"):
-        return os.path.exists(f"/proc/{pid}")
-    try:
-        os.kill(pid, 0)
-        return True
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-
-
-def _started(pid: int) -> str:
-    """The process's start time (clock ticks since boot, /proc/<pid>/stat field 22): with the pid, an identity a reused pid cannot fake.
-    '' when it cannot be read (no /proc): the pid alone then decides."""
-    try:
-        with open(f"/proc/{int(pid)}/stat", encoding="ascii", errors="replace") as f:
-            return f.read(4096).rsplit(")", 1)[1].split()[19]
-    except (OSError, IndexError, ValueError):
-        return ""
-
-
-def _same(pid: int, started: str) -> bool:
-    """`pid` is alive and, when a start time was recorded, is the very process that recorded it."""
-    if not _alive(pid):
-        return False
-    return not started or not os.path.isdir("/proc") or _started(pid) == started
-
-
-def _attach_record(sdir: str, pid: int, prefix: str = ATTACH_PREFIX) -> tuple[int, str, str]:
-    """(owner pid, owner start, kitty start); (0, '', '') for none or a bad file (bounded read: a record is a few bytes)."""
-    try:
-        with open(_attach_path(sdir, pid, prefix), encoding="ascii", errors="replace") as f:
-            raw = f.read(65)
-    except OSError:
-        return 0, "", ""
-    parts = raw.split()
-    if len(raw) > 64 or not parts or not all(p.isdigit() for p in parts):
-        return 0, "", ""
-    return int(parts[0]), (parts[1] if len(parts) > 1 else ""), (parts[2] if len(parts) > 2 else "")
-
-
-def attach(sdir: str, kitty: int, owner: int) -> bool:
-    """The client (process `owner`) now draws over kitty `kitty`'s vertical bar. True when that changed anything."""
-    if _attach_record(sdir, kitty)[0] == owner:
-        return False
-    os.makedirs(sdir, mode=0o700, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=sdir, prefix=".attach-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(" ".join(x for x in (str(int(owner)), _started(owner), _started(kitty)) if x))
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, _attach_path(sdir, kitty))
-    except Exception:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
-    return True
-
-
-def _forget(sdir: str, kitty: int) -> bool:
-    try:
-        os.unlink(_attach_path(sdir, kitty))
-        return True
-    except OSError:
-        return False
-
-
-def detach(sdir: str, kitty: int, owner: int) -> bool:
-    """The client lets the bar draw itself again, if `owner` is the one drawing. True when a record was removed."""
-    return _attach_record(sdir, kitty)[0] == owner and _forget(sdir, kitty)
-
-
-def attached(sdir: str, kitty: int) -> bool:
-    """A live client (the very process that attached) draws over this very kitty's bar: the bar draws no tabs."""
-    owner, owner_start, kitty_start = _attach_record(sdir, kitty)
-    return _same(owner, owner_start) and _same(kitty, kitty_start)
-
-
-def sweep_attached(sdir: str, kitty: int) -> bool:
-    """Drop a record whose client is gone. True when one was dropped: that kitty's bar must redraw its tabs."""
-    return os.path.exists(_attach_path(sdir, kitty)) and not attached(sdir, kitty) and _forget(sdir, kitty)
+LEFT_BEHIND = re.compile(r"bar-(covered|attached)-\d+")      # records of the retired panel: nothing reads them, so they go
 
 
 def theme_conf(sdir: str) -> str:

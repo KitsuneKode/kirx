@@ -114,27 +114,24 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(self.cli("version", exe="kittymux"), f"kittymux {version}\n")
 
     def test_features_shares_settings_and_state(self):
-        self.cli("features", "off", "hue", exe="kittymux")
-        self.assertTrue((self.state / "hue-off").exists())
+        self.cli("features", "off", "titles", exe="kittymux")
+        self.assertTrue((self.state / "titles-off").exists())
         settings = self.cli("settings")
         self.assertIn("usage-live", settings)
         self.assertEqual(self.cli("features", "list"), settings)
         self.assertEqual(self.cli("features", "--help"), self.cli("settings", "--help"))
         self.assertIn("Settings", self.cli("palette", "--help"))
-        self.cli("features", "reset", "hue")
-        self.assertFalse((self.state / "hue-off").exists())
+        self.cli("features", "reset", "titles")
+        self.assertFalse((self.state / "titles-off").exists())
 
     def test_legacy_single_switch_still_accepts_explicit_on(self):
         self.cli("features", "on", "usage-live", exe="kittymux")
         self.assertRegex(self.cli("settings"), r"(?m)^  usage-live\s+on\s+file")
 
-    def test_old_preset_is_silent_and_keeps_pixel_flags(self):
+    def test_a_look_s_name_from_before_puts_the_one_look_back(self):
+        self.cli("settings", "off", "pxbar")
         old = self.cli("settings", "preset", "rex")
-        flags = set(self.state.iterdir())
-        self.assertTrue((self.state / "pxbar-on").exists())
-        self.assertIn("preset kirx", old)
-        self.cli("settings", "reset", "all")
-        self.assertEqual(self.cli("settings", "preset", "kirx"), old)
-        self.assertEqual(set(self.state.iterdir()), flags)
-        self.cli("features", "preset", "minimal")
-        self.assertTrue((self.state / "pxbar-on").exists())
+        self.assertEqual(list(self.state.iterdir()), [])
+        for name in ("kirx", "minimal"):
+            self.assertEqual(self.cli("settings", "preset", name), old)
+        self.assertEqual(list(self.state.iterdir()), [])

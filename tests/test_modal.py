@@ -36,7 +36,7 @@ class ExistingModalsTests(unittest.TestCase):
         windows = [
             win(1),
             win(2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "palette"}),
-            win(3, user_vars={M.MODAL_VAR: "1"}, cmdline=["kitten", "/x/peek-kit.py"]),
+            win(3, user_vars={M.MODAL_VAR: "1"}, cmdline=["kitten", "/x/palette-kit.py", "--page", "usage"]),
             win(4, is_overlay=True, cmdline=["nvim", "notes.md"]),
             win(5, cmdline=["python3", "report.py", "--usage"]),
         ]
@@ -44,14 +44,7 @@ class ExistingModalsTests(unittest.TestCase):
         self.assertEqual({m["id"] for m in found}, {2, 3})
         kinds = {m["id"]: m["kind"] for m in found}
         self.assertEqual(kinds[2], "palette")
-        self.assertEqual(kinds[3], "peek")
-
-    def test_peek_kit_marks_its_overlay_with_modal_user_var(self):
-        peek_path = os.path.join(os.path.dirname(__file__), "..", "python", "peek-kit.py")
-        with open(peek_path, encoding="utf-8") as f:
-            src = f.read()
-        self.assertIn('kittymux_modal.marker_argv("peek")', src)
-
+        self.assertEqual(kinds[3], "usage")
 
 class OriginTests(unittest.TestCase):
     def test_origin_window_id_reads_explicit_arg(self):
@@ -71,7 +64,7 @@ class ModalPlanTests(unittest.TestCase):
         self.assertEqual(plan["close"], [2])
 
     def test_open_closes_a_different_modal_first(self):
-        windows = [win(1), win(2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "peek"})]
+        windows = [win(1), win(2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "keys"})]
         plan = M.modal_plan(windows, 1, "palette")
         self.assertEqual(plan["action"], "open")
         self.assertEqual(plan["close"], [2])
@@ -83,8 +76,8 @@ class ModalPlanTests(unittest.TestCase):
         self.assertEqual(plan["action"], "toggle")
         self.assertEqual(plan["close"], [2])
 
-    def test_usage_modal_kind_recognized_from_sidebar_args(self):
-        w = win(3, user_vars={M.MODAL_VAR: "1"}, cmdline=["kitten", "/x/sidebar-kit.py", "--usage", "--origin", "1"])
+    def test_the_page_is_recognized_from_the_command_line(self):
+        w = win(3, user_vars={M.MODAL_VAR: "1"}, cmdline=["kitten", "/x/palette-kit.py", "--origin", "1", "--page", "usage"])
         self.assertEqual(M.modal_kind_of(w), "usage")
 
     def test_explicit_overlay_origin_falls_back_to_eligible_pane(self):
@@ -130,7 +123,7 @@ def _load_palette():
 class PaletteEscapeTests(unittest.TestCase):
     def test_escape_with_text_closes_immediately(self):
         mod = _load_palette()
-        palette = mod.Palette()
+        palette = mod.Palette("palette", "")
         palette.cur.type("web")
         palette.quit_loop = MagicMock()
         palette.on_key_event(types.SimpleNamespace(type="press", key="ESCAPE", mods=0, text=""))
@@ -138,16 +131,20 @@ class PaletteEscapeTests(unittest.TestCase):
 
 
 class MarkerTests(unittest.TestCase):
-    def test_marker_uses_set_user_vars_name_equals_value(self):
-        self.assertEqual(M.marker_argv("usage"), ["set-user-vars", "kittymux_modal=1", "kittymux_modal_kind=usage"])
-        self.assertEqual(M.marker_argv("palette")[0], "set-user-vars")
+    def test_the_overlay_marks_itself_with_two_user_variables(self):
+        self.assertEqual(M.marker("usage"), "\x1b]1337;SetUserVar=kittymux_modal=MQ==\x07\x1b]1337;SetUserVar=kittymux_modal_kind=dXNhZ2U=\x07")
+
+    def test_the_word_after_a_flag(self):
+        self.assertEqual(M.word_after(["x", "--page", "keys"], "--page"), "keys")
+        self.assertEqual(M.word_after(["x", "--page"], "--page"), "")
+        self.assertEqual(M.word_after(None, "--page"), "")
 
     def test_a_live_overlay_is_usage_from_its_child_command_line(self):
         class W:
             id = 3
             overlay_parent = object()
             user_vars = {}
-            child = types.SimpleNamespace(cmdline=["kitty", "+runpy", "sidebar-kit.py", "--usage", "--origin", "1"])
+            child = types.SimpleNamespace(cmdline=["kitty", "+runpy", "palette-kit.py", "--origin", "1", "--page", "usage"])
 
         self.assertEqual(M.modal_kind_of(W()), "usage")
 
@@ -213,6 +210,7 @@ class Pane:
 class ModalKitLaunchTests(unittest.TestCase):
     def test_kitty_args_open_usage_on_the_largest_pane_with_origin(self):
         mod = _load_modal_kit()
+        mod._colors = lambda: "{}"
         small, big = Pane(1, 20, 10), Pane(2, 80, 40)
         tab = [small, big]
         small.tab = big.tab = tab
@@ -224,8 +222,8 @@ class ModalKitLaunchTests(unittest.TestCase):
         boss.run_kitten_with_metadata.assert_called_once()
         kit = boss.run_kitten_with_metadata.call_args.args[0]
         kw = boss.run_kitten_with_metadata.call_args.kwargs
-        self.assertTrue(kit.endswith("sidebar-kit.py"), kit)
-        self.assertEqual(kw["args"], ("--origin", "1", "--usage"))
+        self.assertTrue(kit.endswith("palette-kit.py"), kit)
+        self.assertEqual(kw["args"], ("--origin", "1", "--colors", "{}", "--page", "usage"))
         self.assertIs(kw["window"], big)
         boss.mark_window_for_close.assert_not_called()
 
@@ -243,9 +241,6 @@ class ModalKitLaunchTests(unittest.TestCase):
         boss.mark_window_for_close.assert_called_once_with(overlay)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class PaletteResultCwdTests(unittest.TestCase):
     """Codex on the trial branch: New session from the palette opened in the background process's folder, not the pane's."""
 
@@ -260,3 +255,25 @@ class PaletteResultCwdTests(unittest.TestCase):
             pk.handle_result(["palette-kit.py", "--origin", "5"], '{"op": "run", "id": "newsession"}', 5, boss)
         self.assertEqual(calls[0].get("cwd"), d)
         self.assertEqual(calls[0]["env"], {"KITTY_WINDOW_ID": "5"})
+
+
+class DimmedTests(unittest.TestCase):
+    """The pane's own text lies dim behind the card. It comes from a program, so nothing but its colours may reach the overlay."""
+
+    def test_colours_stay_and_are_dimmed_again_after_each(self):
+        self.assertEqual(M.dimmed("a \x1b[31mred\x1b[m b\n"), "\x1b[0;2ma \x1b[31m\x1b[2mred\x1b[m\x1b[2m b\x1b[0m")
+
+    def test_links_titles_cursor_moves_and_controls_go(self):
+        evil = "a\x1b]8;;http://x.test\x1b\\link\x1b]8;;\x1b\\\x1b]0;title\x07\x1b[2J\x1b[10;10H\x9b31m\x07\x1bPq#0\x1b\\z"
+        out = M.dimmed(evil)
+        self.assertEqual(out.count("\x1b"), 2)                    # the opening and the closing colour
+        self.assertNotIn("http", out)
+        self.assertNotIn("title", out)
+        self.assertTrue("link" in out and out.endswith("z\x1b[0m"))
+
+    def test_nothing_is_nothing(self):
+        self.assertEqual(M.dimmed(""), "\x1b[0;2m\x1b[0m")
+
+
+if __name__ == "__main__":
+    unittest.main()

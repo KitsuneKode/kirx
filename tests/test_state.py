@@ -315,18 +315,6 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(self.r("grok", status="", ts_title=self.t - 30.0), "idle")
 
 
-class RollupTests(unittest.TestCase):
-    def test_priority(self):
-        self.assertEqual(S.rollup(["idle", "working", "done"]), "working")
-        self.assertEqual(S.rollup(["working", "waiting"]), "waiting")
-        self.assertEqual(S.rollup(["waiting", "limited"]), "limited")
-        self.assertEqual(S.rollup(["done", "idle"]), "done")
-        self.assertEqual(S.rollup(["working", "error", "done"]), "error")
-        self.assertEqual(S.rollup(["error", "waiting"]), "waiting")
-        self.assertEqual(S.rollup(["limited", "error"]), "limited")
-        self.assertEqual(S.rollup([]), "")
-
-
 class WhyTests(unittest.TestCase):
     """Every answer carries a stable, human reason (kittymux explain shows it)."""
 

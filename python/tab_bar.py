@@ -104,40 +104,6 @@ _COLLAPSE, _EXPAND = "«", "»"   # sidebar collapse / expand button glyphs (kit
 COMPACT_MAX_COLS = kittymux_layout.COMPACT_MAX_COLS   # a vertical bar at most this wide draws compact one-line rows
 # ── palette (derived from the live kitty theme) ──────────────────────────────
 _PAL_CACHE: dict = {"key": None, "pal": None}
-_ATTACH_CACHE: dict = {"at": -1.0, "on": False}       # kittymux_layout.attached, read at most once a second (it stats a file)
-
-
-def _attached() -> bool:
-    """An attached bar client draws over this kitty's vertical bar (kittymux_layout.attached): the bar keeps its place and its own
-    background, and draws no tabs. The scanner redraws the bar when this changes (kittymux_scan._sync_attached)."""
-    now = time.monotonic()
-    if now - _ATTACH_CACHE["at"] >= 1.0:
-        _ATTACH_CACHE["at"] = now
-        try:
-            _ATTACH_CACHE["on"] = kittymux_layout.attached(kittymux_features.state_dir(), os.getpid())
-        except Exception:
-            _ATTACH_CACHE["on"] = False
-    return _ATTACH_CACHE["on"]
-
-
-def _draw_attached(draw_data, screen, tab, index: int, extra_data, pal) -> int:
-    """A vertical tab while the client is attached: kitty's own bar background and divider, one row, no text. The client's pixels sit on
-    top, so you see one sidebar that belongs to the window, not two."""
-    y0 = screen.cursor.y
-    bar = _rgb(pal.bar)
-    native = _native_edge(draw_data.os_window_id)
-    if index == 1 and not extra_data.for_layout:
-        _sep_column(screen, 0, screen.lines, bar, pal, native)
-    _paint_rows(screen, y0, 1, bar)
-    _sep_column(screen, y0, 1, bar, pal, native)
-    if not extra_data.for_layout:
-        _dump_row(tab.tab_id, attached=True)
-    screen.cursor.y = y0
-    screen.cursor.bg = bar
-    screen.cursor.fg = 0
-    screen.cursor.bold = False
-    return screen.cursor.x
-
 
 # ── per-redraw memo ──────────────────────────────────────────────────────────
 # kitty draws the whole vertical bar tab by tab, ~10×/s while an agent works. Most of what a tab needs (the theme palette, the merged pane
@@ -149,37 +115,7 @@ _MISS = object()
 
 
 def _new_pass() -> None:
-    _publish_progress()                      # the previous pass's OSC 9;4, then this pass refills `_PROG["cur"]`
     _MEMO.clear()
-
-
-# OSC 9;4 for the panel. Not a timer: published once per bar pass, and only when the tuples changed.
-_PROG: dict = {"cur": {}, "sig": None}
-
-
-def _remember_progress(tab) -> None:
-    try:
-        rep = _tab_progress(tab)
-        if rep:
-            _PROG["cur"][int(tab.tab_id)] = rep
-    except Exception:
-        pass
-
-
-def _publish_progress() -> None:
-    snap = _PROG["cur"]
-    _PROG["cur"] = {}
-    try:
-        sig = tuple(sorted((int(k), v[0], int(v[1])) for k, v in snap.items()))
-    except Exception:
-        sig = ()
-    if sig == _PROG["sig"]:
-        return
-    try:
-        kittymux_progress.save_reports(_PANES_JSON.with_name(f"progress-{os.getpid()}.json"), snap)
-        _PROG["sig"] = sig                    # only once it is on disk: a failed write is tried again next pass
-    except Exception:
-        pass
 
 
 def _per_pass(fn):
@@ -1153,27 +1089,13 @@ def _state_word(state: str, pal) -> tuple[str, int] | None:
     return (word, getattr(pal, role)) if role and word else None
 
 
-_HEADER_WORDS = {"waiting": ("needs you", "need you"), "limited": ("limited", "limited"), "error": ("error", "errors"),
-                 "done": ("finished", "finished")}
-
-
-def _attention_words(counts: dict[str, int], pal) -> list[tuple[str, int, bool]]:
-    """The header's counts said in words (`1 needs you`, `3 finished`), each in its state colour — what Rex's header says. The bar
-    draws these when they fit whole and falls back to the glyph badges (`_attention_parts`) when they do not."""
-    parts = []
-    for state in ("waiting", "limited", "error", "done"):
-        n = counts.get(state)
-        if n:
-            one, many = _HEADER_WORDS[state]
-            parts.append((f"{n} {one if n == 1 else many}", _state_color(state, pal), state in kittymux_agents.NEEDS_YOU))
-    return parts
 
 
 def _attention_parts(counts: dict[str, int], pal) -> list[tuple[str, int, bool]]:
-    """Right-aligned header badges, each with the SAME glyph and colour its tabs carry:
-    `● 2` needs you, `✕ 1` error, `• 3` finished unseen — (text, rgb, bold)."""
+    """What the header counts, with the glyph and colour its tabs carry: `● 2` needs you, `✕ 1` failed — (text, rgb, bold).
+    Finished agents are not counted: their rows say it."""
     parts = []
-    for state in ("waiting", "limited", "error", "done"):
+    for state in ("waiting", "limited", "error"):
         if counts.get(state):
             parts.append((f"{_glyph(state)} {counts[state]}  ", _state_color(state, pal),
                           state in kittymux_agents.NEEDS_YOU))
@@ -1188,89 +1110,38 @@ def _button(screen: Screen, y: int, rows: int, x0: int, width: int, glyph: str, 
     _put(screen, x0 + width // 2, glyph, _rgb(pal.text), True)
 
 
-def _process_start() -> float:
-    """When this kitty process started (epoch seconds), from /proc; 0.0 if unknown (→ no new glyphs)."""
-    try:
-        with open("/proc/self/stat") as f:
-            ticks = int(f.read().rsplit(")", 1)[1].split()[19])
-        with open("/proc/stat") as f:
-            btime = next(int(line.split()[1]) for line in f if line.startswith("btime"))
-        return btime + ticks / os.sysconf("SC_CLK_TCK")
-    except (OSError, ValueError, StopIteration, IndexError):
-        return 0.0
-
-
-_MASCOT_OK: dict = {}
-
-
-def _mascot_ready() -> bool:
-    """Draw the mascot glyph only if this kitty has loaded the font that has it (see glyph_font_loaded)."""
-    if "ok" not in _MASCOT_OK:
-        fonts = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-        # the fingerprint of the font this kitty loaded lives in sys.modules: a config reload re-runs this file but must not forget it (see glyph_font_loaded)
-        store = sys.modules.setdefault("_kittymux_font_rt", types.SimpleNamespace(remembered={})).remembered
-        _MASCOT_OK["ok"] = kittymux_agents.glyph_font_loaded(os.path.join(fonts, "fonts", "kittymux-icons.ttf"), _process_start(), store)
-    return _MASCOT_OK["ok"]
-
-
 def _draw_header(screen: Screen, y: int, rows: int, cols: int, tab, pal, bar: int, compact: bool) -> None:
-    """The first tab's header. Full bar: the session's name over `host · N tabs  ! 1`, and the collapse button at the right
-    (a bare glyph; its hit area, kittymux_layout.in_toggle_zone, is a good deal larger).
-    Rail: the expand button across the top, the attention badges under it."""
+    """The first tab's header: the session's name (or this machine's) over how many tabs there are and how many need you, and
+    the collapse button at the right (a bare glyph; its hit area, kittymux_layout.in_toggle_zone, is larger).
+    Rail: the expand button across the top, what needs you under it."""
     total, counts = _session_stats(tab)
+    parts = _attention_parts(counts, pal)
     screen.cursor.bg = bar
     if compact:
-        # `»` on top, the attention badges underneath (the whole two-row header is the button)
         _button(screen, y, 1, 1, cols - 4, _EXPAND, pal)
-        badge = " ".join(f"{_glyph(st)}{counts[st]}" for st in ("waiting", "limited", "error", "done") if counts.get(st))
-        if badge and rows > 1:
+        if parts and rows > 1:
             screen.cursor.y = y + 1
             screen.cursor.bg = bar
-            _put(screen, 1, _fit(badge, cols - 3), _rgb(pal.waiting), True)
+            text, color, bold = parts[0]
+            _put(screen, 1, _fit(text.rstrip(), cols - 3), _rgb(color), bold)
         return
-    # The focused session's name, in full weight, over this machine and how many tabs (it said `TABS` / `N tabs`).
     name = _compact_session_name(getattr(tab, "active_session_name", "") or getattr(tab, "session_name", "") or "")
-    unnamed = name == "—"                              # no session: the machine names the bar, the count sits underneath
-    name = (_host() or "Tabs") if unnamed else name
+    name = (_host() or "Tabs") if name == "—" else name
     btn_x = cols - kittymux_layout.TOGGLE_CELLS
-    mascot = _mascot_ready()
-    room = btn_x - 3 - (2 if mascot else 0)
+    room = btn_x - 3
     screen.cursor.y = y
-    if mascot:
-        _put(screen, 1, kittymux_agents.MASCOT_GLYPH, _rgb(pal.text), True)
-    _put(screen, 3 if mascot else 1, _fit(name, max(4, room)), _rgb(pal.text), True)
-    info_y = y + (1 if rows > 1 else 0)
-    parts = _attention_parts(counts, pal)
-    badge_cells = sum(_cells(t) for t, _c, _b in parts)
-    count_txt = (f"{_host()} · {total} tabs" if rows > 1 and not unnamed else f"{total} tabs") if total else ""
+    _put(screen, 1, _fit(name, max(4, room)), _rgb(pal.text), True)
     x = 1
-    screen.cursor.y = info_y
-    screen.cursor.bg = bar
-    words = _attention_words(counts, pal)
-    end = btn_x - 1
-    later = sum(2 + _cells(t.rstrip()) for t, _c, _b in parts[1:])        # the badges that would follow the first word
-    if rows > 1 and count_txt and words and 1 + _cells(count_txt) + 3 + _cells(words[0][0]) + later <= end:
-        # Rex's header line: `10 tabs · 1 needs you · 2 finished`, each count in its state colour, the most urgent first. What
-        # does not fit in words stays a glyph badge (`• 2`), so no count is ever dropped.
-        x = _put(screen, 1, count_txt, _rgb(pal.faint))
-        rest = list(zip(words, parts))
-        while rest:
-            (text, color, bold), badge = rest[0]
-            tail = sum(2 + _cells(b[0].rstrip()) for _w, b in rest[1:])
-            if x + 3 + _cells(text) + tail > end:
-                break
-            x = _put(screen, x, " · ", _rgb(pal.faint))
-            x = _put(screen, x, text, _rgb(color), bold)
-            rest.pop(0)
-        parts = [badge for _w, badge in rest]
-        x += 2
-    elif rows > 1 and count_txt:
-        host_room = max(1, btn_x - 4 - badge_cells)   # the host, then the two-cell gap `_put` returns before the badges
-        x = _put(screen, 1, _fit(count_txt, host_room), _rgb(pal.faint)) + 2
-    elif rows == 1 and count_txt and room - _cells(name) - 2 >= _cells(count_txt):
-        x = _put(screen, 1 + _cells(name) + 2, count_txt, _rgb(pal.faint)) + 2
+    if rows > 1:
+        screen.cursor.y = y + 1
+        screen.cursor.bg = bar
+        count = f"{total} tab{'' if total == 1 else 's'}" if total else ""
+        if count and (not parts or 1 + _cells(count) + 2 + _cells(parts[0][0].rstrip()) <= btn_x - 1):      # what needs you comes first
+            x = _put(screen, 1, count, _rgb(pal.faint)) + 2
+    else:
+        x += _cells(name) + 2
     for text, color, bold in parts:
-        if x + _cells(text) > btn_x - 1:
+        if x + _cells(text.rstrip()) > btn_x - 1:
             break
         x = _put(screen, x, text, _rgb(color), bold)
     _button(screen, y, rows, btn_x, 3, _COLLAPSE, pal)
@@ -1795,19 +1666,13 @@ def _draw_tab(
         kittymux_scan.ensure_started()          # idempotent: a no-op once the timer runs
         if index == 1:
             _new_pass()                          # a new redraw pass starts at tab 1: nothing memoised before it is reused
-        _remember_progress(tab)                  # every tab, including the rail: the panel reads this file, the bar does not have to draw the fill
         pal = _palette(draw_data)
-        attached = draw_data.tab_bar_edge in ("left", "right") and _attached()
-        px = draw_data.tab_bar_edge == "left" and _pxbar_on() and not attached      # the client covers the bar: one sidebar, not two
+        px = draw_data.tab_bar_edge == "left" and _pxbar_on()
         if index == 1 and not extra_data.for_layout and not px and kittymux_pxbar.active(draw_data.os_window_id):
-            kittymux_pxbar.clear(draw_data.os_window_id)          # switch off, client attached, or the bar left the left edge
-        if attached:
-            end = _draw_attached(draw_data, screen, tab, index, extra_data, pal)
-        elif px:
+            kittymux_pxbar.clear(draw_data.os_window_id)          # switch off, or the bar left the left edge
+        if px:
             end = _draw_px(draw_data, screen, tab, index, extra_data, pal)
         elif draw_data.tab_bar_edge in ("left", "right"):
-            if _BAR_DUMP and not extra_data.for_layout:
-                _dump_row(tab.tab_id, attached=False)
             end = _draw_vertical(draw_data, screen, tab, index, extra_data, pal)
         else:
             end = _draw_horizontal(max_title_length, screen, tab, index, extra_data, pal)

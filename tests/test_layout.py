@@ -424,120 +424,18 @@ class AttentionConfTests(unittest.TestCase):
         self.assertTrue(L.attention_allowed(tempfile.mkdtemp(), True, {"KITTYMUX_ATTENTION": "1"}))
 
 
-if __name__ == "__main__":
-    unittest.main()
+class LeftBehindTests(unittest.TestCase):
+    def test_what_the_retired_panel_left_in_the_state_folder_goes(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in (f"bar-covered-{os.getpid()}", "bar-attached-4242", "bar-covered-note", "theme.conf"):
+                open(os.path.join(d, name), "w").close()
+            L.cleanup_stale(d)
+            self.assertEqual(sorted(os.listdir(d)), ["bar-covered-note", "theme.conf"])
 
 
-class CoverTests(unittest.TestCase):
-    """The pixel Agents panel lists every tab, so the cell bar hides while it shows (wave 3.1: both drew the same tabs)."""
-
-    def setUp(self):
-        self.dir = tempfile.mkdtemp()
-        self.k = os.getppid()                  # a kitty that is alive for the whole test: a cover needs its kitty
-
-    @staticmethod
-    def dead_pid() -> int:
-        import subprocess
-        p = subprocess.Popen(["true"])
-        p.wait()
-        return p.pid
-
-    def test_a_live_panel_covers_its_kitty_only(self):
-        L.cover(self.dir, self.k, os.getpid())
-        self.assertTrue(L.covered(self.dir, self.k))
-        self.assertFalse(L.covered(self.dir, 4243))
-        self.assertEqual(L.cover_conf(self.dir, self.k), "tab_bar_min_tabs 9999\n")
-        self.assertEqual(L.cover_conf(self.dir, 4243), "")
-        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.dir, f"bar-covered-{self.k}")).st_mode), 0o600)
-
-    def test_a_dead_panel_never_hides_the_bar(self):
-        L.cover(self.dir, self.k, self.dead_pid())
-        self.assertFalse(L.covered(self.dir, self.k))
-        self.assertEqual(L.cover_conf(self.dir, self.k), "")
-
-    def test_uncover_removes_only_its_own_cover(self):
-        L.cover(self.dir, self.k, os.getpid())
-        self.assertFalse(L.uncover(self.dir, self.k, os.getpid() + 1))     # another panel's cover stays
-        self.assertTrue(L.covered(self.dir, self.k))
-        self.assertTrue(L.uncover(self.dir, self.k, os.getpid()))
-        self.assertFalse(L.covered(self.dir, self.k))
-        self.assertFalse(L.uncover(self.dir, self.k, os.getpid()))         # nothing left: no change, no reload needed
-
-    def test_the_switch_off_keeps_the_bar(self):
-        L.cover(self.dir, self.k, os.getpid())
-        open(os.path.join(self.dir, "pxcover-off"), "w").close()
-        self.assertEqual(L.cover_conf(self.dir, self.k), "")
-
-    def test_main_hides_the_bar_after_the_layout(self):
-        L.save(self.dir, os.getpid(), L.Layout("left", "full"))
-        L.cover(self.dir, os.getpid(), os.getpid())
-        with mock.patch.object(L, "hypr_focus_on_activate", return_value=None), \
-             mock.patch.dict(os.environ, KITTYMUX_STATE=self.dir, KITTYMUX_LAYOUT_PID=str(os.getpid())):
-            import io, contextlib
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                L.main()
-        out = buf.getvalue()
-        self.assertIn("tab_bar_min_tabs 2", out)
-        self.assertGreater(out.index("tab_bar_min_tabs 9999"), out.index("tab_bar_min_tabs 2"))   # the later line wins
-
-    def test_cleanup_drops_only_a_cover_whose_kitty_is_gone(self):
-        """Another kitty loading its config must not take a dead panel's cover from a LIVE kitty: that kitty's scanner sweeps it and reloads."""
-        L.cover(self.dir, self.dead_pid(), os.getpid())                # the watched kitty is gone
-        L.cover(self.dir, os.getpid(), self.dead_pid())                # a live kitty, its panel died
-        L.cleanup_stale(self.dir)
-        names = os.listdir(self.dir)
-        self.assertIn(f"bar-covered-{os.getpid()}", names)
-        self.assertEqual([n for n in names if n.startswith("bar-covered-") and n != f"bar-covered-{os.getpid()}"], [])
-        self.assertTrue(L.sweep_cover(self.dir, os.getpid()))
-
-    def test_a_reused_pid_is_not_the_panel_or_the_kitty_that_made_the_cover(self):
-        with open(os.path.join(self.dir, f"bar-covered-{self.k}"), "w") as f:
-            f.write(f"{os.getpid()} 1 1")                              # this pid, but another process's start times
-        self.assertFalse(L.covered(self.dir, self.k))
-        L.cover(self.dir, os.getpid(), os.getpid())
-        self.assertTrue(L.covered(self.dir, os.getpid()))
-
-    def test_an_oversized_or_junk_cover_file_is_ignored(self):
-        with open(os.path.join(self.dir, f"bar-covered-{self.k}"), "w") as f:
-            f.write("9" * 100000)
-        self.assertFalse(L.covered(self.dir, self.k))
-        with open(os.path.join(self.dir, "bar-covered-4243"), "w") as f:
-            f.write("not a pid")
-        self.assertFalse(L.covered(self.dir, 4243))
-
-
-class SweepCoverTests(CoverTests):
-    def test_sweep_removes_a_dead_panels_cover_and_says_so(self):
-        L.cover(self.dir, self.k, self.dead_pid())
-        self.assertTrue(L.sweep_cover(self.dir, self.k))          # the kitty must reload to get its bar back
-        self.assertFalse(os.path.exists(os.path.join(self.dir, f"bar-covered-{self.k}")))
-        self.assertFalse(L.sweep_cover(self.dir, self.k))
-
-    def test_sweep_leaves_a_live_panel_alone(self):
-        L.cover(self.dir, self.k, os.getpid())
-        self.assertFalse(L.sweep_cover(self.dir, self.k))
-        self.assertTrue(L.covered(self.dir, self.k))
-
-
-class AttachTests(CoverTests):
-    """An attached bar client drawn over the bar (kittymux_layout.attach): the cover's record under its own name, never mistaken for a cover."""
-
-    def test_a_live_bar_client_attaches_and_detaches(self):
-        self.assertTrue(L.attach(self.dir, self.k, os.getpid()))
-        self.assertTrue(L.attached(self.dir, self.k))
-        self.assertFalse(L.covered(self.dir, self.k))                         # attached is not covered: the bar keeps its place
-        self.assertFalse(L.attach(self.dir, self.k, os.getpid()))             # nothing changed
-        self.assertFalse(L.detach(self.dir, self.k, os.getpid() + 1))         # only the owner lets go
-        self.assertTrue(L.detach(self.dir, self.k, os.getpid()))
-        self.assertFalse(L.attached(self.dir, self.k))
-
-    def test_a_dead_bar_client_does_not_count_and_is_swept(self):
-        L.attach(self.dir, self.k, self.dead_pid())
-        self.assertFalse(L.attached(self.dir, self.k))
-        self.assertTrue(L.sweep_attached(self.dir, self.k))
-        self.assertFalse(os.path.exists(os.path.join(self.dir, f"bar-attached-{self.k}")))
-        self.assertFalse(L.sweep_attached(self.dir, self.k))
+def configured_padding(cfg):
+    text, complete = L._read_conf_state(cfg)
+    return L.parse_padding(text or "") if complete else None
 
 
 class PxbarPaddingTests(unittest.TestCase):
@@ -561,14 +459,11 @@ class PxbarPaddingTests(unittest.TestCase):
         self.assertEqual(L.pxbar_padding_conf(big, (-0.0625, -1.0, -0.1, 20.0)), "single_window_padding_width 6 -1 -0.1 20\n")
         self.assertEqual(L.pxbar_padding_conf(big, (-1.0, -0.1, -0.5, 30.0)), "")
 
-    def test_the_card_owns_its_spacing_margin_outside_and_opt_in_compact_padding_inside(self):
-        """By default user padding is preserved (only lifted to PXBAR_MIN_PADDING); opting into `card-padding`
-        switches to compact Rex card padding (3 8 3 8), and both paths keep inactive split borders matched to background."""
-        import kittymux_switches as SW
-        with mock.patch.dict(os.environ, {}, clear=False), tempfile.TemporaryDirectory() as d:
-            os.environ.pop("KITTYMUX_CARD_PADDING", None)
+    def test_the_card_sets_the_margin_outside_and_keeps_your_padding_inside(self):
+        """Your padding stays (only lifted to PXBAR_MIN_PADDING), and the split borders take the background."""
+        with tempfile.TemporaryDirectory() as d:
             open(os.path.join(d, "pxbar-on"), "w").close()
-            # Default (card-padding off): 25 pt user padding stays untouched; 0 pt is lifted to 6 8 6 8
+            # 25 pt of your own stays untouched; 0 pt is lifted to 6 8 6 8
             with mock.patch.object(L, "_read_conf_state", return_value=("background #16131f\nforeground #ece4d9\n", True)):
                 big = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(25.0,) * 4, existing_single_padding=(-1.0,) * 4)
                 self.assertIn("window_margin_width 6 6 6 0", big)
@@ -589,22 +484,6 @@ class PxbarPaddingTests(unittest.TestCase):
                 self.assertIn("inactive_border_color #1e1e2e", themed)
                 self.assertIn("window_title_bar_active_background #1e1e2e", themed)
                 self.assertIn("window_title_bar_active_foreground #cdd6f4", themed)
-                with open(os.path.join(d, "shaders", "kittymux-panefocus.pipeline"), encoding="utf-8") as f:
-                    self.assertIn("var float HL_R = 0.9529", f.read())
-
-            # Opt-in (`card-padding` on): compact 3 8 3 8 inside the card regardless of theme padding
-            SW.set_switch(d, "card-padding", True)
-            with mock.patch.object(L, "_read_conf_state", return_value=("background #16131f\nforeground #ece4d9\n", True)):
-                for pads in ((0.0,) * 4, (25.0,) * 4):
-                    out = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=pads, existing_single_padding=(-1.0,) * 4)
-                    self.assertIn("window_margin_width 6 6 6 0", out)
-                    self.assertIn("window_padding_width 3 8 3 8", out)
-                    self.assertIn("single_window_padding_width -1", out)
-                    self.assertIn("inactive_border_color #1e1e2e", out)
-        # the bar's side padding must hold kitty's native divider (at 1x: pt -> px is 4/3), or the cell divider's grab zone
-        # takes back the row ends and the close cross cannot be clicked (smoke_pxbar caught it with 7 pt)
-        self.assertGreaterEqual(L.CARD_PADDING_PT[3] * 4 / 3, L.EDGE_MIN_PAD_PX)
-        self.assertGreaterEqual(L.CARD_PADDING_PT[1] * 4 / 3, L.EDGE_MIN_PAD_PX)
         m = L.CARD_MARGIN_PT
         self.assertGreaterEqual(min(m[:3]) * 4 / 3, 5 * 1.5)      # pt -> px at 96 dpi covers CARD_M at the largest picture scale
 
@@ -620,6 +499,17 @@ class PxbarPaddingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             L.set_header_mode("sometimes", d)
         self.assertNotIn("window_title_bar_min_windows", L.gated_conf((0, 49, 1), d, slangc=True))
+
+    def test_the_last_value_of_a_setting_wins(self):
+        self.assertEqual(L.conf_value("background #000000\n# background #ffffff\nforeground #fff\nbackground   #16131f\n", "background"), "#16131f")
+        self.assertEqual(L.conf_value("", "background"), "")
+
+    def test_without_the_drawn_sidebar_there_is_no_card(self):
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "pxbar-off"), "w").close()
+        out = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(0.0,) * 4, existing_single_padding=(-1.0,) * 4)
+        self.assertNotIn("kittymux-pxbar", out)
+        self.assertNotIn("window_margin_width", out)
 
     def test_the_outline_pipeline_carries_the_highlight_colour(self):
         text = L.panefocus_pipeline_text(0x9AD98A)
@@ -639,55 +529,11 @@ class PxbarPaddingTests(unittest.TestCase):
         self.assertIn("cursor_trail_start_threshold 3", out)
         self.assertNotIn("cursor_trail", L.gated_conf((0, 36, 9), d))
 
-    def test_inactive_borders_take_the_background_and_the_last_line_wins(self):
-        self.assertEqual(L.conf_value("background #000000\n# background #ffffff\nforeground #fff\nbackground   #16131f\n", "background"), "#16131f")
-        self.assertEqual(L.conf_value("", "background"), "")
-        conf = L.card_spacing_conf("#16131f", "#ece4d9")
-        self.assertIn("inactive_border_color #16131f", conf)
-        self.assertIn("window_title_bar_active_background #16131f", conf)       # Rex: the header is the pane's own background
-        self.assertIn("window_title_bar_active_foreground #ece4d9", conf)
-        self.assertIn("window_title_bar_inactive_foreground " + L._mix("#ece4d9", "#16131f", 0.55), conf)
-        self.assertFalse(any(x.startswith("inactive_border_color") for x in L.card_spacing_conf("none")))
-
-    def test_your_own_padding_can_stay_and_is_only_lifted(self):
-        import kittymux_switches as SW
-        with mock.patch.dict(os.environ, {}, clear=False), tempfile.TemporaryDirectory() as d:
-            os.environ.pop("KITTYMUX_CARD_PADDING", None)
-            open(os.path.join(d, "pxbar-on"), "w").close()
-            SW.set_switch(d, "card-padding", True)
-            open(os.path.join(d, SW.BY_ID["card-padding"].off_file()), "w").close()   # legacy pane-padding-mine overrides card-padding-on
-            big = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(25.0,) * 4, existing_single_padding=(-1.0,) * 4)
-            self.assertIn("window_margin_width 6 6 6 0", big)
-            self.assertNotIn("window_padding_width", big)                   # yours stays
-            zero = L.gated_conf((0, 50, 0), d, slangc=True, existing_padding=(0.0,) * 4, existing_single_padding=(-1.0,) * 4)
-            self.assertIn("window_padding_width 6 8 6 8", zero)
-        out_single_mix = L.pxbar_padding_conf((10.0, 10.0, 10.0, 10.0), (-1.0, 2.0, 12.0, -1.0))
-        self.assertEqual(out_single_mix, "single_window_padding_width -1 8 12 -1\n")
-
-    def test_the_card_switch_picks_the_card_pipeline(self):
-        d = tempfile.mkdtemp()
-        open(os.path.join(d, "pxbar-on"), "w").close()
-        pads = dict(existing_padding=(0.0, 0.0, 0.0, 0.0), existing_single_padding=(-1.0, -1.0, -1.0, -1.0))
-        rail = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
-        self.assertIn(L.PXBAR_PIPELINE, rail)
-        self.assertNotIn(L.PXBAR_CARD_PIPELINE, rail)
-        open(os.path.join(d, "pxcard-on"), "w").close()
-        card = L.gated_conf((0, 50, 0), d, slangc=True, **pads)
-        self.assertIn(" " + L.PXBAR_CARD_PIPELINE, [x for x in card.splitlines() if x.startswith("custom_shaders ")][0] + " ")
-        self.assertIn("kittymux-panefocus.pipeline", card)                # Rex's outline on the pane you are in
-        self.assertIn("active_border_color none", card)
-        self.assertIn("window_margin_width", card)
-        self.assertTrue(os.path.exists(L.PXBAR_CARD_PIPELINE))
-        os.unlink(os.path.join(d, "pxbar-on"))
-        self.assertNotIn("kittymux-pxbar", L.gated_conf((0, 50, 0), d, slangc=True, **pads))      # the card alone draws nothing
-        self.assertNotIn("window_margin_width", L.gated_conf((0, 50, 0), d, slangc=True, **pads))
-
     def test_bounded_config_read_skips_oversized_kitty_conf(self):
         with tempfile.TemporaryDirectory() as cfg:
             with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
                 f.write("window_padding_width 20\n" + ("# pad\n" * 60000))
-            self.assertIsNone(L._read_conf_bounded(cfg))
-            self.assertEqual(L.configured_padding(cfg), (0.0, 0.0, 0.0, 0.0))
+            self.assertEqual(L._read_conf_state(cfg), (None, False))
 
     def test_padding_set_in_an_included_file_is_the_users_padding(self):
         # 2026-11-28: a padding of 25 in an included file (HyDE's hyde.conf) was not seen, so the geninclude lowered it to 6 6 6 4
@@ -699,8 +545,8 @@ class PxbarPaddingTests(unittest.TestCase):
                 f.write("window_padding_width 25\n")
             with open(os.path.join(cfg, "themes", "a.conf"), "w", encoding="utf-8") as f:
                 f.write("single_window_padding_width 30 -1 -1 -1\n")
-            self.assertEqual(L.configured_padding(cfg), (25.0, 25.0, 25.0, 25.0))
-            text = L._read_conf_bounded(cfg)
+            self.assertEqual(configured_padding(cfg), (25.0, 25.0, 25.0, 25.0))
+            text = L._read_conf_state(cfg)[0]
             self.assertEqual(L.parse_single_window_padding(text), (30.0, -1.0, -1.0, -1.0))
             self.assertEqual(L.pxbar_padding_conf(L.parse_padding(text), L.parse_single_window_padding(text)), "")
 
@@ -713,7 +559,7 @@ class PxbarPaddingTests(unittest.TestCase):
                 f.write("include b.conf\n")
             with open(os.path.join(cfg, "sub", "b.conf"), "w", encoding="utf-8") as f:
                 f.write("window_padding_width 22\n")
-            self.assertEqual(L.configured_padding(cfg), (22.0, 22.0, 22.0, 22.0))
+            self.assertEqual(configured_padding(cfg), (22.0, 22.0, 22.0, 22.0))
 
     def test_globinclude_follows_a_recursive_pattern(self):
         with tempfile.TemporaryDirectory() as cfg:
@@ -722,7 +568,7 @@ class PxbarPaddingTests(unittest.TestCase):
                 f.write("globinclude themes/**/*.conf\n")
             with open(os.path.join(cfg, "themes", "deep", "pad.conf"), "w", encoding="utf-8") as f:
                 f.write("window_padding_width 18\n")
-            self.assertEqual(L.configured_padding(cfg), (18.0, 18.0, 18.0, 18.0))
+            self.assertEqual(configured_padding(cfg), (18.0, 18.0, 18.0, 18.0))
 
     def test_globinclude_double_star_also_matches_the_folder_itself(self):
         with tempfile.TemporaryDirectory() as cfg:
@@ -731,7 +577,7 @@ class PxbarPaddingTests(unittest.TestCase):
                 f.write("globinclude themes/**/*.conf\n")
             with open(os.path.join(cfg, "themes", "pad.conf"), "w", encoding="utf-8") as f:
                 f.write("window_padding_width 21\n")
-            self.assertEqual(L.configured_padding(cfg), (21.0, 21.0, 21.0, 21.0))
+            self.assertEqual(configured_padding(cfg), (21.0, 21.0, 21.0, 21.0))
 
     def test_a_globinclude_over_a_huge_tree_is_not_walked_and_the_padding_is_unknown(self):
         with tempfile.TemporaryDirectory() as cfg:
@@ -756,7 +602,7 @@ class PxbarPaddingTests(unittest.TestCase):
                 f.write("window_padding_width 17\n")
             with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
                 f.write("globinclude themes/" + "**/" * 2000 + "*.conf\n")
-            self.assertEqual(L.configured_padding(cfg), (17.0, 17.0, 17.0, 17.0))
+            self.assertEqual(configured_padding(cfg), (17.0, 17.0, 17.0, 17.0))
 
     def test_a_pattern_with_too_many_segments_is_not_read(self):
         with tempfile.TemporaryDirectory() as cfg:
@@ -780,7 +626,7 @@ class PxbarPaddingTests(unittest.TestCase):
                 f.write("globinclude themes/*/**/*.conf\n")
             with open(os.path.join(cfg, "themes", "dark", "pad.conf"), "w", encoding="utf-8") as f:
                 f.write("window_padding_width 19\n")
-            self.assertEqual(L.configured_padding(cfg), (19.0, 19.0, 19.0, 19.0))
+            self.assertEqual(configured_padding(cfg), (19.0, 19.0, 19.0, 19.0))
 
     def test_a_globinclude_naming_too_many_files_is_not_read(self):
         with tempfile.TemporaryDirectory() as cfg:
@@ -807,7 +653,7 @@ class PxbarPaddingTests(unittest.TestCase):
                 f.write("include base.conf\nwindow_padding_width 3\n")
             with open(os.path.join(cfg, "base.conf"), "w", encoding="utf-8") as f:
                 f.write("window_padding_width 25\n")
-            self.assertEqual(L.configured_padding(cfg), (3.0, 3.0, 3.0, 3.0))
+            self.assertEqual(configured_padding(cfg), (3.0, 3.0, 3.0, 3.0))
 
     def test_install_checkout_migration_preserves_include_order(self):
         import subprocess
@@ -836,3 +682,7 @@ class PxbarPaddingTests(unittest.TestCase):
                 "include /home/user/.config/kitty/include-tab-edge.conf",
                 "geninclude /home/user/kirx/python/kittymux_layout.py",
             ])
+
+
+if __name__ == "__main__":
+    unittest.main()

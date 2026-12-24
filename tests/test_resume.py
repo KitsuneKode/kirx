@@ -219,49 +219,6 @@ focus_tab 0
 '''
 
 
-class RewriteTests(unittest.TestCase):
-    def plan(self):
-        return [{"id": 2, "agent": "claude", "argv": ["/usr/bin/claude", "--dangerously-skip-permissions"],
-                 "resume": ["/usr/bin/claude", "--dangerously-skip-permissions", "--resume", SID]},
-                {"id": 3, "agent": "codex", "argv": ["/home/u/.bun/bin/codex"], "resume": ["/home/u/.bun/bin/codex", "resume", SID]}]
-
-    def test_agent_lines_resume_and_everything_else_is_untouched(self):
-        out, report = R.rewrite_with_plan(NATIVE, self.plan())
-        lines = out.splitlines()
-        claude = next(l for l in lines if '"id": 2' in l)
-        toks = shlex.split(claude)
-        self.assertEqual(toks[toks.index("/usr/bin/claude"):], ["/usr/bin/claude", "--dangerously-skip-permissions", "--resume", SID])
-        self.assertIn("--cwd=/work/my project", toks)                                # options survive, quoting intact
-        self.assertIn("--title=two", toks)
-        self.assertEqual(shlex.split(next(l for l in lines if '"id": 3' in l))[-3:], ["/home/u/.bun/bin/codex", "resume", SID])
-        self.assertEqual([l for l in NATIVE.splitlines() if not l.startswith("launch")], [l for l in lines if not l.startswith("launch")])
-        self.assertEqual(len(report), 2)
-
-    def test_restored_hook_state_is_stripped_from_every_line(self):
-        out, _ = R.rewrite_with_plan(NATIVE, self.plan())
-        self.assertNotIn("kittymux_status", out)
-        self.assertNotIn("kittymux_msg", out)
-        shell_line = next(l for l in out.splitlines() if '"id": 1' in l)
-        self.assertEqual(shlex.split(shell_line)[-1], "/usr/bin/sh")               # a plain shell window is otherwise unchanged
-
-    def test_a_stale_plan_cannot_rewrite_the_wrong_window(self):
-        plan = [{"id": 1, "agent": "claude", "argv": ["/usr/bin/claude"], "resume": ["/usr/bin/claude", "--resume", SID]}]   # id 1 is a shell here
-        out, report = R.rewrite_with_plan(NATIVE, plan)
-        self.assertEqual(report, [])
-        self.assertNotIn("--resume", out)
-
-    def test_idempotent_and_newline_preserving(self):
-        once, _ = R.rewrite_with_plan(NATIVE, self.plan())
-        twice, _ = R.rewrite_with_plan(once, self.plan())
-        self.assertEqual(once, twice)
-        self.assertTrue(once.endswith("\n"))
-        self.assertEqual(R.rewrite_with_plan("", [])[0], "")
-
-    def test_unparseable_lines_pass_through(self):
-        text = "launch 'unterminated\nnew_tab x\n"
-        self.assertEqual(R.rewrite_with_plan(text, self.plan())[0], text)
-
-
 SELF_DESCRIBING = '''
 new_tab a
 launch 'kitty-unserialize-data={"id": 7}' --var=kittymux_agent=claude --var=kittymux_sid=%s --var=kittymux_resume=exact --var=kittymux_status=working --title=one /home/u/.local/bin/claude --model opus

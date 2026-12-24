@@ -97,7 +97,7 @@ class NoRawTimersTests(unittest.TestCase):
     def test_every_timer_callback_ignores_a_stale_tick(self):
         import kittymux_barsize as B
         import kittymux_scan as KS
-        for fn in (KS.scan_all, KS._spin_tick, B._watchdog, B._trail):
+        for fn in (KS.scan_all, B._watchdog, B._trail):
             self.assertEqual(fn.__code__.co_varnames[0], "timer_id", fn.__name__)
 
 
@@ -176,13 +176,6 @@ class ScannerTimerTests(unittest.TestCase):
         KS.scan_all(old_id)                                                    # kitty dispatches the snapshot AFTER the timer was removed
         self.assertEqual(len(self.k.added), before)
         self.assertIsNone(KS._RT.scan_timer)
-
-    def test_a_stale_spin_tick_is_ignored(self):
-        KS = self.KS
-        KS._RT.spin_timer = 55
-        with mock.patch.object(KS, "_working_tms") as w:
-            KS._spin_tick(54)
-        w.assert_not_called()
 
     def test_restart_replaces_the_timer_once_and_removes_the_old_one(self):
         KS = self.KS

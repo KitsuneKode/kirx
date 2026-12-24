@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(ROOT, "python"))
 import kittymux_agents as A  # noqa: E402
 
 try:
-    import kittymux_deckpx as D  # noqa: E402  (needs cairo, pango, rsvg)
+    import kittymux_paint as D  # noqa: E402  (needs cairo, pango, rsvg)
 except Exception:  # pragma: no cover
     D = None
 

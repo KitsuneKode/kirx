@@ -1,4 +1,4 @@
-"""tabs.json — every tab of every running kitty, for a panel or client drawn outside kitty (the docked panel, kuwai's Agents tab).
+"""tabs.json — every tab of every running kitty, for a panel or client drawn outside kitty (kuwai's Agents tab).
 
 agents.json lists agents; a client that draws the tab strip also needs the tabs nobody's agent runs in, which tab is active, and how
 many panes each has. The scanner (one pass per kitty) calls `publish` with that kitty's OS windows. The file is shared like
@@ -8,6 +8,9 @@ write is skipped when nothing but `t` would change, so a client that watches the
 """
 from __future__ import annotations
 
+import colorsys
+import functools
+import hashlib
 import json
 import os
 import re
@@ -61,13 +64,69 @@ def palette_of(colors: dict) -> dict:
     return {k: kittymux_theme._hex(getattr(pal, k)) for k in _PALETTE}
 
 
+# ── a colour per project ──
+HUE_SLOTS = 24                 # 15° apart before the state hues are kept clear
+
+# A project colour is a TINT for the clients that draw tabs.json; kirX's own sidebar uses none.
+_TINT_SAT = (0.30, 0.45)       # HLS saturation band (the accent's own, scaled down, clamped into it)
+_TINT_LIGHT_ON_DARK = (0.58, 0.70)    # on a dark bar: between the muted and the bright text
+_TINT_LIGHT_ON_LIGHT = (0.30, 0.42)   # on a light bar: mid-dark; the contrast nudge settles the rest
+
+
+def hue_slot(name: str) -> int:
+    """Which of HUE_SLOTS hues a project name gets. SHA-1, not hash(): Python salts str hashes per process,
+    and a project must keep its colour across restarts for every reader of tabs.json."""
+    return int.from_bytes(hashlib.sha1(name.encode("utf-8", "replace")).digest()[:4], "big") % HUE_SLOTS
+
+
+AVOID_GAP = 24 / 360           # a project hue stays this far (as a fraction of the colour wheel) from every colour in `avoid`
+_MIN_FREE_SLOTS = 8            # …unless that would leave fewer than this many hues: then only the first two `avoid` colours count
+
+
+def _hls(rgb: int) -> tuple[float, float, float]:
+    return colorsys.rgb_to_hls(((rgb >> 16) & 0xFF) / 255, ((rgb >> 8) & 0xFF) / 255, (rgb & 0xFF) / 255)
+
+
+def _hue_gap(a: float, b: float) -> float:
+    d = abs(a - b) % 1.0
+    return min(d, 1.0 - d)
+
+
+@functools.lru_cache(maxsize=512)
+def project_hue(name: str, accent: int, bg: int, minimum: float = 4.5, avoid: tuple = ()) -> int:
+    """A colour for a project: the theme's own accent with its hue turned by the project's slot, so every theme
+    gets a matching family (never a fixed palette). Saturation and lightness follow the accent but are held to a
+    calm tint band (_TINT_*), then it is nudged until it reads on `bg` at the given WCAG ratio — a hue is a second
+    cue next to the project's name, never the only one. On a theme with no lightness room it degrades toward
+    the text colour rather than failing.
+
+    `avoid` lists colours a project must not be mistaken for — the caller passes the state colours
+    (waiting, alert, working, done): a folder glyph must not read as "needs you" or "running". Slots whose hue
+    falls within AVOID_GAP of one of them (grey ones have no hue and are ignored) are skipped; the project's
+    slot then indexes into the slots that are left."""
+    h0, light, sat = _hls(accent)
+    taken = [_hls(c)[0] for c in avoid if _hls(c)[2] >= 0.15]
+    free = list(range(HUE_SLOTS))
+    for kept in (taken, taken[:2]):
+        free = [s for s in range(HUE_SLOTS) if all(_hue_gap((h0 + s / HUE_SLOTS) % 1.0, t) >= AVOID_GAP for t in kept)]
+        if len(free) >= _MIN_FREE_SLOTS:
+            break
+    else:
+        free = free or list(range(HUE_SLOTS))
+    h = (h0 + free[hue_slot(name) % len(free)] / HUE_SLOTS) % 1.0
+    lo, hi = _TINT_LIGHT_ON_DARK if kittymux_theme.luminance(bg) < 0.4 else _TINT_LIGHT_ON_LIGHT
+    r2, g2, b2 = colorsys.hls_to_rgb(h, min(hi, max(lo, light)), min(_TINT_SAT[1], max(_TINT_SAT[0], sat * 0.55)))
+    candidate = (round(r2 * 255) << 16) | (round(g2 * 255) << 8) | round(b2 * 255)
+    return kittymux_theme.ensure_contrast(candidate, bg, minimum)
+
+
 def _hue(project: str, colors: dict) -> str:
-    """The project's own colour, the one the bar gives its space (kittymux_theme.project_hue), or ""."""
+    """The project's own colour, from the live theme (project_hue), or ""."""
     if not project or not colors:
         return ""
     try:
         pal = kittymux_theme.from_colors(colors)
-        return kittymux_theme._hex(kittymux_theme.project_hue(project, pal.accent, pal.surface_hi,
+        return kittymux_theme._hex(project_hue(project, pal.accent, pal.surface_hi,
                                                                  avoid=(pal.waiting, pal.alert, pal.working, pal.done)))
     except Exception:
         return ""

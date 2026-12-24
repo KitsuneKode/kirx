@@ -167,32 +167,20 @@ class MsgTests(unittest.TestCase):
         self.assertEqual(A.resolve_msg(e, "done"), "")                         # a finished agent has no open question
         self.assertEqual(A.resolve_msg({"msg": "hook says", "reason": "screen says"}, "waiting"), "hook says")
 
-    def test_state_glyphs_distinct(self):
-        self.assertEqual(len(set(A.STATE_GLYPH.values())), len(A.STATE_GLYPH))
+    def test_the_marks_tell_needs_you_failed_working_and_finished_apart(self):
+        self.assertEqual(len({A.STATE_GLYPH[s] for s in ("waiting", "error", "working", "done")}), 4)
+        self.assertEqual(A.STATE_GLYPH["waiting"], A.STATE_GLYPH["limited"])      # both wait for you
 
 
-class SpinnerTests(unittest.TestCase):
-    def test_working_animates_through_all_frames(self):
-        frames = {A.state_glyph("working", t / A.SPINNER_FPS) for t in range(len(A.SPINNER))}
-        self.assertEqual(frames, set(A.SPINNER))
-
-    def test_frame_is_a_pure_function_of_time(self):
-        self.assertEqual(A.state_glyph("working", 3.14), A.state_glyph("working", 3.14))
-
-    def test_static_states(self):
-        self.assertEqual({A.state_glyph("working", t / A.SPINNER_FPS, animate=False) for t in range(40)}, {A.SPINNER[0]})   # motion off: one still frame
-        self.assertEqual(A.state_glyph("waiting"), "!")
-        self.assertEqual(A.state_glyph("done"), "✓")
+class StateGlyphTests(unittest.TestCase):
+    def test_one_still_mark_per_state(self):
+        self.assertEqual(A.state_glyph("working"), "⋯")
+        self.assertEqual(A.state_glyph("waiting"), "●")
+        self.assertEqual(A.state_glyph("done"), "•")
         self.assertEqual(A.state_glyph("error"), "✕")
         self.assertEqual(A.state_glyph("unread"), "•")
         self.assertEqual(A.state_glyph(""), "")
         self.assertEqual(A.state_glyph("idle"), "")
-
-    def test_spinner_is_a_turning_circle_not_dots(self):
-        # braille dots read as a menu button at the row's end (kittymux-ui skill)
-        self.assertEqual(A.SPINNER, "◐◓◑◒")
-        self.assertFalse(any(0x2800 <= ord(c) <= 0x28FF for c in A.SPINNER))
-
 
 class ToolTests(unittest.TestCase):
     def test_plain_shell_has_no_glyph(self):
@@ -274,55 +262,13 @@ class TabVerdictTests(unittest.TestCase):
 
 
 class MascotGlyphTests(unittest.TestCase):
-    def test_the_glyph_is_in_the_icon_font(self):
+    def test_the_font_keeps_the_codepoint_it_once_gave_out(self):
         try:
             from fontTools.ttLib import TTFont
         except ImportError:
             self.skipTest("fontTools is not installed")
         cmap = TTFont(os.path.join(os.path.dirname(__file__), "..", "assets", "kittymux-icons.ttf")).getBestCmap()
-        self.assertIn(ord(A.MASCOT_GLYPH), cmap)
-
-    def test_only_a_kitty_that_started_after_the_font_was_installed_draws_it(self):
-        import tempfile
-        f = tempfile.NamedTemporaryFile(delete=False)
-        f.close()
-        mtime = os.stat(f.name).st_mtime
-        self.assertTrue(A.glyph_font_loaded(f.name, mtime + 100))        # kitty started after the install
-        self.assertFalse(A.glyph_font_loaded(f.name, mtime - 100))       # installed while kitty was running: still a box
-        self.assertTrue(A.glyph_font_loaded(f.name, mtime - 1.5))         # /proc start times are only accurate to ~1 s
-        self.assertFalse(A.glyph_font_loaded(f.name + ".missing", mtime))
-        os.unlink(f.name)
-
-    def test_a_reinstall_of_the_same_font_does_not_hide_the_glyph_a_changed_font_does(self):
-        """Every `kittymux upgrade` used to rewrite the font and bump its timestamp: the mascot vanished from every running kitty although nothing changed."""
-        import tempfile
-        with tempfile.NamedTemporaryFile(suffix=".ttf", delete=False) as f:
-            f.write(b"font-with-the-mascot")
-        os.utime(f.name, (1000, 1000))
-        start, remembered = 5000.0, {}                                      # the kitty started at 5000, after the install
-        self.assertTrue(A.glyph_font_loaded(f.name, start, remembered))     # first look: remembered
-        with open(f.name, "wb") as g:
-            g.write(b"font-with-the-mascot")                                 # re-installed, identical bytes…
-        os.utime(f.name, (9000, 9000))                                       # …and a newer timestamp
-        self.assertFalse(A.glyph_font_loaded(f.name, start))                 # the timestamp rule alone would say "not loaded"
-        self.assertTrue(A.glyph_font_loaded(f.name, start, remembered))      # the fingerprint says nothing changed
-        with open(f.name, "wb") as g:
-            g.write(b"font-with-a-NEW-glyph")
-        os.utime(f.name, (9500, 9500))
-        self.assertFalse(A.glyph_font_loaded(f.name, start, remembered))     # new glyphs: held back until this kitty restarts
-        # first sight AFTER the file changed (a kitty from before the fix): unknown, so hidden rather than a box
-        self.assertFalse(A.glyph_font_loaded(f.name, start, {}))
-        os.unlink(f.name)
-        self.assertFalse(A.glyph_font_loaded(f.name, start, remembered))     # missing file
-
-    def test_font_fingerprint(self):
-        import tempfile
-        with tempfile.NamedTemporaryFile(delete=False) as f:
-            f.write(b"abc")
-        self.assertTrue(A.font_fingerprint(f.name).startswith("3:"))
-        self.assertIsNone(A.font_fingerprint(f.name + ".missing"))
-        os.unlink(f.name)
-
+        self.assertIn(0xE0F9, cmap)
 
 class StateAgeTests(unittest.TestCase):
     def test_compact_age(self):
@@ -423,54 +369,3 @@ class StrictNamesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class RunningLabelTests(unittest.TestCase):
-    """A split's pane row says what runs in it (wave 3.1: two rows both said the repo, "website")."""
-
-    @staticmethod
-    def win(*cmdlines):
-        return {"foreground_processes": [{"pid": 100 + i, "cmdline": list(c)} for i, c in enumerate(cmdlines)]}
-
-    def test_an_agent_is_its_product_name(self):
-        self.assertEqual(A.running_label(self.win(["node", "/usr/lib/node_modules/@openai/codex/bin/codex"])), "Codex")
-        self.assertEqual(A.running_label(self.win(["claude", "--resume"])), "Claude Code")
-        self.assertEqual(A.running_label(self.win(["opencode"])), "OpenCode")
-
-    def test_a_command_is_its_program_and_first_word(self):
-        self.assertEqual(A.running_label(self.win(["-zsh"], ["pnpm", "dev"])), "pnpm dev")
-        self.assertEqual(A.running_label(self.win(["/usr/bin/nvim", "README.md"])), "nvim README.md")
-        self.assertEqual(A.running_label(self.win(["npm", "run", "--silent", "dev"])), "npm run")
-
-    def test_wrappers_and_relays_are_skipped(self):
-        self.assertEqual(A.running_label(self.win(["sudo", "pacman", "-Syu"])), "pacman")
-        self.assertEqual(A.running_label(self.win(["mux-pty", "--", "htop"])), "htop")
-
-    def test_a_bare_shell_is_the_shell(self):
-        self.assertEqual(A.running_label(self.win(["-zsh"])), "zsh")
-        self.assertEqual(A.running_label(self.win(["/bin/bash", "--login"])), "bash")
-
-    def test_nothing_known_is_empty(self):
-        self.assertEqual(A.running_label({}), "")
-        self.assertEqual(A.running_label(self.win([])), "")
-
-    def test_a_wrappers_own_options_are_not_the_program(self):
-        self.assertEqual(A.running_label(self.win(["sudo", "-u", "root", "htop"])), "htop")
-        self.assertEqual(A.running_label(self.win(["env", "FOO=1", "-u", "BAR", "pnpm", "dev"])), "pnpm dev")
-        self.assertEqual(A.running_label(self.win(["nohup", "make", "build"])), "make build")
-
-    def test_a_programs_own_double_dash_stays_its_own(self):
-        self.assertEqual(A.running_label(self.win(["git", "log", "--", "README.md"])), "git log")
-        self.assertEqual(A.running_label(self.win(["sudo", "--", "htop"])), "htop")
-
-    def test_no_operand_that_could_be_a_secret_or_code_is_shown(self):
-        """A pane label is drawn in the panel: an inline script, an assignment or a credential-shaped word never is."""
-        token = "sbp_" + "x" * 24
-        self.assertEqual(A.running_label(self.win(["python3", "-c", "token='" + "y" * 8 + "'; print(1)"])), "python3")
-        self.assertEqual(A.running_label(self.win(["curl", token])), "curl")
-        self.assertEqual(A.running_label(self.win(["mytool", "KEY=" + "z" * 12])), "mytool")
-        self.assertEqual(A.running_label(self.win(["deploy", "a1b2c3d4e5f6a7b8c9d0"])), "deploy")
-        self.assertEqual(A.running_label(self.win(["npm", "run", "dev"])), "npm run")
-
-    def test_a_long_argument_is_shortened_to_its_name(self):
-        self.assertEqual(A.running_label(self.win(["python3", "/home/x/very/deep/tools/serve.py", "--port", "8000"])), "python3 serve.py")

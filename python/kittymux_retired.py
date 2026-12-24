@@ -5,7 +5,6 @@ LOOK = "kirX has one look now, so there is nothing to choose here"
 COMMANDS = {
     "density": LOOK,
     "cards": LOOK,
-    "panel": "the sidebar shows what the panel did; ctrl+alt+shift+b orders it by activity",
     "pane-controls": "split, zoom, move and close have their own keys (ctrl+alt+/ lists them)",
     "dim": "the pane you are in has a soft outline by itself now",
 }

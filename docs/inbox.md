@@ -99,8 +99,7 @@ Rows are ordered by importance (`limited`, `waiting`, `error`, `working`, `done`
 
 ## tabs.json — every tab, for a client drawn outside kitty
 
-`$KITTYMUX_STATE/tabs.json` lists every tab of every running kitty, with or without an agent: what a panel or widget needs to draw the tab strip (the docked panel,
-kuwai's Agents tab). The scanner writes it beside `agents.json` and the same way: each kitty replaces only its own entries and keeps those of kitties that are still
+`$KITTYMUX_STATE/tabs.json` lists every tab of every running kitty, with or without an agent: what a panel or widget needs to draw the tab strip (kuwai's Agents tab). The scanner writes it beside `agents.json` and the same way: each kitty replaces only its own entries and keeps those of kitties that are still
 alive, mode `0600`, atomic, and only when the document apart from `t` changed. Schema version **1**.
 
 ```json
@@ -119,10 +118,10 @@ alive, mode `0600`, atomic, and only when the document apart from `t` changed. S
 |---|---|
 | `windows[]` | One kitty OS window each, ordered by `key` (`o<kitty_pid>.<os_window_id>`). `focused`: the OS window kitty last focused. |
 | `title` | The OS window's title (what the window manager shows), to tell one kitty's windows apart. |
-| `geometry` | Where the bar is, for a client that draws over it: `vw`, `vh` (framebuffer pixels), `width`, `height` (logical), `scale`, `edge` (`left`, `right`, `top`, `bottom`), `bar` [left, top, right, bottom] in framebuffer pixels (`null` when the bar is hidden), `cell` [width, height], `opacity`. `null` when kitty could not say. Republished when a window is resized. |
+| `geometry` | Where the bar is: `vw`, `vh` (framebuffer pixels), `width`, `height` (logical), `scale`, `edge` (`left`, `right`, `top`, `bottom`), `bar` [left, top, right, bottom] in framebuffer pixels (`null` when the bar is hidden), `cell` [width, height], `opacity`. `null` when kitty could not say. Republished when a window is resized. |
 | `palette` | The kitty theme's tokens (`kittymux_theme.from_colors`, `bar` is the bar's own background) as `#rrggbb`: draw with these, never with typed colours. |
 | `tabs[]` | In the bar's order; `index` counts from 1. `active`: the active tab of that OS window. |
-| `project`, `branch`, `hue` | The git project (or folder) and branch of the tab's active pane, and the project's colour as the bar gives its space. |
+| `project`, `branch`, `hue` | The git project (or folder) and branch of the tab's active pane, and a calm colour for the project, taken from the live theme (kirX's own sidebar uses none). |
 | `panes` | How many panes the tab has. |
 | `agent`, `brand`, `state`, `since`, `progress`, `question`, `limit_reset`, `muted` | From the pane that speaks for the tab: the one that needs you, then one in error, then one working, then the rest; a muted agent speaks only when nothing else in the tab does. Empty `agent` and `state` when no pane runs an agent. Field meanings as in `agents.json`. |
 | `agent_window` | That pane's window id: what `kirx mute --pid <kitty_pid> --window <agent_window>` mutes. `null` without an agent. |

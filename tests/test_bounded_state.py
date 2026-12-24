@@ -19,7 +19,6 @@ SAFE = {
     ("tab_bar.py", "_dump_rows"): "test hook (KITTYMUX_BAR_DUMP), one row per tab id, off by default",
     ("tab_bar.py", "_AWI_CACHE"): "pruned past 64 entries by age",
     ("tab_bar.py", "_RISK"): "one key, 'table'",
-    ("tab_bar.py", "_MASCOT_OK"): "one key, 'ok'",
     ("tab_bar.py", "_ERR_SEEN"): "capped by kittymux_bounded.seen_within",
 }
 CONTAINERS = {"dict", "list", "set", "deque", "OrderedDict", "defaultdict"}

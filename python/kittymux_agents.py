@@ -66,9 +66,6 @@ BRANDS: dict[str, str] = {
     "kiro": "kiro",
 }
 FALLBACK = Agent("⚡", 0x94e2d5)
-MASCOT_GLYPH = "\ue0f9"      # the kittymux mascot (assets/icons/kittymux.svg → the icon font)
-
-
 def brand_of(agent: str) -> str:
     """Basename of this agent's mark in assets/icons, or "" when we have none (aider, crush, a tool prompt)."""
     return BRANDS.get(str(agent or "").strip().lower(), "")
@@ -117,36 +114,6 @@ def state_age(state: str, ts_state, now: float, minimum: float = 60.0, reset_at=
     except (TypeError, ValueError):
         return ""
     return compact_age(age) if age >= minimum else ""
-
-
-def font_fingerprint(font_path: str) -> str | None:
-    """size + content hash of the icon font: what a kitty loaded is identified by WHAT the file holds, not by when it was last written."""
-    import hashlib
-    try:
-        with open(font_path, "rb") as f:
-            data = f.read()
-    except OSError:
-        return None
-    return f"{len(data)}:{hashlib.sha256(data).hexdigest()[:20]}"
-
-
-def glyph_font_loaded(font_path: str, process_start: float, remembered: dict | None = None) -> bool:
-    """Has THIS kitty loaded the current icon font? kitty reads fonts once, at start, so a glyph added by a later install draws as a box until that kitty restarts.
-
-    Judged by content. `remembered` is a dict that lives as long as the kitty process: the first time it is asked, the file's fingerprint is stored — but only if the file is
-    not newer than the process (then it IS what kitty loaded; a newer file may hold glyphs kitty never saw, so nothing is remembered and the glyph stays hidden). Later calls
-    compare the file now with that fingerprint: a re-install of the SAME font (every `kittymux upgrade` used to rewrite the file and bump its timestamp, hiding the mascot in
-    every running kitty) changes nothing; a font with new glyphs differs, so the new glyph is held back until a restart. Without `remembered`, the timestamp rule alone applies."""
-    try:
-        newer_than_process = os.stat(font_path).st_mtime > process_start + 3.0       # /proc start time is only 1 s accurate
-    except OSError:
-        return False
-    if remembered is None:
-        return not newer_than_process
-    now = font_fingerprint(font_path)
-    if "fp" not in remembered:
-        remembered["fp"] = "" if newer_than_process else (now or "")
-    return bool(now) and now == remembered["fp"]
 
 
 # Short, common words: matched only as the command itself (`kilo`) or as the script a runtime/shell

@@ -29,54 +29,6 @@ class ChordTests(unittest.TestCase):
         self.assertEqual(K.chord_key("f5"), "f5")
 
 
-class ParseUserMapsTests(unittest.TestCase):
-    def rows(self, text=USERPREFS, **kw):
-        return dict(K.parse_user_maps(text, **kw))
-
-    def test_kitty_mod_is_expanded_and_the_comment_above_is_the_description(self):
-        rows = self.rows()
-        self.assertEqual(rows["ctrl+shift+h"], "Browse scrollback buffer in nvim")
-        self.assertEqual(rows["ctrl+shift+g"], "Browse output of the last shell command in nvim")
-
-    def test_a_map_without_a_comment_says_what_it_runs(self):
-        rows = self.rows()
-        self.assertIn("search", rows["ctrl+shift+f"])
-        self.assertIn("htop", rows["ctrl+alt+x"])
-
-    def test_a_comment_belongs_to_the_next_line_only(self):
-        self.assertNotEqual(self.rows()["ctrl+shift+f"], "Browse output of the last shell command in nvim")
-
-    def test_a_mouse_map_is_spelled_as_a_click(self):
-        self.assertEqual(self.rows()["ctrl+shift+right-click"], "Show clicked command output in nvim")
-
-    def test_a_custom_kitty_mod_is_honoured_and_so_is_one_the_file_sets(self):
-        self.assertIn("ctrl+alt+h", self.rows("map kitty_mod+h launch htop\n", kitty_mod="ctrl+alt"))
-        self.assertIn("ctrl+alt+h", self.rows("kitty_mod ctrl+alt\nmap kitty_mod+h launch htop\n"))
-
-    def test_options_after_map_are_skipped_not_mistaken_for_the_key(self):
-        self.assertIn("ctrl+alt+j", self.rows("map --mode default ctrl+alt+j launch htop\n"))
-
-    def test_separator_lines_are_decoration_not_a_description(self):
-        rows = self.rows("# ============================================\nmap ctrl+alt+q close_window_with_confirmation\n")
-        self.assertEqual(rows["ctrl+alt+q"], "close_window_with_confirmation")
-
-    def test_a_comment_that_names_a_key_describes_that_key_wherever_it_sits(self):
-        """The `# key — description` convention: the comment may sit above a different map (a pair of related ones)."""
-        text = ("# ctrl+alt+shift+d — move pane anywhere: kitty's tab/OS-window chooser\n"
-                "map ctrl+alt+d detach_window new-tab-right\n"
-                "map ctrl+alt+shift+d detach_window ask\n")
-        rows = self.rows(text)
-        self.assertEqual(rows["ctrl+alt+shift+d"], "move pane anywhere: kitty's tab/OS-window chooser")
-        self.assertEqual(rows["ctrl+alt+d"], "detach_window new-tab-right")
-
-    def test_a_comment_that_just_echoes_the_chord_and_dash_is_trimmed(self):
-        rows = self.rows("# ctrl+alt+g — agent picker\nmap ctrl+alt+g launch picker\n")
-        self.assertEqual(rows["ctrl+alt+g"], "agent picker")
-
-    def test_nonsense_never_raises(self):
-        self.assertEqual(K.parse_user_maps("map\nmap onlyone\n# map x y\n\x00junk\n"), [])
-
-
 class UserFilesTests(unittest.TestCase):
     def make(self, d):
         def write(name, text):
@@ -118,9 +70,6 @@ class UserFilesTests(unittest.TestCase):
 class ConditionalMapTests(unittest.TestCase):
     """`map --when-focus-on title:keys ctrl+alt+slash close_window` only applies while that window has focus: it is not a second meaning of the chord."""
     TEXT = "map ctrl+alt+slash launch overlay keys\nmap --when-focus-on title:keys ctrl+alt+slash close_window\n"
-
-    def test_the_plain_map_keeps_the_chord_in_listings(self):
-        self.assertEqual(dict(K.parse_user_maps(self.TEXT))["ctrl+alt+slash"], "launch overlay keys")
 
     def test_it_never_creates_or_hides_a_clash(self):
         user = {"ctrl+alt+slash": ("kitty.conf", "launch overlay keys")}

@@ -45,41 +45,39 @@ class TabActionsTest(unittest.TestCase):
     """The right-click card's actions (2026-11-20: on the rail a right-click only peeked; mouse users had no rename, split,
     mute or close)."""
 
-    def test_keys_and_answers(self):
-        self.assertEqual([A.key_action(k) for k in "rsmxq"], ["rename", "split", "mute", "close", ""])
-        self.assertEqual(A.parse(A.answer("split", 7)), ("split", 7))
-        for bad in ("", "split", "split:", "split:0", "split:-2", "explode:3", "rename:3x", None):
-            self.assertIsNone(A.parse(bad), bad)
-        self.assertEqual(A.answer("explode", 3), "")
+    def test_only_the_four_actions_do_anything(self):
+        boss = Boss([Tab(3, [30])])
+        self.assertFalse(A.run(boss, "explode", 3))
+        self.assertEqual(boss.calls, [])
 
     def test_rename_and_split_act_on_that_tab_not_the_focused_one(self):
         boss = Boss([Tab(1, [10]), Tab(2, [20, 21])])
-        self.assertTrue(A.run(boss, "rename:2"))
-        self.assertTrue(A.run(boss, "split:2"))
+        self.assertTrue(A.run(boss, "rename", 2))
+        self.assertTrue(A.run(boss, "split", 2))
         self.assertEqual(boss.calls, [("activate", 2), ("combine", "set_tab_title", 20),
                                       ("activate", 2), ("combine", "launch --location=vsplit --cwd=current", 20)])
 
     def test_a_gone_tab_or_no_action_does_nothing(self):
         boss = Boss([Tab(1, [10])])
-        self.assertFalse(A.run(boss, "split:9"))
-        self.assertFalse(A.run(boss, ""))
+        self.assertFalse(A.run(boss, "split", 9))
+        self.assertFalse(A.run(boss, "", 1))
         self.assertEqual(boss.calls, [])
 
     def test_close_uses_the_close_cross_rule(self):
         boss = Boss([Tab(4, [40])])
         with patch("kittymux_pxbar.close_tab") as close:
-            self.assertTrue(A.run(boss, "close:4"))
-        close.assert_called_once_with(boss, 4, again="right-click it and press x")
+            self.assertTrue(A.run(boss, "close", 4))
+        close.assert_called_once_with(boss, 4, again="right-click it and choose Close")
 
     def test_mute_mutes_the_whole_tab_then_unmutes_it(self):
         boss = Boss([Tab(3, [30, 31])])
         with tempfile.TemporaryDirectory() as d:
-            self.assertTrue(A.run(boss, "mute:3", state_dir=d, kitty_pid=4242))
+            self.assertTrue(A.run(boss, "mute", 3, state_dir=d, kitty_pid=4242))
             self.assertEqual(Q.load_mutes(d, 4242), {"30", "31"})
             Q.set_muted(d, 4242, 31, False)                      # one muted, one not: the action mutes both
-            A.run(boss, "mute:3", state_dir=d, kitty_pid=4242)
+            A.run(boss, "mute", 3, state_dir=d, kitty_pid=4242)
             self.assertEqual(Q.load_mutes(d, 4242), {"30", "31"})
-            A.run(boss, "mute:3", state_dir=d, kitty_pid=4242)
+            A.run(boss, "mute", 3, state_dir=d, kitty_pid=4242)
             self.assertEqual(Q.load_mutes(d, 4242), set())
         self.assertEqual(boss.calls, [])                          # muting never moves focus
 
@@ -97,20 +95,20 @@ class CardOverItsOwnTabTest(unittest.TestCase):
     def test_mute_counts_only_the_tabs_real_windows(self):
         boss, _ = self.tab_with_card()
         with tempfile.TemporaryDirectory() as d:
-            A.run(boss, "mute:5", state_dir=d, kitty_pid=4242)
+            A.run(boss, "mute", 5, state_dir=d, kitty_pid=4242)
             self.assertEqual(Q.load_mutes(d, 4242), {"50", "51"})
-            A.run(boss, "mute:5", state_dir=d, kitty_pid=4242)          # all muted: the second press unmutes
+            A.run(boss, "mute", 5, state_dir=d, kitty_pid=4242)          # all muted: the second press unmutes
             self.assertEqual(Q.load_mutes(d, 4242), set())
 
     def test_the_window_kitty_names_wins_over_the_focus_guess(self):
         boss, _ = self.tab_with_card()
-        A.run(boss, "split:5", target_window_id=50)                  # the card was opened over 50, not the last-focused 51
+        A.run(boss, "split", 5, target_window_id=50)                  # the card was opened over 50, not the last-focused 51
         self.assertEqual([c for c in boss.calls if c[0] == "combine"], [("combine", "launch --location=vsplit --cwd=current", 50)])
 
     def test_split_and_rename_go_to_the_pane_you_were_in_not_the_card(self):
         boss, _ = self.tab_with_card()
-        A.run(boss, "split:5")
-        A.run(boss, "rename:5")
+        A.run(boss, "split", 5)
+        A.run(boss, "rename", 5)
         self.assertEqual([c for c in boss.calls if c[0] == "combine"],
                          [("combine", "launch --location=vsplit --cwd=current", 51), ("combine", "set_tab_title", 51)])
 

@@ -36,15 +36,13 @@
   kirx explain     why each agent pane is in its state, and every recent decision (state changes, notifications sent or held back):
                          explain [--window ID] [--last N] [--all] [--json]
   kirx settings    every on/off setting in one list (bar, notifications, safety, opt-in), what each does and why it is on or off:
-                         settings [list] | on NAME [--yes] | off NAME | toggle NAME [--yes] | reset NAME|GROUP|all | apply | open     (the panel's Settings view is the same list: press s)
+                         settings [list] | on NAME [--yes] | off NAME | toggle NAME [--yes] | reset NAME|GROUP|all | apply | open     (open: the palette's Settings page)
   kirx skill       install or print the kirX agent skill for Claude Code, Codex, and OpenCode: skill [--print|--install|--remove]
   kirx tabs        list every live tab across running kitties from tabs.json (safe for agents and scripts): tabs [--json]
   kirx target      name one pane (kid:…, kitty:<pid>:<window>, a window number, or a title). Two matches exit 3 and name both.
-  kirx pane-controls optional top pane dock (running Kitty >= 0.50): pane-controls [show|hide|toggle] | split-right|split-down|zoom|move-to-tab|close
-  kirx panel       persistent agent-and-usage panel: panel [toggle|start|stop|status|summon|dock|wider|narrower|width N]
-  kirx usage       provider quotas, resets and local usage: usage [--window] (Mod+N → Usage opens a separate window from any app)
-  kirx peek        the peek card (a right-click on a tab) from the keyboard: peek [TAB_ID | --waiting]  (--waiting: the agent that needs you longest)
-  kirx activity    every agent in every kitty, needs-you first; tab groups them by session (--json: the data)
+  kirx activity    every agent in every kitty, what needs you first (--json: the data). `kirx panel` opens the same page
+  kirx usage       how much of each plan is used and when it resets: usage [--window | --print]
+  kirx peek        what you can do with one tab (a right-click on it): peek TAB_ID;  without an id: the activity page
   kirx focus back|forward|reopen   back / forward through the panes you were in; reopen the pane you closed last
   kirx float       floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
   kirx quick       drop-down quick terminal (`kitten quick-access-terminal`): quick [toggle] | set KEY VALUE | show [--json] | reset
@@ -4522,6 +4520,8 @@ def _dispatch(argv: list[str]) -> int:
         return hooks(argv[1:])
     if cmd == "layout":
         return layout(argv[1:])
+    if cmd == "panel":                                 # a key or a window-manager bind from before: what it showed is a page now
+        cmd, argv = "activity", ["activity"]
     if cmd in kittymux_retired.COMMANDS:
         print(f"kirx {cmd} is gone: {kittymux_retired.COMMANDS[cmd]}")
         return 0

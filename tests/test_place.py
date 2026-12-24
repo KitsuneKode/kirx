@@ -78,7 +78,7 @@ class LayoutTests(unittest.TestCase):
                 if width < 2:
                     self.assertEqual(parts, [])
                 for _t, role in parts:
-                    self.assertIn(role, P.ROLES)
+                    self.assertIn(role, P.style(types.SimpleNamespace(text=1, muted=2, faint=3), True))
 
     def test_non_repo_shows_where_when_there_is_room(self):
         f = P.facts(HOME + "/Documents/notes", None, HOME)
@@ -147,7 +147,7 @@ class HiddenProjectKeepsTheWorktreeTests(unittest.TestCase):
                 self.assertLessEqual(len(text(parts)), max(width, 0), (width, hide_wt, parts))
 
 
-class RedundantAndCollidingTests(unittest.TestCase):
+class RedundantTests(unittest.TestCase):
     def test_redundant(self):
         f = P.Facts("kittymux", "ui", "", "", "x")
         self.assertTrue(P.redundant("Kittymux", f))
@@ -155,34 +155,18 @@ class RedundantAndCollidingTests(unittest.TestCase):
         self.assertFalse(P.redundant("Claude: refactor", f))
         self.assertFalse(P.redundant("", f))
 
-    def test_colliding(self):
-        self.assertEqual(P.colliding({1: "Claude", 2: "claude ", 3: "zsh", 4: ""}), frozenset({1, 2}))
-        self.assertEqual(P.colliding({}), frozenset())
-        self.assertEqual(P.colliding({1: "a", 2: "b"}), frozenset())
-
-
 class StyleTests(unittest.TestCase):
     PAL = types.SimpleNamespace(text=1, muted=2, faint=3)
 
-    def test_only_the_project_is_bright_and_only_when_it_matters(self):
-        quiet = P.style(self.PAL, active=False, hue=9, emphasised=False)
-        self.assertEqual(quiet["project"], (2, False))
-        self.assertEqual(quiet["icon"], (9, False))
-        active = P.style(self.PAL, active=True, hue=9, emphasised=False)
-        self.assertEqual(active["project"], (9, True))
-        twin = P.style(self.PAL, active=False, hue=9, emphasised=True)
-        self.assertEqual(twin["project"], (9, True))
+    def test_only_the_project_of_the_tab_you_are_on_is_bright(self):
+        self.assertEqual(P.style(self.PAL, active=False)["project"], (2, False))
+        active = P.style(self.PAL, active=True)
+        self.assertEqual(active["project"], (1, True))
         for role in ("worktree", "inner", "where", "branch"):
             self.assertFalse(active[role][1])
 
-    def test_hue_off_uses_the_text_colour_and_never_the_hue(self):
-        s = P.style(self.PAL, active=True, hue=None, emphasised=False)
-        self.assertEqual(s["project"], (1, True))
-        self.assertEqual(s["icon"], (2, False))
-
-
 class PlaceRoomTests(unittest.TestCase):
-    """The folder line must not eat the room of the pieces drawn after it (the layout picture, pane chips, "N panes")."""
+    """The folder line must not eat the room of the pieces drawn after it (pane chips, "N panes")."""
 
     def test_nothing_after_it_means_all_the_room(self):
         self.assertEqual(P.place_room(21, []), 21)

@@ -26,10 +26,9 @@ The trial opens a kitty of its own with its own config, state and folder. Your `
 ```sh
 ~/kirx/install.sh                    # links `kirx`, `kittymux` and `kirx-mcp` into ~/.local/bin
 kirx doctor                          # says exactly what, if anything, is off
-kirx settings preset kirx             # the look in the screenshots: pixel sidebar, the card beside it, split focus
 ```
 
-Needs kitty 0.48 or newer (tested range 0.49.1–0.51.1), `jq`, `python3`, `fzf` and `git`. The installer backs up `kitty.conf`, adds a few `include` lines and never overwrites a key of yours. Add `--leader` for a tmux-style prefix on `ctrl+space` (or `--leader=ctrl+a`). Split focus in the `kirx` preset needs the `shader-slang` package.
+Needs kitty 0.48 or newer (tested range 0.49.1–0.51.1), `jq`, `python3`, `fzf` and `git`. The installer backs up `kitty.conf`, adds a few `include` lines and never overwrites a key of yours. Add `--leader` for a tmux-style prefix on `ctrl+space` (or `--leader=ctrl+a`). The drawn sidebar needs `python-cairo`, `python-gobject` and `librsvg` on the system Python, and the soft outline needs `shader-slang`; without them kirX draws the same rows as plain text.
 
 If `kirx` is "not found", `~/.local/bin` is not on your `PATH`. Already installed from `~/kittymux`? Update in place with `git -C ~/kittymux pull && kirx upgrade` (or re-run `~/kirx/install.sh` — it replaces the old checkout's include lines automatically). `kirx uninstall --yes` removes what the installer added.
 
@@ -37,11 +36,11 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 
 ## What you get
 
-- **A sidebar that knows who needs you.** Every tab is a row: agent logo, task, folder and branch, and one state: **◐ working**, **! needs you** (with its question), **⊘ limited** (with when it resets), **✓ done**. Shape and colour both carry it. Colours come from your kitty theme.
-- **Command palette (shipped)** (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Type to filter, Enter does it, one Esc closes it.
-- **Pane controls.** Rounded highlight on the focused pane, pane title bars you can drag, split focus that dims the panes you are not in, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
+- **A sidebar that knows who needs you.** Tabs under their project, each a mark and a title. One colour in the whole window: the dot of an agent that needs you, with its question under the title. Three dots mean working, a plain dot means finished, a cross means failed. Colours come from your kitty theme.
+- **One palette for everything** (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Activity, usage, settings, keys, themes and folders are pages of the same card. Type to filter, Enter does it, one Esc closes it.
+- **Quiet panes.** A soft outline around the pane you are in, a header with its name and place when a tab is split, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
 - **Sessions with names.** `kirx sessions start` or New session in the palette gives a fresh name like `quiet-harbor`. Switching parks a session with its processes alive; saving brings back the layout and each agent's conversation, asking before it resumes.
-- **Usage and Settings cards.** Each provider's limits as gauges with a pace notch and a reset countdown, and every switch in one list. Real local numbers or "unavailable", never made up; live quotas are opt-in.
+- **Usage and settings.** How much of each plan is used and when it resets, and every switch in one list. Real local numbers or "unavailable", never made up; live quotas are opt-in.
 - **Notifications that never steal focus.** A desktop notification when an agent you are not looking at starts waiting, an inbox of every question and finished run, and `ctrl+alt+y` to jump to whoever has waited longest.
 - **The agents you run.** Claude Code, Codex, Devin, Gemini, Cursor, OpenCode, Amp, Antigravity and Factory Droid with no setup; grok, qwen, kimi, goose and others through hooks or their window title.
 - **Local by default.** Live quotas and persistent Rex workspaces are opt-in. See the [feature status table](docs/users/what-you-can-do.mdx#status-at-a-glance) for beta and planned work.
@@ -121,11 +120,10 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | `ctrl+alt+\`` | flip to previously active tab (MRU) |
 | `ctrl+alt+h j k l` | pane nav (`shift+alt+arrows`) · `ctrl+alt+o` last pane |
 | `ctrl+alt+1..9` · `ctrl+alt+0` | focus pane **N** of this tab straight away (the digit `ctrl+alt+e` draws on each pane) · `ctrl+alt+0` = the last pane |
-| `ctrl+alt+shift+space` | **command palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent (with its provider's quota headroom) and a few actions — a card high over your pane, sized to what it lists; `⏎` does it, a click does it, one `esc` (or a click beside it) closes even with text in the filter (Ctrl+U clears the filter). With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty (`kirx palette` from a shell) |
+| `ctrl+alt+shift+space` or `ctrl+alt+v` | **palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent and a few actions, on a card over your pane. `⏎` or a click does it, one `esc` (or a click beside it) closes it, Ctrl+U clears the text. With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty (`kirx palette` from a shell) |
 | `ctrl+alt+shift+j` | **join**: move this tab's panes into another tab as splits, keeping their shape — you pick the tab in a list (its keys are in its footer; `kirx join` from a shell) |
 | `ctrl+alt+shift+semicolon` | pane controls: `h/j/k/l` swap neighbours · `r` rotate · `s` swap split sides · `e` equalize · `a` choose a pane; Escape cancels |
 | `ctrl+alt+e` · `ctrl+alt+shift+y` | number every pane on screen, press its digit to **focus** it · to **swap** with it (tmux's display-panes) |
-| `ctrl+alt+v` | **pick**: what needs you (longest-waiting first), every running agent, conversations you closed, a new agent — one searchable list (`kirx pick --menu rofi` from your window manager) |
 | `ctrl+alt+shift+o` then `c` `x` `d` `u` `o` `a` `g` | **spawn** claude · codex · devin · cursor · opencode · agy · grok in a new tab (`shift` + letter: split right) in the current directory |
 | `ctrl+alt+shift+u` | reopen the agent conversation you closed last (it asks before resuming) |
 | Ctrl+backslash twice | detach from a Rex terminal inside `kirx rex attach` |
@@ -137,21 +135,18 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | `ctrl+alt+d` / `+shift` | pane → new tab / chooser · `ctrl+alt+shift+c` shows/hides pane title bars (the drag handles) |
 | `ctrl+alt+z` / `alt+shift+=` | zoom pane (fills the whole tab on both axes; press again to restore; on stack it already does) / equalize |
 | `ctrl+alt+i` (×2) | cwd pill → detail card (copy path/branch) |
-| `ctrl+alt+u` | agent usage, as a card over the pane (esc or a click beside it closes) |
-| `ctrl+alt+g` | agent picker — every agent pane, live preview + status + message |
+| `ctrl+alt+u` | usage: how much of each plan is used and when it resets |
+| `ctrl+alt+g` | **activity**: every agent in every kitty, what needs you first, with what it asks. `⏎` goes there, `tab` reads the whole request |
 | `ctrl+alt+y` | jump to the next agent waiting on you (round-robin, longest-waiting first) |
-| `ctrl+alt+shift+q` | **quick look**: the peek card of the agent that has waited longest, without leaving this tab (`⏎` goes there, `esc` stays; `kirx peek [TAB_ID]` for any tab) |
 | `ctrl+alt+shift+g` | new agent in its own git worktree + tab |
-| `ctrl+alt+b` | sidebar deck — tabs grouped by session, hover/click, live pane preview (`J`/`K` jump sessions · `/` search by title, branch, folder, agent, state or message · `a` pulls the selected tab's panes into this tab · `t` turns the hovered/focused pane into its own tab) |
-| Panel Inbox: `d` / Space · Page Up/Down | expand/collapse details · scroll; Enter jumps, `x` dismisses, `z` undoes |
-| `ctrl+alt+shift+b` | **docked sidebar panel** — every live kitty in an always-visible left column that reserves screen space (Wayland/Hyprland) |
+| `ctrl+alt+b` · `ctrl+alt+shift+b` | show or hide the sidebar · order it by project or by activity |
 | `ctrl+alt+;` | send a prompt to a background agent pane |
 | `ctrl+alt+shift+e` | move the tab bar: left → bottom → top → right (this kitty only) |
 | `ctrl+alt+\` | bar mode: full → slim rail → hidden ("zen") |
 | `ctrl+alt+shift+[` / `]` | narrower / wider sidebar |
 | `ctrl+alt+shift+l` | pick a layout preset (sidebar, rail, right-sidebar, bottom, top, zen) |
 | *drag the bar's inner edge* | resize the vertical bar with the mouse |
-| `ctrl+alt+/` | keymap overlay — this table, parsed live from your conf |
+| `ctrl+alt+/` | every key, searchable, read live from your conf |
 | `ctrl+alt+shift+/` | last command output in pager |
 | `ctrl+alt+[` / `]` | jump between shell prompts in scrollback |
 | `ctrl+alt+PgUp` / `PgDn` · `ctrl+alt+Home` / `End` | scroll the scrollback a page · to the oldest output / back to the live screen |
@@ -185,20 +180,16 @@ See the [Rex CLI reference](docs/users/cli-reference.mdx#kirx-rex).
 
 ## Agent status
 
-<img src="assets/status.png" alt="vertical tab bar: Claude and a split tab waiting with their questions, Codex and Antigravity working, Factory droid out of quota (⊘), header badges" width="640">
+Every tab with an agent in it shows exactly one of these, and the sidebar, the activity page, the pane
+headers and the `ctrl+alt+y` jump queue all show the *same* one:
 
-Every tab with an agent in it shows exactly one of these, and the tab bar, the deck, the docked
-panel and the `ctrl+alt+y` jump queue all show the *same* one:
-
-| Glyph | State | Meaning |
+| Mark | State | Meaning |
 |---|---|---|
-| ◐◓◑◒ (steps) | **working** | the agent is busy — the circle fills a quarter turn every 3 s, on any window (calm: it never spins) |
-| **!** | **waiting** | it is asking you something (a permission prompt, a question) — the question is shown as the reason |
-| **⊘** | **limited** | usage limit / quota exhausted — nothing will happen until you act |
-| **✕** | **error** | the agent reported an error; the message stays, and it is not a finished run |
-| ✓ | **done** | it finished while you were looking elsewhere; clears the moment you focus it |
+| a dot in your accent colour, bold title | **needs you** | it is asking something, or it hit a usage limit. The question or the reset time stands under the title |
+| three quiet dots | **working** | the agent is busy. The mark stands still |
+| a red cross | **error** | the agent reported an error; the message stays, and it is not a finished run |
+| a plain dot | **done** | it finished while you were looking elsewhere; clears the moment you focus it |
 | *(nothing)* | idle | an agent is running but not doing anything |
-| • | unread | output arrived in a tab that has no agent |
 
 **How it knows.** Twice a second (every 2 s when no agent is running) kirX looks at the
 bottom of each *agent* pane's screen for the markers real agents print — `esc to interrupt`,
@@ -211,51 +202,41 @@ use hooks or title activity. Logos are the real brand marks, compiled into the b
 The design follows how t3code's sidebar resolves thread status: one ordered
 resolver (limited › waiting › error › working › done › idle), "done" only while unseen. An error the agent reports is not a completion.
 
-**Splits.** A split tab shows a to-scale **mini-map** of its panes under its title (a row of quadrant blocks: left/right and top/bottom splits at their real proportions, each pane tinted by its state — amber waiting and limited, blue working — the focused one brighter), and lists each agent pane on its own: in the deck/panel as indented child lines
-(`├ ◆ claude !`, `└ ◐ codex`) you can hover (live preview of *that* pane) and click (focus it); in the bar as
-`logo + state` chips under the tab. The tab itself shows the most important state of all its panes, and
-jumping to a tab that needs you lands on the pane that is asking. kitty rings a waiting split with its bell border.
+**Splits.** A split tab shows the most important state of all its panes and how many more there are (`+1`); each pane's own header
+says what runs there and wears the same mark. Jumping to a tab that needs you lands on the pane that is asking.
 
 ### Where is this tab?
 
-![The bar says where each tab is, on a dark and a light theme: two tabs both titled "app", a worktree, a split, two agents](assets/where-is-this-tab.png)
+The sidebar puts each tab under its project, so a tab only says what is different about it. `ctrl+alt+shift+b` orders the same rows by
+activity instead: what needs you, then working, finished and the rest.
 
-Under each tab the bar says **where it is**: `project[:worktree]/inner  branch`. The project name is the one bright thing on the line (in the
-project's own colour on the active tab); the path and branch step down. The colour is a calm tint turned from your theme's accent and kept
-clear of the state colours (needs you, running, done), so a project never looks like a state — and the name is always written, the colour is
-never the only cue.
-
-- Two tabs that show the same title (`app` and `app`) get their project emphasised, so you can tell them apart at a glance.
-- A tab whose title already says the project (a shell titled by its folder, an agent titled `Claude:web`) shows its branch, path or worktree
-  instead of repeating the name.
-- Narrow bar? The branch goes first, then the path; a long name is cut in the middle (`kit…ux:hue`), never dropped.
-- The slim rail has no room for a line, so it tints the tab number with the project's colour.
-- **Pane title bars** (`ctrl+alt+shift+c` shows them on every pane) lead with the program and then the same place as the tab: `nvim src/main.rs  alpha/src/ui  ⑂ main`, the project in its own colour. A plain shell is named by the project, so the name is not repeated (`alpha  ⑂ main`, and `src/ui` rather than a leading slash). The state mark and any progress percent sit on the right. A focused pane is bright; the others recede. `kirx settings off panetitle` hands the bars back to kitty's own title. Renaming a tab never changes them (a tab name and a pane title are different things).
+Drawn as plain text (no cairo, a bar at the top or bottom, or `kirx settings off pxbar`) a row has a second line that says where it is:
+`project[:worktree]/inner  branch`. In a narrow bar the branch goes first, then the path; a long name is cut in the middle, never dropped.
+**Pane headers** carry the same line after the name (`nvim src/main.rs  alpha/src/ui  ⑂ main`). They show when a tab is split;
+`kirx headers always|splits|never` changes that, `ctrl+alt+shift+c` shows them for now, and `kirx settings off panetitle` hands them back to
+kitty's own title.
 
 ### Settings
 
-Choose **Settings** in the palette, press `s` in the panel or run `kirx settings`. The old `kittymux features` command still works. The `sheet` and `hover` switches save your choice for later.
+Choose **Settings** in the palette or run `kirx settings`. The ones that change what you see:
 
 | Switch | What it does | Default |
 |---|---|---|
-| `folder` | the project/branch line under each tab (off: just the branch, as before) | on |
-| `hue` | a stable colour per project, derived from your theme's accent | on |
-| `collide` | emphasise the project of tabs that show the same title | on |
-| `sheet` | the side sheet — **planned, no effect yet** | planned |
-| `hover` | open the sheet on hover — **planned, no effect yet**; kitty sends the bar no idle mouse motion, so it can only live inside the sheet | planned |
-| `panetitle` | icon, bold name, the folder line (project colour and branch), state and progress in each pane's title bar (`ctrl+alt+shift+c` shows the bars; kitty ≥ 0.49.2) | on |
+| `pxbar` | draw the sidebar and the palette as a picture (off: plain text) | on |
+| `folder` | the project and branch line under each tab of the plain-text bar | on |
+| `panetitle` | name, place and state in each pane's header (kitty ≥ 0.49.2) | on |
 | `titles` | a tab is called by its task, or by its project when the title is only a product name or an agent's reply; titles are cut at a word | on |
-| `motion` | the working spinner turns (off: one still frame in the bar and the panel, and no timer redraws a bar just to animate it) | on |
 | `sudo` | a notification when `sudo`/`doas`/`su`/`pkexec` waits for your password in a pane you are not looking at (fixed text; the line on screen is never stored) | on |
 | `loginprompt` | the same for `ssh` and `git` asking for a passphrase, a password or to trust a host | on |
 | `pkgprompt` | the same for `pacman`/`paru`/`yay`/`apt`/`dnf` waiting for a yes or a no | on |
 | `socketlink` | a link at `/tmp/mykitty-<pid>` to kitty's real control socket, so scripts written for `listen_on unix:/tmp/mykitty` still find it | on |
 
+A setting from an older kirX that no longer exists (`hue`, `density`, `motion`, …) still answers, with one line that says why.
+
 ```bash
 kirx settings                 # what is on, and where each setting comes from
-kirx settings off hue         # one piece off (flag file in ~/.local/state/kittymux)
-kirx settings preset minimal  # simplify the bar and switch to cell rendering
-KITTYMUX_HUE=off kitty            # or per process, by environment — the environment wins
+kirx settings off titles      # one piece off (flag file in ~/.local/state/kittymux)
+KITTYMUX_TITLES=off kitty     # or per process, by environment — the environment wins
 ```
 
 ### When you are elsewhere
@@ -264,8 +245,8 @@ Everything below only fires for an agent **you are not looking at**; focusing it
 
 | Cue | When | Turn it off |
 |---|---|---|
-| tab glyph + rail stripe | any tab, any pane of it (a question in a split you are not in still lights the tab) | — |
-| header badges `! 2  ✓ 1` | agents that need you / finished unseen, across **all** tabs of the window (vertical header and horizontal prefix) | — |
+| the dot on its row | any tab, any pane of it (a question in a split you are not in still lights the tab) | — |
+| a dot on the sidebar's activity button | an agent in **any** tab of the window needs you | — |
 | desktop notification, "needs you" / "hit a limit" | an agent starts waiting or hits its limit; shows the question | `touch ~/.local/state/kittymux/notify-off` or `KITTYMUX_NOTIFY=0` (everything) |
 | desktop notification, "finished" | a run of ≥ 15 s ends unseen (quick replies stay quiet; a window seen for the first time never notifies) | `touch ~/.local/state/kittymux/notify-done-off` or `KITTYMUX_NOTIFY_DONE=0` |
 | window-manager urgency (taskbar flash / urgent border) | an agent starts waiting or hits its limit — kitty's own bell path, so it follows your `window_alert_on_bell` / `enable_audio_bell` | `touch ~/.local/state/kittymux/bell-off` or `KITTYMUX_BELL=0` |
@@ -384,10 +365,10 @@ tab bar shows a LEADER badge while it is armed.
 | `\` `-` `z` `=` `x` `d` `space` | split right/down · zoom (fills the tab; already full on stack) · equalize · close pane · pane → tab · cycle layout |
 | `c` `n` `p` `1…9` `r` `X` | new / next / prev / Nth tab · rename · close tab |
 | `s` `P` | Kitty Home · project picker |
-| `a` `w` `g` `;` | agent picker · **next waiting agent** · new worktree agent · send prompt |
-| `b` `B` `u` `i` `e` | sidebar deck · docked panel · usage HUD · location pill · bar edge |
+| `a` `w` `g` `v` `;` | activity · **next waiting agent** · new worktree agent · palette · send prompt |
+| `b` `B` `u` `i` `e` | show or hide the sidebar · its order · usage · location pill · bar edge |
 | `f` `,` `.` | pixel bar: open every folded group (again: fold back) · page the tab list up · down |
-| `?` | the full card, generated from your leader config |
+| `?` | every key |
 
 The default leader is `ctrl+space`. If you use nvim-cmp (which binds `<C-Space>`), pick another
 with `--leader=ctrl+a`.
@@ -402,9 +383,8 @@ theme's `active_border_color`).
 
 ## Agent usage collectors
 
-The panel's **Pixel panel views** setting (`kirx settings on deckpx`) gives Agents, Usage and Inbox a consistent graphical view. Usage shows quota remaining, resets, pace and freshness. A recent rice T3 cache supplies separate account segments without another provider connection. In Inbox, `d` or Space expands a message without marking it read; Page Up/Down scrolls, Enter jumps, `x` dismisses and `z` undoes.
-
-For controls beside a pane, run `kirx pane-controls` on a running Kitty 0.50 or newer. Its optional top strip offers split, zoom, move-to-tab and guarded close; `kirx pane-controls --help` lists the keyboard-equivalent commands. No new global chord is installed.
+`ctrl+alt+u` lists each plan with how much is used and when it resets; `kirx usage --print` prints the same as text. A recent rice T3 cache
+supplies separate accounts without another provider connection.
 
 `python/collectors/*.py` — one file per provider, auto-discovered:
 
@@ -416,7 +396,7 @@ def live(cached) -> dict:    # optional, only when KITTYMUX_USAGE_LIVE=1
 Ships with codex (rollout rate-limit snapshots), claude (reconstructed
 5h billing window + weekly burn), cursor (plan + AI-lines share), devin
 (session/token activity). Add your own by dropping a file in — a broken
-collector can never kill the HUD.
+collector never breaks the page.
 
 With `KITTYMUX_USAGE_LIVE=1`, collectors that expose `live()` also fetch
 real quotas, cached ≥5min: claude via the OAuth usage endpoint, cursor via
@@ -427,10 +407,8 @@ offline. Failed requests also back off for five minutes; previous quota rows rem
 with an unavailable/stale diagnostic. Authentication is sent through curl's stdin, not its
 process arguments.
 
-The local five-hour Claude bar is **elapsed time, not quota consumed**. Daily token charts use
-exact, dated Claude log counters; old rolling-week totals are excluded rather than relabeled
-as daily burn. Devin's local activity shows cumulative totals for sessions modified today,
-not exact daily consumption, so it is not recorded in the daily-burn chart.
+The local five-hour Claude bar is **elapsed time, not quota consumed**. Devin's local activity shows
+cumulative totals for sessions modified today, not exact daily consumption.
 
 ## Tab bar layout & resizing
 
@@ -442,32 +420,25 @@ A new kitty starts the way you last left one (and with your own kitty.conf if yo
 
 | | |
 |---|---|
-| `ctrl+alt+\` | full sidebar → slim icon rail → hidden ("zen") → back |
-| the `«` / `»` button | full sidebar ⇄ rail (the glyph is bare, but the click area around it is two rows tall and a few cells wide) |
+| `ctrl+alt+b` | show or hide the sidebar |
+| `ctrl+alt+\` | full sidebar → slim icon rail → hidden → back |
+| the button at the top left | full sidebar ⇄ rail |
 | `ctrl+alt+shift+e` | move the bar: left → bottom → top → right (vertical sidebar or horizontal bar, top included) |
 | `ctrl+alt+shift+l` | pick a preset: sidebar, rail, right-sidebar, bottom, top, zen |
 | `ctrl+alt+shift+[` / `]` · drag the edge | narrower / wider sidebar |
 | `kirx layout …` | the same from a shell: `mode`, `edge top`, `width 30`, `preset rail`, `show` |
 
-**Collapse button.** The header row of the vertical bar ends in a `«` button: click it and the sidebar
-shrinks to the 9-column icon rail (just each tab's logo, number and state mark, plus the `!2 ⊘1` badges) (like shadcn's collapsible sidebar); the rail's header row is a `»`
-that brings the full sidebar back at the width it had. It acts on mouse-up, like a button, and never
-activates a tab. `ctrl+alt+\` still cycles full → rail → hidden from the keyboard.
-
-**Drag to resize.** On kitty ≥ 0.49.2 the divider is drawn by kitty's own border renderer (two pixel-exact hairlines in the pane padding beside the bar) and in any tab with split panes the pointer over it is kitty's **native resize arrow** and the drag is kitty's own divider drag (the panes' programs get the final size once, not every step). A single-pane tab has no borders for kitty to hit-test, so there the bar's last column is the grab zone and the cursor stays kitty's hand. Older kittys draw the divider with cells. The vertical bar is divided from your panes by a two-tone edge — a firm tone-700 hairline and, right beside it, a near-black tone-950 one (~7 px in all), both derived from your theme (`kittymux_theme.shade`) — with a thin hairline between tabs. Grab the divider (the hit area is centred on the two hairlines and spans the bar's last two columns, ~30 px at a 15 px cell — it never reaches into the tab content, so clicking a tab number still just switches tabs; the divider lights up while you
-drag) and pull. The pointer is captured for the drag, so it works even outside the bar; release
-saves the width for this kitty. Constraints:
+**Drag to resize.** Pull the sidebar's right edge. In a tab with splits the pointer turns into kitty's own resize arrow there; in a
+single-pane tab kitty has no border to hit-test, so the cursor stays kitty's hand. The pointer is captured for the drag, so it works even
+outside the bar; release saves the width for this kitty.
 
 - never narrower than 16 columns (a drag from the 9-column rail promotes it to the full sidebar);
 - never wider than a third of the window — kitty's own cap for vertical bars — or 60 columns;
 - a drag that goes silent for 2.5 s is abandoned, so the mouse can never stay captured.
 
-Tab titles show only what fits. kitty does not deliver hover events to its tab bar (tested), so the
-preview gesture is a **right-click on a tab**: a peek card opens over the active window with the tab's
-state and the question it is asking, branch, folder, its panes, and the tail of its screen. `⏎` jumps there
-(to the pane that is asking, if one is), and the action row under it renames (`r`), splits (`s`), mutes (`m`) or closes (`x`)
-that tab, by key or by click (close asks first while an agent is busy); `esc` or a click elsewhere closes it. The deck (`ctrl+alt+b`) and the docked
-panel (`ctrl+alt+shift+b`, also drag-resizable) do get real hover: moving over a tab or pane previews its screen (beside the list in the wide deck, in a drawer under the list in the narrow panel). Set `KITTYMUX_DEBUG=1` to log drag errors to `barsize-debug.log`.
+A long title fades out at the edge. **Right-click a tab** to go to it, rename it, split it, mute it or close it (close asks first while an
+agent is busy). kitty does not deliver hover events to its tab bar (tested), so nothing in it waits for a hover.
+Set `KITTYMUX_DEBUG=1` to log drag errors to `barsize-debug.log`.
 
 ### Reordering tabs, and moving splits ↔ tabs
 
@@ -476,7 +447,7 @@ Kitty has native drag and drop; kirX makes it work in the vertical bar:
 - **Reorder tabs** — press and drag a tab in the bar. A tab swaps once you pass the middle of the one you're crossing, so the order follows your hand instead of jumping (kitty's own drag teleported the grabbed tab to the top and cascaded swaps between tabs of different heights; both are fixed and covered by a real-pointer test). (Kitty used to treat the blank line between
   vertical tabs as "no tab", so dragging over it threw the tab to the end of the list; the gap now
   belongs to the nearer tab, and clicking it selects that tab.)
-- **Split → tab** — fastest: `ctrl+alt+d` (focused pane → new tab), or `t` in the deck. By mouse: press `ctrl+alt+shift+c` to show a thin title bar on every pane (they are hidden
+- **Split → tab** — fastest: `ctrl+alt+d` (focused pane → new tab). By mouse: press `ctrl+alt+shift+c` to show a thin title bar on every pane (they are hidden
   otherwise, so splits stay clean), drag one onto **"+"** or empty bar space to turn that split into its
   own tab, then press the key again to hide the bars.
 - **Tab ← split** — drag a pane's title bar onto **a tab in the bar** to move the split into that tab.
@@ -484,32 +455,23 @@ Kitty has native drag and drop; kirX makes it work in the vertical bar:
 - **Keyboard** — `ctrl+alt+d` pane → new tab · `ctrl+alt+shift+d` pane → a tab you pick (a one-pane tab
   moved this way *is* "tab → split") · `ctrl+alt+shift+j` this whole tab → a tab you pick, as splits, keeping its shape (type to filter, ↑/↓ or hover to choose, `⏎` or a click joins, `Tab` picks the side, `Ctrl+T` flips whole tab / only this pane, `Esc` clears the filter, then closes) · `ctrl+alt+shift+←/→` or `↑/↓` move the tab itself.
 
-- **Tab → split (pull it in)** — open the deck (`ctrl+alt+b`, or the docked panel), select a tab and press
-  **`a`**: all of its panes become splits of the tab you are in, and the emptied tab closes. Undo with
-  `ctrl+alt+shift+d` on a pane. (kitty has no gesture for dropping a whole *tab* onto a pane.)
-
-### Click a `file:line`, split focus, take a screenshot (kitty ≥ 0.49.2)
+### Click a `file:line`, take a screenshot (kitty ≥ 0.49.2)
 
 - **`src/app.py:42` is a link.** `ctrl+shift+click` it (in an agent's output, a compiler error, a stack trace) and it opens in `$VISUAL`/`$EDITOR`
   at that line (`nvim`/`vim`/`nano`: `+42`; `hx`/`micro`/`zed`: `file:42:7`; `code`/`cursor`: `--goto`). Relative paths resolve against the pane's folder,
   then its git root. The text is validated and never run by a shell; a missing file opens nothing. `install.sh` links `open-actions.conf` for you only
   if you have none (yours is never touched; otherwise it prints the two lines to add).
-- **`kirx dim on|off|toggle`** — split focus. In a tab with splits, the panes you are not in step back and the one you are in gets a thin rim on the edges it shares with them. Only while the window has focus: leave the window and every pane renders plain again, and a pane alone in its tab is never dimmed. Off by default;
-  needs the `shader-slang` package (kitty compiles shaders with `slangc`) — without it the command says so instead of failing on every reload.
-  It costs nothing at rest: the shader redraws only when the screen does.
 - **`kirx screenshot [--tab|--window] [file]`** — a PNG rendered by kitty itself (default `~/Pictures/kittymux-<time>.png`, mode 0600: it can show anything that was on screen).
 
 On kitty 0.49.1 none of these options are written to your config at all (they would be config errors there); `kirx doctor` suggests updating — 0.49.2 also fixes a
 file-transfer confirmation bypass.
 
-## The keymap overlay (`ctrl+alt+/`)
+## Every key (`ctrl+alt+/`)
 
-Every key, mouse gesture and `kirx` command in one place, read live from your generated conf so it cannot drift. **Just type to search** (all words must match, any of
-section / key / description), `↑↓ j k` or the wheel scroll, `PgUp/PgDn`/space/`b` page, `g`/`G` ends, **`esc` clears the search first and then closes**, as do `q` and pressing
-`ctrl+alt+/` again. 1, 2 or 3 columns by width. kitty can only bind a *chord*, never a held modifier, so there is no "hold ctrl+alt to show it" — the overlay is one chord away.
+Every key, mouse gesture and `kirx` command on one page of the palette, read live from your generated conf so it cannot drift. **Just type to
+search**: all words must match, any of section, key or description. `kirx keys` lists the chords your own config and kirX both define.
 
-**Panes by number:** `ctrl+alt+e` draws a digit on every pane of the tab (tmux's display-panes) and the digit focuses it; `ctrl+alt+1..9` jumps straight to pane N (`ctrl+alt+0` to the last) without the
-overlay (same numbers). Want letters instead? `visual_window_select_characters asdfghjkl` in your kitty.conf; the direct keys stay numeric.
+**Panes by number:** `ctrl+alt+e` draws a digit on every pane of the tab (tmux's display-panes) and the digit focuses it; `ctrl+alt+1..9` jumps straight to pane N (`ctrl+alt+0` to the last). Want letters instead? `visual_window_select_characters asdfghjkl` in your kitty.conf; the direct keys stay numeric.
 
 ## Upgrading
 
@@ -533,22 +495,22 @@ kirx/
 ├── bin/mux-status         # agent hooks → window status (working/waiting/done)
 ├── tests/                 # python3 -m unittest discover -s tests
 └── python/
-    ├── tab_bar.py         # custom tab bar (horizontal + vertical rows)
-    ├── sidebar-kit.py     # ctrl+alt+b deck kitten (hover/click/preview)
-    ├── pane-state.py      # watcher: per-window activity + agent status
-    ├── kittymux_theme.py  # colour tokens derived from your kitty theme
-    ├── kittymux_agents.py # agent table, glyphs, status lookup
-    ├── kittymux_state.py  # screen markers + the ordered state resolver (pure, tested)
-    ├── kittymux_scan.py   # in-kitty scanner, spinner clock, notifier (timers never stack)
-    ├── kittymux_layout.py # per-instance bar layout (geninclude) + drag maths
-    ├── kittymux_barsize.py# drag-to-resize the vertical bar
-    ├── kittymux_git.py    # branch/worktree reader (no subprocess)
-    ├── kittymux_deck.py   # deck grouping/layout logic (pure, tested)
-    ├── kittymux_ui.py     # the shared look: cards, gauges, chips, tabs, charts (pure, tested)
-    ├── kittymux_meters.py # one model (quota, counter, state, spend) for every provider (pure, tested)
-    ├── kittymux_usageview.py  # the panel's Usage view (pure, tested)
-    ├── kittymux_inboxview.py  # the panel's Inbox view (pure, tested)
-    └── collectors/        # usage plugins (_common.py shared helpers)
+    ├── tab_bar.py          # what kitty loads: the bar's rows, drawn or as text
+    ├── kittymux_barpx.py   # the sidebar as a picture (pure, tested)
+    ├── kittymux_cardpx.py  # the palette's card as a picture (pure, tested)
+    ├── kittymux_paint.py   # text, icons and shapes for both
+    ├── palette-kit.py      # the palette kitten; modal-kit.py opens it on a page
+    ├── kittymux_pages.py   # activity, usage, settings, keys… as plain lists (pure, tested)
+    ├── pane-state.py       # watcher: per-window activity + agent status
+    ├── kittymux_theme.py   # colour tokens derived from your kitty theme
+    ├── kittymux_agents.py  # agent table, marks, status lookup
+    ├── kittymux_state.py   # screen markers + the ordered state resolver (pure, tested)
+    ├── kittymux_scan.py    # in-kitty scanner and notifier (timers never stack)
+    ├── kittymux_layout.py  # per-instance bar layout (geninclude) + drag maths
+    ├── kittymux_barsize.py # drag to resize, clicks on the sidebar
+    ├── kittymux_git.py     # branch/worktree reader (no subprocess)
+    ├── kittymux_meters.py  # one model (quota, counter, state, spend) for every provider (pure, tested)
+    └── collectors/         # usage plugins (_common.py shared helpers)
 ```
 
 State lives in `${XDG_STATE_HOME}/kittymux` (`0700`, files `0600`).
@@ -587,19 +549,12 @@ The logos of Claude, Codex, Devin, Droid, Antigravity, Gemini and the other agen
 to identify those tools.
 
 
-### Persistent agents and usage
+### Agents and usage from anywhere
 
-`kirx panel toggle` opens the native kitty Wayland panel from any app. Its Agents view lists every live kitty and acts on the row's own kitty. Bind it to Mod+N in your window manager (a Hyprland snippet, with an optional slide-in rule, is in [Peek, deck and panel](docs/users/peek-deck-and-panel.mdx)). It stays open after jumping, merging or detaching panes. Click **Agents / Usage** or press `u` to switch views; Usage shows provider limits, local activity and reset times, with `↑/↓` to scroll and `r` to refresh. Escape returns to Agents; `q` or the global toggle closes the panel. Its colours follow kitty's theme; quotas marked elapsed describe time, not consumed tokens. Live provider requests remain opt-in (`KITTYMUX_USAGE_LIVE=1`).
+`kirx activity`, `kirx usage` and `kirx settings` open the same pages in the kitty you used last. Outside kitty, bind `kirx pick --menu rofi`
+in your window manager to reach any agent. `kirx usage --window` opens a window of its own and `kirx usage --print` prints text.
+Quotas marked elapsed describe time, not consumed tokens. Live provider requests remain opt-in (`KITTYMUX_USAGE_LIVE=1`).
 
-`kirx pick` keeps the searchable agent menu and adds a **Usage** entry. `kirx usage` opens an overlay inside kitty, or its own window from another app; `--window` always opens a separate window.
-
-The bar keeps the folder line when an alert arrives and gives the alert its own row when the height cap permits. A split count survives narrow bars; the tiny layout map is drawn only when it represents every visible pane. Peek and the deck show a numbered native layout; digit/click selection in Peek changes the preview without focusing the target. Full titles and folders wrap in Peek; arrows scroll.
-
-Hover previews work in the deck and panel. Kitty 0.49.2 sends no idle motion to the native tab bar: right-click or the keyboard Peek is its detail gesture. Kitty's C mouse handler also requires **two visible windows** for native border hit-testing, so a single/zoomed pane uses the bar-side resize grip with the hand pointer; the docked panel has its own resize cursor. We do not modify kitty's C binary.
-
-
-### Usage dashboard and support tools
-
-Mod+N's persistent Agents and Usage panel uses theme-derived provider cards, distinct quota segments, reset times and recorded history. Press `u` for Usage, `d` for source details, `r` to refresh and Escape to return to Agents. Graph gaps are unrecorded samples; elapsed windows are not quota percentages. Usage skips agent/PR/port scans while visible. Live requests stay opt-in.
+### Support tools
 
 `kirx changes --diff` displays a bounded patch from the run's private baseline. `kirx doctor --bundle [DIRECTORY]` creates a private local archive of generated versions, feature switches and counts, excluding logs, paths, commands, titles and agent identities. Nav/newtab/scratch and selected session helpers now delegate to validated Python workflows while retaining their shell entry points.

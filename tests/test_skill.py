@@ -83,17 +83,6 @@ class PixelPresetAndTabsCLITests(unittest.TestCase):
     def setUpClass(cls):
         cls.cli = load_cli()
 
-    def test_settings_preset_pixel_turns_on_pxbar_and_deckpx(self):
-        with tempfile.TemporaryDirectory() as sdir, patch.dict(os.environ, {"KITTYMUX_STATE": sdir}, clear=False), \
-             patch.object(self.cli, "_nudge_bars", return_value=(0, 0)):
-            buf = io.StringIO()
-            with redirect_stdout(buf):
-                rc = self.cli.settings_cmd(["preset", "pixel"])
-            self.assertEqual(rc, 0)
-            self.assertTrue(SW.enabled("pxbar", sdir, {}))
-            self.assertTrue(SW.enabled("deckpx", sdir, {}))
-            self.assertIn("preset pixel", buf.getvalue())
-
     def test_tabs_cmd_json_outputs_live_snapshot(self):
         with tempfile.TemporaryDirectory() as sdir, patch.dict(os.environ, {"KITTYMUX_STATE": sdir}, clear=False):
             doc = {"version": 1, "windows": [{"kitty_pid": os.getpid(), "host": "devbox", "tabs": [{"title": "web", "state": "waiting"}]}]}

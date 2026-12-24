@@ -120,7 +120,7 @@ def from_rows(rows) -> list:
             urgent = r.get("tone") == "urgent"
             head, _dash, said = body.partition(" — ")                                  # "codex Fix the tests — Run them?"
             head = head[len(agent) + 1:] if agent and head.lower().startswith(agent + " ") else head
-            it = _item("Needs you" if urgent else "Inbox", head or agent, said, ("!", "warm") if urgent else ("✓", "calm"), agent, "", dict(a))
+            it = _item("Needs you" if urgent else "Inbox", head or agent, said, (kittymux_agents.state_glyph("waiting"), "warm") if urgent else (kittymux_agents.state_glyph("done"), "calm"), agent, "", dict(a))
             it["extra"] = not urgent                     # what finished has its own page
             out.append(it)
         elif kind == "closed":
@@ -212,10 +212,7 @@ def sessions_from_ls(data, own_window: int) -> list:
             for w in tab.get("windows", []):
                 if isinstance(w, dict) and w.get("id") == own_window:
                     current = str(w.get("session_name") or "")      # the session of the window you are in, not a guess from its tab
-    out = [{"name": n, "tabs": c, "current": n == current} for n, c in sorted(found.items())]
-    if not current:
-        out.insert(0, {"name": "", "tabs": 0, "current": True})      # tabs outside any named session are a workspace too
-    return out
+    return [{"name": n, "tabs": c, "current": n == current} for n, c in sorted(found.items())]
 
 
 def from_floats(floats) -> list:

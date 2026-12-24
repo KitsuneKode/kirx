@@ -211,19 +211,6 @@ print(json.dumps(u._collect_local('example',source,started)))
         self.assertEqual(result['error'],'collector error (OSError)')
         self.assertGreater(result['attempt_ts'],1)
 
-    def test_hud_retries_busy_publication_without_waiting_on_ui_thread(self):
-        loader=usage.Loader([])
-        data={'ts':0,'providers':[{'name':'example','rows':[],'pending':True}],'live':{}}
-        loader.q.put(('local','example',{'name':'example','rows':[],'collected_at':time.time()}))
-        with usage.C.usage_lock('publish'),patch.object(usage,'_record_history'):
-            started=time.monotonic();usage._drain(loader,data)
-            self.assertLess(time.monotonic()-started,.1)
-            self.assertTrue(loader.publish_pending)
-        with patch.object(usage,'_record_history'):
-            usage._drain(loader,data)
-        self.assertFalse(loader.publish_pending)
-        self.assertTrue(usage.C.CACHE.exists())
-
     def test_collect_only_exits_nonzero_when_publish_lock_stays_busy(self):
         with patch.object(usage, 'collect', return_value={'ts': 1, 'providers': [], 'live': {}}), \
              patch.object(usage, '_publish', side_effect=usage.C.UsageLockBusy), \

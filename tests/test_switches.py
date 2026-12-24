@@ -64,7 +64,7 @@ class EquivalenceTests(unittest.TestCase):
                 return False
             if exists(d, f"{name}-on"):
                 return True
-            return {"folder": True, "hue": True, "collide": True, "sheet": True, "hover": False, "panetitle": True, "motion": True, "titles": True,
+            return {"folder": True, "panetitle": True, "titles": True,
                     "sudo": True, "loginprompt": True, "pkgprompt": True, "socketlink": True}[name]
         for name in F.FEATURES:
             for value in VALUES + [" on ", "ON"]:
@@ -138,10 +138,6 @@ class CatalogTests(unittest.TestCase):
             self.assertIn(name, S.BY_ID)
         self.assertIn("usage-live", S.BY_ID)
 
-    def test_planned_switches_are_the_two_the_cli_always_called_planned(self):
-        self.assertEqual({s.id for s in S.CATALOG if s.status == S.PLANNED}, {"sheet", "hover"})
-        self.assertEqual(F.PLANNED, frozenset({"sheet", "hover"}))
-
     def test_flag_file_names_do_not_collide(self):
         seen = {}
         for sw in S.CATALOG:
@@ -181,21 +177,21 @@ class SetTests(unittest.TestCase):
 
     def test_set_removes_the_opposite_file(self):
         with tempfile.TemporaryDirectory() as d:
-            open(os.path.join(d, "hue-on"), "w").close()
-            S.set_switch(d, "hue", False)
-            self.assertEqual(os.listdir(d), ["hue-off"])
+            open(os.path.join(d, "titles-on"), "w").close()
+            S.set_switch(d, "titles", False)
+            self.assertEqual(os.listdir(d), ["titles-off"])
 
     def test_a_directory_in_the_way_is_an_oserror_and_changes_nothing_else(self):
         with tempfile.TemporaryDirectory() as d:
-            os.mkdir(os.path.join(d, "hue-off"))
+            os.mkdir(os.path.join(d, "titles-off"))
             with self.assertRaises(OSError):
-                S.set_switch(d, "hue", False)
+                S.set_switch(d, "titles", False)
 
     def test_reset_removes_flag_files_but_not_the_environment(self):
         with tempfile.TemporaryDirectory() as d:
-            S.set_switch(d, "hue", False)
+            S.set_switch(d, "titles", False)
             S.set_switch(d, "attention", True)
-            self.assertEqual(sorted(S.reset(d, ["hue", "attention", "bell"])), ["attention", "hue"])
+            self.assertEqual(sorted(S.reset(d, ["titles", "attention", "bell"])), ["attention", "titles"])
             self.assertEqual(os.listdir(d), [])
 
     def test_the_environment_wins_and_says_which_variable(self):
@@ -250,16 +246,3 @@ class NoInlineChecksTests(unittest.TestCase):
                     if len(node.value) > 3:                         # `-on` style one-word names would match prose; real file and variable names are longer
                         found.append(f"{rel}:{node.lineno} {node.value!r} ({needles[node.value]})")
         self.assertEqual(found, [], "ask kittymux_switches instead of naming the file or the variable here")
-
-
-
-class RexPresetTests(unittest.TestCase):
-    """One command for the look in the screenshots (Devin's first-install review: a new user could not tell which switches)."""
-
-    def test_rex_is_pixel_plus_the_card_and_the_trail(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            on = S.apply_preset(d, "rex")
-            for name in ("pxbar", "deckpx", "pxcard", "card-padding", "trail"):
-                self.assertIn(name, on)
-                self.assertTrue(S.enabled(name, d), name)

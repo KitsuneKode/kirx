@@ -25,19 +25,6 @@ class MessageTests(unittest.TestCase):
         self.assertIn("nowhere", D.no_socket_message("x", []))
 
 
-class DescribeTests(unittest.TestCase):
-    def test_each_kind_of_failure_has_its_own_words(self):
-        self.assertEqual(D.describe_failure(1, "", subprocess.TimeoutExpired("kitty", 3)), "timed out")
-        self.assertEqual(D.describe_failure(1, "", FileNotFoundError()), "kitty is not on PATH")
-        self.assertIn("exited 1: boom", D.describe_failure(1, "boom\nsecond line", None))
-        self.assertEqual(D.describe_failure(3, "", None), "kitty @ exited 3")
-
-    def test_stderr_is_one_clean_bounded_line(self):
-        text = D.describe_failure(1, "x" * 500 + "\x1b[31m", None)
-        self.assertLessEqual(len(text), 200)
-        self.assertNotIn("\x1b", text)
-
-
 class LogTests(unittest.TestCase):
     def test_a_failure_is_logged_private_and_bounded(self):
         with tempfile.TemporaryDirectory() as d:

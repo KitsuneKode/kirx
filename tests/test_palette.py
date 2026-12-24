@@ -37,11 +37,6 @@ ROWS = [{"kind": "event", "agent": "claude", "tone": "urgent", "text": "◆  cla
 
 
 class BuildTests(unittest.TestCase):
-    def test_pane_controls_are_discoverable_as_a_fixed_scoped_command(self):
-        self.assertEqual(P.ACTIONS['pane-controls'][2], ['pane-controls', 'toggle'])
-        items = P.build([], [])
-        self.assertTrue(any(it['action'] == {'op': 'run', 'id': 'pane-controls'} for it in items))
-
     def test_groups_come_in_order_and_each_keeps_its_own_order(self):
         items = P.build(TABS, ROWS)
         groups = [it["group"] for it in items]
@@ -56,8 +51,8 @@ class BuildTests(unittest.TestCase):
 
     def test_the_rows_own_glyph_is_replaced_by_our_mark(self):
         needs = next(it for it in P.build(TABS, ROWS) if it["group"] == "Needs you")
-        self.assertTrue(needs["title"].startswith("claude api"))
-        self.assertEqual(needs["mark"], ("!", "warm"))
+        self.assertTrue(needs["title"] == "api" and needs["agent"] == "claude")
+        self.assertEqual(needs["mark"], ("●", "warm"))
         self.assertEqual(needs["action"]["op"], "jump")
 
     def test_tabs_carry_their_state_and_pane_count(self):
@@ -70,7 +65,7 @@ class BuildTests(unittest.TestCase):
 
     def test_a_new_agent_row_keeps_its_headroom_hint(self):
         new = next(it for it in P.build([], ROWS) if it["action"].get("op") == "spawn")
-        self.assertIn("◔ 5h 99% used", new["title"])
+        self.assertEqual((new["title"], new["detail"]), ("Claude Code", "99% used"))
 
     def test_features_finds_the_single_settings_action(self):
         matches = P.filter_items(P.actions(), "features")
@@ -246,17 +241,14 @@ class ValidateTests(unittest.TestCase):
         self.assertNotIn("ack", P.validate_action({"op": "jump", "pid": 1, "w": 2, "ack": "no spaces; allowed"}))
 
     def test_every_fixed_action_has_a_kittymux_argv_that_is_a_known_verb(self):
-        verbs = {"join", "peek", "panel", "pane-controls", "notify", "sessions", "settings", "dim", "density", "headers", "modal", "focus", "float", "quick", "theme", "rex"}
+        verbs = {"join", "notify", "sessions", "settings", "headers", "modal", "focus", "float", "quick", "rex"}
         self.assertEqual(P.ACTIONS["newsession"][2], ["sessions", "start"])
         # the look switches (Rex keeps every setting in its palette) may only flip a switch, never turn on one with a risk
         self.assertEqual(P.ACTIONS["trail"][2], ["settings", "toggle", "trail"])
-        self.assertEqual(P.ACTIONS["card-padding"][2], ["settings", "toggle", "card-padding"])
-        self.assertEqual(P.ACTIONS["splitfocus"][2], ["dim", "toggle"])
-        self.assertEqual(P.ACTIONS["density"][2], ["density", "toggle"])
         self.assertEqual(P.ACTIONS["headers"][2], ["headers", "cycle"])
         for key, (_title, _hint, argv) in P.ACTIONS.items():
             self.assertIn(argv[0], verbs, key)
-            self.assertTrue(all(isinstance(a, str) and not a.startswith("-") or a == "--waiting" for a in argv), key)
+            self.assertTrue(all(isinstance(a, str) and not a.startswith("-") for a in argv), key)
 
 
 class ViewTests(unittest.TestCase):
@@ -272,24 +264,25 @@ class ViewTests(unittest.TestCase):
                         for rows in (1, 3, 8, 30):
                             v = P.view(self.items(4), query, 0, 0, cols, rows, k)
                             self.assertEqual(len(v.lines), rows)
-                            for line in v.lines + v.preview:
+                            for line in v.lines:
                                 self.assertEqual(U.line_cells(line, k.cells), cols, (cols, query, rows))
 
     def test_the_grouped_list_has_headers_and_a_search_does_not(self):
         k = kit()
         grouped = "\n".join(U.plain(x) for x in P.view(self.items(), "", 0, 0, 60, 30, k).lines)
-        for g in ("Needs you", "Inbox", "Tabs", "Agents", "Actions"):
+        for g in ("Needs you", "Tabs", "Closed", "New agent", "Actions"):
             self.assertIn(g, grouped)
+        self.assertNotIn("Inbox", grouped)                 # what finished is on the activity page, and one word away
         flat = "\n".join(U.plain(x) for x in P.view(self.items(), "api", 0, 0, 60, 30, k).lines)
         self.assertNotIn("Needs you", flat.split("api")[0])
 
     def test_hits_map_rows_back_to_items_in_order_and_the_pick_is_marked(self):
         k = kit()
         v = P.view(self.items(), "", 3, 0, 60, 60, k)                      # room for every row: the hits are the whole list
-        self.assertEqual([i for _y, i in v.hits], list(range(v.count)))
+        self.assertEqual([i for _y, i in v.hits], list(range(v.count)), v.hits)
         y = next(y for y, i in v.hits if i == 3)
-        filled = [n for n, line in enumerate(v.lines) if line and all(sp.bg == k.p.accent for sp in line)]
-        self.assertEqual(filled, [y])                     # the pick is the one row filled with the accent (Rex's selection)
+        filled = [n for n, line in enumerate(v.lines) if line and all(sp.bg not in (k.p.bar, None) for sp in line)]
+        self.assertEqual(filled, [y])                                      # one row on a lighter surface, no second mark
 
     def test_typed_letters_are_lit_and_shortcuts_are_glyphs(self):
         k = kit()
@@ -302,28 +295,21 @@ class ViewTests(unittest.TestCase):
     def test_scrolling_keeps_the_pick_visible_with_its_group_header(self):
         k = kit()
         items = self.items(40)
-        for index in (0, 5, 20, 45, len(items) - 1):
+        for index in (0, 5, 20, 45, len(P.filter_items(items, "")) - 1):
             v = P.view(items, "", index, 0, 60, 8, k)
             self.assertIn(index, [i for _y, i in v.hits])
             again = P.view(items, "", index, v.scroll, 60, 8, k)
             self.assertEqual(again.scroll, v.scroll)
 
-    def test_the_picked_item_is_previewed_in_full_and_wraps(self):
-        k = kit()
-        long = P.build([{"id": 1, "title": "word " * 60, "cwd": "", "panes": 1, "state": ""}], [])
-        v = P.view(long, "word", 0, 0, 40, 6, k)
-        self.assertEqual(len(v.preview), P.PREVIEW_ROWS)
-        self.assertIn("word", U.plain(v.preview[0]))
-
     def test_nothing_matching_says_so(self):
         v = P.view(self.items(), "zzzz", 0, 0, 60, 6, kit())
         self.assertEqual(v.count, 0)
-        self.assertIn("nothing matches", U.plain(v.preview[0]))
         self.assertEqual(v.hits, [])
 
     def test_an_empty_world_is_just_the_fixed_actions(self):
         v = P.view(P.build([], []), "", 0, 0, 60, 10, kit())
-        self.assertEqual(v.count, len(P.ACTIONS) - 1)
+        self.assertEqual([i["title"] for i in P.filter_items(P.build([], []), "")][:1], ["Activity"])
+        self.assertEqual(v.count, P.ALWAYS)
 
     def test_junk_arguments_never_raise(self):
         k = kit()
@@ -362,13 +348,12 @@ class SessionTests(unittest.TestCase):
         got = P.sessions_from_ls(ls, 5)
         self.assertEqual([x["name"] for x in got if x["current"]], ["b-work"])     # not the alphabetically first one
 
-    def test_an_unnamed_workspace_is_listed_as_the_current_one(self):
+    def test_outside_any_named_session_none_is_the_current_one(self):
         ls = [{"tabs": [{"windows": [{"id": 5}]}, {"windows": [{"id": 6, "session_name": "calm-canyon"}]}]}]
         got = P.sessions_from_ls(ls, 5)
-        self.assertEqual(got[0], {"name": "", "tabs": 0, "current": True})
+        self.assertEqual(got, [{"name": "calm-canyon", "tabs": 1, "current": False}])
         items = [it for it in P.build([], [], got) if it["group"] == "Sessions"]
-        self.assertEqual([it["title"] for it in items], ["This workspace", "calm-canyon", "New session"])
-        self.assertFalse(items[0]["action"])                                     # shown, not something to switch to
+        self.assertEqual([it["title"] for it in items], ["calm-canyon", "New session"])
 
     def test_a_session_action_is_validated(self):
         self.assertEqual(P.validate_action({"op": "session", "name": "quiet-harbor"}), {"op": "session", "name": "quiet-harbor"})

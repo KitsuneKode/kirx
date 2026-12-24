@@ -26,13 +26,13 @@ class ActivityItemsTest(unittest.TestCase):
     def test_by_priority_needs_you_first_then_working_done_idle(self):
         its = A.items(WINDOWS, EVENTS, NOW)
         self.assertEqual([(it["group"], it["title"]) for it in its],
-                         [("Needs you", "web"), ("Working", "api"), ("Done", "notes"), ("Idle", "docs")])
+                         [("Needs you", "web"), ("Working", "api"), ("Finished", "notes"), ("Idle", "docs")])
 
     def test_waiting_and_done_say_how_long(self):
         its = {it["title"]: it for it in A.items(WINDOWS, EVENTS, NOW)}
-        self.assertEqual(its["web"]["right"], "waiting 5m")
-        self.assertEqual(its["notes"]["right"], "done 2m")
-        self.assertEqual(its["api"]["right"], "working")
+        self.assertEqual(its["web"]["right"], "5m")                       # the group already says that it waits
+        self.assertEqual(its["notes"]["right"], "2m")
+        self.assertEqual(its["api"]["right"], "")
         self.assertEqual(its["docs"]["right"], "")
 
     def test_every_item_jumps_and_acks_its_event(self):
@@ -42,17 +42,6 @@ class ActivityItemsTest(unittest.TestCase):
         for it in its.values():                      # `kittymux act` takes every one of them
             self.assertIsNotNone(P.validate_action(it["action"]))
 
-    def test_by_session_groups_named_sessions_then_the_rest(self):
-        its = A.items(WINDOWS, EVENTS, NOW, by="session")
-        self.assertEqual([(it["group"], it["title"]) for it in its],
-                         [("misty-sierra", "web"), ("misty-sierra", "api"), ("tidal-bay", "docs"), (A.NO_SESSION, "notes")])
-        self.assertEqual(its[0]["detail"], "web")    # the session is the header: not repeated on the row
-
-    def test_by_priority_the_row_names_its_session(self):
-        its = {it["title"]: it for it in A.items(WINDOWS, EVENTS, NOW)}
-        self.assertEqual(its["web"]["detail"], "web · misty-sierra")
-        self.assertEqual(its["notes"]["detail"], "notes")
-
     def test_untrusted_text_is_cleaned_and_bad_rows_skipped(self):
         bad = [{"pid": True, "w": 1}, {"pid": 1, "w": -3}, "x",
                {"pid": 300, "w": 9, "agent": "claude", "state": "nonsense", "tab": "evil\x1b[31mtab\x07", "cwd": "/x"}]
@@ -60,10 +49,6 @@ class ActivityItemsTest(unittest.TestCase):
         self.assertEqual(len(its), 1)
         self.assertNotIn("\x1b", its[0]["title"])
         self.assertEqual(its[0]["group"], "Idle")
-
-    def test_summary(self):
-        self.assertEqual(A.summary(A.items(WINDOWS, EVENTS, NOW)), "1 need you · 1 working · 1 done")
-        self.assertEqual(A.summary([]), "no agents running")
 
     def test_rows_draw_with_the_agent_mark_and_a_toned_state(self):
         kit = U.Kit(T.from_colors({"background": 0x1a1b26, "foreground": 0xc0caf5, "active_border_color": 0xbb9af7,
@@ -73,8 +58,23 @@ class ActivityItemsTest(unittest.TestCase):
         widths = {sum(U.line_cells([s]) for s in line) for line in v.lines}
         self.assertEqual(widths, {60})
         web = P._row(kit, its[0], False, 60)
-        right = [s for s in web if "waiting" in s.text]
-        self.assertTrue(right and right[0].fg == kit.ink(kit.p.waiting, kit.p.bar))
+        self.assertIn("5m", "".join(s.text for s in web))
+
+    def test_the_row_says_what_is_asked_and_else_where_the_agent_works(self):
+        asks = [dict(EVENTS[0], body="Run the migration?\nsecond line")]
+        its = {it["title"]: it for it in A.items(WINDOWS, asks, NOW)}
+        self.assertEqual(its["web"]["detail"], "Run the migration?")
+        self.assertEqual(its["api"]["detail"], "api")
+        self.assertIs(its["web"]["event"], asks[0])
+
+    def test_an_event_whose_pane_is_gone_is_still_listed(self):
+        its = A.items([], [dict(EVENTS[0], tab="web", body="Run it?", agent="codex")], NOW)
+        self.assertEqual([(it["group"], it["title"], it["detail"]) for it in its], [("Needs you", "web", "Run it?")])
+
+    def test_the_longest_wait_comes_first(self):
+        wins = [dict(WINDOWS[1], w=w, tab=f"t{w}") for w in (1, 2, 3)]
+        evs = [dict(EVENTS[0], w=w, t=NOW - age, id=f"0a1b-{w}") for w, age in ((1, 10), (2, 900), (3, 60))]
+        self.assertEqual([it["title"] for it in A.items(wins, evs, NOW)], ["t2", "t3", "t1"])
 
 
 class PaletteActionsTest(unittest.TestCase):

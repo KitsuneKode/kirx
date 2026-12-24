@@ -428,11 +428,6 @@ class WaitTimeTests(unittest.TestCase):
         e = I.fold([a, b])[0]
         self.assertEqual((e["count"], e["t"], e["t0"]), (2, 1000.0, 980.0))
 
-    def test_is_duplicate_is_symmetric_too(self):
-        existing = I.fold([ev("permission", t=100000.0)])
-        self.assertTrue(I.is_duplicate(existing, ev("permission", t=99990.0)))
-        self.assertFalse(I.is_duplicate(existing, ev("permission", t=100000.0 - 5 * 3600)))
-
     def test_compaction_keeps_both_times(self):
         a = ev("permission", t=1000.0)
         events = I.fold([a, ev("permission", t=1010.0), {"op": "ack", "t": 1100.0, "ids": [a["id"]]}])

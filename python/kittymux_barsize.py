@@ -333,13 +333,18 @@ def _live_layout(tm) -> "L.Layout":
     return L.Layout(edge, "compact" if compact else "full", int(opts.tab_title_max_length or L.DEFAULT_WIDTH)).normalized()
 
 
-def _toggle_collapsed(tm) -> None:
+def toggle_shown(tm) -> None:
+    """Hide this kitty's sidebar, or bring it back."""
+    _toggle_collapsed(tm, "hidden")
+
+
+def _toggle_collapsed(tm, small: str = "compact") -> None:
     """The sidebar's collapse button: save the toggled layout for this kitty and reload its config
     (the layout include reads it). Deferred one tick so we are out of the mouse handler."""
     try:
         sdir, pid = L.state_dir(), os.getpid()
         base = L.load(sdir, pid) or _live_layout(tm)
-        L.save(sdir, pid, L.toggle_collapsed(base))
+        L.save(sdir, pid, L.toggle_collapsed(base, small))
         _timers().add(__name__, "_reload_config", 0.01, False)
     except Exception:
         import traceback

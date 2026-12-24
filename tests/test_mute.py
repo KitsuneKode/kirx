@@ -15,16 +15,6 @@ class MuteStoreTests(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
 
-    def test_mute_and_unmute_one_window(self):
-        self.assertEqual(Q.load_mutes(self.dir, 4242), set())
-        self.assertTrue(Q.set_muted(self.dir, 4242, 7, True))
-        self.assertEqual(Q.load_mutes(self.dir, 4242), {"7"})
-        self.assertFalse(Q.set_muted(self.dir, 4242, 7, True))          # already muted: no change
-        self.assertTrue(Q.is_muted(self.dir, 4242, 7))
-        self.assertFalse(Q.is_muted(self.dir, 4243, 7))                 # another kitty's window 7 is another window
-        self.assertTrue(Q.set_muted(self.dir, 4242, 7, False))
-        self.assertFalse(Q.is_muted(self.dir, 4242, 7))
-
     def test_the_file_is_private_and_a_bad_one_mutes_nothing(self):
         Q.set_muted(self.dir, 4242, 7, True)
         self.assertEqual(stat.S_IMODE(os.stat(Q.mutes_path(self.dir, 4242)).st_mode), 0o600)

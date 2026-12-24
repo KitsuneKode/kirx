@@ -21,7 +21,9 @@ class ParseTests(unittest.TestCase):
 
     def test_open_actions_pattern_agrees_with_the_parser(self):
         import re
-        rx = re.compile(R.OPEN_ACTIONS_URL)
+        tpl = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "open-actions.conf.tpl"), encoding="utf-8").read()
+        url = re.search(r"^url (.+)$", tpl, re.M).group(1)
+        rx = re.compile(url)
         for text in ("src/app.py:42", "a.b.c:1:2", "~/x.rs:3"):
             self.assertTrue(rx.match(text) and R.parse_ref(text), text)
         for text in ("app.py", "a b.py:3", "x.py:1;ls"):
@@ -68,7 +70,6 @@ class EditorTests(unittest.TestCase):
 class GatedConfTests(unittest.TestCase):
     def test_nothing_for_a_kitty_that_does_not_know_the_options(self):
         with tempfile.TemporaryDirectory() as d:
-            open(os.path.join(d, L.DIM_FLAG), "w").close()
             self.assertEqual(L.gated_conf((0, 49, 1), d), "")
             self.assertEqual(L.gated_conf((0, 0, 0), d), "")          # version unknown: stay silent
 
@@ -87,36 +88,6 @@ class GatedConfTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for version in ((0, 49, 1), (0, 0, 0)):
                 self.assertNotIn("window_title_template", L.gated_conf(version, d))
-
-    def test_dim_is_opt_in_and_gated(self):
-        with tempfile.TemporaryDirectory() as d:
-            self.assertNotIn("custom_shaders", L.gated_conf((0, 49, 2), d, True))
-            open(os.path.join(d, L.DIM_FLAG), "w").close()
-            self.assertIn("custom_shaders " + L.SPLITDIM_PIPELINE, L.gated_conf((0, 50, 0), d, True))
-            self.assertNotIn("custom_shaders", L.gated_conf((0, 49, 1), d, True))      # that kitty would dim the tab bar too
-            self.assertNotIn("custom_shaders", L.gated_conf((0, 49, 2), d, False))     # no slangc: the shader cannot build
-
-    def test_bar_cards_are_opt_in_gated_and_share_one_shader_line_with_dim(self):
-        with tempfile.TemporaryDirectory() as d:
-            self.assertNotIn("kittymux-cards", L.gated_conf((0, 49, 2), d, True))
-            open(os.path.join(d, L.CARDS_FLAG), "w").close()
-            out = L.gated_conf((0, 49, 2), d, True)
-            line = [x for x in out.splitlines() if x.startswith("custom_shaders ")]
-            self.assertEqual(len(line), 1)
-            path = line[0].split(" ", 1)[1]
-            self.assertTrue(os.path.isabs(path) and path.endswith("kittymux-cards.pipeline"), path)
-            self.assertTrue(os.path.exists(path))
-            body = open(path, encoding="utf-8").read()
-            self.assertIn("shaders kittymux-cards", body)                             # the real shader, beside the pipeline
-            self.assertIn("var bool GLASS = false", body)
-            self.assertNotIn("var bool GLASS = true", body)
-            self.assertNotIn("custom_shaders", L.gated_conf((0, 48, 9), d, True))      # custom_shaders is 0.49.0+
-            self.assertNotIn("custom_shaders", L.gated_conf((0, 49, 2), d, False))     # no slangc
-            open(os.path.join(d, L.DIM_FLAG), "w").close()
-            both = [x for x in L.gated_conf((0, 49, 2), d, True).splitlines() if x.startswith("custom_shaders ")]
-            self.assertEqual(len(both), 1)                                            # a second line would replace the first
-            self.assertIn("kittymux-splitdim.pipeline", both[0])
-            self.assertIn("kittymux-cards.pipeline", both[0])
 
     def test_slangc_detection(self):
         self.assertFalse(L.have_slangc({"SLANGC": "/nonexistent/slangc"}))

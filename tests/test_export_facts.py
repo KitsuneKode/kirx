@@ -49,8 +49,7 @@ class FactsTests(unittest.TestCase):
     def test_every_feature_the_switchboard_has_is_described_and_planned_ones_say_so(self):
         by = {f["id"]: f for f in self.f["features"]}
         self.assertEqual(set(by), set(kittymux_features.FEATURES))
-        self.assertTrue(by["titles"]["live"] and by["motion"]["live"] and by["sudo"]["live"])
-        self.assertFalse(by["sheet"]["live"])
+        self.assertTrue(by["titles"]["live"] and by["sudo"]["live"])
         for f in self.f["features"]:
             self.assertTrue(f["summary"], f"{f['id']} has no summary")
 

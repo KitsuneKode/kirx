@@ -4,6 +4,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+### One calm look
+
+- **The sidebar, redrawn.** One line per tab: the program's mark, the title and at most one state mark (a dot in the accent: needs you; three small dots: working; a plain dot: finished; a red cross: failed). A second line appears only when an agent asks something or failed. The outlines, chips, pills, count badges, the footer and the animated working mark are gone. `ctrl+alt+shift+b` (or the button in the header) lists the same tabs by what needs you first.
+- **One card for everything.** The palette (`ctrl+alt+shift+space`) is a picture drawn with kitty's graphics protocol and holds Activity, Usage, Settings, Shortcuts, Themes, Go to Directory and Port Forwards as pages, with one search field. Without cairo it is the same card in text.
+- **Removed, because each was a second way to the same thing:** the docked panel, the sidebar deck, the peek card, the pane dock, the cards view, the `hue`, `collide`, `motion`, `sheet`, `hover`, `pxcard`, `card-padding`, `deckpx` and `pxcover` settings, and the look presets. Their commands, keys and setting names still answer: they open what replaced them or say in one line where it went. Saved settings files stay where they are and do no harm.
+- **Shortcuts.** `ctrl+alt+b` shows or hides the sidebar, `ctrl+alt+g` opens Activity, `ctrl+alt+/` the shortcuts. The rest keep their keys.
+- **Pane headers** are one quiet line, and only a mark that needs you has colour. The folder shows only when the panes of a split are in different folders.
+- **Lighter at rest.** A working agent no longer redraws the sidebar: nothing in kirX moves by itself.
+
 ### v0.3.0 release candidate
 
 - **Command palette (shipped)**. Start with `kirx palette` or `ctrl+alt+shift+space`. Search for Settings to find all switches. `kittymux features` still works, including the classic bar presets.

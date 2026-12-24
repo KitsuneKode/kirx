@@ -828,25 +828,6 @@ class DimAndScreenshotTests(unittest.TestCase):
         self.env.stop()
         self.tmp.cleanup()
 
-    def test_dim_toggles_a_flag_file(self):
-        with mock.patch("sys.stdout"), mock.patch.object(self.m.kittymux_layout, "have_slangc", lambda: True):
-            self.assertEqual(self.m.dim(["show"]), 0)
-            self.assertFalse(os.path.exists(self.flag))
-            self.m.dim(["on"])
-            self.assertTrue(os.path.exists(self.flag))
-            self.m.dim(["toggle"])
-            self.assertFalse(os.path.exists(self.flag))
-            self.m.dim(["toggle"])
-            self.assertTrue(os.path.exists(self.flag))
-            self.m.dim(["off"])
-            self.assertFalse(os.path.exists(self.flag))
-            self.m.dim(["off"])                                       # idempotent
-
-    def test_dim_refuses_without_the_shader_compiler(self):
-        with mock.patch("sys.stderr"), mock.patch.object(self.m.kittymux_layout, "have_slangc", lambda: False):
-            self.assertEqual(self.m.dim(["on"]), 1)
-        self.assertFalse(os.path.exists(self.flag))                  # no flag, so no failing shader on every reload
-
     def test_uninstall_plan_removes_only_our_path_link(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
@@ -864,10 +845,6 @@ class DimAndScreenshotTests(unittest.TestCase):
                 os.unlink(cmd)
                 os.symlink("/usr/bin/true", cmd)
                 self.assertNotIn(cmd, self.m.plan_uninstall(cfg, home, fonts, binp)["links"])
-
-    def test_dim_rejects_nonsense(self):
-        with mock.patch("sys.stderr"):
-            self.assertEqual(self.m.dim(["sideways"]), 2)
 
     def test_screenshot_needs_a_kitty_and_valid_options(self):
         with mock.patch("sys.stderr"):
@@ -1536,19 +1513,19 @@ class FeaturesTests(unittest.TestCase):
     def test_list_shows_every_feature_and_where_it_comes_from(self):
         rc, out, _err, _ = self.run_cmd()
         self.assertEqual(rc, 0)
-        for name in ("folder", "hue", "collide", "sheet", "hover", "panetitle", "motion", "titles"):
+        for name in ("folder", "panetitle", "titles", "pxbar"):
             self.assertIn(name, out)
-        self.assertIn("default", out)
+        self.assertNotIn("KITTYMUX_", out)                     # nothing is held by the environment here
 
     def test_off_and_on_round_trip(self):
-        rc, out, _e, sdir = self.run_cmd("off", "hue")
+        rc, out, _e, sdir = self.run_cmd("off", "titles")
         self.assertEqual(rc, 0)
-        self.assertTrue(os.path.exists(os.path.join(sdir, "hue-off")))
+        self.assertTrue(os.path.exists(os.path.join(sdir, "titles-off")))
 
     def test_preset_and_unknown_names(self):
         rc, _o, _e, sdir = self.run_cmd("preset", "minimal")
         self.assertEqual(rc, 0)
-        self.assertTrue(os.path.exists(os.path.join(sdir, "hue-off")))
+        self.assertEqual(os.listdir(sdir), [])                 # one look: a preset's name from before puts it back, and says no more
         rc, _o, err, _ = self.run_cmd("on", "nonsense")
         self.assertEqual(rc, 2)
         self.assertIn("unknown setting", err)
@@ -1566,26 +1543,10 @@ class FeaturesTests(unittest.TestCase):
         import tempfile
         sdir = tempfile.mkdtemp()
         out = io.StringIO()
-        with mock.patch.dict(os.environ, {"KITTYMUX_STATE": sdir, "KITTYMUX_HUE": "off"}), mock.patch.object(self.m, "_nudge_bars"), \
+        with mock.patch.dict(os.environ, {"KITTYMUX_STATE": sdir, "KITTYMUX_TITLES": "off"}), mock.patch.object(self.m, "_nudge_bars"), \
                 contextlib.redirect_stdout(out):
-            self.m.features_cmd(["on", "hue"])
-        self.assertIn("KITTYMUX_HUE", out.getvalue())
-
-    def test_pieces_that_do_not_exist_yet_say_so(self):
-        """`off sheet` must not look like it stopped something: nothing reads that switch yet."""
-        _rc, out, _e, _ = self.run_cmd()
-        for name in ("sheet", "hover"):
-            line = next(ln for ln in out.splitlines() if ln.split()[:1] == [name])
-            self.assertIn("planned", line, line)
-        for name in ("folder", "hue", "collide", "panetitle", "motion", "titles"):
-            line = next(ln for ln in out.splitlines() if ln.split()[:1] == [name])
-            self.assertNotIn("planned", line, line)
-        rc, out, _e, sdir = self.run_cmd("off", "sheet")
-        self.assertEqual(rc, 0)
-        self.assertIn("not built yet", out)
-        self.assertTrue(os.path.exists(os.path.join(sdir, "sheet-off")))      # still saved, for when it exists
-        rc, out, _e, _ = self.run_cmd("off", "hue")
-        self.assertNotIn("not built yet", out)
+            self.m.features_cmd(["on", "titles"])
+        self.assertIn("KITTYMUX_TITLES", out.getvalue())
 
     def test_help_prints_usage_and_succeeds(self):
         for flag in ("-h", "--help", "help"):
@@ -1598,24 +1559,24 @@ class FeaturesTests(unittest.TestCase):
         self.assertIn("kittymux features", self.m.__doc__)
 
     def test_the_env_note_only_fires_for_a_value_that_actually_wins(self):
-        _rc, out, _e, _ = self.run_cmd("on", "hue", extra_env={"KITTYMUX_HUE": "banana"})
-        self.assertNotIn("KITTYMUX_HUE", out)                  # garbage is ignored by the resolver, so it does not "win"
-        _rc, out, _e, _ = self.run_cmd("on", "hue", extra_env={"KITTYMUX_HUE": "off"})
-        self.assertIn("KITTYMUX_HUE", out)
+        _rc, out, _e, _ = self.run_cmd("on", "titles", extra_env={"KITTYMUX_TITLES": "banana"})
+        self.assertNotIn("KITTYMUX_TITLES", out)                  # garbage is ignored by the resolver, so it does not "win"
+        _rc, out, _e, _ = self.run_cmd("on", "titles", extra_env={"KITTYMUX_TITLES": "off"})
+        self.assertIn("KITTYMUX_TITLES", out)
 
     def test_an_unwritable_state_dir_is_a_message_not_a_traceback(self):
         with mock.patch.object(self.m.kittymux_switches, "set_switch", side_effect=PermissionError("denied")):
-            rc, out, err, _ = self.run_cmd("off", "hue")
+            rc, out, err, _ = self.run_cmd("off", "titles")
         self.assertEqual(rc, 1)
         self.assertIn("denied", err)
         self.assertNotIn("Traceback", err)
 
     def test_it_says_how_many_kitties_it_reloaded(self):
-        _rc, out, _e, _ = self.run_cmd("off", "hue", nudged=2)
+        _rc, out, _e, _ = self.run_cmd("off", "titles", nudged=2)
         self.assertIn("reloaded 2 kitties", out)
-        _rc, out, _e, _ = self.run_cmd("off", "hue", nudged=1)
+        _rc, out, _e, _ = self.run_cmd("off", "titles", nudged=1)
         self.assertIn("reloaded 1 kitty", out)
-        _rc, out, _e, _ = self.run_cmd("off", "hue", nudged=0)
+        _rc, out, _e, _ = self.run_cmd("off", "titles", nudged=0)
         self.assertIn("no running kitty found", out)
 
 
@@ -1701,22 +1662,6 @@ class JoinCmdTests(unittest.TestCase):
             rc = self.m.join_cmd(argv)
         return rc, err.getvalue(), calls
 
-    def test_junk_arguments_are_refused_with_usage(self):
-        for argv in (["--to"], ["--to", "abc"], ["--to", "-3"], ["--side", "sideways"], ["--side"], ["nope"], ["--pane", "--what"]):
-            rc, err, calls = self.run_join(argv)
-            self.assertEqual(rc, 2, argv)
-            self.assertIn("usage: kirx join", err)
-            self.assertEqual(calls, [], "nothing may run for bad input")
-
-    def test_outside_a_kitty_it_says_so_and_runs_nothing(self):
-        rc, err, calls = self.run_join([], sock=None)
-        self.assertEqual(rc, 1)
-        self.assertIn("run it from a pane", err)
-        self.assertEqual(calls, [])
-        rc, err, calls = self.run_join([], win="")
-        self.assertEqual(rc, 1)
-        self.assertEqual(calls, [])
-
     def test_it_hands_over_to_the_kitten_in_this_kitty_for_this_pane(self):
         rc, _err, calls = self.run_join(["--to", "12", "--side", "below", "--pane"])
         self.assertEqual(rc, 0)
@@ -1730,97 +1675,6 @@ class JoinCmdTests(unittest.TestCase):
         rc, _err, calls = self.run_join([])
         self.assertEqual(rc, 0)
         self.assertEqual(calls[0][8:], [])
-
-
-class PeekCmdTests(unittest.TestCase):
-    """`kittymux peek [TAB_ID | --waiting]`: opens the peek card (python/peek-kit.py) over the pane it is run from, for this tab, a given tab or the agent that needs you most."""
-    LS = [{"id": 1, "tabs": [{"id": 10, "windows": [{"id": 7}, {"id": 8, "is_focused": True}]}, {"id": 11, "windows": [{"id": 9}]}]}]
-
-    @classmethod
-    def setUpClass(cls):
-        cls.m = load()
-
-    def run_peek(self, argv, sock="unix:/nonexistent/mykitty-200", win="7", rows_target=None, ls=None):
-        import io
-        from contextlib import redirect_stderr
-        from unittest.mock import patch
-        err, calls, notes = io.StringIO(), [], []
-        with patch.object(self.m, "_own_kitty_socket", return_value=sock), \
-                patch.object(self.m, "_ls", return_value=self.LS if ls is None else ls), \
-                patch.object(self.m, "_pick_data", return_value=([], [], [], [])), \
-                patch.object(self.m.kittymux_launcher, "build_rows", return_value=[]), \
-                patch.object(self.m.kittymux_launcher, "needs_you_target", return_value=rows_target), \
-                patch.object(self.m, "_notify", side_effect=notes.append), \
-                patch.dict(os.environ, {"KITTY_WINDOW_ID": win} if win else {}, clear=False), \
-                patch.object(self.m.subprocess, "run", side_effect=lambda cmd, **kw: calls.append(cmd) or type("R", (), {"returncode": 0})()), \
-                redirect_stderr(err):
-            if not win:
-                os.environ.pop("KITTY_WINDOW_ID", None)
-            rc = self.m.peek_cmd(argv)
-        return rc, err.getvalue(), calls, notes
-
-    def test_junk_arguments_are_refused_with_usage(self):
-        for argv in (["abc"], ["-3"], ["--tab"], ["12", "13"], ["--waiting", "12"], ["--what"]):
-            rc, err, calls, _ = self.run_peek(argv)
-            self.assertEqual(rc, 2, argv)
-            self.assertIn("usage: kirx peek", err)
-            self.assertEqual(calls, [])
-
-    def test_outside_a_kitty_it_says_so_and_runs_nothing(self):
-        rc, err, calls, _ = self.run_peek([], sock=None)
-        self.assertEqual(rc, 1)
-        self.assertIn("run it from a pane", err)
-        self.assertEqual(calls, [])
-
-    def test_a_key_bound_launch_uses_the_focused_pane_not_its_own_hidden_window(self):
-        """`launch --type=background` runs us in a hidden window with its own id (KITTY_WINDOW_ID): that is not a pane of any tab and `--match id:` finds nothing."""
-        rc, _err, calls, _ = self.run_peek([], win="5")                     # 5 is not in `ls`; window 8 is the focused one (tab 10)
-        self.assertEqual(rc, 0)
-        self.assertEqual((calls[0][6], calls[0][8:]), ("id:8", ["10"]))
-        rc, _err, calls, _ = self.run_peek([], win="")                      # no id at all
-        self.assertEqual((rc, calls[0][6]), (0, "id:8"))
-
-    def test_with_no_pane_to_show_the_card_over_it_says_so(self):
-        ls = [{"id": 1, "tabs": [{"id": 10, "windows": [{"id": 7}]}]}]       # nothing focused
-        rc, err, calls, _ = self.run_peek([], win="5", ls=ls)
-        self.assertEqual(rc, 1)
-        self.assertEqual(calls, [])
-        self.assertIn("focused", err)
-
-    def test_with_no_argument_it_peeks_at_this_panes_tab(self):
-        rc, _err, calls, _ = self.run_peek([], win="9")
-        self.assertEqual(rc, 0)
-        cmd = calls[0]
-        self.assertEqual(cmd[:6], ["kitty", "@", "--to", "unix:/nonexistent/mykitty-200", "kitten", "--match"])
-        self.assertEqual(cmd[6], "id:9")
-        self.assertTrue(cmd[7].endswith("python/peek-kit.py"))
-        self.assertEqual(cmd[8:], ["11"])                                   # window 9 lives in tab 11
-
-    def test_a_tab_id_is_passed_through_when_this_kitty_has_it(self):
-        rc, _err, calls, _ = self.run_peek(["10"])
-        self.assertEqual((rc, calls[0][8:]), (0, ["10"]))
-
-    def test_a_tab_this_kitty_does_not_have_is_refused(self):
-        rc, err, calls, _ = self.run_peek(["99"])
-        self.assertEqual(rc, 1)
-        self.assertIn("no tab 99", err)
-        self.assertEqual(calls, [])
-
-    def test_waiting_peeks_at_the_tab_of_the_agent_that_needs_you(self):
-        rc, _err, calls, _ = self.run_peek(["--waiting"], win="7", rows_target="9")
-        self.assertEqual((rc, calls[0][6], calls[0][8:]), (0, "id:7", ["11"]))          # shown over THIS pane (7), about the tab of window 9
-
-    def test_waiting_with_nothing_waiting_says_so_without_opening_anything(self):
-        rc, err, calls, notes = self.run_peek(["--waiting"], rows_target=None)
-        self.assertEqual(rc, 1)
-        self.assertIn("needs you", err)
-        self.assertEqual(calls, [])
-        self.assertEqual(len(notes), 1)                                   # a key-bound command has no terminal: the message must reach the desktop
-
-    def test_waiting_whose_window_is_gone_is_refused(self):
-        rc, err, calls, _ = self.run_peek(["--waiting"], rows_target="555")
-        self.assertEqual(rc, 1)
-        self.assertEqual(calls, [])
 
 
 class UsageLaunchTests(unittest.TestCase):
@@ -1846,31 +1700,6 @@ class UsageLaunchTests(unittest.TestCase):
         with mock.patch.object(self.m, "_own_kitty_socket", return_value="unix:/own"), mock.patch.object(self.m, "_modal_launch", return_value=0) as launch, mock.patch.dict(os.environ, KITTY_WINDOW_ID="8"):
             self.assertEqual(self.m.usage_cmd([]), 0)
         launch.assert_called_once_with("unix:/own", "usage", 8)
-
-
-class PanelVerbTests(unittest.TestCase):
-    """`kittymux panel summon|dock` are in the usage line and in mux-panel, and the CHANGELOG announces them: the CLI must pass them on (it rejected them with exit 2)."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.m = load()
-
-    def run_panel(self, argv):
-        with mock.patch.object(self.m.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)) as run:
-            code = self.m.panel_cmd(argv)
-        return code, run
-
-    def test_every_verb_in_the_usage_line_reaches_mux_panel(self):
-        for verb in ("toggle", "start", "stop", "status", "summon", "dock", "wider", "narrower"):
-            code, run = self.run_panel([verb])
-            self.assertEqual(code, 0, verb)
-            self.assertEqual(run.call_args[0][0][1:], [verb])
-
-    def test_unknown_verbs_and_bad_widths_are_usage_errors(self):
-        for argv in (["summoned"], ["dock", "now"], ["width"], ["width", "x"]):
-            code, run = self.run_panel(argv)
-            self.assertEqual(code, 2, argv)
-            run.assert_not_called()
 
 
 class DanglingValueTests(unittest.TestCase):
@@ -1923,13 +1752,6 @@ class FocusedBeatsNewestTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.m = load()
-
-    def test_commands_started_outside_a_kitty_follow_the_focus(self):
-        src = open(os.path.join(ROOT, "bin", "kittymux"), encoding="utf-8").read()
-        for fn in ("layout", "sessions_save", "sessions_list", "sessions_restore", "changes_cmd", "snooze", "explain", "screenshot", "dim"):
-            body = src[src.index(f"\ndef {fn}(") + 1:]
-            body = body[:body.index("\ndef ", 1)]
-            self.assertNotIn("_target_socket()", body, f"{fn} must use _focused_socket(): from a WM bind _target_socket() is 'the newest kitty'")
 
     def test_the_focused_kitty_wins_over_the_newest(self):
         older, newer = "unix:/run/user/1000/mykitty-100", "unix:/run/user/1000/mykitty-200"
@@ -2066,12 +1888,12 @@ class SettingsCmdTests(unittest.TestCase):
         self.assertEqual(self.files(), [])
 
     def test_reset_by_name_by_group_and_all(self):
-        for name in ("bell", "notify", "hue"):
+        for name in ("bell", "notify", "titles"):
             self.run_cmd("off", name)
         self.assertEqual(self.run_cmd("reset", "bell")[0], 0)
-        self.assertEqual(self.files(), ["hue-off", "notify-off"])
+        self.assertEqual(self.files(), ["notify-off", "titles-off"])
         self.assertEqual(self.run_cmd("reset", "notifications")[0], 0)
-        self.assertEqual(self.files(), ["hue-off"])
+        self.assertEqual(self.files(), ["titles-off"])
         self.assertEqual(self.run_cmd("reset", "all")[0], 0)
         self.assertEqual(self.files(), [])
 
@@ -2084,12 +1906,12 @@ class SettingsCmdTests(unittest.TestCase):
     def test_apply_reloads_once_and_a_change_reloads_too(self):
         self.run_cmd("apply")
         self.assertEqual(self.nudge.call_count, 1)
-        self.run_cmd("off", "hue")
+        self.run_cmd("off", "titles")
         self.assertEqual(self.nudge.call_count, 2)
 
     def test_a_directory_in_the_way_is_exit_1_not_a_traceback(self):
-        os.mkdir(os.path.join(self.tmp.name, "hue-off"))
-        code, _, err = self.run_cmd("off", "hue")
+        os.mkdir(os.path.join(self.tmp.name, "titles-off"))
+        code, _, err = self.run_cmd("off", "titles")
         self.assertEqual(code, 1)
         self.assertIn("cannot save", err)
 

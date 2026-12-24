@@ -191,12 +191,6 @@ class ForwardSpecAndItemsTests(unittest.TestCase):
         for bad in ("", "0", "70000", "abc", "5173; rm -rf /", "8080:99999"):
             self.assertIsNone(RM.parse_forward_spec(bad))
 
-    def test_detect_local_port_url(self):
-        self.assertEqual(RM.detect_local_port_url("http://localhost:5173/app"), 5173)
-        self.assertEqual(RM.detect_local_port_url("https://127.0.0.1:8443/"), 8443)
-        self.assertIsNone(RM.detect_local_port_url("https://example.com:8443/"))
-        self.assertIsNone(RM.detect_local_port_url("http://localhost/no-port"))
-
     def test_forward_items_and_action_validation(self):
         sid = "session:0a1b2c3d-0000-4000-8000-000000000001"
         fw = RM.forwards_from_tunnel_info(sid, "block:0a1b2c3d-0000-4000-8000-000000000002",

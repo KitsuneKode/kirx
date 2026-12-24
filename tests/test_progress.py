@@ -56,30 +56,5 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(P.label("error", 0), "failed")
         self.assertEqual(P.label("indeterminate", 0), "…")
 
-    def test_from_ls_uses_the_window_report_and_derives_the_count(self):
-        tab = {"id": 3, "last_focused_window_with_progress_id": 9}
-        wins = [{"id": 9, "progress": {"state": "set", "percent": 42}},
-                {"id": 10, "progress": {"state": "paused", "percent": 10}}]
-        self.assertEqual(P.from_ls(tab, wins), ("set", 26))          # mean of the two counted windows
-        self.assertIsNone(P.from_ls({"id": 3}, wins))
-        err = {"id": 4, "last_focused_window_with_progress_id": 9,
-               "num_of_windows_with_progress": 0, "total_progress": 0}
-        self.assertEqual(P.from_ls(err, [{"id": 9, "progress": {"state": "error", "percent": 0}}]), ("error", 0))
-        self.assertEqual(P.from_ls(
-            {"id": 5, "last_focused_window_with_progress_id": 9, "num_of_windows_with_progress": 0},
-            [{"id": 9, "progress": {"state": "indeterminate", "percent": 0}}]), ("indeterminate", 0))
-
-    def test_reports_roundtrip_and_a_bad_file_is_empty(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            path = Path(d) / "progress-1.json"
-            P.save_reports(path, {3: ("set", 42), "nope": ("gone", 1), 4: ("error", 0)})
-            self.assertEqual(P.load_reports(path), {3: ("set", 42), 4: ("error", 0)})
-            self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
-            path.write_text("not json")
-            self.assertEqual(P.load_reports(path), {})
-            self.assertEqual(P.load_reports(Path(d) / "missing.json"), {})
-
-
 if __name__ == "__main__":
     unittest.main()

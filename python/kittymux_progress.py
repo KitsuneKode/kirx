@@ -58,31 +58,6 @@ def fill_cells(width: int, state: str, pct: int) -> int:
     return max(1, min(width, round(width * pct / 100)))
 
 
-def save_reports(path, reports) -> None:
-    """Write `{tab id: [state, percent]}` for states the bar draws. Atomic replace, mode 0600, directory 0700."""
-    import json
-    import os
-    from pathlib import Path
-    clean = {}
-    for key, value in (reports or {}).items():
-        try:
-            tid = int(key)
-        except (TypeError, ValueError):
-            continue
-        if isinstance(value, (tuple, list)) and len(value) == 2 and value[0] in TINT:
-            clean[str(tid)] = [value[0], int(value[1])]
-    dest = Path(path)
-    dest.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = dest.with_name(dest.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    try:
-        os.write(fd, json.dumps(clean).encode())
-    finally:
-        os.close(fd)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, dest)
-
-
 def label(state: str, pct: int) -> str:
     """The short text in the tab number's place."""
     if state == "error":

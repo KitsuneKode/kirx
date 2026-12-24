@@ -1,8 +1,10 @@
-# kittymux bar view: the pixel tab bar's mouse-only controls, from the keyboard (leader f, leader , and leader .).
+# kittymux bar view: the sidebar's controls from the keyboard.
+#   kitten barview-kit.py show        hide the sidebar of this kitty, or bring it back at its width (ctrl+alt+b)
+#   kitten barview-kit.py order       order it by project, or by activity (ctrl+alt+shift+b)
 #   kitten barview-kit.py folds       open every group the bar shows folded, or fold back the ones opened
 #   kitten barview-kit.py up|down     page the bar's list when its tabs don't all fit (as the "↑ N" / "↓ N" bands do)
 # A no-UI kitten: it runs inside kitty, in the same process as the bar, and acts on the OS window you are in. Without the
-# pixel bar there is nothing to fold or page, and it does nothing.
+# drawn sidebar there is nothing to order, fold or page, and it does nothing.
 import os
 import sys
 
@@ -28,6 +30,10 @@ def handle_result(args, answer, target_window_id, boss):
     if tm is None:
         return
     _paths()
+    if what == "show":
+        import kittymux_barsize
+        kittymux_barsize.toggle_shown(tm)
+        return
     import kittymux_pxbar
     import kittymux_scan
     osw = tm.os_window_id
@@ -35,6 +41,9 @@ def handle_result(args, answer, target_window_id, boss):
         return
     if what == "folds":
         changed = kittymux_pxbar.toggle_folds(osw)
+    elif what == "order":
+        kittymux_pxbar.toggle_order()
+        changed = True
     elif what in ("up", "down"):
         kittymux_pxbar.page(osw, -1 if what == "up" else 1)
         changed = True

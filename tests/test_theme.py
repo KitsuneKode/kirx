@@ -76,9 +76,9 @@ class PaletteTests(unittest.TestCase):
         self.assertEqual(p.accent, 0xd3869b)
         self.assertNotEqual(p.surface, p.bg)
         self.assertNotEqual(p.surface_hi, p.surface)
-        # elevation steps: pane < bar < hover < active row, separator visible
+        # elevation steps: bar < pane, and on the bar hover < active row, separator visible
         lum = T.luminance
-        self.assertLess(lum(p.bg), lum(p.bar))
+        self.assertLess(lum(p.bar), lum(p.bg))
         self.assertLess(lum(p.bar), lum(p.surface))
         self.assertLess(lum(p.surface), lum(p.surface_hi))
         self.assertLess(lum(p.bar), lum(p.line))

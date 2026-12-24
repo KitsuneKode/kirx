@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Facts for the documentation site, read from the repository itself so the site cannot drift from the product.
    python3 tools/export_facts.py > site/src/generated/facts.json"""
-import importlib.util
 import json
 import os
 import subprocess
@@ -18,22 +17,17 @@ AGENT_NAMES = {"claude": "Claude Code", "codex": "Codex", "cursor-agent": "Curso
                "amp": "Amp", "devin": "Devin", "agy": "Antigravity", "aider": "Aider", "crush": "Crush", "grok": "Grok", "droid": "Droid",
                "qwen": "Qwen Code", "kimi": "Kimi", "goose": "Goose", "kilo": "Kilo", "vibe": "Mistral Vibe", "junie": "Junie", "auggie": "Auggie"}
 STATE_TEXT = {
-    "limited": ("⊘", "A usage limit or quota is exhausted. Nothing happens until it resets, and the tab says when."),
-    "waiting": ("!", "It is asking you something: a permission prompt or a question."),
+    "limited": ("●", "A usage limit or quota is exhausted. Nothing happens until it resets, and the tab says when."),
+    "waiting": ("●", "It is asking you something: a permission prompt or a question."),
     "error": ("✕", "The agent reported an error. The message stays, and the run is not finished."),
-    "working": ("⠋", "It is busy. The spinner turns."),
-    "done": ("✓", "It finished while you were elsewhere. It clears when you look."),
+    "working": ("⋯", "It is busy."),
+    "done": ("•", "It finished while you were elsewhere. It clears when you look."),
     "idle": ("", "An agent is running and not doing anything."),
     "unread": ("•", "Output arrived in a tab that has no agent."),
 }
 FEATURE_TEXT = {
     "folder": "The project and branch line under each tab.",
-    "hue": "A stable colour per project.",
-    "collide": "Emphasise the project of tabs that show the same title.",
-    "sheet": "A side sheet for a tab (planned).",
-    "hover": "Open the sheet on hover (planned).",
     "panetitle": "The same line in each pane's title bar.",
-    "motion": "The working spinner turns.",
     "titles": "A tab is called by its task, or its project when the title is only a product name or a reply.",
     "sudo": "A notification when sudo, doas, su or pkexec waits for your password in a pane you are not looking at.",
     "loginprompt": "The same for ssh and git asking for a passphrase, a password or to trust a host.",
@@ -49,13 +43,6 @@ def keys_from_sections(sections):
     return out
 
 
-def _load_mux_keys():
-    spec = importlib.util.spec_from_file_location("mux_keys", os.path.join(ROOT, "bin", "mux-keys.py"))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
 def _version(root):
     try:
         out = subprocess.run(["git", "describe", "--tags", "--always", "--dirty"], cwd=root, capture_output=True, text=True, timeout=10)
@@ -65,7 +52,7 @@ def _version(root):
 
 
 def build_facts(root=ROOT):
-    mux = _load_mux_keys()
+    import kittymux_keysheet as mux
     keys = keys_from_sections(mux.parse_conf(os.path.join(root, "kittymux-keys.conf.tpl")))
     with open(os.path.join(root, "assets", "resume-agents.json"), encoding="utf-8") as f:
         resumable = {k for k in json.load(f) if not k.startswith("_")}

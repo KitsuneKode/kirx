@@ -1,12 +1,11 @@
-import importlib.util
 import os
 import re
+import sys
 import unittest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-spec = importlib.util.spec_from_file_location("mux_keys", os.path.join(ROOT, "bin", "mux-keys.py"))
-K = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(K)
+sys.path.insert(0, os.path.join(ROOT, "python"))
+import kittymux_keysheet as K  # noqa: E402
 
 SECTIONS = K.parse_conf(os.path.join(ROOT, "kittymux-keys.conf.tpl"))
 ROWS = {key: desc for _, rows in SECTIONS for key, desc in rows}

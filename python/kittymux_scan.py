@@ -811,7 +811,6 @@ def scan_all(timer_id=None) -> None:
             _RT.verdicts.pop(wid, None)
             _RT.book.pop(wid, None)
             dirty = True
-        _sync_attached(boss, age_due)
         _sync_rings(boss, live)
         if age_due:
             vars(_RT)["age_refresh"] = now
@@ -845,33 +844,6 @@ def _prune_mutes(live) -> None:
         _ensure_path()
         import kittymux_quiet
         kittymux_quiet.prune_mutes(state_dir(), os.getpid(), live)
-    except Exception:
-        _debug()
-
-
-def _sync_attached(boss, sweep: bool) -> None:
-    """A bar client attached over this kitty's bar, or left it (kittymux_layout.attached): redraw the bar so it draws its tabs
-    or stops drawing them. A client that died leaves a record the sweep drops (every AGE_REFRESH). One stat a tick."""
-    try:
-        import kittymux_layout
-        sdir, pid = state_dir(), os.getpid()
-        if sweep:
-            kittymux_layout.sweep_attached(sdir, pid)
-        on = kittymux_layout.attached(sdir, pid)
-        rt = vars(_RT)
-        if rt.get("attached") == on:
-            return
-        rt["attached"] = on
-        try:
-            import tab_bar
-            tab_bar._ATTACH_CACHE["at"] = -1.0          # the bar reads the record again at once, not up to a second later
-        except Exception:
-            pass
-        for tm in list((getattr(boss, "os_window_map", None) or {}).values()):
-            try:
-                refresh_bar(tm)
-            except Exception:
-                pass
     except Exception:
         _debug()
 

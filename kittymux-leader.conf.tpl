@@ -3,11 +3,11 @@
 #
 # Leader mode: tap @KITTYMUX_LEADER@, then ONE key. No modifier chords to fight your WM,
 # and it reads like tmux's prefix — but it is kitty-native (modal mappings).
-# The tab bar shows a LEADER badge while the mode is armed; press ? for the full card.
+# The tab bar shows a LEADER badge while the mode is armed; press ? for every key.
 # Anything unmapped (or 2s of silence) cancels the mode.
 #
 # Each `map --mode leader KEY …` line is preceded by a `# description` line; the
-# which-key card (leader ?) is generated from exactly those pairs.
+# list of keys (leader ?) is generated from exactly those pairs.
 
 map --new-mode leader --on-action end --on-unknown end --timeout 2.0 @KITTYMUX_LEADER@
 
@@ -70,23 +70,23 @@ map --mode leader s launch --type=overlay @KITTYMUX_HOME@/bin/mux-sessionizer
 # project picker
 map --mode leader shift+p launch --type=overlay @KITTYMUX_HOME@/bin/mux-projects.sh
 
-# agent picker
-map --mode leader a launch --type=overlay @KITTYMUX_HOME@/bin/mux-agents.sh
+# activity: every agent, what needs you first
+map --mode leader a kitten @KITTYMUX_HOME@/python/modal-kit.py activity
 # next agent waiting on you
 map --mode leader w launch --type=background @KITTYMUX_HOME@/bin/mux-agents.sh --next-waiting
 # new agent in its own worktree
 map --mode leader g launch --type=overlay --cwd=current @KITTYMUX_HOME@/bin/mux-agent-new
-# pick: needs-you, agents, closed conversations, new agent
-map --mode leader v launch --type=overlay --title kittymux-pick @KITTYMUX_HOME@/bin/kittymux pick
+# palette: tabs, agents, conversations, actions
+map --mode leader v kitten @KITTYMUX_HOME@/python/modal-kit.py palette
 # reopen the conversation you closed last
 map --mode leader y launch --type=background @KITTYMUX_HOME@/bin/kittymux reopen
 # send a prompt to an agent
 map --mode leader semicolon launch --type=overlay @KITTYMUX_HOME@/bin/mux-send.sh
-# sidebar deck
-map --mode leader b kitten @KITTYMUX_HOME@/python/sidebar-kit.py
-# docked sidebar panel (toggle)
-map --mode leader shift+b launch --type=background @KITTYMUX_HOME@/bin/mux-panel toggle
-# agent usage HUD
+# show or hide the sidebar
+map --mode leader b kitten @KITTYMUX_HOME@/python/barview-kit.py show
+# order the sidebar by project or by activity
+map --mode leader shift+b kitten @KITTYMUX_HOME@/python/barview-kit.py order
+# usage
 map --mode leader u kitten @KITTYMUX_HOME@/python/modal-kit.py usage
 # location pill
 map --mode leader i launch --type=overlay --cwd=current @KITTYMUX_HOME@/bin/mux-cwd.sh
@@ -106,5 +106,5 @@ map --mode leader comma kitten @KITTYMUX_HOME@/python/barview-kit.py up
 map --mode leader period kitten @KITTYMUX_HOME@/python/barview-kit.py down
 # bar layout presets
 map --mode leader shift+l launch --type=overlay @KITTYMUX_HOME@/bin/kittymux layout pick
-# this card
-map --mode leader shift+slash launch --type=overlay /usr/bin/python3 @KITTYMUX_HOME@/bin/mux-keys.py --leader
+# every key
+map --mode leader shift+slash kitten @KITTYMUX_HOME@/python/modal-kit.py keys

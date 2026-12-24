@@ -196,8 +196,9 @@ def _styled(role: str, text: str, style: dict, *, bold_override: bool | None = N
 
 def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
            icon: str = "", name: str = "", cells=len, state: str = "",
-           state_mark: str = "", progress: tuple[str, int] | None = None, branch_icon: str = _ICON_BRANCH) -> str:
-    """One pane header: icon, bold name, the bar's place line in a fainter ink, then progress and the state mark on the right.
+           state_mark: str = "", progress: tuple[str, int] | None = None, branch_icon: str = _ICON_BRANCH,
+           place: bool = True) -> str:
+    """One pane header: icon, bold name, the bar's place line in a fainter ink (`place`), then progress and the state mark on the right.
 
     The place comes from `kittymux_place.layout`. What is given up, in order: the path (middle), the branch, the percent,
     then the name. The mark stays. A name that is the project is not drawn twice."""
@@ -205,7 +206,7 @@ def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
     name = kittymux_place.clean(name)
     mark = kittymux_place.clean(state_mark)
     progress_text = kittymux_progress.label(*progress) if progress else ""
-    pieces = list(place_pieces(f, name, cells, branch_icon))
+    pieces = list(place_pieces(f, name, cells, branch_icon)) if place else []
     icon_seg = (icon + " ") if icon else ""
     name_text = name
     progress_on = bool(progress_text)
@@ -367,6 +368,16 @@ def close_question(window_id, columns: int, pal, bg: int, cells=len) -> str:
     return f"\x1b[1;38;2;{r};{g};{b}m {line}\x1b[22m"
 
 
+def _same_place(window, f) -> bool:
+    """Every pane of this split tab is in the same place, so no header needs to say it."""
+    try:
+        tab = window.tabref()
+        cwds = [w.child.current_cwd or w.child.cwd for w in tab if getattr(w, "overlay_parent", None) is None]
+    except Exception:
+        return False
+    return len(cwds) > 1 and all(kittymux_place.facts(cwd, kittymux_git.info(cwd)) == f for cwd in set(cwds) if cwd)
+
+
 def draw(data) -> str:
     try:
         if not _enabled():
@@ -405,7 +416,7 @@ def draw(data) -> str:
         icon = pane_icon(agent, hook.get("cmd") or "")
         progress = kittymux_progress.of_window(window)
         out = render(f, int(window.screen.columns), colours(fg, bg, pal, active, state), active=active, icon=icon, name=name,
-                     cells=cells, state=state, state_mark=mark, progress=progress)
+                     cells=cells, state=state, state_mark=mark, progress=progress, place=not _same_place(window, f))
         _dump(data.window_id, out)
         return out
     except Exception:

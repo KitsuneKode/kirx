@@ -216,24 +216,23 @@ class VerdictTests(ScanBase):
         w = FakeWindow(6, "claude", busy)
         w.tabref = lambda: tab
         self.add(w)
-        with mock.patch.object(KS, "_motion_on", return_value=False):
-            with mock.patch.object(KS.time, "monotonic", return_value=1000.0):
-                KS.scan_all()
-            self.assertEqual(drawn[-1], "Read: src/private-plans.md")
-            with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}), \
-                    mock.patch.object(KS.time, "monotonic", return_value=1001.0):
-                KS.scan_all()                          # no forced flush: the tick's own write
-            self.assertIsNone(drawn[-1])
+        with mock.patch.object(KS.time, "monotonic", return_value=1000.0):
+            KS.scan_all()
+        self.assertEqual(drawn[-1], "Read: src/private-plans.md")
+        with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}), \
+                mock.patch.object(KS.time, "monotonic", return_value=1001.0):
+            KS.scan_all()                          # no forced flush: the tick's own write
+        self.assertIsNone(drawn[-1])
+        n = len(drawn)
+        with mock.patch.object(KS.time, "monotonic", return_value=1002.0):
+            KS.scan_all()
+        self.assertEqual(drawn[-1], "Read: src/private-plans.md")
+        with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}), \
+                mock.patch.object(KS.time, "monotonic", return_value=1003.0):
             n = len(drawn)
-            with mock.patch.object(KS.time, "monotonic", return_value=1002.0):
-                KS.scan_all()
-            self.assertEqual(drawn[-1], "Read: src/private-plans.md")
-            with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}), \
-                    mock.patch.object(KS.time, "monotonic", return_value=1003.0):
-                n = len(drawn)
-                KS.poke(w)                             # a hook fired: the same order
-            self.assertGreater(len(drawn), n)
-            self.assertIsNone(drawn[-1])
+            KS.poke(w)                             # a hook fired: the same order
+        self.assertGreater(len(drawn), n)
+        self.assertIsNone(drawn[-1])
 
     def test_the_pixel_row_follows_private_mode_through_the_real_bar_path(self):
         # CodeRabbit on #57: the real path, motion off: scan_all writes the snapshot, its redraw builds the pixel row with
@@ -267,15 +266,14 @@ class VerdictTests(ScanBase):
                 mock.patch.object(tb, "_PANES_JSON", Path(self.state) / "panes-none.json"), \
                 mock.patch.object(tb, "_active_window_info", return_value=("", [["claude"]], "")), \
                 mock.patch.object(tb, "_shown_title", return_value="plans"), \
-                mock.patch.object(tb, "_close_ask", return_value=""), mock.patch.object(tb, "_px_stack", return_value=()), \
-                mock.patch.object(KS, "_motion_on", return_value=False):
+                mock.patch.object(tb, "_close_ask", return_value=""), mock.patch.object(tb, "_px_stack", return_value=()):
             with mock.patch.object(KS.time, "monotonic", return_value=1000.0):
                 KS.scan_all()
             self.assertEqual((rows[-1].state, rows[-1].meta.split(" · ")[0]), ("working", "Read: src/private-plans.md"))
             with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY_PRIVATE": "1"}), \
                     mock.patch.object(KS.time, "monotonic", return_value=1001.0):
                 KS.scan_all()                          # private mode on, mid-work: the redraw on this tick
-            self.assertEqual((rows[-1].state, rows[-1].meta.split(" · ")[0]), ("working", "Working"))
+            self.assertEqual((rows[-1].state, rows[-1].meta), ("working", ""))
             self.assertNotIn("private-plans", rows[-1].meta)
 
     def test_a_working_report_over_a_quiet_screen_keeps_the_last_activity(self):
@@ -553,23 +551,9 @@ class TimerTests(ScanBase):
         self.add(FakeWindow(1, "claude", DEVIN_THINKING))
         KS.ensure_started()
         KS.scan_all()
-        self.assertEqual(len(self.k.timers), 2)                  # scanner + spinner
+        self.assertEqual(len(self.k.timers), 1)                  # the scanner, and no clock for a spinner
         KS.stop()
         self.assertEqual(self.k.timers, {})
-
-    def test_spinner_runs_only_while_something_works(self):
-        w = FakeWindow(1, "claude", DEVIN_THINKING)
-        self.add(w)
-        KS.scan_all()
-        self.assertIsNotNone(KS._RT.spin_timer)
-        spin = KS._RT.spin_timer
-        KS.scan_all()
-        self.assertEqual(KS._RT.spin_timer, spin)                # one spinner, not one per scan
-        w.screen = IDLE
-        w.is_focused = True
-        with mock.patch.object(KS.time, "monotonic", return_value=KS.time.monotonic() + 10 ** 6):
-            KS.scan_all()
-        self.assertIsNone(KS._RT.spin_timer)
 
     def test_scan_cadence_follows_agent_presence(self):
         KS.scan_all()
@@ -1630,29 +1614,6 @@ class AgeRefreshTests(ScanBase):
             KS.scan_all()
             self.assertEqual(len(self.redraws), n + 1)              # the interval passed: one redraw so "5m" can become "6m"
 
-    def test_the_working_glyph_steps_calmly_and_settles_when_motion_goes_off(self):
-        """Calm motion: one step every few seconds, never a spin; switching motion off puts the still frame up at once."""
-        self.assertGreaterEqual(KS.SPIN_INTERVAL, 1.0)
-        import kittymux_agents as KA
-        self.assertLessEqual(KA.SPINNER_FPS, 1.0)
-        self.add(FakeWindow(1, "claude", DEVIN_THINKING))
-        with mock.patch.object(KS, "_motion_on", return_value=True):
-            KS.scan_all()
-        self.assertIsNotNone(KS._RT.spin_timer)
-        before = len(self.redraws)
-        with mock.patch.object(KS, "_motion_on", return_value=False):
-            KS._sync_spinner()
-        self.assertIsNone(KS._RT.spin_timer)
-        self.assertEqual(len(self.redraws), before + 1)             # the still frame now, not at the next unrelated redraw
-        with mock.patch.object(KS, "_motion_on", return_value=True):
-            KS._sync_spinner()
-        timer = KS._RT.spin_timer
-        before = len(self.redraws)
-        with mock.patch.object(KS, "_motion_on", return_value=False):
-            KS._spin_tick(timer)
-        self.assertIsNone(KS._RT.spin_timer)
-        self.assertEqual(len(self.redraws), before + 1)
-
     def test_an_idle_tab_never_triggers_age_redraws(self):
         self.add(FakeWindow(1, "claude", IDLE))
         t = [1000.0]
@@ -2091,19 +2052,14 @@ class FalseCompletionTests(ScanBase):
 
 
 class DebugLogTests(ScanBase):
-    def test_the_debug_and_trace_logs_are_capped(self):
-        with mock.patch.dict(os.environ, {"KITTYMUX_DEBUG": "trace"}):
-            for i in range(3000):
-                KS._trace(f"event {i} " + "x" * 80)
+    def test_the_debug_log_is_capped(self):
+        with mock.patch.dict(os.environ, {"KITTYMUX_DEBUG": "1"}):
             for i in range(300):
                 try:
                     raise ValueError(f"boom {i} " + "y" * 300)
                 except ValueError:
                     KS._debug()
-        for name in ("scan-trace.log", "scan-debug.log"):
-            path = os.path.join(KS.state_dir(), name)
-            self.assertLess(os.path.getsize(path), 70 * 1024, name)
-        self.assertIn("event 2999", open(os.path.join(KS.state_dir(), "scan-trace.log"), encoding="utf-8").read())
+        self.assertLess(os.path.getsize(os.path.join(KS.state_dir(), "scan-debug.log")), 70 * 1024)
         self.assertIn("boom 299", open(os.path.join(KS.state_dir(), "scan-debug.log"), encoding="utf-8").read())
 
 

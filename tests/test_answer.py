@@ -350,9 +350,7 @@ class RequestBindingTests(unittest.TestCase):
                                                                 "", "  $ rm -rf node_modules"])   # blank rows stay
         above = "old reply line one\n\n" + CODEX_COMMAND                           # no rule marks the top: the bound text starts at
         self.assertEqual(S.request_card(above)[0][0], "old reply line one")          # the screen's top, so the card shows it all
-        self.assertTrue(S.request_summary(ruled).startswith("Bash command rm -rf node_modules Do you want to proceed?"))   # popups only
         self.assertEqual(S.request_card(T.CLAUDE_WORKING), ([], ""))
-        self.assertEqual(S.request_summary(T.CLAUDE_WORKING), "")
 
     def test_a_row_break_is_never_a_space_on_the_card(self):
         # CodeRabbit on #51 (r4809787039): "buildcache" drawn as `"build` + `cache"` once read "build cache" on the card

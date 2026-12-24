@@ -27,13 +27,6 @@ class ParseTests(unittest.TestCase):
         for text in ("", None, 5, "closed", "7d ago", "in the middle", "resets in soon", "in", "in  "):
             self.assertIsNone(M.parse_wait(text), repr(text))
 
-    def test_ago(self):
-        self.assertEqual(M.parse_ago("limit hit 7d ago"), 7 * 86400)
-        self.assertEqual(M.parse_ago("3h ago"), 3 * 3600)
-        self.assertIsNone(M.parse_ago("recently"))
-        self.assertIsNone(M.parse_ago(None))
-
-
 class CodexTests(unittest.TestCase):
     ROWS = [{"label": "5h", "pct": 99.0, "reset": "resets in 3h 50m"}, {"label": "wk", "pct": 63.0, "reset": "resets in 4d 19h"}]
 
@@ -199,14 +192,6 @@ class SummaryTests(unittest.TestCase):
     def test_a_hot_state_makes_a_provider_hot_even_without_a_share(self):
         s = M.summary({"name": "claude", "rows": [{"label": "cap", "pct": 100.0, "reset": "hit · resets in 1h"}]})
         self.assertEqual(s["tone"], "hot")
-
-    def test_the_worst_provider_is_the_one_closest_to_a_wall(self):
-        providers = [{"name": "codex", "rows": [{"label": "5h", "pct": 99.0}]}, {"name": "cursor", "rows": [{"label": "mo", "pct": 41.0}]},
-                     {"name": "devin", "rows": [{"label": "model", "text": "x"}]}]
-        self.assertEqual(M.worst_provider(providers)["name"], "codex")
-        self.assertIsNone(M.worst_provider([providers[2]]))
-        self.assertIsNone(M.worst_provider(None))
-
 
 class HintTests(unittest.TestCase):
     def test_the_worst_quota_is_the_hint(self):

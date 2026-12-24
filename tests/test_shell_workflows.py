@@ -269,19 +269,6 @@ mux_resolve_socket
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, '')
 
-    def test_agent_picker_preserves_empty_and_named_sessions(self):
-        for session, active in (('', None), ('named', None), ('parked', ''), ('', 'active')):
-            with self.subTest(session=session, active=active):
-                self.states = {self.targets[0]: self.window(session, active), self.targets[1]: []}
-                self.save_states()
-                (self.root / 'calls').unlink(missing_ok=True)
-                self.cli('mux-agents.sh')
-                focused = self.calls('focus-window')
-                self.assertEqual(len(focused), 1)
-                self.assertEqual(focused[0][focused[0].index('--to') + 1], self.targets[0])
-                goto = [r for r in self.calls('action') if 'goto_session' in r]
-                self.assertEqual([r[-1] for r in goto], [session] if session and active == '' else [])
-
     def test_agent_fields_cannot_break_tsv_rows(self):
         self.states[self.targets[1]] = []
         self.states[self.targets[0]][0]['tabs'][0]['windows'][0]['title'] = 'line\nwith\ttabs'
@@ -289,8 +276,6 @@ mux_resolve_socket
         rows = self.cli('mux-agents.sh', '--list').stdout.splitlines()
         self.assertEqual(len(rows), 1)
         self.assertEqual(len(rows[0].split('\t')), 9)
-        self.cli('mux-agents.sh')
-        self.assertEqual(len(self.calls('focus-window')), 1)
 
     def test_attention_queue_preserves_socket_and_empty_sessions(self):
         self.states[self.targets[1]] = []
