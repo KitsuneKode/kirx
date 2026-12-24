@@ -120,6 +120,8 @@ def query_block_pwd(ctrl: RA.RexControl, session_id: str, block_id: str) -> str:
 
 def is_local_rex_ready(server: str | None = None) -> bool:
     """Fast, zero-autostart check whether the local rex-server Unix socket is present."""
+    if os.environ.get("KITTYMUX_REX") == "0":
+        return False
     sock = server or RA.default_socket()
     if sock.startswith("unix://"):
         sock = sock[7:]

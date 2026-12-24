@@ -1,6 +1,10 @@
+import importlib.machinery
+import importlib.util
 import json
+import socket
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -8,7 +12,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 
 import kittymux_rex as R
+import kittymux_rexclient as RC
 
+ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).parent / "fixtures"
 VIEW = json.loads((FIXTURES / "rex-session-view.json").read_text())
 EVENTS = (FIXTURES / "rex-events.jsonl").read_bytes().splitlines()
@@ -24,10 +30,32 @@ class DiscoverTests(unittest.TestCase):
             with patch.dict("os.environ", {"KITTYMUX_REX": ""}):
                 self.assertIsNotNone(R.Client.discover())
 
+    def test_nothing_restores_a_session_into_a_window_kept_apart(self):
+        with tempfile.TemporaryDirectory() as d, socket.socket(socket.AF_UNIX) as server:
+            path = str(Path(d) / "rex.sock")
+            server.bind(path)
+            with patch.dict("os.environ", {"KITTYMUX_REX": ""}):
+                self.assertTrue(RC.is_local_rex_ready(path))
+            with patch.dict("os.environ", {"KITTYMUX_REX": "0"}):
+                self.assertFalse(RC.is_local_rex_ready(path))
+
     def test_the_demo_window_is_kept_apart(self):
-        source = (Path(__file__).resolve().parents[1] / "bin" / "kittymux").read_text()
-        demo = source[source.index("def demo("):source.index("def demo(") + 4000]
-        self.assertIn('KITTYMUX_REX="0"', demo)
+        started = {}
+
+        def start(args, env=None, **_):
+            started.update(args=args, env=env or {})
+            raise KeyboardInterrupt
+
+        loader = importlib.machinery.SourceFileLoader("kittymux_cli_demo_test", str(ROOT / "bin" / "kittymux"))
+        cli = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(cli)
+        with tempfile.TemporaryDirectory() as d, patch.object(tempfile, "tempdir", d), \
+                patch.object(cli.shutil, "which", side_effect=lambda name: "/usr/bin/kitty" if name == "kitty" else None), \
+                patch.object(cli, "_fc_families", return_value=set()), patch.object(cli.subprocess, "Popen", start), \
+                patch("builtins.print"), self.assertRaises(KeyboardInterrupt):
+            cli.demo([])
+        self.assertEqual(started["args"][0], "kitty")
+        self.assertEqual(started["env"].get("KITTYMUX_REX"), "0")
 
 
 class ModelTests(unittest.TestCase):
