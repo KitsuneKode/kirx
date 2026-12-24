@@ -1,0 +1,190 @@
+"""The palette's card as a picture: the sidebar's system (kittymux_barpx: one step, one radius, one ink, one accent) on a
+surface a little above the pane. Pure: no kitty imports; needs cairo, pango and rsvg. The items and their order are
+kittymux_palette's; without cairo the same items are drawn as text cells."""
+from __future__ import annotations
+
+from typing import NamedTuple
+
+import cairo
+
+import kittymux_agents
+import kittymux_barpx as B
+import kittymux_deckpx as dp
+import kittymux_palette as P
+import kittymux_theme as th
+
+WIDTH = 520         # logical px
+MARGIN = 2 * B.STEP      # between the card and the pane's edges, at least
+HEAD_H = 48
+ROW_H = 32
+LABEL_H = B.LABEL_H
+FOOT_H = 40
+RADIUS = 14         # the rows' radius and the inset around them, so the corners nest
+METER_W, METER_H = 96, 4
+T_FIELD = 15
+VEIL = 0.55         # how much of the pane's own colour lies over its text while the card is up
+
+
+class Card(NamedTuple):
+    png: bytes
+    x: int              # device px in the pane
+    y: int
+    width: int
+    height: int
+    hits: tuple         # (y0, y1, index of the shown item), device px inside the card
+    clear: tuple        # (x0, x1): the search field's clear button, or ()
+    scroll: int
+
+
+def surface(p: th.Palette) -> int:
+    return th.blend(p.fg, p.bg, 0.065) if th.luminance(p.bg) < 0.4 else 0xFFFFFF
+
+
+def scale_for(cell_h: int) -> float:
+    """Device px per drawn px, in eighths, so the card's text sits with the terminal's (the sidebar follows the font too)."""
+    return max(1.0, round(cell_h * 0.0478 * 8) / 8)
+
+
+def veil_png(p: th.Palette) -> bytes:
+    """One pixel of the pane's colour; kitty stretches it over the pane."""
+    s = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
+    cr = cairo.Context(s)
+    cr.set_source_rgba(*dp.rgb(p.bg, VEIL))
+    cr.paint()
+    return B._png(s)
+
+
+def _heights(flat) -> list:
+    return [LABEL_H if kind == "header" else 0 if kind == "gap" else ROW_H for kind, _v in flat]
+
+
+def _toggle(pt, right, cy, on, p, base) -> None:
+    w, h = 28, 16
+    if on:
+        pt.fill_rrect(right - w, cy - h / 2, w, h, h / 2, p.text)
+    else:
+        pt.fill_rrect(right - w, cy - h / 2, w, h, h / 2, *pt.veil(0.20))
+    pt.dot(right - (h / 2 if on else w - h / 2), cy, 6, base if on else p.muted)
+
+
+def _item(pt, it, y, width, p, base, query, picked) -> None:
+    cy, left, right = y + ROW_H / 2, B.PAD + B.STEP, width - B.PAD - B.STEP
+    if picked:
+        B._surface(pt, B.INSET, y, width - 2 * B.INSET, ROW_H)
+    glyph, tone = it["mark"]
+    agent = kittymux_agents.brand_of(it["agent"]) if it["agent"] else ""
+    if agent:
+        B._mark(pt, left, cy, agent, p.text if picked or it["group"] == "Needs you" else p.muted)
+        left += B.MARK + B.STEP
+    if it.get("toggle") is not None:
+        _toggle(pt, right, cy, it["toggle"], p, base)
+        right -= 28 + B.STEP
+    if it.get("sub"):
+        B._stroke(pt, p.faint, 1.4, ((right - 5, cy - 4), (right - 1, cy), (right - 5, cy + 4)))
+        right -= 5 + B.STEP
+    hint = P.chord_glyphs(it["right"]) if it["right"] and not (query and it.get("section")) else ""
+    if hint:
+        w = pt.text_w(hint, B.T_META + 0.5, family=B.UI, tnum=True)
+        w = max(w, 32) if it.get("meter") is not None else w
+        pt.text(right - pt.text_w(hint, B.T_META + 0.5, family=B.UI, tnum=True), cy, hint, B.T_META + 0.5,
+                p.muted if it.get("meter") is not None else p.faint, family=B.UI, tnum=True)
+        right -= w + B.STEP
+    for h in reversed([c for c in it.get("swatches") or () if isinstance(c, str) and len(c) == 7 and c.startswith("#")][:4]):
+        pt.dot(right - 5, cy, 5, int(h[1:], 16))
+        right -= 14
+    if it.get("meter") is not None:
+        x = right - METER_W
+        pt.fill_rrect(x, cy - METER_H / 2, METER_W, METER_H, METER_H / 2, *pt.veil(0.14))
+        ink = {"hot": p.alert, "warm": p.accent, "muted": p.faint}.get(it.get("tone"), p.text)
+        fill = METER_W * max(0.0, min(100.0, it["meter"])) / 100
+        if fill > 0:
+            pt.fill_rrect(x, cy - METER_H / 2, max(METER_H, fill), METER_H, METER_H / 2, ink)
+        right = x - B.STEP
+    state = {"warm": "waiting", "hot": "error"}.get(tone) if it["action"].get("op") in ("focus-tab", "jump") else None
+    if state and it["group"] == "Tabs":
+        pt.dot(right - 4, cy, 3.5, p.accent if state == "waiting" else p.alert)
+        right -= 16
+    family = B.MONO if it.get("mono") else B.UI
+    ink = p.text if picked or it["action"] or it.get("meter") is not None or it.get("mono") else p.muted
+    room = max(10, right - left)
+    tw = pt.text_w(it["title"], B.T_TITLE, family=family)
+    if query and tw <= room:
+        x = left
+        for piece, hit in P.match_spans(it["title"], query):
+            x += pt.text(x, cy, piece, B.T_TITLE, p.text if hit else p.muted, family=family)
+    else:
+        tw = B._faded(pt, left, cy, it["title"], B.T_TITLE, ink, room, family=family)
+    if it["detail"] and room - tw > 48:
+        pt.text(left + tw + B.STEP, cy, it["detail"], B.T_META, p.faint, family=B.UI, width=room - tw - B.STEP, mid=True)
+
+
+def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", count="", keys="", note="",
+           resources=None) -> Card:
+    """The card for a pane of `pane_w` x `pane_h` device px. `title`: a page's own name at the left of its field; `note` stands
+    in for an empty list; the picked item's `help` shows at the foot, `keys` at its right."""
+    s = scale
+    flat = P.rows_of(items, query)
+    heights = _heights(flat)
+    width = min(WIDTH, pane_w / s - 2 * MARGIN)
+    top = max(MARGIN, round(pane_h / s / 7))
+    room = max(ROW_H, pane_h / s - top - MARGIN - HEAD_H - FOOT_H)
+    body = min(sum(heights) or ROW_H, room)
+    pos = next((n for n, (k, v) in enumerate(flat) if k == "item" and v == index), 0)
+    first = max(0, min(scroll, max(0, len(flat) - 1)))
+    if pos < first:
+        first = pos
+    while first < pos and sum(heights[first:pos + 1]) > body:
+        first += 1
+    while first > 0 and flat[first - 1][0] != "item" and sum(heights[first - 1:pos + 1]) <= body:
+        first -= 1                                    # a group's label stays with its first row
+    while first > 0 and sum(heights[first - 1:]) <= body:
+        first -= 1                                    # never blank room below the last row
+    height = HEAD_H + body + FOOT_H
+    W, H = int(round(width * s)), int(round(height * s))
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
+    cr = cairo.Context(surf)
+    pt = dp.Painter(cr, s, pal, resources)
+    base = surface(pal)
+    pt.fill_rrect(0, 0, width, height, RADIUS, base)
+    left, right, cy = B.PAD + B.STEP, width - B.PAD - B.STEP, HEAD_H / 2
+    B._search_icon(pt, left + 7, cy, pal.muted)
+    x, clear = left + 24, ()
+    if title:
+        x += pt.text(x, cy, title, T_FIELD, pal.text, family=B.UI, weight=B.MEDIUM) + B.STEP
+    if query:
+        end = x + B._faded(pt, x, cy, query, T_FIELD, pal.text, right - x - 32, family=B.UI)
+        pt.fill_rrect(end + 1, cy - 9, 1.5, 18, 0.75, pal.text)
+        pt.dot(right - 8, cy, 8, *pt.veil(0.14))
+        B._stroke(pt, pal.muted, 1.3, ((right - 11, cy - 3), (right - 5, cy + 3)), ((right - 5, cy - 3), (right - 11, cy + 3)))
+        clear = (int((right - 20) * s), int((right + 4) * s))
+    else:
+        pt.fill_rrect(x, cy - 9, 1.5, 18, 0.75, pal.text)
+        pt.text(x + 5, cy, placeholder, T_FIELD, pal.faint, family=B.UI)
+        if count:
+            pt.text(right - pt.text_w(count, B.T_META, family=B.UI, tnum=True), cy, count, B.T_META, pal.faint, family=B.UI, tnum=True)
+    y, hits = HEAD_H, []
+    if not flat:
+        pt.text(left, y + ROW_H / 2, note, B.T_TITLE, pal.muted, family=B.UI, width=right - left)
+    shown = P.filter_items(items, query)
+    cr.save()
+    cr.rectangle(0, HEAD_H * s, W, body * s)
+    cr.clip()
+    for n in range(first, len(flat)):
+        if y >= HEAD_H + body:
+            break
+        kind, v = flat[n]
+        if kind == "header":
+            pt.text(left, y + LABEL_H - 12, v, B.T_META, pal.muted, family=B.UI, weight=B.SEMIBOLD, width=right - left)
+        elif kind == "item":
+            _item(pt, shown[v], y, width, pal, base, query, v == index)
+            hits.append((int(y * s), int(min(y + ROW_H, HEAD_H + body) * s), v))
+        y += heights[n]
+    cr.restore()
+    cy = height - FOOT_H / 2
+    kw = pt.text_w(keys, B.T_META, family=B.UI) if keys else 0
+    if keys:
+        pt.text(right - kw, cy, keys, B.T_META, pal.faint, family=B.UI)
+    help_ = shown[index].get("help") if 0 <= index < len(shown) else ""
+    if help_:
+        B._faded(pt, left, cy, help_, B.T_META, pal.muted, right - left - kw - 2 * B.STEP, family=B.UI)
+    return Card(B._png(surf), int((pane_w - W) // 2), int(round(top * s)), W, H, tuple(hits), clear, first)

@@ -482,27 +482,34 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
     return V._row(kit, left, right, cols, bg)
 
 
+def rows_of(items: list, query: str, gap: bool = False) -> list:
+    """What the list shows, top to bottom: ("header", text) | ("gap", "") | ("item", index into the filtered items). A query is
+    one ranked list without headers."""
+    shown = filter_items(items, query)
+    if (query or "").strip():
+        return [("item", i) for i in range(len(shown))]
+    flat, last, section = [], None, None
+    for i, it in enumerate(shown):
+        if it["group"] != last:
+            if gap and last is not None:
+                flat.append(("gap", ""))              # text cells: a blank line between groups
+            if it["group"]:
+                flat.append(("header", it["group"]))
+            last = it["group"]
+        if it.get("section") and it["section"] != section:
+            flat.append(("header", it["section"]))
+        section = it.get("section")
+        flat.append(("item", i))
+    return flat
+
+
 def view(items: list, query: str, index: int, scroll: int, cols: int, rows: int, kit: U.Kit, gap: bool = False) -> PaletteView:
     """The list region for `rows` lines. With no query the groups get their headers; with one it is a flat ranked list. Never raises."""
     p = kit.p
     cols, rows = max(8, int(cols)), max(1, int(rows))
     shown = filter_items(items, query)
     index = max(0, min(int(index), max(0, len(shown) - 1)))
-    flat: list = []                                      # ("header", text) | ("item", i)
-    if (query or "").strip():
-        flat = [("item", i) for i in range(len(shown))]
-    else:
-        last, section = None, None
-        for i, it in enumerate(shown):
-            if it["group"] != last:
-                if gap and last is not None:
-                    flat.append(("gap", ""))              # a blank line between groups: the card reads in sections, not one long list
-                flat.append(("header", it["group"]))
-                last = it["group"]
-            if it.get("section") and it["section"] != section:
-                flat.append(("header", it["section"]))
-            section = it.get("section")
-            flat.append(("item", i))
+    flat = rows_of(items, query, gap)
     pos = next((n for n, (kind, v) in enumerate(flat) if kind == "item" and v == index), 0)
     scroll = max(0, min(int(scroll), max(0, len(flat) - rows)))
     if pos < scroll:
