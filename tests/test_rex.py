@@ -16,6 +16,20 @@ SESSION = VIEW["session_id"]
 BLOCK = VIEW["windows"][0]["layers"][0]["blocks"][0]["block_id"]
 
 
+class DiscoverTests(unittest.TestCase):
+    def test_a_window_can_be_kept_apart_from_your_rex_sessions(self):
+        with patch("kittymux_rex.shutil.which", return_value="/usr/bin/rex"):
+            with patch.dict("os.environ", {"KITTYMUX_REX": "0"}):
+                self.assertIsNone(R.Client.discover())
+            with patch.dict("os.environ", {"KITTYMUX_REX": ""}):
+                self.assertIsNotNone(R.Client.discover())
+
+    def test_the_demo_window_is_kept_apart(self):
+        source = (Path(__file__).resolve().parents[1] / "bin" / "kittymux").read_text()
+        demo = source[source.index("def demo("):source.index("def demo(") + 4000]
+        self.assertIn('KITTYMUX_REX="0"', demo)
+
+
 class ModelTests(unittest.TestCase):
     def test_endpoint_session_block_identity_and_program_removal(self):
         a, b = R.Model("local"), R.Model("remote")

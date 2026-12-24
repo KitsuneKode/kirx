@@ -15,6 +15,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 - **Desktop prompts.** Hooks require a fresh desktop heartbeat and a background pane. The scanner defers contested inbox and journal writes and shares snapshot lookups.
 - **Fanout recovery.** Cleanup preserves unmerged commits, verifies worktree ownership and reports failed deletions.
 - **Rex sessions.** Restore retries failed launches, identifies panes that need attention and relays attached agents’ status to Kitty.
+- **The demo shows only its own things.** `kirx demo` listed your real Rex sessions under your computer's name. It no longer looks for them (`KITTYMUX_REX=0`). The README's demo is recorded again with today's sidebar.
 - **Reliability.** The deck closes cleanly after an interrupted redraw on Kitty 0.49.x. The folder-line smoke test waits for a complete, atomically published redraw.
 
 ### Workspace and interface changes
