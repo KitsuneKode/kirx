@@ -2197,7 +2197,9 @@ def _pick_data(now: float) -> tuple[list, list, list, list]:
             verdicts = {}
         for osw in data:
             for tab in osw.get("tabs", []):
+                covered = any((x.get("user_vars") or {}).get(kittymux_modal.MODAL_VAR) == "1" for x in tab.get("windows", []))
                 for w in tab.get("windows", []):
+                    name = str((w if covered else tab).get("title") or "")       # with the card open, kitty names the tab after the card
                     v = verdicts.get(str(w.get("id"))) or {}
                     if not v.get("agent"):
                         continue
@@ -2205,7 +2207,7 @@ def _pick_data(now: float) -> tuple[list, list, list, list]:
                     argv = next((c for c in fg if kittymux_agents.agent_in(c) == v["agent"]), fg[0] if fg else [])
                     jkey = kittymux_journal.key_for_window(records, pid, w["id"])
                     delta = kittymux_changes.format_summary(((changed.get(str(w["id"])) or {}).get("summary")))
-                    windows.append({"pid": pid, "w": w["id"], "agent": v["agent"], "state": v.get("state", ""), "tab": tab.get("title", ""), "cwd": w.get("cwd", ""), "argv": argv,
+                    windows.append({"pid": pid, "w": w["id"], "agent": v["agent"], "state": v.get("state", ""), "tab": name, "cwd": w.get("cwd", ""), "argv": argv,
                                     "session": str(w.get("session_name") or ""),
                                     "jkey": jkey, "pinned": bool(jkey and records[jkey].get("pinned")), "changes": delta})
     return events, windows, _reopenable(now), _installed_agents()

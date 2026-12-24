@@ -85,7 +85,7 @@ def _text(value, limit: int = TITLE_MAX) -> str:
 
 
 def _item(group: str, title: str, detail: str = "", mark: tuple = ("·", "muted"), agent: str = "", right: str = "", action: dict | None = None) -> dict:
-    return {"group": group, "title": _text(title), "detail": _text(detail, 100), "mark": mark, "agent": _text(agent, 24).lower(), "right": _text(right, 24),
+    return {"group": group, "title": _text(title), "detail": _text(detail, 100), "mark": mark, "agent": _text(agent, 24).lower(), "right": _text(right, 40),
             "action": action or {}}
 
 
@@ -100,8 +100,9 @@ def from_tabs(tabs) -> list:
         glyph = kittymux_agents.state_glyph(state) if state else "▸"
         n = t.get("panes") if isinstance(t.get("panes"), int) and not isinstance(t.get("panes"), bool) else 1
         cwd = _text(t.get("cwd"), 80)
-        out.append(_item("Tabs", t.get("title") or "tab", cwd.rsplit("/", 1)[-1] if cwd else "", (glyph or "▸", tone), "", f"{n} panes" if n > 1 else "",
-                         {"op": "focus-tab", "tab": t["id"]}))
+        it = _item("Tabs", t.get("title") or "tab", cwd.rsplit("/", 1)[-1] if cwd else "", (glyph or "▸", tone), t.get("agent") or "", f"{n} panes" if n > 1 else "",
+                   {"op": "focus-tab", "tab": t["id"]})
+        out.append(dict(it, shell=True))                 # a tab without an agent shows a shell's mark, so titles line up
     return out
 
 
@@ -117,7 +118,9 @@ def from_rows(rows) -> list:
         agent = _text(r.get("agent"), 24).lower()
         if kind == "event":
             urgent = r.get("tone") == "urgent"
-            it = _item("Needs you" if urgent else "Inbox", body, "", ("!", "warm") if urgent else ("✓", "calm"), agent, "", dict(a))
+            head, _dash, said = body.partition(" — ")                                  # "codex Fix the tests — Run them?"
+            head = head[len(agent) + 1:] if agent and head.lower().startswith(agent + " ") else head
+            it = _item("Needs you" if urgent else "Inbox", head or agent, said, ("!", "warm") if urgent else ("✓", "calm"), agent, "", dict(a))
             it["extra"] = not urgent                     # what finished has its own page
             out.append(it)
         elif kind == "closed":
@@ -243,6 +246,10 @@ def build(tabs, rows, sessions=None, rex_hosts=(), floats=None) -> list:
     items += from_rex(rex_hosts) + actions()
     if any(host.id == "local" for host in rex_hosts):
         items.append(dict(_item("Sessions", ""), extra=True, rex_create=True))
+    asking = {it["title"] for it in items if it["group"] == "Needs you"}
+    for it in items:
+        if it["group"] == "Tabs" and it["title"] in asking:
+            it["extra"] = True                       # it is already the first thing you see
     order = {g: i for i, g in enumerate(GROUPS)}
     return sorted(items, key=lambda it: order[it["group"]])             # sorted() is stable: each group keeps its own order
 
@@ -266,13 +273,13 @@ def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: fl
                 name, _tool = kittymux_agents.identify(aw)
                 state, _why = kittymux_agents.tab_verdict(panes or {}, [w.get("id") for w in wins], aw.get("id"), name is not None, now, stale_after)
             except Exception:
-                state = ""
+                name, state = "", ""
             raw = str(tab.get("title") or "")
             hidden = {str(w.get("title") or "") for w in tab.get("windows") or [] if isinstance(w, dict) and w not in wins}
             if not raw or raw in hidden:          # kitty names a tab after its active window: with the palette up, that is the palette
                 raw = str(aw.get("title") or raw)
             title = kittymux_place.clean(kittymux_agents.strip_title_prefix(raw))
-            out.append({"os": os_window.get("id"), "id": tab["id"], "title": title or "tab", "cwd": str(aw.get("cwd") or ""), "panes": len(wins), "state": state,
+            out.append({"os": os_window.get("id"), "id": tab["id"], "title": title or "tab", "cwd": str(aw.get("cwd") or ""), "panes": len(wins), "state": state, "agent": name or "",
                         "current": bool(tab.get("is_focused") or any(isinstance(w, dict) and w.get("id") == own_window for w in tab.get("windows") or []))})
     return out
 
@@ -430,13 +437,15 @@ _MODS = {"ctrl": "⌃", "alt": "⌥", "opt": "⌥", "shift": "⇧", "super": "�
 
 def chord_glyphs(hint: str) -> str:
     """`ctrl+alt+shift+j` as Rex prints a shortcut, `⌃⌥⇧J`: a hint that is not a chord is returned unchanged."""
-    parts = (hint or "").strip().split("+")
-    if len(parts) < 2 or not all(p in _MODS for p in parts[:-1]) or not re.fullmatch(r"[a-z0-9]+|[^\sa-z0-9]", parts[-1]):
+    rest, mods = (hint or "").strip(), ""
+    while "+" in rest[1:] and rest.split("+", 1)[0] in _MODS:
+        mod, rest = rest.split("+", 1)
+        mods += _MODS[mod]
+    if not mods or not rest:
         return hint
-    key = parts[-1]
-    key = {"enter": "↩", "return": "↩", "space": "␣", "up": "↑", "down": "↓", "left": "←", "right": "→", "tab": "⇥",
-           "escape": "⎋", "backspace": "⌫", "comma": ",", "period": ".", "slash": "/", "minus": "-", "equal": "="}.get(key, key.upper())
-    return "".join(_MODS[p] for p in parts[:-1]) + key
+    named = {"enter": "↩", "return": "↩", "space": "␣", "up": "↑", "down": "↓", "left": "←", "right": "→", "tab": "⇥",
+             "escape": "⎋", "backspace": "⌫", "comma": ",", "period": ".", "slash": "/", "minus": "-", "equal": "="}
+    return mods + named.get(rest, rest.upper() if len(rest) == 1 or re.fullmatch(r"f\d+", rest) else rest)
 
 
 def match_spans(text: str, query: str) -> list:
@@ -478,10 +487,9 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
     meter, the switch or the shortcut. The picked row is a lighter surface."""
     p = kit.p
     bg = T.blend(p.text, p.bar, 0.14) if selected else p.bar
-    plain = it["action"] or it.get("mono") or it.get("meter") is not None
     left = [U.S("  ", None, bg)] + _mark(kit, it, bg)
     for piece, hit in match_spans(it["title"], query):
-        left.append(U.S(piece, kit.ink(p.text if plain and (hit or not query) else p.muted, bg), bg, bold=hit))
+        left.append(U.S(piece, kit.ink(p.text if hit or not query else p.muted, bg), bg, bold=hit))
     if it["detail"]:
         left.append(U.S("  " + middle(it["detail"], DETAIL_MAX), kit.ink(p.faint, bg, 3.0), bg))
     right = [U.S("●", int(h[1:], 16), bg) for h in list(it.get("swatches") or ())[:4] if isinstance(h, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", h)]

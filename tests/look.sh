@@ -172,7 +172,7 @@ page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, p
   K kitten --match "id:$(pane)" "$TREE/python/modal-kit.py" "$2" >/dev/null 2>&1
   for _ in $(seq 40); do K ls | grep -q kittymux_modal && break; sleep 0.1; done; sleep "${LOOK_WAIT:-1.8}"; [ -n "${3:-}" ] && { X type --delay 40 "$3"; sleep 0.6; }
   [ -n "${4:-}" ] && { X key "$4"; sleep 0.8; }
-  snap "$1"; X key Escape; sleep 0.4; [ -n "${3:-}" ] && { X key Escape; sleep 0.3; }
+  snap "$1"; X key Escape; for _ in $(seq 30); do K ls | grep -q kittymux_modal || break; sleep 0.1; done;
 }
 idle() {   # CPU over KMX_CPU seconds with nothing happening, memory, and the time one redraw of the sidebar takes
   local hz t0 t1; cols 38; sleep 4; hz=$(getconf CLK_TCK); t0=$(awk '{print $14+$15}' "/proc/$KPID/stat"); sleep "$KMX_CPU"; t1=$(awk '{print $14+$15}' "/proc/$KPID/stat")

@@ -40,9 +40,9 @@ def scale_for(cell_h: int) -> float:
     return max(1.0, round(cell_h * 0.0478 * 8) / 8)
 
 
-def _rows_room(pane_h: float) -> float:
+def _rows_room(pane_h: float, foot: float = FOOT_H) -> float:
     """The most px the list may take in a pane `pane_h` drawn px high."""
-    return max(ROW_H, pane_h - max(MARGIN, round(pane_h / 7)) - MARGIN - HEAD_H - FOOT_H)
+    return max(ROW_H, pane_h - max(MARGIN, round(pane_h / 7)) - MARGIN - HEAD_H - foot)
 
 
 def list_room(pane_h: float) -> int:
@@ -74,7 +74,7 @@ def _item(pt, it, y, width, p, base, query, picked) -> None:
         B._surface(pt, B.INSET, y, width - 2 * B.INSET, ROW_H)
     glyph, tone = it["mark"]
     agent = kittymux_agents.brand_of(it["agent"]) if it["agent"] else ""
-    if agent:
+    if agent or it.get("shell"):
         B._mark(pt, left, cy, agent, p.text if picked or it["group"] == "Needs you" else p.muted)
         left += B.MARK + B.STEP
     if it.get("toggle") is not None:
@@ -105,8 +105,7 @@ def _item(pt, it, y, width, p, base, query, picked) -> None:
     if state and it["group"] == "Tabs":
         pt.dot(right - 4, cy, 3.5, p.accent if state == "waiting" else p.alert)
         right -= 16
-    family = B.MONO if it.get("mono") else B.UI
-    ink = p.text if picked or it["action"] or it.get("meter") is not None or it.get("mono") else p.muted
+    family = dp.MONO_FONT if it.get("mono") else B.UI
     room = max(10, right - left)
     tw = pt.text_w(it["title"], B.T_TITLE, family=family)
     if query and tw <= room:
@@ -114,9 +113,9 @@ def _item(pt, it, y, width, p, base, query, picked) -> None:
         for piece, hit in P.match_spans(it["title"], query):
             x += pt.text(x, cy, piece, B.T_TITLE, p.text if hit else p.muted, family=family)
     else:
-        tw = B._faded(pt, left, cy, it["title"], B.T_TITLE, ink, room, family=family)
+        tw = B._faded(pt, left, cy, it["title"], B.T_TITLE, p.text, room, family=family)
     if it["detail"] and room - tw > 48:
-        pt.text(left + tw + B.STEP, cy, it["detail"], B.T_META, p.faint, family=B.UI, width=room - tw - B.STEP, mid=True)
+        B._faded(pt, left + tw + B.STEP, cy, it["detail"], B.T_META, p.faint, room - tw - B.STEP, family=B.UI)
 
 
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", count="", keys="", note="",
@@ -128,7 +127,8 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     heights = _heights(flat)
     width = min(WIDTH, pane_w / s - 2 * MARGIN)
     top = max(MARGIN, round(pane_h / s / 7))
-    body = min(sum(heights) or ROW_H, _rows_room(pane_h / s))
+    foot = FOOT_H if keys or any(it.get("help") for it in items) else B.INSET
+    body = min(sum(heights) or ROW_H, _rows_room(pane_h / s, foot))
     pos = next((n for n, (k, v) in enumerate(flat) if k == "item" and v == index), 0)
     first = max(0, min(scroll, max(0, len(flat) - 1)))
     if pos < first:
@@ -139,7 +139,7 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         first -= 1                                    # a group's label stays with its first row
     while first > 0 and sum(heights[first - 1:]) <= body:
         first -= 1                                    # never blank room below the last row
-    height = HEAD_H + body + FOOT_H
+    height = HEAD_H + body + foot
     W, H = int(round(width * s)), int(round(height * s))
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
     cr = cairo.Context(surf)
@@ -180,7 +180,7 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
             hits.append((int(y * s), int(min(y + ROW_H, HEAD_H + body) * s), v))
         y += heights[n]
     cr.restore()
-    cy = height - FOOT_H / 2
+    cy = height - foot / 2
     kw = pt.text_w(keys, B.T_META, family=B.UI) if keys else 0
     if keys:
         pt.text(right - kw, cy, keys, B.T_META, pal.faint, family=B.UI)

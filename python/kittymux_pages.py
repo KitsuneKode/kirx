@@ -125,4 +125,4 @@ def settings(sdir: str | None = None, env=None, asking: str = "") -> list:
 
 def keys(sections) -> list:
     """`sections`: [(heading, [(chord, what it does)])] (kittymux_keysheet)."""
-    return [P._item(P._text(head, 40), desc, "", right=chord) for head, rows in sections for chord, desc in rows]
+    return [P._item(P._text(head, 40), desc[:1].upper() + desc[1:], "", right=chord) for head, rows in sections for chord, desc in rows]
