@@ -92,18 +92,6 @@ def cd_command(path: str) -> str:
     return f"cd -- {shlex.quote(path)}\n"
 
 
-def validate_path(path) -> str | None:
-    """Accept a clean absolute directory path (no NUL or newlines) for `kittymux act`."""
-    if not isinstance(path, str):
-        return None
-    p = path.strip()
-    if not p or len(p) > 512 or "\x00" in p or "\n" in p or "\r" in p:
-        return None
-    if not p.startswith("/"):
-        return None
-    return p
-
-
 def items(listing: DirListing, *, recent: list[str] | None = None) -> list[dict]:
     """Palette items for the Go to Directory card: current folder action, `..`, subdirectories, and recent/project dirs."""
     out: list[dict] = []

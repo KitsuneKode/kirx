@@ -9,7 +9,7 @@ import cairo
 
 import kittymux_agents
 import kittymux_barpx as B
-import kittymux_deckpx as dp
+import kittymux_paint as dp
 import kittymux_palette as P
 import kittymux_theme as th
 
@@ -118,7 +118,7 @@ def _item(pt, it, y, width, p, base, query, picked) -> None:
         B._faded(pt, left + tw + B.STEP, cy, it["detail"], B.T_META, p.faint, room - tw - B.STEP, family=B.UI)
 
 
-def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", count="", keys="", note="",
+def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
            resources=None) -> Card:
     """The card for a pane of `pane_w` x `pane_h` device px. `title`: a page's own name at the left of its field; `note` stands
     in for an empty list; the picked item's `help` shows at the foot, `keys` at its right."""
@@ -146,9 +146,13 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     pt = dp.Painter(cr, s, pal, resources)
     base = th.raised(pal)
     pt.fill_rrect(0, 0, width, height, RADIUS, base)
+    if not pt.dark:                                   # white on white: a hairline stands in for the lighter surface
+        pt.stroke_rrect(0.5, 0.5, width - 1, height - 1, RADIUS - 0.5, *pt.veil(0.16), width=1.0)
     left, right, cy = B.PAD + B.STEP, width - B.PAD - B.STEP, HEAD_H / 2
-    B._search_icon(pt, left + 7, cy, pal.muted)
-    x, clear = left + 24, ()
+    x, clear = left, ()
+    if query or placeholder:
+        B._search_icon(pt, left + 7, cy, pal.muted)
+        x += 24
     if title:
         x += pt.text(x, cy, title, T_FIELD, pal.text, family=B.UI, weight=B.MEDIUM) + B.STEP
     if query:
@@ -157,11 +161,9 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         pt.dot(right - 8, cy, 8, *pt.veil(0.14))
         B._stroke(pt, pal.muted, 1.3, ((right - 11, cy - 3), (right - 5, cy + 3)), ((right - 5, cy - 3), (right - 11, cy + 3)))
         clear = (int((right - 20) * s), int((right + 4) * s))
-    else:
+    elif placeholder:
         pt.fill_rrect(x, cy - 9, 1.5, 18, 0.75, pal.text)
         pt.text(x + 5, cy, placeholder, T_FIELD, pal.faint, family=B.UI)
-        if count:
-            pt.text(right - pt.text_w(count, B.T_META, family=B.UI, tnum=True), cy, count, B.T_META, pal.faint, family=B.UI, tnum=True)
     y, hits = HEAD_H, []
     if not flat:
         pt.text(left, y + ROW_H / 2, note, B.T_TITLE, pal.muted, family=B.UI, width=right - left)

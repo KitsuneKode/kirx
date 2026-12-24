@@ -406,8 +406,3 @@ def _utf8_need(tail: bytes) -> int:
             need = 2 if b < 0xE0 else 3 if b < 0xF0 else 4 if b < 0xF8 else 1
             return max(0, need - back)
     return 0
-
-
-def _utf8_complete(tail: bytes) -> bool:
-    """True unless `tail` ends partway through a UTF-8 character."""
-    return _utf8_need(tail) == 0

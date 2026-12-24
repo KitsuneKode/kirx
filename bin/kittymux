@@ -901,7 +901,7 @@ def demo(argv: list[str]) -> int:
     print(f"  in the two {c('1', 'app')} tabs: the same title, different projects — the bar says which (`kirx settings` toggles every piece)")
     print(f"  in the {c('1', 'scrollback')} tab: {c('1', 'ctrl+alt+PgUp / PgDn')} page · {c('1', 'ctrl+alt+Home / End')} oldest / live · {c('1', 'ctrl+alt+[')} {c('1', ']')} prompts")
     print(f"  the bar: drag its right edge to resize · click « to collapse · right-click a tab to peek · try closing a busy tab (closeguard asks first)")
-    print(f"  from a pane here:  {c('1', 'kirx pane-controls show')} (Kitty 0.50+) · {c('1', 'kirx settings')} · {c('1', 'kirx demo --px --light')}")
+    print(f"  from a pane here:  {c('1', 'kirx palette')} · {c('1', 'kirx settings')} · {c('1', 'kirx demo --light')}")
     print(f"\n  status is read from each agent's screen — ! waiting on you, a spinner while it works — and from `mux-status` hooks if you add them.")
     print("  close the kitty window to end the demo.\n")
     try:
@@ -2718,19 +2718,8 @@ def settings_cmd(argv: list[str], *, legacy_features: bool = False) -> int:
             print(_reloaded(_nudge_bars()))
             return 0
         if cmd == "open" and len(argv) == 1:
-            pidfile = os.path.join(sdir, "panel.pid")
-            alive = False
-            try:
-                alive = os.path.exists(f"/proc/{int(open(pidfile).read().strip())}")
-            except (OSError, ValueError):
-                pass
-            if alive:
-                with open(os.path.join(sdir, "panel-view"), "w") as f:
-                    f.write("settings")
-                subprocess.run([os.path.join(HOME_DIR, "bin/mux-panel"), "summon"], check=False)
-                print(f"{OK} the panel shows Settings")
-                return 0
-            print(f"no panel is running: ctrl+alt+shift+b opens it, then press s ({c('2', 'the same list follows')})")
+            if _own_kitty_socket() is not None:
+                return modal_cmd(["settings"])
             return settings_cmd(["list"])
     except ValueError as e:
         print(f"{BAD} {e}", file=sys.stderr)
@@ -2773,53 +2762,21 @@ def keys_cmd(argv: list[str]) -> int:
 
 
 def peek_cmd(argv: list[str]) -> int:
-    """`kirx peek [TAB_ID | --waiting]` — open the peek card (what a right-click on a tab opens) over this pane: for this tab, for a tab of this kitty, or for the agent that
-    has waited on you longest (`--waiting`, what ctrl+alt+shift+q does). The card shows the tab's state, the question, branch, folder, panes and the tail of its screen;
-    ⏎ jumps there, esc closes. It acts on the kitty it was started inside, because the card can only show windows of the kitty it runs in."""
-    usage = "usage: kirx peek [TAB_ID | --waiting]"
-    if len(argv) > 1 or (argv and not (argv[0] == "--waiting" or argv[0].isdigit())):
-        print(usage, file=sys.stderr)
+    """`kirx peek [TAB_ID]`: what you can do with one tab (what a right-click on it opens); without a tab, the activity page."""
+    if argv in ([], ["--waiting"]):
+        return modal_cmd(["activity"])
+    if len(argv) != 1 or not argv[0].isdigit():
+        print("usage: kirx peek [TAB_ID]", file=sys.stderr)
         return 2
     sock = _own_kitty_socket()
     if sock is None:
-        print("kirx peek: run it from a pane of the kitty you want to look at "
-              "(needs allow_remote_control socket-only and listen_on unix:${XDG_RUNTIME_DIR}/mykitty)", file=sys.stderr)
-        return 1
+        return _no_socket("peek")
     data = _ls(sock) or []
-    panes = [w for o in data for t in o.get("tabs", []) for w in t.get("windows", [])]
-    mine = os.environ.get("KITTY_WINDOW_ID", "")
-    # $KITTY_WINDOW_ID is the pane you ran it from in a shell; a key-bound `launch --type=background` gets the id of its own hidden window instead, which is no pane of any tab
-    win = mine if mine.isdigit() and any(w.get("id") == int(mine) for w in panes) else next((str(w["id"]) for w in panes if w.get("is_focused")), "")
-    if not win:
-        print("kirx peek: no focused pane in this kitty to show the card over", file=sys.stderr)
+    if not any(t.get("id") == int(argv[0]) for o in data for t in o.get("tabs", [])):
+        print(f"kirx peek: no tab {argv[0]} in this kitty (see `kitty @ ls`)", file=sys.stderr)
         return 1
-
-    def tab_of_window(window_id: int):
-        return next((t["id"] for o in data for t in o.get("tabs", []) for w in t.get("windows", []) if w.get("id") == window_id), None)
-
-    if argv and argv[0] == "--waiting":
-        now = time.time()
-        events, windows, closed, installed = _pick_data(now)
-        rows = kittymux_launcher.build_rows(events, windows, closed, installed, now, home=os.path.expanduser("~"))
-        target = kittymux_launcher.needs_you_target(rows, _socket_pid(sock))
-        if target is None:
-            print("kirx peek: no agent in this kitty needs you (`kirx pick` also lists other kitties)", file=sys.stderr)
-            _notify("nothing needs you")
-            return 1
-        tab = tab_of_window(int(target))
-    elif argv:
-        tab = int(argv[0]) if any(t.get("id") == int(argv[0]) for o in data for t in o.get("tabs", [])) else None
-        if tab is None:
-            print(f"kirx peek: no tab {argv[0]} in this kitty (see `kitty @ ls`)", file=sys.stderr)
-            return 1
-    else:
-        tab = tab_of_window(int(win))
-    if tab is None:
-        print("kirx peek: that tab is gone", file=sys.stderr)
-        return 1
-    kit = os.path.join(HOME_DIR, "python", "peek-kit.py")
-    r = subprocess.run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{win}", kit, str(tab)], stdin=subprocess.DEVNULL, check=False)
-    return r.returncode
+    win = _pane_to_cover(sock)
+    return _modal_launch(sock, "tab", int(win), (argv[0],)) if win.isdigit() else 1
 
 
 def _pane_to_cover(sock: str) -> str:
@@ -3235,36 +3192,38 @@ def act_cmd(argv: list[str]) -> int:
     return _do_row({"action": a}, "open", sock)               # reopen | spawn | usage: the same code `pick` runs
 
 
-def panel_cmd(argv: list[str]) -> int:
-    action = argv[0] if argv else "toggle"
-    if action not in {"toggle", "start", "stop", "status", "summon", "dock", "wider", "narrower", "width"} or (action == "width" and (len(argv) != 2 or not argv[1].isdigit())) or (action != "width" and len(argv) > 1):
-        print("usage: kirx panel [toggle|start|stop|status|summon|dock|wider|narrower|width N]", file=sys.stderr)
-        return 2
-    return subprocess.run([os.path.join(HOME_DIR, "bin/mux-panel"), *(argv or ["toggle"])], check=False).returncode
-
-
 def usage_cmd(argv: list[str]) -> int:
-    """Usage overlay inside this kitty, or a separate window accessible from any app."""
-    if any(a != "--window" for a in argv):
+    """`kirx usage`: the Usage page over this pane. Outside kitty it prints the same rows; `--window` prints them in a window of their own."""
+    if any(a not in ("--window", "--print") for a in argv):
         print("usage: kirx usage [--window]", file=sys.stderr)
         return 2
-    kit = os.path.join(HOME_DIR, "python", "sidebar-kit.py")
-    sock = _own_kitty_socket() if "--window" not in argv else None
-    win = os.environ.get("KITTY_WINDOW_ID", "")
-    try:
-        if sock and win.isdigit():
-            return _modal_launch(sock, "usage", int(win))
-        child_env = dict(os.environ, KITTYMUX_AUTOSAVE="0")
-        for key in ("KITTY_PID", "KITTY_WINDOW_ID", "KITTY_LISTEN_ON", "KITTYMUX_TARGET"):
-            child_env.pop(key, None)
-        subprocess.Popen(["kitty", "--class", "kittymux-usage", "--title", "kittymux-usage",
-                          "-o", "tab_bar_min_tabs=9999", "-o", "initial_window_width=86c", "-o", "initial_window_height=32c",
-                          "kitten", kit, "--usage"], env=child_env, start_new_session=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return 0
-    except OSError:
-        print("kirx usage: could not open kitty", file=sys.stderr)
-        return 1
+    if "--window" in argv:
+        env = {k: v for k, v in os.environ.items() if k not in ("KITTY_PID", "KITTY_WINDOW_ID", "KITTY_LISTEN_ON", "KITTYMUX_TARGET")}
+        try:
+            subprocess.Popen(["kitty", "--class", "kittymux-usage", "--title", "Usage", "-o", "tab_bar_min_tabs=9999", "-o", "initial_window_width=64c",
+                              "-o", "initial_window_height=24c", "--hold", os.path.join(HOME_DIR, "bin", "kittymux"), "usage", "--print"], env=dict(env, KITTYMUX_AUTOSAVE="0"),
+                             start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return 0
+        except OSError:
+            print("kirx usage: could not open kitty", file=sys.stderr)
+            return 1
+    sock, win = None if argv else _own_kitty_socket(), os.environ.get("KITTY_WINDOW_ID", "")
+    if sock and win.isdigit():
+        return _modal_launch(sock, "usage", int(win))
+    import kittymux_files
+    import kittymux_pages
+    import kittymux_usagebridge
+    sdir = kittymux_layout.state_dir()
+    subprocess.run(["python3", os.path.join(HOME_DIR, "python", "kittymux_usagecollect.py"), "--collect-only"], check=False, stdin=subprocess.DEVNULL)
+    group = None
+    for it in kittymux_pages.usage(kittymux_usagebridge.shared(sdir, kittymux_files.read_json(os.path.join(sdir, "agent-usage.json"), {}))):
+        if it["group"] != group:
+            group = it["group"]
+            print(("" if group is None else "\n") + c("1", group))
+        print(f"  {it['title']:<24} {it['right']:>12}  {c('2', it['detail'])}")
+    if group is None:
+        print(kittymux_pages.PAGES["usage"].empty)
+    return 0
 
 
 def join_cmd(argv: list[str]) -> int:
@@ -3377,8 +3336,8 @@ def mute_cmd(argv: list[str], on: bool) -> int:
     data = _ls(sock, fresh=True) or []
     pid = _socket_pid(sock)
     if pid is None:                                  # a socket not named mykitty-<pid> (a rig, a custom listen_on): the owner of its windows
-        import kittymux_deck
-        pid = kittymux_deck.target_pid(data) or None
+        import kittymux_sockets
+        pid = kittymux_sockets.target_pid(data) or None
     if pid is None:
         return _no_socket(verb)
     sdir = kittymux_layout.state_dir()
@@ -3903,53 +3862,6 @@ def uninstall(argv: list[str]) -> int:
         subprocess.run(["fc-cache", "-f", font_dir], capture_output=True)
     print(f"\n{OK} removed. Running kitties keep their loaded config until reloaded (ctrl+shift+alt+r) or restarted;")
     print("  until then their tab bar keeps working. Your kitty.conf backup: kitty.conf.bak.kittymux-uninstall-*")
-    return 0
-
-
-def pane_controls_cmd(argv: list[str]) -> int:
-    """Optional native dock; keyboard equivalents never give the dock focus."""
-    import kittymux_panecontrols as controls
-    usage = ("usage: kirx pane-controls [show|hide|toggle|split-right|split-down|zoom|move-to-tab|close] [--window ID]\n"
-             "Inside Kitty: acts on your own pane. Outside: set KITTYMUX_TARGET=unix:/owned/socket and --window ID.\n"
-             "Requires running Kitty >= 0.50. The dock keeps typing in your pane; use these commands for keyboard actions.\n"
-             "Close uses the existing busy-agent guard; repeat close to confirm. Zoom selects the parent pane.")
-    if argv in (["--help"], ["-h"]):
-        print(usage)
-        return 0
-    action, explicit = 'toggle', None
-    args = list(argv)
-    if args and not args[0].startswith('--'):
-        action = args.pop(0)
-    if args:
-        if args[0] != '--window':
-            print(usage, file=sys.stderr)
-            return 2
-        it = iter(args[1:])
-        explicit = kittymux_cliargs.take(it, '--window')
-        if next(it, None) is not None:
-            print(usage, file=sys.stderr)
-            return 2
-    if action not in (*controls.ACTIONS, 'show', 'toggle'):
-        print(usage, file=sys.stderr)
-        return 2
-    own_id = os.environ.get('KITTY_WINDOW_ID', '')
-    wid = explicit if explicit is not None else own_id
-    if not wid or not wid.isdecimal() or int(wid) <= 0:
-        print(usage, file=sys.stderr)
-        return 2
-    sock = _own_kitty_socket()
-    # Ownership still wins when only a listener/ancestor identifies this Kitty.
-    if not sock and not own_id:
-        target = os.environ.get('KITTYMUX_TARGET', '')
-        sock = target if target.startswith('unix:') and _owned_socket(target[5:]) and explicit else None
-    if not sock:
-        return _no_socket('pane-controls')
-    code, result = _run(['kitten', '@', '--to', sock, 'kitten', '--match', f'id:{int(wid)}',
-                         os.path.join(HOME_DIR, 'python', 'pane-controls-kit.py'), action, str(int(wid))])
-    if code or not result.strip() or result.startswith('ERROR:'):
-        print(result.strip() or 'pane-controls: parent unavailable or action failed; no other kitty was selected', file=sys.stderr)
-        return 1
-    print(result.strip())
     return 0
 
 
@@ -4651,10 +4563,6 @@ def _dispatch(argv: list[str]) -> int:
         return keys_cmd(argv[1:])
     if cmd == "join":
         return join_cmd(argv[1:])
-    if cmd == "pane-controls":
-        return pane_controls_cmd(argv[1:])
-    if cmd == "panel":
-        return panel_cmd(argv[1:])
     if cmd == "usage":
         return usage_cmd(argv[1:])
     if cmd == "peek":

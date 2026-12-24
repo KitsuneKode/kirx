@@ -96,7 +96,7 @@ def hook_exit(boss) -> None:
 
 def _resources():
     if _S.resources is None:
-        import kittymux_deckpx as dp
+        import kittymux_paint as dp
         _S.resources = dp.Resources()
     return _S.resources
 

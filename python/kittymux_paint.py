@@ -1,0 +1,191 @@
+"""What the pictures are painted with: text (pango), marks (rsvg) and shapes (cairo) at any scale, in the theme's colours. The sidebar
+(kittymux_barpx) and the card (kittymux_cardpx) share it, so they are one system. No kitty imports."""
+from __future__ import annotations
+
+import functools
+import math
+import os
+from collections import OrderedDict
+
+import gi
+gi.require_version("Pango", "1.0")
+gi.require_version("PangoCairo", "1.0")
+gi.require_version("Rsvg", "2.0")
+import cairo  # noqa: E402
+from gi.repository import Pango, PangoCairo, Rsvg  # noqa: E402
+
+import kittymux_theme as th  # noqa: E402
+
+ICONS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "icons")
+
+INK_GROW_MAX = 1.5       # a mark drawn small inside its own box (goose fills 70 %) grows to fill it, at most this much
+WIDE_REACH = 1.15        # a very wide mark (Go: 100 % x 38 %) may run this far past the box's width, so it is not a sliver
+
+
+@functools.lru_cache(maxsize=128)
+def ink_box(path: str, mtime: float = 0.0) -> tuple[float, float, float, float]:
+    """(x0, y0, x1, y1): where a mark's visible ink sits in its own square, as fractions of it. Measured once per file
+    (`mtime` keys a changed file), so every mark is sized by what you see, not by the padding its author left around it."""
+    n = 96
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, n, n)
+    vp = Rsvg.Rectangle()
+    vp.x, vp.y, vp.width, vp.height = 0, 0, n, n
+    Rsvg.Handle.new_from_file(path).render_document(cairo.Context(surf), vp)
+    surf.flush()
+    data, stride = surf.get_data(), surf.get_stride()
+    xs, ys = [], []
+    for y in range(n):
+        row = data[y * stride:y * stride + n * 4]
+        hit = [x for x in range(n) if row[x * 4 + 3] > 24]
+        if hit:
+            xs += (hit[0], hit[-1])
+            ys.append(y)
+    if not xs:
+        return 0.0, 0.0, 1.0, 1.0
+    return min(xs) / n, min(ys) / n, (max(xs) + 1) / n, (max(ys) + 1) / n
+
+
+def ink_fit(box: tuple[float, float, float, float]) -> tuple[float, float, float]:
+    """(scale, cx, cy) for a mark whose ink is `box`: the scale that makes its longer side fill the square (never smaller, at
+    most INK_GROW_MAX; a very wide mark reaches WIDE_REACH across), and the ink's centre, which is put on the square's centre."""
+    x0, y0, x1, y1 = box
+    w, h = max(1e-3, x1 - x0), max(1e-3, y1 - y0)
+    k = 1.0 / max(w, h)
+    if w >= 1.6 * h:
+        k = max(k, WIDE_REACH / w)
+    return max(1.0, min(INK_GROW_MAX, k)), (x0 + x1) / 2, (y0 + y1) / 2
+
+UI_FONT = "Inter, SF Pro Text, Cantarell, sans-serif"
+MONO_FONT = "JetBrains Mono, SF Mono, monospace"
+
+
+def rgb(c: int, a: float = 1.0) -> tuple[float, float, float, float]:
+    return ((c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255, a)
+
+
+def rrect(cr, x, y, w, h, r):
+    r = min(r, h / 2, w / 2)
+    cr.new_sub_path()
+    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    cr.close_path()
+
+
+class Resources:
+    """Bounded, window-owned Pango/SVG caches. No context or timer survives the window."""
+    def __init__(self, limit=256):
+        self.limit = max(1, limit)
+        self.layouts, self.fonts, self.icons = OrderedDict(), OrderedDict(), OrderedDict()
+
+    def get(self, cache, key, create):
+        if key not in cache:
+            cache[key] = create()
+            if len(cache) > self.limit:
+                cache.popitem(last=False)
+        cache.move_to_end(key)
+        return cache[key]
+
+
+class Painter:
+    def __init__(self, cr, scale: float, pal: th.Palette, resources=None):
+        self.cr, self.s, self.p = cr, scale, pal
+        self.dark = th.luminance(pal.bg) < 0.4
+        self.resources = resources or Resources()
+
+    # text ------------------------------------------------------------------------------------------------------------
+    def layout(self, text, size, weight=Pango.Weight.NORMAL, family=UI_FONT, width=None, tnum=False, track=0.0, mid=False):
+        key = (text, size, weight, family, width, tnum, track, mid, self.s)
+        lo = self.resources.get(self.resources.layouts, key,
+                                lambda: self._layout(text, size, weight, family, width, tnum, track, mid))
+        PangoCairo.update_layout(self.cr, lo)
+        return lo
+
+    def _layout(self, text, size, weight, family, width, tnum, track, mid=False):
+        lo = PangoCairo.create_layout(self.cr)
+        def font():
+            fd = Pango.FontDescription.from_string(family)
+            fd.set_weight(weight)
+            fd.set_absolute_size(size * self.s * Pango.SCALE)
+            return fd
+        fd = self.resources.get(self.resources.fonts, (family, weight, size, self.s), font)
+        lo.set_font_description(fd)
+        attrs = Pango.AttrList()
+        if tnum:
+            attrs.insert(Pango.attr_font_features_new("tnum"))
+        if track:
+            attrs.insert(Pango.attr_letter_spacing_new(int(track * self.s * Pango.SCALE)))
+        lo.set_attributes(attrs)
+        lo.set_text(text, -1)
+        if width is not None:
+            lo.set_width(int(max(1, width) * self.s * Pango.SCALE))
+            lo.set_ellipsize(Pango.EllipsizeMode.MIDDLE if mid else Pango.EllipsizeMode.END)   # middle: a branch keeps its end
+        return lo
+
+    def text(self, x, cy, text, size, color, alpha=1.0, **kw):
+        """Draw text vertically centred on cy (logical px); returns its logical width."""
+        lo = self.layout(text, size, **kw)
+        _ink, logical = lo.get_pixel_extents()
+        self.cr.set_source_rgba(*rgb(color, alpha))
+        self.cr.move_to(x * self.s, cy * self.s - logical.height / 2)
+        PangoCairo.show_layout(self.cr, lo)
+        return logical.width / self.s
+
+    def text_w(self, text, size, **kw):
+        _ink, logical = self.layout(text, size, **kw).get_pixel_extents()
+        return logical.width / self.s
+
+    # surfaces --------------------------------------------------------------------------------------------------------
+    def veil(self, level: float) -> tuple[int, float]:
+        """A lighter surface on a dark bar (white at `level`), a slightly darker one on a light bar."""
+        return (0xFFFFFF, level) if self.dark else (0x000000, level * 0.75)
+
+    def fill_rrect(self, x, y, w, h, r, color, alpha=1.0):
+        s = self.s
+        rrect(self.cr, x * s, y * s, w * s, h * s, r * s)
+        self.cr.set_source_rgba(*rgb(color, alpha))
+        self.cr.fill()
+
+    def stroke_rrect(self, x, y, w, h, r, color, alpha=1.0, width=1.5):
+        s = self.s
+        rrect(self.cr, x * s, y * s, w * s, h * s, r * s)
+        self.cr.set_source_rgba(*rgb(color, alpha))
+        self.cr.set_line_width(width * s)
+        self.cr.stroke()
+
+    def icon(self, name, x, y, size, color, alpha=1.0):
+        path = os.path.join(ICONS, f"{name}.svg")
+        if not os.path.exists(path):
+            return False
+        s, cr = self.s, self.cr
+        try:
+            st = os.stat(path)
+            ver = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            ver = (0, 0)
+        handle = self.resources.get(self.resources.icons, (path, ver), lambda: Rsvg.Handle.new_from_file(path))
+        try:
+            k, cx, cy = ink_fit(ink_box(path, ver))
+        except Exception:
+            k, cx, cy = 1.0, 0.5, 0.5
+        full = size * k
+        cr.push_group()
+        vp = Rsvg.Rectangle()
+        vp.x, vp.y, vp.width, vp.height = (x + size / 2 - cx * full) * s, (y + size / 2 - cy * full) * s, full * s, full * s
+        handle.render_document(cr, vp)
+        mask = cr.pop_group()
+        cr.set_source_rgba(*rgb(color, alpha))
+        cr.mask(mask)
+        return True
+
+    def dot(self, cx, cy, r, color, alpha=1.0, ring=False):
+        s, cr = self.s, self.cr
+        cr.new_path()        # Pango leaves a current point behind; arc() would join a line from it
+        cr.arc(cx * s, cy * s, r * s, 0, 2 * math.pi)
+        cr.set_source_rgba(*rgb(color, alpha))
+        if ring:
+            cr.set_line_width(1.3 * s)
+            cr.stroke()
+        else:
+            cr.fill()

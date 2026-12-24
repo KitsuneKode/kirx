@@ -4,20 +4,17 @@
 # that template is what `draw_window_title(data)` of the config dir's `window_title_bar.py` returns. kitty loads that file ONCE per process, so it is a
 # trampoline into `draw` here — this module is reloaded by tab_bar.py on every config load, like the other helpers.
 #
-# The row is the deck's pane header, in cells, keeping the bar's place: [icon] bold name, then the SAME folder line the vertical bar draws
-# (`kittymux_place.layout` / `style`: project hue, `project[:worktree]/inner`, branch). A name that already is the project is not repeated — only the
-# rest of the path and the branch. The state mark and the OSC 9;4 percent sit on the right. A focused pane is bright; an unfocused one recedes.
+# The row: [icon] bold name, then the folder line in a fainter ink (`kittymux_place.layout`: `project[:worktree]/inner`, branch). A name that already
+# is the project is not repeated. The OSC 9;4 percent and the state mark sit on the right. No fill, no pill: the only colour is a mark that needs you.
 # Truncation gives up the path (cut in the middle), then the branch, then the name. The state mark stays.
 #
-# `render`, `derive_colours`, and helpers are pure; `draw` imports kitty lazily and never raises: "" makes the template fall back to kitty's own title.
+# `render`, `colours` and the helpers are pure; `draw` imports kitty lazily and never raises: "" makes the template fall back to kitty's own title.
 
 import json
 import os
-import re
 import shlex
 import sys
 import time
-import types
 
 import kittymux_agents
 import kittymux_features
@@ -53,22 +50,10 @@ _APP_LABELS = {
 }
 _GENERIC = frozenset({"", "kitty", "zsh", "bash", "fish", "sh", "node", "~"})
 _BOLD, _NOBOLD, _RESET = "\x1b[1m", "\x1b[22m", "\x1b[0m"
-_CAP_L, _CAP_R = "\ue0b6", "\ue0b4"   # nerd-font round caps: with a background colour between them, a pill in cells
 
 
 def _sgr_fg(rgb: int) -> str:
     return f"\x1b[38;2;{(rgb >> 16) & 255};{(rgb >> 8) & 255};{rgb & 255}m"
-
-
-def _sgr_bg(rgb: int) -> str:
-    return f"\x1b[48;2;{(rgb >> 16) & 255};{(rgb >> 8) & 255};{rgb & 255}m"
-
-
-def pill_colours(state_rgb: int, bar_bg: int) -> tuple[int, int]:
-    """(fill, ink) of a state pill on a title bar: the state colour at a low weight over the bar, the word in the state
-    colour lifted to 4.5:1 on that fill."""
-    fill = kittymux_theme.blend(state_rgb, bar_bg, 0.2)
-    return fill, kittymux_theme.ensure_contrast(state_rgb, fill, 4.5)
 
 
 def _norm(text: str) -> str:
@@ -154,35 +139,21 @@ def pane_name(raw_title: str, agent: str | None, cmd: str, f: kittymux_place.Fac
     return "shell"
 
 
-def pane_icon(agent: str | None, cmd: str) -> tuple[str, int | None]:
-    """(glyph, brand_rgb or None). Plain shells get the terminal glyph with no brand colour."""
+def pane_icon(agent: str | None, cmd: str) -> str:
     if agent:
-        spec = kittymux_agents.AGENTS.get(agent, kittymux_agents.FALLBACK)
-        return spec.glyph, spec.brand
+        return kittymux_agents.AGENTS.get(agent, kittymux_agents.FALLBACK).glyph
     if cmd:
         try:
             name = kittymux_agents.tool_in([shlex.split(cmd)])
         except ValueError:
             name = None
         if name:
-            return kittymux_agents.TOOLS.get(name, ""), None
-    return _ICON_SHELL, None
+            return kittymux_agents.TOOLS.get(name, "")
+    return _ICON_SHELL
 
 
-def _state_rgb(state: str, pal, bg: int, title_rgb: int) -> int:
-    rgb = {"waiting": pal.waiting, "limited": pal.waiting, "error": pal.alert, "working": pal.working, "done": pal.done}.get(state, title_rgb)
-    return kittymux_theme.ensure_contrast(rgb, bg, 4.5)
-
-
-def _tail_text(state_mark: str, progress_text: str, word: str = "") -> str:
-    parts = []
-    if progress_text:
-        parts.append(progress_text)
-    if word:
-        parts.append(_CAP_L + word + _CAP_R)
-    elif state_mark:
-        parts.append(state_mark)
-    return " ".join(parts)
+def _tail_text(state_mark: str, progress_text: str) -> str:
+    return " ".join(part for part in (progress_text, state_mark) if part)
 
 
 def _plain(icon_seg: str, name_text: str, pieces) -> str:
@@ -225,28 +196,22 @@ def _styled(role: str, text: str, style: dict, *, bold_override: bool | None = N
 
 def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
            icon: str = "", name: str = "", cells=len, state: str = "",
-           state_mark: str = "", progress: tuple[str, int] | None = None,
-           branch_icon: str = _ICON_BRANCH, state_word: str = "", pill: tuple[int, int] | None = None, place: bool = True) -> str:
-    """One pane header: icon, bold name, the bar's place line, then progress and the state mark on the right.
+           state_mark: str = "", progress: tuple[str, int] | None = None, branch_icon: str = _ICON_BRANCH) -> str:
+    """One pane header: icon, bold name, the bar's place line in a fainter ink, then progress and the state mark on the right.
 
     The place comes from `kittymux_place.layout`. What is given up, in order: the path (middle), the branch, the percent,
-    the pill (a `state_word` with `pill` = (fill, ink) colours shrinks to the state mark), then the name. The mark stays. A name that is the project takes the project's colour and is not drawn twice."""
+    then the name. The mark stays. A name that is the project is not drawn twice."""
     avail = max(columns, 4) - 1
     name = kittymux_place.clean(name)
     mark = kittymux_place.clean(state_mark)
     progress_text = kittymux_progress.label(*progress) if progress else ""
-    if state != "error" and kittymux_place.redundant(name, f) and "project" in style:
-        style = dict(style)
-        style["name"] = style["project"]
-    pieces = list(place_pieces(f, name, cells, branch_icon)) if place else []      # Rex's header: the mark and the name
+    pieces = list(place_pieces(f, name, cells, branch_icon))
     icon_seg = (icon + " ") if icon else ""
     name_text = name
     progress_on = bool(progress_text)
-    word = kittymux_place.clean(state_word)
-    pill_on = bool(word and pill and mark)
 
     def tail():
-        return _tail_text(mark, progress_text if progress_on else "", word if pill_on else "")
+        return _tail_text(mark, progress_text if progress_on else "")
 
     def too_wide() -> bool:
         return _over(icon_seg, name_text, pieces, tail(), avail, cells)
@@ -260,8 +225,6 @@ def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
         pieces = [(text, role) for text, role in pieces if role != "branch"]
     if too_wide() and progress_on:
         progress_on = False
-    if too_wide() and pill_on:
-        pill_on = False
     while too_wide() and cells(name_text) > 1:
         nxt = kittymux_place.mid_ellipsis(name_text, max(1, cells(name_text) - 1), cells)
         if not nxt or cells(nxt) >= cells(name_text):
@@ -308,64 +271,22 @@ def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
         chunks = []
         if progress_on and progress_text:
             chunks.append(_sgr_fg(style["progress"][0]) + progress_text)
-        if pill_on:
-            fill, ink = pill
-            chunks.append(_sgr_fg(fill) + _CAP_L + _sgr_bg(fill) + _sgr_fg(ink) + _BOLD + word + _NOBOLD
-                          + "\x1b[49m" + _sgr_fg(fill) + _CAP_R)
-        elif mark:
+        if mark:
             chunks.append(_sgr_fg(style["state"][0]) + mark)
         tail_styled = " ".join(chunks)
     return left + (" " * pad) + tail_styled + _RESET
 
 
-def _sgr_strip(text: str) -> str:
-    return re.sub(r"\x1b\[[0-9;:]*m", "", text)
-
-
-def derive_colours(fg: int, bg: int, accent: int, avoid: tuple, project: str, active: bool):
-    """(style, title_rgb, dot_rgb) — kept for contrast tests; draw uses derive_colours_full."""
+def colours(fg: int, bg: int, pal, active: bool, state: str) -> dict[str, tuple[int, bool]]:
+    """role -> (rgb, bold). The name carries the row; mark, place and percent step down. The only colour is the state's own mark."""
     text = kittymux_theme.ensure_contrast(fg, bg, 4.5)
     muted = kittymux_theme.ensure_contrast(kittymux_theme.blend(fg, bg, 0.62), bg, 3.0)
     faint = kittymux_theme.ensure_contrast(kittymux_theme.blend(fg, bg, 0.45), bg, 3.0)
-    hue = kittymux_theme.project_hue(project, accent, bg, avoid=tuple(avoid))
-    style = kittymux_place.style(types.SimpleNamespace(text=text, muted=muted, faint=faint), active, hue, False)
-    dot = kittymux_theme.ensure_contrast(kittymux_theme.blend(fg, bg, 0.3), bg, 1.5)
-    return style, muted, dot
-
-
-def derive_colours_full(fg: int, bg: int, pal, brand: int | None, active: bool, state: str, *,
-                        project: str = "", hue: int | None = None):
-    """Place roles from `kittymux_place.style` (the project hue on the active pane), plus the app icon, the bold name,
-    the percent and the state mark. Pass `hue` already resolved, or a project plus `pal.accent`, to colour the place.
-    `hue=False` leaves the place in the text colour (the hue switch off)."""
-    text = kittymux_theme.ensure_contrast(fg, bg, 4.5)
-    muted = kittymux_theme.ensure_contrast(kittymux_theme.blend(fg, bg, 0.62), bg, 3.0)
-    faint = kittymux_theme.ensure_contrast(kittymux_theme.blend(fg, bg, 0.45), bg, 3.0)
-    if hue is False:
-        hue = None
-    elif hue is None and project and getattr(pal, "accent", None):
-        avoid = tuple(c for c in (getattr(pal, "waiting", None), getattr(pal, "alert", None),
-                                  getattr(pal, "working", None), getattr(pal, "done", None)) if c is not None)
-        hue = kittymux_theme.project_hue(project, pal.accent, bg, avoid=avoid)
-    place = kittymux_place.style(types.SimpleNamespace(text=text, muted=muted, faint=faint), active, hue, False)
-    if hue is not None and not active:
-        # the bar keeps this hue on the folder icon of an inactive tab. A pane header has no folder icon, so the
-        # project word keeps a quieter version of the same hue: the cue stays, and the row still recedes.
-        receded = kittymux_theme.ensure_contrast(kittymux_theme.blend(hue, bg, 0.62), bg, 3.0)
-        place["project"] = (receded, False)
-        place["icon"] = (receded, False)
-    icon = brand if brand is not None else muted
-    if brand is not None and not active:
-        icon = kittymux_theme.ensure_contrast(kittymux_theme.blend(brand, bg, 0.6), bg, 3.0)
-    name_rgb = text if active else muted
-    if state == "error":
-        name_rgb = kittymux_theme.ensure_contrast(pal.alert, bg, 4.5)
-    state_rgb = _state_rgb(state, pal, bg, text) if state and state != "idle" else text
-    out = dict(place)
-    out["app"] = (icon, False)
-    out["name"] = (name_rgb, active)
-    out["progress"] = (faint, False)
-    out["state"] = (state_rgb, state in ("waiting", "limited", "error"))
+    out = {role: (faint, False) for role in ("icon", "project", "worktree", "inner", "where", "branch", "progress")}
+    out["app"] = (muted if active else faint, False)
+    out["name"] = (text if active else muted, active)
+    rgb = {"waiting": pal.waiting, "limited": pal.waiting, "error": pal.alert}.get(state, muted)
+    out["state"] = (kittymux_theme.ensure_contrast(rgb, bg, 4.5), state in kittymux_agents.NEEDS_YOU)
     return out
 
 
@@ -446,18 +367,6 @@ def close_question(window_id, columns: int, pal, bg: int, cells=len) -> str:
     return f"\x1b[1;38;2;{r};{g};{b}m {line}\x1b[22m"
 
 
-def _rex_headers() -> bool:
-    """With the terminal card (pixel bar, comfortable) the header is Rex's: the pane's mark and name, its state on the right.
-    The folder line goes: the sidebar row already says where the tab is."""
-    try:
-        import kittymux_layout
-        import kittymux_switches
-        sdir = kittymux_features.state_dir()
-        return bool(kittymux_switches.enabled("pxbar", sdir))
-    except Exception:
-        return False
-
-
 def draw(data) -> str:
     try:
         if not _enabled():
@@ -490,21 +399,13 @@ def draw(data) -> str:
             {str(data.window_id): (getattr(rt, "verdicts", {}).get(str(data.window_id)) or {})}).get(str(data.window_id)) or {}
         agent = entry.get("agent")
         state = kittymux_agents.fresh_verdict(entry, time.monotonic())
-        # calm: a pane header never spins. A pill names the state; the still glyph is what is left when it cannot fit.
-        mark = "" if not state or state == "idle" else kittymux_agents.state_glyph(state, animate=False)
-        word = "" if not mark else kittymux_agents.STATE_WORDS.get(state, "")
+        mark = kittymux_agents.state_glyph(state)
         titles = kittymux_features.enabled("titles")
         name = pane_name(title, agent, hook.get("cmd") or "", f, titles=titles)
-        icon, brand = pane_icon(agent, hook.get("cmd") or "")
+        icon = pane_icon(agent, hook.get("cmd") or "")
         progress = kittymux_progress.of_window(window)
-        hue = False
-        if kittymux_features.enabled("hue") and f.project:
-            hue = kittymux_theme.project_hue(f.project, pal.accent, bg,
-                                            avoid=(pal.waiting, pal.alert, pal.working, pal.done))
-        style = derive_colours_full(fg, bg, pal, brand, active, state, project=f.project, hue=hue)
-        pill = pill_colours(style["state"][0], bg) if word else None
-        out = render(f, int(window.screen.columns), style, active=active, icon=icon, name=name, cells=cells,
-                     state=state, state_mark=mark, progress=progress, state_word=word, pill=pill, place=not _rex_headers())
+        out = render(f, int(window.screen.columns), colours(fg, bg, pal, active, state), active=active, icon=icon, name=name,
+                     cells=cells, state=state, state_mark=mark, progress=progress)
         _dump(data.window_id, out)
         return out
     except Exception:

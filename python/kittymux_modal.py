@@ -16,7 +16,7 @@ def marker(kind: str) -> str:
 
 
 PAGES = ("palette", "activity", "inbox", "usage", "settings", "keys", "themes", "goto", "forwards")      # what may be opened from outside
-KINDS = PAGES + ("request", "session")
+KINDS = PAGES + ("request", "session", "tab")
 _HINT = "palette-kit.py"
 
 

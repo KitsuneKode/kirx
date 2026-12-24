@@ -159,3 +159,40 @@ def dedupe(paths):
             seen.add(key)
             out.append(p)
     return out
+
+
+def target_owner(data: list, parent_of: dict, kitty_pids: set) -> int:
+    """Verify one kitty owner from ls pane child PIDs, never OS-window IDs or socket names."""
+    parents = {parent_of[w["pid"]]
+               for osw in data for tab in osw.get("tabs", [])
+               for w in tab.get("windows", []) if w.get("pid") in parent_of}
+    if len(parents) == 1:
+        pid = next(iter(parents))
+        if pid in kitty_pids:
+            return pid
+    return 0
+
+
+def target_pid(data: list) -> int:
+    """Linux owner verification for a remote ls response; unavailable evidence fails closed."""
+    import os
+    from pathlib import Path
+    parents, kitties = {}, set()
+    try:
+        for osw in data:
+            for tab in osw.get("tabs", []):
+                for w in tab.get("windows", []):
+                    pid = w.get("pid")
+                    if not isinstance(pid, int) or pid <= 0:
+                        continue
+                    try:
+                        stat = Path(f"/proc/{pid}/stat").read_text()
+                        parent = int(stat.rsplit(")", 1)[1].split()[1])
+                        parents[pid] = parent
+                        if Path(os.readlink(f"/proc/{parent}/exe")).name == "kitty":
+                            kitties.add(parent)
+                    except (OSError, ValueError, IndexError):
+                        pass
+        return target_owner(data, parents, kitties)
+    except (TypeError, AttributeError):
+        return 0

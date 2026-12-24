@@ -44,7 +44,6 @@ kittymux_reload.prefer_own(_here)
 import kittymux_agents  # noqa: E402
 import kittymux_barsize  # noqa: E402
 import kittymux_changes  # noqa: E402
-import kittymux_deck  # noqa: E402
 import kittymux_features  # noqa: E402
 import kittymux_git  # noqa: E402
 import kittymux_launcher  # noqa: E402
@@ -103,9 +102,6 @@ _ICON_SHELL = "\uf489"  # nerd-font terminal (oct-terminal): every plain shell t
 _RAIL = "▌"
 _COLLAPSE, _EXPAND = "«", "»"   # sidebar collapse / expand button glyphs (kittymux_layout.toggle_collapsed)
 COMPACT_MAX_COLS = kittymux_layout.COMPACT_MAX_COLS   # a vertical bar at most this wide draws compact one-line rows
-_DOT = "●"
-
-
 # ── palette (derived from the live kitty theme) ──────────────────────────────
 _PAL_CACHE: dict = {"key": None, "pal": None}
 _ATTACH_CACHE: dict = {"at": -1.0, "on": False}       # kittymux_layout.attached, read at most once a second (it stats a file)
@@ -266,23 +262,13 @@ def _features() -> dict:
 
 
 def _glyph(state: str) -> str:
-    """A state's glyph; the spinner holds still when the `motion` switch is off."""
-    return kittymux_agents.state_glyph(state, animate=_features().get("motion", True))
+    return kittymux_agents.state_glyph(state)
 
 
 @_per_pass
 def _facts(cwd: str):
     """Project / worktree / inner path / branch of a directory — once per pass and per directory (reads .git/HEAD only)."""
     return kittymux_place.facts(cwd, kittymux_git.info(cwd))
-
-
-def _tab_hue(cwd: str, pal):
-    """The project's hue (cached per name by kittymux_theme), or None when hue is off or the tab has no directory."""
-    if not cwd or not _features()["hue"]:
-        return None
-    # a project's colour must never read as a state: stay clear of the waiting / alert / working / done hues
-    return kittymux_theme.project_hue(_facts(cwd).project, pal.accent, pal.surface_hi,
-                                      avoid=(pal.waiting, pal.alert, pal.working, pal.done))
 
 
 _TITLE_KEY_CACHE: dict = {}      # tab id → (what the title depends on, the key): derived data only, no timers — a reload simply empties it
@@ -317,18 +303,8 @@ def _title_keys(os_window_id: int) -> dict:
     return out
 
 
-@_per_pass
-def _twins(os_window_id: int) -> frozenset:
-    """Tabs that show the same title as another tab of this OS window — their project name is emphasised."""
-    if not _features()["collide"]:
-        return frozenset()
-    return kittymux_place.colliding(_title_keys(os_window_id))
-
-
 def _piece_cells(piece) -> int:
-    """Cells a subtitle piece takes when drawn: the layout picture, pane chips, or plain text (the folder line itself: 0)."""
-    if isinstance(piece, _MiniMap):
-        return len(piece)
+    """Cells a subtitle piece takes when drawn: pane chips, or plain text (the folder line itself: 0)."""
     if isinstance(piece, list):
         return sum(_cells(t) for t, _c in piece)
     if isinstance(piece, _Place):
@@ -338,19 +314,16 @@ def _piece_cells(piece) -> int:
 
 class _Place:
     """The folder line of a vertical tab. Laid out at DRAW time: the room left by the state word is only known there."""
-    __slots__ = ("facts", "hide", "hide_wt", "style", "emphasised", "hue")
+    __slots__ = ("facts", "hide", "hide_wt", "style")
 
-    def __init__(self, facts, hide, hide_wt, style, emphasised, hue):
-        self.facts, self.hide, self.hide_wt, self.style, self.emphasised, self.hue = facts, hide, hide_wt, style, emphasised, hue
+    def __init__(self, facts, hide, hide_wt, style):
+        self.facts, self.hide, self.hide_wt, self.style = facts, hide, hide_wt, style
 
 
 def _place_piece(tab, cwd: str, pal, active: bool, os_window_id: int) -> "_Place":
     f = _facts(cwd)
     title = _title_keys(os_window_id).get(tab.tab_id, "")
-    hue = _tab_hue(cwd, pal)
-    emphasised = tab.tab_id in _twins(os_window_id)
-    return _Place(f, kittymux_place.redundant(title, f), kittymux_place.worktree_named(title, f),
-                  kittymux_place.style(pal, active, hue, emphasised), emphasised, hue)
+    return _Place(f, kittymux_place.redundant(title, f), kittymux_place.worktree_named(title, f), kittymux_place.style(pal, active))
 
 
 _BAR_DUMP = os.environ.get("KITTYMUX_BAR_DUMP") == "1"      # test hook (tests/smoke_place.sh): what each tab's folder line drew
@@ -617,10 +590,6 @@ def _tool_glyph(foreground: list) -> str:
     return kittymux_agents.TOOLS.get(name, "") if name else ""
 
 
-def _agent_info(tab_id: int) -> tuple[str, int, str] | None:
-    return _agent_from_fg(_active_window_info(tab_id)[1])
-
-
 _PANES_JSON = (Path(os.environ.get("KITTYMUX_STATE",
                os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state"))
                + "/kittymux")) / f"panes-{os.getpid()}.json")
@@ -685,52 +654,12 @@ def _tab_verdict(tab_id: int) -> tuple[str, dict | None]:
         return "", None
 
 
-class _MiniMap(tuple):
-    """Cells (char, fg_rgb, bg_rgb) of a tab's layout picture — a subtitle piece drawn as it is, colours and all."""
-
-
-_STATE_TINT = {"working": "working", "waiting": "waiting", "limited": "waiting", "error": "alert"}
-
-
 @_per_pass
 def _pane_count(tab_id: int, fallback: int) -> int:
     try:
         return get_boss().tab_for_id(tab_id).windows.num_groups
     except Exception:
         return fallback
-
-
-def _pane_map(tab_id: int, pal, cols: int):
-    """A to-scale picture of a split tab's panes (one row of quadrant blocks), each pane tinted by its state, the focused
-    pane brighter. None when the tab is not split or its geometry is unavailable."""
-    try:
-        tab = get_boss().tab_for_id(tab_id)
-        boss = get_boss()
-        groups = list(tab.windows.iter_all_layoutable_groups(only_visible=True))
-        wins = [boss.window_id_map[g.main_window_id] for g in groups]
-        if len(wins) < 2:
-            return None
-        width = 8 if cols >= 26 else 6
-        grid = kittymux_deck.complete_minimap(tuple((g.main_window_id, g.geometry.left, g.geometry.top, g.geometry.right, g.geometry.bottom)
-                                                   for g in groups), width, 1)
-        if not grid:
-            return None
-        now = time.monotonic()
-        panes = _panes_state()
-        focused = tab.windows.active_group.main_window_id if tab.windows.active_group is not None else 0
-        colors = {}
-        for i, w in enumerate(wins):
-            state = kittymux_agents.fresh_verdict(panes.get(str(w.id)), now)
-            tint = getattr(pal, _STATE_TINT[state]) if state in _STATE_TINT else (
-                kittymux_theme.blend(pal.done, pal.bg, 0.6) if state == "done" else kittymux_theme.blend(pal.fg, pal.bg, 0.32))
-            if w.id == focused:
-                tint = kittymux_theme.blend(pal.fg, tint, 0.28)
-            elif i % 2:
-                tint = kittymux_theme.blend(pal.bg, tint, 0.2)           # neighbours in one colour still read as two panes
-            colors[w.id] = tint
-        return _MiniMap((ch, colors[a], colors[b]) for ch, a, b in grid[0])
-    except Exception:
-        return None
 
 
 def _pane_chips(tab_id: int, pal, active: bool) -> list[tuple[str, int]]:
@@ -757,10 +686,6 @@ def _agent_status(tab_id: int) -> str:
     """working | waiting | limited | done | idle | "" for the tab (all its panes). A scanner
     verdict (screen + hooks) wins; see kittymux_agents.resolve_status for the fallbacks."""
     return _tab_verdict(tab_id)[0]
-
-
-def _agent_waiting(tab_id: int) -> bool:
-    return _agent_status(tab_id) in kittymux_agents.NEEDS_YOU
 
 
 _CHANGES_CACHE: dict = {"mtime": 0.0, "data": {}}
@@ -1246,7 +1171,7 @@ def _attention_words(counts: dict[str, int], pal) -> list[tuple[str, int, bool]]
 
 def _attention_parts(counts: dict[str, int], pal) -> list[tuple[str, int, bool]]:
     """Right-aligned header badges, each with the SAME glyph and colour its tabs carry:
-    `! 2` waiting, `⊘ 1` limited, `✕ 1` error, `✓ 3` finished unseen — (text, rgb, bold)."""
+    `● 2` needs you, `✕ 1` error, `• 3` finished unseen — (text, rgb, bold)."""
     parts = []
     for state in ("waiting", "limited", "error", "done"):
         if counts.get(state):
@@ -1326,7 +1251,7 @@ def _draw_header(screen: Screen, y: int, rows: int, cols: int, tab, pal, bar: in
     later = sum(2 + _cells(t.rstrip()) for t, _c, _b in parts[1:])        # the badges that would follow the first word
     if rows > 1 and count_txt and words and 1 + _cells(count_txt) + 3 + _cells(words[0][0]) + later <= end:
         # Rex's header line: `10 tabs · 1 needs you · 2 finished`, each count in its state colour, the most urgent first. What
-        # does not fit in words stays a glyph badge (`✓ 2`), so no count is ever dropped.
+        # does not fit in words stays a glyph badge (`• 2`), so no count is ever dropped.
         x = _put(screen, 1, count_txt, _rgb(pal.faint))
         rest = list(zip(words, parts))
         while rest:
@@ -1440,12 +1365,10 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
             subtitle.append((program, pal.muted if active else pal.faint))
     pane_count = _pane_count(tab.tab_id, tab.num_windows)
     if pane_count > 1:
-        pane_map = _pane_map(tab.tab_id, pal, cols)
-        chips = [] if pane_map else _pane_chips(tab.tab_id, pal, active)
-        # A count survives even when a narrow row cannot fit the map or its sampling loses a pane.
+        chips = _pane_chips(tab.tab_id, pal, active)
         subtitle.insert(0, (f"{pane_count}p", pal.faint))
-        if pane_map or chips:
-            subtitle.append((pane_map, pal.faint) if pane_map else (chips, pal.faint))
+        if chips:
+            subtitle.append((chips, pal.faint))
     msg = kittymux_agents.resolve_msg(_tab_verdict(tab.tab_id)[1], state)
     asking = _close_ask(tab.tab_id)               # closing a busy agent asks on this row first (kittymux_closeguard)
     if asking:
@@ -1545,11 +1468,7 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
         # the slim rail is icons only: the logo (or tool glyph), the tab number, the state mark — no title
         if not info and not _tool_glyph(foreground):
             _put(screen, 1, "›", _rgb(pal.faint))
-        hue = _tab_hue(cwd, pal)
-        number = pal.muted if active else pal.faint
-        if hue is not None:                                  # the rail has no room for a name: the project's hue is its only cue
-            number = hue if active else kittymux_theme.blend(hue, pal.bar, 0.6)
-        _put(screen, 3, str(index), _rgb(number))
+        _put(screen, 3, str(index), _rgb(pal.muted if active else pal.faint))
     elif title_room >= 3:
         title = _shown_title(tab, max(4, title_room), info, cwd)
         title = title if _features().get("titles", True) else _fit(title, title_room)
@@ -1596,18 +1515,8 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
             avail = room - (x - tx) - reserve - _cells(sep)
             if avail <= 1:
                 break
-            if isinstance(text, _MiniMap):                   # the layout picture: cells with their own fg AND bg
-                if len(text) <= avail:
-                    x = _put(screen, x, sep, _rgb(color))
-                    for ch, fg, bg in text:
-                        screen.cursor.x, screen.cursor.fg, screen.cursor.bg = x, _rgb(fg), _rgb(bg)
-                        screen.draw(ch)
-                        x += 1
-                    screen.cursor.bg = row_bg
-                continue
             if isinstance(text, _Place):                     # the folder line: laid out to the room that is really left —
-                # `avail` already has this piece's separator taken off; what is drawn AFTER it (the layout picture, pane
-                # chips, "N panes") keeps its cells unless that would squeeze the folder line out
+                # `avail` already has this piece's separator taken off; what is drawn AFTER it (pane chips, "N panes") keeps its cells unless that would squeeze the folder line out
                 place_room = kittymux_place.place_room(avail, [_piece_cells(p[0]) for p in lead[i + 1:]])
                 runs = kittymux_place.layout(text.facts, place_room, icon=_ICON_FOLDER, branch_icon=_ICON_BRANCH,
                                              hide_project=text.hide, hide_worktree=text.hide_wt, cells=_cells)
@@ -1618,8 +1527,7 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
                         x = _put(screen, x, run, _rgb(fg), bold)
                     screen.cursor.bold = False               # never leave bold on the cursor for what is drawn next (the divider)
                     if not extra_data.for_layout:
-                        _dump_row(tab.tab_id, legacy=False, pieces=[[r, k] for r, k in runs], emphasised=text.emphasised,
-                                  hue=text.hue, hidden=text.hide, hidden_wt=text.hide_wt, avail=avail, room=place_room)
+                        _dump_row(tab.tab_id, legacy=False, pieces=[[r, k] for r, k in runs], hidden=text.hide, hidden_wt=text.hide_wt, avail=avail, room=place_room)
                 continue
             if isinstance(text, list):                       # pane chips: coloured runs, drawn whole or not at all
                 if sum(_cells(t) for t, _c in text) <= avail:
@@ -1824,11 +1732,6 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
 # The scanner writes it (kittymux_scan → kittymux_tabsnap), for every kitty whether or not its bar is
 # drawing; the bar no longer does. A trailing timer armed by the old writer before a hot reload can
 # still fire into this module: it does nothing.
-
-
-def _tabs_flush(timer_id) -> None:
-    """Left for a timer armed before the reload. tabs.json is the scanner's now."""
-    return None
 
 
 # ── entry point ──────────────────────────────────────────────────────────────

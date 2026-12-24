@@ -16,8 +16,6 @@ import shlex
 # POSIX-ERE form for kitty's `detect_url_regex` (no \d / \w there) and the Python form for
 # open-actions.conf's `url` criterion; both describe the same text.
 DETECT_REGEX = r"[[:alnum:]_./~-]+\.[[:alnum:]]+:[0-9]+(:[0-9]+)?"
-OPEN_ACTIONS_URL = r"^[\w./~-]+\.\w+:\d+(:\d+)?$"
-
 _REF = re.compile(r"^(?P<path>[\w./~-]+\.\w+):(?P<line>\d{1,7})(?::(?P<col>\d{1,5}))?$")
 
 # editors by how they take a position

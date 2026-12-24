@@ -82,7 +82,7 @@ DETECT_URL_MIN = (0, 49, 2)          # detect_url_regex
 PANE_TITLE_MIN = (0, 49, 2)          # window_title_template with `{custom}` (window_title_bar.py's draw_window_title) — verified on 0.49.2
 # kitty's own default template with `{title}` swapped for `{custom or title}`: no hook file, a failing hook or the switch off leave `{custom}` empty,
 # and the pane title bar must then show the usual title — never a blank bar
-PANE_TITLE_TEMPLATE = '"{fmt.fg.red}{bell_symbol}{activity_symbol}{fmt.fg.window}{custom or title}"'
+PANE_TITLE_TEMPLATE = '"{custom or title}"'
 SHADER_MIN = (0, 49, 2)              # custom shaders learnt central_area / active_window_padding here (custom_shaders itself is 0.49.0)
 SHADERS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "shaders")   # by absolute path: kitty resolves a pipeline's shaders next to it
 PXBAR_PIPELINE = os.path.join(SHADERS, "kittymux-pxbar.pipeline")          # the sidebar's hover and the terminal's card
@@ -372,17 +372,6 @@ def _read_conf_state(cfg_dir: str | None = None) -> tuple[str | None, bool]:
         return None, True
 
 
-def _read_conf_bounded(cfg_dir: str | None = None) -> str | None:
-    """kitty.conf with its includes (see _read_conf_state); None when it is missing, unreadable or too big to read whole."""
-    return _read_conf_state(cfg_dir)[0]
-
-
-def configured_padding(cfg_dir: str | None = None) -> tuple[float, float, float, float]:
-    """Read the user's configured `window_padding_width` from kitty.conf (never raises)."""
-    text = _read_conf_bounded(cfg_dir)
-    return parse_padding(text) if text is not None else (0.0, 0.0, 0.0, 0.0)
-
-
 SINGLE_INHERITS = -0.1          # kitty: a single_window_padding_width side at or below this inherits window_padding_width
 
 
@@ -492,6 +481,7 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
         shaders.append(PXBAR_PIPELINE)
         lines.append("custom_shaders " + " ".join(shaders))
         lines.append(f"window_title_bar_min_windows {HEADER_MIN_WINDOWS[header_mode(sdir)]}")
+        lines.append("window_border_width 0")            # the outline is the shader's; a pane that needs you says so in its header
         lines.append("window_margin_width " + _pts(CARD_MARGIN_PT))
         lines.append("single_window_margin_width -1")
         if (existing_padding is not None and existing_single_padding is not None) or conf_complete:
@@ -871,7 +861,7 @@ def cleanup_stale(sdir: str) -> int:
         if prefix:
             kitty = int(name[len(prefix):])
             # only a record whose KITTY is gone: a live kitty's dead-owner record is swept by that kitty's scanner, which then redraws
-            if not _same(kitty, _cover_record(sdir, kitty, prefix)[2]):
+            if not _same(kitty, _attach_record(sdir, kitty, prefix)[2]):
                 try:
                     os.unlink(os.path.join(sdir, name))
                     removed += 1
@@ -892,18 +882,15 @@ def cleanup_stale(sdir: str) -> int:
     return removed
 
 
-# ── the pixel panel covers the bar ───────────────────────────────────────────
-# The pixel Agents panel lists every tab, so while it shows, the cell bar of the kitty it watches is hidden: the panel writes
-# bar-covered-<kitty pid> holding its own pid and reloads that kitty. A cover whose panel is gone is ignored (and swept), so a
-# crashed panel can never leave a kitty without its bar for longer than the next reload. Switch: `pxcover` (default on).
-COVER_PREFIX = "bar-covered-"
-# An attached bar client over this kitty's vertical bar: while its owner lives, the bar keeps its place and
-# its background but draws no tabs, so the client's pixels sit on kitty's own bar instead of beside a second copy of it. Same record as
-# a cover (owner pid, owner start, kitty start), so a dead or reused owner never counts.
+# ── a client that draws over the bar ─────────────────────────────────────────
+# While the attached bar client (process `owner`) lives, the vertical bar keeps its place and its background but draws no tabs, so
+# the client's pixels sit on kitty's own bar instead of beside a second copy of it. The record holds owner pid, owner start and kitty
+# start, so a dead or reused owner never counts.
 ATTACH_PREFIX = "bar-attached-"
+COVER_PREFIX = "bar-covered-"      # what the retired panel left behind: cleaned up with the dead ones, never written
 
 
-def _cover_path(sdir: str, pid: int, prefix: str = COVER_PREFIX) -> str:
+def _attach_path(sdir: str, pid: int, prefix: str = ATTACH_PREFIX) -> str:
     return os.path.join(sdir, f"{prefix}{int(pid)}")
 
 
@@ -938,35 +925,30 @@ def _same(pid: int, started: str) -> bool:
     return not started or not os.path.isdir("/proc") or _started(pid) == started
 
 
-def _cover_record(sdir: str, pid: int, prefix: str = COVER_PREFIX) -> tuple[int, str, str]:
-    """(owner pid, owner start, kitty start) of a cover; (0, '', '') for none or a bad file (bounded read: a cover is a few bytes)."""
+def _attach_record(sdir: str, pid: int, prefix: str = ATTACH_PREFIX) -> tuple[int, str, str]:
+    """(owner pid, owner start, kitty start); (0, '', '') for none or a bad file (bounded read: a record is a few bytes)."""
     try:
-        with open(_cover_path(sdir, pid, prefix), encoding="ascii", errors="replace") as f:
+        with open(_attach_path(sdir, pid, prefix), encoding="ascii", errors="replace") as f:
             raw = f.read(65)
     except OSError:
         return 0, "", ""
     parts = raw.split()
     if len(raw) > 64 or not parts or not all(p.isdigit() for p in parts):
         return 0, "", ""
-    owner = int(parts[0])
-    return owner, (parts[1] if len(parts) > 1 else ""), (parts[2] if len(parts) > 2 else "")
+    return int(parts[0]), (parts[1] if len(parts) > 1 else ""), (parts[2] if len(parts) > 2 else "")
 
 
-def _cover_owner(sdir: str, pid: int, prefix: str = COVER_PREFIX) -> int:
-    return _cover_record(sdir, pid, prefix)[0]
-
-
-def cover(sdir: str, kitty: int, owner: int, prefix: str = COVER_PREFIX) -> bool:
-    """Hide kitty `kitty`'s bar while process `owner` (the panel) lives. True when that changed anything."""
-    if _cover_owner(sdir, kitty, prefix) == owner:
+def attach(sdir: str, kitty: int, owner: int) -> bool:
+    """The client (process `owner`) now draws over kitty `kitty`'s vertical bar. True when that changed anything."""
+    if _attach_record(sdir, kitty)[0] == owner:
         return False
     os.makedirs(sdir, mode=0o700, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=sdir, prefix=".cover-", suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=sdir, prefix=".attach-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(" ".join(x for x in (str(int(owner)), _started(owner), _started(kitty)) if x))
         os.chmod(tmp, 0o600)
-        os.replace(tmp, _cover_path(sdir, kitty, prefix))
+        os.replace(tmp, _attach_path(sdir, kitty))
     except Exception:
         try:
             os.unlink(tmp)
@@ -976,56 +958,28 @@ def cover(sdir: str, kitty: int, owner: int, prefix: str = COVER_PREFIX) -> bool
     return True
 
 
-def uncover(sdir: str, kitty: int, owner: int, prefix: str = COVER_PREFIX) -> bool:
-    """Give the bar back, if `owner` is the one hiding it. True when a cover was removed (the kitty needs a reload)."""
-    if _cover_owner(sdir, kitty, prefix) != owner:
-        return False
+def _forget(sdir: str, kitty: int) -> bool:
     try:
-        os.unlink(_cover_path(sdir, kitty, prefix))
+        os.unlink(_attach_path(sdir, kitty))
         return True
     except OSError:
         return False
-
-
-def _live_cover(sdir: str, kitty: int, prefix: str = COVER_PREFIX) -> bool:
-    owner, owner_start, kitty_start = _cover_record(sdir, kitty, prefix)
-    return _same(owner, owner_start) and _same(kitty, kitty_start)
-
-
-def sweep_cover(sdir: str, kitty: int, prefix: str = COVER_PREFIX) -> bool:
-    """Drop a cover whose panel is gone (killed, crashed). True when one was dropped: that kitty must reload for its bar."""
-    if not os.path.exists(_cover_path(sdir, kitty, prefix)) or _live_cover(sdir, kitty, prefix):
-        return False
-    try:
-        os.unlink(_cover_path(sdir, kitty, prefix))
-        return True
-    except OSError:
-        return False
-
-
-def covered(sdir: str, kitty: int) -> bool:
-    """A live panel (the very process that wrote the cover) hides this very kitty's bar (not a later process with its pid)."""
-    return _live_cover(sdir, kitty)
-
-
-def attach(sdir: str, kitty: int, owner: int) -> bool:
-    """The client (process `owner`) now draws over kitty `kitty`'s vertical bar. True when that changed anything."""
-    return cover(sdir, kitty, owner, ATTACH_PREFIX)
 
 
 def detach(sdir: str, kitty: int, owner: int) -> bool:
-    """The client lets the bar draw itself again. True when a record was removed."""
-    return uncover(sdir, kitty, owner, ATTACH_PREFIX)
+    """The client lets the bar draw itself again, if `owner` is the one drawing. True when a record was removed."""
+    return _attach_record(sdir, kitty)[0] == owner and _forget(sdir, kitty)
 
 
 def attached(sdir: str, kitty: int) -> bool:
     """A live client (the very process that attached) draws over this very kitty's bar: the bar draws no tabs."""
-    return _live_cover(sdir, kitty, ATTACH_PREFIX)
+    owner, owner_start, kitty_start = _attach_record(sdir, kitty)
+    return _same(owner, owner_start) and _same(kitty, kitty_start)
 
 
 def sweep_attached(sdir: str, kitty: int) -> bool:
-    """Drop an attach record whose client is gone. True when one was dropped: that kitty's bar must redraw its tabs."""
-    return sweep_cover(sdir, kitty, ATTACH_PREFIX)
+    """Drop a record whose client is gone. True when one was dropped: that kitty's bar must redraw its tabs."""
+    return os.path.exists(_attach_path(sdir, kitty)) and not attached(sdir, kitty) and _forget(sdir, kitty)
 
 
 def theme_conf(sdir: str) -> str:

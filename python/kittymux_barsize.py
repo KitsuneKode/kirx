@@ -12,7 +12,6 @@
 
 import copy
 import os
-import subprocess
 import sys
 import time
 import types
@@ -358,20 +357,13 @@ def _reload_config(timer_id) -> None:
         _debug(traceback.format_exc())
 
 
-def _open_peek(tm, tab_id: int) -> None:
-    """Right-click on a tab: show its peek card (python/peek-kit.py) over the active window. kitty gives
-    its tab bar no hover events, so a click is the closest thing to a link-preview hover."""
+def _open_tab_menu(tm, tab_id: int) -> None:
+    """Right-click on a tab: the card with what you can do with it (python/modal-kit.py), over the active window."""
     try:
         from kitty.fast_data_types import get_boss
-        sock = getattr(get_boss(), "listening_on", "") or ""
-        kit = os.path.join(os.path.dirname(os.path.realpath(__file__)), "peek-kit.py")
         window = tm.active_tab.active_window if tm.active_tab is not None else None
-        if not (sock and window is not None and os.path.isfile(kit)):
-            _debug(f"peek unavailable: socket={sock!r} window={window!r} kitten={kit}")
-            return
-        subprocess.Popen(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{window.id}", kit, str(tab_id)],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+        if window is not None:
+            get_boss().run_kitten_with_metadata(os.path.join(os.path.dirname(os.path.realpath(__file__)), "modal-kit.py"), args=("tab", str(tab_id)), window=window)
     except Exception:
         import traceback
         _debug(traceback.format_exc())
@@ -525,7 +517,7 @@ def _handle(tm, x: float, y: float, button: int, action: int) -> bool:
         elif action == GLFW_RELEASE and _S.peek_down:
             tid, _S.peek_down = _S.peek_down, 0
             if tm.tab_bar.tab_id_at(int(x), int(y)) == tid:      # released on the same tab
-                _open_peek(tm, tid)
+                _open_tab_menu(tm, tid)
             return True
     if button == GLFW_MOUSE_BUTTON_LEFT and _S.drag is None and tm.tab_bar.is_vertical and _pxbar_click(tm, x, y, action):
         return True
@@ -773,15 +765,6 @@ def _tap_after(tm, x: float, y: float, button: int, action: int) -> None:
 
 
 # ── the native divider ────────────────────────────────────────────────────────
-# kitty draws and hit-tests window borders itself: every tab's border rectangles (kitty.borders.set_borders_rects) are drawn by its GPU border
-# renderer, and a rectangle with a non-zero border_type is a hit target — hovering it shows the resize cursor IN C, and pressing it calls
-# Boss.drag_resize_start, after which kitty routes the whole drag to Boss.drag_resize_update/_end and restores the cursor. We hand kitty two
-# more rectangles (the 700 and 950 hairlines, in the pane padding right next to the bar) and one invisible hit rectangle over them, and answer
-# the drag callbacks for it. Facts measured in kitty 0.49.2: the cursor over the TAB BAR is always a hand (chosen in C); border hit-testing
-# only runs in tabs with 2+ visible windows, so a single-pane tab keeps the bar-side grab zone; the colour field takes (rgb << 8) | window_bg.
-EDGE_FALLBACK = None
-
-
 def _theme():
     """The theme palette (cached per colour set) for the native hairlines. Never raises."""
     try:

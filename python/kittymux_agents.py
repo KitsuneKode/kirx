@@ -315,16 +315,6 @@ def load_panes(panes_path: str) -> dict:
     return merge_scan(_read(panes_path), _read(scan_path) if scan_path else {})
 
 
-# Shape + colour: state must be readable without colour vision, and calm — no orbs.
-#   working  a quarter-turning circle ◐◓◑◒ that steps every 3 s (calm: never a continuous spin)
-#   waiting  a bold "!"   (the only one that asks for you)
-#   limited  a bold "⊘"   (usage limit / quota exhausted — nothing will happen until you act)
-#   error    a "✕"        (the agent reported a failure; the message stays; not a completion)
-#   done     a dim "✓"    (finished while you were away; clears when you look)
-#   unread   a faint "•"  (output arrived in a tab that has no agent)
-# A circle filling a quarter at a time: it reads as work turning over. The braille dots
-# it replaced (⠋⠙⠹…) sat tiny and grey at the row's end and read as a "⋮" menu button.
-SPINNER = "◐◓◑◒"
 # status icons agents put in front of their window title (spinners, bullets, Droid's ⛬) — most fonts
 # have no glyph for them (a box in the bar), and the bar draws its own state mark and agent logo
 _TITLE_PREFIX = re.compile(r"^[\s⠁-⣿✳✻✽✦•●◐◓◑◒∙·⛬.-]+")
@@ -372,21 +362,14 @@ def product_label(agent: str) -> str:
 _STYLED = {"opencode": "OpenCode", "kiro-cli": "Kiro CLI", "kiro": "Kiro"}      # products whose own spelling is not a plain capital
 
 
-# The short word each state is called wherever there is room for a word (the pixel panel, a pane header's pill).
+# The short word each state is called wherever there is room for a word (the plain sidebar's second line).
 STATE_WORDS = {"working": "Working", "waiting": "Needs you", "done": "Finished", "error": "Error", "limited": "Limited",
                "idle": "Idle"}
-STATE_GLYPH = {"working": SPINNER[0], "waiting": "!", "limited": "⊘", "error": "✕", "done": "✓", "unread": "•"}
-# Calm: the working glyph STEPS once every 3 s (the same beat as the panel's ring), it never spins. A 10 fps spinner redrew the
-# whole bar ten times a second while any agent worked (about 70% of a core under software GL, measured by tests/shot_premium.sh).
-SPINNER_FPS = 1 / 3.0
+# The same four marks the drawn sidebar uses, for wherever only text can be drawn. They stand still: nothing in the bar moves by itself.
+STATE_GLYPH = {"waiting": "●", "limited": "●", "error": "✕", "working": "⋯", "done": "•", "unread": "•"}
 
 
-def state_glyph(state: str, now: float | None = None, animate: bool = True) -> str:
-    """Glyph for a state; `working` animates with the clock (pass `now` in tests). `animate=False` (the `motion` switch off) is one still frame."""
-    if state == "working" and animate:
-        import time as _t
-        t = _t.monotonic() if now is None else now
-        return SPINNER[int(t * SPINNER_FPS) % len(SPINNER)]
+def state_glyph(state: str) -> str:
     return STATE_GLYPH.get(state, "")
 
 
@@ -492,87 +475,4 @@ def tool_in(cmdlines: Iterable[Iterable[str]]) -> str | None:
     return best
 
 
-_SHELLS = frozenset({"zsh", "bash", "sh", "fish", "dash", "nu", "ksh", "tcsh", "xonsh", "elvish"})
-# options of a wrapper that take the next word as their value: `sudo -u root htop` runs htop, not "root"
-_WRAPPER_VALUE_OPTS = {"sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U", "-T"}, "doas": {"-u", "-C"},
-                       "env": {"-u", "-C", "-S", "--unset", "--chdir"}, "time": {"-f", "-o", "--format", "--output"}}
 _LAUNCHERS = _WRAPPERS | {"trmw"}               # programs whose own `--` separates them from the program they start
-# a word fit to be drawn in a pane label: short and plain; never code, an assignment, a path with spaces or a credential-shaped token
-_SAFE_WORD = re.compile(r"[A-Za-z][A-Za-z0-9._+:-]{0,23}")
-_KEYLIKE = re.compile(r"(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{12,}")
-
-
-def _program_words(cmdline) -> list[str]:
-    """argv of the program a pane runs: without the relay (`mux-pty --`), a launcher's `--`, and env/sudo-style wrappers with their options."""
-    argv, _shift = command_argv(cmdline or [])
-    while argv:
-        head = os.path.basename(argv[0]).lower()
-        if head not in _LAUNCHERS:
-            break
-        rest = argv[1:]
-        if "--" in rest and head not in _WRAPPERS:
-            argv = rest[rest.index("--") + 1:]
-            continue
-        takes = _WRAPPER_VALUE_OPTS.get(head, set())
-        i = 0
-        while i < len(rest):
-            tok = rest[i]
-            if tok == "--":
-                i += 1
-                break
-            if tok.startswith("-"):
-                i += 2 if tok in takes else 1
-            elif head == "env" and "=" in tok:
-                i += 1
-            else:
-                break
-        argv = rest[i:]
-    return argv
-
-
-def _safe_word(word: str) -> str:
-    """`word` when it is fit to show in a label, else '' (kittymux_journal's redaction has the last word on credential shapes)."""
-    if not word or not _SAFE_WORD.fullmatch(word) or _KEYLIKE.search(word):
-        return ""
-    try:
-        import kittymux_journal
-        if kittymux_journal.redact_argv([word])[0] != word:
-            return ""
-    except Exception:
-        return ""
-    return word
-
-
-def running_label(window: dict) -> str:
-    """What runs in a pane, in a word or two: an agent's product name ("Codex"), else the foreground program and its first
-    non-flag argument when that word is plain ("pnpm dev", "nvim README.md"), else the shell ("zsh"). '' when kitty reports no
-    process. Never an inline script, an assignment or anything credential-shaped: the label is drawn in the panel."""
-    procs = (window or {}).get("foreground_processes") or []
-    for proc in procs:
-        name = agent_in(proc.get("cmdline") or [], window.get("user_vars"))
-        if name:
-            return product_label(name)
-    shell = ""
-    for proc in reversed(procs):
-        argv = _program_words(proc.get("cmdline"))
-        if not argv:
-            continue
-        prog = _safe_word(os.path.basename(argv[0]).lstrip("-"))
-        if not prog:
-            continue
-        if prog.lower() in _SHELLS:
-            shell = shell or prog
-            continue
-        word = ""
-        for arg in argv[1:]:
-            if arg == "--":
-                break
-            if arg.startswith("-"):
-                if arg in ("-c", "-e", "--eval", "--command"):
-                    break                                    # what follows is code: show the program alone
-                continue
-            word = os.path.basename(arg.rstrip("/")) if "/" in arg else arg
-            break
-        word = _safe_word(word)
-        return f"{prog} {word}".strip()
-    return shell

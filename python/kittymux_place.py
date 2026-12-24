@@ -10,7 +10,6 @@ import os
 import re
 from typing import Callable, NamedTuple
 
-ROLES = ("icon", "project", "worktree", "inner", "where", "branch")
 _SEP = "  "
 
 
@@ -67,16 +66,6 @@ def redundant(title: str, f: Facts) -> bool:
     """True when the tab's title already says the project (a shell tab titled by its folder)."""
     t = " ".join(title.lower().split())
     return bool(t) and t in {f.project.lower(), f"{f.project}:{f.worktree}".lower()}
-
-
-def colliding(titles: dict[int, str]) -> frozenset[int]:
-    """Tab ids whose title is shared with another tab (case and spacing ignored)."""
-    seen: dict[str, list[int]] = {}
-    for tab_id, title in titles.items():
-        key = " ".join(title.lower().split())
-        if key:
-            seen.setdefault(key, []).append(tab_id)
-    return frozenset(i for ids in seen.values() if len(ids) > 1 for i in ids)
 
 
 def mid_ellipsis(text: str, width: int, cells: Callable[[str], int] = len) -> str:
@@ -190,16 +179,12 @@ def layout(f: Facts, width: int, *, icon: str = "", branch_icon: str = "", hide_
     return [(mid_ellipsis(f.project, width, cells), "project")]
 
 
-def style(pal, active: bool, hue: int | None, emphasised: bool) -> dict[str, tuple[int, bool]]:
-    """role → (colour, bold). The project name is the ONE bright element of the row: it takes the project hue
-    (or the text colour when hue is off) on the active tab and on a tab that looks like another one; elsewhere
-    it stays muted. Everything else steps down."""
+def style(pal, active: bool) -> dict[str, tuple[int, bool]]:
+    """role → (colour, bold). The project's name is the row's text on the active tab and muted elsewhere; the rest steps down."""
     muted = pal.muted if active else pal.faint
-    loud = active or emphasised
-    name = (hue if hue is not None else pal.text) if loud else pal.muted
     return {
-        "icon": (hue if hue is not None else muted, False),
-        "project": (name, loud),
+        "icon": (muted, False),
+        "project": (pal.text if active else pal.muted, active),
         "worktree": (muted, False),
         "inner": (pal.faint, False),
         "where": (pal.faint, False),

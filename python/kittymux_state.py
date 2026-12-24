@@ -217,12 +217,6 @@ def request_card(text: str) -> tuple:
     return [row[indent:] for row in rows], loss
 
 
-def request_summary(text: str) -> str:
-    """The request as one line, for a popup or a list that has one line per event (never an answer surface): request_card's rows
-    joined by a space. '' when no prompt is on screen."""
-    return " ".join(" ".join(row.split()) for row in request_card(text)[0] if row.strip())
-
-
 def request_text(text: str) -> str:
     """The whole request a waiting prompt makes, exactly as drawn: from the dialog's top (the rule or box edge above the first prompt
     line, else the screen's top) to the screen's bottom, so the tool, the command or path, the question and the options are all in it.
@@ -501,12 +495,3 @@ def resolve(entry: dict, agent: str | None, marker: str, now: float, focused: bo
     if entry.get("hook_turn"):
         return _why(entry, "idle", "quiet, but a hook announced the turn: only its Stop hook can finish it")
     return _why(entry, "idle", "you are looking at it" if focused else "quiet: nothing on screen and no fresh hook")
-
-
-def rollup(states) -> str:
-    """The most important state among several panes/tabs (t3code's project roll-up)."""
-    best = ""
-    for s in states:
-        if PRIORITY.get(s, 0) > PRIORITY.get(best, 0):
-            best = s
-    return best

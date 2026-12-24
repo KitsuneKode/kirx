@@ -5,13 +5,10 @@ Pure helpers + protocol clients (no kitty imports); unit-tested in tests/test_re
 from __future__ import annotations
 
 import base64
-import json
 import os
 import re
-import socket
 import struct
 import time
-import urllib.parse
 import uuid
 from dataclasses import dataclass
 
@@ -21,9 +18,6 @@ import kittymux_rexattach as RA
 UPLOAD_PROTOCOL = "rex.data.bytes.v1"
 UPLOAD_CHUNK = 65536
 _HOST_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"})
-
-
 @dataclass(frozen=True)
 class ForwardSpec:
     flavor: str        # "dial" (local -> remote) | "listen" (remote -> local)
@@ -83,21 +77,6 @@ def parse_forward_spec(spec: str) -> ForwardSpec | None:
     if p1 is None or p2 is None or not _HOST_RE.match(bind) or not _HOST_RE.match(thost):
         return None
     return ForwardSpec(flavor=flavor, local_host=bind, local_port=p1, remote_host=thost, remote_port=p2)
-
-
-def detect_local_port_url(url: str) -> int | None:
-    """If `url` points at localhost/127.0.0.1 with an explicit TCP port (e.g. a dev server link in a remote terminal), return that port."""
-    try:
-        parsed = urllib.parse.urlparse((url or "").strip())
-    except ValueError:
-        return None
-    if parsed.scheme not in ("http", "https", "ws", "wss"):
-        return None
-    host = (parsed.hostname or "").lower()
-    if host not in _LOCAL_HOSTS:
-        return None
-    port = parsed.port
-    return port if isinstance(port, int) and 1 <= port <= 65535 else None
 
 
 def forwards_from_tunnel_info(session_id: str, block_id: str, info: dict, *, host: str = "local") -> Forward | None:

@@ -65,11 +65,6 @@ def looks_like_reply(text: str) -> bool:
     return len(t) > 60 and bool(_SENTENCE_END.search(t)) and t.count(" ") >= 9       # two sentences of prose is a message, not a name
 
 
-def first_sentence(text: str) -> str:
-    m = _SENTENCE_END.search(text)
-    return text[:m.start() + 1].rstrip(_TRAIL) if m else text
-
-
 _SUFFIX_SEP = re.compile(r"\s+[|\u2014\u2013\u00b7:\-]\s+")
 
 

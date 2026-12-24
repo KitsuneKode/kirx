@@ -2,15 +2,14 @@
 # mux-agents.sh — jump to any agent pane across every kitty instance,
 # OS window and session.
 #
-# fzf list of panes whose foreground process tree contains an agent CLI,
-# with live attention state from python/pane-state.py (panes-<pid>.json)
-# and a live preview of the pane's last lines.
+# Panes whose foreground process tree contains an agent CLI, with live
+# attention state from python/pane-state.py (panes-<pid>.json).
 #
 # Row:  <status> <glyph> <agent>  <title>  <cwd>  <where>  [message]
-# Status: ◆ waiting on you   ✓ done   ◐ working   ○ idle   ▸ focused
+# Status: ● needs you   • done   ⋯ working   ○ idle   ▸ focused
 # (explicit status from agent hooks via bin/mux-status; falls back to title activity)
 #
-#   mux-agents.sh              fzf picker (jump)
+#   mux-agents.sh              the activity page (jump, answer)
 #   mux-agents.sh --list       print rows (used by mux-send.sh)
 #   mux-agents.sh --next-waiting   jump to the next agent waiting on you (round-robin)
 
@@ -18,7 +17,6 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../lib/mux.sh"
-source "$SCRIPT_DIR/fzf-style.sh"
 
 STATE_DIR="${KITTYMUX_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/kittymux}"
 SOURCE_OS_WIN_ID="$(source_os_window_id 2>/dev/null || true)"
@@ -40,7 +38,6 @@ SRC_OS = int(sys.argv[2] or 0)
 SOCK = sys.argv[3]
 sys.path.insert(0, sys.argv[4])
 import kittymux_agents as KA
-SYM = {"limited": "⊘", "waiting": "◆", "working": "◐", "done": "✓", "idle": "○"}
 RANK = {"limited": 0, "waiting": 0, "done": 1, "working": 2, "idle": 3}
 
 # hook status + the scanner'"'"'s verdicts (scan-<pid>.json), merged — the same view the tab bar has
@@ -103,7 +100,7 @@ for ow in data:
             status_word = KA.resolve_status(entry, True, now)
             msg = KA.resolve_msg(entry, status_word)
             ts = float(entry.get("ts_status") or entry.get("ts_title") or 0)
-            status, rank = SYM.get(status_word, "○"), RANK.get(status_word, 3)
+            status, rank = KA.state_glyph(status_word) or "○", RANK.get(status_word, 3)
             if ow.get("is_focused") and t.get("is_active") and w.get("is_focused"):
                 status = "▸"
 
@@ -129,6 +126,8 @@ for ow in data:
 ' "$STATE_DIR/panes-$pid.json" "$SOURCE_OS_WIN_ID" "$sock" "$SCRIPT_DIR/../python" || true
     done
 }
+
+[[ "${1:-}" == "--list" || "${1:-}" == "--next-waiting" ]] || exec "$SCRIPT_DIR/kittymux" modal activity
 
 list="$(list_agents)"
 [[ -n "$list" ]] || { notify_kitty "No agent panes running"; exit 0; }
@@ -213,23 +212,3 @@ if [[ "${1:-}" == "--next-waiting" ]]; then
     jump_to "$wid" "$osid" "$sess" "$os_sess" "$sock"
     exit 0
 fi
-
-selected="$(
-    printf '%s\n' "$sorted" \
-    | fzf \
-        "${FZF_KITTY_BASE[@]}" \
-        --prompt="  agents › " \
-        --delimiter=$'\t' \
-        --with-nth=1 \
-        --header=$'▸ focused  ◆ waiting  ✓ done  ◐ working  ○ idle' \
-        --header-first \
-        --footer=$'enter: jump   esc: cancel' \
-        --preview="kitty @ --to unix:{8} get-text -m id:{2} 2>/dev/null | tail -n 24" \
-        --preview-window=right:55%:wrap:border-left \
-        --preview-label=' pane ' \
-        --preview-label-pos=2 \
-        --no-sort
-)" || exit 0
-
-parse_agent_row "$selected" || exit 0
-jump_to "$wid" "$osid" "$sess" "$os_sess" "$sock"

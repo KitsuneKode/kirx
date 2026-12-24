@@ -20,7 +20,6 @@ import hashlib
 import json
 import os
 import re
-import time
 
 KINDS = ("permission", "question", "limit", "done", "error", "info")
 SEVERITY = {"permission": "needs-you", "question": "needs-you", "limit": "warn", "error": "warn", "done": "info", "info": "info"}
@@ -258,15 +257,6 @@ def matching_unread(state_dir: str, ev: dict) -> dict | None:
         if merge_key(old) == key and old.get("status") == "unread" and abs(ev.get("t", 0) - old.get("t", 0)) <= MERGE_WINDOW_S:
             return old
     return None
-
-
-def is_duplicate(existing: list[dict], ev: dict) -> bool:
-    """Would adding `ev` merge into a still-unread event? (The caller then skips the popup: it was already shown.)"""
-    key = merge_key(ev)
-    for old in reversed(existing):
-        if merge_key(old) == key and old.get("status") == "unread" and abs(ev.get("t", 0) - old.get("t", 0)) <= MERGE_WINDOW_S:
-            return True
-    return False
 
 
 def _retained(events: list[dict], limit: int, keep_id: str | None = None) -> list[dict]:

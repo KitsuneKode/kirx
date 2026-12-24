@@ -5,7 +5,6 @@ A command bound to a key has no terminal: its stderr goes nowhere, so a failure 
 from __future__ import annotations
 
 import os
-import subprocess
 import time
 
 SETUP_HINT = "set allow_remote_control socket-only and listen_on unix:${XDG_RUNTIME_DIR}/mykitty in kitty.conf, then restart kitty"
@@ -20,15 +19,6 @@ def _clean(text, limit: int) -> str:
 def no_socket_message(cmd: str, dirs: list[str]) -> str:
     where = ", ".join(_clean(d, 80) for d in dirs) or "nowhere (no socket directory exists)"
     return f"kirx {_clean(cmd, 24)}: no kitty remote-control socket found (looked in {where}). {SETUP_HINT}; `kirx doctor` checks it."
-
-
-def describe_failure(rc: int, err: str, exc: BaseException | None) -> str:
-    if isinstance(exc, subprocess.TimeoutExpired):
-        return "timed out"
-    if isinstance(exc, FileNotFoundError):
-        return "kitty is not on PATH"
-    first = _clean((err or "").strip().splitlines()[0] if (err or "").strip() else "", 160)
-    return f"kitty @ exited {rc}" + (f": {first}" if first else "")
 
 
 def log_failure(state_dir: str, cmd: str, text: str, now: float | None = None) -> None:

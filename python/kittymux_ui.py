@@ -16,7 +16,6 @@ from __future__ import annotations
 import functools
 from typing import Callable, NamedTuple
 
-import kittymux_deck
 import kittymux_place
 import kittymux_theme as T
 
@@ -84,6 +83,22 @@ def _num(v) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf") else None
 
 
+def fit(text: str, width: int, cells: Callable[[str], int] = len) -> str:
+    """`text` cut to `width` cells with a trailing … (cells: the renderer's width function)."""
+    if width <= 0:
+        return ""
+    if cells(text) <= width:
+        return text
+    out, used = "", 0
+    for ch in text:
+        w = cells(ch)
+        if used + w > width - 1:
+            break
+        out += ch
+        used += w
+    return out + "…"
+
+
 class Kit:
     """The components, bound to one palette and one width function (`cells`: the renderer's wcswidth)."""
 
@@ -132,7 +147,7 @@ class Kit:
                 out.append(s)
                 used += w
             else:
-                out.append(s._replace(text=kittymux_deck.fit(s.text, room, self.cells)))
+                out.append(s._replace(text=fit(s.text, room, self.cells)))
                 used = width
                 break
         if used < width:
@@ -331,7 +346,7 @@ class Kit:
         if room < 1:
             return self.fit_line([S(lab, self.ink(p.muted, on), on)], width, on)
         if self.cells(val) > room:
-            val = kittymux_deck.fit(val, room, self.cells)
+            val = fit(val, room, self.cells)
         gap = width - lw - self.cells(val)
         color = self.ink(self.tone(tone) if tone else p.text, on)
         return [S(lab, self.ink(p.muted, on), on), S(" " * gap, None, on), S(val, color, on, bold=value_bold)]

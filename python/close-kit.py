@@ -7,7 +7,6 @@
 # kitty's own `close_window` / `close_tab` do when nothing is busy. The rules are in kittymux_closeguard (pure, unit-tested).
 import os
 import sys
-import time
 
 from kittens.tui.handler import result_handler
 

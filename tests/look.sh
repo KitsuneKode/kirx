@@ -140,9 +140,11 @@ else:
 PY
 python3 "$T/set.py" "$TREE" "$STATE" 0 preset || fail "preset"
 
-for n in $(seq 420 449); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
-Xvfb "$DISP" -screen 0 1240x800x24 >/dev/null 2>&1 & XPID=$!
-for _ in $(seq 40); do [ -S "/tmp/.X11-unix/X${DISP#:}" ] && break; sleep 0.1; done
+# the server picks a free display itself, so several of these can run side by side
+Xvfb -displayfd 3 -screen 0 1240x800x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep 0.1; done
+[ -s "$T/display" ] || fail "no display"
+DISP=:$(cat "$T/display")
 [ -n "${KMX_DPI:-}" ] && DISPLAY=$DISP xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi:	$KMX_DPI" 2>/dev/null
 boot() {
 session "$1" > "$T/session"
@@ -193,6 +195,7 @@ for s in $SCENES; do
     rail) cols rail; snap "$s" ;;
     palette-typed) cols 30; page "$s" palette "pane" ;;
     request) cols 30; page "$s" activity "" Tab ;;
+    eight-cells) cols 30; : > "$STATE/pxbar-off"; K load-config; sleep 1; snap "$s"; rm "$STATE/pxbar-off"; K load-config; sleep 1 ;;
     *-cells) cols 30; : > "$STATE/pxbar-off"; page "$s" "${s%-cells}"; rm "$STATE/pxbar-off" ;;
     *) cols 30; page "$s" "$s" ;;
   esac

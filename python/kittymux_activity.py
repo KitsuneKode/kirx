@@ -6,13 +6,13 @@ finished run is still unseen; one whose pane is gone still has its row. Every it
 `kirx act` validates again) and marks its event read. Text from tabs is untrusted: kittymux_palette._item cleans it."""
 from __future__ import annotations
 
+import kittymux_agents
 import kittymux_answer
 import kittymux_palette as P
 
 GROUPS = (("Needs you", ("waiting", "limited", "error")), ("Working", ("working",)), ("Finished", ("done",)), ("Idle", ("idle", "")))
 STATES = {s for _g, states in GROUPS for s in states}
 TONE = {"waiting": "warm", "limited": "warm", "error": "hot", "working": "work", "done": "calm"}
-GLYPH = {"waiting": "◆", "limited": "⊘", "error": "✕", "working": "◐", "done": "✓", "idle": "·", "": "·"}
 
 
 def _age(seconds: float) -> str:
@@ -25,7 +25,7 @@ def _num(v) -> bool:
 
 
 def _item(rank: int, state: str, title: str, detail: str, agent: str, since, now: float, action: dict, ev) -> tuple:
-    it = P._item(GROUPS[rank][0], title, detail, (GLYPH[state], TONE.get(state, "muted")), agent, _age(now - since) if since else "", action)
+    it = P._item(GROUPS[rank][0], title, detail, (kittymux_agents.state_glyph(state) or "·", TONE.get(state, "muted")), agent, _age(now - since) if since else "", action)
     if ev is not None:
         it["event"] = ev
         if rank == 0:

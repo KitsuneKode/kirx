@@ -1,6 +1,6 @@
 # Opens the card (palette-kit.py) on one page, over the largest pane of this tab, remembering the pane you were in. The same key again closes it;
 # another page's key replaces it. A no-UI kitten: it runs inside kitty.
-#   kitten modal-kit.py [palette|activity|usage|settings|keys|themes|goto|forwards] [--rex-detail HOST ID]
+#   kitten modal-kit.py [palette|activity|usage|settings|keys|themes|goto|forwards|tab ID] [--rex-detail HOST ID]
 import json
 import os
 import subprocess
@@ -38,6 +38,8 @@ def handle_result(args, answer, target_window_id, boss):
     args = [str(a) for a in args or []]
     kind = next((a for a in reversed(args) if a in M.PAGES), "palette")
     extra = ("--page", kind)
+    if "tab" in args[:-1] and args[-1].isdigit():             # a right-click on that tab in the sidebar
+        kind, extra = "tab", ("--page", "tab", "--tab", args[-1])
     if "--rex-detail" in args:
         from kittymux_palette import validate_action
         host, sid = (args[args.index("--rex-detail") + 1:] + ["", ""])[:2]

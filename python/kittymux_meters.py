@@ -58,12 +58,6 @@ def parse_wait(text) -> float | None:
     return float(d * 86400 + h * 3600 + mm * 60)
 
 
-def parse_ago(text) -> float | None:
-    """'7d ago' / '3h ago' / '12m ago' → seconds."""
-    m = re.search(r"(\d+)\s*([dhm])\s*ago", text) if isinstance(text, str) else None
-    return float(int(m.group(1)) * {"d": 86400, "h": 3600, "m": 60}[m.group(2)]) if m else None
-
-
 def _tokens(num_text: str, unit: str) -> float | None:
     try:
         return float(num_text) * _UNITS[unit.lower()]
@@ -231,16 +225,6 @@ def summary(provider) -> dict:
     else:
         tone = "calm" if status == "ok" else "muted"
     return {"name": name, "status": status, "worst": worst, "tone": tone, "plan": plan_of(provider)}
-
-
-def worst_provider(providers) -> dict | None:
-    """The summary of the provider closest to a wall (the strip's headline), None when nothing has a share."""
-    best = None
-    for p in providers if isinstance(providers, list) else []:
-        s = summary(p)
-        if s["worst"] is not None and (best is None or s["worst"] > best["worst"]):
-            best = s
-    return best
 
 
 PROVIDER_OF = {"claude": "claude", "codex": "codex", "cursor-agent": "cursor", "cursor": "cursor", "devin": "devin"}   # agent CLI name -> usage provider

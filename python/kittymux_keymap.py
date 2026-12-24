@@ -101,13 +101,6 @@ def _parse(lines: list[str], kitty_mod: str) -> list[tuple[str, str, str, str]]:
     return list(rows.values())
 
 
-def parse_user_maps(text: str, kitty_mod: str = "ctrl+shift") -> list[tuple[str, str]]:
-    """(key, description) for every `map` / `mouse_map` line of a kitty config text. The description is the `# key — description` comment that
-    names the key, else the plain comment line right above it, else what it runs. A `kitty_mod …` line in the text overrides `kitty_mod`."""
-    lines = text.splitlines()
-    return [(k, d) for k, d, _a, cond in _parse(lines, _kitty_mod(lines, kitty_mod)) if not cond]
-
-
 def _segments(cfg_dir: str, conf: str | None) -> list[tuple[str, list[str]]]:
     """[(file name, its own lines)] in kitty's reading order: kitty.conf and everything it includes, minus the files kittymux wrote.
     Missing files and include cycles are skipped."""

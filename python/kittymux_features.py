@@ -5,14 +5,12 @@
 # a default-OFF one is turned on by `<name>-on` (the same convention as `notify-off`).
 # If both files exist the `-off` one wins.
 
-import os
-
 import kittymux_switches as SW
 
-# The twelve switches `kittymux features` has always listed, in their old order: presets and the CLI list are about these. The full catalog (notifications, safety
+# The switches `kittymux features` has always listed, in their old order: presets and the CLI list are about these. The full catalog (notifications, safety
 # and recovery, opt-in) lives in kittymux_switches and is reachable through the same functions below.
-FEATURES = ("folder", "hue", "collide", "panetitle", "motion", "titles", "sudo", "loginprompt", "pkgprompt", "socketlink")
-DEFAULTS = {name: SW.get(name).default for name in FEATURES}      # panetitle only shows when pane title bars are on; motion off = a still glyph where a spinner turned
+FEATURES = ("folder", "panetitle", "titles", "sudo", "loginprompt", "pkgprompt", "socketlink")
+DEFAULTS = {name: SW.get(name).default for name in FEATURES}      # panetitle only shows when pane title bars are on
 PRESETS = {"default": frozenset(name for name, on in DEFAULTS.items() if on)}
 PLANNED = frozenset(s.id for s in SW.CATALOG if s.status == SW.PLANNED)     # settings that are saved but nothing reads yet: the CLI says so
 
@@ -27,7 +25,7 @@ def live() -> frozenset:
 
 
 def source(name: str, sdir: str | None = None, env=None) -> tuple[bool, str]:
-    """(on, where) — where is 'env', 'flag' or 'default'. Any switch in the catalog, not only the twelve."""
+    """(on, where) — where is 'env', 'flag' or 'default'. Any switch in the catalog."""
     return SW.source(name, sdir, env)
 
 

@@ -127,10 +127,6 @@ def set_muted(state_dir: str, kitty_pid: int, window_id, on: bool) -> bool:
     return True
 
 
-def is_muted(state_dir: str, kitty_pid: int, window_id) -> bool:
-    return str(window_id) in load_mutes(state_dir, kitty_pid)
-
-
 def prune_mutes(state_dir: str, kitty_pid: int, live) -> None:
     """Forget the mutes of windows that are gone (a new window may reuse nothing, but the file should not grow)."""
     ids = load_mutes(state_dir, kitty_pid)

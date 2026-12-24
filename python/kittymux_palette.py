@@ -163,7 +163,7 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
         for session in host.sessions:
             number += 1
             tone = {"waiting": "warm", "error": "hot", "working": "calm", "done": "calm"}.get(session.state, "muted")
-            glyph = kittymux_agents.state_glyph(session.state, animate=False) if session.state else "○"
+            glyph = kittymux_agents.state_glyph(session.state) if session.state else "○"
             item = _item("Sessions", session.label, session.counts, (glyph, tone),
                          right=str(number) if number <= 9 else "",
                          action={"op": "rex-session", "host": host.id, "id": session.id})

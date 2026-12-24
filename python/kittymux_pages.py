@@ -34,6 +34,7 @@ PAGES = {
     "themes": Page("Themes", "Search", "Tab dark, light · Enter uses it"),
     "goto": Page("Go to folder", "Search", "→ opens · ← goes up · Enter goes there"),
     "forwards": Page("Port forwards", "Search", "Enter closes it", "No port is forwarded."),
+    "tab": Page("", "Search", "", "This tab is gone."),
     "session": Page("Rex session", "Search", "Enter opens it"),
 }
 ALIAS = {"inbox": "activity"}      # what waits for you is one page
@@ -126,3 +127,12 @@ def settings(sdir: str | None = None, env=None, asking: str = "") -> list:
 def keys(sections) -> list:
     """`sections`: [(heading, [(chord, what it does)])] (kittymux_keysheet)."""
     return [P._item(P._text(head, 40), desc[:1].upper() + desc[1:], "", right=chord) for head, rows in sections for chord, desc in rows]
+
+
+def tab(got: dict) -> list:
+    """What you can do with one tab: `{id, title, muted}`."""
+    if not got:
+        return []
+    act = lambda title, do: P._item(got["title"], title, "", action={"op": "tab", "do": do, "tab": got["id"]})          # noqa: E731
+    return [P._item(got["title"], "Go to it", "", action={"op": "focus-tab", "tab": got["id"]}), act("Rename", "rename"), act("Split right", "split"),
+            act("Unmute" if got["muted"] else "Mute", "mute"), act("Close", "close")]

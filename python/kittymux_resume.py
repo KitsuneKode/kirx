@@ -335,32 +335,6 @@ def _command_start(tokens: list[str]) -> int:
     return len(tokens)
 
 
-def rewrite_with_plan(text: str, plan: list[dict]) -> tuple[str, list[str]]:
-    """Return (new text, report lines). Only `launch` lines of agent windows that have a resume command change (their command part); every line
-    loses the restored hook-state variables. The line is matched to its window by the id kitty serialised into it AND the agent name, so a stale file
-    can never rewrite the wrong window."""
-    by_id = {e["id"]: e for e in plan if e.get("resume")}
-    out, report = [], []
-    for line in text.splitlines():
-        if not line.startswith("launch"):
-            out.append(line)
-            continue
-        try:
-            tokens = shlex.split(line)
-        except ValueError:
-            out.append(line)
-            continue
-        tokens = [t for t in tokens if not any(t.startswith(f"--var={v}=") for v in STALE_VARS)]
-        wid = _window_id(tokens)
-        entry = by_id.get(wid)
-        start = _command_start(tokens)
-        if entry is not None and start < len(tokens) and os.path.basename(tokens[start]) == os.path.basename(entry["argv"][0]):          # same program as saved
-            tokens = tokens[:start] + entry["resume"]
-            report.append("window %s: %s → %s" % (wid, entry["agent"], shlex.join(entry["resume"])))
-        out.append(shlex.join(tokens))
-    return "\n".join(out) + ("\n" if text.endswith("\n") else ""), report
-
-
 def _vars(tokens: list[str]) -> dict:
     """`--var=kittymux_<name>=<value>` options of a launch line → {name: value} (empty values dropped)."""
     out = {}

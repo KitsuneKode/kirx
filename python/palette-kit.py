@@ -122,42 +122,19 @@ def read_activity() -> tuple:
 
 
 def read_usage() -> dict:
-    return kittymux_files.read_json(os.path.join(_STATE_DIR, "agent-usage.json"), {})
+    import kittymux_usagebridge
+    return kittymux_usagebridge.shared(_STATE_DIR, kittymux_files.read_json(os.path.join(_STATE_DIR, "agent-usage.json"), {}))
 
 
-def read_themes() -> tuple:
-    import kittymux_themes
-    return kittymux_themes.discover(), kittymux_themes.current_name(_STATE_DIR)
-
-
-def read_keys() -> list:
-    import kittymux_keysheet
-    return kittymux_keysheet.sections_for(_CONFIG_DIR, kittymux_keysheet.load_yours(_CONFIG_DIR))
-
-
-def read_goto() -> tuple:
-    origin, cwd, recent = _origin(), os.getcwd(), []
-    for ow in _json(_rc("ls"), list):
-        for win in (w for t in ow.get("tabs", []) for w in t.get("windows", [])):
-            path = win.get("cwd")
-            if isinstance(path, str) and path.startswith("/"):
-                if win.get("id") == origin:
-                    cwd = path
-                elif path not in recent:
-                    recent.append(path)
-    return G.list_local(cwd), recent[:8]
-
-
-def read_forwards() -> tuple:
-    import kittymux_remote
-    import kittymux_rexattach
-    client = R.Client.discover()
-    if client is None:
-        return [], "No Rex server is running"
-    try:
-        return kittymux_remote.discover_forwards(kittymux_rexattach.Endpoint.parse(client.endpoint), host="local"), ""
-    except Exception as err:
-        return [], str(err)
+def read_tab(ident: str) -> dict:
+    """The tab a right-click named: its title and whether all of it is muted."""
+    import kittymux_quiet
+    data = _json(_rc("ls"), list)
+    muted = kittymux_quiet.load_mutes(_STATE_DIR, os.getppid())
+    raw = next((t for o in data for t in o.get("tabs", []) if str(t.get("id")) == ident), None)
+    name = next((t["title"] for t in P.tabs_from_ls(data, {}, _origin(), 0) if str(t["id"]) == ident), "")
+    wins = [str(w["id"]) for w in (raw or {}).get("windows", []) if M.modal_kind_of(w) is None]
+    return {"id": raw["id"], "title": name or "Tab", "muted": bool(wins) and all(w in muted for w in wins)} if raw else {}
 
 
 def read_session(host: str, sid: str) -> list:
@@ -263,6 +240,8 @@ class Palette(Handler):
         elif page in ("themes", "keys", "goto", "forwards"):
             if page != "keys" or "keys" not in self.data:
                 self._read(page, globals()[f"read_{page}"])
+        elif page == "tab":
+            self._read("tab", lambda: read_tab(arg))
         elif page == "session":
             self._read("session", lambda: read_session(*arg))
         self._rebuild()
@@ -326,6 +305,8 @@ class Palette(Handler):
             return PG.usage(got)
         if page == "keys":
             return PG.keys(got)
+        if page == "tab":
+            return PG.tab(got)
         if page == "themes":
             import kittymux_themes
             return kittymux_themes.items(got[0], active=got[1], polarity=self.polarity)
@@ -362,24 +343,27 @@ class Palette(Handler):
     @Handler.atomic_update
     def draw_screen(self) -> None:
         page = PG.PAGES[self.page]
-        count = ""
         keys = self.note or page.keys
         empty = page.empty if self.page in self.data or self.page in ("palette", "request") else "Reading…"
         empty = "Reading…" if self.page == "usage" and self.busy else empty
         note = f"Nothing matches “{self.cur.query}”." if self.cur.query else empty
         if self.px:
-            self._draw_px(page, count, keys, note)
+            self._draw_px(page, keys, note)
         else:
             self._draw_cells(page, keys, note)
         self.flush()
 
-    def _draw_px(self, page, count, keys, note) -> None:
+    def _title(self, page) -> str:
+        """A request is headed by the tab it came from."""
+        return str((self.arg or {}).get("tab") or page.title) if self.page == "request" else page.title
+
+    def _draw_px(self, page, keys, note) -> None:
         import kittymux_cardpx as CP
         size = self.screen_size
         cw, ch = size.cell_width, size.cell_height
         self.res = self.res or CP.dp.Resources()
-        card = CP.render(self.items, self.cur.query, self.cur.index, self.scroll, self.pal, size.cols * cw, size.rows * ch, CP.scale_for(ch), title=page.title,
-                         placeholder=page.hint, count=count, keys=keys, note=note, resources=self.res)
+        card = CP.render(self.items, self.cur.query, self.cur.index, self.scroll, self.pal, size.cols * cw, size.rows * ch, CP.scale_for(ch), title=self._title(page),
+                         placeholder=page.hint, keys=keys, note=note, resources=self.res)
         self.scroll, self.hits, self.clear, self.rect = card.scroll, card.hits, card.clear, (card.x, card.y, card.width, card.height)
         self._image(card.png, card.x // cw, card.y // ch, card.x % cw, card.y % ch)
 
@@ -611,7 +595,9 @@ def main(args: list[str]) -> str:
         i = args.index("--rex-detail")
         arg = tuple((args[i + 1:i + 3] + ["", ""])[:2])
         page = "session" if arg[0] == "unavailable" or (R.valid_host_id(arg[0]) and R.valid_session_id(arg[1])) else "palette"
-    ui = Palette(page if page in PG.PAGES and page != "request" and (page != "session" or arg) else "palette", arg)
+    if page == "tab":
+        arg = M.word_after(args, "--tab")
+    ui = Palette(page if page in PG.PAGES and (arg or page not in ("request", "session", "tab")) else "palette", arg)
     Loop().loop(ui)
     return ui.result
 
@@ -624,6 +610,10 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
     if not action:
         return
     origin = M.origin_window_id(args, target_window_id)
+    if action.get("op") == "tab":                            # a right-click's action: done here, in kitty, on that very tab
+        import kittymux_tabactions
+        kittymux_tabactions.run(boss, str(action.get("do")), int(action.get("tab") or 0), target_window_id=origin)
+        return
     cwd = None
     try:                                                     # the action runs where you were: New session opens in that pane's folder
         w = boss.window_id_map.get(origin)

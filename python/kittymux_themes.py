@@ -13,8 +13,6 @@ import kittymux_palette as P
 
 THEME_CONF = "theme.conf"
 THEME_NAME = "theme-name"
-POLARITIES = ("all", "dark", "light")
-
 _HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 _SAFE_KEYS = frozenset({
     "background", "foreground", "cursor", "cursor_text_color",

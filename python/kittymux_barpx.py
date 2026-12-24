@@ -1,5 +1,5 @@
 """The sidebar as a picture (docs/design/REX-CLOSE.md). kitty shows it as the OS window's background image through blank
-tab-bar cells (kittymux_pxbar). Pure: no kitty imports. Needs cairo, pango and rsvg (kittymux_deckpx's Painter).
+tab-bar cells (kittymux_pxbar). Pure: no kitty imports. Needs cairo, pango and rsvg (kittymux_paint).
 
 One visual system: an 8 px step, 18 px text lines, one radius, two text sizes, one accent. A row is its agent's or
 program's mark in one ink, its title, and at most one state mark: an accent dot (needs you), three dots (working), a plain
@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 import cairo
 
-import kittymux_deckpx as dp
+import kittymux_paint as dp
 import kittymux_groups as G
 import kittymux_theme as th
 
@@ -148,7 +148,7 @@ def _sidebar_icon(pt: dp.Painter, cx, cy, color):
 
 
 def _search_icon(pt: dp.Painter, cx, cy, color):
-    pt.circle(cx - 1, cy - 1, 4.5, color, width=1.3)
+    pt.dot(cx - 1, cy - 1, 4.5, color, ring=True)
     _stroke(pt, color, 1.3, ((cx + 2.4, cy + 2.4), (cx + 5.5, cy + 5.5)))
 
 
@@ -426,16 +426,3 @@ def _png(surf) -> bytes:
     out = io.BytesIO()
     surf.write_to_png(out)
     return out.getvalue()
-
-
-def hit_at(hits, y_px: int, x_px: int | None = None):
-    """The band at a device-pixel point, or None: a control with its own x range wins over the full-width band under it."""
-    whole = None
-    for h in hits:
-        if h.y0 <= y_px < h.y1:
-            if h.x1 > h.x0:
-                if x_px is not None and h.x0 <= x_px < h.x1:
-                    return h
-            elif whole is None:
-                whole = h
-    return whole

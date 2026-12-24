@@ -41,7 +41,6 @@ _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
 ))
 
 SCAN_FAST, SCAN_IDLE = 0.5, 2.0
-SPIN_INTERVAL = 3.0          # one step of the working glyph (kittymux_agents.SPINNER_FPS); never a continuous spin
 HEARTBEAT = 3.0
 AGE_REFRESH = 20.0            # tabs that show "waiting 5m" / "done 2m" are redrawn this often, so the minutes tick (a working tab already redraws with its spinner)
 NOTIFY_EVERY = 10.0
@@ -434,7 +433,7 @@ def scan_window(window, now: float) -> bool:
         if doing:
             _RT.verdicts[wid]["activity"] = doing
     # a new or dropped activity (a new step, private mode switched on, the screen says nothing more) is rewritten and
-    # redrawn on this tick, motion or not, without restarting the state's clock
+    # redrawn on this tick, without restarting the state's clock
     stepped = (prev.get("activity") or "") != (_RT.verdicts[wid].get("activity") or "")
     if reset_at is not None and (marker == "limited" or new == "limited"):
         _RT.verdicts[wid]["reset_at"] = int(reset_at)
@@ -617,25 +616,9 @@ def _agent_spec(window) -> dict | None:
             "progress": _fraction(window), "limit_reset": verdict.get("reset_at")}
 
 
-def _is_panel_kitty(boss) -> bool:
-    """True when this scan runs inside the docked panel: that kitty is chrome and publishes no rows of its own."""
-    if os.environ.get("KITTYMUX_PANEL") == "1":
-        return True
-    for tm in (getattr(boss, "os_window_map", None) or {}).values():
-        wm_class = getattr(tm, "wm_class", "")
-        if isinstance(wm_class, (tuple, list)):
-            if "kittymux-panel" in wm_class:
-                return True
-        elif wm_class == "kittymux-panel":
-            return True
-    return False
-
-
 def _publish_agents(boss) -> None:
     """Replace this kitty's rows in the shared agents.json. Never raises, and the publisher skips a write that would change nothing but the timestamp."""
     try:
-        if _is_panel_kitty(boss):
-            return
         _ensure_path()
         import kittymux_agentsnap
         import kittymux_quiet
@@ -832,7 +815,6 @@ def scan_all(timer_id=None) -> None:
         _sync_rings(boss, live)
         if age_due:
             vars(_RT)["age_refresh"] = now
-            _sweep_cover(boss)
             _prune_mutes(live)
         _maybe_autosave(now, live)
         _journal_tick(boss, live, time.time())
@@ -852,7 +834,6 @@ def scan_all(timer_id=None) -> None:
                 pass
         _publish_agents(boss)
         _retire_gone(now)
-        _sync_spinner()
         _retime(SCAN_FAST if n_agents else SCAN_IDLE)
     except Exception:
         _debug()
@@ -895,17 +876,6 @@ def _sync_attached(boss, sweep: bool) -> None:
         _debug()
 
 
-def _sweep_cover(boss) -> None:
-    """The pixel panel hides this kitty's bar while it lives (kittymux_layout.cover). A panel that was killed or crashed
-    cannot give it back, so every AGE_REFRESH the scanner drops a dead panel's cover and reloads the config once."""
-    try:
-        import kittymux_layout
-        if kittymux_layout.sweep_cover(state_dir(), os.getpid()):
-            boss.load_config_file()
-    except Exception:
-        _debug()
-
-
 def poke(window) -> None:
     """Something changed in this window right now (a hook fired): resolve it immediately
     instead of waiting for the next tick."""
@@ -916,8 +886,7 @@ def poke(window) -> None:
             tm = _tab_manager(window)
             if tm is not None:
                 refresh_bar(tm)
-            _sync_spinner()
-        from kitty.fast_data_types import get_boss
+            from kitty.fast_data_types import get_boss
         boss = get_boss()
         if boss is not None:
             _publish_agents(boss)
@@ -951,101 +920,10 @@ def _flush(now: float, force: bool = False, dirty: bool = True) -> None:
 
 
 # ── spinner clock ────────────────────────────────────────────────────────────
-# The tab bar only redraws on kitty events, so a silently working agent would freeze the
-# spinner on one frame. While — and only while — some window's verdict is `working`, a
-# timer marks those tabs' bars dirty at the spinner's frame rate.
-def _working_tms() -> list:
-    from kitty.fast_data_types import get_boss
-    boss = get_boss()
-    seen, out = set(), []
-    for wid, v in _RT.verdicts.items():
-        if v.get("state") != "working":
-            continue
-        w = boss.window_id_map.get(int(wid))
-        tm = _tab_manager(w) if w is not None else None
-        if tm is not None and id(tm) not in seen:                  # once per OS window per tick
-            seen.add(id(tm))
-            out.append(tm)
-    return out
-
-
-def _trace(msg: str) -> None:
-    """KITTYMUX_DEBUG=trace: one line per event (timer cadence debugging)."""
-    if os.environ.get("KITTYMUX_DEBUG") != "trace":
-        return
-    try:
-        _ensure_path()
-        import kittymux_bounded
-        kittymux_bounded.append_capped(os.path.join(state_dir(), "scan-trace.log"), f"{time.monotonic():.3f} {msg}\n")
-    except Exception:
-        pass
-
-
 def _timers():
     _ensure_path()
     import kittymux_timers
     return kittymux_timers
-
-
-def _spin_tick(timer_id) -> None:
-    if timer_id is not None and timer_id != _RT.spin_timer:
-        return                                               # a tick of a timer that was removed in the same batch (see kittymux_timers): not ours any more
-    try:
-        if not _motion_on():
-            # switched off while a step ran: one last redraw puts the still frame up now (a step is 3 s apart, so waiting
-            # for some other redraw would leave the old frame showing), then the timer ends
-            for tm in _working_tms():
-                refresh_bar(tm)
-            _stop_spinner()
-            return
-        tms = _working_tms()
-        _trace(f"spin_tick tms={len(tms)}")
-        if not tms:
-            _stop_spinner()
-            return
-        _RT.spin_n = vars(_RT).get("spin_n", 0) + 1         # (an _RT made by an older version lacks it)
-        for tm in tms:
-            # every window steps on every tick: at one step per 3 s the cost is nothing, and skipping alternate ticks in an unfocused
-            # window made its mark jump two steps every 6 s (the half rate dates from the 10 fps spinner)
-            refresh_bar(tm)
-    except Exception:
-        _debug()
-        _stop_spinner()
-
-
-def _stop_spinner() -> None:
-    _trace("stop_spinner")
-    if _RT.spin_timer is not None:
-        try:
-            from kitty.fast_data_types import remove_timer
-            remove_timer(_RT.spin_timer)
-        except Exception:
-            pass
-        _RT.spin_timer = None
-
-
-def _motion_on() -> bool:
-    """The `motion` switch (env > flag file > default). Off: nothing here redraws a bar just to turn a spinner."""
-    try:
-        import kittymux_features
-        return kittymux_features.enabled("motion", state_dir())
-    except Exception:
-        return True
-
-
-def _sync_spinner() -> None:
-    try:
-        working = any(v.get("state") == "working" for v in _RT.verdicts.values()) and _motion_on()
-        if working and _RT.spin_timer is None:
-            _RT.spin_timer = _timers().add(__name__, "_spin_tick", SPIN_INTERVAL, True)
-        elif not working:
-            if _RT.spin_timer is not None:
-                # motion went off (or the work ended) between steps: put the still frame up now, not at the next unrelated redraw
-                for tm in _working_tms():
-                    refresh_bar(tm)
-            _stop_spinner()
-    except Exception:
-        _debug()
 
 
 # ── autosave: the last state of things ───────────────────────────────────────
@@ -1836,4 +1714,3 @@ def stop() -> None:
         pass
     _RT.scan_timer = None
     _RT.interval = 0.0
-    _stop_spinner()

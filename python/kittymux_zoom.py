@@ -71,26 +71,6 @@ def maximized_axes(tab, window_id: int | None) -> set[str]:
     return axes
 
 
-def applicable_axes(tab: dict, window_id: int) -> set[str] | None:
-    """Axes on this group's split path; None when no split tree was reported."""
-    state = tab.get('layout_state') or {}
-    if 'pairs' not in state:
-        return None
-    group = next((g['id'] for g in tab.get('groups', []) if window_id in g.get('windows', [])), window_id)
-    def path(node):
-        if node == group:
-            return set()
-        if isinstance(node, dict):
-            for child in ('one', 'two'):
-                found = path(node.get(child))
-                if found is not None:
-                    if node.get('one') is not None and node.get('two') is not None:
-                        found.add('horizontal' if node.get('horizontal', True) else 'vertical')
-                    return found
-        return None
-    return path(state['pairs']) or set()
-
-
 def zoom_actions(layout: str | None, maximized=(), applicable=None) -> tuple[tuple[str, str, str], ...]:
     """Remote-control actions for this layout. Empty on stack (the pane already fills the tab).
 
