@@ -217,6 +217,8 @@ def _palette_uncached(draw_data: DrawData) -> "kittymux_theme.Palette":
         abc = o.active_border_color
         if abc is not None:
             colors["active_border_color"] = color_as_int(abc)
+        if o.bell_border_color is not None:
+            colors["bell_border_color"] = color_as_int(o.bell_border_color)
         ibc = o.inactive_border_color
         if ibc is not None:
             colors["inactive_border_color"] = color_as_int(ibc)
@@ -1722,10 +1724,10 @@ def _px_row(tab, pal) -> "kittymux_groups.Row":
     elif state == "limited":
         meta, tone = msg or "Usage limit", "waiting"
     elif state == "working" and ask:
-        meta, tone, age = ask, "waiting", ""
+        meta, tone = ask, "waiting"
     elif state == "working":
         doing = kittymux_place.clean(entry.get("activity") or "")      # what it is doing (plan 016 §2), else the state word
-        meta, tone, age = (doing or "Working") + (f" · {age}" if age else ""), "working", ""
+        meta, tone = doing, "working"
     elif state == "done":
         summary = _changes_summary(str(entry.get("wid", "")))
         meta, tone = (summary, "diff") if summary and summary != "no changes" else ("", "")
@@ -1740,8 +1742,8 @@ def _px_row(tab, pal) -> "kittymux_groups.Row":
     return kittymux_groups.Row(
         tab_id=tab.tab_id, title=title, project=_px_project(facts), branch=facts.branch if facts else "",
         state=state, active=bool(tab.is_active), mark=mark, tint=tint, meta=meta, meta_tone=tone,
-        age=age if state in ("waiting", "limited", "done") or (info and state in ("", "idle")) else "", path=path,
-        progress=_tab_progress(tab), stack=stack, phase=_px_phase(state),
+        age=age, path=path,
+        progress=_tab_progress(tab), stack=stack,
         muted=str(entry.get("wid", "")) in _px_mutes())
 
 
@@ -1760,11 +1762,6 @@ def _px_project(facts) -> str:
     if not facts:
         return "other"
     return "home" if facts.project in ("~", "") else facts.project
-
-
-def _px_phase(state: str) -> int:
-    """The pixel bar's working mark stays still (phase 0), so nothing redraws just to animate it."""
-    return 0
 
 
 _STACK_ORDER = {"waiting": 0, "limited": 1, "error": 2, "working": 3, "done": 4}
@@ -1802,10 +1799,14 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
                     kittymux_pxbar.clear(osw)
             else:
                 rows = [_px_row(t, pal) for t in tm.tab_bar_data] if tm is not None else []
-                groups = kittymux_groups.group(rows, expanded=kittymux_pxbar.expanded())
-                kittymux_pxbar.prune_expanded(g.project for g in groups)
+                activity = kittymux_pxbar.by_activity()
+                if activity:
+                    groups = kittymux_groups.by_activity(rows)
+                else:
+                    groups = kittymux_groups.group(rows, expanded=kittymux_pxbar.expanded())
+                    kittymux_pxbar.prune_expanded(g.project for g in groups)
                 groups.extend(kittymux_groups.rex_groups(kittymux_pxbar.rex_hosts()))
-                kittymux_pxbar.publish(osw, groups, pal, _host(), animate=False)
+                kittymux_pxbar.publish(osw, groups, pal, activity)
         except Exception:
             _log_exception(tab, index)
             _MEMO[("px_failed", osw)] = True              # this pass draws the cell bar: never a blank bar behind a bug

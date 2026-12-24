@@ -31,7 +31,6 @@ class Row:
     progress: tuple | None = None  # (state, percent) from OSC 9;4
     muted: bool = False
     stack: tuple = ()              # the marks of the other agents in this tab's splits, most important first
-    phase: int = 0                 # the working loader's frame (steps with kittymux_agents.SPINNER_FPS; 0 when motion is off)
     rex_session: tuple[str, str] | None = None
 
 
@@ -71,6 +70,26 @@ def group(rows, *, collapse_after: int = COLLAPSE_AFTER, expanded: frozenset = f
         fold = (len(rs) > collapse_after and project not in expanded
                 and all(settled(r) for r in rs) and not any(r.active or reporting(r) for r in rs))
         out.append(Group(project, branch, () if fold else tuple(rs), len(rs) if fold else 0))
+    return out
+
+
+ACTIVITY = (("Needs you", ("waiting", "limited", "error")), ("Working", ("working",)), ("Finished", ("done", "unread")))
+REST = "Other tabs"
+
+
+def by_activity(rows) -> list[Group]:
+    """The same rows ordered by what they are doing, what needs you first; a muted agent never needs you, so it is with the
+    rest. Within a section kitty's order stays, so a row moves only when its state does."""
+    out = []
+    taken = set()
+    for name, states in ACTIVITY:
+        rs = tuple(r for r in rows if r.state in states and not r.muted)
+        taken.update(r.tab_id for r in rs)
+        if rs:
+            out.append(Group(name, "", rs))
+    rest = tuple(r for r in rows if r.tab_id not in taken)
+    if rest:
+        out.append(Group(REST, "", rest))
     return out
 
 

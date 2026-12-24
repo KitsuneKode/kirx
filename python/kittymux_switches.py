@@ -60,14 +60,13 @@ def _legacy_on(var: str, values: tuple[str, ...], flag: str) -> dict:
 
 CATALOG: tuple[Switch, ...] = (
     # ── Bar ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    Switch("pxbar", "Bar", "Drawn sidebar", "Draw the sidebar as a picture. Off, or without cairo: plain text cells.", True),
     Switch("folder", "Bar", "Folder line", "The project and branch under each tab's title.", True),
     Switch("hue", "Bar", "Colour per project", "A calm, stable tint for each project's name and icon.", True),
     Switch("collide", "Bar", "Mark tabs with the same title", "Emphasise the project of tabs whose titles are the same.", True),
     Switch("panetitle", "Bar", "Folder line in pane title bars", "The same line in each pane's title bar (needs kitty 0.49.2).", True),
     Switch("motion", "Bar", "Spinner motion", "The working spinner turns. Off: one still frame, nothing redraws to animate.", True),
     Switch("titles", "Bar", "Tidy tab names", "A tab is called by its task or project, never by an agent's reply.", True),
-    Switch("sheet", "Bar", "Side sheet", "A sheet with a tab's details.", True, status=PLANNED),
-    Switch("hover", "Bar", "Sheet on hover", "Open the side sheet when the pointer rests on a tab.", False, status=PLANNED),
     # ── Notifications ──────────────────────────────────────────────────────────────────────────────────────────────────
     Switch("notify", "Notifications", "Needs-you popups", "A desktop notification when an agent you are not looking at needs you.", True,
            **_legacy_off("KITTYMUX_NOTIFY", "notify-off")),
@@ -104,11 +103,6 @@ CATALOG: tuple[Switch, ...] = (
     Switch("deckpx", "Opt-in", "Pixel panel views", "Draw Agents, Usage and Inbox in pixels. Off keeps the cell views.", False),
     Switch("pxcover", "Opt-in", "Pixel panel hides the bar", "While the pixel Agents list shows, hide the cell tab bar it repeats.", True,
            flag_off="pxcover-off"),
-    Switch("pxbar", "Opt-in", "Pixel tab bar", "Draw the tab bar as a picture: real logos and fonts, hover from the shader.", False),
-    Switch("pxcard", "Opt-in", "Terminal card beside the rail", "Beside the pixel bar's rail, the terminal is an inset rounded card again.", False,
-           flag_on="pxcard-on"),
-    Switch("card-padding", "Opt-in", "Compact card padding", "Use compact padding inside the pixel bar's terminal card instead of your own.", False,
-           flag_on="card-padding-on", flag_off="pane-padding-mine"),
     Switch("trail", "Opt-in", "Cursor trail", "When the cursor jumps, a short trail follows it (kitty's own, drawn on the GPU).", False,
            flag_on="cursor-trail-on"),
     Switch("rex-persist", "Opt-in", "Persistent Rex panes", "New tabs, splits and spawned agents run inside local rex-server.", False,
@@ -191,36 +185,11 @@ def by_group() -> list[tuple[str, list[Switch]]]:
     return [(g, [s for s in CATALOG if s.group == g]) for g in GROUPS]
 
 
-PIXEL_PRESET = frozenset({
-    "folder", "hue", "collide", "panetitle", "motion", "titles",
-    "ring", "closeguard", "sudo", "loginprompt", "pkgprompt", "socketlink",
-    "pxbar", "deckpx", "pxcover",
-})
-
-
-def preset_name(name: str) -> str:
-    return "kirx" if name == "rex" else name
+PRESETS = ("minimal", "default", "full", "pixel", "kirx", "rex")       # names scripts and notes from before may still use
 
 
 def apply_preset(sdir: str, preset: str) -> list[str]:
-    """Return enabled switch IDs. The CLI handles split focus, which needs the shader compiler."""
-    import kittymux_features as F
-
-    preset = preset_name(preset)
-    if preset in F.PRESETS:
-        F.apply_preset(sdir, preset)
-        set_switch(sdir, "pxbar", False)
-        set_switch(sdir, "deckpx", False)
-        return sorted(F.PRESETS[preset])
-    if preset == "kirx":
-        on = apply_preset(sdir, "pixel")
-        for name in ("pxcard", "card-padding", "trail"):
-            set_switch(sdir, name, True)
-        return sorted(set(on) | {"pxbar", "deckpx", "pxcover", "ring", "closeguard", "pxcard", "card-padding", "trail"})
-    if preset == "pixel":
-        for name in F.FEATURES:
-            set_switch(sdir, name, name in PIXEL_PRESET)
-        for name in ("pxbar", "deckpx", "pxcover", "ring", "closeguard"):
-            set_switch(sdir, name, True)
-        return sorted(PIXEL_PRESET)
-    raise ValueError(f"unknown preset {preset!r} (known: minimal, default, full, pixel, kirx)")
+    """kirX has one look: every preset name puts the look back to it. Returns the ids that changed."""
+    if preset not in PRESETS:
+        raise ValueError(f"unknown preset {preset!r} (known: {', '.join(PRESETS)})")
+    return reset(sdir, [s.id for s in CATALOG if s.group == "Bar"])

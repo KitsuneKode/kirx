@@ -453,7 +453,7 @@ def _rex_headers() -> bool:
         import kittymux_layout
         import kittymux_switches
         sdir = kittymux_features.state_dir()
-        return bool(kittymux_switches.enabled("pxbar", sdir)) and kittymux_layout.density(sdir) == "comfortable"
+        return bool(kittymux_switches.enabled("pxbar", sdir))
     except Exception:
         return False
 

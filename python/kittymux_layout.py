@@ -83,21 +83,10 @@ PANE_TITLE_MIN = (0, 49, 2)          # window_title_template with `{custom}` (wi
 # kitty's own default template with `{title}` swapped for `{custom or title}`: no hook file, a failing hook or the switch off leave `{custom}` empty,
 # and the pane title bar must then show the usual title — never a blank bar
 PANE_TITLE_TEMPLATE = '"{fmt.fg.red}{bell_symbol}{activity_symbol}{fmt.fg.window}{custom or title}"'
-DIM_SHADER_MIN = (0, 49, 2)          # custom shaders learnt central_area / active_window_padding here (custom_shaders itself is 0.49.0)
-DIM_FLAG = "dim-inactive"            # $KITTYMUX_STATE/dim-inactive present → in a split, the panes you are not in step back
-CARDS_SHADER_MIN = (0, 49, 0)        # custom_shaders
-CARDS_FLAG = "bar-cards"             # $KITTYMUX_STATE/bar-cards present → the bar's cards finished in pixels (assets/shaders)
-GLASS_FLAG = "bar-cards-glass"       # $KITTYMUX_STATE/bar-cards-glass → the bar's own pixels go translucent (text stays opaque)
-# the shipped pipeline, by absolute path (kitty resolves its shaders next to it); realpath: the config dir links here.
-# when cards are on, the geninclude writes a copy into the state dir with this kitty's cell height and fill colours.
-CARDS_PIPELINE = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "shaders", "kittymux-cards.pipeline")
-PXBAR_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-pxbar.pipeline")   # the pixel tab bar's hover (pxbar switch)
-PXBAR_CARD_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-pxbar-card.pipeline")   # the same, with the card beside the rail (pxcard)
-PXBAR_COMPACT_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-pxbar-compact.pipeline")   # compact density: hover & cross, hairline instead of card
-# split focus (the dim switch): siblings step back, the pane you are in gets a rim on its shared edges; only while the OS window has
-# focus, never with one pane. Replaces kitty's `inactive_text_alpha`, which also fades a lone pane and every pane of an unfocused window.
-SPLITDIM_PIPELINE = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-splitdim.pipeline")
-PANEFOCUS_SLANG = os.path.join(os.path.dirname(CARDS_PIPELINE), "kittymux-panefocus.slang")
+SHADER_MIN = (0, 49, 2)              # custom shaders learnt central_area / active_window_padding here (custom_shaders itself is 0.49.0)
+SHADERS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "shaders")   # by absolute path: kitty resolves a pipeline's shaders next to it
+PXBAR_PIPELINE = os.path.join(SHADERS, "kittymux-pxbar.pipeline")          # the sidebar's hover and the terminal's card
+PANEFOCUS_SLANG = os.path.join(SHADERS, "kittymux-panefocus.slang")
 
 
 def panefocus_pipeline_text(rgb: int) -> str:
@@ -132,12 +121,6 @@ def panefocus_pipeline(sdir: str, rgb: int) -> str | None:
         return path
     except OSError:
         return None
-
-DENSITIES = ("comfortable", "compact")
-DENSITY_DEFAULT = "comfortable"
-DENSITY_ENV = "KITTYMUX_DENSITY"
-DENSITY_FILE = "density"
-
 
 # POSIX-ERE for `path/to/file.py:42[:7]`; kittymux_openref.DETECT_REGEX must stay identical (a unit test pins it —
 # this file runs as a geninclude script and cannot import its neighbours)
@@ -180,58 +163,6 @@ def _import_here(name: str):
     return __import__(name)
 
 
-def cards_cell_height() -> int:
-    """The asking kitty's cell height in pixels, or 0 when this is not running inside kitty (the shader then guesses)."""
-    try:
-        from kitty.fast_data_types import get_boss, viewport_for_window
-        boss = get_boss()
-        for osw in list(getattr(boss, "os_window_map", {}) or {}):
-            h = int(viewport_for_window(osw)[5])
-            if h > 0:
-                return h
-    except Exception:
-        return 0
-    return 0
-
-
-def cards_fills():
-    """The eight OSC 9;4 fill colours, or None when kitty's palette cannot be read (the shader then rounds only the active card)."""
-    try:
-        from kitty.fast_data_types import get_options
-        from kitty.rgb import color_as_int
-        o = get_options()
-        bg = None
-        for cand in (getattr(o, "tab_bar_background", None), getattr(o, "background", None)):
-            if cand is None:
-                continue
-            try:
-                bg = color_as_int(cand)
-            except Exception:
-                continue
-            if isinstance(bg, int):
-                break
-        if not isinstance(bg, int):
-            return None
-        theme = _import_here("kittymux_theme")
-        colors = theme.colors_from_options(o, bg, color_as_int)
-        if not colors:
-            return None
-        return _import_here("kittymux_cards").fill_rgbs(theme.from_colors(colors))
-    except Exception:
-        return None
-
-
-def cards_pipeline(sdir: str) -> str:
-    """Pipeline path for the custom_shaders line. A generated copy carries this kitty's cell height, glass flag and
-    fill colours; any failure falls back to the shipped pipeline (hover still works, glass and the extra fills do not)."""
-    try:
-        glass = os.path.exists(os.path.join(sdir, GLASS_FLAG))
-        return _import_here("kittymux_cards").install_pipeline(
-            sdir, os.path.dirname(CARDS_PIPELINE), glass, cards_cell_height(), cards_fills())
-    except Exception:
-        return CARDS_PIPELINE
-
-
 def _trail_on(sdir: str) -> bool:
     try:
         return bool(_import_here("kittymux_switches").enabled("trail", sdir))
@@ -246,73 +177,12 @@ def _pxbar_on(sdir: str) -> bool:
         return False
 
 
-def _card_padding_on(sdir: str) -> bool:
-    try:
-        return bool(_import_here("kittymux_switches").enabled("card-padding", sdir))
-    except Exception:
-        return False
-
-
-def resolve_density(sdir: str | None = None, env=None) -> tuple[str, str]:
-    """Resolve UI density (`comfortable` or `compact`): env KITTYMUX_DENSITY > $KITTYMUX_STATE/density > default."""
-    e = os.environ if env is None else env
-    raw_env = (e.get(DENSITY_ENV) or "").strip().lower()
-    if raw_env in DENSITIES:
-        return raw_env, "env"
-    d = state_dir() if sdir is None else sdir
-    if d:
-        try:
-            with open(os.path.join(d, DENSITY_FILE), encoding="utf-8", errors="replace") as f:
-                raw_file = f.read(64).strip().lower()
-            if raw_file in DENSITIES:
-                return raw_file, "file"
-        except OSError:
-            pass
-    return DENSITY_DEFAULT, "default"
-
-
-def density(sdir: str | None = None, env=None) -> str:
-    """Return the active UI density (`comfortable` or `compact`)."""
-    return resolve_density(sdir, env)[0]
-
-
-def set_density(value: str, sdir: str | None = None) -> str:
-    """Persist `value` (`comfortable` or `compact`) in `$KITTYMUX_STATE/density` cleanly."""
-    val = (value or "").strip().lower()
-    if val not in DENSITIES:
-        raise ValueError(f"unknown density {value!r} (expected one of: {', '.join(DENSITIES)})")
-    d = state_dir() if sdir is None else sdir
-    os.makedirs(d, mode=0o700, exist_ok=True)
-    path = os.path.join(d, DENSITY_FILE)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(val + "\n")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
-    return val
-
-
-def _pxbar_pipeline(sdir: str | None = None, dens: str | None = None) -> str:
-    """The pxbar pipeline: compact uses no inset card; comfortable uses the card pipeline when pxcard is on, else rail frame."""
-    d = dens if dens in DENSITIES else density(sdir)
-    if d == "compact" and os.path.exists(PXBAR_COMPACT_PIPELINE):
-        return PXBAR_COMPACT_PIPELINE
-    try:
-        card = bool(_import_here("kittymux_switches").enabled("pxcard", sdir))
-    except Exception:
-        card = False
-    return PXBAR_CARD_PIPELINE if card and os.path.exists(PXBAR_CARD_PIPELINE) else PXBAR_PIPELINE
-
-
 PXBAR_MIN_PADDING = (6.0, 8.0, 6.0, 8.0)      # pt (top, right, bottom, left): clears CARD_M + CARD_R and holds kitty's native divider (8 pt = 10.7 px >= EDGE_MIN_PAD_PX)
 # The terminal card's gap is kitty's window MARGIN, not padding: a program may set its own padding (nvim plugins set it to 0 on
 # start) and then its first row slid under the card's edge. 6 pt is at least kittymux-pxbar.slang CARD_M (5 logical px) at the
 # largest picture scale (UI_SCALE_MAX 1.5): 5 × 1.5 px = 5.6 pt. No left margin: the card rests on the bar.
+FOCUS_INK = 0.28                              # the outline of the pane you are in: this much of the text colour over the background
 CARD_MARGIN_PT = (6.0, 6.0, 6.0, 0.0)
-# Opt-in (`card-padding` switch / `preset kirx`): tighter padding inside the card (3 pt down, 8 pt across). By default the
-# user's own `window_padding_width` is preserved and only lifted to PXBAR_MIN_PADDING when smaller.
-CARD_PADDING_PT = (3.0, 8.0, 3.0, 8.0)    # 8 pt = 10.7 px at 1x: room for kitty's native divider (EDGE_MIN_PAD_PX) on the bar's side
-
 # Rex's "cursor shaders": when the cursor jumps (a new prompt, a split, an editor's motion) a short trail follows it. kitty
 # 0.37 draws it natively; only jumps of 3+ cells trail, and it settles in about 0.1–0.35 s, so typing never smears.
 CURSOR_TRAIL_MIN = (0, 37, 0)
@@ -548,16 +418,6 @@ def card_chrome_conf(background: str = "", foreground: str = "") -> list[str]:
     ]
 
 
-def card_spacing_conf(background: str = "", foreground: str = "") -> list[str]:
-    """kitty lines for a terminal drawn as a card with opt-in compact Rex padding (`card-padding` switch): the gap around the
-    card is window margin (no program can take it away), the space inside it is the card's own compact padding, and inactive
-    split borders take the background's colour."""
-    out = ["window_margin_width " + _pts(CARD_MARGIN_PT), "single_window_margin_width -1",
-           "window_padding_width " + _pts(CARD_PADDING_PT), "single_window_padding_width -1"]
-    out.extend(card_chrome_conf(background, foreground))
-    return out
-
-
 def _mix(a: str, b: str, w: float) -> str:
     """`a` over `b` at weight `w`, as #rrggbb."""
     x, y = int(a[1:], 16), int(b[1:], 16)
@@ -604,11 +464,9 @@ def _read_theme_text(sdir: str) -> str:
 
 def gated_conf(version: tuple, sdir: str, slangc: bool = False,
                existing_padding: tuple[float, float, float, float] | None = None,
-               existing_single_padding: tuple[float, float, float, float] | None = None,
-               dens: str | None = None) -> str:
+               existing_single_padding: tuple[float, float, float, float] | None = None) -> str:
     """Config lines for features the asking kitty supports. `version` is that kitty's (major, minor, patch);
     `slangc` says the shader compiler is installed (custom shaders cannot build without it)."""
-    resolved = dens if dens in DENSITIES else density(sdir)
     lines = []
     if version >= DETECT_URL_MIN:
         lines.append(f"detect_url_regex {DETECT_URL_REGEX}")
@@ -617,44 +475,30 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
     if version >= CURSOR_TRAIL_MIN and _trail_on(sdir):
         lines.extend(CURSOR_TRAIL_CONF)               # the trail switch: kitty's own cursor_trail, nothing runs while the cursor rests
     shaders = []                                     # ONE custom_shaders line: a second one would replace the first
-    pxbar_shader = False
-    conf_text: str | None = None
-    conf_complete = True
-    colour_text = ""
-    if version >= DIM_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, DIM_FLAG)) and os.path.exists(SPLITDIM_PIPELINE):
-        shaders.append(SPLITDIM_PIPELINE)             # first: the bar's card shader then sees the panes as they will look
-    if version >= CARDS_SHADER_MIN and slangc and _pxbar_on(sdir) and os.path.exists(PXBAR_PIPELINE):
-        if resolved == "comfortable":                       # Rex's rounded highlight on the pane you are in (kitty's square one goes)
-            conf_text, conf_complete = _read_conf_state()
-            theme_text = _read_theme_text(sdir)
-            colour_text = (conf_text or "") + ("\n" + theme_text if theme_text else "")
-            hl = conf_value(colour_text, "active_border_color")
-            focus = panefocus_pipeline(sdir, int(hl[1:], 16)) if re.fullmatch(r"#[0-9a-fA-F]{6}", hl) else panefocus_pipeline(sdir, 0x6194FF)
-            if focus:
-                shaders.append(focus)
-                lines.append("active_border_color none")
-        shaders.append(_pxbar_pipeline(sdir, resolved))    # the pixel tab bar draws its own cards in comfortable density
-        pxbar_shader = (resolved == "comfortable")         # compact density uses a 1px hairline divider, no inset card padding floor
-    elif version >= CARDS_SHADER_MIN and slangc and os.path.exists(os.path.join(sdir, CARDS_FLAG)) and os.path.exists(CARDS_PIPELINE):
-        shaders.append(cards_pipeline(sdir))
-    if shaders:
-        lines.append("custom_shaders " + " ".join(shaders))
-    if pxbar_shader and version >= PANE_TITLE_MIN:
-        lines.append(f"window_title_bar_min_windows {HEADER_MIN_WINDOWS[header_mode(sdir)]}")
-    if pxbar_shader:
+    if version >= SHADER_MIN and slangc and _pxbar_on(sdir) and os.path.exists(PXBAR_PIPELINE):
+        conf_text, conf_complete = _read_conf_state()
+        theme_text = _read_theme_text(sdir)
+        colour_text = (conf_text or "") + ("\n" + theme_text if theme_text else "")
         bg, fg = conf_value(colour_text, "background"), conf_value(colour_text, "foreground")
-        if _card_padding_on(sdir):
-            lines.extend(card_spacing_conf(bg, fg))
-        else:
-            lines.append("window_margin_width " + _pts(CARD_MARGIN_PT))
-            lines.append("single_window_margin_width -1")
-            if (existing_padding is not None and existing_single_padding is not None) or conf_complete:
-                ep = existing_padding if existing_padding is not None else (parse_padding(conf_text) if conf_text is not None else (0.0, 0.0, 0.0, 0.0))
-                es = existing_single_padding if existing_single_padding is not None else (parse_single_window_padding(conf_text) if conf_text is not None else (-1.0, -1.0, -1.0, -1.0))
-                for pad_line in pxbar_padding_conf(ep, es).splitlines():
-                    if pad_line.strip():
-                        lines.append(pad_line.strip())
-            lines.extend(card_chrome_conf(bg, fg))
+        accent = conf_value(colour_text, "active_border_color")
+        # the pane you are in has a soft outline in the text's own colour; the accent is kept for a pane that needs you
+        known = all(re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in (bg, fg))
+        focus = panefocus_pipeline(sdir, int(_mix(fg, bg, FOCUS_INK)[1:], 16) if known else 0x5A5A5A)
+        if focus:
+            shaders.append(focus)
+            lines.append("active_border_color none")
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
+            lines.append("bell_border_color " + accent)
+        shaders.append(PXBAR_PIPELINE)
+        lines.append("custom_shaders " + " ".join(shaders))
+        lines.append(f"window_title_bar_min_windows {HEADER_MIN_WINDOWS[header_mode(sdir)]}")
+        lines.append("window_margin_width " + _pts(CARD_MARGIN_PT))
+        lines.append("single_window_margin_width -1")
+        if (existing_padding is not None and existing_single_padding is not None) or conf_complete:
+            ep = existing_padding if existing_padding is not None else (parse_padding(conf_text) if conf_text is not None else (0.0, 0.0, 0.0, 0.0))
+            es = existing_single_padding if existing_single_padding is not None else (parse_single_window_padding(conf_text) if conf_text is not None else (-1.0, -1.0, -1.0, -1.0))
+            lines.extend(ln.strip() for ln in pxbar_padding_conf(ep, es).splitlines() if ln.strip())
+        lines.extend(card_chrome_conf(bg, fg))
     return "".join(line + "\n" for line in lines)
 
 
@@ -1184,26 +1028,6 @@ def sweep_attached(sdir: str, kitty: int) -> bool:
     return sweep_cover(sdir, kitty, ATTACH_PREFIX)
 
 
-def cover_switch_on(sdir: str, env=None) -> bool:
-    """The `pxcover` switch (default on), read from the catalog the way `attention_allowed` does. Unreadable: on (a live
-    panel's cover stays honoured; a dead one never is)."""
-    env = os.environ if env is None else env
-    try:
-        here = globals().get("__file__")
-        folder = os.path.dirname(os.path.realpath(here)) if here else ""
-        if folder and folder not in sys.path:
-            sys.path.insert(0, folder)
-        import kittymux_switches
-        return kittymux_switches.enabled("pxcover", sdir, env)
-    except Exception:
-        return True
-
-
-def cover_conf(sdir: str, kitty: int, env=None) -> str:
-    """The line that hides the bar while a live panel covers it; it comes after the layout's own, so it wins."""
-    return "tab_bar_min_tabs 9999\n" if covered(sdir, kitty) and cover_switch_on(sdir, env) else ""
-
-
 def theme_conf(sdir: str) -> str:
     """Include kittymux's persisted colour theme when the user picked one via `kittymux theme`."""
     path = os.path.join(sdir, "theme.conf")
@@ -1237,7 +1061,6 @@ def main() -> int:
     layout = load(sdir, pid)
     if layout is not None:                     # nothing saved → print nothing, change nothing
         sys.stdout.write(render_conf(layout))
-    sys.stdout.write(cover_conf(sdir, pid))    # after the layout: the pixel panel's cover wins while it shows
     sys.stdout.write(theme_conf(sdir))         # chosen theme override (only when saved via `kittymux theme`)
     sys.stdout.write(gated_conf(kitty_version(), sdir, have_slangc()))
     sys.stdout.write(attention_conf(sdir, hypr_focus_on_activate()))

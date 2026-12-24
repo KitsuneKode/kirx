@@ -8,7 +8,7 @@
 set -u
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 TREE=${KMX_TREE:-$REPO}; THEME=${1:-dark}; OUT=${2:-look}; shift $(($# < 2 ? $# : 2))
-SCENES=${*:-"eight eight-26 eight-38 rail one empty two four palette palette-typed activity inbox usage settings themes"}
+SCENES=${*:-"eight eight-26 eight-38 by-activity rail one empty two four palette palette-typed activity inbox usage settings themes"}
 for dep in Xvfb xdotool kitty git import python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/kl.XXXXXX"); CFG=$T/cfg SOCK=unix:$T/s STATE=$T/world/state W=$T/home/code
@@ -125,13 +125,13 @@ sys.path.insert(0, sys.argv[1] + "/python")
 import kittymux_layout as L, kittymux_switches as S
 state, pid, cols = sys.argv[2], int(sys.argv[3]), sys.argv[4]
 if cols == "preset":
-    S.apply_preset(state, "kirx")
+    S.apply_preset(state, "kirx")      # an older tree drew nothing by default; this one always looks like this
 elif cols == "rail":
     L.save(state, pid, L.Layout("left", "compact", 22))
 else:
     L.save(state, pid, L.Layout("left", "full", int(cols) - 8))
 PY
-[ -n "${KMX_NO_PRESET:-}" ] || python3 "$T/set.py" "$TREE" "$STATE" 0 preset || fail "preset"
+python3 "$T/set.py" "$TREE" "$STATE" 0 preset || fail "preset"
 
 for n in $(seq 420 449); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
 Xvfb "$DISP" -screen 0 1240x800x24 >/dev/null 2>&1 & XPID=$!
@@ -180,6 +180,7 @@ for s in $SCENES; do
     eight|one|empty|two|four) cols 30; snap "$s" ;;
     eight-26) cols 26; snap "$s" ;;
     eight-38) cols 38; snap "$s" ;;
+    by-activity) : > "$STATE/bar-activity"; cols 30; K load-config; sleep 0.8; snap "$s"; rm "$STATE/bar-activity" ;;
     rail) cols rail; snap "$s" ;;
     palette-typed) cols 30; page "$s" palette "pane" ;;
     *) cols 30; page "$s" "$s" ;;

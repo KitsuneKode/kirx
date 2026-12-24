@@ -11,13 +11,9 @@ import kittymux_switches as SW
 
 # The twelve switches `kittymux features` has always listed, in their old order: presets and the CLI list are about these. The full catalog (notifications, safety
 # and recovery, opt-in) lives in kittymux_switches and is reachable through the same functions below.
-FEATURES = ("folder", "hue", "collide", "sheet", "hover", "panetitle", "motion", "titles", "sudo", "loginprompt", "pkgprompt", "socketlink")
+FEATURES = ("folder", "hue", "collide", "panetitle", "motion", "titles", "sudo", "loginprompt", "pkgprompt", "socketlink")
 DEFAULTS = {name: SW.get(name).default for name in FEATURES}      # panetitle only shows when pane title bars are on; motion off = a still glyph where a spinner turned
-PRESETS = {
-    "minimal": frozenset({"folder", "motion", "titles", "sudo", "loginprompt", "pkgprompt", "socketlink"}),
-    "default": frozenset(name for name, on in DEFAULTS.items() if on),
-    "full": frozenset(FEATURES),
-}
+PRESETS = {"default": frozenset(name for name, on in DEFAULTS.items() if on)}
 PLANNED = frozenset(s.id for s in SW.CATALOG if s.status == SW.PLANNED)     # settings that are saved but nothing reads yet: the CLI says so
 
 

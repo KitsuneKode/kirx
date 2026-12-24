@@ -194,6 +194,7 @@ def _surfaces(fg: int, bg: int, accent: int) -> dict[str, int]:
 # kitty's compiled default for active_border_color, present even when a theme never set a border
 # and even when borders are not drawn. It is not a theme accent.
 _STOCK_BORDER = 0x00FF00
+_STOCK_BELL = 0xFF5A00
 
 
 def _accent_of(c: dict[str, int], fg: int) -> int:
@@ -201,6 +202,8 @@ def _accent_of(c: dict[str, int], fg: int) -> int:
     if override is not None:
         return override
     border = c.get("active_border_color")
+    if border is None and c.get("bell_border_color") != _STOCK_BELL:
+        border = c.get("bell_border_color")        # the drawn panes switch kitty's own outline off and pass its colour on here (kittymux_layout.gated_conf)
     if isinstance(border, int) and border != _STOCK_BORDER:
         return border
     return c.get("color4", c.get("color12", fg))
@@ -220,16 +223,17 @@ def from_colors(c: dict[str, int]) -> Palette:
         bg=bg, fg=fg, text=fg,
         muted=tier(fg, bg, 0.62, MUTED_MIN),
         faint=tier(fg, bg, 0.40, FAINT_MIN),
-        bar=blend(fg, bg, 0.05),
+        bar=blend(0x000000, bg, 0.22) if 0.004 < luminance(bg) < 0.4 else blend(fg, bg, 0.05),     # the sidebar lies a step behind the panes
         line=blend(fg, bg, 0.24),
         surface=blend(fg, bg, 0.07),
         surface_hi=blend(fg, bg, 0.15),
         accent=ensure_contrast(accent, bg, 3.0),
-        working=ansi(12, fg),
-        waiting=ansi(11, fg),
-        done=ansi(10, fg),
+        # one accent, and it means "needs you"; work goes on quietly, a finished run is plain text, only a failure is red
+        working=tier(fg, bg, 0.62, MUTED_MIN),
+        waiting=ensure_contrast(accent, bg, 3.0),
+        done=fg,
         alert=ansi(9, fg),
-        info=ansi(12, fg),
+        info=tier(fg, bg, 0.62, MUTED_MIN),
         border=ensure_contrast(c.get("inactive_border_color", blend(fg, bg, 0.24)), bg, 1.5),
         sep_700=shade(blend(fg, bg, 0.5), 700),
         sep_950=shade(blend(fg, bg, 0.5), 950),
@@ -245,6 +249,8 @@ def colors_from_options(o, background: int, as_int) -> dict[str, int]:
         abc = o.active_border_color
         if abc is not None:
             colors["active_border_color"] = as_int(abc)
+        if o.bell_border_color is not None:
+            colors["bell_border_color"] = as_int(o.bell_border_color)
         ibc = o.inactive_border_color
         if ibc is not None:
             colors["inactive_border_color"] = as_int(ibc)

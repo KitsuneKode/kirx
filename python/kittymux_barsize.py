@@ -393,11 +393,6 @@ def _in_divider(tm, x: float) -> bool:
 # so a control and its key can never drift apart (test_pxbar pins every chord below to a map line).
 PX_CONTROL_KEYS = {
     "search": "ctrl+alt+shift+space",   # the command palette
-    "palette": "ctrl+alt+shift+space",  # the footer's filter field: the same palette
-    "inbox": "ctrl+alt+shift+q",        # peek at what needs you
-    "waiting": "ctrl+alt+y",            # header attention count: jump to the agent that needs you
-    "usage": "ctrl+alt+u",              # usage and limits
-    "keys": "ctrl+alt+slash",           # the keys sheet
 }
 
 
@@ -434,6 +429,12 @@ def _px_action(tm, name: str) -> None:
     """The pixel bar's controls: collapse to the rail (and back); the others dispatch their key's action through kitty."""
     if name == "collapse":
         _toggle_collapsed(tm)
+        return
+    if name == "activity":
+        import kittymux_pxbar
+        import kittymux_scan
+        kittymux_pxbar.toggle_order()
+        kittymux_scan.refresh_bar(tm)
         return
     chord = PX_CONTROL_KEYS.get(name)
     if not chord:
