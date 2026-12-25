@@ -270,7 +270,7 @@ class ViewTests(unittest.TestCase):
     def test_the_grouped_list_has_headers_and_a_search_does_not(self):
         k = kit()
         grouped = "\n".join(U.plain(x) for x in P.view(self.items(), "", 0, 0, 60, 30, k).lines)
-        for g in ("Needs you", "Tabs", "Closed", "New agent", "Actions"):
+        for g in ("Needs you", "Tabs", "Reopen", "New agent", "Actions"):
             self.assertIn(g, grouped)
         self.assertNotIn("Inbox", grouped)                 # what finished is on the activity page, and one word away
         flat = "\n".join(U.plain(x) for x in P.view(self.items(), "api", 0, 0, 60, 30, k).lines)

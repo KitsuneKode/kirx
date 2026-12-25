@@ -151,18 +151,30 @@ session "$1" > "$T/session"
 env -i PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
   KITTY_CONFIG_DIRECTORY="$CFG" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_PROFILE="${KMX_CPU:+1}" \
-  KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 KITTYMUX_HOST_LABEL=workstation PYTHONPYCACHEPREFIX="$T/pyc" \
+  KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 KITTYMUX_HOST=workstation PYTHONPYCACHEPREFIX="$T/pyc" \
   kitty -o linux_display_server=x11 --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 SOCK=unix:$T/run/mykitty-$KPID
 for _ in $(seq 200); do [ -S "${SOCK#unix:}" ] && break; sleep 0.1; done
 [ -S "${SOCK#unix:}" ] || fail "kitty never opened its socket"
 }
+cat > "$T/settled.py" <<'P'
+import sys
+from kittens.tui.handler import result_handler
+def main(args): pass
+@result_handler(no_ui=True)
+def handle_result(args, answer, wid, boss):
+    rt = sys.modules.get("_kittymux_start_rt")
+    return "yes" if rt is None or (rt.pictures and not rt.shaders and rt.timer is None) else "no"
+P
 stop() { kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null; KPID=""; }
 X() { DISPLAY=$DISP xdotool "$@"; }
 K() { kitty @ --to "$SOCK" "$@"; }
 win() { X search --class kl-look 2>/dev/null | head -1; }
 place() {   # full screen, resized twice so kitty lays everything out, then let the agents report
   for _ in $(seq 60); do [ -n "$(win)" ] && break; sleep 0.1; done
+  if [ -f "$TREE/python/kittymux_start.py" ]; then      # the shaders come on a moment after the window: pictures wait for them
+    for _ in $(seq 100); do [ "$(K kitten "$T/settled.py" 2>/dev/null)" = yes ] && break; sleep 0.2; done
+  fi
   X windowmove "$(win)" 0 0 windowsize "$(win)" 1230 790; sleep 0.3; X windowsize "$(win)" 1240 800 mousemove 900 700; X windowfocus "$(win)" 2>/dev/null; COLS_NOW=""
 }
 COLS_NOW=""

@@ -34,7 +34,7 @@ def summary(state_dir, version, kitty_version, features, env=None):
             state = record.get('state')
             if isinstance(state, str) and state in counts:
                 counts[state] += 1
-    allowed = ('folder', 'hue', 'collide', 'panetitle', 'sheet', 'hover')
+    allowed = ('pxbar', 'panetitle', 'titles')
     return {'schema': 1, 'kittymux': version, 'kitty': kv.group(1) if kv else 'unavailable', 'platform': system, 'display': 'wayland' if env.get('WAYLAND_DISPLAY') else 'x11' if env.get('DISPLAY') else 'none', 'features': {k: bool(features.get(k, False)) for k in allowed}, 'published_state': {'instances': instances, 'panes': panes, 'states': counts}}
 
 def bundle(directory, facts):

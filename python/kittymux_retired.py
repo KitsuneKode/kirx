@@ -11,6 +11,7 @@ COMMANDS = {
 SETTINGS = {
     "hue": "marks and names are one ink now; colour means that something needs you",
     "collide": "a tab always sits under its project now, so two with one name are told apart",
+    "folder": "tabs sit under their project's name now, so no row has to repeat it",
     "motion": "the working mark stands still now, so there is nothing to turn off",
     "deckpx": "the panel is gone; the sidebar and the card are drawn by \"Drawn sidebar\"",
     "pxcover": "the panel is gone",

@@ -128,22 +128,66 @@ class HeaderSessionTests(unittest.TestCase):
             ends = [x + len(t.rstrip()) for y, x, t in screen.drawn if y == 1 and t.strip()]
             self.assertLessEqual(max(ends), cols - self.tb.kittymux_layout.TOGGLE_CELLS - 1, cols)
 
-    def test_a_row_leads_with_its_state_in_words(self):
-        pal = types.SimpleNamespace(working=11, waiting=12, done=13, alert=14)
-        self.assertEqual(self.tb._state_word("working", pal), ("Working", 11))
-        self.assertEqual(self.tb._state_word("waiting", pal), ("Needs you", 12))
-        self.assertEqual(self.tb._state_word("done", pal), ("Finished", 13))
-        self.assertEqual(self.tb._state_word("limited", pal), ("Limited", 12))      # the waiting colour, as in the pixel bar: never alert
-        for quiet in ("", "idle", "unread"):
-            self.assertIsNone(self.tb._state_word(quiet, pal))
+class RowTests(unittest.TestCase):
+    """The text sidebar draws the drawn sidebar's row (_px_row): a heading, a mark, a title and at most one state mark."""
+    COLS = 30
 
-    def test_tab_one_is_labelled_when_it_is_not_the_focused_session(self):
-        tab = types.SimpleNamespace(session_name="alpha", active_session_name="beta")
-        other = types.SimpleNamespace(session_name="beta", active_session_name="beta")
-        self.assertEqual(self.tb._group_label(1, tab, None), "alpha")
-        self.assertIsNone(self.tb._group_label(1, other, None))
-        self.assertEqual(self.tb._group_label(2, tab, other), "alpha")
-        self.assertIsNone(self.tb._group_label(2, other, other))
+    @classmethod
+    def setUpClass(cls):
+        cls.tb, _ = load_tab_bar()
+
+    def draw(self, index=2, prev=None, project="alpha", lines=5, **row):
+        import kittymux_groups
+        import kittymux_theme
+        row = kittymux_groups.Row(**{"tab_id": 1, "title": "Write the tests", "project": project, **row})
+        pal = kittymux_theme.from_colors({"background": 0x101010, "foreground": 0xE0E0E0})
+        screen = RecordingScreen(self.COLS)
+        data = types.SimpleNamespace(os_window_id=1, max_tab_title_lines=lines)
+        extra = types.SimpleNamespace(prev_tab=prev, next_tab=None, for_layout=False)
+        tb = self.tb
+        with patch.object(tb, "_px_row", return_value=row), patch.object(tb, "_native_edge", return_value=True), \
+             patch.object(tb, "_active_window_info", return_value=("/w/" + project, [], None)), patch.object(tb, "_kb_mode", return_value=""), \
+             patch.object(tb, "_facts", side_effect=lambda cwd: types.SimpleNamespace(project=cwd.rsplit("/", 1)[1])), \
+             patch.object(tb, "_draw_header"), patch.object(tb, "_rgb", side_effect=lambda c: c):
+            tb._draw_vertical(data, screen, types.SimpleNamespace(tab_id=1), index, extra, pal)
+        out = {}
+        for y, _x, text in screen.drawn:
+            if text.strip():
+                out.setdefault(y, []).append(text.strip())
+        return [out[y] for y in sorted(out)], screen, pal
+
+    def test_a_quiet_tab_is_a_mark_and_a_title(self):
+        lines, _screen, _pal = self.draw(prev=types.SimpleNamespace(tab_id=9))
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0][1:], ["Write the tests"])
+
+    def test_the_project_is_named_only_where_it_changes(self):
+        self.assertEqual(self.draw(index=1)[0][0], ["alpha"])
+        with patch.object(self.tb, "_heading", return_value=""):
+            self.assertNotIn(["alpha"], self.draw()[0])
+        with patch.object(self.tb, "_active_window_info", return_value=("/w/beta", [], None)), \
+             patch.object(self.tb, "_facts", return_value=types.SimpleNamespace(project="beta")):
+            prev = types.SimpleNamespace(tab_id=9)
+            self.assertEqual(self.tb._heading(2, "alpha", prev), "alpha")
+            self.assertEqual(self.tb._heading(2, "beta", prev), "")
+
+    def test_only_a_question_or_a_failure_takes_a_second_line(self):
+        prev = types.SimpleNamespace(tab_id=9)
+        lines, screen, pal = self.draw(prev=prev, state="waiting", meta="Run the migration?", meta_tone="waiting")
+        self.assertEqual(lines[-1], ["Run the migration?"])
+        self.assertIn(("●", pal.waiting), screen.fgs)
+        self.assertEqual(self.draw(prev=prev, state="error", meta="npm timed out", meta_tone="alert")[0][-1], ["npm timed out"])
+        self.assertEqual(len(self.draw(prev=prev, state="working", meta="Editing a file", meta_tone="working")[0]), 1)
+
+    def test_a_muted_agent_asks_for_nothing(self):
+        lines, screen, pal = self.draw(prev=types.SimpleNamespace(tab_id=9), state="waiting", meta="Run it?", meta_tone="waiting", muted=True)
+        self.assertEqual(len(lines), 1)
+        self.assertNotIn(pal.waiting, [fg for _t, fg in screen.fgs])
+
+    def test_what_an_agent_asks_comes_before_the_heading_when_rows_are_short(self):
+        lines, _screen, _pal = self.draw(index=1, lines=3, state="waiting", meta="Run it?", meta_tone="waiting")
+        self.assertIn(["Run it?"], lines)
+        self.assertNotIn(["alpha"], lines)
 
 
 class AgentNameTests(unittest.TestCase):

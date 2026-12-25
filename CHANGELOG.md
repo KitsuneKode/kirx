@@ -11,7 +11,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 - **Removed, because each was a second way to the same thing:** the docked panel, the sidebar deck, the peek card, the pane dock, the cards view, the `hue`, `collide`, `motion`, `sheet`, `hover`, `pxcard`, `card-padding`, `deckpx` and `pxcover` settings, and the look presets. Their commands, keys and setting names still answer: they open what replaced them or say in one line where it went. Saved settings files stay where they are and do no harm.
 - **Shortcuts.** `ctrl+alt+b` shows or hides the sidebar, `ctrl+alt+g` opens Activity, `ctrl+alt+/` the shortcuts. The rest keep their keys.
 - **Pane headers** are one quiet line, and only a mark that needs you has colour. The folder shows only when the panes of a split are in different folders.
-- **Lighter at rest.** A working agent no longer redraws the sidebar: nothing in kirX moves by itself.
+- **The sidebar in text** (`pxbar` off, or no cairo) shows the same rows. kitty keeps its tabs in their own order there, so a project is named each time it changes; only the drawn sidebar sorts tabs by project. The line beside it is one quiet hairline, no longer a dark double bar.
+- **Lighter at rest.** A working agent no longer redraws the sidebar: nothing in kirX moves by itself. The scanner asks the terminal which program is in front instead of reading all of `/proc`, and looks twice a second only while an agent works.
+- **Starts sooner.** kitty asks the shader compiler for its version before the first window. kirX's shaders now wait until the window is open, and a helper prepares them meanwhile (`kittymux_start.py`).
+- The `folder` setting is gone: a row names its folder only when the panes of a split are in different ones.
 
 ### v0.3.0 release candidate
 

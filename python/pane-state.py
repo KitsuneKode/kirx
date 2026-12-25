@@ -93,8 +93,10 @@ def _attach(window) -> None:
                     (ws.on_set_user_var, on_set_user_var),
                     (ws.on_cmd_startstop, on_cmd_startstop),
                     (ws.on_focus_change, on_focus_change),
+                    (getattr(ws, "on_program_status_change", None), on_program_status_change),      # kitty 0.50
+                    (getattr(ws, "on_cwd_change", None), on_cwd_change),                              # kitty 0.51
                     (ws.on_close, on_close)):
-        if fn not in lst:
+        if lst is not None and fn not in lst:
             lst.append(fn)
 
 
@@ -224,6 +226,16 @@ def on_focus_change(boss, window, data) -> None:
         _mark_tab_bar_dirty(window)
     _flush(time.monotonic(), force=True)
     _poke(window)              # focusing clears an unseen completion immediately
+
+
+def on_program_status_change(boss, window, data) -> None:
+    """The agent said what it is doing (OSC 7501): the sidebar says it now, not at the next scan."""
+    _poke(window)
+
+
+def on_cwd_change(boss, window, data) -> None:
+    """The shell reported another folder: its row and its header say it at once."""
+    _mark_tab_bar_dirty(window)
 
 
 def on_resize(boss, window, data) -> None:

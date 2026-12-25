@@ -130,8 +130,8 @@ class CommandTests(unittest.TestCase):
 
     def test_a_look_s_name_from_before_puts_the_one_look_back(self):
         self.cli("settings", "off", "pxbar")
+        self.assertIn("pxbar", self.cli("settings", "preset", "rex"))      # says what it put back
         old = self.cli("settings", "preset", "rex")
-        self.assertEqual(list(self.state.iterdir()), [])
         for name in ("kirx", "minimal"):
             self.assertEqual(self.cli("settings", "preset", name), old)
         self.assertEqual(list(self.state.iterdir()), [])

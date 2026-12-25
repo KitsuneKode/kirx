@@ -124,6 +124,10 @@ def _mark(pt: dp.Painter, x, cy, name: str, color, side=MARK) -> None:
             ((x + 8.5 * k, cy + 4.5 * k), (x + 13.5 * k, cy + 4.5 * k)))
 
 
+def cross(pt: dp.Painter, cx, cy, color):
+    _stroke(pt, color, 1.6, ((cx - 3, cy - 3), (cx + 3, cy + 3)), ((cx + 3, cy - 3), (cx - 3, cy + 3)))
+
+
 def state_mark(pt: dp.Painter, cx, cy, row: G.Row, p: th.Palette) -> bool:
     """The one state mark, centred on (cx, cy); False when the row has none."""
     if row.muted:
@@ -136,7 +140,7 @@ def state_mark(pt: dp.Painter, cx, cy, row: G.Row, p: th.Palette) -> bool:
     elif row.state in ("done", "unread"):
         pt.dot(cx, cy, 2.5, p.text if row.state == "done" else p.muted)
     elif row.state == "error":
-        _stroke(pt, p.alert, 1.6, ((cx - 3, cy - 3), (cx + 3, cy + 3)), ((cx + 3, cy - 3), (cx - 3, cy + 3)))
+        cross(pt, cx, cy, p.alert)
     else:
         return False
     return True
@@ -263,7 +267,7 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words) -> None:
     end = right
     if state_mark(pt, right - 4, cy, row, p):
         end -= 16
-    tail = f"+{len(row.stack)}" if row.stack else ""
+    tail = ""
     if row.progress and row.progress[0] not in ("indeterminate", "error") and row.state in G.SETTLED:
         tail = f"{max(0, min(100, int(row.progress[1] or 0)))}%"
     if tail:

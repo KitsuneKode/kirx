@@ -15,10 +15,8 @@ SAFE = {
     ("kittymux_keymap.py", "_MOD_NAME"): "a copy of a constant table",
     ("pane-state.py", "_state"): "one entry per live window; popped in on_close",
     ("tab_bar.py", "_MEMO"): "emptied at the start of every pass (_per_pass)",
-    ("tab_bar.py", "_TITLE_KEY_CACHE"): "rebuilt each pass from the tabs that exist",
     ("tab_bar.py", "_dump_rows"): "test hook (KITTYMUX_BAR_DUMP), one row per tab id, off by default",
     ("tab_bar.py", "_AWI_CACHE"): "pruned past 64 entries by age",
-    ("tab_bar.py", "_RISK"): "one key, 'table'",
     ("tab_bar.py", "_ERR_SEEN"): "capped by kittymux_bounded.seen_within",
 }
 CONTAINERS = {"dict", "list", "set", "deque", "OrderedDict", "defaultdict"}

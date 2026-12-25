@@ -27,7 +27,7 @@ class FeatureTests(unittest.TestCase):
     def test_env_beats_flag(self):
         open(os.path.join(self.sdir, "titles-off"), "w").close()
         self.assertEqual(F.source("titles", self.sdir, {"KITTYMUX_TITLES": "on"}), (True, "env"))
-        self.assertEqual(F.source("folder", self.sdir, {"KITTYMUX_FOLDER": "0"}), (False, "env"))
+        self.assertEqual(F.source("panetitle", self.sdir, {"KITTYMUX_PANETITLE": "0"}), (False, "env"))
 
     def test_garbage_env_is_ignored(self):
         self.assertEqual(F.source("titles", self.sdir, {"KITTYMUX_TITLES": "banana"}), (True, "default"))

@@ -18,6 +18,7 @@ import os
 import re
 import sys
 import tempfile
+import types
 from dataclasses import asdict, dataclass
 
 EDGES = ("left", "right", "bottom", "top")
@@ -688,17 +689,16 @@ EDGE_HIT_MIN_PX = 12        # kitty's own border hit area is ~tolerance wide; ou
 def edge_geometry(side: str, region_left: float, region_right: float, cell_w: float, pad_px: float):
     """Where the natively drawn divider and its hit strip go, in pixels, for a vertical bar on `side` ("left"/"right").
     `region_left`/`region_right` bound the pane area (kitty's "central" region, which starts where the bar ends); `pad_px` is the
-    panes' padding on the bar's side. Returns {"lines": [(x0, x1, tone), …], "hit": (x0, x1)} — tone 700 is the line at the bar,
-    950 the one beside it — or None when the padding cannot hold it. Everything sits inside the padding, so it never covers text."""
+    panes' padding on the bar's side. Returns {"line": (x0, x1), "hit": (x0, x1)}, or None when the padding cannot hold it. Everything sits inside the padding, so it never covers text."""
     if side not in ("left", "right") or pad_px < EDGE_MIN_PAD_PX or cell_w <= 0:
         return None
-    line = int(max(3, min(round(cell_w / 4), pad_px // 3)))
-    hit_w = int(min(pad_px, max(EDGE_HIT_MIN_PX, 2 * line + 6)))
+    line = max(1, round(cell_w / 10))
+    hit_w = int(min(pad_px, max(EDGE_HIT_MIN_PX, line + 6)))
     if side == "left":
         x = int(region_left)
-        return {"lines": [(x, x + line, 700), (x + line, x + 2 * line, 950)], "hit": (x, x + hit_w)}
+        return {"line": (x, x + line), "hit": (x, x + hit_w)}
     r = int(region_right)
-    return {"lines": [(r - line, r, 700), (r - 2 * line, r - line, 950)], "hit": (r - hit_w, r)}
+    return {"line": (r - line, r), "hit": (r - hit_w, r)}
 
 
 def in_grab_zone(x_px: float, bar_edge_px: float, cell_w: float, zone_cells: float = GRAB_CELLS, native: bool = False) -> bool:
@@ -906,6 +906,21 @@ def kitty_pid() -> int:
     return os.getpid()
 
 
+def hold_shaders(conf: str) -> str:
+    """While kitty starts, its shaders wait until the window is open (kittymux_start.py): the names are left where that module
+    finds them. On a reload, and outside kitty, the config is printed as it is."""
+    try:
+        from kitty.fast_data_types import get_boss
+    except ImportError:
+        return conf
+    rt = sys.modules.setdefault("_kittymux_start_rt", types.SimpleNamespace(shaders=(), helper=None, timer=None, pictures=False))
+    if get_boss() is not None and not rt.shaders:
+        return conf
+    lines = conf.splitlines(keepends=True)
+    rt.shaders = tuple(name for line in lines if line.startswith("custom_shaders ") for name in line.split()[1:])
+    return "".join(line for line in lines if not line.startswith("custom_shaders "))
+
+
 def main() -> int:
     """geninclude entry point: print this instance's layout as kitty config. Must
     return (never sys.exit): it runs in kitty's process."""
@@ -916,7 +931,7 @@ def main() -> int:
     if layout is not None:                     # nothing saved → print nothing, change nothing
         sys.stdout.write(render_conf(layout))
     sys.stdout.write(theme_conf(sdir))         # chosen theme override (only when saved via `kittymux theme`)
-    sys.stdout.write(gated_conf(kitty_version(), sdir, have_slangc()))
+    sys.stdout.write(hold_shaders(gated_conf(kitty_version(), sdir, have_slangc())))
     sys.stdout.write(attention_conf(sdir, hypr_focus_on_activate()))
     return 0
 

@@ -37,15 +37,21 @@ class AccountFromProcessTests(unittest.TestCase):
 
     def test_account_lookup_is_cached_and_bounded(self):
         from unittest.mock import patch
-        child = types.SimpleNamespace(foreground_processes=[{"pid": 1}])
-        with patch.object(S, "_RT", types.SimpleNamespace()), patch.object(S, "_env_var", return_value="/srv/.claude_alt") as read:
+        child = types.SimpleNamespace(foreground_processes=[{"pid": 1}], child_fd=1)
+        with patch.object(S.os, "tcgetpgrp", side_effect=lambda fd: fd), patch.object(S, "_RT", types.SimpleNamespace()), patch.object(S, "_env_var", return_value="/srv/.claude_alt") as read:
             for _ in range(3):
                 self.assertEqual(S._account(child, "claude"), "alt")
             read.assert_called_once()
             for pid in range(2, 400):
-                child.foreground_processes[0]["pid"] = pid
+                child.child_fd = pid                            # another process group: another agent
                 S._account(child, "claude")
             self.assertLessEqual(len(S._RT.accounts), 256)
+
+    def test_without_a_terminal_to_ask_nothing_is_kept(self):
+        from unittest.mock import patch
+        child = types.SimpleNamespace(foreground_processes=[{"pid": 1}])
+        with patch.object(S, "_RT", types.SimpleNamespace()), patch.object(S, "_env_var", side_effect=["/srv/.claude_alt", ""]):
+            self.assertEqual([S._account(child, "claude"), S._account(child, "claude")], ["alt", ""])
 
     def test_a_pane_started_with_another_config_dir_names_its_account(self):
         child = self.run_with({"CLAUDE_CONFIG_DIR": "/srv/agents/.claude_alt"})

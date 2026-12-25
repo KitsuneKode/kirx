@@ -40,8 +40,9 @@ _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
     panes=(0.0, {}),              # (mtime, parsed panes-<pid>.json)
 ))
 
-SCAN_FAST, SCAN_IDLE = 0.5, 2.0
+SCAN_FAST, SCAN_REST, SCAN_IDLE = 0.5, 1.0, 2.0      # an agent at work, agents that all stand still, no agent
 HEARTBEAT = 3.0
+ACCOUNT_KEEP = 60.0           # an agent's account does not change while it runs; a reused process group must not keep a label for long
 AGE_REFRESH = 20.0            # tabs that show "waiting 5m" / "done 2m" are redrawn this often, so the minutes tick (a working tab already redraws with its spinner)
 NOTIFY_EVERY = 10.0
 PROMPT_SETTLE = 1.0           # a password/yes-no prompt is announced once it has STAYED this long: a prompt answered at once is not news
@@ -564,30 +565,49 @@ def _env_var(pid, name: str) -> str:
     return ""
 
 
+def _cwd(child) -> str:
+    """The folder a pane is in: the foreground program's, else where the pane started. kitty's own `current_cwd` walks all of
+    /proc to list the process group; its leader answers in two system calls, and this runs for every pane on every scan."""
+    try:
+        pgrp = os.tcgetpgrp(child.child_fd)
+        if pgrp > 0:
+            return os.readlink(f"/proc/{pgrp}/cwd").removesuffix(" (deleted)")
+    except (OSError, AttributeError, TypeError):
+        pass
+    return getattr(child, "current_cwd", None) or getattr(child, "cwd", None) or ""
+
+
 def _account(child, agent: str) -> str:
     """The account the agent in this pane runs under (kittymux_agentsnap.account_label): read from the foreground processes'
-    own environment, so a pane started with CLAUDE_CONFIG_DIR=~/.claude_personal says "personal". Never raises."""
+    own environment, so a pane started with CLAUDE_CONFIG_DIR=~/.claude_personal says "personal". The label is kept for
+    ACCOUNT_KEEP seconds a process group: listing the group walks all of /proc, and that was most of what a scan cost. Never raises."""
     try:
         import kittymux_agentsnap
         var = kittymux_agentsnap._ACCOUNT_VARS.get(agent, ("", ""))[0]
         if not var or child is None:
             return ""
+        try:
+            pgrp = os.tcgetpgrp(child.child_fd)
+        except (OSError, AttributeError, TypeError):
+            pgrp = 0                                          # no terminal to ask: read it every time
+        key, now = (pgrp, agent), time.monotonic()
+        cache = vars(_RT).setdefault("accounts", {})
+        if pgrp and key in cache and now - cache[key][0] < ACCOUNT_KEEP:
+            return cache[key][1]
+        label = ""
         for proc in list(getattr(child, "foreground_processes", None) or [])[:8]:
-            key = (proc.get("pid"), agent)
-            cache = vars(_RT).setdefault("accounts", {})
-            now = time.monotonic()
-            if key not in cache or now - cache[key][0] >= 10:  # bound stale labels after PID reuse
-                import kittymux_bounded
-                value = _env_var(key[0], var)
-                label = kittymux_agentsnap.account_label(agent, {var: value}, os.path.expanduser("~")) if value else None
-                cache.pop(key, None)
-                cache[key] = now, label
-                kittymux_bounded.cap_newest(cache, 256)
-            if cache[key][1] is not None:
-                return cache[key][1]
+            value = _env_var(proc.get("pid"), var)
+            if value:
+                label = kittymux_agentsnap.account_label(agent, {var: value}, os.path.expanduser("~"))
+                break
+        if pgrp:
+            import kittymux_bounded
+            cache.pop(key, None)                              # newest last: cap_newest drops the oldest
+            cache[key] = now, label
+            kittymux_bounded.cap_newest(cache, 256)
+        return label
     except Exception:
-        pass
-    return ""
+        return ""
 
 
 def _agent_spec(window) -> dict | None:
@@ -598,9 +618,7 @@ def _agent_spec(window) -> dict | None:
     if not agent or state not in ("working", "waiting", "limited", "error", "done", "idle"):
         return None
     child = getattr(window, "child", None)
-    cwd = ""
-    if child is not None:
-        cwd = getattr(child, "current_cwd", None) or getattr(child, "cwd", None) or ""
+    cwd = _cwd(child) if child is not None else ""
     tab = None
     try:
         tab = window.tabref()
@@ -693,7 +711,7 @@ def _publish_tabs(boss, muted, by_window) -> None:
                 for w in list(tab):
                     spec = by_window.get(w.id, {})
                     child = getattr(w, "child", None)
-                    cwd = spec["cwd"] if spec else (getattr(child, "current_cwd", None) or getattr(child, "cwd", None) or "")
+                    cwd = spec["cwd"] if spec else _cwd(child)
                     uv = getattr(w, "user_vars", None) or {}
                     wins.append({"window_id": w.id, "active": w is lead, "cwd": cwd, "agent": spec.get("agent") or "",
                                  "state": spec.get("state") or "", "reason": spec.get("reason") or "",
@@ -772,7 +790,7 @@ def scan_all(timer_id=None) -> None:
         _socket_link()                                       # a flag check once it has run; retries until kitty is listening
         _maybe_autoreattach_rex()                            # a flag check once restored; retries if rex starts after kitty
         now = time.monotonic()
-        live, bars, n_agents, dirty = set(), {}, 0, False
+        live, bars, n_agents, busy, dirty = set(), {}, 0, False, False
         age_due = now - vars(_RT).get("age_refresh", 0.0) >= AGE_REFRESH
         for w in list(boss.all_windows):
             live.add(str(w.id))
@@ -792,6 +810,7 @@ def scan_all(timer_id=None) -> None:
                 state = (_RT.verdicts.get(str(w.id)) or {}).get("state")
                 if state:
                     n_agents += 1
+                    busy = busy or state == "working"
                 if changed or (age_due and state in ("waiting", "limited", "done")):
                     tm = _tab_manager(w)
                     if tm is not None:
@@ -833,7 +852,7 @@ def scan_all(timer_id=None) -> None:
                 pass
         _publish_agents(boss)
         _retire_gone(now)
-        _retime(SCAN_FAST if n_agents else SCAN_IDLE)
+        _retime(SCAN_FAST if busy else SCAN_REST if n_agents else SCAN_IDLE)
     except Exception:
         _debug()
 
@@ -1653,6 +1672,12 @@ def ensure_started() -> bool:
     _socket_link()
     _maybe_autoreattach_rex()
     _retime(SCAN_FAST)
+    try:
+        import kittymux_start
+        if vars(kittymux_start._RT).get("shaders"):
+            kittymux_start.begin()                           # what a starting kitty left for later
+    except Exception:
+        _debug()
     try:
         from kitty.fast_data_types import get_boss
         boss = get_boss()

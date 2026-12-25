@@ -61,7 +61,6 @@ def _legacy_on(var: str, values: tuple[str, ...], flag: str) -> dict:
 CATALOG: tuple[Switch, ...] = (
     # ── Bar ────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Switch("pxbar", "Bar", "Drawn sidebar", "Draw the sidebar as a picture. Off, or without cairo: plain text cells.", True),
-    Switch("folder", "Bar", "Folder line", "The project and branch under each tab's title.", True),
     Switch("panetitle", "Bar", "Folder line in pane title bars", "The same line in each pane's title bar (needs kitty 0.49.2).", True),
     Switch("titles", "Bar", "Tidy tab names", "A tab is called by its task or project, never by an agent's reply.", True),
     # ── Notifications ──────────────────────────────────────────────────────────────────────────────────────────────────

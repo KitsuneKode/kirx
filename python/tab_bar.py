@@ -18,7 +18,6 @@ import re
 import shlex
 import subprocess
 import sys
-import types
 import time
 from pathlib import Path
 
@@ -53,6 +52,7 @@ import kittymux_place  # noqa: E402
 import kittymux_progress  # noqa: E402
 import kittymux_reload  # noqa: E402
 import kittymux_scan  # noqa: E402
+import kittymux_start  # noqa: E402
 import kittymux_state  # noqa: E402
 import kittymux_bartext  # noqa: E402
 import kittymux_theme  # noqa: E402
@@ -96,8 +96,6 @@ _APP_LABELS = {
     "bun": "bun",
 }
 
-_ICON_BRANCH = ""   # nerd-font git-branch
-_ICON_FOLDER = ""   # nerd-font folder
 _ICON_SHELL = "\uf489"  # nerd-font terminal (oct-terminal): every plain shell tab gets an icon too, as in Rex
 _RAIL = "▌"
 _COLLAPSE, _EXPAND = "«", "»"   # sidebar collapse / expand button glyphs (kittymux_layout.toggle_collapsed)
@@ -207,59 +205,6 @@ def _facts(cwd: str):
     return kittymux_place.facts(cwd, kittymux_git.info(cwd))
 
 
-_TITLE_KEY_CACHE: dict = {}      # tab id → (what the title depends on, the key): derived data only, no timers — a reload simply empties it
-
-
-@_per_pass
-def _title_keys(os_window_id: int) -> dict:
-    """tab id → the title that tab shows, for every tab of this OS window (once per pass). Computing one takes a title
-    clean-up and an agent lookup, ×N tabs ×10 redraws/s while a spinner runs — so a key is reused until something it
-    depends on changes (the name, the window title, the directory, the foreground process)."""
-    global _TITLE_KEY_CACHE
-    out: dict = {}
-    fresh: dict = {}
-    try:
-        tm = get_boss().os_window_map.get(os_window_id)
-        for t in (tm.tabs if tm else []):
-            cwd, foreground, last_cmd = _active_window_info(t.id)
-            title = _title_of(t)
-            sig = (t.name, title, cwd, last_cmd, repr(foreground), _features().get("titles", True))
-            hit = _TITLE_KEY_CACHE.get(t.id)
-            if hit is not None and hit[0] == sig:
-                key = hit[1]
-            else:
-                # what kitty hands the bar as the tab's title (Tab.data_for_tab_bar): the name you gave it, else the window's title
-                info = _agent_from_fg(foreground)          # the row draws "web", not "Claude:web": compare what is DRAWN
-                key = _shown_title(types.SimpleNamespace(title=t.name or title, tab_id=t.id), 40, info, cwd)
-            fresh[t.id] = (sig, key)
-            out[t.id] = key
-    except Exception:
-        pass
-    _TITLE_KEY_CACHE = fresh                               # tabs that went away drop out here
-    return out
-
-
-def _piece_cells(piece) -> int:
-    """Cells a subtitle piece takes when drawn: pane chips, or plain text (the folder line itself: 0)."""
-    if isinstance(piece, list):
-        return sum(_cells(t) for t, _c in piece)
-    if isinstance(piece, _Place):
-        return 0
-    return _cells(piece)
-
-
-class _Place:
-    """The folder line of a vertical tab. Laid out at DRAW time: the room left by the state word is only known there."""
-    __slots__ = ("facts", "hide", "hide_wt", "style")
-
-    def __init__(self, facts, hide, hide_wt, style):
-        self.facts, self.hide, self.hide_wt, self.style = facts, hide, hide_wt, style
-
-
-def _place_piece(tab, cwd: str, pal, active: bool, os_window_id: int) -> "_Place":
-    f = _facts(cwd)
-    title = _title_keys(os_window_id).get(tab.tab_id, "")
-    return _Place(f, kittymux_place.redundant(title, f), kittymux_place.worktree_named(title, f), kittymux_place.style(pal, active))
 
 
 _BAR_DUMP = os.environ.get("KITTYMUX_BAR_DUMP") == "1"      # test hook (tests/smoke_place.sh): what each tab's folder line drew
@@ -278,12 +223,6 @@ def _dump_row(tab_id: int, **row) -> None:
         os.replace(tmp, path)
     except Exception:
         pass
-
-
-def _mute(brand: int, pal) -> int:
-    """Inactive brand mark: the brand colour receded toward the bar background
-    (stays legible on any theme, unlike scaling channels toward black)."""
-    return kittymux_theme.blend(brand, pal.bg, 0.6)
 
 
 # ── text helpers ─────────────────────────────────────────────────────────────
@@ -336,21 +275,6 @@ def _compact_session_name(session_name: str) -> str:
             return initials
 
     return _truncate(session_name, _SESSION_SOFT_MAX)
-
-
-def _group_label(index: int, tab, prev_tab) -> str | None:
-    """Session-folder heading for this tab, or None when it continues the group above.
-
-    The header names the focused session (`active_session_name`), not tab 1's. Tab 1 still needs
-    a heading when it belongs to a different session."""
-    this = getattr(tab, "session_name", "") or ""
-    if index <= 1:
-        if this == (getattr(tab, "active_session_name", "") or ""):
-            return None
-    elif prev_tab is None or this == (getattr(prev_tab, "session_name", "") or ""):
-        return None
-    label = _compact_session_name(this)
-    return "Other tabs" if label == "—" else label
 
 
 def _title_from_cmdline(cmdline: list[str]) -> str:
@@ -590,34 +514,6 @@ def _tab_verdict(tab_id: int) -> tuple[str, dict | None]:
         return "", None
 
 
-@_per_pass
-def _pane_count(tab_id: int, fallback: int) -> int:
-    try:
-        return get_boss().tab_for_id(tab_id).windows.num_groups
-    except Exception:
-        return fallback
-
-
-def _pane_chips(tab_id: int, pal, active: bool) -> list[tuple[str, int]]:
-    """Runs [(text, rgb)] for a split tab: each agent pane as its logo plus its state mark, e.g.
-    `⠋  !` — so a question in a split you are not in is visible. [] when it has no agent panes."""
-    try:
-        tab = get_boss().tab_for_id(tab_id)
-        chips = kittymux_agents.pane_chips(_panes_state(), [w.id for w in tab.windows], time.monotonic())
-    except Exception:
-        return []
-    runs: list[tuple[str, int]] = []
-    for name, state in chips:
-        agent = kittymux_agents.AGENTS.get(name, _AGENT_FALLBACK)
-        if runs:
-            runs.append((" ", pal.faint))
-        runs.append((agent.glyph, agent.brand if active else _mute(agent.brand, pal)))
-        mark = "" if state == "idle" else _glyph(state)
-        if mark:
-            runs.append((mark, _state_color(state, pal)))
-    return runs
-
-
 def _agent_status(tab_id: int) -> str:
     """working | waiting | limited | done | idle | "" for the tab (all its panes). A scanner
     verdict (screen + hooks) wins; see kittymux_agents.resolve_status for the fallbacks."""
@@ -640,25 +536,6 @@ def _changes_summary(wid: str) -> str:
     return kittymux_changes.format_summary((_CHANGES_CACHE["data"].get(wid) or {}).get("summary"))
 
 
-_RISK: dict = {}
-
-
-def _risk_table() -> dict:
-    """Which flags switch each agent's approvals off (assets/agent-risk.json + the user's ~/.config/kittymux/risk.json), read once per config load."""
-    if "table" not in _RISK:
-        here = globals().get("__file__")
-        shipped = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(here))), "assets", "agent-risk.json") if here else ""
-        user = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kittymux", "risk.json")
-        _RISK["table"] = kittymux_launcher.load_risk(shipped, user)
-    return _RISK["table"]
-
-
-def _runs_without_approvals(info, foreground: list) -> bool:
-    """True when the agent in this tab was started with one of its documented approval-bypass flags (a risk worth a glyph)."""
-    if not info:
-        return False
-    argv = next((c for c in foreground if kittymux_agents.agent_in(c) == info[2]), [])
-    return bool(kittymux_launcher.risk_of(_risk_table(), info[2], argv))
 
 
 _USAGE_CACHE = (Path(os.environ["KITTYMUX_STATE"])
@@ -786,10 +663,6 @@ def _os_window_active_cwd(tab_id: int) -> str:
         return window.child.current_cwd or window.child.cwd or ""
     except Exception:
         return ""
-
-
-def _short_cwd(cwd: str, limit: int) -> str:
-    return kittymux_git.short_path(cwd, None, limit)
 
 
 def _title_limit(max_tab_length: int, index: int, session_name: str, is_active: bool,
@@ -970,61 +843,31 @@ def _paint_edges(screen: Screen, y0: int, n: int, bar: int, right: int) -> None:
 
 
 SEP_COLS = 2        # the divider takes the bar's last two columns: content stays left of them
-SEP_EIGHTS = 2      # each hairline is this many eighths of a cell wide (2 → ~4 px at a 15 px cell; ~8 px for the pair)
-_LEFT_BLOCK = {1: "▏", 2: "▎", 3: "▍"}          # the left n/8 of a cell
-_LEFT_REST = {1: "▉", 2: "▊", 3: "▋"}           # the left (8-n)/8 of a cell: painted in the fill colour it leaves the right n/8 to the background
 
 
 def _sep_column(screen: Screen, y0: int, n: int, bg: int, pal, native: bool = False) -> None:
-    """The divider between the bar and the panes: two full-height hairlines side by side — tone 700 at the bar's inner edge, tone 950
-    right next to it (see kittymux_theme.shade). Cell N-2 holds the 700 line at its RIGHT edge (a left-(8-n)/8 block in the tab's fill
-    over a 700 background), cell N-1 the 950 line at its LEFT edge (a left n/8 block on the pane background, so it reads as the pane's
-    own edge). Both light up in the accent while the edge is being dragged. The mouse hit area is centred on the seam between them
-    (kittymux_layout.in_grab_zone)."""
+    """The divider between the bar and the panes: one full-height hairline, on the left edge of the bar's last cell. It lights up in
+    the accent while the edge is dragged; the mouse hit area is centred on it (kittymux_layout.in_grab_zone)."""
     if native:
         return          # kitty's own border renderer draws the divider (kittymux_barsize._borders_hook); the bar's last column stays blank
-    hot = _bar_hot()
-    inner = _rgb(pal.accent if hot else pal.sep_700)
-    outer = _rgb(kittymux_theme.shade(pal.accent, 950) if hot else pal.sep_950)
+    line = _rgb(pal.accent if _bar_hot() else pal.line)
     for r in range(n):
         y = y0 + r
         if y >= screen.lines:
             break
         screen.cursor.y = y
         screen.cursor.x = screen.columns - SEP_COLS
-        screen.cursor.bg, screen.cursor.fg = inner, bg
-        screen.draw(_LEFT_REST[SEP_EIGHTS])
-        screen.cursor.bg, screen.cursor.fg = _rgb(pal.bg), outer
-        screen.draw(_LEFT_BLOCK[SEP_EIGHTS])
-
-
-# While a tab with OSC 9;4 progress is drawn: ((row, row + 1), x_from, x_to, None, line_colour): the hairline. Text drawn into those
-# cells keeps the fill behind it instead of the row's colour (kittymux_progress). Reset by every _draw_vertical.
-_fill: tuple | None = None
+        screen.cursor.bg = bg
+        screen.draw(" ")
+        screen.cursor.bg, screen.cursor.fg = _rgb(pal.bg), line
+        screen.draw("▏")
 
 
 def _put(screen: Screen, x: int, text: str, fg: int, bold: bool = False) -> int:
     screen.cursor.x = x
     screen.cursor.fg = fg
     screen.cursor.bold = bold
-    f = _fill
-    if f and text and f[0][0] <= screen.cursor.y < f[0][1] and f[1] <= x < f[2]:
-        split, cx = 0, x
-        while split < len(text) and cx < f[2]:
-            cx += max(0, wcswidth(text[split]))
-            split += 1
-        if f[3] is None:                                # progress hairline: underline the cells it covers
-            screen.cursor.decoration, screen.cursor.decoration_fg = 1, f[4]
-            screen.draw(text[:split])
-            screen.cursor.decoration = 0
-        else:
-            bg = screen.cursor.bg
-            screen.cursor.bg = f[3]
-            screen.draw(text[:split])
-            screen.cursor.bg = bg
-        screen.draw(text[split:])
-    else:
-        screen.draw(text)
+    screen.draw(text)
     return screen.cursor.x
 
 
@@ -1046,14 +889,14 @@ def _tab_state(tab: TabBarData) -> str:
 
 
 def _state_color(state: str, pal) -> int | None:
-    """Calm palette: only `waiting` shouts; done recedes; unread is barely there."""
+    """The state mark's colour: the accent for what needs you, the alert colour for what failed, plain ink for the rest."""
     return {
-        "working": pal.working,
+        "working": pal.muted,
         "waiting": pal.waiting,
         "limited": pal.waiting,
         "error": pal.alert,
-        "done": kittymux_theme.blend(pal.done, pal.bg, 0.65),
-        "unread": pal.faint,
+        "done": pal.text,
+        "unread": pal.muted,
     }.get(state)
 
 
@@ -1076,17 +919,6 @@ def _session_stats(tab: TabBarData) -> tuple[int, dict[str, int]]:
         return total, counts
     except Exception:
         return 0, {}
-
-
-_ROW_WORD_COLOR = {"working": "working", "waiting": "waiting", "done": "done", "limited": "waiting", "error": "alert"}
-
-
-def _state_word(state: str, pal) -> tuple[str, int] | None:
-    """The word that leads an agent row's second line, as Rex and the panel say it (kittymux_agents.STATE_WORDS), in its full state
-    colour: (`Working`, working) · (`Needs you`, waiting) · (`Finished`, done) · (`Limited`/`Error`, alert). None for no agent, idle, unread."""
-    role = _ROW_WORD_COLOR.get(state)
-    word = kittymux_agents.STATE_WORDS.get(state, "")
-    return (word, getattr(pal, role)) if role and word else None
 
 
 
@@ -1165,280 +997,91 @@ def _native_edge(os_window_id: int) -> bool:
     return kittymux_barsize.native_edge_active(os_window_id)
 
 
+def _heading(index: int, project: str, prev_tab) -> str:
+    """The project's name above the first of its tabs, as in the drawn sidebar; "" while the tab above is in the same one."""
+    if index > 1 and prev_tab is not None:
+        cwd = _active_window_info(prev_tab.tab_id)[0]
+        if _px_project(_facts(cwd) if cwd else None) == project:
+            return ""
+    return project
+
+
 def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
-    global _fill
-    _fill = None
-    cols = screen.columns
-    y0 = screen.cursor.y
+    """One tab of the sidebar in text cells: the drawn sidebar's row (_px_row) in kitty's own font. A heading where the project
+    changes, the mark, the title and at most one state mark; a second line only when something needs you or failed."""
+    cols, y0 = screen.columns, screen.cursor.y
     native = _native_edge(draw_data.os_window_id)
     sep_cols = 1 if native else SEP_COLS      # native divider: only a blank spacer column is left; the cell divider takes two
-    # A slim rail (kittymux_layout "compact", ≤ 12 columns): one line per tab — logo,
-    # a few title characters, status — no session header, no subtitle.
-    compact = cols <= COMPACT_MAX_COLS
-    # The first tab also draws the header: two rows (a comfortable click target for the collapse /
-    # expand button) when the bar is tall enough, else one. The rail has one for its expand button too.
-    want_header = index == 1
-    hdr_rows = kittymux_layout.header_rows(screen.lines, draw_data.max_tab_title_lines, compact) if want_header else 0
-    lines_avail = (hdr_rows + 1) if compact else min(max(1, draw_data.max_tab_title_lines),
-                                                       screen.lines - y0)
-    # Session folders (Rex's sidebar groups): where a tab's kitty session differs from the tab above it, a heading row
-    # with that session's name goes first (`Other tabs` for tabs in no session). Tab 1 gets one too when its
-    # session is not the focused session the header names. Drawn in the layout pass too, so kitty counts the row.
-    label = None if compact or lines_avail < 3 else _group_label(index, tab, getattr(extra_data, "prev_tab", None))
-    if label:
-        _paint_rows(screen, y0, 1, _rgb(pal.bar))
-        screen.cursor.y = y0
-        _put(screen, 1, "\u2304 " + _fit(label, max(4, cols - 4 - sep_cols)), _rgb(pal.faint), True)
-        screen.cursor.bold = False
-        _sep_column(screen, y0, 1, _rgb(pal.bar), pal, native)
-        y0 += 1
-        screen.cursor.y = y0
-        lines_avail -= 1
-    active = tab.is_active
-    # Full bar: the active tab is an inset card (one bar-coloured column each side), so content sits one
-    # column further in: the waiting stripe at 0, the logo at 2, the title at 4. The rail keeps its tight layout.
-    ins = 0 if compact else 1
-    gx, tx = 1 + ins, 3 + ins
-
-    cwd, foreground, _last_cmd = _active_window_info(tab.tab_id)
-    info = _agent_from_fg(foreground)
-    state = _tab_state(tab)
-    state_fg = _state_color(state, pal)
-
-    # insights beside the state glyph: how long it has been waiting / working / done-unseen (the scanner and this bar share one monotonic clock)
-    verdict_entry = _tab_verdict(tab.tab_id)[1] or {}
-    age = "" if compact else kittymux_agents.state_age(state, verdict_entry.get("ts_state"), time.monotonic(),
-                                                       reset_at=verdict_entry.get("reset_at"), wall=time.time())
-    risky = (not compact) and _runs_without_approvals(info, foreground)
-
-    subtitle: list = []
-    if compact:
-        pass                                                 # the slim rail draws no subtitle: skip the folder/branch work (and the twin scan) altogether
-    elif cwd and _features()["folder"]:
-        subtitle.append((_place_piece(tab, cwd, pal, active, draw_data.os_window_id), pal.faint))
-    else:                                                    # folder off: the line this bar always drew
-        branch = _git_anchor(cwd)[1] if cwd else ""
-        if branch:
-            subtitle.append((f"{_ICON_BRANCH} {branch}", pal.muted if active else pal.faint))
-        elif cwd:
-            subtitle.append((f"{_ICON_FOLDER} {_short_cwd(cwd, 24)}", pal.muted if active else pal.faint))
-        if subtitle and not extra_data.for_layout:
-            _dump_row(tab.tab_id, legacy=True, pieces=[[subtitle[0][0], "legacy"]])
-    # the folder line would only repeat a `~` title, so it hides — but only while the tab really is at home (a stale `~` title must not hide where it went)
-    home_only = _clean_visible_title(_title_of(tab)).strip() == "~" and bool(cwd) and os.path.realpath(cwd) == os.path.realpath(os.path.expanduser("~"))
-    place_is_folder = bool(subtitle) and all(isinstance(t, _Place) for t, _c in subtitle)
-    if not compact and kittymux_bartext.show_program(info is not None, bool(subtitle), home_only, place_is_folder):
-        subtitle = []
-        # the app it runs, else the shell itself (the label skips shells: they are what every tab runs)
-        program = kittymux_place.clean(_best_process_label(foreground, _last_cmd) or next(
-            (_basename(c[0]).lstrip("-") for c in foreground or () if c), ""))
-        if program:
-            subtitle.append((program, pal.muted if active else pal.faint))
-    pane_count = _pane_count(tab.tab_id, tab.num_windows)
-    if pane_count > 1:
-        chips = _pane_chips(tab.tab_id, pal, active)
-        subtitle.insert(0, (f"{pane_count}p", pal.faint))
-        if chips:
-            subtitle.append((chips, pal.faint))
-    msg = kittymux_agents.resolve_msg(_tab_verdict(tab.tab_id)[1], state)
-    asking = _close_ask(tab.tab_id)               # closing a busy agent asks on this row first (kittymux_closeguard)
-    if asking:
-        msg = asking
-    # Identity stays in its own row even when an alert arrives. The title's state glyph
-    # remains visible when the height cap leaves no room for the separate alert row.
-    if msg and hdr_rows > 1 and not compact:
-        hdr_rows = 1
-    if state == "done" and not compact:
-        done_text = _changes_summary(str((_tab_verdict(tab.tab_id)[1] or {}).get("wid", "")))
-        if done_text and done_text != "no changes":
-            subtitle.insert(0, (done_text, pal.done))   # a finished tab says what the agent changed
-    word = None if compact else _state_word(state, pal)
-    if word:
-        subtitle.insert(0, word)              # Rex's second line: the state in words leads, the place follows
-    if _BAR_DUMP and not extra_data.for_layout:
-        _dump_row(tab.tab_id, word=word[0] if word else "")
-    if risky:
-        subtitle.insert(0, ("⚠", pal.alert))  # started with its approvals off: visible without opening anything
-
-    header = hdr_rows > 0
-    want_sub = lines_avail >= hdr_rows + 2 and bool(subtitle) and not compact
-    want_alert = bool(msg) and not compact and lines_avail >= hdr_rows + 1 + int(want_sub) + 1
-    n_rows = hdr_rows + 1 + int(want_sub) + int(want_alert)
-    n_rows = min(n_rows, lines_avail)
+    compact = cols <= COMPACT_MAX_COLS        # the rail: marks only
+    hdr_rows = kittymux_layout.header_rows(screen.lines, draw_data.max_tab_title_lines, compact) if index == 1 else 0
+    room = (hdr_rows + 1) if compact else min(max(1, draw_data.max_tab_title_lines), screen.lines - y0)
+    row = _px_row(tab, pal)
+    needs = row.state in kittymux_agents.NEEDS_YOU and not row.muted
+    said = "" if compact or row.muted or row.meta_tone not in ("waiting", "alert") else row.meta
+    label = "" if compact else _heading(index, row.project, getattr(extra_data, "prev_tab", None))
+    if said and hdr_rows + bool(label) + 2 > room:
+        hdr_rows = min(hdr_rows, 1)                          # what an agent asks comes before a roomy header
+    said = said if hdr_rows + 2 <= room else ""
+    label = label if hdr_rows + 1 + bool(said) + 1 <= room else ""
+    top = y0 + hdr_rows + bool(label)                        # the title's line
+    last = top + bool(said)
 
     bar = _rgb(pal.bar)
-    row_bg = _rgb(pal.surface_hi) if active else bar
-    mode = _kb_mode() if header else ""
-    if header:
-        # the header never takes the tab's fill; an armed keyboard mode (leader) turns
-        # it into an accent block so you always know you're in it
-        _paint_rows(screen, y0, hdr_rows, _rgb(pal.accent) if mode else bar)
-        _paint_rows(screen, y0 + hdr_rows, n_rows - hdr_rows, row_bg)
-    else:
-        _paint_rows(screen, y0, n_rows, row_bg)
-    if active and not compact:                       # the card: the bar's colour back at both edges
-        _paint_edges(screen, y0 + hdr_rows, n_rows - hdr_rows, bar, cols - sep_cols)
-    # OSC 9;4 progress: the percent in the tab number's place, coloured only when it needs you (paused) or failed. No fill: a
-    # tinted block across the card read as a glitch next to the state colours (wave 3.1).
-    progress = None if compact else _tab_progress(tab)
-    if progress:
-        p_state, p_pct = progress
-        x_from, x_to = 1, cols - sep_cols - ins
-        k = kittymux_progress.fill_cells(x_to - x_from, p_state, p_pct)
-        tint = {"error": pal.alert, "paused": pal.waiting}.get(p_state, pal.accent)
-        if k:
-            # a hairline under the card's last line (a coloured underline), not a tinted block: a block read as a second
-            # selection; the accent's one meaning is "where you are", so progress is a thin line, as in the deck and the shell
-            last = min(y0 + n_rows, screen.lines) - 1
-            screen.cursor.bg = row_bg
-            screen.cursor.x, screen.cursor.y = x_from, last
-            screen.cursor.decoration, screen.cursor.decoration_fg = 1, _rgb(tint)
-            screen.draw(" " * k)
-            screen.cursor.decoration = 0
-            _fill = ((last, last + 1), x_from, x_from + k, None, _rgb(tint))
+    row_bg = _rgb(pal.surface_hi) if row.active else bar
+    mode = _kb_mode() if hdr_rows else ""
+    _paint_rows(screen, y0, hdr_rows, _rgb(pal.accent) if mode else bar)      # an armed keyboard mode (leader) takes the header
+    _paint_rows(screen, y0 + hdr_rows, int(bool(label)), bar)
+    _paint_rows(screen, top, last - top + 1, row_bg)
+    if row.active and not compact:                           # an inset block: the bar's colour back at both edges
+        _paint_edges(screen, top, last - top + 1, bar, cols - sep_cols)
     if index == 1 and not extra_data.for_layout:
-        # one full-height separator line, drawn once; each tab re-asserts its rows
-        _sep_column(screen, 0, screen.lines, bar, pal, native)
-
-    y = y0
-    if header and mode:
-        screen.cursor.y = y
-        screen.cursor.bg = _rgb(pal.accent)
-        badge = f" {mode.upper()} "
-        x = _put(screen, 0, badge, _rgb(pal.bg), True)
+        _sep_column(screen, 0, screen.lines, bar, pal, native)      # the full-height divider, drawn once; each tab re-asserts its rows
+    if mode:
+        screen.cursor.y, screen.cursor.bg = y0, _rgb(pal.accent)
+        x = _put(screen, 0, f" {mode.upper()} ", _rgb(pal.bg), True)
         _put(screen, x + 1, kittymux_launcher.mode_hint(mode, max(0, cols - x - 2)), _rgb(pal.bg))
-        y += hdr_rows
-    elif header:
-        _draw_header(screen, y, hdr_rows, cols, tab, pal, bar, compact)
-        y += hdr_rows
+    elif hdr_rows:
+        _draw_header(screen, y0, hdr_rows, cols, tab, pal, bar, compact)
+    if label:
+        screen.cursor.y, screen.cursor.bg = top - 1, bar
+        _put(screen, 1, _fit(label, cols - 2 - sep_cols), _rgb(pal.muted), True)
 
-    # Title row: [rail][glyph][space] title ............ dot
-    screen.cursor.bg = row_bg
-    screen.cursor.y = y
-    # rail: accent on the active tab; a waiting tab keeps a stripe in the waiting colour
-    stripe = state in kittymux_agents.NEEDS_YOU and not active
-    rail = stripe or (active and compact)
-    if rail or not (active and not compact):             # the card's left edge (column 0) stays the bar's colour
-        _put(screen, 0, _RAIL if rail else " ",
-                 _rgb(pal.waiting if stripe else pal.accent))          # limited too: one colour for "needs you", alert is for errors
-    if info:
-        glyph, brand, _n = info
-        _put(screen, gx, glyph, _rgb(brand if active else _mute(brand, pal)))
-    elif _tool_glyph(foreground):
-        _put(screen, gx, _tool_glyph(foreground), _rgb(pal.muted if active else pal.faint))
-    elif not compact:
-        _put(screen, gx, _ICON_SHELL, _rgb(pal.muted if active else pal.faint))
-    title_room = cols - tx - 1 - sep_cols - ins
-    prog_label = ""
-    if progress and not want_sub and not compact:
-        prog_label = kittymux_progress.label(*progress)
-        title_room -= _cells(prog_label) + 1      # the percent sits left of the age and the state glyph
-    if age and state_fg is not None and cols >= 6:
-        title_room -= _cells(age) + 1             # the age sits just left of the state glyph
-    if compact:
-        # the slim rail is icons only: the logo (or tool glyph), the tab number, the state mark — no title
-        if not info and not _tool_glyph(foreground):
-            _put(screen, 1, "›", _rgb(pal.faint))
-        _put(screen, 3, str(index), _rgb(pal.muted if active else pal.faint))
-    elif title_room >= 3:
-        title = _shown_title(tab, max(4, title_room), info, cwd)
-        title = title if _features().get("titles", True) else _fit(title, title_room)
-        if title_room >= 4:                              # three cells keep the tilde: `Home` would lose its last letter under the mark
-            title = kittymux_bartext.display_title(title)  # the home folder by name, not a bare tilde
-        _put(screen, tx, title,
-             _rgb(pal.text) if active else _rgb(pal.muted), bold=active)
+    screen.cursor.y, screen.cursor.bg = top, row_bg
+    _cwd, foreground, _last_cmd = _active_window_info(tab.tab_id)
+    info = _agent_from_fg(foreground)
+    glyph = info[0] if info else _tool_glyph(foreground) or _ICON_SHELL
+    ink = pal.faint if row.muted else pal.text if row.active or needs else pal.muted
+    gx = 1 if compact else 2
+    _put(screen, gx, glyph, _rgb(ink))
+    state = "" if row.muted else row.state
+    mark = _glyph(state) if _state_color(state, pal) is not None else ""
+    end = cols - sep_cols - (0 if compact else 1)            # content ends here
+    if mark:
+        _put(screen, gx + 3 if compact else end - 1, mark, _rgb(_state_color(state, pal)), needs)
+        end -= 2
+    if not compact:
+        if row.progress and not mark:
+            pct = kittymux_progress.label(*row.progress)
+            _put(screen, end - _cells(pct), pct, _rgb(pal.faint))
+            end -= _cells(pct) + 1
+        lead = row.active or state in ("working", "done", "unread", "waiting", "limited", "error")
+        title = _fit(row.title, max(1, end - gx - 2))
+        _put(screen, gx + 2, title, _rgb(pal.faint if row.muted else pal.text if lead else pal.muted), needs)
+        if said:
+            screen.cursor.y = last
+            _put(screen, gx + 2, _fit(said, cols - gx - 3 - sep_cols), _rgb(pal.muted))
         if _BAR_DUMP and not extra_data.for_layout:
-            _dump_row(tab.tab_id, title=title)                    # test hook: the title row as drawn
-    if age and state_fg is not None and cols >= 6:
-        _put(screen, cols - 1 - sep_cols - ins - 1 - _cells(age), age, _rgb(state_fg if state in kittymux_agents.NEEDS_YOU else pal.faint),
-             bold=state in kittymux_agents.NEEDS_YOU)
-    if state_fg is not None and cols >= 6:
-        # full bar: state mark at the right edge; rail: tucked right after the number so the row reads as one cluster
-        _put(screen, 5 if compact else cols - 1 - sep_cols - ins, _glyph(state), _rgb(state_fg),
-             bold=state in kittymux_agents.NEEDS_YOU)
-    if prog_label:
-        idx_fg = {"error": pal.alert, "paused": pal.waiting}.get(progress[0], pal.text if active else pal.muted)
-        glyph_x = cols - 1 - sep_cols - ins
-        age_cells = (_cells(age) + 1) if age and state_fg is not None and cols >= 6 else 0
-        _put(screen, glyph_x - age_cells - _cells(prog_label), prog_label, _rgb(idx_fg))
-    title_y = y
+            _dump_row(tab.tab_id, title=title, alert=said, heading=label)
+    screen.cursor.bold = False
+    _sep_column(screen, y0, top - y0, bar, pal, native)
+    _sep_column(screen, top, last - top + 1, bar if row.active and not compact else row_bg, pal, native)
+    if extra_data.next_tab is not None and not extra_data.for_layout and last + 1 < screen.lines:
+        _sep_column(screen, last + 1, 1, bar, pal, native)
 
-    if want_sub and n_rows > (2 if header else 1):
-        y += 1
-        screen.cursor.bg = row_bg
-        screen.cursor.y = y
-        if stripe:
-            _put(screen, 0, _RAIL, _rgb(pal.waiting))
-        idx, idx_fg = str(index), pal.faint
-        if progress:
-            idx = kittymux_progress.label(*progress)
-            idx_fg = {"error": pal.alert, "paused": pal.waiting}.get(progress[0], pal.text if active else pal.muted)
-        _put(screen, cols - sep_cols - ins - _cells(idx), idx, _rgb(idx_fg))
-        room = cols - tx - 1 - _cells(idx) - sep_cols - ins
-        # The state word (waiting/working) outranks the branch/path: reserve
-        # its room first and give the rest to the leading pieces.
-        tail = [p for p in subtitle if isinstance(p[0], str) and p[0] in ("working", "waiting")]
-        lead = [p for p in subtitle if p not in tail]
-        reserve = sum(_cells(t) + 2 for t, _c in tail)
-        x = tx
-        for i, (text, color) in enumerate(lead):
-            sep = "  " if i else ""
-            avail = room - (x - tx) - reserve - _cells(sep)
-            if avail <= 1:
-                break
-            if isinstance(text, _Place):                     # the folder line: laid out to the room that is really left —
-                # `avail` already has this piece's separator taken off; what is drawn AFTER it (pane chips, "N panes") keeps its cells unless that would squeeze the folder line out
-                place_room = kittymux_place.place_room(avail, [_piece_cells(p[0]) for p in lead[i + 1:]])
-                runs = kittymux_place.layout(text.facts, place_room, icon=_ICON_FOLDER, branch_icon=_ICON_BRANCH,
-                                             hide_project=text.hide, hide_worktree=text.hide_wt, cells=_cells)
-                if runs:
-                    x = _put(screen, x, sep, _rgb(color))
-                    for run, role in runs:
-                        fg, bold = text.style[role]
-                        x = _put(screen, x, run, _rgb(fg), bold)
-                    screen.cursor.bold = False               # never leave bold on the cursor for what is drawn next (the divider)
-                    if not extra_data.for_layout:
-                        _dump_row(tab.tab_id, legacy=False, pieces=[[r, k] for r, k in runs], hidden=text.hide, hidden_wt=text.hide_wt, avail=avail, room=place_room)
-                continue
-            if isinstance(text, list):                       # pane chips: coloured runs, drawn whole or not at all
-                if sum(_cells(t) for t, _c in text) <= avail:
-                    x = _put(screen, x, sep, _rgb(color))
-                    for run, run_color in text:
-                        x = _put(screen, x, run, _rgb(run_color))
-                continue
-            x = _put(screen, x, sep + _fit(text, avail), _rgb(color))
-        for text, color in tail:
-            sep = "  " if x > tx else ""
-            avail = room - (x - tx) - _cells(sep)
-            if avail >= _cells(text):
-                x = _put(screen, x, sep + text, _rgb(color))
-
-    _sep_column(screen, y0, hdr_rows, bar, pal, native)                     # the header rows never take the tab's fill
-    _sep_column(screen, y0 + hdr_rows, n_rows - hdr_rows, bar if (active and not compact) else row_bg, pal, native)
-
-    last_row = y if want_sub else title_y
-    if want_alert:
-        last_row += 1
-        screen.cursor.y, screen.cursor.bg = last_row, row_bg
-        if stripe:
-            _put(screen, 0, _RAIL, _rgb(pal.waiting))
-        _put(screen, tx, _fit(kittymux_place.clean(msg), max(1, cols - tx - 1 - sep_cols - ins)), _rgb(pal.waiting if asking else state_fg), True)
-        screen.cursor.bold = False
-        if not extra_data.for_layout:
-            _dump_row(tab.tab_id, alert=kittymux_place.clean(msg))
-    elif _BAR_DUMP and not extra_data.for_layout:
-        _dump_row(tab.tab_id, alert="")                   # test hook: an alert that went away is gone from the dump too
-    # Tabs are separated by their blank row alone (no hairline): spacing, not rules, as in Rex's sidebar.
-    if extra_data.next_tab is not None and not extra_data.for_layout and last_row + 1 < screen.lines:
-        _sep_column(screen, last_row + 1, 1, bar, pal, native)
-
-    # Leave the cursor on the last used row (kitty measures height from it),
-    # and never leak our colours into kitty's later erase/draw calls.
-    screen.cursor.y = last_row
+    # Leave the cursor on the last used row (kitty measures height from it), and never leak our colours into its later draws.
+    screen.cursor.y = last
     screen.cursor.bg = bar
     screen.cursor.fg = 0
-    screen.cursor.bold = False
-    _fill = None
     return screen.cursor.x
 
 
@@ -1568,6 +1211,10 @@ def _px_stack(tab_id: int, lead_mark: str) -> tuple:
 
 def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
     osw = draw_data.os_window_id
+    if not kittymux_start.pictures_ready():                  # a kitty's first moments: the empty bar, then the picture
+        screen.cursor.x, screen.cursor.bg = 0, _rgb(pal.bar)
+        screen.draw(" " * screen.columns)
+        return screen.cursor.x
     if index == 1 and not extra_data.for_layout:
         try:
             tm = get_boss().os_window_map.get(osw)

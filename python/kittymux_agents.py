@@ -217,19 +217,6 @@ def identify(window: dict) -> tuple[str | None, str | None]:
     return None, tool_in(p.get("cmdline") or [] for p in procs)
 
 
-def pane_chips(panes: dict, window_ids: Iterable, now: float, limit: int = 4) -> list[tuple[str, str]]:
-    """[(agent name, state)] for the agent panes of one tab, in window order — what the bar shows
-    for a split tab instead of "N panes". Panes without a fresh scanner verdict (plain shells,
-    unscanned) are left out."""
-    out = []
-    for wid in window_ids:
-        entry = panes.get(str(wid)) or {}
-        state = fresh_verdict(entry, now)
-        if state and entry.get("agent") in AGENTS:
-            out.append((entry["agent"], state))
-    return out[:limit]
-
-
 def tab_verdict(panes: dict, window_ids: Iterable, active_id, active_has_agent: bool, now: float,
                 stale_after: float = 15.0) -> tuple[str, str]:
     """(state, window id) for a whole tab: its panes rolled up, most important state first
@@ -329,9 +316,6 @@ def product_label(agent: str) -> str:
 _STYLED = {"opencode": "OpenCode", "kiro-cli": "Kiro CLI", "kiro": "Kiro"}      # products whose own spelling is not a plain capital
 
 
-# The short word each state is called wherever there is room for a word (the plain sidebar's second line).
-STATE_WORDS = {"working": "Working", "waiting": "Needs you", "done": "Finished", "error": "Error", "limited": "Limited",
-               "idle": "Idle"}
 # The same four marks the drawn sidebar uses, for wherever only text can be drawn. They stand still: nothing in the bar moves by itself.
 STATE_GLYPH = {"waiting": "●", "limited": "●", "error": "✕", "working": "⋯", "done": "•", "unread": "•"}
 

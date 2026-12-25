@@ -1170,19 +1170,11 @@ class InboxIntegrationTests(ScanBase):
         self.assertEqual(kittymux_answer.plan("allow", {"agent": "claude"}, single, prompt_id=kittymux_answer.event_expect(ok), cols=80),
                          ("1", ""))
 
-    def test_two_spaces_drawn_where_the_request_wraps_are_jump_only_on_both_cards(self):
+    def test_two_spaces_drawn_where_the_request_wraps_are_jump_only(self):
         # CodeRabbit on #51 (r4809718033): "build  " ending a row, then "cache\"": stripping the row's end lost the spaces, so the card
         # read "build cache" while Allow answered the two-space request. The check reads the rows as drawn, before any strip.
         import kittymux_answer
-        import kittymux_inboxview as IV
         import kittymux_state
-        import kittymux_theme as TH
-        import kittymux_ui as U
-        try:
-            import kittymux_deckpx  # noqa: F401
-            import kittymux_panelpx as px
-        except (ImportError, ValueError):
-            px = None
         tail = "Do you want to proceed?\n❯ 1. Yes\n  2. No\n"
         wrapped = ("Bash command\n  rm -rf \"build  \n  cache\"\n" + tail,       # both spaces drawn at the row's end
                    "Bash command\n  rm -rf \"build \n   cache\"\n" + tail)        # one at the end, one hidden in the next row's indent
@@ -1201,45 +1193,20 @@ class InboxIntegrationTests(ScanBase):
                     self.assertNotEqual(one_less, screen)
                     self.assertIsNone(kittymux_answer.plan("allow", {"agent": "claude"}, one_less, prompt_id=pin, cols=80)[0])
                     self.assertEqual(ev["body"], "" if private else "\n".join(kittymux_state.request_card(screen)[0]))
-                    cell = IV.view([ev], "all", 0, 38, U.Kit(TH.from_colors({})), ev["t"] + 60, expanded=ev["id"])
-                    self.assertEqual([b[4] for b in cell.buttons], ["jump", "dismiss"])
-                    self.assertIn("This request has spacing the card", " ".join(U.plain(line) for line in cell.lines))
-                    if px is not None:
-                        drawn = []
-                        with mock.patch.object(kittymux_deckpx.Painter, "layout",
-                                               lambda p, text, *a, _o=kittymux_deckpx.Painter.layout, **kw: (drawn.append(text), _o(p, text, *a, **kw))[1]):
-                            res = px.inbox([ev], "all", ev["id"], TH.from_colors({}), 260, 600, now=ev["t"] + 60, expanded=ev["id"])
-                        self.assertIn(reason, "\n".join(drawn))
-                        self.assertEqual({h[0] for h in res.hits if h[1] == ev["id"]} & {"allow", "deny"}, set())
+                    rows, actions = self.request_page(ev)
+                    self.assertEqual(actions, ["Go to its pane"])                      # opening the pane is the only answer
         single = "Bash command\n  rm -rf \"build cache\"\n" + tail                 # one space, on one row: shown as drawn, answered
         ok = self.scan_permission(single)
         self.assertNotIn("prompt_jump", ok)
         self.assertEqual(kittymux_answer.plan("allow", {"agent": "claude"}, single, prompt_id=kittymux_answer.event_expect(ok), cols=80),
                          ("1", ""))
-        cell = IV.view([ok], "all", 0, 38, U.Kit(TH.from_colors({})), ok["t"] + 60, expanded=ok["id"])
-        self.assertEqual([b[4] for b in cell.buttons], ["allow", "deny", "jump", "dismiss"])
+        self.assertEqual(self.request_page(ok)[1], ["Go to its pane", "Allow", "Deny"])
 
-    def both_cards(self, ev):
-        """The expanded event on the cell card and, with cairo/Pango, the pixel card: (cell lines, cell actions, pixel texts, pixel
-        actions); the pixel pair is None without them."""
-        import kittymux_inboxview as IV
-        import kittymux_theme as TH
-        import kittymux_ui as U
-        cell = IV.view([ev], "all", 0, 38, U.Kit(TH.from_colors({})), ev["t"] + 60, expanded=ev["id"])
-        cell_lines = [U.plain(line).removeprefix(" ▌").rstrip() for line in cell.lines]   # without the card's own edge
-        try:
-            import kittymux_deckpx
-            import kittymux_panelpx as px
-        except (ImportError, ValueError):
-            return cell_lines, [b[4] for b in cell.buttons], None, None
-        drawn = []
-        original = kittymux_deckpx.Painter.layout
-        def layout(painter, text, *a, **kw):
-            drawn.append(text)
-            return original(painter, text, *a, **kw)
-        with mock.patch.object(kittymux_deckpx.Painter, "layout", layout):
-            res = px.inbox([ev], "all", ev["id"], TH.from_colors({}), 260, 600, now=ev["t"] + 60, expanded=ev["id"])
-        return cell_lines, [b[4] for b in cell.buttons], drawn, {h[0] for h in res.hits if h[1] == ev["id"]}
+    def request_page(self, ev):
+        """The card's page for one request: (its lines as drawn, what it offers)."""
+        import kittymux_pages
+        items = kittymux_pages.request(ev, 38)
+        return [i["title"] for i in items if i.get("mono")], [i["title"] for i in items if i["action"]]
 
     def test_a_request_broken_inside_a_word_is_shown_broken_never_joined_with_a_space(self):
         # CodeRabbit on #51 (r4809787039): "buildcache" drawn as `"build` then `cache"` read as "build cache" on the card while Allow
@@ -1261,26 +1228,19 @@ class InboxIntegrationTests(ScanBase):
                 joined = screen.replace('"build\n  cache"', '"build cache"')         # the request the old card claimed
                 self.assertIsNone(kittymux_answer.plan("allow", {"agent": "claude"}, joined, prompt_id=pin, cols=80)[0])
                 self.assertEqual(ev["body"], "" if private else 'Bash command\n  rm -rf "build\n  cache"\nDo you want to proceed?\n❯ 1. Yes\n  2. No')
-                cell, cell_actions, drawn, px_actions = self.both_cards(ev)
-                self.assertEqual(cell_actions, ["allow", "deny", "jump", "dismiss"])
+                cell, actions = self.request_page(ev)
+                self.assertEqual(actions, ["Go to its pane", "Allow", "Deny"])
                 self.assertNotIn("build cache", " ".join(cell))
                 if not private:
                     self.assertIn('  rm -rf "build', cell)                             # two lines, as drawn
                     self.assertIn('  cache"', cell)
-                if drawn is not None:
-                    self.assertTrue({"allow", "deny"} <= px_actions)
-                    self.assertFalse(any("build cache" in t for t in drawn))
-                    if not private:
-                        self.assertIn('  rm -rf "build', drawn)
-                        self.assertIn('  cache"', drawn)
         long_row = 'Bash command\n  rm -rf "' + "x" * 40 + 'buildcache"\n' + tail   # one row the pane wrapped: one row here
         ev = self.scan_permission(long_row)
         self.assertNotIn("prompt_jump", ev)
-        cell, _, drawn, _ = self.both_cards(ev)
+        cell, _actions = self.request_page(ev)
         start = next(i for i, line in enumerate(cell) if 'rm -rf' in line)
         pieces = [cell[start]] + [line[1:] for line in cell[start + 1:] if line.startswith(kittymux_answer.CONTINUED)]
         self.assertEqual("".join(pieces).rstrip(), '  rm -rf "' + "x" * 40 + 'buildcache"')   # the card's wraps add nothing
-        self.assertTrue(all(kittymux_answer.CONTINUED not in t or t == kittymux_answer.CONTINUED for t in (drawn or [])))
 
     def test_a_permission_the_scanner_has_no_words_for_goes_unbound(self):
         import kittymux_answer

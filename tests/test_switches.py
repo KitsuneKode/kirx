@@ -64,7 +64,7 @@ class EquivalenceTests(unittest.TestCase):
                 return False
             if exists(d, f"{name}-on"):
                 return True
-            return {"folder": True, "panetitle": True, "titles": True,
+            return {"panetitle": True, "titles": True,
                     "sudo": True, "loginprompt": True, "pkgprompt": True, "socketlink": True}[name]
         for name in F.FEATURES:
             for value in VALUES + [" on ", "ON"]:
@@ -153,7 +153,7 @@ class CatalogTests(unittest.TestCase):
                 seen[var] = sw.id
 
     def test_unknown_names_are_refused_with_the_known_ones(self):
-        with self.assertRaisesRegex(ValueError, "unknown setting 'nope'.*folder"):
+        with self.assertRaisesRegex(ValueError, "unknown setting 'nope'.*panetitle"):
             S.get("nope")
 
 
@@ -199,7 +199,7 @@ class SetTests(unittest.TestCase):
             S.set_switch(d, "bell", False)
             self.assertEqual(S.resolve("bell", d, {"KITTYMUX_BELL": "0"}), (False, "env", "KITTYMUX_BELL"))
             self.assertEqual(S.resolve("bell", d, {}), (False, "flag", "bell-off"))
-            self.assertEqual(S.resolve("folder", d, {}), (True, "default", ""))
+            self.assertEqual(S.resolve("panetitle", d, {}), (True, "default", ""))
 
 
 if __name__ == "__main__":

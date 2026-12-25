@@ -16,14 +16,14 @@ fail() { echo "FAIL: $*"; [ -s "$STATE/barsize-debug.log" ] && tail -8 "$STATE/b
 for n in $(seq 161 199); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
 Xvfb "$DISP" -screen 0 1600x900x24 >/dev/null 2>&1 & XPID=$!
 sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
-for f in tab_bar.py kittymux_theme.py kittymux_deck.py kittymux_git.py kittymux_features.py kittymux_place.py kittymux_layout.py kittymux_barsize.py kittymux_agents.py kittymux_state.py kittymux_scan.py; do
+for f in tab_bar.py kittymux_theme.py kittymux_git.py kittymux_features.py kittymux_place.py kittymux_layout.py kittymux_barsize.py kittymux_agents.py kittymux_state.py kittymux_scan.py; do
   ln -s "$HOME_DIR/python/$f" "$CFG/$f"
 done
 printf 'background #282828\nforeground #ebdbb2\nwindow_padding_width 25\nallow_remote_control socket-only\ninclude %s/kittymux.conf\nwatcher %s/python/pane-state.py\ntab_bar_edge left\ntab_bar_min_tabs 1\ntab_bar_background #282828\ngeninclude %s/python/kittymux_layout.py\n' \
   "$HOME_DIR" "$HOME_DIR" "$HOME_DIR" > "$CFG/kitty.conf"
 printf 'new_tab split\nlaunch sh\nlaunch --location=vsplit sh\nnew_tab single\nlaunch sh\nfocus_tab 0\n' > "$T/session"
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
-  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_DEBUG=1 \
+  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_DEBUG=1 KITTYMUX_PXBAR=0 \
   kitty ${SMOKE_KITTY_ARGS:-} -o linux_display_server=x11 --class kmx-native --listen-on "$SOCK" --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 240); do [ -S "$T/sock" ] && break; sleep 0.25; done; sleep 3
 X() { DISPLAY=$DISP xdotool "$@"; }
@@ -38,21 +38,20 @@ pixel() {   # #rrggbb of one screen pixel (ImageMagick's srgb(r,g,b) form: its #
 }
 probe; EDGE=$(python3 -c "print(int($(g right)))"); CW=$(g cw); CH=$(g ch); Y=$(python3 -c "print(int($(g top) + 14 * $CH))")
 [ -n "$CW" ] || fail "could not probe the bar"
-read -r EXP700 EXP950 < <(python3 -c "
+EXP=$(python3 -c "
 import sys; sys.path.insert(0, '$HOME_DIR/python'); import kittymux_theme as T
-p = T.from_colors({'background': 0x282828, 'foreground': 0xEBDBB2}); print('#%06x #%06x' % (p.sep_700, p.sep_950))")
+p = T.from_colors({'background': 0x282828, 'foreground': 0xEBDBB2}); print('#%06x' % p.line)")
 
 # 1. drawn by kitty's border renderer: exact colours, in the pane padding right next to the bar
 X mousemove 900 500; sleep 0.5; X windowsize "$W" 1590 890; sleep 0.4; X windowsize "$W" 1600 900; sleep 1
-# the hairline widths follow the font (cell/4, at least 3 px): take the middle pixel of each line from the same geometry the product uses
-read -r X700 X950 < <(python3 -c "
+# the line's own first pixel, from the same geometry the product uses
+LX=$(python3 -c "
 import sys; sys.path.insert(0, '$HOME_DIR/python'); import kittymux_layout as L
 g = L.edge_geometry('left', $EDGE, 99999, $CW, 25 * 96 / 72)
-(a0, a1, _), (b0, b1, _) = g['lines']; print((a0 + a1) // 2, (b0 + b1) // 2)")
-got700=$(pixel "$X700" 500); got950=$(pixel "$X950" 500)
-[ "$got700" = "$EXP700" ] || fail "700 hairline: expected $EXP700 at x=$X700, got '$got700'"
-[ "$got950" = "$EXP950" ] || fail "950 hairline: expected $EXP950 at x=$X950, got '$got950'"
-echo "  ok   the divider is drawn natively: $got700 then $got950, just right of the bar edge ($EDGE; lines at x=$X700 and x=$X950)"
+print(g['line'][0])")
+got=$(pixel "$LX" 500)
+[ "$got" = "$EXP" ] || fail "divider: expected $EXP at x=$LX, got '$got'"
+echo "  ok   the divider is drawn natively: one line of $got, just right of the bar edge ($EDGE; x=$LX)"
 
 # 2. the native resize arrow over the divider in a split tab; the hand over the bar; the text cursor in the pane
 X mousemove "$((EDGE + 3))" 500; c=$(cursor); [ "$c" = sb_h_double_arrow ] || fail "over the divider the cursor is '$c', not the native resize arrow"

@@ -42,15 +42,6 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(P.of_window(_win("set", 55)), ("set", 55))
         self.assertIsNone(P.of_window(types.SimpleNamespace(progress=types.SimpleNamespace(state=types.SimpleNamespace(name="unset")))))
 
-    def test_fill_cells(self):
-        self.assertEqual(P.fill_cells(20, "set", 0), 0)
-        self.assertEqual(P.fill_cells(20, "set", 1), 1)                 # started: visible at once
-        self.assertEqual(P.fill_cells(20, "set", 50), 10)
-        self.assertEqual(P.fill_cells(20, "set", 100), 20)
-        self.assertEqual(P.fill_cells(20, "indeterminate", 0), 20)
-        self.assertEqual(P.fill_cells(20, "error", 0), 20)
-        self.assertEqual(P.fill_cells(0, "set", 50), 0)
-
     def test_label(self):
         self.assertEqual(P.label("set", 42), "42%")
         self.assertEqual(P.label("error", 0), "failed")

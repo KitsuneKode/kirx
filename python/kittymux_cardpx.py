@@ -103,7 +103,10 @@ def _item(pt, it, y, width, p, base, query, picked) -> None:
         right = x - B.STEP
     state = {"warm": "waiting", "hot": "error"}.get(tone) if it["action"].get("op") in ("focus-tab", "jump") else None
     if state and it["group"] == "Tabs":
-        pt.dot(right - 4, cy, 3.5, p.accent if state == "waiting" else p.alert)
+        if state == "waiting":
+            pt.dot(right - 4, cy, 3.5, p.accent)
+        else:
+            B.cross(pt, right - 4, cy, p.alert)
         right -= 16
     family = dp.MONO_FONT if it.get("mono") else B.UI
     room = max(10, right - left)

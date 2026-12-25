@@ -45,19 +45,6 @@ def of_tab(tab, windows) -> tuple[str, int] | None:
     return state, max(0, min(100, pct))
 
 
-def fill_cells(width: int, state: str, pct: int) -> int:
-    """How many of `width` cells the fill covers: all of them when the amount is unknown, at least one once started."""
-    if width <= 0:
-        return 0
-    if state == "indeterminate":
-        return width
-    if state == "error":
-        return width
-    if pct <= 0:
-        return 0
-    return max(1, min(width, round(width * pct / 100)))
-
-
 def label(state: str, pct: int) -> str:
     """The short text in the tab number's place."""
     if state == "error":

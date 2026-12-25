@@ -771,7 +771,7 @@ def _tap_after(tm, x: float, y: float, button: int, action: int) -> None:
 
 # ── the native divider ────────────────────────────────────────────────────────
 def _theme():
-    """The theme palette (cached per colour set) for the native hairlines. Never raises."""
+    """The theme palette (cached per colour set) for the native divider. Never raises."""
     try:
         from kitty.fast_data_types import get_options
         from kitty.rgb import color_as_int
@@ -822,19 +822,17 @@ def _borders_hook(orig, os_window_id: int, tab_id: int, rects):
         plan = _edge_plan(os_window_id)
         if plan is not None:
             from kitty.borders import Border, BorderColor
-            import kittymux_theme as T
             from kitty.fast_data_types import get_boss
             side, geo, central = plan
             pal = _theme()
             if pal is not None:
-                hot = bool(_S.hot)
-                tone = {700: pal.accent if hot else pal.sep_700, 950: T.shade(pal.accent, 950) if hot else pal.sep_950}
-                extra = [Border(x0, central.top, x1, central.bottom, ((tone[t] & 0xFFFFFF) << 8) | int(BorderColor.window_bg), 0, False, True)
-                         for x0, x1, t in geo["lines"]]
+                tone = pal.accent if _S.hot else pal.line
+                x0, x1 = geo["line"]
+                extra = [Border(x0, central.top, x1, central.bottom, ((tone & 0xFFFFFF) << 8) | int(BorderColor.window_bg), 0, False, True)]
                 tab = get_boss().tab_for_id(tab_id)
                 groups = list(tab.windows.iter_all_layoutable_groups(only_visible=True)) if tab is not None else []
                 if len(groups) > 1 and tab.active_window is not None:
-                    # the hit target: invisible, over the lines. border_type < 0 reads as a LEFT edge (horizontal resize cursor), > 0 as RIGHT.
+                    # the hit target: invisible, over the line. border_type < 0 reads as a LEFT edge (horizontal resize cursor), > 0 as RIGHT.
                     wid = tab.active_window.id
                     extra.append(Border(geo["hit"][0], central.top, geo["hit"][1], central.bottom, BorderColor.default_bg,
                                         -wid if side == "left" else wid, False, False))

@@ -4,7 +4,7 @@ Sources, in the order the list shows them:
   Needs you   unread attention events that ask for you (`pick` rows of kind `event`, urgent)      → jump to the agent
   Inbox       the other unread events (finished runs, limits)                                      → jump to the agent
   Tabs        every tab of this kitty with its state and folder                                    → focus the tab
-  Agents      conversations you closed (reopen) and a new agent per installed CLI (spawn)         → `kittymux act`
+  Reopen      conversations you closed; New agent: one per installed CLI                          → `kittymux act`
   Actions     a short fixed list; some open a page of the palette (Activity, Usage, Settings, Keys)  → `kittymux act`
 
 Every item carries ONE `action` dict. The kitten hands it to `kittymux act`, which re-validates it (`validate_action`): the palette only ever asks
@@ -22,7 +22,7 @@ import kittymux_rex as R
 import kittymux_theme as T
 import kittymux_ui as U
 
-GROUPS = ("Needs you", "Inbox", "Tabs", "Floating", "Sessions", "Closed", "New agent", "Actions")
+GROUPS = ("Needs you", "Inbox", "Tabs", "Floating", "Sessions", "Reopen", "New agent", "Actions")
 TITLE_MAX = 160
 NEW_VISIBLE = 3                   # new-agent rows shown before you type (in a tab); the rest wait for a query
 
@@ -124,7 +124,9 @@ def from_rows(rows) -> list:
             it["extra"] = not urgent                     # what finished has its own page
             out.append(it)
         elif kind == "closed":
-            out.append(_item("Closed", body, "", ("↺", "muted"), agent, "reopen", dict(a)))
+            name = (re.split(r" {2,}", body) + [""])[1]             # "codex  Fix the tests   ~/code/api   closed 3h ago · 4 runs"
+            ago = re.search(r"closed (.+? ago)", body)
+            out.append(_item("Reopen", name or kittymux_agents.product_label(agent), ago[1] if ago else "", ("↺", "muted"), agent, "", dict(a)))
         elif kind == "new":
             where = {"vsplit": ", split right", "hsplit": ", split below"}.get(a.get("where"), "")
             used = re.search(r"(\d+)% used", body)
