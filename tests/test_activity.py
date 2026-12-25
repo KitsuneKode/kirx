@@ -35,6 +35,12 @@ class ActivityItemsTest(unittest.TestCase):
         self.assertEqual(its["api"]["right"], "")
         self.assertEqual(its["docs"]["right"], "")
 
+    def test_an_agent_that_waited_through_a_restart_still_says_what_it_asks(self):
+        # nothing is announced twice, so no event is left: the scanner's own words and time stand in
+        its = A.items([dict(WINDOWS[1], asks="Run the migration?", since=NOW - 120)], [], NOW)
+        self.assertEqual((its[0]["detail"], its[0]["right"]), ("Run the migration?", "2m"))
+        self.assertNotIn("event", its[0])
+
     def test_every_item_jumps_and_acks_its_event(self):
         its = {it["title"]: it for it in A.items(WINDOWS, EVENTS, NOW)}
         self.assertEqual(its["web"]["action"], {"op": "jump", "pid": 100, "w": 2, "ack": "0a1b-1"})

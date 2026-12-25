@@ -1,7 +1,7 @@
 """The Activity page (pure): every agent in every kitty as palette items: what needs you, what is working, what finished, the rest.
 
-Input is what `kirx activity --json` prints: the live agent windows across every kitty ({pid, w, agent, state, tab, cwd, session}), and the
-inbox's unread events ({id, pid, w, severity, t, tab, agent, body}). An event says what an agent asks, how long it has waited, and that a
+Input is what `kirx activity --json` prints: the live agent windows across every kitty ({pid, w, agent, state, tab, cwd, session, asks, since}), and the
+inbox's unread events ({id, pid, w, severity, t, tab, agent, body}). An event binds an answer to what an agent asks and says that a
 finished run is still unseen; one whose pane is gone still has its row. Every item jumps to its agent (`{"op": "jump", pid, w}`, which
 `kirx act` validates again) and marks its event read. Text from tabs is untrusted: kittymux_palette._item cleans it."""
 from __future__ import annotations
@@ -57,8 +57,10 @@ def items(windows, events, now: float) -> list:
             action["ack"] = ev["id"]
         folder = P._text(w.get("cwd"), 200).rstrip("/").rsplit("/", 1)[-1]
         said = ev.get("body") or "" if ev is not None and rank in (0, 2) else ""
+        said = said or (w.get("asks") if rank == 0 else "") or ""        # after a restart an agent still waits, without an event of its own
+        since = ev.get("t") if ev is not None and rank in (0, 2) else w.get("since") if rank == 0 else 0
         rows.append(_item(rank, state, w.get("tab") or w.get("agent") or "agent", str(said).split("\n", 1)[0] or folder, w.get("agent") or "",
-                          float(ev.get("t") or 0) if ev is not None and state in ("waiting", "limited", "error", "done") else 0, now, action, ev))
+                          float(since) if isinstance(since, (int, float)) and not isinstance(since, bool) else 0, now, action, ev))
     for (pid, win), ev in unread.items():                     # its pane is gone, or its agent left: still something you have not seen
         need = ev.get("severity") == "needs-you"
         rows.append(_item(0 if need else 2, "waiting" if need else "done", ev.get("tab") or ev.get("title") or ev.get("agent") or "agent",

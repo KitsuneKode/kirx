@@ -2207,6 +2207,8 @@ def _pick_data(now: float) -> tuple[list, list, list, list]:
                     delta = kittymux_changes.format_summary(((changed.get(str(w["id"])) or {}).get("summary")))
                     windows.append({"pid": pid, "w": w["id"], "agent": v["agent"], "state": v.get("state", ""), "tab": name, "cwd": w.get("cwd", ""), "argv": argv,
                                     "session": str(w.get("session_name") or ""),
+                                    "asks": str(v.get("reason") or "") if v.get("state") in ("waiting", "limited", "error") else "",
+                                    "since": now - max(0.0, time.monotonic() - v["ts_state"]) if isinstance(v.get("ts_state"), (int, float)) else 0,
                                     "jkey": jkey, "pinned": bool(jkey and records[jkey].get("pinned")), "changes": delta})
     return events, windows, _reopenable(now), _installed_agents()
 
@@ -3111,7 +3113,7 @@ def activity_cmd(argv: list[str]) -> int:
     now = time.time()
     events, windows, _closed, _installed = _pick_data(now)
     keep = ("id", "pid", "w", "severity", "t")
-    print(json.dumps({"windows": [{k: w.get(k) for k in ("pid", "w", "agent", "state", "tab", "cwd", "session")} for w in windows],
+    print(json.dumps({"windows": [{k: w.get(k) for k in ("pid", "w", "agent", "state", "tab", "cwd", "session", "asks", "since")} for w in windows],
                       "events": [{k: e.get(k) for k in keep} for e in events]}))
     return 0
 

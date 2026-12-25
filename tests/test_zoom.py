@@ -66,7 +66,7 @@ class ZoomChordTests(unittest.TestCase):
         keys = (ROOT / "kittymux-keys.conf.tpl").read_text(encoding="utf-8")
         leader = (ROOT / "kittymux-leader.conf.tpl").read_text(encoding="utf-8")
         self.assertIn("map ctrl+alt+z           launch --type=background @KITTYMUX_HOME@/bin/mux-zoom.sh", keys)
-        self.assertIn("ctrl+alt+z — zoom the focused pane", keys)
+        self.assertIn("ctrl+alt+z — zoom this pane", keys)
         self.assertIn("map --mode leader z launch --type=background @KITTYMUX_HOME@/bin/mux-zoom.sh", leader)
         for line in keys.splitlines():
             if line.startswith("map ctrl+alt+z"):

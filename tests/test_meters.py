@@ -60,7 +60,7 @@ class ClaudeTests(unittest.TestCase):
         clock, win, week, cap = ms
         self.assertTrue(clock["clock"])
         self.assertEqual((week["value"], week["unit"]), (109e6, "tok"))
-        self.assertIn("12 sess", week["chips"])
+        self.assertIn("12 sessions", week["chips"])
         self.assertIn("+6.0G cache", week["chips"])
         self.assertIn("8 turns", win["chips"])
         self.assertEqual((cap["tone"], cap["text"]), ("warm", "hit 7d ago"))
@@ -103,7 +103,7 @@ class OtherProviderTests(unittest.TestCase):
         ms = M.meters({"name": "devin", "rows": rows, "note": "session totals · modified today"})
         self.assertEqual(kinds(ms), ["counter", "state"])
         self.assertEqual(ms[0]["value"], 37.6e6)
-        self.assertEqual(ms[0]["chips"], ["5 sess"])
+        self.assertEqual(ms[0]["chips"], ["5 sessions"])
         self.assertEqual(ms[1]["text"], "SWE-2 Max")
 
     def test_an_unknown_provider_shape_still_draws_as_states(self):

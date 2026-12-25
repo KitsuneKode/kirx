@@ -86,7 +86,9 @@ tab_bar_min_tabs 1
 window_title_bar_min_windows 1
 window_title_bar_align left
 geninclude $TREE/python/kittymux_layout.py
+include kittymux-keys.conf
 C
+sed "s|@KITTYMUX_HOME@|$TREE|g" "$TREE/kittymux-keys.conf.tpl" > "$CFG/kittymux-keys.conf"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 for r in web api site infra; do mkdir -p "$W/$r/src"; git -C "$W/$r" init -q -b main; git -C "$W/$r" commit -q --allow-empty -m init; done
 git -C "$W/site" checkout -q -b feat/onboarding

@@ -115,7 +115,7 @@ def _row_to_meters(row: dict) -> list[dict]:
         turns = counts.get("turns") if turns is None else int(turns)
         chips = []
         if sess:
-            chips.append(f"{sess} sess")
+            chips.append(f"{sess} session{'' if sess == 1 else 's'}")
         if turns:
             chips.append(f"{turns} turns")
         if cached:

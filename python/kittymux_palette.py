@@ -450,7 +450,9 @@ def chord_glyphs(hint: str) -> str:
         return hint
     named = {"enter": "↩", "return": "↩", "space": "␣", "up": "↑", "down": "↓", "left": "←", "right": "→", "tab": "⇥",
              "escape": "⎋", "backspace": "⌫", "comma": ",", "period": ".", "slash": "/", "minus": "-", "equal": "="}
-    return mods + named.get(rest, rest.upper() if len(rest) == 1 or re.fullmatch(r"f\d+", rest) else rest)
+    if rest not in named and re.fullmatch(r"f\d+|[a-z](?:(?: ?/ ?|, | )[a-z])*", rest):          # `c / v`, `p, n`: every letter alike
+        rest = rest.upper()
+    return mods + named.get(rest, rest)
 
 
 def match_spans(text: str, query: str) -> list:

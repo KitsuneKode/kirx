@@ -15,7 +15,7 @@ from dataclasses import dataclass
 NONE, NETWORK, FOCUS, RESUME = "none", "network", "focus", "resume"
 LIVE, PLANNED = "live", "planned"
 
-GROUPS = ("Bar", "Notifications", "Safety and recovery", "Opt-in")
+GROUPS = ("Sidebar and tabs", "Notifications", "Safety and recovery", "Opt-in")
 
 _GENERIC_OFF = frozenset({"0", "off", "false", "no"})
 _GENERIC_ON = frozenset({"1", "on", "true", "yes"})
@@ -60,9 +60,9 @@ def _legacy_on(var: str, values: tuple[str, ...], flag: str) -> dict:
 
 CATALOG: tuple[Switch, ...] = (
     # ── Bar ────────────────────────────────────────────────────────────────────────────────────────────────────────────
-    Switch("pxbar", "Bar", "Drawn sidebar", "Draw the sidebar as a picture. Off, or without cairo: plain text cells.", True),
-    Switch("panetitle", "Bar", "Folder line in pane title bars", "The same line in each pane's title bar (needs kitty 0.49.2).", True),
-    Switch("titles", "Bar", "Tidy tab names", "A tab is called by its task or project, never by an agent's reply.", True),
+    Switch("pxbar", "Sidebar and tabs", "Drawn sidebar", "Draw the sidebar as a picture. Off, or without cairo: plain text cells.", True),
+    Switch("panetitle", "Sidebar and tabs", "Task in pane headers", "Each pane's header names its task, folder and state (needs kitty 0.49.2).", True),
+    Switch("titles", "Sidebar and tabs", "Tidy tab names", "A tab is called by its task or project, never by an agent's reply.", True),
     # ── Notifications ──────────────────────────────────────────────────────────────────────────────────────────────────
     Switch("notify", "Notifications", "Needs-you popups", "A desktop notification when an agent you are not looking at needs you.", True,
            **_legacy_off("KITTYMUX_NOTIFY", "notify-off")),
@@ -185,4 +185,4 @@ def apply_preset(sdir: str, preset: str) -> list[str]:
     """kirX has one look: every preset name puts the look back to it. Returns the ids that changed."""
     if preset not in PRESETS:
         raise ValueError(f"unknown preset {preset!r} (known: {', '.join(PRESETS)})")
-    return reset(sdir, [s.id for s in CATALOG if s.group == "Bar"])
+    return reset(sdir, [s.id for s in CATALOG if s.group == GROUPS[0]])
