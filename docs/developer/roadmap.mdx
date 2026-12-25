@@ -1,25 +1,15 @@
 ---
 title: Roadmap
-description: "What to work on next, in order: why each item matters, what blocks it and what done looks like. The docked panel on a real desktop comes first."
+description: "What to work on next, in order: why each item matters, what blocks it and what done looks like. A workspace switcher comes first."
 ---
 
 This list is ordered by value to someone who lives in kirX all day. Each item says what blocks it and how you know it is done. Nothing here is promised for a date. The [feature status list](/docs/users/what-you-can-do#status-at-a-glance) shows what is planned.
 
-## 1. Check the docked panel on a real desktop
-
-**Why.** Panel placement has been checked by hand on Hyprland. The docked panel stays beta until placement is verified across compositors and outputs.
-
-**Blocked by.** A person on the real compositor. `tests/probe_panel.sh` is written and has not been run.
-
-**What to look at.** Does the panel sit flush beside the bar, how long does it take to start, and does it stay on the right output when you have several?
-
-**Done when.** The result is recorded in [Platforms and compatibility](/docs/users/platforms), and the panel's status in `docs/feature-status.yaml` is updated.
-
-## 2. Workspace switcher
+## 1. Workspace switcher
 
 **Why.** A recent-first list with each place's agent state, as one key, is what tmux's choose-tree and cmux's workspace list give you.
 
-**What already exists.** The [deck](/docs/users/peek-deck-and-panel#deck) and `kirx pick` list every tab of every session and every OS window, with states. Kitty Home switches, restores, creates and deletes named sessions, but it shows no agent state.
+**What already exists.** The [card](/docs/users/the-card) and `kirx pick` list every tab of every session and every OS window, with states. Kitty Home switches, restores, creates and deletes named sessions, but it shows no agent state.
 
 **Design notes.** Many people keep one OS window per desktop workspace and use no named sessions, so a switcher that lists only sessions would show them nothing. It has to list OS windows too, grouped by workspace where the window manager says so. A kitten like the join list: filter by typing, hover and click, `⏎` to switch, needs-you places first. It reads the same merged state as the bar and must not move focus on its own.
 
@@ -27,7 +17,7 @@ This list is ordered by value to someone who lives in kirX all day. Each item sa
 
 **Done when.** A rig drives it with real keys and mouse like `tests/smoke_join_ui.sh`, and the keymap overlay lists it.
 
-## 3. Rename a session safely
+## 2. Rename a session safely
 
 **Why.** Renaming a session today leaves the tab titles, the saved file and the journal out of step, and a resumed or renamed title can show the wrong thing.
 
@@ -35,7 +25,7 @@ This list is ordered by value to someone who lives in kirX all day. Each item sa
 
 **Done when.** A rig renames a session, saves, restores in a second kitty, and checks the titles and the journal.
 
-## 4. Type into several panes
+## 3. Type into several panes
 
 **Why.** tmux's synchronize-panes is the multiplexer feature people ask for that kirX lacks. For agents, `kirx fanout` covers starting the same task in several worktrees, but not typing into running panes together.
 
@@ -43,7 +33,7 @@ This list is ordered by value to someone who lives in kirX all day. Each item sa
 
 **Done when.** A rig shows one keystroke reaching every pane of the tab and none of any other.
 
-## 5. Rotate and move panes
+## 4. Rotate and move panes
 
 **Why.** `ctrl+alt+space` already cycles layouts. Native pane controls already rotate a split. Dedicated directional keyboard shortcuts are still missing.
 
@@ -51,11 +41,11 @@ This list is ordered by value to someone who lives in kirX all day. Each item sa
 
 **Done when.** The keys are in the template, the README table and the overlay, and a rig presses them.
 
-## 6. Release
+## 5. Release
 
 See the [release checklist](/docs/developer/release-checklist): a passing continuous integration run on the release commit, a tag and changelog, a checked `PKGBUILD`, recordings in more than one theme.
 
-## 7. Wider verification
+## 6. Wider verification
 
 - Screen markers for Gemini, Cursor, OpenCode, Amp and Antigravity against live sessions.
 - A second Wayland compositor, and X11 with a real window manager.
@@ -65,7 +55,7 @@ See the [release checklist](/docs/developer/release-checklist): a passing contin
 
 ### A sheet that opens when you hover a tab
 
-kitty sends the tab bar no idle mouse motion and chooses the pointer shape in C over the bar. A sheet can live inside the deck or the docked panel, where hover is real. That is the planned shape of the side sheet. The right-click peek card and `ctrl+alt+shift+q` are the nearest things that work today.
+kitty sends the tab bar no idle mouse motion and chooses the pointer shape in C over the bar. The lift under the pointer is drawn by a shader, which cannot open anything. A right-click on a tab, or Activity on `ctrl+alt+g`, is the way to look at a tab from where you are.
 
 ### The resize arrow on the bar edge of a single-pane tab
 
@@ -75,7 +65,7 @@ In a tab with two or more panes, the pointer over the bar's divider is the nativ
 2. Border hit-testing, which produces every resize shape, only runs when `num_visible_windows(t) > 1`.
 3. A pane's own pointer shape comes from the program in it (OSC 22) or from `default_pointer_shape`. It is the same over the whole pane, never by position.
 
-**What you can do today.** Use the docked panel, which is its own window and shows a resize cursor on its edge in every tab. Or resize with `ctrl+alt+shift+[` and `ctrl+alt+shift+]`, or the `«` button for the rail.
+**What you can do today.** Resize with `ctrl+alt+shift+[` and `ctrl+alt+shift+]`, or fold to the rail with the left button in the header.
 
 **What would fix it.** A change in kitty. Either run border hit-testing for a tab's registered border rectangles when only one window is visible, or let a tab bar declare a pointer shape for a region of it. Either lets kirX drop its bar-side grab zone. This is a good upstream request, and it needs someone to file it.
 

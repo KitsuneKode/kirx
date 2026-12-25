@@ -32,12 +32,12 @@ offer (2) upstream.
 | kitty feature | since | what it replaces or fixes in kittymux |
 |---|---|---|
 | `kitten @ ls` reports `last_focused_at` per window | 0.47 | our own focus-history bookkeeping for MRU jumps ("back to the agent I was in") |
-| `kitten @ ls` reports `neighbors` per window | 0.45 | geometry guessing for directional moves and the deck's pane map |
+| `kitten @ ls` reports `neighbors` per window | 0.45 | geometry guessing for directional moves |
 | global watcher event `on_tab_bar_dirty` | 0.43 | timer-driven tab bar refreshes: redraw only when kitty says the bar changed (less CPU, no stale frame) |
-| `inactive_text_alpha` (negative: fade only unfocused OS windows) | 0.47 | not used: it fades a pane alone in its tab and every pane of an unfocused window. Split focus is `assets/shaders/kittymux-splitdim` (runs only between `os-window-focus-in` and `-out`, `animation_step 0`) |
+| `inactive_text_alpha` (negative: fade only unfocused OS windows) | 0.47 | not used: it fades a pane alone in its tab and every pane of an unfocused window. Split focus is `assets/shaders/kittymux-panefocus` (runs only between `os-window-focus-in` and `-out`, `animation_step 0`) |
 | `launch --next-to` / `--source-window` | 0.40 | "spawn next to the agent I mean, not whatever has focus": the rule we enforce by hand in spawn/fanout |
 | `launch --wait-for-child-to-exit` (via `kitty +launch`) | 0.42 | polling for a fanned-out job to finish; we get its exit code directly |
-| `kitten @ screenshot` (window, tab or OS window, pixel perfect) | 0.49 | our screenshot path and the rigs' `shot_*` captures |
+| `kitten @ screenshot` (window, tab or OS window, pixel perfect) | 0.49 | our screenshot path |
 | `kitten @ set-os-window-title` | 0.49 | per-OS-window titles: makes compositor-side identification exact (see `kittymux_wmfocus`, which tags titles temporarily) |
 
 ## Make agents better to work with
@@ -49,8 +49,8 @@ offer (2) upstream.
 | mappable `copy_last_command_output`, `search_scrollback` | 0.45 | "copy the agent's last answer", "search this agent's session" as kittymux keys |
 | `kitten choose-files` (previews: text, images, video, e-books) | 0.45 | attach files to an agent prompt at the speed of thought (`@file` insertion) |
 | `kitten dnd` (drag files from the shell to GUI apps, even over SSH) | 0.47 | hand an agent's output files to the browser/editor |
-| drag tabs / windows to rearrange, move, detach; drop a single-window tab into another tab's layout | 0.46–0.49 | the deck's rearranging can defer to kitty's own drag and drop with its previews |
-| `quick-access-terminal` kitten; `launch --type=os-panel` panels | 0.42 | a dropdown "scratch agent" (Quake-style) and docked panels without a second program |
+| drag tabs / windows to rearrange, move, detach; drop a single-window tab into another tab's layout | 0.46–0.49 | rearranging stays kitty's own, with its previews |
+| `quick-access-terminal` kitten; `launch --type=os-panel` panels | 0.42 | a dropdown terminal: `kirx quick` |
 | sessions: `focus_tab`, multiple layouts per tab saved and restored | 0.44, 0.49 | session restore that lands on the right tab with every layout intact |
 | `state:focused_os_window` match | 0.44 | act on "this OS window" without resolving it ourselves |
 | watcher `on_color_scheme_preference_change` | 0.39 | follow the desktop's light/dark switch live |

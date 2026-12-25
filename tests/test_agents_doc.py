@@ -6,7 +6,7 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAGES = ("layout", "status-contract", "conventions", "verify")
-SCRIPT = re.compile(r"\b((?:smoke|shot|stress|soak|profile)_[a-z0-9_]+|test_(?:mux_status|socket_lib|panel_focus|install))\b")   # rigs and shell tests; unit tests are found by discovery
+SCRIPT = re.compile(r"\b((?:smoke|shot|stress|soak|profile)_[a-z0-9_]+|test_(?:mux_status|socket_lib|install)|look(?=\.sh|`))\b")   # rigs and shell tests; unit tests are found by discovery
 
 
 def read(*parts):

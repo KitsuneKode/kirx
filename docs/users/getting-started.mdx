@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Try kirX in an isolated window, install it, run the health check and spend your first five minutes with the bar, the deck, agents and split panes.
+description: Try kirX in an isolated window, install it, run the health check and spend your first five minutes with the sidebar, the card, agents and split panes.
 ---
 
 Start with **`kirx palette`** (`ctrl+alt+shift+space`). Search for an agent, tab, session or action. Choose **Settings** to manage switches.
@@ -25,7 +25,7 @@ The fastest way to see what kirX does is the demo. It opens its own kitty window
 git clone https://github.com/KitsuneKode/kirx ~/kirx
 ~/kirx/bin/kirx demo
 ```
-Press `ctrl+alt+b` for the deck and `ctrl+alt+y` to jump to the agent that is waiting. Press `ctrl+space`, then `?`, to see leader mode. Close the window when you are done.
+Press `ctrl+alt+g` to see what every agent does and `ctrl+alt+y` to jump to the agent that is waiting. Press `ctrl+space`, then `?`, to see leader mode. Close the window when you are done.
 
 </Step>
 
@@ -68,11 +68,11 @@ This merges Claude Code's status hooks into `~/.claude/settings.json`, after mak
 
 Do these in a normal kitty window after installing.
 
-1. **See every key.** Press `ctrl+alt+/`. Type a word to search, such as `pane` or `deck`. One `esc` closes it.
+1. **See every key.** Press `ctrl+alt+/`. Type a word to search, such as `pane` or `agent`. One `esc` closes it.
 2. **Start an agent.** Press `ctrl+alt+shift+o`, then `c` for Claude, `x` for Codex, `d` for Devin. Hold `shift` with the letter to start it in a split instead of a new tab.
-3. **Read the bar.** A spinner means working. `!` means it is asking you something. `⊘` means it hit a usage limit. `✓` means it finished while you were elsewhere. See [Agent status](/docs/users/agent-status).
+3. **Read the sidebar.** A coloured dot means an agent needs you. Three small dots mean it is working, a plain dot that it finished while you were elsewhere, a red cross that it failed. See [Agent status](/docs/users/agent-status).
 4. **Jump to the one that needs you.** Press `ctrl+alt+y`. Repeat to go to the next one, longest-waiting first.
-5. **Look without leaving.** Right-click a tab for its peek card, press `ctrl+alt+shift+q` for a quick look at the agent that has waited longest, or press `ctrl+alt+b` for the deck. See [Peek, deck and panel](/docs/users/peek-deck-and-panel).
+5. **Look without leaving.** Press `ctrl+alt+g` for Activity: what every agent does and what it asks. `ctrl+alt+shift+space` finds everything else. See [The card](/docs/users/the-card).
 6. **Split, then join.** Press `ctrl+alt+enter` to split a pane below. Press `ctrl+alt+shift+j` in another tab to move all of its panes into the tab you pick. See [Tabs and panes](/docs/users/tabs-and-panes).
 7. **Save the workspace.** Press `ctrl+alt+shift+s`. After a crash, `kirx sessions restore last` brings it back, and each agent asks before resuming its conversation. See [Sessions and restore](/docs/users/sessions-and-restore).
 
@@ -86,10 +86,10 @@ Do these in a normal kitty window after installing.
 | panes      | `ctrl+alt+shift+c`                           | A title bar on every pane. Drag one onto the bar to move a split. |
 | file-refs  | `ctrl+shift+click` on `src/app.py:42:7`      | Your editor opens at line 42. A made-up path opens nothing.       |
 | scrollback | `ctrl+alt+PgUp` and `ctrl+alt+PgDn`          | The view moves a page back and forward.                           |
-| any        | Right-click a tab                            | A peek card with the tab's state, panes and the tail of its screen. |
+| any        | Right-click a tab                            | Rename, split, mute or close it.                                  |
 
 <Callout type="warn" title="Run commands inside the demo">
-  `kirx screenshot`, `kirx dim` and similar commands act on the kitty they are started
+  `kirx screenshot`, `kirx layout` and similar commands act on the kitty they are started
   from. Start them from a shell pane inside the demo, or they will act on your real window.
 </Callout>
 

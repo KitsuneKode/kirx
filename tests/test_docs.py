@@ -312,8 +312,7 @@ class YamlTests(unittest.TestCase):
     def test_planned_features_say_so_in_the_docs_that_mention_them(self):
         _k, items = load_flat_yaml(read(os.path.join(DOCS, "feature-status.yaml")))
         planned = {i["id"] for i in items if i["status"] == "planned"}
-        self.assertIn("side-sheet", planned)
-        self.assertIn("hover-sheet", planned)
+        self.assertIn("workspace-switcher", planned)
 
     def test_promotion_manifest_points_at_real_files(self):
         key, items = load_flat_yaml(read(os.path.join(DOCS, "promotion-manifest.yaml")))

@@ -89,7 +89,7 @@ rename) and only when the document apart from `t` changed, so a poll does not re
 | `limit_reset` | Epoch seconds when a `limited` row lifts, when that time is known. Otherwise `null`. |
 | `error` | The message when `state` is `error`. Otherwise `null`. |
 | `action` | The object `kirx act` accepts: `{"op":"jump","pid":<int>,"w":"<digits>"}`. |
-| `muted` | `true` when you muted this agent (`kirx mute`, `m` or a right-click in the panel). It is still listed and its `state` is still true, but it sends no popup or bell and does not need you: a shell should show it quietly and leave it out of any "needs you" badge. Added in version 1. |
+| `muted` | `true` when you muted this agent (`kirx mute`, or a right click on its tab). It is still listed and its `state` is still true, but it sends no popup or bell and does not need you: a shell should show it quietly and leave it out of any "needs you" badge. Added in version 1. |
 | `account` | Which account the agent runs under: `""` for its default config dir, else a short label from the dir it was started with (`CLAUDE_CONFIG_DIR=~/.claude_personal` → `"personal"`; Codex: `CODEX_HOME`). Read from the agent process's own environment; the path itself is never written. Other agents: `""`. Added in version 1. |
 | `published_at` | When the kitty that owns this row last wrote it (epoch seconds). A kitty with rows rewrites at least every 10 s, and kirX drops another kitty's rows once they are 30 s old, even while that kitty runs; a reader should treat a row older than 30 s as gone. Rows from an older kirX have no `published_at`. Added in version 1. |
 | `counts` | How many rows are in each state. The keys are always `working`, `waiting`, `done`, `idle`, `limited`, `error`. Muted rows count in their state. |

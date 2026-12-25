@@ -14,9 +14,9 @@ The kitty smoke tests cover 0.49.1, 0.49.2, 0.50.0 and 0.51.1 (tested range 0.49
 | kitty 0.49.2                        | Tested. All the real-kitty smoke tests pass.                                                                          |
 | kitty 0.49.1                        | Tested. kirX patches 0.49.1's tab drag so the dragged tab does not jump or cascade, and does not enable the 0.49.2-only options.                                 |
 | kitty 0.48.x                        | Untested. The vertical bar exists; native drag and drop for splits and tabs is newer and may be missing.                                                            |
-| Arch Linux with Hyprland (Wayland)  | Tested. This is the daily driver, including the docked panel.                                                                                                        |
-| Other Wayland compositors           | The docked panel needs `wlr-layer-shell`. sway, river and niri should work and are untested. GNOME has no layer-shell, so there is no docked panel; the rest works. |
-| X11                                 | The tab bar, scanner and deck are tested in a virtual display (Xvfb). The docked panel is not available.                                                             |
+| Arch Linux with Hyprland (Wayland)  | Tested. This is the daily driver. |
+| Other Wayland compositors           | sway, river, niri and GNOME should work and are untested. |
+| X11                                 | The sidebar, the card and the scanner are tested in a virtual display (Xvfb). |
 | macOS                               | Untested. Agent detection reads `/proc`, which is Linux-only, so it will not work as written.                                                                        |
 | Windows                             | Not supported. kitty has no Windows build.                                                                                                                          |
 
@@ -34,7 +34,7 @@ These were measured on kitty 0.49.2, and they shape what kirX can offer.
 | Can the pointer over the bar be something other than a hand? | No. kitty chooses the shape in C for the whole bar and ignores shape requests there.                                                                |
 | Does kitty hit-test split borders in a single-pane tab?   | No. The native resize arrow only appears in tabs with two or more panes.                                                                                |
 
-The first row is why the right-click [peek card](/docs/users/peek-deck-and-panel) exists, and why a sheet that opens on hover is [planned](/docs/developer/roadmap) only in a form that lives inside the sheet or the panel.
+The first row is why the sidebar's hover is drawn by a shader, which does know where the pointer is, and why nothing opens when you only move over a tab.
 
 ## Agent CLIs
 

@@ -131,31 +131,6 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(R.Client("/fake/rex").hosts(), [(host_id, "studio", (address,))])
         self.assertEqual(run.call_args.args[0][-2:], ["hosts", "--json"])
 
-    @patch("kittymux_rex._local_available", return_value=True)
-    @patch("kittymux_rex.Client.discover")
-    def test_stop_only_runs_for_the_exact_server_instance(self, discover, _can_read):
-        client = discover.return_value
-        client.endpoint = ""
-        client.status.return_value = {"instance_id": "synthetic-instance"}
-        client.run.return_value = subprocess.CompletedProcess([], 0, "", "")
-        self.assertTrue(R.server_action("stop", "stale-instance"))
-        client.run.assert_not_called()
-        self.assertEqual(R.server_action("stop", "synthetic-instance"), "")
-        client.run.assert_called_once_with("server", "stop", timeout=12)
-
-    @patch("kittymux_rex._open_sign_in", return_value="")
-    @patch("kittymux_rex._local_available", return_value=True)
-    @patch("kittymux_rex.Client.discover")
-    def test_explicit_login_requests_the_url_from_rex(self, discover, _can_read, open_url):
-        client = discover.return_value
-        client.endpoint = ""
-        client.status.return_value = {"instance_id": "synthetic-instance", "tailscale": {"state": "needs_login"}}
-        client.json.return_value = {"tailscale": {"auth_url": "https://example.invalid/sign-in"}}
-        self.assertEqual(R.server_action("login", "synthetic-instance"), "")
-        client.json.assert_called_once_with("server", "tailscale", "login", "--json", timeout=12)
-        open_url.assert_called_once_with("https://example.invalid/sign-in")
-
-
     @patch.dict("os.environ", {"XDG_RUNTIME_DIR": "/tmp/synthetic-runtime", "REX_AUTOSTART": "1"}, clear=True)
     def test_cli_runtime_is_scoped_to_the_current_xdg_runtime(self):
         self.assertEqual(R.Client.env()["REX_RUNTIME_DIR"], "/tmp/synthetic-runtime/rex")

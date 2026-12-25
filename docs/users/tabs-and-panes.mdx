@@ -34,7 +34,7 @@ The list takes the keyboard and the mouse, and you can mix them.
 | Clear the filter, then close            | `Esc`. The first press clears a filter, the next closes. | Right click does nothing. |
 | Close at once                           | `ctrl+c`, or press `ctrl+alt+shift+j` again.          |                          |
 
-The header always names what moves, for example `Join “api” (3 panes) into…`, and the footer lists these keys. A tab that needs you comes first. A row shows the tab's state glyph, title, folder line and pane count, and says **other window** when the tab lives in another OS window.
+The header always names what moves, for example `Join “api” (3 panes) into…`, and the footer lists these keys. A tab that needs you comes first. A row shows the tab's state, title, folder and pane count, and says **other window** when the tab lives in another OS window.
 
 ### What "keeping the shape" means
 
@@ -51,11 +51,7 @@ So a big pane with a stack of two beside it arrives as a big pane with a stack, 
 - The shape-keeping placement needs the target tab to use kitty's **splits** layout, which is kirX's default. In another layout, such as `tall`, `grid` or `stack`, kitty places the panes itself. They all arrive, but not in their old arrangement.
 - You cannot join a tab into itself, so it is never listed.
 - There is no single undo. Press `ctrl+alt+d` on a pane to give it its own tab again, or `ctrl+alt+shift+d` to send it to a tab you choose.
-- The list opens over the active pane. In a narrow pane it drops the pane count, then the folder line, before it shortens a title.
-
-### Pull a tab in instead
-
-The same mover also runs from the deck. Open it with `ctrl+alt+b`, select a tab and press `a`: that tab's panes become splits of the tab you are in. See [Peek, deck and panel](/docs/users/peek-deck-and-panel).
+- The list opens over the active pane. In a narrow pane it drops the pane count, then the folder, before it shortens a title.
 
 ## Turn a pane into a tab
 
@@ -63,7 +59,6 @@ The same mover also runs from the deck. Open it with `ctrl+alt+b`, select a tab 
 | ------------------------------------------ | ------------------------------------------------------- |
 | Give the focused pane its own tab          | `ctrl+alt+d`                                            |
 | Send it to a tab you choose                | `ctrl+alt+shift+d`                                      |
-| Do the same from the deck                  | Open the deck, select or hover the pane and press `t`.  |
 | Do the same with the mouse                 | Show title bars and drag the pane onto the bar's empty space or its **+**. |
 
 ## Number, focus and swap panes
@@ -115,9 +110,9 @@ The screenshots are taken by `tests/shot_panes.sh`, which presses these keys in 
 
 Press the pane-controls chord, then `h/j/k/l` to swap with a neighbour, `r` to rotate the current split, `s` to exchange its sides, `e` to equalize or `a` to choose a swap target. These use kitty’s own actions, preserving processes and pane identity. Rotation and equalization apply to the splits layout; a nested split rotates its current group. Escape cancels; the opening chord also dismisses the picker.
 
-## Pane title bars and drag and drop
+## Pane headers and drag and drop
 
-Press `ctrl+alt+shift+c` to show a thin title bar on every pane. Press it again to hide them. Each bar shows the agent or program icon, a bold name, then the same folder line as the tab (the project in its own colour, the branch, and no repeated name), and the merged agent state with progress on the right: a rounded pill with the state's word (Working, Needs you, Finished, Error, Limited) in its colour. A focused pane is brighter; the others recede. In a narrow pane the path is cut in the middle before the branch, the branch before the percent, and the percent before the pill, which shrinks to the state mark; the mark stays. They double as drag handles. They need kitty 0.49.2 or later.
+A tab with splits has a quiet line above each pane: the program's mark, the pane's name, and the folder when the panes are in different ones. At the right edge is the same state mark as in the sidebar, and only a pane that needs you has colour. `ctrl+alt+shift+c` hides the lines or shows them again, also on a single pane, and `kirx headers always`, `splits` or `never` sets it for good. The lines are drag handles too. They need kitty 0.49.2 or later.
 
 | Drag                                                    | Result                                                              |
 | ------------------------------------------------------- | ------------------------------------------------------------------- |
@@ -136,4 +131,4 @@ To move a tab with the keyboard, use `ctrl+alt+shift+←` and `ctrl+alt+shift+�
 
 Drag a pane title bar onto another tab to move that pane, or onto the empty tab-bar area / **+** to give it its own tab. A pane dropped outside the OS window becomes its own OS window when another pane remains. Dragging a whole tab out creates an OS window with that tab's panes; a single-pane tab dragged onto a pane can become a split. Kitty owns these operations and the platform drop result; cancelled drags change nothing. With a lone pane in a lone tab there is no remaining source window to split away from.
 
-For a whole multi-pane merge, use the join picker (`ctrl+alt+shift+j`) or the deck's `a`: kirX preserves the source arrangement using kitty's native attach API. Native drag of a multi-pane tab reorders/moves the tab; it is not the shape-preserving multi-pane join. See [Join a tab into another](/docs/users/tabs-and-panes#join-a-tab-into-another).
+For a whole multi-pane merge, use the join picker (`ctrl+alt+shift+j`): kirX preserves the source arrangement using kitty's native attach API. Native drag of a multi-pane tab reorders/moves the tab; it is not the shape-preserving multi-pane join. See [Join a tab into another](/docs/users/tabs-and-panes#join-a-tab-into-another).

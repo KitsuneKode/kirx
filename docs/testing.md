@@ -23,9 +23,8 @@ Run from the isolated worktree, using the rigs' private config, sockets and stat
 ```sh
 bash tests/test_install.sh
 bash tests/smoke_state.sh
-bash tests/smoke_sidebar.sh
 bash tests/smoke_palette.sh   # the command palette with real keys and mouse
-bash tests/shot_panel.sh dark /tmp/panel-shots   # the real panel on synthetic data: Agents, Usage, Inbox (also light, and narrow: COLS as the third argument)
+bash tests/look.sh dark /tmp/look eight eight-26 rail palette activity usage settings   # pictures of the whole workspace on made-up data; read them (also light)
 bash tests/smoke_drag.sh
 bash tests/smoke_resize.sh
 bash tests/smoke_panes.sh
@@ -45,12 +44,11 @@ for t in demo keys openref extras; do bash tests/smoke_$t.sh; done
 The workflow rig starts two kitties with overlapping IDs. It verifies scratch identity before
 closing anything, checks ownership through a custom socket name, and exercises an attention
 jump with both session columns empty. Its compositor command is stubbed so it cannot change
-your desktop focus. The other rigs check scanner/spinner behavior, mouse hit testing,
-collapse/expand, peek, pane absorption, reordering and upgrade-under-a-running-kitty.
+your desktop focus. The other rigs check the scanner, mouse hit testing, folding the sidebar,
+reordering and upgrade-under-a-running-kitty.
 
 `SKIP` is not a pass. Record the reason and the kitty version. Run display-sharing rigs
-sequentially (`smoke_sidebar.sh` and `smoke_drag.sh` currently choose from overlapping ranges).
-Use `SMOKE_SHOT=<absolute path prefix>` with `smoke_sidebar.sh` to retain screenshots.
+one after another.
 
 The reload detector itself must also be tested:
 
@@ -69,13 +67,13 @@ remove only their own temporary instances in their EXIT cleanup; never kill proc
 | Scratch tabs | Overlapping instance IDs, stale/legacy flags, wrong OS window, changed launch identity; real two-instance test | Concurrent scratch commands and user moving panes during validation |
 | Sessions and agent jumps | Regex characters/leading hyphens, empty TSV fields, inactive-tab focus flags, send contract; real anonymous-session jump | Many parked sessions across multiple monitors/compositor workspaces |
 | Scanner and attention | Debounce, focus acknowledgement, hook-only completion, handled requests, startup replay suppression, timer reload lifecycle | Agent TUI wording/version changes; verify a real screen before changing patterns |
-| Previews and resize | Single-flight work, A→B→A, reordered callbacks, slow same-pane refresh, shutdown, final release beyond throttle, unsaved right edge | Real layer-shell panel resizing on each supported compositor |
-| Usage HUD | Provider failure/refresh, malformed credentials/responses, failure cooldown, exact counters, local-midnight/DST boundaries | Opt-in live responses from each vendor/account type |
+| Resize | Final release beyond the throttle, unsaved right edge | A real Wayland pointer |
+| Usage | Provider failure/refresh, malformed credentials/responses, failure cooldown, exact counters, local-midnight/DST boundaries | Opt-in live responses from each vendor/account type |
 | Credential transport | Fake credentials absent from argv; real curl against a loopback fixture; escaping/newline rejection | System proxy/TLS policies and credential rotation if old argv was captured |
 | Restore prompt | Hostile/stale records (flag-like ids, mismatched programs, oversized or non-string argv), keys incl. a lone Esc, no tty, missing binary, `a` resume-all — through a real pty; real kitties restore through the prompt | Each real agent's `--resume` against a real conversation (only its `--help` is probed; run `kittymux sessions check`) |
 | Agent journal | Fold/prune bounds, two-kitty merge, 4-process concurrent writes, scanner heartbeat/coalescing, closed windows, off switch; live kitty records its agents | Session ids for agents that expose none (Devin, opencode, cursor, agy: recorded without an id) |
-| Persistence | Private bytes before replacement, failed writes preserve prior data, symlinks not followed | Simultaneous HUDs can still be last-writer-wins for history observations |
-| Folder line (the side sheet is not built yet) | Layout at every width 0-59 for repo / worktree / non-repo / long names (cells counted with `len`) and a wide-character name at one width with a synthetic width function; project hue contrast >= 4.5 on dark/light/grey themes, stable across processes and clear of the state colours; switch precedence (env > flag > default) and presets; a real Xvfb kitty draws twins (also after a rename), hidden duplicates and each switch on its own, and with `folder` off the old line | os-panel placement and start time on Hyprland (`tests/probe_panel.sh`, run by hand) — never claimed from an Xvfb run; looks on the person's own theme and font; draw cost (`tests/profile_bar.sh` prints numbers, it asserts nothing); the slim rail's tinted number, which no rig draws |
+| Persistence | Private bytes before replacement, failed writes preserve prior data, symlinks not followed | Simultaneous collectors can still be last-writer-wins |
+| Where a tab is | Repo, worktree, subfolder, plain folder, long and wide-character names; a real Xvfb kitty draws twins, a split and a linked worktree | Looks on the person's own theme and font |
 
 Tests use fake credentials, temporary state and synthetic provider responses. Localhost transport
 verification exercises curl's actual config parser; it does not contact a vendor.

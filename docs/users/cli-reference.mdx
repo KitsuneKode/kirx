@@ -48,7 +48,7 @@ kirx hooks --codex --install     # Codex: only the permission hook, in ~/.codex/
 `kirx hooks --opencode --install` adds a plugin to OpenCode (`~/.config/opencode/plugins/kittymux-agent-state.js`) so it reports its own state from its events: working, waiting with the permission or question it asked, and done. `--opencode --remove` takes it out again; a file of that name you wrote yourself is never touched.
 ## `kirx layout`
 
-Switches this kitty's bar on the fly. See [The tab bar](/docs/users/the-tab-bar#modes-edges-and-presets).
+Switches this kitty's sidebar on the fly. See [The sidebar](/docs/users/the-tab-bar#wide-slim-or-hidden).
 
 ```sh
 kirx layout mode full|compact|hidden|cycle
@@ -198,7 +198,7 @@ Mute one agent until you unmute it. It keeps running and stays listed with a bel
 kirx mute [TAB]       # TAB: nothing = the tab you are in, a number, id:N, or words of its title
 kirx mute --list
 kirx unmute [TAB]
-kirx mute --pid KITTY_PID --window WINDOW_ID     # one pane of a named kitty (what a panel or widget runs)
+kirx mute --pid KITTY_PID --window WINDOW_ID     # one pane of a named kitty (what a widget runs)
 ```
 
 ## `kirx explain`
@@ -211,22 +211,21 @@ kirx explain [--window ID] [--last N] [--all] [--json]
 
 ## `kirx settings`
 
-`kirx features` and `kittymux features` are aliases for `kirx settings`. For compatibility, the original `features on NAME` form applies a single switch without confirmation. The three classic presets under `features` leave the pixel bar and panel flags alone. Under `settings` they return both to cell rendering.
+`kirx features` and `kittymux features` are aliases for `kirx settings`. For compatibility, the original `features on NAME` form applies a single switch without confirmation.
 
-Every on/off setting in one list: the bar, notifications, safety and recovery, and the opt-in ones. It says what each does and whether it is on, and if it is not the default, whether your environment or a flag file decided it. The panel's Settings view (press `s`) is the same list and writes the same files. See [Customization](/docs/users/customization#settings-in-one-place).
+Every on/off setting in one list: the sidebar, notifications, safety and recovery, and the opt-in ones. It says what each does and whether it is on, and if it is not the default, whether your environment or a flag file decided it. The Settings page of the card is the same list and writes the same files. See [Customization](/docs/users/customization#settings-in-one-place).
 
 ```sh
 kirx settings [list]
 kirx settings on NAME [--yes]
 kirx settings off NAME
 kirx settings toggle NAME [--yes]
-kirx settings preset minimal|default|full|pixel|kirx
 kirx settings reset NAME|GROUP|all
 kirx settings apply
 kirx settings open
 ```
 
-With `kirx settings`, a setting that changes what leaves your machine, what moves your focus or whether agents resume without asking (`usage-live`, `attention`, `resume-auto`) needs `--yes` to turn on, and the command prints what it will do first. Turning any setting off never asks. `preset pixel` enables the pixel tab bar (`pxbar`), graphical panel (`deckpx`), attention ring, and busy close guard in one command. `preset kirx` is the look in the screenshots: everything `pixel` turns on, plus the terminal card beside the rail (`pxcard`), compact card padding (`card-padding`), the cursor trail and, when `shader-slang` is installed, split focus. `toggle` flips a setting (the command palette's look actions use it). `apply` reloads the running kirX kitties once; the other commands do it for you. `open` shows the Settings view in a running panel.
+With `kirx settings`, a setting that changes what leaves your machine, what moves your focus or whether agents resume without asking (`usage-live`, `attention`, `resume-auto`) needs `--yes` to turn on, and the command prints what it will do first. Turning any setting off never asks. `toggle` flips a setting. `apply` reloads the running kirX kitties once; the other commands do it for you. `open` opens the Settings page. `preset NAME` puts the look back to its defaults, whatever the name: there is one look now.
 
 ## `kirx skill`
 
@@ -258,60 +257,37 @@ kirx target kid:0a1b2c3d4e5f6789
 kirx target kitty:4035:11
 ```
 
-## `kirx pane-controls`
-
-Show an action strip above this pane, on a running Kitty 0.50 or newer. It keeps typing in the pane and follows the pane when you move it to another tab. Close uses the same busy-agent confirmation as your close key.
-
-```sh
-kirx pane-controls           # toggle the strip
-kirx pane-controls show
-kirx pane-controls hide
-kirx pane-controls split-right
-kirx pane-controls split-down
-kirx pane-controls zoom
-kirx pane-controls move-to-tab
-kirx pane-controls close
-```
-
-The action commands are keyboard equivalents of the buttons. From outside Kitty, set `KITTYMUX_TARGET` to an owned Unix control socket and pass `--window ID`; an ambiguous target is refused. Older running Kitty processes are refused before creating a dock. No new global shortcut is installed.
-
 ## `kirx panel`
 
-A persistent native kitty Wayland panel with Agents and Usage views. Agents lists every live kitty from `tabs.json`; a jump or mute acts on the row's own kitty. It stays open after actions. Bind its toggle in your window manager to reach it from any app.
-
-```sh
-kirx panel [toggle|start|stop|status|summon|dock|wider|narrower]
-kirx panel width 40
-```
+Opens the Activity page in this kitty. It used to open a panel on the screen edge, so an old key or script still does something useful. From another app, use [`kirx pick --menu rofi`](/docs/users/launch-and-find-agents#find-an-agent-with-pick).
 
 ## `kirx usage`
 
-Provider quotas, reset times and local activity. Inside kitty it opens an overlay in that kitty; outside kitty it opens a separate window. The pick menu includes a Usage entry. Live network quotas remain opt-in.
+How much of each limit is used and when it comes back. Inside kitty it opens the [Usage page](/docs/users/the-card#usage); outside kitty it prints the same rows. Live network quotas remain opt-in.
 
 ```sh
 kirx usage
-kirx usage --window
+kirx usage --print       # the rows as text
+kirx usage --window      # the rows in a window of their own
 ```
 
 ## `kirx peek`
 
-Opens the peek card, what a right-click on a tab opens, over this pane. See [Peek, deck and panel](/docs/users/peek-deck-and-panel#quick-look-from-the-keyboard).
+What you can do with one tab: go there, rename, split, mute or close it. It is what a right-click on the tab opens. Without a tab it opens the Activity page.
 
 ```sh
-kirx peek                 # the tab of this pane
-kirx peek TAB_ID          # a tab of this kitty
-kirx peek --waiting       # the agent that has waited on you longest (what ctrl+alt+shift+q runs)
+kirx peek TAB_ID          # a tab of this kitty (see kitty @ ls)
 ```
 
-Exit status is 2 for an unknown option, and 1 when it is not started inside a kitty with a socket, when the tab does not exist or when nothing needs you.
+Exit status is 2 for an unknown option, and 1 when it is not started inside a kitty with a socket or the tab does not exist.
 
 ## `kirx activity`
 
-Every agent in every kitty, in a card over this pane: what needs you first, then what is working, what finished while you were away, and what is idle. `tab` groups the same rows by session. `⏎` or a click jumps to the agent and marks its event read; one `esc` closes it. The card follows the agents while it is open.
+Every agent in every kitty: what needs you first with what it asks, then what is working, what finished while you were away, and what is idle. See [Activity](/docs/users/the-card#activity).
 
 ```sh
-kirx activity             # the card (also: the palette's View activity)
-kirx activity --json      # the data: {"windows": [{pid, w, agent, state, tab, cwd, session}], "events": [{id, pid, w, severity, t}]}
+kirx activity             # the Activity page (ctrl+alt+g)
+kirx activity --json      # the data: {"windows": [{pid, w, agent, state, tab, cwd, session, asks, since}], "events": [{id, pid, w, severity, t}]}
 ```
 
 Exit status is 2 for an unknown option, and 1 when it is not started inside a kitty with a socket.
@@ -326,7 +302,7 @@ kirx focus forward
 kirx focus reopen
 ```
 
-The history belongs to one kitty and starts when it loads kirX (`kirx upgrade` is enough: no restart). Panes kirX draws over yours (the palette, the cards) are not in it. A closed agent's conversation comes back with `kirx reopen` (`ctrl+alt+shift+u`), which asks before resuming; `focus reopen` brings back the pane and its folder, not the program that ran in it. Use `kirx palette --help` for usage. Exit status is 2 for an unknown argument, and 1 when it is not started inside a kitty with a socket.
+The history belongs to one kitty and starts when it loads kirX (`kirx upgrade` is enough: no restart). Panes kirX draws over yours (the card) are not in it. A closed agent's conversation comes back with `kirx reopen` (`ctrl+alt+shift+u`), which asks before resuming; `focus reopen` brings back the pane and its folder, not the program that ran in it. Use `kirx palette --help` for usage. Exit status is 2 for an unknown argument, and 1 when it is not started inside a kitty with a socket.
 
 ## `kirx float`
 
@@ -437,36 +413,9 @@ Lists the chords that both your own kitty configuration and kirX define. kirX's 
 kirx keys [conflicts]
 ```
 
-## `kirx dim`
-
-Split focus. In a tab with splits, the panes you are not in step back and the one you are in gets a thin rim on the edges it shares with them. Only while the window has focus: leave the window and every pane renders plain again, and a pane alone in its tab is never dimmed. It needs kitty 0.49.2 and the `shader-slang` package.
-
-```sh
-kirx dim [on|off|toggle|show]
-```
-
-## `kirx cards`
-
-Finishes the vertical bar's cards in pixels with kirX's own shader: rounded corners, a faint top sheen, a soft shadow, and a short glow when you change tab. The row under the pointer lifts a little, in the same mix as the active card and quieter. A progress fill, the waiting tint and an error fill round at the card's outer corners too. The colours come from your kitty theme. Off by default; it needs kitty 0.49.0 and the `shader-slang` package.
-
-`cards glass` lets the bar's own pixels go translucent, so a compositor can blur what is behind the window. Text and the cards stay opaque. Set kitty's `background_opacity` below 1 as well, or the window has no alpha for the blur to show through.
-
-```sh
-kirx cards [on|off|toggle|show]
-kirx cards glass [on|off|toggle|show]
-```
-
-## `kirx density`
-
-Choose between `comfortable` (the default: comfortable spacing, and the rounded terminal card when `pxcard` is also enabled) and `compact` (tighter sidebar rows with a hairline divider instead of an inset terminal card). `toggle` switches to the other one. With the card, the gap around it is kitty's window margin so a program that sets its own padding to 0 (an nvim plugin) never slides under the card's edge; your own `window_padding_width` is preserved by default (only lifted to a minimum of `6 8 6 8` when smaller), and `kirx settings on card-padding` (included in `preset kirx`) switches to compact padding (`3 8 3 8`) inside the card. Saved in `$KITTYMUX_STATE/density` and overridden by `KITTYMUX_DENSITY`.
-
-```sh
-kirx density [comfortable|compact|toggle|show]
-```
-
 ## `kirx headers`
 
-Pane headers, with the terminal card (pixel bar, comfortable): a row above a pane with its mark and name, and its state on the right; it is the pane's own background, bright on the pane you are in. `splits` (the default) shows them once a tab has two panes, `always` on every pane, `never` hides them; `cycle` takes the next one (the palette's "Pane headers" action). Dragging a header moves the pane, as kitty does.
+When panes have a header: a quiet line with the program's mark, the name and the state. `splits` (the default) shows it once a tab has two panes, `always` on every pane, `never` hides it; `cycle` takes the next one. Dragging a header moves the pane, as kitty does.
 
 ```sh
 kirx headers [always|splits|never|cycle|show]

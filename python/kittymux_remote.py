@@ -125,7 +125,7 @@ def forward_items(forwards: list[Forward], *, error: str = "") -> list[dict]:
         it["right_tone"] = tone
         out.append(it)
     if not out:
-        out.append(P._item("Port forwards", "No active port forwards", "run `kittymux rex forward new PORT` to add one", ("⇄", "muted")))
+        out.append(P._item("Port forwards", "No active port forwards", "add one with kirx rex forward new PORT", ("⇄", "muted")))
     return out
 
 

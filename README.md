@@ -37,7 +37,7 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 ## What you get
 
 - **A sidebar that knows who needs you.** Tabs under their project, each a mark and a title. One colour in the whole window: the dot of an agent that needs you, with its question under the title. Three dots mean working, a plain dot means finished, a cross means failed. Colours come from your kitty theme.
-- **One palette for everything** (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Activity, usage, settings, keys, themes and folders are pages of the same card. Type to filter, Enter does it, one Esc closes it.
+- **Command palette (shipped)**, one for everything (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Activity, usage, settings, keys, themes and folders are pages of the same card. Type to filter, Enter does it, one Esc closes it.
 - **Quiet panes.** A soft outline around the pane you are in, a header with its name and place when a tab is split, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
 - **Sessions with names.** `kirx sessions start` or New session in the palette gives a fresh name like `quiet-harbor`. Switching parks a session with its processes alive; saving brings back the layout and each agent's conversation, asking before it resumes.
 - **Usage and settings.** How much of each plan is used and when it resets, and every switch in one list. Real local numbers or "unavailable", never made up; live quotas are opt-in.
@@ -491,7 +491,7 @@ kirx/
 ├── kittymux-keys.conf.tpl # keybinds → rendered by install.sh
 ├── install.sh
 ├── lib/mux.sh             # session model + remote-control plumbing
-├── bin/mux-*              # sessionizer, nav, cycle, agents, save, HUDs…
+├── bin/mux-*              # sessionizer, nav, cycle, agents, save…
 ├── bin/mux-status         # agent hooks → window status (working/waiting/done)
 ├── tests/                 # python3 -m unittest discover -s tests
 └── python/

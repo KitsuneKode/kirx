@@ -1,82 +1,64 @@
 ---
-title: The tab bar
-description: Read what each tab row says, tell look-alike tabs apart with the folder line, switch between sidebar, rail and hidden modes, and resize the bar.
+title: The sidebar
+description: Read what a row in the sidebar says, sort tabs by what needs you, switch between the full sidebar, the rail and hidden, and resize it.
 ---
 
-The bar replaces kitty's tab strip with a vertical list that reads like a workspace list. Every colour comes from your own theme, so it follows theme changes.
+The sidebar replaces kitty's tab strip. It answers two questions: where am I, and does anything need me? Every colour comes from your own theme.
 
 ## Read a row
 
-Each tab has a title row and a folder line under it.
+Tabs sit under the name of their project. A tab is one line:
 
-| Part              | Meaning                                                                                                   |
-| ----------------- | --------------------------------------------------------------------------------------------------------- |
-| Logo              | The agent's brand mark, or a muted logo for a recognised tool such as `bun`, `docker`, `rust` or `neovim`. A plain shell shows a terminal icon. |
-| Title             | The tab's name, or its running program.                                                                   |
-| State glyph       | A spinner while working, `!` when it needs you, `⊘` at a usage limit, `✓` when it finished while you were away. Shape and colour both carry the meaning. |
-| State word        | An agent's second line starts with its state in words, in the state's colour: **Working**, **Needs you**, **Finished**, **Limited** or **Error**, then the folder line. Tabs without an agent keep the folder line alone. |
-| Time              | How long it has been waiting or working, such as `1m !`.                                                  |
-| `⚠`               | The agent was started with its approvals turned off.                                                      |
-| Layout picture    | For a split tab, a to-scale picture of its panes, each tinted by its state.                               |
-| Progress          | A program that reports progress (OSC 9;4: downloads, builds, package managers) draws a thin line under the tab, from the left, as far as it has got, with the percent where the tab number was (on the title row when there is no folder line). Paused is yellow; an error draws the whole line in the alert colour and says `failed`. |
+| Part | Meaning |
+| --- | --- |
+| Mark | The agent's own mark or the program's, in one quiet ink. A plain shell has a prompt sign. |
+| Name | What the tab is about: its task, or its project when the program gives no useful title. |
+| After the name | The folder inside the project or a branch, in small grey type, when there is room. |
+| State mark | At the right edge, and only when there is something to say. |
 
-The header's second line counts the tabs and then says what needs you, in words when they fit (`10 tabs · 1 needs you`) and as badges when they do not (`! 2  ✓ 1`): how many agents need you and how many finished unseen, across every tab of the window. Its session name and tab count follow your **active tab**, not tab 1. See [Agent status](/docs/users/agent-status).
+| State mark | Meaning |
+| --- | --- |
+| A dot in your theme's accent colour | An agent needs you: it asks something, or it reached a limit |
+| Three small dots | Working |
+| A plain dot | Finished, and you have not looked yet |
+| A red cross | Failed |
+| Nothing | Idle |
 
-## Tell tabs apart: the folder line
+A second line appears only while an agent asks, is at a limit or failed. It says what it asks, or when the limit ends. See [Agent status](/docs/users/agent-status).
 
-![Two tabs both titled "app", a worktree, a split and two agents, on a dark and a light theme](/assets/where-is-this-tab.png)
+A program that reports progress shows a percentage. A name that is too long fades out at the edge. A project with many quiet tabs folds them away and shows how many; click its name to open it.
 
-Under each tab the bar says where it is: `project[:worktree]/inner  branch`. With many tabs open this is the line that keeps them apart, even when the title says nothing.
+## See what needs you first
 
-- The project name is the one bright thing on the line. On the active tab it takes the project's own colour. The path and branch step down.
-- That colour is a calm tint turned from your theme's accent and kept clear of the state colours, so a project never looks like a state. The name is always written; the colour is never the only cue.
-- Two tabs that show the same title get their project emphasised, so `app` and `app` are easy to separate.
-- A tab whose title already names the project, such as a shell titled by its folder or an agent titled `Claude:web`, shows its branch, path or worktree instead of repeating the name.
-- In a narrow bar the branch goes first, then the path. A long name is cut in the middle (`kit…ux:hue`), never dropped.
-- The slim rail has no room for a line, so it tints the tab number with the project's colour.
+Press `ctrl+alt+shift+b`, or click the list button in the header. The same tabs are now in the order: needs you, working, finished, the rest. A row also says its project, how long, and what the agent asks. Press the key again to go back.
 
-The same place appears in each pane's title bar, after that pane's own name, when you press `ctrl+alt+shift+c`. A shell whose name is already the project shows the rest of the path and the branch, not the name again. See [Tabs and panes](/docs/users/tabs-and-panes#pane-title-bars-and-drag-and-drop).
+`ctrl+alt+y` goes to the next agent that needs you without looking at all.
 
-## Choose which pieces you want
+## Use the mouse
 
-Every optional piece has its own switch. Use all of it, some of it or none.
+| To | Do this |
+| --- | --- |
+| Go to a tab | Click its row |
+| Close a tab | Move over the row and click the cross. A busy agent asks first. |
+| Rename, split, mute or close a tab | Right-click its row |
+| Search | Click the magnifier in the header |
+| Fold the sidebar to the rail | Click the left button in the header. In the rail, click the top to open it again. |
 
-| Switch       | What it does when on                                                              | Default |
-| ------------ | --------------------------------------------------------------------------------- | ------- |
-| `folder`     | The project and branch line under each tab. Off shows just the branch, as before. | On      |
-| `hue`        | A stable colour per project, derived from your theme's accent.                    | On      |
-| `collide`    | Emphasises the project of tabs that show the same title.                          | On      |
-| `panetitle`  | The pane header: icon, bold name, then this folder line (project colour and branch), plus state and progress. | On      |
-| `motion`     | The working spinner turns. Off shows one still frame and stops the redraw timer.  | On      |
-| `titles`     | A tab is called by its task, or by its project when the title is only a product name or an agent's reply; long titles are cut at a word. | On      |
-| `ring`       | The divider beside a split pane whose agent needs you takes kitty's bell colour (`bell_border_color`), until you go there. No bell rings and focus does not move. | On      |
-| `sudo`       | A notification when sudo, doas, su or pkexec waits for your password in a pane you are not looking at. | On      |
-| `loginprompt` | The same for ssh and git asking for a passphrase, a password or to trust a host.  | On      |
-| `pkgprompt`  | The same for pacman, paru, yay, apt and dnf waiting for a yes or a no.            | On      |
-| `socketlink` | A link at `/tmp/mykitty-<pid>` to kitty's real control socket, so scripts that look there still find kitty. | On      |
-| `sheet`      | A side sheet. **Planned: the switch is saved but nothing reads it yet.**          | Planned |
-| `hover`      | Open the sheet on hover. **Planned.**                                             | Planned |
+## Drawn or in text
 
-```sh
-kirx settings                  # what is on, and where each setting comes from
-kirx settings off hue          # turn one piece off
-kirx settings preset minimal   # use the cell bar without project colours or emphasis
-KITTYMUX_HUE=off kitty             # per process, by environment; the environment wins
-```
+The sidebar is a picture. It needs cairo, Pango and librsvg for the Python that kitty runs. Without them, with `kirx settings off pxbar`, or on another edge of the window, the same rows are drawn in text. kitty keeps tabs in their own order there, so a project's name can appear more than once.
 
-A switch is a flag file in `~/.local/state/kittymux`. The environment variable, such as `KITTYMUX_HUE`, wins over the file.
-
-## Modes, edges and presets
+## Wide, slim or hidden
 
 The layout belongs to one kitty instance and takes effect at once. A new kitty starts the way you last left one, or with your own `kitty.conf` if you never chose.
 
 | To                                          | Keys                                                                     |
 | ------------------------------------------- | ------------------------------------------------------------------------ |
-| Cycle full sidebar, slim rail, hidden       | `ctrl+alt+\`                                                             |
-| Collapse or expand with the mouse           | Click `«` in the header to collapse. Click `»` to expand.                |
-| Move the bar: left, bottom, top, right      | `ctrl+alt+shift+e`                                                       |
-| Pick a preset                               | `ctrl+alt+shift+l`: sidebar, rail, right-sidebar, bottom, top, zen               |
-| Narrower or wider                           | `ctrl+alt+shift+[` and `ctrl+alt+shift+]`, or drag the edge              |
+| Show or hide the sidebar | `ctrl+alt+b` |
+| Wide, slim, hidden, in turn | `ctrl+alt+\` |
+| Move it: left, bottom, top, right | `ctrl+alt+shift+e` |
+| Choose a layout | `ctrl+alt+shift+l` |
+| Narrower or wider | `ctrl+alt+shift+[` and `ctrl+alt+shift+]`, or drag the edge |
 
 The same from a shell:
 
@@ -89,7 +71,7 @@ kirx layout show
 kirx layout default             # start new windows like this one; "default clear" goes back to following your last choice
 ```
 
-The rail is nine columns wide and shows each tab's logo, number and state mark, plus the `!2 ⊘1` badges. The collapse button acts when you release the mouse, like a button, and never activates a tab.
+The rail is the slim form: one mark for each tab, its state in the corner.
 
 ## Resize with the mouse
 
@@ -104,12 +86,10 @@ Drag the bar's inner edge and release. The pointer is captured, so it keeps work
 On kitty 0.49.2 and later the divider is drawn by kitty's own border renderer and the drag is kitty's own divider drag. Two things follow from how kitty works:
 
 - In a tab with **two or more panes**, the pointer over the divider is kitty's native resize arrow.
-- In a tab with **one pane**, kitty does not hit-test borders, so there is no arrow. The bar's last two columns are the grab zone instead, and over the bar kitty always shows a hand.
+- In a tab with **one pane**, kitty does not hit-test borders, so there is no arrow. The sidebar's last two columns are the grab zone instead, and over the bar kitty always shows a hand.
 
 This is kitty's behaviour and kirX cannot change it. See [The pointer is a hand over the bar edge](/docs/users/troubleshooting#the-pointer-is-a-hand-over-the-bar-edge).
 
 ## Colours
 
-kirX hardcodes no palette. Every colour is derived from your live kitty theme: pane, sidebar tint, active row, separator and the state colours (from the ANSI colours, checked for contrast). Set `KITTYMUX_ACCENT=#rrggbb` to pin the accent. The default is your theme's `active_border_color`.
-
-The folder line remains visible when a question or limit appears. Its message gets a separate row when the configured height permits; the state glyph always remains on the title. A split tab keeps its pane count at narrow widths. The tiny layout picture is shown only when its sampling includes every visible pane; use Peek for the numbered diagram and full details.
+kirX hardcodes no palette. Every colour is derived from your live kitty theme: the sidebar's tone, the row you are on, the text and the accent, checked for contrast. Set `KITTYMUX_ACCENT=#rrggbb` to pin the accent. The default is your theme's `active_border_color`.

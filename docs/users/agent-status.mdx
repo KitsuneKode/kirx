@@ -3,21 +3,21 @@ title: Agent status
 description: The six states an agent can be in, how kirX decides each from the screen and hooks, why a quiet screen never means waiting, and how to ask why.
 ---
 
-Every tab with an agent in it shows exactly one state. The tab bar, the deck, the docked panel and the `ctrl+alt+y` jump all show the same one, because they read one shared answer.
-
-![The vertical bar with Claude and a split tab waiting with their questions, Codex and Antigravity working, and Factory droid out of quota](/assets/status.png)
+Every tab with an agent in it shows exactly one state. The sidebar, the Activity page and the `ctrl+alt+y` jump all use the same one, because they read one shared answer.
 
 ## The states
 
-| Glyph               | State        | Meaning                                                                                              |
-| ------------------- | ------------ | ---------------------------------------------------------------------------------------------------- |
-| `◐◓◑◒` (steps)       | **working**  | The agent is busy. The circle fills a quarter turn every 3 seconds, on any window; it never spins.   |
-| `!`                 | **waiting**  | It is asking you something: a permission prompt or a question. The question is shown as the reason.  |
-| `⊘`                 | **limited**  | A usage limit or quota is exhausted. Nothing will happen until you act.                              |
-| `✕`                 | **error**    | The agent reported an error. The message stays. It is not a finished run, and focusing the pane does not clear it. |
-| `✓`                 | **done**     | It finished while you were looking elsewhere. It clears the moment you focus it.                     |
-| nothing             | idle         | An agent is running and not doing anything.                                                          |
-| `•`                 | unread       | Output arrived in a tab that has no agent.                                                           |
+| Mark | State | Meaning |
+| --- | --- | --- |
+| Dot in the accent colour | **waiting** | It is asking you something: a permission prompt or a question. The question is shown under its name. |
+| Dot in the accent colour | **limited** | A usage limit or quota is exhausted. The row says when it lifts. |
+| Red cross | **error** | The agent reported an error. The message stays. It is not a finished run, and focusing the pane does not clear it. |
+| Three small dots | **working** | The agent is busy. |
+| Plain dot | **done** | It finished while you were looking elsewhere. It clears the moment you focus it. |
+| Faint dot | unread | Output arrived in a tab that has no agent. |
+| Nothing | idle | An agent is running and not doing anything. |
+
+Nothing in the sidebar moves. Waiting and limited look the same on purpose: both need you, and the words say why.
 
 When more than one applies, the order is limited, then waiting, then error, then working, then done, then idle. A tab shows its panes rolled up: the most important state of all of them, not just the focused pane's. Jumping to a tab that needs you lands on the pane that is asking.
 
@@ -33,7 +33,7 @@ Claude, Codex, Devin, Gemini, Cursor, OpenCode, Amp, Antigravity and Factory `dr
 
 Claude Code, Pi and Crush report what they are doing with the Program Status Protocol (OSC 7501): working, blocked on a permission or a question, done, error. kitty 0.50 reads it itself, and kirX takes the report from kitty for every agent in every window, however it was started. On kitty 0.49, which drops it, kirX can run agents it starts behind a small relay, `mux-pty`, that passes every byte through unchanged and hands the report to the scanner. A reported status is the strongest evidence there is: "blocked" shows as waiting with the agent's own question, "done" counts as the agent's word, and "error" is its own state (`✕`, the alert colour) with the message kept. A quiet screen does not turn that error into a finished run, and a screen that still looks busy does not hide it. A permission prompt or a usage limit still comes first. The screen markers above remain the fallback for agents that don't report.
 
-It is off by default. Turn it on with `kirx settings` (the **Agent status relay** switch, in Opt-in) or the panel's Settings view; agents you spawn or fan out after that run behind the relay. Agents you start by hand can use it too: `mux-pty -- claude`.
+It is off by default. Turn it on with `kirx settings` (the **Agent status relay** switch, in Opt-in); agents you spawn or fan out after that run behind the relay. Agents you start by hand can use it too: `mux-pty -- claude`.
 
 ### When is something "done"?
 
@@ -41,7 +41,7 @@ A false "finished" is worse than none, so the rules are strict.
 
 - **The agent's own word wins.** When a hook announced the turn, only the agent's `Stop` hook ends it. A quiet screen between tool calls, a repaint or an `esc` interrupt is not a completion. Agents without hooks are judged by the screen alone.
 - **An answered permission request is not "done".** It is why the agent paused.
-- **A limit ends when its reset time does.** When the message names a time ("try again at 9:21 PM", "resets in 2h 30m"), the tab says when it lifts (`↻12m`, "resets in 12m" in the panel) and stops being limited at that time, even while the old message is still on screen. A fresh message with a new time is a new limit. With no time in the message, the tab stays limited until the screen changes.
+- **A limit ends when its reset time does.** When the message names a time ("try again at 9:21 PM", "resets in 2h 30m"), the row says when it lifts and stops being limited at that time, even while the old message is still on screen. A fresh message with a new time is a new limit. With no time in the message, the tab stays limited until the screen changes.
 - **One limit, one notification.** An agent that you retry prints the same limit message again, and the tab flips between working and limited. That is one episode: it is announced once, not once per retry.
 - **A busy line above an idle prompt is old output.** Devin shows "Ask Devin to build features" only when it is idle. A line such as `Working (1s • esc to interrupt)` printed above it, for example a pasted log, does not make the tab work.
 - **Prose is not a prompt.** Text like `(y/n)` or "usage limit reached" inside the agent's own reply, above a live spinner, is ignored. A real dialog, which has `esc to cancel` chrome, still wins.
@@ -101,4 +101,4 @@ The log is a bounded in-memory list of 300 events plus a private file per kitty 
 
 ## Splits
 
-A split tab shows a to-scale picture of its panes under its title, each pane tinted by its state: amber waiting and limited, blue working, with the focused pane brighter. Each agent pane is also listed on its own, as indented child lines in the deck and panel (you can hover to preview that pane and click to focus it) and as small logo-and-state chips in the bar.
+A tab with splits shows the most important state of its panes. The Activity page lists each agent on its own, and each pane's header has its own mark.

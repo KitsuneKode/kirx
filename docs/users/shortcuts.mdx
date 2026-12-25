@@ -45,33 +45,32 @@ Press `ctrl+alt+/` at any time to open the keymap overlay. It reads your generat
 | `ctrl+alt+shift+d`                      | Send the pane to a tab you choose.                                                  |
 | `ctrl+alt+shift+space`                  | Command palette: find a tab, an agent that needs you, a conversation to reopen, a new agent or an action. See [the command palette](/docs/users/launch-and-find-agents#the-command-palette). |
 | `ctrl+alt+shift+j`                      | Join this whole tab into another as splits. See [Tabs and panes](/docs/users/tabs-and-panes#join-a-tab-into-another). |
-| `ctrl+alt+shift+c`                      | Show or hide pane title bars.                                                       |
+| `ctrl+alt+shift+c`                      | Show or hide pane headers.                                                          |
 
 ## Agents
 
 | Keys                                    | Action                                                                              |
 | --------------------------------------- | ----------------------------------------------------------------------------------- |
 | `ctrl+alt+y`                            | Jump to the next agent waiting on you, longest-waiting first.                       |
-| `ctrl+alt+shift+q`                      | Quick look: the peek card of the agent that has waited longest. `⏎` goes there, `esc` stays. |
 | `ctrl+alt+v`                            | Pick: what needs you, every agent, closed conversations and a new agent, in one list. |
-| `ctrl+alt+g`                            | Agent picker: every agent pane, with a live preview, status and message.            |
+| `ctrl+alt+g`                            | Activity: every agent, what it does and what it asks. See [The card](/docs/users/the-card#activity). |
 | `ctrl+alt+shift+o`, then a letter       | Spawn `c` claude, `x` codex, `d` devin, `u` cursor, `o` opencode, `a` agy, `g` grok. With `shift`, a split on the right. |
 | `ctrl+alt+shift+u`                      | Reopen the agent conversation you closed last. It asks before resuming.             |
 | `ctrl+alt+shift+g`                      | A new agent in its own git worktree and tab.                                        |
 | `ctrl+alt+;`                            | Send a prompt to a background agent pane without switching to it.                   |
 | `ctrl+alt+shift+semicolon`             | Native pane controls: swap neighbours, rotate, exchange sides, equalize.              |
-| `ctrl+alt+u`                            | Usage HUD.                                                                          |
+| `ctrl+alt+u`                            | Usage and limits.                                                                   |
 
-## Bar, deck and panel
+## Sidebar
 
 | Keys                                    | Action                                                                              |
 | --------------------------------------- | ----------------------------------------------------------------------------------- |
-| `ctrl+alt+b`                            | The deck. See [Peek, deck and panel](/docs/users/peek-deck-and-panel).              |
-| `ctrl+alt+shift+b`                      | Toggle the docked panel (Wayland).                                                  |
-| `ctrl+alt+\`                            | Bar mode: full, slim rail, hidden.                                                  |
-| `ctrl+alt+shift+e`                      | Move the bar: left, bottom, top, right. Applies to this kitty only.                 |
+| `ctrl+alt+b`                            | Show or hide the sidebar.                                                           |
+| `ctrl+alt+shift+b`                      | Sort it by project, or by what needs you first.                                     |
+| `ctrl+alt+\`                            | Wide, slim, hidden, in turn.                                                        |
+| `ctrl+alt+shift+e`                      | Move it: left, bottom, top, right. Applies to this kitty only.                      |
 | `ctrl+alt+shift+[` and `ctrl+alt+shift+]` | Narrower and wider sidebar.                                                       |
-| `ctrl+alt+shift+l`                      | Pick a layout preset: sidebar, rail, right-sidebar, bottom, top, zen.                       |
+| `ctrl+alt+shift+l`                      | Choose a layout: sidebar, rail, right-sidebar, bottom, top, zen.                    |
 | `ctrl+alt+i` and `ctrl+alt+shift+i`     | Location pill, and its detail card.                                                 |
 
 ## Scrollback and output
@@ -82,7 +81,7 @@ Press `ctrl+alt+/` at any time to open the keymap overlay. It reads your generat
 | `ctrl+alt+Home` and `ctrl+alt+End`      | Go to the oldest output, and back to the live screen.                               |
 | `ctrl+alt+[` and `ctrl+alt+]`           | Jump between shell prompts in the scrollback.                                       |
 | `ctrl+alt+shift+/`                      | Show the last command's output in a pager.                                          |
-| `ctrl+alt+/`                            | The keymap overlay.                                                                 |
+| `ctrl+alt+/`                            | Every key, searchable.                                                              |
 
 kitty's own keys stay on. A few worth knowing: `ctrl+shift+h` opens the scrollback in a pager where `/` searches, `ctrl+shift+g` shows the last command's output, `ctrl+shift+e` opens a URL by letter, `ctrl+shift+p` then `n` picks a `file:line`, and `ctrl+shift+f3` opens kitty's command palette, which searches every action.
 
@@ -93,15 +92,15 @@ When tmux has focus, only the keys tmux really binds pass through: `shift+←`, 
 | Gesture                                          | Result                                                                         |
 | ------------------------------------------------ | ------------------------------------------------------------------------------ |
 | Click a tab                                      | Activate it. A click still counts if your hand drifts up to about 14 pixels or you hold the button up to 1.5 seconds. |
-| Right-click a tab                                | Open its peek card, with rename, split, mute and close for that tab (`r` `s` `m` `x`, or click). |
+| Right-click a tab                                | What you can do with it: go there, rename, split, mute, close.                 |
 | Double-click a tab                               | Rename it (kitty's own).                                                       |
 | Middle-click a tab                               | Close a plain tab. A tab running an agent ignores it.                          |
 | Drag a tab                                       | Reorder.                                                                       |
-| Drag the bar's inner edge                        | Resize the bar.                                                                |
-| Click `«` or `»` in the header                   | Collapse to the rail, or expand.                                               |
+| Drag the sidebar's inner edge                    | Resize it.                                                                     |
+| Click the left button in the header              | Fold the sidebar to the rail. In the rail, click the top to open it.           |
 | Drag a pane's title bar                          | Move a split to a tab, to the bar's empty space, or onto another pane.         |
 | `ctrl+shift+click` on `src/app.py:42:7`          | Open the file in your editor at that line.                                     |
-| Hover a deck or panel row                        | Preview that tab or pane. Click to go there.                                   |
+| Move over a row                                  | Show its close cross. A click on it closes the tab; a busy agent asks first.   |
 
 ## Leader mode
 
@@ -117,17 +116,12 @@ With leader mode installed, the direct chords it covers are left out of your key
 | `c` `n` `p` `1`…`9` `r` `X` | New, next, previous and Nth tab, rename, close tab.                 |
 | `s`, `P`                | Kitty Home, project picker.                                             |
 | `a` `w` `g` `;`         | Agent picker, next waiting agent, new worktree agent, send prompt.      |
-| `b` `B` `u` `i` `e`     | Deck, docked panel, usage HUD, location pill, bar edge.                 |
-| `f`, `,` `.`            | Pixel bar: open every folded group (again: fold them back), page the tab list up, down. |
+| `b` `B` `u` `i` `e`     | Show or hide the sidebar, its order, usage, location pill, its edge.    |
+| `f`, `,` `.`            | Open every folded project (again: fold them back), page the tab list up, down. |
 | `?`                     | The full card, generated from your leader configuration.                |
 
-## The keymap overlay
+## The keys page
 
-`ctrl+alt+/` shows every key, mouse gesture and `kirx` command, in one, two or three columns depending on width.
+`ctrl+alt+/` shows every key and what it does, in one searchable list. Type a key or a word; all words must match. `esc`, or the same key again, closes it. Your own kitty and Hyprland keys are in it too. See [Your own shortcuts](/docs/users/your-own-shortcuts).
 
-- **Type to search.** All words must match, in any of section, key or description.
-- **Scroll** with `↑` `↓`, `j` `k` or the wheel. `PgUp` `PgDn`, `space` and `b` page. `g` and `G` go to the ends.
-- **Close** with `esc`, `q` or the same chord again. The first `esc` clears a search and the next closes.
-- Your own shortcuts appear under **YOURS** sections. See [Your own shortcuts](/docs/users/your-own-shortcuts).
-
-kitty can bind a chord but never a held modifier, so there is no "hold ctrl and alt to show it". The overlay is one chord away.
+kitty can bind a chord but never a held modifier, so there is no "hold ctrl and alt to show it". The page is one key away.

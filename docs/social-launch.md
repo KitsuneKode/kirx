@@ -15,7 +15,7 @@ Use isolated demo state and fake prompts, not live work:
 1. **0–5 s:** show a few agent tabs and a split. Caption: “Which agent is waiting on me?”
 2. **5–12 s:** a permission question appears; the tab and header attention count update.
 3. **12–20 s:** one attention-jump shortcut lands on the asking pane. Show the actual question.
-4. **20–27 s:** open the deck and hover a pane to show its preview; briefly collapse the bar.
+4. **20–27 s:** open Activity, read a request and answer it; briefly fold the sidebar.
 5. **27–35 s:** show the mascot, repo name and `kirx demo`. End on a readable URL.
 
 Keep cursor movement deliberate and text legible on a phone. Export one clean landscape clip;

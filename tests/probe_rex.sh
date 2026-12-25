@@ -72,8 +72,6 @@ try:
     status = R.server_summary()
     assert status.state == "Running" and status.instance and status.uptime()
     assert status.clients is not None
-    assert R.server_action("stop", "different-instance"), "stop should reject a stale server instance"
-    assert R.server_summary().instance == status.instance
     client = R.Client.discover()
     assert client.hosts()[0][1] == "studio"
     # The normal CLI discovers its configured home when no explicit endpoint is set.
@@ -86,7 +84,7 @@ finally:
         follower.thread.join(5)
         assert not follower.thread.is_alive()
 PY
-echo "  ok   local and remote snapshots, initial OSC status and live removal, settings summary and stale stop rejection"
+echo "  ok   local and remote snapshots, initial OSC status and live removal, server summary"
 
 if [ -n "$OUT" ]; then
     mkdir -p "$OUT"
@@ -120,7 +118,7 @@ def wait(check):
 try:
     wait(lambda: feed.hosts())
     original = R.server_summary()
-    assert R.server_action("stop", original.instance) == ""
+    assert R.Client.discover().run("server", "stop", timeout=12).returncode == 0
     wait(lambda: not feed.hosts())
     assert R.server_summary().state == "Stopped"
     # Restart in the same isolated location with restore disabled.
@@ -137,22 +135,5 @@ finally:
     if proc is not None:
         proc.terminate()
         proc.wait(timeout=5)
-PY
-# The Settings start command explicitly starts a persistent server despite
-# auto-start being disabled. Give it another isolated endpoint and state root.
-export KITTYMUX_REX_ENDPOINT=unix://$T/explicit.sock XDG_STATE_HOME=$T/explicit-state
-python3 - <<'PY'
-import kittymux_rex as R
-
-assert R.server_summary().state == "Stopped"
-try:
-    error = R.server_action("start")
-    assert not error, error
-    status = R.server_summary()
-    assert status.state == "Running" and status.instance
-finally:
-    live = R.server_summary()
-    if live.instance:
-        assert not R.server_action("stop", live.instance)
 PY
 echo "PASS: Rex CLI on throwaway sockets, OSC 7501, stop and reconnect"

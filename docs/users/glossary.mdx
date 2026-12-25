@@ -1,21 +1,19 @@
 ---
 title: Glossary
-description: The words kirX uses, defined in one place - tab, pane, session, bar, rail, deck, panel, peek card, scanner, hook, inbox, journal, worktree and more.
+description: The words kirX uses, defined in one place - tab, pane, session, sidebar, rail, card, scanner, hook, inbox, journal, worktree and more.
 ---
 
 Terms are listed alphabetically.
 
 **Agent.** A coding assistant that runs in a terminal pane, such as Claude Code, Codex or Devin.
 
-**Bar.** The vertical tab bar kirX draws in place of kitty's tab strip. It can also sit at the bottom, top or right.
+**Sidebar.** The vertical list of tabs kirX draws in place of kitty's tab strip. It can also sit at the bottom, top or right. See [The sidebar](/docs/users/the-tab-bar).
 
-**Deck.** The sidebar overlay opened with `ctrl+alt+b`: every tab of every session, grouped, with live preview. See [Peek, deck and panel](/docs/users/peek-deck-and-panel).
+**Card.** The one overlay: search, activity, usage, settings, keys and more. See [The card](/docs/users/the-card).
 
 **Done.** An agent state: it finished while you were looking elsewhere. It clears when you focus it.
 
 **Error.** An agent state: it reported a failure. The message stays, and the tab is not marked finished.
-
-**Folder line.** The line under a tab's title that says where the tab is: `project[:worktree]/inner  branch`.
 
 **Hook.** A command an agent runs at a lifecycle event, such as when it stops. kirX's hooks call `mux-status`.
 
@@ -25,7 +23,7 @@ Terms are listed alphabetically.
 
 **Journal.** The record of every agent session, kept as it runs, used for history and recovery.
 
-**Kitten.** A small program that runs inside kitty. The deck, the peek card and the join list are kittens.
+**Kitten.** A small program that runs inside kitty. The card and the join list are kittens.
 
 **Kitty Home.** The picker opened with `ctrl+shift+space` for every session operation.
 
@@ -33,15 +31,11 @@ Terms are listed alphabetically.
 
 **Limited.** An agent state: a usage limit or quota is exhausted.
 
-**Needs you.** The attention state for a pane that is waiting on you or limited. In the bar it shows as `!` or `⊘`.
+**Needs you.** The attention state for a pane that is waiting on you or limited. It is the one thing in the sidebar that has colour.
 
 **Pane.** A split inside a tab. kitty's own documentation calls it a window.
 
-**Panel.** The deck docked as an always-visible column, on Wayland compositors with layer-shell.
-
-**Peek card.** The small overlay you get by right-clicking a tab, showing its state, panes and the tail of its screen.
-
-**Rail.** The slim nine-column form of the bar, showing only logos, numbers and state marks.
+**Rail.** The slim form of the sidebar: one mark for each tab.
 
 **Remote control.** kitty's way for programs to control it. kirX recommends the `socket-only` setting.
 

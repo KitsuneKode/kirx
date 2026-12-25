@@ -13,7 +13,6 @@ import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _SESSION = re.compile("session:" + _UUID)
@@ -353,51 +352,6 @@ def server_summary() -> ServerSummary:
                 for c in _objects(clients.get("clients"))) if clients is not None else None
     return ServerSummary("Running", _text(status.get("started_at")), _text(_dict(tailscale.get("account")).get("login_name")),
                          _text(tailscale.get("state")), count, _text(status.get("instance_id")))
-
-
-def server_action(action: str, instance: str = "") -> str:
-    """User-selected local server operations. Return a message on failure."""
-    client = Client.discover()
-    if client is None:
-        return "Rex is not installed."
-    if client.endpoint and not client.endpoint.startswith("unix:///"):
-        return "Server controls require a local Unix socket."
-    if action == "start":
-        return "" if client.json("server", "start", "--json", timeout=12) is not None else "Unable to start Rex."
-    status = client.status() if _local_available(client.endpoint) else None
-    if not status or not instance or status.get("instance_id") != instance:
-        return "The Rex server changed. Select the action again."
-    if action == "stop":
-        result = client.run("server", "stop", timeout=12)
-        return "" if result is not None and result.returncode == 0 else "Unable to stop Rex."
-    if action != "login":
-        return "Unknown Rex action."
-    if _dict(status.get("tailscale")).get("state") == "disabled":
-        if client.json("server", "tailscale", "on", "--json", timeout=12) is None:
-            return "Unable to enable Tailscale."
-    result = client.json("server", "tailscale", "login", "--json", timeout=12)
-    if result is None:
-        return "Unable to request Tailscale sign-in."
-    for attempt in range(6):
-        if attempt:
-            threading.Event().wait(1)
-            result = client.status() or {}
-        auth = _dict(result.get("tailscale")).get("auth_url")
-        if auth:
-            return _open_sign_in(auth)
-    return "Tailscale sign-in is pending. Try again when the link is ready."
-
-
-def _open_sign_in(url) -> str:
-    try:
-        parsed = urlsplit(url)
-        if parsed.scheme == "https" and parsed.hostname and parsed.username is None and url.isprintable():
-            subprocess.Popen(["xdg-open", url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
-            return ""
-    except (OSError, TypeError, ValueError):
-        pass
-    return "Unable to open the Tailscale sign-in link."
 
 
 class Follower:

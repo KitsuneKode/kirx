@@ -22,20 +22,21 @@ Each rig starts its own kitty, usually in a virtual display (Xvfb) with a privat
 | Rig                         | What it proves                                                                                                         |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `test_install.sh`           | A fresh home installs, reinstalls, validates, passes doctor and uninstalls.                                            |
-| `smoke_state.sh`            | States come from screens, the spinner rate on an idle window and a spacer-row click.                                   |
+| `smoke_state.sh`            | States come from screens, and a click on the empty row between tabs.                                                   |
 | `smoke_reload.sh`           | A kitty upgraded under itself draws cleanly after two reloads. `SMOKE_KEEP_STALE=1` must fail.                         |
-| `smoke_sidebar.sh`          | The collapse button, the right-click peek and an edge drag, with real mouse events.                                    |
+| `smoke_pxbar.sh`            | The drawn sidebar: the picture is up, a click lands on the row drawn there, the close cross, the header's buttons, folding, scrolling. |
+| `smoke_palette.sh`          | The card with real keys and mouse: open, close, search, pages, and choices that must be refused.                       |
 | `smoke_drag.sh`             | Tab drag-to-reorder with real pointer events.                                                                          |
 | `smoke_click.sh`            | Tab clicks with wobble and slowness. A middle-click spares an agent tab.                                               |
 | `smoke_native.sh`           | The native divider's pixels, the real X cursor name over it, a native drag and the single-pane fallback.               |
 | `smoke_resize.sh`           | A fast pointer burst: the bar edge reaches the pointer and every tab re-flows on release.                              |
 | `smoke_panes.sh`            | Pane numbers agree between `ctrl+alt+e`, `ctrl+alt+1` to `9`, `ctrl+alt+0`, resize and equalize. `ctrl+alt+z` zooms a corner pane on both axes and restores it. The scroll keys work. |
-| `smoke_place.sh`            | The folder line: twins, hidden duplicates, worktrees, a split's room, each switch alone, and all off equals the old line. |
-| `smoke_panetitle.sh`        | Pane headers: the folder line after the name, no repeated project, and the fallback when the switch is off.           |
+| `smoke_place.sh`            | Where a tab is, in the text sidebar: twins, worktrees, a plain folder, a split.                                       |
+| `smoke_panetitle.sh`        | Pane headers: the name, the folder when panes differ, the state mark, and the fallback when the switch is off.        |
 | `smoke_titles.sh`           | What a tab is called through renames, restores, resumes, stale and hostile titles.                                     |
 | `smoke_join.sh`             | A three-pane tab joins a two-pane tab: all panes present, the shape kept, no sliver, bad input harmless, other layouts, other OS windows and an overlay target. |
 | `smoke_join_ui.sh`          | The join list with real key and mouse events: the chord, one `esc`, no stacking, filter, side, scope, hover, `⏎`, left click and a right click that does nothing. |
-| `smoke_keys.sh`             | The keymap overlay closes on one `esc`, `q` or the chord, never stacks, and filters as you type.                       |
+| `smoke_keys.sh`             | The keys page closes on one `esc` or its own key, never stacks, and filters as you type.                               |
 | `smoke_resume.sh`           | Save then restore: the prompt, resume flags, ambiguity, autosave and pruning.                                          |
 | `smoke_spawn.sh`            | Spawn by CLI and by real keys, pick through a fake rofi, reopen, mute and snooze, with fake agents.                    |
 | `smoke_fanout.sh`           | One prompt to three fake agents in three real worktrees, then compare and clean. The main checkout is untouched.       |
@@ -45,9 +46,9 @@ Each rig starts its own kitty, usually in a virtual display (Xvfb) with a privat
 | `smoke_workflows.sh`        | Two kitties with overlapping ids: scratch isolation, target pid checks and an attention jump.                          |
 | `smoke_demo.sh`             | `kirx demo` opens every showcase tab.                                                                              |
 | `smoke_openref.sh`          | `ctrl+shift+click` on `src/app.py:42:7` opens the editor at line 42.                                                   |
-| `smoke_extras.sh`           | `kirx screenshot`, and `kirx dim` when `slangc` exists.                                                        |
+| `smoke_extras.sh`           | `kirx screenshot`.                                                                                                     |
 
-Run display-sharing rigs one after another. Use `SMOKE_SHOT=<absolute path prefix>` with `smoke_sidebar.sh` to keep screenshots. To look at a visual change, render the bar with `tests/shot_bar.sh` in dark and light and at the narrowest width, then read the picture. For the panel use `tests/shot_panel.sh dark|light OUT_DIR [COLS] [LINES]` (`KITTYMUX_USAGE_HOME=DIR` points the usage collectors at the synthetic home it builds; unset, they read yours): it runs the real panel in a private kitty on a synthetic world (`tools/demo_world.py`), drives it with real key events, checks the text of the Agents, Usage and Inbox views and saves a PNG of each. Unit tests did not catch a hue palette of four near-identical greens. `tests/shot_premium.sh dark|light OUT_DIR [PANEL_COLS]` shows the whole look at once (the bar, pane title pills and the pixel panel next to it, with fake agents working, waiting, finished and idle) and prints each kitty's CPU at rest; run it on the old and the new tree to compare.
+Run display-sharing rigs one after another. To look at a visual change, draw it with `tests/look.sh dark|light OUT_DIR SCENES…` and read the pictures: `eight`, `eight-26`, `rail`, `two`, `four`, `palette`, `activity`, `usage`, `settings`, `keys`, and `eight-cells` for the text form. It runs a private kitty on a synthetic world (`tools/demo_world.py`). `KMX_TREE=/other/checkout` draws another tree for a before picture, and `KMX_CPU=10` prints processor use at rest, memory and redraw time. Unit tests did not catch four near-identical greens; a picture did.
 
 ### The rules a rig must follow
 
@@ -74,10 +75,10 @@ Run display-sharing rigs one after another. Use `SMOKE_SHOT=<absolute path prefi
 | Remote control        | In-band control refused under `socket-only`, with a positive control. Missing or foreign sockets fail closed.          | Custom runtime paths and restricted `/proc`.                                   |
 | Scratch tabs          | Overlapping instance ids, stale flags, the wrong OS window.                                                            | Concurrent scratch commands.                                                   |
 | Scanner and attention | Debounce, focus acknowledgement, hook-only completion, startup replay suppression, timer reload lifecycle.            | Agent wording changes. Verify a real screen before changing a pattern.         |
-| Previews and resize   | Single-flight work, reordered callbacks, shutdown, the final release past the throttle.                                | Real layer-shell panel resizing on each compositor.                            |
-| Usage HUD             | Provider failure, malformed responses, cooldown, exact counters, midnight and daylight-saving boundaries.              | Opt-in live responses from each vendor.                                        |
+| Resize                | The final release past the throttle, an unsaved right edge.                                                            | A real Wayland pointer.                                                        |
+| Usage                 | Provider failure, malformed responses, cooldown, exact counters, midnight and daylight-saving boundaries.              | Opt-in live responses from each vendor.                                        |
 | Restore prompt        | Hostile records, keys including a lone `esc`, no terminal, missing binary, through a real pty.                         | Each real agent's resume against a real conversation. Run `sessions check`.    |
-| Folder line           | Layout at every width, hue contrast on dark, light and grey themes, switch precedence, a real kitty drawing each case. | Panel placement on Hyprland (`tests/probe_panel.sh`), looks on your own theme and font. |
+| The look              | Contrast on dark, light and grey themes, both twins showing the same rows, hit bands against the picture.              | Looks on your own theme and font.                                              |
 | Join                  | Planner properties on random layouts, placement in a real kitty, and the list with real keys and mouse.                | Your own tab layouts, and a real Wayland pointer.                              |
 
 Tests use fake credentials, temporary state and synthetic provider responses. Never turn a mocked response or a virtual-display run into a claim of live-provider or compositor verification.

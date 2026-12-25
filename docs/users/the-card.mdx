@@ -1,0 +1,81 @@
+---
+title: The card
+description: One card holds search, activity, usage, settings, shortcuts, themes and folders. Learn its keys, its pages and how to answer an agent from it.
+---
+
+Everything that is not the terminal or the sidebar is one card. It opens over your panes, you choose something, and it is gone. Every page has the same search field and the same keys.
+
+## Open it
+
+| Page | Key | Command |
+| --- | --- | --- |
+| Search | `ctrl+alt+shift+space` | `kirx palette` |
+| Activity | `ctrl+alt+g` | `kirx activity` |
+| Usage | `ctrl+alt+u` | `kirx usage` |
+| Shortcuts | `ctrl+alt+/` | `kirx keys` for clashes only |
+| Settings, themes, folders, port forwards | Search for the name | `kirx settings open`, `kirx theme`, `kirx goto` |
+| What you can do with one tab | Right-click the tab | `kirx peek 12` for tab id 12 |
+
+The key that opened a page closes it again.
+
+## Use it
+
+| To | Key |
+| --- | --- |
+| Find something | Type. The list narrows as you do. |
+| Move | `↑` `↓`, or the pointer |
+| Do it | `⏎`, or click |
+| Go back to Search | `←` or `backspace` in an empty field |
+| Close | `esc`, or click beside the card |
+
+The line at the bottom names the keys that only that page has.
+
+## Search
+
+With nothing typed it lists what needs you, then your tabs, then the things people do most. Type to reach the rest: every action, every page, every agent you can start, conversations you closed. Old names work too, so `inbox` finds Activity.
+
+## Activity
+
+Every agent in every kitty and every message that waits for you, what needs you first. A row says the name, the project, how long, and for an agent that asks: its question.
+
+| To | Key |
+| --- | --- |
+| Go to the agent | `⏎` |
+| Read the whole request | `Tab` |
+| Mark a message as seen | `delete` (`shift+delete`: all of them) |
+
+The **request** shows what the agent wants to do, in full. **Allow** and **Deny** are there only when kirX read that exact request from the agent's own screen and it is still there. Otherwise the card takes you to the pane. Nothing is typed into an agent unless you choose one of the two.
+
+The sidebar has the same view: the list button in its header, or `ctrl+alt+shift+b`, sorts your tabs by what needs you.
+
+`kirx activity --json` prints the page for a script or a desktop widget.
+
+## Usage
+
+One group for each provider, one row for each limit: how much is used and when it comes back. A provider that reports tokens and not a limit shows its number for today. An old sample says how old it is, and a window that has ended says so instead of showing its last value.
+
+The numbers come from files on this computer. Requests to a provider are [opt-in](/docs/users/customization#usage).
+
+## Settings
+
+Every switch with its name and one sentence. `⏎` turns it on or off, and running kitties follow at once. A setting held by an environment variable says so and cannot be changed here. [Customization](/docs/users/customization) lists them.
+
+## Shortcuts
+
+Every kirX key and what it does, read from your own configuration, then your kitty and Hyprland keys. Search by the key or by what it does.
+
+## Without pictures
+
+The card and the sidebar are drawn as pictures. That needs cairo, Pango and librsvg for the Python that kitty runs. Without them, or with `kirx settings off pxbar`, you get the same card and the same rows in text.
+
+## Rex server
+
+Sessions of a running Rex server are in the search, and their tabs in the sidebar. kirX never starts Rex by itself. `kirx rex status` says whether a server runs on this computer, and `kirx rex setup --start` starts it. Stopping it and signing in to Tailscale are Rex's own commands: `rex server stop` and `rex server tailscale login`. To use a specific local socket, set `KITTYMUX_REX_ENDPOINT` to its `unix://` address where you launch kitty.
+
+## What was here before
+
+The peek card, the sidebar deck, the docked panel and the strip of buttons under a pane are gone. The card does what they did:
+
+- `ctrl+alt+b` shows or hides the sidebar.
+- `kirx panel` opens Activity, so a key in your window manager still works. To reach an agent while another app has the focus, bind [`kirx pick --menu rofi`](/docs/users/launch-and-find-agents#find-an-agent-with-pick).
+- A desktop bar can read [`tabs.json` and `agents.json`](/docs/users/notifications-and-inbox) and draw its own list.

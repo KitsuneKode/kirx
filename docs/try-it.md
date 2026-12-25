@@ -21,24 +21,25 @@ It opens ten tabs. What to do in each:
 | **scrollback** (500 lines) | `ctrl+alt+PgUp` / `PgDn` | the view moves a page back / forward |
 | | `ctrl+alt+Home` / `End` | oldest output / back to the live screen |
 | | `ctrl+alt+[` / `]` | jump between shell prompts |
-| **claude / codex / antigravity / droid / review** | look at the bar | `!` waiting, a spinner while working, `⊘` limited; the split tab shows its layout picture |
-| any | `ctrl+alt+/` | the keymap overlay: **just type** to search (`pane`, `scroll`, `deck`…), arrows or wheel to scroll, **one** `esc` closes (the first `esc` clears a search), pressing `ctrl+alt+/` again also closes |
-| any | `ctrl+alt+b` | the deck: hover for a live preview, `/` to search, `t` promote a pane to a tab, `a` absorb a tab as splits |
+| **claude / codex / antigravity / droid / review** | look at the sidebar | a coloured dot: needs you, with its question; three small dots: working; a plain dot: finished; a red cross: failed |
+| any | `ctrl+alt+/` | every key: **just type** to search (`pane`, `scroll`, `agent`…); **one** `esc`, or the same key again, closes |
+| any | `ctrl+alt+g` | Activity: every agent, what needs you first; `Tab` shows a whole request |
+| any | `ctrl+alt+shift+space` | search for anything: tabs, agents, actions, settings |
+| any | `ctrl+alt+b` | the sidebar goes, and comes back |
 
 The bar itself:
 
 - **Resize:** drag the bar's right edge. Try a fast flick and stop: the edge must land exactly under the pointer, not trail behind it. Drag with the pointer far outside the bar too — it stays captured.
-- **Divider:** two hairlines side by side, a lighter one at the bar and a near-black one beside it (~4 px total).
+- **Divider:** one quiet hairline. It takes the accent while you drag it.
 - **Clicks:** a click on a tab activates it even if your hand drifts up to ~14 px or you hold the button up to 1.5 s (kitty alone needs < 5 px and 0.5 s). A middle-click closes a plain tab but is ignored on a tab running an agent. Double-click a tab to rename it (kitty's own).
-- **Collapse:** click `«` (header) → slim rail; `»` expands. `ctrl+alt+backslash` cycles sidebar → rail → hidden.
-- **Peek:** right-click a tab.
-- **Cursor:** in a tab with **split panes** (the `panes` tab) hover the divider — it is kitty's native resize arrow, and the drag is kitty's own. In a single-pane tab kitty does not hit-test borders, so the cursor stays a hand there (over the bar kitty always shows a hand); the bar's last column is the grab zone. The docked panel (`ctrl+alt+shift+b`) shows a resize cursor on its edge everywhere.
+- **Collapse:** click the left button in the header for the slim rail; click the rail's top to open it again. `ctrl+alt+backslash` goes wide, slim, hidden.
+- **What you can do with a tab:** right-click it.
+- **Cursor:** in a tab with **split panes** (the `panes` tab) hover the divider — it is kitty's native resize arrow, and the drag is kitty's own. In a single-pane tab kitty does not hit-test borders, so the cursor stays a hand there (over the bar kitty always shows a hand); the bar's last column is the grab zone.
 
 From a shell pane **inside the demo** (so the commands target the demo, not your real kitty):
 
 ```sh
 kirx screenshot            # → ~/Pictures/kittymux-<time>.png (mode 0600)
-kirx dim on                # split focus: the panes you are not in step back; needs shader-slang. `dim off` to undo
 kirx layout pick           # fzf list of bar layouts
 kirx doctor                # install check, incl. window-manager key conflicts
 kirx explain               # why each agent pane is in its state, and every recent decision (incl. notifications held back, and why)
@@ -54,9 +55,9 @@ Your running kitties keep the binary they started with. For example, after an up
 |---|---|---|
 | No false "finished" notifications, answered-permission fix | works (the scanner reloaded) | works |
 | `ctrl+alt+e`, `ctrl+alt+1..9`, scroll keys, keymap overlay | works (keys are re-read on reload) | works |
-| Bar resize catching up with the pointer, two-tone divider, header fix | works (modules reload) | works |
+| Bar resize catching up with the pointer, the divider, the header | works (modules reload) | works |
 | `kirx` on your PATH | works | works |
-| Clickable `file:line`, `kirx dim`, `kirx screenshot` | **off** (needs the 0.49.2 process) | works |
+| Clickable `file:line`, `kirx screenshot` | **off** (needs the 0.49.2 process) | works |
 | Native tab-insertion drag + drop marker | **off** | works |
 
 To restart safely: save sessions (`ctrl+alt+shift+s`), quit that kitty, start it again. Then `kirx doctor` should have no "was updated while it was running" warning.

@@ -46,7 +46,7 @@ Use `kirx pick` as a standalone launcher from a shell or window manager. Inside 
 
 An agent started without approvals, with a flag such as `--dangerously-skip-permissions` or `--yolo`, carries `⚠ no approvals`. Only flags each CLI documents are recognised.
 
-Each **new agent** row also shows how much room its provider has, taken from the usage numbers the panel already keeps: `◔ 5h 99% used`, or `◔ limit hit, resets 3h 50m`. It lets you start the agent that still has room instead of the one you always start. Nothing is fetched for it, and providers with no limit to measure show nothing.
+Each **new agent** row also shows how much room its provider has, taken from the usage numbers kirX already keeps: `◔ 5h 99% used`, or `◔ limit hit, resets 3h 50m`. It lets you start the agent that still has room instead of the one you always start. Nothing is fetched for it, and providers with no limit to measure show nothing.
 
 ```sh
 kirx pick                      # in kitty: fzf in an overlay (ctrl+alt+v). Uses rofi or fuzzel when fzf is missing
@@ -74,7 +74,7 @@ Pinning does not reorder the tab bar, because kitty has no pinned tabs. It chang
 
 ## The command palette
 
-Press `ctrl+alt+shift+space` for one searchable list of everything you can go to or do, inside kitty. Type `settings` or `features` to reach the same Settings card. It is a card high over the pane you were in, as tall as what it lists: the search on top, the groups under it with a blank line between them, and the keys in its bottom edge.
+Press `ctrl+alt+shift+space` for one searchable list of everything you can go to or do, inside kitty. Its other pages, such as Activity and Settings, are described in [The card](/docs/users/the-card).
 
 | Group | What is in it | `⏎` does |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ Press `ctrl+alt+shift+space` for one searchable list of everything you can go to
 | Tabs | Every tab of this kitty, with its state and folder. | Focuses the tab. |
 | Sessions | Open kitty workspaces and, when Rex is reachable, its sessions by host. | Switches kitty workspaces or shows a Rex session’s windows. |
 | Agents | Conversations you closed, and a new agent for the first four installed CLIs with the room its provider has left. Type another agent's name, or `split`, to find the rest. | Reopens it, or starts it. |
-| Actions | A short fixed list: join this tab, a quick look at who has waited longest, show or hide the panel, quiet popups for an hour, bring them back, save the session, view activity, go back or forward, reopen the pane you closed. | Does it. |
+| Actions | A short fixed list: activity, usage, settings, keys, themes, join this tab, quiet popups for an hour, save the session, go back or forward, reopen the pane you closed. Type to see them all. | Does it. |
 
 Type to filter. Every word has to match somewhere, and a word that begins a title ranks above one in the middle. `↑` `↓` (or `ctrl+n` and `ctrl+p`) choose, a click does it, one `esc` closes it even with text typed, and so does a click beside the card. The chord pressed again closes it too.
 
@@ -94,7 +94,7 @@ With `rex` installed and a local server already running, the palette shows Rex s
 
 To create a session on the local Rex server, enter a name with up to 64 letters, digits, spaces, dots, hyphens or underscores. Start with a letter or digit. If nothing matches, choose **New session** with that name. The first shell opens on Rex in the directory of the pane you opened the palette from.
 
-The full pixel sidebar also groups Rex sessions by host. Click a session to open its detail card. The local header uses your machine’s hostname. Remote rows come from the reachable direct addresses and forwarded Unix sockets saved in Rex’s host list. Open **Settings** and go to **Server** for local server controls.
+The drawn sidebar also groups Rex sessions by host. Click a session to open its detail card. The local header uses your machine’s hostname. Remote rows come from the reachable direct addresses and forwarded Unix sockets saved in Rex’s host list. `kirx rex status` and `kirx rex setup --start` look after the local server.
 
 ## Reopen what you closed
 
@@ -104,7 +104,7 @@ Press `ctrl+alt+shift+u`, or run `kirx reopen`. It reopens the agent conversatio
 
 ## See every agent at once
 
-"View activity" in the palette, or `kirx activity`, opens a card with every agent in every kitty: what needs you first, with how long it has waited, then what is working, what finished while you were away, and what is idle. `tab` groups the same rows by session. `⏎` or a click jumps to the agent and marks its event read, and one `esc` closes the card. It follows the agents while it is open.
+`ctrl+alt+g`, or `kirx activity`, shows every agent in every kitty: what needs you first, with its question and how long it has waited, then what is working, what finished while you were away, and what is idle. `⏎` or a click goes to the agent and marks its message seen. The page follows the agents while it is open. See [The card](/docs/users/the-card#activity).
 
 ## Go back to where you were
 

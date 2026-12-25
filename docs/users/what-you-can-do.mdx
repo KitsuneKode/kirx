@@ -5,19 +5,19 @@ description: A map of everything kirX adds to kitty, grouped by task, with what 
 
 kirX is a set of small pieces on top of kitty. Each section below names a task and points to the page that covers it.
 
-## Know where each tab is
+## Know where you are and what needs you
 
-- A vertical bar with one row per tab: the agent's logo, the title, the branch, the pane count and one state glyph. Colours come from your own theme. See [The tab bar](/docs/users/the-tab-bar).
-- A folder line under each tab, so tabs without a visible directory stay distinguishable. A stable colour per project, and extra emphasis on tabs that look alike.
-- A slim rail, a hidden mode, four edges and named presets. Drag the edge to resize.
+- A sidebar with one line per tab, under the name of its project. An agent that needs you gets the one coloured dot. See [The sidebar](/docs/users/the-tab-bar).
+- The same list sorted by what needs you first, one key away.
+- Wide, slim or hidden, on any edge. Drag it to resize.
 
-## Look at a tab without switching to it
+## Find and do anything from one card
 
-- Right-click a tab for a **peek card**: its state, the question it is asking, branch, folder, panes and the tail of its screen.
-- Press `ctrl+alt+b` for the **deck**: every tab across every session, with live preview, search, hover and keys.
-- Press `ctrl+alt+shift+b` for the **docked panel**: the deck as an always-visible column on Wayland.
+- Search tabs, agents, sessions and actions with one key.
+- See what every agent does, read a whole request and answer it.
+- Look up your usage, your settings and every shortcut.
 
-See [Peek, deck and panel](/docs/users/peek-deck-and-panel).
+See [The card](/docs/users/the-card).
 
 ## Rearrange panes and tabs
 
@@ -55,8 +55,6 @@ Not built. The docs say so wherever they mention it.
 
 | Feature | What it does |
 | --- | --- |
-| Side sheet beside the bar | A sheet with more about a tab. Not built; the peek card and the deck cover the need today. |
-| Sheet that opens on hover | Not possible from the bar itself, because kitty sends it no idle mouse motion; it can only live inside a sheet or the panel. |
 | Workspace switcher | A recent-first list of sessions with their agent states. The command palette and pick list every tab; kitty has its own goto_session list of sessions but no agent states. |
 | Rename a session | Rename a session and keep its tab titles, saved file and journal in step. |
 | Type into several panes | One keystroke stream into every pane of a tab, like tmux synchronize-panes. |
@@ -67,7 +65,6 @@ Works, with a stated gap.
 
 | Feature | What it does |
 | --- | --- |
-| Docked panel | Every live kitty in an always-visible column on Wayland layer-shell compositors; placement is verified on Hyprland by hand only. |
 | Rex terminal attachment | Open a running Rex terminal block in a Kitty pane. Local Unix attachment is tested with Rex control API revision 30. |
 | Quickshell and waybar samples | The waybar module uses the tested CLI; the Quickshell sample follows the documented contract but is untested. |
 
@@ -77,23 +74,15 @@ Works today and is covered by a test.
 
 | Feature | What it does |
 | --- | --- |
-| Vertical tab bar | Rows with the agent logo, title, branch, pane count and one state glyph; colours come from your kitty theme. |
-| Bar modes, edges and presets | Full, rail and hidden modes, four edges and named presets, set per kitty with kirx layout. |
-| Drag to resize the bar | Drag the bar's inner edge; kitty 0.49.2 and later draws the divider itself and shows the native resize arrow in tabs with split panes. |
-| Folder line under each tab | Project, worktree, folder and branch under every vertical tab, so tabs without a visible directory stay distinguishable. |
-| Colour per project | A calm, stable tint per project derived from your theme and kept clear of the state colours. |
-| Emphasis on look-alike tabs | Tabs that show the same title get their project emphasised. |
-| Settings | Open Settings from the palette or run kirx settings to manage the bar, notifications, safety and opt-in switches. |
+| Sidebar | One line per tab under its project's name, with one state mark; colours come from your kitty theme. |
+| Sidebar widths and edges | Wide, slim or hidden, on any of the four edges, set per kitty with kirx layout. |
+| Drag to resize the sidebar | Drag the sidebar's inner edge; kitty 0.49.2 and later draws the divider itself and shows the native resize arrow in tabs with split panes. |
+| Settings | Open Settings from the palette or run kirx settings to manage the sidebar, notifications, safety and opt-in switches. |
 | Password and yes/no prompts | A notification and an inbox event when sudo, ssh, git or pacman waits for your password or a yes in a pane you are not looking at; text is fixed and the screen line is never stored. |
-| Pane title bars | Each pane's title bar shows an icon, a bold name and the tab's folder line (project colour and branch), plus state and progress. They are also drag handles (kitty 0.49.2 and later). |
-| Peek card | Right-click a tab for its state, question, branch, folder, panes and the tail of its screen. |
-| Quick look from the keyboard | ctrl+alt+shift+q opens the peek card of the agent that has waited longest, and kirx peek opens it for any tab of this kitty. |
-| Sidebar deck | Every tab across every session with live preview, search, hover and keyboard control. |
+| Pane headers | A quiet line above each pane of a split with its name, its folder when the panes differ, and a mark when it needs you. It is also a drag handle (kitty 0.49.2 and later). |
 | Command palette | Start with kirx palette or ctrl+alt+shift+space to find tabs, agents, sessions, actions and Settings. |
-| Wait ledger | How long agents waited on you, from when their event first appeared to when you first looked at it, as a card in the panel's Inbox view and as kirx inbox ledger. |
-| Usage view in the panel | Provider tiles, limit gauges with a pace notch and a countdown, token counters with a week of bars, and state chips, drawn from one model for every provider. |
-| Inbox view in the panel | Every typed event as a card with Jump and Dismiss, and filters for what needs you, what finished and limits. A dismissal can be taken back with z for eight seconds. |
-| Still spinner (motion off) | kirx settings off motion holds the working spinner on one frame in the bar and the panel and stops the redraw timers that turn it. |
+| Activity | Every agent in every kitty and every message that waits, what needs you first, with the whole request and Allow or Deny when it is safe. |
+| Wait ledger | How long agents waited on you, from when their event first appeared to when you first looked at it, with kirx inbox ledger. |
 | Join a tab into another | Move all panes of a tab (or one pane) into another tab as splits, keeping their shape. |
 | Panes by number, swap and move | Number every pane, focus or swap by digit, turn a pane into a tab, drag title bars. |
 | Agent status | One ordered state per agent (limited, waiting, error, working, done, idle) read from the screen, hooks and the agent's own report, shown identically everywhere. |
@@ -112,11 +101,10 @@ Works today and is covered by a test.
 | Agent journal | Every agent session recorded as it runs, for history and crash recovery. |
 | Session templates | Ready project sessions - plain, agent, duo and review. |
 | Leader mode | Opt-in tmux-style prefix on kitty's modal mappings. |
-| Usage HUD | Local usage and opt-in live quotas, with provider cards, quota meters and recorded trends in the persistent Agents and Usage panel; overlay and separate window also available. |
+| Usage | How much of each limit is used and when it comes back, from local files; live quotas are opt-in. |
 | Clickable file references | Ctrl+shift+click path/file.py:42:7 to open it in your editor at the line (kitty 0.49.2 and later). |
-| Split focus | kirx dim: in a split, the panes you are not in step back while the window has focus; off by default and needs the shader-slang package. |
 | Screenshot | A PNG rendered by kitty itself, written with mode 0600. |
-| Keymap overlay | Every key, mouse gesture and command in one searchable overlay, including your own kitty and Hyprland shortcuts. |
+| Shortcuts page | Every key and what it does on one searchable page, including your own kitty and Hyprland shortcuts. |
 | Shortcut clash report | kirx keys and kirx doctor list every chord both your config and kirX define. |
 | Native pane controls | A visible native picker swaps neighbours, rotates the current split, exchanges its sides and equalizes; ctrl+alt+space cycles layouts. |
 | Documentation site | The docs in this folder rendered by a TanStack Start and Fumadocs app. |
