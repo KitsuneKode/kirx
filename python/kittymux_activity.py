@@ -17,7 +17,7 @@ TONE = {"waiting": "warm", "limited": "warm", "error": "hot", "working": "work",
 
 def _age(seconds: float) -> str:
     s = max(0, int(seconds))
-    return "now" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h" if s < 86400 else f"{s // 86400}d"
+    return "" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h" if s < 86400 else f"{s // 86400}d"
 
 
 def _num(v) -> bool:
