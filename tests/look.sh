@@ -181,10 +181,10 @@ page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, p
   [ -n "${4:-}" ] && { X key "$4"; sleep 0.8; }
   snap "$1"; X key Escape; for _ in $(seq 30); do K ls | grep -q kittymux_modal || break; sleep 0.1; done;
 }
-idle() {   # CPU over KMX_CPU seconds with nothing happening, memory, and the time one redraw of the sidebar takes
-  local hz t0 t1; cols 38; sleep 4; hz=$(getconf CLK_TCK); t0=$(awk '{print $14+$15}' "/proc/$KPID/stat"); sleep "$KMX_CPU"; t1=$(awk '{print $14+$15}' "/proc/$KPID/stat")
+idle() {   # CPU over KMX_CPU seconds with nothing happening (kitty stops its cursor blinking after 15), memory, and the time one redraw of the sidebar takes
+  local hz t0 t1; cols 38; sleep 18; hz=$(getconf CLK_TCK); t0=$(awk '{print $14+$15}' "/proc/$KPID/stat"); sleep "$KMX_CPU"; t1=$(awk '{print $14+$15}' "/proc/$KPID/stat")
   echo "$1: idle CPU $(python3 -c "print(round(($t1-$t0)*100/$hz/$KMX_CPU,2))") %   RSS $(awk '/^Rss:/{print int($2/1024)}' "/proc/$KPID/smaps_rollup") MB   private $(awk '/^Private_(Clean|Dirty):/{s+=$2} END{print int(s/1024)}' "/proc/$KPID/smaps_rollup") MB"
-  tail -1 "$STATE/tab_bar-profile.log" 2>/dev/null
+  { head -1 "$STATE/tab_bar-profile.log"; tail -1 "$STATE/tab_bar-profile.log"; } 2>/dev/null | uniq
   if [ -n "${KMX_HOOK:-}" ]; then "$KMX_HOOK" "$KPID" "$T"; fi      # a profiler of your own: gets kitty's pid and the rig's folder
 }
 group() { case $1 in one|empty|two|four) echo "$1" ;; *) echo eight ;; esac; }

@@ -13,6 +13,10 @@ one marker colour per tab row, alternating, the bar's own colour everywhere else
 """
 from __future__ import annotations
 
+import io
+import struct
+import sys
+import zlib
 from dataclasses import dataclass
 
 import cairo
@@ -377,7 +381,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     s, hits = scale, []
     if width < RAIL_MAX:
         st, shown, total = _render_rail(pt, groups, pal, width, height, s, hits, start)
-        return Picture(_png(surf), tuple(hits), W, H, st, shown, total)
+        return Picture(_png(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
     _header(pt, groups, pal, width, hits, s, activity)
     right = width - PAD
     room = right - TEXT_X
@@ -422,11 +426,27 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
             break
     if total - start - shown > 0:
         _more(pt, width / 2, height - BOTTOM - MORE_H, f"↓ {total - start - shown} more", pal, hits, "down", s)
-    return Picture(_png(surf), tuple(hits), W, H, start, shown, total)
+    return Picture(_png(surf, alpha >= 1), tuple(hits), W, H, start, shown, total)
 
 
-def _png(surf) -> bytes:
-    import io
-    out = io.BytesIO()
-    surf.write_to_png(out)
-    return out.getvalue()
+def _png(surf, opaque: bool = False) -> bytes:
+    """The surface as a PNG. Cairo's writer is most of a redraw, so an opaque picture is packed here: a line equal to the
+    one above it is written as "the same", which most lines of a sidebar are."""
+    if not opaque or sys.byteorder != "little":
+        out = io.BytesIO()
+        surf.write_to_png(out)
+        return out.getvalue()
+    surf.flush()
+    w, h, stride = surf.get_width(), surf.get_height(), surf.get_stride()
+    px = bytearray(surf.get_data())
+    px[0::4], px[2::4] = px[2::4], px[0::4]           # cairo keeps blue first
+    data, same, lines, last = bytes(px), b"\2" + bytes(w * 4), [], None
+    for y in range(0, h * stride, stride):
+        line = data[y:y + w * 4]
+        lines.append(same if line == last else b"\0" + line)
+        last = line
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(body, zlib.crc32(kind)))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"".join(lines), 1)) + chunk(b"IEND", b""))
