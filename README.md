@@ -18,7 +18,7 @@ git clone https://github.com/KitsuneKode/kirx ~/kirx
 The trial opens a kitty of its own with its own config, state and folder. Your `~/.config/kitty` and your running kitties are never touched, and everything it wrote is removed when you close it. It starts on a short guide beside a stand-in agent (a `sleep` named claude: no real agent runs).
 
 <p align="center">
-  <img src="assets/demo.gif" alt="kirX demo: the pixel sidebar shows which agents are working and which need you, with their questions; one key jumps to the agent that is asking, and ctrl+tab walks the rows in the order the bar draws them" width="720">
+  <img src="assets/demo.gif" alt="kirX demo: a quiet sidebar shows which agents work and which need you, with their questions; one key goes to the agent that asks, and the card finds a tab by typing" width="720">
 </p>
 
 ## Install in 30 seconds

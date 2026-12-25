@@ -50,25 +50,19 @@ export function Bento() {
         {/* Tall lead tile: Sidebar */}
         <Tile
           title="A sidebar that knows who needs you"
-          text="Every tab is a row: agent icon, task, folder, branch and one verified state. Waiting agents carry a stripe and their exact question."
+          text="Every tab is a row: the agent, its task and one verified state. An agent that waits for you shows its exact question."
           className="lg:col-span-5 lg:row-span-2"
           fill
         >
-          <div className="relative z-10 mx-6 mb-4 flex flex-wrap gap-2 sm:mx-7">
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-card-hi px-2.5 py-1 text-xs font-medium text-ink">◐ working</span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-card-hi px-2.5 py-1 text-xs font-medium text-ink">! needs you</span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-card-hi px-2.5 py-1 text-xs font-medium text-ink">⊘ limited</span>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-card-hi px-2.5 py-1 text-xs font-medium text-ink">✓ done</span>
-          </div>
           <Frame className="mx-6 max-h-[430px] sm:mx-7 lg:absolute lg:inset-x-0 lg:top-10 lg:bottom-0 lg:max-h-none">
-            <Shot name="bar" alt="The kirX vertical bar with nine made-up tabs: one asks 'Do you want to proceed?' and carries a stripe, another is working." />
+            <Shot name="bar" alt="The kirX sidebar with ten made-up tabs under four projects. Two agents carry a blue dot and their question, one a red cross, two show three small dots for working." />
           </Frame>
         </Tile>
 
         {/* Numbered panes — always framed in dark terminal chrome so the high-contrast pane numbers read razor-sharp in both themes */}
         <Tile
           title="Focus and number panes"
-          text="Rounded highlight on the focused pane, draggable pane title bars, split focus dimming, and instant numbers on ctrl+alt+e to jump or swap by digit."
+          text="A soft outline around the pane you are in, quiet headers you can drag, and numbers on ctrl+alt+e to jump or swap by digit."
           className="lg:col-span-7"
         >
           <Frame className="ms-6 rounded-e-none bg-[#181926] sm:ms-7">
@@ -87,11 +81,11 @@ export function Bento() {
         {/* Usage gauges */}
         <Tile
           title="Usage, without guessing"
-          text="Provider limits as gauges with a pace notch and reset countdown. Real local numbers or unavailable."
+          text="How much of each limit is used and when it resets. Real local numbers or unavailable."
           className="lg:col-span-4"
         >
           <Frame className="mx-6 max-h-[280px] sm:mx-7">
-            <Shot name="panel-usage" alt="The usage view: provider tiles, and a card with a five-hour and a weekly limit, each with a gauge and the time to reset." />
+            <Shot name="usage" alt="The usage page: two plans, each with a five-hour and a weekly limit, how much is used and when it resets." />
           </Frame>
         </Tile>
 

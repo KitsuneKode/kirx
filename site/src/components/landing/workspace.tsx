@@ -49,10 +49,10 @@ const AGENTS: readonly AgentRow[] = [
   [
     'codex', 'openai', 'port the bar', 'Working · 12m', 'working', 'Working', 'kirx · feat/glass-rail', '3', 'Working',
     [
-      ['ws-dim', '▸ Editing python/kittymux_panel.py'],
+      ['ws-dim', '▸ Editing python/kittymux_pages.py'],
       ['ws-add', '+ draw_rounded_ring(surface, rect, radius=12)'],
       ['ws-add', '+ dim_unfocused_panes(alpha=0.58)'],
-      ['ws-dim', '▸ Running python3 -m unittest tests.test_panel'],
+      ['ws-dim', '▸ Running python3 -m unittest tests.test_palette'],
       ['ws-ok', '  42 tests passing · watching layout diff…'],
     ],
   ],

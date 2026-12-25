@@ -71,7 +71,7 @@ By hand, from a clean checkout of `main` (the same thing Vercel runs): `cd site 
 - **Search index** (`/api/search`, prerendered; built in `src/routes/api/search.ts` from every docs page plus `src/lib/search-index.ts`: the keys, the changelog, the front page's questions, the other projects): about 2 MB, about 450 KB gzip. It is fetched when someone reaches for search (pointer, focus, touch or Ctrl K), not on page load. Results whose page title matches the query move first (`src/lib/search-rank.ts`). A smaller index (titles and headings only) is possible; not in the budget yet.
 - **Mobile Lighthouse** is 87, not 95: hydration cost of the framework (see above).
 - **`.github/workflows/site.yml`** has not run on GitHub yet; it needs one push to show whether the runner's Chrome path and the Bun version hold.
-- **Screenshots** come from the repository's rigs; rerun `bash ../tools/build-site-assets.sh` after the panel or bar changes look.
+- **Screenshots** come from the repository's rigs; rerun `bash ../tools/build-site-assets.sh` after the sidebar or the card changes look.
 
 ## Moving between docs pages
 

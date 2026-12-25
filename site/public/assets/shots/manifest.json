@@ -1,74 +1,22 @@
 {
   "bar-dark.png": {
-    "width": 380,
-    "height": 700
+    "width": 510,
+    "height": 1130
   },
   "bar-light.png": {
-    "width": 380,
-    "height": 700
-  },
-  "panel-agents-dark.png": {
-    "width": 506,
-    "height": 621
-  },
-  "panel-agents-light.png": {
-    "width": 506,
-    "height": 621
-  },
-  "panel-inbox-dark.png": {
-    "width": 495,
-    "height": 780
-  },
-  "panel-inbox-light.png": {
-    "width": 495,
-    "height": 780
-  },
-  "panel-usage-dark.png": {
-    "width": 495,
-    "height": 720
-  },
-  "panel-usage-light.png": {
-    "width": 495,
-    "height": 720
-  },
-  "panes-equalized-dark.png": {
-    "width": 1067,
-    "height": 555
-  },
-  "panes-equalized-light.png": {
-    "width": 1067,
-    "height": 555
-  },
-  "panes-layout-dark.png": {
-    "width": 1067,
-    "height": 555
-  },
-  "panes-layout-light.png": {
-    "width": 1067,
-    "height": 555
+    "width": 510,
+    "height": 1130
   },
   "panes-numbers-dark.png": {
     "width": 1067,
     "height": 555
   },
-  "panes-numbers-light.png": {
-    "width": 1067,
-    "height": 555
+  "usage-dark.png": {
+    "width": 942,
+    "height": 578
   },
-  "panes-resized-dark.png": {
-    "width": 1067,
-    "height": 555
-  },
-  "panes-resized-light.png": {
-    "width": 1067,
-    "height": 555
-  },
-  "plain-tabs-dark.png": {
-    "width": 1249,
-    "height": 30
-  },
-  "plain-tabs-light.png": {
-    "width": 1249,
-    "height": 30
+  "usage-light.png": {
+    "width": 942,
+    "height": 578
   }
 }

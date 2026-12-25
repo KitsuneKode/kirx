@@ -2,11 +2,12 @@
 # Pictures of the whole of kirX from ONE private kitty: the sidebar with nothing, one agent and eight agents in every state, long names, two and
 # four panes, and every page of the palette. Look at them; that is what this is for.
 #   bash tests/look.sh dark|light OUT_DIR [SCENE...]      no scene = all of them (about 40 s)
-#   KMX_TREE=/other/checkout draws another tree (before/after); KMX_CPU=10 also prints the idle CPU, memory and redraw time
+#   KMX_TREE=/other/checkout draws another tree (before/after); KMX_SIZE=2000x1400 KMX_DPI=192 draws at twice the size; KMX_CPU=10 also prints the idle CPU, memory and redraw time
 # HOME, state, cache, sockets and the Rex endpoint are all private: nothing of yours can appear in a picture. Invented names only.
 # Needs Xvfb, xdotool, kitty, git, ImageMagick (`import`); else SKIP.
 set -u
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+SW=${KMX_SIZE:-1240x800}; SH=${SW#*x} SW=${SW%x*}
 TREE=${KMX_TREE:-$REPO}; THEME=${1:-dark}; OUT=${2:-look}; shift $(($# < 2 ? $# : 2))
 SCENES=${*:-"eight eight-26 eight-38 by-activity rail one empty two four palette palette-typed activity request usage settings keys themes goto palette-cells"}
 for dep in Xvfb xdotool kitty git import python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
@@ -142,7 +143,7 @@ PY
 python3 "$T/set.py" "$TREE" "$STATE" 0 preset || fail "preset"
 
 # the server picks a free display itself, so several of these can run side by side
-Xvfb -displayfd 3 -screen 0 1240x800x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+Xvfb -noreset -displayfd 3 -screen 0 ${KMX_SIZE:-1240x800}x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
 for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep 0.1; done
 [ -s "$T/display" ] || fail "no display"
 DISP=:$(cat "$T/display")
@@ -167,7 +168,7 @@ place() {   # full screen, resized twice so kitty lays everything out, then let 
   if [ -f "$TREE/python/kittymux_start.py" ]; then      # the shaders come on a moment after the window: pictures wait for them
     for _ in $(seq 100); do [ "$(K kitten "$REPO/tests/settled.py" 2>/dev/null)" = yes ] && break; sleep 0.2; done
   fi
-  X windowmove "$(win)" 0 0 windowsize "$(win)" 1230 790; sleep 0.3; X windowsize "$(win)" 1240 800 mousemove 900 700; X windowfocus "$(win)" 2>/dev/null; COLS_NOW=""
+  X windowmove "$(win)" 0 0 windowsize "$(win)" $((SW - 10)) $((SH - 10)); sleep 0.3; X windowsize "$(win)" "$SW" "$SH" mousemove $((SW - 340)) $((SH - 100)); X windowfocus "$(win)" 2>/dev/null; COLS_NOW=""
 }
 COLS_NOW=""
 cols() { [ "$COLS_NOW" = "$1" ] && return; COLS_NOW=$1; python3 "$T/set.py" "$TREE" "$STATE" "$KPID" "$1"; K load-config; sleep 0.4; K load-config; sleep 0.8; }

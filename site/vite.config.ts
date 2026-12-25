@@ -47,6 +47,7 @@ const ROUTE_RULES = {
   },
   // not content-hashed, so not immutable: a day in caches, and a stale copy is served while a fresh one is fetched
   '/assets/shots/**': { headers: { 'cache-control': 'public, max-age=86400, stale-while-revalidate=604800' } },
+  '/docs/users/peek-deck-and-panel': { redirect: '/docs/users/the-card' }, // the page's name before the one look
   '/og.png': { headers: { 'cache-control': 'public, max-age=86400, stale-while-revalidate=604800' } },
 };
 
