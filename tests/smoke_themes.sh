@@ -21,7 +21,7 @@ sed "s|@KITTYMUX_HOME@|$HOME_DIR|g" "$HOME_DIR/kittymux-keys.conf.tpl" > "$CFG/k
 printf 'allow_remote_control socket-only\nlisten_on unix:${XDG_RUNTIME_DIR}/mykitty\nconfirm_os_window_close 0\nbackground #111111\nforeground #eeeeee\ninclude %s/kittymux.conf\ninclude %s/kittymux-keys.conf\ngeninclude %s/python/kittymux_layout.py\n' "$HOME_DIR" "$CFG" "$HOME_DIR" > "$CFG/kitty.conf"
 others() { for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do [ -S "$s" ] && case "$s" in "$RUN"/*) ;; *) kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' 2>/dev/null;; esac; done | tr '\n' ' '; }
 OTHERS_BEFORE=$(others)
-env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY="$DISP" XDG_RUNTIME_DIR="$RUN" KITTY_CONFIG_DIRECTORY="$CFG" KITTYMUX_STATE="$STATE" KITTYMUX_NOTIFY=0 KITTYMUX_SOCKET_DIRS="$RUN" \
+env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY="$DISP" XDG_RUNTIME_DIR="$RUN" KITTY_CONFIG_DIRECTORY="$CFG" KITTYMUX_STATE="$STATE" KITTYMUX_NOTIFY=0 KITTYMUX_PXBAR=0 KITTYMUX_SOCKET_DIRS="$RUN" \
   kitty -o linux_display_server=x11 --class kmx-themes sh >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 80); do ls "$RUN"/mykitty-* >/dev/null 2>&1 && break; sleep 0.25; done; sleep 2
 SOCK=unix:$(ls "$RUN"/mykitty-* | head -1)
@@ -34,10 +34,10 @@ bg_color() { kitty @ --to "$SOCK" get-colors 2>/dev/null | awk '$1=="background"
 
 # 1. Open palette -> Change theme -> Theme Picker card opens with colour swatches
 K ctrl+alt+shift+space
-for _ in $(seq 40); do screen | grep -q "search tabs" && break; sleep 0.25; done
+for _ in $(seq 40); do screen | grep -q "Search tabs" && break; sleep 0.25; done
 X type --delay 60 "change theme"; sleep 0.5; K Return
-for _ in $(seq 40); do screen | grep -q "filter themes" && break; sleep 0.25; done
-screen | grep -q "filter themes" || fail "Change theme did not open the Theme Picker card"
+for _ in $(seq 40); do screen | grep -q "Themes  " && break; sleep 0.25; done
+screen | grep -q "Themes  " || fail "Change theme did not open the Theme Picker card"
 screen | grep -q "kirX Dark" || fail "Theme Picker did not list kirX Dark"
 echo "  ok   palette 'Change theme' opens the Theme Picker card"
 

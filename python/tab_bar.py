@@ -97,7 +97,6 @@ _APP_LABELS = {
 }
 
 _ICON_SHELL = "\uf489"  # nerd-font terminal (oct-terminal): every plain shell tab gets an icon too, as in Rex
-_RAIL = "▌"
 _COLLAPSE, _EXPAND = "«", "»"   # sidebar collapse / expand button glyphs (kittymux_layout.toggle_collapsed)
 COMPACT_MAX_COLS = kittymux_layout.COMPACT_MAX_COLS   # a vertical bar at most this wide draws compact one-line rows
 # ── palette (derived from the live kitty theme) ──────────────────────────────
@@ -756,25 +755,19 @@ def _draw_horizontal(max_title_length, screen, tab, index, extra_data, pal) -> i
     cwd, foreground, _last_cmd = _active_window_info(tab.tab_id)
     info = _agent_from_fg(foreground)
     state = _tab_state(tab)
-    marks_w = 2 if state else 0
+    marks_w = 2 if _state_color(state, pal) is not None else 0
     title_limit = _title_limit(max_title_length, index, session_name, tab.is_active, marks_w)
     title = _shown_title(tab, title_limit, info, cwd)
 
     chip = _rgb(pal.surface_hi) if tab.is_active else 0
     screen.cursor.bg = chip
     x0 = screen.cursor.x
-    screen.cursor.fg = _rgb(pal.accent) if tab.is_active else _rgb(pal.faint)
     screen.cursor.bold = False
-    screen.draw(_RAIL if tab.is_active else " ")
-    if info:
-        glyph, brand, _name = info
-        screen.cursor.fg = _rgb(brand if tab.is_active else _mute(brand, pal))
+    screen.draw(" ")
+    glyph = info[0] if info else _tool_glyph(foreground)
+    if glyph:
+        screen.cursor.fg = _rgb(pal.text if tab.is_active else pal.muted)
         screen.draw(glyph)
-    else:
-        tool = _tool_glyph(foreground)
-        if tool:
-            screen.cursor.fg = _rgb(pal.muted if tab.is_active else pal.faint)
-            screen.draw(tool)
     if screen.cursor.x < x0 + 3:
         screen.cursor.x = x0 + 3
 
@@ -790,7 +783,7 @@ def _draw_horizontal(max_title_length, screen, tab, index, extra_data, pal) -> i
     screen.cursor.bold = False
     if _BAR_DUMP and not extra_data.for_layout:
         _dump_row(tab.tab_id, alert=asking)               # test hook
-    if state:
+    if _state_color(state, pal) is not None:
         screen.cursor.fg = _rgb(_state_color(state, pal))
         screen.cursor.bold = state in kittymux_agents.NEEDS_YOU
         screen.draw(" " + _glyph(state))

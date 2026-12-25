@@ -25,7 +25,7 @@ geninclude $HOME_DIR/python/kittymux_layout.py
 CONF
 printf 'new_tab one\nlaunch sh\nlaunch --location=vsplit sh\nnew_tab two\nlaunch sh\nnew_tab three\nlaunch sh\nnew_tab four\nlaunch sh\nnew_tab five\nlaunch sh\nfocus_tab 0\n' > "$T/session"
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
-  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_DEBUG=1 \
+  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_PXBAR=0 KITTYMUX_DEBUG=1 \
   kitty ${SMOKE_KITTY_ARGS:-} -o linux_display_server=x11 --class kmx-drag --listen-on "$SOCK" --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 240); do [ -S "$T/sock" ] && break; sleep 0.25; done; sleep 3
 X() { DISPLAY=$DISP xdotool "$@"; }
@@ -39,23 +39,25 @@ Y() { python3 -c "print(int($TOP + ($1) * $CH))"; }            # pixel y of a (f
 BX=$(python3 -c "print(int($RIGHT / 3))")                      # an x inside the bar
 order() { kitty @ --to "$SOCK" ls | python3 -c 'import sys,json;print(" ".join(t["title"] for t in json.load(sys.stdin)[0]["tabs"]))'; }
 
-# Layout of the bar (rows): a two-row header (0-1), then tab 1 = rows 0-3 (it owns the header), a spacer row, and every
-# further tab is 2 rows + a spacer: tab 2 = rows 5-6, tab 3 = 8-9, tab 4 = 11-12, tab 5 = 14-15 (spacers 4, 7, 10, 13).
+# Rows are found where the bar drew them: `at N` is the middle of the Nth tab's title (the first tab owns the header and a
+# heading, so its title is its last row), `below N` the blank row under it.
+at() { python3 -c "import json;e=json.load(open('$T/geom.json'))['extents'][$1-1];print(e[2]+.5)"; }
+below() { python3 -c "import json;e=json.load(open('$T/geom.json'))['extents'][$1-1];print(e[2]+1.5)"; }
 drag() {   # drag <from_row> <to_row> — a slow press-move-release inside the bar, like a hand
   local from to i
   from=$(Y "$1"); to=$(Y "$2")
   X mousemove "$BX" "$from" mousedown 1; sleep 0.3
   for i in 1 2 3 4 5 6 7 8; do X mousemove "$BX" $(( from + (to - from) * i / 8 )); sleep 0.12; done
-  sleep 0.5; X mouseup 1; sleep 1
+  sleep 0.5; X mouseup 1; sleep 1; probe
 }
 expect() { local got; got=$(order); [ "$got" = "$2" ] || fail "$1: expected '$2', got '$got'"; echo "  ok   $1 → $got"; }
 
 expect "start" "one two three four five"
-drag 5.5 13.5;  expect "tab 2 dragged down past two tabs lands after the second" "one three four two five"
-drag 11.5 5.3;   expect "…and dragged back up two places" "one two three four five"
-drag 2.5 13.5;   expect "the tall first tab (it carries the header) dragged down" "two three four one five"
-drag 5.5 6.1;    expect "a small wiggle changes nothing" "two three four one five"
-drag 14.5 0.8;   expect "the last tab dragged all the way to the top" "five two three four one"
+drag "$(at 2)" "$(below 4)";  expect "tab 2 dragged down past two tabs lands after the second" "one three four two five"
+drag "$(at 4)" "$(python3 -c "print($(at 2)-.35)")";     expect "…and dragged back up two places" "one two three four five"
+drag "$(at 1)" "$(below 4)";  expect "the tall first tab (it carries the header) dragged down" "two three four one five"
+drag "$(at 2)" "$(python3 -c "print($(at 2)+.4)")"; expect "a small wiggle changes nothing" "two three four one five"
+drag "$(at 5)" 0.8;           expect "the last tab dragged all the way to the top" "five two three four one"
 
 # a split pane promoted to a tab by dragging its title bar (shown with the toggle) onto the bar: empty space → its own tab,
 # a tab row → joins that tab

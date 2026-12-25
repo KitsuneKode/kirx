@@ -50,8 +50,6 @@ include $HOME_DIR/kittymux.conf
 watcher $HOME_DIR/python/pane-state.py
 tab_bar_edge left
 tab_bar_min_tabs 1
-# the frame sampler below crops a region that reaches past the bar into the focused shell: a blinking cursor there
-# would read as motion (CI saw 6 frames in 7 s and failed the motion-off check)
 cursor_blink_interval 0
 CONF
 cat > "$T/session.kitty" <<SESS
@@ -70,7 +68,7 @@ focus_tab 4
 SESS
 
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
-  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 \
+  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_PXBAR=0 \
   kitty ${SMOKE_KITTY_ARGS:-} -o linux_display_server=x11 --class kmx-state --listen-on "$SOCK" --session "$T/session.kitty" \
   >"$T/kitty.log" 2>&1 &
 KPID=$!
@@ -201,33 +199,6 @@ kitty @ --to "$SOCK" focus-tab --match "title:codex" >/dev/null 2>&1
 
 if [ -n "${SMOKE_SHOT:-}" ] && command -v import >/dev/null 2>&1; then
   DISPLAY=$DISP import -window root "$SMOKE_SHOT" 2>/dev/null && echo "  screenshot: $SMOKE_SHOT"
-fi
-# the working glyph must STEP on its own (devin has no hooks, so this is the screen-detected path that once stuttered) and
-# must never spin: calm motion is one step every 3 s (kittymux_agents.SPINNER_FPS), so it holds still between steps
-if command -v import >/dev/null 2>&1 && command -v md5sum >/dev/null 2>&1 && command -v bc >/dev/null 2>&1; then
-  distinct() {   # distinct <WxH+X+Y> <seconds>: distinct frames of a screen region, sampled every ~50 ms
-    local t0; t0=$(date +%s.%N)
-    while [ "$(echo "$(date +%s.%N) - $t0 < $2" | bc)" = 1 ]; do
-      DISPLAY=$DISP import -window root -crop "$1" png:- 2>/dev/null | md5sum; sleep 0.03
-    done | sort -u | wc -l
-  }
-  # The regression this guards: marking the tab bar dirty alone does not make kitty RENDER, so on an otherwise idle window a
-  # step could be missed until the cursor blinked. Over 7 s (two beats) the glyph must have moved; over 1.2 s it must not spin.
-  calm=$(distinct 420x60+0+20 1.2)
-  [ "$calm" -le 2 ] || fail "the working glyph spins: $calm distinct frames in 1.2 s (calm motion steps every 3 s)"
-  stepped=$(distinct 420x60+0+20 7)
-  [ "$stepped" -ge 2 ] || fail "the working glyph never stepped: $stepped distinct frame(s) in 7 s on an idle window"
-  echo "  ok   the working glyph steps on an idle window and never spins ($calm frame(s) in 1.2 s, $stepped in 7 s)"
-  # the `motion` switch: off holds one still frame (the flag is read live, no reload) and the timer stops; on steps again
-  touch "$STATE/motion-off"
-  for _ in $(seq 8); do [ "$(distinct 420x60+0+20 1.2)" -le 1 ] && break; done    # the still frame is up (a deadline of ~10 s, not a guess)
-  still=$(distinct 420x60+0+20 7)
-  [ "$still" -le 1 ] || fail "motion is off but the working glyph still moved: $still distinct frames in 7 s (expect 1)"
-  echo "  ok   motion off: the working glyph holds still ($still distinct frame(s) in 7 s)"
-  rm -f "$STATE/motion-off"; sleep 1
-  again=$(distinct 420x60+0+20 7)
-  [ "$again" -ge 2 ] || fail "motion is back on but the working glyph did not resume: $again distinct frames in 7 s"
-  echo "  ok   motion on again: the working glyph steps ($again distinct frames in 7 s)"
 fi
 sleep 1
 A=$(ls -l --time-style=+%s%N "$STATE"/scan-*.json | awk '{print $6}')

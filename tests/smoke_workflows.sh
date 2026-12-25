@@ -25,7 +25,7 @@ for _ in $(seq 40); do [[ -s "$T/display" ]] && break; sleep 0.1; done
 export DISPLAY=":$(cat "$T/display")"
 unset WAYLAND_DISPLAY KITTY_WINDOW_ID KITTY_LISTEN_ON KITTY_PID KITTYMUX_TARGET KITTYMUX_TARGET_PID
 export __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1
-export KITTY_CONFIG_DIRECTORY="$T/cfg" KITTYMUX_STATE="$T/state" KITTYMUX_NOTIFY=0 KITTYMUX_BELL=0
+export KITTY_CONFIG_DIRECTORY="$T/cfg" KITTYMUX_STATE="$T/state" KITTYMUX_NOTIFY=0 KITTYMUX_BELL=0 KITTYMUX_PXBAR=0
 export XDG_RUNTIME_DIR="$T/run"
 for f in "$ROOT"/python/*.py; do cp "$f" "$T/cfg/"; done
 cat >"$T/cfg/kitty.conf" <<CONF

@@ -102,6 +102,8 @@ for _ in $(seq 120); do rows5 && break; sleep 0.25; done
 rows5 || fail "no pixel bar picture with 5 tab rows within 30 s (probe: $(cat "$T/px.json" 2>/dev/null))"
 echo "  ok   the picture is up with a row per tab (render $(python3 -c "import json;print(round(list(json.load(open('$T/px.json'))['windows'].values())[0]['ms'],1))" "$T/px.json") ms)"
 
+for _ in $(seq 100); do [ "$(kitty @ --to "$SOCK" kitten "$HOME_DIR/tests/settled.py" 2>/dev/null)" = yes ] && break; sleep 0.2; done    # the close cross is drawn by a shader
+
 # 1. a click on a row activates the tab drawn there
 read -r y0 y1 right < <(band bravo)
 wobble_click 90 $(( (y0 + y1) / 2 ))

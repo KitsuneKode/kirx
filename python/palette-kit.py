@@ -9,6 +9,7 @@
 # again and does it. The two things done with the card open, a setting and an answer to an agent, run the same CLI a shell would. What a page lists
 # is pure and tested (kittymux_palette, kittymux_pages, kittymux_activity, …); kittymux_cardpx draws it as a picture, kittymux_palette.view as text.
 
+import atexit
 import dataclasses
 import json
 import os
@@ -32,6 +33,8 @@ _CONFIG_DIR = os.environ.get("KITTY_CONFIG_DIRECTORY", str(Path.home() / ".confi
 _DIRS = [d for d in (os.path.dirname(os.path.realpath(sys.argv[0])) if sys.argv and sys.argv[0] else "", _CONFIG_DIR) if d]
 sys.path[:0] = _DIRS
 import kittymux_modal as M  # noqa: E402
+
+_DIRS.insert(0, os.path.dirname(os.path.realpath(M.__file__)))        # the pages load their modules later, wherever kitty found this one
 
 _BEHIND = ""
 if "--origin" in sys.argv and sys.stdin is not None and not sys.stdin.isatty():      # the kitten's own process, not kitty reading handle_result
@@ -124,6 +127,44 @@ def read_activity() -> tuple:
 def read_usage() -> dict:
     import kittymux_usagebridge
     return kittymux_usagebridge.shared(_STATE_DIR, kittymux_files.read_json(os.path.join(_STATE_DIR, "agent-usage.json"), {}))
+
+
+def read_themes() -> tuple:
+    import kittymux_themes
+    return kittymux_themes.discover(), kittymux_themes.current_name(_STATE_DIR)
+
+
+def read_keys() -> list:
+    import kittymux_keysheet
+    return kittymux_keysheet.sections_for(_CONFIG_DIR, kittymux_keysheet.load_yours(_CONFIG_DIR))
+
+
+def read_goto() -> tuple:
+    origin, cwd, recent = _origin(), os.getcwd(), []
+    for ow in _json(_rc("ls"), list):
+        for win in (w for t in ow.get("tabs", []) for w in t.get("windows", [])):
+            path = win.get("cwd")
+            if isinstance(path, str) and path.startswith("/"):
+                if win.get("id") == origin:
+                    cwd = path
+                elif path not in recent:
+                    recent.append(path)
+    return G.list_local(cwd), recent[:8]
+
+
+def read_forwards() -> tuple:
+    import kittymux_remote
+    import kittymux_rexattach
+    client = R.Client.discover()
+    if client is None:
+        return [], "No Rex server is running"
+    try:
+        return kittymux_remote.discover_forwards(kittymux_rexattach.Endpoint.parse(client.endpoint), host="local"), ""
+    except Exception as err:
+        return [], str(err)
+
+
+READ = {"themes": read_themes, "keys": read_keys, "goto": read_goto, "forwards": read_forwards}
 
 
 def read_tab(ident: str) -> dict:
@@ -237,9 +278,9 @@ class Palette(Handler):
             self._follow()
         elif page == "usage":
             self._read("usage", read_usage, self._collect_usage)
-        elif page in ("themes", "keys", "goto", "forwards"):
+        elif page in READ:
             if page != "keys" or "keys" not in self.data:
-                self._read(page, globals()[f"read_{page}"])
+                self._read(page, READ[page])
         elif page == "tab":
             self._read("tab", lambda: read_tab(arg))
         elif page == "session":
@@ -584,6 +625,15 @@ class Palette(Handler):
         self._rebuild()
 
 
+def _leave() -> None:
+    """The card's process ends here, once its answer is written: pango's threads still hold fonts, and cairo aborts (a core dump for
+    every closed card) when python takes the process apart around them."""
+    if getattr(_RT, "left", False):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
+
+
 @kitten_ui(allow_remote_control=True)
 def main(args: list[str]) -> str:
     sys.path[:0] = _DIRS                                    # kitty puts the path back once a kitten is loaded; pages import what they need later
@@ -597,8 +647,10 @@ def main(args: list[str]) -> str:
         page = "session" if arg[0] == "unavailable" or (R.valid_host_id(arg[0]) and R.valid_session_id(arg[1])) else "palette"
     if page == "tab":
         arg = M.word_after(args, "--tab")
+    atexit.register(_leave)
     ui = Palette(page if page in PG.PAGES and (arg or page not in ("request", "session", "tab")) else "palette", arg)
     Loop().loop(ui)
+    _RT.left = True
     return ui.result
 
 

@@ -432,7 +432,7 @@ def doctor() -> int:
                      ("python3", "tab bar helpers")):
         r.ok(dep) if shutil.which(dep) else r.fail(f"{dep} missing ({why})", f"install {dep}")
     for dep, why in (("notify-send", "desktop notifications when an agent waits"),
-                     ("slangc", "dim unfocused panes (`kirx dim`) and other kitty shaders"),
+                     ("slangc", "the soft outline of the pane you are in, and the sidebar's hover"),
                      ("gh", "PR numbers in the deck"), ("ss", "listening ports in the deck")):
         r.ok(f"{dep} (optional)") if shutil.which(dep) else r.warning(f"{dep} not found — {why} disabled")
 
@@ -3471,7 +3471,7 @@ def explain(argv: list[str]) -> int:
     return 0
 
 
-# ── dim inactive panes / screenshots (kitty ≥ 0.49.2 features) ───────────────
+# ── pane headers / screenshots ───────────────────────────────────────────────
 def headers_cmd(argv: list[str]) -> int:
     """`headers [always|splits|never|cycle|show]`: pane headers (kitty's title bars, filled by kittymux_panetitle) with the card."""
     cmd = (argv[0] if argv else "show").strip().lower()

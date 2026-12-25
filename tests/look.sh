@@ -157,15 +157,6 @@ SOCK=unix:$T/run/mykitty-$KPID
 for _ in $(seq 200); do [ -S "${SOCK#unix:}" ] && break; sleep 0.1; done
 [ -S "${SOCK#unix:}" ] || fail "kitty never opened its socket"
 }
-cat > "$T/settled.py" <<'P'
-import sys
-from kittens.tui.handler import result_handler
-def main(args): pass
-@result_handler(no_ui=True)
-def handle_result(args, answer, wid, boss):
-    rt = sys.modules.get("_kittymux_start_rt")
-    return "yes" if rt is None or (rt.pictures and not rt.shaders and rt.timer is None) else "no"
-P
 stop() { kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null; KPID=""; }
 X() { DISPLAY=$DISP xdotool "$@"; }
 K() { kitty @ --to "$SOCK" "$@"; }
@@ -173,7 +164,7 @@ win() { X search --class kl-look 2>/dev/null | head -1; }
 place() {   # full screen, resized twice so kitty lays everything out, then let the agents report
   for _ in $(seq 60); do [ -n "$(win)" ] && break; sleep 0.1; done
   if [ -f "$TREE/python/kittymux_start.py" ]; then      # the shaders come on a moment after the window: pictures wait for them
-    for _ in $(seq 100); do [ "$(K kitten "$T/settled.py" 2>/dev/null)" = yes ] && break; sleep 0.2; done
+    for _ in $(seq 100); do [ "$(K kitten "$REPO/tests/settled.py" 2>/dev/null)" = yes ] && break; sleep 0.2; done
   fi
   X windowmove "$(win)" 0 0 windowsize "$(win)" 1230 790; sleep 0.3; X windowsize "$(win)" 1240 800 mousemove 900 700; X windowfocus "$(win)" 2>/dev/null; COLS_NOW=""
 }

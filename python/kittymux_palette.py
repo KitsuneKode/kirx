@@ -26,6 +26,13 @@ GROUPS = ("Needs you", "Inbox", "Tabs", "Floating", "Sessions", "Reopen", "New a
 TITLE_MAX = 160
 NEW_VISIBLE = 3                   # new-agent rows shown before you type (in a tab); the rest wait for a query
 
+# Words that find an action although its title does not have them: what it was called before, or is called elsewhere.
+ALSO = {
+    "activity": "view inbox panel notifications quick look", "goto": "directory cd", "usage": "limits", "settings": "features options",
+    "keys": "shortcuts help", "themes": "change colours", "mute": "quiet popups bells", "unmute": "bring popups bells back",
+    "save": "agent conversations", "minfloats": "minimize", "headers": "hidden", "trail": "turn",
+}
+
 # Fixed actions: id -> (title, hint, kittymux argv). `act` runs exactly these argvs and nothing else.
 ACTIONS = {
     "activity": ("Activity", "ctrl+alt+g", ["modal", "activity"]),
@@ -235,7 +242,7 @@ def actions() -> list:
         if key == "newsession":                          # it sits with the sessions
             continue
         it = _item("Actions", title, "", ("▸", "muted"), "", hint, {"op": "run", "id": key})
-        it["extra"], it["sub"] = n >= ALWAYS, bool(page_of(it["action"]))
+        it["extra"], it["sub"], it["words"] = n >= ALWAYS, bool(page_of(it["action"])), ALSO.get(key, "")
         out.append(it)
     return out
 
@@ -286,7 +293,6 @@ def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: fl
 # ── matching ──────────────────────────────────────────────────────────────────
 def _haystack(it: dict) -> str:
     return " ".join((it["title"], it.get("words", ""), it["detail"], it["agent"], it["group"], it.get("section", ""),
-                     "features" if it["action"] == {"op": "run", "id": "settings"} else "",
                      "" if it["action"].get("op") == "rex-session" else it["right"])).lower()
 
 

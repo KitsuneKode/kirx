@@ -35,7 +35,7 @@ python3 - "$STATE/agent-usage.json" <<'PY'
 import json,sys,time
 json.dump({"ts":time.time(),"providers":[{"name":"codex","rows":[{"label":"5h","pct":100,"reset":"resets in 42 minutes"}]},{"name":"claude","rows":[{"label":"week","pct":24,"reset":"resets tomorrow"}],"note":"local snapshot"}]},open(sys.argv[1],'w'))
 PY
-env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_PID -u KITTY_LISTEN_ON -u KITTYMUX_TARGET HOME="$RUN/home" PATH="$RUN/bin:$PATH" KITTYMUX_USAGE_LIVE=0 DISPLAY="$DISP" KITTY_CONFIG_DIRECTORY="$CFG" KITTYMUX_STATE="$STATE" KITTYMUX_HOME="$ROOT" KITTYMUX_SOCKET_DIRS="$RUN" KITTYMUX_NOTIFY=0 KITTYMUX_PANETITLE_DUMP=1 KITTYMUX_BAR_DUMP=1 LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa kitty -o linux_display_server=x11 --class kmx-paneux --listen-on "$SOCK" --session "$RUN/session" > "$RUN/kitty.log" 2>&1 & KPID=$!
+env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_PID -u KITTY_LISTEN_ON -u KITTYMUX_TARGET HOME="$RUN/home" PATH="$RUN/bin:$PATH" KITTYMUX_USAGE_LIVE=0 KITTYMUX_PXBAR=0 DISPLAY="$DISP" KITTY_CONFIG_DIRECTORY="$CFG" KITTYMUX_STATE="$STATE" KITTYMUX_HOME="$ROOT" KITTYMUX_SOCKET_DIRS="$RUN" KITTYMUX_NOTIFY=0 KITTYMUX_PANETITLE_DUMP=1 KITTYMUX_BAR_DUMP=1 LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa kitty -o linux_display_server=x11 --class kmx-paneux --listen-on "$SOCK" --session "$RUN/session" > "$RUN/kitty.log" 2>&1 & KPID=$!
 for _ in $(seq 60); do [ ! -S "$RUN/sock" ] || break; sleep .25; done
 [ -S "$RUN/sock" ] || { cat "$RUN/kitty.log"; exit 1; }
 sleep 2

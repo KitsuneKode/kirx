@@ -64,7 +64,7 @@ S
 others() { for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do [ -S "$s" ] && [ "$s" != "${SOCK#unix:}" ] && kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))'; done | tr '\n' ' '; }
 OTHERS_BEFORE=$(others)
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
-  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_BAR_DUMP=1 \
+  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_PXBAR=0 KITTYMUX_BAR_DUMP=1 \
   kitty -o linux_display_server=x11 --class kmx-titles --listen-on "$SOCK" --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 240); do [ -S "$T/sock" ] && break; sleep 0.25; done; sleep 3
 X() { DISPLAY=$DISP xdotool "$@"; }
@@ -82,34 +82,36 @@ wid() { win "$1" | cut -d' ' -f1; }
 tid() { win "$1" | cut -d' ' -f2; }
 # the title drawn for the tab whose window lives in directory $1
 drawn() { python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d.get(sys.argv[2],{}).get("title","<none>"))' "$STATE/bar-dump.json" "$(tid "$1")"; }
+heading() { python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d.get(sys.argv[2],{}).get("heading",""))' "$STATE/bar-dump.json" "$(tid "$1")"; }
 settitle() { kitty @ --to "$SOCK" set-window-title --match "id:$(wid "$1")" "$2" >/dev/null 2>&1; sleep 1.6; }
 expect() {      # expect DIR WANT WHAT
   got=$(drawn "$1"); [ "$got" = "$2" ] || fail "$3: wanted '$2', the bar drew '$got'"; }
 
-# 1. a fresh shell with no title of its own: the folder it is in
-expect s1 "s1" "a fresh shell"
+# 1. a fresh shell with no title of its own: the program, under a heading that names the folder it is in
+expect s1 "sh" "a fresh shell"
+[ "$(heading s1)" = s1 ] || fail "a fresh shell: its folder should head the row, got '$(heading s1)'"
 # 2. a tab a restored session gave a NAME: that name, not whatever its window says
 settitle s2 "something the shell set"; expect s2 "restored-name" "a named tab (as a restored session leaves it)"
 # 3. renaming by hand, then clearing the name: back to automatic — never stuck on the old name
 kitty @ --to "$SOCK" set-tab-title --match "id:$(tid s3)" "tmp-name" >/dev/null 2>&1; sleep 1.6; expect s3 "tmp-name" "a renamed tab"
-kitty @ --to "$SOCK" set-tab-title --match "id:$(tid s3)" "" >/dev/null 2>&1; sleep 1.6; expect s3 "s3" "a tab whose name was cleared again"
-echo "  ok   a fresh shell is its folder; a named tab keeps its name; a cleared name returns to automatic"
+kitty @ --to "$SOCK" set-tab-title --match "id:$(tid s3)" "" >/dev/null 2>&1; sleep 1.6; expect s3 "sh" "a tab whose name was cleared again"
+echo "  ok   a fresh shell is a shell in its folder; a named tab keeps its name; a cleared name returns to automatic"
 # 4. a program titles its window (a shell prompt, an editor): that title, without the spinner glyph
 settitle s4 "✳ Fix login bug"; expect s4 "Fix login bug" "a program-set title"
 # 5. an agent with a conversation title: the title, without the agent's name in front
 settitle s5 "✳ Fix login bug"; expect s5 "Fix login bug" "a running agent with a conversation title"
-# 6. an agent whose title says nothing (a freshly resumed one, or one that never sets any): the project, not 'Claude Code'
-settitle s6 "Claude Code"; expect s6 "s6" "an agent with a generic title"
-# 7. the agent exited, its title stayed behind (no shell integration): the folder again
-settitle s7 "✳ Claude Code"; expect s7 "s7" "a stale agent title after the agent exited"
-# 6b. an agent that set a SENTENCE OF ITS REPLY as the title is not named by it: the project is; markdown and a full stop in a real title are cleaned; a task that merely STARTS like a reply word is left alone
-settitle s5 "I can't do that. I don't have access to the files"; expect s5 "s5" "an agent whose title is a sentence of its reply"
+# 6. an agent whose title says nothing (a freshly resumed one, or one that never sets any): the agent, under its project's heading
+settitle s6 "Claude Code"; expect s6 "Claude" "an agent with a generic title"
+# 7. the agent exited, its title stayed behind (no shell integration): the shell again
+settitle s7 "✳ Claude Code"; expect s7 "sh" "a stale agent title after the agent exited"
+# 6b. an agent that set a SENTENCE OF ITS REPLY as the title is not named by it: the agent is; markdown and a full stop in a real title are cleaned; a task that merely STARTS like a reply word is left alone
+settitle s5 "I can't do that. I don't have access to the files"; expect s5 "Claude" "an agent whose title is a sentence of its reply"
 settitle s5 '**Fix** the `login` redirect.'; expect s5 "Fix the login redirect" "markdown and a full stop in a title"
 settitle s5 "Port the configs | s5"; expect s5 "Port the configs" "a folder name the agent appended to its title"
 settitle s5 "Fix it | elsewhere"; expect s5 "Fix it | elsewhere" "another name after the bar stays part of the title"
 settitle s6 "Okay button styles"; expect s6 "Okay button styles" "a task title that starts like an interjection"
-settitle s6 "Sorry, I can't find that file"; expect s6 "s6" "an apology as a title"
-echo "  ok   a reply is not a name (the project is), real titles are cleaned and left alone"
+settitle s6 "Sorry, I can't find that file"; expect s6 "Claude" "an apology as a title"
+echo "  ok   a reply is not a name (the agent is), real titles are cleaned and left alone"
 echo "  ok   titled windows, agents with and without a conversation title, a stale title left behind"
 # 8. a restored agent window waiting on its resume prompt: said plainly, never 'python'
 got=$(drawn s8); case "$got" in *resume*) ;; *) fail "a restored window waiting on its resume prompt should say so, the bar drew '$got'" ;; esac
@@ -120,8 +122,8 @@ got=$(drawn s9); python3 -c 'import sys;sys.exit(0 if not any(ord(c)<32 or 127<=
 # 10. a very long title: cut with an ellipsis to the room it has
 settitle s10 "$(python3 -c 'print("a very long conversation title " * 8)')"
 got=$(drawn s10); [ "${#got}" -le 30 ] && case "$got" in *…) ;; *) fail "a long title should end in an ellipsis: '$got'" ;; esac
-# 11. a title of nothing but whitespace: the folder
-settitle s11 "     "; expect s11 "s11" "a whitespace-only title"
+# 11. a title of nothing but whitespace: the shell
+settitle s11 "     "; expect s11 "sh" "a whitespace-only title"
 # 12. a shell that titles its window with the directory path: the last component
 settitle s12 "/home/someone/projects/proj/"; expect s12 "proj" "a path as the title"
 echo "  ok   a hostile title, a very long one, a blank one and a path all come out clean"

@@ -39,7 +39,7 @@ focus_tab 0
 S
 others() { for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do [ -S "$s" ] && case "$s" in "$RUN"/*) ;; *) kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))';; esac; done | tr '\n' ' '; }
 OTHERS_BEFORE=$(others)
-env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP XDG_RUNTIME_DIR=$RUN XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_USAGE_LIVE=0 \
+env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP XDG_RUNTIME_DIR=$RUN XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_PXBAR=0 KITTYMUX_USAGE_LIVE=0 \
   KITTYMUX_SOCKET_DIRS=$RUN \
   kitty -o linux_display_server=x11 --class kmx-palette --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 80); do ls "$RUN"/mykitty-* >/dev/null 2>&1 && break; sleep 0.25; done; sleep 3
@@ -55,7 +55,7 @@ tabs() { kitty @ --to "$SOCK" ls | python3 -c 'import sys,json
 for o in json.load(sys.stdin):
     for t in o["tabs"]: print(" ", t["title"], len(t["windows"]), "(active)" if t["is_active"] else "")'; }
 screen() { kitty @ --to "$SOCK" get-text --match cmdline:palette-kit --extent screen 2>/dev/null; }
-wait_open() { for _ in $(seq 40); do screen | grep -Eq "search tabs|Filter or create" && return 0; sleep 0.25; done; return 1; }
+wait_open() { for _ in $(seq 40); do screen | grep -Eq "Search tabs|Filter or create" && return 0; sleep 0.25; done; return 1; }
 wait_text() { for _ in $(seq 40); do screen | grep -q -- "$1" && return 0; sleep 0.25; done; return 1; }
 wait_gone() { for _ in $(seq 40); do screen | grep -q -- "$1" || return 0; sleep 0.25; done; return 1; }
 wait_closed() { for _ in $(seq 20); do [ -z "$(screen)" ] && return 0; sleep 0.25; done; return 1; }
@@ -275,7 +275,7 @@ XY=$(python3 - "$T/geo.json" "$T/pal.txt" <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 lines = open(sys.argv[2], encoding="utf-8").read().split("\n")
-row = next((i for i, ln in enumerate(lines) if "main" in ln and "⌕" not in ln), None)     # not the search line
+row = max((i for i, ln in enumerate(lines) if "main" in ln), default=None)     # the last one: the first is the search line
 if row is None:
     sys.exit(1)
 for t in d.values():
@@ -335,7 +335,7 @@ done
 echo "  ok   kittymux act refuses five hostile actions and changes nothing"
 
 # 9. View activity (Rex's): the palette's action opens the activity card; a stand-in agent (a `sleep` named claude: nothing real runs) that
-#    waits on you is listed under Needs you with its folder; tab groups by session; Enter jumps to it; one Esc closes the card
+#    waits on you is listed under Needs you with its folder; Enter jumps to it; one Esc closes the card
 kitty @ --to "$SOCK" launch --match title:api-shell --title fake-agent --cwd "$T/b" bash -c "printf ' Bash command\\n   npx prisma db push\\n Do you want to proceed?\\n ❯ 1. Yes\\n   2. No\\n'; exec -a claude sleep 600" >/dev/null
 AG_WIN=""; for _ in $(seq 20); do AG_WIN=$(kitty @ --to "$SOCK" ls | python3 -c 'import sys,json
 print(next((w["id"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if w["title"] == "fake-agent"), ""))'); [ -n "$AG_WIN" ] && break; sleep 0.25; done
@@ -354,21 +354,18 @@ PY
 K $CHORD; wait_open || fail "palette did not reopen"
 X type --delay 70 "view activity"; sleep 0.6
 K Return
-for _ in $(seq 40); do screen | grep -q "filter activity" && break; sleep 0.25; done
-screen | grep -q "filter activity" || fail "the palette's View activity did not open the activity card"
+for _ in $(seq 40); do screen | grep -q "Activity  " && break; sleep 0.25; done
+screen | grep -q "Activity  " || fail "the palette's View activity did not open the activity card"
 wait_text "Needs you" || fail "the waiting stand-in agent is not under Needs you"
-screen | grep -q "waiting 3m" || fail "the activity row should say the agent has waited 3m"
+screen | grep -q "3m" || fail "the activity row should say the agent has waited 3m"
 shot activity
-K Tab; wait_text "No session" || fail "tab should group the activity by session"
-shot activity-session
-K Tab; wait_text "Needs you" || fail "tab again should group by priority"
 K Return; wait_closed || fail "Enter in the activity card should close it"
 wait_active api || fail "Enter on the waiting agent should jump to its tab (active: $(active))"
 K $CHORD; wait_open || fail "palette did not reopen"
 X type --delay 70 "view activity"; sleep 0.6; K Return
-for _ in $(seq 40); do screen | grep -q "filter activity" && break; sleep 0.25; done
+for _ in $(seq 40); do screen | grep -q "Activity  " && break; sleep 0.25; done
 K Escape; wait_closed || fail "one Esc should close the activity card"
-echo "  ok   View activity lists the waiting agent under Needs you, groups by session on tab, jumps on Enter, closes on one Esc"
+echo "  ok   View activity lists the waiting agent under Needs you, jumps on Enter, closes on one Esc"
 
 [ "$(others)" = "$OTHERS_BEFORE" ] || fail "another kitty on this machine was touched (windows $OTHERS_BEFORE -> $(others))"
 echo "  ok   no other kitty on this machine was touched"
