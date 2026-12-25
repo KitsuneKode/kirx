@@ -338,6 +338,12 @@ class DragTargetTests(unittest.TestCase):
         self.assertEqual(L.drag_target(self.E, 2, 1, 5.5), 2)
         self.assertEqual(L.drag_target(self.E, 2, 1, 3.5), 1)
 
+    def test_a_tab_the_pointer_jumped_over_still_goes_first(self):
+        rows = [(1, 2, 3), (2, 5, 5), (3, 7, 7), (4, 9, 9), (5, 11, 11)]
+        self.assertEqual(L.drag_target(rows, 2, 4, 8.0), 3)       # never seen on tab 3, already past its middle
+        self.assertEqual(L.drag_target(rows, 4, 2, 6.9), 3)
+        self.assertEqual(L.drag_target(rows, 2, 5, 11.9), 3)
+
     def test_over_itself_nothing_or_unknown_ids_pass_through(self):
         self.assertEqual(L.drag_target(self.E, 2, 2, 7.5), 2)
         self.assertEqual(L.drag_target(self.E, 2, 0, 9.0), 0)

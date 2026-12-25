@@ -722,18 +722,20 @@ def drag_target(extents, dragged_id: int, target_id: int, row: float) -> int:
     tab with whatever tab is under the pointer the moment it touches ANY of its rows; with tabs of different
     heights each swap shifts the layout under the pointer and the order cascades. So a tab only counts once
     the pointer has passed its MIDPOINT in the direction of travel; before that the dragged tab itself does
-    (kitty then does nothing). `extents` is [(tab_id, first_row, last_row)] in the current order; `row` is the
+    (kitty then does nothing). Rows are short, so the pointer can be past a neighbour before it was ever seen on it: the
+    neighbour still goes first, because swapping with a tab further on would also move everything in between. `extents` is [(tab_id, first_row, last_row)] in the current order; `row` is the
     pointer's row as a float (rows span [first, last + 1))."""
     if not target_id or target_id <= 0 or target_id == dragged_id:
         return target_id
     order = [e[0] for e in extents]
     if dragged_id not in order or target_id not in order:
         return target_id
-    first, last = next((a, b) for t, a, b in extents if t == target_id)
+    at = order.index(dragged_id)
+    below = order.index(target_id) > at
+    neighbour, first, last = extents[at + 1 if below else at - 1]
     mid = (first + last + 1) / 2
-    below = order.index(target_id) > order.index(dragged_id)
     passed = row >= mid if below else row < mid
-    return target_id if passed else dragged_id
+    return neighbour if passed else dragged_id
 
 
 
