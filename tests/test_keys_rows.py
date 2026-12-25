@@ -41,11 +41,24 @@ class RowQualityTests(unittest.TestCase):
         self.assertIn("home", ROWS["ctrl+shift+t"])
         self.assertNotIn("home", ROWS["ctrl+alt+shift+t"])
 
+    def test_every_row_is_one_short_sentence_of_its_own(self):
+        """The card has about 40 characters for it, and a key without a comment would show kitty's action name."""
+        self.assertEqual([(k, d) for k, d in ALL if len(d) > 40 or "_" in d or d.split()[0] in ("kitten", "launch")], [])
+
+    def test_the_page_lists_one_thing_once(self):
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copy(os.path.join(ROOT, "kittymux-keys.conf.tpl"), os.path.join(d, "kittymux-keys.conf"))
+            rows = [d for head, rows in K.sections_for(d) for _k, d in rows]
+        self.assertEqual(len(rows), len(set(rows)))
+        self.assertIn("go to pane", rows)
+
     def test_no_row_talks_about_what_a_key_used_to_do(self):
         self.assertEqual([k for k, d in ALL if "used to" in d], [])
 
     def test_the_spawn_mode_chord_is_listed_with_its_comment(self):
-        self.assertIn("spawn mode", ROWS["ctrl+alt+shift+o"])
+        self.assertIn("agent", ROWS["ctrl+alt+shift+o"])
 
     def test_no_chord_is_listed_twice_for_one_action_with_the_same_words(self):
         seen = {}

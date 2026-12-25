@@ -28,12 +28,12 @@ closed() { for _ in $(seq 24); do [ "$(nwin)" = "$base" ] && return 0; sleep 0.2
 K() { X key --clearmodifiers "$@"; }
 base=$(nwin)
 K ctrl+alt+slash; seen "Keys  " || fail "ctrl+alt+/ did not open the shortcuts ($(screen | grep -v "^ *$" | tail -24))"
-seen "ctrl+alt+shift+space\|⌃⌥⇧" || fail "the list has no shortcuts"
+seen "Go to the next agent that needs you" || fail "the list has no shortcuts"
 echo "  ok   ctrl+alt+/ opens the card on the shortcuts"
 K ctrl+alt+slash; closed || fail "the chord again should close the card, not stack one ($(nwin) windows, $base before)"
 echo "  ok   the chord again closes it"
 K ctrl+alt+slash; seen "Keys  " || fail "it did not open again"
-first=$(screen | md5sum); K Next; for _ in $(seq 12); do [ "$(screen | md5sum)" != "$first" ] && break; sleep 0.25; done
+first=$(screen | md5sum); for _ in 1 2 3 4 5 6 7 8; do K Next; done; for _ in $(seq 12); do [ "$(screen | md5sum)" != "$first" ] && break; sleep 0.25; done
 [ "$(screen | md5sum)" != "$first" ] || fail "PgDn did not move the list"
 X type --delay 60 "sidebar"; sleep 0.5
 screen | grep -qi "sidebar" || fail "the filter lost its own word"

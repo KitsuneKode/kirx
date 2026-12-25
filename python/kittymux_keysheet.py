@@ -17,120 +17,14 @@ _KEY_IN_COMMENT = re.compile(
 _SECTION_MARK = re.compile(r"^#\s*=+\s*$")
 _MAP_LINE = re.compile(r"^map(?:\s+--when-focus-on\s+\S+)?\s+(\S+)\s+(.*)$")
 
-_LABELS = {
-    "kitty-sessionizer": "Kitty Home — session ops",
-    "session-cycle": "session cycle",
-    "session-nav": "session-scoped tab nav",
-    "new-tab-before-scratch": "new tab",
-    "move-tab": "move tab to OS window",
-    "save_session": "save session",
-    "scratch-tab": "scratch tab",
-    "project-picker": "project picker",
-    "agent-picker": "agent picker",
-    "agent-send": "send prompt to agent pane",
-    "agent-jump": "cycle agent panes",
-    "agent-usage": "agent usage HUD",
-    "cwd-hud": "location pill",
-    "tab-edge-toggle": "tab bar edge",
-    "font-toggle": "font size toggle",
-    "snap": "screenshot → ~/Pictures",
-    "kittymux_usagecollect": "usage collection (background)",
-    "mux-agents": "agent picker",
-    "mux-send": "send prompt to agent pane",
-    "mux-jump": "cycle agent panes",
-    "mux-cwd": "location pill",
-    "mux-edge": "tab bar edge",
-    "mux-newtab": "new tab",
-    "mux-nav": "session-scoped tab nav",
-    "mux-cycle": "session cycle",
-    "mux-movetab": "move tab to OS window",
-    "mux-save": "save session",
-    "mux-scratch": "scratch tab",
-    "mux-projects": "project picker",
-    "mux-sessionizer": "Kitty Home",
-    "mux-zoom": "zoom pane",
-}
-
-_ACTION_LABELS = {
-    "neighboring_window": "focus pane",
-    "nth_window": "pane",
-    "detach_window": "pane →",
-    "set_tab_title": "rename tab",
-    "new_os_window_with_cwd": "new OS window (cwd)",
-    "move_tab_backward": "move tab ←",
-    "move_tab_forward": "move tab →",
-    "next_layout": "next layout",
-    "toggle_layout": "layout",
-    "layout_action": "layout",
-    "close_tab": "close tab",
-    "close_window": "close pane",
-    "show_last_command_output": "last command output",
-    "show_scrollback": "scrollback pager",
-    "scroll_to_prompt": "scroll to prompt",
-    "scroll_page_up": "scroll up one page",
-    "scroll_page_down": "scroll down one page",
-    "scroll_home": "scroll to the top of the scrollback",
-    "scroll_end": "scroll to the bottom (the live screen)",
-    "goto_tab": "previously active tab",
-    "resize_window": "resize pane",
-    "send_text": "send text",
-    "toggle_fullscreen": "fullscreen",
-    "load_config_file": "reload config",
-    "goto_session": "session",
-}
-
-_TAIL_WORDS = {
-    "prev": "prev", "previous": "prev", "next": "next", "last": "last",
-    "left": "←", "right": "→", "up": "↑", "down": "↓",
-    "hsplit": "horizontal", "vsplit": "vertical",
-    "maximize": "zoom/unzoom", "equalize": "equalize",
-    "new-tab-right": "→ new tab", "ask": "chooser",
-}
-
-
 def _humanize(rest: str) -> str:
+    """A map without a comment: the digit runs of tabs and panes, else kitty's own action name in words."""
     parts = rest.split()
-    action = parts[0] if parts else ""
-    if "mux-newtab" in rest and "--home" in rest:
-        return "new tab in your home directory"
-    if "modal-kit.py" in rest and parts[-1:] == ["usage"]:
-        return "agent usage HUD"
-    for stem, label in _LABELS.items():
-        if stem in rest:
-            tail = parts[-1] if parts else ""
-            suffix = ""
-            if tail and tail in _TAIL_WORDS:
-                suffix = " " + _TAIL_WORDS[tail]
-            elif tail and re.fullmatch(r"\d+", tail):
-                suffix = " " + tail
-            return label + suffix
-    if action == "resize_window" and len(parts) >= 2 and parts[1] in ("narrower", "wider", "taller", "shorter"):
-        n = parts[2] if len(parts) > 2 and parts[2].isdigit() else ""
-        unit = "columns" if parts[1] in ("narrower", "wider") else "rows"
-        return f"resize pane {parts[1]}" + (f" by {n} {unit}" if n else "")
-    if action == "scroll_to_prompt" and len(parts) == 2:
-        return "scroll to the previous shell prompt" if parts[1].startswith("-") else "scroll to the next shell prompt"
-    if action == "goto_tab" and parts[1:2] == ["-1"]:
-        return "flip to the previously active tab"
-    if action == "nth_window" and len(parts) == 2 and re.fullmatch(r"\d+", parts[1]):
-        return f"focus pane {int(parts[1]) + 1}"                    # kitty counts from 0, the digit on screen from 1
-    label = _ACTION_LABELS.get(action, "")
-    if label:
-        if action == "launch":
-            return _humanize_launch(rest) or label
-        for p in reversed(parts[1:]):
-            if p in _TAIL_WORDS:
-                return f"{label} {_TAIL_WORDS[p]}"
-            if re.fullmatch(r"-?\d+", p):
-                return f"{label} {p}" if p != "-1" else "last pane"
-        if action == "send_text":
-            return "app newline escape"
-        return label
-    if action == "launch":
-        return _humanize_launch(rest) or "launch"
-    if action == "combine":
-        return "reload config (+ notify)"
-    return action
+    if "mux-nav" in rest and parts[-1].isdigit():
+        return f"go to tab {parts[-1]}"
+    if parts[:1] == ["nth_window"] and parts[-1].isdigit():
+        return f"go to pane {int(parts[-1]) + 1}"                    # kitty counts from 0, the digit on screen from 1
+    return parts[0].replace("_", " ") if parts else ""
 
 
 def _clean_section(name: str) -> str:
@@ -145,17 +39,7 @@ def _clean_section(name: str) -> str:
     return name.upper()
 
 
-def _humanize_launch(rest: str) -> str:
-    if "--location=hsplit" in rest:
-        return "split horizontal (cwd)"
-    if "--location=vsplit" in rest:
-        return "split vertical (cwd)"
-    return ""
-
-_SECTION_ORDER = {
-    "SESSIONS": 0, "TABS": 1, "PANES": 2, "LAYOUTS": 3, "RESIZE, SCROLLBACK & HELP": 4, "HUDS": 5,
-    "PROJECT PICKER + SCRATCH CONFIG TAB": 6, "OTHER": 9,
-}
+_SECTION_ORDER = {"AGENTS": 0, "TABS": 1, "PANES": 2, "SIDEBAR": 3, "SESSIONS": 4, "SCROLLING AND SIZES": 5, "OTHER": 9}
 
 _KEY_WORDS = {"slash": "/", "comma": ",", "period": ".", "semicolon": ";", "backslash": "\\", "bracketleft": "[",
               "bracketright": "]", "grave_accent": "`", "minus": "-", "equal": "=", "page_up": "PgUp", "page_down": "PgDn",
@@ -310,7 +194,7 @@ def parse_leader(conf: str) -> tuple[str, list[list[tuple[str, str]]]]:
 def extra_groups() -> list[tuple[str, list[tuple[str, str]]]]:
     """What no line of the conf says: the mouse, and the kitty keys worth knowing."""
     return [
-        ("SIDEBAR  (mouse)", [
+        ("WITH THE MOUSE", [
             ("click", "go to the tab"),
             ("right-click", "everything you can do with the tab"),
             ("drag a row", "move the tab"),
@@ -367,4 +251,6 @@ def sections_for(cfg_dir: str, yours: list | None = None) -> list:
     extras = extra_groups()
     if yours:
         extras = kittymux_keymap.drop_overridden(extras, {k for _title, rows in yours for k, _d in rows})
+    seen = set()
+    ours = [(head, [(k, d) for k, d in rows if not (d in seen or seen.add(d))]) for head, rows in ours]      # a second chord for the same thing: once
     return lead + [(re.sub(r"\s*\(.*\)$", "", head).capitalize(), rows) for head, rows in ours + list(yours or []) + extras]

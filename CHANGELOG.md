@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 - **Shortcuts.** `ctrl+alt+b` shows or hides the sidebar, `ctrl+alt+g` opens Activity, `ctrl+alt+/` the shortcuts. The rest keep their keys.
 - **Pane headers** are one quiet line, and only a mark that needs you has colour. The folder shows only when the panes of a split are in different folders.
 - **The sidebar in text** (`pxbar` off, or no cairo) shows the same rows. kitty keeps its tabs in their own order there, so a project is named each time it changes; only the drawn sidebar sorts tabs by project. The line beside it is one quiet hairline, no longer a dark double bar.
+- **The shortcuts page reads like help.** Every key has one short sentence of its own (they were guessed from kitty's action names), grouped as agents, tabs, panes, sidebar, sessions and scrolling. A second key for the same thing is not listed twice.
 - **Lighter at rest.** A working agent no longer redraws the sidebar: nothing in kirX moves by itself. The scanner asks the terminal which program is in front instead of reading all of `/proc`, and looks twice a second only while an agent works.
 - **Starts sooner.** kitty asks the shader compiler for its version before the first window. kirX's shaders now wait until the window is open, and a helper prepares them meanwhile (`kittymux_start.py`).
 - The `folder` setting is gone: a row names its folder only when the panes of a split are in different ones.

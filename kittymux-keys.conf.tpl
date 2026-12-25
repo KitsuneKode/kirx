@@ -20,24 +20,32 @@ map --when-focus-on cmdline:tmux ctrl+alt+z
 # ============================================
 # TABS — contextual placement, session-scoped nav
 # ============================================
-# split DOWN (stacked — kitty names it hsplit)
+# ctrl+alt+enter — split below
 map ctrl+alt+enter       launch --location=hsplit --cwd=current
-# split to the RIGHT (side by side — kitty names it vsplit)
+# ctrl+shift+enter — split to the right
 map ctrl+shift+enter     launch --location=vsplit --cwd=current
+# ctrl+alt+t — new tab beside this one
 map ctrl+alt+t           launch --type=background @KITTYMUX_HOME@/bin/mux-newtab.sh --next
+# ctrl+alt+shift+t — new tab at the end
 map ctrl+alt+shift+t     launch --type=background @KITTYMUX_HOME@/bin/mux-newtab.sh
+# ctrl+shift+t — new tab in your home folder
 map ctrl+shift+t         launch --type=background @KITTYMUX_HOME@/bin/mux-newtab.sh --home
+# ctrl+alt+r — rename this tab
 # kittymux:leader-covers r
 map ctrl+alt+r           set_tab_title
+# ctrl+alt+n — new window
 map ctrl+alt+n           new_os_window_with_cwd
 
+# shift+left — previous tab of this session
 map shift+left           launch --type=background @KITTYMUX_HOME@/bin/mux-nav.sh prev
+# shift+right — next tab of this session
 map shift+right          launch --type=background @KITTYMUX_HOME@/bin/mux-nav.sh next
-# ctrl+tab / ctrl+shift+tab — next / previous tab in the order the bar draws it (the pixel bar's groups; never into a folded
-# group); without the pixel bar, kitty's own next_tab / previous_tab
+# ctrl+tab — next tab, in the sidebar's order
 map ctrl+tab             kitten @KITTYMUX_HOME@/python/tabnav-kit.py next
+# ctrl+shift+tab — previous tab, in the sidebar's order
 map ctrl+shift+tab       kitten @KITTYMUX_HOME@/python/tabnav-kit.py prev
-# alt+1..9 — jump to tab N within the session (WezTerm/mux convention). Costs readline's alt-digit repeat-arg — a fair trade.
+# alt+digits cost readline its repeat argument: a fair trade
+# alt+1 — go to tab 1
 map alt+1                launch --type=background @KITTYMUX_HOME@/bin/mux-nav.sh 1
 map alt+2                launch --type=background @KITTYMUX_HOME@/bin/mux-nav.sh 2
 map alt+3                launch --type=background @KITTYMUX_HOME@/bin/mux-nav.sh 3
@@ -47,47 +55,60 @@ map alt+6                launch --type=background @KITTYMUX_HOME@/bin/mux-nav.sh
 map alt+7                launch --type=background @KITTYMUX_HOME@/bin/mux-nav.sh 7
 map alt+8                launch --type=background @KITTYMUX_HOME@/bin/mux-nav.sh 8
 map alt+9                launch --type=background @KITTYMUX_HOME@/bin/mux-nav.sh 9
-# alt+0 — jump to the LAST tab of the session (not the !scratch tab; ctrl+alt+` is the tab you were on before)
+# alt+0 — go to the last tab
 map alt+0                launch --type=background @KITTYMUX_HOME@/bin/mux-nav.sh last
-# ctrl+alt+` — flip to previously active tab (MRU, like alt-tab)
+# ctrl+alt+grave_accent — back to the previously active tab
 map ctrl+alt+grave_accent       goto_tab -1
 
+# ctrl+shift+comma — move this tab earlier
 map ctrl+shift+comma     move_tab_backward
+# ctrl+shift+period — move this tab later
 map ctrl+shift+period    move_tab_forward
-# ctrl+alt+shift+left — move this tab earlier (arrows follow the bar: ←/→ on a horizontal bar)
+# ctrl+alt+shift+left — move this tab earlier
 map ctrl+alt+shift+left  move_tab_backward
-# ctrl+alt+shift+right — move this tab later (horizontal bar)
+# ctrl+alt+shift+right — move this tab later
 map ctrl+alt+shift+right move_tab_forward
-# ctrl+alt+shift+up — move this tab up the list (↑/↓ on a vertical bar; both pairs always work)
+# ctrl+alt+shift+up — move this tab up
 map ctrl+alt+shift+up    move_tab_backward
-# ctrl+alt+shift+down — move this tab down the list (vertical bar)
+# ctrl+alt+shift+down — move this tab down
 map ctrl+alt+shift+down  move_tab_forward
 
 # ============================================
 # PANES — vim-style nav, detach, zoom
 # ============================================
+# ctrl+alt+h — pane to the left
 # kittymux:leader-covers h
 map ctrl+alt+h           neighboring_window left
+# ctrl+alt+j — pane below
 # kittymux:leader-covers j
 map ctrl+alt+j           neighboring_window down
+# ctrl+alt+k — pane above
 # kittymux:leader-covers k
 map ctrl+alt+k           neighboring_window up
+# ctrl+alt+l — pane to the right
 # kittymux:leader-covers l
 map ctrl+alt+l           neighboring_window right
 # NOTE: ctrl+alt+arrows is claimed by some WMs (e.g. Hyprland's scrolling
 # layout uses it for layoutmsg focus). Pane arrows live on shift+alt.
+# shift+alt+left — pane to the left
 map shift+alt+left       neighboring_window left
+# shift+alt+down — pane below
 map shift+alt+down       neighboring_window down
+# shift+alt+up — pane above
 map shift+alt+up         neighboring_window up
+# shift+alt+right — pane to the right
 map shift+alt+right      neighboring_window right
+# ctrl+alt+o — the pane you were in before
 # kittymux:leader-covers o
 map ctrl+alt+o           nth_window -1
+# ctrl+alt+d — move this pane to a new tab
 # kittymux:leader-covers d
 map ctrl+alt+d           detach_window new-tab-right
+# ctrl+alt+shift+d — move this pane, choose where
 map ctrl+alt+shift+d     detach_window ask
-# ctrl+alt+e — number every pane on screen, then press its digit to focus it (tmux's display-panes; two panes: jumps straight over)
+# ctrl+alt+e — number the panes, a digit goes there
 map ctrl+alt+e           focus_visible_window
-# ctrl+alt+1..9 — focus pane N of this tab straight away (the digit ctrl+alt+e draws on each pane; alt+1..9 are tabs)
+# ctrl+alt+1 — go to pane 1
 map ctrl+alt+1           nth_window 0
 map ctrl+alt+2           nth_window 1
 map ctrl+alt+3           nth_window 2
@@ -97,66 +118,61 @@ map ctrl+alt+6           nth_window 5
 map ctrl+alt+7           nth_window 6
 map ctrl+alt+8           nth_window 7
 map ctrl+alt+9           nth_window 8
-# ctrl+alt+0 — focus the LAST pane of this tab (the highest number; ctrl+alt+o is the pane you were in before)
+# ctrl+alt+0 — go to the last pane
 map ctrl+alt+0           launch --type=background @KITTYMUX_HOME@/bin/kittymux workflow pane last
-# ctrl+alt+shift+y — number every pane, press a digit to swap the current pane with that one
+# ctrl+alt+shift+y — number the panes, a digit swaps
 map ctrl+alt+shift+y     swap_with_window
-# ctrl+alt+shift+; — pane controls: h/j/k/l swap with a neighbor · r rotate · s swap split sides · e equalize · a choose a pane · esc cancel
+# ctrl+alt+shift+semicolon — pane controls: move, rotate, resize
 map ctrl+alt+shift+semicolon kitten @KITTYMUX_HOME@/python/pane-kit.py
 map --when-focus-on title:kittymux-panes ctrl+alt+shift+semicolon close_window
-# ctrl+alt+shift+space — command palette: find a tab, an agent that needs you, a conversation to reopen, a new agent or an action (type to filter · ⏎ does it · esc closes)
-# In the palette, bare 1–9 opens the numbered Rex session while the search field is empty.
-map ctrl+alt+shift+space kitten @KITTYMUX_HOME@/python/modal-kit.py palette
-map --when-focus-on cmdline:palette-kit.py ctrl+alt+shift+space close_window
-# ctrl+alt+shift+j — join this tab into another as splits: pick the tab (type to filter · ⏎ joins · tab = side · ctrl+t = whole tab / this pane)
+# ctrl+alt+shift+j — join this tab into another
 map ctrl+alt+shift+j     kitten @KITTYMUX_HOME@/python/join-kit.py
 map --when-focus-on cmdline:join-kit.py ctrl+alt+shift+j close_window
-# ctrl+alt+shift+c — show/hide pane title bars (captions): drag handles for moving a split to a tab, another tab, or elsewhere
+# ctrl+alt+shift+c — show or hide pane headers
 map ctrl+alt+shift+c     toggle_window_title_bars
-
-# ============================================
-# HUDS — location, agent usage, agent jump
-# ============================================
+# ctrl+alt+z — zoom this pane, again to restore
+map ctrl+alt+z           launch --type=background @KITTYMUX_HOME@/bin/mux-zoom.sh
+# ctrl+alt+space — next layout: splits or one pane
+# kittymux:leader-covers space
+map ctrl+alt+space       next_layout
+# ctrl+alt+shift+equal — float this pane, or put it back
+map ctrl+alt+shift+equal kitten @KITTYMUX_HOME@/python/float-kit.py toggle
+# ctrl+alt+shift+minus — hide or show floating panes
+map ctrl+alt+shift+minus kitten @KITTYMUX_HOME@/python/float-kit.py minimize
+# ctrl+alt+shift+comma — back to the last place
+map ctrl+alt+shift+comma  kitten @KITTYMUX_HOME@/python/focus-kit.py back
+# ctrl+alt+shift+period — forward again
+map ctrl+alt+shift+period kitten @KITTYMUX_HOME@/python/focus-kit.py forward
+# ctrl+alt+shift+backspace — reopen the last closed pane
+map ctrl+alt+shift+backspace kitten @KITTYMUX_HOME@/python/focus-kit.py reopen
+# ctrl+alt+i — where am I: folder and branch
 map ctrl+alt+i           launch --type=overlay --title kittymux-cwd --cwd=current @KITTYMUX_HOME@/bin/mux-cwd.sh
 map --when-focus-on title:kittymux-cwd ctrl+alt+i close_window
+# ctrl+alt+shift+i — where am I, in detail
 map ctrl+alt+shift+i     launch --type=overlay --title kittymux-cwd --cwd=current @KITTYMUX_HOME@/bin/mux-cwd.sh --detail
 map --when-focus-on title:kittymux-cwd ctrl+alt+shift+i close_window
+
+# ============================================
+# AGENTS
+# ============================================
+# ctrl+alt+u — usage and limits
 map ctrl+alt+u           kitten @KITTYMUX_HOME@/python/modal-kit.py usage
 map --when-focus-on cmdline:palette-kit.py ctrl+alt+u close_window
-# ctrl+alt+g — activity: every agent in every kitty, what needs you first, with what it asks (⏎ goes there · tab reads the whole request)
+# ctrl+alt+g — activity: what every agent does
 map ctrl+alt+g           kitten @KITTYMUX_HOME@/python/modal-kit.py activity
 map --when-focus-on cmdline:palette-kit.py ctrl+alt+g close_window
-# ctrl+alt+b — show or hide the sidebar
-# kittymux:leader-covers b
-map ctrl+alt+b           kitten @KITTYMUX_HOME@/python/barview-kit.py show
-# ctrl+alt+shift+b — order the sidebar by project, or by activity
-# kittymux:leader-covers shift+b
-map ctrl+alt+shift+b     kitten @KITTYMUX_HOME@/python/barview-kit.py order
-# ctrl+alt+y — jump to the next agent waiting on you (round-robin, longest-waiting first)
+# ctrl+alt+y — go to the next agent that needs you
 map ctrl+alt+y           launch --type=background @KITTYMUX_HOME@/bin/mux-agents.sh --next-waiting
-# ctrl+alt+shift+g — new agent in its own git worktree + tab
+# ctrl+alt+shift+g — new agent in its own git worktree
 map ctrl+alt+shift+g     launch --type=overlay --title kittymux-agent-new --cwd=current @KITTYMUX_HOME@/bin/mux-agent-new
 map --when-focus-on title:kittymux-agent-new ctrl+alt+shift+g close_window
-# send a prompt to a background agent pane without switching focus
+# ctrl+alt+semicolon — send a prompt to another agent
 map ctrl+alt+semicolon   launch --type=overlay --title kittymux-send @KITTYMUX_HOME@/bin/mux-send.sh
 map --when-focus-on title:kittymux-send ctrl+alt+semicolon close_window
-# ctrl+alt+v — the same palette, on a chord for one hand (rofi/fuzzel from your WM: `kittymux pick --menu rofi`)
-# kittymux:leader-covers v
-map ctrl+alt+v           kitten @KITTYMUX_HOME@/python/modal-kit.py palette
-map --when-focus-on cmdline:palette-kit.py ctrl+alt+v close_window
-# ctrl+alt+shift+u — reopen the agent conversation you closed last (it asks before resuming)
+# ctrl+alt+shift+u — reopen the last closed agent
 # kittymux:leader-covers y
 map ctrl+alt+shift+u     launch --type=background @KITTYMUX_HOME@/bin/kittymux reopen
-# ctrl+alt+shift+backspace — reopen the pane you closed last, in its folder, beside the pane it was next to (Rex's Reopen Closed)
-map ctrl+alt+shift+backspace kitten @KITTYMUX_HOME@/python/focus-kit.py reopen
-# ctrl+alt+shift+equal — float this pane over the kitty window (Rex's floating pane; on Hyprland kittymux floats and places it); again: back in its tab
-map ctrl+alt+shift+equal kitten @KITTYMUX_HOME@/python/float-kit.py toggle
-# ctrl+alt+shift+minus — minimize every floating pane (they keep running), or bring them back
-map ctrl+alt+shift+minus kitten @KITTYMUX_HOME@/python/float-kit.py minimize
-# ctrl+alt+shift+comma / period — back / forward through the panes you were in, across tabs, like a browser (Rex's Back and Forward)
-map ctrl+alt+shift+comma  kitten @KITTYMUX_HOME@/python/focus-kit.py back
-map ctrl+alt+shift+period kitten @KITTYMUX_HOME@/python/focus-kit.py forward
-# ctrl+alt+shift+o — spawn mode: then a letter starts that agent in a new tab (shift+letter: split right) — c claude · x codex · d devin · u cursor · o opencode · a agy · g grok
+# ctrl+alt+shift+o — start an agent, then its letter
 map --new-mode spawn --on-action end --on-unknown end --timeout 3.0 ctrl+alt+shift+o
 # spawn claude in a new tab (shift: split right)
 map --mode spawn c launch --type=background @KITTYMUX_HOME@/bin/kittymux spawn claude
@@ -181,78 +197,98 @@ map --mode spawn g launch --type=background @KITTYMUX_HOME@/bin/kittymux spawn g
 map --mode spawn shift+g launch --type=background @KITTYMUX_HOME@/bin/kittymux spawn grok --vsplit
 # per-window activity state feeding the picker's busy/waiting markers
 watcher @KITTYMUX_HOME@/python/pane-state.py
-# ctrl+alt+shift+e — move this window's bar: left → bottom → top → right
-map ctrl+alt+shift+e     launch --type=background @KITTYMUX_HOME@/bin/mux-edge.sh
-# ctrl+alt+backslash — this window's bar: sidebar → slim rail → hidden (zen), like a browser sidebar
+# ctrl+alt+shift+space — search tabs, agents and actions
+map ctrl+alt+shift+space kitten @KITTYMUX_HOME@/python/modal-kit.py palette
+map --when-focus-on cmdline:palette-kit.py ctrl+alt+shift+space close_window
+# ctrl+alt+v — search, with one hand
+# kittymux:leader-covers v
+map ctrl+alt+v           kitten @KITTYMUX_HOME@/python/modal-kit.py palette
+map --when-focus-on cmdline:palette-kit.py ctrl+alt+v close_window
+
+# ============================================
+# SIDEBAR
+# ============================================
+# ctrl+alt+b — show or hide the sidebar
+# kittymux:leader-covers b
+map ctrl+alt+b           kitten @KITTYMUX_HOME@/python/barview-kit.py show
+# ctrl+alt+shift+b — sort the sidebar by what needs you
+# kittymux:leader-covers shift+b
+map ctrl+alt+shift+b     kitten @KITTYMUX_HOME@/python/barview-kit.py order
+# ctrl+alt+backslash — sidebar: wide, slim or hidden
 # kittymux:leader-covers t
 map ctrl+alt+backslash   launch --type=background @KITTYMUX_HOME@/bin/kittymux layout mode cycle
-# ctrl+alt+shift+[ — narrower sidebar
+# ctrl+alt+shift+bracketleft — narrower sidebar
 # kittymux:leader-covers [
 map ctrl+alt+shift+bracketleft  launch --type=background @KITTYMUX_HOME@/bin/kittymux layout width -2
-# ctrl+alt+shift+] — wider sidebar
+# ctrl+alt+shift+bracketright — wider sidebar
 # kittymux:leader-covers ]
 map ctrl+alt+shift+bracketright launch --type=background @KITTYMUX_HOME@/bin/kittymux layout width +2
-# ctrl+alt+shift+l — pick a bar layout preset (sidebar, rail, right, bottom, top, zen)
+# ctrl+alt+shift+e — move the sidebar to another edge
+map ctrl+alt+shift+e     launch --type=background @KITTYMUX_HOME@/bin/mux-edge.sh
+# ctrl+alt+shift+l — choose a sidebar layout
 map ctrl+alt+shift+l     launch --type=overlay --title kittymux-layout @KITTYMUX_HOME@/bin/kittymux layout pick
 map --when-focus-on title:kittymux-layout ctrl+alt+shift+l close_window
 
 # ============================================
-# RESIZE, SCROLLBACK & HELP
-# ctrl+alt+/         — every key, gesture and command, searchable (press again or esc to close)
-# ctrl+alt+shift+/   — last command's output in pager
-# ctrl+alt+q         — close current pane (confirms if a process runs; a WORKING or waiting agent asks first on its tab row in the bar: the key again closes)
-# ctrl+alt+[ / ]     — jump between shell prompts in scrollback
-# alt+shift+h/l/j/k  — resize pane narrower/wider/taller/shorter
-# alt+shift+=        — equalize: every split gets the same share again (ctrl+alt+= is Hyprland's)
+# SCROLLING AND SIZES
 # ============================================
+# ctrl+alt+slash — these shortcuts
 map ctrl+alt+slash        kitten @KITTYMUX_HOME@/python/modal-kit.py keys
 map --when-focus-on cmdline:palette-kit.py ctrl+alt+slash close_window
+# ctrl+alt+shift+slash — output of the last command
 map ctrl+alt+shift+slash  show_last_command_output
+# ctrl+alt+q — close this pane
 map ctrl+alt+q            kitten @KITTYMUX_HOME@/python/close-kit.py window ctrl+alt+q confirm
 # kitty's own close keys, guarded the same way (nothing busy: exactly kitty's close_window / close_tab). `kittymux settings off closeguard` stops asking
+# ctrl+shift+w — close this pane
 map ctrl+shift+w          kitten @KITTYMUX_HOME@/python/close-kit.py window ctrl+shift+w
+# ctrl+shift+q — close this tab
 map ctrl+shift+q          kitten @KITTYMUX_HOME@/python/close-kit.py tab ctrl+shift+q
-# ctrl+alt+PgUp / PgDn — scroll the scrollback a page; ctrl+alt+Home / End — oldest output / back to the live screen
+# ctrl+alt+page_up — scroll up a page
 map ctrl+alt+page_up      scroll_page_up
+# ctrl+alt+page_down — scroll down a page
 map ctrl+alt+page_down    scroll_page_down
+# ctrl+alt+home — scroll to the top
 map ctrl+alt+home         scroll_home
+# ctrl+alt+end — scroll to the bottom
 map ctrl+alt+end          scroll_end
+# ctrl+alt+bracketleft — previous shell prompt
 map ctrl+alt+bracketleft  scroll_to_prompt -1
+# ctrl+alt+bracketright — next shell prompt
 map ctrl+alt+bracketright scroll_to_prompt 1
+# alt+shift+h — narrower pane
 map alt+shift+h           resize_window narrower 3
+# alt+shift+l — wider pane
 map alt+shift+l           resize_window wider 3
+# alt+shift+j — taller pane
 map alt+shift+j           resize_window taller 3
+# alt+shift+k — shorter pane
 map alt+shift+k           resize_window shorter 3
-# alt+shift+equal — make every pane in this tab the same size again
+# alt+shift+equal — make all panes the same size
 map alt+shift+equal       layout_action equalize
-
-# ============================================
-# LAYOUTS
-# ============================================
-# ctrl+alt+space — cycle layout: splits, then stack
-# kittymux:leader-covers space
-map ctrl+alt+space       next_layout
-# ctrl+alt+z — zoom the focused pane so it fills the tab; press again to restore. On stack the pane already fills the tab, so this does nothing
-map ctrl+alt+z           launch --type=background @KITTYMUX_HOME@/bin/mux-zoom.sh
 
 # ============================================
 # SESSIONS — Kitty Home is the one shortcut to remember
 # ============================================
+# ctrl+shift+space — sessions: open, start or switch
 map ctrl+shift+space     launch --type=overlay --title kittymux-sessionizer @KITTYMUX_HOME@/bin/mux-sessionizer
 map --when-focus-on title:kittymux-sessionizer ctrl+shift+space close_window
+# ctrl+alt+shift+n — sessions
 map ctrl+alt+shift+n     launch --type=overlay --title kittymux-sessionizer @KITTYMUX_HOME@/bin/mux-sessionizer
 map --when-focus-on title:kittymux-sessionizer ctrl+alt+shift+n close_window
+# ctrl+alt+shift+m — move this tab to another window
 map ctrl+alt+shift+m     launch --type=overlay --title kittymux-movetab @KITTYMUX_HOME@/bin/mux-movetab.sh
 map --when-focus-on title:kittymux-movetab ctrl+alt+shift+m close_window
+# ctrl+alt+shift+s — save this session
 map ctrl+alt+shift+s     launch --type=overlay --title kittymux-save @KITTYMUX_HOME@/bin/mux-save.sh
 map --when-focus-on title:kittymux-save ctrl+alt+shift+s close_window
+# ctrl+alt+shift+a — the session you were in before
 map ctrl+alt+shift+a     launch --type=background @KITTYMUX_HOME@/bin/mux-cycle.sh last
+# ctrl+alt+comma — previous session
 map ctrl+alt+comma       launch --type=background @KITTYMUX_HOME@/bin/mux-cycle.sh prev
+# ctrl+alt+period — next session
 map ctrl+alt+period      launch --type=background @KITTYMUX_HOME@/bin/mux-cycle.sh next
-
-# ============================================
-# PROJECT PICKER + SCRATCH CONFIG TAB
-# ============================================
+# ctrl+alt+shift+p — open a project
 map ctrl+alt+shift+p     launch --type=overlay --title kittymux-projects @KITTYMUX_HOME@/bin/mux-projects.sh
 map --when-focus-on title:kittymux-projects ctrl+alt+shift+p close_window
 
@@ -264,6 +300,9 @@ map --when-focus-on title:kittymux-projects ctrl+alt+shift+p close_window
 # ============================================
 # OTHER
 # ============================================
+# ctrl+shift+alt+r — reload the kitty config
 map ctrl+shift+alt+r     combine : load_config_file : launch --type=background notify-send -i kitty -t 2000 "Kitty" "Config reloaded"
+# ctrl+alt+shift+w — close this tab
 map ctrl+alt+shift+w     kitten @KITTYMUX_HOME@/python/close-kit.py tab ctrl+alt+shift+w
+# shift+enter — new line in an agent or shell prompt
 map shift+enter          send_text normal,application \x1b[13;2u

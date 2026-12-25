@@ -60,7 +60,7 @@ import json, os, pathlib, subprocess, sys, time
 root, tmp = map(pathlib.Path, sys.argv[1:3])
 apid, bpid = map(int, sys.argv[3:5])
 sys.path.insert(0, str(root / "python"))
-import kittymux_deck as deck
+import kittymux_sockets
 
 def rc(sock, *args):
     return subprocess.check_output(["kitty", "@", "--to", "unix:" + str(sock), *args], text=True, timeout=8)
@@ -74,7 +74,7 @@ for sock in (a, b):
 rc(a, "launch", "--type=tab", "--tab-title", "agent", "--", str(tmp / "bin/claude"))
 rc(b, "launch", "--type=tab", "--tab-title", "second", "--", "/bin/sh")
 for sock, expected in ((a, apid), (b, bpid)):
-    assert deck.target_pid(snapshot(sock)) == expected, "custom socket owner mismatch"
+    assert kittymux_sockets.target_pid(snapshot(sock)) == expected, "custom socket owner mismatch"
 print("  ok   custom socket ownership verified from real pane processes")
 assert snapshot(a)[0]["id"] == snapshot(b)[0]["id"], "rig must overlap OS-window IDs"
 assert snapshot(a)[0]["tabs"][0]["id"] == snapshot(b)[0]["tabs"][0]["id"], "rig must overlap tab IDs"

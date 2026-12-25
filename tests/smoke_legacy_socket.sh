@@ -46,7 +46,7 @@ PID=${SOCK##*-}
 [ -L "$LEGACY/mykitty-$PID" ] || fail "no compatibility link at $LEGACY/mykitty-$PID (socket: $SOCK)"
 [ "$(readlink "$LEGACY/mykitty-$PID")" = "$SOCK" ] || fail "the link does not point at kitty's real socket"
 echo "  ok   a link at the old path points at the socket in the private runtime dir"
-press
+press; for _ in $(seq 20); do case "$(tabs)" in *legacy-ok*) break ;; esac; sleep 0.3; done
 case "$(tabs)" in *legacy-ok*) echo "  ok   the key bound to an old-style script opens its tab" ;; *) fail "the old-style script found no kitty (tabs: $(tabs))" ;; esac
 stop
 
@@ -54,7 +54,7 @@ stop
 touch "$STATE/socketlink-off"
 start
 [ ! -e "$LEGACY/mykitty-${SOCK##*-}" ] || fail "the switch is off but a link was made"
-press
+press; for _ in $(seq 20); do case "$(tabs)" in *legacy-ok*) break ;; esac; sleep 0.3; done
 case "$(tabs)" in *legacy-ok*) fail "the old-style script worked WITHOUT the link: the rig cannot tell working from broken" ;; *) echo "  ok   control: with 'socketlink' off the same key does nothing (the failure this fixes)" ;; esac
 stop
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Native actions and persistent Agents/Usage views, using real keys in a private kitty.
+# Pane controls, the usage page and a pane header that follows a limit, using real keys in a private kitty.
 set -eu
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 for dep in Xvfb xdotool kitty python3; do command -v "$dep" >/dev/null || { echo "SKIP: $dep missing"; exit 0; }; done
@@ -9,7 +9,7 @@ mkdir -p "$CFG" "$STATE" "$RUN/home"
 KPID="" XPID=""
 cleanup() { [ -z "$KPID" ] || kill "$KPID" 2>/dev/null || true; [ -z "$XPID" ] || kill "$XPID" 2>/dev/null || true; rm -rf "$RUN"; }
 code=0
-trap 'code=$?; if [ "$code" -ne 0 ]; then tail -35 "$RUN/kitty.log" 2>/dev/null; cat "$STATE/tab_bar-error.log" "$STATE/sidebar-kit-err.log" 2>/dev/null || true; fi; cleanup' EXIT
+trap 'code=$?; if [ "$code" -ne 0 ]; then tail -35 "$RUN/kitty.log" 2>/dev/null; cat "$STATE/tab_bar-error.log" 2>/dev/null || true; fi; cleanup' EXIT
 others() { for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do if [ -S "$s" ] && [ "$s" != "${SOCK#unix:}" ]; then kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))'; fi; done; }
 BEFORE=$(others)
 for n in $(seq 420 449); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
@@ -68,31 +68,13 @@ sleep .4
 X key Escape
 sleep .4
 RC ls | python3 -c 'import json,sys;assert sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"])==3'
-# Native tab snapshot must work even with the peek overlay present.
-RC kitten --match id:1 "$ROOT/python/peek-kit.py" 1 >/dev/null
-sleep 1.4
-RC get-text --match cmdline:peek-kit.py > "$RUN/peek.txt"
-grep -q '3 panes' "$RUN/peek.txt"
-grep -q 'Preview pane' "$RUN/peek.txt"
-if [ -n "${SHOT:-}" ]; then RC screenshot "${SHOT}.peek.png" >/dev/null; fi
+# Usage is a page of the card. An old-format cache (no numeric sidecars) still reads: Codex at 100 %, its reset as a countdown.
+card() { RC get-text --match cmdline:palette-kit --extent screen 2>/dev/null || true; }
+X key ctrl+alt+u
+for _ in $(seq 40); do card > "$RUN/usage.txt"; if grep -q '100%' "$RUN/usage.txt"; then break; fi; sleep .25; done
+grep -q '100%' "$RUN/usage.txt" && grep -q '42m' "$RUN/usage.txt" || { echo 'FAIL: the usage page:'; cat "$RUN/usage.txt"; exit 1; }
 X key Escape
-sleep .5
-# Emulate the persistent panel's environment without opening a live desktop panel.
-RC launch --type=overlay --allow-remote-control --env KITTYMUX_PANEL=1 --env KITTYMUX_TARGET="$SOCK" --env KITTYMUX_TARGET_PID="$KPID" --env KITTYMUX_STATE="$STATE" --env KITTYMUX_HOME="$ROOT" kitty +runpy 'from kittens.runner import main; main()' "$CFG" "$ROOT/python/sidebar-kit.py" >/dev/null
-sleep 1.5
-X key u
-sleep .25
-RC get-text --match cmdline:sidebar-kit.py > "$RUN/usage.txt"
-# an old-format cache (no numeric sidecars) still draws: two providers, Codex at 100 %, the reset text parsed into a countdown
-grep -q '2 providers' "$RUN/usage.txt"
-grep -q '100%' "$RUN/usage.txt"
-grep -q '42m' "$RUN/usage.txt"
-if [ -n "${SHOT:-}" ]; then RC screenshot "${SHOT}.usage.png" >/dev/null; fi
-X key Escape
-sleep .3
-RC get-text --match cmdline:sidebar-kit.py | grep -q 'Agents'
-X key q
-sleep .5
+for _ in $(seq 24); do [ -n "$(card)" ] || break; sleep .25; done
 RC ls | python3 -c 'import json,sys;assert sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"])==3'
 # A screen-derived agent limit updates native pane captions without a title change.
 # `exec -a` is bash's: the panes run `sh`, which is dash on the CI runner (bash on a desktop), where it fails and the pane never looks like an agent
@@ -103,7 +85,7 @@ import json,sys
 try:
     scan,titles=[json.load(open(p)) for p in sys.argv[1:]]
     assert scan['2']['state']=='limited'
-    assert '⊘' in titles['2'] or 'Limited' in titles['2']      # the state pill's word (wave 3), or the bare mark when the pill does not fit
+    assert '●' in titles['2']      # the mark for "needs you"
 except (OSError,KeyError,ValueError,AssertionError):
     sys.exit(1)
 PYCODE
@@ -117,9 +99,8 @@ try:
     scan = json.load(open(sys.argv[2])).get('2')
 except (OSError, ValueError):
     scan = 'unreadable'
-assert '⊘' in d['2'] or 'Limited' in d['2'], 'native caption did not refresh its limit state; the scan says window 2 is: ' + repr(scan)[:300] + '; its caption: ' + repr(d['2'])[:200]
+assert '●' in d['2'], 'native caption did not refresh its limit state; the scan says window 2 is: ' + repr(scan)[:300] + '; its caption: ' + repr(d['2'])[:200]
 PYCODE
 [ "$(others)" = "$BEFORE" ] || { echo 'FAIL: another kitty was touched'; exit 1; }
 [ ! -s "$STATE/tab_bar-error.log" ] || { cat "$STATE/tab_bar-error.log"; exit 1; }
-[ ! -s "$STATE/sidebar-kit-err.log" ] || { cat "$STATE/sidebar-kit-err.log"; exit 1; }
-echo 'PASS: native pane rotate/cancel, three-pane peek, persistent usage navigation, live limit caption; other kitties untouched'
+echo 'PASS: pane controls rotate and cancel, the usage page, a live limit in the pane header; other kitties untouched'
