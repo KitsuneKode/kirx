@@ -26,7 +26,7 @@ cat > "$STATE/agent-usage.json" <<C
  {"name": "devin", "rows": [{"label": "today", "text": "5 sess · 37.6M tok", "tok": 37600000, "sess": 5}]}]}
 C
 cp "$TREE/assets/kittymux-icons.ttf" "$T/data/fonts/"
-for d in "$HOME/.local/share/fonts/Inter"; do [ -d "$d" ] && ln -s "$d" "$T/data/fonts/"; done
+INTER=$HOME/.local/share/fonts/Inter; [ -d "$INTER" ] && ln -s "$INTER" "$T/data/fonts/"
 for f in tab_bar.py window_title_bar.py $(cd "$TREE/python" && ls kittymux_*.py); do ln -s "$TREE/python/$f" "$CFG/$f"; done
 
 if [ "$THEME" = light ]; then cat > "$CFG/theme.conf" <<'C'
