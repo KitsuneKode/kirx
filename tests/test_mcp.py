@@ -240,11 +240,13 @@ class ServerTests(unittest.TestCase):
         with socket.socket(socket.AF_UNIX) as endpoint:
             endpoint.bind(str(sock))
             fake = self.root / "kitty"
-            fake.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+            seen = self.root / "seen"
+            fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{seen}'\necho pane\n")
             fake.chmod(0o700)
             with patch.dict(os.environ, PATH=str(self.root), KITTYMUX_SOCKET_DIRS=str(self.root)):
                 self.refused("read_pane", key="w1234.8")
-                args = self.call("read_pane", key=KEY)["text"].splitlines()
+                self.assertEqual(self.call("read_pane", key=KEY)["text"], "pane")
+                args = seen.read_text().splitlines()
                 self.assertEqual(args[:6], ["@", "--to", "unix:" + str(sock), "get-text", "--match", "id:7"])
                 fake.write_text("#!/bin/sh\necho unsafe-output\nexit 1\n")
                 self.refused("read_pane", key=KEY)
