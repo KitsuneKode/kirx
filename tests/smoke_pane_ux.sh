@@ -45,7 +45,7 @@ W=$(X search --class kmx-paneux | head -1)
 X windowsize "$W" 1400 900
 X windowfocus "$W"
 sleep 1
-SNAP() { RC kitten "$ROOT/python/pane-snapshot.py" 1; }
+SNAP() { RC kitten "$ROOT/tests/pane_snapshot.py" 1; }
 SNAP > "$RUN/before.json"
 python3 - "$RUN/before.json" <<'PY'
 import json,sys

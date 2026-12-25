@@ -90,12 +90,8 @@ echo "  ok   local and remote snapshots, initial OSC status and live removal, se
 
 if [ -n "$OUT" ]; then
     mkdir -p "$OUT"
-    # Reintroduce a blocked session so the palette and the bar render a state mark.
+    # Reintroduce a blocked session so the palette draws a state mark.
     rex_at local new --shell none --cwd "$T" needs-review -- sh -c 'printf "\033]7501;state=blocked\007"; sleep 600' >/dev/null
-    KMX_SHOT_SCENE=home KMX_SHOT_PXBAR=1 KMX_SHOT_CARDS=1 KMX_SHOT_GLASS=1 KMX_SHOT_REX_ROWS=3 \
-        bash "$ROOT/tests/shot_bar.sh" dark "$OUT/rex-bar-dark.png" 22
-    KMX_SHOT_SCENE=home KMX_SHOT_PXBAR=1 KMX_SHOT_CARDS=1 KMX_SHOT_GLASS=1 KMX_SHOT_REX_ROWS=3 \
-        bash "$ROOT/tests/shot_bar.sh" light "$OUT/rex-bar-light.png" 8
     SMOKE_REX=1 SMOKE_THEME=dark SMOKE_SHOT="$OUT/rex-dark" bash "$ROOT/tests/smoke_palette.sh"
     SMOKE_REX=1 SMOKE_THEME=light SMOKE_SHOT="$OUT/rex-light" bash "$ROOT/tests/smoke_palette.sh"
 fi

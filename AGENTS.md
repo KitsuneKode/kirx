@@ -1,7 +1,7 @@
 # kittymux
 
-Kitty-as-multiplexer config pack: tabs, panes, session restore, an agent-aware tab bar, a sidebar and a docked panel, and overlays for keys, usage and
-folders. It is a config layer for kitty, not a daemon. tmux stays for remote work.
+Kitty-as-multiplexer config pack: tabs, panes, session restore, an agent-aware sidebar, and one card for search, activity, usage,
+settings and keys. How it should look and what stays out: `docs/design/REX-CLOSE.md`. It is a config layer for kitty, not a daemon. tmux stays for remote work.
 
 ## Who this file is for
 
@@ -19,6 +19,7 @@ It is **not** for people using kittymux (that is `README.md` and the published d
 | `docs/agents/layout.md` | agents | the module map: which file owns what | you add, move or split a module |
 | `docs/agents/status-contract.md` | agents | states, who decides "done", restore, the inbox, usage numbers, limits | you touch the scanner, resolver, inbox, sessions or notifications |
 | `docs/agents/conventions.md` | agents | how kitty behaves underneath us, and the rules that follow | you learn something about kitty that cost time |
+| `docs/design/REX-CLOSE.md` | agents | the one look: sizes, marks, surfaces, what is out | the look changes |
 | `docs/agents/verify.md` | agents | every test and rig, what it proves, how CI differs | you add a rig or a check |
 | `README.md` | users | tour, install, the key table | a key or a command changes (same commit) |
 | `docs/index.mdx`, `docs/users/`, `docs/developer/` | users, contributors; published to the site | the published guides | a command, key or feature changes (same commit; `test_docs` guards it) |
@@ -36,8 +37,8 @@ When a page and the code disagree, the code and this file win; fix the page.
 | agent status, the scanner, limits, "done" | `docs/agents/status-contract.md` | `smoke_state`, `smoke_inbox`, `smoke_prompts`; check a real screen (see the contract) |
 | notifications, the inbox, prompts, bells | `status-contract.md`; the "never move focus" rule below | `smoke_inbox`, `smoke_prompts`, `smoke_spawn` |
 | sessions, resume, the journal | `status-contract.md` (restore) | `smoke_resume`, `smoke_exit_save` |
-| the tab bar, bar size, layout, the divider | `docs/agents/conventions.md` | `shot_bar` (look at it), `smoke_sidebar`, `smoke_native`, `smoke_resize`, `smoke_click`, `smoke_drag`, `smoke_reload` |
-| the panel, the deck, peek, the palette | `layout.md` (the panel bullets), `conventions.md` | `shot_panel` (narrow too), `smoke_sidebar`, `smoke_peek`, `smoke_palette`, `test_panel_focus`, `stress_panel` |
+| the sidebar, its size, the divider | `docs/design/REX-CLOSE.md`, `docs/agents/conventions.md` | `look` (read the pictures), `smoke_pxbar`, `smoke_native`, `smoke_resize`, `smoke_click`, `smoke_drag`, `smoke_reload` |
+| the card and its pages | `docs/design/REX-CLOSE.md`, `layout.md` (The look) | `look`, `smoke_palette`, `smoke_goto`, `smoke_themes`, `smoke_keys` |
 | a key or a chord | the "Keys" rule below | `smoke_keys`, `smoke_spawn`, `smoke_panes`, the keymap tests; update `kittymux-keys.conf.tpl` AND the README table |
 | a timer, a reload path, a socket | `layout.md` (timers, reload, sockets) | `smoke_timers`, `smoke_reload`, `smoke_legacy_socket`, `soak_kitty` |
 | the docs or the site | `docs/developer/docs-maintenance.mdx`, `site/README.md` | `python3 -m unittest tests.test_docs`, and in `site/`: `bun run check`, `axe`, `budget`, `cls` |
@@ -85,8 +86,7 @@ When a page and the code disagree, the code and this file win; fix the page.
   action (click, `inbox jump`, `ctrl+alt+y`, a notification action). Tests that touch this must not depend on the compositor running them (patch `hypr_focus_on_activate`).
 - Options that only exist in newer kitty (`detect_url_regex`, `custom_shaders`) NEVER go in `kittymux.conf`: an older or still-running kitty reports a
   config error at every reload. They are emitted by `kittymux_layout.gated_conf(version, …)` (the geninclude), keyed on the version of the kitty process asking
-  (`kitty.constants.version` — a kitty updated under a running session still reports its old version, which is exactly what we want). Opt-in looks
-  (`kittymux dim`) are flag files in `$KITTYMUX_STATE`, never default-on. Custom shaders also need `slangc` installed (`have_slangc`).
+  (`kitty.constants.version` — a kitty updated under a running session still reports its old version, which is exactly what we want). Custom shaders also need `slangc` installed (`have_slangc`).
 - Keys: every new chord is checked against ALL of: our template, `kittymux.conf`, the user's own kitty confs (modifier ORDER differs: `ctrl+shift+alt+r` is `ctrl+alt+shift+r` — `test_no_chord_is_bound_twice…` normalises) and the window manager, and tried with REAL key events (`smoke_spawn.sh`). Also: kept-quiet is not lost — mute/snooze (`kittymux_scan._quiet_reason`) suppress popups and bells but every event still reaches the inbox. Keys: every new chord is checked against the window manager (`hyprctl binds -j`; `kittymux doctor` does all chords, `test_template_avoids_the_keys_hyprland_takes_with_ctrl_alt`
   pins the known-taken `ctrl+alt` letters: a s f c x p w m + arrows/minus/equal). Hyprland sees a global chord first; `ctrl+alt+p` once shipped and was dead on arrival.
 - Overlay UIs (`launch --type=overlay`): one keypress must close them. Never `sys.stdin.read(n)` for a fixed n (a lone Esc blocks until n bytes arrive — it took 3 presses to

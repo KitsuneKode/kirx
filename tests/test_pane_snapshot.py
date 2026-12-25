@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 class SnapshotTests(unittest.TestCase):
     def test_snapshot_uses_native_geometry_and_never_exports_environment(self):
-        spec = importlib.util.spec_from_file_location("pane_snapshot", Path(__file__).resolve().parents[1] / "python/pane-snapshot.py")
+        spec = importlib.util.spec_from_file_location("pane_snapshot", Path(__file__).resolve().parents[1] / "tests/pane_snapshot.py")
         mod = importlib.util.module_from_spec(spec)
         handler = types.ModuleType("kittens.tui.handler")
         handler.result_handler = lambda **kw: lambda fn: fn
