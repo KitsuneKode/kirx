@@ -335,7 +335,7 @@ def items(themes: list[Theme], *, active: str = "", polarity: str = "all") -> li
         group = "Custom" if t.source == "custom" else ("Dark" if t.polarity == "dark" else "Light")
         detail = "active" if act and t.name.lower() == act else (t.source if t.source != "builtin" else "")
         it = P._item(group, t.name, detail, ("●", "accent" if act and t.name.lower() == act else "muted"),
-                     f"{t.polarity} {t.source}", t.polarity, {"op": "theme-set", "name": t.name})
+                     f"{t.polarity} {t.source}", "", {"op": "theme-set", "name": t.name})
         it["swatches"] = t.swatches
         out.append(it)
     if act:

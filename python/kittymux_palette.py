@@ -97,11 +97,11 @@ def _item(group: str, title: str, detail: str = "", mark: tuple = ("·", "muted"
 
 
 def from_tabs(tabs) -> list:
-    """tabs: [{os, id, title, cwd, panes, state}] (what the kitten reads from `kitty @ ls`)."""
+    """tabs: [{os, id, title, cwd, panes, state, current}] (what the kitten reads from `kitty @ ls`). What needs you comes first and
+    the tab you are in last, so Enter on an empty search goes somewhere."""
     out = []
-    for t in tabs if isinstance(tabs, list) else []:
-        if not isinstance(t, dict) or not isinstance(t.get("id"), int) or isinstance(t.get("id"), bool):
-            continue
+    known = [t for t in tabs if isinstance(t, dict) and isinstance(t.get("id"), int) and not isinstance(t.get("id"), bool)] if isinstance(tabs, list) else []
+    for t in sorted(known, key=lambda t: 2 if t.get("current") else 0 if t.get("state") in kittymux_agents.NEEDS_YOU else 1):
         state = t.get("state") if t.get("state") in ("waiting", "limited", "error", "working", "done") else ""
         tone = {"waiting": "warm", "limited": "warm", "error": "hot", "working": "calm", "done": "calm"}.get(state, "muted")
         glyph = kittymux_agents.state_glyph(state) if state else "▸"

@@ -97,17 +97,17 @@ def items(listing: DirListing, *, recent: list[str] | None = None) -> list[dict]
     out: list[dict] = []
     cur = listing.path
     short = display_path(cur, listing.home)
-    out.append(P._item("Here", f"Go to {short}", "cd this pane here", ("↵", "accent"), "", "current",
+    out.append(P._item("Here", f"Go to {short}", "cd this pane here", ("↵", "accent"), "", "",
                        {"op": "goto-cd", "path": cur}))
     parent = join_child(cur, "..")
     if parent != cur:
-        it = P._item("Folders", "..", display_path(parent, listing.home), ("↑", "muted"), "", "up",
+        it = P._item("Folders", "..", display_path(parent, listing.home), ("↑", "muted"), "", "",
                      {"op": "goto-cd", "path": parent})
         it["browse_path"] = parent
         out.append(it)
     for name in listing.dirs:
         child = join_child(cur, name)
-        it = P._item("Folders", name, "", ("▸", "muted"), "", "dir",
+        it = P._item("Folders", name, "", ("▸", "muted"), "", "",
                      {"op": "goto-cd", "path": child})
         it["browse_path"] = child
         out.append(it)
@@ -117,7 +117,7 @@ def items(listing: DirListing, *, recent: list[str] | None = None) -> list[dict]
             continue
         seen.add(r)
         label = r.rstrip("/").rsplit("/", 1)[-1] or "/"
-        it = P._item("Recent", label, display_path(r, listing.home), ("◦", "muted"), "", "recent",
+        it = P._item("Recent", label, display_path(r, listing.home), ("◦", "muted"), "", "",
                      {"op": "goto-cd", "path": r})
         it["browse_path"] = r
         out.append(it)

@@ -12,6 +12,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 - **Shortcuts.** `ctrl+alt+b` shows or hides the sidebar, `ctrl+alt+g` opens Activity, `ctrl+alt+/` the shortcuts. The rest keep their keys.
 - **Pane headers** are one quiet line, and only a mark that needs you has colour. The folder shows only when the panes of a split are in different folders.
 - **The sidebar in text** (`pxbar` off, or no cairo) shows the same rows. kitty keeps its tabs in their own order there, so a project is named each time it changes; only the drawn sidebar sorts tabs by project. The line beside it is one quiet hairline, no longer a dark double bar.
+- **The palette starts on something useful.** Tabs that need you come first and the tab you are in comes last, so Enter on an empty search goes somewhere. Theme and folder rows no longer repeat their heading at the right.
 - **Calm without the extras too.** Without the shader compiler (or with the sidebar in text) panes had a bright line in the accent between them and no headers. They now have the same quiet headers and one thin grey line. The text sidebar's header no longer names your computer or counts your tabs.
 - **The trial is the same thing you would install.** `tools/try-trial.sh` opens one look (`--text` for the plain-text form) and no longer asks your other kitties how many windows they have.
 - **The doctor says whether pictures can be drawn** (cairo, Pango, librsvg) and no longer asks for `gh` or `ss`, which nothing uses.

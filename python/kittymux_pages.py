@@ -91,7 +91,8 @@ def usage(data, now: float | None = None) -> list:
             elif m["kind"] == "spend" and m.get("text"):
                 add("Spent", m["text"])
             elif m["kind"] == "state" and m.get("tone") in ("warm", "hot"):
-                add(m.get("text") or label)
+                text = str(m.get("text") or "")
+                add(label, text) if text.startswith("hit ") else add(text or label)      # "hit 6d ago" is about the limit, not a title
         if not any(it["group"] == group for it in out):
             add("Nothing used yet", old)
     return out

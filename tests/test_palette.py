@@ -44,6 +44,10 @@ class BuildTests(unittest.TestCase):
         self.assertEqual([it["group"] for it in items][:3], ["Needs you", "Inbox", "Tabs"])
         self.assertEqual([it["title"] for it in items if it["group"] == "Tabs"], ["api", "web", "notes"])
 
+    def test_the_tab_you_are_in_comes_last_and_what_needs_you_first(self):
+        tabs = [dict(TABS[1], current=True), TABS[2], TABS[0]]
+        self.assertEqual([it["title"] for it in P.from_tabs(tabs)], ["api", "notes", "web"])
+
     def test_running_agents_and_the_show_more_row_are_not_listed_twice(self):
         titles = " | ".join(it["title"] for it in P.build(TABS, ROWS))
         self.assertNotIn("working", titles)
