@@ -51,6 +51,8 @@ const ROUTE_RULES = {
   '/og.png': { headers: { 'cache-control': 'public, max-age=86400, stale-while-revalidate=604800' } },
 };
 
+const MOVED = new Set(Object.entries(ROUTE_RULES).filter(([, rule]) => 'redirect' in rule).map(([path]) => path));
+
 export default defineConfig({
   server: {
     port: 3000,
@@ -64,7 +66,8 @@ export default defineConfig({
         crawlLinks: true,
         failOnError: true,
         // the crawler follows #anchor links as if they were pages: it then writes the SAME file from several tasks at once and can leave it empty (it did)
-        filter: (page: { path: string }) => !page.path.includes('#'),
+        // a page that moved is a redirect: written out as a file too, it is a second copy of the page it points at
+        filter: (page: { path: string }) => !page.path.includes('#') && !MOVED.has(page.path),
       },
       // not linked from any page, so the crawler would never find them: the search index and the llms.txt files are static assets
       pages: [{ path: '/api/search' }, { path: '/llms.txt' }, { path: '/llms-full.txt' }, ...markdownPages()],

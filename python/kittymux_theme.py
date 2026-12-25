@@ -4,6 +4,8 @@
 # bar (inside kitty), the sidebar kitten (separate process) and unit tests.
 # Tag colours with kitty's as_rgb() ONLY at the draw call site.
 
+from __future__ import annotations
+
 import os
 import re
 from dataclasses import dataclass
