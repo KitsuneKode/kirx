@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# cwd-hud.sh — "where am I" overlay.
+# mux-cwd.sh: "where am I" overlay.
 #   brief  (default):          pill with project[:worktree]/inner-path + branch
 #   detail (--detail, or press the keybind again within 2s): full path,
 #          git status, and 'y'/'b' copy path/branch to clipboard via OSC52.

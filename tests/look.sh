@@ -24,7 +24,6 @@ cat > "$STATE/agent-usage.json" <<C
  {"name": "claude", "sample_ts": $(date +%s), "rows": [{"label": "5h", "pct": 48, "rem_s": 9000, "window_s": 18000}, {"label": "wk", "pct": 21, "rem_s": 512000, "window_s": 604800}]},
  {"name": "devin", "rows": [{"label": "today", "text": "5 sess · 37.6M tok", "tok": 37600000, "sess": 5}]}]}
 C
-printf 'KMX\n' > "$STATE/host-label"                       # the machine's own name never reaches a picture
 cp "$TREE/assets/kittymux-icons.ttf" "$T/data/fonts/"
 for d in "$HOME/.local/share/fonts/Inter"; do [ -d "$d" ] && ln -s "$d" "$T/data/fonts/"; done
 for f in tab_bar.py window_title_bar.py $(cd "$TREE/python" && ls kittymux_*.py); do ln -s "$TREE/python/$f" "$CFG/$f"; done
@@ -153,7 +152,7 @@ session "$1" > "$T/session"
 env -i PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
   KITTY_CONFIG_DIRECTORY="$CFG" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_PROFILE="${KMX_CPU:+1}" \
-  KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 KITTYMUX_HOST=workstation PYTHONPYCACHEPREFIX="$T/pyc" \
+  KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \
   kitty -o linux_display_server=x11 --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 SOCK=unix:$T/run/mykitty-$KPID
 for _ in $(seq 200); do [ -S "${SOCK#unix:}" ] && break; sleep 0.1; done

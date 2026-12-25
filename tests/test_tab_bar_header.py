@@ -72,22 +72,13 @@ class HeaderSessionTests(unittest.TestCase):
     def setUpClass(cls):
         cls.tb, cls.boss = load_tab_bar()
 
-    def test_the_host_line_can_be_named_for_a_recording(self):
-        # the header shows this machine's name; a launch recording must not show the author's
-        saved = self.tb._HOST
-        self.addCleanup(setattr, self.tb, "_HOST", saved)
-        self.tb._HOST = ""
-        with patch.dict(os.environ, {"KITTYMUX_HOST": "devbox"}):
-            self.assertEqual(self.tb._host(), "devbox")
-
     def test_the_header_names_the_focused_session_not_tab_one(self):
         tab = types.SimpleNamespace(
             tab_id=1,
             session_name="session-alpha",
             active_session_name="session-beta",
         )
-        with patch.object(self.tb, "_session_stats", return_value=(3, {"waiting": 1})), \
-             patch.object(self.tb, "_host", return_value="box"):
+        with patch.object(self.tb, "_state_counts", return_value={"waiting": 1}):
             screen = RecordingScreen(28)
             pal = types.SimpleNamespace(
                 bar=1, text=2, faint=3, waiting=4, alert=5, done=6, working=4, limited=5,
@@ -98,35 +89,25 @@ class HeaderSessionTests(unittest.TestCase):
         self.assertIn("session-beta", line0)
         self.assertNotIn("session-alpha", line0)
 
-    def _draw(self, tab, stats=(2, {}), cols=28):
-        with patch.object(self.tb, "_session_stats", return_value=stats), \
-             patch.object(self.tb, "_host", return_value="calm-otter"):
+    def _draw(self, tab, counts=None, cols=28, compact=False):
+        with patch.object(self.tb, "_state_counts", return_value=counts or {}):
             screen = RecordingScreen(cols)
             pal = types.SimpleNamespace(
                 bar=1, text=2, faint=3, waiting=4, alert=5, done=6, working=4, limited=5,
                 bg=7, accent=8, surface_hi=9, muted=10,
             )
-            self.tb._draw_header(screen, 0, 2, cols, tab, pal, 1, False)
+            self.tb._draw_header(screen, 0, 2, cols, tab, pal, 1, compact)
         return screen
 
-    def test_without_a_session_the_machine_names_the_bar_and_the_count_sits_under_it(self):
-        screen = self._draw(types.SimpleNamespace(tab_id=1, session_name="", active_session_name=""))
-        line0 = "".join(t for y, _x, t in screen.drawn if y == 0)
-        line1 = "".join(t for y, _x, t in screen.drawn if y == 1)
-        self.assertIn("calm-otter", line0)
-        self.assertNotIn("Tabs", line0)
-        self.assertIn("2 tabs", line1)
-        self.assertNotIn("calm-otter", line1)            # said once, not twice
+    def test_without_a_session_the_header_is_only_the_button(self):
+        screen = self._draw(types.SimpleNamespace(tab_id=1, session_name="", active_session_name=""), counts={"waiting": 1})
+        self.assertEqual("".join(t for _y, _x, t in screen.drawn).strip(), self.tb._COLLAPSE)
 
-    def test_the_header_counts_only_what_needs_you_and_never_reaches_the_button(self):
+    def test_the_rail_says_how_many_need_you_and_nothing_about_what_finished(self):
         tab = types.SimpleNamespace(tab_id=1, session_name="work", active_session_name="work")
-        for cols in (44, 28, 18):
-            screen = self._draw(tab, stats=(10, {"waiting": 1, "done": 2}), cols=cols)
-            line = "".join(t for y, _x, t in screen.drawn if y == 1)
-            self.assertEqual(line.rstrip(), "10 tabs● 1" if cols > 18 else "● 1", cols)               # what finished is on its row, not up here
-            self.assertIn(("● 1  ", self.tb._rgb(4)), screen.fgs)
-            ends = [x + len(t.rstrip()) for y, x, t in screen.drawn if y == 1 and t.strip()]
-            self.assertLessEqual(max(ends), cols - self.tb.kittymux_layout.TOGGLE_CELLS - 1, cols)
+        screen = self._draw(tab, counts={"waiting": 1, "done": 2}, cols=10, compact=True)
+        self.assertEqual("".join(t for y, _x, t in screen.drawn if y == 1).strip(), "● 1")
+        self.assertIn(("● 1", self.tb._rgb(4)), screen.fgs)
 
 class RowTests(unittest.TestCase):
     """The text sidebar draws the drawn sidebar's row (_px_row): a heading, a mark, a title and at most one state mark."""

@@ -496,7 +496,7 @@ class HiddenBarDrawTest(unittest.TestCase):
         screen = self.Screen()
         with patch.object(self.tb.kittymux_pxbar, "publish") as pub, patch.object(self.tb.kittymux_pxbar, "clear") as cl, \
                 patch.object(self.tb.kittymux_pxbar, "active", return_value=picture_up), \
-                patch.object(self.tb, "_host", return_value="box"), patch.object(self.tb, "_features", return_value={}):
+                patch.object(self.tb, "_features", return_value={}):
             self.tb._draw_px(types.SimpleNamespace(os_window_id=7), screen, types.SimpleNamespace(tab_id=1), 1,
                              types.SimpleNamespace(for_layout=False), None)
         self.assertFalse(self.tb._MEMO.get(("px_failed", 7)), "the hidden-bar path must not count as a failed draw")

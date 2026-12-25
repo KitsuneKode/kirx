@@ -13,7 +13,7 @@ export const facts = raw as Facts
 
 /** Chords worth showing on the front page, in this order; any that no longer exist are skipped (the list never invents a key). */
 export const GROUPS: { title: string; keys: string[] }[] = [
-  { title: 'See what needs you', keys: ['ctrl+alt+b', 'ctrl+alt+shift+b', 'ctrl+alt+y', 'ctrl+alt+shift+q'] },
+  { title: 'See what needs you', keys: ['ctrl+alt+b', 'ctrl+alt+shift+b', 'ctrl+alt+y', 'ctrl+alt+g'] },
   { title: 'Find and start', keys: ['ctrl+alt+shift+space', 'ctrl+alt+v', 'ctrl+alt+shift+o', 'ctrl+alt+/'] },
   { title: 'Move around', keys: ['ctrl+alt+e', 'ctrl+alt+1…9', 'alt+1…9', 'ctrl+alt+shift+y', 'alt+shift+h'] },
 ]
@@ -25,15 +25,15 @@ export const FEATURED_KEYS = GROUPS.flatMap((g) => g.keys)
  * (a chord that is gone is skipped); only the words are ours.
  */
 export const GLANCE_TEXT: Record<string, string> = {
-  'ctrl+alt+b': 'Open the sidebar deck: hover a tab to preview it, click to jump.',
-  'ctrl+alt+shift+b': 'Dock the panel at the screen edge so it is always in view (Wayland).',
-  'ctrl+alt+shift+space': 'Open the command palette: find a tab, an agent or an action by typing.',
+  'ctrl+alt+b': 'Hide the sidebar, or bring it back.',
+  'ctrl+alt+shift+b': 'Sort the sidebar by what needs you first, or back by project.',
+  'ctrl+alt+shift+space': 'Find a tab, an agent, an action or a setting by typing.',
   'ctrl+alt+y': 'Jump to the next agent waiting on you, longest wait first.',
   'ctrl+alt+e': 'Number every pane on screen, then press a digit to focus it.',
   'ctrl+alt+1…9': 'Focus pane 1 to 9 of this tab.',
   'alt+1…9': 'Jump to tab 1 to 9.',
   'alt+shift+h': 'Make the pane narrower by 3 columns. alt+shift+l makes it wider.',
-  'ctrl+alt+shift+q': 'Take a quick look at the agent that has waited longest, without leaving this tab.',
+  'ctrl+alt+g': 'See every agent in one list: who needs you, who is working, who is done.',
   'ctrl+alt+v': 'Pick from one list: what needs you, every agent, closed conversations or a new agent.',
   'ctrl+alt+shift+o': 'Start spawn mode, then press c for Claude, x for Codex or d for Devin to open it in a new tab.',
   'ctrl+alt+/': 'Show every key, searchable, without leaving kitty.',

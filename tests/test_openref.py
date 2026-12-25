@@ -78,7 +78,7 @@ class GatedConfTests(unittest.TestCase):
             out = L.gated_conf((0, 49, 2), d)
             self.assertEqual(
                 out,
-                f"detect_url_regex {L.DETECT_URL_REGEX}\nwindow_title_template {L.PANE_TITLE_TEMPLATE}\n",   # never inactive_text_alpha (test_splitdim)
+                f"detect_url_regex {L.DETECT_URL_REGEX}\nwindow_title_template {L.PANE_TITLE_TEMPLATE}\nwindow_title_bar_min_windows 2\n",   # never inactive_text_alpha (test_splitdim)
             )
 
     def test_the_pane_title_template_falls_back_to_kittys_own_title(self):

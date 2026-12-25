@@ -106,7 +106,7 @@ JOIN "$E1" --to "$D_TAB" --side right
 [ "$(q titles "$D_TAB")" = "d1 d2 e1 e2" ] || fail "the tall-layout tab should hold four panes, has: $(q titles "$D_TAB")"
 echo "  ok   a tab in another layout (tall) takes the panes too"
 
-# 5. the deck's `a` (pull) path: the target tab's ACTIVE pane is an overlay (the deck itself), the source is addressed by one of its windows, side auto
+# 5. pulling a tab from an overlay: the target tab's ACTIVE pane is an overlay (as a card is), the source is addressed by one of its windows, side auto
 kitty @ --to "$SOCK" launch --match id:"$B1" --type=tab --tab-title F --title f1 sh >/dev/null 2>&1; sleep 0.8
 kitty @ --to "$SOCK" launch --location=vsplit --title f2 sh >/dev/null 2>&1; sleep 0.6
 kitty @ --to "$SOCK" launch --match id:"$B1" --type=tab --tab-title G --title g1 sh >/dev/null 2>&1; sleep 0.8
@@ -117,7 +117,7 @@ JOIN "$F1" --to "$G_TAB" --side auto
 [ "$(q gone "$F_TAB")" = yes ] || fail "the source tab should be gone after the pull"
 [ "$(q titles "$G_TAB")" = "f1 f2 g1 ov" ] || fail "the target should hold g1 + the overlay + f1 f2, has: $(q titles "$G_TAB")"
 [ "$(q mincols "$G_TAB")" -ge 18 ] || fail "a pane was squeezed to a sliver (min $(q mincols "$G_TAB") columns)"
-echo "  ok   pulling a tab into one whose active pane is an overlay (the deck) works, panes keep a usable width"
+echo "  ok   pulling a tab into one whose active pane is an overlay works, panes keep a usable width"
 
 # 6. a tab in ANOTHER OS window is a valid target (the picker lists those as "other window")
 kitty @ --to "$SOCK" launch --match id:"$B1" --type=tab --tab-title H --title h1 sh >/dev/null 2>&1; sleep 0.8

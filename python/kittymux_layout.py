@@ -390,16 +390,23 @@ def conf_value(text: str | None, key: str) -> str:
     return out
 
 
+def plain_borders_conf(background: str, foreground: str, accent: str = "") -> list[str]:
+    """The same calm look without the shaders (no slangc, or the sidebar in text): one thin line between panes in the text's own
+    colour, a little stronger around the pane you are in. The accent stays for a pane that needs you."""
+    if not all(re.fullmatch(r"#[0-9a-fA-F]{6}", c or "") for c in (background, foreground)):
+        return []
+    lines = ["active_border_color " + _mix(foreground, background, FOCUS_INK),
+             "inactive_border_color " + _mix(foreground, background, FOCUS_INK / 2), "window_border_width 1px"]
+    return lines + (["bell_border_color " + accent] if re.fullmatch(r"#[0-9a-fA-F]{6}", accent or "") else [])
+
+
 def card_chrome_conf(background: str = "", foreground: str = "") -> list[str]:
-    """Border and pane-header colours for card mode. Non-zero window_margin_width makes kitty draw every window's border
-    (draw_minimal_borders gives way to it): inactive panes take the background's colour so they vanish instead of boxing
-    each split in kitty's default gray; pane headers carry the pane's own background with quieter text on inactive panes."""
+    """Pane headers carry the pane's own background, with quieter text on the panes you are not in."""
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", background or ""):
         return []
     fg = foreground if re.fullmatch(r"#[0-9a-fA-F]{6}", foreground or "") else "#c0c0c0"
     quiet = _mix(fg, background, 0.55)
     return [
-        "inactive_border_color " + background,
         "window_title_bar_align left",
         "window_title_bar_active_background " + background,
         "window_title_bar_inactive_background " + background,
@@ -465,23 +472,25 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
     if version >= CURSOR_TRAIL_MIN and _trail_on(sdir):
         lines.extend(CURSOR_TRAIL_CONF)               # the trail switch: kitty's own cursor_trail, nothing runs while the cursor rests
     shaders = []                                     # ONE custom_shaders line: a second one would replace the first
-    if version >= SHADER_MIN and slangc and _pxbar_on(sdir) and os.path.exists(PXBAR_PIPELINE):
+    if version >= PANE_TITLE_MIN:
         conf_text, conf_complete = _read_conf_state()
         theme_text = _read_theme_text(sdir)
         colour_text = (conf_text or "") + ("\n" + theme_text if theme_text else "")
-        bg, fg = conf_value(colour_text, "background"), conf_value(colour_text, "foreground")
-        accent = conf_value(colour_text, "active_border_color")
+        bg, fg, accent = (conf_value(colour_text, k) for k in ("background", "foreground", "active_border_color"))
+        lines.append(f"window_title_bar_min_windows {HEADER_MIN_WINDOWS[header_mode(sdir)]}")
+        lines.extend(card_chrome_conf(bg, fg))
+        lines.extend(plain_borders_conf(bg, fg, accent))
+    if version >= SHADER_MIN and slangc and _pxbar_on(sdir) and os.path.exists(PXBAR_PIPELINE):
         # the pane you are in has a soft outline in the text's own colour; the accent is kept for a pane that needs you
         known = all(re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in (bg, fg))
         focus = panefocus_pipeline(sdir, int(_mix(fg, bg, FOCUS_INK)[1:], 16) if known else 0x5A5A5A)
         if focus:
             shaders.append(focus)
             lines.append("active_border_color none")
-        if re.fullmatch(r"#[0-9a-fA-F]{6}", accent):
-            lines.append("bell_border_color " + accent)
         shaders.append(PXBAR_PIPELINE)
         lines.append("custom_shaders " + " ".join(shaders))
-        lines.append(f"window_title_bar_min_windows {HEADER_MIN_WINDOWS[header_mode(sdir)]}")
+        if known:                                    # a margin makes kitty draw every window's border: here it vanishes instead of boxing each pane
+            lines.append("inactive_border_color " + bg)
         lines.append("window_border_width 0")            # the outline is the shader's; a pane that needs you says so in its header
         lines.append("window_margin_width " + _pts(CARD_MARGIN_PT))
         lines.append("single_window_margin_width -1")
@@ -489,7 +498,6 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
             ep = existing_padding if existing_padding is not None else (parse_padding(conf_text) if conf_text is not None else (0.0, 0.0, 0.0, 0.0))
             es = existing_single_padding if existing_single_padding is not None else (parse_single_window_padding(conf_text) if conf_text is not None else (-1.0, -1.0, -1.0, -1.0))
             lines.extend(ln.strip() for ln in pxbar_padding_conf(ep, es).splitlines() if ln.strip())
-        lines.extend(card_chrome_conf(bg, fg))
     return "".join(line + "\n" for line in lines)
 
 

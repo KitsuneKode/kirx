@@ -738,14 +738,10 @@ def _draw_horizontal(max_title_length, screen, tab, index, extra_data, pal) -> i
         screen.draw(" ")
     elif index == 1:
         screen.cursor.bg = 0
-        screen.cursor.fg = _rgb(pal.faint)
-        screen.draw("[")
-        screen.cursor.fg = _rgb(pal.info) if session_name != "—" else _rgb(pal.muted)
-        screen.draw(session_name)
-        screen.cursor.fg = _rgb(pal.faint)
-        screen.draw("] ")
-        _total, counts = _session_stats(tab)
-        for text, color, bold in _attention_parts(counts, pal):
+        if session_name != "—":
+            screen.cursor.fg = _rgb(pal.muted)
+            screen.draw(f"{session_name}  ")
+        for text, color, bold in _attention_parts(_state_counts(tab), pal):
             screen.cursor.fg = _rgb(color)
             screen.cursor.bold = bold
             screen.draw(text)
@@ -893,27 +889,20 @@ def _state_color(state: str, pal) -> int | None:
     }.get(state)
 
 
-def _session_stats(tab: TabBarData) -> tuple[int, dict[str, int]]:
-    """(tabs in the active session, {state: agent tabs in it}). The counts cover EVERY tab of the
-    window — an agent in another session still asks for you."""
+def _state_counts(tab: TabBarData) -> dict[str, int]:
+    """{state: agent tabs in it} over EVERY tab of the window: an agent in another session still asks for you."""
+    counts: dict[str, int] = {}
     try:
         boss = get_boss()
         tab_obj = boss.tab_for_id(tab.tab_id)
         tm = boss.os_window_map.get(tab_obj.os_window_id) if tab_obj else None
-        if tm is None:
-            return 0, {}
-        active = tab.active_session_name
-        total = sum(1 for t in tm.tabs if t.created_in_session_name == active)
-        counts: dict[str, int] = {}
-        for t in tm.tabs:
+        for t in tm.tabs if tm is not None else ():
             st = _agent_status(t.id)
-            if st in ("waiting", "limited", "error", "done"):
+            if st:
                 counts[st] = counts.get(st, 0) + 1
-        return total, counts
     except Exception:
-        return 0, {}
-
-
+        pass
+    return counts
 
 
 def _attention_parts(counts: dict[str, int], pal) -> list[tuple[str, int, bool]]:
@@ -936,53 +925,24 @@ def _button(screen: Screen, y: int, rows: int, x0: int, width: int, glyph: str, 
 
 
 def _draw_header(screen: Screen, y: int, rows: int, cols: int, tab, pal, bar: int, compact: bool) -> None:
-    """The first tab's header: the session's name (or this machine's) over how many tabs there are and how many need you, and
-    the collapse button at the right (a bare glyph; its hit area, kittymux_layout.in_toggle_zone, is larger).
-    Rail: the expand button across the top, what needs you under it."""
-    total, counts = _session_stats(tab)
-    parts = _attention_parts(counts, pal)
+    """Above the first tab: the collapse button at the right (a bare glyph; its hit area, kittymux_layout.in_toggle_zone, is
+    larger) and, in a named session, its name. Rail: the expand button across the top, how many need you under it."""
     screen.cursor.bg = bar
     if compact:
         _button(screen, y, 1, 1, cols - 4, _EXPAND, pal)
-        if parts and rows > 1:
+        parts = _attention_parts(_state_counts(tab), pal) if rows > 1 else []
+        if parts:
             screen.cursor.y = y + 1
             screen.cursor.bg = bar
             text, color, bold = parts[0]
             _put(screen, 1, _fit(text.rstrip(), cols - 3), _rgb(color), bold)
         return
-    name = _compact_session_name(getattr(tab, "active_session_name", "") or getattr(tab, "session_name", "") or "")
-    name = (_host() or "Tabs") if name == "—" else name
     btn_x = cols - kittymux_layout.TOGGLE_CELLS
-    room = btn_x - 3
-    screen.cursor.y = y
-    _put(screen, 1, _fit(name, max(4, room)), _rgb(pal.text), True)
-    x = 1
-    if rows > 1:
-        screen.cursor.y = y + 1
-        screen.cursor.bg = bar
-        count = f"{total} tab{'' if total == 1 else 's'}" if total else ""
-        if count and (not parts or 1 + _cells(count) + 2 + _cells(parts[0][0].rstrip()) <= btn_x - 1):      # what needs you comes first
-            x = _put(screen, 1, count, _rgb(pal.faint)) + 2
-    else:
-        x += _cells(name) + 2
-    for text, color, bold in parts:
-        if x + _cells(text.rstrip()) > btn_x - 1:
-            break
-        x = _put(screen, x, text, _rgb(color), bold)
+    name = _compact_session_name(getattr(tab, "active_session_name", "") or getattr(tab, "session_name", "") or "")
+    if name != "—":
+        screen.cursor.y = y
+        _put(screen, 1, _fit(name, max(4, btn_x - 3)), _rgb(pal.muted))
     _button(screen, y, rows, btn_x, 3, _COLLAPSE, pal)
-
-
-_HOST = ""
-
-
-def _host() -> str:
-    """This machine's short name, for the header's second line (Rex shows the host under the session)."""
-    global _HOST
-    if not _HOST:
-        import socket
-        # KITTYMUX_HOST names it instead (a recording: tools/record-demo.sh must not show the author's machine)
-        _HOST = (os.environ.get("KITTYMUX_HOST") or socket.gethostname() or "this machine").split(".")[0]
-    return _HOST
 
 
 @_per_pass
@@ -1042,7 +1002,8 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
     screen.cursor.y, screen.cursor.bg = top, row_bg
     _cwd, foreground, _last_cmd = _active_window_info(tab.tab_id)
     info = _agent_from_fg(foreground)
-    glyph = info[0] if info else _tool_glyph(foreground) or _ICON_SHELL
+    led = next((a.glyph for n, a in kittymux_agents.AGENTS.items() if row.mark and kittymux_agents.brand_of(n) == row.mark), "")
+    glyph = info[0] if info else led or _tool_glyph(foreground) or _ICON_SHELL      # an agent behind a shell leads, as in the picture
     ink = pal.faint if row.muted else pal.text if row.active or needs else pal.muted
     gx = 1 if compact else 2
     _put(screen, gx, glyph, _rgb(ink))

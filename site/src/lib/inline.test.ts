@@ -13,7 +13,7 @@ test('an unclosed marker stays literal text', () => {
 })
 
 test('a repo-relative docs link becomes a site link; an unknown relative link becomes plain text', () => {
-  expect(parseInline('[guide](docs/users/peek-deck-and-panel.mdx)')).toEqual([{ t: 'link', v: 'guide', href: '/docs/users/peek-deck-and-panel' }])
+  expect(parseInline('[guide](docs/users/the-card.mdx)')).toEqual([{ t: 'link', v: 'guide', href: '/docs/users/the-card' }])
   expect(parseInline('[x](tests/smoke.sh)')).toEqual([{ t: 'text', v: 'x' }])
 })
 

@@ -1,7 +1,7 @@
 # kittymux state — what is an agent in this pane doing RIGHT NOW?
 #
 # Pure Python (no kitty imports; unit-tested). The watcher (pane-state.py) feeds it the pane's
-# visible text and bookkeeping and stores the answer; every consumer (tab bar, deck, panel,
+# visible text and bookkeeping and stores the answer; every consumer (sidebar, card,
 # `mux-agents.sh`) reads that one answer, so they can never disagree.
 #
 # Rules, borrowed from how t3code's sidebar resolves a thread (Sidebar.logic.ts):

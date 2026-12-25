@@ -10,8 +10,10 @@ depends=('kitty' 'jq' 'fzf' 'git' 'python' 'fontconfig')
 optdepends=('rofi: the global launcher — `kirx pick --menu rofi` bound in your window manager'
             'zenity: confirm individual MCP permission decisions when enabled'
             'libnotify: desktop notification when an agent starts waiting'
-            'github-cli: PR numbers in the sidebar deck'
-            'iproute2: listening ports in the sidebar deck'
+            'python-cairo: the drawn sidebar and card (text without it)'
+            'python-gobject: the drawn sidebar and card (text without it)'
+            'librsvg: agent marks in the drawn sidebar and card'
+            'shader-slang: the soft outline around the pane you are in'
             'ttf-nerd-fonts-symbols-mono: branch/folder glyphs')
 provides=('kittymux' 'kirx')
 conflicts=('kittymux' 'kirx')

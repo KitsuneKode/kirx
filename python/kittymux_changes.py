@@ -1,7 +1,7 @@
 """kittymux changes — "what did the agent change?" (no kitty imports; unit-tested against real git repositories).
 
 When an agent's run starts, a helper snapshots the working tree as a git TREE (tracked, modified and untracked-but-not-ignored files); when it ends, it snapshots again and diffs the
-two trees. The summary — `7 files +142 −30` and the biggest files — is cached per window and shown in the picker, the peek card, the bar (on a finished tab) and `kittymux changes`.
+two trees. The summary — `7 files +142 −30` and the biggest files — is cached per window and shown in the picker, the card, the bar (on a finished tab) and `kittymux changes`.
 
 It never writes into your repository. The snapshot uses a TEMPORARY index and a PRIVATE object directory under the state dir, with the repository's own objects as read-only alternates,
 so `.git` is untouched (no new objects, no index change, no refs, no locks: GIT_OPTIONAL_LOCKS=0). Git runs without a terminal, without our environment's GIT_* variables, with the

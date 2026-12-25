@@ -3,7 +3,7 @@
 # Runs inside the kitty process. Twice a second (2 s when no pane runs an agent) it looks at
 # every window whose foreground process is a known agent CLI, reads the bottom of its visible
 # screen, combines that with hook status from panes-<pid>.json, and stores the verdict from
-# kittymux_state.resolve() in scan-<pid>.json. The tab bar, deck, panel and jump queue all read
+# kittymux_state.resolve() in scan-<pid>.json. The sidebar, the card and the jump queue all read
 # that verdict (kittymux_agents.merge_scan), so they can never disagree. The same pass publishes
 # agents.json (kittymux_agentsnap): one file for every running kitty, rewritten only when a visible
 # field changed.

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end status smoke test: a real kitty under Xvfb, three fake agent CLIs that print what the
 # real ones print, and the question "does each tab get the right state?" — read from the verdict
-# file the scanner publishes (scan-<pid>.json), which is what the tab bar, deck and panel consume.
+# file the scanner publishes (scan-<pid>.json), which is what the sidebar and the card read.
 #
 #   devin  → "Thinking · 37m 8s (esc twice to interrupt)"      expect: working   (was shown as "waiting")
 #   claude → "Do you want to proceed? ❯ 1. Yes"                expect: waiting

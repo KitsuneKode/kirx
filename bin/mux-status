@@ -7,7 +7,7 @@
 # Stop; see README "Agent status hooks"). It sets two kitty window user variables:
 #   kittymux_status  working|waiting|done|idle
 #   kittymux_msg     one-line "what it's waiting for" (cleared on working/idle)
-# python/pane-state.py records them; the tab bar and deck show them, and a desktop
+# python/pane-state.py records them; the sidebar and the card show them, and a desktop
 # notification fires when an unfocused agent starts waiting.
 #
 # The message comes from (first hit wins): --msg, the hook's JSON on stdin

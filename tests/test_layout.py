@@ -505,6 +505,19 @@ class PxbarPaddingTests(unittest.TestCase):
         self.assertNotIn("kittymux-pxbar", out)
         self.assertNotIn("window_margin_width", out)
 
+    def test_without_the_shaders_the_lines_between_panes_are_quiet_and_the_accent_is_kept_for_what_needs_you(self):
+        with tempfile.TemporaryDirectory() as d:
+            open(os.path.join(d, "kitty.conf"), "w").write("foreground #ffffff\nbackground #000000\nactive_border_color #4c9df3\n")
+            with mock.patch.dict(os.environ, KITTY_CONFIG_DIRECTORY=d):
+                out = L.gated_conf((0, 50, 0), d, slangc=False).splitlines()
+                shaded = L.gated_conf((0, 50, 0), d, slangc=True).splitlines()
+        self.assertIn("active_border_color #474747", out)
+        self.assertIn("inactive_border_color #242424", out)
+        self.assertIn("bell_border_color #4c9df3", out)
+        self.assertIn("window_title_bar_min_windows 2", out)
+        last = {ln.split()[0]: ln.split(None, 1)[1] for ln in shaded}          # kitty's rule: a later line wins
+        self.assertEqual((last["active_border_color"], last["inactive_border_color"], last["window_border_width"]), ("none", "#000000", "0"))
+
     def test_the_outline_pipeline_carries_the_highlight_colour(self):
         text = L.panefocus_pipeline_text(0x9AD98A)
         self.assertIn("var float HL_R = 0.6039", text)

@@ -12,8 +12,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 - **Shortcuts.** `ctrl+alt+b` shows or hides the sidebar, `ctrl+alt+g` opens Activity, `ctrl+alt+/` the shortcuts. The rest keep their keys.
 - **Pane headers** are one quiet line, and only a mark that needs you has colour. The folder shows only when the panes of a split are in different folders.
 - **The sidebar in text** (`pxbar` off, or no cairo) shows the same rows. kitty keeps its tabs in their own order there, so a project is named each time it changes; only the drawn sidebar sorts tabs by project. The line beside it is one quiet hairline, no longer a dark double bar.
+- **Calm without the extras too.** Without the shader compiler (or with the sidebar in text) panes had a bright line in the accent between them and no headers. They now have the same quiet headers and one thin grey line. The text sidebar's header no longer names your computer or counts your tabs.
+- **The trial is the same thing you would install.** `tools/try-trial.sh` opens one look (`--text` for the plain-text form) and no longer asks your other kitties how many windows they have.
+- **The doctor says whether pictures can be drawn** (cairo, Pango, librsvg) and no longer asks for `gh` or `ss`, which nothing uses.
+- **Rex server buttons are gone from Settings.** Starting is `kirx rex setup --start`; stopping and signing in are Rex's own commands.
+- **The quick look key is gone.** `ctrl+alt+shift+q` had no use of its own once Activity showed the same request; `ctrl+alt+g` opens it.
 - **The shortcuts page reads like help.** Every key has one short sentence of its own (they were guessed from kitty's action names), grouped as agents, tabs, panes, sidebar, sessions and scrolling. A second key for the same thing is not listed twice.
-- **Lighter at rest.** A working agent no longer redraws the sidebar: nothing in kirX moves by itself. The scanner asks the terminal which program is in front instead of reading all of `/proc`, and looks twice a second only while an agent works.
+- **Lighter at rest.** An idle workspace with one agent used about a tenth of a processor core and now uses under one hundredth. A working agent no longer redraws the sidebar: nothing in kirX moves by itself. The scanner asks the terminal which program is in front instead of reading all of `/proc`, and looks twice a second only while an agent works.
 - **Starts sooner.** kitty asks the shader compiler for its version before the first window. kirX's shaders now wait until the window is open, and a helper prepares them meanwhile (`kittymux_start.py`).
 - The `folder` setting is gone: a row names its folder only when the panes of a split are in different ones.
 

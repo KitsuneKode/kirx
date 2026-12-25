@@ -179,7 +179,7 @@ def resolve_status(entry: dict | None, has_agent: bool, now: float,
     The watcher (pane-state.py + kittymux_state.py) resolves each agent pane from what is
     on its screen plus agent hooks, and stores the verdict as `state` with a `ts_scan`
     heartbeat. While that heartbeat is fresh the verdict is the answer — one source of truth
-    for the tab bar, the deck, the panel and the jump queue. If the watcher is not scanning
+    for the sidebar, the card and the jump queue. If the watcher is not scanning
     (older install, timer lost) we degrade gracefully: an explicit hook status, else recent
     title activity. A quiet title is NEVER read as "waiting" — silence is not evidence.
     Everything is ignored once no agent process is in the pane, so a crash can never leave

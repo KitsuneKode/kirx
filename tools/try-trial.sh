@@ -1,29 +1,24 @@
 #!/usr/bin/env bash
-# Try THIS checkout of kittymux in a kitty of its own, without installing it and without touching anything you run every day.
+# Try THIS checkout of kirX in a kitty of its own, without installing it and without touching anything you run every day.
 #
-#   tools/try-trial.sh                 the pixel bar, split focus on, comfortable density
-#   tools/try-trial.sh --compact       the compact density
-#   tools/try-trial.sh --cell          the cell bar (no pixel bar)
-#   tools/try-trial.sh --no-dim        split focus off
+#   tools/try-trial.sh                 kirX as it comes
+#   tools/try-trial.sh --text          the same sidebar and card in plain text (what a machine without cairo shows)
 #   tools/try-trial.sh --keep          keep the trial's folder afterwards (it is printed), to read its logs
 #
 # What it never does: write ~/.config/kitty or ~/.cache/kitty, write the real kittymux state (~/.local/state/kittymux), talk to a kitty it did not
 # start, or use --single-instance (that would hand the session to a kitty already running). Everything the trial writes lives in
 # one private temp folder, removed when the trial kitty closes. It reads your theme and font lines so it looks like your kitty.
 #
-# It opens two tabs, as in the sidebar you liked: tab 1 is split, a short guide on the left (you start here) and a stand-in agent
+# It opens two tabs: tab 1 is split, a short guide on the left (you start here) and a stand-in agent
 # on the right that shows as Working (a `sleep` named claude: no real agent runs, nothing is sent anywhere); tab 2 is your shell.
 set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-PXBAR=1 DIM=1 KEEP=0 DENSITY=${KITTYMUX_DENSITY:-comfortable}
+PICTURES=1 KEEP=0
 for a in "$@"; do
   case $a in
-    --compact) DENSITY=compact ;;
-    --comfortable) DENSITY=comfortable ;;
-    --cell) PXBAR=0 ;;
-    --no-dim) DIM=0 ;;
+    --text|--cell) PICTURES=0 ;;
     --keep) KEEP=1 ;;
-    -h|--help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "try-trial: unknown option $a (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -67,6 +62,9 @@ cat > "$T/cfg/kitty.conf" <<EOF
 allow_remote_control socket-only
 listen_on unix:$T/run/mykitty
 confirm_os_window_close 0
+remember_window_size no
+initial_window_width 1240
+initial_window_height 780
 include $LOOK
 include $T/cfg/kittymux-keys.conf
 include $ROOT/kittymux.conf
@@ -75,15 +73,7 @@ geninclude $ROOT/python/kittymux_layout.py
 tab_bar_min_tabs 1
 EOF
 
-# ── the trial's state: its own switches ───────────────────────────────────────────────────────────────────────────────────
-HAVE_SLANGC=$(python3 -c 'import sys;sys.path.insert(0,sys.argv[1]);import kittymux_layout as L;print(int(L.have_slangc()))' "$ROOT/python" 2>/dev/null || echo 0)
-[ "$PXBAR" = 1 ] && : > "$T/state/pxbar-on"
-# comfortable: the terminal is the rounded card beside the rail too (pxcard), so a collapsed bar frames it like the full one does;
-# without it, your own padding beside the rail read as an empty band. compact stays flat (hairline, no card) on purpose.
-[ "$PXBAR" = 1 ] && [ "$DENSITY" = comfortable ] && : > "$T/state/pxcard-on"
-: > "$T/state/cursor-trail-on"                # Rex's cursor shader: kitty's own cursor trail
-[ "$DIM" = 1 ] && [ "$HAVE_SLANGC" = 1 ] && : > "$T/state/dim-inactive"
-printf '%s\n' "$DENSITY" > "$T/state/density"
+# ── the trial's state ─────────────────────────────────────────────────────────────────────────────────────────────────────
 # the sidebar: your own default layout if you have one (read, never written), else the left sidebar at its usual width.
 # Without a saved layout the geninclude prints none and the bar stays where kittymux.conf puts it (the bottom).
 REAL_STATE=${XDG_STATE_HOME:-$HOME/.local/state}/kittymux
@@ -102,16 +92,18 @@ done
 SH=${SHELL:-/bin/sh}
 cat > "$T/guide.txt" <<'EOF'
 
-  kittymux trial · this window only
+  kirX trial · this window only
 
-  ctrl+alt+u             Usage card · esc closes
-  ctrl+alt+shift+space   palette · one esc closes
-  ctrl+alt+h / l         other pane · it steps back
+  ctrl+alt+shift+space   find a tab or an action
+  ctrl+alt+g             what every agent is doing
+  ctrl+alt+u             usage and limits
+  ctrl+alt+/             every key
+  ctrl+alt+b             hide or show the sidebar
   ctrl+shift+enter       split this pane
-  kittymux density compact     then ctrl+shift+f5
-  kittymux dim off             split focus off
 
-  Click another window: the panes go plain again.
+  esc closes the card.
+  Right-click a tab for its actions.
+  Close this window to end the trial.
 
 EOF
 AGENT="echo '· Pondering… (12s · ↓ 1.2k tokens)'; exec -a claude sleep 86400"
@@ -131,36 +123,19 @@ focus_tab 0
 EOF
 
 # ── preflight: say what will be missing, never fail on it ─────────────────────────────────────────────────────────────────
-echo "kittymux trial — $(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo checkout) at $ROOT"
-say "density $DENSITY · pixel bar $([ "$PXBAR" = 1 ] && echo on || echo off) · split focus $([ -e "$T/state/dim-inactive" ] && echo on || echo off)"
-[ "$HAVE_SLANGC" = 1 ] || say "note: slangc (shader-slang) is not installed: no split focus, no rounded terminal card"
-fc-list 2>/dev/null | grep -i kittymux >/dev/null || say "note: the kittymux icon font is not installed (install.sh does it): the cell bar shows boxes for logos"
+echo "kirX trial — $(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo checkout) at $ROOT"
+command -v slangc >/dev/null || say "note: slangc (shader-slang) is not installed: no soft outline around the pane you are in"
+fc-list 2>/dev/null | grep -i kittymux >/dev/null || say "note: the kittymux icon font is not installed (install.sh does it): the text sidebar shows boxes for the agents' marks"
 python3 -c "import cairo, gi; gi.require_version('Pango','1.0'); gi.require_version('Rsvg','2.0')" 2>/dev/null \
-  || { [ "$PXBAR" = 1 ] && say "note: python cairo/pango/rsvg are missing: the pixel bar falls back to cells"; }
+  || say "note: python-cairo, python-gobject or librsvg is missing: the sidebar and the card are drawn in text"
 
-# your other kitties' window counts, before and after: the trial must not change them
-others() {
-  for s in /tmp/mykitty-* "$REAL_RT"/mykitty*; do
-    if [ -S "$s" ]; then
-      kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json
-try: print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))
-except Exception: print("?")' 2>/dev/null || true
-    fi
-  done | tr '\n' ' '
-}
-BEFORE=$(others)
-
-# KITTYMUX_DENSITY is unset: it would outrank the state file, and `kittymux density compact` inside the trial must work
 rc=0
-env -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTY_PUBLIC_KEY -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID -u KITTYMUX_DENSITY \
+env -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTY_PUBLIC_KEY -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID \
   KITTY_CONFIG_DIRECTORY="$T/cfg" KITTY_CACHE_DIRECTORY="$T/cache" KITTYMUX_STATE="$T/state" XDG_RUNTIME_DIR="$T/run" KITTYMUX_SOCKET_DIRS="$T/run" \
-  KITTYMUX_HOME="$ROOT" PATH="$ROOT/bin:$PATH" \
+  KITTYMUX_HOME="$ROOT" KITTYMUX_PXBAR="$PICTURES" PATH="$ROOT/bin:$PATH" \
   kitty --class kittymux-trial --session "$T/session" > "$T/kitty.log" 2>&1 || rc=$?
 
-AFTER=$(others)
-if [ "$BEFORE" = "$AFTER" ]; then say "your other kitties: untouched (${BEFORE:-none running})"
-else say "WARNING: another kitty's window count changed while the trial ran (before: $BEFORE after: $AFTER) — closed a window yourself?"; fi
 grep -iE "error|failed|traceback" "$T/kitty.log" 2>/dev/null | head -5 | sed 's/^/  kitty: /' || true
 [ "$rc" -ne 0 ] && [ -s "$T/kitty.log" ] && { say "kitty exited $rc — log tail:"; tail -20 "$T/kitty.log" | sed 's/^/    /'; } || true
-[ -s "$T/state/tab_bar-error.log" ] && { say "the bar logged errors:"; tail -5 "$T/state/tab_bar-error.log" | sed 's/^/    /'; } || true
+[ -s "$T/state/tab_bar-error.log" ] && { say "the sidebar logged errors:"; tail -5 "$T/state/tab_bar-error.log" | sed 's/^/    /'; } || true
 exit "$rc"

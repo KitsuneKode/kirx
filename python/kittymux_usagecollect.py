@@ -34,7 +34,7 @@ def load_collectors() -> list:
             spec.loader.exec_module(mod)
             if callable(getattr(mod, "collect", None)):
                 mods.append(mod)
-        except Exception:  # a broken collector never kills the HUD
+        except Exception:  # a broken collector never stops the others
             continue
     return mods
 
@@ -194,7 +194,7 @@ def collect() -> dict:
 
 
 def _publish(data: dict, live_enabled: bool = True) -> dict:
-    """Publish a monotonic merge; delayed HUD results cannot roll back the cache."""
+    """Publish a monotonic merge; delayed results cannot roll back the cache."""
     with C.usage_lock("publish", timeout=0):
         previous = _read_object(C.CACHE)
         previous_providers = {p.get("name"): p for p in previous.get("providers", []) if isinstance(p, dict)}
@@ -220,7 +220,7 @@ def _publish(data: dict, live_enabled: bool = True) -> dict:
             else:
                 selected, source_live = incoming, new_live.get(name, {})
             provider = copy.deepcopy(selected)
-            # Published HUD rows have their private markers stripped. Identify
+            # Published rows have their private markers stripped. Identify
             # those old live rows through the associated live snapshot too.
             old_rows = source_live.get("rows", []) if isinstance(source_live, dict) else []
             provider["rows"] = [r for r in provider.get("rows", []) if not r.get("_live") and

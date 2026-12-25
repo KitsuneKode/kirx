@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: renderer libraries (the pixel panel's tests need cairo, Pango and rsvg via GObject)
+      - name: renderer libraries (the drawn sidebar's and card's tests need cairo, Pango and rsvg via GObject)
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-pango-1.0 gir1.2-rsvg-2.0
@@ -34,7 +34,7 @@ jobs:
           python3 -m pip install --quiet fonttools      # the icon-font coverage tests read the font's real glyph table
           python3 -m unittest discover -s tests
       - name: shell tests
-        run: bash tests/test_mux_status.sh && bash tests/test_socket_lib.sh && bash tests/test_panel_focus.sh
+        run: bash tests/test_mux_status.sh && bash tests/test_socket_lib.sh
       - name: shellcheck
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
@@ -94,8 +94,6 @@ jobs:
           ./kitty/launcher/kitty --version
           ./kitty/launcher/kitty +runpy 'import cairo, gi; gi.require_version("PangoCairo", "1.0"); gi.require_version("Rsvg", "2.0"); from gi.repository import PangoCairo, Rsvg'
           echo "$PWD/kitty/launcher" >> "$GITHUB_PATH"
-      - name: kitty's loop decodes its write buffer once (sidebar-kit's exit-decode guard rests on it)
-        run: KMX_REQUIRE_KITTY_LOOP=1 python3 -m unittest -v tests.test_sidebar.KittyLoopGuardTests
       - name: fresh-machine install / uninstall
         run: bash tests/test_install.sh
       - name: agent states, spinner, tab hit-testing (real kitty)
@@ -104,8 +102,6 @@ jobs:
         run: bash tests/smoke_scroll.sh
       - name: OSC 7501 program status through the mux-pty relay (and a control window without it)
         run: bash tests/smoke_psp.sh
-      - name: sidebar collapse button + drag (real mouse events)
-        run: bash tests/smoke_sidebar.sh
       - name: tab drag-to-reorder (real pointer events)
         run: bash tests/smoke_drag.sh
       - name: session save/restore resumes agents (real kitties)
@@ -124,17 +120,13 @@ jobs:
         run: bash tests/smoke_fanout.sh
       - name: inbox from real OSC 99 agent notifications
         run: bash tests/smoke_inbox.sh
-      - name: pixel Usage and Inbox, stable details, and optional pane controls
-        run: KMX_REQUIRE_GRAPHICS=1 bash tests/smoke_panelpx.sh
-      - name: the panel's Settings view (open, toggle, lock, confirm, click, presets, one reload for a burst)
-        run: bash tests/smoke_settings.sh
       - name: tab clicks survive wobble; agent tabs survive a stray middle-click
         run: bash tests/smoke_click.sh
-      - name: pixel tab bar (clicks land on the drawn row, the close cross, no ghost picture once kitty hides the bar)
+      - name: the drawn sidebar (clicks land on the drawn row, the close cross, folding, no ghost picture once kitty hides the bar)
         run: bash tests/smoke_pxbar.sh
-      - name: ctrl+tab walks the tabs in the pixel bar's drawn order (real keys)
+      - name: ctrl+tab walks the tabs in the sidebar's drawn order (real keys)
         run: bash tests/smoke_tabnav.sh
-      - name: the folder line tells same-named tabs apart, and each piece switches off on its own
+      - name: the text sidebar tells same-named tabs apart by project, worktree and folder
         run: bash tests/smoke_place.sh
       - name: native divider (drawn by kitty, native resize arrow and drag; kitty >= 0.49.2)
         run: bash tests/smoke_native.sh
@@ -144,9 +136,9 @@ jobs:
         run: bash tests/smoke_panes.sh
       - name: kittymux demo opens every showcase tab
         run: bash tests/smoke_demo.sh
-      - name: keymap overlay closes in one keypress, searches, scrolls
+      - name: the keys page closes in one keypress, searches, scrolls
         run: bash tests/smoke_keys.sh
-      - name: clickable file:line (kitty >= 0.49.2) and screenshots
+      - name: clickable file:line (kitty >= 0.49.2) and kirx screenshot
         run: |
           bash tests/smoke_openref.sh
           bash tests/smoke_extras.sh
@@ -164,17 +156,15 @@ jobs:
         run: bash tests/smoke_prompts.sh
       - name: kittymux answer types only while the same prompt is on screen
         run: bash tests/smoke_answer.sh
-      - name: command palette and quick look (real keys and mouse)
-        run: |
-          bash tests/smoke_palette.sh
-          bash tests/smoke_peek.sh
-      - name: tab titles, pane title bars, native pane controls
+      - name: the card (real keys and mouse)
+        run: bash tests/smoke_palette.sh
+      - name: tab titles, pane headers, native pane controls
         run: |
           bash tests/smoke_titles.sh
           bash tests/smoke_panetitle.sh
           bash tests/smoke_pane_ux.sh
           bash tests/smoke_closeguard.sh
-      - name: tabs.json for panels and clients outside kitty
+      - name: tabs.json for desktop bars and clients outside kitty
         run: bash tests/smoke_tabsnap.sh
       - name: join tabs (CLI and picker), exit save, workflow argv
         run: |

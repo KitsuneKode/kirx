@@ -5,10 +5,10 @@ export const FAQ = [
   ['Do I need a Rex server?', 'No. Ordinary tabs and sessions run inside kitty. If you want processes to keep running after kitty closes, connect to an optional Rex server with kirx rex workspace.'],
   ['Why the new name?', 'kittymux became kirX: a shorter name for what it grew into. The kittymux command, the KITTYMUX_ variables and your saved state all keep working; kirx is the same command under the new name.'],
   ['Does it send my data anywhere?', 'Agent detection runs locally. Live usage quotas contact providers only when enabled. Rex workspaces use the server you choose.'],
-  ['Will it type into my agents?', 'Notifications, the inbox and the panel never do: Jump moves focus, Dismiss hides a card. Only a key you press for it sends text, such as the one that sends a prompt to an agent pane.'],
+  ['Will it type into my agents?', 'Notifications, the sidebar and lists never do. Only a button or key you press for it sends text, such as Allow on a request, and kirX checks first that the same question is still on screen.'],
   ['Which agents does it recognise?', `${facts.agents.length} agent CLIs are in its table. Claude Code, Codex and Devin have been checked against live sessions. Some others follow each tool's documented hints, and a few get only their logo and what their hooks or window title report. The platforms page says which is which.`],
   ['Do I have to leave tmux?', 'No. tmux stays for remote work, and its keys pass through while it has focus. kirX is for the terminal in front of you. The migration guide maps tmux and zellij keys to kirX.'],
-  ['Does it need Wayland?', 'Only the docked panel does (it needs wlr-layer-shell). The tab bar, the scanner and the deck were tested on X11 in a virtual display.'],
+  ['Does it need Wayland?', 'No. It works wherever kitty does on Linux. The sidebar, the card and the agent scanner are tested on X11 in a virtual display and used daily on Wayland.'],
 ] as const;
 
 export function Faq() {
