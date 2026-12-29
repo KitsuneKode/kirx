@@ -99,15 +99,16 @@ _TOOL_LOGOS = {
 
 # Marks that only exist as monochrome SVGs in assets/icons/ (not in assets/logos/):
 # their existing repo brand colour serves as the tile ground, with a contrast-checked ink mark.
+# Kept as literals so importing this module never fails while an older kittymux_agents is mid-upgrade.
 _REPO_GROUNDS = {
-    "amp": kittymux_agents.AGENTS["amp"].brand,
-    "antigravity": kittymux_agents.AGENTS["antigravity"].brand,
-    "auggie": kittymux_agents.AGENTS["auggie"].brand,
-    "factorydroid": kittymux_agents.AGENTS["droid"].brand,
-    "goose": kittymux_agents.AGENTS["goose"].brand,
-    "junie": kittymux_agents.AGENTS["junie"].brand,
-    "kilo": kittymux_agents.AGENTS["kilo"].brand,
-    "t3code": kittymux_agents.TOOL_TINTS["t3code"],
+    "amp": 0xF5C2E7,
+    "antigravity": 0x3186FF,
+    "auggie": 0x4FD1C5,
+    "factorydroid": 0xEE6018,
+    "goose": 0xE0A458,
+    "junie": 0xFE315D,
+    "kilo": 0xF0E442,
+    "t3code": 0x3B2A8C,
 }
 
 _ALIASES = {
@@ -142,24 +143,23 @@ def manifest() -> dict:
         return {}
 
 
-@functools.lru_cache(maxsize=1)
-def _specs() -> dict[str, LogoSpec]:
-    out: dict[str, LogoSpec] = {}
-    for key, entry in manifest().items():
-        ground = _hex(entry.get("ground"))
-        if ground is None:
-            continue
-        mark = _hex(entry.get("mark"))
-        dark_ground = ((ground >> 16) & 255) < 140 and ground != 0xFFFFFF
-        files = entry.get("files") or {}
-        fname = files.get("dark" if dark_ground else "light") or files.get("light") or ""
-        svg = os.path.join(LOGOS_DIR, fname) if fname else ""
-        if not svg or not os.path.isfile(svg):
-            continue
-        scale = float(entry.get("scale") or 0.68)
-        full_bleed = bool(entry.get("full_bleed"))
-        out[key] = LogoSpec(key, svg, ground, mark, 1.0 if full_bleed else scale, full_bleed)
-    return out
+def _spec_for_key(key: str) -> LogoSpec | None:
+    entry = manifest().get(key)
+    if not isinstance(entry, dict):
+        return None
+    ground = _hex(entry.get("ground"))
+    if ground is None:
+        return None
+    mark = _hex(entry.get("mark"))
+    dark_ground = ((ground >> 16) & 255) < 140 and ground != 0xFFFFFF
+    files = entry.get("files") or {}
+    fname = files.get("dark" if dark_ground else "light") or files.get("light") or ""
+    svg = os.path.join(LOGOS_DIR, fname) if fname else ""
+    if not svg or not os.path.isfile(svg):
+        return None
+    scale = float(entry.get("scale") or 0.68)
+    full_bleed = bool(entry.get("full_bleed"))
+    return LogoSpec(key, svg, ground, mark, 1.0 if full_bleed else scale, full_bleed)
 
 
 def ground_for(spec: LogoSpec, dark: bool) -> int:
@@ -205,15 +205,16 @@ def logo_for_cmdlines(cmdlines) -> str:
     return key_for_tool(tool) if tool else ""
 
 
+@functools.lru_cache(maxsize=128)
 def spec_for(name: str) -> LogoSpec:
     """Tile specification for a logo key, agent name, or brand basename; unknown names return SHELL_SPEC."""
     raw = str(name or "").strip().lower()
     if not raw or raw == "shell":
         return SHELL_SPEC
     key = _ALIASES.get(raw, raw)
-    specs = _specs()
-    if key in specs:
-        return specs[key]
+    spec = _spec_for_key(key)
+    if spec is not None:
+        return spec
     if key in _REPO_GROUNDS:
         svg = os.path.join(ICONS_DIR, f"{key}.svg")
         if os.path.isfile(svg):

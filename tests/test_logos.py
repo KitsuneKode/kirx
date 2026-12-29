@@ -76,6 +76,23 @@ class LogoAssetsTest(unittest.TestCase):
         for key in ("claude", "codex", "docker", "neovim", "python"):
             self.assertFalse(L.spec_for(key).full_bleed, key)
 
+    def test_import_survives_older_kittymux_agents_module(self):
+        """Mid-upgrade reload imports kittymux_logos before kittymux_agents is refreshed."""
+        import importlib
+        import types
+        from unittest import mock
+
+        old_agents = types.ModuleType("kittymux_agents")
+        old_agents.AGENTS = {"claude": ("claude", 0xD97757)}
+        old_agents.brand_of = lambda name: name
+        with mock.patch.dict(sys.modules, {"kittymux_agents": old_agents}):
+            sys.modules.pop("kittymux_logos", None)
+            mod = importlib.import_module("kittymux_logos")
+            self.assertEqual(mod.spec_for("amp").key, "amp")
+            self.assertEqual(mod.spec_for("claude").key, "claude")
+        sys.modules.pop("kittymux_logos", None)
+        importlib.import_module("kittymux_logos")
+
 
 if __name__ == "__main__":
     unittest.main()
