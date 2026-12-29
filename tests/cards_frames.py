@@ -23,5 +23,8 @@ with (root / "resize.frames").open("rb") as f:
         rows.append((width, x, line))
 print("resize swaps (width, text, border)", rows)
 assert len({x for _, x, _ in rows if x > 0}) >= 2, "resize not observed"
-print("disagreeing frames", sum(x - l != 10 for _, x, l in rows), "of", len(rows))
 (root / "resize.txt").write_text(repr(rows))
+# Text and border travel in the same frame: never one ahead of the other, and never a frame without the text.
+wrong = [row for row in rows if row[1] < 0 or row[1] - row[2] != 10]
+print("disagreeing frames", len(wrong), "of", len(rows))
+assert not wrong, wrong
