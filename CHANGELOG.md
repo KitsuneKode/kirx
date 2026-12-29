@@ -6,6 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ### Coding agents
 
+- Open a tab or split, read its redacted screen, send text to a plain program, wait for agent state or program exit, and close your own panes. MCP can also wait for exit.
+
 - Claude and Codex hooks now tell a new session where it is in kirX.
 
 - Run `kirx skill setup` to install a pointer to the current guide. Preview changes with `--dry-run` and check profiles with `kirx skill status`.

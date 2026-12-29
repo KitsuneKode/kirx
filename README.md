@@ -313,6 +313,10 @@ Every state change and every notification decision — sent, or the reason it wa
 `--last N` sets how many, `--all` covers every running kitty, `--json` is for scripts. The log is a bounded in-memory ring (300 events) plus a private (0600) file per kitty that rotates at 192 KB; it holds
 reason codes and window ids, never screen text.
 
+## Work with coding agents
+
+Run `kirx skill show` for a review handoff, tests beside you and a dev server. From a kirX pane, `kirx open --split --json -- python3 -m unittest` keeps focus where it is. Save the returned ID for `kirx wait ID --exit`, `kirx read ID` and `kirx close ID`. Use `kirx send ID TEXT` only with plain programs.
+
 ## Agent status hooks (optional)
 
 Hooks add what the screen cannot say — the exact message an agent is waiting on and instant

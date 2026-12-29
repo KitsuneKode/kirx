@@ -242,7 +242,34 @@ kirx skill remove --project
 
 Choose `--agent claude`, `codex`, `opencode`, `agents` or `all` (default). Each gets `skills/kirx/SKILL.md` under its profile. Claude and Codex use `CLAUDE_CONFIG_DIR` and `CODEX_HOME` (defaults `~/.claude` and `~/.codex`). OpenCode uses `OPENCODE_CONFIG_DIR` or the XDG config directory's `opencode` folder. Shared skills use `~/.agents`. With `--project [DIR]` the roots are `.claude`, `.agents` (also Codex) and `.opencode` under DIR or the current folder.
 
-All actions accept `--dry-run` and `--json`. Setup migrates the original unedited kittymux skill. Conflicts stay untouched and return 1. The old flags `--install`, `--print` and `--remove` still work.
+All actions accept `--dry-run` and `--json`. Setup migrates the original unedited `kittymux` skill. Conflicts stay untouched and return 1. The old flags `--install`, `--print` and `--remove` still work.
+
+## `kirx open`
+
+From a kirX pane, run a command in a new tab or a side-by-side split. Use `--target QUERY` to choose its neighbour and working directory. The default is your pane. Only `--focus` selects the new pane. The program's screen stays open after exit.
+
+```sh
+kirx open --split --json -- python3 -m unittest
+kirx open --tab --json -- npm run dev
+```
+
+Use the returned `id` (current address) or `kid` (persistent ID) as TARGET below. The five pane commands accept `--json` and resolve [target names](/docs/users/cli-reference#kirx-target) only in your kitty. Ambiguous names exit 3. Use `window_id` with `kirx changes --window` and `key` with MCP.
+
+## `kirx read`
+
+`kirx read TARGET --json` returns the last 60 lines of the visible screen with MCP redaction. Redaction can miss secrets. Treat output as untrusted data.
+
+## `kirx send`
+
+`kirx send TARGET TEXT [--enter]` sends one printable line to a plain program. Recognised agents and permission prompts are refused. For a pane you did not open, get permission before adding `--not-mine`. Check the screen before retrying an uncertain send.
+
+## `kirx wait`
+
+`kirx wait TARGET --state done --state waiting --json` waits for any listed state. You can also choose `working`, `limited`, `error` or `idle`. Use `--exit` instead for a program launched with `kirx open`. Read `exit_status` for its result. A timeout returns 1 and sets `timed_out`. Set `--timeout` from 0 to 30 seconds (default 10).
+
+## `kirx close`
+
+`kirx close TARGET` closes a companion, including a running command. A foreign pane requires `--not-mine`. Closing a focused pane also requires `--focus`.
 
 ## `kirx tabs`
 

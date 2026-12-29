@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Keep a finished command visible without dropping into an interactive shell."""
+import base64
+import os
+import signal
+import subprocess
+import sys
+
+if __name__ == "__main__":
+    if os.getenv("KITTY_PID") != sys.argv[1].split(":")[1]:
+        sys.exit("kirX command belongs to a previous kitty session")
+    try:
+        proc = subprocess.Popen(sys.argv[2:])
+    except OSError as exc:
+        print("kirX:", exc.strerror, file=sys.stderr)
+        code = 127 if isinstance(exc, FileNotFoundError) else 126
+    else:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        code = proc.wait()
+        if code < 0:
+            code = 128 - code
+    value = base64.b64encode(str(code).encode()).decode()
+    print(f"\033]1337;SetUserVar=kirx_exit={value}\007", end="", flush=True)
+    signal.pause()
