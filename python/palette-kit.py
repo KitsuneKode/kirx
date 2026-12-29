@@ -107,7 +107,10 @@ def _json(text: str, kind):
 def read_tabs() -> tuple:
     data = _json(_rc("ls"), list)
     panes = kittymux_agents.load_panes(os.path.join(_STATE_DIR, f"panes-{os.getppid()}.json"))
-    return P.tabs_from_ls(data, panes, _origin(), time.monotonic(), _STALE_AFTER), P.sessions_from_ls(data, _origin()), kittymux_float.floats_from_ls(data)
+    import kittymux_rexclient as RC
+    ctx = RC.current_pane_rex_context(data, _origin())
+    attached = bool(ctx["session_id"] and ctx["block_id"])
+    return P.tabs_from_ls(data, panes, _origin(), time.monotonic(), _STALE_AFTER), P.sessions_from_ls(data, _origin()), kittymux_float.floats_from_ls(data), attached
 
 
 def read_rows() -> list:
@@ -164,7 +167,18 @@ def read_forwards() -> tuple:
         return [], str(err)
 
 
-READ = {"themes": read_themes, "keys": read_keys, "goto": read_goto, "forwards": read_forwards}
+def read_running() -> list:
+    import kittymux_rexclient as RC
+    try:
+        data = _json(_rc("ls"), list)
+        if data:
+            return P.running_items(RC.running(RC.running_server(data, str(_origin())), data))
+    except (OSError, ValueError, KeyError, RC.RA.ProtocolError):
+        pass
+    return [P._item("Still running", "Could not read the server. Check kirx rex status.")]
+
+
+READ = {"running": read_running, "themes": read_themes, "keys": read_keys, "goto": read_goto, "forwards": read_forwards}
 
 
 def read_tab(ident: str) -> dict:
@@ -332,8 +346,8 @@ class Palette(Handler):
     def _list(self) -> list:
         page, got = self.page, self.data.get(self.page)
         if page == "palette":
-            tabs, sessions, floats = self.data.get("tabs") or ([], None, [])
-            return P.build(tabs, self.data.get("rows") or [], sessions, self.rex_feed.hosts() if self.rex_feed else (), floats=floats)
+            tabs, sessions, floats, attached = self.data.get("tabs") or ([], None, [], False)
+            return P.build(tabs, self.data.get("rows") or [], sessions, self.rex_feed.hosts() if self.rex_feed else (), floats=floats, attached=attached)
         if page == "request":
             return PG.request(self.arg, *self._request_room())
         if page == "settings":
@@ -662,6 +676,19 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
     if not action:
         return
     origin = M.origin_window_id(args, target_window_id)
+    if action.get("op") == "rex-end":
+        import kittymux_rexclient as RC
+        window = boss.window_id_map.get(origin)
+        keys = (RC.VAR_SESSION, RC.VAR_BLOCK, RC.VAR_SERVER)
+        target = tuple(window.user_vars.get(k) for k in keys) if window else ()
+        if target and all(target[:2]):
+            def end(ok, *_):
+                if ok and boss.window_id_map.get(origin) is window and tuple(window.user_vars.get(k) for k in keys) == target:
+                    boss.run_background_process([str(_ROOT / "bin" / "kittymux"), "rex", "close"],
+                                                env={"KITTY_WINDOW_ID": str(origin)})
+            boss.confirm("End shell everywhere? This stops the program for every viewer.", end,
+                         window=window, title="End shell", confirm_on_accept=False)
+        return
     if action.get("op") == "tab":                            # a right-click's action: done here, in kitty, on that very tab
         import kittymux_tabactions
         kittymux_tabactions.run(boss, str(action.get("do")), int(action.get("tab") or 0), target_window_id=origin)

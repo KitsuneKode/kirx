@@ -94,7 +94,7 @@ kirx sessions prepare
 kirx sessions rewrite FILE | --recent
 ```
 
-Restored agent windows ask before resuming. `KITTYMUX_RESUME=auto` skips the question.
+`sessions list` describes agent resume plans. `sessions restore last` opens the newest session file. `sessions recover` writes a layout for you to review and open. Rewritten agent windows ask by default. `KITTYMUX_RESUME=auto` skips the question.
 
 ## `kirx spawn`
 
@@ -102,7 +102,7 @@ Starts agents straight into a new tab or split of the focused kitty, in the curr
 
 ```sh
 kirx spawn claude
-kirx spawn claude,codex,devin [--tab|--hsplit|--vsplit] [--cwd DIR]
+kirx spawn claude,codex,devin [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]
 kirx spawn c x d u o a g
 ```
 
@@ -116,11 +116,27 @@ kirx rex open work --split
 kirx rex open work --tab -S unix:///path/to/rex.sock
 ```
 
-Use a session name or ID to attach to its focused terminal, or pass a terminal block name or ID. If a name is ambiguous, use the full ID. `open` defaults to a new tab and uses the Kitty instance you ran it from. `--split` opens a pane in your current tab and works with Kitty's splits layout.
+`attach` temporarily uses the current terminal. `open` creates a tagged Rex pane with session-aware actions. Run workspace commands from the viewing kitty, since the shell on Rex may have no access to its socket. Use a session name or ID to attach to its focused terminal, or pass a terminal block name or ID. If a name is ambiguous, use the full ID. `open` defaults to a new tab and uses the Kitty instance you ran it from. `--split` opens a pane in your current tab and works with Kitty's splits layout.
 
-By default the client uses `REX_SERVER` or the local Rex socket at `$XDG_RUNTIME_DIR/rex`. Use `-S` to select a Unix socket or a TCP `host:port`. TCP carries terminal input and output over plain HTTP WebSockets. Use it on a trusted connection, such as a loopback port forwarded over SSH. Start or configure the server separately.
+By default the client uses `REX_SERVER` or `$XDG_RUNTIME_DIR/rex/server.sock` (or the older `$XDG_RUNTIME_DIR/rex` socket). Use `-S` to select a Unix socket or a TCP `host:port`. TCP carries terminal input and output over plain HTTP WebSockets. Use it on a trusted connection, such as a loopback port forwarded over SSH. Start or configure the server separately.
 
-Press Ctrl+backslash twice to detach. Closing the Kitty pane also leaves the block running on the Rex server. After a connection drop, the client tries to resume the same stream while Rex retains it, then opens a fresh stream if needed. If the terminal program exits, press any key to close the attachment.
+Press Ctrl+backslash twice to detach. The pane and tab close keys leave running programs on Rex. If kirX can verify a local Rex shell is at its prompt with no jobs, it closes that shell with undo. Without prompt integration or when the server cannot answer, only the view closes. Use **End shell** in the palette and confirm to stop the program everywhere, or run `kirx rex close` from the viewing kitty. After a connection drop, the client tries to resume the same stream while Rex retains it, then opens a fresh stream if needed. If the terminal program exits, press any key to close the attachment.
+
+## `kirx phone`
+
+Use your Rex-backed tabs from the Rex app on an iPhone or iPad. The app needs iOS 26.
+
+```sh
+kirx phone               # show a QR code to pair a phone
+kirx phone list          # list the paired devices
+kirx phone remove ID     # unpair one
+```
+
+Scan the code with the Camera app. Both screens then show the same six digits. Accept the phone only if they match, because a paired phone can type in these terminals. The code works for five minutes and needs no Tailscale account. The computer has to be awake and online.
+
+The phone sees tabs that run on the Rex server, not ordinary kitty tabs. Open one with `kirx rex workspace --new`, or make every new tab one with `kirx rex mode on`.
+
+A terminal has the size of the device that used it last. After you use one on the phone, type in its kitty pane to give it the pane's size again.
 
 ## `kirx pick`
 
@@ -357,19 +373,24 @@ kirx goto --rex TARGET [-S SERVER] [PATH]    # list directories on a remote Rex 
 
 ## Persistent workspaces and server commands
 
-Use kirX as a Linux GUI client for a local `rex-server` (personal server persistence — shells and agents keep running when you quit Kitty, and reattach when you reopen it). Read-only inspection always uses `REX_AUTOSTART=0`; starting or installing the local server is always your explicit action.
+Shells and agents can outlive kitty while their Rex server stays running. To reattach automatically, enable `kirx settings on rex-autoreattach`. Startup skips a kitty that already has a Rex pane and tries at most three launches. `kirx rex mode on` separately opts into persistent new tabs and agent launches.
+
+Read the server state in `kirx rex status`. Its exit code reports whether Rex is installed. A socket file alone cannot confirm a working server. Connecting to a systemd activation socket may start its service even with Rex autostart disabled. With `-S`, the socket field changes but the session count and summary still use local discovery. Discovery uses `KITTYMUX_REX_ENDPOINT` and clears `REX_SERVER`.
+
+**New session** in the palette starts a local kitty session. With a local Rex server available, an unmatched name can offer a separate Rex creation row. When no Rex pane or explicit target selects a session, `rex run`, `rex new-tab` and `rex rename` can use the first server session. Use `--session ID` to choose one.
 
 ```sh
 kirx rex status [--json]                                  # inspect local rex binary, socket, service, and sessions
 kirx rex setup [--start] [--install-service] [--linger] [--skills]
-kirx rex mode [on|off|toggle|status]                      # toggle persistent mode (new tabs, splits, and spawned agents run on rex-server)
-kirx rex restore [--all] [-S SERVER] [--json]             # reattach the first live local rex-server workspace (--all for all; idempotent)
+kirx rex mode [on|off|toggle|status]                      # toggle persistent mode (new tabs and spawned agents use Rex, splits follow the pane)
+kirx rex running [--json] [-S SERVER]                     # list Rex terminals without a view in this kitty
+kirx rex restore [--all] [-S SERVER] [--json]             # restore the last workspace and focus the last pane, or restore all
 kirx rex workspace [SESSION] [--new] [--label NAME]       # open or reattach a full Rex session's tabs and splits
 kirx rex run [--tab|--vsplit|--hsplit] [--label NAME] [--cwd DIR] [--session ID] [-S SERVER] -- CMD [ARGS...]  # run a command or agent inside a persistent Rex block
 kirx rex new-tab [--label NAME]                           # create a persistent tab in the current Rex session (inherits live Rex pwd)
 kirx rex split [--dir horizontal|vertical]                # create a persistent split beside the current Rex pane (inherits live Rex pwd)
 kirx rex detach                                           # close only this Kitty view while keeping the Rex block running on rex-server
-kirx rex close [--no-undo]                                # close the current Rex block (undoable for 60s by default)
+kirx rex close [--no-undo]                                # end the block everywhere (undo available briefly by default)
 kirx rex undo-close                                       # reopen the last closed Rex block (same process/history)
 kirx rex rename LABEL [--rename-session]                  # rename the current Rex window (or session)
 kirx rex zoom                                             # toggle Rex zoom + Kitty stack layout
@@ -379,6 +400,12 @@ kirx rex attach TARGET                                    # attach the current t
 kirx rex forward [ls [--json] | new SPEC]                 # list, close, or start Rex port forwards
 kirx rex drop TARGET FILE [FILE…]                         # upload local files into a Rex terminal
 ```
+
+Search **Still running** in the palette. Press Enter to open the selected pane. Like `kirx rex running`, the list excludes every pane shown in this kitty, even in another tab. Another device may still have a view. Terminals without an assigned Rex window can open here too, but only a complete session, window and pane can become the restore target. Rows show the session, folder, foreground program, state and program age, with requests and errors first. In the card, search by folder even when its name is shortened. Age is unknown when a local start time cannot be verified. JSON uses seconds or `null` in `elapsed_seconds`.
+
+Restore remembers only session, window and pane IDs in a private file for each server. Use the same `-S SERVER` for a custom endpoint. Without a bookmark, restore opens a sole session or directs you to the palette. A missing saved pane never selects a different session.
+
+From a Rex pane, new tabs and splits use the folder reported by the shell. Without a folder report, kirX asks Rex for the process folder. If Rex rejects the request or cannot identify the folder, the launch fails.
 
 ## `kirx answer`
 

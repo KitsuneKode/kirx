@@ -20,10 +20,18 @@ for _ in $(seq 60); do [ ! -S "$RUN/sock" ] || break; sleep .2; done
 sleep 1
 WORKFLOW() { env -u KITTY_PID -u KITTY_LISTEN_ON KITTYMUX_TARGET="unix:$RUN/sock" KITTYMUX_STATE="$RUN/state" KITTYMUX_SOCKET_DIRS="$RUN" KITTY_WINDOW_ID=1 "$ROOT/bin/kittymux" workflow "$@"; }
 WORKFLOW scratch --cwd "$RUN/home" -- sh
+OLD=$(RC ls | python3 -c 'import json,sys;print(next(t["id"] for t in json.load(sys.stdin)[0]["tabs"] if t["title"]=="!scratch"))')
 WORKFLOW newtab
 WORKFLOW newtab --next
 WORKFLOW scratch --cwd "$RUN/home" -- sh
-RC ls > "$RUN/result.json"
+# close-tab acknowledges the request. Wait only for the original tab to leave.
+deadline=$((SECONDS + 8))
+while :; do
+    RC ls > "$RUN/result.json"
+    if python3 -c 'import json,sys; sys.exit(any(t["id"]==int(sys.argv[1]) for t in json.load(sys.stdin)[0]["tabs"]))' "$OLD" < "$RUN/result.json"; then break; fi
+    if (( SECONDS >= deadline )); then echo 'FAIL: old scratch tab did not close'; exit 1; fi
+    sleep .1
+done
 python3 - "$RUN/result.json" <<'PY'
 import json,sys
 hosts=json.load(open(sys.argv[1]));tabs=hosts[0]['tabs']

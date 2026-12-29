@@ -4,7 +4,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+### Pane cards (experimental)
+
 - Added experimental pane cards for the full left pixel sidebar on kitty 0.51.1. Build with `./install.sh --cards`, enable with `kirx settings on cards` and reload. Off by default. The header symbols have no click actions yet. Headers use agent task titles where available and number repeated names. Pane outlines follow the live theme.
+
+### Rex sessions
+
+- Opening a workspace leaves the undo connection alone. Still running also opens terminals without a window.
+- Search **Still running** in the palette by name, program or folder and press Enter to reopen a Rex pane. `kirx rex running --json` gives scripts the same list.
+- Restore returns to the last Rex session, window and pane. If it fails to open, restore keeps the saved pane for the next attempt. If that pane is gone, choose from the palette.
+- Split keys follow the pane, including leader splits. A failed Rex launch no longer starts a second copy locally.
+- New Rex tabs and splits ask the server for the current folder after attaching, including when the shell sends no folder reports.
+- Pane and tab close keys leave Rex jobs running. An idle shell closes with undo when kirX can verify its prompt and jobs. **End shell** in the palette asks before stopping a program everywhere.
+
+### Your terminals on a phone
+
+- **`kirx phone`** pairs an iPhone or iPad running the Rex app with this computer, with a QR code and no Tailscale account. `kirx phone list` and `kirx phone remove ID` manage the paired ones. The phone sees tabs that run on the Rex server.
+- **A terminal used on the phone gets its size back.** Once another device had taken a Rex terminal, its kitty pane stayed at that device's size. Typing or clicking in the pane now takes it back; a pane nobody uses leaves the other device alone. A key is not lost when that request fails, and a terminal's own answer that arrives in pieces does not count as typing.
 
 ### One calm look
 
