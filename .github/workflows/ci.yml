@@ -110,6 +110,8 @@ jobs:
         run: bash tests/smoke_socket.sh
       - name: spawn / pick / reopen / mute in a real kitty
         run: bash tests/smoke_spawn.sh
+      - name: Agent pane recipes
+        run: bash tests/smoke_agent_panes.sh
       - name: Rex terminal attachment and Level 3 local workspace persistence (when Rex is available)
         run: |
           bash tests/smoke_rexattach.sh
