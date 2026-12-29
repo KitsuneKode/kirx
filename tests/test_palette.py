@@ -406,7 +406,7 @@ class RexPaletteTests(unittest.TestCase):
         self.assertEqual(P.filter_items(items, "long-project-path"), items)
         for cols in (46, 60):
             view = P.view(items, "", 0, 0, cols, 3, kit())
-            line = U.plain(view.lines[view.hits[0][0]])
+            line = _plain(view.lines[view.hits[0][0]])
             for label in ("calm-otter", "python3.14", "waiting", "32m"):
                 self.assertIn(label, line)
         self.assertIn("project", line)
