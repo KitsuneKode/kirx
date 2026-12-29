@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/mascot-256.png" alt="the kirX mascot: a kitten whose face is split into two colours, like two panes" width="140">
+  <img src="assets/brand/mascot-256.png" alt="the kirX mark: a split cat face on a rounded damson tile" width="140">
 </p>
 
 # kirX
@@ -542,11 +542,9 @@ kirX is free and MIT-licensed. If it helps, a [star](https://github.com/KitsuneK
 
 ## Brand
 
-The mascot is a kitten whose face is split in two colours — two panes. It is also a one-colour glyph in the icon font (traced by `tools/trace-mascot.py`) that the bar header draws next to its title — once that kitty has been restarted after an upgrade, because kitty loads fonts only at start (until then the header simply omits it, never a box). It is original artwork, MIT-licensed with the
-rest of the repo (`assets/brand/`; sizes and the 1280×640 social card are built by `tools/build-brand.py`, the notification
-badge by `tools/build-notify-icons.py`; how it was made is in [docs/brand/](docs/brand/mascot-prompts.md)).
+The kirX mark is a split cat face on a damson tile (`assets/brand/`; vector sources and colours in `assets/brand/colours.json`, sizes and the 1280×640 social card built by `tools/build-brand.py`, notification icons by `tools/build-notify-icons.py`). The icon font's existing glyph (U+E0F9) stays unchanged for running kitties. Original artwork, MIT-licensed with the rest of the repo.
 The logos of Claude, Codex, Devin, Droid, Antigravity, Gemini and the other agents are **trademarks of their owners**, shown only
-to identify those tools.
+to identify those tools (`assets/logos/sources.json` lists their sources and brand guideline links).
 
 
 ### Agents and usage from anywhere

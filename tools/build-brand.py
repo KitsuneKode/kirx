@@ -31,22 +31,36 @@ def _font(style: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 
+def _rgb(hex_str: str) -> tuple[int, int, int]:
+    h = hex_str.lstrip("#")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _brand_colours() -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    col_file = ROOT / "assets" / "brand" / "colours.json"
+    if col_file.is_file():
+        import json
+        with col_file.open(encoding="utf-8") as f:
+            cols = json.load(f)
+        return _rgb(cols["damson"]), _rgb(cols["paper"])
+    return (0x50, 0x1F, 0x48), (0xFF, 0xF6, 0xFA)
+
+
 def social_preview(img: Image.Image, out: Path) -> None:
-    """1280x640: the mascot on its own background (it grows out of the lower-left corner), the name and one line."""
+    """1280x640: the kirX mark on its damson field, the name and one line."""
     w, h = 1280, 640
-    rgb = img.convert("RGB")
-    bg = rgb.getpixel((rgb.width - 4, 4))                       # the background is solid; a top corner is pure background
+    bg, ink = _brand_colours()
     card = Image.new("RGB", (w, h), bg)
-    card.paste(rgb.resize((h, h), Image.LANCZOS), (0, 0))
+    mark = img.convert("RGBA").resize((420, 420), Image.LANCZOS)
+    card.paste(mark, (110, (h - 420) // 2), mark)
     d = ImageDraw.Draw(card)
-    ink = rgb.getpixel((int(rgb.width * 0.12), int(rgb.height * 0.45)))     # the cream half of the face
-    d.text((700, 190), "kittymux", font=_font("ExtraBold", 112), fill=ink)
-    d.text((704, 330), "agent-aware workspace for kitty", font=_font("Regular", 27), fill=tuple(int(c * 0.82 + b * 0.18) for c, b in zip(ink, bg)))
+    d.text((620, 185), "kirX", font=_font("ExtraBold", 112), fill=ink)
+    d.text((624, 325), "agent-aware workspace for kitty", font=_font("Regular", 27), fill=tuple(int(c * 0.82 + b * 0.18) for c, b in zip(ink, bg)))
     notify = sorted((ROOT / "assets" / "notify").glob("*.png"))
     keep = [p for p in notify if p.stem in ("claude", "codex", "devin", "droid", "antigravity", "gemini", "cursor", "opencode")]
     for i, p in enumerate(keep[:8]):
         icon = Image.open(p).convert("RGBA").resize((64, 64), Image.LANCZOS)
-        card.paste(icon, (704 + i * 68, 430), icon)
+        card.paste(icon, (624 + i * 68, 425), icon)
     card.save(out, optimize=True)
 
 
