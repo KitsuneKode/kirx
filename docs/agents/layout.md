@@ -6,10 +6,9 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 
 ## The look
 
+The target and the rules of the look are in [docs/design/PARITY.md](../design/PARITY.md); this page says what is built. Two surfaces are drawn, each with a text twin that shows the same rows.
+
 - `python/kittymux_cards.py` fits text cells to card bounds, plans drag and button rectangles, and paints header strips below the sidebar rows. `native/cards-encode/` packs Cairo BGRA as an indexed PNG over a bounded C ABI. `assets/shaders/kittymux-cards.slang` reads geometry in the first row, an optional 8 px tile lookup 16 px from the bottom and the strips in the same shader group as the sidebar. The cards shader runs first. Within this group only, negative alpha asks the second shader to draw the ordinary sidebar or fallback frame. The second shader restores alpha before output. The tab manager owns its layout override and pxbar keeps per-window signatures and hit maps across reloads. Clear the picture before changing shader programs.
-
-The rules of the look are in [docs/design/REX-CLOSE.md](../design/REX-CLOSE.md). Two surfaces are drawn, each with a text twin that shows the same rows.
-
 - `python/kittymux_paint.py` (pure; cairo, pango, rsvg): text, marks and shapes at any scale. Both pictures use it.
 - `python/kittymux_groups.py` (pure): the sidebar's rows. `group` puts them under their project in kitty's order and folds big settled groups, `by_activity` lists them by what needs you, `step` is the order `ctrl+tab` walks, `needs_you` counts (a muted row never does).
 - `python/kittymux_barpx.py` (pure): draws those rows; the sizes at its top are THE sizes. Returns the PNG and its hit bands. Column 0 of the picture is a row map for the shader (one marker colour per tab row, alternating) and ends in a run of 8 × scale px from which the shader reads the scale. The rail is drawn below `RAIL_MAX`; kitty makes a custom left bar title + 8 cells wide at the least, so the rail cannot be narrower than about 80 px.

@@ -18,7 +18,7 @@ Python files run under kitty's bundled interpreter, so `kitty.*` and `kittens.*`
 
 ## One look for every surface
 
-The look is one system with written rules: `docs/design/REX-CLOSE.md`. Two surfaces are pictures, drawn with cairo and Pango by pure modules: the sidebar (`kittymux_barpx`, shown as kitty's window background image) and the card (`kittymux_cardpx`, shown with the graphics protocol). They share their painter (`kittymux_paint`), their sizes and their marks. Each has a twin in text cells that shows the same rows and is used when cairo is missing or `pxbar` is off. Every colour is a token of the live theme with a checked contrast. A picture is made again only when what it shows changed, and nothing on it moves.
+The look is one system with one written page, `docs/design/PARITY.md`: the target, what is built today and the sizes. Two surfaces are pictures, drawn with cairo and Pango by pure modules: the sidebar (`kittymux_barpx`, shown as kitty's window background image) and the card (`kittymux_cardpx`, shown with the graphics protocol). They share their painter (`kittymux_paint`), their sizes and their marks. Each has a twin in text cells that shows the same rows and is used when cairo is missing or `pxbar` is off. Every colour is a token of the live theme with a checked contrast. A picture is made again only when what it shows changed, and nothing on it moves.
 
 The card's pages are data: `kittymux_pages`, `kittymux_palette` and `kittymux_activity` return items, `palette-kit.py` draws them and handles keys and the mouse. It only chooses. `kirx act` checks the choice again and does it after the card has closed.
 
