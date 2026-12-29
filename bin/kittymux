@@ -2106,8 +2106,8 @@ def spawn(argv: list[str]) -> int:
         if use_rex and _spawn_in_rex(sock, agent, exe, where, cwd, source):
             print(f"{OK} {agent} → persistent Rex {'tab' if where == 'tab' else 'split'}")
             continue
-        if force_rex:
-            print(f"{BAD} kirx spawn: local rex-server unavailable for --rex ({agent})", file=sys.stderr)
+        if use_rex:
+            kittymux_rexclient.launch_failed(sock, source or "")
             failed += 1
             continue
         relay = os.path.join(HOME_DIR, "bin", "mux-pty") if kittymux_switches.enabled("relay", sdir) else None
@@ -3994,8 +3994,8 @@ def tabs_cmd(argv: list[str]) -> int:
     return 0
 
 
-def _rex_pane_ctx(sock: str) -> dict[str, str]:
-    pane = os.environ.get("KITTY_WINDOW_ID", "")
+def _rex_pane_ctx(sock: str, pane: str = "") -> dict[str, str]:
+    pane = pane or os.environ.get("KITTY_WINDOW_ID", "")
     if not sock or not pane.isascii() or not pane.isdecimal():
         return {"session_id": "", "window_id": "", "block_id": "", "server": ""}
     rc, raw = _run(["kitty", "@", "--to", sock, "ls"], 4)
@@ -4276,7 +4276,15 @@ def rex_cmd(argv: list[str]) -> int:
 
     if sub in ("new-tab", "split", "close", "undo-close", "rename", "zoom", "sync-theme"):
         sock = _own_kitty_socket()
-        ctx = _rex_pane_ctx(sock) if sock else {"session_id": "", "window_id": "", "block_id": "", "server": ""}
+        origin = ""
+        if sub == "split" and argv[1:2] == ["--from-pane"]:
+            if len(argv) < 3 or not argv[2].isascii() or not argv[2].isdecimal():
+                return 2
+            origin = argv[2]
+            argv = [sub, *argv[3:]]
+        ctx = _rex_pane_ctx(sock, origin)
+        if origin and not (ctx["session_id"] and ctx["block_id"]):
+            return kittymux_rexclient.launch_failed(sock, origin)
         server = ctx["server"] or None
         sid, wid, bid = ctx["session_id"], ctx["window_id"], ctx["block_id"]
         label, direction, undoable, rename_session = "", "horizontal", True, False
@@ -4349,13 +4357,13 @@ def rex_cmd(argv: list[str]) -> int:
                     live_cwd = (kittymux_rexclient.query_block_pwd(ctrl, sid, bid) if bid else "") or os.getcwd()
                     nbid = kittymux_rexclient.create_split(ctrl, sid, bid or None, direction=direction, cwd=live_cwd, theme=theme)
                     loc = "hsplit" if direction == "vertical" else "vsplit"
-                    anchor = int(os.environ["KITTY_WINDOW_ID"]) if os.environ.get("KITTY_WINDOW_ID", "").isdecimal() else None
+                    pane = origin or os.environ.get("KITTY_WINDOW_ID", "")
+                    anchor = int(pane) if pane.isdecimal() else None
                     kid = kittymux_rexclient.launch_attached_pane(
                         sock, os.path.realpath(__file__), srv, sid, wid or "", nbid,
                         location=loc, pane_title="Rex", anchor_kitty_id=anchor)
                     if kid is None:
-                        kittymux_rexclient.best_effort_close_block(srv, sid, nbid, sock=sock)
-                        return 1
+                        return kittymux_rexclient.launch_failed(sock, origin)
                     print(kid)
                     return 0
                 if sub == "close":
@@ -4410,7 +4418,9 @@ def rex_cmd(argv: list[str]) -> int:
             finally:
                 # Non-graceful close keeps the client ID + undo history alive on rex-server for 60s (see Reconnecting spec).
                 ctrl.ws.close(graceful=not keep_alive_for_undo)
-        except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+        except (OSError, ValueError, KeyError, kittymux_rexattach.ProtocolError) as err:
+            if origin:
+                return kittymux_rexclient.launch_failed(sock, origin)
             print(f"kirx rex {sub}: {err}", file=sys.stderr)
             return 1
 

@@ -130,7 +130,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | `ctrl+alt+shift+backspace` | reopen the pane you closed last: a shell in its folder, beside the pane it was next to (an agent's conversation comes back with `ctrl+alt+shift+u`) |
 | `ctrl+alt+shift+,` / `ctrl+alt+shift+.` | back / forward through the panes you were in, across tabs, like a browser's history |
 | `ctrl+alt+shift+equal` · `ctrl+alt+shift+minus` | float this pane over the kitty window (again: back in its tab) · minimize every floating pane, or bring them back (they keep running) |
-| `ctrl+alt+enter` · `ctrl+shift+enter` | split below · split to the right |
+| `ctrl+alt+enter` · `ctrl+shift+enter` | split below · split to the right. The new pane stays local or in the same Rex session and folder, including leader splits |
 | `ctrl+alt+space` | cycle layout — splits ↔ stack |
 | `ctrl+alt+d` / `+shift` | pane → new tab / chooser · `ctrl+alt+shift+c` shows/hides pane title bars (the drag handles) |
 | `ctrl+alt+z` / `alt+shift+=` | zoom pane (fills the whole tab on both axes; press again to restore; on stack it already does) / equalize |

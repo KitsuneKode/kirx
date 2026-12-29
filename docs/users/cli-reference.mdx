@@ -378,7 +378,7 @@ Use kirX as a Linux GUI client for a local `rex-server` (personal server persist
 ```sh
 kirx rex status [--json]                                  # inspect local rex binary, socket, service, and sessions
 kirx rex setup [--start] [--install-service] [--linger] [--skills]
-kirx rex mode [on|off|toggle|status]                      # toggle persistent mode (new tabs, splits, and spawned agents run on rex-server)
+kirx rex mode [on|off|toggle|status]                      # toggle persistent mode (new tabs and spawned agents use Rex, splits follow the pane)
 kirx rex restore [--all] [-S SERVER] [--json]             # reattach the first live local rex-server workspace (--all for all; idempotent)
 kirx rex workspace [SESSION] [--new] [--label NAME]       # open or reattach a full Rex session's tabs and splits
 kirx rex run [--tab|--vsplit|--hsplit] [--label NAME] [--cwd DIR] [--session ID] [-S SERVER] -- CMD [ARGS...]  # run a command or agent inside a persistent Rex block

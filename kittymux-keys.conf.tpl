@@ -22,8 +22,10 @@ map --when-focus-on cmdline:tmux ctrl+alt+z
 # ============================================
 # ctrl+alt+enter — split below
 map ctrl+alt+enter       launch --location=hsplit --cwd=current
+map --when-focus-on var:^kittymux_rex_block$ ctrl+alt+enter launch --type=background @KITTYMUX_HOME@/bin/kittymux rex split --from-pane @active-kitty-window-id --dir vertical
 # ctrl+shift+enter — split to the right
 map ctrl+shift+enter     launch --location=vsplit --cwd=current
+map --when-focus-on var:^kittymux_rex_block$ ctrl+shift+enter launch --type=background @KITTYMUX_HOME@/bin/kittymux rex split --from-pane @active-kitty-window-id --dir horizontal
 # ctrl+alt+t — new tab beside this one
 map ctrl+alt+t           launch --type=background @KITTYMUX_HOME@/bin/mux-newtab.sh --next
 # ctrl+alt+shift+t — new tab at the end

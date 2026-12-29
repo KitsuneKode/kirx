@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -492,7 +493,7 @@ def resolve_or_create_session(ctrl: RA.RexControl, query: str | None = None, *,
         payload: dict = {"initial_windows": [{"layout": _shell_layout(cwd, command=command, theme=theme, interactive=interactive)}]}
         if label:
             payload["label"] = label
-        created = ctrl.call("session.create", payload)
+        created = ctrl.call("session.create", dict(payload, idempotency_key=str(uuid.uuid4())))
         sid = created["session_id"]
         attached = ctrl.call("session.attach", {"session_id": sid})
         return sid, attached["view"]
@@ -511,7 +512,7 @@ def resolve_or_create_session(ctrl: RA.RexControl, query: str | None = None, *,
         payload = {"initial_windows": [{"layout": _shell_layout(cwd, command=command, theme=theme, interactive=interactive)}]}
         if label:
             payload["label"] = label
-        created = ctrl.call("session.create", payload)
+        created = ctrl.call("session.create", dict(payload, idempotency_key=str(uuid.uuid4())))
         sid = created["session_id"]
     attached = ctrl.call("session.attach", {"session_id": sid})
     return sid, attached["view"]
@@ -528,7 +529,7 @@ def create_window(ctrl: RA.RexControl, session_id: str, *, label: str = "", cwd:
     }
     if label:
         payload["window_label"] = label
-    res = ctrl.call("session.new_window", payload)
+    res = ctrl.call("session.new_window", dict(payload, idempotency_key=str(uuid.uuid4())))
     wid = str(res["window_id"])
     bids = [b for b in (res.get("block_ids") or []) if isinstance(b, str)]
     if not bids:
@@ -552,7 +553,7 @@ def create_split(ctrl: RA.RexControl, session_id: str, anchor_block_id: str | No
     }
     if anchor_block_id:
         payload["anchor_id"] = anchor_block_id
-    res = ctrl.call("session.new_split", payload)
+    res = ctrl.call("session.new_split", dict(payload, idempotency_key=str(uuid.uuid4())))
     bids = [b for b in (res.get("block_ids") or []) if isinstance(b, str)]
     if not bids:
         raise RA.ProtocolError("Rex created a split without a terminal block.")
@@ -711,6 +712,15 @@ def _kitty_rc(sock: str, *args: str, timeout: float = 6.0) -> tuple[int, str]:
         return 1, ""
 
 
+def launch_failed(sock: str, pane: str) -> int:
+    """A background key has no stderr visible to the person who pressed it."""
+    message = "Could not confirm the Rex launch. Check Still running before trying again."
+    print(message, file=sys.stderr)
+    if sock and pane.isdecimal():
+        _kitty_rc(sock, "action", "--match", f"id:{pane}", f'show_error "Rex" "{message}"')
+    return 1
+
+
 def _kitty_ls(sock: str) -> list[dict]:
     rc, out = _kitty_rc(sock, "ls")
     if rc != 0 or not out:
@@ -738,7 +748,7 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
     else:
         cmd += ["--type=window", f"--location={location}", f"--bias={bias}"]
         if anchor_kitty_id is not None:
-            cmd += ["--match", f"id:{anchor_kitty_id}"]
+            cmd += ["--match", f"window_id:{anchor_kitty_id}", "--next-to", f"id:{anchor_kitty_id}"]
     cmd += [
         f"--title={pane_title}",
         "--var", f"{VAR_SESSION}={session_id}",

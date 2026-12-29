@@ -77,3 +77,30 @@ class FolderTests(unittest.TestCase):
         self.assertEqual(RC.query_block_pwd(ctrl, "session:a", "block:b"), "/demo/project")
         with self.assertRaisesRegex(RC.RA.ProtocolError, "folder"):
             RC.query_block_pwd(ctrl, "session:a", "block:b")
+
+
+class SplitTests(unittest.TestCase):
+    def test_local_split_remains_native_and_tagged_split_targets_original_pane(self):
+        for name, keys in [("keys", ("ctrl+shift+enter", "ctrl+alt+enter")), ("leader", ("backslash", "minus"))]:
+            lines = (ROOT / f"kittymux-{name}.conf.tpl").read_text().splitlines()
+            for key, location, direction in zip(keys, ("vsplit", "hsplit"), ("horizontal", "vertical")):
+                self.assertTrue(any(key in line and f"launch --location={location} --cwd=current" in line for line in lines))
+                self.assertTrue(any(key in line and "--when-focus-on var:" in line and
+                                    f"rex split --from-pane @active-kitty-window-id --dir {direction}" in line for line in lines))
+
+    def test_fresh_key_for_each_intent_and_no_retry_on_lost_reply(self):
+        ctrl = Mock()
+        ctrl.call.side_effect = [{}, {"block_ids": ["block:a"]}, {}, TimeoutError()]
+        RC.create_split(ctrl, "session:a", "block:b")
+        with self.assertRaises(TimeoutError):
+            RC.create_split(ctrl, "session:a", "block:b")
+        keys = [c.args[1]["idempotency_key"] for c in ctrl.call.call_args_list if c.args[0] == "session.new_split"]
+        self.assertEqual(len(set(keys)), 2)
+
+    def test_new_tab_never_falls_through_to_local_on_uncertain_result(self):
+        import kittymux_workflows as W
+        ctx = SimpleNamespace(window_id=7, window={"user_vars": {RC.VAR_SESSION: "session:a", RC.VAR_SERVER: "/demo/socket"}})
+        ctrl = Mock()
+        ctrl.call.side_effect = [{}, TimeoutError()]
+        with patch.object(RC, "connect_client", return_value=(ctrl, "/demo/socket")), patch.object(RC, "_kitty_rc"):
+            self.assertEqual(W._maybe_rex_newtab(ctx, "sock", "/demo"), 1)

@@ -6,6 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ### Rex sessions
 
+- Split keys follow the pane, including leader splits. A failed Rex launch no longer starts a second copy locally.
 - New Rex tabs and splits ask the server for the current folder after attaching, including when the shell sends no folder reports.
 - Pane and tab close keys leave Rex jobs running. An idle shell closes with undo when kirX can verify its prompt and jobs. **End shell** in the palette asks before stopping a program everywhere.
 

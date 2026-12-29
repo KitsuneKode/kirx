@@ -23,8 +23,10 @@ map --mode leader l neighboring_window right
 map --mode leader o nth_window -1
 # split right (cwd)
 map --mode leader backslash launch --location=vsplit --cwd=current
+map --mode leader --when-focus-on var:^kittymux_rex_block$ backslash launch --type=background @KITTYMUX_HOME@/bin/kittymux rex split --from-pane @active-kitty-window-id --dir horizontal
 # split down (cwd)
 map --mode leader minus launch --location=hsplit --cwd=current
+map --mode leader --when-focus-on var:^kittymux_rex_block$ minus launch --type=background @KITTYMUX_HOME@/bin/kittymux rex split --from-pane @active-kitty-window-id --dir vertical
 # zoom the focused pane so it fills the tab (press again to restore; on stack it already does)
 map --mode leader z launch --type=background @KITTYMUX_HOME@/bin/mux-zoom.sh
 # equalize panes
