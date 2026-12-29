@@ -8,6 +8,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 - Press **F3** to search the pane and its scrollback. Tab includes the other panes, then shows matching lines across tabs. In All, press Enter to jump to a result. Esc restores the view.
 
+### Rex sessions
+
+- Opening a workspace leaves the undo connection alone. Still running also opens terminals without a window.
+- Search **Still running** in the palette by name, program or folder and press Enter to reopen a Rex pane. `kirx rex running --json` gives scripts the same list.
+- Restore returns to the last Rex session, window and pane. If it fails to open, restore keeps the saved pane for the next attempt. If that pane is gone, choose from the palette.
+- Split keys follow the pane, including leader splits. A failed Rex launch no longer starts a second copy locally.
+- New Rex tabs and splits ask the server for the current folder after attaching, including when the shell sends no folder reports.
+- Pane and tab close keys leave Rex jobs running. An idle shell closes with undo when kirX can verify its prompt and jobs. **End shell** in the palette asks before stopping a program everywhere.
+
 ### Your terminals on a phone
 
 - **`kirx phone`** pairs an iPhone or iPad running the Rex app with this computer, with a QR code and no Tailscale account. `kirx phone list` and `kirx phone remove ID` manage the paired ones. The phone sees tabs that run on the Rex server.

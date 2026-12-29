@@ -114,6 +114,7 @@ jobs:
         run: |
           bash tests/smoke_rexattach.sh
           bash tests/smoke_rexclient.sh
+          bash tests/smoke_rexsessions.sh
       - name: what the agent changed (snapshots at run start/end, repo untouched)
         run: bash tests/smoke_changes.sh
       - name: fan-out (one prompt, several agents, a worktree each)

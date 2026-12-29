@@ -39,7 +39,7 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 - **A sidebar that knows who needs you.** Tabs under their project, each a mark and a title. One colour in the whole window: the dot of an agent that needs you, with its question under the title. Three dots mean working, a plain dot means finished, a cross means failed. Colours come from your kitty theme.
 - **Command palette (shipped)**, one for everything (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Activity, usage, settings, keys, themes and folders are pages of the same card. Type to filter, Enter does it, one Esc closes it.
 - **Quiet panes.** A soft outline around the pane you are in, a header with its name and place when a tab is split, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
-- **Sessions with names.** `kirx sessions start` or New session in the palette gives a fresh name like `quiet-harbor`. Switching parks a session with its processes alive; saving brings back the layout and each agent's conversation, asking before it resumes.
+- **Sessions with names.** `kirx sessions start` or New session in the palette gives a fresh name like `quiet-harbor`. Switching hides a session while this kitty runs. Saving records its layout and can offer to resume agent conversations.
 - **Usage and settings.** How much of each plan is used and when it resets, and every switch in one list. Real local numbers or "unavailable", never made up; live quotas are opt-in.
 - **Notifications that never steal focus.** A desktop notification when an agent you are not looking at starts waiting, an inbox of every question and finished run, and `ctrl+alt+y` to jump to whoever has waited longest.
 - **The agents you run.** Claude Code, Codex, Devin, Gemini, Cursor, OpenCode, Amp, Antigravity and Factory Droid with no setup; grok, qwen, kimi, goose and others through hooks or their window title.
@@ -65,7 +65,7 @@ Pick the one that fits. kirX is for people who want kitty's renderer and an agen
 
 Use `ctrl+alt+shift+equal` to move a pane into its own floating OS window and back. `ctrl+alt+shift+minus` minimizes or restores all floats. Placement depends on the window manager.
 
-Ordinary tabs run under kitty. Saving a session restores the layout and can resume conversations after kitty closes. For processes that stay alive, start a workspace on a running local Rex server with `kirx rex workspace --new`. Use `kirx rex detach` to close the view and `kirx rex restore` to reconnect while the server is still running. Persistent launches (`kirx rex mode on`) and startup restore (`kirx settings on rex-autoreattach`) are separate opt-ins.
+Ordinary tabs run under kitty. Saving a session restores the layout and can resume conversations after kitty closes. For processes that stay alive, start a workspace on a running local Rex server with `kirx rex workspace --new`. Use `kirx rex detach` to close the view and `kirx rex restore` to return to the last Rex pane while the server is still running. Use `kirx rex running` or search **Still running** in the palette to find Rex panes without a view in this kitty. Press Enter to open one. Persistent launches (`kirx rex mode on`) and startup restore (`kirx settings on rex-autoreattach`) are separate opt-ins.
 
 - **Linux only.** Agent detection reads `/proc`; macOS and Windows are not supported.
 
@@ -75,13 +75,13 @@ The [roadmap](https://kittymux.kitsunekode.in/docs/developer/roadmap) says what 
 
 ```
 OS window ──┬── session: quiet-harbor  (visible: the sidebar shows these tabs)
-            ├── session: amber-ridge   (parked: alive, hidden, auto-saved)
+            ├── session: amber-ridge   (parked: alive and hidden in this kitty)
             └── session: misc          (parked)
 ```
 
 - **Session** = a named group of tabs for one project.
-- Switching sessions *parks* the current one (tabs and processes stay alive) and **auto-checkpoints** it if it was saved before.
-- `ctrl+shift+space` opens **Kitty Home**, one picker for every session operation; the palette's Sessions group does the same.
+- Switching sessions hides the current one while this kitty runs. If it has a saved file, kirX tries to update it.
+- `ctrl+shift+space` opens **Kitty Home**, the picker for local kitty sessions. Use **Still running** in the palette to find Rex panes.
 
 ## Install (details)
 
@@ -109,7 +109,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 
 | Keys | Action |
 |---|---|
-| `ctrl+shift+space` | Kitty Home — all session ops |
+| `ctrl+shift+space` | Kitty Home — manage local kitty sessions |
 | `ctrl+alt+,` / `ctrl+alt+.` | prev / next session |
 | `ctrl+alt+shift+a` | last session |
 | `ctrl+alt+t` / `+shift` | new tab beside / at end |
@@ -120,7 +120,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | `ctrl+alt+\`` | flip to previously active tab (MRU) |
 | `ctrl+alt+h j k l` | pane nav (`shift+alt+arrows`) · `ctrl+alt+o` last pane |
 | `ctrl+alt+1..9` · `ctrl+alt+0` | focus pane **N** of this tab straight away (the digit `ctrl+alt+e` draws on each pane) · `ctrl+alt+0` = the last pane |
-| `ctrl+alt+shift+space` or `ctrl+alt+v` | **palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent and a few actions, on a card over your pane. `⏎` or a click does it, one `esc` (or a click beside it) closes it, Ctrl+U clears the text. With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty (`kirx palette` from a shell) |
+| `ctrl+alt+shift+space` or `ctrl+alt+v` | **palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent and a few actions, on a card over your pane. `⏎` or a click does it, one `esc` (or a click beside it) closes it, Ctrl+U clears the text. Search **Still running** for Rex panes without a view here or **End shell** to stop the current Rex program everywhere. With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty (`kirx palette` from a shell) |
 | `ctrl+alt+shift+j` | **join**: move this tab's panes into another tab as splits, keeping their shape — you pick the tab in a list (its keys are in its footer; `kirx join` from a shell) |
 | `ctrl+alt+shift+semicolon` | pane controls: `h/j/k/l` swap neighbours · `r` rotate · `s` swap split sides · `e` equalize · `a` choose a pane; Escape cancels |
 | `ctrl+alt+e` · `ctrl+alt+shift+y` | number every pane on screen, press its digit to **focus** it · to **swap** with it (tmux's display-panes) |
@@ -130,7 +130,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | `ctrl+alt+shift+backspace` | reopen the pane you closed last: a shell in its folder, beside the pane it was next to (an agent's conversation comes back with `ctrl+alt+shift+u`) |
 | `ctrl+alt+shift+,` / `ctrl+alt+shift+.` | back / forward through the panes you were in, across tabs, like a browser's history |
 | `ctrl+alt+shift+equal` · `ctrl+alt+shift+minus` | float this pane over the kitty window (again: back in its tab) · minimize every floating pane, or bring them back (they keep running) |
-| `ctrl+alt+enter` · `ctrl+shift+enter` | split below · split to the right |
+| `ctrl+alt+enter` · `ctrl+shift+enter` | split below · split to the right. The new pane stays local or in the same Rex session and folder, including leader splits |
 | `ctrl+alt+space` | cycle layout — splits ↔ stack |
 | `ctrl+alt+d` / `+shift` | pane → new tab / chooser · `ctrl+alt+shift+c` shows/hides pane title bars (the drag handles) |
 | `ctrl+alt+z` / `alt+shift+=` | zoom pane (fills the whole tab on both axes; press again to restore; on stack it already does) / equalize |
@@ -153,8 +153,8 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | `ctrl+alt+PgUp` / `PgDn` · `ctrl+alt+Home` / `End` | scroll the scrollback a page · to the oldest output / back to the live screen |
 | *kitty's own, still on* | `ctrl+shift+↑↓` or `j k` a line · `ctrl+shift+z` / `x` prompts · `ctrl+shift+h` scrollback in a pager (`/` searches) · `ctrl+shift+g` last command's output · `ctrl+shift+e` open a URL by letter · `ctrl+shift+p` then `n` pick a `file:line` · `ctrl+shift+f3` command palette (search every action) |
 | `alt+shift+hjkl` | resize pane (about 3 columns a press) |
-| `ctrl+alt+q` | close pane (confirms if a process runs) |
-| `ctrl+shift+w` · `ctrl+shift+q` / `ctrl+alt+shift+w` | close pane · close tab, as kitty does. If the agent in it is **working or needs you**, its row in the bar asks first ("Close? Press again"; a pane title bar, when shown, says "Close Claude Code? It is working · ctrl+shift+w again") and the same key within 4 s closes. No dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings off closeguard` stops asking |
+| `ctrl+alt+q` | close pane (asks about local programs, keeps Rex work running) |
+| `ctrl+shift+w` · `ctrl+shift+q` / `ctrl+alt+shift+w` | close pane · close tab. Rex work keeps running. A verified idle Rex shell closes with undo. If a local agent is **working or needs you**, its row in the bar asks first ("Close? Press again"; a pane title bar, when shown, says "Close Claude Code? It is working · ctrl+shift+w again") and the same key within 4 s closes. If the row is hidden, kitty can show a dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings off closeguard` stops asking |
 | `ctrl+alt+shift+s` | save session now |
 | `ctrl+space` then a key | **leader mode** (opt-in: `install.sh --leader`) — `?` shows the card |
 
@@ -277,11 +277,10 @@ stripped) are kept, in `scan-<pid>.json` (mode 0600, inside the 0700 state dir).
 
 ### Sessions that come back — with their conversations
 
-`ctrl+alt+shift+s` (or `kirx sessions save NAME`) saves with kitty's own `save_as_session` and then rewrites every agent window to its resume command — `claude … --resume <id>`,
-`codex resume <id>`, `grok --resume`, `droid -r`, `agy --conversation`, … — keeping the flags it was started with — and a restored agent window **asks** first (Enter resume · n new · s shell · a all; `KITTYMUX_RESUME=auto` skips the question). kirX **autosaves** too (`kirx sessions restore last` after a crash or a
-reboot). Confirmed application quit also captures the latest layout natively before teardown, then publishes it through an offline worker; cancellation leaves it alone. `kirx sessions new api --template agent` makes a ready project session (templates: plain, agent, duo, review). Nothing is guessed: each CLI's own `--help` is probed first, ambiguous
+`ctrl+alt+shift+s` (or `kirx sessions save NAME`) saves with kitty's own `save_as_session` and then rewrites eligible agent windows to resume commands — `claude … --resume <id>`,
+`codex resume <id>`, `grok --resume`, `droid -r`, `agy --conversation`, … — review the proposed arguments with `i`. By default a rewritten agent window **asks** first (Enter resume · n new · s shell · a all; `KITTYMUX_RESUME=auto` skips the question). kirX **autosaves** too. `kirx sessions restore last` opens the newest session file, including manual saves and recovery files. Confirmed application quit also captures the latest layout natively before teardown, then publishes it through an offline worker; cancellation leaves it alone. `kirx sessions new api --template agent` makes a ready project session (templates: plain, agent, duo, review). Nothing is guessed: each CLI's own `--help` is probed first, ambiguous
 cases (two windows, no exposed id) are restored as saved rather than opening one conversation twice, and `kirx sessions list` shows what would happen and why. Details, the per-agent table and how
-to add an agent: [docs/sessions.md](docs/sessions.md). Every agent session is also **journaled** as it runs (`kirx sessions history` for the numbers, `kirx sessions recover`
+to add an agent: [docs/sessions.md](docs/sessions.md). The **journal** keeps a limited record of recent agent activity (`kirx sessions history` for the numbers, `kirx sessions recover`
 after a crash).
 
 ### The inbox — questions, permissions, usage limits, finished runs

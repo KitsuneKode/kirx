@@ -200,22 +200,15 @@ def fetch_snapshot(fetch, state_dir, *, sleep, clock=None, key=''):
 
 def _maybe_rex_newtab(c: Context, sock: str, state_dir: str, *, home: bool = False) -> int | None:
     """When `rex-persist` is on or the current pane is Rex-backed and local rex-server is ready, open a persistent Rex tab."""
-    try:
-        import kittymux_rexclient as RC
-        import kittymux_switches as S
-    except Exception:
-        return None
+    import kittymux_rexclient as RC
+    import kittymux_switches as S
     uv = c.window.get("user_vars") if isinstance(c.window.get("user_vars"), dict) else {}
     cur_sid = str(uv.get(RC.VAR_SESSION) or "")
     cur_bid = str(uv.get(RC.VAR_BLOCK) or "")
     cur_srv = str(uv.get(RC.VAR_SERVER) or "") or None
     if not cur_sid and not S.enabled("rex-persist", state_dir):
         return None
-    if not cur_srv and not RC.is_local_rex_ready():
-        return None
     bin_path = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin", "kittymux")
-    if not os.path.isfile(bin_path):
-        return None
     try:
         ctrl, srv = RC.connect_client(cur_srv)
         try:
@@ -236,16 +229,17 @@ def _maybe_rex_newtab(c: Context, sock: str, state_dir: str, *, home: bool = Fal
                 else:
                     sid, view = RC.resolve_or_create_session(ctrl, create=True, cwd=cwd, theme=theme or None)
                     res = RC.open_workspace_in_kitty(sock, bin_path, srv, view)
-                    return 0 if (res["opened"] or res["reused"]) else None
+                    if res["opened"] or res["reused"]:
+                        return 0
+                    return RC.launch_failed(sock, str(c.window_id))
         finally:
             ctrl.ws.close(graceful=True)
         kid = RC.launch_attached_pane(sock, bin_path, srv, sid, nwid, nbid, location="tab", tab_title="Rex", pane_title="Rex")
         if kid is None:
-            RC.best_effort_close_block(srv, sid, nbid, sock=sock)
-            return None
+            return RC.launch_failed(sock, str(c.window_id))
         return 0
-    except Exception:
-        return None
+    except (OSError, ValueError, RC.RA.ProtocolError, KeyError):
+        return RC.launch_failed(sock, str(c.window_id))
 
 
 def run(argv, sock, call, snapshot, state_dir):

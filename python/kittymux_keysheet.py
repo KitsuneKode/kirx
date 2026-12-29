@@ -166,6 +166,8 @@ def parse_leader(conf: str) -> tuple[str, list[list[tuple[str, str]]]]:
         if m:
             leader = m.group(1)
             continue
+        if line.startswith("map --mode leader --when-focus-on "):
+            continue
         m = re.match(r"^map\s+--mode\s+leader\s+(\S+)\s+.*$", line)
         if m:
             cur.append((_leader_key(m.group(1)), pending or "?"))

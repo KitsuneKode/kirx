@@ -57,6 +57,7 @@ ACTIONS = {
     "headers": ("Pane headers: always, with several panes, or never", "", ["headers", "cycle"]),
     "trail": ("Cursor trail on or off", "", ["settings", "toggle", "trail"]),
     "forwards": ("Port forwards (Rex)", "", ["modal", "forwards"]),
+    "rex-running": ("Still running", "Rex", ["modal", "running"]),
     "rex-workspace": ("Open a persistent workspace (Rex)", "", ["rex", "workspace"]),
     "rex-new-tab": ("New persistent tab (Rex)", "", ["rex", "new-tab"]),
     "rex-split": ("New persistent pane (Rex)", "", ["rex", "split"]),
@@ -186,6 +187,21 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
     return out
 
 
+def running_items(rows: list) -> list:
+    # The right column disappears first in the text card. Keep state beside the program.
+    items = []
+    for row in rows:
+        folder = row["folder"].rstrip("/").rsplit("/", 1)[-1] or "/"
+        item = _item("Rex", f"{middle(row['name'], 14)} · {middle(row['program'], 12)}",
+                     f"{row['state']} · {row['age']}", right=middle(folder, 12),
+                     action={"op": "rex-block", "session_id": row["session_id"],
+                             "window_id": row["window_id"], "block_id": row["block_id"]})
+        item["words"] = " ".join((row["name"], row["program"], row["folder"]))
+        item["help"] = middle(_text(row["folder"]), 30)
+        items.append(item)
+    return items
+
+
 def rex_details(title: str, view: dict | None, message: str = "") -> list:
     if message:
         return [_item("Sessions", message)]
@@ -248,9 +264,12 @@ def actions() -> list:
     return out
 
 
-def build(tabs, rows, sessions=None, rex_hosts=(), floats=None) -> list:
+def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, *, attached=False) -> list:
     items = from_rows(rows) + from_tabs(tabs) + from_floats(floats) + (from_sessions(sessions) if sessions is not None else [])
     items += from_rex(rex_hosts) + actions()
+    if attached:
+        # The kitten confirms this in kitty. It cannot be invoked via "act".
+        items.append(dict(_item("Actions", "End shell", "Stop it everywhere", action={"op": "rex-end"}), extra=True))
     if any(host.id == "local" for host in rex_hosts):
         items.append(dict(_item("Sessions", ""), extra=True, rex_create=True))
     asking = {it["title"] for it in items if it["group"] == "Needs you"}
@@ -365,6 +384,8 @@ def validate_action(obj, known_agents=()) -> dict | None:
     num = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40          # noqa: E731
     if op == "rex-session" and R.valid_session_id(obj.get("id")) and R.valid_host_id(obj.get("host")):
         return {"op": op, "id": obj["id"], "host": obj["host"]}
+    if op == "rex-block" and R.valid_target(obj.get("session_id"), obj.get("window_id"), obj.get("block_id"), allow_unplaced=True):
+        return {k: obj[k] for k in ("op", "session_id", "window_id", "block_id")}
     if op == "rex-workspace" and R.valid_session_id(obj.get("id")):
         return {"op": op, "id": obj["id"]}
     if op == "rex-create" and isinstance(obj.get("name"), str) and _SESSION.fullmatch(obj["name"]):
