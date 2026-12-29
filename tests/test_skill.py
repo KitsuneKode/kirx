@@ -15,7 +15,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 
 import kittymux_skill as SK  # noqa: E402
-import kittymux_switches as SW  # noqa: E402
 
 
 def load_cli():
@@ -53,6 +52,32 @@ class SkillTests(unittest.TestCase):
             run("setup", "--agent", "codex", "--project", home + "/project")
             self.assertTrue((root / "project/.agents/skills/kirx/SKILL.md").exists())
             self.assertFalse((root / "cx/skills/kirx/SKILL.md").exists())
+
+    def test_migrate_only_after_successful_setup(self):
+        import hashlib
+        data = b"original managed body"
+        with tempfile.TemporaryDirectory() as home, patch.object(SK, "LEGACY", hashlib.sha256(data).hexdigest()):
+            project = Path(home)
+            base = project / ".claude/skills"
+            old = base / "kittymux/SKILL.md"
+            new = base / "kirx/SKILL.md"
+            old.parent.mkdir(parents=True)
+            old.write_bytes(data)
+            new.parent.mkdir()
+            new.write_text("mine")
+            SK.manage("setup", "claude", project, False)
+            self.assertEqual(old.read_bytes(), data)
+            self.assertEqual(new.read_text(), "mine")
+            new.unlink()
+            SK.manage("setup", "claude", project, True)
+            self.assertTrue(old.exists())
+            self.assertFalse(new.exists())
+            SK.manage("setup", "claude", project, False)
+            self.assertFalse(old.exists())
+            self.assertEqual(new.read_text(), SK.SKILL_MD)
+            new.write_text(SK.SKILL_MD + "local additions")
+            self.assertEqual(SK.manage("remove", "claude", project, False)[0]["status"], "conflict")
+            self.assertTrue(new.exists())
 
     def test_symlinks_and_custom_legacy_are_conflicts(self):
         with tempfile.TemporaryDirectory() as home:
@@ -110,11 +135,22 @@ class PixelPresetAndTabsCLITests(unittest.TestCase):
             self.assertEqual(self.cli.skill_cmd(["--bogus"]), 2)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ContextTests(unittest.TestCase):
+    def test_profile_hook_round_trip(self):
+        cli = load_cli()
+        for env, filename, flags in (("CODEX_HOME", "hooks.json", ["--codex"]),
+                                     ("CLAUDE_CONFIG_DIR", "settings.json", [])):
+            with self.subTest(env=env), tempfile.TemporaryDirectory() as home, \
+                    patch.dict(os.environ, {env: home + "/profile", "HOME": home}, clear=True), \
+                    redirect_stdout(io.StringIO()):
+                path = Path(home) / "profile" / filename
+                self.assertEqual(cli.hooks([*flags, "--install"]), 0)
+                self.assertEqual(cli.hooks([*flags, "--install"]), 0)
+                self.assertEqual(len(json.loads(path.read_text())["hooks"]["SessionStart"]), 1)
+                self.assertEqual(cli.hooks([*flags, "--remove"]), 0)
+                self.assertEqual(json.loads(path.read_text()), {})
+                self.assertEqual(len(list(path.parent.glob("*.bak-kittymux-*"))), 1)
+
     def test_private_snapshot_only(self):
         import subprocess
         with tempfile.TemporaryDirectory() as home:
@@ -131,6 +167,10 @@ class ContextTests(unittest.TestCase):
             self.assertIn(f"kitty:{os.getpid()}:5", message)
             self.assertIn("tab 3", message)
             self.assertNotIn("untrusted", message)
-            self.assertNotIn(":6", message.split("neighbours")[-1].replace(str(os.getpid()), ""))
+            self.assertNotIn(f"kitty:{os.getpid()}:6", message)
             path.write_text("{")
             self.assertEqual(context(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()
