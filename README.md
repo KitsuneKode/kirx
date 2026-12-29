@@ -345,6 +345,7 @@ Claude Code hooks, by hand:
     "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status working" }] }],
     "Notification":     [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status waiting" }] }],
     "Stop":             [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status done" }] }],
+    "SessionStart":     [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-context || true" }] }],
     "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status idle" }] }]
   }
 }

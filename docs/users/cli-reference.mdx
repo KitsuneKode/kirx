@@ -39,8 +39,10 @@ kirx hooks                       # print the snippet
 kirx hooks --install             # merge it into ~/.claude/settings.json, after a backup
 kirx hooks --install --ask       # also the permission hook (opt-in, below)
 kirx hooks --remove              # remove exactly those entries, after a backup
-kirx hooks --codex --install     # Codex: only the permission hook, in ~/.codex/hooks.json (--codex --remove takes it out)
+kirx hooks --codex --install     # Codex: session context and permission hook, in ~/.codex/hooks.json (--codex --remove takes it out)
 ```
+
+Claude and Codex also get a SessionStart hook. It prints your pane target, tab number, split neighbours and guide command when the pane appears in kirX. The profile overrides from `kirx skill` apply here too.
 
 `--ask` installs a Claude permission hook. `--codex` installs the Codex equivalent. A desktop can offer Allow and Deny while it refreshes `asks/.answerer` and Hyprland confirms another window has focus. Without both signals the terminal shows the prompt immediately. See the [desktop attention protocol](/docs/developer/attention-protocol) for heartbeat, timeout and answer formats.
 

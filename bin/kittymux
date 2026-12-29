@@ -542,7 +542,7 @@ def doctor() -> int:
 
     print("\nagent hooks (status dots, messages, notifications)")
     hooks_ok = False
-    sj = os.path.expanduser("~/.claude/settings.json")
+    sj = str(kittymux_skill.profile("claude") / "settings.json")
     if os.path.exists(sj) and "mux-status" in open(sj, encoding="utf-8", errors="replace").read():
         hooks_ok = True
         try:
@@ -551,6 +551,9 @@ def doctor() -> int:
             have = {}
         missing = [e for e in HOOK_EVENTS if not any("mux-status" in h.get("command", "") for g in have.get(e, [])
                                                      if isinstance(g, dict) for h in g.get("hooks", []))]
+        if not any(_ours(h.get("command", ""), ("mux-context",)) for g in have.get("SessionStart", [])
+                   for h in g.get("hooks", [])):
+            missing.append("SessionStart")
         if missing:
             r.warning(f"Claude Code hooks lack {', '.join(missing)}",
                       "run `kirx hooks --install` (backs up settings.json first): Claude then reports a finished "
@@ -3556,7 +3559,10 @@ def ask_group(agent: str) -> dict:
 
 def _ours(cmd: str, names=("mux-status", "mux-ask")) -> bool:
     """A hook command that runs one of our scripts (by the program's own name: `tmux-ask` is not ours)."""
-    first = cmd.split()[0] if cmd.split() else ""
+    try:
+        first = (shlex.split(cmd) or [""])[0]
+    except ValueError:
+        return False
     return os.path.basename(first) in names
 
 
@@ -3568,6 +3574,11 @@ def merge_hooks(settings: dict, agent: str = "claude", status: bool = True, ask:
     settings = json.loads(json.dumps(settings))            # deep copy
     hooks = settings.setdefault("hooks", {})
     added = []
+    groups = hooks.setdefault("SessionStart", [])
+    if not any(_ours(h.get("command", ""), ("mux-context",)) for g in groups for h in g.get("hooks", [])):
+        command = shlex.quote(os.path.join(HOME_DIR, "bin", "mux-context")) + " || true"
+        groups.append({"hooks": [{"type": "command", "command": command, "timeout": 2}]})
+        added.append("SessionStart")
     if ask:
         groups = hooks.setdefault("PermissionRequest", [])
         if not any(_ours(h.get("command", ""), ("mux-ask",)) for g in groups for h in g.get("hooks", [])):
@@ -3587,7 +3598,7 @@ def merge_hooks(settings: dict, agent: str = "claude", status: bool = True, ask:
     return settings, added
 
 
-def remove_hooks(settings: dict, names=("mux-status", "mux-ask")) -> tuple[dict, list[str]]:
+def remove_hooks(settings: dict, names=("mux-status", "mux-ask", "mux-context")) -> tuple[dict, list[str]]:
     """Take exactly our hooks (commands that call mux-status) back out of a Claude Code
     settings dict, leaving every other hook untouched and dropping only the containers we
     emptied. Returns (new settings, events removed)."""
@@ -3691,9 +3702,9 @@ def hooks(argv: list[str]) -> int:
     if "--opencode" in argv:
         return opencode_hooks([a for a in argv if a != "--opencode"])
     codex = "--codex" in argv
-    ask = codex or "--ask" in argv                          # Codex gets only the permission hook; Claude gets it on request
+    ask = codex or "--ask" in argv                          # Codex gets the permission hook; Claude gets it on request
     agent = "codex" if codex else "claude"
-    path = os.path.expanduser("~/.codex/hooks.json" if codex else "~/.claude/settings.json")
+    path = str(kittymux_skill.profile(agent) / ("hooks.json" if codex else "settings.json"))
     if "--settings" in argv:
         it = iter(argv[argv.index("--settings"):])
         next(it)
@@ -3704,7 +3715,7 @@ def hooks(argv: list[str]) -> int:
         print(f"Add to {path} (or run: kirx hooks{flags} --install):\n")
         print(json.dumps(snippet, indent=2))
         print(f"\nRemove again any time with: kirx hooks{' --codex' if codex else ''} --remove "
-              f"(backs up first, touches only {'mux-ask' if codex else 'mux-status and mux-ask'} entries)")
+              f"(backs up first, touches only mux-context and {'mux-ask' if codex else 'mux-status and mux-ask'} entries)")
         return 0
     try:
         current = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
@@ -3712,7 +3723,7 @@ def hooks(argv: list[str]) -> int:
         print(f"{BAD} {path} is not valid JSON — not touching it", file=sys.stderr)
         return 1
     if "--remove" in argv:
-        pruned, gone = remove_hooks(current, ("mux-ask",) if codex else ("mux-status", "mux-ask"))
+        pruned, gone = remove_hooks(current, ("mux-ask", "mux-context") if codex else ("mux-status", "mux-ask", "mux-context"))
         if not gone:
             print(f"{OK} no kirx hooks in {path} — nothing to remove")
             return 0
@@ -3723,6 +3734,7 @@ def hooks(argv: list[str]) -> int:
     if not added:
         print(f"{OK} hooks already installed in {path}")
         return 0
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
     _write_settings(path, merged)
     print(f"{OK} added {', '.join(added)} → {path}")
     if codex:

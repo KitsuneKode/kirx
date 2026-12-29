@@ -6,6 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ### Coding agents
 
+- Claude and Codex hooks now tell a new session where it is in kirX.
+
 - Run `kirx skill setup` to install a pointer to the current guide. Preview changes with `--dry-run` and check profiles with `kirx skill status`.
 
 ### One calm look

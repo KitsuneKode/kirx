@@ -112,3 +112,25 @@ class PixelPresetAndTabsCLITests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ContextTests(unittest.TestCase):
+    def test_private_snapshot_only(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as home:
+            env = {"HOME": home, "KITTYMUX_STATE": home, "KITTY_PID": str(os.getpid()), "KITTY_WINDOW_ID": "4"}
+            def context():
+                return subprocess.check_output([ROOT / "bin/mux-context"], env=env, text=True)
+            self.assertEqual(context(), "")
+            path = Path(home) / "tabs.json"
+            path.write_text(json.dumps({"windows": [{"kitty_pid": os.getpid(), "tabs": [
+                {"tab_id": 3, "members": [{"window_id": 4}, {"window_id": 5, "title": "untrusted"},
+                                          {"window_id": 6, "kind": "dock"}]}]}]}))
+            message = context()
+            self.assertIn(f"kitty:{os.getpid()}:4", message)
+            self.assertIn(f"kitty:{os.getpid()}:5", message)
+            self.assertIn("tab 3", message)
+            self.assertNotIn("untrusted", message)
+            self.assertNotIn(":6", message.split("neighbours")[-1].replace(str(os.getpid()), ""))
+            path.write_text("{")
+            self.assertEqual(context(), "")
