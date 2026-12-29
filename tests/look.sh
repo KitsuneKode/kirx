@@ -147,7 +147,11 @@ Xvfb -noreset -displayfd 3 -screen 0 ${KMX_SIZE:-1240x800}x24 3>"$T/display" >/d
 for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep 0.1; done
 [ -s "$T/display" ] || fail "no display"
 DISP=:$(cat "$T/display")
-[ -n "${KMX_DPI:-}" ] && DISPLAY=$DISP xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi:	$KMX_DPI" 2>/dev/null
+if [ -n "${KMX_DPI:-}" ]; then   # a picture at the wrong scale must not pass for one at this scale
+  command -v xprop >/dev/null 2>&1 || fail "KMX_DPI needs xprop"
+  DISPLAY=$DISP xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi:	$KMX_DPI" || fail "could not set the DPI"
+  DISPLAY=$DISP xprop -root RESOURCE_MANAGER | grep -q "Xft.dpi:.*$KMX_DPI" || fail "the display did not take the DPI"
+fi
 boot() {
 session "$1" > "$T/session"
 env -i PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 \

@@ -10,7 +10,7 @@ The target and the rules are in `docs/design/PARITY.md`: level with Rex for Mac,
 ## Before you change something
 
 1. Which row of the table in PARITY.md does this move from "Today" to "Target"? Update that row in the same commit.
-2. Not in the table? Then it has to answer "where am I?" or "does anything need me?". If it does not, leave it out.
+2. Something new that is not in the table has to answer "where am I?" or "does anything need me?". If it does not, leave it out. Fixing or tidying what is already there, such as the settings or themes page, is always fine.
 3. Look at the reference beside our picture at the same size before you start, and write down what differs.
 
 ## Rules
