@@ -73,8 +73,12 @@ except Exception:
     pass
 try:
     kittymux_scan.restart()          # the scan timer must run the reloaded code, and never stack
-    kittymux_barsize.install()       # drag-to-resize + spacer-aware tab hit test (idempotent; the
-except Exception:                    # watcher's on_load only runs once per kitty process)
+    kittymux_barsize.install()
+    pending = getattr(sys.modules.get("_kittymux_start_rt"), "shaders", ())
+    if any(str(name).endswith("kittymux-pxbar-cards.pipeline") for name in (*pending, *get_options().custom_shaders)):
+        import kittymux_cards
+        kittymux_cards.install()
+except Exception:
     pass
 
 _SESSION_SOFT_MAX = 16

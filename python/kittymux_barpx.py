@@ -367,7 +367,7 @@ def _header(pt, groups, pal, width, hits, s, activity) -> None:
 
 
 def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1.0, alpha: float = 1.0, resources=None,
-           start: int = 0, activity: bool = False) -> Picture:
+           start: int = 0, activity: bool = False, encode=None) -> Picture:
     """Draw the bar. `width`/`height` are logical px; the picture is width*scale × height*scale device px. `start` tab rows
     are scrolled off the top when the tabs don't all fit (kittymux_pxbar keeps the active one in view). `activity`: the
     groups are kittymux_groups.by_activity's."""
@@ -381,7 +381,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     s, hits = scale, []
     if width < RAIL_MAX:
         st, shown, total = _render_rail(pt, groups, pal, width, height, s, hits, start)
-        return Picture(_png(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
+        return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
     _header(pt, groups, pal, width, hits, s, activity)
     right = width - PAD
     room = right - TEXT_X
@@ -426,7 +426,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
             break
     if total - start - shown > 0:
         _more(pt, width / 2, height - BOTTOM - MORE_H, f"↓ {total - start - shown} more", pal, hits, "down", s)
-    return Picture(_png(surf, alpha >= 1), tuple(hits), W, H, start, shown, total)
+    return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, start, shown, total)
 
 
 def _png(surf, opaque: bool = False) -> bytes:

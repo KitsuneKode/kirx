@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- Added experimental pane cards for the full left pixel sidebar on kitty 0.51.1. Build with `./install.sh --cards`, enable with `kirx settings on cards` and reload. Off by default. The header symbols have no click actions yet.
+
 ### One calm look
 
 - **The sidebar, redrawn.** One line per tab: the program's mark, the title and at most one state mark (a dot in the accent: needs you; three small dots: working; a plain dot: finished; a red cross: failed). A second line appears only when an agent asks something or failed. The outlines, chips, pills, count badges, the footer and the animated working mark are gone. `ctrl+alt+shift+b` (or the button in the header) lists the same tabs by what needs you first.

@@ -15,12 +15,14 @@ set -euo pipefail
 
 # ── options ──────────────────────────────────────────────────────────────────
 #   --leader[=KEY]   also install leader mode (tap KEY, then one key; default KEY: ctrl+space)
+BUILD_CARDS=0
 LEADER=0; LEADER_KEY="ctrl+space"
 for arg in "$@"; do
     case "$arg" in
+        --cards) BUILD_CARDS=1 ;;
         --leader)       LEADER=1 ;;
         --leader=*)     LEADER=1; LEADER_KEY="${arg#--leader=}" ;;
-        -h|--help)      sed -n '2,13p;' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; echo "options: --leader[=KEY]"; exit 0 ;;
+        -h|--help)      sed -n '2,13p;' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; echo "options: --leader[=KEY] --cards"; exit 0 ;;
         *) echo "install.sh: unknown option $arg" >&2; exit 2 ;;
     esac
 done
@@ -57,6 +59,15 @@ if [[ "${kitty_ver%%.*}" -eq 0 ]] && (( kitty_major < 48 )); then
     warn "kitty $kitty_ver detected — vertical tabs need >= 0.48, 0.49+ recommended"
 fi
 ok "deps: jq, python3, fzf, git, kitty ${kitty_ver:-?}"
+
+if (( BUILD_CARDS )); then
+    if command -v cargo >/dev/null && command -v rustc >/dev/null; then
+        cargo build --locked --release --manifest-path "$KITTYMUX_HOME/native/cards-encode/Cargo.toml" ||
+            warn "The optional cards encoder failed to build. The existing sidebar is still available."
+    else
+        warn "Rust is unavailable, so pane cards stay off."
+    fi
+fi
 
 # ── render keys conf ────────────────────────────────────────────────────────
 mkdir -p "$KITTY_CONF_DIR"

@@ -98,7 +98,12 @@ cat > "$T/agent" <<'A'
 #!/usr/bin/env bash
 b() { printf %s "$1" | base64 -w0 | tr -d =; }
 printf '\033]2;%s\033\\' "$3"
-printf '\n  \033[1m%s\033[0m\n  \033[2m%s\033[0m\n' "$3" "$4"
+if [ -n "${KMX_CARDS_SCENE:-}" ]; then
+  if [ -n "${LD_AUDIT:-}" ]; then printf '\033[7m  \033[0m'; fi
+  printf '\033[1m%s\033[0m\n\033[2m%s\033[0m\n' "$3" "$4"
+else
+  printf '\n  \033[1m%s\033[0m\n  \033[2m%s\033[0m\n' "$3" "$4"
+fi
 sleep "${6:-0.4}"
 [ "$2" = idle ] || printf '\033]7501;state=%s:app=%s%s:msg=%s\033\\' "$2" "$1" "${5:+:kind=$5}" "$(b "$4")"
 exec -a "$1" sleep 86400
@@ -123,6 +128,27 @@ session() {   # the one window a group of scenes needs
     A web   "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"
     printf 'new_tab\ncd %s\nlaunch sh\nfocus_tab 0\n' "$W/web" ;;
   empty) printf 'new_tab\ncd %s\nlaunch sh\n' "$W/web" ;;
+  cards-*)
+    printf 'new_tab\nlayout grid\ncd %s\n' "$W/web"
+    local count=${1#cards-}
+    [[ "$count" =~ ^[1-8]$ ]] || fail "invalid card count"
+    for ((i=0; i<count; i++)); do
+      case $((i%4)) in
+        0) task="claude working 'Review changes' 'Running checks'" ;;
+        1) task="codex working 'Write tests' 'Checking imports'" ;;
+        2) task="gemini done 'Build docs' 'Build passed'" ;;
+        3) task="bash idle 'Dev server' 'Listening locally'" ;;
+      esac
+      printf 'launch %s/agent %s\n' "$T" "$task"
+    done
+    printf 'focus_matching_window id:1\n'
+    if [[ -n ${KMX_CARDS_BENCH:-} ]]; then
+      printf 'new_tab\nlayout grid\ncd %s\n' "$W/api"
+      for i in {1..8}; do printf 'launch %s/agent codex done Tests Passed\n' "$T"; done
+    else
+      A api "codex done Tests Passed"
+    fi
+    printf "focus_tab 0\n" ;;
   two|four)
     A web   "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"; P vsplit "codex blocked 'Write the migration tests' 'Run the migration?' permission"
     [ "$1" = two ] || { P hsplit "gemini done 'Roll out the new region' 'Applied'"; printf 'focus_matching_window title:pricing\nlaunch --location=hsplit sh\n'; } ;;
@@ -150,9 +176,23 @@ DISP=:$(cat "$T/display")
 [ -n "${KMX_DPI:-}" ] && DISPLAY=$DISP xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi:	$KMX_DPI" 2>/dev/null
 boot() {
 session "$1" > "$T/session"
-env -i PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS=2 \
+local cards=""
+if [[ "$1" == cards-* ]]; then
+  cards=1
+  touch "$STATE/cards-on"
+  echo "enabled_layouts grid,stack,splits" >> "$CFG/kitty.conf"
+  echo "background_opacity ${KMX_OPACITY:-1}" >> "$CFG/kitty.conf"
+else
+  rm -f "$STATE/cards-on"
+fi
+local audit=""
+if [[ "$1" == cards-4 && -n "${KMX_CARDS_CHECK:-}" ]]; then
+  gcc -Wall -Werror -shared -fPIC -DCARDS_FRAMES "$REPO/tests/cards-a2/trace.c" -o "$T/frames.so" || fail compiler
+  audit=$T/frames.so
+fi
+env -i LD_AUDIT="$audit" A2_TRACE="$T/trace" A2_FENCE="" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="$OUT/resize.frames" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
-  KITTY_CONFIG_DIRECTORY="$CFG" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_PROFILE="${KMX_CPU:+1}" \
+  KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_PROFILE="${KMX_CPU:+1}" \
   KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \
   kitty -o linux_display_server=x11 --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 SOCK=unix:$T/run/mykitty-$KPID
@@ -187,12 +227,21 @@ idle() {   # CPU over KMX_CPU seconds with nothing happening (kitty stops its cu
   { head -1 "$STATE/tab_bar-profile.log"; tail -1 "$STATE/tab_bar-profile.log"; } 2>/dev/null | uniq
   if [ -n "${KMX_HOOK:-}" ]; then "$KMX_HOOK" "$KPID" "$T"; fi      # a profiler of your own: gets kitty's pid and the rig's folder
 }
-group() { case $1 in one|empty|two|four) echo "$1" ;; *) echo eight ;; esac; }
+group() { case $1 in one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
 for s in $SCENES; do
   g=$(group "$s")
   if [ "$g" != "$NOW" ]; then [ -n "$NOW" ] && stop; boot "$g"; place; NOW=$g; cols 30; sleep 2.5; [ -n "${KMX_CPU:-}" ] && idle "$g"; fi
   case $s in
+    cards-*) cols 30; snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry
+      if [[ -n ${KMX_CARDS_BENCH:-} ]]; then
+        K kitten "$REPO/tests/probe_cards_redraw.py" "$STATE" || fail redraw
+        for _ in {1..1200}; do [ -s "$STATE/redraw.json" ] && break; sleep .1; done
+        cp "$STATE/redraw.json" "$OUT/" || fail timings
+      fi
+      if [ -n "${KMX_CARDS_CHECK:-}" ]; then
+        bash "$REPO/tests/cards-check" "$DISP" "$SOCK" "$OUT" "$s" "$REPO" "$(win)" "$STATE" "$KPID" "$CFG" || fail "$s check"
+      fi ;;
     eight|one|empty|two|four) cols 30; snap "$s" ;;
     eight-26) cols 26; snap "$s" ;;
     eight-38) cols 38; snap "$s" ;;

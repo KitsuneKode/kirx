@@ -6,6 +6,8 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 
 ## The look
 
+- `python/kittymux_cards.py` fits text cells to card bounds, plans drag and button rectangles, and paints header strips below the sidebar rows. `native/cards-encode/` packs Cairo BGRA as an indexed PNG over a bounded C ABI. `assets/shaders/kittymux-cards.slang` reads geometry in the first row, an optional 8 px tile lookup and the strips in the same shader group as the sidebar. The tab manager owns its layout override and pxbar keeps per-window signatures and hit maps across reloads. Clear the picture before changing shader programs.
+
 The rules of the look are in [docs/design/REX-CLOSE.md](../design/REX-CLOSE.md). Two surfaces are drawn, each with a text twin that shows the same rows.
 
 - `python/kittymux_paint.py` (pure; cairo, pango, rsvg): text, marks and shapes at any scale. Both pictures use it.

@@ -487,7 +487,12 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
         if focus:
             shaders.append(focus)
             lines.append("active_border_color none")
-        shaders.append(PXBAR_PIPELINE)
+        pipeline = PXBAR_PIPELINE
+        if version >= (0, 51, 1) and _import_here("kittymux_switches").enabled("cards", sdir):
+            cards = _import_here("kittymux_cards")
+            if cards.available():
+                pipeline = cards.PIPE
+        shaders.append(pipeline)
         lines.append("custom_shaders " + " ".join(shaders))
         if known:                                    # a margin makes kitty draw every window's border: here it vanishes instead of boxing each pane
             lines.append("inactive_border_color " + bg)
@@ -941,7 +946,10 @@ def main() -> int:
     if layout is not None:                     # nothing saved → print nothing, change nothing
         sys.stdout.write(render_conf(layout))
     sys.stdout.write(theme_conf(sdir))         # chosen theme override (only when saved via `kittymux theme`)
-    sys.stdout.write(hold_shaders(gated_conf(kitty_version(), sdir, have_slangc())))
+    gated = gated_conf(kitty_version(), sdir, have_slangc())
+    if "kittymux-pxbar-cards.pipeline" in gated and layout and layout.edge == "left" and layout.mode == "full":
+        sys.stdout.write("tab_bar_min_tabs 1\n")
+    sys.stdout.write(hold_shaders(gated))
     sys.stdout.write(attention_conf(sdir, hypr_focus_on_activate()))
     return 0
 

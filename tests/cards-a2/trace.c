@@ -43,7 +43,13 @@ static void quad(GLenum mode, GLint first, GLsizei count) {
     finish();
     duration = now() - last;
 }
+#ifdef CARDS_FRAMES
+#include "capture.h"
+#endif
 static void present(Display *d, GLXDrawable win) {
+#ifdef CARDS_FRAMES
+    capture();
+#endif
     long t = now();
     swap(d, win);
     record("swap", t, now()-t, duration);

@@ -31,6 +31,7 @@ A setting held by an environment variable says so and cannot be changed in the c
 | Setting | On, it does this | Default |
 | --- | --- | --- |
 | `pxbar` | Draws the sidebar and the card as pictures. Off, or without cairo: text. | On |
+| `cards` | Experimental rounded panes with pixel headers in the full left sidebar layout. | Off |
 | `panetitle` | Each pane of a split has a quiet line with its name (kitty 0.49.2 and later). | On |
 | `titles` | A tab is called by its task or its project, never by an agent's reply. | On |
 | `ring` | In the text form, the divider beside a pane that needs you takes kitty's bell colour. | On |
@@ -42,6 +43,12 @@ A setting held by an environment variable says so and cannot be changed in the c
 kirX had more looks to choose from before. Now it has one, so `hue`, `collide`, `folder`, `motion`, `deckpx`, `pxcover`, `pxcard`, `card-padding`, `sheet` and `hover` do nothing. The commands still answer and say what took their place. Your old settings files stay where they are.
 
 While the sidebar is a picture, it takes the place of your own `background_image` and gives it back when you turn it off. The hover and the close cross need kitty's custom shaders (the `shader-slang` package). kirX gives the terminal at least `window_padding_width 6 8 6 8` then, and never lowers a larger padding you set.
+
+## Pane cards
+
+On Linux with kitty 0.51.1, the drawn sidebar and `slangc`, build the optional encoder from the checkout with `cargo build --locked --release --manifest-path native/cards-encode/Cargo.toml` or use `./install.sh --cards`. Then run `kirx settings on cards` and reload the config. Use `kirx settings off cards` and reload to return to the regular headers. The five symbols show the intended actions only. Use the existing pane shortcuts.
+
+Cards use the bottom of the full left sidebar for header data, so long lists page sooner. With a rail, hidden or non-left bar, text rows, nonzero background tint, missing renderer, more than eight panes, insufficient space or a framebuffer above 4095 pixels on either side, the regular layout applies.
 
 ## Layout
 
