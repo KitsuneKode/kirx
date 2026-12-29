@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- Added experimental pane cards for the full left pixel sidebar on kitty 0.51.1. Build with `./install.sh --cards`, enable with `kirx settings on cards` and reload. Off by default. The header symbols have no click actions yet.
+- Added experimental pane cards for the full left pixel sidebar on kitty 0.51.1. Build with `./install.sh --cards`, enable with `kirx settings on cards` and reload. Off by default. The header symbols have no click actions yet. Headers use agent task titles where available and number repeated names. Pane outlines follow the live theme.
 
 ### One calm look
 

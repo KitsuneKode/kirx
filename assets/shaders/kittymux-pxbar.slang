@@ -8,6 +8,7 @@
 // A press darkens the band a little. Static: kitty redraws it when the pointer moves, not while it is still.
 import kitty_custom_shader_types;
 
+static const bool HAS_CARDS = false;
 static const float EPS = 0.008;      // distance between gamma-encoded colours: markers 6 levels apart stay ~0.02 apart
                                      // even on a black bar (in linear RGB they were 0.002 apart there and merged)
 static const float INSET = 8.0;      // logical px, matches kittymux_barpx.INSET
@@ -69,6 +70,10 @@ float4 card(float4 color, KittyTextures t, KittyCustomShaderData d, float2 span)
 
 public float4
 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
+    if (HAS_CARDS) {
+        if (color.a >= 0) return color;
+        color.a = -color.a - 1;
+    }
     float2 span = bar_span(d);
     if (span.x < 0.0) return color;
     if (t.pos.x > span.y) return card(color, t, d, span);

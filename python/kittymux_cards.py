@@ -202,6 +202,30 @@ def foreground(child):
     return child.argv or (), child.current_cwd or child.cwd or ""
 
 
+def agent_title(agent, title, project):
+    import kittymux_agents as agents
+    import kittymux_titles as titles
+
+    task = titles.tidy(title, agent, project)
+    if (
+        task.kind == titles.PLAIN
+        and task.text
+        and task.text != project
+        and not agents.is_default_title(task.text, agent)
+    ):
+        return titles.shorten(task.text, 80)
+    return agents.product_label(agent)
+
+
+def disambiguate(panes):
+    # A prefix stays visible even when the folder and name fade away.
+    names = [p[3] for p in panes]
+    return tuple(
+        (wid, rect, active, f"{i} · {name}" if names.count(name) > 1 else name, path, mark)
+        for i, (wid, rect, active, name, path, mark) in enumerate(panes, 1)
+    )
+
+
 def scene(tm, width, height):
     from kitty.fast_data_types import get_options, pt_to_px, viewport_for_window
     import kittymux_agents as agents
@@ -255,7 +279,7 @@ def scene(tm, width, height):
             agent = agents.agent_in(cmd)
             name = os.path.basename(cmd[0]).lstrip("-") if cmd else "shell"
             if agent:
-                name = agents.product_label(agent)
+                name = agent_title(agent, w.title, os.path.basename(cwd))
             home = os.path.expanduser("~")
             if cwd == home or cwd.startswith(home + "/"):
                 cwd = "~" + cwd[len(home) :]
@@ -272,7 +296,7 @@ def scene(tm, width, height):
         return (
             scale,
             start,
-            tuple(panes),
+            disambiguate(panes),
             int(get_options().background),
             get_options().background_opacity,
             tile_height,
@@ -321,6 +345,7 @@ def glyphs(cr, scale, y, color):
 
 def encode(side, scene, pal, resources, height, bar_scale, hits):
     from kittymux_paint import Painter, cairo, rgb
+    from kittymux_theme import pane_lines
     from kittymux_barpx import _faded, _mark, _scale_run
 
     scale, start, panes, bg, opacity, tile_height = scene
@@ -339,15 +364,23 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     levels = [0] + [1.055 * (n / 15) ** (1 / 2.4) - 0.055 for n in range(1, 16)]
 
     def tile(x, y, right, bottom, index):
-        cr.set_source_rgb(*([levels[index]] * 3))
-        cr.rectangle(x, start + y, right - x, bottom - y)
+        if right <= x or bottom <= y:
+            return
+        cr.set_source_rgb(*tags.get(index, (levels[index],) * 3))
+        cr.rectangle(x, height - 16 - tile_height + y, right - x, bottom - y)
         cr.fill()
 
+    # Address tiles from the lower left so the shader can fetch one before
+    # looking up the header dimensions. Align partial tiles to the top edge.
+    tags = {9: (levels[9], 1, 0), 10: (levels[10], 1, 0)}
+    offset = (-height) % 8
     if tile_height:
         tile(0, 0, width, tile_height, 0)
     for i, (wid, rect, active, name, path, mark) in enumerate(panes):
         if tile_height:
             l, t, r, b = rect
+            t += offset
+            b += offset
             tile(l // 8, t // 8, (r + 7) // 8, (b + 7) // 8, i + 1)
             inset = round(scale * 11)
             tile((l + inset + 7) // 8, (t + h + 7) // 8, (r - inset) // 8, (b - inset) // 8, 9 if active else 10)
@@ -356,14 +389,14 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         if buttons:
             fields[5] = i + 1
         fields.extend(rect)
-        y = (start + tile_height + (i + 0.5) * h) / scale
+        y = (start + (i + 0.5) * h) / scale
         room = min((width - 4) / scale, (drag[2] - drag[0]) / scale - 6)
         _mark(pt, 9, y, mark, pal.text, side=16)
         if room > 32:
             n = _faded(pt, 32, y, name, 13, pal.text, room - 32)
             if room > n + 54:
                 _faded(pt, 39 + n, y, path, 13, pal.muted, room - 39 - n)
-    glyphs(cr, scale, start + tile_height + len(panes) * h, pal.muted)
+    glyphs(cr, scale, start + len(panes) * h, pal.muted)
     _scale_run(cr, pal.bar, height, bar_scale)
     for i, v in enumerate(fields):
         cr.set_source_rgb(*(levels[(v >> shift) & 15] for shift in (8, 4, 0)))
@@ -377,6 +410,14 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     for i, level in enumerate(levels):
         cr.set_source_rgb(level, level, level)
         cr.rectangle(49 + i, 0, 1, 1)
+        cr.fill()
+    for i, line in enumerate(pane_lines(bg, pal.fg, pal.accent)):
+        cr.set_source_rgba(*rgb(line))
+        cr.rectangle(66 + i, 0, 1, 1)
+        cr.fill()
+    for i, tag in enumerate(tags.values()):
+        cr.set_source_rgb(*tag)
+        cr.rectangle(68 + i, 0, 1, 1)
         cr.fill()
     surface.flush()
     buf = ct.create_string_buffer(2 * width * height + 4096)

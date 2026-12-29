@@ -58,10 +58,38 @@ class Cards(unittest.TestCase):
         from unittest.mock import patch, mock_open
 
         child = SimpleNamespace(child_fd=7, argv=["sh"], current_cwd="/", cwd="/")
-        with patch.object(os, "tcgetpgrp", return_value=42), patch.object(os, "readlink", return_value="/src"), patch(
-            "builtins.open", mock_open(read_data=b"nvim\0x.py\0")
-        ) as read:
+        with (
+            patch.object(os, "tcgetpgrp", return_value=42),
+            patch.object(os, "readlink", return_value="/src"),
+            patch("builtins.open", mock_open(read_data=b"nvim\0x.py\0")) as read,
+        ):
             self.assertEqual(C.foreground(child), (["nvim", "x.py"], "/src"))
             read.assert_called_once_with("/proc/42/cmdline", "rb")
         with patch.object(os, "tcgetpgrp", side_effect=OSError):
             self.assertEqual(C.foreground(child), (["sh"], "/"))
+
+    def test_borders_track_the_theme(self):
+        import kittymux_theme as theme
+
+        for bg, fg, accent, quiet, active in [
+            (0x0D1117, 0xE6EDF3, 0x4C9DF3, 0x1D2229, 0x454C55),
+            (0xFFFFFF, 0x1F2328, 0x0969DA, 0xDCDFE3, 0xA3A9B1),
+            (0x777777, 0x797979, 0x757575, None, None),
+            (0, 0xFFFFFF, 0xFFFFFF, None, None),
+        ]:
+            a, b = theme.pane_lines(bg, fg, accent)
+            self.assertGreater(theme.contrast(a, bg), theme.contrast(b, bg))
+            self.assertGreater(theme.contrast(b, bg), 1.08)
+            if active:
+                for actual, target in [(a, active), (b, quiet)]:
+                    for shift in (0, 8, 16):
+                        self.assertLessEqual(abs(((actual >> shift) & 255) - ((target >> shift) & 255)), 1)
+
+    def test_task_titles_and_duplicates(self):
+        self.assertEqual(C.agent_title("claude", "Claude Code", "web"), "Claude Code")
+        self.assertEqual(C.agent_title("claude", "Claude: Add tests | web", "web"), "Add tests")
+        self.assertEqual(C.agent_title("codex", "I'll review this now.", "web"), "Codex")
+        panes = [(i, (), False, "Shell", "~/web", "") for i in (5, 9)]
+        out = C.disambiguate(panes)
+        self.assertNotEqual(out[0][3], out[1][3])
+        self.assertEqual(C.disambiguate(panes[:1]), tuple(panes[:1]))
