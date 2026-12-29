@@ -27,6 +27,7 @@
   kirx changes     what the agent in a window changed since its run started: `7 files +142 −30` + the biggest files (never writes into your repo):
                          changes [--window ID] [--files] [--diff] [--json] [--all]     (also shown on a finished tab and in `pick`)
   kirx rex         optional persistence: attach to a running Rex terminal, manage port forwards, or drop/upload local files into a remote terminal:
+                         rex status [--json] | rex setup [--start] | rex rename LABEL | rex zoom | rex sync-theme
                          rex workspace [SESSION] [--new] | rex mode [on|off] | rex restore [--all] | rex running [--json]
                          rex new-tab | rex split | rex run -- CMD | rex detach | rex close | rex undo-close
                          rex attach SESSION_OR_BLOCK [-S SERVER] | rex open SESSION_OR_BLOCK [--split|--tab] [-S SERVER]
@@ -616,7 +617,7 @@ def doctor() -> int:
         live_ls = _ls(socks[0]) if socks else None
         rh = kittymux_rexclient.rex_health(live_ls)
         if not rh["installed"]:
-            r.ok("rex not installed (optional — install for crash-proof persistent tabs: " + rh["install_url"] + ")")
+            r.ok("rex not installed (optional — keep tabs running while the server stays up, see " + rh["install_url"] + ")")
         else:
             ver_s = f" {rh['version']}" if rh["version"] else ""
             rev_s = f" (API rev {rh['api_revision']})" if rh["api_revision"] is not None else ""

@@ -39,7 +39,7 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 - **A sidebar that knows who needs you.** Tabs under their project, each a mark and a title. One colour in the whole window: the dot of an agent that needs you, with its question under the title. Three dots mean working, a plain dot means finished, a cross means failed. Colours come from your kitty theme.
 - **Command palette (shipped)**, one for everything (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Activity, usage, settings, keys, themes and folders are pages of the same card. Type to filter, Enter does it, one Esc closes it.
 - **Quiet panes.** A soft outline around the pane you are in, a header with its name and place when a tab is split, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
-- **Sessions with names.** `kirx sessions start` or New session in the palette gives a fresh name like `quiet-harbor`. Switching parks a session with its processes alive; saving brings back the layout and each agent's conversation, asking before it resumes.
+- **Sessions with names.** `kirx sessions start` or New session in the palette gives a fresh name like `quiet-harbor`. Switching hides a session while this kitty runs. Saving records its layout and can offer to resume agent conversations.
 - **Usage and settings.** How much of each plan is used and when it resets, and every switch in one list. Real local numbers or "unavailable", never made up; live quotas are opt-in.
 - **Notifications that never steal focus.** A desktop notification when an agent you are not looking at starts waiting, an inbox of every question and finished run, and `ctrl+alt+y` to jump to whoever has waited longest.
 - **The agents you run.** Claude Code, Codex, Devin, Gemini, Cursor, OpenCode, Amp, Antigravity and Factory Droid with no setup; grok, qwen, kimi, goose and others through hooks or their window title.
@@ -80,8 +80,8 @@ OS window ──┬── session: quiet-harbor  (visible: the sidebar shows the
 ```
 
 - **Session** = a named group of tabs for one project.
-- Switching sessions *parks* the current one (tabs and processes stay alive) and **auto-checkpoints** it if it was saved before.
-- `ctrl+shift+space` opens **Kitty Home**, one picker for every session operation; the palette's Sessions group does the same.
+- Switching sessions hides the current one while this kitty runs. If it has a saved file, kirX tries to update it.
+- `ctrl+shift+space` opens **Kitty Home**, the picker for local kitty sessions. Use **Still running** in the palette to find Rex panes.
 
 ## Install (details)
 

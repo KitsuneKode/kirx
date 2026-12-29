@@ -100,7 +100,7 @@ CATALOG: tuple[Switch, ...] = (
            flag_on="cursor-trail-on"),
     Switch("rex-persist", "Opt-in", "Persistent Rex panes", "New tabs and agents use Rex. Splits follow the current pane.", False,
            flag_on="rex-persist-on"),
-    Switch("rex-autoreattach", "Opt-in", "Auto-reattach Rex on start", "Reopen live local rex-server workspaces when Kitty starts.", False,
+    Switch("rex-autoreattach", "Opt-in", "Auto-reattach Rex on start", "Return to your last local Rex workspace when kitty starts.", False,
            flag_on="rex-autoreattach-on"),
 )
 

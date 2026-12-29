@@ -375,7 +375,9 @@ kirx goto --rex TARGET [-S SERVER] [PATH]    # list directories on a remote Rex 
 
 Shells and agents can outlive kitty while their Rex server stays running. To reattach automatically, enable `kirx settings on rex-autoreattach`. Startup skips a kitty that already has a Rex pane and tries at most three launches. `kirx rex mode on` separately opts into persistent new tabs and agent launches.
 
-Read the server state in `kirx rex status`. Its exit code reports whether Rex is installed. A socket file alone cannot confirm a working server. With `-S`, the socket field changes but the session count and summary still use local discovery.
+Read the server state in `kirx rex status`. Its exit code reports whether Rex is installed. A socket file alone cannot confirm a working server. Connecting to a systemd activation socket may start its service even with Rex autostart disabled. With `-S`, the socket field changes but the session count and summary still use local discovery. Discovery uses `KITTYMUX_REX_ENDPOINT` and clears `REX_SERVER`.
+
+**New session** in the palette starts a local kitty session. With a local Rex server available, an unmatched name can offer a separate Rex creation row. When no Rex pane or explicit target selects a session, `rex run`, `rex new-tab` and `rex rename` can use the first server session. Use `--session ID` to choose one.
 
 ```sh
 kirx rex status [--json]                                  # inspect local rex binary, socket, service, and sessions
