@@ -513,6 +513,12 @@ def _handle(tm, x: float, y: float, button: int, action: int) -> bool:
     or a left press on the bar's inner edge, which starts a resize drag."""
     from kitty.fast_data_types import get_boss
     from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT, GLFW_PRESS, GLFW_RELEASE, redirect_mouse_handling
+    # A slide from a card onto the sidebar ends here (mouse.c gives the bar priority).
+    if button == GLFW_MOUSE_BUTTON_LEFT and action == GLFW_RELEASE and getattr(tm, "_kirx_press", None):
+        from kitty.fast_data_types import set_window_being_dragged
+        tm._kirx_press = None
+        set_window_being_dragged()
+        return True
     if button == GLFW_MOUSE_BUTTON_RIGHT and tm.tab_bar.is_vertical:
         if action == GLFW_PRESS:
             tid = tm.tab_bar.tab_id_at(int(x), int(y))

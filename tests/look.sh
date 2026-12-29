@@ -239,6 +239,9 @@ for s in $SCENES; do
         for _ in {1..1200}; do [ -s "$STATE/redraw.json" ] && break; sleep .1; done
         cp "$STATE/redraw.json" "$OUT/" || fail timings
       fi
+      if [[ -n ${KMX_CARD_CLICKS:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/card_clicks.py" "$SOCK" "$OUT" "$THEME" "$T" || fail "card pointer events"
+      fi
       if [ -n "${KMX_CARDS_CHECK:-}" ]; then
         bash "$REPO/tests/cards-check" "$DISP" "$SOCK" "$OUT" "$s" "$REPO" "$(win)" "$STATE" "$KPID" "$CFG" || fail "$s check"
       fi ;;

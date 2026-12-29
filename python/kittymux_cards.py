@@ -73,9 +73,13 @@ def ready():
     )
 
 
-def reshape(g, bounds, scale, pad, cell):
+def outer_box(g):
     s = g.spaces
-    outer = (g.left - s.left, g.top - s.top, g.right + s.right, g.bottom + s.bottom)
+    return g.left - s.left, g.top - s.top, g.right + s.right, g.bottom + s.bottom
+
+
+def reshape(g, bounds, scale, pad, cell):
+    outer = outer_box(g)
     l, t, r, b = card(outer, bounds, scale)
     # The existing pixel bar imposes 8 pt. Preserve padding above that floor.
     x = l + (round(10 * scale) if pad[0] <= round(32 * scale / 3) else pad[0])
@@ -93,19 +97,126 @@ def reshape(g, bounds, scale, pad, cell):
         bottom=bottom,
         xnum=nx,
         ynum=ny,
-        spaces=type(s)(x - outer[0], y - outer[1], outer[2] - right, outer[3] - bottom),
-        compensatory=type(s)(),
+        spaces=type(g.spaces)(x - outer[0], y - outer[1], outer[2] - right, outer[3] - bottom),
+        compensatory=type(g.spaces)(),
     )
 
 
+def hit(card, x, y):
+    """Use the published half-open rectangles, including gaps between buttons."""
+    (left, top, right, _), drag, buttons = card
+    if left <= x < right and top <= y < drag[3]:
+        for name, (l, t, r, b) in buttons:
+            if l <= x < r and t <= y < b:
+                return name
+        return "header"
+    return None
+
+
+def activate(tab, w, action):
+    from kitty.fast_data_types import get_boss
+
+    boss = get_boss()
+    if w is None or tab.active_window is not w:
+        return
+    if action in ("right", "down"):
+        where = "vsplit" if action == "right" else "hsplit"
+        boss.combine(f"launch --location={where} --cwd=current", window_for_dispatch=w)
+    elif action == "zoom":
+        from kittymux_zoom import maximized_axes, zoom_actions
+
+        layout = tab.current_layout
+        state = {"layout_state": layout.layout_state(), "groups": tab.list_groups()}
+        axes = None
+        if layout.name == "splits":
+            path = layout.pairs_root.find_window_in_tree(tab.windows.active_group.id)
+            axes = {"horizontal" if p.horizontal else "vertical" for p, _ in path or () if not p.is_redundant}
+        for _, name, axis in zoom_actions(layout.name, maximized_axes(state, w.id), axes):
+            tab.layout_action(name, (axis,))
+    elif action in ("float", "close"):
+        args = ("toggle",) if action == "float" else ("window", "click ×")
+        boss.run_kitten_with_metadata(str(ROOT / "python" / f"{action}-kit.py"), args=args, window=w)
+
+
+def title_mouse(original):
+    def handle(tm, wid, x, y, button, mods, action):
+        tab = getattr(tm, "_kirx_owner", None)
+        press = getattr(tm, "_kirx_press", None)
+        if not press and (tab is None or tm.active_tab is not tab):
+            return original(tm, wid, x, y, button, mods, action)
+        from kitty.fast_data_types import (
+            GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, GLFW_RELEASE, get_boss,
+            get_window_being_dragged, set_window_being_dragged, mark_os_window_dirty,
+        )
+        import kittymux_pxbar as px
+
+        if press and button == -1:
+            return  # A button can never start a native pane drag.
+        if button != GLFW_MOUSE_BUTTON_LEFT:
+            return original(tm, wid, x, y, button, mods, action)
+
+        events = tm.recent_title_bar_mouse_events
+        cards = px._S.windows.get(tm.os_window_id, {}).get("cards", {})
+        target = hit(cards[wid], x, y) if wid in cards else None
+        if action == GLFW_PRESS:
+            tm._kirx_press = None
+            if target in ACTIONS:
+                events.clear()
+                tm._kirx_press = wid, target
+                mark_os_window_dirty(tm.os_window_id)
+                # Native pending drag routes release back here even over text.
+                set_window_being_dragged(wid, False, x, y)
+                return
+        elif action == GLFW_RELEASE:
+            dragged, started = get_window_being_dragged()[:2]
+            if press:
+                tm._kirx_press = None
+                mark_os_window_dirty(tm.os_window_id)
+                set_window_being_dragged()
+                if tab and tab is tm.active_tab and dragged == wid and press == (wid, target):
+                    activate(tab, get_boss().window_id_map.get(wid), target)
+                return
+            if not started and wid in cards:
+                # Kitty normally opens the rename dialog on a double click.
+                set_window_being_dragged()
+                events.add(button, mods, action, x, y, wid)
+                if events.click_count() == 2:
+                    events.clear()
+                    if target == "header":
+                        activate(tab, get_boss().window_id_map.get(wid), "zoom")
+                return
+        return original(tm, wid, x, y, button, mods, action)
+
+    return handle
+
+
+def padding(original):
+    def update(w):
+        header = getattr(w, "_kirx_header", None)
+        if not header:
+            return original(w)
+        from kitty.fast_data_types import set_window_padding
+
+        # mouse.c checks terminal padding BEFORE the title rectangle. Leave
+        # the cells and every other edge alone, even on a padding update.
+        l, t, r, b = (w.effective_padding(edge) for edge in ("left", "top", "right", "bottom"))
+        set_window_padding(w.os_window_id, w.tab_id, w.id, l, min(t, w.geometry.top - header[3]), r, b)
+
+    return update
+
+
 def install():
-    from kitty.tabs import Tab
+    from kitty.tabs import Tab, TabManager
+    from kitty.window import Window
+    from kitty.window_title_bar import WindowTitleBarScreen
+    from kitty.fast_data_types import set_window_title_bar_render_data
     from kitty.window_list import WindowGroup
     from kitty.shaders.slang import load_shader_programs
     from kittymux_barsize import _hook
 
     def geometry(original):
         def apply(group, g):
+            header = None
             if group.windows:
                 w = group.windows[0]
                 tab = w.tabref()
@@ -116,11 +227,26 @@ def install():
                     new = reshape(g, bounds, scale, pad, cell)
                     if new:
                         g = new
+                        rect = card(outer_box(g), bounds, scale)
+                        header = targets(rect, scale, False, 0)[0]
                         for win in group.windows:
                             win.show_title_bar = False
                     else:
                         tab._kirx_small = True
-            return original(group, g)
+            for win in group.windows:
+                win._kirx_header = header
+                if not header and getattr(win, "_kirx_title", None):
+                    set_window_title_bar_render_data(win.os_window_id, win.tab_id, win.id, win._kirx_title.screen, 0, 0, 0, 0)
+                    win._kirx_title = None
+            result = original(group, g)
+            if header:
+                # A real title screen gives mouse.c its own routing region.
+                # The shader covers its blank cells with the published strip.
+                for win in group.windows:
+                    if not getattr(win, "_kirx_title", None):
+                        win._kirx_title = WindowTitleBarScreen(*cell)
+                    set_window_title_bar_render_data(win.os_window_id, win.tab_id, win.id, win._kirx_title.screen, *header)
+            return result
 
         return apply
 
@@ -173,7 +299,9 @@ def install():
         return apply
 
     return (
-        _hook(WindowGroup, "set_content_geometry", geometry)
+        _hook(TabManager, "handle_window_title_bar_mouse", title_mouse)
+        and _hook(Window, "update_effective_padding", padding)
+        and _hook(WindowGroup, "set_content_geometry", geometry)
         and _hook(Tab, "relayout", layout)
         and _hook(type(load_shader_programs), "compile_custom_shaders", compile_shader)
     )
@@ -183,6 +311,9 @@ def reset(tm):
     owner = getattr(tm, "_kirx_owner", None)
     if owner is not None:
         tm._kirx_owner = None
+        if getattr(tm, "_kirx_press", None):
+            # Keep the native release capture, but invalidate the old target.
+            tm._kirx_press = (0, None)
         owner._kirx_cards = None
         owner.relayout()
 
@@ -267,14 +398,19 @@ def scene(tm, width, height):
             tab._kirx_cards = setup
             tab.relayout()
         if tab._kirx_small:
-            reset(tm)
-            return None
+            # Splits maximizes by shrinking siblings to one cell. Keep the
+            # zoomed pane's title available for restore, omit those slivers.
+            if not tab.current_layout.layout_state().get("maximized"):
+                reset(tm)
+                return None
+            groups = [g for g in groups if getattr(g.windows[0], "_kirx_header", None)]
+            if tab.windows.active_group not in groups:
+                reset(tm)
+                return None
         panes = []
         for group in groups:
             w = group.windows[0]
-            g = w.geometry
-            s = g.spaces
-            rect = card((g.left - s.left, g.top - s.top, g.right + s.right, g.bottom + s.bottom), bounds, scale)
+            rect = card(outer_box(w.geometry), bounds, scale)
             cmd, cwd = foreground(w.child)
             agent = agents.agent_in(cmd)
             name = os.path.basename(cmd[0]).lstrip("-") if cmd else "shell"

@@ -93,3 +93,65 @@ class Cards(unittest.TestCase):
         out = C.disambiguate(panes)
         self.assertNotEqual(out[0][3], out[1][3])
         self.assertEqual(C.disambiguate(panes[:1]), tuple(panes[:1]))
+
+    def test_hit_boundaries(self):
+        for scale in (1, 4 / 3):
+            for count in (1, 4, 8):
+                for width in (52, 422):
+                    for i in range(count):
+                        left = 241 + round(i % 4 * width * scale)
+                        top = 8 + round(i // 4 * 280 * scale)
+                        rect = left, top, left + round((width - 8) * scale), top + 260
+                        for active in (False, True):
+                            drag, buttons = C.targets(rect, scale, active, 60)
+                            card = rect, drag, buttons
+                            self.assertEqual(C.hit(card, left, top), "header")
+                            self.assertIsNone(C.hit(card, rect[2], top))
+                            self.assertIsNone(C.hit(card, left, drag[3]))
+                            self.assertEqual(len(buttons), 5 if active and width > 100 else 0)
+                            for name, (l, t, r, b) in buttons:
+                                self.assertEqual(C.hit(card, l, t), name)
+                                self.assertEqual(C.hit(card, r - .01, b - .01), name)
+                                self.assertEqual(C.hit(card, r, t), "header")
+                                self.assertEqual(C.hit(card, l, b), "header")
+                                self.assertEqual(C.hit(card, l - .01, t), "header")
+                                self.assertEqual(C.hit(card, l, t - .01), "header")
+
+    def test_button_capture_does_not_repaint_on_motion_or_follow_focus(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import Mock, patch
+
+        w = NS(id=7)
+        tab = NS(active_window=w)
+        tm = NS(active_tab=tab, _kirx_owner=tab, recent_title_bar_mouse_events=Mock(), os_window_id=1)
+        boss = NS(window_id_map={7: w}, combine=Mock())
+        rect = (0, 0, 500, 200)
+        card = rect, *C.targets(rect, 1, True, 40)
+        px = NS(_S=NS(windows={1: {"cards": {7: card}}}))
+        fdt = NS(
+            GLFW_MOUSE_BUTTON_LEFT=0, GLFW_PRESS=1, GLFW_RELEASE=0, get_boss=lambda: boss,
+            get_window_being_dragged=lambda: (7, False, 373, 18),
+            set_window_being_dragged=Mock(), mark_os_window_dirty=Mock(),
+        )
+        native = Mock()
+        handle = C.title_mouse(native)
+        with patch.dict(sys.modules, {"kitty.fast_data_types": fdt, "kittymux_pxbar": px}):
+            handle(tm, 7, 373, 18, 0, 0, 1)
+            for x in range(366, 381):
+                handle(tm, 7, x, 18, -1, 0, -1)
+            fdt.mark_os_window_dirty.assert_called_once_with(1)
+            native.assert_not_called()
+            boss.combine.assert_not_called()
+            handle(tm, 7, 399, 18, 0, 0, 0)  # Released on split down.
+            boss.combine.assert_not_called()
+            handle(tm, 7, 373, 18, 0, 0, 1)
+            tab.active_window = NS(id=8)
+            handle(tm, 7, 373, 18, 0, 0, 0)
+            boss.combine.assert_not_called()
+            tab.active_window = w
+            handle(tm, 7, 373, 18, 0, 0, 1)
+            handle(tm, 7, 374, 20, 0, 0, 0)
+            boss.combine.assert_called_once_with("launch --location=vsplit --cwd=current", window_for_dispatch=w)
+            tm._kirx_owner = None
+            handle(tm, 7, 373, 18, 0, 0, 1)
+            native.assert_called_once_with(tm, 7, 373, 18, 0, 0, 1)

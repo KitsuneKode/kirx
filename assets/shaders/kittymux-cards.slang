@@ -67,8 +67,24 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     if (q.y < h) {
         ink = float4(bg, field(t, size, 6) / 4095.0);
         if (q.x < width - 2) ink.rgb = t.backbuffer.tex.Load(int3(int(q.x), int(size.y - start - h * i - q.y), 0)).rgb;
-        if (active && field(t, size, 5) == float(i + 1) && right < 140 * sc)
+        if (active && field(t, size, 5) == float(i + 1) && right < 140 * sc) {
             ink.rgb = t.backbuffer.tex.Load(int3(int(140 * sc - right), int(size.y - start - h * n - q.y), 0)).rgb;
+            // Kitty supplies both the current pointer and the left press origin.
+            // No hover callbacks, animation, atlas updates or extra frames.
+            float2 m = float2(d.mouse_pos.x, 1 - d.mouse_pos.y) * size;
+            float slot = clamp(round(((hi.x - m.x) / sc - 127) / 26), 0.0, 4.0);
+            float2 a0 = float2(hi.x - round((138 - 26 * slot) * sc), lo.y + round(7 * sc));
+            float2 a1 = float2(hi.x - round((116 - 26 * slot) * sc), lo.y + round(29 * sc));
+            if (d.mouse_pointer_hidden == 0 && all(m >= a0) && all(m < a1) && all(p >= a0) && all(p < a1)) {
+                float2 origin = float2(d.mouse_pos.z, 1 - d.mouse_pos.w) * size;
+                bool pressed = d.mouse_button_pressed.x > 0.5 && all(origin >= a0) && all(origin < a1);
+                float2 edge = max(abs(p - (a0 + a1) * 0.5) - (a1 - a0) * 0.5 + 5 * sc, 0.0);
+                float fill = 1 - smoothstep(5 * sc - 0.5, 5 * sc + 0.5, length(edge));
+                float3 veil = dot(bg, float3(0.2126, 0.7152, 0.0722)) > 0.4 ? float3(0) : float3(1);
+                float3 base = lerp(bg, veil, fill * (pressed ? 0.105 : 0.036));
+                ink.rgb = saturate(base + (ink.rgb - bg) * (pressed ? 1.8 : 1.55));
+            }
+        }
     }
     if (!active) ink.rgb = dimmed(bg, ink.rgb);
     float radius = min(10 * sc, 0.5 * min(hi.x - lo.x, hi.y - lo.y));

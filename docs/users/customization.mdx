@@ -46,7 +46,11 @@ While the sidebar is a picture, it takes the place of your own `background_image
 
 ## Pane cards
 
-On Linux with kitty 0.51.1, the drawn sidebar and `slangc`, build the optional encoder from the checkout with `cargo build --locked --release --manifest-path native/cards-encode/Cargo.toml` or use `./install.sh --cards`. Then run `kirx settings on cards` and reload the config. Use `kirx settings off cards` and reload to return to the regular headers. The five symbols show the intended actions only. Use the existing pane shortcuts.
+On Linux with kitty 0.51.1, the drawn sidebar and `slangc`, build the optional encoder from the checkout with `cargo build --locked --release --manifest-path native/cards-encode/Cargo.toml` or use `./install.sh --cards`. Then run `kirx settings on cards` and reload the config. Use `kirx settings off cards` and reload to return to the regular headers.
+
+Click a header to focus its pane. Double-click to zoom or restore it in the splits layout. Drag the header to move the pane.
+
+When there’s room, the focused header has five buttons. From left to right they split right, split below, float the pane, zoom and close. Release outside a button to cancel. If the close guard asks about a busy agent, click Close again to confirm.
 
 Cards use the bottom of the full left sidebar for header data, so long lists page sooner. With a rail, hidden or non-left bar, text rows, nonzero background tint, missing renderer, more than eight panes, insufficient space or a framebuffer above 4095 pixels on either side, the regular layout applies.
 
