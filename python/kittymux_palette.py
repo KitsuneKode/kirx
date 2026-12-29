@@ -247,9 +247,12 @@ def actions() -> list:
     return out
 
 
-def build(tabs, rows, sessions=None, rex_hosts=(), floats=None) -> list:
+def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, *, attached=False) -> list:
     items = from_rows(rows) + from_tabs(tabs) + from_floats(floats) + (from_sessions(sessions) if sessions is not None else [])
     items += from_rex(rex_hosts) + actions()
+    if attached:
+        # The kitten confirms this in kitty. It cannot be invoked via "act".
+        items.append(dict(_item("Actions", "End shell", "Stop it everywhere", action={"op": "rex-end"}), extra=True))
     if any(host.id == "local" for host in rex_hosts):
         items.append(dict(_item("Sessions", ""), extra=True, rex_create=True))
     asking = {it["title"] for it in items if it["group"] == "Needs you"}

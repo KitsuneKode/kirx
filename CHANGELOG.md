@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+### Rex sessions
+
+- Pane and tab close keys leave Rex jobs running. An idle shell closes with undo when kirX can verify its prompt and jobs. **End shell** in the palette asks before stopping a program everywhere.
+
 ### Your terminals on a phone
 
 - **`kirx phone`** pairs an iPhone or iPad running the Rex app with this computer, with a QR code and no Tailscale account. `kirx phone list` and `kirx phone remove ID` manage the paired ones. The phone sees tabs that run on the Rex server.

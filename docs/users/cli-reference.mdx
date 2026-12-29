@@ -120,7 +120,7 @@ Use a session name or ID to attach to its focused terminal, or pass a terminal b
 
 By default the client uses `REX_SERVER` or the local Rex socket at `$XDG_RUNTIME_DIR/rex`. Use `-S` to select a Unix socket or a TCP `host:port`. TCP carries terminal input and output over plain HTTP WebSockets. Use it on a trusted connection, such as a loopback port forwarded over SSH. Start or configure the server separately.
 
-Press Ctrl+backslash twice to detach. Closing the Kitty pane also leaves the block running on the Rex server. After a connection drop, the client tries to resume the same stream while Rex retains it, then opens a fresh stream if needed. If the terminal program exits, press any key to close the attachment.
+Press Ctrl+backslash twice to detach. The pane and tab close keys leave running programs on Rex. If kirX can verify a local Rex shell is at its prompt with no jobs, it closes that shell with undo. Without prompt integration or when the server cannot answer, only the view closes. Use **End shell** in the palette and confirm to stop the program everywhere, or run `kirx rex close` from the viewing kitty. After a connection drop, the client tries to resume the same stream while Rex retains it, then opens a fresh stream if needed. If the terminal program exits, press any key to close the attachment.
 
 ## `kirx phone`
 
@@ -385,7 +385,7 @@ kirx rex run [--tab|--vsplit|--hsplit] [--label NAME] [--cwd DIR] [--session ID]
 kirx rex new-tab [--label NAME]                           # create a persistent tab in the current Rex session (inherits live Rex pwd)
 kirx rex split [--dir horizontal|vertical]                # create a persistent split beside the current Rex pane (inherits live Rex pwd)
 kirx rex detach                                           # close only this Kitty view while keeping the Rex block running on rex-server
-kirx rex close [--no-undo]                                # close the current Rex block (undoable for 60s by default)
+kirx rex close [--no-undo]                                # end the block everywhere (undo available briefly by default)
 kirx rex undo-close                                       # reopen the last closed Rex block (same process/history)
 kirx rex rename LABEL [--rename-session]                  # rename the current Rex window (or session)
 kirx rex zoom                                             # toggle Rex zoom + Kitty stack layout

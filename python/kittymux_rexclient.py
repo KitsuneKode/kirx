@@ -7,6 +7,8 @@ import hashlib
 import json
 import os
 import shutil
+import socket
+import struct
 import stat
 import subprocess
 import sys
@@ -557,6 +559,40 @@ def create_split(ctrl: RA.RexControl, session_id: str, anchor_block_id: str | No
     if not bids:
         raise RA.ProtocolError("Rex created a split without a terminal block.")
     return bids[0]
+
+
+def _idle_local_shell(ctrl: RA.RexControl, pid: int, name: str) -> bool:
+    """Foreground == shell alone misses background jobs. Only trust a direct child
+    of this Unix peer, sleeping with no children and no script or command args."""
+    sock = ctrl.ws.sock
+    if sock.family != socket.AF_UNIX or not hasattr(socket, "SO_PEERCRED"):
+        return False
+    peer, uid, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    proc = Path("/proc") / str(pid)
+    argv = proc.joinpath("cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+    if uid != os.getuid() or len(argv) != 1 or os.path.basename(os.fsdecode(argv[0])).lstrip("-") != name:
+        return False
+    fields = proc.joinpath("stat").read_text().rsplit(")", 1)[-1].split()
+    return (fields[:2] == ["S", str(peer)]
+            and not proc.joinpath("task", str(pid), "children").read_text().strip())
+
+
+def close_idle_shell(ctrl: RA.RexControl, sid: str, bid: str) -> bool:
+    """Called only for a view at a shell prompt. Missing evidence preserves the block."""
+    ctrl.call("session.attach", {"session_id": sid})
+    target = {"session_id": sid, "block_id": bid}
+    args = {**target, "args": {}}
+    if ctrl.call(f"{RA.TERMINAL_CREATOR}.program_status", args).get("records") != []:
+        return False
+    process = ctrl.call(f"{RA.TERMINAL_CREATOR}.process", args)
+    child, foreground = process.get("child") or {}, process.get("foreground") or {}
+    pid, name = child.get("pid"), child.get("name")
+    if (type(pid) is not int or pid <= 0 or pid != foreground.get("pid") or process.get("last_exit")
+            or name not in ("bash", "zsh", "fish", "sh", "dash", "ksh")
+            or not _idle_local_shell(ctrl, pid, name)):
+        return False
+    ctrl.call("block.close", {**target, "undoable": True})
+    return True
 
 
 def close_block(ctrl: RA.RexControl, session_id: str, block_id: str, *, undoable: bool = True) -> dict:
