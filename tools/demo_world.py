@@ -76,17 +76,6 @@ def devin(home: Path, now: float) -> None:
         write(home / f".local/share/devin/cli/transcripts/session-{i}.json", json.dumps(doc), now - 60 * i)
 
 
-def history(state: Path, now: float) -> None:
-    claude_days = [18_000_000, 6_000_000, 31_000_000, 9_000_000, 27_000_000, 14_000_000, 4_000_000]
-    devin_days = [0, 8_000_000, 3_000_000, 0, 12_000_000, 21_000_000, 9_000_000]
-    hist = {}
-    for back in range(6, -1, -1):
-        day = (datetime.fromtimestamp(now) - timedelta(days=back)).strftime("%Y-%m-%d")
-        c, d = claude_days[6 - back], devin_days[6 - back]
-        hist[day] = {"_daily_version": 2, "claude_fresh": c, "devin_tok": d, "burn": c + d}
-    write(state / "agent-usage-history.json", json.dumps(hist))
-
-
 def inbox(state: Path, now: float) -> None:
     rows = [("permission", "claude", "api", "Claude needs your permission to use Bash", "rm -rf node_modules", 180, {}),
             ("question", "claude", "web", "Which migration approach should I use?", "", 60, {}),
@@ -113,7 +102,6 @@ def build(out: Path, now: float | None = None) -> None:
     os.chmod(state, 0o700)
     for fn in (codex, claude, cursor, devin):
         fn(home, now)
-    history(state, now)
     inbox(state, now)
 
 

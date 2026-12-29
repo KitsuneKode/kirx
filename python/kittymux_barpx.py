@@ -1,4 +1,4 @@
-"""The sidebar as a picture (docs/design/REX-CLOSE.md). kitty shows it as the OS window's background image through blank
+"""The sidebar as a picture (docs/design/PARITY.md). kitty shows it as the OS window's background image through blank
 tab-bar cells (kittymux_pxbar). Pure: no kitty imports. Needs cairo, pango and rsvg (kittymux_paint).
 
 One visual system: an 8 px step, 18 px text lines, one radius, two text sizes, one accent. A row is its agent's or

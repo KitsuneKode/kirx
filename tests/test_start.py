@@ -111,6 +111,22 @@ class TickTests(StartCase):
         ST._tick(8)
         self.assertEqual(self.log, [])
 
+    def test_a_timed_out_helper_is_terminated_and_tracked_for_reaping(self):
+        self.rt.shaders = ("a.slang",)
+        h = Helper([None, None, None])
+        terminated = []
+        h.terminate = lambda: terminated.append(1)
+        h.wait = lambda *a, **k: self.fail("must not block on kitty's main thread")
+        self.begin(h)
+        tracked = []
+        with mock.patch("kittymux_scan.track_child", side_effect=tracked.append):
+            ST._tick(7)
+            self.rt.ticks = ST.PATIENCE
+            ST._tick(7)
+        self.assertEqual(terminated, [1])
+        self.assertEqual(tracked, [h])
+        self.assertIn("shaders on", self.log)
+
 
 if __name__ == "__main__":
     unittest.main()

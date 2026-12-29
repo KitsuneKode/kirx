@@ -51,7 +51,7 @@ class AgentGuide(unittest.TestCase):
     def test_paths_in_the_tables_exist(self):
         for where in (("AGENTS.md",),) + tuple(("docs", "agents", p + ".md") for p in PAGES):
             for path in set(re.findall(r"`((?:docs|site|tests|tools|bin|python|lib|assets)/[A-Za-z0-9_./*-]+\.(?:md|mdx|py|sh|mjs|json|yml|yaml|tpl))`", read(*where))):
-                if "*" in path or path.startswith("docs/superpowers"):
+                if "*" in path:
                     continue
                 self.assertTrue(os.path.exists(os.path.join(ROOT, path)), f"{'/'.join(where)} names {path}, which does not exist")
 

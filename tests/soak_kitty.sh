@@ -8,8 +8,8 @@ HOME_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 CYCLES=${1:-40}
 ulimit -c 0
 for dep in Xvfb kitty python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
-T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-soak.XXXXXX"); CFG=$T/cfg STATE=$T/state SOCK=unix:$T/sock
-mkdir -p "$CFG" "$STATE" && chmod 700 "$STATE"
+T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-soak.XXXXXX"); CFG=$T/cfg STATE=$T/state CACHE=$T/cache RUN=$T/run SOCK=unix:$T/sock
+mkdir -p "$CFG" "$STATE" "$CACHE" "$RUN" && chmod 700 "$STATE" "$RUN"
 XPID="" KPID=""
 cleanup() { [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
@@ -26,8 +26,8 @@ printf '%s\n' 'printf "· Pondering… (12s · ↓ 1k tokens · esc to interrupt
 printf '%s\n' 'printf " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"; exec -a claude sleep 4' > "$T/ask.sh"
 printf '%s\n' 'printf "You have hit your usage limit. Try again at 9:21 PM.\n"; exec -a codex sleep 4' > "$T/limit.sh"
 printf '%s\n' 'printf "[sudo] password for someone: "; sleep 4' > "$T/pw.sh"
-env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
-  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_LEGACY_SOCKET_DIR=$T \
+env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY="$DISP" \
+  KITTY_CONFIG_DIRECTORY="$CFG" KITTY_CACHE_DIRECTORY="$CACHE" KITTYMUX_STATE="$STATE" KITTYMUX_SOCKET_DIRS="$T" XDG_RUNTIME_DIR="$RUN" KITTYMUX_NOTIFY=0 KITTYMUX_LEGACY_SOCKET_DIR="$T" \
   kitty -o linux_display_server=x11 --class kmx-soak --listen-on "$SOCK" --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 240); do [ -S "$T/sock" ] && break; sleep 0.25; done; sleep 4
 kill -0 "$KPID" 2>/dev/null || fail "kitty did not start"

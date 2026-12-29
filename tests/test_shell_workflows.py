@@ -302,6 +302,33 @@ mux_resolve_socket
         self.cli('mux-agents.sh', '--next-waiting')
         self.assertEqual(len(self.calls('focus-window')), 1)
 
+    def test_attention_queue_skips_muted_and_snoozed_agents(self):
+        import time
+        self.states[self.targets[1]] = []
+        self.save_states()
+        state = self.root / 'state'
+        state.mkdir()
+        (state / 'panes-1001.json').write_text(json.dumps({'11': {'status': 'waiting', 'msg': 'Approve?'}}))
+
+        # Muted agent: --next-waiting must not jump, --list still lists it with 9 columns
+        (state / 'mutes-1001.json').write_text(json.dumps(['11']))
+        self.cli('mux-agents.sh', '--next-waiting')
+        self.assertEqual(self.calls('focus-window'), [])
+        listed = self.cli('mux-agents.sh', '--list').stdout.splitlines()
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(len(listed[0].split('\t')), 9)
+
+        # Unmuted, but actively snoozed: --next-waiting must not jump
+        (state / 'mutes-1001.json').unlink()
+        (state / 'snoozes-1001.json').write_text(json.dumps({'11': time.time() + 3600}))
+        self.cli('mux-agents.sh', '--next-waiting')
+        self.assertEqual(self.calls('focus-window'), [])
+
+        # Expired snooze: --next-waiting jumps again
+        (state / 'snoozes-1001.json').write_text(json.dumps({'11': time.time() - 10}))
+        self.cli('mux-agents.sh', '--next-waiting')
+        self.assertEqual(len(self.calls('focus-window')), 1)
+
     def test_send_contract_unchanged(self):
         self.states[self.targets[1]] = []
         self.save_states()
