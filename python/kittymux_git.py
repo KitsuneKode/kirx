@@ -115,6 +115,16 @@ def info(cwd: str) -> GitInfo | None:
     return result
 
 
+def repository(gi: GitInfo) -> str:
+    """Folder shared by the main checkout and all its linked worktrees."""
+    if gi.worktree:
+        directory = _resolve_gitdir(gi.top, os.path.join(gi.top, ".git"))
+        if directory:
+            common = os.path.realpath(_common_dir(directory))
+            return os.path.dirname(common) if os.path.basename(common) == ".git" else common
+    return gi.top
+
+
 def label(cwd: str, home: str | None = None, limit: int = 34) -> tuple[str, str]:
     """(label, branch) like the tab bar's right-hand anchor: project[:worktree]/inner-path
     inside a repo, else the abbreviated ~ path."""
