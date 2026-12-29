@@ -4063,18 +4063,22 @@ def rex_cmd(argv: list[str]) -> int:
 
     sub = argv[0] if argv else ""
     if sub == "running":
-        args = argv[1:]
-        want_json = "--json" in args
-        if want_json:
-            args.remove("--json")
-        if args and (len(args) != 2 or args[0] != "-S"):
-            print("usage: kirx rex running [--json] [-S SERVER]", file=sys.stderr)
-            return 2
+        args = iter(argv[1:])
+        server, want_json = None, False
+        for arg in args:
+            if arg == "-S" and server is None:
+                server = kittymux_cliargs.take(args, arg)
+            elif arg == "--json" and not want_json:
+                want_json = True
+            else:
+                print("usage: kirx rex running [--json] [-S SERVER]", file=sys.stderr)
+                return 2
         sock = _own_kitty_socket()
         data = _ls(sock, fresh=True) if sock else None
         if not data:
             return _no_socket("rex running")
-        server = args[1] if args else kittymux_rexclient.running_server(data, os.environ.get("KITTY_WINDOW_ID", ""))
+        if server is None:
+            server = kittymux_rexclient.running_server(data, os.environ.get("KITTY_WINDOW_ID", ""))
         try:
             rows = kittymux_rexclient.running(server, data)
         except (OSError, ValueError, KeyError, kittymux_rexattach.ProtocolError):

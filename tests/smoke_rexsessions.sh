@@ -9,7 +9,7 @@ T=$(mktemp -d /tmp/kmx-sessions.XXXXXX)
 RUN=$T/run
 CFG=$T/config
 mkdir -m700 "$RUN" "$CFG" "$T/home" "$T/cache" "$T/state" "$T/data" "$T/project"
-touch "$T/home/.zshrc"
+for rc in .bashrc .zshrc; do printf '%s\n' 'PS1="shell-ready> "' >"$T/home/$rc"; done
 XPID="" KPID="" RPID="" OTHER=""
 cleanup() {
     for pid in "$KPID" "$OTHER" "$RPID" "$XPID"; do
@@ -85,9 +85,11 @@ print(next(w["user_vars"]["kittymux_rex_block"] for o in json.load(sys.stdin) fo
 read -r _ pid start < <(tail -1 "$T/project/ticks")
 key ctrl+shift+w
 wait_for number 1
-sleep .65
-read -r _ later tick < <(tail -1 "$T/project/ticks")
-if [ "$pid" != "$later" ] || (( tick <= start + 3 )); then fail "counter stopped with its view"; fi
+progressed() {
+    read -r _ later tick < <(tail -1 "$T/project/ticks") || return 1
+    [ "$pid" = "$later" ] && (( tick > start + 3 ))
+}
+wait_for progressed
 if grep -q "netapi_method=block.close" "$T/rex.log"; then fail "close sent block.close for a running counter"; fi
 counter_visible() { R capture -s calm-otter -b "$BLOCK" --trim 2>/dev/null | grep -Fq "counter $pid "; }
 wait_for counter_visible
@@ -115,20 +117,21 @@ data=json.load(sys.stdin)
 assert len(data if isinstance(data,list) else data["blocks"])==1'; }
 prompt() { K ls | python3 -c 'import sys,json
 assert any(w["is_focused"] and w["at_prompt"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"])'; }
+returned_to_shell() { K get-text | awk '/^shell-ready>/ {n++} END {exit n < 3}'; }
 for split in ctrl+shift+Return ctrl+alt+Return backslash minus; do
     case "$split" in
         backslash|minus) key ctrl+space "$split" ;;
         *) key "$split" ;;
     esac
     wait_for same_session
-    sleep .4
+    wait_for has "shell-ready>"
     # shellcheck disable=SC2016  # expand PWD in the new shell
     K send-text -- 'printf "here=%s\n" "$PWD"'$'\r'
     wait_for has "here=$T/project"
     # A real shell prompt (OSC 133) with no jobs qualifies for undo.
     printf "%s\r" "printf '\\033]133;A\\007'" | K send-text --stdin
     wait_for prompt
-    sleep .3
+    wait_for returned_to_shell
     case "$split" in
         backslash|minus) key ctrl+space x ;;
         *) key ctrl+alt+q ;;

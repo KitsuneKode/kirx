@@ -1,5 +1,7 @@
 """Rex view lifecycle. All identifiers and controls are synthetic."""
+import importlib
 import json
+import threading
 import os
 from pathlib import Path
 import runpy
@@ -12,6 +14,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 import kittymux_rexclient as RC
+import kittymux_focushist as FH
 import kittymux_palette as P
 
 
@@ -117,6 +120,95 @@ class RestoreTests(unittest.TestCase):
         self.state = tempfile.TemporaryDirectory()
         self.addCleanup(self.state.cleanup)
 
+    def test_focus_coalesces_across_reload_and_worker_exits(self):
+        started, release = threading.Event(), threading.Event()
+        calls = []
+        def write(*args, **kwargs):
+            calls.append((threading.current_thread(), args[3]))
+            started.set()
+            release.wait(2)
+
+        uv = {RC.VAR_SERVER: self.server, RC.VAR_SESSION: self.sid, RC.VAR_WINDOW: self.wid}
+        win = SimpleNamespace(id=1, user_vars=uv)
+        with patch.object(RC, "remember_pane", side_effect=write):
+            try:
+                uv[RC.VAR_BLOCK] = self.first
+                FH.on_focus(None, win, {"focused": True})
+                self.assertTrue(started.wait(2))
+                worker = calls[0][0]
+                self.assertIsNot(worker, threading.current_thread())
+                with patch.object(sys, "path", [str(ROOT / "python"), *sys.path]):
+                    importlib.reload(FH)
+                for bid in (self.first, self.last):
+                    uv[RC.VAR_BLOCK] = bid
+                    FH.on_focus(None, win, {"focused": True})
+            finally:
+                release.set()
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(calls, [(worker, self.first), (worker, self.last)])
+
+    def test_restore_focus_events_cannot_overtake_failed_restore(self):
+        import time
+        args = (self.server, self.sid, self.wid)
+        RC.remember_pane(*args, self.last, self.state.name)
+        path = RC._bookmark_path(self.server, self.state.name)
+        ctrl = Mock()
+        ctrl.call.side_effect = [{"sessions": [{"session_id": self.sid}]}, {"view": self.view}]
+        def launch(*a, **kw):
+            self.event = time.time_ns()
+            RC.remember_pane(*args, self.first, self.state.name, focused_ns=self.event)
+            self.assertEqual(json.loads(path.read_text())["block_id"], self.last)
+            return None
+        with patch.object(RC, "connect_client", return_value=(ctrl, self.server)), \
+                patch.object(RC, "_kitty_ls", return_value=[]), patch.object(RC, "launch_attached_pane", launch):
+            RC.restore_workspaces("sock", "cli", self.server, state_dir=self.state.name)
+        RC.remember_pane(*args, self.first, self.state.name, focused_ns=self.event)
+        self.assertEqual(json.loads(path.read_text())["block_id"], self.last)
+
+    def test_older_focus_cannot_overwrite_newer_standalone_open(self):
+        args = (self.server, self.sid, self.wid)
+        RC.remember_pane(*args, self.last, self.state.name)
+        RC.remember_pane(*args, self.first, self.state.name, focused_ns=1)
+        path = RC._bookmark_path(self.server, self.state.name)
+        self.assertEqual(json.loads(path.read_text())["block_id"], self.last)
+
+    def test_failed_dump_leaves_no_temp_file(self):
+        with patch.object(json, "dump", side_effect=OSError):
+            RC.remember_pane(self.server, self.sid, self.wid, self.first, self.state.name)
+        self.assertEqual(list(Path(self.state.name).iterdir()), [])
+
+    def test_restore_only_records_requested_focus(self):
+        for launch, focus in ((1, 0), (0, 1), (0, 0)):
+            with self.subTest(launch=launch, focus=focus):
+                RC.remember_pane(self.server, self.sid, self.wid, self.last, self.state.name)
+                ctrl = Mock()
+                ctrl.call.side_effect = [{"sessions": [{"session_id": self.sid}]}, {"view": self.view}]
+                with patch.object(RC, "connect_client", return_value=(ctrl, self.server)), \
+                        patch.object(RC, "_kitty_ls", return_value=[]), patch.object(RC, "remember_pane") as save, \
+                        patch.object(RC, "_kitty_rc", side_effect=[(0, "8"), (launch, "9"), (focus, "")]) as rc:
+                    RC.restore_workspaces("sock", "cli", self.server, state_dir=self.state.name)
+                if launch or focus:
+                    save.assert_not_called()
+                else:
+                    save.assert_called_once_with(self.server, self.sid, self.wid, self.last, self.state.name)
+                for call in rc.call_args_list[:2]:
+                    self.assertIn("--keep-focus", call.args)
+                if launch:
+                    self.assertEqual(rc.call_count, 2)
+
+    def test_normal_workspace_without_explicit_focus_still_records_launch(self):
+        with patch.object(RC, "_kitty_ls", return_value=[]), patch.object(RC, "remember_pane") as save, \
+                patch.object(RC, "_kitty_rc", side_effect=[(0, "8"), (0, "9")]) as rc:
+            RC.open_workspace_in_kitty("sock", "cli", self.server, self.view)
+        self.assertNotIn("--keep-focus", rc.call_args.args)
+        self.assertEqual(save.call_args.args[3], self.last)
+
+    def test_standalone_open_still_records_pane(self):
+        with patch.object(RC, "_kitty_rc", return_value=(0, "8")), patch.object(RC, "remember_pane") as save:
+            RC.launch_attached_pane("sock", "cli", self.server, self.sid, self.wid, self.first)
+            save.assert_called_once_with(self.server, self.sid, self.wid, self.first)
+
     def test_exact_private_bookmark_beats_server_order_and_focus(self):
         RC.remember_pane(self.server, self.sid, self.wid, self.last, self.state.name)
         path, = Path(self.state.name).iterdir()
@@ -147,6 +239,14 @@ class RestoreTests(unittest.TestCase):
 
 
 class RunningTests(unittest.TestCase):
+    def test_invalid_server_rejected_before_socket_lookup(self):
+        from test_kittymux_cli import load
+        cli = load()
+        with patch.object(cli, "_own_kitty_socket", return_value=None) as lookup:
+            for args in (["-S", "--unknown", "--json"], ["-S", "--json", "server"]):
+                self.assertEqual(cli.main(["rex", "running", *args]), 2)
+            lookup.assert_not_called()
+
     def test_hidden_only_on_this_server_waiting_first_no_arguments(self):
         view = json.loads((ROOT / "tests/fixtures/rex-session-view.json").read_text())
         sid, win = view["session_id"], view["windows"][0]

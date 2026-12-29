@@ -32,6 +32,45 @@ if not hasattr(_RT, "closed_lock"):
     _RT.closed_lock = threading.Lock()
 
 
+if not hasattr(_RT, "bookmarks"):
+    _RT.bookmarks = {}
+    _RT.bookmark_lock = threading.Lock()
+    _RT.bookmark_worker = None
+
+BOOKMARK_MAX = 64
+
+
+def _drain_bookmarks():
+    import kittymux_rexclient as RC
+    while True:
+        with _RT.bookmark_lock:
+            if not _RT.bookmarks:
+                _RT.bookmark_worker = None
+                return
+            args, stamp = _RT.bookmarks.pop(next(iter(_RT.bookmarks)))
+        try:
+            RC.remember_pane(*args, focused_ns=stamp)
+        except Exception:
+            pass  # One bad endpoint must not strand the rest of the queue.
+
+
+def _queue_bookmark(server, sid, wid, bid):
+    import kittymux_rexclient as RC
+    if not RC.kittymux_rex.valid_target(sid, wid, bid):
+        return
+    # Reinsert at the tail so sessions sharing a bookmark drain in focus order.
+    key = (RC._norm_socket(server), sid)
+    with _RT.bookmark_lock:
+        _RT.bookmarks.pop(key, None)
+        if len(_RT.bookmarks) >= BOOKMARK_MAX:
+            _RT.bookmarks.pop(next(iter(_RT.bookmarks)))
+        _RT.bookmarks[key] = ((server, sid, wid, bid), time.time_ns())
+        if _RT.bookmark_worker is None:
+            worker = threading.Thread(target=_drain_bookmarks, daemon=True)
+            worker.start()
+            _RT.bookmark_worker = worker
+
+
 class History:
     """A browser-style history of window ids: `visit` on every focus, `step` to walk it. Walking does not fork it; focusing something new
     while back in the history drops the forward part, like a browser."""
@@ -198,7 +237,7 @@ def on_focus(boss, window, data) -> None:
         uv = getattr(window, "user_vars", None) or {}
         if uv.get("kittymux_rex_block"):
             import kittymux_rexclient as RC
-            RC.remember_pane(uv.get(RC.VAR_SERVER), uv.get(RC.VAR_SESSION), uv.get(RC.VAR_WINDOW), uv[RC.VAR_BLOCK])
+            _queue_bookmark(uv.get(RC.VAR_SERVER), uv.get(RC.VAR_SESSION), uv.get(RC.VAR_WINDOW), uv[RC.VAR_BLOCK])
         cwd = _cwd_of(window)
         if cwd:
             _RT.cwds.pop(window.id, None)

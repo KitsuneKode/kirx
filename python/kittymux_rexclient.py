@@ -811,16 +811,51 @@ def _bookmark_path(server: str, state_dir: str | None = None) -> Path:
     return Path(state_dir or kittymux_layout.state_dir()) / f"rex-last-{key}.json"
 
 
-def remember_pane(server: str, sid: str, wid: str, bid: str, state_dir: str | None = None) -> None:
+@contextmanager
+def _restore_guard(server, state_dir):
+    # The watcher runs in kitty, restore in the CLI. Reject events from the entire
+    # restore interval, including those still queued when the CLI releases the lock.
+    path = _bookmark_path(server, state_dir).with_suffix(".restore")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            now = time.time_ns()
+            os.utime(fd, ns=(now, now))
+    finally:
+        os.close(fd)
+
+
+def remember_pane(server: str, sid: str, wid: str, bid: str, state_dir: str | None = None,
+                  *, focused_ns: int | None = None) -> None:
     if not kittymux_rex.valid_target(sid, wid, bid):
         return
     path = _bookmark_path(server, state_dir)
+    stamp = focused_ns if focused_ns is not None else time.time_ns()
     try:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
-            json.dump({"session_id": sid, "window_id": wid, "block_id": bid}, tmp)
+        tmp = tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False)
         try:
-            os.replace(tmp.name, path)
+            with tmp:
+                json.dump({"session_id": sid, "window_id": wid, "block_id": bid}, tmp)
+            os.utime(tmp.name, ns=(stamp, stamp))
+            # Serialize the compare and rename across CLI and watcher processes.
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                if focused_ns is not None:
+                    guard = path.with_suffix(".restore")
+                    if guard.exists():
+                        with guard.open() as lock:
+                            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                            if stamp <= os.fstat(lock.fileno()).st_mtime_ns:
+                                return
+                if not path.exists() or path.stat().st_mtime_ns <= stamp:
+                    os.replace(tmp.name, path)
+            finally:
+                os.close(fd)
         finally:
             Path(tmp.name).unlink(missing_ok=True)
     except (OSError, ValueError):
@@ -831,9 +866,11 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
                          window_id: str, block_id: str, *,
                          location: str = "tab", tab_title: str = "Rex",
                          pane_title: str = "Rex", anchor_kitty_id: int | None = None,
-                         bias: int = 50, agent: str = "") -> int | None:
+                         bias: int = 50, agent: str = "", restoring: bool = False) -> int | None:
     """Launch one kitty tab/split/float attached to a Rex terminal block with Rex metadata user_vars."""
     cmd = ["launch"]
+    if restoring:
+        cmd.append("--keep-focus")
     if agent:
         cmd += ["--var", f"{VAR_AGENT}={agent}"]
     if location == "tab":
@@ -856,12 +893,13 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
     _TLS.last_launch_timed_out = bool(getattr(_TLS, "last_rc_timed_out", False))
     if rc != 0 or not out.isdecimal():
         return None
-    remember_pane(server, session_id, window_id, block_id)
+    if not restoring:
+        remember_pane(server, session_id, window_id, block_id)
     return int(out)
 
 
 def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict, *, agent: str = "",
-                            state_dir: str | None = None) -> dict:
+                            state_dir: str | None = None, restoring: bool = False) -> dict:
     """Materialize a Rex session's full window/split layout inside kitty (idempotent for already-attached blocks)."""
     ls_data = _kitty_ls(sock)
     existing = _local_kitty_rex_map(ls_data, server, view.get("session_id"))
@@ -887,7 +925,7 @@ def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict, *
                 kid = launch_attached_pane(
                     sock, bin_path, server, plan.session_id, wp.window_id, pane.block_id,
                     location=loc, tab_title=wp.label, pane_title=pane.label,
-                    anchor_kitty_id=anchor_kid, bias=pane.bias, agent=agent,
+                    anchor_kitty_id=anchor_kid, bias=pane.bias, agent=agent, restoring=restoring,
                 )
                 if kid is None:
                     failed.append(pane.block_id)
@@ -902,7 +940,7 @@ def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict, *
             zkid = block_to_kitty[wp.zoomed_block_id]
             _kitty_rc(sock, "goto-layout", "--match", f"id:{zkid}", "stack")
         if wp.active:
-            focus_kitty_id = win_focus_kitty or tab_first_kitty
+            focus_kitty_id = win_focus_kitty if restoring and wp.focused_block_id else (win_focus_kitty or tab_first_kitty)
 
     if focus_kitty_id is not None:
         if _kitty_rc(sock, "focus-window", "--match", f"id:{focus_kitty_id}")[0] == 0:
@@ -1068,11 +1106,12 @@ def restore_workspaces(sock: str, bin_path: str, server: str | None = None, *,
         restored: list[dict] = []
         opened_total = 0
         reused_total = 0
-        for view in views:
-            res = open_workspace_in_kitty(sock, bin_path, srv, view, state_dir=state_dir)
-            restored.append(res)
-            opened_total += len(res["opened"])
-            reused_total += len(res["reused"])
+        with _restore_guard(srv, state_dir):
+            for view in views:
+                res = open_workspace_in_kitty(sock, bin_path, srv, view, state_dir=state_dir, restoring=True)
+                restored.append(res)
+                opened_total += len(res["opened"])
+                reused_total += len(res["reused"])
         return {
             "restored": restored,
             "opened": opened_total,
