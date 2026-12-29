@@ -95,8 +95,8 @@ def hook_exit(boss) -> None:
 
 
 def _resources():
-    if _S.resources is None:
-        import kittymux_paint as dp
+    import kittymux_paint as dp
+    if type(_S.resources) is not dp.Resources:      # after a reload it is the previous version's, without the caches this one uses
         _S.resources = dp.Resources()
     return _S.resources
 

@@ -196,6 +196,14 @@ class TileRenderAndCacheTests(unittest.TestCase):
         self.assertEqual(len(res.tiles), 6)
         self.assertEqual(len(res.icons), 0, "pre-rendered tiles must not pin Rsvg handles in resources.icons")
 
+    def test_a_cache_from_the_version_before_an_upgrade_is_replaced(self):
+        import kittymux_pxbar as PX
+        old = type("Resources", (), {"layouts": {}, "fonts": {}, "icons": {}})()
+        with patch.object(PX._S, "resources", old):
+            fresh = PX._resources()
+            self.assertIsInstance(fresh, DP.Resources)
+            self.assertIs(PX._resources(), fresh)
+
 
 if __name__ == "__main__":
     unittest.main()
