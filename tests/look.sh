@@ -187,10 +187,10 @@ else
 fi
 local audit=""
 if [[ "$1" == cards-4 && -n "${KMX_CARDS_CHECK:-}" ]]; then
-  gcc -Wall -Werror -shared -fPIC -DCARDS_FRAMES "$REPO/tests/cards-a2/trace.c" -o "$T/frames.so" || fail compiler
+  gcc -Wall -Werror -shared -fPIC "$REPO/tests/cards_capture.c" -o "$T/frames.so" || fail compiler
   audit=$T/frames.so
 fi
-env -i LD_AUDIT="$audit" A2_TRACE="$T/trace" A2_FENCE="" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="$OUT/resize.frames" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
+env -i LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="$OUT/resize.frames" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
   KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_PROFILE="${KMX_CPU:+1}" \
   KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \
