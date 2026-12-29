@@ -41,7 +41,7 @@ ACTIONS = {
     "themes": ("Themes", "", ["modal", "themes"]),
     "settings": ("Settings", "", ["modal", "settings"]),
     "keys": ("Keys", "ctrl+alt+slash", ["modal", "keys"]),
-    "find": ("Find in terminals", "F3", ["find"]),
+    "find": ("Find in terminals", "ctrl+shift+slash", ["find"]),
     "join": ("Join this tab into another", "ctrl+alt+shift+j", ["join"]),
     "mute": ("Mute notifications for an hour", "", ["notify", "mute", "1h"]),
     "unmute": ("Unmute notifications", "", ["notify", "unmute"]),

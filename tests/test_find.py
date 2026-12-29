@@ -65,3 +65,30 @@ class Find(unittest.TestCase):
         self.assertEqual(page.locate(pane("new", history=["first", "second", "last"]), pos), -3)
         self.assertIsNone(page.locate(pane("other"), pos))
         self.assertIsNone(page.locate(pane("first", alt=True), pos))
+
+    def test_find_replaces_kitty_search_and_leaves_function_keys_alone(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1]
+        keys = (root / "kittymux-keys.conf.tpl").read_text()
+        self.assertIn("map ctrl+shift+slash kitten @KITTYMUX_HOME@/python/find-kit.py", keys)
+        self.assertIn("cmdline:find-input.py ctrl+shift+slash close_window", keys)
+        self.assertNotIn("map f3 ", keys)
+        self.assertNotIn("kirX-Find", (root / "python/find-input.py").read_text())
+
+    def test_drawn_field_and_grouped_results_fit(self):
+        try:
+            import kittymux_findpx as P
+        except ImportError as e:
+            if e.name and e.name.startswith("kittymux"):
+                raise
+            self.skipTest(str(e))
+        import kittymux_theme as T
+        for scale in (1, 1.375):
+            for width in (290, 720):
+                p = T.from_colors({})
+                for scope in (0, 1, 2):
+                    picture = P.render(p, width, 360, scale, "界" * 128, scope, "200 of 200+",
+                                       [("Tests", "claude", "run ", "stats", " again", True)], p.accent, p.track)
+                    self.assertLessEqual(picture.width, width)
+                    self.assertLessEqual(picture.height, 360)
+                    self.assertTrue(picture.png.startswith(b"\x89PNG"))

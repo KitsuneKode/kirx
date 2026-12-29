@@ -6,7 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ### Find in terminals
 
-- Press **F3** to search the pane and its scrollback. Tab includes the other panes, then shows matching lines across tabs. In All, press Enter to jump to a result. Esc restores the view.
+- Press **`ctrl+shift+/`** to search the pane and its scrollback. Tab includes the other panes, then shows matching lines across tabs. In All, press Enter to jump to a result. Esc restores the view.
 
 ### Rex sessions
 

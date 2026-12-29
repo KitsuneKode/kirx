@@ -148,7 +148,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | *drag the bar's inner edge* | resize the vertical bar with the mouse |
 | `ctrl+alt+/` | every key, searchable, read live from your conf |
 | `ctrl+alt+shift+/` | last command output in pager |
-| `F3` | **Find in terminals** (`kirx find`). Tab cycles Pane, Tab and All. Enter and Shift+Enter step through hits. In All, use the arrows and press Enter to jump. Esc restores the view. |
+| `ctrl+shift+/` | **Find in terminals** (`kirx find`). Tab cycles Pane, Tab and All. Enter and Shift+Enter step through hits. In All, use the arrows and press Enter to jump. Esc restores the view. |
 | `ctrl+alt+[` / `]` | jump between shell prompts in scrollback |
 | `ctrl+alt+PgUp` / `PgDn` · `ctrl+alt+Home` / `End` | scroll the scrollback a page · to the oldest output / back to the live screen |
 | *kitty's own, still on* | `ctrl+shift+↑↓` or `j k` a line · `ctrl+shift+z` / `x` prompts · `ctrl+shift+h` scrollback in a pager (`/` searches) · `ctrl+shift+g` last command's output · `ctrl+shift+e` open a URL by letter · `ctrl+shift+p` then `n` pick a `file:line` · `ctrl+shift+f3` command palette (search every action) |

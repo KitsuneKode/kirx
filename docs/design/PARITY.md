@@ -24,7 +24,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Sidebar rows | A full pill, under session headings | A soft fill with radius 10, under project labels |
 | Sidebar with one tab | Can stay open | Hidden |
 | Palette | 330 px wide, rows of 28, a footer with key hints, centred on the window | 520 px wide, centred on the pane |
-| Find | Small field over the pane, count, Pane / Tab / All and highlights | F3 opens a cell field over a plain text snapshot. The current hit has its own colour. Tab uses kitty marks on peer panes, All lists lines by tab. |
+| Find | Small field over the pane, count, Pane / Tab / All and highlights | Ctrl+Shift+/ opens a rounded pixel field or a text row over a styled snapshot. Tab uses the first marker colour, All groups matching lines by tab. |
 | Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette |
 | Floating pane | The same header as a docked pane; minimises to a chip | A separate window, no chip |
 | Motion | Borders and focus fade; a new card fades in | None |
