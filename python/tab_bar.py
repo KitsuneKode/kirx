@@ -47,6 +47,7 @@ import kittymux_features  # noqa: E402
 import kittymux_git  # noqa: E402
 import kittymux_launcher  # noqa: E402
 import kittymux_layout  # noqa: E402
+import kittymux_logos  # noqa: E402
 import kittymux_panetitle  # noqa: E402
 import kittymux_place  # noqa: E402
 import kittymux_progress  # noqa: E402
@@ -1006,7 +1007,8 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
     screen.cursor.y, screen.cursor.bg = top, row_bg
     _cwd, foreground, _last_cmd = _active_window_info(tab.tab_id)
     info = _agent_from_fg(foreground)
-    led = next((a.glyph for n, a in kittymux_agents.AGENTS.items() if row.mark and kittymux_agents.brand_of(n) == row.mark), "")
+    led = next((a.glyph for n, a in kittymux_agents.AGENTS.items()
+                if row.mark and (n == row.mark or kittymux_agents.brand_of(n) == row.mark)), "")
     glyph = info[0] if info else led or _tool_glyph(foreground) or _ICON_SHELL      # an agent behind a shell leads, as in the picture
     ink = pal.faint if row.muted else pal.text if row.active or needs else pal.muted
     gx = 1 if compact else 2
@@ -1073,12 +1075,12 @@ def _px_row(tab, pal) -> "kittymux_groups.Row":
     mark, tint, path = "", None, ""
     if info:
         _glyph_, brand, name = info
-        mark, tint = kittymux_agents.brand_of(name), brand
+        mark, tint = kittymux_logos.key_for_agent(name), brand
         if not title or (facts and title.lower() == facts.project.lower()) or (cwd and title == os.path.basename(os.path.realpath(cwd))):
             title = _agent_label(name)                             # no task title yet: the agent, not the folder the label already names
     else:
         tool = kittymux_agents.tool_in(foreground)
-        mark = kittymux_agents.TOOL_MARKS.get(tool or "", "")
+        mark = kittymux_logos.logo_for_cmdlines(foreground)
         tint = kittymux_agents.TOOL_TINTS.get(mark)
         if tool and facts and title and _features().get("titles", True):
             # Strip redundant `:project` / ` - project` suffix (e.g. `nvim:kitsunesnipe` under group `kitsunesnipe`)
@@ -1112,13 +1114,6 @@ def _px_row(tab, pal) -> "kittymux_groups.Row":
         summary = _changes_summary(str(entry.get("wid", "")))
         meta, tone = (summary, "diff") if summary and summary != "no changes" else ("", "")
     stack = _px_stack(tab.tab_id, mark)
-    if not info and stack:                   # a shell in front of an agent: the agent that matters most leads the tile
-        lead = stack[0]
-        mark, stack = lead, stack[1:]
-        who = next((n for n in kittymux_agents.AGENTS if kittymux_agents.brand_of(n) == lead), "")
-        tint = kittymux_agents.AGENTS[who].brand if who else None
-        if who and path is not None and not kittymux_agents.tool_in(foreground):
-            title = _agent_label(who)                                # the shell in front said "sh": name the agent that leads
     return kittymux_groups.Row(
         tab_id=tab.tab_id, title=title, project=_px_project(facts), branch=facts.branch if facts else "",
         state=state, active=bool(tab.is_active), mark=mark, tint=tint, meta=meta, meta_tone=tone,
@@ -1147,22 +1142,40 @@ def _px_project(facts) -> str:
 _STACK_ORDER = {"waiting": 0, "limited": 1, "error": 2, "working": 3, "done": 4}
 
 
+def _pane_logo(window, states: dict) -> tuple[int, str]:
+    """(priority, logo key) for one non-active pane in a multi-pane tab: agents first by urgency, then tools, then shell."""
+    st, agent = states.get(str(window.id), ("", ""))
+    if agent:
+        return _STACK_ORDER.get(st, 5), kittymux_logos.key_for_agent(agent)
+    try:
+        cmds = _leader_cmdlines(window)
+    except Exception:
+        cmds = None
+    if not cmds:
+        argv = getattr(getattr(window, "child", None), "argv", None) or ()
+        cmds = [list(argv)] if argv else []
+    logo = kittymux_logos.logo_for_cmdlines(cmds)
+    return (6 if logo else 7), logo
+
+
 def _px_stack(tab_id: int, lead_mark: str) -> tuple:
-    """The marks of the agents in this tab's OTHER panes, the one that needs you first: the badge on the row's tile.
-    A shell beside an agent adds nothing; a tab with one pane has no badge."""
+    """Logo keys of this tab's OTHER panes for stacked tiles behind the focused pane (agents, tools, and shells)."""
     try:
         t = get_boss().tab_for_id(tab_id)
-        wins = list(t) if t is not None else []
+        wins = [w for w in (list(t) if t is not None else []) if getattr(w, "overlay_parent", None) is None]
         if len(wins) < 2:
             return ()
         import kittymux_closeguard
-        active = t.active_window.id if t.active_window is not None else 0
+        active_w = _base_window(t.active_window) if t.active_window is not None else None
+        active = active_w.id if active_w is not None else 0
+        states = kittymux_closeguard.window_states(wins)
         found = []
-        for wid, (st, agent) in kittymux_closeguard.window_states(wins).items():
-            mark = kittymux_agents.brand_of(agent) if agent else ""
-            if mark and int(wid) != active:
-                found.append((_STACK_ORDER.get(st, 9), mark))
-        return tuple(m for _o, m in sorted(found))
+        for idx, w in enumerate(wins):
+            if w.id == active:
+                continue
+            order, logo = _pane_logo(w, states)
+            found.append((order, idx, logo))
+        return tuple(logo for _o, _i, logo in sorted(found))
     except Exception:
         return ()
 

@@ -14,6 +14,10 @@ static const float EPS = 0.008;      // distance between gamma-encoded colours: 
 static const float INSET = 8.0;      // logical px, matches kittymux_barpx.INSET
 static const float PAD = 16.0;       // logical px, matches kittymux_barpx.PAD
 static const float R = 10.0;         // logical px, the band's corner radius (kittymux_barpx.ACTIVE_R: hover and active nest)
+static const float TILE_HALF = 10.0; // logical px, half of kittymux_barpx.TILE (20 pt rounded brand tile)
+static const float TILE_R = 5.5;     // logical px, kittymux_paint.TILE_R
+static const float STACK_STEP = 7.0; // logical px, kittymux_paint.STACK_STEP (20 - 13)
+static const float STACK_RING = 1.5; // logical px, kittymux_paint.STACK_RING (gap ring in the row's background)
 static const float REACH = 96.0;     // logical px searched up and down the row map (taller than any row)
 static const float RAIL_MAX = 130.0; // logical px, kittymux_barpx.RAIL_MAX: narrower is the rail
 static const float RUN = 8.0;        // kittymux_barpx.SCALE_RUN: column 0 ends in a run of RUN × scale device px
@@ -22,7 +26,12 @@ static const float CARD_R = 9.0;     // logical px: its corner radius (Rex: the 
 
 float3 enc(float3 c) { return pow(max(c, float3(0.0)), float3(1.0 / 2.2)); }
 float3 dec(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
+float to_srgb(float c) { return c <= 0.0031308 ? 12.92 * c : 1.055 * pow(max(c, 0.0), 1.0 / 2.4) - 0.055; }
 float far(float3 a, float3 b) { return distance(enc(a), enc(b)); }
+float rrect_sd(float2 p, float2 center, float2 half_sz, float rad) {
+    float2 q = abs(p - center) - (half_sz - rad);
+    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - rad;
+}
 
 float2 bar_span(KittyCustomShaderData d) {
     float4 a = d.central_area;
@@ -117,9 +126,36 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float3 e = enc(color.rgb), eb = enc(bar);
     float3 ink = (e - eb) * 0.3 * inside;                           // a settled title lifts toward full strength under the pointer
     float3 hi = dec(clamp(lerp(e, veil, lift * inside) + ink, 0.0, 1.0));
+    // Rounded brand tiles never carry state and never move: mask the tile interiors out of hover/press while letting
+    // the 1.5 pt gap rings between stacked tiles take the row's current hover/press background.
+    float tile_cov = 0.0;
+    float rt = TILE_R * sc;
+    float2 thalf = float2(TILE_HALF * sc, TILE_HALF * sc);
+    if (rail) {
+        float mid = span.y / px.x * 0.5;
+        float sd = rrect_sd(p, float2(mid, (y0 + y1) * 0.5), thalf, rt);
+        tile_cov = 1.0 - smoothstep(-0.5, 0.5, sd);
+        return float4(lerp(hi, color.rgb, tile_cov), color.a);     // the rail: no cross over the tile
+    }
+    float dg = abs(to_srgb(key.g) - to_srgb(bar.g)) * 255.0;
+    int stack_n = clamp(int(round(dg / 6.0)), 1, 5);
+    float cy = max(y1 - 16.0 * sc, (y0 + y1) * 0.5);               // y grows UP: max is the top line (the tile and end mark slot)
+    for (int k = 0; k < 5; k++) {
+        if (k >= stack_n) break;
+        float2 tc = float2((PAD + float(k) * STACK_STEP + TILE_HALF) * sc, cy);
+        float sd = rrect_sd(p, tc, thalf, rt);
+        if (sd <= 0.5) {
+            tile_cov = 1.0 - smoothstep(-0.5, 0.5, sd);
+            break;
+        }
+        if (k < stack_n - 1 && sd <= STACK_RING * sc + 0.5) {
+            tile_cov = 0.0;                                         // inside the front tile's gap ring: show hover/press row bg
+            break;
+        }
+    }
+    hi = lerp(hi, color.rgb, tile_cov);
     // the close cross, in the top line of the row (a two-line row keeps its second line); every size in logical px × sc
-    if (rail) return float4(hi, color.a);                          // the rail: the tile is the whole row, no cross over it
-    float cx = x1 - (PAD - INSET + 4.0) * sc, cy = max(y1 - 16.0 * sc, (y0 + y1) * 0.5);   // y grows UP: max is the top line (the end mark's slot)
+    float cx = x1 - (PAD - INSET + 4.0) * sc;
     float2 r = (p - float2(cx, cy)) / sc;
     // Match this row's own surface (active card or bar) so hovering an active row never leaves a darker square around ×,
     // and feather the left edge of the cover so wider end marks (age, percent, wave) dissolve cleanly without jagged scraps.
