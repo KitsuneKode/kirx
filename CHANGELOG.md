@@ -323,5 +323,5 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 ### Security
 - `kirx pick` rendered raw window titles: a title with a newline/NUL/ESC/bidi override (any program can set one) could forge rows or shift the indexes a menu answers with. All shown text is sanitised and a row with a control
   character is refused at the menu boundary; `mux-agents.sh` scrubs the same characters. Snooze moved from a window variable (settable by any program in the window) to a private file. `uninstall --purge` refuses to delete
-  a `KITTYMUX_STATE` that is `/`, your home or above it, a symlink, or not recognisably ours. A command started inside a kitty acts on that kitty, never on "the focused one". See [docs/audit-2026-10-02.md](docs/audit-2026-10-02.md).
+  a `KITTYMUX_STATE` that is `/`, your home or above it, a symlink, or not recognisably ours. A command started inside a kitty acts on that kitty, never on "the focused one". See [the audit of 2 October 2026](https://github.com/KitsuneKode/kirx/blob/5bde60c/docs/audit-2026-10-02.md).
 - Secret-looking flag values are redacted from printed `sessions list` / `sessions history --json`; see [SECURITY.md](SECURITY.md) for the threat model.
