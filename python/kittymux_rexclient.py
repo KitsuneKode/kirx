@@ -98,7 +98,7 @@ def parse_pwd(raw: str) -> str:
     """Normalize a Rex `terminal.pwd` value (plain path or `file://` OSC 7 URL) into a local path."""
     if not isinstance(raw, str) or not raw.strip():
         return ""
-    s = raw.strip()
+    s = raw
     if s.startswith("file://"):
         parsed = urlsplit(s)
         s = unquote(parsed.path)
@@ -106,18 +106,16 @@ def parse_pwd(raw: str) -> str:
 
 
 def query_block_pwd(ctrl: RA.RexControl, session_id: str, block_id: str) -> str:
-    """Best-effort query of a Rex terminal block's live working directory via `com.superlogical.terminal.pwd`."""
-    if not session_id or not block_id:
-        return ""
-    try:
-        res = ctrl.call(f"{RA.TERMINAL_CREATOR}.pwd", {
-            "session_id": session_id,
-            "block_id": block_id,
-            "args": {},
-        })
-        return parse_pwd(res.get("pwd", "") if isinstance(res, dict) else "")
-    except (OSError, ValueError, RA.ProtocolError):
-        return ""
+    """Rex requires attachment. A rejected request must not become the viewer's cwd."""
+    ctrl.call("session.attach", {"session_id": session_id})
+    args = {"session_id": session_id, "block_id": block_id, "args": {}}
+    pwd = parse_pwd(ctrl.call(f"{RA.TERMINAL_CREATOR}.pwd", args).get("pwd"))
+    if not pwd:  # No OSC 7 from this shell. Ask the server about its running process.
+        process = ctrl.call(f"{RA.TERMINAL_CREATOR}.process", args)
+        pwd = parse_pwd((process.get("foreground") or {}).get("cwd") or (process.get("child") or {}).get("cwd"))
+    if not os.path.isabs(pwd) or "\0" in pwd:
+        raise RA.ProtocolError("Rex could not determine this pane's folder.")
+    return pwd
 
 
 def is_local_rex_ready(server: str | None = None) -> bool:

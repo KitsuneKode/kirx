@@ -396,6 +396,8 @@ kirx rex forward [ls [--json] | new SPEC]                 # list, close, or star
 kirx rex drop TARGET FILE [FILE…]                         # upload local files into a Rex terminal
 ```
 
+From a Rex pane, new tabs and splits use the folder reported by the shell. Without a folder report, kirX asks Rex for the process folder. If Rex rejects the request or cannot identify the folder, the launch fails.
+
 ## `kirx answer`
 
 Answers an agent's prompt from outside its pane, for a shell's Allow and Deny buttons (the rice notch).

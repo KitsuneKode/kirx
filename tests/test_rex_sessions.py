@@ -60,3 +60,20 @@ class CloseTests(unittest.TestCase):
         self.assertNotIn("End shell", [i["title"] for i in P.build([], [])])
         self.assertIn("End shell", [i["title"] for i in P.build([], [], attached=True)])
         self.assertIsNone(P.validate_action({"op": "rex-end"}))
+
+
+class FolderTests(unittest.TestCase):
+    def test_attach_before_pwd_and_propagate_rejection(self):
+        ctrl = Mock()
+        ctrl.call.side_effect = [{}, RC.RA.ProtocolError("denied")]
+        with self.assertRaisesRegex(RC.RA.ProtocolError, "denied"):
+            RC.query_block_pwd(ctrl, "session:a", "block:b")
+        self.assertEqual([c.args[0] for c in ctrl.call.call_args_list],
+                         ["session.attach", RC.RA.TERMINAL_CREATOR + ".pwd"])
+
+    def test_without_osc7_use_server_process_cwd_or_fail(self):
+        ctrl = Mock()
+        ctrl.call.side_effect = [{}, {}, {"foreground": {"cwd": "/demo/project"}}, {}, {}, {}]
+        self.assertEqual(RC.query_block_pwd(ctrl, "session:a", "block:b"), "/demo/project")
+        with self.assertRaisesRegex(RC.RA.ProtocolError, "folder"):
+            RC.query_block_pwd(ctrl, "session:a", "block:b")
