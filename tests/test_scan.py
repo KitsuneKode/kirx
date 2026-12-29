@@ -2193,6 +2193,51 @@ class ChildReaperTests(ScanBase):
 
 
 class IdleWorkTests(ScanBase):
+    def test_failed_removal_retries_even_while_file_is_fresh(self):
+        import kittymux_agentsnap as AS
+        row = {"window_id": 1, "agent": "claude", "state": "working"}
+        self.assertTrue(AS.publish(self.state, os.getpid(), [row], time.time()))
+        with mock.patch.object(AS, "_write", side_effect=OSError):
+            KS._publish_agents(self.k.boss)
+        KS._publish_agents(self.k.boss)
+        self.assertEqual(AS._read(AS.path_for(self.state))["agents"], [])
+
+    def test_other_kitty_publishing_after_unlock_still_expires(self):
+        import kittymux_agentsnap as AS
+        publish = AS.publish
+        now = time.time()
+        path = AS.path_for(self.state)
+
+        def interleave(*args, **kwargs):
+            result = publish(*args, **kwargs)
+            publish(self.state, os.getpid() + 1, [{"window_id": 1, "agent": "claude", "state": "working"}], now)
+            return result
+
+        with mock.patch.object(AS, "publish", interleave):
+            KS._publish_agents(self.k.boss)
+        self.assertEqual(len(AS._read(path)["agents"]), 1)
+        with mock.patch.object(KS.time, "time", return_value=now + AS.STALE_S + 5), \
+                mock.patch.object(AS, "_alive", return_value=True):
+            KS._publish_agents(self.k.boss)
+        self.assertEqual(AS._read(path)["agents"], [])
+
+    def test_failed_empty_replace_retries_at_heartbeat(self):
+        KS._RT.verdicts["1"] = {"state": "working"}
+        KS._flush(100)
+        KS._RT.verdicts.clear()
+        with mock.patch.object(os, "replace", side_effect=OSError):
+            KS._flush(101)
+        KS._flush(102 + KS.HEARTBEAT, dirty=False)
+        with open(KS.scan_path()) as f:
+            self.assertEqual(json.load(f), {})
+
+    def test_mute_read_retries_without_file_change(self):
+        import kittymux_quiet as Q
+        Q.set_muted(self.state, os.getpid(), 1, True)
+        with mock.patch("builtins.open", side_effect=OSError):
+            self.assertEqual(KS._mutes(), set())
+        self.assertEqual(KS._mutes(), {"1"})
+
     def test_idle_kitty_with_no_agents_does_not_repeat_file_reads_or_writes(self):
         import kittymux_agentsnap as AS
         import kittymux_quiet as Q

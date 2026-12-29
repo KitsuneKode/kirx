@@ -9,11 +9,13 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _SESSION = re.compile("session:" + _UUID)
@@ -186,7 +188,7 @@ class Model:
         )
 
 
-_INACTIVE_SOCKET: tuple | None = None  # (sock_sig, service_procs_path | None, checked_mono)
+_RT = sys.modules.setdefault("_kittymux_rex_rt", SimpleNamespace(inactive_socket=None))  # (sock_sig, service_procs_path | None, checked_mono)
 _INACTIVE_TTL = 300.0
 
 
@@ -226,7 +228,6 @@ def _service_cgroup_procs(socket_cg: str) -> Path | None:
 
 def _local_available(endpoint: str, *, fresh: bool = False) -> bool:
     """Skip missing local sockets and Rex's inactive socket-activated service."""
-    global _INACTIVE_SOCKET
     if endpoint:
         if not endpoint.startswith("unix:///"):
             return False
@@ -236,12 +237,12 @@ def _local_available(endpoint: str, *, fresh: bool = False) -> bool:
             return False
     sock_sig = _default_local_socket_sig()
     if sock_sig is None:
-        _INACTIVE_SOCKET = None
+        _RT.inactive_socket = None
         return False
     if sock_sig[0] == "remote":
         return True
     now = time.monotonic()
-    cached = _INACTIVE_SOCKET
+    cached = _RT.inactive_socket
     if not fresh and cached is not None and cached[0] == sock_sig:
         procs_path, checked = cached[1], cached[2]
         if procs_path is not None and procs_path.parent.parent.is_dir():
@@ -269,9 +270,9 @@ def _local_available(endpoint: str, *, fresh: bool = False) -> bool:
             cgroups[uid] = props.get("ControlGroup", "")
     inactive = states.get("rex.socket") == "active" and states.get("rex.service") in {"inactive", "failed"}
     if inactive:
-        _INACTIVE_SOCKET = (sock_sig, _service_cgroup_procs(cgroups.get("rex.socket", "")), now)
+        _RT.inactive_socket = (sock_sig, _service_cgroup_procs(cgroups.get("rex.socket", "")), now)
         return False
-    _INACTIVE_SOCKET = None
+    _RT.inactive_socket = None
     return True
 
 

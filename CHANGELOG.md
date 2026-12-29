@@ -22,7 +22,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 - **Lighter at rest.** An idle workspace with one agent used about a tenth of a processor core and now uses under one hundredth. A working agent no longer redraws the sidebar: nothing in kirX moves by itself. The scanner asks the terminal which program is in front instead of reading all of `/proc`, and looks twice a second only while an agent works.
 - **Starts sooner.** kitty asks the shader compiler for its version before the first window. kirX's shaders now wait until the window is open, and a helper prepares them meanwhile (`kittymux_start.py`).
 - The `folder` setting is gone: a row names its folder only when the panes of a split are in different ones.
-- **Quieter at rest and cleaner jumps.** `ctrl+alt+y` skips muted and snoozed agents. An idle kitty with no agents stops rewriting `scan-<pid>.json` and polling `agents.json`, `mutes-<pid>.json` or `systemctl` for a stopped Rex server, caps debug logs and focus-history caches, and reaps its helper child processes non-blockingly.
+- **Quieter at rest and cleaner jumps.** `ctrl+alt+y` skips muted and snoozed agents. An idle kitty with no agents stops rewriting `scan-<pid>.json` and polling `agents.json`, `mutes-<pid>.json` or `systemctl` for a stopped Rex server, caps debug logs and focus-history caches, and reaps its helper child processes non-blockingly. The scanner retries failed snapshot writes and mute reads, and reloading the config preserves the check for a stopped Rex server.
 
 ### v0.3.0 release candidate
 

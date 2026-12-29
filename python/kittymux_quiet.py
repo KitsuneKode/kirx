@@ -100,12 +100,14 @@ def mutes_path(state_dir: str, kitty_pid: int) -> str:
     return os.path.join(state_dir, f"mutes-{int(kitty_pid)}.json")
 
 
-def load_mutes(state_dir: str, kitty_pid: int) -> set:
-    """The window ids (str) muted in this kitty. A missing or bad file mutes nothing."""
+def load_mutes(state_dir: str, kitty_pid: int, *, strict: bool = False) -> set:
+    """The window ids (str) muted in this kitty. Read and parse errors mute nothing unless strict mode asks to retry."""
     try:
         with open(mutes_path(state_dir, kitty_pid), encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
+        if strict:
+            raise
         return set()
     if not isinstance(data, list):
         return set()

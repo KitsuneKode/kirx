@@ -154,8 +154,8 @@ class ClientTests(unittest.TestCase):
                 with patch.dict("os.environ", {"XDG_RUNTIME_DIR": d}, clear=True), \
                         patch("kittymux_rex.shutil.which", return_value="/usr/bin/systemctl"), \
                         patch("kittymux_rex.subprocess.run", return_value=subprocess.CompletedProcess([], 0, out, "")) as run:
-                    R._INACTIVE_SOCKET = None
-                    self.assertFalse(R._local_available(""))
+                    self.assertFalse(R._local_available("", fresh=True))
+                    importlib.reload(R)
                     self.assertFalse(R._local_available(""))
                     self.assertFalse(R._local_available(""))
                     self.assertEqual(run.call_count, 1)

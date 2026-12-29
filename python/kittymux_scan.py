@@ -683,7 +683,10 @@ def _mutes() -> set:
     cached = vars(_RT).get("mutes")
     if cached and cached[0] == sig:
         return cached[1]
-    data = kittymux_quiet.load_mutes(sdir, pid) if sig[3] >= 0 else set()
+    try:
+        data = kittymux_quiet.load_mutes(sdir, pid, strict=True) if sig[3] >= 0 else set()
+    except (OSError, ValueError):
+        return cached[1] if cached and cached[0][0] == path else set()
     vars(_RT)["mutes"] = (sig, data)
     return data
 
@@ -708,7 +711,7 @@ def _publish_agents(boss, muted=None) -> None:
             path = kittymux_agentsnap.path_for(sdir)
             try:
                 st = os.stat(path)
-                sig = (path, st.st_ino, st.st_mtime_ns, st.st_size)
+                sig = kittymux_agentsnap.file_signature(path, st)
             except OSError:
                 sig = None
             if sig is not None and (sig == rt.get("agents_idle_sig") or time.time() - st.st_mtime < kittymux_agentsnap.STALE_S):
@@ -719,18 +722,11 @@ def _publish_agents(boss, muted=None) -> None:
                 rt["agents_had_rows"] = True
                 rt["agents_idle_sig"] = None
             else:
-                count: list[int] = []
-                kittymux_agentsnap.publish(sdir, os.getpid(), specs, time.time(), report=count)
-                rt["agents_had_rows"] = False
-                if count == [0]:
-                    try:
-                        path = kittymux_agentsnap.path_for(sdir)
-                        st = os.stat(path)
-                        rt["agents_idle_sig"] = (path, st.st_ino, st.st_mtime_ns, st.st_size)
-                    except OSError:
-                        rt["agents_idle_sig"] = None
-                else:
-                    rt["agents_idle_sig"] = None
+                report = []
+                kittymux_agentsnap.publish(sdir, os.getpid(), specs, time.time(), report=report)
+                # A failed or contended publish must retry even if the old file is fresh.
+                rt["agents_had_rows"] = False if report else None
+                rt["agents_idle_sig"] = report[0][1] if report else None
         _publish_tabs(boss, muted, {spec["window_id"]: spec for spec in specs})
     except Exception:
         _debug()
@@ -996,7 +992,6 @@ def _flush(now: float, force: bool = False, dirty: bool = True) -> None:
                      sort_keys=True)
     if not force and sig == _RT.last_sig and now - _RT.last_write < HEARTBEAT:
         return
-    _RT.last_sig, _RT.last_write = sig, now
     path = scan_path()
     tmp = path + ".tmp"
     try:
@@ -1006,6 +1001,7 @@ def _flush(now: float, force: bool = False, dirty: bool = True) -> None:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(_RT.verdicts, f)
         os.replace(tmp, path)
+        _RT.last_sig, _RT.last_write = sig, now
     except Exception:
         pass
 

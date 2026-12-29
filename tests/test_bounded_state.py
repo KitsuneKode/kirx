@@ -5,6 +5,7 @@ import ast
 import glob
 import os
 import unittest
+from unittest import mock
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 
@@ -42,6 +43,9 @@ SAFE_RT = {
     ("kittymux_scan.py", "_kittymux_scan_rt.journal.keys"): "pruned to live agent windows every _journal_tick (even when journal is off)",
     ("kittymux_scan.py", "_kittymux_scan_rt.journal.recs"): "pruned to RECORD_MAX unpinned and MAX_AGE_S by _journal_prune_memory",
     ("kittymux_scan.py", "_kittymux_scan_rt.journal.seen"): "pruned to live windows every tick by closed_events",
+    ("kittymux_scan.py", "_kittymux_scan_rt.mutes"): "only the latest set of muted window ids for this kitty",
+    ("kittymux_scan.py", "_kittymux_scan_rt.panes"): "only the latest parsed watcher snapshot for this kitty",
+    ("kittymux_scan.py", "_kittymux_scan_rt.prompt_on"): "one frozenset drawn from the fixed prompt features",
     ("kittymux_scan.py", "_kittymux_scan_rt.notified"): "pruned to live windows every scan_all tick",
     ("kittymux_scan.py", "_kittymux_scan_rt.notify_log"): "sliding NOTIFY_WINDOW capped at NOTIFY_BURST (5)",
     ("kittymux_scan.py", "_kittymux_scan_rt.pending_inbox"): "deque(maxlen=256), drained 8 per scan tick",
@@ -62,6 +66,8 @@ def _python_files():
 
 
 def _is_container(node) -> bool:
+    if isinstance(node, ast.Tuple):
+        return any(_is_container(item) for item in node.elts)
     if isinstance(node, (ast.Dict, ast.List, ast.Set)):
         return True
     if isinstance(node, ast.Call):
@@ -72,6 +78,9 @@ def _is_container(node) -> bool:
 
 
 def _collect_nested(base: str, prefix: str, node, out: set) -> None:
+    if isinstance(node, ast.Tuple):
+        for item in node.elts:
+            _collect_nested(base, prefix, item, out)
     if isinstance(node, ast.Dict):
         for k, v in zip(node.keys, node.values):
             if isinstance(k, ast.Constant) and isinstance(k.value, str) and _is_container(v):
@@ -165,6 +174,21 @@ def rt_containers():
                 found.add((base, key))
                 _collect_nested(base, key, call.args[1], found)
 
+        for node in ast.walk(tree):
+            # Tuple elements may be local names (e.g. (sig, data)), so audit those too.
+            if not isinstance(node, ast.Assign) or not (_is_container(node.value) or isinstance(node.value, ast.Tuple)):
+                continue
+            for target in node.targets:
+                if not isinstance(target, ast.Subscript) or not isinstance(target.slice, ast.Constant):
+                    continue
+                recv = target.value
+                if isinstance(recv, ast.Call) and getattr(recv.func, "id", None) == "vars" and recv.args:
+                    ns = rt_vars.get(getattr(recv.args[0], "id", ""))
+                    if ns and isinstance(target.slice.value, str):
+                        key = f"{ns}.{target.slice.value}"
+                        found.add((base, key))
+                        _collect_nested(base, key, node.value, found)
+
         for fn in [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)]:
             local_aliases: dict[str, str] = {}
             for node in ast.walk(fn):
@@ -188,6 +212,19 @@ def rt_containers():
 
 
 class BoundedStateTests(unittest.TestCase):
+    def test_unlisted_runtime_writes_are_detected(self):
+        source = """
+_RT = sys.modules.setdefault("_kittymux_example_rt", SimpleNamespace(cache=(0, {})))
+def update():
+    vars(_RT)["pending"] = []
+    vars(_RT)["snapshot"] = (sig, data)
+"""
+        with mock.patch(__name__ + "._python_files", return_value=["example.py"]), \
+                mock.patch("builtins.open", mock.mock_open(read_data=source)):
+            for field in ("cache", "pending", "snapshot"):
+                with self.subTest(field=field):
+                    self.assertIn(("example.py", "_kittymux_example_rt." + field), set(rt_containers()) - SAFE_RT.keys())
+
     def test_every_module_level_container_has_a_reason(self):
         unlisted = [c for c in empty_containers() if c not in SAFE]
         self.assertEqual(unlisted, [], "a new module-level container: bound it with kittymux_bounded, then add (file, name): reason to SAFE in tests/test_bounded_state.py")
