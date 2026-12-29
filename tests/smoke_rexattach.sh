@@ -10,9 +10,9 @@ REAL_RUNTIME=${XDG_RUNTIME_DIR:-/nonexistent}
 T=$(mktemp -d /tmp/kmx-rex.XXXXXX)
 RUN=$T/run
 SERVER=unix://$T/sock
-RPID= KPID= XPID=
+RPID= KPID= XPID= PHONE=
 cleanup() {
-    for pid in "$KPID" "$RPID" "$XPID"; do
+    for pid in "$PHONE" "$KPID" "$RPID" "$XPID"; do
         if [ -n "$pid" ]; then
             kill "$pid" 2>/dev/null || true
             wait "$pid" 2>/dev/null || true
@@ -150,6 +150,35 @@ xdotool windowsize "$OS_WINDOW" 740 480
 size_changed() { local size; size=$(rex_size) && [ "$size" != "$BEFORE_SIZE" ]; }
 wait_for size_changed
 echo "  ok   resizing Kitty resized the Rex terminal"
+
+# A second client, as a phone would be, takes the terminal at its own size. Kitty must leave it alone until someone types here.
+KITTY_SIZE=$(rex_size)
+python3 - "$ROOT/python" "$SERVER" "$BLOCK" "$T/phone" <<'PHONE' >"$T/phone.log" 2>&1 & PHONE=$!
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import kittymux_rexattach as rex
+control = rex.RexControl(rex.Endpoint.parse(sys.argv[2]))
+sid, bid = rex.resolve_block(control, sys.argv[3])
+target = {"session_id": sid, "block_id": bid}
+control.call("com.superlogical.terminal.resize", {**target, "args": {"columns": 44, "rows": 30}})
+control.call("session.own_block", {"session_id": sid, "block_ids": [bid], "mode": "take"})
+open(sys.argv[4], "w").close()
+end = time.monotonic() + 60   # by the clock: events would use up a count, and a phone that leaves gives the size back
+while time.monotonic() < end:
+    control.drain(readable=bool(rex.select.select([control.ws.sock], [], [], 0.05)[0]))
+PHONE
+wait_for test -e "$T/phone"
+size_is() { [ "$(rex_size)" = "$1" ]; }
+wait_for size_is "44 30"
+sleep 1
+size_is "44 30" || fail "an idle Kitty pane took the terminal away from the phone"
+xdotool key --clearmodifiers Return
+wait_for size_is "$KITTY_SIZE"
+kill -0 "$PHONE" 2>/dev/null || fail "the phone left by itself, so this proves nothing"
+kill "$PHONE" 2>/dev/null || true
+wait "$PHONE" 2>/dev/null || true
+PHONE=
+echo "  ok   a phone kept its size while Kitty was idle, and typing in Kitty took it back"
 
 K close-window --match "id:$ATTACHED"
 wait_for missing "$ATTACHED"

@@ -3,15 +3,23 @@ title: Sessions and restore
 description: Save a workspace and restore it, with each agent window asking to resume its own conversation. Autosave, templates and what does not come back.
 ---
 
-kitty already has excellent session support, and kirX builds on it. It adds the one thing kitty cannot know: which conversation each agent window was in.
+A saved kitty layout starts fresh processes. To keep a program running after you close kitty, start it on Rex first.
+
+## Keep programs running with Rex
+
+Rex is optional. With a running server, use `kirx rex workspace --new` and start the program in the new tab. The split keys stay in that Rex session and folder. Existing local panes stay local.
+
+Close the view with `ctrl+shift+w`. Running programs stay on the server. A verified idle shell at a prompt closes with undo. To keep even that shell, press Ctrl+backslash twice within 750 ms. To stop a program everywhere, choose **End shell** and confirm.
+
+Search **Still running** in the palette or use `kirx rex running` in the viewing kitty. Press Enter on a palette row to open it. Use `kirx rex restore` to return to the last workspace and pane. If that pane fails to open or take focus, the next restore tries it again. Startup restore is a separate opt-in with `kirx settings on rex-autoreattach`. A server restart, logout or reboot can end processes. See [Rex commands](/docs/users/cli-reference#persistent-workspaces-and-server-commands).
 
 ## Sessions as workspaces
 
-A **session** is a named group of tabs for one project. Switching sessions parks the current one: its tabs and processes stay alive, hidden, and the session is checkpointed to disk if it was saved before. The bar shows only the tabs of the visible session.
+A **session** is a named group of tabs for one project. Switching sessions hides the current tabs. Their processes stay alive while this kitty runs. When a named session already has a saved file, kirX tries to update it before switching. The bar shows only the tabs of the visible session.
 
 | To                                  | Keys                                                  |
 | ----------------------------------- | ----------------------------------------------------- |
-| Open Kitty Home: jump, restore, create, rename or delete a session | `ctrl+shift+space` |
+| Open Kitty Home to manage local kitty sessions | `ctrl+shift+space` |
 | Go to the previous or next session  | `ctrl+alt+,` and `ctrl+alt+.`                         |
 | Go to the last session              | `ctrl+alt+shift+a`                                    |
 | Save now                            | `ctrl+alt+shift+s`                                    |
@@ -22,11 +30,11 @@ kitty's `save_as_session --use-foreground-process` saves tabs, windows, the exac
 
 ## What kirX adds
 
-1. **Resume.** Before kitty saves, kirX marks each agent window with its agent and, when known, its session id. After kitty writes the file, each agent's saved command becomes its resume command, keeping every flag it was started with. For example `claude --dangerously-skip-permissions --model opus` becomes the same command plus `--resume <id>`.
-2. **A prompt before resuming.** A restored agent window never silently re-enters a conversation. It shows what it would resume and waits for one key.
-3. **Autosave.** The scanner saves each kitty when its set of windows changes and has settled for 20 seconds, at most once a minute and at least every 15 minutes. The newest five periodic saves are kept. On a confirmed application quit in supported kitty versions, a reload-safe native callback also captures the latest layout before teardown. An offline worker rewrites verified exact agent resumes and atomically publishes it without using the closing socket. Cancelled quit prompts do not save; kills and crashes use the periodic save. Utility panels are excluded.
+1. **Resume.** Before kitty saves, kirX marks each agent window with its agent and, when known, its session id. After kitty writes the file, kirX rewrites supported commands to resume when it can identify a conversation. For example `claude --dangerously-skip-permissions --model opus` becomes the same command plus `--resume <id>`.
+2. **A prompt before resuming.** By default, a rewritten agent window shows what it would resume and waits for one key.
+3. **Autosave.** The scanner saves each kitty when its set of windows changes and has settled for 20 seconds, at most once a minute and at least every 15 minutes. Each kitty process updates one autosave file. Periodic pruning keeps the newest five files across all kitties. On a confirmed application quit in supported kitty versions, a reload-safe native callback also captures the latest layout before teardown. An offline worker rewrites verified exact agent resumes and atomically publishes it without using the closing socket. Cancelled quit prompts do not save; kills and crashes use the periodic save. Utility panels are excluded.
 4. **Templates.** A ready project session in one command.
-5. **A journal.** Every agent session is recorded as it runs, so nothing is lost between saves.
+5. **A journal.** The scanner records recent agent activity when it can write the journal. It cannot recover in-flight work.
 
 ### The restore prompt
 
@@ -39,7 +47,7 @@ claude was running here — resume session 0a1b2c3d?
 
 | Key           | Result                                                                        |
 | ------------- | ----------------------------------------------------------------------------- |
-| `⏎` or `r`    | Resume, with every flag you started the agent with.                           |
+| `⏎` or `r`    | Resume using the proposed command.                           |
 | `n`           | A new conversation, with the original command.                                |
 | `s` or `esc`  | A plain shell.                                                                |
 | `a`           | Resume this one and every other waiting prompt for the next two minutes.      |
@@ -56,7 +64,7 @@ A session file is editable, so the record is validated before anything runs. Onl
 ```sh
 kirx sessions list                      # each agent window: exact, latest or new, the command it would resume with, and why
 kirx sessions save mytest               # save the focused OS window (--all for every one); agents come back asking
-kirx sessions restore mytest            # goto_session inside kitty; a new kitty otherwise. "restore last" is the newest autosave
+kirx sessions restore mytest            # goto_session inside kitty; a new kitty otherwise. "restore last" opens the newest session file
 kirx sessions new api --template agent --agent claude --cwd ~/code/api
 kirx sessions templates                 # plain, agent, duo, review
 kirx sessions check                     # probe each installed agent CLI's --help for the flags kirX uses
@@ -66,7 +74,9 @@ kirx sessions recover --since 6h        # a session with a tab per recently acti
 
 Templates: `plain`, `agent` (an agent with a shell beside it), `duo` (two agents and a shell) and `review` (an agent, the working-tree diff and a shell). A file in `~/.config/kittymux/templates/<name>.kitty-session` wins over a shipped one.
 
-After a crash or a reboot, run `kirx sessions restore last`, or `kirx sessions recover` to rebuild from the journal.
+After a crash or reboot, `kirx sessions restore last` opens the most recently modified session file, including manual saves, layouts created from templates and recovery files. To choose a specific layout, give its name.
+
+`kirx sessions recover` writes a new file and prints the command to open it. It can include agents you closed deliberately. Without an exact conversation ID it may suggest the latest conversation even when several match. Review the proposed commands before accepting.
 
 ## How the session id is found
 
@@ -85,12 +95,12 @@ The rules that keep this safe:
 - **Exact beats latest.** An agent started on an id keeps it. "Latest" is used only where it cannot attach the wrong conversation: when the agent's help says latest is per directory and it is the only window of that agent there, or when it is the single window of that agent.
 - **Never one conversation twice.** Two windows of one agent in one directory with no exposed ids are restored as saved, a new conversation each, not both as "continue".
 - **Ids are validated.** They are plain tokens, never an option, and the saved line is rebuilt as separate arguments, never through a shell.
-- **Flags are kept.** The agent's old resume flags are removed first so none is doubled. A prompt argument is never replayed.
+- **Review arguments.** Flag-based resume commands can retain positional arguments, including a prompt. Press `i` to inspect both commands.
 - **Each CLI is probed.** `kirx sessions check` reads the installed CLI's own `--help`. An agent whose help does not show the flags is not rewritten. The result is cached for 12 hours.
 
 ## What does not come back
 
-The agent process restarts, so its in-flight tool calls, its scrollback and its shell state are gone. The conversation comes back.
+The agent process restarts, so its in-flight tool calls, its scrollback and its shell state are gone. A supported agent can reopen a saved conversation.
 
 ## Add an agent
 
@@ -109,7 +119,7 @@ Then run `kirx sessions check`. It confirms the flags exist in the installed CLI
 
 ## The journal
 
-The scanner keeps `agent-sessions.json`: one record per agent session, with the agent, session id when exposed, directory, tab title, the command with its flags, first and last seen, last state, runs finished, time spent working and whether it is open. It is updated on every state change and at least once a minute while the agent runs. It is merged under a lock so several kitties share it, bounded to 300 records and 90 days, and private (mode `0600`).
+The scanner keeps `agent-sessions.json`: one record per agent session, with the agent, session id when exposed, directory, tab title, the command with its flags, first and last seen, last state, runs finished, time spent working and whether it is open. The scanner attempts updates on state changes and once a minute while an agent runs. A busy lock or failed write can leave a gap. Running status uses the last recorded open state and whether the owning kitty process still exists. The shared journal is private (mode `0600`). The limit of 300 records and 90 days applies to unpinned records.
 
 Switch it off with `KITTYMUX_JOURNAL=0` or `touch ~/.local/state/kittymux/journal-off`. Switch autosave off with `KITTYMUX_AUTOSAVE=0` or `touch ~/.local/state/kittymux/autosave-off`.
 

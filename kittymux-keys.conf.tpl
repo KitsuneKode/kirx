@@ -22,8 +22,10 @@ map --when-focus-on cmdline:tmux ctrl+alt+z
 # ============================================
 # ctrl+alt+enter — split below
 map ctrl+alt+enter       launch --location=hsplit --cwd=current
+map --when-focus-on var:^kittymux_rex_block$ ctrl+alt+enter launch --type=background @KITTYMUX_HOME@/bin/kittymux rex split --from-pane @active-kitty-window-id --dir vertical
 # ctrl+shift+enter — split to the right
 map ctrl+shift+enter     launch --location=vsplit --cwd=current
+map --when-focus-on var:^kittymux_rex_block$ ctrl+shift+enter launch --type=background @KITTYMUX_HOME@/bin/kittymux rex split --from-pane @active-kitty-window-id --dir horizontal
 # ctrl+alt+t — new tab beside this one
 map ctrl+alt+t           launch --type=background @KITTYMUX_HOME@/bin/mux-newtab.sh --next
 # ctrl+alt+shift+t — new tab at the end
@@ -197,7 +199,7 @@ map --mode spawn g launch --type=background @KITTYMUX_HOME@/bin/kittymux spawn g
 map --mode spawn shift+g launch --type=background @KITTYMUX_HOME@/bin/kittymux spawn grok --vsplit
 # per-window activity state feeding the picker's busy/waiting markers
 watcher @KITTYMUX_HOME@/python/pane-state.py
-# ctrl+alt+shift+space — search tabs, agents and actions
+# ctrl+alt+shift+space — search tabs, agents and Still running
 map ctrl+alt+shift+space kitten @KITTYMUX_HOME@/python/modal-kit.py palette
 map --when-focus-on cmdline:palette-kit.py ctrl+alt+shift+space close_window
 # ctrl+alt+v — search, with one hand
@@ -237,12 +239,12 @@ map ctrl+alt+slash        kitten @KITTYMUX_HOME@/python/modal-kit.py keys
 map --when-focus-on cmdline:palette-kit.py ctrl+alt+slash close_window
 # ctrl+alt+shift+slash — output of the last command
 map ctrl+alt+shift+slash  show_last_command_output
-# ctrl+alt+q — close this pane
+# ctrl+alt+q — close pane, keep Rex work running
 map ctrl+alt+q            kitten @KITTYMUX_HOME@/python/close-kit.py window ctrl+alt+q confirm
-# kitty's own close keys, guarded the same way (nothing busy: exactly kitty's close_window / close_tab). `kittymux settings off closeguard` stops asking
-# ctrl+shift+w — close this pane
+# Close keys keep Rex work running. Only a busy local agent asks first. `kittymux settings off closeguard` stops asking
+# ctrl+shift+w — close pane, keep Rex work running
 map ctrl+shift+w          kitten @KITTYMUX_HOME@/python/close-kit.py window ctrl+shift+w
-# ctrl+shift+q — close this tab
+# ctrl+shift+q — close tab, keep Rex work running
 map ctrl+shift+q          kitten @KITTYMUX_HOME@/python/close-kit.py tab ctrl+shift+q
 # ctrl+alt+page_up — scroll up a page
 map ctrl+alt+page_up      scroll_page_up
@@ -302,7 +304,7 @@ map --when-focus-on title:kittymux-projects ctrl+alt+shift+p close_window
 # ============================================
 # ctrl+shift+alt+r — reload the kitty config
 map ctrl+shift+alt+r     combine : load_config_file : launch --type=background notify-send -i kitty -t 2000 "Kitty" "Config reloaded"
-# ctrl+alt+shift+w — close this tab
+# ctrl+alt+shift+w — close tab, keep Rex work running
 map ctrl+alt+shift+w     kitten @KITTYMUX_HOME@/python/close-kit.py tab ctrl+alt+shift+w
 # shift+enter — new line in an agent or shell prompt
 map shift+enter          send_text normal,application \x1b[13;2u

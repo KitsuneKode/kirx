@@ -286,6 +286,19 @@ class ShortcutTests(unittest.TestCase):
 
 
 class CliReferenceTests(unittest.TestCase):
+    def test_session_help_does_not_overpromise(self):
+        for path in ("README.md", "docs/users/shortcuts.mdx", "docs/users/glossary.mdx", "bin/kittymux"):
+            text = read(os.path.join(ROOT, path)).lower()
+            for claim in ("every session operation", "crash-proof"):
+                self.assertNotIn(claim, text, path)
+
+    def test_restore_guide_distinguishes_running_work_from_saved_layouts(self):
+        guide = read(os.path.join(DOCS, "users", "sessions-and-restore.mdx"))
+        for claim in ("newest autosave", "nothing is lost between saves", "a prompt argument is never replayed"):
+            self.assertNotIn(claim, guide.lower(), claim)
+        for command in ("kirx rex workspace", "kirx rex running", "kirx rex restore", "kirx sessions restore last"):
+            self.assertIn(command, guide)
+
     def test_every_command_in_the_help_has_a_reference_entry(self):
         src = read(os.path.join(ROOT, "bin", "kittymux"))
         doc = src.split('"""', 2)[1]
