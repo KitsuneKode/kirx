@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
@@ -173,6 +174,27 @@ class TileRenderAndCacheTests(unittest.TestCase):
         self.assertIn("STACK_STEP", shader)
         self.assertIn("STACK_RING", shader)
         self.assertNotIn("animation_step 1", shader)
+
+    def test_tile_cache_is_bounded_and_drops_the_least_used(self):
+        res = DP.Resources()
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 100, 100)
+        pt = DP.Painter(cairo.Context(surf), 1.0, dark_pal(), res)
+        with patch.object(DP, "TILE_CACHE_LIMIT", 4):
+            for key in ("claude", "codex", "docker", "neovim", "claude", "python"):
+                pt._tile_surface(key, 20.0)
+            self.assertEqual([k[0] for k in res.tiles], ["docker", "neovim", "claude", "python"])
+        for size in range(10, 200):
+            pt._tile_surface("claude", float(size))
+        self.assertEqual(len(res.tiles), DP.TILE_CACHE_LIMIT)
+
+    def test_tile_render_does_not_retain_rsvg_handles_in_icon_cache(self):
+        res = DP.Resources()
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 100, 100)
+        pt = DP.Painter(cairo.Context(surf), 1.0, dark_pal(), res)
+        for key in ("claude", "codex", "docker", "neovim", "python", "amp"):
+            pt._tile_surface(key, 20.0)
+        self.assertEqual(len(res.tiles), 6)
+        self.assertEqual(len(res.icons), 0, "pre-rendered tiles must not pin Rsvg handles in resources.icons")
 
 
 if __name__ == "__main__":

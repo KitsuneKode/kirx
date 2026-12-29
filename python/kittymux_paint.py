@@ -83,16 +83,19 @@ def rrect(cr, x, y, w, h, r):
     cr.close_path()
 
 
+TILE_CACHE_LIMIT = 64       # about 3 KB each at 1.33x
+
+
 class Resources:
     """Bounded, window-owned Pango/SVG/tile caches. No context or timer survives the window."""
     def __init__(self, limit=256):
         self.limit = max(1, limit)
         self.layouts, self.fonts, self.icons, self.tiles = OrderedDict(), OrderedDict(), OrderedDict(), OrderedDict()
 
-    def get(self, cache, key, create):
+    def get(self, cache, key, create, limit=None):
         if key not in cache:
             cache[key] = create()
-            if len(cache) > self.limit:
+            if len(cache) > (limit or self.limit):
                 cache.popitem(last=False)
         cache.move_to_end(key)
         return cache[key]
@@ -240,8 +243,7 @@ class Painter:
                     ver = (st.st_mtime_ns, st.st_size)
                 except OSError:
                     ver = (0, 0)
-                handle = self.resources.get(self.resources.icons, (spec.svg, ver),
-                                            lambda: Rsvg.Handle.new_from_file(spec.svg))
+                handle = Rsvg.Handle.new_from_file(spec.svg)      # the finished tile is cached, so the file is not kept
                 vp = Rsvg.Rectangle()
                 if spec.full_bleed:
                     vp.x, vp.y, vp.width, vp.height = 0.0, 0.0, float(px), float(px)
@@ -278,7 +280,7 @@ class Painter:
             surf.flush()
             return surf
 
-        return self.resources.get(self.resources.tiles, key, build)
+        return self.resources.get(self.resources.tiles, key, build, TILE_CACHE_LIMIT)
 
     def tile(self, x: float, y: float, name: str, size: float = TILE_SIZE) -> None:
         """Stamp a cached rounded brand tile at logical (x, y)."""
