@@ -110,6 +110,9 @@ class ScanBase(unittest.TestCase):
         vars(KS._RT).pop("children", None)
         vars(KS._RT).pop("autosave", None)
         vars(KS._RT).pop("changes", None)
+        vars(KS._RT).pop("mutes", None)
+        vars(KS._RT).pop("agents_had_rows", None)
+        vars(KS._RT).pop("agents_idle_sig", None)
         self._hypr = mock.patch("kittymux_layout.hypr_focus_on_activate", return_value=None)   # never depend on the compositor running the tests
         self._hypr.start()
         self.agent = mock.patch.object(KS, "agent_of", side_effect=lambda w: w.agent)
@@ -2187,3 +2190,46 @@ class ChildReaperTests(ScanBase):
             KS.scan_all()
         self.assertEqual(vars(KS._RT).get("children", []), [])
         self.assertEqual(vars(KS._RT).get("changes", {}).get("procs", []), [])
+
+
+class IdleWorkTests(ScanBase):
+    def test_idle_kitty_with_no_agents_does_not_repeat_file_reads_or_writes(self):
+        import kittymux_agentsnap as AS
+        import kittymux_quiet as Q
+        self.add(FakeWindow(1, None, "$ "))
+        t = [1000.0]
+        with mock.patch.object(KS.time, "monotonic", lambda: t[0]), \
+                mock.patch.object(KS, "scan_prompt"):
+            KS.scan_all()                                # initial publish of {} and empty agents.json
+            scan_file = KS.scan_path()
+            self.assertTrue(os.path.exists(scan_file))
+            old_mtime = time.time() - 50
+            os.utime(scan_file, (old_mtime, old_mtime))
+            with mock.patch("kittymux_scan.os.replace", wraps=os.replace) as scan_rep, \
+                    mock.patch.object(AS, "publish", wraps=AS.publish) as pub_agents, \
+                    mock.patch.object(Q, "load_mutes", wraps=Q.load_mutes) as load_mutes:
+                for _ in range(20):                      # 40 idle seconds at SCAN_IDLE = 2.0
+                    t[0] += KS.SCAN_IDLE
+                    KS.scan_all()
+            self.assertEqual(scan_rep.call_count, 0, "idle scan-<pid>.json must not be rewritten when {} is unchanged")
+            self.assertEqual(pub_agents.call_count, 0, "idle agents.json must not be locked/read repeatedly when empty and unchanged")
+            self.assertEqual(load_mutes.call_count, 0, "absent mutes file must not be opened repeatedly")
+            self.assertGreater(os.stat(scan_file).st_mtime, old_mtime, "scan-<pid>.json mtime must still be refreshed for liveness readers")
+
+    def test_idle_scan_recreates_removed_scan_file_and_detects_mute_changes(self):
+        import kittymux_quiet as Q
+        self.add(FakeWindow(1, None, "$ "))
+        t = [1000.0]
+        with mock.patch.object(KS.time, "monotonic", lambda: t[0]), \
+                mock.patch.object(KS, "scan_prompt"):
+            KS.scan_all()
+            os.unlink(KS.scan_path())
+            t[0] += KS.HEARTBEAT + 1
+            KS.scan_all()
+            self.assertTrue(os.path.exists(KS.scan_path()), "removed scan-<pid>.json must be recreated on heartbeat")
+            Q.set_muted(self.state, os.getpid(), 1, True)
+            with mock.patch.object(Q, "load_mutes", wraps=Q.load_mutes) as load_mutes:
+                KS.scan_all()                            # reads the new mutes file once
+                t[0] += KS.SCAN_IDLE
+                KS.scan_all()                            # stat unchanged: no second read
+            self.assertEqual(load_mutes.call_count, 1)

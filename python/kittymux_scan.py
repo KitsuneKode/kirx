@@ -669,20 +669,68 @@ def _agent_spec(window) -> dict | None:
             "progress": _fraction(window), "limit_reset": verdict.get("reset_at")}
 
 
-def _publish_agents(boss) -> None:
-    """Replace this kitty's rows in the shared agents.json. Never raises, and the publisher skips a write that would change nothing but the timestamp."""
+def _mutes() -> set:
+    """mutes-<pid>.json, re-parsed only when its stat signature changes (missing file -> empty set without opening)."""
+    _ensure_path()
+    import kittymux_quiet
+    sdir, pid = state_dir(), os.getpid()
+    path = kittymux_quiet.mutes_path(sdir, pid)
+    try:
+        st = os.stat(path)
+        sig = (path, st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        sig = (path, 0, 0, -1)
+    cached = vars(_RT).get("mutes")
+    if cached and cached[0] == sig:
+        return cached[1]
+    data = kittymux_quiet.load_mutes(sdir, pid) if sig[3] >= 0 else set()
+    vars(_RT)["mutes"] = (sig, data)
+    return data
+
+
+def _publish_agents(boss, muted=None) -> None:
+    """Replace this kitty's rows in the shared agents.json. Never raises, and skips locking/reading when this kitty
+    has no agents and the published file is already empty or freshly maintained by another kitty."""
     try:
         _ensure_path()
         import kittymux_agentsnap
-        import kittymux_quiet
-        muted = kittymux_quiet.load_mutes(state_dir(), os.getpid())
+        if muted is None:
+            muted = _mutes()
         specs = []
         for window in list(getattr(boss, "all_windows", None) or []):
             spec = _agent_spec(window)
             if spec is not None:
                 spec["muted"] = str(spec.get("window_id")) in muted
                 specs.append(spec)
-        kittymux_agentsnap.publish(state_dir(), os.getpid(), specs, time.time())
+        sdir, rt = state_dir(), vars(_RT)
+        need_agents = True
+        if not specs and rt.get("agents_had_rows") is False:
+            path = kittymux_agentsnap.path_for(sdir)
+            try:
+                st = os.stat(path)
+                sig = (path, st.st_ino, st.st_mtime_ns, st.st_size)
+            except OSError:
+                sig = None
+            if sig is not None and (sig == rt.get("agents_idle_sig") or time.time() - st.st_mtime < kittymux_agentsnap.STALE_S):
+                need_agents = False
+        if need_agents:
+            if specs:
+                kittymux_agentsnap.publish(sdir, os.getpid(), specs, time.time())
+                rt["agents_had_rows"] = True
+                rt["agents_idle_sig"] = None
+            else:
+                count: list[int] = []
+                kittymux_agentsnap.publish(sdir, os.getpid(), specs, time.time(), report=count)
+                rt["agents_had_rows"] = False
+                if count == [0]:
+                    try:
+                        path = kittymux_agentsnap.path_for(sdir)
+                        st = os.stat(path)
+                        rt["agents_idle_sig"] = (path, st.st_ino, st.st_mtime_ns, st.st_size)
+                    except OSError:
+                        rt["agents_idle_sig"] = None
+                else:
+                    rt["agents_idle_sig"] = None
         _publish_tabs(boss, muted, {spec["window_id"]: spec for spec in specs})
     except Exception:
         _debug()
@@ -779,16 +827,18 @@ def ring_wanted(state: str, muted: bool, active: bool, on: bool = True) -> bool:
     return bool(on and state in ("waiting", "limited") and not muted and not active)
 
 
-def _sync_rings(boss, live: set) -> None:
+def _sync_rings(boss, live: set, muted=None) -> None:
     """The cmux-style ring, drawn by kitty: a window with `needs_attention` gets the bell colour on its border (on the dividers beside it,
     with kittymux's minimal borders). kitty sets that flag only on a bell and clears it when the window is focused; this sets it for a
     pane whose agent needs you, WITHOUT a bell (no urgency hint, no focus change), and clears only the marks it set itself, so a real
     bell's mark is never taken away. One pass per scan; a relayout only for a window that changed."""
     try:
         ours = vars(_RT).setdefault("rings", set())
+        if not _RT.verdicts and not ours:
+            return
         on = _switch("ring")
-        import kittymux_quiet
-        muted = kittymux_quiet.load_mutes(state_dir(), os.getpid())
+        if muted is None:
+            muted = _mutes()
         active = getattr(boss, "active_window", None)
         for w in list(boss.all_windows):
             wid = str(w.id)
@@ -866,10 +916,11 @@ def scan_all(timer_id=None) -> None:
             _RT.verdicts.pop(wid, None)
             _RT.book.pop(wid, None)
             dirty = True
-        _sync_rings(boss, live)
+        muted = _mutes()
+        _sync_rings(boss, live, muted=muted)
         if age_due:
             vars(_RT)["age_refresh"] = now
-            _prune_mutes(live)
+            _prune_mutes(live, muted=muted)
         _maybe_autosave(now, live)
         _journal_tick(boss, live, time.time())
         for table in (_RT.notified, vars(_RT).get("alerted", {})):
@@ -886,16 +937,20 @@ def scan_all(timer_id=None) -> None:
                 refresh_bar(tm)
             except Exception:
                 pass
-        _publish_agents(boss)
+        _publish_agents(boss, muted=muted)
         _retire_gone(now)
         _retime(SCAN_FAST if busy else SCAN_REST if n_agents else SCAN_IDLE)
     except Exception:
         _debug()
 
 
-def _prune_mutes(live) -> None:
+def _prune_mutes(live, muted=None) -> None:
     """A closed window's mute goes with it (kittymux_quiet.prune_mutes): the file never outgrows the windows."""
     try:
+        if muted is None:
+            muted = _mutes()
+        if not muted:
+            return
         _ensure_path()
         import kittymux_quiet
         kittymux_quiet.prune_mutes(state_dir(), os.getpid(), live)
@@ -925,9 +980,18 @@ def poke(window) -> None:
 def _flush(now: float, force: bool = False, dirty: bool = True) -> None:
     """Write scan-<pid>.json when the verdicts changed (or every HEARTBEAT seconds, so readers
     can see the scanner is alive). The heartbeat field itself is not part of the change test. `dirty=False` (no window's verdict
-    changed this tick) skips even serialising the verdicts to compare them — that was the bulk of an idle tick."""
+    changed this tick) skips even serialising the verdicts to compare them — that was the bulk of an idle tick.
+    When no agents are running (`verdicts == {}` and already written), refresh mtime via `os.utime` instead of
+    rewriting a temp file so mtime-based liveness readers (`doctor`, `soak_kitty`, `smoke_timers`) stay green with zero disk I/O."""
     if not force and not dirty and now - _RT.last_write < HEARTBEAT:
         return
+    if not force and not dirty and not _RT.verdicts and _RT.last_sig == "{}" and _RT.last_write > 0.0:
+        try:
+            os.utime(scan_path(), None)
+            _RT.last_write = now
+            return
+        except OSError:
+            pass                       # file was removed: fall through and recreate it
     sig = json.dumps({w: {k: v for k, v in e.items() if k != "ts_scan"} for w, e in _RT.verdicts.items()},
                      sort_keys=True)
     if not force and sig == _RT.last_sig and now - _RT.last_write < HEARTBEAT:
@@ -1730,6 +1794,9 @@ def restart() -> None:
     NEW code rather than the function objects of the previous version."""
     stop()
     vars(_RT).pop("socklink_done", None)                     # a reload re-checks the link (cheap): the user may have removed it, or a kitty may have exited
+    vars(_RT).pop("agents_had_rows", None)
+    vars(_RT).pop("agents_idle_sig", None)
+    vars(_RT).pop("mutes", None)
     if not vars(_RT).get("rex_restore_child"):
         vars(_RT).pop("rex_restore_attempts", None)
         vars(_RT).pop("rex_retry_at", None)

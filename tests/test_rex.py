@@ -135,3 +135,27 @@ class ClientTests(unittest.TestCase):
     def test_cli_runtime_is_scoped_to_the_current_xdg_runtime(self):
         self.assertEqual(R.Client.env()["REX_RUNTIME_DIR"], "/tmp/synthetic-runtime/rex")
         self.assertEqual(R.Client.env()["REX_AUTOSTART"], "0")
+
+    def test_stopped_local_rex_without_socket_does_not_call_systemctl(self):
+        with tempfile.TemporaryDirectory() as d, \
+                patch.dict("os.environ", {"XDG_RUNTIME_DIR": d}, clear=True), \
+                patch("kittymux_rex.subprocess.run") as run:
+            self.assertFalse(R._local_available(""))
+            run.assert_not_called()
+
+    def test_inactive_socket_activated_rex_does_not_poll_systemctl_repeatedly(self):
+        with tempfile.TemporaryDirectory() as d:
+            rex_dir = Path(d) / "rex"
+            rex_dir.mkdir()
+            sock_path = str(rex_dir / "server.sock")
+            with socket.socket(socket.AF_UNIX) as srv:
+                srv.bind(sock_path)
+                out = "Id=rex.socket\nActiveState=active\n\nId=rex.service\nActiveState=inactive\n"
+                with patch.dict("os.environ", {"XDG_RUNTIME_DIR": d}, clear=True), \
+                        patch("kittymux_rex.shutil.which", return_value="/usr/bin/systemctl"), \
+                        patch("kittymux_rex.subprocess.run", return_value=subprocess.CompletedProcess([], 0, out, "")) as run:
+                    R._INACTIVE_SOCKET = None
+                    self.assertFalse(R._local_available(""))
+                    self.assertFalse(R._local_available(""))
+                    self.assertFalse(R._local_available(""))
+                    self.assertEqual(run.call_count, 1)
