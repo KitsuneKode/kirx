@@ -103,8 +103,9 @@ def _debug(text: str) -> None:
     """KITTYMUX_DEBUG=1: record exceptions from this module (it must never raise into kitty)."""
     if os.environ.get("KITTYMUX_DEBUG"):
         try:
-            with open(os.path.join(L.state_dir(), "barsize-debug.log"), "a") as f:
-                f.write(text + "\n")
+            import kittymux_bounded
+            os.makedirs(L.state_dir(), mode=0o700, exist_ok=True)
+            kittymux_bounded.append_capped(os.path.join(L.state_dir(), "barsize-debug.log"), text + "\n")
         except Exception:
             pass
 
