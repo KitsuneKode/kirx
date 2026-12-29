@@ -1,0 +1,93 @@
+# The look: level with Rex for Mac
+
+This is the only page about how kirX should look. It names the target, says what is built, and gives the sizes. It replaces every earlier design page, plan and audit; those are in git history (last at `5bde60c`) and no longer decide anything.
+
+**Most of this is a target.** The "Today" column says what the code does now. Change it in the same commit as the code.
+
+Rex is closed source. We learn from its public pictures and videos how it behaves. Its artwork, icons and words are not used, and third-party pictures of it never enter this repository.
+
+## The idea
+
+The terminal is the content. Every pane is a card with a name you can read and buttons you can press. The sidebar answers "where am I, and does anything need me?", and shows at a glance how many panes a tab holds and what runs in them.
+
+## Target and today
+
+| Element | Target | Today |
+| --- | --- | --- |
+| Pane surface | A card for every pane, with a gap between cards | An outline on the active pane only. With `cards` on (experimental, kitty 0.51.1): built |
+| Pane header | 36 px, drawn in the UI font: icon, program, then the folder, dimmed and fading out | One terminal row in the terminal's font. With `cards` on (experimental, kitty 0.51.1): built |
+| Header buttons | Split right, split down, float, zoom, close, on the focused pane, with hover | None. With `cards` on (experimental, kitty 0.51.1): built |
+| Focus | The focused card is at full strength with a brighter border; the others are at about 70 % | Outline, and a dimmer header text. With `cards` on (experimental, kitty 0.51.1): built |
+| Pane names | Program and folder; an agent shows its task; two panes of one tab never share a label | A plain shell is named after its project |
+| A tab with several panes | Stacked tiles, one per pane, up to five, the focused pane in front | Not shown in the sidebar |
+| Icons | Coloured rounded tile per program, our own artwork | Marks in ink |
+| Sidebar rows | A full pill, under session headings | A soft fill with radius 10, under project labels |
+| Sidebar with one tab | Can stay open | Hidden |
+| Palette | 330 px wide, rows of 28, a footer with key hints, centred on the window | 520 px wide, centred on the pane |
+| Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette |
+| Floating pane | The same header as a docked pane; minimises to a chip | A separate window, no chip |
+| Motion | Borders and focus fade; a new card fades in | None |
+| Tabs at the top | A second layout, after the sidebar is right | One text line per tab |
+
+## Sizes
+
+Logical pixels. They follow the font size and the screen's scale (`kittymux_pxbar.ui_scale`). The values come from the measurements of Rex 1.0.0 in `docs/mac-parity.md` of the MIT project rex-gnome; we have not measured the Mac app ourselves.
+
+| Token | Value | Token | Value |
+| --- | --- | --- | --- |
+| Card radius | 10 | Sidebar width | 240 |
+| Gap between cards | 8 | Sidebar row | 30 |
+| Card to window edge | 8 | Palette width | 330 |
+| Pane header | 36 | Palette row | 28 |
+| Text inset, left | 10 | Palette radius | 16 |
+| Text inset, below the header | 2 | Top toolbar, pill | 46, 30 |
+
+A size is a named constant in the module that draws it, never a number in a draw function. Until a surface is rebuilt, the constants at the top of `kittymux_barpx.py` and `kittymux_cardpx.py` are the truth for it.
+
+## Colour and marks
+
+- Every colour is a token of the live kitty theme with a checked contrast (`kittymux_theme`). Nothing is a fixed palette. Icon tiles are the exception: a tile carries its program's colour.
+- Text has three strengths: text, muted, faint.
+- The accent means one thing: something needs you. Red means a failure. A tile's colour never says anything about state.
+- A state can be read without colour, because each has its own shape:
+
+| State | Mark | In text |
+| --- | --- | --- |
+| Needs you, or out of quota | accent dot | `●` |
+| Working | three small dots | `⋯` |
+| Finished, not looked at yet | plain dot | `•` |
+| Failed | red cross | `✕` |
+| Idle | nothing | |
+
+- Words are plain and short: "Needs you", "Working", "Finished".
+- Text that does not fit fades out where it is drawn and is cut at a word where it is text.
+
+## How it is built
+
+kitty shows a window's background picture through cells in the default background and through pane padding. The sidebar uses this now (`kittymux_pxbar`). For the cards the picture covers the whole window, and the padding above each pane leaves room for its header. This works in stock kitty: no fork.
+
+Python's own PNG encoder takes about 108 ms for a 2560x1440 picture, so the full window needs a compiled one. The Python around it stays.
+
+**Quiet at rest.** A picture is made again only when what it shows, its colours or its size changed. Motion belongs to a shader, starts from something you did, is short, and ends. Nothing repaints the window while nothing happens.
+
+**Text twins.** The sidebar and the card have a version in text cells for when cairo is missing or the drawing is off. It has to stay complete and correct. It does not have to have tiles, cards or buttons, and it never holds the drawn version back.
+
+## Limits of stock kitty
+
+- A pane jumps to its new size, because kitty resizes the text grid at once. Its card may fade; its text cannot slide.
+- A floating pane is a second window, placed by the compositor.
+- A program that paints its own background shows a square inside the card.
+- After a resize the picture can arrive a frame after the text.
+
+## What stays out
+
+- Avatars, people, sharing and a phone app: they need Rex's own service.
+- Window traffic lights: the window manager owns those on Linux.
+- Commands and settings that were removed stay removed. `python/kittymux_retired.py` lists them with what to use instead.
+
+## When a visual change is done
+
+1. `bash tests/look.sh dark OUT eight two four palette`, and the same with `light`. Also `eight-26` and `rail`, and `KMX_DPI=128` for a scale of 1.33.
+2. Put the pictures beside the Rex reference at the same size and look at them at full size. Passing tests are not enough.
+3. Somebody other than the author does step 2.
+4. Say which pictures were looked at, and what still differs.
