@@ -97,8 +97,9 @@ def roots(project):
             "agents": Path.home() / ".agents"}
 
 
-def inspect(path, legacy):
-    if any(p.is_symlink() for p in (path, path.parent, path.parent.parent, path.parent.parent.parent)):
+def inspect(path, legacy, project):
+    # People link their own profile folders (dotfiles). A checkout may be someone else's, so its links are refused.
+    if any(p.is_symlink() for p in (path, *path.parents[:3 if project else 1])):
         return "conflict"
     if not path.exists():
         return "missing"
@@ -119,7 +120,7 @@ def manage(action, agent, project, dry):
             path = base / "skills" / name / "SKILL.md"
             legacy = name == "kittymux"
             try:
-                status = inspect(path, legacy)
+                status = inspect(path, legacy, project)
                 if legacy and status == "missing":
                     continue
                 if action == "setup" and not legacy and status == "missing":

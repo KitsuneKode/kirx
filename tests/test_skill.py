@@ -93,6 +93,19 @@ class SkillTests(unittest.TestCase):
             self.assertFalse((root / "SKILL.md").exists())
             self.assertEqual(old.read_text(), "mine")
 
+    def test_a_linked_home_profile_is_the_users_choice_but_a_linked_project_is_not(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home)
+            (root / "dotfiles").mkdir()
+            (root / ".codex").symlink_to(root / "dotfiles")
+            with patch.dict(os.environ, {"HOME": home}, clear=True):
+                self.assertEqual([r["status"] for r in SK.manage("setup", "codex", None, False)], ["installed"])
+                self.assertEqual((root / "dotfiles/skills/kirx/SKILL.md").read_text(), SK.SKILL_MD)
+                self.assertEqual([r["status"] for r in SK.manage("remove", "codex", None, False)], ["removed"])
+            (root / ".claude").symlink_to(root / "dotfiles")
+            self.assertEqual({r["status"] for r in SK.manage("setup", "claude", root, False)}, {"conflict"})
+            self.assertFalse((root / "dotfiles/skills/kirx").exists())
+
     def test_load_live_tabs_drops_dead_pids(self):
         with tempfile.TemporaryDirectory() as sdir:
             doc = {
