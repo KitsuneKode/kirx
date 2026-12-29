@@ -12,6 +12,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 - Run `kirx skill setup` to install a pointer to the current guide. Preview changes with `--dry-run` and check profiles with `kirx skill status`.
 
+### Your terminals on a phone
+
+- **`kirx phone`** pairs an iPhone or iPad running the Rex app with this computer, with a QR code and no Tailscale account. `kirx phone list` and `kirx phone remove ID` manage the paired ones. The phone sees tabs that run on the Rex server.
+- **A terminal used on the phone gets its size back.** Once another device had taken a Rex terminal, its kitty pane stayed at that device's size. Typing or clicking in the pane now takes it back; a pane nobody uses leaves the other device alone. A key is not lost when that request fails, and a terminal's own answer that arrives in pieces does not count as typing.
+
 ### One calm look
 
 - **The sidebar, redrawn.** One line per tab: the program's mark, the title and at most one state mark (a dot in the accent: needs you; three small dots: working; a plain dot: finished; a red cross: failed). A second line appears only when an agent asks something or failed. The outlines, chips, pills, count badges, the footer and the animated working mark are gone. `ctrl+alt+shift+b` (or the button in the header) lists the same tabs by what needs you first.
@@ -30,6 +35,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 - **Lighter at rest.** An idle workspace with one agent used about a tenth of a processor core and now uses under one hundredth. A working agent no longer redraws the sidebar: nothing in kirX moves by itself. The scanner asks the terminal which program is in front instead of reading all of `/proc`, and looks twice a second only while an agent works.
 - **Starts sooner.** kitty asks the shader compiler for its version before the first window. kirX's shaders now wait until the window is open, and a helper prepares them meanwhile (`kittymux_start.py`).
 - The `folder` setting is gone: a row names its folder only when the panes of a split are in different ones.
+- **Quieter at rest and cleaner jumps.** `ctrl+alt+y` skips muted and snoozed agents. An idle kitty with no agents stops rewriting `scan-<pid>.json` and polling `agents.json`, `mutes-<pid>.json` or `systemctl` for a stopped Rex server, caps debug logs and focus-history caches, and reaps its helper child processes non-blockingly. The scanner retries failed snapshot writes and mute reads, and reloading the config preserves the check for a stopped Rex server.
 
 ### v0.3.0 release candidate
 

@@ -167,6 +167,7 @@ nothing gets silently swallowed.
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
 Use `kirx rex open work --split` to keep your shell and open the block beside it.
+Use `kirx phone` to open the same terminals in the Rex app on an iPhone or iPad.
 You can also use a block ID or pass `-S` to select a server. Closing the pane leaves the block running.
 Workspace and restore commands report opened, reused and failed panes. A partial failure exits nonzero. Retry to reuse panes already open.
 

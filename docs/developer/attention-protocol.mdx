@@ -17,6 +17,8 @@ Watch the directory for file replacements and reopen each snapshot by name. File
 
 Each agent row has a `key` of the form `w<PID>.<WINDOW_ID>`, e.g. `w1234.7`. Use both `kitty_pid` and `window_id` to identify a pane. Display `agent`, `title`, `account`, `state` and `since`. Optional details include `question`, `error`, `progress` and `limit_reset`. States are `limited`, `waiting`, `error`, `working`, `done` and `idle`. Only unmuted waiting and limited rows need attention. Publishers refresh `published_at` every 10 seconds while they have rows. Discard rows older than 30 seconds or whose Kitty process has exited.
 
+An idle scanner can skip an unchanged empty agents file. It records the file signature under the same lock that protects publication, so another kitty’s update invalidates that shortcut. The scanner retries failed writes and mute reads.
+
 Each OS window includes `kitty_pid`, `os_window_id`, `focused`, `palette`, `geometry` and `tabs`. A tab has `tab_id`, `active`, `title`, `members`, `state` and `agent_window`. A background pane may supply its state. The tab's `action` targets its active pane. A jump action contains `op` set to `jump`, integer `pid` and decimal string `w`. Only move focus on user action. Tabs have no periodic heartbeat.
 
 ## Inbox events

@@ -240,7 +240,12 @@ def _write(path: str, text: str) -> None:
         raise
 
 
-def publish(state_dir: str, kitty_pid: int, specs, now: float, alive=None, home: str | None = None) -> bool:
+def file_signature(path: str, st: os.stat_result) -> tuple:
+    return (path, st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def publish(state_dir: str, kitty_pid: int, specs, now: float, alive=None, home: str | None = None,
+            report: list | None = None) -> bool:
     """Replace this kitty's rows. True only when the file was replaced. Never raises."""
     try:
         pid = _pid(kitty_pid)
@@ -269,10 +274,13 @@ def publish(state_dir: str, kitty_pid: int, specs, now: float, alive=None, home:
             rows.sort(key=lambda r: (RANK.index(r["state"]) if r.get("state") in RANK else len(RANK), str(r.get("key") or "")))
             doc = {"version": VERSION, "t": round(float(now), 1), "agents": rows, "counts": _counts(rows),
                    "needs_you": sum(1 for r in rows if r.get("state") in kittymux_agents.NEEDS_YOU and not r.get("muted"))}
-            if _signature(current) == _signature(doc) and not _beat_due(current, pid, now):
-                return False
-            _write(dest, json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n")
-            return True
+            changed = _signature(current) != _signature(doc) or _beat_due(current, pid, now)
+            if changed:
+                _write(dest, json.dumps(doc, ensure_ascii=False, separators=(",", ":")) + "\n")
+            if report is not None:
+                # Only this lock ties the empty result to the file we actually checked.
+                report.append((len(rows), None if rows else file_signature(dest, os.stat(dest))))
+            return changed
         finally:
             os.close(lock)
     except Exception:
