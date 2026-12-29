@@ -7,7 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 ### Rex sessions
 
 - Opening a workspace leaves the undo connection alone. Still running also opens terminals without a window.
-- Search **Still running** in the palette and press Enter to reopen a Rex pane. `kirx rex running --json` gives scripts the same list.
+- Search **Still running** in the palette by name, program or folder and press Enter to reopen a Rex pane. `kirx rex running --json` gives scripts the same list.
 - Restore returns to the last Rex session, window and pane. If that pane is gone, choose from the palette.
 - Split keys follow the pane, including leader splits. A failed Rex launch no longer starts a second copy locally.
 - New Rex tabs and splits ask the server for the current folder after attaching, including when the shell sends no folder reports.

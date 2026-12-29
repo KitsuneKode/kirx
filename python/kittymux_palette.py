@@ -187,11 +187,18 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
 
 
 def running_items(rows: list) -> list:
-    return [_item("Rex", f"{row['name']} · {row['program']}", row["folder"],
-                  right=f"{row['state']} · {row['age']}",
-                  action={"op": "rex-block", "session_id": row["session_id"],
-                          "window_id": row["window_id"], "block_id": row["block_id"]})
-            for row in rows]
+    # The right column disappears first in the text card. Keep state beside the program.
+    items = []
+    for row in rows:
+        folder = row["folder"].rstrip("/").rsplit("/", 1)[-1] or "/"
+        item = _item("Rex", f"{middle(row['name'], 14)} · {middle(row['program'], 12)}",
+                     f"{row['state']} · {row['age']}", right=middle(folder, 12),
+                     action={"op": "rex-block", "session_id": row["session_id"],
+                             "window_id": row["window_id"], "block_id": row["block_id"]})
+        item["words"] = " ".join((row["name"], row["program"], row["folder"]))
+        item["help"] = middle(_text(row["folder"]), 30)
+        items.append(item)
+    return items
 
 
 def rex_details(title: str, view: dict | None, message: str = "") -> list:
