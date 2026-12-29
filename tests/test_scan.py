@@ -98,7 +98,7 @@ class ScanBase(unittest.TestCase):
         self._env.start()
         self.k = FakeKitty()
         self.k.install()
-        for attr, val in (("scan_timer", None), ("spin_timer", None), ("interval", 0.0), ("last_sig", ""),
+        for attr, val in (("scan_timer", None), ("interval", 0.0), ("last_sig", ""),
                           ("last_write", 0.0), ("panes", (0.0, {}))):
             setattr(KS._RT, attr, val)
         for d in (KS._RT.book, KS._RT.verdicts, KS._RT.notified, vars(KS._RT).setdefault("alerted", {})):

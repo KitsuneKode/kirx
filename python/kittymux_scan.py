@@ -32,7 +32,7 @@ import time
 import types
 
 _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
-    scan_timer=None, spin_timer=None, interval=0.0,
+    scan_timer=None, interval=0.0,
     book={},                      # wid -> private resolver bookkeeping (kittymux_state.resolve)
     verdicts={},                  # wid -> {state, reason, ts_state, ts_scan}
     last_sig="", last_write=0.0,
@@ -1806,7 +1806,7 @@ def restart() -> None:
 
 
 def stop() -> None:
-    """Remove both timers (tests, shutdown)."""
+    """Remove the scan timer (tests, shutdown)."""
     try:
         from kitty.fast_data_types import remove_timer
         if _RT.scan_timer is not None:

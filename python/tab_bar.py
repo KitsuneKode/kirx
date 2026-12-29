@@ -50,7 +50,6 @@ import kittymux_layout  # noqa: E402
 import kittymux_panetitle  # noqa: E402
 import kittymux_place  # noqa: E402
 import kittymux_progress  # noqa: E402
-import kittymux_reload  # noqa: E402
 import kittymux_scan  # noqa: E402
 import kittymux_start  # noqa: E402
 import kittymux_state  # noqa: E402
@@ -67,7 +66,6 @@ import kittymux_titles  # noqa: E402
 # EVERY kittymux module the process has imported, dependencies first (kittymux_reload):
 # a hand-kept list missed the helpers that are only imported on first use.
 try:
-    importlib.reload(kittymux_reload)
     kittymux_reload.reload_all()
 except Exception:
     pass
@@ -1199,12 +1197,6 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
     screen.cursor.x = 0
     screen.draw(" " * screen.columns)
     return screen.cursor.x
-
-
-# ── tabs.json ────────────────────────────────────────────────────────────────
-# The scanner writes it (kittymux_scan → kittymux_tabsnap), for every kitty whether or not its bar is
-# drawing; the bar no longer does. A trailing timer armed by the old writer before a hot reload can
-# still fire into this module: it does nothing.
 
 
 # ── entry point ──────────────────────────────────────────────────────────────
