@@ -419,17 +419,31 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     top = max(MARGIN, round(pane_h / s / TOP_FRAC))
     foot = PALETTE_FOOT_H if palette else (FOOT_H if keys or any(it.get("help") for it in items) else B.INSET)
     total_h = sum(heights)
-    body = min(total_h or row_h, _rows_room(pane_h / s, foot, head_h, row_h, body_pad))
+    max_body = min(total_h or row_h, _rows_room(pane_h / s, foot, head_h, row_h, body_pad))
     pos = next((n for n, (k, v) in enumerate(flat) if k == "item" and v == index), 0)
     first = max(0, min(scroll, max(0, len(flat) - 1)))
     if pos < first:
         first = pos
-    while first < pos and sum(heights[first:pos + 1]) > body:
+    while first < pos and sum(heights[first:pos + 1]) > max_body:
         first += 1
-    while first > 0 and flat[first - 1][0] != "item" and sum(heights[first - 1:pos + 1]) <= body:
+    while first > 0 and flat[first - 1][0] != "item" and sum(heights[first - 1:pos + 1]) <= max_body:
         first -= 1                                    # a group's label stays with its first row
-    while first > 0 and sum(heights[first - 1:]) <= body:
+    while first > 0 and sum(heights[first - 1:]) <= max_body:
         first -= 1                                    # never blank room below the last row
+    visible, used_h = [], 0.0
+    for n in range(first, len(flat)):
+        kind, v = flat[n]
+        h = heights[n]
+        if kind == "header":
+            nxt = heights[n + 1] if n + 1 < len(flat) else 0
+            if used_h + h + nxt > max_body + HALF_PX:
+                break                                 # never draw an orphan heading whose first row would not fit
+        elif kind == "item":
+            if used_h + h > max_body + HALF_PX and visible:
+                break                                 # never draw a half-clipped row at the bottom
+        visible.append((kind, v, h))
+        used_h += h
+    body = used_h if visible else min(row_h, max_body)
     height = head_h + body + body_pad + foot
     W, H = max(1, int(round(width * s))), max(1, int(round(height * s)))
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
@@ -471,10 +485,7 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     cr.save()
     cr.rectangle(0, head_h * s, W, body * s)
     cr.clip()
-    for n in range(first, len(flat)):
-        if y >= head_h + body:
-            break
-        kind, v = flat[n]
+    for kind, v, h in visible:
         if kind == "header":
             weight = B.REGULAR if palette else B.SEMIBOLD
             pt.text(left, y + label_h - label_bottom, v, B.T_META, pal.muted, family=B.UI, weight=weight, width=max(MIN_TITLE_ROOM, right - left))
@@ -484,7 +495,7 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
             else:
                 _item(pt, shown[v], y, width, pal, base, query, v == index)
             hits.append((int(round(y * s)), int(round(min(y + row_h, head_h + body) * s)), v))
-        y += heights[n]
+        y += h
     cr.restore()
     if total_h > body and body > SCROLLBAR_MIN_H:
         off_h = sum(heights[:first])

@@ -201,6 +201,22 @@ class PaletteParityRenderTest(unittest.TestCase):
             self.assertLessEqual(c.y + c.height, 700)
             self.assertIn(pick, [idx for _y0, _y1, idx in c.hits])
 
+    def test_orphan_heading_and_half_clipped_rows_are_omitted_cleanly(self):
+        pal = dark_pal()
+        items = self.sample_items()
+        # Room for Needs you (26+28) + Tabs (26+28+28) + Actions header (26) only — Actions' first row won't fit.
+        c = CP.render(items, "", 0, 0, pal, 1000, 325, 1.0, placeholder="Search tabs, agents and actions", palette=True)
+        # Card shrinks cleanly to the 3 whole rows (54 + 82 = 136 body) without drawing an orphan "Actions" heading
+        self.assertEqual(len(c.hits), 3)
+        self.assertEqual(c.height, CP.PALETTE_HEAD_H + 136 + CP.PALETTE_BODY_PAD + CP.PALETTE_FOOT_H)
+        # Every hit band is a full 28 px row (no half-clipped bottom row)
+        for y0, y1, _idx in c.hits:
+            self.assertEqual(y1 - y0, CP.PALETTE_ROW_H)
+        # Also check a height that would half-clip the 4th item
+        c2 = CP.render(items, "", 0, 0, pal, 1000, 360, 1.0, placeholder="Search tabs, agents and actions", palette=True)
+        for y0, y1, _idx in c2.hits:
+            self.assertEqual(y1 - y0, CP.PALETTE_ROW_H)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -559,7 +559,7 @@ def middle(text: str, limit: int) -> str:
 _MODS = {"ctrl": "⌃", "alt": "⌥", "opt": "⌥", "shift": "⇧", "super": "⌘", "cmd": "⌘"}
 _MOD_LABELS = {"ctrl": "Ctrl", "alt": "Alt", "opt": "Alt", "shift": "Shift", "super": "Super", "cmd": "Super"}
 _KEY_LABELS = {"enter": "Enter", "return": "Enter", "space": "Space", "up": "↑", "down": "↓", "left": "←", "right": "→",
-               "tab": "Tab", "escape": "Esc", "backspace": "Backspace", "comma": ",", "period": ".", "slash": "/",
+               "tab": "Tab", "escape": "Esc", "backspace": "Bksp", "comma": ",", "period": ".", "slash": "/",
                "minus": "-", "equal": "=", "semicolon": ";", "backslash": "\\", "bracketleft": "[", "bracketright": "]",
                "grave_accent": "`", "page_up": "PgUp", "page_down": "PgDn", "home": "Home", "end": "End"}
 
@@ -658,7 +658,11 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
         right.append(U.S(fmt(it["right"]), kit.ink(p.muted if it.get("icon") else p.faint, bg, 3.0), bg))
     if it.get("sub") and not it.get("icon"):
         right.append(U.S(" ›", kit.ink(p.faint, bg, 3.0), bg))
-    return kit.spread(left, right + [U.S("  ", None, bg)], cols, bg)
+    tail = right + [U.S("  ", None, bg)]
+    rw = U.line_cells(tail, kit.cells)
+    if right and cols - rw >= 16 and U.line_cells(left, kit.cells) + rw + 1 > cols:
+        left = kit.fit_line(left, cols - rw - 2, bg)
+    return kit.spread(left, tail, cols, bg)
 
 
 def rows_of(items: list, query: str, gap: bool = False) -> list:

@@ -114,6 +114,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(P.chord_label("ctrl+alt+shift+equal"), "Ctrl Alt Shift =")
         self.assertEqual(P.chord_label("ctrl+alt+g"), "Ctrl Alt G")
         self.assertEqual(P.chord_label("ctrl+alt+slash"), "Ctrl Alt /")
+        self.assertEqual(P.chord_label("ctrl+alt+shift+backspace"), "Ctrl Alt Shift Bksp")
         self.assertEqual(P.chord_label(""), "")
 
     def test_waiting_tabs_promote_to_needs_you_with_project_and_no_duplicates(self):
