@@ -75,7 +75,7 @@ The [roadmap](https://kittymux.kitsunekode.in/docs/developer/roadmap) says what 
 
 ```
 OS window ──┬── session: quiet-harbor  (visible: the sidebar shows these tabs)
-            ├── session: amber-ridge   (parked: alive, hidden, auto-saved)
+            ├── session: amber-ridge   (parked: alive and hidden in this kitty)
             └── session: misc          (parked)
 ```
 
@@ -109,7 +109,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 
 | Keys | Action |
 |---|---|
-| `ctrl+shift+space` | Kitty Home — all session ops |
+| `ctrl+shift+space` | Kitty Home — manage local kitty sessions |
 | `ctrl+alt+,` / `ctrl+alt+.` | prev / next session |
 | `ctrl+alt+shift+a` | last session |
 | `ctrl+alt+t` / `+shift` | new tab beside / at end |
@@ -276,11 +276,10 @@ stripped) are kept, in `scan-<pid>.json` (mode 0600, inside the 0700 state dir).
 
 ### Sessions that come back — with their conversations
 
-`ctrl+alt+shift+s` (or `kirx sessions save NAME`) saves with kitty's own `save_as_session` and then rewrites every agent window to its resume command — `claude … --resume <id>`,
-`codex resume <id>`, `grok --resume`, `droid -r`, `agy --conversation`, … — keeping the flags it was started with — and a restored agent window **asks** first (Enter resume · n new · s shell · a all; `KITTYMUX_RESUME=auto` skips the question). kirX **autosaves** too (`kirx sessions restore last` after a crash or a
-reboot). Confirmed application quit also captures the latest layout natively before teardown, then publishes it through an offline worker; cancellation leaves it alone. `kirx sessions new api --template agent` makes a ready project session (templates: plain, agent, duo, review). Nothing is guessed: each CLI's own `--help` is probed first, ambiguous
+`ctrl+alt+shift+s` (or `kirx sessions save NAME`) saves with kitty's own `save_as_session` and then rewrites eligible agent windows to resume commands — `claude … --resume <id>`,
+`codex resume <id>`, `grok --resume`, `droid -r`, `agy --conversation`, … — review the proposed arguments with `i`. By default a rewritten agent window **asks** first (Enter resume · n new · s shell · a all; `KITTYMUX_RESUME=auto` skips the question). kirX **autosaves** too. `kirx sessions restore last` opens the newest session file, including manual saves and recovery files. Confirmed application quit also captures the latest layout natively before teardown, then publishes it through an offline worker; cancellation leaves it alone. `kirx sessions new api --template agent` makes a ready project session (templates: plain, agent, duo, review). Nothing is guessed: each CLI's own `--help` is probed first, ambiguous
 cases (two windows, no exposed id) are restored as saved rather than opening one conversation twice, and `kirx sessions list` shows what would happen and why. Details, the per-agent table and how
-to add an agent: [docs/sessions.md](docs/sessions.md). Every agent session is also **journaled** as it runs (`kirx sessions history` for the numbers, `kirx sessions recover`
+to add an agent: [docs/sessions.md](docs/sessions.md). The **journal** keeps a limited record of recent agent activity (`kirx sessions history` for the numbers, `kirx sessions recover`
 after a crash).
 
 ### The inbox — questions, permissions, usage limits, finished runs

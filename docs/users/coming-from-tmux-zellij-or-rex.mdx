@@ -81,7 +81,7 @@ zellij's modes become chords: there is no pane mode or tab mode to enter and lea
 
 ## Detach and attach
 
-Use `kirx rex detach` in a Rex-backed pane to close its view. In an ordinary session, switching away parks your work inside the same kitty.
+Use the close key to leave a running Rex program on the server. Ctrl+backslash twice also keeps an idle shell. Search **Still running** to reopen a pane. In an ordinary session, switching away parks your work inside the same kitty.
 
 | You want to                                     | Do this                                                                 |
 | ----------------------------------------------- | ----------------------------------------------------------------------- |
@@ -90,7 +90,7 @@ Use `kirx rex detach` in a Rex-backed pane to close its view. In an ordinary ses
 | Recover after a crash or a reboot               | `kirx sessions restore last`, or `kirx sessions recover`                |
 | Keep a shell running with no terminal at all    | `kirx rex detach`, later `kirx rex restore`                                                 |
 
-Agents restored from a saved kitty session show a prompt first and resume only when you press a key. [Sessions and restore](/docs/users/sessions-and-restore#what-does-not-come-back) lists what comes back and what does not.
+By default, eligible agents ask before resuming from a saved kitty session. [Sessions and restore](/docs/users/sessions-and-restore#what-does-not-come-back) lists what comes back and what does not.
 
 ## Copy mode
 

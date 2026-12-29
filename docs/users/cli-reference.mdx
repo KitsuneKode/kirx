@@ -94,7 +94,7 @@ kirx sessions prepare
 kirx sessions rewrite FILE | --recent
 ```
 
-Restored agent windows ask before resuming. `KITTYMUX_RESUME=auto` skips the question.
+`sessions list` describes agent resume plans. `sessions restore last` opens the newest session file. `sessions recover` writes a layout for you to review and open. Rewritten agent windows ask by default. `KITTYMUX_RESUME=auto` skips the question.
 
 ## `kirx spawn`
 
@@ -102,7 +102,7 @@ Starts agents straight into a new tab or split of the focused kitty, in the curr
 
 ```sh
 kirx spawn claude
-kirx spawn claude,codex,devin [--tab|--hsplit|--vsplit] [--cwd DIR]
+kirx spawn claude,codex,devin [--tab|--hsplit|--vsplit] [--cwd DIR] [--rex|--no-rex]
 kirx spawn c x d u o a g
 ```
 
@@ -116,9 +116,9 @@ kirx rex open work --split
 kirx rex open work --tab -S unix:///path/to/rex.sock
 ```
 
-Use a session name or ID to attach to its focused terminal, or pass a terminal block name or ID. If a name is ambiguous, use the full ID. `open` defaults to a new tab and uses the Kitty instance you ran it from. `--split` opens a pane in your current tab and works with Kitty's splits layout.
+`attach` temporarily uses the current terminal. `open` creates a tagged Rex pane with session-aware actions. Run workspace commands from the viewing kitty, since the shell on Rex may have no access to its socket. Use a session name or ID to attach to its focused terminal, or pass a terminal block name or ID. If a name is ambiguous, use the full ID. `open` defaults to a new tab and uses the Kitty instance you ran it from. `--split` opens a pane in your current tab and works with Kitty's splits layout.
 
-By default the client uses `REX_SERVER` or the local Rex socket at `$XDG_RUNTIME_DIR/rex`. Use `-S` to select a Unix socket or a TCP `host:port`. TCP carries terminal input and output over plain HTTP WebSockets. Use it on a trusted connection, such as a loopback port forwarded over SSH. Start or configure the server separately.
+By default the client uses `REX_SERVER` or `$XDG_RUNTIME_DIR/rex/server.sock` (or the older `$XDG_RUNTIME_DIR/rex` socket). Use `-S` to select a Unix socket or a TCP `host:port`. TCP carries terminal input and output over plain HTTP WebSockets. Use it on a trusted connection, such as a loopback port forwarded over SSH. Start or configure the server separately.
 
 Press Ctrl+backslash twice to detach. The pane and tab close keys leave running programs on Rex. If kirX can verify a local Rex shell is at its prompt with no jobs, it closes that shell with undo. Without prompt integration or when the server cannot answer, only the view closes. Use **End shell** in the palette and confirm to stop the program everywhere, or run `kirx rex close` from the viewing kitty. After a connection drop, the client tries to resume the same stream while Rex retains it, then opens a fresh stream if needed. If the terminal program exits, press any key to close the attachment.
 
@@ -373,7 +373,9 @@ kirx goto --rex TARGET [-S SERVER] [PATH]    # list directories on a remote Rex 
 
 ## Persistent workspaces and server commands
 
-Use kirX as a Linux GUI client for a local `rex-server` (personal server persistence — shells and agents keep running when you quit Kitty, and reattach when you reopen it). Read-only inspection always uses `REX_AUTOSTART=0`; starting or installing the local server is always your explicit action.
+Shells and agents can outlive kitty while their Rex server stays running. To reattach automatically, enable `kirx settings on rex-autoreattach`. Startup skips a kitty that already has a Rex pane and tries at most three launches. `kirx rex mode on` separately opts into persistent new tabs and agent launches.
+
+Read the server state in `kirx rex status`. Its exit code reports whether Rex is installed. A socket file alone cannot confirm a working server. With `-S`, the socket field changes but the session count and summary still use local discovery.
 
 ```sh
 kirx rex status [--json]                                  # inspect local rex binary, socket, service, and sessions
