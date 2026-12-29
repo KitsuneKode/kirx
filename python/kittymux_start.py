@@ -65,12 +65,27 @@ def _shaders_on(names) -> None:
     from kitty.fast_data_types import get_options
     from kitty.shaders import slang
     helper, _RT.helper = getattr(_RT, "helper", None), None
-    if helper is not None and helper.poll() == 0:
-        version = helper.stdout.readline().strip()
-        if version:
-            slang.slangc_version.set_override(version)           # what kitty would run the compiler for
     if helper is not None:
-        helper.stdout.close()
+        code = helper.poll()
+        if code == 0 and helper.stdout is not None:
+            version = helper.stdout.readline().strip()
+            if version:
+                slang.slangc_version.set_override(version)           # what kitty would run the compiler for
+        if helper.stdout is not None:
+            try:
+                helper.stdout.close()
+            except Exception:
+                pass
+        if code is None:
+            try:
+                helper.terminate()
+            except Exception:
+                pass
+            try:
+                import kittymux_scan
+                kittymux_scan.track_child(helper)
+            except Exception:
+                pass
     get_options().custom_shaders = names
     slang.load_shader_programs.recompile_if_needed()
     _redraw()

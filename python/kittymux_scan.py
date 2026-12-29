@@ -52,6 +52,41 @@ DONE_SETTLE = 5.0             # ...and only once it has STAYED finished this lon
                               # a status line that changes wording) is not a completion
 _PRIVATE = ("marker", "marker_ts", "seen_working", "unseen", "ack_ts", "work_ts", "handled_wait_ts",
             "hook_turn", "hook_turn_ts", "completed", "unseen_cause", "why", "done_source", "agent_done_ts")
+CHILDREN_MAX = 64             # cap on simultaneously tracked background Popen handles (drained every scan tick)
+
+
+def track_child(proc):
+    """Register a subprocess.Popen started inside kitty so scan_all() reaps it non-blockingly. Never waits."""
+    if proc is None:
+        return proc
+    try:
+        reap_children()
+        if callable(getattr(proc, "poll", None)):
+            children = vars(_RT).setdefault("children", [])
+            children.append(proc)
+            if len(children) > CHILDREN_MAX:
+                del children[:-CHILDREN_MAX]
+    except Exception:
+        _debug()
+    return proc
+
+
+def reap_children() -> int:
+    """Poll every tracked child process without blocking; drop any that exited. Returns count still running."""
+    children = vars(_RT).get("children")
+    if children:
+        alive = []
+        for proc in children:
+            try:
+                if proc.poll() is None:
+                    alive.append(proc)
+            except Exception:
+                pass
+        children[:] = alive
+    changes = vars(_RT).get("changes")
+    if isinstance(changes, dict) and changes.get("procs"):
+        changes["procs"][:] = [p for p in changes["procs"] if getattr(p, "poll", lambda: 0)() is None]
+    return len(children) if children else 0
 
 _helper_dirs_done = False
 
@@ -786,6 +821,7 @@ def scan_all(timer_id=None) -> None:
     try:
         from kitty.fast_data_types import get_boss
         boss = get_boss()
+        reap_children()
         _drain_inbox()
         _socket_link()                                       # a flag check once it has run; retries until kitty is listening
         _maybe_autoreattach_rex()                            # a flag check once restored; retries if rex starts after kitty
@@ -985,9 +1021,9 @@ def _quit_capture(boss, window, data) -> None:
             f.write(b"".join(chunks))
             f.seek(0)
             cli = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin", "kittymux")
-            subprocess.Popen([cli, "sessions", "finalize", str(f.fileno()), str(os.getpid()), str(captured_ns)],
-                             pass_fds=(f.fileno(),), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
+            track_child(subprocess.Popen([cli, "sessions", "finalize", str(f.fileno()), str(os.getpid()), str(captured_ns)],
+                                         pass_fds=(f.fileno(),), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, start_new_session=True))
         _RT.exit_captured = True
         outcome = "exit capture handed to offline writer"
     except Exception:
@@ -1032,8 +1068,8 @@ def _maybe_autosave(now: float, window_ids) -> str:
         if not sock.startswith("unix:"):
             return "no socket"
         env = dict(os.environ, KITTYMUX_TARGET=sock)
-        subprocess.Popen([os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin", "kittymux"), "sessions", "autosave"],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=env)
+        track_child(subprocess.Popen([os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin", "kittymux"), "sessions", "autosave"],
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=env))
         return "started"
     except Exception:
         return "error"
@@ -1072,7 +1108,8 @@ def _checkpoint(window, kind: str, now: float) -> str:
         argv = [exe, "checkpoint", kind, "--pid", str(os.getpid()), "--window", wid, "--cwd", cwd]
         if shutil.which("nice"):
             argv = ["nice", "-n", "10", *argv]
-        rt["procs"].append(subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
+        proc = track_child(subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True))
+        rt["procs"].append(proc)
         return "started " + kind
     except Exception:
         return "error"
@@ -1549,11 +1586,11 @@ def _notify(window, state: str, detail: str, agent: str = "", event_id: str = ""
             brand = agents.brand_of(agent)
         except Exception:
             brand = ""
-        subprocess.Popen(
+        track_child(subprocess.Popen(
             [_helper(), socket, wid, str(os.getpid()), urgency, category, _icon(agent), f"{title} {suffix}", body,
              event_id or "", agent or "", brand, state or "", origin if origin in ("agent", "tool") else "agent"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True)
+            start_new_session=True))
         return "sent"
     except Exception:
         return "error: could not start the notifier"

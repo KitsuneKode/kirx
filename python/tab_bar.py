@@ -559,10 +559,11 @@ def _usage_alert() -> tuple[str, int] | None:
     if now - mtime > 300 and now - _USAGE_SPAWN_AT > 60:
         _USAGE_SPAWN_AT = now
         try:
-            subprocess.Popen(
+            kittymux_scan.track_child(subprocess.Popen(
                 ["python3", os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                          "kittymux_usagecollect.py"), "--collect-only"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True))
         except OSError:
             pass
     if now - _usage_state[0] > 15:

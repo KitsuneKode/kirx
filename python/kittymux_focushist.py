@@ -313,6 +313,12 @@ def _try_rex_undo(boss, server: str = "", rec: dict | None = None) -> bool:
                 except Exception:
                     pass
             threading.Thread(target=_watch_result, daemon=True).start()
+        else:
+            try:
+                import kittymux_scan
+                kittymux_scan.track_child(proc)
+            except Exception:
+                pass
         return True
     except Exception:
         return False

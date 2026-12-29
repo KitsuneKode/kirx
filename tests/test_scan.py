@@ -107,6 +107,9 @@ class ScanBase(unittest.TestCase):
         vars(KS._RT).pop("attention", None)
         vars(KS._RT).pop("journal", None)
         vars(KS._RT).pop("unread", None)
+        vars(KS._RT).pop("children", None)
+        vars(KS._RT).pop("autosave", None)
+        vars(KS._RT).pop("changes", None)
         self._hypr = mock.patch("kittymux_layout.hypr_focus_on_activate", return_value=None)   # never depend on the compositor running the tests
         self._hypr.start()
         self.agent = mock.patch.object(KS, "agent_of", side_effect=lambda w: w.agent)
@@ -2126,3 +2129,61 @@ class AgentsFileTests(ScanBase):
         path = os.path.join(self.state, "agents.json")
         self.assertTrue(os.path.exists(path), "the scanner published no agents.json")
         self.assertEqual(json.load(open(path))["agents"], [])
+
+
+class ChildReaperTests(ScanBase):
+    def test_scan_timer_reaps_tracked_children_nonblockingly(self):
+        import subprocess as sp
+        real = sp.Popen([sys.executable, "-c", "pass"])
+        # Ensure we use a stub that stays alive on first poll, then returns real's exit code
+        polled = []
+        class Stub:
+            def __init__(self):
+                self.done = False
+            def poll(self):
+                polled.append(self.done)
+                return 0 if self.done else None
+        stub = Stub()
+        KS.track_child(stub)
+        KS.scan_all()
+        self.assertIn(stub, vars(KS._RT).get("children", []))
+        stub.done = True
+        KS.scan_all()
+        self.assertEqual(vars(KS._RT).get("children", []), [])
+        # Also verify a real subprocess exits and is reaped without calling wait()
+        KS.track_child(real)
+        deadline = time.monotonic() + 2.0
+        while real.returncode is None and time.monotonic() < deadline:
+            KS.reap_children()
+            time.sleep(0.01)
+        self.assertEqual(real.returncode, 0)
+        self.assertEqual(vars(KS._RT).get("children", []), [])
+
+    def test_autosave_notify_and_checkpoint_children_are_tracked_and_reaped(self):
+        created = []
+        def fake_popen(*args, **kwargs):
+            p = mock.MagicMock()
+            p.poll.return_value = None
+            created.append(p)
+            return p
+        w = FakeWindow(5, "claude", PERMISSION)
+        w.cwd_of_child = self.state
+        self.add(w)
+        self.k.boss.listening_on = "unix:/tmp/synthetic-test-sock"
+        with mock.patch("kittymux_scan.subprocess.Popen", side_effect=fake_popen), \
+                mock.patch("kittymux_scan.shutil.which", return_value="/usr/bin/notify-send"), \
+                mock.patch.object(KS, "_notify_enabled", return_value=True), \
+                mock.patch.object(KS, "_autosave_enabled", return_value=True), \
+                mock.patch.object(KS, "_changes_enabled", return_value=True), \
+                mock.patch.object(KS.time, "monotonic", return_value=100.0 + KS.AUTOSAVE_PERIOD + 1):
+            KS._maybe_autosave(100.0, {"5"})
+            self.assertEqual(KS._maybe_autosave(100.0 + KS.AUTOSAVE_PERIOD + 1, {"5"}), "started")
+            self.assertEqual(KS._notify(w, "waiting", "Allow?", "claude"), "sent")
+            self.assertEqual(KS._checkpoint(w, "start", 200.0), "started start")
+            self.assertEqual(len(created), 3)
+            for p in created:
+                self.assertIn(p, vars(KS._RT).get("children", []))
+                p.poll.return_value = 0
+            KS.scan_all()
+        self.assertEqual(vars(KS._RT).get("children", []), [])
+        self.assertEqual(vars(KS._RT).get("changes", {}).get("procs", []), [])
