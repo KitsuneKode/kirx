@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# SMOKE_PROJECTS_CONTROL=1 cancels the save and must fail. Only our Xvfb, sockets and home.
+set -eu
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+for dep in kitty Xvfb xdotool python3; do
+    command -v "$dep" >/dev/null || { echo "SKIP: $dep missing"; exit 0; }
+done
+T=$(mktemp -d /tmp/kmx-projects.XXXXXX)
+RUN=$T/run CFG=$T/config STATE=$T/state HOME_TEST=$T/home
+mkdir -m700 "$RUN" "$CFG" "$STATE" "$HOME_TEST" "$HOME_TEST/code" "$HOME_TEST/code/quiet lake"
+XPID="" KPID=""
+cleanup() {
+    for pid in "$KPID" "$XPID"; do
+        if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+    done
+    rm -rf -- "$T"
+}
+trap cleanup EXIT
+others() {
+    for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do
+        if [ -S "$s" ]; then
+            kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' 2>/dev/null || true
+        fi
+    done
+}
+before=$(others)
+fail() {
+    echo "FAIL: $*" >&2
+    if [ -n "$KPID" ]; then K get-text | head -22; tail -8 "$T/kitty.log"; fi
+    exit 1
+}
+wait_for() {
+    for _ in {1..50}; do if "$@" 2>/dev/null; then return; fi; sleep .1; done
+    fail "timed out waiting for $*"
+}
+Xvfb -displayfd 3 -screen 0 1240x850x24 3>"$T/display" >"$T/x.log" 2>&1 & XPID=$!
+wait_for test -s "$T/display"
+DISPLAY=:$(cat "$T/display")
+export DISPLAY
+cat >"$T/claude" <<'FAKE'
+#!/bin/sh
+echo "Synthetic resume $*"
+exec sleep 300
+FAKE
+chmod 700 "$T/claude"
+private=(env -i PATH="$PATH" HOME="$HOME_TEST" SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-kitty
+    XDG_RUNTIME_DIR="$RUN" KITTYMUX_SOCKET_DIRS="$RUN" KITTYMUX_STATE="$STATE" KITTY_CONFIG_DIRECTORY="$CFG"
+    KITTY_CACHE_DIRECTORY="$T/cache" KITTYMUX_PXBAR=0 KITTYMUX_NOTIFY=0 KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock"
+    DISPLAY="$DISPLAY" LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa)
+for module in "$ROOT"/python/kittymux_*.py; do ln -s "$module" "$CFG/"; done
+sed "s|@KITTYMUX_HOME@|$ROOT|g" "$ROOT/kittymux-keys.conf.tpl" >"$CFG/keys.conf"
+cat >"$CFG/kitty.conf" <<'CONF'
+allow_remote_control socket-only
+listen_on unix:${XDG_RUNTIME_DIR}/mykitty
+enabled_layouts splits
+confirm_os_window_close 0
+include keys.conf
+CONF
+"${private[@]}" kitty -o linux_display_server=x11 --class kmx-projects --directory "$HOME_TEST" sh >"$T/kitty.log" 2>&1 & KPID=$!
+SOCK=unix:$RUN/mykitty-$KPID
+wait_for test -S "${SOCK#unix:}"
+K() { "${private[@]}" kitty @ --to "$SOCK" "$@"; }
+key() { xdotool key --clearmodifiers "$@"; }
+type_text() { xdotool type --delay 25 "$1"; }
+has() { K get-text | grep -Fq "$1"; }
+tabs() { K ls | python3 -c 'import json,sys
+tabs=json.load(sys.stdin)[0]["tabs"]
+print(*(len(t["windows"]) for t in tabs))'; }
+counts() { [ "$(tabs)" = "$*" ]; }
+W=$(xdotool search --sync --onlyvisible --class kmx-projects | head -1)
+xdotool windowsize "$W" 1240 850
+xdotool windowfocus "$W"
+wait_for counts 1
+LOCAL=$(K ls | python3 -c 'import json,sys;print(json.load(sys.stdin)[0]["tabs"][0]["windows"][0]["id"])')
+open_projects() {
+    K focus-window --match "id:$LOCAL"
+    "${private[@]}" KITTY_LISTEN_ON="$SOCK" KITTY_WINDOW_ID="$LOCAL" "$ROOT/bin/kirx" projects
+    wait_for has "Open a folder"
+}
+if [ "${SMOKE_PROJECTS_BENCH:-0}" = 1 ]; then
+    "${private[@]}" PYTHONPATH="$ROOT/python" STATE="$STATE" SOCKET="$SOCK" python3 - <<'BENCH'
+import json, os, pathlib, subprocess, time
+import kittymux_projects as plans
+state = pathlib.Path(os.environ["STATE"])
+paths = [str(pathlib.Path.home())]
+for i in range(49):
+    path = pathlib.Path.home() / f"sample-{i}"
+    path.mkdir()
+    paths.append(str(path))
+    plans.update(state, str(path), start=plans.shell(str(path)))
+records = {f"codex:example{i}": dict(agent="codex", cwd=paths[i%50], tab=f"Topic {i}", argv=["codex"],
+                                   last=time.time()-i) for i in range(2000)}
+(state / "agent-sessions.json").write_text(json.dumps(dict(records=records)))
+def wait_for(text):
+    for _ in range(60):
+        screen = subprocess.check_output(["kitty", "@", "--to", os.environ["SOCKET"], "get-text"])
+        if text in screen:
+            return
+        time.sleep(.01)
+    raise SystemExit("Projects did not appear")
+def press(key):
+    subprocess.run(["xdotool", "key", "--delay", "0", key], check=True)
+press("ctrl+alt+shift+space")
+wait_for(b"Search tabs")
+subprocess.run(["xdotool", "type", "projects"], check=True)
+wait_for(b"Projects")
+time.sleep(.4)
+samples = []
+for i in range(10):
+    start = time.perf_counter()
+    press("Return")
+    wait_for(b"sample-0")
+    samples.append(round((time.perf_counter() - start)*1000, 1))
+    press("BackSpace")
+    wait_for(b"Projects")
+print("Projects, 50 folders and 2000 conversations, Enter to visible text in ms", samples)
+press("Escape")
+BENCH
+    [ "$(others)" = "$before" ] || fail "another kitty changed"
+    exit
+fi
+key ctrl+alt+shift+space
+wait_for has "Search tabs"
+type_text projects
+wait_for has Projects
+key Return
+wait_for has "Open a folder"
+type_text "open a folder"
+key Return
+wait_for has "Open here"
+type_text code
+key Tab
+wait_for has "quiet lake"
+type_text quiet
+key Return
+wait_for counts 1 1
+K launch --location=vsplit --cwd="$HOME_TEST/code/quiet lake" sh >/dev/null
+wait_for counts 1 2
+key ctrl+alt+shift+space
+wait_for has "Search tabs"
+type_text projects
+key Return
+wait_for has "quiet lake"
+type_text quiet
+key Return
+wait_for has "Save this as"
+has "Rex in every pane" || fail "did not explain why Put away is unavailable"
+if has "Put away"; then fail "offered to close a local pane"; fi
+type_text "save this"
+if [ "${SMOKE_PROJECTS_CONTROL:-0}" = 1 ]; then key Escape; else key Return; fi
+wait_for test -s "$STATE/projects.json"
+wait_for counts 1 2
+open_projects
+type_text quiet
+key Return
+wait_for has "Start opens"
+key Return
+wait_for counts 1 2
+focused() { K ls | python3 -c 'import sys,json; assert json.load(sys.stdin)[0]["tabs"][-1]["is_active"]'; }
+wait_for focused
+K close-tab --match "state:active" >/dev/null
+wait_for counts 1
+open_projects
+type_text quiet
+key Return
+wait_for has "Start opens"
+key Return
+wait_for counts 1 2
+K ls | python3 -c 'import sys,json
+t=json.load(sys.stdin)[0]["tabs"][-1]
+assert all(w["cwd"].endswith("/quiet lake") for w in t["windows"])
+assert t["layout"]=="splits" and t["layout_state"]["pairs"].get("horizontal",True)'
+[ "$(others)" = "$before" ] || fail "another kitty changed"
+# Only the absolute path of our stand-in can run.
+python3 - "$STATE" "$HOME_TEST/code/quiet lake" "$T/claude" <<'PYTHON'
+import json, pathlib, sys, time
+record = dict(agent="claude", cwd=sys.argv[2], argv=[sys.argv[3]], tab="Check the colours",
+              last=int(time.time()), sid="calm-otter")
+pathlib.Path(sys.argv[1], "agent-sessions.json").write_text(json.dumps(dict(records={"claude:calm-otter":record})))
+PYTHON
+open_projects
+type_text quiet
+key Return
+wait_for has "Pick up again"
+type_text colours
+key Return
+wait_for has "Enter resume"
+key Return
+wait_for has "Synthetic resume --resume calm-otter"
+[ "$(others)" = "$before" ] || fail "another kitty changed"
+echo "PASS: Projects from the palette and CLI, browse, save, focus existing restore a split and resume a stand-in agent"

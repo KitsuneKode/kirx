@@ -159,6 +159,8 @@ jobs:
         run: bash tests/smoke_answer.sh
       - name: the card (real keys and mouse)
         run: bash tests/smoke_palette.sh
+      - name: projects with real keys
+        run: bash tests/smoke_projects.sh
       - name: tab titles, pane headers, native pane controls
         run: |
           bash tests/smoke_titles.sh

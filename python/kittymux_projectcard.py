@@ -1,0 +1,329 @@
+"""Data for the Projects pages. All filesystem and server reads run on a worker."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import hashlib
+import json
+import os
+from pathlib import Path
+import time
+
+import kittymux_agents as agents
+import kittymux_goto as folders
+import kittymux_modal as modal
+import kittymux_palette as P
+import kittymux_place as place
+import kittymux_projects as plans
+import kittymux_quiet as quiet
+import kittymux_rex as rex
+import kittymux_rexclient as RC
+import kittymux_state as state
+import kittymux_workflows as workflows
+
+
+@dataclass
+class Project:
+    path: str
+    facts: place.Facts
+    missing: bool
+    saved: dict = field(default_factory=dict)
+    tabs: list = field(default_factory=list)
+    current: dict | None = None
+    detach: list = field(default_factory=list)
+    available: bool = True
+
+    def action(self, do, plan):
+        # Never accept programs from the card. Refuse if the tab or plan changed since the user saw it.
+        stamp = hashlib.sha256(json.dumps(plan, sort_keys=True).encode()).hexdigest()[:16]
+        return dict(op="project", do=do, path=self.path, stamp=stamp)
+
+
+def local_server():
+    return os.environ.get("KITTYMUX_REX_ENDPOINT") or RC.RA.default_socket()
+
+
+def terminals(server):
+    if not RC.is_local_rex_ready(server):
+        return {}
+    try:
+        return {(r["session_id"], r["window_id"], r["block_id"]): r for r in RC.running(server, [], for_projects=True)}
+    except (OSError, ValueError, KeyError, RC.RA.ProtocolError):
+        return {}
+
+
+def attachment(w, server, live):
+    """User vars alone are untrusted. Only an actual kirX attach child can be detached."""
+    uv = w.get("user_vars") or {}
+    target = tuple(uv.get(k, "") for k in (RC.VAR_SESSION, RC.VAR_WINDOW, RC.VAR_BLOCK))
+    srv = uv.get(RC.VAR_SERVER, "")
+    if target not in live or RC._norm_socket(srv) != RC._norm_socket(server):
+        return None
+    cmd = w.get("cmdline") or []
+    if len(cmd) != 8 or cmd[2:] != ["rex", "attach", "-S", srv, "--", target[2]]:
+        return None
+    if os.path.realpath(cmd[1]) != str(Path(__file__).resolve().parents[1] / "bin" / "kittymux"):
+        return None
+    try:
+        pid = w["pid"]
+        if {p["pid"] for p in w["foreground_processes"]} != {pid}:
+            return None
+        proc = Path("/proc", str(pid))
+        if (proc / "cmdline").read_bytes().split(b"\0")[:-1] != [os.fsencode(t) for t in cmd]:
+            return None
+        if not os.path.samefile(proc / "exe", cmd[0]):
+            return None
+    except (OSError, KeyError):
+        return None
+    return target
+
+
+def strongest(values):
+    return max(values, key=lambda s: state.PRIORITY.get(s, 0), default="")
+
+
+def index(data, directory, origin, pid):
+    saved = plans.load(directory)
+    panes = agents.load_panes(os.path.join(directory, f"panes-{pid}.json"))
+    muted = quiet.load_mutes(directory, pid)
+    server = local_server()
+    contexts = workflows.contexts(data)
+    has_rex = any(RC.VAR_BLOCK in (c.window.get("user_vars") or {}) for c in contexts)
+    live = terminals(server) if has_rex or any("away" in s for s in saved.values()) else {}
+    book, tabs = {}, {}
+    for c in contexts:
+        if not modal.is_overlay(c.window) and not modal.is_dock(c.window):
+            tabs.setdefault(c.tab_id, dict(c.tab, windows=[]))["windows"].append(dict(c.window))
+    titles = {t["id"]: t["title"] for t in P.tabs_from_ls(data, panes, origin, time.monotonic())}
+    for tab in tabs.values():
+        members = {}
+        for w in tab["windows"]:
+            target = attachment(w, server, live)
+            row = live.get(target, {})
+            if target:
+                w.update(target=target, cwd=row["folder"], program=[row["program"]])
+            cwd = w.get("cwd")
+            if not cwd or not cwd.startswith("/"):
+                continue
+            path, facts = place.project(cwd)
+            members.setdefault(path, []).append(w)
+            w["place"] = facts
+            w["status"] = "" if str(w["id"]) in muted else strongest((
+                agents.fresh_verdict(panes.get(str(w["id"])), time.monotonic()), row.get("state", "")))
+        for path, wins in members.items():
+            lead = max(wins, key=lambda w: state.PRIORITY.get(w["status"], 0))
+            facts = lead["place"]
+            proj = book.setdefault(path, Project(path, facts, False))
+            status = lead["status"]
+            agent, tool = agents.identify(lead)
+            cmd = lead.get("program") or (lead.get("foreground_processes") or [lead])[0].get("cmdline") or [""]
+            activity = (panes.get(str(lead["id"])) or {}).get("activity") or agent or tool or os.path.basename(cmd[0])
+            summary = " · ".join(filter(None, (facts.worktree, activity)))
+            proj.tabs.append((tab, titles.get(tab["id"], "Tab"), summary, agent, status))
+            if any(w["id"] == origin for w in wins):
+                proj.facts = next(w["place"] for w in wins if w["id"] == origin)
+                try:
+                    proj.current = plans.capture(tab)
+                except (ValueError, KeyError, TypeError):
+                    pass
+            if len(wins) == len(tab["windows"]) and all(w.get("target") for w in wins):
+                try:
+                    proj.detach.append(plans.capture(tab, away=True))
+                except (ValueError, KeyError, TypeError):
+                    pass
+    for path, entry in saved.items():
+        if path not in book:
+            book[path] = Project(path, place.project(path)[1], not os.path.isdir(path))
+        book[path].saved = entry
+        book[path].available = all(tuple(p["target"]) in live for tab in entry.get("away", []) for p in tab["panes"])
+    for proj in book.values():
+        if len(proj.detach) != len(proj.tabs):
+            proj.detach.clear()
+    return book
+
+
+def mark(status):
+    tone = {"waiting": "warm", "limited": "warm", "error": "hot", "working": "calm"}.get(status)
+    return (agents.state_glyph(status), tone) if tone else ("", "muted")
+
+
+def short(path):
+    return place.mid_ellipsis(folders.display_path(path, os.path.expanduser("~")), 54, P.wide)
+
+
+def listing(book, hosts=()):
+    states = {(s.id, bid): v for h in hosts if h.id == "local" for s in h.sessions for bid, v in s.block_states}
+    out = []
+    for proj in book.values():
+        away = proj.saved.get("away", [])
+        status = strongest([t[-1] for t in proj.tabs] + [states.get((p["target"][0], p["target"][2]), "")
+                            for t in away for p in t["panes"]])
+        group = "Open" if proj.tabs else "Saved"
+        if away and proj.available and not proj.tabs:
+            group = "Needs you" if status in agents.NEEDS_YOU else "Put away, still running"
+        name = proj.facts.project
+        item = P._item(group, place.mid_ellipsis(name, 20, P.wide), short(proj.path), mark(status),
+                       right="Missing" if proj.missing else "Rex unavailable" if not proj.available else "", action=dict(op="show-project", path=proj.path))
+        out.append(dict(item, sub=True, words=proj.path, help=short(proj.path), project_state=status))
+    out.sort(key=lambda it: ("Open", "Needs you", "Put away, still running", "Saved").index(it["group"]))
+    out.append(dict(P._item("", "Open a folder", action={"op": "browse-project"}), sub=True))
+    return out
+
+
+def detail(proj, earlier):
+    path, facts = proj.path, proj.facts
+    label = short(path) + (f", on {facts.branch}" if facts.branch else "")
+    away = proj.saved.get("away")
+    if not proj.tabs and (proj.missing and not away or not proj.available):
+        return [P._item("", facts.project, label, right="Missing" if proj.missing else "Rex unavailable"),
+                P._item("", "Remove from Projects", action=proj.action("remove", proj.saved))]
+    plan = proj.saved.get("start") or plans.shell(path)
+    start = proj.action("start", proj.saved)
+    heading = place.mid_ellipsis(facts.project, 32, P.wide)
+    out = [dict(P._item(heading, "Start", label, action=start), help=label)]
+    if proj.detach:
+        out.append(P._item(heading, "Put away", "Keep running on Rex", action=proj.action("away", proj.detach)))
+    elif proj.tabs:
+        out.append(P._item(heading, "Needs Rex in every pane to stay live."))
+    for tab, title, activity, agent, status in proj.tabs:
+        out.append(dict(P._item("Running", title, activity, mark(status), agent, action={"op": "focus-tab", "tab": tab["id"]}),
+                        shell=True, project_state=status, help=activity))
+    out.extend(earlier)
+    for n, tab in enumerate(away or [], 1):
+        count = len(tab["panes"])
+        out.append(P._item("Start opens", f"Rex tab {n}", f"{count} pane" + ("s" if count != 1 else ""), action=start))
+    for pane in ([] if away else plan["panes"]):
+        name = " ".join(map(os.path.basename, pane["argv"])) or "Shell"
+        pos = {"tab": "", "vsplit": "Right", "hsplit": "Below", "split": plan["layout"]}[pane["where"]]
+        out.append(dict(P._item("Start opens", name, short(pane["cwd"]), agent=agents.agent_in(pane["argv"]),
+                                right=pos, action=start), shell=True, help=short(pane["cwd"])))
+    if proj.current and not proj.saved.get("away"):
+        preview = ", ".join(" ".join(map(os.path.basename, p["argv"])) for p in proj.current["panes"])
+        out.append(dict(P._item("", "Save this as what Start opens", action=proj.action("save", proj.current)), help=preview))
+    return out
+
+
+def browse(path):
+    rows = folders.items(folders.list_local(path))
+    for row in rows:
+        target = row["action"]["path"]
+        row["action"] = dict(op="project", do="open", path=target)
+    rows[0].update(title="Open here", detail=short(path))
+    return rows
+
+
+def items(ui):
+    book = ui.data.get("projects")
+    if ui.page == "folders":
+        return ui.data.get("folders", [])
+    if ui.page == "project":
+        return detail(book[ui.arg], ui.data.get("project", []))
+    return listing(book, ui.rex_feed.hosts() if ui.rex_feed else ()) if book is not None else []
+
+
+def read(ui, rc, origin, directory):
+    page, path = ui.page, ui.arg
+    ui.data.pop(page, None)
+
+    def load():
+        if page == "project":
+            return plans.history(directory, path)
+        if page == "folders":
+            return browse(path)
+        try:
+            return index(json.loads(rc("ls")), directory, origin, os.getppid())
+        except (OSError, TypeError, ValueError, KeyError):
+            return None
+
+    def ready(result):
+        if (ui.page, ui.arg) != (page, path):
+            return
+        if result is None:
+            ui._say("Could not read projects")
+            return
+        ui.data[page] = result
+        if page == "projects" and not ui.rex_feed and any(p.saved.get("away") for p in result.values()):
+            ui.rex_feed = rex.Feed(ui._rex_moved)
+        ui._rebuild()
+    ui._bg(load, ready)
+
+
+def validate(obj):
+    path, do = obj.get("path"), obj.get("do")
+    if not plans.valid_path(path):
+        return None
+    if do == "open" and set(obj) == {"op", "path", "do"}:
+        return dict(obj)
+    stamp = obj.get("stamp")
+    if (do in ("save", "away", "start", "remove") and set(obj) == {"op", "path", "do", "stamp"}
+            and isinstance(stamp, str) and len(stamp) == 16 and all(c in "0123456789abcdef" for c in stamp)):
+        return dict(obj)
+    return None
+
+
+def launch(sock, origin, plan, binary, server):
+    ids = []
+    for p in plan["panes"]:
+        where = p["where"]
+        anchor = ids[p["anchor"]] if ids else origin
+        if "target" in p:
+            kid = RC.launch_attached_pane(sock, binary, server, *p["target"], location=where,
+                                          anchor_kitty_id=anchor, bias=p["bias"])
+            if not kid:
+                return False
+        else:
+            args = ["launch", "--match", f"window_id:{anchor}", "--cwd=" + p["cwd"]]
+            if ids:
+                args += ["--next-to", f"id:{anchor}", "--location=" + where, "--bias=" + str(p["bias"])]
+            else:
+                args += ["--type=tab"]
+            rc, out = RC._kitty_rc(sock, *args, "--", *p["argv"])
+            if rc or not out.isdecimal():
+                return False
+            kid = int(out)
+        ids.append(kid)
+        if len(ids) == 1 and len(plan["panes"]) > 1:
+            if RC._kitty_rc(sock, "goto-layout", "--match", f"window_id:{kid}", plan["layout"])[0]:
+                return False
+    return True
+
+
+def act(action, sock, data, origin, directory, pid, binary):
+    """Run after the overlay exits. Rebuild everything from the origin kitty and private state."""
+    workflows.context(data, origin)
+    path, do = action["path"], action["do"]
+    server = local_server()
+    if do == "open":
+        return os.path.isdir(path) and launch(sock, origin, plans.shell(path), binary, server)
+    proj = index(data, directory, origin, pid).get(path)
+    if not proj:
+        return False
+    plan = {"save": proj.current, "away": proj.detach}.get(do, proj.saved)
+    if action != proj.action(do, plan):
+        return False
+    if do == "remove" and not proj.tabs and (proj.missing and not proj.saved.get("away") or not proj.available):
+        plans.update(directory, path, remove=True)
+        return True
+    if do == "save" and plan:
+        plans.update(directory, path, start=plan)
+        return True
+    if do == "away" and plan:
+        plans.update(directory, path, away=plan)
+        # Never close-tab. Even a new local pane appearing after validation must survive.
+        for tab, *_ in proj.tabs:
+            for w in tab["windows"]:
+                if RC._kitty_rc(sock, "close-window", "--match", f'id:{w["id"]} and pid:{w["pid"]}')[0]:
+                    return False
+        return True
+    if do != "start":
+        return False
+    if proj.tabs:
+        return not RC._kitty_rc(sock, "focus-tab", "--match", f'id:{proj.tabs[0][0]["id"]}')[0]
+    if away := proj.saved.get("away"):
+        if not proj.available:
+            return False
+        if not all(launch(sock, origin, tab, binary, server) for tab in away):
+            return False
+        plans.update(directory, path, away=None)
+        return True
+    start = proj.saved.get("start") or plans.shell(path)
+    return all(os.path.isdir(p["cwd"]) for p in start["panes"]) and launch(sock, origin, start, binary, server)

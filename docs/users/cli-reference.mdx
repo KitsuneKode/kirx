@@ -15,6 +15,10 @@ kirx palette
 
 Use `kirx palette --help` for usage. Exit status is 2 for an unknown argument, and 1 when it is not started inside a kitty with a socket or when no pane is focused. `kirx act JSON` is what the palette runs after you choose. It is not meant to be typed: it refuses anything that is not one of the palette's own actions.
 
+## `kirx projects`
+
+Inside kitty, open [Projects](/docs/users/sessions-and-restore#projects) to see open and saved folders. Choose a tab to go there, a conversation to resume it or **Start** to open a saved layout. **Open a folder** starts a shell in a new tab.
+
 ## `kirx doctor`
 
 Checks your install and tells you how to fix what is off: dependencies, the remote control socket, chords that clash with your window manager or with your own configuration, missing hook events, installed agents without a resume definition, and a kitty that was updated while it ran.

@@ -288,6 +288,9 @@ class Palette(Handler):
             self._read("tabs", read_tabs)
             self._read("rows", read_rows)
             self.rex_feed = R.Feed(self._rex_moved)
+        elif page in ("projects", "project", "folders"):
+            import kittymux_projectcard as projects
+            projects.read(self, _rc, _origin(), _STATE_DIR)
         elif page == "activity":
             self._follow()
         elif page == "usage":
@@ -348,6 +351,9 @@ class Palette(Handler):
         if page == "palette":
             tabs, sessions, floats, attached = self.data.get("tabs") or ([], None, [], False)
             return P.build(tabs, self.data.get("rows") or [], sessions, self.rex_feed.hosts() if self.rex_feed else (), floats=floats, attached=attached)
+        if page in ("projects", "project", "folders"):
+            import kittymux_projectcard as projects
+            return projects.items(self)
         if page == "request":
             return PG.request(self.arg, *self._request_room())
         if page == "settings":
@@ -484,6 +490,10 @@ class Palette(Handler):
             self._answer(action["how"])
         elif P.page_of(action):
             self._push(P.page_of(action))
+        elif action.get("op") == "show-project":
+            self._push("project", action["path"])
+        elif action.get("op") == "browse-project":
+            self._push("folders", os.environ.get("KITTYMUX_PROJECTS") or os.path.expanduser("~"))
         elif action.get("op") == "rex-session":
             self._push("session", (action["host"], action["id"]))
         else:
@@ -535,6 +545,9 @@ class Palette(Handler):
             self._rebuild()
 
     def _go_folder(self, path: str) -> None:
+        if self.page == "folders":
+            self._open("folders", path)
+            return
         self.data["goto"] = G.list_local(path), self.data["goto"][1]
         self.cur.clear()
         self.scroll, self.moved = 0, False
@@ -573,6 +586,8 @@ class Palette(Handler):
             self._go_folder(row["browse_path"])
         elif k == "RIGHT" and row.get("sub"):
             self._choose()
+        elif self.page == "folders" and k == "LEFT":
+            self._go_folder(G.join_child(self.arg, ".."))
         elif self.page == "goto" and self.data.get("goto") and (k == "LEFT" or k == "BACKSPACE" and not self.cur.query and not self.back):
             self._go_folder(G.join_child(self.data["goto"][0].path, ".."))
         elif k == "DELETE" and self.page == "activity":

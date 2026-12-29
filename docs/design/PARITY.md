@@ -24,6 +24,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Sidebar rows | A full pill, under session headings | A soft fill with radius 10, under project labels |
 | Sidebar with one tab | Can stay open | Hidden |
 | Palette | 330 px wide, rows of 28, a footer with key hints, centred on the window | 520 px wide, centred on the pane |
+| Projects | Folder list beside tabs, earlier conversations and Start | Two pages of the card, with a folder browser, saved tab layouts and Put away for local Rex |
 | Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette |
 | Floating pane | The same header as a docked pane; minimises to a chip | A separate window, no chip |
 | Motion | Borders and focus fade; a new card fades in | None |

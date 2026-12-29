@@ -725,7 +725,7 @@ def _process_age(ctrl, child: dict, foreground: dict) -> int | None:
     return None
 
 
-def running(server: str, ls_data: list) -> list[dict]:
+def running(server: str, ls_data: list, *, for_projects: bool = False) -> list[dict]:
     """Terminal blocks without a view in this kitty, including minimized panes."""
     import kittymux_journal as journal
     import kittymux_place
@@ -761,12 +761,17 @@ def running(server: str, ls_data: list) -> list[dict]:
                 states = {r.get("state") for r in records or [] if isinstance(r, dict)}
                 state = next((s for s in ("blocked", "error", "working", "done", "idle") if s in states),
                              "running" if fg and records is not None else "unknown")
+                # Internal project identity needs the actual path and proof of a live child.
+                if for_projects and not child.get("pid"):
+                    continue
                 age = _process_age(ctrl, child, fg)
                 rows.append(dict(session_id=sid, window_id=block.get("window_id") or "", block_id=bid,
                                  name=label(session.get("label"), "Rex"), folder=label(fg.get("cwd") or child.get("cwd")),
                                  program=label(fg.get("name") or child.get("name")), elapsed_seconds=age,
                                  age=journal.human_span(age) if age is not None else "unknown",
                                  state="waiting" if state == "blocked" else state))
+                if for_projects:
+                    rows[-1]["folder"] = fg.get("cwd") or child.get("cwd") or ""
     finally:
         ctrl.ws.close(graceful=True)
     return sorted(rows, key=lambda r: (r["state"] not in ("waiting", "error"), r["name"].casefold()))

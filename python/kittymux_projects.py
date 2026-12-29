@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+from itertools import islice
 import os
 from pathlib import Path
 import re
@@ -27,7 +28,7 @@ LAYOUTS = ("splits", "stack", "tall", "fat", "grid", "horizontal", "vertical")
 def valid_path(path):
     if not isinstance(path, str) or not path.startswith("/") or len(path) > 4096 or not path.isprintable():
         return False
-    parts = path.split("/")
+    parts = re.split(r"[/\s=:]", path)
     return os.path.normpath(path) == path and journal.redact_argv(parts) == parts and "<redacted>" not in path
 
 
@@ -128,7 +129,7 @@ def _validate(data):
         raise ValueError("Too many projects")
     try:
         for path, entry in data.items():
-            if not valid_path(path) or not entry or set(entry) - {"start", "away"}:
+            if not valid_path(path) or not isinstance(entry, dict) or not entry or set(entry) - {"start", "away"}:
                 raise ValueError
             if "start" in entry and not _valid_plan(entry["start"], False):
                 raise ValueError
@@ -178,14 +179,12 @@ def history(state, folder, now=None):
         return []
     now = time.time() if now is None else now
     rows, roots = [], {}
-    for key, rec in records.items():
-        if len(roots) >= HISTORY_ROWS or len(rows) >= HISTORY_ROWS:
-            break
-        if not isinstance(rec, dict) or not rec.get("argv") or journal.is_running(rec):
+    for key, rec in islice(records.items(), HISTORY_ROWS):
+        if not isinstance(rec, dict) or not isinstance(rec.get("argv"), list) or not rec["argv"] or journal.is_running(rec):
             continue
         cwd, last = rec.get("cwd"), rec.get("last")
         action = palette.validate_action({"op": "reopen", "key": key})
-        if not action or not valid_path(cwd) or type(last) not in (float, int) or not 0 <= now - last <= journal.MAX_AGE_S:
+        if not action or not valid_path(cwd) or type(last) not in (float, int) or not now - journal.MAX_AGE_S <= last <= now + 1:
             continue
         if cwd not in roots:
             roots[cwd] = place.project(cwd)[0] if os.path.isdir(cwd) else ""

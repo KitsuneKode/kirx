@@ -55,6 +55,9 @@ cat >"$T/count.py" <<'PY'
 import os, sys, time
 os.chdir(sys.argv[1])
 for n in range(3000):
+    if os.path.exists("ask"):
+        os.unlink("ask")
+        print("\033]7501;id=demo:state=blocked\007", end="", flush=True)
     line = f"counter {os.getpid()} {n}"
     print(line, flush=True)
     with open("ticks", "a") as f:
@@ -109,6 +112,41 @@ resumed() { K get-text | awk -v p="$pid" -v t="$tick" '$1=="counter" && $2==p &&
 wait_for resumed
 CLI running --json | python3 -c 'import json,sys; assert json.load(sys.stdin)==[]'
 echo "  ok   close kept the counter running, Still running reopened the same process"
+# Put away closes only the local view. An event on the detached block must
+# bring the project to Needs you without opening or focusing anything.
+projects() {
+    key ctrl+alt+shift+space
+    wait_for has "Search"
+    xdotool type --delay 35 "projects"
+    key Return
+    wait_for has "Open a folder"
+}
+R new quiet-harbor --cwd "$T/project" --shell=none -- sh -c 'echo second-view; exec sleep 300' >/dev/null
+CLI open quiet-harbor >/dev/null
+wait_for has "second-view"
+projects
+xdotool type --delay 35 "project"
+key Return
+wait_for has "Put away"
+xdotool type --delay 35 "put away"
+key Return
+wait_for number 1
+wait_for counter_visible
+projects
+wait_for has "Put away, still running"
+touch "$T/project/ask"
+wait_for has "Needs you"
+number 2 || fail "a waiting project opened itself"
+xdotool type --delay 35 "project"
+key Return
+wait_for has "Rex tab 2"
+key Return
+wait_for number 3
+wait_for has "second-view"
+key ctrl+shift+w
+wait_for resumed
+if grep -q "netapi_method=block.close" "$T/rex.log"; then fail "Put away sent block.close"; fi
+echo "  ok   Put away kept Rex alive and Needs you returned without taking focus"
 same_session() { K ls | python3 -c 'import sys,json
 uv=[w["user_vars"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if w["user_vars"].get("kittymux_rex_block")]
 assert len(uv)==2 and len({u["kittymux_rex_session"] for u in uv})==1 and len({u["kittymux_rex_window"] for u in uv})==1'; }

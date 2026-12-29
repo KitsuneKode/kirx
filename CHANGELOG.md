@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+### Projects
+
+- Choose **Projects** in the palette or run `kirx projects` to open a folder, find its tabs or resume a conversation. Save the current tab for **Start**. When every pane runs on local Rex, **Put away** keeps the work running and **Start** brings the tabs back.
+
 ### Rex sessions
 
 - Opening a workspace leaves the undo connection alone. Still running also opens terminals without a window.

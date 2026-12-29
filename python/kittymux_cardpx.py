@@ -102,7 +102,10 @@ def _item(pt, it, y, width, p, base, query, picked) -> None:
             pt.fill_rrect(x, cy - METER_H / 2, max(METER_H, fill), METER_H, METER_H / 2, ink)
         right = x - B.STEP
     state = {"warm": "waiting", "hot": "error"}.get(tone) if it["action"].get("op") in ("focus-tab", "jump") else None
-    if state and it["group"] == "Tabs":
+    if it.get("project_state") in ("limited", "waiting", "error", "working"):
+        B.state_mark(pt, right - 5, cy, B.G.Row(0, "", "", state=it["project_state"]), p)
+        right -= 16
+    elif state and it["group"] == "Tabs":
         if state == "waiting":
             pt.dot(right - 4, cy, 3.5, p.accent)
         else:

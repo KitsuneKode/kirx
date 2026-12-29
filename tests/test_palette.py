@@ -227,7 +227,9 @@ class ValidateTests(unittest.TestCase):
                 self.assertEqual(str(it["action"].get(k)) if k == "w" else it["action"].get(k), v)
 
     def test_anything_else_is_refused(self):
-        bad = [None, 5, "x", [], {}, {"op": "rm"}, {"op": "focus-tab"}, {"op": "focus-tab", "tab": -1}, {"op": "focus-tab", "tab": True},
+        bad = [{"op": "project", "path": "/", "do": "run"}, {"op": "project", "path": "relative", "do": "open"},
+               {"op": "project", "path": "/", "do": "save", "argv": ["sh"]}, {"op": "project", "path": "/", "do": "away"},
+               None, 5, "x", [], {}, {"op": "rm"}, {"op": "focus-tab"}, {"op": "focus-tab", "tab": -1}, {"op": "focus-tab", "tab": True},
                {"op": "focus-tab", "tab": "7"}, {"op": "focus-tab", "tab": 2 ** 41}, {"op": "jump", "pid": 1, "w": "x"}, {"op": "jump", "w": 5},
                {"op": "reopen", "key": "../../etc"}, {"op": "reopen", "key": "a b"}, {"op": "reopen", "key": "claude:a..b"}, {"op": "reopen", "key": "/etc/passwd"}, {"op": "reopen", "key": "nocolon"}, {"op": "reopen", "key": 5}, {"op": "reopen", "key": "x" * 500},
                {"op": "spawn", "agent": "Claude;rm", "where": "tab"}, {"op": "spawn", "agent": "claude", "where": "elsewhere"},

@@ -84,3 +84,43 @@ class Projects(unittest.TestCase):
         self.assertNotIn("unused", str(rows))
         file.write_bytes(b" " * projects.HISTORY_BYTES + b"{}")
         self.assertEqual(projects.history(self.root, self.folder), [])
+
+    def test_mixed_tabs_and_forged_rex_tags_never_offer_put_away(self):
+        from kittymux_projectcard import detail, index, listing
+        w = dict(cwd=self.folder, id=3, cmdline=["sh"], user_vars={"kittymux_rex_block": "fake"})
+        other = dict(w, cwd=str(self.root), id=4)
+        data = [dict(id=1, tabs=[dict(id=2, title="Edit", windows=[w, other])])]
+        book = index(data, self.root, 3, 1)
+        self.assertEqual(len(listing(book)), 3)
+        rows = detail(book[self.folder], [])
+        self.assertEqual([r["title"] for r in rows if r["group"] == "Running"], ["Edit"])
+        self.assertNotIn("Put away", [r["title"] for r in rows])
+        self.assertTrue(any("Rex" in r["title"] for r in rows))
+
+    def test_missing_project_can_only_be_removed(self):
+        from kittymux_projectcard import detail, index, listing
+        projects.update(self.root, self.folder, start=projects.shell(self.folder))
+        os.rmdir(self.folder)
+        book = index([], self.root, 0, 1)
+        self.assertIn("Missing", str(listing(book)))
+        self.assertEqual([r["action"]["do"] for r in detail(book[self.folder], []) if r["action"]], ["remove"])
+
+    def test_search_start_cannot_overwrite_a_plan(self):
+        from kittymux_projectcard import detail, Project
+        from kittymux_palette import filter_items
+        proj = Project(self.folder, place.project(self.folder)[1], False, current=projects.shell(self.folder))
+        self.assertEqual(filter_items(detail(proj, []), "start")[0]["action"]["do"], "start")
+
+    def test_no_detach_if_another_tab_is_local(self):
+        from unittest.mock import patch
+        import kittymux_projectcard as card
+        ident = "0a1b2c3d-0000-4000-8000-000000000001"
+        target = tuple(prefix + ":" + ident for prefix in ("session", "window", "block"))
+        remote = dict(cwd="/", id=3, cmdline=["sh"], user_vars={card.RC.VAR_BLOCK: target[-1]})
+        local = dict(id=4, cwd=self.folder, cmdline=["sh"])
+        tabs = [dict(id=i, windows=[w]) for i, w in enumerate((remote, local), 1)]
+        with patch.object(card, "terminals", return_value={target: dict(folder=self.folder, program="sh")}), \
+                patch.object(card, "attachment", side_effect=[target, None]):
+            book = card.index([dict(id=1, tabs=tabs)], self.root, 4, 1)
+        self.assertEqual(len(book[self.folder].tabs), 2)
+        self.assertFalse(book[self.folder].detach)

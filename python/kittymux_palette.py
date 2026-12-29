@@ -36,6 +36,7 @@ ALSO = {
 # Fixed actions: id -> (title, hint, kittymux argv). `act` runs exactly these argvs and nothing else.
 ACTIONS = {
     "activity": ("Activity", "ctrl+alt+g", ["modal", "activity"]),
+    "projects": ("Projects", "", ["modal", "projects"]),
     "goto": ("Go to folder", "", ["modal", "goto"]),
     "usage": ("Usage", "ctrl+alt+u", ["modal", "usage"]),
     "themes": ("Themes", "", ["modal", "themes"]),
@@ -66,7 +67,7 @@ ACTIONS = {
     "rex-persist": ("Persistent mode on or off (Rex)", "", ["rex", "mode", "toggle"]),
     "rex-autoreattach": ("Reattach on start on or off (Rex)", "", ["settings", "toggle", "rex-autoreattach"]),
 }
-ALWAYS = 6                        # the first actions are listed at once; the rest wait for a query
+ALWAYS = 7                        # the first actions are listed at once; the rest wait for a query
 
 
 def page_of(action: dict) -> str:
@@ -381,6 +382,9 @@ def validate_action(obj, known_agents=()) -> dict | None:
         return None
     op = obj.get("op")
     num = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40          # noqa: E731
+    if op == "project":
+        import kittymux_projectcard
+        return kittymux_projectcard.validate(obj)
     if op == "rex-session" and R.valid_session_id(obj.get("id")) and R.valid_host_id(obj.get("host")):
         return {"op": op, "id": obj["id"], "host": obj["host"]}
     if op == "rex-block" and R.valid_target(obj.get("session_id"), obj.get("window_id"), obj.get("block_id"), allow_unplaced=True):
@@ -502,6 +506,8 @@ def _mark(kit: U.Kit, it: dict, bg: int) -> list:
     agent = kittymux_agents.AGENTS.get(it["agent"])
     if agent is not None and agent.glyph:
         return [U.S(agent.glyph + "  ", kit.ink(kit.p.muted, bg), bg)]
+    if it.get("project_state") and glyph:
+        return [U.S(glyph + "  ", kit.ink(kit.tone(tone), bg), bg)]
     if it["group"] in ("Tabs", "Sessions") and tone in ("warm", "hot"):
         return [U.S(glyph + "  ", kit.ink(kit.tone(tone), bg), bg)]
     return []
