@@ -441,7 +441,7 @@ def connect_client(server: str | None = None, *, state_dir: str | None = None,
     ep = RA.Endpoint.parse(srv)
     tok = load_token(srv, state_dir) if use_token else None
     ctrl = RA.RexControl(ep, reconnect_token=tok)
-    if ctrl.token:
+    if use_token and ctrl.token:
         save_token(srv, ctrl.token, state_dir, from_token=tok)
     return ctrl, srv
 

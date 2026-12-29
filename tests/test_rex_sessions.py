@@ -181,3 +181,18 @@ class RunningTests(unittest.TestCase):
         item = P.running_items(rows)[0]
         self.assertEqual(P.validate_action(item["action"])["block_id"], b)
         self.assertIsNone(P.validate_action(dict(item["action"], block_id="--help")))
+
+
+class ConnectionTests(unittest.TestCase):
+    def test_workspace_connections_never_replace_an_undo_identity(self):
+        with tempfile.TemporaryDirectory() as state, patch.object(RC.RA, "RexControl", return_value=Mock(token="temporary")):
+            RC.connect_client("/demo/socket", state_dir=state)
+            self.assertEqual(list(Path(state).iterdir()), [])
+
+    def test_unplaced_terminal_can_be_opened_but_cannot_overwrite_a_bookmark(self):
+        view = json.loads((ROOT / "tests/fixtures/rex-session-view.json").read_text())
+        sid = view["session_id"]
+        bid = view["windows"][0]["layers"][0]["blocks"][0]["block_id"]
+        action = dict(op="rex-block", session_id=sid, window_id="", block_id=bid)
+        self.assertEqual(P.validate_action(action), action)
+        self.assertFalse(RC.kittymux_rex.valid_target(sid, "", bid))

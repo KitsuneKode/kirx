@@ -376,7 +376,7 @@ def validate_action(obj, known_agents=()) -> dict | None:
     num = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40          # noqa: E731
     if op == "rex-session" and R.valid_session_id(obj.get("id")) and R.valid_host_id(obj.get("host")):
         return {"op": op, "id": obj["id"], "host": obj["host"]}
-    if op == "rex-block" and R.valid_target(obj.get("session_id"), obj.get("window_id"), obj.get("block_id")):
+    if op == "rex-block" and R.valid_target(obj.get("session_id"), obj.get("window_id"), obj.get("block_id"), allow_unplaced=True):
         return {k: obj[k] for k in ("op", "session_id", "window_id", "block_id")}
     if op == "rex-workspace" and R.valid_session_id(obj.get("id")):
         return {"op": op, "id": obj["id"]}

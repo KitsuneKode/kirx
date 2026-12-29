@@ -28,8 +28,9 @@ def valid_session_id(value) -> bool:
     return isinstance(value, str) and _SESSION.fullmatch(value) is not None
 
 
-def valid_target(sid, wid, bid) -> bool:
-    return (valid_session_id(sid) and isinstance(wid, str) and re.fullmatch("window:" + _UUID, wid) is not None
+def valid_target(sid, wid, bid, *, allow_unplaced=False) -> bool:
+    window = isinstance(wid, str) and re.fullmatch("window:" + _UUID, wid) is not None
+    return (valid_session_id(sid) and (window or (allow_unplaced and wid == ""))
             and isinstance(bid, str) and re.fullmatch("block:" + _UUID, bid) is not None)
 
 
