@@ -45,4 +45,4 @@ Anything it shows or stores that came from a terminal is treated as **untrusted 
 - Screen-scraping states (`waiting`, `done`) are heuristics: a hostile program can imitate an agent's prompt. The bar is a convenience, not an authorization prompt — never approve something because a tab said so.
 - Linux only (`/proc`). Verified against kitty 0.49.x; see [docs/compatibility.md](docs/compatibility.md).
 
-History of what was audited and fixed: [docs/audit-2026-10-01.md](docs/audit-2026-10-01.md), [docs/hardening-validation-2026-10-01.md](docs/hardening-validation-2026-10-01.md).
+History of what was audited and fixed: the audits of [1 October 2026](https://github.com/KitsuneKode/kirx/blob/5bde60c/docs/audit-2026-10-01.md) and [2 October 2026](https://github.com/KitsuneKode/kirx/blob/5bde60c/docs/audit-2026-10-02.md), and the [hardening checks](https://github.com/KitsuneKode/kirx/blob/5bde60c/docs/hardening-validation-2026-10-01.md). They are dated records, kept in git history.

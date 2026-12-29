@@ -35,7 +35,6 @@ reviews:
     - "!**/*.ttf"
     - "!**/*.woff2"
     - "!assets/icons/*.svg"             # brand marks, taken as they are
-    - "!docs/superpowers/**"            # proposals and plans: reviewed by reading, not by line
 
   path_instructions:
     - path: "python/**/*.py"

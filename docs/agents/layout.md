@@ -6,7 +6,7 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 
 ## The look
 
-The rules of the look are in [docs/design/REX-CLOSE.md](../design/REX-CLOSE.md). Two surfaces are drawn, each with a text twin that shows the same rows.
+The target and the rules of the look are in [docs/design/PARITY.md](../design/PARITY.md); this page says what is built. Two surfaces are drawn, each with a text twin that shows the same rows.
 
 - `python/kittymux_paint.py` (pure; cairo, pango, rsvg): text, marks and shapes at any scale. Both pictures use it.
 - `python/kittymux_groups.py` (pure): the sidebar's rows. `group` puts them under their project in kitty's order and folds big settled groups, `by_activity` lists them by what needs you, `step` is the order `ctrl+tab` walks, `needs_you` counts (a muted row never does).
