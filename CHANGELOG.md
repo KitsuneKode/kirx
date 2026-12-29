@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Coloured app logo tiles and the new kirX mark.** The drawn sidebar, palette, and activity card now show 20 pt rounded brand tiles (radius 5.5 pt, half-point rim, cached once per size and theme) with stacked tiles and row-matched 1.5 pt gap rings for multi-pane tabs. Tiles never carry state or move; pane headers keep plain one-colour marks, programs without a logo keep the shell tile, and the text sidebar and icon font are unchanged. Logo SVGs and upstream provenance (with brand guideline links where available) live in `assets/logos/`. Product mascot pictures (`assets/brand/` and `assets/notify/`) now use the new damson/paper kirX mark while keeping the existing icon font glyph untouched.
 - Added experimental pane cards for the full left pixel sidebar on kitty 0.51.1. Build with `./install.sh --cards`, enable with `kirx settings on cards` and reload. Off by default. Click a header to focus, double-click to zoom or drag to move the pane. The focused header has buttons to split right, split down, float, zoom and close. Closing a busy agent still asks first. Headers use agent task titles where available and number repeated names. Pane outlines follow the live theme.
 
 ### One calm look

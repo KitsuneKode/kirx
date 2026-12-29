@@ -10,7 +10,7 @@ The terminal is the content. Around it there is one quiet sidebar that answers "
 
 | Idea | How it looks here |
 | --- | --- |
-| A sidebar that is a list, not a dashboard | One line per tab: mark, title, at most one state mark |
+| A sidebar that is a list, not a dashboard | One line per tab: rounded 20 pt brand tile (or stacked tiles for multi-pane tabs), title, at most one state mark |
 | Rows grouped under a plain label | The project's name in small grey type, no box, no count |
 | The row you are on is a soft fill | One surface, radius 10, no outline |
 | Two orders of the same list | By project, or by what needs you first; one button, one key |
@@ -37,13 +37,14 @@ Every distance is 8 or half of it. There is one radius for a row (10) and one fo
 | --- | --- | --- | --- |
 | Inset of a row | 8 | One line of text | 18 |
 | Inside of a row | 16 | A one-line row | 32 |
-| Mark | 16 | Header | 44 |
-| Text starts at | 40 | Label with its space | 32 |
-| Title | 13 | Everything else | 11.5 |
+| Tile | 20 (radius 5.5, rim 0.5) | Header | 44 |
+| Stack step, gap ring | 7, 1.5 (max 5) | Label with its space | 32 |
+| Text starts at | 46 (single tile) | Everything else | 11.5 |
+| Title | 13 | Pane header mark | 16 (plain one-colour) |
 
 These are logical pixels. The picture follows the terminal's font size and the screen's scale (`kittymux_pxbar.ui_scale`), so the sidebar never looks smaller than the text beside it.
 
-**Ink.** Three strengths of the theme's own foreground: text, muted, faint. All of them keep a readable contrast on the bar (`kittymux_theme.ensure_contrast`). Names of agents and programs are drawn in ink too, not in their brand colours.
+**Ink and tiles.** Three strengths of the theme's own foreground: text, muted, faint. All of them keep a readable contrast on the bar (`kittymux_theme.ensure_contrast`). Program icons in the drawn sidebar and card are rounded 20 pt brand tiles (`assets/logos/`, `kittymux_logos.py`), cached once per size and theme; programs without a logo wear the neutral shell tile. Multi-pane tabs stack tiles front-one-first with a 1.5 pt gap ring in the row's current background, capped so tab names keep their room. Tiles never carry state and never move; pane headers keep plain one-colour marks.
 
 **The accent** is kitty's active-tab colour. It marks one thing: a dot that says "needs you" (waiting or out of quota). Red is for a failure. Nothing else has colour.
 
