@@ -317,16 +317,6 @@ def build_plan(windows: list[dict], agents: dict, home_claude: str, proc: str = 
 
 
 # ── rewriting a saved session file ────────────────────────────────────────────
-def _window_id(tokens: list[str]) -> int | None:
-    for t in tokens:
-        if t.startswith(UNSERIALIZE):
-            try:
-                return int(json.loads(t[len(UNSERIALIZE):])["id"])
-            except (ValueError, KeyError, TypeError):
-                return None
-    return None
-
-
 def _command_start(tokens: list[str]) -> int:
     """Index of the first token of the command in a `launch …` line: kitty writes every option as one `--opt=value` token."""
     for i, t in enumerate(tokens[1:], 1):

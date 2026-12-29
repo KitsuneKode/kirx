@@ -164,6 +164,14 @@ class KittySideTest(unittest.TestCase):
         self.assertFalse(F.step(boss, -1))          # nothing before it: focus does not move
         self.assertEqual(moved, [1])
 
+    def test_cwds_are_capped_when_windows_miss_on_close(self):
+        from unittest import mock
+        with mock.patch.object(F, "_cwd_of", side_effect=lambda w: f"/tmp/w-{w.id}"):
+            for i in range(1, 400):
+                F.on_focus(None, FakeWindow(i), {"focused": True})
+        self.assertLessEqual(len(F._RT.cwds), 256)
+        self.assertIn(399, F._RT.cwds)
+
 
 if __name__ == "__main__":
     unittest.main()

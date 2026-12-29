@@ -23,6 +23,7 @@ SOURCE_OS_WIN_ID="$(source_os_window_id 2>/dev/null || true)"
 
 # Columns: label \t wid \t osid \t tabid \t session \t os_active_session \t sortkey \t socket \t status
 list_agents() {
+    local mode="${1:-}"
     local sock pid
     local sockets
     if [[ -n "${KITTYMUX_SOCKET_GLOB:-}" ]]; then sockets="$(ls $KITTYMUX_SOCKET_GLOB 2>/dev/null)"   # tests only
@@ -38,10 +39,16 @@ SRC_OS = int(sys.argv[2] or 0)
 SOCK = sys.argv[3]
 sys.path.insert(0, sys.argv[4])
 import kittymux_agents as KA
+import kittymux_quiet as KQ
 RANK = {"limited": 0, "waiting": 0, "done": 1, "working": 2, "idle": 3}
 
 # hook status + the scanner'"'"'s verdicts (scan-<pid>.json), merged — the same view the tab bar has
 panes = KA.load_panes(PANES)
+quiet_ids = set()
+if sys.argv[6] == "--next-waiting" and sys.argv[5].isdigit():
+    sdir = os.path.dirname(PANES)
+    kpid = int(sys.argv[5])
+    quiet_ids = KQ.load_mutes(sdir, kpid) | set(KQ.load_snoozes(sdir, kpid))
 
 data = json.load(sys.stdin)
 now = time.monotonic()
@@ -120,16 +127,17 @@ for ow in data:
             if msg:
                 label += "  — " + msg[:60]
             key = "%d:%014.3f" % (rank, ts)      # oldest first: longest-waiting on top
+            emit_status = "muted" if str(w["id"]) in quiet_ids and status_word in ("waiting", "limited") else status_word
             print("\t".join(re.sub(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]", " ", field) for field in
                             [label, str(w["id"]), str(oid), str(t["id"]),
-                             sess, os_sess, key, SOCK, status_word]))
-' "$STATE_DIR/panes-$pid.json" "$SOURCE_OS_WIN_ID" "$sock" "$SCRIPT_DIR/../python" || true
+                             sess, os_sess, key, SOCK, emit_status]))
+' "$STATE_DIR/panes-$pid.json" "$SOURCE_OS_WIN_ID" "$sock" "$SCRIPT_DIR/../python" "$pid" "$mode" || true
     done
 }
 
 [[ "${1:-}" == "--list" || "${1:-}" == "--next-waiting" ]] || exec "$SCRIPT_DIR/kittymux" modal activity
 
-list="$(list_agents)"
+list="$(list_agents "${1:-}")"
 [[ -n "$list" ]] || { notify_kitty "No agent panes running"; exit 0; }
 
 # --list: print rows and exit (used by mux-send.sh)

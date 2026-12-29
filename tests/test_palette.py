@@ -19,6 +19,10 @@ def wide(s):
     return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
 
 
+def _plain(line) -> str:
+    return "".join(s.text for s in line)
+
+
 def kit(colors=TOKYO, **kw):
     return U.Kit(T.from_colors(colors), **kw)
 
@@ -273,11 +277,11 @@ class ViewTests(unittest.TestCase):
 
     def test_the_grouped_list_has_headers_and_a_search_does_not(self):
         k = kit()
-        grouped = "\n".join(U.plain(x) for x in P.view(self.items(), "", 0, 0, 60, 30, k).lines)
+        grouped = "\n".join(_plain(x) for x in P.view(self.items(), "", 0, 0, 60, 30, k).lines)
         for g in ("Needs you", "Tabs", "Reopen", "New agent", "Actions"):
             self.assertIn(g, grouped)
         self.assertNotIn("Inbox", grouped)                 # what finished is on the activity page, and one word away
-        flat = "\n".join(U.plain(x) for x in P.view(self.items(), "api", 0, 0, 60, 30, k).lines)
+        flat = "\n".join(_plain(x) for x in P.view(self.items(), "api", 0, 0, 60, 30, k).lines)
         self.assertNotIn("Needs you", flat.split("api")[0])
 
     def test_hits_map_rows_back_to_items_in_order_and_the_pick_is_marked(self):
@@ -294,7 +298,7 @@ class ViewTests(unittest.TestCase):
         v = P.view(items, "join", 0, 0, 60, 10, k)
         row = v.lines[v.hits[0][0]]
         self.assertTrue(any(sp.text.lower() == "join" and sp.bold for sp in row))
-        self.assertIn("⌃⌥⇧J", U.plain(row))
+        self.assertIn("⌃⌥⇧J", _plain(row))
 
     def test_scrolling_keeps_the_pick_visible_with_its_group_header(self):
         k = kit()

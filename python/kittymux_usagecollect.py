@@ -3,12 +3,10 @@ import importlib.util
 import json
 import math
 import os
-import re
 import sys
 import copy
 import time
 from pathlib import Path
-from datetime import date, datetime
 
 # -- locate the project + collectors ------------------------------------------
 
@@ -37,64 +35,6 @@ def load_collectors() -> list:
         except Exception:  # a broken collector never stops the others
             continue
     return mods
-
-
-_DAILY_KEYS = {"claude": "claude_fresh", "devin": "devin_tok"}
-
-
-def _counter(value) -> bool:
-    return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value) and value >= 0)
-
-
-def _history() -> dict:
-    try:
-        hist = json.loads(C.HIST.read_text())
-    except (OSError, json.JSONDecodeError):
-        return {}
-    if not isinstance(hist, dict):
-        return {}
-    clean = {}
-    for stamp, entry in hist.items():
-        try:
-            date.fromisoformat(stamp)
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(entry, dict):
-            continue
-        entry = dict(entry)
-        # Old Claude counters were rolling weekly totals, and old Devin values
-        # were rounded display text. They cannot be recovered as exact daily burn.
-        legacy = {}
-        for key in (*_DAILY_KEYS.values(), "burn"):
-            if entry.get("_daily_version") != 2 or not _counter(entry.get(key)):
-                if key in entry:
-                    legacy[key] = entry.pop(key)
-        if legacy:
-            prior = entry.get("_legacy_counters")
-            entry["_legacy_counters"] = {**(prior if isinstance(prior, dict) else {}), **legacy}
-        clean[stamp] = entry
-    return clean
-
-
-def _record_history(providers: list) -> None:
-    hist = _history()
-    for p in providers:
-        metric = p.get("daily") or {}
-        key = _DAILY_KEYS.get(p["name"])
-        if not isinstance(metric, dict) or not key or not _counter(metric.get(key)):
-            continue
-        stamp = metric.get("day")
-        try:
-            date.fromisoformat(stamp)
-        except (ValueError, TypeError):
-            continue
-        # Attribute delayed loader results to their collection date, not drain time.
-        day = hist.setdefault(stamp, {})
-        day["_daily_version"] = 2
-        day[key] = metric[key]
-        day["burn"] = sum(day.get(k, 0) for k in _DAILY_KEYS.values())
-    C.write_private(C.HIST, json.dumps(hist))
 
 
 def _read_object(path: Path) -> dict:
@@ -230,24 +170,8 @@ def _publish(data: dict, live_enabled: bool = True) -> dict:
             providers.append(provider)
         result = {"ts": max(_stamp(data.get("ts")), _stamp(previous.get("ts"))),
                   "providers": providers, "live": live}
-        _record_history(providers)
         C.write_private(C.CACHE, json.dumps(_sanitise(result)))
         return result
-
-
-def get_data(force: bool) -> dict:
-    if not force and C.CACHE.is_file():
-        try:
-            d = json.loads(C.CACHE.read_text())
-            if time.time() - d.get("ts", 0) < C.TTL:
-                return d
-        except (json.JSONDecodeError, OSError):
-            pass
-    d = collect()
-    try:
-        return _publish(d, live_enabled=C.LIVE)
-    except C.UsageLockBusy:
-        return d  # Another writer owns publication; never block a reader/UI.
 
 
 def _apply_live(p: dict, lv: dict) -> None:

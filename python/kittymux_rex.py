@@ -9,10 +9,13 @@ import shutil
 import socket
 import stat
 import subprocess
+import sys
 import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _SESSION = re.compile("session:" + _UUID)
@@ -191,7 +194,45 @@ class Model:
         )
 
 
-def _local_available(endpoint: str) -> bool:
+_RT = sys.modules.setdefault("_kittymux_rex_rt", SimpleNamespace(inactive_socket=None))  # (sock_sig, service_procs_path | None, checked_mono)
+_INACTIVE_TTL = 300.0
+
+
+def _default_local_socket_sig() -> tuple | None:
+    """Return (path, st_ino, st_mtime_ns) if a default local Rex Unix socket exists, else None.
+    Returns ('remote', 0, 0) when REX_HOME explicitly points at a non-Unix URL."""
+    home = os.environ.get("REX_HOME", "")
+    if home:
+        if home.startswith("unix:///"):
+            candidates = [Path(home[7:])]
+        elif "://" in home:
+            return ("remote", 0, 0)
+        else:
+            candidates = [Path(home)]
+    else:
+        rt = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        rex_rt = os.environ.get("REX_RUNTIME_DIR") or os.path.join(rt, "rex")
+        candidates = [Path(rex_rt) / "server.sock", Path(rt) / "rex"]
+    for cand in candidates:
+        try:
+            st = cand.stat()
+            if stat.S_ISSOCK(st.st_mode):
+                return (str(cand), st.st_ino, st.st_mtime_ns)
+        except OSError:
+            continue
+    return None
+
+
+def _service_cgroup_procs(socket_cg: str) -> Path | None:
+    if not socket_cg or not socket_cg.startswith("/"):
+        return None
+    parent = Path("/sys/fs/cgroup" + socket_cg.rsplit("/", 1)[0])
+    if not parent.is_dir():
+        return None
+    return parent / "rex.service" / "cgroup.procs"
+
+
+def _local_available(endpoint: str, *, fresh: bool = False) -> bool:
     """Skip missing local sockets and Rex's inactive socket-activated service."""
     if endpoint:
         if not endpoint.startswith("unix:///"):
@@ -200,19 +241,45 @@ def _local_available(endpoint: str) -> bool:
             return stat.S_ISSOCK(Path(endpoint[7:]).stat().st_mode)
         except OSError:
             return False
+    sock_sig = _default_local_socket_sig()
+    if sock_sig is None:
+        _RT.inactive_socket = None
+        return False
+    if sock_sig[0] == "remote":
+        return True
+    now = time.monotonic()
+    cached = _RT.inactive_socket
+    if not fresh and cached is not None and cached[0] == sock_sig:
+        procs_path, checked = cached[1], cached[2]
+        if procs_path is not None and procs_path.parent.parent.is_dir():
+            try:
+                if not procs_path.read_text(encoding="utf-8", errors="ignore").strip():
+                    return False
+            except OSError:
+                return False
+        elif now - checked < _INACTIVE_TTL:
+            return False
     systemctl = shutil.which("systemctl")
     if systemctl is None:
         return True
     try:
-        units = subprocess.run([systemctl, "--user", "show", "--property=Id,ActiveState",
+        units = subprocess.run([systemctl, "--user", "show", "--property=Id,ActiveState,ControlGroup",
                                 "rex.socket", "rex.service"], text=True, capture_output=True, timeout=1)
     except (OSError, subprocess.SubprocessError):
         return True
-    states = {}
+    states, cgroups = {}, {}
     for unit in units.stdout.strip().split("\n\n"):
         props = dict(line.split("=", 1) for line in unit.splitlines() if "=" in line)
-        states[props.get("Id")] = props.get("ActiveState")
-    return not (states.get("rex.socket") == "active" and states.get("rex.service") in {"inactive", "failed"})
+        uid = props.get("Id")
+        if uid:
+            states[uid] = props.get("ActiveState")
+            cgroups[uid] = props.get("ControlGroup", "")
+    inactive = states.get("rex.socket") == "active" and states.get("rex.service") in {"inactive", "failed"}
+    if inactive:
+        _RT.inactive_socket = (sock_sig, _service_cgroup_procs(cgroups.get("rex.socket", "")), now)
+        return False
+    _RT.inactive_socket = None
+    return True
 
 
 class Client:
@@ -349,7 +416,7 @@ def server_summary() -> ServerSummary:
     client = Client.discover()
     if client is None:
         return ServerSummary("Not installed")
-    status = client.status() if _local_available(client.endpoint) else None
+    status = client.status() if _local_available(client.endpoint, fresh=True) else None
     if not status:
         return ServerSummary("Stopped")
     tailscale = _dict(status.get("tailscale"))

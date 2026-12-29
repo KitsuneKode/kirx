@@ -53,7 +53,6 @@ STATE_DIR = Path(os.environ["KITTYMUX_STATE"]) \
     if os.environ.get("KITTYMUX_STATE") else \
     Path(os.environ.get("XDG_STATE_HOME", HOME / ".local" / "state")) / "kittymux"
 CACHE = STATE_DIR / "agent-usage.json"
-HIST = STATE_DIR / "agent-usage-history.json"
 TTL = 60.0
 LIVE_TTL = 300.0  # live quota fetch is opt-in and polite: 5min minimum cadence
 

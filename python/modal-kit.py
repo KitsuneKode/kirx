@@ -63,5 +63,10 @@ def handle_result(args, answer, target_window_id, boss):
     if not sock:
         boss.run_kitten_with_metadata(kit, args=words, window=host)
         return
-    subprocess.Popen(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{host.id}", kit, *words], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    proc = subprocess.Popen(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{host.id}", kit, *words], stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        import kittymux_scan
+        kittymux_scan.track_child(proc)
+    except Exception:
+        pass
