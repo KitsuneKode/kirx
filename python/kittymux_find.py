@@ -1,0 +1,94 @@
+"""Find in this kitty. Snapshot just the scrollable rows, preserving soft wraps."""
+from array import array
+from bisect import bisect_right
+from collections import deque
+
+MAX_HITS = 200
+MAX_ROWS = 120_000
+MAX_CHARS = 16_000_000
+MAX_QUERY = 128
+SCOPES = ("Pane", "Tab", "All")
+
+
+def lower(text):
+    # U+0130 is the one lowercase expansion. Keep offsets in original code points.
+    return text.replace("İ", "i").lower().replace("ς", "σ")
+
+
+def positions(text, needle):
+    if needle:
+        start = 0
+        while (at := text.find(needle, start)) >= 0:
+            yield at
+            start = at + len(needle)
+
+
+def line_at(screen, y):
+    return screen.historybuf.line(-1 - y) if y < 0 else screen.line(y)
+
+
+class Page:
+    def __init__(self, win, rows=MAX_ROWS, chars=MAX_CHARS):
+        s = win.screen
+        self.wid, self.tab = win.id, win.tab_id
+        self.alt = not s.is_main_linebuf()
+        self.history = 0 if self.alt else s.historybuf.count
+        self.height, self.width = s.lines, s.columns
+        self.scroll = 0 if self.alt else s.scrolled_by
+        parts, size = [], 0
+        for y in range(s.lines - 1, max(-self.history, s.lines - rows) - 1, -1):
+            line = line_at(s, y)
+            part = str(line) + ("" if line.last_char_has_wrapped_flag() else "\n")
+            size += len(part)
+            if size > chars:
+                break
+            parts.append(part)
+        self.top = s.lines - len(parts)
+        self.partial = self.top > -self.history
+        parts.reverse()
+        self.text = "".join(parts)
+        self.folded = lower(self.text)
+        self.starts = array("I", [0])
+        for part in parts:
+            self.starts.append(self.starts[-1] + len(part))
+
+    def matches(self, query):
+        return positions(self.text, query) if query != query.lower() else positions(self.folded, lower(query))
+
+    def row(self, pos):
+        return self.top + bisect_right(self.starts, pos) - 1
+
+    def line(self, row):
+        i = row - self.top
+        return self.text[self.starts[i]:self.starts[i + 1]].rstrip("\n")
+
+    def snippet(self, pos, width):
+        before = self.text[max(0, pos - width // 3):pos].rsplit("\n", 1)[-1]
+        return before, self.text[pos:pos + width].split("\n", 1)[0]
+
+    def locate(self, win, pos):
+        """Check the row again before scrolling. Output may have moved since capture."""
+        s = win.screen
+        if self.alt == s.is_main_linebuf() or s.columns != self.width:
+            return None
+        row = self.row(pos)
+        history = 0 if self.alt else s.historybuf.count
+        y = row + self.history - history
+        if -history <= y < s.lines and str(line_at(s, y)) == self.line(row):
+            return y
+        return None
+
+
+def search(pages, query):
+    """Share the budget among panes, then present results in kitty's tab order."""
+    if not query:
+        return [], False
+    waiting = deque((i, page.matches(query)) for i, page in enumerate(pages))
+    hits = []
+    while waiting and len(hits) <= MAX_HITS:
+        i, matches = waiting.popleft()
+        pos = next(matches, None)
+        if pos is not None:
+            hits.append((i, pos))
+            waiting.append((i, matches))
+    return [(pages[i], pos) for i, pos in sorted(hits[:MAX_HITS])], len(hits) > MAX_HITS

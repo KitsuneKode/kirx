@@ -11,7 +11,7 @@ import kittymux_keymap
 # ── conf parsing ────────────────────────────────────────────────────────────
 
 _KEY_IN_COMMENT = re.compile(
-    r"^#\s*((?:ctrl|shift|alt|kitty_mod|cmd|super|caps_lock)\+[+\w;,.\[\]/=`\\-]+"
+    r"^#\s*([fF][0-9]{1,2}|(?:ctrl|shift|alt|kitty_mod|cmd|super|caps_lock)\+[+\w;,.\[\]/=`\\-]+"
     r"|[+\w;,.\[\]/=`\\-]+[+][\w;,.\[\]/=`\\-]+)\s*(?:\(.*?\))?\s*[-—–]{1,2}\s*(.+)$")
 
 _SECTION_MARK = re.compile(r"^#\s*=+\s*$")

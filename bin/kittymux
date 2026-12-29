@@ -48,6 +48,7 @@
   kirx float       floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
   kirx quick       drop-down quick terminal (`kitten quick-access-terminal`): quick [toggle] | set KEY VALUE | show [--json] | reset
   kirx theme       theme picker card and live colour switcher: theme | theme list [--dark|--light|--json] | theme set NAME | theme reset
+  kirx find        Find text in this pane, tab or kitty (F3)
   kirx goto        Go to Directory card (browse local or remote Rex folders, cd this pane): goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [PATH]]
   kirx join        move this tab's panes into another tab as splits: join [--to TAB_ID] [--side right|below|left|above|auto] [--pane]
   kirx answer      answer an agent's prompt from outside its pane, only while that prompt is on screen: answer KEY allow|deny|text WORDS… [--expect Q] [--prompt-id ID]
@@ -4628,6 +4629,18 @@ def _dispatch(argv: list[str]) -> int:
         return quick_cmd(argv[1:])
     if cmd == "theme":
         return theme_cmd(argv[1:])
+    if cmd == "find":
+        if argv[1:]:
+            print("usage: kirx find", file=sys.stderr)
+            return 2
+        sock = _own_kitty_socket()
+        if not sock:
+            return _no_socket("find")
+        wid = _pane_to_cover(sock)
+        if not wid.isdigit():
+            return 1
+        kit = os.path.join(HOME_DIR, "python", "find-kit.py")
+        return _run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{wid}", kit], 4)[0]
     if cmd == "goto":
         return goto_cmd(argv[1:])
     if cmd == "activity":

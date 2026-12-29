@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+### Find in terminals
+
+- Press **F3** to search the pane and its scrollback. Tab includes the other panes, then shows matching lines across tabs. In All, press Enter to jump to a result. Esc restores the view.
+
 ### Your terminals on a phone
 
 - **`kirx phone`** pairs an iPhone or iPad running the Rex app with this computer, with a QR code and no Tailscale account. `kirx phone list` and `kirx phone remove ID` manage the paired ones. The phone sees tabs that run on the Rex server.

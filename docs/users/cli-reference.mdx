@@ -5,6 +5,18 @@ description: Every kirX command with its options and an example, from the health
 
 Start with **`kirx palette`** (`ctrl+alt+shift+space`) and search for a tab, agent, session, action or Settings. `kittymux` remains an alias for `kirx`. Run `kirx help` for the same list in your terminal. Commands that act on a kitty use the kitty they were started inside. Outside kitty, they use the newest socket you own whose kitty is still running.
 
+## `kirx find`
+
+Press **F3**, choose **Find in terminals** in the palette or run `kirx find` inside kitty. F3 takes the place of any F3 shortcut in the program running in your pane. Type text exactly as it appears, including punctuation. A capital letter turns on case matching. Press Tab to change the search, or Shift+Tab to go back.
+
+- **Pane** searches this pane and its scrollback. Enter or ↓ goes to the next match, Shift+Enter or ↑ to the previous one.
+- **Tab** includes the other panes here. Their matches light up when you pause typing. Panes with an existing kitty marker keep it, and panes cut short by the snapshot limit skip the extra highlights.
+- **All** lists matching lines by tab in this kitty process. Move with ↑ and ↓. Only Enter takes you to the pane and line.
+
+Esc or F3 closes Find and restores the scroll position. Ctrl+U clears the field. The command takes no arguments. Type your search in the field so it stays out of shell history.
+
+Find shows a plain text snapshot. Reopen it to include new output. In an editor or other alternate screen it searches only the visible grid. It joins soft wraps, though kitty's marks on other panes stop at the edge of a row. The field holds 128 characters. Find lists up to 200 hits and shows **200+** for more. **limited** means the snapshot reached 120,000 rows or 16 million characters across panes. It includes only history you can scroll to in kitty.
+
 ## `kirx palette`
 
 Opens the command palette over this pane, what `ctrl+alt+shift+space` opens. See [the command palette](/docs/users/launch-and-find-agents#the-command-palette).
