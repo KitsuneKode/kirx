@@ -226,8 +226,19 @@ def disambiguate(panes):
     )
 
 
-def scene(tm, width, height):
+def shape(tab, setup):
+    """What decides whether every pane can hold a card, read while the ordinary layout is up."""
+    sides = ("left", "top", "right", "bottom")
+    return tab.id, setup, tuple(
+        (g.id, g.windows[0].geometry, tuple(g.windows[0].effective_padding(side) for side in sides))
+        for g in tab.windows.iter_visible_groups()
+    )
+
+
+def scene(tm, width, height, drawn):
+    """`drawn`: device px per logical px of the sidebar. It includes the font's size, so it decides whether the bar is the rail."""
     from kitty.fast_data_types import get_options, pt_to_px, viewport_for_window
+    from kittymux_pxbar import RAIL_MAX
     import kittymux_agents as agents
     from kittymux_place import clean
 
@@ -244,6 +255,7 @@ def scene(tm, width, height):
             or not available()
             or not install()
             or width < 152 * scale
+            or width < RAIL_MAX * drawn
             or vh != height
             or max(vw, vh) > 4095
             or width * height > 8_000_000
@@ -261,6 +273,8 @@ def scene(tm, width, height):
             reset(tm)
             return None
         setup = bounds, scale, (cw, ch)
+        if getattr(tm, "_kirx_owner", None) is None and getattr(tm, "_kirx_rejected", None) == shape(tab, setup):
+            return None                     # it did not fit and nothing changed: do not resize the panes to find out again
         if getattr(tm, "_kirx_owner", None) is not tab or getattr(tab, "_kirx_cards", None) != setup:
             reset(tm)
             tm._kirx_owner = tab
@@ -268,7 +282,9 @@ def scene(tm, width, height):
             tab.relayout()
         if tab._kirx_small:
             reset(tm)
+            tm._kirx_rejected = shape(tab, setup)
             return None
+        tm._kirx_rejected = None
         panes = []
         for group in groups:
             w = group.windows[0]
