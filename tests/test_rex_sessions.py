@@ -104,3 +104,43 @@ class SplitTests(unittest.TestCase):
         ctrl.call.side_effect = [{}, TimeoutError()]
         with patch.object(RC, "connect_client", return_value=(ctrl, "/demo/socket")), patch.object(RC, "_kitty_rc"):
             self.assertEqual(W._maybe_rex_newtab(ctx, "sock", "/demo"), 1)
+
+
+class RestoreTests(unittest.TestCase):
+    def setUp(self):
+        self.view = json.loads((ROOT / "tests/fixtures/rex-session-view.json").read_text())
+        self.sid = self.view["session_id"]
+        self.window = self.view["windows"][0]
+        self.wid = self.window["window_id"]
+        self.first, self.last = [b["block_id"] for b in self.window["layers"][0]["blocks"]]
+        self.server = "/demo/socket"
+        self.state = tempfile.TemporaryDirectory()
+        self.addCleanup(self.state.cleanup)
+
+    def test_exact_private_bookmark_beats_server_order_and_focus(self):
+        RC.remember_pane(self.server, self.sid, self.wid, self.last, self.state.name)
+        path, = Path(self.state.name).iterdir()
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(set(json.loads(path.read_text()).values()), {self.sid, self.wid, self.last})
+        self.view["active_window_id"] = self.wid
+        self.window["focused_block_id"] = self.first
+        ctrl = Mock()
+        ctrl.call.side_effect = [{"sessions": [{"session_id": "session:other"}, {"session_id": self.sid}]},
+                                 {"view": self.view}]
+        with patch.object(RC, "connect_client", return_value=(ctrl, self.server)), \
+                patch.object(RC, "_kitty_ls", return_value=[]), patch.object(RC, "_kitty_rc", return_value=(0, "")), \
+                patch.object(RC, "launch_attached_pane", side_effect=[8, 9]):
+            result = RC.restore_workspaces("sock", "cli", self.server, state_dir=self.state.name)
+        self.assertEqual(ctrl.call.call_args.args[1]["session_id"], self.sid)
+        self.assertEqual(result["restored"][0]["focused"], 9)
+
+    def test_missing_pane_does_not_launch_a_neighbour(self):
+        RC.remember_pane(self.server, self.sid, self.wid, self.last, self.state.name)
+        self.window["layers"][0]["blocks"].pop()
+        ctrl = Mock()
+        ctrl.call.side_effect = [{"sessions": [{"session_id": self.sid}]}, {"view": self.view}]
+        with patch.object(RC, "connect_client", return_value=(ctrl, self.server)), \
+                patch.object(RC, "open_workspace_in_kitty") as launch:
+            result = RC.restore_workspaces("sock", "cli", self.server, state_dir=self.state.name)
+        launch.assert_not_called()
+        self.assertIn("palette", result["skipped"])

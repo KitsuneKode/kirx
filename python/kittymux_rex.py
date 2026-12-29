@@ -28,6 +28,11 @@ def valid_session_id(value) -> bool:
     return isinstance(value, str) and _SESSION.fullmatch(value) is not None
 
 
+def valid_target(sid, wid, bid) -> bool:
+    return (valid_session_id(sid) and isinstance(wid, str) and re.fullmatch("window:" + _UUID, wid) is not None
+            and isinstance(bid, str) and re.fullmatch("block:" + _UUID, bid) is not None)
+
+
 def _dict(value) -> dict:
     return value if isinstance(value, dict) else {}
 

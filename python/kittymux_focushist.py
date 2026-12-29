@@ -194,6 +194,10 @@ def on_focus(boss, window, data) -> None:
         if not data.get("focused") or _chrome(window):
             return
         history().visit(window.id, time.monotonic())
+        uv = getattr(window, "user_vars", None) or {}
+        if uv.get("kittymux_rex_block"):
+            import kittymux_rexclient as RC
+            RC.remember_pane(uv.get(RC.VAR_SERVER), uv.get(RC.VAR_SESSION), uv.get(RC.VAR_WINDOW), uv[RC.VAR_BLOCK])
         cwd = _cwd_of(window)
         if cwd:
             _RT.cwds[window.id] = cwd

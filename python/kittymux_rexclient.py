@@ -12,6 +12,7 @@ import struct
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -19,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from kittymux_files import read_json
 import kittymux_layout
 import kittymux_rex
 import kittymux_rexattach as RA
@@ -732,6 +734,28 @@ def _kitty_ls(sock: str) -> list[dict]:
         return []
 
 
+def _bookmark_path(server: str, state_dir: str | None = None) -> Path:
+    # Scope by endpoint without storing connection strings or reconnect tokens.
+    key = hashlib.sha256(_norm_socket(server or RA.default_socket()).encode()).hexdigest()[:24]
+    return Path(state_dir or kittymux_layout.state_dir()) / f"rex-last-{key}.json"
+
+
+def remember_pane(server: str, sid: str, wid: str, bid: str, state_dir: str | None = None) -> None:
+    if not kittymux_rex.valid_target(sid, wid, bid):
+        return
+    path = _bookmark_path(server, state_dir)
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
+            json.dump({"session_id": sid, "window_id": wid, "block_id": bid}, tmp)
+        try:
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    except (OSError, ValueError):
+        pass  # An unwritable state directory must never break focus or a launch.
+
+
 def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
                          window_id: str, block_id: str, *,
                          location: str = "tab", tab_title: str = "Rex",
@@ -761,13 +785,15 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
     _TLS.last_launch_timed_out = bool(getattr(_TLS, "last_rc_timed_out", False))
     if rc != 0 or not out.isdecimal():
         return None
+    remember_pane(server, session_id, window_id, block_id)
     return int(out)
 
 
-def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict, *, agent: str = "") -> dict:
+def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict, *, agent: str = "",
+                            state_dir: str | None = None) -> dict:
     """Materialize a Rex session's full window/split layout inside kitty (idempotent for already-attached blocks)."""
     ls_data = _kitty_ls(sock)
-    existing = kitty_rex_map(ls_data)
+    existing = _local_kitty_rex_map(ls_data, server, view.get("session_id"))
     plan = plan_workspace(view, existing)
     block_to_kitty = dict(existing)
     opened: list[int] = []
@@ -808,7 +834,11 @@ def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict, *
             focus_kitty_id = win_focus_kitty or tab_first_kitty
 
     if focus_kitty_id is not None:
-        _kitty_rc(sock, "focus-window", "--match", f"id:{focus_kitty_id}")
+        if _kitty_rc(sock, "focus-window", "--match", f"id:{focus_kitty_id}")[0] == 0:
+            for wp in plan.windows:
+                for pane in wp.panes:
+                    if block_to_kitty.get(pane.block_id) == focus_kitty_id:
+                        remember_pane(server, plan.session_id, wp.window_id, pane.block_id, state_dir)
     return {
         "session_id": plan.session_id,
         "label": plan.label,
@@ -933,20 +963,42 @@ def restore_workspaces(sock: str, bin_path: str, server: str | None = None, *,
         views: list[dict] = []
         try:
             sessions = ctrl.call("session.list", {}).get("sessions") or []
-            chosen = sessions if all_sessions else sessions[:1]
+            chosen = sessions
+            bookmark = None
+            missing = {"restored": [], "opened": 0, "reused": 0, "failed": 0, "sessions": 0,
+                       "skipped": "Last pane unavailable. Open kirx palette to choose a Rex session."}
+            if not all_sessions:
+                path = _bookmark_path(srv, state_dir)
+                if path.exists():
+                    bookmark = read_json(path, {}, limit=512)
+                    sid, wid, bid = (bookmark.get(k) for k in ("session_id", "window_id", "block_id"))
+                    if not kittymux_rex.valid_target(sid, wid, bid):
+                        return missing
+                    chosen = [s for s in sessions if s.get("session_id") == sid]
+                    if not chosen:
+                        return missing
+                elif len(sessions) > 1:
+                    return dict(missing, skipped="No recent pane. Open kirx palette to choose a Rex session.")
             for s in chosen:
                 sid = s.get("session_id")
                 if isinstance(sid, str) and sid:
                     att = ctrl.call("session.attach", {"session_id": sid})
-                    if isinstance(att.get("view"), dict):
-                        views.append(att["view"])
+                    view = att.get("view") or {}
+                    if bookmark:
+                        window = next((w for w in view.get("windows", []) if w.get("window_id") == wid), None)
+                        if (view.get("session_id") != sid or not window or bid not in _terminal_block_ids(window)):
+                            return missing
+                        view["active_window_id"] = wid
+                        window["focused_block_id"] = bid
+                    if view:
+                        views.append(view)
         finally:
             ctrl.ws.close(graceful=True)
         restored: list[dict] = []
         opened_total = 0
         reused_total = 0
         for view in views:
-            res = open_workspace_in_kitty(sock, bin_path, srv, view)
+            res = open_workspace_in_kitty(sock, bin_path, srv, view, state_dir=state_dir)
             restored.append(res)
             opened_total += len(res["opened"])
             reused_total += len(res["reused"])
@@ -999,7 +1051,7 @@ def _norm_socket(raw: str) -> str:
     return s
 
 
-def _local_kitty_rex_map(ls_data: list[dict], local_socket: str) -> dict[str, int]:
+def _local_kitty_rex_map(ls_data: list[dict], local_socket: str, session_id: str | None = None) -> dict[str, int]:
     """Extract `{rex_block_id: kitty_window_id}` for panes belonging to `local_socket` (excluding remote Rex panes)."""
     want = _norm_socket(local_socket)
     out: dict[str, int] = {}
@@ -1012,6 +1064,9 @@ def _local_kitty_rex_map(ls_data: list[dict], local_socket: str) -> dict[str, in
                 if not isinstance(bid, str) or not bid or not isinstance(wid, int):
                     continue
                 pane_srv = _norm_socket(str(uv.get(VAR_SERVER) or ""))
+                if session_id and (uv.get(VAR_SESSION) != session_id or
+                                   (pane_srv or _norm_socket(RA.default_socket())) != want):
+                    continue
                 if not pane_srv or pane_srv == want:
                     out[bid] = wid
     return out

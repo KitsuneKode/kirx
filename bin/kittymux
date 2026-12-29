@@ -4129,6 +4129,10 @@ def rex_cmd(argv: list[str]) -> int:
             print(json.dumps(res))
         elif res.get("skipped"):
             print(f"kirx rex restore: {res['skipped']}", file=sys.stderr)
+            pane = os.environ.get("KITTY_WINDOW_ID", "")
+            if pane.isdecimal() and not sys.stderr.isatty() and "palette" in res["skipped"]:
+                kittymux_rexclient._kitty_rc(sock, "action", "--match", f"id:{pane}",
+                                            "show_error Rex " + shlex.quote(res["skipped"]))
         elif res["sessions"] == 0:
             print("no live Rex sessions to restore")
         else:
@@ -4545,8 +4549,9 @@ def rex_cmd(argv: list[str]) -> int:
             "--var", f"{kittymux_rexclient.VAR_BLOCK}={rbid}",
         ]
         attach_target = rbid
-    except Exception:
-        pass
+    except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
+        print(f"kirx rex open: {err}", file=sys.stderr)
+        return 1
     rc, window_id = _run(["kitty", "@", "--to", sock, "launch", *scope, "--match", f"window_id:{pane}",
                           "--source-window", f"id:{pane}", "--title=Rex",
                           *extra_vars,
@@ -4555,6 +4560,7 @@ def rex_cmd(argv: list[str]) -> int:
     if rc:
         print("kirx rex open: could not launch in the current kitty pane", file=sys.stderr)
     elif window_id:
+        kittymux_rexclient.remember_pane(args.server, rsid, rwid, rbid)
         print(window_id.strip())
     return rc
 
