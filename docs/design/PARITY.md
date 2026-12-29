@@ -23,7 +23,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Icons | Coloured rounded tile per program, our own artwork | Built in the drawn sidebar and palette/activity card (`assets/logos/`, `kittymux_logos.py`, cached per size and theme; shell tile fallback; pane headers keep monochrome marks; text sidebar and icon font unchanged) |
 | Sidebar rows | A full pill, under session headings | A soft fill with radius 10, under project labels |
 | Sidebar with one tab | Can stay open | Hidden |
-| Palette | 330 px wide, rows of 28, a footer with key hints, centred on the window | 520 px wide, centred on the pane |
+| Palette | 330 px wide, rows of 28, a footer with key hints, centred on the window | 330 px wide, rows of 28, radius 16, scaled by `ui_scale`, plain line action icons with live keymap shortcuts, hairline footer, centred on the OS window in single-pane tabs and clamped to the largest pane in splits (stock kitty overlays cannot leave their host pane); other card pages keep 520 px |
 | Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette |
 | Floating pane | The same header as a docked pane; minimises to a chip | A separate window, no chip |
 | Motion | Borders and focus fade; a new card fades in | None |
