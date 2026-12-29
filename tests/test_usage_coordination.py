@@ -24,7 +24,7 @@ class Coordination(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory(dir=ROOT/'tests')
         self.addCleanup(self.tmp.cleanup)
         state=Path(self.tmp.name)
-        for key,value in [('STATE_DIR',state),('CACHE',state/'cache.json'),('HIST',state/'history.json')]:
+        for key,value in [('STATE_DIR',state),('CACHE',state/'cache.json')]:
             p=patch.object(usage.C,key,value);p.start();self.addCleanup(p.stop)
 
     def test_independent_processes_share_local_source_ownership(self):
@@ -111,8 +111,7 @@ print(json.dumps(u._collect_local('example',source,started)))
                'live':{'example':{'ts':290,'attempt_ts':290,'rows':[{'label':'wk','pct':80}]}}}
         older={'ts':200,'providers':[{'name':'example','collected_at':200,'rows':[{'label':'local','text':'old'}]}],
                'live':{'example':{'ts':190,'attempt_ts':190,'rows':[{'label':'wk','pct':20}]}}}
-        with patch.object(usage,'_record_history'):
-            usage._publish(copy.deepcopy(newer));result=usage._publish(copy.deepcopy(older))
+        usage._publish(copy.deepcopy(newer));result=usage._publish(copy.deepcopy(older))
         rows=result['providers'][0]['rows']
         self.assertIn({'label':'local','text':'new'},rows)
         self.assertEqual([r['pct'] for r in rows if r['label']=='wk'],[80])
@@ -123,10 +122,9 @@ print(json.dumps(u._collect_local('example',source,started)))
         initial={'ts':100,'providers':[{'name':'example','collected_at':100,'rows':[]}],
                  'live':{'example':{'ts':100,'attempt_ts':100,'rows':[{'label':'wk','pct':10}]}}}
         fresh={'ts':200,'providers':[{'name':'example','collected_at':200,'rows':[{'label':'local','text':'updated'}]}],'live':{}}
-        with patch.object(usage,'_record_history'):
-            usage._publish(initial)
-            result=usage._publish(fresh)
-            result=usage._publish(copy.deepcopy(result))
+        usage._publish(initial)
+        result=usage._publish(fresh)
+        result=usage._publish(copy.deepcopy(result))
         self.assertEqual(len([r for r in result['providers'][0]['rows'] if r['label']=='wk']),1)
         self.assertEqual(result['live']['example']['rows'][0]['pct'],10)
 
@@ -134,16 +132,14 @@ print(json.dumps(u._collect_local('example',source,started)))
         old={'ts':100,'providers':[{'name':'example','collected_at':100,'rows':[]}],
              'live':{'example':{'ts':100,'attempt_ts':100,'rows':[{'label':'wk','pct':97}]}}}
         new={'ts':200,'providers':[{'name':'example','collected_at':200,'rows':[{'label':'5h','pct':10}]}],'live':{}}
-        with patch.object(usage,'_record_history'):
-            usage._publish(old)
-            result=usage._publish(new,live_enabled=False)
+        usage._publish(old)
+        result=usage._publish(new,live_enabled=False)
         self.assertEqual(result['live'],{})
         self.assertEqual(result['providers'][0]['rows'],[{'label':'5h','pct':10}])
 
     def test_malformed_old_live_entry_does_not_crash_publication(self):
         usage.C.CACHE.write_text(json.dumps({'ts':1,'live':{'example':None},'providers':[]}))
-        with patch.object(usage,'_record_history'):
-            result=usage._publish({'ts':2,'live':{},'providers':[]})
+        result=usage._publish({'ts':2,'live':{},'providers':[]})
         self.assertEqual(result['live'],{})
 
     def test_foreign_local_holder_has_bounded_wait_and_cached_fallback(self):

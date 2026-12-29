@@ -125,19 +125,19 @@ class FakeKitty:
 
 
 class ScannerTimerTests(unittest.TestCase):
-    """The scanner's two timers across what really happens in kitty: a config reload re-executes the module and calls restart()."""
+    """The scanner's timer across what really happens in kitty: a config reload re-executes the module and calls restart()."""
 
     def setUp(self):
         import kittymux_scan as KS
         self.KS = KS
         self.k = FakeKitty()
         self.k.install()
-        for attr, val in (("scan_timer", None), ("spin_timer", None), ("interval", 0.0)):
+        for attr, val in (("scan_timer", None), ("interval", 0.0)):
             setattr(KS._RT, attr, val)
 
     def tearDown(self):
         self.k.uninstall()
-        self.KS._RT.scan_timer = self.KS._RT.spin_timer = None
+        self.KS._RT.scan_timer = None
 
     def test_the_callable_kitty_holds_is_the_same_object_after_a_reload(self):
         KS = self.KS

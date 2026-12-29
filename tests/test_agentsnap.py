@@ -57,6 +57,14 @@ class PublishTests(unittest.TestCase):
         with open(S.path_for(self.dir), encoding="utf-8") as handle:
             return json.load(handle)
 
+    def test_failed_removal_does_not_report_empty(self):
+        self.assertTrue(self.pub([spec("working")]))
+        report = []
+        with mock.patch.object(S, "_write", side_effect=OSError):
+            self.assertFalse(S.publish(self.dir, 4035, [], 1793780701.0, report=report))
+        self.assertEqual(report, [])
+        self.assertEqual(len(self.doc()["agents"]), 1)
+
     def test_each_state_is_a_write_and_a_repeat_is_not(self):
         seen = []
         for state, now in (("working", 1793780700.0), ("waiting", 1793780701.0), ("done", 1793780702.0), ("error", 1793780703.0)):

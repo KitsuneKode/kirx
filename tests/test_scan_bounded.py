@@ -15,11 +15,21 @@ class BoundedStateTests(ScanBase):
     """The scanner lives as long as kitty. Windows come and go all day; nothing it keeps may grow with the number of windows it has EVER seen."""
 
     def sizes(self):
-        rt = vars(KS._RT)
+        from collections import deque
+
+        def walk(prefix, value, out, depth=0):
+            if depth > 4:
+                return
+            if isinstance(value, (dict, set, list, deque)):
+                out[prefix] = len(value)
+                if isinstance(value, dict):
+                    for k, v in value.items():
+                        if isinstance(v, (dict, set, list, deque)):
+                            walk(f"{prefix}.{k}", v, out, depth + 1)
+
         out = {}
-        for name, value in rt.items():
-            if isinstance(value, (dict, set, list)):
-                out[name] = len(value)
+        for name, value in vars(KS._RT).items():
+            walk(name, value, out)
         return out
 
     def churn(self, n, prompt=True):
@@ -40,15 +50,18 @@ class BoundedStateTests(ScanBase):
             KS.scan_all()                                         # the closed windows are noticed and forgotten
 
     def test_nothing_grows_with_the_number_of_windows_ever_seen(self):
-        with mock.patch.object(KS, "_notify", return_value="sent"):
-            self.churn(40)
-            gc.collect()
-            small = self.sizes()
-            self.churn(400)
-            gc.collect()
-            big = self.sizes()
-        grown = {k: (small.get(k, 0), big[k]) for k in big if big[k] > small.get(k, 0) + 2 and k not in ("decisions", "notify_log")}
-        self.assertEqual(grown, {}, "these containers grew with window churn: " + repr(grown))
+        for journal_on in (True, False):
+            with self.subTest(journal_on=journal_on), \
+                    mock.patch.object(KS, "_journal_enabled", return_value=journal_on), \
+                    mock.patch.object(KS, "_notify", return_value="sent"):
+                self.churn(40)
+                gc.collect()
+                small = self.sizes()
+                self.churn(400)
+                gc.collect()
+                big = self.sizes()
+            grown = {k: (small.get(k, 0), big[k]) for k in big if big[k] > small.get(k, 0) + 2 and k not in ("decisions", "notify_log")}
+            self.assertEqual(grown, {}, f"these containers grew with window churn (journal_on={journal_on}): {grown!r}")
 
     def test_the_decision_log_and_the_notification_log_are_capped(self):
         with mock.patch.object(KS, "_notify", return_value="sent"):
@@ -84,6 +97,12 @@ class BoundedStateTests(ScanBase):
         self.assertNotIn("claude:old", rt["recs"])
         self.assertIn("claude:pinned-old", rt["recs"])                       # pinned means keep, in memory too
         self.assertIn(f"claude:{J.RECORD_MAX + 49}", rt["recs"])             # the newest survive
+
+    def test_journal_keys_do_not_grow_when_journal_switch_is_off(self):
+        with mock.patch.object(KS, "_journal_enabled", return_value=False), \
+                mock.patch.object(KS, "_notify", return_value="sent"):
+            self.churn(30, prompt=False)
+        self.assertEqual(KS._journal_rt()["keys"], {})
 
 
 if __name__ == "__main__":

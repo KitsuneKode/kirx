@@ -65,12 +65,6 @@ session_path() {
     printf '%s/%s%s\n' "$SESSIONS_DIR" "$session_name" "$SESSION_EXT"
 }
 
-session_exists() {
-    local session_file
-    session_file="$(session_path "$1")" || return 1
-    [[ -s "$session_file" ]]
-}
-
 regex_escape() {
     python3 -c "import re, sys; print(re.escape(sys.argv[1]))" "$1"
 }
@@ -118,12 +112,6 @@ join_shell_words() {
         joined+=$(printf '%q ' "$arg")
     done
     printf '%s\n' "${joined% }"
-}
-
-quote_session_value() {
-    local value="${1//\\/\\\\}"
-    value="${value//\"/\\\"}"
-    printf '"%s"' "$value"
 }
 
 # Write a session file template. Includes session_name directive so kitty
@@ -204,10 +192,6 @@ raise SystemExit(1)
 
 # ── Context helpers ───────────────────────────────────────────────────────────
 
-kitty_ls_json() {
-    kitty_remote ls
-}
-
 self_context_json() {
     kitty_remote ls --self 2>/dev/null || true
 }
@@ -257,12 +241,6 @@ source_window_id() {
     printf '%s\n' "$win"
 }
 
-source_tab_id() {
-    local _os tab _win
-    read -r _os tab _win < <(source_context_ids)
-    printf '%s\n' "$tab"
-}
-
 source_os_window_id() {
     local os _tab _win
     read -r os _tab _win < <(source_context_ids)
@@ -277,59 +255,6 @@ is_overlay_invocation() {
 }
 
 # ── Tab / window operations ───────────────────────────────────────────────────
-
-set_tab_title_by_id() {
-    kitty_remote set-tab-title --match "id:${1}" "$2"
-}
-
-focus_tab_by_id() {
-    kitty_remote focus-tab --match "id:${1}"
-}
-
-goto_layout_for_tab() {
-    kitty_remote goto-layout --match "id:${1}" "$2"
-}
-
-window_tab_id() {
-    local _os tab _win
-    read -r _os tab _win < <(window_context_ids "$1")
-    printf '%s\n' "$tab"
-}
-
-win_id_for_tab() {
-    local tab_id="$1"
-    kitty_remote ls --match-tab "id:${tab_id}" 2>/dev/null | python3 -c "
-import json, sys
-data = json.load(sys.stdin)
-for ow in data:
-    for tab in ow.get('tabs', []):
-        for w in tab.get('windows', []):
-            print(w['id']); sys.exit(0)
-sys.exit(1)
-"
-}
-
-launch_new_tab() {
-    local source_window="$1" tab_title="$2" cwd="$3"
-    shift 3
-    kitty_remote launch \
-        --source-window "id:${source_window}" \
-        --type=tab \
-        --tab-title "$tab_title" \
-        --cwd "$cwd" \
-        -- "$@"
-}
-
-launch_split_in_tab() {
-    local source_window="$1" tab_id="$2" cwd="$3" location="$4"
-    shift 4
-    kitty_remote launch \
-        --source-window "id:${source_window}" \
-        --match "id:${tab_id}" \
-        --cwd "$cwd" \
-        --location="$location" \
-        -- "$@"
-}
 
 window_belongs_to_session() {
     local window_id="$1"
@@ -679,20 +604,6 @@ get_scratch_tab_id() {
     printf '%s\n' "$tab_id"
 }
 
-set_scratch_tab_id() {
-    local f record
-    f="$(scratch_tab_file_for_os_window "$1")" || return 1
-    [[ ! -L "$f" ]] || return 1
-    record="$(scratch_record_for_os_window "$1" "$2")" || return 1
-    (umask 077; printf '%s\n' "$record" > "$f")
-}
-
-clear_scratch_tab_id() {
-    local f
-    f="$(scratch_tab_file_for_os_window "$1")" || return 1
-    rm -f "$f"
-}
-
 # Returns the validated scratch window ID, not a tab in another OS window.
 scratch_win_id_for_os_window() {
     local tab_id record
@@ -779,8 +690,6 @@ session_is_active_in_focused_window() {
     printf '%s' "$json" | count_tabs_from_json | grep -q '^[1-9]'
 }
 
-live_session_names_for_window() { kittymux_workflow session-names "$@"; }
-
 current_live_session_name_for_window() { kittymux_workflow session-current "$@"; }
 
 # Like current_live_session_name_for_window, but NO fallback — prints a name
@@ -865,18 +774,6 @@ load_session_into_window() {
     goto_session_for_window "$source_window" "$session_file"
     record_session "$session_file"
     record_live_session_for_window "$source_window" "$session_name"
-}
-
-# Create a brand-new session from a project directory.
-# Writes a template and loads it — current session is parked, not destroyed.
-create_new_session_in_window() {
-    local source_window="$1"
-    local project_dir="$2"
-    local session_name="$3"
-    local session_file="$4"
-
-    write_session_template "$session_file" "$project_dir" "$session_name"
-    load_session_into_window "$source_window" "$session_file"
 }
 
 # Returns the cwd of the first window inside a given kitty window ID.

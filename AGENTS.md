@@ -1,7 +1,7 @@
 # kittymux
 
 Kitty-as-multiplexer config pack: tabs, panes, session restore, an agent-aware sidebar, and one card for search, activity, usage,
-settings and keys. How it should look and what stays out: `docs/design/REX-CLOSE.md`. It is a config layer for kitty, not a daemon. tmux stays for remote work.
+settings and keys. How it should look, and how far it is: `docs/design/PARITY.md`. It is a config layer for kitty, not a daemon. tmux stays for remote work.
 
 ## Who this file is for
 
@@ -9,7 +9,7 @@ settings and keys. How it should look and what stays out: `docs/design/REX-CLOSE
 `docs/agents/`, one page per area, and you read a page when you touch that area (the table below says which).
 
 It is **not** for people using kittymux (that is `README.md` and the published docs), for release notes (`CHANGELOG.md`), or for proposals
-(`docs/superpowers/`). If you are about to put user-facing prose here, put it in `docs/` instead.
+(those go in the pull request or an issue, not in a file). If you are about to put user-facing prose here, put it in `docs/` instead.
 
 ## What lives where
 
@@ -19,13 +19,12 @@ It is **not** for people using kittymux (that is `README.md` and the published d
 | `docs/agents/layout.md` | agents | the module map: which file owns what | you add, move or split a module |
 | `docs/agents/status-contract.md` | agents | states, who decides "done", restore, the inbox, usage numbers, limits | you touch the scanner, resolver, inbox, sessions or notifications |
 | `docs/agents/conventions.md` | agents | how kitty behaves underneath us, and the rules that follow | you learn something about kitty that cost time |
-| `docs/design/REX-CLOSE.md` | agents | the one look: sizes, marks, surfaces, what is out | the look changes |
+| `docs/design/PARITY.md` | agents | the one look: the target, what is built today, sizes, marks, limits | the look changes (same commit) |
 | `docs/agents/verify.md` | agents | every test and rig, what it proves, how CI differs | you add a rig or a check |
 | `README.md` | users | tour, install, the key table | a key or a command changes (same commit) |
 | `docs/index.mdx`, `docs/users/`, `docs/developer/` | users, contributors; published to the site | the published guides | a command, key or feature changes (same commit; `test_docs` guards it) |
-| `docs/*.md` (flat) | maintainers | audits, compatibility facts, launch checklist | a marker is verified against a live agent |
+| `docs/*.md` (flat) | maintainers | compatibility facts, launch checklist | a marker is verified against a live agent |
 | `CHANGELOG.md` | users | what changed, under `[Unreleased]` | any user-visible change |
-| `docs/superpowers/specs`, `plans` | maintainers | proposals and plans. **Not the truth about the code**: read the status line at the top | you start or finish one |
 | `site/README.md` | whoever deploys | how the docs site is built, checked and deployed | the build or deploy changes |
 
 When a page and the code disagree, the code and this file win; fix the page.
@@ -37,8 +36,8 @@ When a page and the code disagree, the code and this file win; fix the page.
 | agent status, the scanner, limits, "done" | `docs/agents/status-contract.md` | `smoke_state`, `smoke_inbox`, `smoke_prompts`; check a real screen (see the contract) |
 | notifications, the inbox, prompts, bells | `status-contract.md`; the "never move focus" rule below | `smoke_inbox`, `smoke_prompts`, `smoke_spawn` |
 | sessions, resume, the journal | `status-contract.md` (restore) | `smoke_resume`, `smoke_exit_save` |
-| the sidebar, its size, the divider | `docs/design/REX-CLOSE.md`, `docs/agents/conventions.md` | `look` (read the pictures), `smoke_pxbar`, `smoke_native`, `smoke_resize`, `smoke_click`, `smoke_drag`, `smoke_reload` |
-| the card and its pages | `docs/design/REX-CLOSE.md`, `layout.md` (The look) | `look`, `smoke_palette`, `smoke_goto`, `smoke_themes`, `smoke_keys` |
+| the sidebar, its size, the divider | `docs/design/PARITY.md`, `docs/agents/conventions.md` | `look` (read the pictures), `smoke_pxbar`, `smoke_native`, `smoke_resize`, `smoke_click`, `smoke_drag`, `smoke_reload` |
+| the card and its pages | `docs/design/PARITY.md`, `layout.md` (The look) | `look`, `smoke_palette`, `smoke_goto`, `smoke_themes`, `smoke_keys` |
 | a key or a chord | the "Keys" rule below | `smoke_keys`, `smoke_spawn`, `smoke_panes`, the keymap tests; update `kittymux-keys.conf.tpl` AND the README table |
 | a timer, a reload path, a socket | `layout.md` (timers, reload, sockets) | `smoke_timers`, `smoke_reload`, `smoke_legacy_socket`, `soak_kitty` |
 | the docs or the site | `docs/developer/docs-maintenance.mdx`, `site/README.md` | `python3 -m unittest tests.test_docs`, and in `site/`: `bun run check`, `axe`, `budget`, `cls` |

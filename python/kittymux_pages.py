@@ -81,7 +81,7 @@ def usage(data, now: float | None = None) -> list:
             continue
         sample = M.num(prov.get("sample_ts"))
         old = f"as of {span(now - sample)} ago" if sample and now - sample >= STALE_S else ""
-        for m in M.meters(prov, None, None):
+        for m in M.meters(prov):
             label = PERIOD.get(str(m.get("label") or "").lower(), str(m.get("label") or "").capitalize())
             if m["kind"] == "quota":
                 back = f"back in {span(m['rem_s'])}" if m.get("rem_s") is not None else ""

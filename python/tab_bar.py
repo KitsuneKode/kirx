@@ -51,7 +51,6 @@ import kittymux_logos  # noqa: E402
 import kittymux_panetitle  # noqa: E402
 import kittymux_place  # noqa: E402
 import kittymux_progress  # noqa: E402
-import kittymux_reload  # noqa: E402
 import kittymux_scan  # noqa: E402
 import kittymux_start  # noqa: E402
 import kittymux_state  # noqa: E402
@@ -68,7 +67,6 @@ import kittymux_titles  # noqa: E402
 # EVERY kittymux module the process has imported, dependencies first (kittymux_reload):
 # a hand-kept list missed the helpers that are only imported on first use.
 try:
-    importlib.reload(kittymux_reload)
     kittymux_reload.reload_all()
 except Exception:
     pass
@@ -564,10 +562,11 @@ def _usage_alert() -> tuple[str, int] | None:
     if now - mtime > 300 and now - _USAGE_SPAWN_AT > 60:
         _USAGE_SPAWN_AT = now
         try:
-            subprocess.Popen(
+            kittymux_scan.track_child(subprocess.Popen(
                 ["python3", os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                          "kittymux_usagecollect.py"), "--collect-only"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                start_new_session=True))
         except OSError:
             pass
     if now - _usage_state[0] > 15:
@@ -1215,12 +1214,6 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
     screen.cursor.x = 0
     screen.draw(" " * screen.columns)
     return screen.cursor.x
-
-
-# ── tabs.json ────────────────────────────────────────────────────────────────
-# The scanner writes it (kittymux_scan → kittymux_tabsnap), for every kitty whether or not its bar is
-# drawing; the bar no longer does. A trailing timer armed by the old writer before a hot reload can
-# still fire into this module: it does nothing.
 
 
 # ── entry point ──────────────────────────────────────────────────────────────

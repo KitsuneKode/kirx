@@ -25,6 +25,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 - **Lighter at rest.** An idle workspace with one agent used about a tenth of a processor core and now uses under one hundredth. A working agent no longer redraws the sidebar: nothing in kirX moves by itself. The scanner asks the terminal which program is in front instead of reading all of `/proc`, and looks twice a second only while an agent works.
 - **Starts sooner.** kitty asks the shader compiler for its version before the first window. kirX's shaders now wait until the window is open, and a helper prepares them meanwhile (`kittymux_start.py`).
 - The `folder` setting is gone: a row names its folder only when the panes of a split are in different ones.
+- **Quieter at rest and cleaner jumps.** `ctrl+alt+y` skips muted and snoozed agents. An idle kitty with no agents stops rewriting `scan-<pid>.json` and polling `agents.json`, `mutes-<pid>.json` or `systemctl` for a stopped Rex server, caps debug logs and focus-history caches, and reaps its helper child processes non-blockingly. The scanner retries failed snapshot writes and mute reads, and reloading the config preserves the check for a stopped Rex server.
 
 ### v0.3.0 release candidate
 
@@ -326,5 +327,5 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 ### Security
 - `kirx pick` rendered raw window titles: a title with a newline/NUL/ESC/bidi override (any program can set one) could forge rows or shift the indexes a menu answers with. All shown text is sanitised and a row with a control
   character is refused at the menu boundary; `mux-agents.sh` scrubs the same characters. Snooze moved from a window variable (settable by any program in the window) to a private file. `uninstall --purge` refuses to delete
-  a `KITTYMUX_STATE` that is `/`, your home or above it, a symlink, or not recognisably ours. A command started inside a kitty acts on that kitty, never on "the focused one". See [docs/audit-2026-10-02.md](docs/audit-2026-10-02.md).
+  a `KITTYMUX_STATE` that is `/`, your home or above it, a symlink, or not recognisably ours. A command started inside a kitty acts on that kitty, never on "the focused one". See [the audit of 2 October 2026](https://github.com/KitsuneKode/kirx/blob/5bde60c/docs/audit-2026-10-02.md).
 - Secret-looking flag values are redacted from printed `sessions list` / `sessions history --json`; see [SECURITY.md](SECURITY.md) for the threat model.
