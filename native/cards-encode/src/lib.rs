@@ -1,4 +1,4 @@
-//! Stage A only. Opaque Cairo BGRA to indexed PNG with 6-bit channel buckets.
+//! Cairo premultiplied BGRA to indexed PNG with 6-bit channel buckets.
 use std::{io, panic, slice};
 
 fn chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
@@ -16,7 +16,8 @@ fn png(pixels: &[u8], w: usize, h: usize) -> io::Result<Vec<u8>> {
     header.extend_from_slice(&[8, 3, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &header);
     let mut palette = Vec::<u8>::new();
-    let mut indices = vec![u16::MAX; 1 << 18];
+    let mut alpha = Vec::new();
+    let mut indices = vec![u16::MAX; 1 << 19];
     let mut stream = fdeflate::Compressor::new(Vec::new())?;
     let mut row = vec![0; w + 1];
     let mut previous = vec![0u8; w];
@@ -31,24 +32,29 @@ fn png(pixels: &[u8], w: usize, h: usize) -> io::Result<Vec<u8>> {
             }
             for (j, px) in block.chunks_exact(4).enumerate() {
                 let x = i * 64 + j;
-                let bucket = ((px[0] as usize >> 2) << 12)
-                    | ((px[1] as usize >> 2) << 6)
-                    | (px[2] as usize >> 2);
+                let bucket = ((px[0] as usize >> 2) << 13)
+                    | ((px[1] as usize >> 2) << 7)
+                    | ((px[2] as usize >> 2) << 1)
+                    | usize::from(px[3] == 255);
                 let index = &mut indices[bucket];
                 if *index == u16::MAX {
-                    let rgb = [px[2], px[1], px[0]];
+                    let a = u32::from(px[3]).max(1);
+                    let rgb = [px[2], px[1], px[0]]
+                        .map(|v| ((u32::from(v) * 255 + a / 2) / a).min(255) as u8);
                     *index = if palette.len() < 768 {
                         palette.extend_from_slice(&rgb);
+                        alpha.push(px[3]);
                         (palette.len() / 3 - 1) as u16
                     } else {
                         palette
                             .chunks_exact(3)
                             .enumerate()
-                            .min_by_key(|(_, c)| {
-                                c.iter()
-                                    .zip(rgb)
-                                    .map(|(&a, b)| (a as i32 - b as i32).pow(2))
-                                    .sum::<i32>()
+                            .min_by_key(|(i, c)| {
+                                (alpha[*i] as i32 - px[3] as i32).pow(2)
+                                    + c.iter()
+                                        .zip(rgb)
+                                        .map(|(&a, b)| (a as i32 - b as i32).pow(2))
+                                        .sum::<i32>()
                             })
                             .unwrap()
                             .0 as u16
@@ -62,6 +68,9 @@ fn png(pixels: &[u8], w: usize, h: usize) -> io::Result<Vec<u8>> {
         above = line;
     }
     chunk(&mut out, b"PLTE", &palette);
+    if alpha.iter().any(|v| *v != 255) {
+        chunk(&mut out, b"tRNS", &alpha);
+    }
     chunk(&mut out, b"IDAT", &stream.finish()?);
     chunk(&mut out, b"IEND", &[]);
     Ok(out)
@@ -110,6 +119,15 @@ mod tests {
             assert_eq!(n, 0);
             assert_eq!(output, [17]);
         }
+    }
+
+    #[test]
+    fn translucent_bgra_is_unpremultiplied() {
+        let data = png(&[0, 32, 64, 128, 0, 0, 0, 0], 2, 1).unwrap();
+        assert!(data
+            .windows(10)
+            .any(|s| s == b"PLTE\x80\x40\x00\x00\x00\x00"));
+        assert!(data.windows(6).any(|s| s == b"tRNS\x80\x00"));
     }
 
     #[test]

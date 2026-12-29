@@ -14,7 +14,7 @@ others() {
 }
 before=$(others)
 command -v slangc >/dev/null
-cargo build --locked --release --manifest-path tests/cards-encode/Cargo.toml
+cargo build --locked --release --manifest-path native/cards-encode/Cargo.toml
 gcc -Wall -Wextra -Werror -O2 -shared -fPIC tests/cards-a2/trace.c -o "$run/trace.so"
 gcc -Wall -Wextra -Werror -O2 -shared -fPIC tests/cards-a2/decode.c -o "$run/decode.so" -Wl,--no-as-needed -lpng -ldl
 cp tests/cards-a2/cards.* "$run/"
@@ -67,7 +67,7 @@ env -i PATH="$PATH" HOME="$run" LANG=C.UTF-8 XDG_RUNTIME_DIR="$run" XDG_STATE_HO
     for i in {1..150}; do [[ -S "$HOME/s" ]] && break; sleep .1; done
     sleep 1
     rc() { timeout 30 kitty @ --to "unix:$HOME/s" "$@"; }
-    rc kitten "$PWD/tests/cards-a2/bench.py" "$HOME" "$PWD/python" "$PWD/tests/cards-encode/target/release/libcards_encode.so"
+    rc kitten "$PWD/tests/cards-a2/bench.py" "$HOME" "$PWD/python" "$PWD/native/cards-encode/target/release/libcards_encode.so"
     for n in 4 8; do
         for i in {1..1000}; do [[ -f "$HOME/shot$n" ]] && break; grep -q Traceback "$HOME/log" && exit 1; sleep .1; done
         sleep .35

@@ -2,7 +2,7 @@
 # Stage A only. Requires kitty with pycairo, GI (Pango/Rsvg), Pillow, xvfb-run and ImageMagick.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-cargo build --locked --release --manifest-path tests/cards-encode/Cargo.toml
+cargo build --locked --release --manifest-path native/cards-encode/Cargo.toml
 out=${1:?supply an output directory}
 mkdir -p "$out"
 run=$(mktemp -d /tmp/cards.XXXXXXXX)
@@ -27,7 +27,7 @@ env -i CARDS_COUNT="${CARDS_COUNT:-4}" CARDS_CONTROL="${CARDS_CONTROL:-}" PATH="
     for i in {1..60}; do [[ -S "$HOME/s" ]] && break; sleep .1; done
     sleep .5
     rc() { timeout 60 kitty @ --to "unix:$HOME/s" "$@"; }
-    rc kitten "$PWD/tests/probe_cards.py" "$HOME" "$PWD/python" "$PWD/tests/cards-encode/target/release/libcards_encode.so"
+    rc kitten "$PWD/tests/probe_cards.py" "$HOME" "$PWD/python" "$PWD/native/cards-encode/target/release/libcards_encode.so"
     sleep .5
     for i in {1..400}; do [[ -s "$HOME/results.json" ]] && break; sleep .1; done
     test -s "$HOME/results.json"
