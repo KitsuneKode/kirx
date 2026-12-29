@@ -641,7 +641,8 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
     left = [U.S("  ", None, bg)] + _mark(kit, it, bg)
     for piece, hit in match_spans(it["title"], query):
         left.append(U.S(piece, kit.ink(p.text if hit or not query else p.muted, bg), bg, bold=hit))
-    if it["detail"]:
+    project = it.get("project") if it["group"] in ("Needs you", "Tabs") else ""
+    if it["detail"] and it["detail"] != project:
         left.append(U.S("  " + middle(it["detail"], DETAIL_MAX), kit.ink(p.faint, bg, 3.0), bg))
     right = [U.S("●", int(h[1:], 16), bg) for h in list(it.get("swatches") or ())[:4] if isinstance(h, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", h)]
     if it.get("meter") is not None:
@@ -650,6 +651,8 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
         right += [U.S("━" * n, tone, bg), U.S("━" * (METER - n) + " ", T.blend(p.text, bg, 0.2), bg)]
     if it.get("toggle") is not None:
         right.append(U.S("on" if it["toggle"] else "off", kit.ink(p.text if it["toggle"] else p.faint, bg, 3.0), bg))
+    elif project:
+        right.append(U.S(project, kit.ink(p.muted, bg, 3.0), bg))
     elif it["right"] and not (query and it.get("section")):
         fmt = chord_label if it.get("icon") else chord_glyphs
         right.append(U.S(fmt(it["right"]), kit.ink(p.muted if it.get("icon") else p.faint, bg, 3.0), bg))

@@ -37,8 +37,8 @@ PALETTE_PILL_R = RADIUS - PALETTE_INSET
 PAGE_PAD = B.PAD + B.STEP
 PALETTE_PAD = 18
 PALETTE_TILE_GAP = 8
-PALETTE_ICON_BOX = 16
-PALETTE_ICON_GAP = 8
+PALETTE_ICON_BOX = int(B.TILE)
+PALETTE_ICON_GAP = PALETTE_TILE_GAP
 PALETTE_RIGHT_GAP = 10
 PALETTE_RIGHT_MAX_FRAC = 0.42
 PALETTE_MIN_TITLE = 48
@@ -113,7 +113,7 @@ ICON_STROKE = 1.3
 ICON_PLUS_R = 4.8
 ICON_SPLIT_W, ICON_SPLIT_H, ICON_SPLIT_R = 11.5, 9.5, 1.8
 ICON_FLOAT_S, ICON_FLOAT_OFF, ICON_FLOAT_R = 7.4, 1.9, 1.6
-ICON_BELL_W, ICON_BELL_H, ICON_BELL_CLAP, ICON_BELL_DOME_FRAC, ICON_BELL_RIM = 9.0, 9.0, 1.2, 0.72, 1.0
+ICON_BELL_W, ICON_BELL_H, ICON_BELL_CLAP, ICON_BELL_CLAP_GAP, ICON_BELL_DOME_FRAC, ICON_BELL_RIM = 9.4, 9.6, 1.1, 2.2, 0.68, 1.0
 ICON_GEAR_INNER, ICON_GEAR_TICK_IN, ICON_GEAR_TICK_OUT, ICON_GEAR_SPOKES = 2.2, 3.6, 5.2, 8
 ICON_FOLDER_W, ICON_FOLDER_H, ICON_FOLDER_TAB = 11.0, 8.5, 4.5
 ICON_GAUGE_R = 4.8
@@ -196,12 +196,13 @@ def _action_icon(pt, name: str, cx: float, cy: float, color: int, row_bg: int) -
         hw, hh = ICON_BELL_W / 2, ICON_BELL_H / 2
         dome_r = hw * ICON_BELL_DOME_FRAC
         dome_y = cy - hh + dome_r
+        base_y = cy + hh - ICON_BELL_CLAP_GAP
         cr.new_path()
         cr.arc(cx * s, dome_y * s, dome_r * s, math.pi, 0)
-        cr.line_to((cx + dome_r) * s, (cy + hh - ICON_BELL_CLAP - ICON_BELL_RIM) * s)
-        cr.line_to((cx + hw) * s, (cy + hh - ICON_BELL_CLAP) * s)
-        cr.line_to((cx - hw) * s, (cy + hh - ICON_BELL_CLAP) * s)
-        cr.line_to((cx - dome_r) * s, (cy + hh - ICON_BELL_CLAP - ICON_BELL_RIM) * s)
+        cr.line_to((cx + dome_r) * s, (base_y - ICON_BELL_RIM) * s)
+        cr.line_to((cx + hw) * s, base_y * s)
+        cr.line_to((cx - hw) * s, base_y * s)
+        cr.line_to((cx - dome_r) * s, (base_y - ICON_BELL_RIM) * s)
         cr.close_path()
         cr.set_source_rgba(*dp.rgb(color))
         cr.set_line_width(ICON_STROKE * s)
