@@ -85,6 +85,12 @@ class BoundedStateTests(ScanBase):
         self.assertIn("claude:pinned-old", rt["recs"])                       # pinned means keep, in memory too
         self.assertIn(f"claude:{J.RECORD_MAX + 49}", rt["recs"])             # the newest survive
 
+    def test_journal_keys_do_not_grow_when_journal_switch_is_off(self):
+        with mock.patch.object(KS, "_journal_enabled", return_value=False), \
+                mock.patch.object(KS, "_notify", return_value="sent"):
+            self.churn(30, prompt=False)
+        self.assertEqual(KS._journal_rt()["keys"], {})
+
 
 if __name__ == "__main__":
     unittest.main()

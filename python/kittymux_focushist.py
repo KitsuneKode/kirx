@@ -19,6 +19,7 @@ HIST_MAX = 100                     # pane focuses remembered (oldest dropped)
 DWELL_S = 0.25                     # a pane focused for less than this was passed through, not visited
 CLOSED_MAX = 20                    # closed panes remembered
 CLOSED_MAX_AGE_S = 6 * 3600        # a pane closed longer ago than this is not offered back
+CWDS_MAX = 256                     # fallback cap on wid -> cwd if any window ever misses on_close
 
 _RT = sys.modules.setdefault("_kittymux_focus_rt", types.SimpleNamespace(
     history=None,                  # History, created on first use
@@ -196,7 +197,15 @@ def on_focus(boss, window, data) -> None:
         history().visit(window.id, time.monotonic())
         cwd = _cwd_of(window)
         if cwd:
+            _RT.cwds.pop(window.id, None)
             _RT.cwds[window.id] = cwd
+            if len(_RT.cwds) > CWDS_MAX:
+                wmap = getattr(boss, "window_id_map", None)
+                if isinstance(wmap, dict):
+                    for wid in [k for k in _RT.cwds if k not in wmap]:
+                        _RT.cwds.pop(wid, None)
+                import kittymux_bounded
+                kittymux_bounded.cap_newest(_RT.cwds, CWDS_MAX)
     except Exception:
         pass
 
