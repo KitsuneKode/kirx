@@ -1,4 +1,4 @@
-"""Palette and Activity card rounded brand tiles and multi-pane stacks."""
+"""Palette and Activity card rounded brand tiles, multi-pane stacks, and palette target layout."""
 import sys
 import unittest
 from pathlib import Path
@@ -9,6 +9,7 @@ try:
     import kittymux_barpx as B
     import kittymux_cardpx as CP
     import kittymux_palette as P
+    import kittymux_pxbar as PX
     import kittymux_theme as th
 except (ImportError, ValueError):
     CP = None
@@ -22,6 +23,15 @@ def dark_pal():
         "foreground": 0xDCE0E5,
         "active_border_color": 0x4C9DF3,
         "color9": 0xF0645C,
+    })
+
+
+def light_pal():
+    return th.from_colors({
+        "background": 0xFFFFFF,
+        "foreground": 0x1F2328,
+        "active_border_color": 0x0969DA,
+        "color9": 0xCF222E,
     })
 
 
@@ -76,16 +86,120 @@ class CardTileRenderTest(unittest.TestCase):
         sel_bg = px[cy][B.INSET + 2][:3]
         self.assertEqual(px[cy][left + B.TILE][:3], sel_bg)
 
-        # Activity page: Codex tile uses softened white (#f1f2f4) on dark theme
+        # Activity page: Codex tile uses softened white (#f1f2f4) on dark theme and keeps 520px width
         act_items = A.items([
             {"pid": 1, "w": 2, "agent": "codex", "state": "waiting", "tab": "Migrate", "cwd": "/code/api", "since": 10},
         ], [], 200.0)
         act_card = CP.render(act_items, "", 0, 0, pal, 900, 700, 1.0, title="Activity")
+        self.assertEqual(act_card.width, CP.WIDTH)
         _, _, apx = decode_png(act_card.png)
         ay0, ay1, _ = act_card.hits[0]
+        self.assertEqual(ay1 - ay0, CP.ROW_H)
         acy = (ay0 + ay1) // 2
         region = [apx[y][x][:3] for y in range(acy - 8, acy + 8) for x in range(left + 2, left + B.TILE - 2)]
         self.assertTrue(any(abs(r - 0xF1) <= 4 and abs(g - 0xF2) <= 4 and abs(b - 0xF4) <= 4 for r, g, b in region))
+
+
+@unittest.skipIf(CP is None, "cairo/pango/rsvg not available")
+class PaletteParityRenderTest(unittest.TestCase):
+    def sample_items(self):
+        tabs = [
+            {"id": 1, "title": "Write the migration tests", "cwd": "/code/api", "panes": 1, "state": "waiting", "agent": "codex", "marks": ["codex"], "current": False},
+            {"id": 2, "title": "Split subagents for stats", "cwd": "/code/kirx", "panes": 2, "state": "working", "agent": "claude", "marks": ["claude", "neovim"], "current": False},
+            {"id": 3, "title": "geometry.py", "cwd": "/code/kirx", "panes": 1, "state": "", "agent": "", "marks": ["neovim"], "current": True},
+        ]
+        key_map = {"newagent": "ctrl+alt+shift+g", "splitright": "ctrl+shift+enter", "float": "ctrl+alt+shift+equal", "activity": "ctrl+alt+g"}
+        return P.build(tabs, [], key_map=key_map)
+
+    def test_palette_dimensions_and_scale_follow_target_tokens(self):
+        self.assertEqual(CP.PALETTE_WIDTH, 330)
+        self.assertEqual(CP.PALETTE_ROW_H, 28)
+        self.assertEqual(CP.RADIUS, 16)
+        pal = dark_pal()
+        items = self.sample_items()
+        c1 = CP.render(items, "", 0, 0, pal, 1000, 800, 1.0, placeholder="Search tabs, agents and actions", palette=True)
+        self.assertEqual(c1.width, 330)
+        self.assertEqual(len(c1.hits), 8)
+        for y0, y1, _idx in c1.hits:
+            self.assertEqual(y1 - y0, 28)
+
+        s = 1.375
+        c2 = CP.render(items, "", 0, 0, pal, 1400, 1100, s, placeholder="Search tabs, agents and actions", palette=True)
+        self.assertEqual(c2.width, int(round(330 * s)))
+        for y0, y1, _idx in c2.hits:
+            self.assertIn(y1 - y0, (int(28 * s), int(round(28 * s)), int(28 * s) + 1))
+
+    def test_scale_for_uses_ui_scale(self):
+        self.assertEqual(CP.scale_for(19, font_pt=10.5, display_scale=1.0), 1.0)
+        self.assertEqual(CP.scale_for(25, font_pt=10.5, display_scale=4 / 3), 1.375)
+        self.assertEqual(CP.scale_for(26, font_pt=14.5, display_scale=1.0), round(PX.ui_scale(14.5) * 8) / 8)
+        # X11 DPI=128 (display_scale reported as 1.0, but cell_h grows by 4/3)
+        self.assertEqual(CP.scale_for(25, font_pt=10.5, display_scale=1.0), 1.375)
+
+    def test_window_centred_placement_clamps_to_host_pane(self):
+        pal = dark_pal()
+        items = self.sample_items()
+        # 1240 px OS window, 240 px left sidebar -> 1000 px pane starting at x=240: centre is 620 -> card.x = 455 - 240 = 215
+        c = CP.render(items, "", 0, 0, pal, 1000, 800, 1.0, palette=True, window_w=1240, pane_x=240)
+        self.assertEqual(c.x, 215)
+        self.assertEqual(240 + c.x + c.width // 2, 620)
+        # Split pane [240..740] (500 px wide): window centre would poke past 740, so clamp inside pane with MARGIN
+        split = CP.render(items, "", 0, 0, pal, 500, 800, 1.0, palette=True, window_w=1240, pane_x=240)
+        self.assertGreaterEqual(split.x, CP.MARGIN)
+        self.assertLessEqual(split.x + split.width, 500 - CP.MARGIN)
+        # Very narrow pane (< 330 + 2*MARGIN): card shrinks to fit inside pane
+        narrow = CP.render(items, "", 0, 0, pal, 280, 600, 1.0, palette=True, window_w=1240, pane_x=240)
+        self.assertLessEqual(narrow.width, 280)
+        self.assertGreaterEqual(narrow.x, 0)
+        self.assertLessEqual(narrow.x + narrow.width, 280)
+
+    def test_footer_hairline_and_card_border_render_on_both_themes(self):
+        items = self.sample_items()
+        for pal in (dark_pal(), light_pal()):
+            c = CP.render(items, "", 0, 0, pal, 1000, 800, 1.0, placeholder="Search tabs, agents and actions", palette=True)
+            _, h, px = decode_png(c.png)
+            # Hairline above footer differs from card surface bg
+            base_px = px[c.height // 2][2][:3]
+            line_y = h - CP.PALETTE_FOOT_H
+            line_px = px[line_y][c.width // 2][:3]
+            self.assertNotEqual(line_px, base_px)
+            # Card border at left mid-edge differs from card surface bg
+            border_px = px[h // 2][0][:3]
+            self.assertNotEqual(border_px, base_px)
+
+    def test_long_name_fades_before_right_project_and_never_runs_into_it(self):
+        pal = dark_pal()
+        long_title = "Investigate the production database connection pool exhaustion under concurrent migration retries"
+        items = P.build([
+            {"id": 1, "title": long_title, "cwd": "/code/api", "panes": 1, "state": "", "agent": "claude", "marks": ["claude"], "current": False},
+        ], [], key_map={})
+        c = CP.render(items, "", 0, 0, pal, 1000, 800, 1.0, placeholder="Search tabs, agents and actions", palette=True)
+        _, _, px = decode_png(c.png)
+        y0, y1, _ = c.hits[0]
+        # Selected row background at left edge of pill
+        sel_bg = px[(y0 + y1) // 2][CP.PALETTE_INSET + 2][:3]
+        # Measure width of "api" on right: there must be a clean empty gap of sel_bg pixels just before "api"
+        # "api" ends at x = 330 - PALETTE_PAD; its width is ~18 px, so x around 330 - PALETTE_PAD - 24 must be clean sel_bg
+        gap_x = c.width - CP.PALETTE_PAD - 26
+        self.assertTrue(any(all(px[y][x][:3] == sel_bg for y in range(y0 + 4, y1 - 4)) for x in range(gap_x - 8, gap_x + 8)))
+
+    def test_zero_results_and_thirty_tabs_stay_inside_pane(self):
+        pal = dark_pal()
+        items = self.sample_items()
+        empty = CP.render(items, "zzzznothing", 0, 0, pal, 1000, 800, 1.0, placeholder="Search tabs, agents and actions",
+                          note="Nothing matches “zzzznothing”.", palette=True)
+        self.assertEqual(empty.hits, ())
+        self.assertGreater(empty.height, CP.PALETTE_HEAD_H + CP.PALETTE_FOOT_H)
+
+        many_tabs = [
+            {"id": i + 1, "title": f"Tab number {i + 1}", "cwd": f"/code/proj{i % 4}", "panes": 1, "state": "", "agent": "", "marks": [""], "current": i == 29}
+            for i in range(30)
+        ]
+        many = P.build(many_tabs, [], key_map={})
+        for pick in (0, 15, 29):
+            c = CP.render(many, "", pick, 0, pal, 1000, 700, 1.0, placeholder="Search tabs, agents and actions", palette=True)
+            self.assertLessEqual(c.y + c.height, 700)
+            self.assertIn(pick, [idx for _y0, _y1, idx in c.hits])
 
 
 if __name__ == "__main__":

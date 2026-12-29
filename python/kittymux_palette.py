@@ -12,11 +12,13 @@ for things on a whitelist, with ids and names shaped like ids and names. Text fr
 is drawn. Nothing here talks to kitty or reads a file."""
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from typing import NamedTuple
 
 import kittymux_agents
+import kittymux_keymap
 import kittymux_logos
 import kittymux_place
 import kittymux_rex as R
@@ -25,34 +27,42 @@ import kittymux_ui as U
 
 GROUPS = ("Needs you", "Inbox", "Tabs", "Floating", "Sessions", "Reopen", "New agent", "Actions")
 TITLE_MAX = 160
-NEW_VISIBLE = 3                   # new-agent rows shown before you type (in a tab); the rest wait for a query
+NEW_VISIBLE = 0                   # per-CLI spawn rows wait for a query; `+ New agent...` is the first Action
 
 # Words that find an action although its title does not have them: what it was called before, or is called elsewhere.
 ALSO = {
+    "newagent": "spawn worktree claude codex", "splitright": "vsplit pane", "float": "put it back",
     "activity": "view inbox panel notifications quick look", "goto": "directory cd", "usage": "limits", "settings": "features options",
     "keys": "shortcuts help", "themes": "change colours", "mute": "quiet popups bells", "unmute": "bring popups bells back",
     "save": "agent conversations", "minfloats": "minimize", "headers": "hidden", "trail": "turn",
 }
 
+# Fixed actions executed directly inside kitty by palette-kit's handle_result.
+KITTY_ACTIONS = {
+    "newagent": "New agent...",
+    "splitright": "Split right",
+}
+
 # Fixed actions: id -> (title, hint, kittymux argv). `act` runs exactly these argvs and nothing else.
+# Shortcut hints are read live from the real keymap (`action_keys`); the middle field stays empty so nothing can drift.
 ACTIONS = {
-    "activity": ("Activity", "ctrl+alt+g", ["modal", "activity"]),
-    "goto": ("Go to folder", "", ["modal", "goto"]),
-    "usage": ("Usage", "ctrl+alt+u", ["modal", "usage"]),
-    "themes": ("Themes", "", ["modal", "themes"]),
+    "float": ("Float this pane", "", ["float", "toggle"]),
+    "activity": ("Activity", "", ["modal", "activity"]),
     "settings": ("Settings", "", ["modal", "settings"]),
-    "keys": ("Keys", "ctrl+alt+slash", ["modal", "keys"]),
-    "join": ("Join this tab into another", "ctrl+alt+shift+j", ["join"]),
+    "goto": ("Go to folder", "", ["modal", "goto"]),
+    "usage": ("Usage", "", ["modal", "usage"]),
+    "themes": ("Themes", "", ["modal", "themes"]),
+    "keys": ("Keys", "", ["modal", "keys"]),
+    "join": ("Join this tab into another", "", ["join"]),
     "mute": ("Mute notifications for an hour", "", ["notify", "mute", "1h"]),
     "unmute": ("Unmute notifications", "", ["notify", "unmute"]),
     "save": ("Save this session", "", ["sessions", "save"]),
     "newsession": ("New session", "", ["sessions", "start"]),
-    "back": ("Back to the last pane", "ctrl+alt+shift+comma", ["focus", "back"]),
-    "forward": ("Forward again", "ctrl+alt+shift+period", ["focus", "forward"]),
-    "reopenpane": ("Reopen the last closed pane", "ctrl+alt+shift+backspace", ["focus", "reopen"]),
-    "float": ("Float this pane, or put it back", "ctrl+alt+shift+equal", ["float", "toggle"]),
+    "back": ("Back to the last pane", "", ["focus", "back"]),
+    "forward": ("Forward again", "", ["focus", "forward"]),
+    "reopenpane": ("Reopen the last closed pane", "", ["focus", "reopen"]),
     "newfloat": ("New floating pane", "", ["float", "new"]),
-    "minfloats": ("Hide or show floating panes", "ctrl+alt+shift+minus", ["float", "minimize"]),
+    "minfloats": ("Hide or show floating panes", "", ["float", "minimize"]),
     "quickterm": ("Quick terminal", "", ["quick"]),
     "headers": ("Pane headers: always, with several panes, or never", "", ["headers", "cycle"]),
     "trail": ("Cursor trail on or off", "", ["settings", "toggle", "trail"]),
@@ -66,7 +76,82 @@ ACTIONS = {
     "rex-persist": ("Persistent mode on or off (Rex)", "", ["rex", "mode", "toggle"]),
     "rex-autoreattach": ("Reattach on start on or off (Rex)", "", ["settings", "toggle", "rex-autoreattach"]),
 }
-ALWAYS = 6                        # the first actions are listed at once; the rest wait for a query
+ALWAYS = 5                        # New agent..., Split right, Float this pane, Activity, Settings
+
+ACTION_ICONS = {
+    "newagent": "plus", "splitright": "split", "float": "float", "activity": "bell", "settings": "gear",
+    "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "join": "split",
+    "mute": "bell", "unmute": "bell", "save": "folder", "newsession": "plus",
+    "back": "arrow-left", "forward": "arrow-right", "reopenpane": "arrow-left",
+    "newfloat": "float", "minfloats": "float", "quickterm": "float",
+    "headers": "gear", "trail": "gear", "forwards": "arrow-right",
+    "rex-workspace": "folder", "rex-new-tab": "plus", "rex-split": "split",
+    "rex-undo-close": "arrow-left", "rex-restore": "folder", "rex-detach": "float",
+    "rex-persist": "gear", "rex-autoreattach": "gear",
+}
+
+
+def _match_action_id(action: str) -> str:
+    """Which palette action a kitty `map` action string runs, or ""."""
+    tokens = action.split()
+    if not tokens:
+        return ""
+    if "mux-agent-new" in action:
+        return "newagent"
+    if tokens[0] == "launch" and "--location=vsplit" in tokens and "--cwd=current" in tokens and not any("mux" in t for t in tokens):
+        return "splitright"
+    if "float-kit.py" in action:
+        if "toggle" in tokens:
+            return "float"
+        if "minimize" in tokens:
+            return "minfloats"
+    if "modal-kit.py" in action:
+        for page in ("activity", "usage", "keys", "settings", "themes", "goto", "forwards"):
+            if page in tokens:
+                return page
+    if "join-kit.py" in action:
+        return "join"
+    if "focus-kit.py" in action:
+        for sub, aid in (("back", "back"), ("forward", "forward"), ("reopen", "reopenpane")):
+            if sub in tokens:
+                return aid
+    if "mux-save.sh" in action:
+        return "save"
+    if "mux-sessionizer" in action:
+        return "newsession"
+    if ("kittymux" in action or "kirx" in action) and "quick" in tokens:
+        return "quickterm"
+    return ""
+
+
+def action_keys(cfg_dir: str | None = None, *, fallback_tpl: str | None = None) -> dict[str, str]:
+    """Read real bound chords for palette actions from `kittymux-keys.conf` (and user kitty confs in `cfg_dir`),
+    falling back to `fallback_tpl` only when no generated conf exists. Unbound actions are absent."""
+    effective: dict[str, tuple[str, str]] = {}
+    if cfg_dir and os.path.isdir(cfg_dir):
+        for ck, (_name, act) in kittymux_keymap.user_map_sources(cfg_dir).items():
+            effective[ck] = (ck, act)
+        keys_path = os.path.join(cfg_dir, "kittymux-keys.conf")
+    else:
+        keys_path = ""
+    source = keys_path if (keys_path and os.path.isfile(keys_path)) else (fallback_tpl or "")
+    if source and os.path.isfile(source):
+        try:
+            with open(source, encoding="utf-8", errors="replace") as f:
+                raw_lines = f.read().splitlines()
+        except OSError:
+            raw_lines = []
+        lines = [ln for ln in raw_lines if not re.match(r"^\s*map\s+--mode\s", ln)]
+        mod = kittymux_keymap._kitty_mod(lines)
+        for key, _desc, act, cond in kittymux_keymap._parse(lines, mod):
+            if not cond:
+                effective[kittymux_keymap.chord_key(key)] = (key, act)
+    out: dict[str, str] = {}
+    for key, act in effective.values():
+        aid = _match_action_id(act)
+        if aid and aid not in out:
+            out[aid] = key
+    return out
 
 
 def page_of(action: dict) -> str:
@@ -108,11 +193,12 @@ def from_tabs(tabs) -> list:
         glyph = kittymux_agents.state_glyph(state) if state else "▸"
         n = t.get("panes") if isinstance(t.get("panes"), int) and not isinstance(t.get("panes"), bool) else 1
         cwd = _text(t.get("cwd"), 80)
-        it = _item("Tabs", t.get("title") or "tab", cwd.rsplit("/", 1)[-1] if cwd else "", (glyph or "▸", tone), t.get("agent") or "", f"{n} panes" if n > 1 else "",
+        project = _text(t.get("project") or (cwd.rstrip("/").rsplit("/", 1)[-1] if cwd else ""), 40)
+        it = _item("Tabs", t.get("title") or "tab", project, (glyph or "▸", tone), t.get("agent") or "", f"{n} panes" if n > 1 else "",
                    {"op": "focus-tab", "tab": t["id"]})
         raw_marks = t.get("marks")
         marks = tuple(str(m or "") for m in raw_marks) if isinstance(raw_marks, (list, tuple)) and raw_marks else ()
-        out.append(dict(it, shell=True, marks=marks))    # a tab without an agent shows a shell's tile, so titles line up
+        out.append(dict(it, shell=True, marks=marks, project=project, state=state))    # a tab without an agent shows a shell's tile, so titles line up
     return out
 
 
@@ -136,14 +222,15 @@ def from_rows(rows) -> list:
         elif kind == "closed":
             name = (re.split(r" {2,}", body) + [""])[1]             # "codex  Fix the tests   ~/code/api   closed 3h ago · 4 runs"
             ago = re.search(r"closed (.+? ago)", body)
-            out.append(_item("Reopen", name or kittymux_agents.product_label(agent), ago[1] if ago else "", ("↺", "muted"), agent, "", dict(a)))
+            it = _item("Reopen", name or kittymux_agents.product_label(agent), ago[1] if ago else "", ("↺", "muted"), agent, "", dict(a))
+            it["extra"] = True                           # wait for a query so default view stays Needs you / Tabs / Actions
+            out.append(it)
         elif kind == "new":
             where = {"vsplit": ", split right", "hsplit": ", split below"}.get(a.get("where"), "")
             used = re.search(r"(\d+)% used", body)
             it = _item("New agent", kittymux_agents.product_label(agent) + where, f"{used[1]}% used" if used and int(used[1]) >= 80 else "", ("+", "accent"), agent, "", dict(a))
             it["words"] = f"new {agent}"
-            # by default each of the first few agents once, in a tab; the others and the split variants appear when you type for them
-            it["extra"] = a.get("where") != "tab" or sum(1 for x in out if x["action"].get("op") == "spawn" and not x["extra"]) >= NEW_VISIBLE
+            it["extra"] = True                           # `+ New agent...` is in Actions; per-CLI rows appear when you type
             out.append(it)
     return out
 
@@ -239,26 +326,43 @@ def from_floats(floats) -> list:
     return out
 
 
-def actions() -> list:
+def actions(key_map: dict[str, str] | None = None) -> list:
+    keys = key_map if key_map is not None else {}
     out = []
-    for n, (key, (title, hint, _argv)) in enumerate(ACTIONS.items()):
-        if key == "newsession":                          # it sits with the sessions
-            continue
-        it = _item("Actions", title, "", ("▸", "muted"), "", hint, {"op": "run", "id": key})
-        it["extra"], it["sub"], it["words"] = n >= ALWAYS, bool(page_of(it["action"])), ALSO.get(key, "")
+    ordered = [(k, title, {"op": "kitty", "id": k}) for k, title in KITTY_ACTIONS.items()]
+    ordered += [(k, title, {"op": "run", "id": k}) for k, (title, _hint, _argv) in ACTIONS.items() if k != "newsession"]
+    for n, (key, title, act) in enumerate(ordered):
+        it = _item("Actions", title, "", ("▸", "muted"), "", keys.get(key, ""), act)
+        it["extra"] = n >= ALWAYS
+        it["sub"] = bool(page_of(act))
+        it["words"] = ALSO.get(key, "")
+        it["icon"] = ACTION_ICONS.get(key, "gear")
         out.append(it)
     return out
 
 
-def build(tabs, rows, sessions=None, rex_hosts=(), floats=None) -> list:
-    items = from_rows(rows) + from_tabs(tabs) + from_floats(floats) + (from_sessions(sessions) if sessions is not None else [])
-    items += from_rex(rex_hosts) + actions()
+def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[str, str] | None = None) -> list:
+    tab_items = from_tabs(tabs)
+    row_items = from_rows(rows)
+    project_by_title = {it["title"]: it.get("project", "") for it in tab_items if it.get("project")}
+    marks_by_title = {it["title"]: it.get("marks", ()) for it in tab_items if it.get("marks")}
+    asking = set()
+    for it in row_items:
+        if it["group"] == "Needs you":
+            asking.add(it["title"])
+            if not it.get("project") and it["title"] in project_by_title:
+                it["project"] = project_by_title[it["title"]]
+            if not it.get("marks") and it["title"] in marks_by_title:
+                it["marks"] = marks_by_title[it["title"]]
+    for it in tab_items:
+        if it["title"] in asking:
+            it["extra"] = True                       # it is already the first thing you see
+        elif it.get("state") in kittymux_agents.NEEDS_YOU:
+            it["group"] = "Needs you"                # a waiting/limited tab without an inbox event still sits under Needs you
+    items = row_items + tab_items + from_floats(floats) + (from_sessions(sessions) if sessions is not None else [])
+    items += from_rex(rex_hosts) + actions(key_map=key_map)
     if any(host.id == "local" for host in rex_hosts):
         items.append(dict(_item("Sessions", ""), extra=True, rex_create=True))
-    asking = {it["title"] for it in items if it["group"] == "Needs you"}
-    for it in items:
-        if it["group"] == "Tabs" and it["title"] in asking:
-            it["extra"] = True                       # it is already the first thing you see
     order = {g: i for i, g in enumerate(GROUPS)}
     return sorted(items, key=lambda it: order[it["group"]])             # sorted() is stable: each group keeps its own order
 
@@ -412,6 +516,8 @@ def validate_action(obj, known_agents=()) -> dict | None:
         bid = obj.get("block")
         if isinstance(bid, str) and 1 <= len(bid) <= 96 and all(c.isalnum() or c in ":_-" for c in bid):
             return {"op": op, "host": obj["host"], "session": obj["session"], "block": bid}
+    if op == "kitty" and isinstance(obj.get("id"), str) and obj["id"] in KITTY_ACTIONS:
+        return {"op": op, "id": obj["id"]}
     if op == "run" and isinstance(obj.get("id"), str) and obj["id"] in ACTIONS:
         return {"op": op, "id": obj["id"]}
     if op == "usage":
@@ -451,6 +557,31 @@ def middle(text: str, limit: int) -> str:
 
 
 _MODS = {"ctrl": "⌃", "alt": "⌥", "opt": "⌥", "shift": "⇧", "super": "⌘", "cmd": "⌘"}
+_MOD_LABELS = {"ctrl": "Ctrl", "alt": "Alt", "opt": "Alt", "shift": "Shift", "super": "Super", "cmd": "Super"}
+_KEY_LABELS = {"enter": "Enter", "return": "Enter", "space": "Space", "up": "↑", "down": "↓", "left": "←", "right": "→",
+               "tab": "Tab", "escape": "Esc", "backspace": "Backspace", "comma": ",", "period": ".", "slash": "/",
+               "minus": "-", "equal": "=", "semicolon": ";", "backslash": "\\", "bracketleft": "[", "bracketright": "]",
+               "grave_accent": "`", "page_up": "PgUp", "page_down": "PgDn", "home": "Home", "end": "End"}
+
+
+def chord_label(hint: str) -> str:
+    """`ctrl+alt+shift+g` -> `Ctrl Alt Shift G`; non-chords returned unchanged."""
+    raw = (hint or "").strip()
+    if not raw:
+        return ""
+    rest, mods = raw.lower(), []
+    while "+" in rest[1:] and rest.split("+", 1)[0] in _MOD_LABELS:
+        mod, rest = rest.split("+", 1)
+        mods.append(_MOD_LABELS[mod])
+    if not mods or not rest:
+        return hint
+    if rest in _KEY_LABELS:
+        key = _KEY_LABELS[rest]
+    elif re.fullmatch(r"f\d+|[a-z]", rest):
+        key = rest.upper()
+    else:
+        key = rest
+    return " ".join(mods + [key])
 
 
 def chord_glyphs(hint: str) -> str:
@@ -520,8 +651,9 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
     if it.get("toggle") is not None:
         right.append(U.S("on" if it["toggle"] else "off", kit.ink(p.text if it["toggle"] else p.faint, bg, 3.0), bg))
     elif it["right"] and not (query and it.get("section")):
-        right.append(U.S(chord_glyphs(it["right"]), kit.ink(p.faint, bg, 3.0), bg))
-    if it.get("sub"):
+        fmt = chord_label if it.get("icon") else chord_glyphs
+        right.append(U.S(fmt(it["right"]), kit.ink(p.muted if it.get("icon") else p.faint, bg, 3.0), bg))
+    if it.get("sub") and not it.get("icon"):
         right.append(U.S(" ›", kit.ink(p.faint, bg, 3.0), bg))
     return kit.spread(left, right + [U.S("  ", None, bg)], cols, bg)
 
