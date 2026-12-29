@@ -296,3 +296,12 @@ class ConnectionTests(unittest.TestCase):
         action = dict(op="rex-block", session_id=sid, window_id="", block_id=bid)
         self.assertEqual(P.validate_action(action), action)
         self.assertFalse(RC.kittymux_rex.valid_target(sid, "", bid))
+
+
+class RestoreGuardFolderTests(unittest.TestCase):
+    def test_first_restore_makes_the_state_folder(self):
+        with tempfile.TemporaryDirectory() as home:
+            state = Path(home) / "none/state"
+            with RC._restore_guard("unix:///x", str(state)):
+                self.assertEqual(state.stat().st_mode & 0o777, 0o700)
+

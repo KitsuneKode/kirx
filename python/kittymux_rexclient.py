@@ -816,6 +816,7 @@ def _restore_guard(server, state_dir):
     # The watcher runs in kitty, restore in the CLI. Reject events from the entire
     # restore interval, including those still queued when the CLI releases the lock.
     path = _bookmark_path(server, state_dir).with_suffix(".restore")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
