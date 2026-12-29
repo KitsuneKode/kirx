@@ -193,6 +193,16 @@ class BarsizeTests(unittest.TestCase):
             self.assertFalse(self.m._tap_before(self.tm, 10, 50, 2, 1))      # tab 1 does not
             self.assertFalse(self.m._tap_before(self.tm, 10, 150, 0, 1))     # a left press is never swallowed
 
+    def test_debug_log_is_size_capped(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {"KITTYMUX_DEBUG": "1", "KITTYMUX_STATE": d}):
+            for i in range(300):
+                self.m._debug(f"boom {i} " + "x" * 400)
+            log = os.path.join(d, "barsize-debug.log")
+            self.assertLess(os.path.getsize(log), 70 * 1024)
+            with open(log, encoding="utf-8") as f:
+                self.assertIn("boom 299", f.read())
+
 
 if __name__ == "__main__":
     unittest.main()

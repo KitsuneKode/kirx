@@ -1,10 +1,10 @@
-"""kittymux_meters — one model for every provider's usage (pure: no kitty imports, no I/O except `load_history`).
+"""kittymux_meters — one model for every provider's usage (pure: no kitty imports, no I/O).
 
 A collector returns rows (`label`, `pct`, `reset`, `text`, …, and numeric sidecars `rem_s`, `window_s`, `tok`, `cached`, `sess`, `turns`, `ago_s`,
 `state`). The panel does not draw rows, it draws METERS, of four kinds, so a new provider needs no UI code:
 
   quota    {kind, label, pct, rem_s, window_s, clock}      a gauge: used share, time to reset, the window it belongs to
-  counter  {kind, label, value, unit, series, chips}       a number (and a week of it)
+  counter  {kind, label, value, unit, series, chips}       a number
   state    {kind, label, text, tone}                       a chip; tone is calm | warm | hot | muted
   spend    {kind, label, amount, parts, text}              money, with the plan's share when the collector knows it
 
@@ -13,17 +13,12 @@ before the sidecars existed still draws. Anything it cannot make sense of become
 (cleaned), never a guess. Never raises, never returns a non-finite number."""
 from __future__ import annotations
 
-import json
 import math
-import os
 import re
-import time
-from datetime import datetime, timedelta
 
 import kittymux_place
 
 PERIODS = {"5h": 5 * 3600, "day": 86400, "wk": 7 * 86400, "week": 7 * 86400, "mo": 30 * 86400}
-HISTORY_KEYS = {"claude": "claude_fresh", "devin": "devin_tok"}      # provider -> the counter in agent-usage-history.json
 LABEL_MAX = 12
 _NOT_PLANS = {"not installed", "—", "no usage data", "collector error", "session totals · modified today"}
 _UNITS = {"k": 1e3, "m": 1e6, "g": 1e9, "": 1.0}
@@ -152,32 +147,7 @@ def _short(n: float) -> str:
     return f"{n / 1e9:.1f}G" if n >= 1e9 else f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}k" if n >= 1e3 else str(int(n))
 
 
-def week_series(history, key: str, today: datetime | None = None) -> list | None:
-    """Seven daily values, oldest first, from agent-usage-history.json (`{day: {key: n}}`); None when there is nothing to draw."""
-    if not isinstance(history, dict) or not key:
-        return None
-    today = today or datetime.fromtimestamp(time.time())
-    out = []
-    for back in range(6, -1, -1):
-        day = (today - timedelta(days=back)).strftime("%Y-%m-%d")
-        entry = history.get(day)
-        # Only exact daily counters (`_daily_version` 2, what mux-usage itself keeps): older entries are rolling weekly totals or rounded display
-        # text, and drawing them as one day's burn would be a lie.
-        value = num(entry.get(key)) if isinstance(entry, dict) and entry.get("_daily_version") == 2 else None
-        out.append(value if value is not None and value >= 0 else None)
-    return out if any(v for v in out) else None
-
-
-def load_history(state_dir: str) -> dict:
-    try:
-        with open(os.path.join(state_dir, "agent-usage-history.json")) as f:
-            d = json.load(f)
-        return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def meters(provider, history: dict | None = None, today: datetime | None = None) -> list[dict]:
+def meters(provider) -> list[dict]:
     """Every meter a provider has, quotas first, then counters, states, spend. Never raises."""
     if not isinstance(provider, dict):
         return []
@@ -188,13 +158,6 @@ def meters(provider, history: dict | None = None, today: datetime | None = None)
                 out += _row_to_meters(row)
             except Exception:
                 continue
-    name = str(provider.get("name") or "").lower()
-    series = week_series(history, HISTORY_KEYS.get(name, ""), today)
-    if series:
-        for m in out:
-            if m["kind"] == "counter" and m["unit"] == "tok":
-                m["series"] = series
-                break
     order = {"quota": 0, "counter": 1, "state": 2, "spend": 3}
     return sorted(out, key=lambda m: order.get(m["kind"], 9))      # sorted() is stable: the collector's order holds within a kind
 
