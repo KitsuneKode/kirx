@@ -40,6 +40,17 @@ DETACH_PRESS = b"\x1b[92;5:1u"
 _ANSWERS = re.compile(r"\x1b(?:\[(?:[IO]|\d+;\d+R|[?>=][\d;:]*[cRnu]|\??[\d;]*\$y|[\d;]+[nt])|[\]P_][^\x07\x1b]*(?:\x07|\x1b\\))")
 
 
+# The start of such an answer, when the rest has not been read yet.
+_ANSWER_START = re.compile(r"\x1b(?:\[[?>=]?[\d;:]*\$?|[\]P_][^\x07\x1b]*\x1b?)?")
+ANSWER_WAIT = 0.1              # seconds the rest may take; after that it was a key, such as Alt+[
+
+
+def answer_start(data):
+    """Input that holds only the terminal's answers and the start of one more: that start. Otherwise "". """
+    rest = _ANSWERS.sub("", data)
+    return rest if rest and data.endswith(rest) and _ANSWER_START.fullmatch(rest) else ""
+
+
 def from_a_person(data):
     """Is there a key, a paste or a click in this input, or only the terminal's own answers?"""
     return bool(_ANSWERS.sub("", data))
@@ -548,6 +559,9 @@ class Attachment:
         self.boundary = psp.Boundary()
         self.status_pending = False
         self.owned = True
+        self.held = ""             # input not sent yet: half an answer, or a key whose "take" failed
+        self.held_by = 0.0
+        self.take_failed = False
 
     def own(self, mode):
         """The terminal has the size its owner asked for. "request" waits in line, "take" gets it now."""
@@ -741,10 +755,24 @@ class Attachment:
         return None
 
     def write_input(self, payload):
-        data, detach = self.input.feed(payload, time.monotonic())
+        now = time.monotonic()
+        data, detach = self.input.feed(payload, now)
+        waited = bool(self.held)
+        data, self.held = self.held + data, ""
+        if data and not self.owned and not self.take_failed:
+            start = "" if detach else answer_start(data)
+            # With no new payload the start already had its wait, here or in TerminalInput (a lone Esc).
+            if start and (now < self.held_by if waited else payload):
+                self.held_by = self.held_by if waited else now + ANSWER_WAIT
+                data, self.held = data[:-len(start)], start
+            elif from_a_person(data):
+                # Another client, such as a phone, had it: whoever types gets their size. Nothing is written yet, so if
+                # this fails the key is kept, and goes out after recovery without asking again.
+                self.held, self.take_failed = data, True
+                self.own("take")
+                self.held = ""
+        self.take_failed = False
         if data:
-            if not self.owned and from_a_person(data):
-                self.own("take")  # another client, such as a phone, had it: whoever types gets their size
             self.terminal("write", data=data)
         if detach:
             raise Detach()

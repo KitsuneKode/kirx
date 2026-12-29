@@ -16,7 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 ### Your terminals on a phone
 
 - **`kirx phone`** pairs an iPhone or iPad running the Rex app with this computer, with a QR code and no Tailscale account. `kirx phone list` and `kirx phone remove ID` manage the paired ones. The phone sees tabs that run on the Rex server.
-- **A terminal used on the phone gets its size back.** Once another device had taken a Rex terminal, its kitty pane stayed at that device's size. Typing or clicking in the pane now takes it back; a pane nobody uses leaves the other device alone.
+- **A terminal used on the phone gets its size back.** Once another device had taken a Rex terminal, its kitty pane stayed at that device's size. Typing or clicking in the pane now takes it back; a pane nobody uses leaves the other device alone. A key is not lost when that request fails, and a terminal's own answer that arrives in pieces does not count as typing.
 
 ### One calm look
 

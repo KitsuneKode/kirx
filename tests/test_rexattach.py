@@ -6,7 +6,7 @@ import struct
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 import kittymux_rexattach as rex
@@ -153,6 +153,54 @@ class OwnerTests(unittest.TestCase):
         for key in ("a", "\r", "\x1b", "\x1b[A", "\x1b[97;5u", "\x1b[<0;10;10M", "\x1b[200~hi\x1b[201~", "\x1b[1;5C", "\x1b[15~"):
             with self.subTest(key=key):
                 self.assertTrue(rex.from_a_person(key))
+
+    def written(self, a):
+        return "".join(c.args[1]["args"]["data"] for c in a.control.call.call_args_list if c.args[0].endswith("terminal.write"))
+
+    def test_an_answer_that_arrives_in_pieces_is_not_typing(self):
+        for answer in (b"\x1b[12;40R", b"\x1b[?2026;2$y", b"\x1b]11;rgb:0d0d/1111/1717\x1b\\", b"\x1bP1+r544e=78\x1b\\", b"\x1b[I\x1b[?62;c"):
+            for cut in range(1, len(answer)):
+                with self.subTest(answer=answer, cut=cut):
+                    a = self.attachment("phone")
+                    a.write_input(answer[:cut])
+                    a.write_input(answer[cut:])
+                    self.assertNotIn(("session.own_block", "take"), self.methods(a))
+                    self.assertEqual(self.written(a), answer.decode())
+
+    def test_a_key_that_starts_like_an_answer_is_only_held_for_a_moment(self):
+        for key in (b"\x1b[", b"\x1b]", b"\x1b[12;"):
+            with self.subTest(key=key):
+                a, clock = self.attachment("phone"), [10.0]
+                with patch.object(rex.time, "monotonic", lambda: clock[0]):
+                    a.write_input(key)
+                    self.assertEqual(self.methods(a), [])
+                    clock[0] += 1
+                    a.write_input(b"")
+                self.assertEqual(self.methods(a)[0], ("session.own_block", "take"))
+                self.assertEqual(self.written(a), key.decode())
+
+    def test_a_key_is_kept_when_taking_the_terminal_fails(self):
+        a = self.attachment("phone")
+        answer = a.control.call.side_effect
+        a.control.call.side_effect = TimeoutError("no reply")
+        with self.assertRaises(TimeoutError):
+            a.write_input(b"l")
+        a.control.call.reset_mock()
+        a.control.call.side_effect = answer
+        a.write_input(b"")                      # what the loop does after it has recovered
+        self.assertEqual(self.written(a), "l")
+        a.write_input(b"s")
+        self.assertEqual(self.written(a), "ls")
+        self.assertIn(("session.own_block", "take"), self.methods(a))
+
+    def test_a_key_whose_write_may_have_arrived_is_never_sent_twice(self):
+        a = self.attachment("me")
+        a.control.call.side_effect = TimeoutError("no reply")
+        with self.assertRaises(TimeoutError):
+            a.write_input(b"l")
+        a.control.call.reset_mock(side_effect=True)
+        a.write_input(b"")
+        self.assertEqual(self.written(a), "")
 
 
 class PhoneCommandTests(unittest.TestCase):
