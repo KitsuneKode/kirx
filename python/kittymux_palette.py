@@ -17,6 +17,7 @@ import unicodedata
 from typing import NamedTuple
 
 import kittymux_agents
+import kittymux_logos
 import kittymux_place
 import kittymux_rex as R
 import kittymux_theme as T
@@ -109,7 +110,9 @@ def from_tabs(tabs) -> list:
         cwd = _text(t.get("cwd"), 80)
         it = _item("Tabs", t.get("title") or "tab", cwd.rsplit("/", 1)[-1] if cwd else "", (glyph or "▸", tone), t.get("agent") or "", f"{n} panes" if n > 1 else "",
                    {"op": "focus-tab", "tab": t["id"]})
-        out.append(dict(it, shell=True))                 # a tab without an agent shows a shell's mark, so titles line up
+        raw_marks = t.get("marks")
+        marks = tuple(str(m or "") for m in raw_marks) if isinstance(raw_marks, (list, tuple)) and raw_marks else ()
+        out.append(dict(it, shell=True, marks=marks))    # a tab without an agent shows a shell's tile, so titles line up
     return out
 
 
@@ -275,17 +278,27 @@ def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: fl
                 continue
             hist = [i for i in tab.get("active_window_history") or [] if any(w.get("id") == i for w in wins)]
             aw = next((w for w in wins if w.get("id") == (hist[0] if hist else wins[0].get("id"))), wins[0])
+            def _win_mark(w):
+                a, t = kittymux_agents.identify(w)
+                if a:
+                    return kittymux_logos.key_for_agent(a)
+                if t:
+                    return kittymux_logos.key_for_tool(t)
+                return kittymux_logos.logo_for_cmdlines([p.get("cmdline") or [] for p in w.get("foreground_processes") or []])
+
             try:
                 name, _tool = kittymux_agents.identify(aw)
                 state, _why = kittymux_agents.tab_verdict(panes or {}, [w.get("id") for w in wins], aw.get("id"), name is not None, now, stale_after)
+                marks = [_win_mark(aw)] + [_win_mark(w) for w in wins if w is not aw]
             except Exception:
-                name, state = "", ""
+                name, state, marks = "", "", [""]
             raw = str(tab.get("title") or "")
             hidden = {str(w.get("title") or "") for w in tab.get("windows") or [] if isinstance(w, dict) and w not in wins}
             if not raw or raw in hidden:          # kitty names a tab after its active window: with the palette up, that is the palette
                 raw = str(aw.get("title") or raw)
             title = kittymux_place.clean(kittymux_agents.strip_title_prefix(raw))
             out.append({"os": os_window.get("id"), "id": tab["id"], "title": title or "tab", "cwd": str(aw.get("cwd") or ""), "panes": len(wins), "state": state, "agent": name or "",
+                        "marks": marks,
                         "current": bool(tab.get("is_focused") or any(isinstance(w, dict) and w.get("id") == own_window for w in tab.get("windows") or []))})
     return out
 

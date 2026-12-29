@@ -7,8 +7,8 @@ from typing import NamedTuple
 
 import cairo
 
-import kittymux_agents
 import kittymux_barpx as B
+import kittymux_logos as L
 import kittymux_paint as dp
 import kittymux_palette as P
 import kittymux_theme as th
@@ -71,12 +71,21 @@ def _toggle(pt, right, cy, on, p, base) -> None:
 def _item(pt, it, y, width, p, base, query, picked) -> None:
     cy, left, right = y + ROW_H / 2, B.PAD + B.STEP, width - B.PAD - B.STEP
     if picked:
-        B._surface(pt, B.INSET, y, width - 2 * B.INSET, ROW_H)
+        B._surface(pt, B.INSET, y, width - 2 * B.INSET, ROW_H, base)
+    row_bg = B.surface_bg(base, pt.dark) if picked else base
     glyph, tone = it["mark"]
-    agent = kittymux_agents.brand_of(it["agent"]) if it["agent"] else ""
-    if agent or it.get("shell"):
-        B._mark(pt, left, cy, agent, p.text if picked or it["group"] == "Needs you" else p.muted)
-        left += B.MARK + B.STEP
+    marks = it.get("marks") or ()
+    if marks:
+        tiles = tuple(marks)
+    elif it.get("agent"):
+        tiles = (L.key_for_agent(it["agent"]),)
+    elif it.get("shell"):
+        tiles = ("",)
+    else:
+        tiles = ()
+    if tiles:
+        stack_w, _ = pt.tile_stack(left, cy - B.TILE / 2, tiles, row_bg, limit=B.stack_cap(width))
+        left += stack_w + B.TILE_GAP
     if it.get("toggle") is not None:
         _toggle(pt, right, cy, it["toggle"], p, base)
         right -= 28 + B.STEP
