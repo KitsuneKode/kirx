@@ -116,5 +116,80 @@ class TerminalTests(unittest.TestCase):
         self.assertEqual(keys.feed(b"", 2), ("\x1c", False))
 
 
+class OwnerTests(unittest.TestCase):
+    """A phone that opens the same terminal takes its size. Typing here gets it back; kitty's own answers do not."""
+
+    def attachment(self, owner):
+        a = rex.Attachment(None, 0, 1)
+        a.target = {"session_id": "s", "block_id": "b"}
+        a.control = Mock(client_id="me")
+        a.control.call.side_effect = lambda method, payload: {"blocks": [{"block_id": "b", "owner": "me"}]}
+        a.status_event({"type": "event", "payload": {"type": "session_event", "payload": {"session_id": "s", "event": {
+            "type": "block_owner_changed", "payload": {"block_id": "b", "owner": owner}}}}})
+        return a
+
+    def methods(self, a):
+        return [(c.args[0], c.args[1].get("mode")) for c in a.control.call.call_args_list]
+
+    def test_typing_takes_the_terminal_back_once_and_before_the_key(self):
+        a = self.attachment("phone")
+        a.write_input(b"l")
+        a.write_input(b"s")
+        write = ("com.superlogical.terminal.write", None)
+        self.assertEqual(self.methods(a), [("session.own_block", "take"), write, write])
+
+    def test_nothing_is_taken_while_we_own_it_or_nobody_does(self):
+        for owner in ("me", None):
+            a = self.attachment(owner)
+            a.write_input(b"l")
+            self.assertEqual(self.methods(a), [("com.superlogical.terminal.write", None)])
+
+    def test_a_terminals_own_answers_are_not_typing(self):
+        for answer in ("\x1b[I", "\x1b[O", "\x1b[12;40R", "\x1b[?62;c", "\x1b[>1;4000;50c", "\x1b[?2026;2$y", "\x1b[0n",
+                       "\x1b[?1u", "\x1b]11;rgb:0d0d/1111/1717\x1b\\", "\x1bP1+r544e=78\x1b\\", "\x1b[8;40;160t"):
+            with self.subTest(answer=answer):
+                self.assertFalse(rex.from_a_person(answer))
+                self.assertTrue(rex.from_a_person(answer + "x"))
+        for key in ("a", "\r", "\x1b", "\x1b[A", "\x1b[97;5u", "\x1b[<0;10;10M", "\x1b[200~hi\x1b[201~", "\x1b[1;5C", "\x1b[15~"):
+            with self.subTest(key=key):
+                self.assertTrue(rex.from_a_person(key))
+
+
+class PhoneCommandTests(unittest.TestCase):
+    """`kirx phone` with a stand-in for rex: nothing is paired and nothing reaches the network."""
+
+    def run_phone(self, *args, rex_help="Show a QR code"):
+        import os
+        import subprocess
+        import tempfile
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as d:
+            if rex_help is not None:
+                fake = Path(d, "rex")
+                fake.write_text(f'#!/bin/sh\n[ "$2" = --help ] && {{ echo "{rex_help}"; exit 0; }}\necho "RAN $*"\n')
+                fake.chmod(0o755)
+            env = {**os.environ, "PATH": d, "HOME": d, "KITTYMUX_STATE": d + "/state", "XDG_RUNTIME_DIR": d, "KITTYMUX_SOCKET_DIRS": d}
+            return subprocess.run([sys.executable, str(root / "bin/kittymux"), "phone", *args], env=env, text=True,
+                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
+
+    def test_list_and_remove_are_passed_on(self):
+        self.assertIn("RAN pair list", self.run_phone("list").stdout)
+        self.assertIn("RAN pair remove abc", self.run_phone("remove", "abc").stdout)
+
+    def test_anything_else_is_refused(self):
+        for args in (("confirm", "1"), ("remove",), ("remove", "--json"), ("rex://pair",)):
+            with self.subTest(args=args):
+                got = self.run_phone(*args)
+                self.assertEqual((got.returncode, "RAN" in got.stdout), (2, False))
+
+    def test_pairing_needs_a_terminal_to_compare_the_code_in(self):
+        got = self.run_phone()
+        self.assertEqual((got.returncode, "RAN" in got.stdout), (1, False))
+
+    def test_a_missing_or_old_rex_says_what_to_do(self):
+        self.assertIn("needs Rex", self.run_phone("list", rex_help=None).stderr)
+        self.assertIn("Update Rex", self.run_phone("list", rex_help="unknown command").stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

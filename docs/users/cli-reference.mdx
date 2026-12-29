@@ -122,6 +122,22 @@ By default the client uses `REX_SERVER` or the local Rex socket at `$XDG_RUNTIME
 
 Press Ctrl+backslash twice to detach. Closing the Kitty pane also leaves the block running on the Rex server. After a connection drop, the client tries to resume the same stream while Rex retains it, then opens a fresh stream if needed. If the terminal program exits, press any key to close the attachment.
 
+## `kirx phone`
+
+Use your Rex-backed tabs from the Rex app on an iPhone or iPad. The app needs iOS 26.
+
+```sh
+kirx phone               # show a QR code to pair a phone
+kirx phone list          # list the paired devices
+kirx phone remove ID     # unpair one
+```
+
+Scan the code with the Camera app. Both screens then show the same six digits. Accept the phone only if they match, because a paired phone can type in these terminals. The code works for five minutes and needs no Tailscale account. The computer has to be awake and online.
+
+The phone sees tabs that run on the Rex server, not ordinary kitty tabs. Open one with `kirx rex workspace --new`, or make every new tab one with `kirx rex mode on`.
+
+A terminal has the size of the device that used it last. After you use one on the phone, type in its kitty pane to give it the pane's size again.
+
 ## `kirx pick`
 
 One searchable list: what needs you, every running agent, conversations you closed and a new agent.

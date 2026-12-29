@@ -6,6 +6,7 @@ import codecs
 import hashlib
 import json
 import os
+import re
 import select
 import signal
 import socket
@@ -33,6 +34,15 @@ PASTE_END = b"\x1b[201~"
 DETACH = b"\x1c"
 DETACH_CSI = b"\x1b[92;5u"
 DETACH_PRESS = b"\x1b[92;5:1u"
+
+
+# What a terminal sends by itself: answers to a program's questions, and focus coming or going. Nobody typed these.
+_ANSWERS = re.compile(r"\x1b(?:\[(?:[IO]|\d+;\d+R|[?>=][\d;:]*[cRnu]|\??[\d;]*\$y|[\d;]+[nt])|[\]P_][^\x07\x1b]*(?:\x07|\x1b\\))")
+
+
+def from_a_person(data):
+    """Is there a key, a paste or a click in this input, or only the terminal's own answers?"""
+    return bool(_ANSWERS.sub("", data))
 
 
 class ProtocolError(Exception):
@@ -392,7 +402,8 @@ class RexControl:
             if (welcome.get("type") != "welcome" or welcome.get("protocol") != CONTROL
                     or welcome.get("api_revision") != 30):
                 raise ProtocolError("Rex control API revision 30 is required")
-            self.token = (welcome.get("client") or {}).get("reconnect_token")
+            client = welcome.get("client") or {}
+            self.token, self.client_id = client.get("reconnect_token"), client.get("id")
         except BaseException:
             self.ws.close()
             raise
@@ -536,6 +547,16 @@ class Attachment:
         self.status = psp.Records()
         self.boundary = psp.Boundary()
         self.status_pending = False
+        self.owned = True
+
+    def own(self, mode):
+        """The terminal has the size its owner asked for. "request" waits in line, "take" gets it now."""
+        block = self.target["block_id"]
+        result = self.control.call("session.own_block", {"session_id": self.target["session_id"],
+                                                         "block_ids": [block], "mode": mode})
+        for item in result.get("blocks") or []:
+            if isinstance(item, dict) and item.get("block_id") == block:
+                self.owned = item.get("owner") in (None, self.control.client_id)
 
     def _record_status(self, record):
         if not isinstance(record, dict) or record.get("state") not in psp.STATES or not isinstance(record.get("id", ""), str):
@@ -562,9 +583,15 @@ class Attachment:
         if not isinstance(data, dict) or data.get("session_id") != self.target["session_id"]:
             return
         inner = data.get("event")
-        if not isinstance(inner, dict) or inner.get("type") != "block_event":
+        if not isinstance(inner, dict):
             return
         block = inner.get("payload")
+        if (inner.get("type") == "block_owner_changed" and isinstance(block, dict)
+                and block.get("block_id") == self.target["block_id"]):
+            self.owned = block.get("owner") in (None, self.control.client_id)
+            return
+        if inner.get("type") != "block_event":
+            return
         if not isinstance(block, dict) or block.get("creator_name") != TERMINAL_CREATOR or block.get("block_id") != self.target["block_id"]:
             return
         payload = block.get("payload")
@@ -589,8 +616,8 @@ class Attachment:
                 self.target = {"session_id": sid, "block_id": bid}
             else:
                 self.control.call("session.attach", {"session_id": self.target["session_id"]})
-            self.control.call("session.own_block", {"session_id": self.target["session_id"],
-                                                   "block_ids": [self.target["block_id"]], "mode": "request"})
+            self.control.on_event = self.status_event
+            self.own("request")
             self.size = None
             self.resize()
             self.status = psp.Records()
@@ -601,7 +628,6 @@ class Attachment:
             if isinstance(records, list):
                 for record in records:
                     self._record_status(record)
-            self.control.on_event = self.status_event
             self.publish_status()
         except BaseException:
             self.drop_control()
@@ -717,6 +743,8 @@ class Attachment:
     def write_input(self, payload):
         data, detach = self.input.feed(payload, time.monotonic())
         if data:
+            if not self.owned and from_a_person(data):
+                self.own("take")  # another client, such as a phone, had it: whoever types gets their size
             self.terminal("write", data=data)
         if detach:
             raise Detach()

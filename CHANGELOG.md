@@ -4,6 +4,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+### Your terminals on a phone
+
+- **`kirx phone`** pairs an iPhone or iPad running the Rex app with this computer, with a QR code and no Tailscale account. `kirx phone list` and `kirx phone remove ID` manage the paired ones. The phone sees tabs that run on the Rex server.
+- **A terminal used on the phone gets its size back.** Once another device had taken a Rex terminal, its kitty pane stayed at that device's size. Typing or clicking in the pane now takes it back; a pane nobody uses leaves the other device alone.
+
 ### One calm look
 
 - **The sidebar, redrawn.** One line per tab: the program's mark, the title and at most one state mark (a dot in the accent: needs you; three small dots: working; a plain dot: finished; a red cross: failed). A second line appears only when an agent asks something or failed. The outlines, chips, pills, count badges, the footer and the animated working mark are gone. `ctrl+alt+shift+b` (or the button in the header) lists the same tabs by what needs you first.
