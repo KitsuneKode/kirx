@@ -144,3 +144,40 @@ class RestoreTests(unittest.TestCase):
             result = RC.restore_workspaces("sock", "cli", self.server, state_dir=self.state.name)
         launch.assert_not_called()
         self.assertIn("palette", result["skipped"])
+
+
+class RunningTests(unittest.TestCase):
+    def test_hidden_only_on_this_server_waiting_first_no_arguments(self):
+        view = json.loads((ROOT / "tests/fixtures/rex-session-view.json").read_text())
+        sid, win = view["session_id"], view["windows"][0]
+        blocks = win["layers"][0]["blocks"]
+        a, b = [item["block_id"] for item in blocks]
+        visible = "block:0a1b2c3d-0000-4000-8000-000000000006"
+        blocks.append(dict(blocks[0], block_id=visible))
+        for block in blocks:
+            block["window_id"] = win["window_id"]
+        ls = [{"tabs": [{"windows": [{"id": 1, "user_vars": {RC.VAR_BLOCK: visible, RC.VAR_SESSION: sid,
+                                                              RC.VAR_SERVER: "unix:///demo/socket"}},
+                                       {"id": 2, "user_vars": {RC.VAR_BLOCK: a, RC.VAR_SESSION: sid,
+                                                              RC.VAR_SERVER: "/other"}}]}]}]
+        ctrl = Mock()
+        def call(method, args):
+            if method == "session.list":
+                return {"sessions": [{"session_id": sid, "label": "calm-otter"}]}
+            if method == "session.attach":
+                return {"view": view}
+            if method == "session.list_blocks":
+                return {"blocks": blocks}
+            self.assertNotEqual(args["block_id"], visible)
+            if method.endswith(".program_status"):
+                return {"records": [{"state": "blocked"}] if args["block_id"] == b else []}
+            return {"foreground": {"name": "python", "cwd": "/demo/project", "argv0": "private argument"}}
+        ctrl.call.side_effect = call
+        with patch.object(RC.RA, "RexControl", return_value=ctrl):
+            rows = RC.running("/demo/socket", ls)
+        self.assertEqual([row["block_id"] for row in rows], [b, a])
+        self.assertEqual(rows[0]["state"], "waiting")
+        self.assertNotIn("private argument", json.dumps(rows))
+        item = P.running_items(rows)[0]
+        self.assertEqual(P.validate_action(item["action"])["block_id"], b)
+        self.assertIsNone(P.validate_action(dict(item["action"], block_id="--help")))

@@ -167,7 +167,18 @@ def read_forwards() -> tuple:
         return [], str(err)
 
 
-READ = {"themes": read_themes, "keys": read_keys, "goto": read_goto, "forwards": read_forwards}
+def read_running() -> list:
+    import kittymux_rexclient as RC
+    try:
+        data = _json(_rc("ls"), list)
+        if data:
+            return P.running_items(RC.running(RC.running_server(data, str(_origin())), data))
+    except (OSError, ValueError, KeyError, RC.RA.ProtocolError):
+        pass
+    return [P._item("Still running", "Could not read the server. Check kirx rex status.")]
+
+
+READ = {"running": read_running, "themes": read_themes, "keys": read_keys, "goto": read_goto, "forwards": read_forwards}
 
 
 def read_tab(ident: str) -> dict:

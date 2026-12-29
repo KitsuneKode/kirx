@@ -701,6 +701,77 @@ def current_pane_rex_context(ls_data: list[dict], kitty_window_id: int) -> dict[
     return {"session_id": "", "window_id": "", "block_id": "", "server": ""}
 
 
+def running_server(ls_data: list, pane: str) -> str:
+    ctx = current_pane_rex_context(ls_data, int(pane)) if pane.isdecimal() else {}
+    return ctx.get("server") or os.environ.get("KITTYMUX_REX_ENDPOINT") or RA.default_socket()
+
+
+def _process_age(ctrl, child: dict, foreground: dict) -> int | None:
+    """Rex 30 has no start time. Read Linux ticks only for a verified local child."""
+    try:
+        pid, fg = child.get("pid"), foreground.get("pid")
+        if type(pid) is not int or type(fg) is not int or min(pid, fg) <= 0:
+            return None
+        sock = ctrl.ws.sock
+        if sock.family != socket.AF_UNIX or not hasattr(socket, "SO_PEERCRED"):
+            return None
+        peer, _, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        root = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        task = Path(f"/proc/{fg}/stat").read_text().rsplit(")", 1)[1].split()
+        if int(root[1]) == peer and task[3] == root[3]:
+            return max(0, int(time.clock_gettime(time.CLOCK_BOOTTIME) - int(task[19]) / os.sysconf("SC_CLK_TCK")))
+    except (OSError, ValueError, IndexError, AttributeError):
+        pass
+    return None
+
+
+def running(server: str, ls_data: list) -> list[dict]:
+    """Terminal blocks without a view in this kitty, including minimized panes."""
+    import kittymux_journal as journal
+    import kittymux_place
+
+    def label(value, fallback="unknown"):
+        text = kittymux_place.clean(value) if isinstance(value, str) else ""
+        return journal.redact_argv([text or fallback])[0][:120]
+
+    rows = []
+    ctrl = RA.RexControl(RA.Endpoint.parse(server))
+    try:
+        for session in ctrl.call("session.list", {}).get("sessions") or []:
+            sid = session["session_id"]
+            visible = _local_kitty_rex_map(ls_data, server, sid)
+            ctrl.call("session.attach", {"session_id": sid})
+            for block in ctrl.call("session.list_blocks", {"session_id": sid}).get("blocks") or []:
+                bid = block["block_id"]
+                if block.get("creator_name") != RA.TERMINAL_CREATOR or bid in visible:
+                    continue
+                args = {"session_id": sid, "block_id": bid, "args": {}}
+                try:
+                    proc = ctrl.call(f"{RA.TERMINAL_CREATOR}.process", args)
+                except RA.ProtocolError:
+                    proc = {}
+                if proc.get("last_exit") and not proc.get("child"):
+                    continue
+                child = proc.get("child") or {}
+                fg = proc.get("foreground") or {}
+                try:
+                    records = ctrl.call(f"{RA.TERMINAL_CREATOR}.program_status", args).get("records")
+                except RA.ProtocolError:
+                    records = None
+                states = {r.get("state") for r in records or [] if isinstance(r, dict)}
+                state = next((s for s in ("blocked", "error", "working", "done", "idle") if s in states),
+                             "running" if fg and records is not None else "unknown")
+                age = _process_age(ctrl, child, fg)
+                rows.append(dict(session_id=sid, window_id=block.get("window_id") or "", block_id=bid,
+                                 name=label(session.get("label"), "Rex"), folder=label(fg.get("cwd") or child.get("cwd")),
+                                 program=label(fg.get("name") or child.get("name")), elapsed_seconds=age,
+                                 age=journal.human_span(age) if age is not None else "unknown",
+                                 state="waiting" if state == "blocked" else state))
+    finally:
+        ctrl.ws.close(graceful=True)
+    return sorted(rows, key=lambda r: (r["state"] not in ("waiting", "error"), r["name"].casefold()))
+
+
 def _kitty_rc(sock: str, *args: str, timeout: float = 6.0) -> tuple[int, str]:
     _TLS.last_rc_timed_out = False
     try:

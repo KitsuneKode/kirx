@@ -27,6 +27,8 @@
   kirx changes     what the agent in a window changed since its run started: `7 files +142 −30` + the biggest files (never writes into your repo):
                          changes [--window ID] [--files] [--diff] [--json] [--all]     (also shown on a finished tab and in `pick`)
   kirx rex         optional persistence: attach to a running Rex terminal, manage port forwards, or drop/upload local files into a remote terminal:
+                         rex workspace [SESSION] [--new] | rex mode [on|off] | rex restore [--all] | rex running [--json]
+                         rex new-tab | rex split | rex run -- CMD | rex detach | rex close | rex undo-close
                          rex attach SESSION_OR_BLOCK [-S SERVER] | rex open SESSION_OR_BLOCK [--split|--tab] [-S SERVER]
                          rex forward [ls [--json] | new SPEC [--session NAME]] [-S SERVER] | rex drop TARGET FILE… [-S SERVER]
   kirx phone       use your Rex-backed tabs from the Rex app on an iPhone or iPad: phone (shows a QR code) | phone list | phone remove ID
@@ -3150,6 +3152,25 @@ def act_cmd(argv: list[str]) -> int:
     op = a["op"]
     if op in ("rex-session", "rex-create"):
         return _rex_act(a)
+    if op == "rex-block":
+        sock = _own_kitty_socket()
+        data = _ls(sock, fresh=True) if sock else None
+        if not data:
+            return _no_socket("rex running")
+        pane = os.environ.get("KITTY_WINDOW_ID", "")
+        server = kittymux_rexclient.running_server(data, pane)
+        sid, wid, bid = a["session_id"], a["window_id"], a["block_id"]
+        existing = kittymux_rexclient._local_kitty_rex_map(data, server, sid).get(bid)
+        if existing:
+            return kittymux_rexclient._kitty_rc(sock, "focus-window", "--match", f"id:{existing}")[0]
+        import kittymux_rexattach as RA
+        try:
+            if kittymux_rexclient.resolve_target_ids(RA.Endpoint.parse(server), bid) == (sid, wid, bid):
+                if kittymux_rexclient.launch_attached_pane(sock, os.path.realpath(__file__), server, sid, wid, bid):
+                    return 0
+        except (OSError, ValueError, RA.ProtocolError):
+            pass
+        return kittymux_rexclient.launch_failed(sock, pane)
     if op == "rex-workspace":
         return rex_cmd(["workspace", a["id"]])
     if op == "jump":
@@ -4040,6 +4061,32 @@ def rex_cmd(argv: list[str]) -> int:
     import kittymux_rexattach
 
     sub = argv[0] if argv else ""
+    if sub == "running":
+        args = argv[1:]
+        want_json = "--json" in args
+        if want_json:
+            args.remove("--json")
+        if args and (len(args) != 2 or args[0] != "-S"):
+            print("usage: kirx rex running [--json] [-S SERVER]", file=sys.stderr)
+            return 2
+        sock = _own_kitty_socket()
+        data = _ls(sock, fresh=True) if sock else None
+        if not data:
+            return _no_socket("rex running")
+        server = args[1] if args else kittymux_rexclient.running_server(data, os.environ.get("KITTY_WINDOW_ID", ""))
+        try:
+            rows = kittymux_rexclient.running(server, data)
+        except (OSError, ValueError, KeyError, kittymux_rexattach.ProtocolError):
+            print("Could not read the Rex server. Check kirx rex status.", file=sys.stderr)
+            return 1
+        if want_json:
+            print(json.dumps(rows))
+        elif not rows:
+            print("No Rex panes are waiting to be opened here.")
+        else:
+            for row in rows:
+                print("{name}  {folder}  {program}  {state}  {age}".format(**row))
+        return 0
     if sub == "status":
         want_json = "--json" in argv[1:]
         server = None

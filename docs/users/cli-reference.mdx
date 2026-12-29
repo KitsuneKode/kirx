@@ -379,6 +379,7 @@ Use kirX as a Linux GUI client for a local `rex-server` (personal server persist
 kirx rex status [--json]                                  # inspect local rex binary, socket, service, and sessions
 kirx rex setup [--start] [--install-service] [--linger] [--skills]
 kirx rex mode [on|off|toggle|status]                      # toggle persistent mode (new tabs and spawned agents use Rex, splits follow the pane)
+kirx rex running [--json] [-S SERVER]                     # list Rex terminals without a view in this kitty
 kirx rex restore [--all] [-S SERVER] [--json]             # restore the last workspace and focus the last pane, or restore all
 kirx rex workspace [SESSION] [--new] [--label NAME]       # open or reattach a full Rex session's tabs and splits
 kirx rex run [--tab|--vsplit|--hsplit] [--label NAME] [--cwd DIR] [--session ID] [-S SERVER] -- CMD [ARGS...]  # run a command or agent inside a persistent Rex block
@@ -395,6 +396,8 @@ kirx rex attach TARGET                                    # attach the current t
 kirx rex forward [ls [--json] | new SPEC]                 # list, close, or start Rex port forwards
 kirx rex drop TARGET FILE [FILE…]                         # upload local files into a Rex terminal
 ```
+
+Search **Still running** in the palette. Press Enter to open the selected pane. Like `kirx rex running`, the list excludes every pane shown in this kitty, even in another tab. Another device may still have a view. Rows show the session, folder, foreground program, state and program age, with requests and errors first. Age is unknown when a local start time cannot be verified. JSON uses seconds or `null` in `elapsed_seconds`.
 
 Restore remembers only session, window and pane IDs in a private file for each server. Use the same `-S SERVER` for a custom endpoint. Without a bookmark, restore opens a sole session or directs you to the palette. A missing saved pane never selects a different session.
 

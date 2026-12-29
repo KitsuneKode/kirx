@@ -56,6 +56,7 @@ ACTIONS = {
     "headers": ("Pane headers: always, with several panes, or never", "", ["headers", "cycle"]),
     "trail": ("Cursor trail on or off", "", ["settings", "toggle", "trail"]),
     "forwards": ("Port forwards (Rex)", "", ["modal", "forwards"]),
+    "rex-running": ("Still running", "Rex", ["modal", "running"]),
     "rex-workspace": ("Open a persistent workspace (Rex)", "", ["rex", "workspace"]),
     "rex-new-tab": ("New persistent tab (Rex)", "", ["rex", "new-tab"]),
     "rex-split": ("New persistent pane (Rex)", "", ["rex", "split"]),
@@ -183,6 +184,14 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
             item["section"] = section
             out.append(item)
     return out
+
+
+def running_items(rows: list) -> list:
+    return [_item("Rex", f"{row['name']} · {row['program']}", row["folder"],
+                  right=f"{row['state']} · {row['age']}",
+                  action={"op": "rex-block", "session_id": row["session_id"],
+                          "window_id": row["window_id"], "block_id": row["block_id"]})
+            for row in rows]
 
 
 def rex_details(title: str, view: dict | None, message: str = "") -> list:
@@ -367,6 +376,8 @@ def validate_action(obj, known_agents=()) -> dict | None:
     num = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40          # noqa: E731
     if op == "rex-session" and R.valid_session_id(obj.get("id")) and R.valid_host_id(obj.get("host")):
         return {"op": op, "id": obj["id"], "host": obj["host"]}
+    if op == "rex-block" and R.valid_target(obj.get("session_id"), obj.get("window_id"), obj.get("block_id")):
+        return {k: obj[k] for k in ("op", "session_id", "window_id", "block_id")}
     if op == "rex-workspace" and R.valid_session_id(obj.get("id")):
         return {"op": op, "id": obj["id"]}
     if op == "rex-create" and isinstance(obj.get("name"), str) and _SESSION.fullmatch(obj["name"]):

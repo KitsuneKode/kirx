@@ -6,6 +6,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ### Rex sessions
 
+- Search **Still running** in the palette and press Enter to reopen a Rex pane. `kirx rex running --json` gives scripts the same list.
 - Restore returns to the last Rex session, window and pane. If that pane is gone, choose from the palette.
 - Split keys follow the pane, including leader splits. A failed Rex launch no longer starts a second copy locally.
 - New Rex tabs and splits ask the server for the current folder after attaching, including when the shell sends no folder reports.
