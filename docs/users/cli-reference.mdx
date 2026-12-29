@@ -229,15 +229,18 @@ With `kirx settings`, a setting that changes what leaves your machine, what move
 
 ## `kirx skill`
 
-Installs or prints a small agent skill (`SKILL.md`) for Claude Code, Codex, and OpenCode so coding agents know how to inspect live tabs, open companion panes without stealing focus, read output, and clean up only panes they created.
+Run `kirx skill show` for the current guide. Setup installs a short pointer so upgrades also update the instructions.
 
 ```sh
-kirx skill --print
-kirx skill --install
-kirx skill --remove
+kirx skill setup --dry-run
+kirx skill setup --agent claude
+kirx skill status --json
+kirx skill remove --project
 ```
 
-`--install` writes into `~/.claude/skills/kittymux/SKILL.md`, `~/.codex/skills/kittymux/SKILL.md`, and `~/.agents/skills/kittymux/SKILL.md`. It skips any file that does not carry kirX's own marker, and `--remove` removes only files kirX wrote.
+Choose `--agent claude`, `codex`, `opencode`, `agents` or `all` (default). Each gets `skills/kirx/SKILL.md` under its profile. Claude and Codex use `CLAUDE_CONFIG_DIR` and `CODEX_HOME` (defaults `~/.claude` and `~/.codex`). OpenCode uses `OPENCODE_CONFIG_DIR` or the XDG config directory's `opencode` folder. Shared skills use `~/.agents`. With `--project [DIR]` the roots are `.claude`, `.agents` (also Codex) and `.opencode` under DIR or the current folder.
+
+All actions accept `--dry-run` and `--json`. Setup migrates the original unedited kittymux skill. Conflicts stay untouched and return 1. The old flags `--install`, `--print` and `--remove` still work.
 
 ## `kirx tabs`
 

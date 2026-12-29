@@ -45,7 +45,7 @@ The target and the rules of the look are in [docs/design/PARITY.md](../design/PA
 - `python/pane-kit.py` — the numbered pane controls overlay; it closes before kitty moves the pane.
 - `tests/look.sh` — pictures of every scene in a private kitty, dark or light, this checkout or another, and with `KMX_CPU` the cost at rest. `tests/settled.py` tells it when the first picture and the shaders are in.
 - `bin/kirx-mcp` starts `python/kittymux_mcp.py`. It owns stdio framing, bounded snapshot views and pane redaction. Waits use a bounded worker pool. Answers require opt-in and a fresh Zenity confirmation in `kittymux_answer.confirm_mcp_answer`. Hook replies use the request ID. Menu answers go through `kirx answer --prompt-id`.
-- `python/kittymux_skill.py` (pure) — `kittymux skill --install|--print|--remove` and `kittymux tabs --json` (live `tabs.json` reader that drops dead kitty PIDs). Installs a managed `SKILL.md` (marked with `<!-- kittymux-managed-skill -->`) into `~/.claude/skills/kittymux`, `~/.codex/skills/kittymux`, and `~/.agents/skills/kittymux`, never overwriting or removing unowned user files.
+- `python/kittymux_skill.py` owns the CLI guide, profile selection, exact-content migration and the live tabs reader.
 - `kittymux.conf` — main config (included from the user's kitty.conf)
 - `kittymux-keys.conf.tpl` — keybind template; `install.sh` renders
   `@KITTYMUX_HOME@` into a generated conf. **Edit the .tpl, never the output.**

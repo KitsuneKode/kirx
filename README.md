@@ -319,6 +319,7 @@ Hooks add what the screen cannot say — the exact message an agent is waiting o
 transitions — and are used as an input alongside the screen.
 
 ```sh
+kirx skill setup          # teach agents to run kirx skill show for the current guide
 kirx hooks --install      # merges the Claude Code hooks into ~/.claude/settings.json (backup first, idempotent)
 kirx hooks --install --ask  # also answer permission prompts from a desktop shell (opt-in; see docs/inbox.md)
 kirx hooks --remove       # takes exactly those entries back out (backup first; every other hook untouched)

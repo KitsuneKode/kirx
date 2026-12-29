@@ -27,41 +27,46 @@ def load_cli():
 
 
 class SkillTests(unittest.TestCase):
-    def test_install_and_remove_only_touch_kittymux_managed_files(self):
-        with tempfile.TemporaryDirectory() as home:
-            written, skipped = SK.install(home)
-            self.assertEqual(len(written), 3)
-            self.assertEqual(skipped, [])
-            for p in written:
-                self.assertIn(SK.MARKER, p.read_text(encoding="utf-8"))
-            # Idempotent reinstall
-            written2, skipped2 = SK.install(home)
-            self.assertEqual(len(written2), 3)
-            self.assertEqual(skipped2, [])
-            # Replace one file with user-authored content: never overwritten or removed
-            custom = written[0]
-            custom.write_text("# my custom skill\n", encoding="utf-8")
-            written3, skipped3 = SK.install(home)
-            self.assertEqual(len(written3), 2)
-            self.assertEqual(skipped3, [custom])
-            self.assertEqual(custom.read_text(encoding="utf-8"), "# my custom skill\n")
-            removed, left = SK.remove(home)
-            self.assertEqual(len(removed), 2)
-            self.assertEqual(left, [custom])
-            self.assertTrue(custom.exists())
+    def test_profiles_project_and_conflicts(self):
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"HOME": home,
+                "CLAUDE_CONFIG_DIR": home + "/cc", "CODEX_HOME": home + "/cx"}, clear=True):
+            cli = load_cli()
+            def run(*args, expected=0):
+                with redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(cli.skill_cmd([*args, "--json"]), expected)
+                return json.loads(out.getvalue())
 
-    def test_install_and_remove_skip_non_utf8_unowned_files(self):
+            root = Path(home)
+            run("setup", "--dry-run")
+            self.assertEqual(list(root.iterdir()), [])
+            run("--install")
+            for base in ("cc", "cx", ".agents", ".config/opencode"):
+                path = root / base / "skills/kirx/SKILL.md"
+                self.assertIn("kirx skill show", path.read_text())
+            stamp = path.stat().st_mtime_ns
+            run("setup")
+            self.assertEqual(path.stat().st_mtime_ns, stamp)
+            path.write_bytes(b"\xff")
+            run("status", expected=1)
+            run("--remove", expected=1)
+            self.assertEqual(path.read_bytes(), b"\xff")
+            run("setup", "--agent", "codex", "--project", home + "/project")
+            self.assertTrue((root / "project/.agents/skills/kirx/SKILL.md").exists())
+            self.assertFalse((root / "cx/skills/kirx/SKILL.md").exists())
+
+    def test_symlinks_and_custom_legacy_are_conflicts(self):
         with tempfile.TemporaryDirectory() as home:
-            bad = SK.skill_paths(home)[0]
-            bad.parent.mkdir(parents=True, exist_ok=True)
-            bad.write_bytes(b"\xff\xfe\x00not utf-8")
-            written, skipped = SK.install(home)
-            self.assertEqual(len(written), 2)
-            self.assertEqual(skipped, [bad])
-            removed, left = SK.remove(home)
-            self.assertEqual(len(removed), 2)
-            self.assertEqual(left, [bad])
-            self.assertEqual(bad.read_bytes(), b"\xff\xfe\x00not utf-8")
+            root = Path(home)
+            path = root / ".claude/skills"
+            path.mkdir(parents=True)
+            (path / "kirx").symlink_to(root)
+            old = path / "kittymux/SKILL.md"
+            old.parent.mkdir()
+            old.write_text("mine")
+            rows = SK.manage("setup", "claude", root, False)
+            self.assertTrue(all(r["status"] == "conflict" for r in rows))
+            self.assertFalse((root / "SKILL.md").exists())
+            self.assertEqual(old.read_text(), "mine")
 
     def test_load_live_tabs_drops_dead_pids(self):
         with tempfile.TemporaryDirectory() as sdir:
@@ -99,7 +104,7 @@ class PixelPresetAndTabsCLITests(unittest.TestCase):
         with redirect_stdout(buf):
             rc = self.cli.skill_cmd(["--print"])
         self.assertEqual(rc, 0)
-        self.assertIn("kittymux tabs --json", buf.getvalue())
+        self.assertIn("kirx tabs --json", buf.getvalue())
         err = io.StringIO()
         with redirect_stderr(err):
             self.assertEqual(self.cli.skill_cmd(["--bogus"]), 2)
