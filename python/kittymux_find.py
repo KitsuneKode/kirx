@@ -27,6 +27,27 @@ def line_at(screen, y):
     return screen.historybuf.line(-1 - y) if y < 0 else screen.line(y)
 
 
+def shift(old, new):
+    """Both lists run from the newest line to the oldest. How many lines `new` has in front of `old`, whose oldest ones may be gone; None when
+    nothing of it is left. This is a Knuth-Morris-Pratt search, so a log of equal lines is not compared over and over."""
+    if not old:
+        return None
+    back, k = [0], 0
+    for line in old[1:]:
+        while k and line != old[k]:
+            k = back[k - 1]
+        k += line == old[k]
+        back.append(k)
+    k = n = 0
+    for n, line in enumerate(new, 1):
+        while k and line != old[k]:
+            k = back[k - 1]
+        k += line == old[k]
+        if k == len(old):
+            break
+    return n - k if k else None
+
+
 class Page:
     def __init__(self, win, rows=MAX_ROWS, chars=MAX_CHARS):
         s = win.screen
@@ -72,11 +93,24 @@ class Page:
         if self.alt == s.is_main_linebuf() or s.columns != self.width:
             return None
         row = self.row(pos)
+        moved = 0 if self.alt else self.moved(s)
+        if moved is None:
+            return None
+        y = row - moved
         history = 0 if self.alt else s.historybuf.count
-        y = row + self.history - history
         if -history <= y < s.lines and str(line_at(s, y)) == self.line(row):
             return y
         return None
+
+    def moved(self, screen):
+        """How many lines went into the scrollback since the capture; None when that cannot be told. Until the scrollback is full its
+        count says so. A full one drops a line for each new one and its count stands still, so look for the captured history in it."""
+        buf = screen.historybuf
+        if buf.count < self.history:
+            return None                                  # it was cleared
+        if buf.count < buf.ynum or not buf.count:
+            return buf.count - self.history
+        return shift([self.line(y) for y in range(-1, self.top - 1, -1)], (str(buf.line(i)) for i in range(buf.count)))
 
 
 def search(pages, query):
