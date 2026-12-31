@@ -285,7 +285,7 @@ resized() {   # resized W H: size the window, then wait until kitty has laid out
   for _ in $(seq 60); do
     [ -n "$laid" ] || [ "$(K ls | grep -E '"(columns|lines)"' | sha256sum)" = "$was" ] || laid=yes
     now=$(DISPLAY=$DISP import -window root rgb:- | sha256sum)
-    [ -n "$laid" ] && [ "$now" = "$last" ] && return
+    [ -n "$laid" ] && [ "$now" = "$last" ] && X getwindowgeometry "$(win)" | grep -q "Geometry: $1x$2\$" && return
     last=$now; sleep 0.15
   done
   fail "the window never settled at $1x$2"
