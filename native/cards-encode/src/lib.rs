@@ -1,4 +1,5 @@
-//! Cairo premultiplied BGRA to indexed PNG with 6-bit channel buckets.
+//! Cairo premultiplied BGRA to indexed PNG. Opaque pixels share 6-bit channel buckets;
+//! translucent ones 5-bit channels plus 4 bits of alpha, so a fill never takes a text edge's colour.
 use std::{io, panic, slice};
 
 fn chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
@@ -17,7 +18,8 @@ fn png(pixels: &[u8], w: usize, h: usize) -> io::Result<Vec<u8>> {
     chunk(&mut out, b"IHDR", &header);
     let mut palette = Vec::<u8>::new();
     let mut alpha = Vec::new();
-    let mut indices = vec![u16::MAX; 1 << 19];
+    let mut sources = Vec::<[u8; 4]>::new();
+    let mut indices = vec![u16::MAX; (1 << 18) + (1 << 19)];
     let mut stream = fdeflate::Compressor::new(Vec::new())?;
     let mut row = vec![0; w + 1];
     let mut previous = vec![0u8; w];
@@ -32,10 +34,12 @@ fn png(pixels: &[u8], w: usize, h: usize) -> io::Result<Vec<u8>> {
             }
             for (j, px) in block.chunks_exact(4).enumerate() {
                 let x = i * 64 + j;
-                let bucket = ((px[0] as usize >> 2) << 13)
-                    | ((px[1] as usize >> 2) << 7)
-                    | ((px[2] as usize >> 2) << 1)
-                    | usize::from(px[3] == 255);
+                let [b, g, r, a] = [px[0], px[1], px[2], px[3]].map(usize::from);
+                let bucket = if a == 255 {
+                    (b >> 2) << 12 | (g >> 2) << 6 | r >> 2
+                } else {
+                    (1 << 18) + ((b >> 3) << 14 | (g >> 3) << 9 | (r >> 3) << 4 | a >> 4)
+                };
                 let index = &mut indices[bucket];
                 if *index == u16::MAX {
                     let a = u32::from(px[3]).max(1);
@@ -44,17 +48,17 @@ fn png(pixels: &[u8], w: usize, h: usize) -> io::Result<Vec<u8>> {
                     *index = if palette.len() < 768 {
                         palette.extend_from_slice(&rgb);
                         alpha.push(px[3]);
+                        sources.push([px[0], px[1], px[2], px[3]]);
                         (palette.len() / 3 - 1) as u16
                     } else {
-                        palette
-                            .chunks_exact(3)
+                        sources
+                            .iter()
                             .enumerate()
-                            .min_by_key(|(i, c)| {
-                                (alpha[*i] as i32 - px[3] as i32).pow(2)
-                                    + c.iter()
-                                        .zip(rgb)
-                                        .map(|(&a, b)| (a as i32 - b as i32).pow(2))
-                                        .sum::<i32>()
+                            .min_by_key(|(_, c)| {
+                                c.iter()
+                                    .zip(px)
+                                    .map(|(&a, &b)| (i32::from(a) - i32::from(b)).pow(2))
+                                    .sum::<i32>()
                             })
                             .unwrap()
                             .0 as u16
@@ -128,6 +132,12 @@ mod tests {
             .windows(10)
             .any(|s| s == b"PLTE\x80\x40\x00\x00\x00\x00"));
         assert!(data.windows(6).any(|s| s == b"tRNS\x80\x00"));
+    }
+
+    #[test]
+    fn alpha_keeps_a_dark_fill_apart_from_a_white_edge() {
+        let data = png(&[21, 21, 21, 22, 21, 21, 21, 202], 2, 1).unwrap();
+        assert!(data.windows(6).any(|s| s == b"tRNS\x16\xca"));
     }
 
     #[test]

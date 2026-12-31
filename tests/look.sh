@@ -3,6 +3,7 @@
 # four panes, and every page of the palette. Look at them; that is what this is for.
 #   bash tests/look.sh dark|light OUT_DIR [SCENE...]      no scene = all of them (about 40 s)
 #   KMX_TREE=/other/checkout draws another tree (before/after); KMX_SIZE=2000x1400 KMX_DPI=192 draws at twice the size; KMX_CPU=10 also prints the idle CPU, memory and redraw time
+#   KMX_OPACITY=0.85 draws the cards-* scenes on glass (shown over black); KMX_POINTER="150 195" rests the pointer there for the picture
 # HOME, state, cache, sockets and the Rex endpoint are all private: nothing of yours can appear in a picture. Invented names only.
 # Needs Xvfb, xdotool, kitty, git, ImageMagick (`import`); else SKIP.
 set -u
@@ -13,8 +14,8 @@ SCENES=${*:-"eight eight-26 eight-38 by-activity rail one empty two four palette
 for dep in Xvfb xdotool kitty git import python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/kl.XXXXXX"); CFG=$T/cfg SOCK="" STATE=$T/world/state W=$T/home/code
-XPID="" KPID=""
-cleanup() { for p in $KPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; if [ -n "${KEEP:-}" ]; then echo "kept $T"; else rm -rf "$T"; fi; }
+XPID="" KPID="" GPID=""
+cleanup() { for p in $KPID $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; if [ -n "${KEEP:-}" ]; then echo "kept $T"; else rm -rf "$T"; fi; }
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; tail -8 "$T/k.log" 2>/dev/null; for l in "$STATE"/*error.log "$STATE"/*err.log; do [ -s "$l" ] && tail -15 "$l"; done; exit 1; }
 mkdir -p "$CFG" "$W" "$T/data/fonts" "$T/run"; chmod 700 "$T/run"
@@ -187,6 +188,11 @@ Xvfb -noreset -displayfd 3 -screen 0 ${KMX_SIZE:-1240x800}x24 3>"$T/display" >/d
 for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep 0.1; done
 [ -s "$T/display" ] || fail "no display"
 DISP=:$(cat "$T/display")
+if [ -n "${KMX_OPACITY:-}" ]; then   # kitty is opaque on a screen without a compositor, and a glass picture would not be one
+  DISPLAY=$DISP python3 "$REPO/tests/hold_compositor.py" >"$T/held" 2>&1 & GPID=$!
+  for _ in $(seq 40); do grep -q held "$T/held" && break; sleep 0.1; done
+  grep -q held "$T/held" || fail "no transparency on this display"
+fi
 if [ -n "${KMX_DPI:-}" ]; then   # a picture at the wrong scale must not pass for one at this scale
   command -v xprop >/dev/null 2>&1 || fail "KMX_DPI needs xprop"
   DISPLAY=$DISP xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi:	$KMX_DPI" || fail "could not set the DPI"
@@ -234,7 +240,7 @@ COLS_NOW=""
 cols() { [ "$COLS_NOW" = "$1" ] && return; COLS_NOW=$1; python3 "$T/set.py" "$TREE" "$STATE" "$KPID" "$1"; K load-config; sleep 0.4; K load-config; sleep 0.8; }
 pane() { K ls | python3 -c 'import sys,json
 print([w["id"] for o in json.load(sys.stdin) for t in o["tabs"] if t["is_active"] for w in t["windows"] if w["is_active"]][0])'; }
-snap() { local target=root; [[ "$1" == *-narrow ]] && target=$(win); DISPLAY=$DISP import -window "$target" "$OUT/$THEME-$1.png" && echo "  $THEME-$1.png"; }
+snap() { local target=root; [ -n "${KMX_POINTER:-}" ] && { X mousemove $KMX_POINTER; sleep 0.5; }; [[ "$1" == *-narrow ]] && target=$(win); DISPLAY=$DISP import -window "$target" "$OUT/$THEME-$1.png" && echo "  $THEME-$1.png"; }
 page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, picture it, close it
   K kitten --match "id:$(pane)" "$TREE/python/modal-kit.py" "$2" >/dev/null 2>&1
   for _ in $(seq 40); do K ls | grep -q kittymux_modal && break; sleep 0.1; done; sleep "${LOOK_WAIT:-1.8}"; [ -n "${3:-}" ] && { X type --delay 40 "$3"; sleep 0.6; }
