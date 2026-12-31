@@ -131,29 +131,17 @@ def _match_action_id(action: str) -> str:
 
 
 def action_keys(cfg_dir: str | None = None, *, fallback_tpl: str | None = None) -> dict[str, str]:
-    """Read real bound chords for palette actions from `kittymux-keys.conf` (and user kitty confs in `cfg_dir`),
-    falling back to `fallback_tpl` only when no generated conf exists. Unbound actions are absent."""
-    effective: dict[str, tuple[str, str]] = {}
-    if cfg_dir and os.path.isdir(cfg_dir):
-        for ck, (_name, act) in kittymux_keymap.user_map_sources(cfg_dir).items():
-            effective[ck] = (ck, act)
-        keys_path = os.path.join(cfg_dir, "kittymux-keys.conf")
+    """The chord that runs each palette action, from the config kitty reads (yours and ours, in its order). A directory without a kitty.conf gives
+    its `kittymux-keys.conf`, or else `fallback_tpl`. Actions without a chord are absent; so is every one when the config is too big to read."""
+    conf = os.path.join(cfg_dir, "kitty.conf") if cfg_dir else ""
+    if conf and os.path.isfile(conf):
+        maps = kittymux_keymap.effective_maps(cfg_dir) or []
     else:
-        keys_path = ""
-    source = keys_path if (keys_path and os.path.isfile(keys_path)) else (fallback_tpl or "")
-    if source and os.path.isfile(source):
-        try:
-            with open(source, encoding="utf-8", errors="replace") as f:
-                raw_lines = f.read().splitlines()
-        except OSError:
-            raw_lines = []
-        lines = [ln for ln in raw_lines if not re.match(r"^\s*map\s+--mode\s", ln)]
-        mod = kittymux_keymap._kitty_mod(lines)
-        for key, _desc, act, cond in kittymux_keymap._parse(lines, mod):
-            if not cond:
-                effective[kittymux_keymap.chord_key(key)] = (key, act)
+        ours = os.path.join(cfg_dir, "kittymux-keys.conf") if cfg_dir else ""
+        source = ours if os.path.isfile(ours) else fallback_tpl
+        maps = kittymux_keymap.maps_in(source) if source else []
     out: dict[str, str] = {}
-    for key, act in effective.values():
+    for key, act in maps:
         aid = _match_action_id(act)
         if aid and aid not in out:
             out[aid] = key
@@ -204,7 +192,8 @@ def from_tabs(tabs) -> list:
                    {"op": "focus-tab", "tab": t["id"]})
         raw_marks = t.get("marks")
         marks = tuple(str(m or "") for m in raw_marks) if isinstance(raw_marks, (list, tuple)) and raw_marks else ()
-        out.append(dict(it, shell=True, marks=marks, project=project, state=state))    # a tab without an agent shows a shell's tile, so titles line up
+        out.append(dict(it, shell=True, marks=marks, project=project, state=state,
+                        windows=tuple(str(w) for w in t.get("windows") or ()), pid=str(t.get("pid") or "")))    # a tab without an agent shows a shell's tile, so titles line up
     return out
 
 
@@ -362,21 +351,30 @@ def actions(key_map: dict[str, str] | None = None) -> list:
     return out
 
 
+def _tab_of(event: dict, tab_items: list) -> dict | None:
+    """The tab an event came from: the one holding its pane, in its kitty. Only tabs that do not say which panes they hold are matched by title,
+    and only when one of them has it: another tab's project and logo are worse than none."""
+    pid, pane = (str(event["action"].get(k) or "") for k in ("pid", "w"))
+    known = [it for it in tab_items if it.get("windows")]
+    if pane and known:
+        return next((it for it in known if pane in it["windows"] and (not pid or not it.get("pid") or it["pid"] == pid)), None)
+    same = [it for it in tab_items if it["title"] == event["title"]]
+    return same[0] if len(same) == 1 else None
+
+
 def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[str, str] | None = None, *, attached=False) -> list:
     tab_items = from_tabs(tabs)
     row_items = from_rows(rows)
-    project_by_title = {it["title"]: it.get("project", "") for it in tab_items if it.get("project")}
-    marks_by_title = {it["title"]: it.get("marks", ()) for it in tab_items if it.get("marks")}
     asking = set()
     for it in row_items:
         if it["group"] == "Needs you":
-            asking.add(it["title"])
-            if not it.get("project") and it["title"] in project_by_title:
-                it["project"] = project_by_title[it["title"]]
-            if not it.get("marks") and it["title"] in marks_by_title:
-                it["marks"] = marks_by_title[it["title"]]
+            tab = _tab_of(it, tab_items)
+            if tab is not None:
+                asking.add(tab["action"]["tab"])
+                it["project"] = it.get("project") or tab.get("project", "")
+                it["marks"] = it.get("marks") or tab.get("marks", ())
     for it in tab_items:
-        if it["title"] in asking:
+        if it["action"]["tab"] in asking:
             it["extra"] = True                       # it is already the first thing you see
         elif it.get("state") in kittymux_agents.NEEDS_YOU:
             it["group"] = "Needs you"                # a waiting/limited tab without an inbox event still sits under Needs you
@@ -414,7 +412,7 @@ def tab_logos(wins, active):
     return (pane_logo(active), *kittymux_logos.stack(others))          # in the sidebar's order
 
 
-def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: float = 15.0) -> list:
+def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: float = 15.0, pid: int = 0) -> list:
     """The `tabs` for `from_tabs`, from `kitty @ ls` output: every tab with a pane, its title with the agent prefix stripped, its folder, its pane count and its
     rolled-up state. The palette's own overlay is not a pane. `panes`: kittymux_agents.load_panes(...)."""
     out = []
@@ -440,7 +438,7 @@ def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: fl
                 raw = str(aw.get("title") or raw)
             title = kittymux_place.clean(kittymux_agents.strip_title_prefix(raw))
             out.append({"os": os_window.get("id"), "id": tab["id"], "title": title or "tab", "cwd": str(aw.get("cwd") or ""), "panes": len(wins), "state": state, "agent": name or "",
-                        "marks": marks,
+                        "marks": marks, "windows": [w.get("id") for w in wins], "pid": pid,
                         "current": bool(tab.get("is_focused") or any(isinstance(w, dict) and w.get("id") == own_window for w in tab.get("windows") or []))})
     return out
 
@@ -612,6 +610,9 @@ def chord_label(hint: str) -> str:
     raw = (hint or "").strip()
     if not raw:
         return ""
+    steps = raw.split(">")
+    if len(steps) > 1 and all(steps):                      # one after the other
+        return ", ".join(chord_label(step) for step in steps)
     rest, mods = raw.lower(), []
     while "+" in rest[1:] and rest.split("+", 1)[0] in _MOD_LABELS:
         mod, rest = rest.split("+", 1)
@@ -670,7 +671,7 @@ def _mark(kit: U.Kit, it: dict, bg: int) -> list:
         return [U.S(agent.glyph + "  ", kit.ink(kit.p.muted, bg), bg)]
     if it.get("project_state") and glyph:
         return [U.S(glyph + "  ", kit.ink(kit.tone(tone), bg), bg)]
-    if it["group"] in ("Tabs", "Sessions") and tone in ("warm", "hot"):
+    if it["group"] in ("Needs you", "Tabs", "Sessions") and tone in ("warm", "hot"):
         return [U.S(glyph + "  ", kit.ink(kit.tone(tone), bg), bg)]
     return []
 

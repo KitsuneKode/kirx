@@ -11,6 +11,8 @@ import glob
 import os
 import re
 
+import kittymux_files
+
 _MODS = (("super", "super"), ("cmd", "super"), ("ctrl", "ctrl"), ("control", "ctrl"), ("alt", "alt"), ("opt", "alt"), ("option", "alt"), ("shift", "shift"))
 _MOD_ORDER = {"super": 0, "ctrl": 1, "alt": 2, "shift": 3}
 _MOD_NAME = dict(_MODS)
@@ -19,6 +21,9 @@ _KEY_WORDS = {"slash": "/", "comma": ",", "period": ".", "semicolon": ";", "back
 _MOUSE_BUTTON = {"left": "left-click", "right": "right-click", "middle": "middle-click"}
 _NOT_OURS = {"include-tab-edge.conf", "include-tab-bar.conf"}          # written by install.sh and the layout engine
 _MAP_OPTIONS_WITH_VALUE = {"--when-focus-on", "--mode", "--new-mode", "--on-unknown", "--on-action"}
+CONFIG_BYTES = 1024 * 1024                                             # a whole kitty config, includes and all: far above any real one
+CONFIG_FILES = 256
+_MAP_OPTION = re.compile(r"""--([a-z-]+)(?:=|\s+)("[^"]*"|'[^']*'|\S+)\s+""")
 _DECORATION = re.compile(r"^[=\-_*~#\s]*$")
 _KEY_COMMENT = re.compile(r"^((?:[A-Za-z0-9_]+\+)+[^\s+—–]+|[A-Za-z0-9_]+\+\+)\s*[—–]\s*(.+)$|^((?:[A-Za-z0-9_]+\+)+[^\s+—–]+)\s+-\s+(.+)$")
 _HYPR_MODS = ((64, "super"), (4, "ctrl"), (8, "alt"), (1, "shift"))
@@ -27,8 +32,11 @@ _HYPR_CATEGORY = re.compile(r"^\[[^\]]*\]\s*")                         # HyDE wr
 
 
 def chord_key(chord: str) -> str:
-    """One spelling per chord, for comparing: modifier ORDER, case and `slash` vs `/` do not matter."""
+    """One spelling per chord, for comparing: modifier ORDER, case and `slash` vs `/` do not matter. A sequence keeps every step."""
     c = chord.strip().lower()
+    steps = c.split(">")
+    if len(steps) > 1 and all(steps):
+        return ">".join(chord_key(step) for step in steps)
     key = "+" if c.endswith("++") else c.rsplit("+", 1)[-1]
     head = c[:-2] if c.endswith("++") else (c.rpartition("+")[0])
     mods = sorted({_MOD_NAME[m] for m in head.split("+") if m in _MOD_NAME}, key=_MOD_ORDER.get)
@@ -101,31 +109,39 @@ def _parse(lines: list[str], kitty_mod: str) -> list[tuple[str, str, str, str]]:
     return list(rows.values())
 
 
-def _segments(cfg_dir: str, conf: str | None) -> list[tuple[str, list[str]]]:
-    """[(file name, its own lines)] in kitty's reading order: kitty.conf and everything it includes, minus the files kittymux wrote.
-    Missing files and include cycles are skipped."""
+def _read_config(cfg_dir: str, conf: str | None = None, *, ours: bool = False) -> tuple[list[tuple[str, list[str]]], bool]:
+    """([(file name, its own lines)], whether all of it was read), in kitty's reading order: kitty.conf and everything it includes. The files
+    kittymux wrote are left out unless `ours`. Missing files and include cycles are skipped; the whole read stops at CONFIG_BYTES."""
     conf = conf or os.path.join(cfg_dir, "kitty.conf")
     seen: set[str] = set()
     out: list[tuple[str, list[str]]] = []
+    left, whole = CONFIG_BYTES, True
 
     def visit(path: str) -> None:
-        path = os.path.realpath(os.path.expanduser(path))
-        if path in seen or not os.path.isfile(path):
+        nonlocal left, whole
+        path = os.path.abspath(os.path.expanduser(path))             # a relative include is relative to the path as written, not to a link's target
+        real = os.path.realpath(path)
+        if real in seen or not os.path.isfile(real):
             return
-        seen.add(path)
-        base = os.path.basename(path)
-        if base.startswith("kittymux") or base in _NOT_OURS:
+        if len(seen) >= CONFIG_FILES:
+            whole = False
             return
-        try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                lines = f.read().splitlines()
-        except OSError:
+        seen.add(real)
+        base = os.path.basename(real)
+        if not ours and (base.startswith("kittymux") or base in _NOT_OURS):
             return
+        text = kittymux_files.read_text(real, left)
+        if text is None:
+            whole = False
+            return
+        left -= len(text.encode("utf-8", "replace"))
+        left = max(0, left)
+        lines = text.splitlines()
         mine: list[str] = []
         out.append((base, mine))
         for line in lines:
             parts = line.strip().split(None, 1)
-            if len(parts) == 2 and parts[0] == "include":
+            if len(parts) == 2 and parts[0] in ("include", "globinclude"):
                 target = os.path.expanduser(parts[1].strip())
                 if not os.path.isabs(target):
                     target = os.path.join(os.path.dirname(path), target)
@@ -138,8 +154,58 @@ def _segments(cfg_dir: str, conf: str | None) -> list[tuple[str, list[str]]]:
     try:
         visit(conf)
     except Exception:
-        return []
-    return [(name, lines) for name, lines in out if lines]
+        return [], False
+    return [(name, lines) for name, lines in out if lines], whole
+
+
+def _segments(cfg_dir: str, conf: str | None) -> list[tuple[str, list[str]]]:
+    """YOUR part of the config: see _read_config."""
+    return _read_config(cfg_dir, conf)[0]
+
+
+def setting(cfg_dir: str, name: str) -> str:
+    """The value kitty uses for a plain option (the last one wins), or "" when it is not set or the config is too big to read."""
+    segs, whole = _read_config(cfg_dir, ours=True)
+    found = [parts[1].strip() for _n, lines in segs for line in lines if len(parts := line.split(None, 1)) == 2 and parts[0] == name]
+    return found[-1] if found and whole else ""
+
+
+def _global_maps(lines: list[str]) -> list[tuple[str, str]]:
+    """(chord, action) for every shortcut that works everywhere, as kitty resolves them: read in order, the last definition of a chord wins, a
+    mode's own keys and conditional ones are left out, and `kitty_mod` is the final value for all of them."""
+    mod = _kitty_mod(lines)
+    found: dict[str, tuple[str, str]] = {}
+    for line in lines:
+        head, _, rest = line.strip().partition(" ")
+        rest = rest.strip()
+        if head == "clear_all_shortcuts" and rest.lower() in ("y", "yes", "true"):
+            found.clear()
+        if head != "map":
+            continue
+        options, rest = {}, rest + " "
+        while m := _MAP_OPTION.match(rest):
+            options[m[1]], rest = m[2].strip("\"'"), rest[m.end():]
+        key, _, action = rest.strip().partition(" ")
+        if not key or options.get("mode") or options.get("when-focus-on"):
+            continue
+        key = key.strip(">").lower().replace("kitty_mod", mod)
+        ck = chord_key(key)
+        found.pop(ck, None)
+        found[ck] = (key, "" if options.get("new-mode") else action.strip())
+    return list(found.values())
+
+
+def effective_maps(cfg_dir: str) -> list[tuple[str, str]] | None:
+    """Every global (chord, action) in kitty.conf and its includes, ours and yours; None when there is no config, or it is too big to read whole."""
+    segs, whole = _read_config(cfg_dir, ours=True)
+    if not whole or not segs:
+        return None
+    return _global_maps([line for _n, lines in segs for line in lines])
+
+
+def maps_in(path: str) -> list[tuple[str, str]]:
+    """The same, for one file on its own."""
+    return _global_maps((kittymux_files.read_text(path, CONFIG_BYTES) or "").splitlines())
 
 
 def user_map_sources(cfg_dir: str, conf: str | None = None) -> dict[str, tuple[str, str]]:
