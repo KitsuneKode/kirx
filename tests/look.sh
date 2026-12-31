@@ -207,6 +207,11 @@ local cards=""
 if [[ "$1" == cards-* ]]; then
   cards=1
   touch "$STATE/cards-on"
+  if [[ -n ${KMX_ABOVE:-} ]]; then
+    # Private bindings for pages normally opened from the palette or CLI.
+    echo "map f6 kitten $TREE/python/modal-kit.py settings" >> "$CFG/kitty.conf"
+    echo "map f7 kitten $TREE/python/modal-kit.py projects" >> "$CFG/kitty.conf"
+  fi
   echo "enabled_layouts grid,stack,splits" >> "$CFG/kitty.conf"
   echo "background_opacity ${KMX_OPACITY:-1}" >> "$CFG/kitty.conf"
 else

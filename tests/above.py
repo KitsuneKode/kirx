@@ -1,5 +1,6 @@
 """Private look.sh fixture and every-swap check. No real shell or agent."""
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,8 @@ def writer():
     data = base64.b64encode(bytes([41, 147, 211]) * 14 * 14).decode()
     print(f"\x1b[?25l\x1b_Ga=T,f=24,s=14,v=14,q=2;{data}\x1b\\", flush=True)
     while True:
-        print(f"\r{int(time.monotonic()*10)}", end="", flush=True)
+        value = int(time.monotonic()*10) if (home / "printing").exists() else 123456
+        print(f"\r{value}", end="", flush=True)
         time.sleep(.12)
 
 
@@ -64,7 +66,7 @@ def capture():
     with frames.open("rb") as f:
         while header := f.read(16):
             stamp, h, w = struct.unpack("dii", header)
-            yield stamp, Image.frombytes("RGBA", (w, h), f.read(w*h*4), "raw", "RGBA", 0, -1).convert("RGB")
+            yield stamp, Image.frombytes("RGBA", (w, h), f.read(w*h*4), "raw", "RGBA", 0, -1)
 
 
 def children():
@@ -79,41 +81,58 @@ grid = [(w["id"], w["columns"], w["lines"]) for w in panes()]
 initial = children()
 resized = root / "home/resized"
 resized.unlink(missing_ok=True)
-frames.write_bytes(b"")
-record.touch()
-# The probe compares the whole central strip, including both pane seams,
-# against the last complete states before and after EACH input.
-time.sleep(.35)
-events = []
-for label, key in (("palette", "ctrl+alt+v"), ("typed", "a"), ("moved", "Down"), ("page", "Next"), ("closed", "Escape")):
-    events.append((label, time.monotonic()))
-    x("key", key)
-    time.sleep(1.1 if label == "palette" else .4)
-    snap(label)
-record.unlink()
-time.sleep(.2)
-assert active() == origin and grid == [(w["id"], w["columns"], w["lines"]) for w in panes()]
-assert not resized.exists(), "a pane received SIGWINCH"
-assert not children() - initial, "a child remained after Esc"
-# Only the synthetic counter and the cursor may change outside this region.
 strip = (W//2-148, H//2-140, W//2+148, H//2+140)
-batches = [[] for _ in range(len(events)+1)]
-for stamp, image in capture():
-    index = sum(stamp >= t for _, t in events)
-    batches[index].append((stamp, image.crop(strip).tobytes()))
-assert all(batches), [len(b) for b in batches]
-if control:
-    batches[2].insert(1, batches[0][-1])  # a flash of uncovered panes
 bad = 0
-for ((name, t), old, new) in zip(events, batches, batches[1:]):
-    previous, current = old[-1][1], new[-1][1]
-    changed = [stamp for stamp, data in new if data == current]
-    wrong = sum(data not in (previous, current) or (stamp > changed[0] and data != current) for stamp, data in new)
-    bad += wrong
-    print(f"{name}: {(changed[0]-t)*1000:.1f} ms, {wrong}/{len(new)} wrong", flush=True)
-    assert current != previous, f"{name}: centre did not change"
+# While measuring, each PTY writes the SAME text. Compare all pixels including
+# alpha, pane headers, pictures and the sidebar. Enable a live counter below.
+for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+alt+g"),
+                  ("settings", "F6"), ("keys", "ctrl+alt+slash"), ("projects", "F7")):
+    x("mousemove", *((100, round(92*scale)) if not key else (W-20, H-20)))
+    time.sleep(.25)
+    frames.write_bytes(b"")
+    record.touch()
+    time.sleep(.35)
+    events = []
+    actions = [(page, key)]
+    if page == "palette":
+        actions.extend([("typed", "a"), ("moved", "Down"), ("page", "Next"), ("short", "z")])
+    actions.append((page+"-close", "Escape"))
+    for label, chord in actions:
+        events.append((label, time.monotonic()))
+        if chord:
+            x("key", chord)
+        else:
+            x("click", 3)
+        time.sleep(1.1 if label == page else .42)
+        snap(label)
+    record.unlink()
+    time.sleep(.1)
+    assert active() == origin and grid == [(w["id"], w["columns"], w["lines"]) for w in panes()]
+    assert not resized.exists(), "a pane received SIGWINCH"
+    batches = [[] for _ in range(len(events)+1)]
+    images = {}
+    for stamp, image in capture():
+        digest = hashlib.sha256(image.tobytes()).digest()
+        images.setdefault(digest, image)
+        batches[sum(stamp >= t for _, t in events)].append((stamp, digest))
+    assert all(batches), [len(b) for b in batches]
+    if control and page == "palette":
+        batches[2].insert(1, batches[0][-1])  # flash of uncovered panes
+    for ((name, t), old, new) in zip(events, batches, batches[1:]):
+        previous, current = old[-1][1], new[-1][1]
+        changed = next(stamp for stamp, data in new if data == current)
+        wrong = [data for stamp, data in new if data not in (previous, current) or (stamp > changed and data != current)]
+        bad += len(wrong)
+        print(f"{name}: {(changed-t)*1000:.1f} ms, {len(wrong)}/{len(new)} wrong", flush=True)
+        for n, data in enumerate(dict.fromkeys(wrong)):
+            images[data].save(out / f"{prefix}-{name}-wrong-{n}.png")
+            print("  diff", *(ImageChops.difference(images[data], images[d]).convert("RGB").getbbox() for d in (previous, current)))
+        assert current != previous, f"{name}: no change"
+    if key:
+        assert batches[-1][-1][1] == batches[0][-1][1], "panes changed after Esc"
 assert bad == 0, "a swap showed an intermediate or stale frame"
-assert batches[-1][-1][1] == batches[0][-1][1]
+assert not children() - initial, "a child remained after Esc"
+(root / "home/printing").touch()
 x("key", "ctrl+alt+v")
 time.sleep(.8)
 opened = snap("live")
