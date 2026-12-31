@@ -26,6 +26,8 @@ static const float CARD_R = 9.0;     // logical px: its corner radius (Rex: the 
 
 float3 enc(float3 c) { return pow(max(c, float3(0.0)), float3(1.0 / 2.2)); }
 float3 dec(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
+// `color` is straight, the back buffer is premultiplied: on glass a sample needs its alpha divided out
+float4 straight(float4 c) { return float4(c.rgb / max(c.a, 0.001), c.a); }
 float to_srgb(float c) { return c <= 0.0031308 ? 12.92 * c : 1.055 * pow(max(c, 0.0), 1.0 / 2.4) - 0.055; }
 float far(float3 a, float3 b) { return distance(enc(a), enc(b)); }
 float rrect_sd(float2 p, float2 center, float2 half_sz, float rad) {
@@ -72,7 +74,7 @@ float4 card(float4 color, KittyTextures t, KittyCustomShaderData d, float2 span)
     float dist = length(p - c) - rad;                               // < 0 inside the rounded card
     float out_ = smoothstep(-0.75, 0.75, dist);
     if (dist < -1.0) return color;                                   // inside the card: untouched
-    float4 matc = t.backbuffer.Sample(float2(span.y - 2.0 * px.x, t.pos.y));     // the sidebar's plain material at this height
+    float4 matc = straight(t.backbuffer.Sample(float2(span.y - 2.0 * px.x, t.pos.y)));     // the sidebar's plain material at this height
     float3 rgb = dec(lerp(enc(color.rgb), enc(matc.rgb), out_));     // two tones and nothing drawn between them
     return float4(rgb, lerp(color.a, matc.a, out_));
 }
@@ -93,7 +95,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     if (span.x < 0.0) return color;
     if (t.pos.x > span.y) return card(color, t, d, span);
     float2 px = 1.0 / float2(d.viewport_size_pixels);
-    if (t.pos.x < px.x) color = t.backbuffer.Sample(t.pos + float2(px.x, 0.0));     // hide the row map
+    if (t.pos.x < px.x) color = straight(t.backbuffer.Sample(t.pos + float2(px.x, 0.0)));     // hide the row map
     float2 m = d.mouse_pos.xy;
     if (modal || d.mouse_pointer_hidden != 0.0 || m.x < 0.0 || m.x > span.y || m.y < 0.0 || m.y > 1.0) return color;
     float mx = px.x * 0.5;
@@ -165,12 +167,15 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float2 r = (p - float2(cx, cy)) / sc;
     // Match this row's own surface (active card or bar) so hovering an active row never leaves a darker square around ×,
     // and feather the left edge of the cover so wider end marks (age, percent, wave) dissolve cleanly without jagged scraps.
-    float3 row_base = t.backbuffer.Sample(float2((x0 + 5.0 * sc) * px.x, (y1 - 5.0 * sc) * px.y)).rgb;
+    float4 row_px = straight(t.backbuffer.Sample(float2((x0 + 5.0 * sc) * px.x, (y1 - 5.0 * sc) * px.y)));
+    float3 row_base = row_px.rgb;
     float3 base_ink = (enc(row_base) - eb) * 0.3;
     float3 cover_col = dec(clamp(lerp(enc(row_base), veil, lift) + base_ink, 0.0, 1.0));
     float cover_x = smoothstep(-20.0, -12.0, r.x) * (1.0 - smoothstep(10.0, 12.0, r.x));
     float cover_y = 1.0 - smoothstep(9.0, 10.5, abs(r.y));
-    hi = lerp(hi, cover_col, cover_x * cover_y * inside);
+    float cover = cover_x * cover_y * inside;
+    hi = lerp(hi, cover_col, cover);
+    float alpha = lerp(color.a, row_px.a, cover);                  // on glass the hidden mark's own density goes with it
     // the cross itself (the mockup's 10 px glyph, stroke 1.6): arms 3 px from the centre, a ~1.3 px line, muted until the
     // pointer is on its own 18 px square, which then lifts a step like a button
     float2 mr = (m / px - float2(cx, cy)) / sc;
@@ -183,7 +188,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float d1 = abs(r.x - r.y) * 0.7071, d2 = abs(r.x + r.y) * 0.7071;
     float arm = 1.0 - smoothstep(3.0, 3.0 + 0.9 / sc, max(abs(r.x), abs(r.y)));       // round-ish ends, no hard square cut
     float on = arm * (1.0 - smoothstep(0.62 - 0.45 / sc, 0.62 + 0.45 / sc, min(d1, d2)));
-    float3 cross_ink = lerp(bar, veil, hot ? 0.82 : 0.5);
+    float3 cross_ink = lerp(bar, veil, light ? (hot ? 0.92 : 0.76) : (hot ? 0.82 : 0.5));   // linear light: half way to black still reads as pale
     hi = lerp(hi, cross_ink, on);
-    return float4(hi, color.a);
+    return float4(hi, lerp(alpha, 1.0, on));
 }

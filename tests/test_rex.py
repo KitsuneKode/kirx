@@ -159,3 +159,87 @@ class ClientTests(unittest.TestCase):
                     self.assertFalse(R._local_available(""))
                     self.assertFalse(R._local_available(""))
                     self.assertEqual(run.call_count, 1)
+
+
+class SidebarTests(unittest.TestCase):
+    def setUp(self):
+        self.model = R.Model("local")
+        self.model.set_view(SESSION, VIEW)
+
+    def hosts(self):
+        return (R.Host("local", "workstation", self.model.sessions()),)
+
+    def event(self, name, payload):
+        data = json.loads(EVENTS[0])
+        data["payload"]["event"]["payload"].update(name=name, payload=payload)
+        self.model.event(json.dumps(data))
+
+    def test_windows_own_their_marks_folders_and_status(self):
+        import kittymux_groups as G
+        self.event("process_changed", {"foreground": {"name": "nvim", "cwd": "/code/web"}})
+        self.model.set_records(SESSION, BLOCK, [{"state": "working", "effective_app": "codex"}])
+        group, = G.rex_groups(self.hosts())
+        self.assertEqual(group.heading, "calm-otter")
+        editor, logs = group.rows
+        self.assertEqual((editor.title, editor.path, editor.mark, editor.stack, editor.state),
+                         ("Editor", "web", "codex", ("",), "working"))
+        self.assertEqual((logs.title, logs.state), ("Logs", ""))
+        self.event("program_status_removed", {"ids": [""]})
+        self.event("pwd_changed", {"pwd": "file:///code/new%20place"})
+        row = G.rex_groups(self.hosts())[0].rows[0]
+        self.assertEqual((row.mark, row.path, row.state), ("neovim", "new place", ""))
+        self.model.set_view(SESSION, dict(VIEW, revision=4, windows=[]))
+        self.model.set_view(SESSION, dict(VIEW, revision=5))
+        self.assertFalse(G.rex_groups(self.hosts())[0].rows[0].path)
+
+    def test_empty_session_is_search_only_and_takes_no_digit(self):
+        import kittymux_groups as G
+        import kittymux_palette as P
+        self.model.set_view(SESSION, dict(VIEW, revision=4, windows=[]))
+        self.assertFalse(G.rex_groups(self.hosts()))
+        items = P.from_rex(self.hosts())
+        self.assertFalse(P.filter_items(items, ""))
+        item, = P.filter_items(items, "calm")
+        self.assertEqual((item["title"], item["detail"], item["right"]), ("calm-otter", "empty", ""))
+        self.assertEqual(item["section"], "Rex · This computer")
+        self.assertEqual(P.validate_action(item["action"]), {"op": "rex-workspace", "id": SESSION, "empty": True})
+
+    def test_only_matching_host_window_is_replaced_by_a_live_tab(self):
+        import kittymux_groups as G
+        local, = self.hosts()
+        remote = R.Host("remote", "studio", local.sessions, endpoint="unix:///studio.sock")
+        here = G.Row(8, "Window 00000001", "web", active=True)
+        tab = G.Row(9, "sh", "web")
+        windows = {("local", SESSION, VIEW["windows"][0]["window_id"]): here}
+        groups = G.sidebar([here, tab], (local, remote), windows)
+        self.assertEqual([[r.tab_id for r in g.rows] for g in groups], [[9], [8, 0], [0, 0]])
+        self.assertEqual(groups[-1].heading, "calm-otter · studio")
+        self.assertEqual(G.step(groups, 9, 1), 8)
+        self.assertFalse(groups[1].rows[0].rex_session)
+        self.assertEqual(groups[1].rows[0].title, "Editor")
+
+    def test_offline_keeps_last_remote_windows_once_and_clears_stale_activity(self):
+        import kittymux_groups as G
+        self.model.event(EVENTS[1])
+        follower = R.Follower.__new__(R.Follower)
+        follower.host_id = "remote"
+        follower.host = R.Host("remote", "studio", self.model.sessions())
+        follower.stop = R.threading.Event()
+        calls = []
+        follower.notify = lambda: calls.append(1)
+        follower._publish(None)
+        follower._publish(None)
+        group, = G.rex_groups((follower.host,))
+        self.assertTrue(group.offline)
+        self.assertEqual(group.heading, "calm-otter · studio · Offline")
+        self.assertEqual([r.state for r in group.rows], ["", ""])
+        self.assertEqual(calls, [1])
+
+    def test_settled_windows_fold_by_identity(self):
+        import kittymux_groups as G
+        self.model.set_view(SESSION, dict(VIEW, revision=4, windows=[
+            dict(VIEW["windows"][1], window_id=str(i)) for i in range(8)]))
+        folded, = G.rex_groups(self.hosts())
+        self.assertEqual(folded.hidden, 8)
+        opened, = G.rex_groups(self.hosts(), expanded={folded.project})
+        self.assertEqual(len(opened.rows), 8)
