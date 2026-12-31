@@ -6,6 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 - **Cards over live panes.** On kitty 0.51.1 with the drawn sidebar, the palette and its pages open just above the centre of the window. The list grows down without moving the search field. Right-click a sidebar tab to open its menu at the pointer. The original pane keeps its outline. Esc and outside clicks return to it. A different page shortcut switches pages in place. Rows and sidebar controls highlight on hover and darken or lighten on press.
 
+- **Localhost links in remote Rex panes.** Open a web link to forward its port to this computer. Both the native and Python viewers show ports in the header and palette and stop the forward on disconnect. A safe `localhost` link keeps its hostname. Slow and failed opens show a desktop notice. In **Port forwards**, type a port or select one and press Enter to open it. Delete stops a forward.
+
 - **Command palette parity.** The palette card is now 330 logical px wide with 28 px rows, 16 px corners scaled by `ui_scale`, a subtle border on both themes, plain line action icons (`+ New agent...`, `Split right`, `Float this pane`, `Activity`, `Settings`) with shortcuts read live from `kittymux-keys.conf` (and blank when unbound), right-aligned muted project labels on `Needs you` and `Tabs` rows, a hairline footer (`↑↓ Move` / `Enter Open` / `Esc Close`). Other card pages (Activity, Usage, Settings, Keys, Themes, Go to folder) use up to 520 px, and the text twin keeps the same groups, right-aligned projects, real keys, and footer.
 - **Coloured app logos and the new kirX mark.** The drawn sidebar, the palette and the activity card show each agent's or program's real logo on its own colour. In a tab with several panes the focused pane's logo is in front, and the others are plain sheets in their app's colour. A logo never changes or moves with an agent's state. Notifications and the mascot pictures use the new kirX mark. Pane headers, the text sidebar and the icon font look as before.
 
@@ -24,10 +26,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ### Rex sessions
 
+- Rex panes start faster and sleep while idle with the new Linux client. The installer builds it when Cargo is available. Python remains available, and open panes keep running through upgrades.
 - The drawn sidebar lists windows under each Rex session. It shows a machine name only for remote sessions and dims their windows when offline. Search for an empty local session and press Enter to start a shell.
-- The sidebar, palette and Projects agree on tab names. Single and double tiles share a title column. The sidebar now follows the panes’ background opacity on glass.
+- The sidebar and palette agree on tab names. Single and double tiles share a title column. The sidebar now follows the panes’ background opacity on glass.
 - Fixed: on a translucent window at 1.25x or 1.33x, resting the pointer on a tab drew the highlight at the wrong size, with a coloured block behind the cross. The selected tab also had ragged corners and was too bright, and a thin line ran down the window's left edge.
-
 - Opening a workspace leaves the undo connection alone. Still running also opens terminals without a window.
 - Search **Still running** in the palette by name, program or folder and press Enter to reopen a Rex pane. `kirx rex running --json` gives scripts the same list.
 - Restore returns to the last Rex session, window and pane. If it fails to open, restore keeps the saved pane for the next attempt. If that pane is gone, choose from the palette.

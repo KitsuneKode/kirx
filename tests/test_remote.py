@@ -157,9 +157,11 @@ class _MockRexServer:
                         "window_id": "w1", "focused_block_id": "b-term",
                         "layers": [{"blocks": [
                             {"block_id": "b-term", "creator_name": RA.TERMINAL_CREATOR},
-                            {"block_id": "b-tun", "creator_name": "com.superlogical.tunnel"},
                         ]}],
                     }]}}
+                elif method == "session.list_blocks":
+                    res = {"blocks": [{"block_id": "b-term", "creator_name": RA.TERMINAL_CREATOR},
+                                      {"block_id": "b-tun", "creator_name": "com.superlogical.tunnel"}]}
                 elif method == "com.superlogical.tunnel.info":
                     res = {"flavor": "dial", "target": "127.0.0.1:5173", "client_address": "127.0.0.1:8080", "connections": 2}
                 elif method == "com.superlogical.terminal.list_dir":
@@ -196,9 +198,12 @@ class ForwardSpecAndItemsTests(unittest.TestCase):
         fw = RM.forwards_from_tunnel_info(sid, "block:0a1b2c3d-0000-4000-8000-000000000002",
                                           {"flavor": "dial", "target": "127.0.0.1:5173", "client_address": "127.0.0.1:8080", "connections": 3})
         items = RM.forward_items([fw])
-        self.assertEqual(items[0]["title"], "127.0.0.1:8080 → 127.0.0.1:5173")
-        self.assertEqual(items[0]["right"], "3 active")
-        self.assertEqual(P.validate_action(items[0]["action"]), items[0]["action"])
+        self.assertEqual(items[0]["title"], "localhost:8080")
+        self.assertEqual(items[0]["right"], "This computer")
+        self.assertEqual(items[0]["action"], {"op": "port-local", "port": 8080})
+        self.assertEqual(P.validate_action(items[0]["stop"]), items[0]["stop"])
+        self.assertEqual(RM.forward_items([]), [])
+        self.assertFalse(RM.forward_items([RM.Forward(sid, "b", "local", "listen", "127.0.0.1:80", "remote")])[0]["action"])
         self.assertIsNone(P.validate_action({"op": "rex-forward-close", "host": "bad host", "session": sid, "block": "b1"}))
 
 

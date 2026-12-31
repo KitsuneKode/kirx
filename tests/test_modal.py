@@ -233,7 +233,7 @@ class HandleResultTests(unittest.TestCase):
 
     def test_handle_result_runs_splitright_and_newagent_in_kitty(self):
         mod = _load_palette()
-        win = MagicMock()
+        win = MagicMock(id=55, user_vars={})
         boss = MagicMock()
         boss.window_id_map = {55: win}
         mod.handle_result(["--origin", "55"], '{"op":"kitty","id":"splitright"}', 99, boss)
@@ -243,6 +243,14 @@ class HandleResultTests(unittest.TestCase):
         cmd = boss.combine.call_args.args[0]
         self.assertIn("mux-agent-new", cmd)
         self.assertIs(boss.combine.call_args.kwargs["window_for_dispatch"], win)
+
+    def test_split_right_in_a_rex_pane_splits_the_session_as_its_key_does(self):
+        mod = _load_palette()
+        boss = MagicMock()
+        boss.window_id_map = {55: MagicMock(id=55, user_vars={"kittymux_rex_session": "s", "kittymux_rex_block": "b"})}
+        mod.handle_result(["--origin", "55"], '{"op":"kitty","id":"splitright"}', 99, boss)
+        boss.combine.assert_not_called()
+        self.assertEqual(boss.run_background_process.call_args.args[0][1:], ["rex", "split", "--from-pane", "55", "--dir", "horizontal"])
 
     def test_px_hover_and_click_hit_28px_rows(self):
         mod = _load_palette()

@@ -13,6 +13,7 @@ one marker colour per tab row, alternating, the bar's own colour everywhere else
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import struct
 import sys
@@ -366,6 +367,27 @@ def _surface(pt, x, y, w, h, bg: int | None = None, alpha: float = 1.0) -> None:
 
 
 # ── the picture ──────────────────────────────────────────────────────────────
+OFFLINE_ALPHA = 0.75
+
+
+@contextlib.contextmanager
+def _dimmed(cr, offline: bool, y: float, w: float, h: float):
+    """Draw a row of a computer that is offline as one fainter layer: its fill, tiles and text together."""
+    if not offline:
+        yield
+        return
+    cr.save()
+    cr.rectangle(0, y, w, h)
+    cr.clip()
+    cr.push_group()
+    try:
+        yield
+    finally:
+        cr.pop_group_to_source()
+        cr.paint_with_alpha(OFFLINE_ALPHA)
+        cr.restore()
+
+
 def _render_rail(pt, groups, pal, width, height, s, hits, start, alpha=1.0):
     """Marks only, one column. Returns (start, shown, total)."""
     cx, cr = width / 2, pt.cr
@@ -397,14 +419,15 @@ def _render_rail(pt, groups, pal, width, height, s, hits, start, alpha=1.0):
             if y + RAIL_ROW > limit:
                 break
             tx, ty = cx - RAIL_TILE / 2, y + (RAIL_ROW - RAIL_TILE) / 2
-            if row.active:
-                _surface(pt, tx, ty, RAIL_TILE, RAIL_TILE, pal.bar, alpha)
+            with _dimmed(cr, g.offline, y * s, width * s, RAIL_ROW * s):
+                if row.active:
+                    _surface(pt, tx, ty, RAIL_TILE, RAIL_TILE, pal.bar, alpha)
+                pt.tile(cx - TILE / 2, y + (RAIL_ROW - TILE) / 2, row.mark)
+                if row.state == "working":
+                    state_mark(pt, cx, ty + RAIL_TILE - 3.5, row, pal)            # its three dots go under the tile
+                else:
+                    state_mark(pt, tx + RAIL_TILE - RAIL_MARK, ty + RAIL_MARK, row, pal)
             tab_i = _row_hit(cr, hits, row, pal, tab_i, int(round(y * s)), int(round((y + RAIL_ROW) * s)), 1)
-            pt.tile(cx - TILE / 2, y + (RAIL_ROW - TILE) / 2, row.mark)
-            if row.state == "working":
-                state_mark(pt, cx, ty + RAIL_TILE - 3.5, row, pal)            # its three dots go under the tile
-            else:
-                state_mark(pt, tx + RAIL_TILE - RAIL_MARK, ty + RAIL_MARK, row, pal)
             shown += 1
             y += RAIL_ROW
         skip = 0
@@ -486,18 +509,10 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
             if y + h > limit:
                 limit = 0                     # full: no later group either
                 break
-            if row.active:
-                _surface(pt, INSET, y, width - 2 * INSET, h, pal.bar, alpha)
-            if g.offline:
-                cr.save()
-                cr.rectangle(0, y * s, W, h * s)
-                cr.clip()
-                cr.push_group()
-            drawn_n = _draw_row(pt, row, y, right, pal, activity and not g.heading, g.branch, words[id(row)], cap, alpha)
-            if g.offline:
-                cr.pop_group_to_source()
-                cr.paint_with_alpha(0.75)
-                cr.restore()
+            with _dimmed(cr, g.offline, y * s, W, h * s):
+                if row.active:
+                    _surface(pt, INSET, y, width - 2 * INSET, h, pal.bar, alpha)
+                drawn_n = _draw_row(pt, row, y, right, pal, activity and not g.heading, g.branch, words[id(row)], cap, alpha)
             tab_i = _row_hit(cr, hits, row, pal, tab_i, int(round(y * s)), int(round((y + h) * s)), drawn_n)
             shown += 1
             y += h

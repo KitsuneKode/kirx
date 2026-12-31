@@ -156,6 +156,7 @@ class EffectiveKeysTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             for name, text in {"kitty.conf": kitty, "kittymux-keys.conf": ours, **{k + ".conf": v for k, v in files.items()}}.items():
+                os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
                 with open(os.path.join(d, name), "w", encoding="utf-8") as f:
                     f.write(text)
             return P.action_keys(d)
@@ -179,6 +180,23 @@ class EffectiveKeysTests(unittest.TestCase):
         self.assertEqual(self.keys("include kittymux-keys.conf\nmap ctrl+alt+x no_op\n", ours), {})
         self.assertEqual(self.keys("map ctrl+alt+x no_op\ninclude kittymux-keys.conf\n", ours), {"activity": "ctrl+alt+x"})
         self.assertEqual(self.keys("include kittymux-keys.conf\nclear_all_shortcuts yes\n", ours), {})
+
+    def test_a_chord_and_a_sequence_that_starts_with_it_keep_only_the_later_one(self):
+        chord, seq = f"map ctrl+x {self.SET}\n", f"map ctrl+x>ctrl+a {self.ACT}\n"
+        self.assertEqual(self.keys(seq + chord), {"settings": "ctrl+x"})
+        self.assertEqual(self.keys(chord + seq), {"activity": "ctrl+x>ctrl+a"})
+        self.assertEqual(self.keys(seq + "map ctrl+x>ctrl+b no_op\n"), {"activity": "ctrl+x>ctrl+a"})
+
+    def test_tabs_separate_words_as_spaces_do(self):
+        self.assertEqual(self.keys(f"map\tctrl+x\t{self.ACT}\n"), {"activity": "ctrl+x"})
+        self.assertEqual(self.keys(f"map ctrl+x {self.ACT}\nmap\tctrl+x\tno_op\n"), {})
+
+    def test_includes_expand_variables_and_deep_globs(self):
+        from unittest.mock import patch
+        off = {"nested/deep/override": "map ctrl+x no_op\n"}
+        for include in ("include $KMX_TEST_DIR/deep/override.conf", "globinclude **/override.conf"):
+            with patch.dict(os.environ, {"KMX_TEST_DIR": "nested"}):
+                self.assertEqual(self.keys(f"map ctrl+x {self.ACT}\n{include}\n", **off), {}, include)
 
     def test_a_config_too_big_to_read_shows_no_shortcuts(self):
         from unittest.mock import patch
@@ -339,6 +357,18 @@ class ValidateTests(unittest.TestCase):
             self.assertIsNotNone(ok, it["action"])
             for k, v in ok.items():
                 self.assertEqual(str(it["action"].get(k)) if k == "w" else it["action"].get(k), v)
+
+    def test_port_actions_stay_inside_kitty_and_never_accept_a_url_or_endpoint(self):
+        for op in ("port", "port-stop", "port-local"):
+            a = dict(op=op, port=5173)
+            if op != "port-local":
+                a["window"] = 2
+                for bad in (0, -1, "2", None, True):
+                    self.assertIsNone(P.validate_action(dict(a, window=bad), in_kitty=True))
+            self.assertIsNone(P.validate_action(a))
+            self.assertEqual(P.validate_action(dict(a, url="file:///tmp/example", endpoint="other"), in_kitty=True), a)
+            for bad in (0, -1, 65536, True, "5173", 1.5, None):
+                self.assertIsNone(P.validate_action(dict(a, port=bad), in_kitty=True))
 
     def test_anything_else_is_refused(self):
         bad = [{"op": "project", "path": "/", "do": "run"}, {"op": "project", "path": "relative", "do": "open"},
@@ -577,9 +607,18 @@ if __name__ == "__main__":
 
 class TabNameTests(unittest.TestCase):
     def test_home_shell_and_real_task_match_sidebar_names(self):
-        from pathlib import Path
+        import tempfile
+        from unittest.mock import patch
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = patch.dict("os.environ", {"HOME": home.name})
+        env.start()
+        self.addCleanup(env.stop)
+        git = patch("kittymux_git.info", return_value=None)      # even a temporary folder can be inside a checkout
+        git.start()
+        self.addCleanup(git.stop)
         def row(program, title):
-            win = dict(id=1, cmdline=[program], title=title, cwd=str(Path.home()),
+            win = dict(id=1, cmdline=[program], title=title, cwd=home.name,
                        foreground_processes=[dict(cmdline=[program])])
             tab = dict(id=2, title=title, windows=[win])
             return P.from_tabs(P.tabs_from_ls([dict(tabs=[tab])], {}, 1, 0))[0]
@@ -589,6 +628,15 @@ class TabNameTests(unittest.TestCase):
             with self.subTest(name=name, title=title):
                 item = row(name, title)
                 self.assertEqual((item["title"], item["detail"]), (expected, "home"))
+
+    def test_a_program_is_never_read_from_its_arguments(self):
+        for cmd, title, expected in ((["git", "commit", "-m", "vim"], "", "git"), (["git", "diff", "--", "src/nvim"], "", "git"),
+                                     (["sudo", "nvim", "a"], "", "nvim"), (["python3", "app.py"], "", "python"),
+                                     (["git", "commit", "-m", "vim"], "Release notes", "Release notes")):
+            win = dict(id=1, title=title, cwd="/code/api", foreground_processes=[dict(cmdline=cmd)])
+            tab, = P.tabs_from_ls([dict(tabs=[dict(id=2, title=title, windows=[win])])], {}, 1, 0)
+            with self.subTest(cmd=cmd, title=title):
+                self.assertEqual(tab["title"], expected)
 
     def test_attached_shell_does_not_show_a_generated_window_number(self):
         cmd = ["python3", "/bin/kirx", "rex", "attach", "-S", "/tmp/example.sock", "--", "block:example"]

@@ -127,6 +127,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | `ctrl+alt+e` · `ctrl+alt+shift+y` | number every pane on screen, press its digit to **focus** it · to **swap** with it (tmux's display-panes) |
 | `ctrl+alt+shift+o` then `c` `x` `d` `u` `o` `a` `g` | **spawn** claude · codex · devin · cursor · opencode · agy · grok in a new tab (`shift` + letter: split right) in the current directory |
 | `ctrl+alt+shift+u` | reopen the agent conversation you closed last (it asks before resuming) |
+| Ctrl+Shift+click a localhost web link | Open a site from a remote pane launched with `kirx rex open`. Search **Port forwards** in the palette to open it again with Enter or stop it with Delete. |
 | Ctrl+backslash twice | detach from a Rex terminal inside `kirx rex attach` |
 | `ctrl+alt+shift+backspace` | reopen the pane you closed last: a shell in its folder, beside the pane it was next to (an agent's conversation comes back with `ctrl+alt+shift+u`) |
 | `ctrl+alt+shift+,` / `ctrl+alt+shift+.` | back / forward through the panes you were in, across tabs, like a browser's history |
@@ -168,10 +169,15 @@ nothing gets silently swallowed.
 ## Attach a Rex terminal
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
+
+On Linux, `./install.sh` builds a small Rust client for Rex panes when Cargo is available. New panes use it automatically. Open panes keep running. If the client is missing or cannot start, kirX uses Python. Run `KIRX_REX_ATTACH=python kirx rex attach work` to use Python for one attachment.
+
 Use `kirx rex open work --split` to keep your shell and open the block beside it.
 Use `kirx phone` to open the same terminals in the Rex app on an iPhone or iPad.
 You can also use a block ID or pass `-S` to select a server. Closing the pane leaves the block running.
 Workspace and restore commands report opened, reused and failed panes. A partial failure exits nonzero. Retry to reuse panes already open.
+
+If the server is on another machine, open a localhost web link as usual. kirX uses `rex forward open` to listen on this computer's loopback interface until the pane or connection closes. A `localhost` link keeps its hostname when the IPv6 port is free. Slow or failed opens use a quiet desktop notice. Search **localhost** for ports Rex has reported, or type a port in **Port forwards**. Use `kirx settings off rex-links` to leave clicks to kitty.
 
 See the [Rex CLI reference](docs/users/cli-reference.mdx#kirx-rex).
 

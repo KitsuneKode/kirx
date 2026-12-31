@@ -60,6 +60,14 @@ if [[ "${kitty_ver%%.*}" -eq 0 ]] && (( kitty_major < 48 )); then
 fi
 ok "deps: jq, python3, fzf, git, kitty ${kitty_ver:-?}"
 
+if command -v cargo >/dev/null && command -v rustc >/dev/null &&
+    cargo build --quiet --locked --release --manifest-path "$KITTYMUX_HOME/native/rex-attach/Cargo.toml" \
+        --target-dir "$KITTYMUX_HOME/native/rex-attach/target" 2>/dev/null; then
+    ok "Built the native Rex pane client. Open panes keep their current client."
+else
+    say "Skipped the native Rex build. Python is available for Rex panes."
+fi
+
 if (( BUILD_CARDS )); then
     if command -v cargo >/dev/null && command -v rustc >/dev/null; then
         cargo build --locked --release --manifest-path "$KITTYMUX_HOME/native/cards-encode/Cargo.toml" ||

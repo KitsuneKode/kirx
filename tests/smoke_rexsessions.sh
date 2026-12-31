@@ -5,7 +5,7 @@ ROOT=${KMX_TREE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 for dep in rex kitty Xvfb xdotool python3; do
     command -v "$dep" >/dev/null || { echo "SKIP: $dep missing"; exit 0; }
 done
-T=$(mktemp -d /tmp/kmx-sessions.XXXXXX)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-sessions.XXXXXX")
 RUN=$T/run
 CFG=$T/config
 mkdir -m700 "$RUN" "$CFG" "$T/home" "$T/cache" "$T/state" "$T/data" "$T/project"
@@ -33,7 +33,7 @@ Xvfb -displayfd 3 -screen 0 1050x720x24 3>"$T/display" >"$T/x.log" 2>&1 & XPID=$
 wait_for test -s "$T/display"
 DISPLAY=:$(cat "$T/display")
 export DISPLAY
-private=(env -i PATH="$PATH" HOME="$T/home" SHELL=/bin/bash LANG=C.UTF-8 TERM=xterm-kitty \
+private=(env -i KIRX_REX_ATTACH="${KIRX_REX_ATTACH:-}" PATH="$PATH" HOME="$T/home" SHELL=/bin/bash LANG=C.UTF-8 TERM=xterm-kitty \
         XDG_RUNTIME_DIR="$RUN" XDG_STATE_HOME="$T/state" XDG_CONFIG_HOME="$CFG" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" \
         KITTYMUX_SOCKET_DIRS="$RUN" KITTYMUX_STATE="$T/state/kittymux" KITTY_CONFIG_DIRECTORY="$CFG" KITTYMUX_PXBAR=0 \
         KITTYMUX_NOTIFY=0 REX_AUTOSTART=0 REX_SERVER="unix://$T/sock" KITTYMUX_REX_ENDPOINT="unix://$T/sock" \
@@ -83,6 +83,7 @@ has() { K get-text | grep -Fq "$1"; }
 number() { [ "$(K ls | count)" = "$1" ]; }
 CLI open calm-otter >/dev/null
 wait_for has "counter "
+if [ -z "${KMX_TREE:-}" ]; then K ls | python3 "$ROOT/tests/check_rexattach.py"; fi      # an older tree has no such check
 BLOCK=$(K ls | python3 -c 'import json,sys
 print(next(w["user_vars"]["kittymux_rex_block"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if "kittymux_rex_block" in w["user_vars"]))')
 read -r _ pid start < <(tail -1 "$T/project/ticks")

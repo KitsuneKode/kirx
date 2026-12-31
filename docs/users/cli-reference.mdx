@@ -126,6 +126,8 @@ kirx spawn c x d u o a g
 
 Attach a Kitty pane to a terminal on a running Rex server. Rex is an optional persistence backend. This is a beta feature for Rex control API revision 30, tested locally with Rex snapshot 2809.
 
+On Linux, `./install.sh` tries to build the Rust client with Cargo. New Rex panes use it automatically and sleep while idle. Existing panes keep their current client until you detach. If the binary is missing or cannot start, kirX uses Python. To use Python for a single connection, run `KIRX_REX_ATTACH=python kirx rex attach work`.
+
 ```bash
 kirx rex attach work
 kirx rex open work --split
@@ -420,6 +422,8 @@ kirx rex drop TARGET FILE [FILE…]                         # upload local files
 Search **Still running** in the palette. Press Enter to open the selected pane. Like `kirx rex running`, the list excludes every pane shown in this kitty, even in another tab. Another device may still have a view. Terminals without an assigned Rex window can open here too, but only a complete session, window and pane can become the restore target. Rows show the session, folder, foreground program, state and program age, with requests and errors first. In the card, search by folder even when its name is shortened. Age is unknown when a local start time cannot be verified. JSON uses seconds or `null` in `elapsed_seconds`.
 
 Restore remembers only session, window and pane IDs in a private file for each server. Use the same `-S SERVER` for a custom endpoint. Without a bookmark, restore opens a sole session or directs you to the palette. A missing saved pane never selects a different session.
+
+Run `kirx rex forward` to open [Port forwards](/docs/users/the-card#port-forwards). A remote pane opened by `kirx rex open` can forward a localhost web link with one click. This needs Linux with pidfds and a Rex CLI with `forward open`. A shell running `kirx rex attach` by hand keeps kitty's usual link handling.
 
 From a Rex pane, new tabs and splits use the folder reported by the shell. Without a folder report, kirX asks Rex for the process folder. If Rex rejects the request or cannot identify the folder, the launch fails.
 

@@ -56,28 +56,9 @@ def _basename(value: str) -> str:
 
 
 def _title_from_cmdline(cmdline: list[str]) -> str:
-    if not cmdline:
-        return ""
-
-    argv = [_basename(arg) for arg in cmdline]
-    lowered = [arg.lower() for arg in argv]
-
-    if "--" in cmdline:
-        tail = cmdline[cmdline.index("--") + 1:]
-        tail_label = _title_from_cmdline(tail)
-        if tail_label:
-            return tail_label
-
-    for name in ("nvim", "vim", "hx", "helix", "claude", "codex"):
-        if name in lowered:
-            return _APP_LABELS[name]
-
-    for item in reversed(lowered):
-        if item in _APP_LABELS and item not in {"node"}:
-            return _APP_LABELS[item]
-
-    first = lowered[0].lstrip("-")
-    return _APP_LABELS.get(first, first)
+    """The program's label. A script this bar does not know shows as its runtime (`python app.py` is python)."""
+    names = kittymux_agents.program_names(cmdline)
+    return next((_APP_LABELS[n] for n in names if n in _APP_LABELS), names[-1] if names else "")
 
 
 def _best_process_label(foreground: list[list[str]], last_cmd: str) -> str:
@@ -176,16 +157,21 @@ def shown_title(raw, cwd, foreground, agent, facts, enabled, limit, cells, last_
     return kittymux_titles.shorten(clean or title, limit, cells)
 
 
+def unnamed_viewer(raw, foreground) -> bool:
+    """A pane that shows a Rex block, titled with nothing but Rex's generated window label."""
+    import kittymux_rex
+    return (not raw or kittymux_rex.generated_window(raw)) and any(
+        len(cmd) > i + 2 and _basename(cmd[i]) in ("kirx", "kittymux") and cmd[i + 1] == "rex" and cmd[i + 2] == "attach"
+        for cmd in foreground for i in (0, 1))
+
+
 def tab_name(raw, cwd, foreground, agent, facts, enabled, cells):
-    """The same title, group and path for the sidebar, palette and Projects."""
+    """The same title, group and path for the sidebar and the palette."""
     project = project_name(facts)
-    if any(len(cmd) > i + 2 and _basename(cmd[i]) in ("kirx", "kittymux")
-           and cmd[i + 1] == "rex" and cmd[i + 2] == "attach" for cmd in foreground for i in (0, 1)):
+    if unnamed_viewer(raw, foreground):
         # A viewer's command ends in a block id. Neither that id nor Rex's
         # generated window label names a task.
-        import kittymux_rex
-        if not raw or kittymux_rex.generated_window(raw):
-            return agent_label(agent) if agent else "shell", project, ""
+        return agent_label(agent) if agent else "shell", project, ""
     title = display_title(shown_title(raw, cwd, foreground, agent, facts, enabled, 80, cells))
     folder = os.path.basename(cwd.rstrip("/")) if cwd else ""
     path = ""

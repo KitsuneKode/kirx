@@ -22,8 +22,9 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; [ -f "$T/rex.log" ] && tail -10 "$T/rex.log"; [ -f "$T/k2.log" ] && tail -10 "$T/k2.log"; exit 1; }
 
+REAL_RUNTIME=${XDG_RUNTIME_DIR:-/nonexistent}
 others() {
-  for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do
+  for s in /tmp/mykitty-* "$REAL_RUNTIME"/mykitty-*; do
     if [ -S "$s" ]; then
       case "$s" in "$RUN1"/*|"$RUN2"/*) ;; *)
         kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json
@@ -34,6 +35,10 @@ except Exception: print("?")' 2>/dev/null ;;
   done | tr '\n' ' '
 }
 OTHERS_BEFORE=$(others)
+mkdir -m700 "$T/home" "$T/runtime"
+export HOME=$T/home XDG_RUNTIME_DIR=$T/runtime XDG_CONFIG_HOME=$T/home/.config XDG_STATE_HOME=$STATE
+export REX_SERVER="unix://$REX_SOCK" REX_AUTOSTART=0 KITTYMUX_SOCKET_DIRS=$T/runtime
+unset KITTY_LISTEN_ON KITTY_PID KITTY_WINDOW_ID KITTYMUX_TARGET KITTYMUX_TARGET_PID
 
 for n in $(seq 161 199); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
 Xvfb "$DISP" -screen 0 1200x800x24 >/dev/null 2>&1 & XPID=$!
@@ -128,6 +133,7 @@ for o in json.load(sys.stdin):
   sleep 0.2
 done
 [ "$survived" = 1 ] || fail "PERSIST_MARKER_42 did not survive quitting kitty #1"
+kitty @ --to "$SOCK2" ls | python3 "$HOME_DIR/tests/check_rexattach.py" || fail "unexpected pane client"
 echo "  ok   kitty #2 reattached both panes with PERSIST_MARKER_42 still live on screen"
 
 # Verify idempotency: running workspace again reuses both panes, opens 0 duplicates

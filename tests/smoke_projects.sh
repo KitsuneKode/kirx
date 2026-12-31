@@ -5,7 +5,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 for dep in kitty Xvfb xdotool python3; do
     command -v "$dep" >/dev/null || { echo "SKIP: $dep missing"; exit 0; }
 done
-T=$(mktemp -d /tmp/kmx-projects.XXXXXX)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-projects.XXXXXX")
 RUN=$T/run CFG=$T/config STATE=$T/state HOME_TEST=$T/home
 mkdir -m700 "$RUN" "$CFG" "$STATE" "$HOME_TEST" "$HOME_TEST/code" "$HOME_TEST/code/quiet lake"
 XPID="" KPID=""
@@ -67,7 +67,8 @@ tabs() { K ls | python3 -c 'import json,sys
 tabs=json.load(sys.stdin)[0]["tabs"]
 print(*(len(t["windows"]) for t in tabs))'; }
 counts() { [ "$(tabs)" = "$*" ]; }
-W=$(xdotool search --sync --onlyvisible --class kmx-projects | head -1)
+window() { W=$(xdotool search --onlyvisible --class kmx-projects | head -1); [ -n "$W" ]; }
+wait_for window
 xdotool windowsize "$W" 1240 850
 xdotool windowfocus "$W"
 wait_for counts 1

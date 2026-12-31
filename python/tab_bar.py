@@ -71,6 +71,8 @@ except Exception:
 try:
     kittymux_scan.restart()          # the scan timer must run the reloaded code, and never stack
     kittymux_barsize.install()
+    import kittymux_ports
+    kittymux_ports.install()
     pending = getattr(sys.modules.get("_kittymux_start_rt"), "shaders", ())
     if any(str(name).endswith("kittymux-pxbar-cards.pipeline") for name in (*pending, *get_options().custom_shaders)):
         import kittymux_cards
@@ -947,7 +949,7 @@ def _px_row(tab, pal) -> "kittymux_groups.Row":
         tab_id=tab.tab_id, title=title, project=project, branch=facts.branch if facts else "",
         state=state, active=bool(tab.is_active), mark=mark, tint=tint, meta=meta, meta_tone=tone,
         age=age, path=path,
-        progress=_tab_progress(tab), stack=stack,
+        progress=_tab_progress(tab), stack=stack, unnamed=kittymux_bartext.unnamed_viewer(_title_of(tab), foreground),
         muted=str(entry.get("wid", "")) in _px_mutes())
 
 

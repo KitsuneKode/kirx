@@ -99,18 +99,7 @@ def _title_from_cmdline(cmdline: list[str]) -> str:
     """The program a command line runs, by its position only (as `kittymux_agents.tool_in`): argv[0], else what follows a `--`
     launcher or an env/sudo-style wrapper, else the script a runtime (`node …/claude`) runs. Never an argument: `git commit -m vim`
     is git, and `git diff -- src/nvim` is git."""
-    argv, _shift = kittymux_agents.command_argv(cmdline or [])
-    if argv and _basename(argv[0]).lower() in kittymux_agents._LAUNCHERS and "--" in argv:
-        argv = argv[argv.index("--") + 1:]
-    while argv and _basename(argv[0]).lower() in kittymux_agents._WRAPPERS:
-        argv = argv[1:]
-        while argv and argv[0].startswith("-"):
-            argv = argv[1:]
-    if len(argv) > 1 and _basename(argv[0]).lower() in kittymux_agents._RUNTIMES and not argv[1].startswith("-"):
-        argv = argv[1:]
-    if not argv:
-        return ""
-    first = _basename(argv[0]).lower().lstrip("-")
+    first = (kittymux_agents.program_names(cmdline) or [""])[0]
     return _APP_LABELS.get(first, first)
 
 
@@ -197,16 +186,18 @@ def _styled(role: str, text: str, style: dict, *, bold_override: bool | None = N
 def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
            icon: str = "", name: str = "", cells=len, state: str = "",
            state_mark: str = "", progress: tuple[str, int] | None = None, branch_icon: str = _ICON_BRANCH,
-           place: bool = True) -> str:
+           place: bool = True, ports: str = "") -> str:
     """One pane header: icon, bold name, the bar's place line in a fainter ink (`place`), then progress and the state mark on the right.
 
-    The place comes from `kittymux_place.layout`. What is given up, in order: the path (middle), the branch, the percent,
-    then the name. The mark stays. A name that is the project is not drawn twice."""
+    The place comes from `kittymux_place.layout`. What is given up, in order: the path (middle), the branch, the ports
+    from the last, the percent, then the name. The mark stays. A name that is the project is not drawn twice."""
     avail = max(columns, 4) - 1
     name = kittymux_place.clean(name)
     mark = kittymux_place.clean(state_mark)
     progress_text = kittymux_progress.label(*progress) if progress else ""
     pieces = list(place_pieces(f, name, cells, branch_icon)) if place else []
+    if ports:
+        pieces += [("  " + p, "ports") for p in ports.split()]
     icon_seg = (icon + " ") if icon else ""
     name_text = name
     progress_on = bool(progress_text)
@@ -224,6 +215,8 @@ def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
             break
     if too_wide():
         pieces = [(text, role) for text, role in pieces if role != "branch"]
+    while too_wide() and pieces and pieces[-1][1] == "ports":
+        pieces.pop()
     if too_wide() and progress_on:
         progress_on = False
     while too_wide() and cells(name_text) > 1:
@@ -284,6 +277,7 @@ def colours(fg: int, bg: int, pal, active: bool, state: str) -> dict[str, tuple[
     muted = kittymux_theme.ensure_contrast(kittymux_theme.blend(fg, bg, 0.62), bg, 3.0)
     faint = kittymux_theme.ensure_contrast(kittymux_theme.blend(fg, bg, 0.45), bg, 3.0)
     out = {role: (faint, False) for role in ("icon", "project", "worktree", "inner", "where", "branch", "progress")}
+    out["ports"] = (muted, False)
     out["app"] = (muted if active else faint, False)
     out["name"] = (text if active else muted, active)
     rgb = {"waiting": pal.waiting, "limited": pal.waiting, "error": pal.alert}.get(state, muted)
@@ -416,8 +410,10 @@ def draw(data) -> str:
         name = pane_name(title, agent, hook.get("cmd") or "", f, titles=titles)
         icon = pane_icon(agent, hook.get("cmd") or "")
         progress = kittymux_progress.of_window(window)
+        import kittymux_ports
         out = render(f, int(window.screen.columns), colours(fg, bg, pal, active, state), active=active, icon=icon, name=name,
-                     cells=cells, state=state, state_mark=mark, progress=progress, place=not _same_place(window, f))
+                     cells=cells, state=state, state_mark=mark, progress=progress, place=not _same_place(window, f),
+                     ports=kittymux_ports.header(window))
         _dump(data.window_id, out)
         return out
     except Exception:

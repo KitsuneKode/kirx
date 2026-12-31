@@ -113,20 +113,12 @@ def forward_items(forwards: list[Forward], *, error: str = "") -> list[dict]:
     if error:
         return [P._item("Port forwards", P._text(error, 100), "", ("✕", "hot"))]
     for fw in forwards:
-        if fw.ssh_agent:
-            title = f"SSH agent ({fw.remote})"
-        else:
-            arrow = "→" if fw.flavor == "dial" else "←"
-            title = f"{fw.local} {arrow} {fw.remote}"
-        detail = f"{R.machine(fw.host)} · {fw.flavor}"
-        right = f"{fw.connections} active" if fw.connections else "idle"
-        tone = "calm" if fw.connections else "muted"
-        it = P._item("Port forwards", title, detail, ("⇄", tone), "", right,
-                     {"op": "rex-forward-close", "host": fw.host, "session": fw.session_id, "block": fw.block_id})
-        it["right_tone"] = tone
-        out.append(it)
-    if not out:
-        out.append(P._item("Port forwards", "No active port forwards", "add one with kirx rex forward new PORT", ("⇄", "muted")))
+        stop = dict(op="rex-forward-close", host=fw.host, session=fw.session_id, block=fw.block_id)
+        local = re.fullmatch(r"(?:127\.0\.0\.1|localhost):([0-9]{1,5})", fw.local)
+        port = _valid_port(local[1]) if local and fw.flavor == "dial" and not fw.ssh_agent else None
+        title = f"localhost:{port}" if port else ("SSH agent" if fw.ssh_agent else fw.remote)
+        action = dict(op="port-local", port=port) if port else None
+        out.append(dict(P._item("", title, right=R.machine(fw.host), action=action), icon="arrow-right", stop=stop))
     return out
 
 
@@ -142,34 +134,24 @@ def discover_forwards(endpoint: RA.Endpoint, *, host: str = "local") -> list[For
             if not isinstance(sid, str) or not sid:
                 continue
             try:
-                attached = ctrl.call("session.attach", {"session_id": sid})
+                ctrl.call("session.attach", {"session_id": sid})
+                # Tunnels are session blocks with no pane in the visible split tree.
+                blocks = ctrl.call("session.list_blocks", {"session_id": sid}).get("blocks")
             except RA.ProtocolError:
                 continue
-            view = attached.get("view") if isinstance(attached, dict) else {}
-            if not isinstance(view, dict):
-                continue
-            seen_blocks: set[str] = set()
-            for win in view.get("windows") or []:
-                if not isinstance(win, dict):
+            for block in blocks if isinstance(blocks, list) else []:
+                if not isinstance(block, dict) or block.get("creator_name") != "com.superlogical.tunnel":
                     continue
-                for layer in win.get("layers") or []:
-                    if not isinstance(layer, dict):
-                        continue
-                    for blk in layer.get("blocks") or []:
-                        if not isinstance(blk, dict):
-                            continue
-                        bid = blk.get("block_id") or blk.get("id")
-                        creator = str(blk.get("creator_name") or blk.get("creator") or "").lower()
-                        if not isinstance(bid, str) or not bid or bid in seen_blocks or "tunnel" not in creator:
-                            continue
-                        seen_blocks.add(bid)
-                        try:
-                            info = ctrl.call("com.superlogical.tunnel.info", {"session_id": sid, "block_id": bid, "args": {}})
-                        except RA.ProtocolError:
-                            continue
-                        fw = forwards_from_tunnel_info(sid, bid, info, host=host)
-                        if fw is not None:
-                            out.append(fw)
+                bid = block.get("block_id")
+                if not isinstance(bid, str) or not bid:
+                    continue
+                try:
+                    info = ctrl.call("com.superlogical.tunnel.info", {"session_id": sid, "block_id": bid, "args": {}})
+                except RA.ProtocolError:
+                    continue
+                fw = forwards_from_tunnel_info(sid, bid, info, host=host)
+                if fw is not None:
+                    out.append(fw)
     finally:
         ctrl.ws.close()
     return out
@@ -179,7 +161,11 @@ def close_forward(endpoint: RA.Endpoint, session_id: str, block_id: str) -> None
     """Close one tunnel block on a Rex server via `block.close`."""
     ctrl = RA.RexControl(endpoint)
     try:
-        ctrl.call("block.close", {"session_id": session_id, "block_id": block_id})
+        ctrl.call("session.attach", {"session_id": session_id})
+        target = {"session_id": session_id, "block_id": block_id}
+        # Never close a terminal on the strength of an action from the card.
+        ctrl.call("com.superlogical.tunnel.info", {**target, "args": {}})
+        ctrl.call("block.close", target)
     finally:
         ctrl.ws.close()
 

@@ -70,7 +70,7 @@ SINGLE_PANE_SLACK = 72            # max padding difference (device px) between a
 PALETTE_FOOT_LEFT = "↑↓ Move"
 PALETTE_FOOT_RIGHT = "Enter Open  Esc Close"
 PROJECT_FOOT_RIGHT = "Enter Open  Backspace Back  Esc Close"
-COMPACT_PAGES = ("palette", "projects", "project", "folders")
+COMPACT_PAGES = ("forwards", "palette", "projects", "project", "folders")
 
 
 def _C(rgb: int) -> Color:
@@ -157,9 +157,11 @@ def read_tabs() -> tuple:
     data = _json(_rc("ls"), list)
     panes = kittymux_agents.load_panes(os.path.join(_STATE_DIR, f"panes-{os.getppid()}.json"))
     import kittymux_rexclient as RC
+    import kittymux_ports
     ctx = RC.current_pane_rex_context(data, _origin())
     attached = bool(ctx["session_id"] and ctx["block_id"])
-    return P.tabs_from_ls(data, panes, _origin(), time.monotonic(), _STALE_AFTER, os.getppid()), P.sessions_from_ls(data, _origin()), kittymux_float.floats_from_ls(data), attached
+    return (P.tabs_from_ls(data, panes, _origin(), time.monotonic(), _STALE_AFTER, os.getppid()), P.sessions_from_ls(data, _origin()),
+            kittymux_float.floats_from_ls(data), attached, kittymux_ports.detected(data))
 
 
 def read_rows() -> list:
@@ -205,15 +207,9 @@ def read_goto() -> tuple:
 
 
 def read_forwards() -> tuple:
-    import kittymux_remote
-    import kittymux_rexattach
-    client = R.Client.discover()
-    if client is None:
-        return [], "No Rex server is running"
-    try:
-        return kittymux_remote.discover_forwards(kittymux_rexattach.Endpoint.parse(client.endpoint), host="local"), ""
-    except Exception as err:
-        return [], str(err)
+    import kittymux_ports
+    active = _json(_rc("kitten", str(_ROOT / "python/modal-kit.py"), "--listeners"), list)      # what kitty forwards at this moment
+    return kittymux_ports.forwards(_json(_rc("ls"), list), _origin(), active)
 
 
 def read_running() -> list:
@@ -370,6 +366,7 @@ class Palette(Handler):
         elif page == "session":
             self._read("session", lambda: read_session(*arg))
         self._rebuild()
+        self.moved = restore is not None         # a list read again can change its order: stay on the same row
 
     def _await_rows(self) -> None:
         self.late, self.opened = False, (opened := object())
@@ -427,9 +424,9 @@ class Palette(Handler):
     def _list(self) -> list:
         page, got = self.page, self.data.get(self.page)
         if page == "palette":
-            tabs, sessions, floats, attached = self.data.get("tabs") or ([], None, [], False)
+            tabs, sessions, floats, attached, ports = self.data.get("tabs") or ([], None, [], False, [])
             return P.build(tabs, self.data.get("rows") or [], sessions, self.rex_feed.hosts() if self.rex_feed else (),
-                           floats=floats, key_map=self.key_map, attached=attached)
+                           floats=floats, key_map=self.key_map, attached=attached, ports=ports)
         if page in ("projects", "project", "folders"):
             import kittymux_projectcard as projects
             return projects.items(self)
@@ -454,8 +451,8 @@ class Palette(Handler):
         if page == "goto":
             return G.items(got[0], recent=got[1])
         if page == "forwards":
-            import kittymux_remote
-            return kittymux_remote.forward_items(got[0], error=got[1])
+            import kittymux_ports
+            return kittymux_ports.page(got[0], self.cur.query, _origin(), got[1])
         return got
 
     def _rebuild(self) -> None:
@@ -525,6 +522,11 @@ class Palette(Handler):
         if self.page == "request" and self.room and self.room != self._request_room():
             self._relist(self.shown[self.cur.index]["action"] if self.cur.index < len(self.shown) else None)      # moved to another display: check again what fits
         page = PG.PAGES[self.page]
+        if self.page == "forwards":
+            row = self.shown[self.cur.index] if self.cur.index < len(self.shown) else {}
+            hint = "Type a port" if (self.data.get("forwards") or ([], ""))[1] else "Search"
+            keys = ("Enter Open    " if row.get("action") else "") + ("Delete Stop    " if row.get("stop") else "")
+            page = page._replace(hint=hint, keys=keys + "Esc Close")
         keys = self.note or page.keys
         empty = page.empty if self.page in self.data or self.page in ("palette", "request") else "Reading…"
         empty = "Reading…" if self.page == "usage" and self.busy else empty
@@ -603,6 +605,8 @@ class Palette(Handler):
             foot_right = PROJECT_FOOT_RIGHT if self.page == "project" else PALETTE_FOOT_RIGHT
         elif self.page == "palette" and not keys and not help_:
             foot_left, foot_right = PALETTE_FOOT_LEFT, PALETTE_FOOT_RIGHT
+        elif self.page == "forwards" and _cells(keys) + 5 > width:
+            foot_left, foot_right = keys.removesuffix("    Esc Close").replace("    ", "  "), ""
         else:
             foot_left, foot_right = help_, keys
         at(y0 + 3 + room, kit.spread([U.S("  " + foot_left, ink(p.muted), p.bar)], [U.S(foot_right + "  ", ink(p.faint, 3.0), p.bar)], width, p.bar))
@@ -748,6 +752,9 @@ class Palette(Handler):
             self._go_folder(G.join_child(self.arg, ".."))
         elif self.page == "goto" and self.data.get("goto") and (k == "LEFT" or k == "BACKSPACE" and not self.cur.query and not self.back):
             self._go_folder(G.join_child(self.data["goto"][0].path, ".."))
+        elif k == "DELETE" and self.page == "forwards" and row.get("stop"):
+            self.result = json.dumps(row["stop"])
+            self.quit_loop()
         elif k == "DELETE" and self.page == "activity":
             self._seen(shift)
         elif k == "DOWN" or (ctrl and k in ("N", "J")):
@@ -905,6 +912,10 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
     if not action:
         return
     origin = M.origin_window_id(args, target_window_id)
+    if action.get("op") in ("port", "port-stop", "port-local"):
+        import kittymux_ports
+        kittymux_ports.act(boss, action)
+        return
     if action.get("op") == "rex-end":
         import kittymux_rexclient as RC
         window = boss.window_id_map.get(origin)
@@ -930,7 +941,11 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         if w is None:
             return
         if valid["id"] == "splitright":
-            boss.combine("launch --location=vsplit --cwd=current", window_for_dispatch=w)
+            if w.user_vars.get("kittymux_rex_session") and w.user_vars.get("kittymux_rex_block"):      # as the key does there
+                boss.run_background_process([str(_ROOT / "bin" / "kittymux"), "rex", "split", "--from-pane", str(w.id), "--dir", "horizontal"],
+                                            env={"KITTY_WINDOW_ID": str(w.id)})
+            else:
+                boss.combine("launch --location=vsplit --cwd=current", window_for_dispatch=w)
         elif valid["id"] == "newagent":
             boss.combine(f"launch --type=overlay --title kittymux-agent-new --cwd=current {_ROOT / 'bin' / 'mux-agent-new'}", window_for_dispatch=w)
         return

@@ -1,1 +1,28 @@
-kittymux
+#!/usr/bin/env bash
+# Keep argv[1:] identical for the scanner and for saved foreground commands.
+here=$(readlink -f -- "$0") || exit 1
+dir=${here%/*}
+native=${dir%/*}/native/rex-attach/target/release/kirx-rex-attach
+if [[ $1 == rex && ${KIRX_REX_ATTACH:-} != python && -x $native && -f $native ]]; then
+    case "$2" in
+        attach) action=attach ;;
+        -S|--server) action=$4 ;;
+        -S?*|--server=*) action=$3 ;;
+        *) action= ;;
+    esac
+    for arg in "$@"; do
+        case "$arg" in
+            --) break ;;
+            -h|--help) action=help; break ;;
+        esac
+    done
+    if [[ $action == attach ]]; then
+        # execfail lets an unavailable loader fall back, without retrying a running client.
+        shopt -s execfail
+        if IFS= read -r -N4 magic < "$native" && [[ $magic == $'\x7fELF' ]]; then
+            exec "$native" "$dir/kittymux" "$@"
+        fi
+    fi
+fi
+export KIRX_CLI_NAME=kirx
+exec "$(command -v python3)" "$dir/kittymux" "$@"

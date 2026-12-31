@@ -37,7 +37,7 @@ PAGES = {
     "folders": Page("Open a folder", "Search", "→ opens · ← goes up · Enter starts"),
     "goto": Page("Go to folder", "Search", "→ opens · ← goes up · Enter goes there"),
     "running": Page("Still running", "Search", "Enter opens it", "Every Rex pane is open here."),
-    "forwards": Page("Port forwards", "Search", "Enter closes it", "No port is forwarded."),
+    "forwards": Page("Port forwards", "Type a port", "Enter Open    Delete Stop    Esc Close", "No ports are forwarded."),
     "tab": Page("", "Search", "", "This tab is gone."),
     "session": Page("Rex session", "Search", "Enter opens it"),
 }

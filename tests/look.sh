@@ -81,6 +81,7 @@ font_size 10.5
 window_padding_width 8
 confirm_os_window_close 0
 allow_remote_control socket-only
+cursor_blink_interval 0
 listen_on unix:$T/run/mykitty
 remember_window_size no
 include theme.conf
@@ -246,7 +247,23 @@ COLS_NOW=""
 cols() { [ "$COLS_NOW" = "$1" ] && return; COLS_NOW=$1; python3 "$T/set.py" "$TREE" "$STATE" "$KPID" "$1"; K load-config; sleep 0.4; K load-config; sleep 0.8; }
 pane() { K ls | python3 -c 'import sys,json
 print([w["id"] for o in json.load(sys.stdin) for t in o["tabs"] if t["is_active"] for w in t["windows"] if w["is_active"]][0])'; }
-snap() { local target=root; [ -n "${KMX_POINTER:-}" ] && { X mousemove $KMX_POINTER; sleep 0.5; }; [[ "$1" == *-narrow ]] && target=$(win); DISPLAY=$DISP import -window "$target" "$OUT/$THEME-$1.png" && echo "  $THEME-$1.png"; }
+shot() {   # the pixels around the pointer's resting place, so a redraw elsewhere is not taken for its highlight
+  local at=($KMX_POINTER) x y; x=$((at[0] > 40 ? at[0] - 40 : 0)); y=$((at[1] > 16 ? at[1] - 16 : 0))
+  DISPLAY=$DISP import -window root -crop "80x32+$x+$y" rgb:- | sha256sum
+}
+still() {   # still [OTHER]: the hash of those pixels once two pictures in a row agree (and differ from OTHER); nothing after 6 s
+  local now last=
+  for _ in $(seq 40); do now=$(shot); [ "$now" = "$last" ] && [ "$now" != "${1:-}" ] && { echo "$now"; return 0; }; last=$now; sleep 0.15; done
+  return 1
+}
+hover() {   # rest the pointer and wait until its highlight is on screen
+  [ -n "${KMX_POINTER:-}" ] || return 0
+  local size rest; size=$(X getdisplaygeometry); X mousemove $((${size% *} - 1)) $((${size#* } - 1)); sleep 0.3
+  rest=$(still) || { echo "FAIL: the picture never came to rest" >&2; exit 1; }
+  X mousemove $KMX_POINTER
+  still "$rest" >/dev/null || { echo "FAIL: nothing changed under the pointer at $KMX_POINTER" >&2; exit 1; }
+}
+snap() { local target=root; [[ "$1" == *-narrow ]] && target=$(win); hover; DISPLAY=$DISP import -window "$target" "$OUT/$THEME-$1.png" && echo "  $THEME-$1.png"; }
 page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, picture it, close it
   K kitten --match "id:$(pane)" "$TREE/python/modal-kit.py" "$2" >/dev/null 2>&1
   for _ in $(seq 40); do K ls | grep -q kittymux_modal && break; sleep 0.1; done; sleep "${LOOK_WAIT:-1.8}"; [ -n "${3:-}" ] && { X type --delay 40 "$3"; sleep 0.6; }
@@ -266,6 +283,18 @@ other_panes() {
 print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' 2>/dev/null || true
     fi
   done
+}
+resized() {   # resized W H: size the window, then wait until kitty has laid out every pane again and two pictures agree
+  local was now last="" laid=""
+  was=$(K ls | grep -E '"(columns|lines)"' | sha256sum)
+  X windowsize "$(win)" "$1" "$2"
+  for _ in $(seq 60); do
+    [ -n "$laid" ] || [ "$(K ls | grep -E '"(columns|lines)"' | sha256sum)" = "$was" ] || laid=yes
+    now=$(DISPLAY=$DISP import -window root rgb:- | sha256sum)
+    [ -n "$laid" ] && [ "$now" = "$last" ] && X getwindowgeometry "$(win)" | grep -q "Geometry: $1x$2\$" && return
+    last=$now; sleep 0.15
+  done
+  fail "the window never settled at $1x$2"
 }
 projects() {
   local before
@@ -306,11 +335,11 @@ for name in ["青空の下で共有するプロジェクトの長い名前と設
 PY
   page projects-twenty projects
   page project-long projects "" "Down Down Down Down Return"
-  X windowsize "$(win)" "$((480 * ${KMX_DPI:-96} / 96))" "$SH"; sleep 1
+  resized "$((480 * ${KMX_DPI:-96} / 96))" "$SH"
   page projects-narrow projects
   page project-narrow projects web Return
   page project-long-narrow projects "" "Down Down Down Down Return"
-  X windowsize "$(win)" "$SW" "$SH"; sleep .5
+  resized "$SW" "$SH"
   [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
 }
 group() { case $1 in projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }

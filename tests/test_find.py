@@ -2,6 +2,7 @@ import os
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
@@ -13,8 +14,8 @@ class Line(str):
         return self.endswith("界")
 
 
-def pane(*rows, alt=False, history=()):
-    buf = SimpleNamespace(count=len(history), line=lambda i: Line(history[-1-i]))
+def pane(*rows, alt=False, history=(), room=10_000):
+    buf = SimpleNamespace(count=len(history), ynum=room, line=lambda i: Line(history[-1-i]))
     screen = SimpleNamespace(lines=len(rows), columns=80, scrolled_by=0, historybuf=buf,
                              line=lambda i: Line(rows[i]), is_main_linebuf=lambda: not alt)
     return SimpleNamespace(screen=screen, id=1, tab_id=2)
@@ -65,6 +66,30 @@ class Find(unittest.TestCase):
         self.assertEqual(page.locate(pane("new", history=["first", "second", "last"]), pos), -3)
         self.assertIsNone(page.locate(pane("other"), pos))
         self.assertIsNone(page.locate(pane("first", alt=True), pos))
+
+    def test_jump_follows_a_line_through_a_full_scrollback(self):
+        log = [f"line {i}" if i % 7 else "same" for i in range(60)]
+
+        def at(n, rows=None):
+            return pane(f"screen {n}", history=log[n:n + 20], room=20)
+        page = F.Page(at(0))
+        want = {n: pos for n, pos in enumerate(page.matches("same"))}
+        for n in (0, 1, 7, 13):
+            for i, pos in want.items():                                     # "same" is line 0, 7 and 14
+                row = i * 7 - 20 - n
+                with self.subTest(new=n, line=i * 7):
+                    self.assertEqual(page.locate(at(n), pos), row if row >= -20 else None)
+        self.assertIsNone(page.locate(at(30), want[2]))                     # all of it is gone, though "same" is there again
+        self.assertIsNone(page.locate(pane("x", history=["same"], room=20), want[2]))        # cleared
+        part = F.Page(at(0), rows=8)                                        # only the newest lines were read
+        self.assertEqual(part.locate(at(4), next(part.matches("same"))), -6 - 4)
+
+    def test_the_shift_of_equal_lines_is_found_in_one_pass(self):
+        n = 40_000
+        old = ["x"] * n + ["y"]
+        self.assertEqual(F.shift(old, ["z"] + old[:-1]), 1)
+        self.assertEqual(F.shift(["x"] * n, ["x"] * n), 0)
+        self.assertIsNone(F.shift(["a"], ["b", "c"]))
 
     def test_find_replaces_kitty_search_and_leaves_function_keys_alone(self):
         from pathlib import Path
@@ -154,8 +179,20 @@ class Find(unittest.TestCase):
             self.assertTrue(any(r > 180 and r > g + 60 and g > b + 20
                                 for _, (r, g, b) in img.crop((18, 46, 38, 66)).getcolors(400)))
             ink = F.match_ink(p, strong)
-            self.assertIn(tuple(ink.to_bytes(3, "big")), [c for _, c in img.crop((18, 74, 50, 94)).getcolors(640)])
             self.assertGreaterEqual(theme.contrast(ink, strong), 4.5)
+            # Thin strokes may never reach the full ink, so ask what a reader needs: letters that stand out, inside the highlight only.
+
+            def letters(img):
+                box = Image.new("1", img.size)
+                box.putdata([c == tuple(strong.to_bytes(3, "big")) for c in img.getdata()])
+                x0, y0, x1, y1 = box.getbbox()
+                inside = img.crop((x0 + 3, y0 + 3, x1 - 3, y1 - 3)).getcolors(1 << 16)
+                return max(theme.contrast(int.from_bytes(bytes(c), "big"), strong) for _, c in inside)
+            self.assertGreaterEqual(letters(img), 4.5)
+            faint = theme.blend(ink, strong, .2)
+            with patch.object(px.F, "match_ink", return_value=faint):         # the control: letters nobody can read
+                pic = px.render(p, 600, 400, 1, "M", 2, "1 of 1", rows, strong, p.track)
+            self.assertLess(letters(Image.open(io.BytesIO(pic.png)).convert("RGB")), 4.5)
 
     def test_the_light_shadow_is_softer_than_the_border(self):
         # Six dark rings added up to a thick grey frame around the panel on a white ground.

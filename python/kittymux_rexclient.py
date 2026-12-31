@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -893,7 +894,7 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
         "--var", f"{VAR_WINDOW}={window_id}",
         "--var", f"{VAR_BLOCK}={block_id}",
         "--var", f"{VAR_SERVER}={server}",
-        "--", sys.executable, bin_path, "rex", "attach", "-S", server, "--", block_id,
+        "--", str(Path(bin_path).with_name("kirx")), "rex", "attach", "-S", server, "--", block_id,
     ]
     rc, out = _kitty_rc(sock, *cmd, timeout=8.0)
     _TLS.last_launch_timed_out = bool(getattr(_TLS, "last_rc_timed_out", False))
@@ -1156,6 +1157,43 @@ def live_block_ids(server: str | None = None) -> set[str] | None:
     finally:
         ctrl.ws.close(graceful=True)
     return ids
+
+
+def viewer_executable(proc, argv0):
+    """An upgrade unlinks the old image. Trust the kernel path only for our two launchers."""
+    native = Path(__file__).resolve().parents[1] / "native/rex-attach/target/release/kirx-rex-attach"
+    # Any Python 3 will do: an open pane keeps the one it started with, and PATH can name another by now.
+    if argv0 != str(native) and not re.fullmatch(r"python3(\.\d+)?", os.path.basename(os.path.realpath(argv0))):
+        return False
+    actual = os.readlink(proc / "exe")
+    if actual.endswith(" (deleted)"):
+        return actual == os.path.realpath(argv0) + " (deleted)"
+    return os.path.samefile(proc / "exe", argv0)
+
+
+def attach_child(w):
+    """Match the attach launch, its executable and the whole foreground process group."""
+    uv = w.get("user_vars") or {}
+    srv, block = uv.get(VAR_SERVER), uv.get(VAR_BLOCK)
+    if not srv or not block:
+        return False
+    cmd = w.get("cmdline") or []
+    if len(cmd) != 8 or cmd[2:] != ["rex", "attach", "-S", srv, "--", block]:
+        return False
+    if os.path.realpath(cmd[1]) != str(Path(__file__).resolve().parents[1] / "bin" / "kittymux"):
+        return False
+    try:
+        pid = w["pid"]
+        if {p["pid"] for p in w["foreground_processes"]} != {pid}:
+            return False
+        proc = Path("/proc", str(pid))
+        if (proc / "cmdline").read_bytes().split(b"\0")[:-1] != [os.fsencode(t) for t in cmd]:
+            return False
+        if not viewer_executable(proc, cmd[0]):
+            return False
+    except (OSError, KeyError):
+        return False
+    return True
 
 
 def _norm_socket(raw: str) -> str:

@@ -85,6 +85,7 @@ CATALOG: tuple[Switch, ...] = (
            **_legacy_off("KITTYMUX_JOURNAL", "journal-off")),
     Switch("changes", "Safety and recovery", "Track what an agent changed", "Take a snapshot at a run's start and end (never written into your repo).", True,
            **_legacy_off("KITTYMUX_CHANGES", "changes-off")),
+    Switch("rex-links", "Safety and recovery", "Open remote localhost links", "Forward a localhost link when you open it in a remote Rex pane.", True),
     Switch("socketlink", "Safety and recovery", "Legacy socket link", "A link at /tmp/mykitty-<pid> so scripts written for listen_on in /tmp still work.", True),
     # ── Opt-in ─────────────────────────────────────────────────────────────────────────────────────────────────────────
     Switch("attention", "Opt-in", "Let a bell move focus", "A bell may switch you to the window that rang it.", False, risk=FOCUS,

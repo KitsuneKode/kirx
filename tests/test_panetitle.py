@@ -39,6 +39,15 @@ def mentions(text: str, word: str) -> int:
 
 
 class LayoutTests(unittest.TestCase):
+    def test_ports_go_before_the_name_does(self):
+        three = "  :3000  :5173  :8080"
+        facts = P.Facts("project", "", "", "", "")
+        shown = [plain(render(facts, n, name="project", place=False, ports=three)) for n in (40, 26, 20)]
+        self.assertIn("G project  :3000  :5173  :8080", shown[0])
+        self.assertIn("G project  :3000  :5173", shown[1])
+        self.assertNotIn(":8080", shown[1])
+        self.assertIn("G project", shown[2])
+
     def test_task_then_place_with_branch_and_no_leading_slash(self):
         f = P.facts("/work/kittymux/src/ui", REPO, HOME)
         out = plain(render(f, 80, name="nvim src/main.rs", state="waiting"))

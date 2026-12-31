@@ -36,6 +36,9 @@ def handle_result(args, answer, target_window_id, boss):
     import kittymux_modal as M
 
     args = [str(a) for a in args or []]
+    if "--listeners" in args:                                  # the card asks what this kitty forwards; nothing opens
+        import kittymux_ports
+        return json.dumps(kittymux_ports.snapshot(boss))
     kind = next((a for a in reversed(args) if a in M.PAGES), "palette")
     extra = ("--page", kind)
     pointer = None
