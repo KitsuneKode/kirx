@@ -59,7 +59,8 @@ rm -rf "$TREE/python" "$TREE/assets" "$TREE/kittymux.conf"; cp -a "$T/new/." "$T
 # settings, because the old kittymux_switches did not know a new setting. kitty shows the error in a window of its own.)
 for i in 1 2; do kitty @ --to "$SOCK" load-config >/dev/null 2>&1 || fail "load-config #$i failed"; done
 no_errors() { local e; e=$(kitty @ --to "$SOCK" ls | python3 -c 'import sys,json
-print(" ".join(str(w["id"]) for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if any("__show_error__" in p["cmdline"] for p in w["foreground_processes"])))')
+print(" ".join(str(w["id"]) for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if any("__show_error__" in p["cmdline"] for p in w["foreground_processes"])))') \
+    || fail "$1: could not look for a config error"
   [ -z "$e" ] || { kitty @ --to "$SOCK" get-text --match "id:${e%% *}" | grep -vE "^ *[~^]*$" | tail -5 | sed 's/^/  | /'; fail "$1: kitty shows a config error"; }; }
 sleep 2; no_errors "after the upgrade"; redraw
 
