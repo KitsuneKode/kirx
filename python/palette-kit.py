@@ -296,7 +296,7 @@ class Palette(Handler):
         self.hot = self.pressed = None
         self.placement = 0
         self.fixed_top = None
-        self.late = False                    # the page has been reading for READY_S
+        self.ready_timer = None
         self.back: list = []                 # the pages under this one: (page, arg, query, index)
         self.data: dict = {}                 # what each page has read
         self.cur, self.items, self.shown = P.Cursor(), [], []
@@ -342,6 +342,9 @@ class Palette(Handler):
     def _open(self, page: str, arg=None, *, restore=None) -> None:
         self.page, self.arg, self.asking, self.moved, self.scroll = page, arg, "", False, 0
         self.hot = self.pressed = None
+        # The previous picture stays up during a read. Its click targets
+        # must never index into the new page's shorter (or empty) list.
+        self.hits = self.clear = ()
         self.cur.clear()
         if restore:
             self.cur.query, self.cur.index = restore
@@ -368,15 +371,22 @@ class Palette(Handler):
         self._rebuild()
         self.moved = restore is not None         # a list read again can change its order: stay on the same row
 
+    def _cancel_wait(self) -> None:
+        if self.ready_timer is not None:
+            self.ready_timer.cancel()
+            self.ready_timer = None
+
     def _await_rows(self) -> None:
-        self.late, self.opened = False, (opened := object())
+        self._cancel_wait()
+        if not self.viewport:
+            return
 
         def show():
-            if self.alive and self.opened is opened:
-                self.late = True
+            if self.alive and self.ready_timer is timer:
+                self.ready_timer = None
                 self.draw_screen()
-        if self.viewport:
-            self.asyncio_loop.call_later(READY_S, show)
+
+        self.ready_timer = timer = self.asyncio_loop.call_later(READY_S, show)
 
     def _follow(self) -> None:
         def again():
@@ -414,6 +424,7 @@ class Palette(Handler):
 
     def finalize(self) -> None:
         self.alive = False
+        self._cancel_wait()
         if self.rex_feed is not None:
             self.rex_feed.close()
         # A floating reader keeps its last picture until kitty removes the window.
@@ -512,12 +523,13 @@ class Palette(Handler):
     def draw_screen(self) -> None:
         # Keep the live panes (or the previous page) until this page has its
         # rows. A temporary "Reading" card would also anchor the list too low.
-        if self.viewport and not self.note and not self.late:
+        if self.ready_timer is not None and not self.note:
             if self.page == "palette":
                 if "tabs" not in self.data or "rows" not in self.data:
                     return
             elif self.page not in ("settings", "request") and self.page not in self.data:
                 return
+        self._cancel_wait()
         self._measure()
         if self.page == "request" and self.room and self.room != self._request_room():
             self._relist(self.shown[self.cur.index]["action"] if self.cur.index < len(self.shown) else None)      # moved to another display: check again what fits

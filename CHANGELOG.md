@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- **Cards over live panes.** On kitty 0.51.1 with the drawn sidebar, the palette and its pages open just above the centre of the window. The list grows down without moving the search field. Right-click a sidebar tab to open its menu at the pointer. The original pane keeps its outline. Esc and outside clicks return to it. A different page shortcut switches pages in place. Rows and sidebar controls highlight on hover and darken or lighten on press.
+- **Cards over live panes.** On kitty 0.51.1 with the drawn sidebar, the palette and its pages open just above the centre of the window. The list grows down without moving the search field. Right-click a sidebar tab to open its menu at the pointer. The original pane keeps its outline. Esc and outside clicks return to it. A different page shortcut switches pages in place. While a page loads, clicks on the old list cannot select a new action. Rows and sidebar controls highlight on hover and darken or lighten on press.
 
 - **Localhost links in remote Rex panes.** Open a web link to forward its port to this computer. Both the native and Python viewers show ports in the header and palette and stop the forward on disconnect. A safe `localhost` link keeps its hostname. Slow and failed opens show a desktop notice. In **Port forwards**, type a port or select one and press Enter to open it. Delete stops a forward.
 

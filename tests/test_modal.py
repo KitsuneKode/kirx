@@ -406,8 +406,33 @@ class AboveTests(unittest.TestCase):
         show()
         self.assertEqual(delay, mod.READY_S)
         ui._draw_px.assert_called_once()
+        ui.asyncio_loop.call_later.return_value = MagicMock()
         ui._await_rows()                                          # another page: waits again, and the first timer is spent
         show()
+        ui._draw_px.assert_called_once()
+
+    def test_page_change_retires_old_row_targets_before_results_arrive(self):
+        mod = _load_palette()
+        ui = mod.Palette("keys")
+        ui.viewport, ui.px = [800, 640, 1, 0], True
+        ui.rect, ui.hits, ui.clear = (0, 0, 330, 400), ((80, 108, 2),), (280, 320)
+        ui.asyncio_loop, ui.write, ui._read, ui._measure = (MagicMock() for _ in range(4))
+        ui._open("keys")
+        self.assertIsNone(ui._target(types.SimpleNamespace(pixel_x=30, pixel_y=90)))
+        self.assertIsNone(ui._target(types.SimpleNamespace(pixel_x=300, pixel_y=20)))
+        self.assertEqual(ui._target(types.SimpleNamespace(pixel_x=500, pixel_y=100)), "outside")
+
+    def test_ready_page_does_not_wake_up_to_redraw_the_same_image(self):
+        mod = _load_palette()
+        ui = mod.Palette("keys")
+        ui.viewport, ui.px = [800, 640, 1, 0], True
+        ui.asyncio_loop, ui._measure, ui._draw_px, ui.flush = (MagicMock() for _ in range(4))
+        ui._await_rows()
+        timer = ui.asyncio_loop.call_later.return_value
+        ui.data["keys"] = []
+        ui.draw_screen()
+        timer.cancel.assert_called_once()
+        ui.asyncio_loop.call_later.call_args.args[1]()
         ui._draw_px.assert_called_once()
 
     def test_press_drag_off_then_release_does_not_choose(self):
