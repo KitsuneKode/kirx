@@ -17,8 +17,11 @@ def writer():
     signal.signal(signal.SIGWINCH, lambda *_: (home / "resized").touch())
     data = base64.b64encode(bytes([41, 147, 211]) * 14 * 14).decode()
     print(f"\x1b[?25l\x1b_Ga=T,f=24,s=14,v=14,q=2;{data}\x1b\\", flush=True)
+    # Keep the changing digit in the first column even when a wide page
+    # covers the rest of this narrow pane. Leave the image on its own line.
+    print("\n", flush=True)
     while True:
-        value = int(time.monotonic()*10) if (home / "printing").exists() else 123456
+        value = int(time.monotonic()*10) % 10 if (home / "printing").exists() else 0
         print(f"\r{value}", end="", flush=True)
         time.sleep(.12)
 
@@ -83,6 +86,8 @@ resized = root / "home/resized"
 resized.unlink(missing_ok=True)
 strip = (W//2-148, H//2-140, W//2+148, H//2+140)
 bad = 0
+ui_scale = round(scale * 8) / 8
+opening_top = None
 # While measuring, each PTY writes the SAME text. Compare all pixels including
 # alpha, pane headers, pictures and the sidebar. Enable a live counter below.
 for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+alt+g"),
@@ -104,7 +109,24 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
         else:
             x("click", 3)
         time.sleep(1.1 if label == page else .42)
-        snap(label)
+        shot = snap(label)
+        if label.endswith("-close"):
+            continue
+        # Independent of the reader's geometry report. A single leaked
+        # header pixel outside the box changes this rectangle.
+        bounds = ImageChops.difference(shot, start).getbbox()
+        assert bounds, f"{label} never appeared"
+        left, top, right, bottom = bounds
+        if label == "menu":
+            assert (left, top) == (100, round(92*scale)), bounds
+            assert right - left == round(208 * ui_scale) and bottom - top == round(156 * ui_scale), bounds
+        else:
+            assert abs(left + right - W) <= 1, (label, bounds)
+            if label == page:
+                opening_top = top
+                assert abs((top + bottom) / 2 - H * .45) <= 1, (label, bounds)
+            assert top == opening_top and bottom <= H - round(16 * ui_scale), (label, bounds)
+
     record.unlink()
     time.sleep(.1)
     assert active() == origin and grid == [(w["id"], w["columns"], w["lines"]) for w in panes()]
@@ -134,7 +156,7 @@ assert bad == 0, "a swap showed an intermediate or stale frame"
 assert not children() - initial, "a child remained after Esc"
 (root / "home/printing").touch()
 x("key", "ctrl+alt+v")
-time.sleep(.8)
+time.sleep(1.2)
 opened = snap("live")
 first = kitty("get-text", "--match", f"id:{origin}")
 time.sleep(.3)

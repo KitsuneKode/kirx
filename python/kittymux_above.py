@@ -7,13 +7,21 @@ import json
 import os
 
 
-def position(width, height, w, h, pointer=None):
-    if pointer is None:
-        return (width - w) // 2, (height - h) // 2
+OPTICAL_CENTER = 0.45
+MENU_MARGIN = 8
+
+
+def position(width, height, w, h, pointer=None, *, top=None, margin=MENU_MARGIN):
+    """Device pixels. Only the first complete picture decides the card's top."""
     def clamp(p, room):
-        inset = min(8, room // 2)
+        inset = min(margin, max(0, room // 2))
         return max(inset, min(p, room - inset))
-    return clamp(pointer[0], width - w), clamp(pointer[1], height - h)
+
+    if pointer is not None:
+        return clamp(pointer[0], width - w), clamp(pointer[1], height - h)
+    if top is None:
+        top = round(height * OPTICAL_CENTER - h / 2)
+    return max(0, (width - w) // 2), clamp(top, height - h)
 
 
 def mouse_code(left, button, action, point, last, origin=(0, 0)):
@@ -33,7 +41,12 @@ def mouse_code(left, button, action, point, last, origin=(0, 0)):
 def viewport(window):
     from kitty.fast_data_types import pt_to_px, viewport_for_window
     osw = window.os_window_id
-    return (*viewport_for_window(osw)[2:4], pt_to_px(72, osw) / 96)
+    import kittymux_pxbar as px
+    state = px._S.windows.get(osw, {})
+    # Pane headers sample the bottom of the bar *after* kitty paints our
+    # image. Covering those source pixels echoes card text in every header.
+    atlas = state["right"] if state.get("cards") else 0
+    return (*viewport_for_window(osw)[2:4], pt_to_px(72, osw) / 96, atlas)
 
 
 def launch(boss, origin, kit, words, pointer):
@@ -105,7 +118,6 @@ class Layer:
         from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT
         if not self.place:
             return
-        left, top = self.place
         point = int(ev.x), int(ev.y)
         data = mouse_code(GLFW_MOUSE_BUTTON_LEFT, ev.button, ev.action, point, self.last, self.place)
         self.last = point
@@ -113,7 +125,7 @@ class Layer:
             self.overlay.write_to_child(data)
 
     def frame(self, overlay, data):
-        if isinstance(data, list) and len(data) == 2 and all(type(i) is int and i > 0 for i in data):
+        if isinstance(data, list) and len(data) == 3 and all(type(i) is int and i >= 0 for i in data) and min(data[:2]) > 0:
             overlay.kitten_result = None  # geometry is never an action
             self.size = data
             self.paint()
@@ -135,16 +147,16 @@ class Layer:
             a.write_to_child("\x1bP@kitty-cmd" + json.dumps({"viewport": view}) + "\x1b\\")
         update_window_visibility(*ids, bool(self.size))
         if self.size:
-            width, height, _ = view
+            width, height, _, atlas = view
             cw, ch = min(width, self.size[0]), min(height, self.size[1])
             # With pane cards the bottom of the sidebar holds the shader's
             # source strips. Actual tab hits are always above this boundary.
-            if self.pointer:
+            if self.pointer and self.pointer[0] < atlas:
                 import kittymux_pxbar as px
                 state = px._S.windows.get(a.os_window_id, {})
                 if state.get("cards"):
                     height = max(ch, state.get("bar_height", height))
-            left, top = position(width, height, cw, ch, self.pointer)
+            left, top = position(width, height, cw, ch, self.pointer, top=self.size[2])
             self.place = (left, top)
             # Unique spaces in the shader's active_window_padding (L,B,R,T).
             # The mouse padding remains zero. No new borders or layout cells.

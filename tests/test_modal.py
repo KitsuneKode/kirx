@@ -361,8 +361,14 @@ class DimmedTests(unittest.TestCase):
 class AboveTests(unittest.TestCase):
     def test_center_on_window_even_with_narrow_origin(self):
         import kittymux_above as above
-        self.assertEqual(above.position(1240, 800, 330, 500), (455, 150))
+        self.assertEqual(above.position(1240, 800, 330, 500), (455, 110))
         self.assertEqual(above.position(1240, 800, 220, 150, (70, 90)), (70, 90))
+
+    def test_keep_top_between_pages_and_clamp_to_device_margin(self):
+        import kittymux_above as above
+        self.assertEqual(above.position(1241, 800, 330, 100, top=110), (455, 110))
+        self.assertEqual(above.position(1240, 800, 330, 750, margin=22), (455, 22))
+        self.assertEqual(above.position(1240, 800, 330, 100, (1239, 799)), (902, 692))
 
     def test_only_a_new_position_can_steer_the_pick(self):
         import kittymux_above as above

@@ -121,7 +121,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | `ctrl+alt+\`` | flip to previously active tab (MRU) |
 | `ctrl+alt+h j k l` | pane nav (`shift+alt+arrows`) · `ctrl+alt+o` last pane |
 | `ctrl+alt+1..9` · `ctrl+alt+0` | focus pane **N** of this tab straight away (the digit `ctrl+alt+e` draws on each pane) · `ctrl+alt+0` = the last pane |
-| `ctrl+alt+shift+space` or `ctrl+alt+v` | **palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent and a few actions, on a card over your pane. `⏎` or a click does it, one `esc` (or a click beside it) closes it, Ctrl+U clears the text. Search **Projects** to open a folder, find a tab or resume a conversation. Backspace with an empty search goes back. Search **Still running** for Rex panes without a view here or **End shell** to stop the current Rex program everywhere. With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty. Type an empty session’s name and press Enter to start its first local shell (`kirx palette` from a shell) |
+| `ctrl+alt+shift+space` or `ctrl+alt+v` | **palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent and a few actions, on a card over your panes. `⏎` or a click does it, one `esc` (or a click beside it) closes it, Ctrl+U clears the text. Search **Projects** to open a folder, find a tab or resume a conversation. Backspace with an empty search goes back. Search **Still running** for Rex panes without a view here or **End shell** to stop the current Rex program everywhere. With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty. Type an empty session’s name and press Enter to start its first local shell (`kirx palette` from a shell) |
 | `ctrl+alt+shift+j` | **join**: move this tab's panes into another tab as splits, keeping their shape — you pick the tab in a list (its keys are in its footer; `kirx join` from a shell) |
 | `ctrl+alt+shift+semicolon` | pane controls: `h/j/k/l` swap neighbours · `r` rotate · `s` swap split sides · `e` equalize · `a` choose a pane; Escape cancels |
 | `ctrl+alt+e` · `ctrl+alt+shift+y` | number every pane on screen, press its digit to **focus** it · to **swap** with it (tmux's display-panes) |
@@ -439,7 +439,8 @@ outside the bar; release saves the width for this kitty.
 - a drag that goes silent for 2.5 s is abandoned, so the mouse can never stay captured.
 
 A long title fades out at the edge. **Right-click a tab** to go to it, rename it, split it, mute it or close it (close asks first while an
-agent is busy). kitty does not deliver hover events to its tab bar (tested), so nothing in it waits for a hover.
+agent is busy). With the drawn sidebar on kitty 0.51.1 the menu opens at the pointer. Search and its pages open a little above
+the centre of the whole window. The panes keep drawing behind them. Esc or a click outside returns to the original pane.
 Set `KITTYMUX_DEBUG=1` to log drag errors to `barsize-debug.log`.
 
 ### Reordering tabs, and moving splits ↔ tabs

@@ -297,6 +297,7 @@ class Palette(Handler):
             self.use_alternate_screen = False
         self.last_pointer = None
         self.placement = 0
+        self.fixed_top = None
         self.back: list = []                 # the pages under this one: (page, arg, query, index)
         self.data: dict = {}                 # what each page has read
         self.cur, self.items, self.shown = P.Cursor(), [], []
@@ -339,9 +340,11 @@ class Palette(Handler):
             self.kit = U.Kit(self.pal, cells=_cells)
         self._open(self.page, self.arg)
 
-    def _open(self, page: str, arg=None) -> None:
+    def _open(self, page: str, arg=None, *, restore=None) -> None:
         self.page, self.arg, self.asking, self.moved, self.scroll = page, arg, "", False, 0
         self.cur.clear()
+        if restore:
+            self.cur.query, self.cur.index = restore
         self.write(M.marker(page))
         if page == "palette" and "tabs" not in self.data:
             self._read("tabs", read_tabs)
@@ -468,8 +471,12 @@ class Palette(Handler):
         return CP.scale_for(self.screen_size.cell_height, font_pt=self.font_pt, display_scale=self.place[2])
 
     # ── drawing ───────────────────────────────────────────────────────────────
-    def _bounds(self, width, height):
-        data = b85encode(json.dumps([width, height]).encode())
+    def _bounds(self, card, scale):
+        from kittymux_above import position
+        from kittymux_cardpx import MARGIN
+        if self.fixed_top is None:
+            self.fixed_top = position(*self.viewport[:2], card.width, card.height, margin=round(scale * MARGIN))[1]
+        data = b85encode(json.dumps([card.width, card.height, self.fixed_top]).encode())
         self.write(b"\x1bP@kitty-kitten-result|" + data + b"\x1b\\")
 
     def _image(self, png: bytes, col: int, row: int, x: int, y: int) -> None:
@@ -491,9 +498,14 @@ class Palette(Handler):
 
     @Handler.atomic_update
     def draw_screen(self) -> None:
-        if self.viewport and ((self.page == "tab" and "tab" not in self.data)
-                              or (self.page == "palette" and "tabs" not in self.data)):
-            return
+        # Keep the live panes (or the previous page) until this page has its
+        # rows. A temporary "Reading" card would also anchor the list too low.
+        if self.viewport and not self.note:
+            if self.page == "palette":
+                if "tabs" not in self.data or "rows" not in self.data:
+                    return
+            elif self.page not in ("settings", "request") and self.page not in self.data:
+                return
         self._measure()
         if self.page == "request" and self.room and self.room != self._request_room():
             self._relist(self.shown[self.cur.index]["action"] if self.cur.index < len(self.shown) else None)      # moved to another display: check again what fits
@@ -513,26 +525,38 @@ class Palette(Handler):
             return self.data["projects"][self.arg].facts.project
         return str((self.arg or {}).get("tab") or page.title) if self.page == "request" else page.title
 
+    def _pixel_room(self, scale):
+        if not self.viewport:
+            size = self.screen_size
+            return size.cols * size.cell_width, size.rows * size.cell_height
+        from kittymux_cardpx import MARGIN
+        width, height, _, atlas = self.viewport
+        if atlas and self.page != "tab":
+            # render() reserves its own margin on each side.
+            width = max(1, width - 2 * atlas + int(2 * MARGIN * scale))
+        return width, height
+
     def _draw_px(self, page, keys, note) -> None:
         import kittymux_cardpx as CP
         size = self.screen_size
         cw, ch = size.cell_width, size.cell_height
-        pane_w, pane_h = self.viewport[:2] or (size.cols * cw, size.rows * ch)
         menu = bool(self.viewport and self.page == "tab")
         win_w, pane_x, _display = self.place
         self.res = self.res or CP.dp.Resources()
         is_palette = self.page in COMPACT_PAGES
         project = self.data["projects"][self.arg] if self.page == "project" else None
         scale = self._scale()
+        pane_w, pane_h = self._pixel_room(scale)
         card = CP.render(self.items, self.cur.query, self.cur.index, self.scroll, self.pal, pane_w, pane_h, scale,
-                         title=self._title(page), placeholder="" if menu else page.hint, menu=menu, keys=keys, note=note, resources=self.res,
+                         title=self._title(page), placeholder="" if menu else page.hint, menu=menu, fixed_top=None if menu else self.fixed_top,
+                         keys=keys, note=note, resources=self.res,
                          subtitle=project.subtitle if project else "", back=bool(project),
                          palette=is_palette, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
         self.scroll, self.hits, self.clear, self.rect = card.scroll, card.hits, card.clear, (card.x, card.y, card.width, card.height)
         self._image(card.png, card.x // cw, card.y // ch, card.x % cw, card.y % ch)
         if self.viewport:
             self.rect = (0, 0, card.width, card.height)
-            self._bounds(card.width, card.height)
+            self._bounds(card, scale)
 
     def _ansi(self, line) -> str:
         return "".join(styled(s.text, fg=_C(s.fg) if s.fg is not None else None, bg=_C(s.bg) if s.bg is not None else None, bold=s.bold, dim=s.dim) for s in line)
@@ -574,8 +598,8 @@ class Palette(Handler):
         if self.px:
             import kittymux_cardpx as CP
             s = self._scale()
-            w, h = self.viewport[:2] or (self.screen_size.cols * self.screen_size.cell_width, self.screen_size.rows * self.screen_size.cell_height)
-            return CP.mono_columns(w / s), CP.list_room(h / s)
+            w, h = self._pixel_room(s)
+            return CP.mono_columns(w / s), CP.list_room(h / s, None if self.fixed_top is None else self.fixed_top / s)
         _x, _y, width, height = M.palette_rect(self.screen_size.cols, self.screen_size.rows, 999)
         return width - 4, height - M.PALETTE_CHROME_ROWS - 2
 
@@ -592,9 +616,7 @@ class Palette(Handler):
     def _pop(self) -> None:
         if self.back:
             page, arg, query, index = self.back.pop()
-            self._open(page, arg)
-            self.cur.query, self.cur.index, self.moved = query, index, False
-            self._rebuild()
+            self._open(page, arg, restore=(query, index))
 
     def _choose(self, index: int | None = None) -> None:
         i = self.cur.index if index is None else index
@@ -773,6 +795,8 @@ class Palette(Handler):
 
     def on_kitty_cmd_response(self, response):
         if self.viewport and "viewport" in response:
+            if self.viewport != response["viewport"]:
+                self.fixed_top = None
             self.viewport = response["viewport"]
             self._rebuild()
 
@@ -807,6 +831,12 @@ def main(args: list[str]) -> str:
         arg = M.word_after(args, "--tab")
     atexit.register(_leave)
     ui = Palette(page if page in PG.PAGES and (arg or page not in ("request", "session", "tab")) else "palette", arg)
+    if ui.viewport:
+        # Loop saves the private modes on entry and restores them before
+        # kitty removes the reader. A restored block cursor flashes through
+        # the PNG's transparent top-left corner for one swap.
+        sys.stdout.write(set_cursor_visible(False))
+        sys.stdout.flush()
     Loop().loop(ui)
     _RT.left = True
     return ui.result

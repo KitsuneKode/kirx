@@ -152,14 +152,17 @@ def scale_for(cell_h: int, *, font_pt=None, display_scale: float | None = None) 
     return max(MIN_SCALE, round(dpi * ui * SCALE_QUANT) / SCALE_QUANT)
 
 
-def _rows_room(pane_h: float, foot: float = FOOT_H, head: float = HEAD_H, row_h: float = ROW_H, body_pad: float = 0) -> float:
+def _rows_room(pane_h: float, foot: float = FOOT_H, head: float = HEAD_H, row_h: float = ROW_H, body_pad: float = 0, top: float | None = None) -> float:
     """The most px the list may take in a pane `pane_h` drawn px high."""
-    return max(row_h, pane_h - max(MARGIN, round(pane_h / TOP_FRAC)) - MARGIN - head - foot - body_pad)
+    # Retain the normal page cap across redraws. A lower opening anchor
+    # reduces the list further, leaving room for the footer and margin.
+    reserved = max(MARGIN, round(pane_h / TOP_FRAC), top or 0)
+    return max(row_h, pane_h - reserved - MARGIN - head - foot - body_pad)
 
 
-def list_room(pane_h: float) -> int:
+def list_room(pane_h: float, top: float | None = None) -> int:
     """How many rows fit without scrolling, beside one group label."""
-    return int((_rows_room(pane_h) - LABEL_H) // ROW_H)
+    return int((_rows_room(pane_h, top=top) - LABEL_H) // ROW_H)
 
 
 def mono_columns(pane_w: float) -> int:
@@ -442,7 +445,8 @@ def _card_x(pane_w: int, card_w: int, margin_px: int, window_w: int, pane_x: int
 
 
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
-           resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0, menu: bool = False) -> Card:
+           resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0,
+           menu: bool = False, fixed_top: int | None = None) -> Card:
     """The card for a pane of `pane_w` x `pane_h` device px. `palette=True` draws the 330 px command palette with 28 px rows,
     plain line action icons, right-hand project/key column, and hairline footer; other pages keep WIDTH (520 px) and ROW_H (32 px)."""
     s = scale
@@ -465,12 +469,12 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     heights = _heights(flat, label_h, row_h)
     max_w = max(MIN_CARD_W, pane_w / s - 2 * MARGIN)
     width = min(target_w, max_w, max(1.0, pane_w / s))
-    top = max(MARGIN, round(pane_h / s / TOP_FRAC))
+    top = max(MARGIN, round(pane_h / s / TOP_FRAC)) if fixed_top is None else fixed_top / s
     foot = PALETTE_FOOT_H if palette else (FOOT_H if keys or any(it.get("help") for it in items) else B.INSET)
     if menu:
         foot = MENU_PAD
     total_h = sum(heights)
-    max_body = min(total_h or row_h, _rows_room(pane_h / s, foot, head_h, row_h, body_pad))
+    max_body = min(total_h or row_h, _rows_room(pane_h / s, foot, head_h, row_h, body_pad, top))
     pos = next((n for n, (k, v) in enumerate(flat) if k == "item" and v == index), 0)
     first = max(0, min(scroll, max(0, len(flat) - 1)))
     if pos < first:

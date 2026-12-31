@@ -229,6 +229,18 @@ class PaletteParityRenderTest(unittest.TestCase):
 
 @unittest.skipIf(CP is None, "cairo/pango/rsvg not available")
 class AboveTests(unittest.TestCase):
+    def test_limit_list_to_height_below_opening_top_on_every_page(self):
+        items = P.build([dict(id=i+1, title=f"Shell {i}", cwd="/demo", current=False,
+                              panes=1, state="", agent="") for i in range(40)], [])
+        for scale in (1, 1.375):
+            for palette in (True, False):
+                for index in (0, 20, 39):
+                    card = CP.render(items, "", index, 0, dark_pal(), 1240, 800, scale,
+                                     palette=palette, fixed_top=287)
+                    self.assertLessEqual(287 + card.height, 800 - round(CP.MARGIN * scale))
+                    self.assertIn(index, [i for _, _, i in card.hits])
+                    self.assertTrue(all(end <= card.height for _, end, _ in card.hits))
+
     def test_menu_has_only_actions_and_fits_all_corners(self):
         import kittymux_pages as pages
         items = pages.tab(dict(id=1, title="Shell", muted=False))
