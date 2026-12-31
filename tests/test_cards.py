@@ -224,3 +224,23 @@ class Scene(unittest.TestCase):
     def test_a_zoomed_pane_without_a_header_is_refused_once_too(self):
         out, tab = self.run_scene(240, 1, 30, times=4, zoomed=True)
         self.assertEqual((out, tab.relayouts), ([None] * 4, 2))
+
+
+class OldHelpers(unittest.TestCase):
+    """kitty reads the config before the bar refreshes the helpers it kept from the release before an upgrade."""
+
+    def test_a_catalog_from_before_the_cards_does_not_break_the_config(self):
+        import tempfile
+        import kittymux_layout as L
+
+        with tempfile.TemporaryDirectory() as sdir:
+            real = S.enabled
+
+            def old(name, *args, **kw):
+                if name == "cards":
+                    raise ValueError("unknown setting 'cards'")
+                return real(name, *args, **kw)
+
+            S.enabled = old
+            self.assertIn("custom_shaders", L.gated_conf((0, 51, 1), sdir, True))
+            self.assertIsNot(S.enabled, old)        # it read this release's catalog instead
