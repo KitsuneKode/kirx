@@ -569,7 +569,7 @@ class Palette(Handler):
             self._open(page, arg)
             self.cur.query, self.cur.index, self.moved = query, index, False
             self._rebuild()
-            self.moved = index > 0               # a list read again can change its order: stay on the same row
+            self.moved = True                    # a list read again can change its order: stay on the same row
 
     def _choose(self, index: int | None = None) -> None:
         i = self.cur.index if index is None else index
