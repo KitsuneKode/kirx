@@ -48,12 +48,11 @@ wait_for() {
     for _ in {1..100}; do if "$@" 2>/dev/null; then return; fi; sleep .05; done
     fail "waiting for $1"
 }
-# A named pipe keeps the namespace alive until its peer interface is ready.
+# The namespace says when it exists, then waits for its peer interface.
 ip link set lo up
 ip link add here type veth peer name there
 ip address add 192.0.2.1/24 dev here
 ip link set here up
-mkfifo "$T/ready"
 unshare -n bash -ec '
     echo ready >"$T/ready"
     while ! ip link show there >/dev/null 2>&1; do sleep .02; done
@@ -62,7 +61,7 @@ unshare -n bash -ec '
     ip link set there up
     exec rex --autostart=false -S "$1" server run --listen "$1" --extra-listen "unix://$T/local" --allow-anonymous --state-dir "$T/rex" --restore=false --no-fs
 ' _ "$server" >"$T/rex.log" 2>&1 & rp=$!
-read -r _ <"$T/ready"
+wait_for test -s "$T/ready"
 ip link set there netns "$rp"
 R() { rex --autostart=false -S "$server" "$@"; }
 ready() { R ls --json >/dev/null; }
@@ -113,6 +112,7 @@ include keys.conf
 shell_integration disabled
 confirm_os_window_close 0
 font_size 11
+cursor_blink_interval 0
 window_title_bar_min_windows 1
 window_title_bar_align left
 window_title_template {custom}
@@ -263,9 +263,23 @@ clean() {
     [ -z "$(R forward ls -A -q)" ] || fail "orphaned tunnel"
     echo "closed after $1"
 }
-page() {
+modal() { K ls | grep -q kittymux_modal; }
+no_modal() { ! modal; }
+picture() { import -window "$wid" rgb:- | sha256sum; }
+page() {   # open a page, then wait until it is up and three pictures in a row agree: its rows are in
+    wait_for no_modal
+    local rest now last="" same=0
+    rest=$(picture)
     K kitten "$ROOT/python/modal-kit.py" "$1"
-    sleep .75
+    wait_for modal
+    for _ in {1..60}; do
+        now=$(picture)
+        if [ "$now" != "$rest" ] && [ "$now" = "$last" ]; then same=$((same + 1)); else same=0; fi
+        [ "$same" -lt 2 ] || return 0
+        last=$now
+        sleep .12
+    done
+    fail "the $1 page never settled"
 }
 key() { xdotool key --clearmodifiers "$@"; }
 watch_forward

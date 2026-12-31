@@ -85,6 +85,25 @@ class Ports(unittest.TestCase):
             a.status_event(event)
             self.assertNotIn(base64.b64encode(b"5173"), bytes(write.call_args.args[1]))
 
+    def test_a_lost_connection_is_reported_even_when_the_ports_are_back(self):
+        a = RA.Attachment(None, 0, 1)
+        sent = []
+        with patch.object(RA.os, "write", side_effect=lambda fd, data: sent.append(bytes(data)) or len(data)):
+            a.ports = (5173,)
+            a.publish_status()
+            a.write(b"\x1b[")                       # the connection goes away in the middle of an escape sequence
+            sent.clear()
+            a.ports = None
+            a.publish_status()
+            a.ports = (5173,)
+            a.publish_status()
+            self.assertEqual(sent, [])
+            a.write(b"0m")
+        said = b"".join(sent)
+        lost, back = (ports.VAR.encode() + b"=" + base64.b64encode(v) + b"\007" for v in (b"-", b"5173"))
+        self.assertEqual((said.count(lost), said.count(back)), (1, 1))
+        self.assertLess(said.index(lost), said.index(back))
+
     def test_no_url_in_forward_command(self):
         cmd = ports.command("rex", "workbox:8080", 5173)
         self.assertIn("--autostart=false", cmd)
@@ -113,7 +132,9 @@ class Ports(unittest.TestCase):
             native = Path(RC.__file__).resolve().parents[1] / "native/rex-attach/target/release/kirx-rex-attach"
             for exe, actual, ok in ((native, native, True), (native, proc / native.name, False),
                                     (proc / native.name, proc / native.name, False),
-                                    (Path(sys.executable), Path(sys.executable).resolve(), True)):
+                                    (Path(sys.executable), Path(sys.executable).resolve(), True),
+                                    (proc / "python3.11", proc / "python3.11", True),         # not the one on PATH now
+                                    (proc / "python3.11", proc / "sh", False), (proc / "python3-x", proc / "python3-x", False)):
                 with self.subTest(exe=exe, actual=actual):
                     (proc / "exe").symlink_to(str(actual) + " (deleted)")
                     self.assertEqual(RC.viewer_executable(proc, str(exe)), ok)
@@ -141,6 +162,8 @@ class Ports(unittest.TestCase):
         w.user_vars[ports.VAR] = "-"
         check("Reconnect")
         del w.user_vars[ports.VAR]
+        check("open it again")          # a viewer from before the upgrade cannot report a lost connection
+        w.user_vars[ports.VAR] = ""     # connected, nothing listening yet
         discover.return_value = None
         check("Install")
         discover.return_value = rex.Client("rex")

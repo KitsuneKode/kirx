@@ -189,15 +189,15 @@ def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
            place: bool = True, ports: str = "") -> str:
     """One pane header: icon, bold name, the bar's place line in a fainter ink (`place`), then progress and the state mark on the right.
 
-    The place comes from `kittymux_place.layout`. What is given up, in order: the path (middle), the branch, the percent,
-    then the name. The mark stays. A name that is the project is not drawn twice."""
+    The place comes from `kittymux_place.layout`. What is given up, in order: the path (middle), the branch, the ports
+    from the last, the percent, then the name. The mark stays. A name that is the project is not drawn twice."""
     avail = max(columns, 4) - 1
     name = kittymux_place.clean(name)
     mark = kittymux_place.clean(state_mark)
     progress_text = kittymux_progress.label(*progress) if progress else ""
     pieces = list(place_pieces(f, name, cells, branch_icon)) if place else []
     if ports:
-        pieces.append((ports, "ports"))
+        pieces += [("  " + p, "ports") for p in ports.split()]
     icon_seg = (icon + " ") if icon else ""
     name_text = name
     progress_on = bool(progress_text)
@@ -215,6 +215,8 @@ def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
             break
     if too_wide():
         pieces = [(text, role) for text, role in pieces if role != "branch"]
+    while too_wide() and pieces and pieces[-1][1] == "ports":
+        pieces.pop()
     if too_wide() and progress_on:
         progress_on = False
     while too_wide() and cells(name_text) > 1:

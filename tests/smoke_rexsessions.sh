@@ -83,7 +83,7 @@ has() { K get-text | grep -Fq "$1"; }
 number() { [ "$(K ls | count)" = "$1" ]; }
 CLI open calm-otter >/dev/null
 wait_for has "counter "
-K ls | python3 "$ROOT/tests/check_rexattach.py"
+if [ -z "${KMX_TREE:-}" ]; then K ls | python3 "$ROOT/tests/check_rexattach.py"; fi      # an older tree has no such check
 BLOCK=$(K ls | python3 -c 'import json,sys
 print(next(w["user_vars"]["kittymux_rex_block"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if "kittymux_rex_block" in w["user_vars"]))')
 read -r _ pid start < <(tail -1 "$T/project/ticks")

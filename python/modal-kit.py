@@ -36,6 +36,9 @@ def handle_result(args, answer, target_window_id, boss):
     import kittymux_modal as M
 
     args = [str(a) for a in args or []]
+    if "--listeners" in args:                                  # the card asks what this kitty forwards; nothing opens
+        import kittymux_ports
+        return json.dumps(kittymux_ports.snapshot(boss))
     kind = next((a for a in reversed(args) if a in M.PAGES), "palette")
     extra = ("--page", kind)
     if "tab" in args[:-1] and args[-1].isdigit():             # a right-click on that tab in the sidebar
@@ -59,10 +62,6 @@ def handle_result(args, answer, target_window_id, boss):
         return
     host = boss.window_id_map.get(plan["host"]) or origin
     kit, words = os.path.join(here, "palette-kit.py"), ("--origin", str(plan["origin"]), "--colors", _colors(), *extra)
-    if kind in ("palette", "forwards"):
-        import kittymux_ports
-        if active := kittymux_ports.snapshot(boss):
-            words += ("--listeners", json.dumps(active))
     sock = getattr(boss, "listening_on", "") or ""
     if not sock:
         boss.run_kitten_with_metadata(kit, args=words, window=host)

@@ -6,10 +6,11 @@ use std::{
     io::{self, Read, Write},
     net::{TcpStream, ToSocketAddrs},
     os::{
-        fd::{AsRawFd, OwnedFd, RawFd},
-        unix::net::UnixStream,
+        fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+        unix::{ffi::OsStrExt, net::UnixStream},
     },
-    time::Instant,
+    path::Path,
+    time::{Duration, Instant},
 };
 
 pub const MAX: usize = 1 << 20;
@@ -19,6 +20,38 @@ pub const DATA: &str = "rex.data.terminal.v1";
 pub enum Endpoint {
     Unix(String),
     Tcp(String, u16),
+}
+
+/// Linux bounds a Unix connect by the send timeout, and std can only set that after connecting.
+/// A server that stops accepting must not hold a client whose signals are blocked.
+fn connect_unix(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
+    let bytes = path.as_os_str().as_bytes();
+    // SAFETY: the address is zeroed and the path, checked to fit with its final zero, is copied into it.
+    // The new descriptor has one owner from here on.
+    unsafe {
+        let mut addr: libc::sockaddr_un = std::mem::zeroed();
+        addr.sun_family = libc::AF_UNIX as _;
+        if bytes.is_empty() || bytes.contains(&0) || bytes.len() >= addr.sun_path.len() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        for (to, from) in addr.sun_path.iter_mut().zip(bytes) {
+            *to = *from as _;
+        }
+        let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0);
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let stream = UnixStream::from_raw_fd(fd);
+        stream.set_write_timeout(Some(timeout))?;
+        let size = std::mem::size_of_val(&addr) as _;
+        if libc::connect(fd, std::ptr::addr_of!(addr).cast(), size) == 0 {
+            return Ok(stream);
+        }
+        Err(match io::Error::last_os_error() {
+            e if e.kind() == io::ErrorKind::WouldBlock => io::ErrorKind::TimedOut.into(),
+            e => e,
+        })
+    }
 }
 
 impl Endpoint {
@@ -66,8 +99,7 @@ impl Endpoint {
     fn connect(&self) -> Result<(File, String)> {
         let (fd, host): (OwnedFd, _) = match self {
             Self::Unix(path) => {
-                let s = UnixStream::connect(path)?;
-                s.set_write_timeout(Some(TIMEOUT))?;
+                let s = connect_unix(Path::new(path), TIMEOUT)?;
                 (s.into(), "localhost".into())
             }
             Self::Tcp(name, port) => {
@@ -401,6 +433,38 @@ mod tests {
             DATA
         )
         .is_err());
+    }
+
+    #[test]
+    fn a_unix_server_that_stops_accepting_cannot_hold_the_client() {
+        let dir = std::env::temp_dir().join(format!("kirx-connect-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s");
+        let server = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        // SAFETY: a second listen on our own socket only makes its queue shorter.
+        unsafe { libc::listen(server.as_raw_fd(), 0) };
+        let wait = Duration::from_millis(80);
+        let start = Instant::now();
+        let mut held = Vec::new();
+        let err = loop {
+            assert!(held.len() < 8, "the queue never filled");
+            match connect_unix(&path, wait) {
+                Ok(s) => held.push(s),
+                Err(e) => break e,
+            }
+        };
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(!held.is_empty() && start.elapsed() >= wait);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            connect_unix(&path, wait).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        let long = "x".repeat(200);
+        assert_eq!(
+            connect_unix(Path::new(&long), wait).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
     }
 
     #[test]

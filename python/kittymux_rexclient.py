@@ -6,6 +6,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -1161,8 +1162,8 @@ def live_block_ids(server: str | None = None) -> set[str] | None:
 def viewer_executable(proc, argv0):
     """An upgrade unlinks the old image. Trust the kernel path only for our two launchers."""
     native = Path(__file__).resolve().parents[1] / "native/rex-attach/target/release/kirx-rex-attach"
-    python = shutil.which("python3")
-    if argv0 != str(native) and (not python or os.path.realpath(argv0) != os.path.realpath(python)):
+    # Any Python 3 will do: an open pane keeps the one it started with, and PATH can name another by now.
+    if argv0 != str(native) and not re.fullmatch(r"python3(\.\d+)?", os.path.basename(os.path.realpath(argv0))):
         return False
     actual = os.readlink(proc / "exe")
     if actual.endswith(" (deleted)"):

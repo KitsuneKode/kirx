@@ -168,13 +168,43 @@ impl Boundary {
     }
 }
 
+#[derive(Default)]
+struct Ports {
+    now: Option<String>,
+    published: Option<String>,
+    dropped: bool, // a lost connection kitty has not been told about: its forwards must stop
+}
+impl Ports {
+    fn lost(&mut self) {
+        self.now = None;
+        self.dropped = true;
+    }
+    fn update(&mut self) -> String {
+        let mut values = Vec::new();
+        // The ports may be back already. Say "-" first, so the old forwards still stop.
+        if std::mem::take(&mut self.dropped) && self.published.take().is_some() {
+            values.push("-");
+        }
+        if self.now != self.published {
+            values.push(self.now.as_deref().unwrap_or("-"));
+            self.published.clone_from(&self.now);
+        }
+        values
+            .iter()
+            .map(|v| {
+                let encoded = STANDARD.encode(v);
+                format!("\x1b]1337;SetUserVar=kittymux_rex_ports={encoded}\x07")
+            })
+            .collect()
+    }
+}
+
 pub struct Output {
     pub tty: Tty,
     pub painted: bool,
     boundary: Boundary,
     pending: bool,
-    ports: Option<String>,
-    published_ports: Option<String>,
+    ports: Ports,
     records: Vec<(String, usize, Value)>,
 }
 
@@ -185,8 +215,7 @@ impl Output {
             painted: false,
             boundary: Boundary::Ground,
             pending: false,
-            ports: None,
-            published_ports: None,
+            ports: Ports::default(),
             records: Vec::new(),
         }
     }
@@ -210,7 +239,7 @@ impl Output {
             .collect();
         ports.sort_unstable();
         ports.dedup();
-        self.ports = Some(
+        self.ports.now = Some(
             ports
                 .iter()
                 .take(32)
@@ -220,7 +249,7 @@ impl Output {
         );
     }
     pub fn disconnected(&mut self) -> Result<()> {
-        self.ports = None;
+        self.ports.lost();
         self.publish()
     }
     pub fn clear(&mut self) {
@@ -284,13 +313,7 @@ impl Output {
                 .map(|r| STANDARD.encode(r.2.to_string()))
                 .unwrap_or_default();
             let mut update = format!("\x1b]1337;SetUserVar=kittymux_psp={value}\x07");
-            if self.ports != self.published_ports {
-                let encoded = STANDARD.encode(self.ports.as_deref().unwrap_or("-"));
-                update.push_str(&format!(
-                    "\x1b]1337;SetUserVar=kittymux_rex_ports={encoded}\x07"
-                ));
-                self.published_ports.clone_from(&self.ports);
-            }
+            update.push_str(&self.ports.update());
             self.tty.write(update.as_bytes())?;
         }
         Ok(())
@@ -315,4 +338,25 @@ fn never_splice_a_status() {
             assert!(state == Boundary::Ground);
         }
     }
+}
+
+#[test]
+fn a_lost_connection_is_reported_even_when_the_ports_are_back() {
+    let port = |v: &str| {
+        format!(
+            "\x1b]1337;SetUserVar=kittymux_rex_ports={}\x07",
+            STANDARD.encode(v)
+        )
+    };
+    let mut ports = Ports::default();
+    ports.now = Some("5173".into());
+    assert_eq!(ports.update(), port("5173"));
+    assert_eq!(ports.update(), "");
+    ports.lost();
+    ports.now = Some("5173".into());
+    assert_eq!(ports.update(), port("-") + &port("5173"));
+    ports.lost();
+    assert_eq!(ports.update(), port("-"));
+    ports.lost();
+    assert_eq!(ports.update(), "");
 }

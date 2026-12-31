@@ -71,11 +71,15 @@ def resumed(viewer):
 
 def marker(viewer):
     """Called only at a clean terminal boundary. Never repeat a port update on a status change."""
-    if viewer.ports == getattr(viewer, "published_ports", None):
-        return b""
-    viewer.published_ports = viewer.ports
-    value = "-" if viewer.ports is None else ",".join(map(str, viewer.ports))
-    return f"\033]1337;SetUserVar={VAR}=".encode() + base64.b64encode(value.encode()) + b"\007"
+    values = []
+    if viewer.dropped and viewer.published_ports is not None:      # the ports may be back already: their forwards must still stop
+        values.append("-")
+        viewer.published_ports = None
+    viewer.dropped = False
+    if viewer.ports != viewer.published_ports:
+        values.append("-" if viewer.ports is None else ",".join(map(str, viewer.ports)))
+        viewer.published_ports = viewer.ports
+    return b"".join(f"\033]1337;SetUserVar={VAR}=".encode() + base64.b64encode(v.encode()) + b"\007" for v in values)
 
 
 def listed(uv):
@@ -229,6 +233,7 @@ def live(boss):
 
 
 def snapshot(boss):
+    """What this kitty forwards now. The card asks modal-kit.py for it whenever it reads the page."""
     return [(f.window, port) for (_, port), f in live(boss).items()]
 
 
@@ -259,7 +264,11 @@ def open_link(w, target, *, explicit=False):
     if not switches.enabled("rex-links") and not explicit:
         return False
     boss = get_boss()
-    if w.user_vars.get(VAR) == "-":
+    reported = w.user_vars.get(VAR)
+    if reported is None:         # an older viewer never says that it lost its connection, so its forward could outlive it
+        notice(port, "Close this pane and open it again to use its links.")
+        return True
+    if reported == "-":
         notice(port, "Reconnect to Rex and try again.")
         return True
     table = live(boss)

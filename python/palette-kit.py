@@ -207,7 +207,8 @@ def read_goto() -> tuple:
 
 def read_forwards() -> tuple:
     import kittymux_ports
-    return kittymux_ports.forwards(_json(_rc("ls"), list), _origin(), _json(M.word_after(_RT.args, "--listeners"), list))
+    active = _json(_rc("kitten", str(_ROOT / "python/modal-kit.py"), "--listeners"), list)      # what kitty forwards at this moment
+    return kittymux_ports.forwards(_json(_rc("ls"), list), _origin(), active)
 
 
 def read_running() -> list:

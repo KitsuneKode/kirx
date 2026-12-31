@@ -558,7 +558,8 @@ class Attachment:
         self.painted = False
         self.status = psp.Records()
         self.boundary = psp.Boundary()
-        self.ports = None
+        self.ports = self.published_ports = None
+        self.dropped = False         # a lost connection kitty has not been told about: its forwards must stop
         self.status_pending = False
         self.owned = True
         self.held = ""             # input not sent yet: half an answer, or a key whose "take" failed
@@ -582,6 +583,7 @@ class Attachment:
         self.status.apply(dict(clean, state=record["state"]), time.monotonic())
 
     def publish_status(self):
+        self.dropped = self.dropped or self.ports is None
         # Never splice an OSC into a split UTF-8 character or escape sequence.
         if self.boundary.feed(b""):
             self.status_pending = False
