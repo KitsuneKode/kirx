@@ -1,4 +1,5 @@
 """New kirX brand mark assets replace the old mascot pictures while keeping the icon font glyph untouched."""
+import hashlib
 import json
 import os
 import unittest
@@ -38,8 +39,18 @@ class BrandMarkTests(unittest.TestCase):
                 self.assertLessEqual(abs(r - 0x50) + abs(g - 0x1F) + abs(b - 0x48), 12, (rel, (r, g, b)))
 
     def test_icon_font_mascot_glyph_is_untouched(self):
-        self.assertTrue(os.path.isfile(os.path.join(ROOT, "assets", "icons", "kittymux.svg")))
-        self.assertTrue(os.path.isfile(os.path.join(ROOT, "assets", "kittymux-icons.ttf")))
+        with open(os.path.join(ROOT, "assets", "icons", "kittymux.svg"), "rb") as f:
+            self.assertEqual(hashlib.sha256(f.read()).hexdigest()[:16], "c5883d3b662c0a01")
+        try:
+            from fontTools.pens.recordingPen import DecomposingRecordingPen
+            from fontTools.ttLib import TTFont
+        except ImportError:
+            self.skipTest("fontTools is not installed")
+        font = TTFont(os.path.join(ROOT, "assets", "kittymux-icons.ttf"))
+        glyphs = font.getGlyphSet()
+        pen = DecomposingRecordingPen(glyphs)
+        glyphs[font.getBestCmap()[0xE0F9]].draw(pen)
+        self.assertEqual(hashlib.sha256(repr(pen.value).encode()).hexdigest()[:16], "65c0704b443662a7")
 
 
 if __name__ == "__main__":

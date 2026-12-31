@@ -8,11 +8,11 @@ or fall back to the neutral shell tile. Missing logos are never invented.
 from __future__ import annotations
 
 import functools
-import json
 import os
 from typing import NamedTuple
 
 import kittymux_agents
+import kittymux_files
 import kittymux_theme as th
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -122,6 +122,9 @@ _ALIASES = {
 }
 
 
+MANIFEST_BYTES = 256 * 1024
+
+
 def _hex(value: str | None) -> int | None:
     if not value:
         return None
@@ -134,13 +137,7 @@ def _hex(value: str | None) -> int | None:
 @functools.lru_cache(maxsize=1)
 def manifest() -> dict:
     """Read assets/logos/sources.json once per process."""
-    path = os.path.join(LOGOS_DIR, "sources.json")
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return kittymux_files.read_json(os.path.join(LOGOS_DIR, "sources.json"), {}, limit=MANIFEST_BYTES)
 
 
 def _spec_for_key(key: str) -> LogoSpec | None:
@@ -190,6 +187,7 @@ def logo_for_cmdlines(cmdlines) -> str:
         agent = kittymux_agents.agent_in(cmdline)
         if agent:
             return key_for_agent(agent)
+    names = []
     for cmdline in cmdlines or ():
         argv, _shift = kittymux_agents.command_argv(cmdline)
         if "--" in argv:
@@ -200,9 +198,17 @@ def logo_for_cmdlines(cmdlines) -> str:
             continue
         name = os.path.basename(argv[0]).lower().lstrip("-")
         if name in _TOOL_LOGOS:
-            return _TOOL_LOGOS[name]
-    tool = kittymux_agents.tool_in(cmdlines or ())
-    return key_for_tool(tool) if tool else ""
+            names.append(name)
+    # The text sidebar's order, whatever order the processes come in. node goes last: pnpm or vite say more than the
+    # runtime they start.
+    rank = kittymux_agents._TOOL_RANK
+    return _TOOL_LOGOS[min(names, key=lambda n: (n in ("node", "npx"), rank.get(n, len(rank))))] if names else ""
+
+
+def stack(panes) -> tuple[str, ...]:
+    """Logos of a tab's other panes from (agent, logo), in pane order: agents, then tools, then shells. Never by state,
+    because a tile does not move when an agent starts or stops."""
+    return tuple(logo for _agent, logo in sorted(panes, key=lambda p: 0 if p[0] else 1 if p[1] else 2))
 
 
 @functools.lru_cache(maxsize=128)
