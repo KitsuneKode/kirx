@@ -76,6 +76,12 @@ class ConditionalMapTests(unittest.TestCase):
         self.assertEqual(K.conflicts(self.TEXT, user), [])
         self.assertEqual(K.conflicts("map --when-focus-on title:keys ctrl+alt+slash close_window\n", user), [])
 
+    def test_a_quoted_condition_with_spaces_is_one_value(self):
+        text = "map --when-focus-on 'cmdline:palette-kit.py and var:kind=keys' ctrl+alt+slash close_window\n"
+        self.assertEqual([(key, action, cond) for key, _d, action, cond in K._parse([text], "ctrl+shift")],
+                         [("ctrl+alt+slash", "close_window", "cmdline:palette-kit.py and var:kind=keys")])
+        self.assertEqual(K.conflicts(text, {"ctrl+alt+slash": ("kitty.conf", "launch overlay keys")}), [])
+
 
 class ConflictTests(unittest.TestCase):
     def test_a_chord_defined_by_both_with_different_actions_is_a_clash(self):

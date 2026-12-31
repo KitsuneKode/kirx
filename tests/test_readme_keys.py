@@ -65,12 +65,12 @@ class NoChordBoundTwiceTests(unittest.TestCase):
                 for n, line in enumerate(f, 1):
                     if line.lstrip().startswith("#"):
                         continue
-                    m = re.match(r"\s*map\s+((?:--\S+(?:\s+\S+)?\s+)*)(\S+)\s", line + " ")
+                    m = re.match(r"""\s*map\s+((?:--\S+(?:\s+(?:'[^']*'|"[^"]*"|\S+))?\s+)*)(\S+)\s""", line + " ")
                     if not m:
                         continue
                     opts, chord = m.group(1), m.group(2)
                     mode = re.search(r"--mode\s+(\S+)", opts)
-                    when = re.search(r"--when-focus-on\s+(\S+)", opts)
+                    when = re.search(r"""--when-focus-on\s+('[^']*'|"[^"]*"|\S+)""", opts)
                     if "--new-mode" in opts:
                         chord = line.split()[-1]
                     key = (mode.group(1) if mode else "", when.group(1) if when else "", _norm(chord))

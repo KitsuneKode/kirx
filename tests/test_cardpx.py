@@ -1,6 +1,7 @@
 """Palette and Activity card rounded brand tiles, multi-pane stacks, and palette target layout."""
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
@@ -174,6 +175,22 @@ class PaletteParityRenderTest(unittest.TestCase):
             # Card border at left mid-edge differs from card surface bg
             border_px = px[h // 2][0][:3]
             self.assertNotEqual(border_px, base_px)
+
+    def test_a_label_given_exactly_its_own_width_is_not_faded(self):
+        import cairo
+        for scale in (1.0, 1.25, 4 / 3, 1.375, 1.5):
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 60)
+            pt = CP.dp.Painter(cairo.Context(surf), scale, dark_pal(), None)
+            for text in ("Ctrl Shift Enter", "Ctrl Alt Enter", "api", "Ctrl Alt Shift G"):
+                width = pt.text_w(text, CP.B.T_META, family=CP.B.UI)
+                with self.subTest(scale=scale, text=text), unittest.mock.patch("cairo.LinearGradient", side_effect=AssertionError("faded")):
+                    CP.B._faded(pt, 0, 20, text, CP.B.T_META, 0xFFFFFF, width, family=CP.B.UI)
+
+    def test_every_page_has_an_edge_over_the_panes(self):
+        for pal in (dark_pal(), light_pal()):
+            c = CP.render(self.sample_items(), "", 0, 0, pal, 1000, 800, 1.0, title="Activity")
+            _, h, px = decode_png(c.png)
+            self.assertNotEqual(px[h // 2][0][:3], px[h // 2][2][:3])
 
     def test_long_name_fades_before_right_project_and_never_runs_into_it(self):
         pal = dark_pal()

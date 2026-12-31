@@ -223,7 +223,7 @@ def _faded(pt: dp.Painter, x, cy, text, size, color, room, **kw) -> float:
     s, cr = pt.s, pt.cr
     lo = pt.layout(text, size, **kw)
     _ink, logical = lo.get_pixel_extents()
-    if logical.width <= room * s:
+    if logical.width <= room * s + 0.5:                    # a room measured from this very text can round a hair short
         cr.set_source_rgba(*dp.rgb(color))
         cr.move_to(x * s, cy * s - logical.height / 2)
         dp.PangoCairo.show_layout(cr, lo)

@@ -115,7 +115,7 @@ def _load_palette():
     modules = {k: types.ModuleType(k) for k in attrs}
     for name, values in attrs.items():
         modules[name].__dict__.update(values)
-    with patch.dict(sys.modules, modules), patch.dict(os.environ, {"KITTYMUX_STATE": "/tmp"}):
+    with patch.dict(sys.modules, modules), patch.dict(os.environ, {"KITTYMUX_STATE": "/tmp", "KITTY_CONFIG_DIRECTORY": os.path.join(root, "python")}):
         spec.loader.exec_module(mod)
     return mod
 
@@ -383,6 +383,24 @@ class AboveTests(unittest.TestCase):
         self.assertEqual(above.position(1241, 800, 330, 100, top=110), (455, 110))
         self.assertEqual(above.position(1240, 800, 330, 750, margin=22), (455, 22))
         self.assertEqual(above.position(1240, 800, 330, 100, (1239, 799)), (902, 692))
+
+    def test_a_slow_list_shows_the_card_after_a_moment_instead_of_nothing(self):
+        mod = _load_palette()
+        ui = mod.Palette("palette")
+        ui.viewport, ui.fixed_top = [800, 640, 1, 0], None
+        ui.data = {"tabs": ([], None, [], False)}                 # `kirx pick` has not answered
+        ui.asyncio_loop, ui.pal, ui.px = MagicMock(), None, True
+        ui._measure, ui._draw_px, ui.flush = MagicMock(), MagicMock(), MagicMock()
+        ui._await_rows()
+        delay, show = ui.asyncio_loop.call_later.call_args.args
+        ui.draw_screen()
+        ui._draw_px.assert_not_called()
+        show()
+        self.assertEqual(delay, mod.READY_S)
+        ui._draw_px.assert_called_once()
+        ui._await_rows()                                          # another page: waits again, and the first timer is spent
+        show()
+        ui._draw_px.assert_called_once()
 
     def test_press_drag_off_then_release_does_not_choose(self):
         mod = _load_palette()

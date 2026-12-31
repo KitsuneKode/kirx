@@ -514,11 +514,10 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     pt = dp.Painter(cr, s, pal, resources)
     base = th.raised(pal)
     pt.fill_rrect(0, 0, width, height, RADIUS, base)
-    if palette or not pt.dark:
-        border_alpha = BORDER_DARK_ALPHA if pt.dark else BORDER_LIGHT_ALPHA
-        border_color = 0xFFFFFF if pt.dark else 0x000000
-        pt.stroke_rrect(BORDER_HALF, BORDER_HALF, width - BORDER_W, height - BORDER_W,
-                        RADIUS - BORDER_HALF, border_color, border_alpha, width=BORDER_W)
+    border_alpha = BORDER_DARK_ALPHA if pt.dark else BORDER_LIGHT_ALPHA
+    border_color = 0xFFFFFF if pt.dark else 0x000000
+    pt.stroke_rrect(BORDER_HALF, BORDER_HALF, width - BORDER_W, height - BORDER_W,
+                    RADIUS - BORDER_HALF, border_color, border_alpha, width=BORDER_W)
     left, right, cy = pad, width - pad, head_h / 2
     x, clear = left, ()
     if query or placeholder:

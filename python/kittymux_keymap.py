@@ -20,7 +20,6 @@ _KEY_WORDS = {"slash": "/", "comma": ",", "period": ".", "semicolon": ";", "back
               "grave_accent": "`", "equal": "=", "minus": "-"}
 _MOUSE_BUTTON = {"left": "left-click", "right": "right-click", "middle": "middle-click"}
 _NOT_OURS = {"include-tab-edge.conf", "include-tab-bar.conf"}          # written by install.sh and the layout engine
-_MAP_OPTIONS_WITH_VALUE = {"--when-focus-on", "--mode", "--new-mode", "--on-unknown", "--on-action"}
 CONFIG_BYTES = 1024 * 1024                                             # a whole kitty config, includes and all: far above any real one
 CONFIG_FILES = 256
 _MAP_OPTION = re.compile(r"""--([a-z-]+)(?:=|\s+)("[^"]*"|'[^']*'|\S+)\s+""")
@@ -41,6 +40,14 @@ def chord_key(chord: str) -> str:
     head = c[:-2] if c.endswith("++") else (c.rpartition("+")[0])
     mods = sorted({_MOD_NAME[m] for m in head.split("+") if m in _MOD_NAME}, key=_MOD_ORDER.get)
     return "+".join(mods + [_KEY_WORDS.get(key, key)])
+
+
+def _map_options(rest: str) -> tuple[dict[str, str], str]:
+    """({option: value}, what follows them) of a `map` line. A quoted value is one value, spaces and all."""
+    options, rest = {}, rest.strip() + " "
+    while m := _MAP_OPTION.match(rest):
+        options[m[1]], rest = m[2].strip("\"'"), rest[m.end():]
+    return options, rest.strip()
 
 
 def _collapse(action: str) -> str:
@@ -87,11 +94,9 @@ def _parse(lines: list[str], kitty_mod: str) -> list[tuple[str, str, str, str]]:
             continue
         key = action = cond = ""
         if parts[0] == "map":
-            args = parts[1:]
-            while args and args[0].startswith("--"):
-                if args[0] == "--when-focus-on" and len(args) > 1:
-                    cond = args[1]
-                args = args[2:] if args[0] in _MAP_OPTIONS_WITH_VALUE else args[1:]
+            options, rest = _map_options(line[3:])
+            cond = options.get("when-focus-on", "")
+            args = rest.split()
             if len(args) >= 2:
                 key, action = args[0], " ".join(args[1:])
         elif parts[0] == "mouse_map" and len(parts) >= 4:
@@ -182,9 +187,7 @@ def _global_maps(lines: list[str]) -> list[tuple[str, str]]:
             found.clear()
         if head != "map":
             continue
-        options, rest = {}, rest + " "
-        while m := _MAP_OPTION.match(rest):
-            options[m[1]], rest = m[2].strip("\"'"), rest[m.end():]
+        options, rest = _map_options(rest)
         key, _, action = rest.strip().partition(" ")
         if not key or options.get("mode") or options.get("when-focus-on"):
             continue

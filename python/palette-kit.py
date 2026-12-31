@@ -65,6 +65,7 @@ ACTIVITY_REFRESH_S = 2.0          # the page follows the agents while it is open
 USAGE_FRESH_S = 60.0
 USAGE_WAIT_S = 45.0
 NOTE_S = 4.0
+READY_S = 1.0                     # a page that is still reading after this shows what it has: a slow list must not look like a dead key
 SINGLE_PANE_SLACK = 72            # max padding difference (device px) between a single-pane host and central area
 PALETTE_FOOT_LEFT = "↑↓ Move"
 PALETTE_FOOT_RIGHT = "Enter Open  Esc Close"
@@ -299,6 +300,7 @@ class Palette(Handler):
         self.hot = self.pressed = None
         self.placement = 0
         self.fixed_top = None
+        self.late = False                    # the page has been reading for READY_S
         self.back: list = []                 # the pages under this one: (page, arg, query, index)
         self.data: dict = {}                 # what each page has read
         self.cur, self.items, self.shown = P.Cursor(), [], []
@@ -348,6 +350,7 @@ class Palette(Handler):
         if restore:
             self.cur.query, self.cur.index = restore
         self.write(M.marker(page))
+        self._await_rows()
         if page == "palette" and "tabs" not in self.data:
             self._read("tabs", read_tabs)
             self._read("rows", read_rows)
@@ -367,6 +370,16 @@ class Palette(Handler):
         elif page == "session":
             self._read("session", lambda: read_session(*arg))
         self._rebuild()
+
+    def _await_rows(self) -> None:
+        self.late, self.opened = False, (opened := object())
+
+        def show():
+            if self.alive and self.opened is opened:
+                self.late = True
+                self.draw_screen()
+        if self.viewport:
+            self.asyncio_loop.call_later(READY_S, show)
 
     def _follow(self) -> None:
         def again():
@@ -502,7 +515,7 @@ class Palette(Handler):
     def draw_screen(self) -> None:
         # Keep the live panes (or the previous page) until this page has its
         # rows. A temporary "Reading" card would also anchor the list too low.
-        if self.viewport and not self.note:
+        if self.viewport and not self.note and not self.late:
             if self.page == "palette":
                 if "tabs" not in self.data or "rows" not in self.data:
                     return
