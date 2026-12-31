@@ -178,8 +178,10 @@ if [ -n "${KMX_DPI:-}" ]; then   # a picture at the wrong scale must not pass fo
   DISPLAY=$DISP xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi:	$KMX_DPI" || fail "could not set the DPI"
   DISPLAY=$DISP xprop -root RESOURCE_MANAGER | grep -q "Xft.dpi:.*$KMX_DPI" || fail "the display did not take the DPI"
 fi
+cp "$CFG/kitty.conf" "$T/kitty.base"
 boot() {
 session "$1" > "$T/session"
+cp "$T/kitty.base" "$CFG/kitty.conf"      # a card scene adds options: the next scene starts clean
 local cards=""
 if [[ "$1" == cards-* ]]; then
   cards=1

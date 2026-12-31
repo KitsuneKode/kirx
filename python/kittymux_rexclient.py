@@ -7,15 +7,20 @@ import hashlib
 import json
 import os
 import shutil
+import socket
+import struct
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from kittymux_files import read_json
 import kittymux_layout
 import kittymux_rex
 import kittymux_rexattach as RA
@@ -96,7 +101,7 @@ def parse_pwd(raw: str) -> str:
     """Normalize a Rex `terminal.pwd` value (plain path or `file://` OSC 7 URL) into a local path."""
     if not isinstance(raw, str) or not raw.strip():
         return ""
-    s = raw.strip()
+    s = raw
     if s.startswith("file://"):
         parsed = urlsplit(s)
         s = unquote(parsed.path)
@@ -104,18 +109,16 @@ def parse_pwd(raw: str) -> str:
 
 
 def query_block_pwd(ctrl: RA.RexControl, session_id: str, block_id: str) -> str:
-    """Best-effort query of a Rex terminal block's live working directory via `com.superlogical.terminal.pwd`."""
-    if not session_id or not block_id:
-        return ""
-    try:
-        res = ctrl.call(f"{RA.TERMINAL_CREATOR}.pwd", {
-            "session_id": session_id,
-            "block_id": block_id,
-            "args": {},
-        })
-        return parse_pwd(res.get("pwd", "") if isinstance(res, dict) else "")
-    except (OSError, ValueError, RA.ProtocolError):
-        return ""
+    """Rex requires attachment. A rejected request must not become the viewer's cwd."""
+    ctrl.call("session.attach", {"session_id": session_id})
+    args = {"session_id": session_id, "block_id": block_id, "args": {}}
+    pwd = parse_pwd(ctrl.call(f"{RA.TERMINAL_CREATOR}.pwd", args).get("pwd"))
+    if not pwd:  # No OSC 7 from this shell. Ask the server about its running process.
+        process = ctrl.call(f"{RA.TERMINAL_CREATOR}.process", args)
+        pwd = parse_pwd((process.get("foreground") or {}).get("cwd") or (process.get("child") or {}).get("cwd"))
+    if not os.path.isabs(pwd) or "\0" in pwd:
+        raise RA.ProtocolError("Rex could not determine this pane's folder.")
+    return pwd
 
 
 def is_local_rex_ready(server: str | None = None) -> bool:
@@ -438,7 +441,7 @@ def connect_client(server: str | None = None, *, state_dir: str | None = None,
     ep = RA.Endpoint.parse(srv)
     tok = load_token(srv, state_dir) if use_token else None
     ctrl = RA.RexControl(ep, reconnect_token=tok)
-    if ctrl.token:
+    if use_token and ctrl.token:
         save_token(srv, ctrl.token, state_dir, from_token=tok)
     return ctrl, srv
 
@@ -492,7 +495,7 @@ def resolve_or_create_session(ctrl: RA.RexControl, query: str | None = None, *,
         payload: dict = {"initial_windows": [{"layout": _shell_layout(cwd, command=command, theme=theme, interactive=interactive)}]}
         if label:
             payload["label"] = label
-        created = ctrl.call("session.create", payload)
+        created = ctrl.call("session.create", dict(payload, idempotency_key=str(uuid.uuid4())))
         sid = created["session_id"]
         attached = ctrl.call("session.attach", {"session_id": sid})
         return sid, attached["view"]
@@ -511,7 +514,7 @@ def resolve_or_create_session(ctrl: RA.RexControl, query: str | None = None, *,
         payload = {"initial_windows": [{"layout": _shell_layout(cwd, command=command, theme=theme, interactive=interactive)}]}
         if label:
             payload["label"] = label
-        created = ctrl.call("session.create", payload)
+        created = ctrl.call("session.create", dict(payload, idempotency_key=str(uuid.uuid4())))
         sid = created["session_id"]
     attached = ctrl.call("session.attach", {"session_id": sid})
     return sid, attached["view"]
@@ -528,7 +531,7 @@ def create_window(ctrl: RA.RexControl, session_id: str, *, label: str = "", cwd:
     }
     if label:
         payload["window_label"] = label
-    res = ctrl.call("session.new_window", payload)
+    res = ctrl.call("session.new_window", dict(payload, idempotency_key=str(uuid.uuid4())))
     wid = str(res["window_id"])
     bids = [b for b in (res.get("block_ids") or []) if isinstance(b, str)]
     if not bids:
@@ -552,11 +555,45 @@ def create_split(ctrl: RA.RexControl, session_id: str, anchor_block_id: str | No
     }
     if anchor_block_id:
         payload["anchor_id"] = anchor_block_id
-    res = ctrl.call("session.new_split", payload)
+    res = ctrl.call("session.new_split", dict(payload, idempotency_key=str(uuid.uuid4())))
     bids = [b for b in (res.get("block_ids") or []) if isinstance(b, str)]
     if not bids:
         raise RA.ProtocolError("Rex created a split without a terminal block.")
     return bids[0]
+
+
+def _idle_local_shell(ctrl: RA.RexControl, pid: int, name: str) -> bool:
+    """Foreground == shell alone misses background jobs. Only trust a direct child
+    of this Unix peer, sleeping with no children and no script or command args."""
+    sock = ctrl.ws.sock
+    if sock.family != socket.AF_UNIX or not hasattr(socket, "SO_PEERCRED"):
+        return False
+    peer, uid, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    proc = Path("/proc") / str(pid)
+    argv = proc.joinpath("cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+    if uid != os.getuid() or len(argv) != 1 or os.path.basename(os.fsdecode(argv[0])).lstrip("-") != name:
+        return False
+    fields = proc.joinpath("stat").read_text().rsplit(")", 1)[-1].split()
+    return (fields[:2] == ["S", str(peer)]
+            and not proc.joinpath("task", str(pid), "children").read_text().strip())
+
+
+def close_idle_shell(ctrl: RA.RexControl, sid: str, bid: str) -> bool:
+    """Called only for a view at a shell prompt. Missing evidence preserves the block."""
+    ctrl.call("session.attach", {"session_id": sid})
+    target = {"session_id": sid, "block_id": bid}
+    args = {**target, "args": {}}
+    if ctrl.call(f"{RA.TERMINAL_CREATOR}.program_status", args).get("records") != []:
+        return False
+    process = ctrl.call(f"{RA.TERMINAL_CREATOR}.process", args)
+    child, foreground = process.get("child") or {}, process.get("foreground") or {}
+    pid, name = child.get("pid"), child.get("name")
+    if (type(pid) is not int or pid <= 0 or pid != foreground.get("pid") or process.get("last_exit")
+            or name not in ("bash", "zsh", "fish", "sh", "dash", "ksh")
+            or not _idle_local_shell(ctrl, pid, name)):
+        return False
+    ctrl.call("block.close", {**target, "undoable": True})
+    return True
 
 
 def close_block(ctrl: RA.RexControl, session_id: str, block_id: str, *, undoable: bool = True) -> dict:
@@ -664,6 +701,77 @@ def current_pane_rex_context(ls_data: list[dict], kitty_window_id: int) -> dict[
     return {"session_id": "", "window_id": "", "block_id": "", "server": ""}
 
 
+def running_server(ls_data: list, pane: str) -> str:
+    ctx = current_pane_rex_context(ls_data, int(pane)) if pane.isdecimal() else {}
+    return ctx.get("server") or os.environ.get("KITTYMUX_REX_ENDPOINT") or RA.default_socket()
+
+
+def _process_age(ctrl, child: dict, foreground: dict) -> int | None:
+    """Rex 30 has no start time. Read Linux ticks only for a verified local child."""
+    try:
+        pid, fg = child.get("pid"), foreground.get("pid")
+        if type(pid) is not int or type(fg) is not int or min(pid, fg) <= 0:
+            return None
+        sock = ctrl.ws.sock
+        if sock.family != socket.AF_UNIX or not hasattr(socket, "SO_PEERCRED"):
+            return None
+        peer, _, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        root = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        task = Path(f"/proc/{fg}/stat").read_text().rsplit(")", 1)[1].split()
+        if int(root[1]) == peer and task[3] == root[3]:
+            return max(0, int(time.clock_gettime(time.CLOCK_BOOTTIME) - int(task[19]) / os.sysconf("SC_CLK_TCK")))
+    except (OSError, ValueError, IndexError, AttributeError):
+        pass
+    return None
+
+
+def running(server: str, ls_data: list) -> list[dict]:
+    """Terminal blocks without a view in this kitty, including minimized panes."""
+    import kittymux_journal as journal
+    import kittymux_place
+
+    def label(value, fallback="unknown"):
+        text = kittymux_place.clean(value) if isinstance(value, str) else ""
+        return journal.redact_argv([text or fallback])[0][:120]
+
+    rows = []
+    ctrl = RA.RexControl(RA.Endpoint.parse(server))
+    try:
+        for session in ctrl.call("session.list", {}).get("sessions") or []:
+            sid = session["session_id"]
+            visible = _local_kitty_rex_map(ls_data, server, sid)
+            ctrl.call("session.attach", {"session_id": sid})
+            for block in ctrl.call("session.list_blocks", {"session_id": sid}).get("blocks") or []:
+                bid = block["block_id"]
+                if block.get("creator_name") != RA.TERMINAL_CREATOR or bid in visible:
+                    continue
+                args = {"session_id": sid, "block_id": bid, "args": {}}
+                try:
+                    proc = ctrl.call(f"{RA.TERMINAL_CREATOR}.process", args)
+                except RA.ProtocolError:
+                    proc = {}
+                if proc.get("last_exit") and not proc.get("child"):
+                    continue
+                child = proc.get("child") or {}
+                fg = proc.get("foreground") or {}
+                try:
+                    records = ctrl.call(f"{RA.TERMINAL_CREATOR}.program_status", args).get("records")
+                except RA.ProtocolError:
+                    records = None
+                states = {r.get("state") for r in records or [] if isinstance(r, dict)}
+                state = next((s for s in ("blocked", "error", "working", "done", "idle") if s in states),
+                             "running" if fg and records is not None else "unknown")
+                age = _process_age(ctrl, child, fg)
+                rows.append(dict(session_id=sid, window_id=block.get("window_id") or "", block_id=bid,
+                                 name=label(session.get("label"), "Rex"), folder=label(fg.get("cwd") or child.get("cwd")),
+                                 program=label(fg.get("name") or child.get("name")), elapsed_seconds=age,
+                                 age=journal.human_span(age) if age is not None else "unknown",
+                                 state="waiting" if state == "blocked" else state))
+    finally:
+        ctrl.ws.close(graceful=True)
+    return sorted(rows, key=lambda r: (r["state"] not in ("waiting", "error"), r["name"].casefold()))
+
+
 def _kitty_rc(sock: str, *args: str, timeout: float = 6.0) -> tuple[int, str]:
     _TLS.last_rc_timed_out = False
     try:
@@ -677,6 +785,15 @@ def _kitty_rc(sock: str, *args: str, timeout: float = 6.0) -> tuple[int, str]:
         return 1, ""
 
 
+def launch_failed(sock: str, pane: str) -> int:
+    """A background key has no stderr visible to the person who pressed it."""
+    message = "Could not confirm the Rex launch. Check Still running before trying again."
+    print(message, file=sys.stderr)
+    if sock and pane.isdecimal():
+        _kitty_rc(sock, "action", "--match", f"id:{pane}", f'show_error "Rex" "{message}"')
+    return 1
+
+
 def _kitty_ls(sock: str) -> list[dict]:
     rc, out = _kitty_rc(sock, "ls")
     if rc != 0 or not out:
@@ -688,13 +805,73 @@ def _kitty_ls(sock: str) -> list[dict]:
         return []
 
 
+def _bookmark_path(server: str, state_dir: str | None = None) -> Path:
+    # Scope by endpoint without storing connection strings or reconnect tokens.
+    key = hashlib.sha256(_norm_socket(server or RA.default_socket()).encode()).hexdigest()[:24]
+    return Path(state_dir or kittymux_layout.state_dir()) / f"rex-last-{key}.json"
+
+
+@contextmanager
+def _restore_guard(server, state_dir):
+    # The watcher runs in kitty, restore in the CLI. Reject events from the entire
+    # restore interval, including those still queued when the CLI releases the lock.
+    path = _bookmark_path(server, state_dir).with_suffix(".restore")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            now = time.time_ns()
+            os.utime(fd, ns=(now, now))
+    finally:
+        os.close(fd)
+
+
+def remember_pane(server: str, sid: str, wid: str, bid: str, state_dir: str | None = None,
+                  *, focused_ns: int | None = None) -> None:
+    if not kittymux_rex.valid_target(sid, wid, bid):
+        return
+    path = _bookmark_path(server, state_dir)
+    stamp = focused_ns if focused_ns is not None else time.time_ns()
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tmp = tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False)
+        try:
+            with tmp:
+                json.dump({"session_id": sid, "window_id": wid, "block_id": bid}, tmp)
+            os.utime(tmp.name, ns=(stamp, stamp))
+            # Serialize the compare and rename across CLI and watcher processes.
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+                if focused_ns is not None:
+                    guard = path.with_suffix(".restore")
+                    if guard.exists():
+                        with guard.open() as lock:
+                            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                            if stamp <= os.fstat(lock.fileno()).st_mtime_ns:
+                                return
+                if not path.exists() or path.stat().st_mtime_ns <= stamp:
+                    os.replace(tmp.name, path)
+            finally:
+                os.close(fd)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+    except (OSError, ValueError):
+        pass  # An unwritable state directory must never break focus or a launch.
+
+
 def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
                          window_id: str, block_id: str, *,
                          location: str = "tab", tab_title: str = "Rex",
                          pane_title: str = "Rex", anchor_kitty_id: int | None = None,
-                         bias: int = 50, agent: str = "") -> int | None:
+                         bias: int = 50, agent: str = "", restoring: bool = False) -> int | None:
     """Launch one kitty tab/split/float attached to a Rex terminal block with Rex metadata user_vars."""
     cmd = ["launch"]
+    if restoring:
+        cmd.append("--keep-focus")
     if agent:
         cmd += ["--var", f"{VAR_AGENT}={agent}"]
     if location == "tab":
@@ -704,7 +881,7 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
     else:
         cmd += ["--type=window", f"--location={location}", f"--bias={bias}"]
         if anchor_kitty_id is not None:
-            cmd += ["--match", f"id:{anchor_kitty_id}"]
+            cmd += ["--match", f"window_id:{anchor_kitty_id}", "--next-to", f"id:{anchor_kitty_id}"]
     cmd += [
         f"--title={pane_title}",
         "--var", f"{VAR_SESSION}={session_id}",
@@ -717,13 +894,16 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
     _TLS.last_launch_timed_out = bool(getattr(_TLS, "last_rc_timed_out", False))
     if rc != 0 or not out.isdecimal():
         return None
+    if not restoring:
+        remember_pane(server, session_id, window_id, block_id)
     return int(out)
 
 
-def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict, *, agent: str = "") -> dict:
+def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict, *, agent: str = "",
+                            state_dir: str | None = None, restoring: bool = False) -> dict:
     """Materialize a Rex session's full window/split layout inside kitty (idempotent for already-attached blocks)."""
     ls_data = _kitty_ls(sock)
-    existing = kitty_rex_map(ls_data)
+    existing = _local_kitty_rex_map(ls_data, server, view.get("session_id"))
     plan = plan_workspace(view, existing)
     block_to_kitty = dict(existing)
     opened: list[int] = []
@@ -746,7 +926,7 @@ def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict, *
                 kid = launch_attached_pane(
                     sock, bin_path, server, plan.session_id, wp.window_id, pane.block_id,
                     location=loc, tab_title=wp.label, pane_title=pane.label,
-                    anchor_kitty_id=anchor_kid, bias=pane.bias, agent=agent,
+                    anchor_kitty_id=anchor_kid, bias=pane.bias, agent=agent, restoring=restoring,
                 )
                 if kid is None:
                     failed.append(pane.block_id)
@@ -761,10 +941,14 @@ def open_workspace_in_kitty(sock: str, bin_path: str, server: str, view: dict, *
             zkid = block_to_kitty[wp.zoomed_block_id]
             _kitty_rc(sock, "goto-layout", "--match", f"id:{zkid}", "stack")
         if wp.active:
-            focus_kitty_id = win_focus_kitty or tab_first_kitty
+            focus_kitty_id = win_focus_kitty if restoring and wp.focused_block_id else (win_focus_kitty or tab_first_kitty)
 
     if focus_kitty_id is not None:
-        _kitty_rc(sock, "focus-window", "--match", f"id:{focus_kitty_id}")
+        if _kitty_rc(sock, "focus-window", "--match", f"id:{focus_kitty_id}")[0] == 0:
+            for wp in plan.windows:
+                for pane in wp.panes:
+                    if block_to_kitty.get(pane.block_id) == focus_kitty_id:
+                        remember_pane(server, plan.session_id, wp.window_id, pane.block_id, state_dir)
     return {
         "session_id": plan.session_id,
         "label": plan.label,
@@ -889,23 +1073,46 @@ def restore_workspaces(sock: str, bin_path: str, server: str | None = None, *,
         views: list[dict] = []
         try:
             sessions = ctrl.call("session.list", {}).get("sessions") or []
-            chosen = sessions if all_sessions else sessions[:1]
+            chosen = sessions
+            bookmark = None
+            missing = {"restored": [], "opened": 0, "reused": 0, "failed": 0, "sessions": 0,
+                       "skipped": "Last pane unavailable. Open kirx palette to choose a Rex session."}
+            if not all_sessions:
+                path = _bookmark_path(srv, state_dir)
+                if path.exists():
+                    bookmark = read_json(path, {}, limit=512)
+                    sid, wid, bid = (bookmark.get(k) for k in ("session_id", "window_id", "block_id"))
+                    if not kittymux_rex.valid_target(sid, wid, bid):
+                        return missing
+                    chosen = [s for s in sessions if s.get("session_id") == sid]
+                    if not chosen:
+                        return missing
+                elif len(sessions) > 1:
+                    return dict(missing, skipped="No recent pane. Open kirx palette to choose a Rex session.")
             for s in chosen:
                 sid = s.get("session_id")
                 if isinstance(sid, str) and sid:
                     att = ctrl.call("session.attach", {"session_id": sid})
-                    if isinstance(att.get("view"), dict):
-                        views.append(att["view"])
+                    view = att.get("view") or {}
+                    if bookmark:
+                        window = next((w for w in view.get("windows", []) if w.get("window_id") == wid), None)
+                        if (view.get("session_id") != sid or not window or bid not in _terminal_block_ids(window)):
+                            return missing
+                        view["active_window_id"] = wid
+                        window["focused_block_id"] = bid
+                    if view:
+                        views.append(view)
         finally:
             ctrl.ws.close(graceful=True)
         restored: list[dict] = []
         opened_total = 0
         reused_total = 0
-        for view in views:
-            res = open_workspace_in_kitty(sock, bin_path, srv, view)
-            restored.append(res)
-            opened_total += len(res["opened"])
-            reused_total += len(res["reused"])
+        with _restore_guard(srv, state_dir):
+            for view in views:
+                res = open_workspace_in_kitty(sock, bin_path, srv, view, state_dir=state_dir, restoring=True)
+                restored.append(res)
+                opened_total += len(res["opened"])
+                reused_total += len(res["reused"])
         return {
             "restored": restored,
             "opened": opened_total,
@@ -955,7 +1162,7 @@ def _norm_socket(raw: str) -> str:
     return s
 
 
-def _local_kitty_rex_map(ls_data: list[dict], local_socket: str) -> dict[str, int]:
+def _local_kitty_rex_map(ls_data: list[dict], local_socket: str, session_id: str | None = None) -> dict[str, int]:
     """Extract `{rex_block_id: kitty_window_id}` for panes belonging to `local_socket` (excluding remote Rex panes)."""
     want = _norm_socket(local_socket)
     out: dict[str, int] = {}
@@ -968,6 +1175,9 @@ def _local_kitty_rex_map(ls_data: list[dict], local_socket: str) -> dict[str, in
                 if not isinstance(bid, str) or not bid or not isinstance(wid, int):
                     continue
                 pane_srv = _norm_socket(str(uv.get(VAR_SERVER) or ""))
+                if session_id and (uv.get(VAR_SESSION) != session_id or
+                                   (pane_srv or _norm_socket(RA.default_socket())) != want):
+                    continue
                 if not pane_srv or pane_srv == want:
                     out[bid] = wid
     return out
