@@ -690,10 +690,11 @@ def _mark(kit: U.Kit, it: dict, bg: int) -> list:
     """An agent's own mark in one ink; a tab's state when it asks for you or failed. An action is only its words."""
     glyph, tone = it["mark"]
     agent = kittymux_agents.AGENTS.get(it["agent"])
+    state = [U.S(glyph + "  ", kit.ink(kit.tone(tone), bg), bg)] if it.get("project_state") and glyph else []
     if agent is not None and agent.glyph:
-        return [U.S(agent.glyph + "  ", kit.ink(kit.p.muted, bg), bg)]
-    if it.get("project_state") and glyph:
-        return [U.S(glyph + "  ", kit.ink(kit.tone(tone), bg), bg)]
+        return [U.S(agent.glyph + "  ", kit.ink(kit.p.muted, bg), bg)] + state
+    if state:
+        return state
     if it["group"] in ("Needs you", "Tabs", "Sessions") and tone in ("warm", "hot"):
         return [U.S(glyph + "  ", kit.ink(kit.tone(tone), bg), bg)]
     return []

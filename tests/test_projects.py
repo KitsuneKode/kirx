@@ -208,3 +208,107 @@ class Projects(unittest.TestCase):
         self.assertEqual(card.listing(book)[0]["marks"], ("neovim",))
         self.assertEqual(card.detail(book[self.folder], [])[-1]["marks"], ("neovim",))
         self.assertNotIn("nvim", (self.root / "projects.json").read_text())
+
+    def _rex_tab(self, *numbers, layout="splits"):
+        ids = [f"0a1b2c3d-0000-4000-8000-{n:012d}" for n in numbers]
+        panes = [dict(where="split" if i else "tab", anchor=0, bias=50, target=["session:" + x, "window:" + x, "block:" + x])
+                 for i, x in enumerate(ids)]
+        return dict(layout=layout, panes=panes)
+
+    def _act(self, do, proj, attached=lambda n: n, during=None):
+        """Run one action on `proj` as index() would have read it. Returns (result, kitty commands)."""
+        from unittest.mock import patch
+        import kittymux_projectcard as card
+        proj.saved = projects.load(self.root).get(self.folder, {})
+        sent, opened = [], []
+
+        def attach(sock, binary, server, *target, **_kw):
+            opened.append(target)
+            if during:
+                during()
+            return attached(len(opened))
+
+        def rc(_sock, *args, **_kw):
+            sent.append(args)
+            return 0, "9"
+        plan = proj.detach if do == "away" else proj.saved
+        with patch.object(card, "index", return_value={self.folder: proj}), patch.object(card.workflows, "context"), \
+                patch.object(card.RC, "launch_attached_pane", side_effect=attach), patch.object(card.RC, "_kitty_rc", side_effect=rc):
+            done = card.act(proj.action(do, plan), "unix:x", [], 1, self.root, 1, "kirx")
+        return done, sent, opened
+
+    def _project(self, *tabs):
+        from kittymux_projectcard import Project
+        proj = Project(self.folder, place.project(self.folder)[1], False, detach=list(tabs))
+        for n, tab in enumerate(tabs, 1):
+            wins = [dict(id=n * 10 + i, pid=n * 10 + i, target=tuple(p["target"])) for i, p in enumerate(tab["panes"])]
+            proj.tabs.append((dict(id=n, windows=wins), "Tab", "", "", ""))
+        return proj
+
+    def _away(self):
+        return projects.load(self.root).get(self.folder, {}).get("away", [])
+
+    def test_a_start_that_fails_part_way_keeps_the_tabs_it_did_not_open(self):
+        one, two = self._rex_tab(1), self._rex_tab(2, 3)
+        projects.update(self.root, self.folder, away=[one, two])
+        done, sent, _ = self._act("start", self._project(), lambda n: 0 if n == 3 else 40 + n)
+        self.assertFalse(done)
+        self.assertEqual(self._away(), [two])
+        self.assertIn(("close-window", "--match", "id:42"), sent)             # half of tab two was open
+        # The first tab is on screen now. Putting it away again keeps both, and Start opens only what is missing.
+        done, _, _ = self._act("away", self._project(one))
+        self.assertTrue(done)
+        self.assertEqual(self._away(), [two, one])
+        done, _, opened = self._act("start", self._project(one), lambda n: 50 + n)
+        self.assertTrue(done)
+        self.assertEqual(opened, [tuple(p["target"]) for p in two["panes"]])
+        self.assertEqual(self._away(), [one])
+
+    def test_start_keeps_what_another_kitty_puts_away_meanwhile(self):
+        one, two = self._rex_tab(1), self._rex_tab(2)
+        projects.update(self.root, self.folder, away=[one])
+        done, _, _ = self._act("start", self._project(), during=lambda: projects.update(self.root, self.folder, away=[one, two]))
+        self.assertTrue(done)
+        self.assertEqual(self._away(), [two])
+
+    def test_put_away_forgets_a_tab_whose_terminals_ended(self):
+        one, two = self._rex_tab(1), self._rex_tab(2)
+        projects.update(self.root, self.folder, away=[two])
+        proj = self._project(one)
+        proj.dead = [two]
+        self.assertTrue(self._act("away", proj)[0])
+        self.assertEqual(self._away(), [one])
+
+    def test_a_saved_tab_with_one_pane_gets_its_layout_back(self):
+        def layouts(sent):
+            return [a[-1] for a in sent if a[0] == "goto-layout"]
+        projects.update(self.root, self.folder, away=[self._rex_tab(1, layout="tall")])
+        self.assertEqual(layouts(self._act("start", self._project())[1]), ["tall"])
+        plan = projects.shell(self.folder)
+        plan["layout"] = "stack"
+        plan["panes"][0]["argv"] = ["sh"]
+        projects.update(self.root, self.folder, start=plan)
+        self.assertEqual(layouts(self._act("start", self._project())[1]), ["stack"])
+        projects.update(self.root, self.folder, start=projects.shell(self.folder))
+        self.assertEqual(layouts(self._act("start", self._project())[1]), [])          # nothing saved: the user's first layout
+
+    def test_going_back_shows_the_last_list_while_it_is_read_again(self):
+        from types import SimpleNamespace
+        import kittymux_projectcard as card
+        ui = SimpleNamespace(page="projects", arg=None, data={"projects": {"kept": 1}, "project": [1]}, _bg=lambda *a: None)
+        card.read(ui, None, 1, self.root)
+        self.assertEqual(ui.data["projects"], {"kept": 1})
+        ui.page, ui.arg = "project", self.folder
+        card.read(ui, None, 1, self.root)
+        self.assertNotIn("project", ui.data)
+
+    def test_the_text_card_shows_an_agents_state_beside_its_mark(self):
+        import kittymux_agents as agents
+        import kittymux_palette as P
+        import kittymux_theme as T
+        import kittymux_ui as U
+        kit = U.Kit(T.from_colors({}), cells=len)
+        it = dict(P._item("Running", "Edit", mark=(agents.state_glyph("error"), "hot"), agent="claude"), project_state="error")
+        text = "".join(s.text for s in P._mark(kit, it, kit.p.bar))
+        self.assertIn(agents.AGENTS["claude"].glyph, text)
+        self.assertIn(agents.state_glyph("error"), text)
