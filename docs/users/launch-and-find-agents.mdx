@@ -90,11 +90,11 @@ The palette only chooses. It hands the choice to `kirx act`, which checks it aga
 
 ### Rex sessions
 
-With `rex` installed and a local server already running, the palette shows Rex sessions under their host names. Each row shows its window and block counts and a state mark when a program reports activity over OSC 7501. With an empty search field, press the digit shown on one of the first nine rows. You can also choose a row with Enter or a click. The card lists that session’s windows and block counts. To attach from a shell, run `kirx rex attach TARGET`.
+With `rex` installed and a local server already running, the palette groups Rex sessions under **This computer** or the name of a remote machine. Type a session name to see its window and block counts. Empty sessions appear only in search. Select an empty local session and press Enter to start its first shell. With an empty search field, press the digit shown on one of the first nine rows. You can also choose a row with Enter or a click. The card lists that session’s windows and block counts. To attach from a shell, run `kirx rex attach TARGET`.
 
 To create a session on the local Rex server, enter a name with up to 64 letters, digits, spaces, dots, hyphens or underscores. Start with a letter or digit. If nothing matches, choose **New session** with that name. The first shell opens on Rex in the directory of the pane you opened the palette from.
 
-The drawn sidebar also groups Rex sessions by host. Click a session to open its detail card. The local header uses your machine’s hostname. Remote rows come from the reachable direct addresses and forwarded Unix sockets saved in Rex’s host list. `kirx rex status` and `kirx rex setup --start` look after the local server.
+The [drawn sidebar](/docs/users/the-tab-bar#rex-windows) shows windows under their Rex session name. Remote rows come from the reachable direct addresses and forwarded Unix sockets saved in Rex’s host list. `kirx rex status` and `kirx rex setup --start` look after the local server.
 
 ## Reopen what you closed
 

@@ -93,6 +93,12 @@ class PixelPresetAndTabsCLITests(unittest.TestCase):
             self.assertEqual(rc, 0)
             parsed = json.loads(buf.getvalue())
             self.assertEqual(parsed["windows"][0]["tabs"][0]["title"], "web")
+            self.assertEqual(parsed["windows"][0]["host"], "devbox")
+            text = io.StringIO()
+            with redirect_stdout(text):
+                self.assertEqual(self.cli.tabs_cmd([]), 0)
+            self.assertIn("This computer", text.getvalue())
+            self.assertNotIn("devbox", text.getvalue())
 
     def test_skill_cmd_print_outputs_skill_markdown(self):
         buf = io.StringIO()

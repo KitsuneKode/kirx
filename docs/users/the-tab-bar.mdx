@@ -7,12 +7,12 @@ The sidebar replaces kitty's tab strip. It answers two questions: where am I, an
 
 ## Read a row
 
-Tabs sit under the name of their project. A tab is one line:
+Local tabs sit under their project name. A shell in your home folder sits under **home**. The sidebar, palette and Projects use the same tab name. On a transparent background, the drawn sidebar lets the same amount of light through as the panes.
 
 | Part | Meaning |
 | --- | --- |
-| Mark | The agent's own mark or the program's, in one quiet ink. A plain shell has a prompt sign. |
-| Name | What the tab is about: its task, or its project when the program gives no useful title. |
+| Mark | A tile for the program, or a prompt sign for a shell. Split panes stack behind the focused pane. |
+| Name | The task or program name. |
 | After the name | The folder inside the project or a branch, in small grey type, when there is room. |
 | State mark | At the right edge, and only when there is something to say. |
 
@@ -27,6 +27,12 @@ Tabs sit under the name of their project. A tab is one line:
 A second line appears only while an agent asks, is at a limit or failed. It says what it asks, or when the limit ends. See [Agent status](/docs/users/agent-status).
 
 A program that reports progress shows a percentage. A name that is too long fades out at the edge. A project with many quiet tabs folds them away and shows how many; click its name to open it.
+
+## Rex windows
+
+The drawn sidebar lists each Rex window once under its session name. A remote session also shows its machine name. When a machine goes offline, its last windows fade and the first heading says **Offline**. The tiles, folder and state mark use what Rex has reported so far.
+
+Click a window open here to focus its tab. Click another window to see the session details. Large groups of idle windows fold just like projects. To find an empty session, [search by name](/docs/users/launch-and-find-agents).
 
 ## See what needs you first
 

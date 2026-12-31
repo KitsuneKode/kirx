@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 def blend(fg: int, bg: int, w: float) -> int:
@@ -105,6 +105,15 @@ class Palette:
     card_hi: int = 0    # a hovered / selected card
     track: int = 0      # the empty part of a gauge or toggle
     on_accent: int = 0  # text on a filled accent (an active tab, a primary button)
+
+
+def glass_ink(pal: Palette, opacity: float) -> Palette:
+    """Keep both quiet tiers legible with wallpaper behind the terminal.
+    Below 70% the backdrop can reverse polarity. Keep ink on the theme's side."""
+    backdrop = 0xFFFFFF if luminance(pal.bg) < 0.4 else 0
+    surface = blend(pal.bg, backdrop, max(0.7, opacity))
+    return replace(pal, muted=ensure_contrast(pal.muted, surface, MUTED_MIN),
+                   faint=ensure_contrast(pal.faint, surface, FAINT_MIN))
 
 
 def _parse_hex(value: str) -> int | None:

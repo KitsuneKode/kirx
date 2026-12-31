@@ -117,6 +117,11 @@ def row_tiles(row: G.Row, limit: int) -> tuple[str, ...]:
     return (row.mark, *row.stack)[:max(1, limit)]
 
 
+def title_x(count: int, cap: int) -> int:
+    """Reserve a second tile on single-pane rows wherever two tiles fit."""
+    return TEXT_X + (max(count, min(2, cap)) - 1) * STACK_STEP
+
+
 def surface_bg(bg: int, dark: bool) -> int:
     """The active row's fill colour over `bg`, shared with stacked tile gap rings so no seam shows."""
     return th.blend(0xFFFFFF, bg, 0.075) if dark else th.blend(0x000000, bg, 0.06)
@@ -200,12 +205,14 @@ def _activity_icon(pt: dp.Painter, cx, cy, color):
 # ── text ─────────────────────────────────────────────────────────────────────
 def _faded(pt: dp.Painter, x, cy, text, size, color, room, **kw) -> float:
     """Text that runs out of room fades instead of ending in dots; returns the width it took."""
-    w = pt.text_w(text, size, **kw)
-    if w <= room:
-        return pt.text(x, cy, text, size, color, **kw)
     s, cr = pt.s, pt.cr
     lo = pt.layout(text, size, **kw)
     _ink, logical = lo.get_pixel_extents()
+    if logical.width <= room * s:
+        cr.set_source_rgba(*dp.rgb(color))
+        cr.move_to(x * s, cy * s - logical.height / 2)
+        dp.PangoCairo.show_layout(cr, lo)
+        return logical.width / s
     grad = cairo.LinearGradient((x + max(0, room - FADE)) * s, 0, (x + room) * s, 0)
     grad.add_color_stop_rgba(0, *dp.rgb(color))
     grad.add_color_stop_rgba(1, *dp.rgb(color, 0.0))
@@ -298,8 +305,8 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
     ink = p.faint if row.muted else p.text if lead else p.muted
     cy = y + ROW_PAD + LINE / 2
     row_bg = surface_bg(p.bar, pt.dark) if row.active else p.bar
-    stack_w, drawn_n = pt.tile_stack(PAD, cy - TILE / 2, row_tiles(row, cap), row_bg, limit=cap, alpha=alpha)
-    text_x = PAD + stack_w + TILE_GAP
+    _, drawn_n = pt.tile_stack(PAD, cy - TILE / 2, row_tiles(row, cap), row_bg, limit=cap, alpha=alpha if row.active or alpha == 1 else 0)
+    text_x = title_x(drawn_n, cap)
     end = right
     if state_mark(pt, right - 4, cy, row, p):
         end -= 16
@@ -412,8 +419,15 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     W, H = int(round(width * scale)), int(round(height * scale))
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
     cr = cairo.Context(surf)
-    cr.set_source_rgba(*_rgb(pal.bar), alpha)
-    cr.paint()
+    # Kitty composites the picture over the already translucent terminal.
+    # On glass only the ink, selection and opaque shader map belong in it.
+    cr.set_source_rgb(*_rgb(pal.bar))
+    if alpha < 1.0:
+        pal = th.glass_ink(pal, alpha)
+        cr.rectangle(0, 0, 1, H)
+        cr.fill()
+    else:
+        cr.paint()
     _scale_run(cr, pal.bar, H, scale)
     pt = dp.Painter(cr, scale, pal, resources)
     s, hits = scale, []
@@ -423,9 +437,9 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     _header(pt, groups, pal, width, hits, s, activity)
     right = width - PAD
     cap = stack_cap(width)
-    words = {id(r): _lines(pt, r, activity, max(10, right - (PAD + TILE + (len(row_tiles(r, cap)) - 1) * STACK_STEP + TILE_GAP)))
+    words = {id(r): _lines(pt, r, activity and not g.heading, max(10, right - title_x(len(row_tiles(r, cap)), cap)))
              for g in groups for r in g.rows}
-    tall = {id(r): _height(1 + len(words[id(r)]) + _agent_row(r, activity)) for g in groups for r in g.rows}
+    tall = {id(r): _height(1 + len(words[id(r)]) + _agent_row(r, activity and not g.heading)) for g in groups for r in g.rows}
     total = sum(len(g.rows) for g in groups)
     start = max(0, min(start, max(0, total - 1)))
     limit = height - BOTTOM
@@ -447,8 +461,8 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
         tail = str(g.hidden) if g.hidden else ""
         if tail:
             pt.text(right - pt.text_w(tail, T_META, family=UI, tnum=True), cy, tail, T_META, pal.faint, family=UI, tnum=True)
-        _faded(pt, PAD, cy, g.host_label or g.project, T_META, pal.muted, right - PAD - (24 if tail else 0), weight=SEMIBOLD, family=UI)
-        hits.append(Hit("rex-host" if g.host_label else "group", int(round(y * s)), int(round((y + LABEL_H) * s)), project=g.project))
+        _faded(pt, PAD, cy, g.heading or g.project, T_META, pal.faint if g.offline else pal.muted, right - PAD - (24 if tail else 0), weight=SEMIBOLD, family=UI)
+        hits.append(Hit("group", int(round(y * s)), int(round((y + LABEL_H) * s)), project=g.project))
         y += LABEL_H
         for row in rows:
             h = tall[id(row)]
@@ -457,7 +471,16 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
                 break
             if row.active:
                 _surface(pt, INSET, y, width - 2 * INSET, h, pal.bar, alpha)
-            drawn_n = _draw_row(pt, row, y, right, pal, activity, g.branch, words[id(row)], cap, alpha)
+            if g.offline:
+                cr.save()
+                cr.rectangle(0, y * s, W, h * s)
+                cr.clip()
+                cr.push_group()
+            drawn_n = _draw_row(pt, row, y, right, pal, activity and not g.heading, g.branch, words[id(row)], cap, alpha)
+            if g.offline:
+                cr.pop_group_to_source()
+                cr.paint_with_alpha(0.75)
+                cr.restore()
             tab_i = _row_hit(cr, hits, row, pal, tab_i, int(round(y * s)), int(round((y + h) * s)), drawn_n)
             shown += 1
             y += h

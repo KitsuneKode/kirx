@@ -13,6 +13,7 @@ import uuid
 from dataclasses import dataclass
 
 import kittymux_palette as P
+import kittymux_rex as R
 import kittymux_rexattach as RA
 
 UPLOAD_PROTOCOL = "rex.data.bytes.v1"
@@ -117,7 +118,7 @@ def forward_items(forwards: list[Forward], *, error: str = "") -> list[dict]:
         else:
             arrow = "→" if fw.flavor == "dial" else "←"
             title = f"{fw.local} {arrow} {fw.remote}"
-        detail = f"{fw.host} · {fw.flavor}"
+        detail = f"{R.machine(fw.host)} · {fw.flavor}"
         right = f"{fw.connections} active" if fw.connections else "idle"
         tone = "calm" if fw.connections else "muted"
         it = P._item("Port forwards", title, detail, ("⇄", tone), "", right,

@@ -316,11 +316,22 @@ class UiScaleTest(unittest.TestCase):
         self.assertAlmostEqual(seen["height"], 900 / k)
 
 
+class ReloadFeedTest(unittest.TestCase):
+    def test_only_a_pre_window_feed_is_replaced_on_upgrade(self):
+        from unittest.mock import Mock, patch
+        old, new = types.SimpleNamespace(close=Mock()), types.SimpleNamespace(window_rows=True, hosts=lambda: ())
+        with patch.object(PX, "_S", types.SimpleNamespace(rex_feed=old)), patch("kittymux_rex.Feed", return_value=new) as make:
+            self.assertEqual(PX.rex_hosts(), ())
+            self.assertEqual(PX.rex_hosts(), ())
+            old.close.assert_called_once()
+            make.assert_called_once()
+
+
 class GlassTest(unittest.TestCase):
-    def test_the_sidebar_is_a_little_denser_than_the_terminal(self):
+    def test_the_sidebar_matches_the_terminal(self):
         self.assertEqual(PX.glass_alpha(1.0), 1.0)
-        self.assertEqual(PX.glass_alpha(0.85), 0.902)
-        self.assertGreater(PX.glass_alpha(0.6), 0.6)
+        self.assertEqual(PX.glass_alpha(0.85), 0.85)
+        self.assertEqual(PX.glass_alpha(0.6), 0.6)
         self.assertEqual(PX.glass_alpha("bogus"), 1.0)
 
 
