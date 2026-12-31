@@ -12,6 +12,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ### Projects
 
+- Projects uses the compact palette, with stacked app logos and local dates. **Start opens** shows where each pane goes. The save action disappears when the tab matches its saved layout.
+
 - Choose **Projects** in the palette or run `kirx projects` to open a folder, find its tabs or resume a conversation. Save the current tab for **Start**. When every pane runs on local Rex, **Put away** keeps the work running and **Start** brings the tabs back.
 
 ### Rex sessions

@@ -67,6 +67,8 @@ NOTE_S = 4.0
 SINGLE_PANE_SLACK = 72            # max padding difference (device px) between a single-pane host and central area
 PALETTE_FOOT_LEFT = "↑↓ Move"
 PALETTE_FOOT_RIGHT = "Enter Open  Esc Close"
+PROJECT_FOOT_RIGHT = "Enter Open  Backspace Back  Esc Close"
+COMPACT_PAGES = ("palette", "projects", "project", "folders")
 
 
 def _C(rgb: int) -> Color:
@@ -497,7 +499,8 @@ class Palette(Handler):
         self.flush()
 
     def _title(self, page) -> str:
-        """A request is headed by the tab it came from."""
+        if self.page == "project":
+            return self.data["projects"][self.arg].facts.project
         return str((self.arg or {}).get("tab") or page.title) if self.page == "request" else page.title
 
     def _draw_px(self, page, keys, note) -> None:
@@ -507,10 +510,12 @@ class Palette(Handler):
         pane_w, pane_h = size.cols * cw, size.rows * ch
         win_w, pane_x, display_scale = _window_placement(pane_w)
         self.res = self.res or CP.dp.Resources()
-        is_palette = self.page == "palette"
+        is_palette = self.page in COMPACT_PAGES
+        project = self.data["projects"][self.arg] if self.page == "project" else None
         scale = CP.scale_for(ch, font_pt=self.font_pt, display_scale=display_scale)
         card = CP.render(self.items, self.cur.query, self.cur.index, self.scroll, self.pal, pane_w, pane_h, scale,
                          title=self._title(page), placeholder=page.hint, keys=keys, note=note, resources=self.res,
+                         subtitle=project.subtitle if project else "", back=bool(project),
                          palette=is_palette, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
         self.scroll, self.hits, self.clear, self.rect = card.scroll, card.hits, card.clear, (card.x, card.y, card.width, card.height)
         self._image(card.png, card.x // cw, card.y // ch, card.x % cw, card.y % ch)
@@ -528,6 +533,9 @@ class Palette(Handler):
         ink = lambda c, low=4.5: kit.ink(c, p.bar, low)                                 # noqa: E731
         query, lead = self.cur.query, [U.S("  ", None, p.bar)] + ([U.S(page.title + "  ", ink(p.text), p.bar, bold=True)] if page.title else [])
         field = [U.S(query + "▏", ink(p.text), p.bar)] if query else [U.S("▏", ink(p.text), p.bar), U.S(page.hint, ink(p.faint, 3.0), p.bar)]
+        if self.page == "project" and not query:
+            lead.append(U.S(self._title(page) + "  ", ink(p.text), p.bar, bold=True))
+            field = [U.S(self.data["projects"][self.arg].subtitle, ink(p.muted), p.bar)]
         at(y0, kit.fit_line(lead + field, width, p.bar))
         at(y0 + 1, kit.blank(width, p.bar))
         v = P.view(self.items, query, self.cur.index, self.scroll, width, room, kit, gap=True)
@@ -536,7 +544,10 @@ class Palette(Handler):
             at(y0 + 2 + n, line)
         help_ = self.shown[self.cur.index].get("help") or "" if self.cur.index < len(self.shown) else ""
         at(y0 + 2 + room, kit.blank(width, p.bar))
-        if self.page == "palette" and not keys and not help_:
+        if self.page in ("projects", "project") and not keys:
+            foot_left = PALETTE_FOOT_LEFT
+            foot_right = PROJECT_FOOT_RIGHT if self.page == "project" else PALETTE_FOOT_RIGHT
+        elif self.page == "palette" and not keys and not help_:
             foot_left, foot_right = PALETTE_FOOT_LEFT, PALETTE_FOOT_RIGHT
         else:
             foot_left, foot_right = help_, keys

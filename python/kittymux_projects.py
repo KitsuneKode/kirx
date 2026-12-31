@@ -1,6 +1,7 @@
 """Projects. Save only a launch plan or the identities of live Rex terminals."""
 from __future__ import annotations
 
+from datetime import date
 import fcntl
 import json
 from itertools import islice
@@ -172,6 +173,17 @@ def update(state, folder, *, remove=False, **changes):
                 Path(tmp.name).unlink(missing_ok=True)
 
 
+def plain_date(timestamp, now):
+    """Local calendar days, including days when the clocks move."""
+    day, today = date.fromtimestamp(timestamp), date.fromtimestamp(now)
+    days = (today - day).days
+    if days <= 1:
+        return "Today" if days <= 0 else "Yesterday"
+    if days < 7:
+        return day.strftime("%A")
+    return f"{day.day} " + day.strftime("%B" if today.year == day.year else "%B %Y")
+
+
 def history(state, folder, now=None):
     """Only the journal, never a transcript. Called on a worker after choosing a project."""
     records = files.read_json(journal.path_for(state), {}, limit=HISTORY_BYTES).get("records")
@@ -190,6 +202,6 @@ def history(state, folder, now=None):
             roots[cwd] = place.project(cwd)[0] if os.path.isdir(cwd) else ""
         if roots[cwd] == folder:
             agent = key.split(":")[0]
-            date = time.strftime("%d %b %Y", time.localtime(last)).lstrip("0")
-            rows.append((last, palette._item("Pick up again", rec.get("tab") or agent, agent, agent=agent, right=date, action=action)))
+            label = plain_date(last, now)
+            rows.append((last, palette._item("Pick up again", rec.get("tab") or agent, agent, agent=agent, right=label, action=action)))
     return [item for _, item in sorted(rows, key=lambda r: -r[0])]

@@ -144,11 +144,26 @@ wait_for has "quiet lake"
 type_text quiet
 key Return
 wait_for has "Save this as"
-has "Rex in every pane" || fail "did not explain why Put away is unavailable"
+if command -v rex >/dev/null; then
+    has "Run every pane in Rex" || fail "did not explain why Put away is unavailable"
+elif has "Run every pane in Rex"; then
+    fail "showed a Rex hint without Rex"
+fi
 if has "Put away"; then fail "offered to close a local pane"; fi
 type_text "save this"
 if [ "${SMOKE_PROJECTS_CONTROL:-0}" = 1 ]; then key Escape; else key Return; fi
 wait_for test -s "$STATE/projects.json"
+wait_for counts 1 2
+key ctrl+alt+shift+space
+wait_for has "Search tabs"
+type_text projects
+key Return
+wait_for has "quiet lake"
+type_text quiet
+key Return
+wait_for has "Start opens"
+if has "Save this as"; then fail "offered to save a plan that is already saved"; fi
+key Escape
 wait_for counts 1 2
 open_projects
 type_text quiet
@@ -182,6 +197,7 @@ open_projects
 type_text quiet
 key Return
 wait_for has "Pick up again"
+has "Today" || fail "missing date for today's conversation"
 type_text colours
 key Return
 wait_for has "Enter resume"

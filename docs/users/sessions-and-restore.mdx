@@ -7,13 +7,13 @@ A saved kitty layout starts fresh processes. To keep a program running after you
 
 ## Projects
 
-Run `kirx projects` or choose **Projects** in the palette. Open folders come first. A dot means a project needs you, a cross means a failure and three dots mean work is underway. The folder path tells two projects with the same name apart. Linked worktrees share their repository and keep their names under **Running**.
+Run `kirx projects` or choose **Projects** in the palette. Open folders come first. A dot means a project needs you, a cross means a failure and three dots mean work is underway. The folder path tells two projects with the same name apart. Linked worktrees share their repository and keep their names under **Running**. The front logo in a stack shows the active pane. Press Backspace with an empty search to go back.
 
 Choose **Open a folder** to browse from your home folder or `KITTYMUX_PROJECTS`. Use the right arrow to look inside, the left arrow to move up and Enter to open a shell there.
 
 - **Running** takes you to a tab in this kitty.
-- **Pick up again** shows earlier conversations from the local journal, newest first. Enter uses the usual resume prompt. Available conversations depend on what the journal kept and which agents support resume.
-- **Start** goes to the project if it is open. Otherwise it opens the saved panes in a new tab. Choose **Save this as what Start opens** from the tab you want to keep. The private project file keeps the layout, folders and programs. Only common development commands such as `pnpm dev` keep their arguments. Shell commands, prompts and environment values stay out. A missing saved folder can be removed from Projects.
+- **Pick up again** shows earlier conversations from the local journal, newest first. Dates follow your local calendar. Enter uses the usual resume prompt. Available conversations depend on what the journal kept and which agents support resume.
+- **Start** goes to the project if it is open. Otherwise it opens the saved panes in a new tab. **Start opens** shows each program and its place in the split. Choose **Save this as what Start opens** from the tab you want to keep. The action disappears when the tab matches the saved plan. The private project file keeps the layout, folders and programs. Only common development commands such as `pnpm dev` keep their arguments. Shell commands, prompts and environment values stay out. A missing saved folder can be removed from Projects.
 - **Put away** appears only when every pane in the project's tabs is a verified view of a running local Rex terminal. It closes those views and keeps the programs running. **Start** brings the tabs back while their terminals are still available. If a terminal reports that it needs you, the project moves up the list without taking focus.
 
 ## Keep programs running with Rex

@@ -82,7 +82,7 @@ ALWAYS = 5                        # New agent..., Split right, Float this pane, 
 
 ACTION_ICONS = {
     "newagent": "plus", "splitright": "split", "float": "float", "activity": "bell", "settings": "gear",
-    "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "join": "split",
+    "projects": "folder", "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "join": "split",
     "mute": "bell", "unmute": "bell", "save": "folder", "newsession": "plus",
     "back": "arrow-left", "forward": "arrow-right", "reopenpane": "arrow-left",
     "newfloat": "float", "minfloats": "float", "quickterm": "float",
@@ -387,6 +387,28 @@ def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[st
     return sorted(items, key=lambda it: order[it["group"]])             # sorted() is stable: each group keeps its own order
 
 
+def pane_logo(window):
+    """Prefer the running program over the shell it started from."""
+    agent, tool = kittymux_agents.identify(window)
+    if agent:
+        return kittymux_logos.key_for_agent(agent)
+    if window.get("program"):  # verified local Rex terminal, not its Python viewer
+        return kittymux_logos.logo_for_cmdlines([window["program"]])
+    if tool:
+        return kittymux_logos.key_for_tool(tool)
+    commands = [p["cmdline"] for p in window.get("foreground_processes") or [] if p.get("cmdline")]
+    return kittymux_logos.logo_for_cmdlines(commands or [window.get("cmdline") or []])
+
+
+def active_pane(tab, wins):
+    by_id = {w.get("id"): w for w in wins}
+    return next((by_id[i] for i in tab.get("active_window_history") or [] if i in by_id), wins[0])
+
+
+def tab_logos(wins, active):
+    return (pane_logo(active), *(pane_logo(w) for w in wins if w is not active))
+
+
 def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: float = 15.0) -> list:
     """The `tabs` for `from_tabs`, from `kitty @ ls` output: every tab with a pane, its title with the agent prefix stripped, its folder, its pane count and its
     rolled-up state. The palette's own overlay is not a pane. `panes`: kittymux_agents.load_panes(...)."""
@@ -400,20 +422,11 @@ def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: fl
             wins = [w for w in tab.get("windows") or [] if isinstance(w, dict) and "palette-kit" not in str(w.get("cmdline")) and "kittens.runner" not in str(w.get("cmdline"))]
             if not wins or not isinstance(tab.get("id"), int):
                 continue
-            hist = [i for i in tab.get("active_window_history") or [] if any(w.get("id") == i for w in wins)]
-            aw = next((w for w in wins if w.get("id") == (hist[0] if hist else wins[0].get("id"))), wins[0])
-            def _win_mark(w):
-                a, t = kittymux_agents.identify(w)
-                if a:
-                    return kittymux_logos.key_for_agent(a)
-                if t:
-                    return kittymux_logos.key_for_tool(t)
-                return kittymux_logos.logo_for_cmdlines([p.get("cmdline") or [] for p in w.get("foreground_processes") or []])
-
+            aw = active_pane(tab, wins)
             try:
                 name, _tool = kittymux_agents.identify(aw)
                 state, _why = kittymux_agents.tab_verdict(panes or {}, [w.get("id") for w in wins], aw.get("id"), name is not None, now, stale_after)
-                marks = [_win_mark(aw)] + [_win_mark(w) for w in wins if w is not aw]
+                marks = list(tab_logos(wins, aw))
             except Exception:
                 name, state, marks = "", "", [""]
             raw = str(tab.get("title") or "")
@@ -559,7 +572,7 @@ def list_lines(items: list, query: str, gap: bool = False) -> int:
     groups = len({it["group"] for it in shown})
     sections = sum(bool(it.get("section")) and (i == 0 or it.get("section") != shown[i - 1].get("section"))
                    for i, it in enumerate(shown))
-    return len(shown) + groups + sections + (max(0, groups - 1) if gap else 0)
+    return len(shown) + groups + sections + sum(bool(it.get("aside")) for it in shown) + (max(0, groups - 1) if gap else 0)
 
 
 class PaletteView(NamedTuple):
@@ -711,6 +724,8 @@ def rows_of(items: list, query: str, gap: bool = False) -> list:
             flat.append(("header", it["section"]))
         section = it.get("section")
         flat.append(("item", i))
+        if it.get("aside"):
+            flat.append(("note", it["aside"]))
     return flat
 
 
@@ -735,7 +750,7 @@ def view(items: list, query: str, index: int, scroll: int, cols: int, rows: int,
     for y, (kind, v) in enumerate(flat[scroll:scroll + rows]):
         if kind == "gap":
             lines.append(kit.blank(cols, p.bar))
-        elif kind == "header":
+        elif kind in ("header", "note"):
             lines.append(kit.fit_line([U.S(f"  {v}", kit.ink(p.faint, p.bar, 3.0), p.bar)], cols, p.bar))      # Rex: a quiet label
         else:
             lines.append(_row(kit, shown[v], v == index, cols, query))

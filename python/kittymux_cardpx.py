@@ -107,10 +107,15 @@ FOOT_LEFT = "↑↓ Move"
 FOOT_RIGHT_OPEN = "Enter Open"
 FOOT_RIGHT_CLOSE = "Esc Close"
 FOOT_HINT_GAP = 14
+FOOT_BACK = "Backspace Back"
+FOOT_MIN_GAP = 6
+HEADER_TITLE_FRAC = 0.50
 
 # Plain line icons for palette actions
 ICON_STROKE = 1.3
 ICON_PLUS_R = 4.8
+ICON_START_R = 5
+ICON_SAVE_R, ICON_SAVE_NOTCH = 5, 2
 ICON_SPLIT_W, ICON_SPLIT_H, ICON_SPLIT_R = 11.5, 9.5, 1.8
 ICON_FLOAT_S, ICON_FLOAT_OFF, ICON_FLOAT_R = 7.4, 1.9, 1.6
 ICON_BELL_W, ICON_BELL_H, ICON_BELL_CLAP, ICON_BELL_CLAP_GAP, ICON_BELL_DOME_FRAC, ICON_BELL_RIM = 9.4, 9.6, 1.1, 2.2, 0.68, 1.0
@@ -179,6 +184,20 @@ def _action_icon(pt, name: str, cx: float, cy: float, color: int, row_bg: int) -
         B._stroke(pt, color, ICON_STROKE,
                   ((cx - ICON_PLUS_R, cy), (cx + ICON_PLUS_R, cy)),
                   ((cx, cy - ICON_PLUS_R), (cx, cy + ICON_PLUS_R)))
+    elif name == "start":
+        r = ICON_START_R
+        B._stroke(pt, color, ICON_STROKE, ((cx - r, cy - r), (cx + r, cy), (cx - r, cy + r), (cx - r, cy - r)))
+    elif name == "save":
+        r, notch = ICON_SAVE_R, ICON_SAVE_NOTCH
+        B._stroke(pt, color, ICON_STROKE, ((cx - r, cy - r), (cx + r, cy - r), (cx + r, cy + r),
+                                          (cx, cy + notch), (cx - r, cy + r), (cx - r, cy - r)))
+    elif name == "remove":
+        B.cross(pt, cx, cy, color)
+    elif name == "away":
+        r = ICON_SAVE_R
+        B._stroke(pt, color, ICON_STROKE, ((cx - r, cy), (cx - r, cy + r), (cx + r, cy + r), (cx + r, cy)),
+                  ((cx, cy - r), (cx, cy + ICON_SAVE_NOTCH)),
+                  ((cx - ICON_ARROW_H, cy - ICON_SAVE_NOTCH), (cx, cy + ICON_SAVE_NOTCH), (cx + ICON_ARROW_H, cy - ICON_SAVE_NOTCH)))
     elif name == "split":
         pt.stroke_rrect(cx - ICON_SPLIT_W / 2, cy - ICON_SPLIT_H / 2, ICON_SPLIT_W, ICON_SPLIT_H,
                         ICON_SPLIT_R, color, 1.0, ICON_STROKE)
@@ -258,6 +277,8 @@ def _tiles_for(it: dict) -> tuple:
 
 def _palette_right_text(it: dict, query: str) -> str:
     """What goes in the right column of a palette row: project for tabs/needs-you, real key for actions."""
+    if it.get("project_state") is not None:
+        return it["right"] or it["detail"]
     if it.get("icon"):
         return P.chord_label(it["right"]) if it["right"] else ""
     if it["group"] in ("Needs you", "Tabs"):
@@ -282,6 +303,9 @@ def _palette_item(pt, it, y, width, p, base, query, picked) -> None:
     elif it["group"] in ("Floating", "Sessions"):
         _action_icon(pt, "float" if it["group"] == "Floating" else "folder", left + PALETTE_ICON_BOX / 2, cy, p.muted, row_bg)
         left += PALETTE_ICON_BOX + PALETTE_ICON_GAP
+    if it.get("project_state") in ("limited", "waiting", "error", "working"):
+        B.state_mark(pt, right - STATE_OX, cy, B.G.Row(0, "", "", state=it["project_state"]), p)
+        right -= STATE_ADV
     meta = _palette_right_text(it, query)
     if meta:
         max_right = max(MIN_TITLE_ROOM, (right - left) * PALETTE_RIGHT_MAX_FRAC)
@@ -334,10 +358,7 @@ def _item(pt, it, y, width, p, base, query, picked) -> None:
             pt.fill_rrect(x, cy - METER_H / 2, max(METER_H, fill), METER_H, METER_H / 2, ink)
         right = x - B.STEP
     state = {"warm": "waiting", "hot": "error"}.get(tone) if it["action"].get("op") in ("focus-tab", "jump") else None
-    if it.get("project_state") in ("limited", "waiting", "error", "working"):
-        B.state_mark(pt, right - 5, cy, B.G.Row(0, "", "", state=it["project_state"]), p)
-        right -= 16
-    elif state and it["group"] == "Tabs":
+    if state and it["group"] == "Tabs":
         if state == "waiting":
             pt.dot(right - STATE_OX, cy, STATE_DOT_R, p.accent)
         else:
@@ -369,11 +390,25 @@ def _draw_hairline(pt, y: float, width: float) -> None:
     cr.stroke()
 
 
-def _draw_palette_footer(pt, width: float, height: float, pal: th.Palette, keys: str) -> None:
+def _draw_palette_footer(pt, width: float, height: float, pal: th.Palette, keys: str, back: bool) -> None:
     _draw_hairline(pt, height - PALETTE_FOOT_H, width)
     left, right, cy = PALETTE_PAD, width - PALETTE_PAD, height - PALETTE_FOOT_H / 2
     if keys:
         B._faded(pt, left, cy, keys, B.T_META, pal.muted, max(MIN_TITLE_ROOM, right - left), family=B.UI)
+        return
+    if back:
+        hints = [FOOT_LEFT, FOOT_RIGHT_OPEN, FOOT_BACK, FOOT_RIGHT_CLOSE]
+        widths = [pt.text_w(h, B.T_META, family=B.UI) for h in hints]
+        if sum(widths) + FOOT_MIN_GAP * (len(hints) - 1) > right - left:
+            for i, line in ((0, cy - PALETTE_FOOT_H / 4), (2, cy + PALETTE_FOOT_H / 4)):
+                start = right - widths[i+1]
+                B._faded(pt, left, line, hints[i], B.T_META, pal.muted, max(0, start - left - FOOT_MIN_GAP), family=B.UI)
+                pt.text(start, line, hints[i+1], B.T_META, pal.muted, family=B.UI)
+            return
+        gap = (right - left - sum(widths)) / (len(hints) - 1)
+        for hint, w in zip(hints, widths):
+            pt.text(left, cy, hint, B.T_META, pal.muted, family=B.UI)
+            left += w + gap
         return
     cw = pt.text_w(FOOT_RIGHT_CLOSE, B.T_META, family=B.UI)
     ow = pt.text_w(FOOT_RIGHT_OPEN, B.T_META, family=B.UI)
@@ -400,7 +435,7 @@ def _card_x(pane_w: int, card_w: int, margin_px: int, window_w: int, pane_x: int
 
 
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
-           resources=None, palette: bool = False, window_w: int = 0, pane_x: int = 0) -> Card:
+           resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0) -> Card:
     """The card for a pane of `pane_w` x `pane_h` device px. `palette=True` draws the 330 px command palette with 28 px rows,
     plain line action icons, right-hand project/key column, and hairline footer; other pages keep WIDTH (520 px) and ROW_H (32 px)."""
     s = scale
@@ -464,7 +499,11 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     if query or placeholder:
         B._search_icon(pt, left + SEARCH_ICON_OX, cy, pal.muted)
         x += search_adv
-    if title:
+    if subtitle and not query:
+        x += B._faded(pt, x, cy, title, field_size, pal.text, (right - x) * HEADER_TITLE_FRAC,
+                      family=B.UI, weight=B.MEDIUM) + B.STEP
+        B._faded(pt, x, cy, subtitle, B.T_META, pal.muted, max(MIN_TITLE_ROOM, right - x), family=B.UI)
+    elif title and not subtitle:
         x += pt.text(x, cy, title, field_size, pal.text, family=B.UI, weight=B.MEDIUM) + B.STEP
     caret_color = pal.accent if palette else pal.text
     if query:
@@ -492,6 +531,8 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         if kind == "header":
             weight = B.REGULAR if palette else B.SEMIBOLD
             pt.text(left, y + label_h - label_bottom, v, B.T_META, pal.muted, family=B.UI, weight=weight, width=max(MIN_TITLE_ROOM, right - left))
+        elif kind == "note":
+            B._faded(pt, left, y + row_h / 2, v, B.T_META, pal.muted, right - left, family=B.UI)
         elif kind == "item":
             if palette:
                 _palette_item(pt, shown[v], y, width, pal, base, query, v == index)
@@ -507,7 +548,7 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         thumb_y = head_h + (body - thumb_h) * min(1.0, off_h / max_off)
         pt.fill_rrect(width - SCROLLBAR_INSET - SCROLLBAR_W, thumb_y, SCROLLBAR_W, thumb_h, SCROLLBAR_W / 2, *pt.veil(SCROLLBAR_ALPHA))
     if palette:
-        _draw_palette_footer(pt, width, height, pal, keys)
+        _draw_palette_footer(pt, width, height, pal, keys, back)
     else:
         cy = height - foot / 2
         kw = pt.text_w(keys, B.T_META, family=B.UI) if keys else 0

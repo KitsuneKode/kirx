@@ -10,6 +10,7 @@ import time
 
 import kittymux_agents as agents
 import kittymux_goto as folders
+import kittymux_logos as logos
 import kittymux_modal as modal
 import kittymux_palette as P
 import kittymux_place as place
@@ -31,6 +32,11 @@ class Project:
     current: dict | None = None
     detach: list = field(default_factory=list)
     available: bool = True
+    away_marks: list = field(default_factory=list)
+
+    @property
+    def subtitle(self):
+        return short(self.path) + (f", on {self.facts.branch}" if self.facts.branch else "")
 
     def action(self, do, plan):
         # Never accept programs from the card. Refuse if the tab or plan changed since the user saw it.
@@ -81,7 +87,7 @@ def strongest(values):
     return max(values, key=lambda s: state.PRIORITY.get(s, 0), default="")
 
 
-def index(data, directory, origin, pid):
+def index(data, directory, origin, pid, *, overlay=None):
     saved = plans.load(directory)
     panes = agents.load_panes(os.path.join(directory, f"panes-{pid}.json"))
     muted = quiet.load_mutes(directory, pid)
@@ -91,9 +97,10 @@ def index(data, directory, origin, pid):
     live = terminals(server) if has_rex or any("away" in s for s in saved.values()) else {}
     book, tabs = {}, {}
     for c in contexts:
-        if not modal.is_overlay(c.window) and not modal.is_dock(c.window):
+        # The card's first ls can beat its OSC marker. Its own kitty id is already known.
+        if c.window_id != overlay and not modal.is_overlay(c.window) and not modal.is_dock(c.window):
             tabs.setdefault(c.tab_id, dict(c.tab, windows=[]))["windows"].append(dict(c.window))
-    titles = {t["id"]: t["title"] for t in P.tabs_from_ls(data, panes, origin, time.monotonic())}
+    summaries = {t["id"]: t for t in P.tabs_from_ls(data, panes, origin, time.monotonic())}
     for tab in tabs.values():
         members = {}
         for w in tab["windows"]:
@@ -109,6 +116,12 @@ def index(data, directory, origin, pid):
             w["place"] = facts
             w["status"] = "" if str(w["id"]) in muted else strongest((
                 agents.fresh_verdict(panes.get(str(w["id"])), time.monotonic()), row.get("state", "")))
+        windows = tab["windows"]
+        info = summaries.get(tab["id"], {})
+        if len(info.get("marks", ())) == len(windows) and not any(w.get("target") for w in windows):
+            tab["marks"] = tuple(info["marks"])
+        else:
+            tab["marks"] = P.tab_logos(windows, P.active_pane(tab, windows))
         for path, wins in members.items():
             lead = max(wins, key=lambda w: state.PRIORITY.get(w["status"], 0))
             facts = lead["place"]
@@ -118,7 +131,7 @@ def index(data, directory, origin, pid):
             cmd = lead.get("program") or (lead.get("foreground_processes") or [lead])[0].get("cmdline") or [""]
             activity = (panes.get(str(lead["id"])) or {}).get("activity") or agent or tool or os.path.basename(cmd[0])
             summary = " · ".join(filter(None, (facts.worktree, activity)))
-            proj.tabs.append((tab, titles.get(tab["id"], "Tab"), summary, agent, status))
+            proj.tabs.append((tab, info.get("title", "Tab"), summary, agent, status))
             if any(w["id"] == origin for w in wins):
                 proj.facts = next(w["place"] for w in wins if w["id"] == origin)
                 try:
@@ -134,7 +147,12 @@ def index(data, directory, origin, pid):
         if path not in book:
             book[path] = Project(path, place.project(path)[1], not os.path.isdir(path))
         book[path].saved = entry
-        book[path].available = all(tuple(p["target"]) in live for tab in entry.get("away", []) for p in tab["panes"])
+        away = entry.get("away", [])
+        book[path].available = all(tuple(p["target"]) in live for tab in away for p in tab["panes"])
+        if book[path].available:
+            for tab in away:
+                programs = [live[tuple(p["target"])]["program"] for p in tab["panes"]]
+                book[path].away_marks.append(tuple(logos.logo_for_cmdlines([[name]]) for name in programs))
     for proj in book.values():
         if len(proj.detach) != len(proj.tabs):
             proj.detach.clear()
@@ -147,7 +165,7 @@ def mark(status):
 
 
 def short(path):
-    return place.mid_ellipsis(folders.display_path(path, os.path.expanduser("~")), 54, P.wide)
+    return folders.display_path(path, os.path.expanduser("~"))
 
 
 def listing(book, hosts=()):
@@ -161,53 +179,83 @@ def listing(book, hosts=()):
         if away and proj.available and not proj.tabs:
             group = "Needs you" if status in agents.NEEDS_YOU else "Put away, still running"
         name = proj.facts.project
-        item = P._item(group, place.mid_ellipsis(name, 20, P.wide), short(proj.path), mark(status),
+        item = P._item(group, name, short(proj.path), mark(status),
                        right="Missing" if proj.missing else "Rex unavailable" if not proj.available else "", action=dict(op="show-project", path=proj.path))
-        out.append(dict(item, sub=True, words=proj.path, help=short(proj.path), project_state=status))
+        if proj.tabs:
+            marks = proj.tabs[0][0]["marks"]
+        elif proj.away_marks:
+            marks = proj.away_marks[0]
+        else:
+            marks = tuple(logos.logo_for_cmdlines([p["argv"]]) for p in proj.saved.get("start", {}).get("panes", []))
+        out.append(dict(item, sub=True, words=proj.path, marks=marks, shell=True, project_state=status))
     out.sort(key=lambda it: ("Open", "Needs you", "Put away, still running", "Saved").index(it["group"]))
-    out.append(dict(P._item("", "Open a folder", action={"op": "browse-project"}), sub=True))
+    out.append(dict(P._item("", "Open a folder", action={"op": "browse-project"}), icon="plus", sub=True))
     return out
 
 
-def detail(proj, earlier):
-    path, facts = proj.path, proj.facts
-    label = short(path) + (f", on {facts.branch}" if facts.branch else "")
+def positions(plan):
+    """Replay the recorded splits on a unit square. Name the edges each pane touches."""
+    panes = plan["panes"]
+    if len(panes) == 1:
+        return [""]
+    if plan["layout"] != "splits":
+        return [f'{plan["layout"]} {i + 1}' for i in range(len(panes))]
+    boxes = [[0., 0., 1., 1.]]
+    for pane in panes[1:]:
+        source = boxes[pane["anchor"]]
+        new = source.copy()
+        axis = 0 if pane["where"] == "vsplit" else 1
+        extent = source[axis + 2] - source[axis]
+        source[axis + 2] -= extent * pane["bias"] / 100
+        new[axis] = source[axis + 2]
+        boxes.append(new)
+
+    def name(lo, hi, first, last):
+        if lo == 0:
+            return "" if hi == 1 else first
+        return last if hi == 1 else "middle"
+
+    return [(name(y, b, "top", "bottom") + " " + name(x, r, "left", "right")).strip()
+            for x, y, r, b in boxes]
+
+
+def detail(proj, earlier, *, has_rex=False):
+    path = proj.path
     away = proj.saved.get("away")
     if not proj.tabs and (proj.missing and not away or not proj.available):
-        return [P._item("", facts.project, label, right="Missing" if proj.missing else "Rex unavailable"),
-                P._item("", "Remove from Projects", action=proj.action("remove", proj.saved))]
+        reason = "Missing" if proj.missing else "Rex unavailable"
+        return [dict(P._item("", "Remove from Projects", right=reason, action=proj.action("remove", proj.saved)), icon="remove")]
     plan = proj.saved.get("start") or plans.shell(path)
     start = proj.action("start", proj.saved)
-    heading = place.mid_ellipsis(facts.project, 32, P.wide)
-    out = [dict(P._item(heading, "Start", label, action=start), help=label)]
+    out = [dict(P._item("", "Start", action=start), icon="start")]
     if proj.detach:
-        out.append(P._item(heading, "Put away", "Keep running on Rex", action=proj.action("away", proj.detach)))
-    elif proj.tabs:
-        out.append(P._item(heading, "Needs Rex in every pane to stay live."))
+        out.append(dict(P._item("", "Put away", action=proj.action("away", proj.detach)), icon="away"))
+    elif proj.tabs and has_rex:
+        out[0]["aside"] = "Run every pane in Rex to put this away."
     for tab, title, activity, agent, status in proj.tabs:
         out.append(dict(P._item("Running", title, activity, mark(status), agent, action={"op": "focus-tab", "tab": tab["id"]}),
-                        shell=True, project_state=status, help=activity))
+                        marks=tab["marks"], project_state=status))
     out.extend(earlier)
     for n, tab in enumerate(away or [], 1):
         count = len(tab["panes"])
-        out.append(P._item("Start opens", f"Rex tab {n}", f"{count} pane" + ("s" if count != 1 else ""), action=start))
-    for pane in ([] if away else plan["panes"]):
+        item = P._item("Start opens", f"Rex tab {n}", f"{count} pane" + ("s" if count != 1 else ""), action=start)
+        out.append(dict(item, marks=proj.away_marks[n - 1] if proj.away_marks else (), shell=True))
+    for pane, pos in zip(plan["panes"], positions(plan) if not away else ()):
         name = " ".join(map(os.path.basename, pane["argv"])) or "Shell"
-        pos = {"tab": "", "vsplit": "Right", "hsplit": "Below", "split": plan["layout"]}[pane["where"]]
         out.append(dict(P._item("Start opens", name, short(pane["cwd"]), agent=agents.agent_in(pane["argv"]),
-                                right=pos, action=start), shell=True, help=short(pane["cwd"])))
-    if proj.current and not proj.saved.get("away"):
-        preview = ", ".join(" ".join(map(os.path.basename, p["argv"])) for p in proj.current["panes"])
-        out.append(dict(P._item("", "Save this as what Start opens", action=proj.action("save", proj.current)), help=preview))
+                                right=pos, action=start), marks=(logos.logo_for_cmdlines([pane["argv"]]),)))
+    if proj.current and proj.current != proj.saved.get("start") and not away:
+        out.append(dict(P._item("", "Save this as what Start opens", action=proj.action("save", proj.current)), icon="save"))
     return out
 
 
 def browse(path):
     rows = folders.items(folders.list_local(path))
     for row in rows:
+        row["icon"] = "folder"
         target = row["action"]["path"]
         row["action"] = dict(op="project", do="open", path=target)
-    rows[0].update(title="Open here", detail=short(path))
+    rows[0].update(title="Open here", detail="", right=short(path))
     return rows
 
 
@@ -216,7 +264,7 @@ def items(ui):
     if ui.page == "folders":
         return ui.data.get("folders", [])
     if ui.page == "project":
-        return detail(book[ui.arg], ui.data.get("project", []))
+        return detail(book[ui.arg], ui.data.get("project", []), has_rex=ui.data.get("has_rex", False))
     return listing(book, ui.rex_feed.hosts() if ui.rex_feed else ()) if book is not None else []
 
 
@@ -230,7 +278,9 @@ def read(ui, rc, origin, directory):
         if page == "folders":
             return browse(path)
         try:
-            return index(json.loads(rc("ls")), directory, origin, os.getppid())
+            overlay = int(os.environ.get("KITTY_WINDOW_ID") or 0)
+            book = index(json.loads(rc("ls")), directory, origin, os.getppid(), overlay=overlay)
+            return book, rex.Client.discover() is not None
         except (OSError, TypeError, ValueError, KeyError):
             return None
 
@@ -240,6 +290,8 @@ def read(ui, rc, origin, directory):
         if result is None:
             ui._say("Could not read projects")
             return
+        if page == "projects":
+            result, ui.data["has_rex"] = result
         ui.data[page] = result
         if page == "projects" and not ui.rex_feed and any(p.saved.get("away") for p in result.values()):
             ui.rex_feed = rex.Feed(ui._rex_moved)

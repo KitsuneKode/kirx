@@ -95,7 +95,12 @@ class Projects(unittest.TestCase):
         rows = detail(book[self.folder], [])
         self.assertEqual([r["title"] for r in rows if r["group"] == "Running"], ["Edit"])
         self.assertNotIn("Put away", [r["title"] for r in rows])
-        self.assertTrue(any("Rex" in r["title"] for r in rows))
+        self.assertTrue(all(r["action"] for r in rows))
+        from kittymux_palette import rows_of
+        self.assertFalse(any(k == "note" for k, v in rows_of(detail(book[self.folder], [], has_rex=False), "")))
+        notes = [v for k, v in rows_of(detail(book[self.folder], [], has_rex=True), "") if k == "note"]
+        self.assertEqual(len(notes), 1)
+        self.assertIn("Rex", notes[0])
 
     def test_missing_project_can_only_be_removed(self):
         from kittymux_projectcard import detail, index, listing
@@ -124,3 +129,82 @@ class Projects(unittest.TestCase):
             book = card.index([dict(id=1, tabs=tabs)], self.root, 4, 1)
         self.assertEqual(len(book[self.folder].tabs), 2)
         self.assertFalse(book[self.folder].detach)
+
+    def test_calendar_dates_in_local_time(self):
+        import time
+        from datetime import datetime
+        from unittest.mock import patch
+        # The New York spring transition makes the preceding calendar day 23 hours.
+        with patch.dict(os.environ, TZ="EST5EDT,M3.2.0,M11.1.0"):
+            time.tzset()
+            self.addCleanup(time.tzset)
+            now = datetime(2026, 3, 9, 0, 1).timestamp()
+            for when, label in (
+                (datetime(2026, 3, 9), "Today"), (datetime(2026, 3, 8, 23, 59), "Yesterday"),
+                (datetime(2026, 3, 8), "Yesterday"), (datetime(2026, 3, 7, 23, 59), "Saturday"),
+                (datetime(2026, 3, 3), "Tuesday"), (datetime(2026, 3, 2, 23, 59), "2 March"),
+                (datetime(2025, 12, 22), "22 December 2025")):
+                self.assertEqual(projects.plain_date(when.timestamp(), now), label)
+            self.assertEqual(projects.plain_date(datetime(2025, 12, 31).timestamp(),
+                                                 datetime(2026, 1, 1).timestamp()), "Yesterday")
+
+    def test_project_keeps_active_first_logos_and_long_name(self):
+        from kittymux_projectcard import detail, index, listing
+        path = Path(self.folder, "とても長い名前のプロジェクトの作業フォルダ")
+        path.mkdir()
+        wins = [dict(id=1, cwd=str(path), cmdline=["nvim"]),
+                dict(id=2, cwd=str(path), cmdline=["sh"], foreground_processes=[dict(cmdline=["claude"])]),
+                dict(id=3, cwd=str(path), cmdline=["palette-kit.py"])]
+        data = [dict(id=1, tabs=[dict(id=1, windows=wins, title="Review", active_window_history=[3, 2, 1])])]
+        book = index(data, self.root, 2, 1, overlay=3)
+        self.assertEqual(listing(book)[0]["title"], path.name)
+        rows = detail(book[str(path)], [])
+        self.assertEqual(rows[0]["title"], "Start")
+        self.assertTrue(rows[0]["icon"])
+        self.assertNotIn(path.name, [r["group"] for r in rows])
+        self.assertEqual(next(r["marks"] for r in rows if r["group"] == "Running"), ("claude", "neovim"))
+
+    def test_saved_plan_positions_and_save_visibility(self):
+        from kittymux_projectcard import detail, Project
+        plan = projects.shell(self.folder)
+        first = plan["panes"][0]
+        first["argv"] = ["claude"]
+        plan["panes"].extend([dict(first, where="vsplit", argv=["pnpm", "dev"]),
+                              dict(first, where="hsplit", anchor=1, argv=["nvim"])])
+        proj = Project(self.folder, place.project(self.folder)[1], False, current=plan, saved={"start":plan})
+        rows = detail(proj, [])
+        panes = [r for r in rows if r["group"] == "Start opens"]
+        self.assertEqual([r["right"] for r in panes], ["left", "top right", "bottom right"])
+        self.assertEqual([r["marks"][0] for r in panes], ["claude", "pnpm", "neovim"])
+        self.assertFalse(any(r["action"].get("do") == "save" for r in rows))
+        proj.current = projects.shell(self.folder)
+        self.assertEqual(detail(proj, [])[-1]["icon"], "save")
+
+    def test_note_has_no_pointer_target_and_keeps_palette_spacing(self):
+        try:
+            import kittymux_cardpx as card
+        except ImportError:
+            self.skipTest("no cairo")
+        import kittymux_theme
+        import kittymux_palette as palette
+        rows = [dict(palette._item("", "Start"), icon="start", aside="A quiet note"),
+                dict(palette._item("Running", "A tab"), marks=("claude", "neovim"))]
+        for scale in (1, 4 / 3):
+            picture = card.render(rows, "", 0, 0, kittymux_theme.from_colors({}), 900, 900, scale,
+                                  palette=True, title="Quiet lake", subtitle="~/code/lake, on main", back=True)
+            self.assertEqual(picture.width, round(scale * card.PALETTE_WIDTH))
+            self.assertEqual([i for _, _, i in picture.hits], [0, 1])
+            self.assertEqual(picture.hits[1][0], round(scale * (card.PALETTE_HEAD_H + 2 * card.PALETTE_ROW_H + card.PALETTE_LABEL_H)))
+
+    def test_put_away_tab_uses_live_program_logos_without_storing_them(self):
+        from unittest.mock import patch
+        import kittymux_projectcard as card
+        ident = "0a1b2c3d-0000-4000-8000-000000000001"
+        target = [prefix + ":" + ident for prefix in ("session", "window", "block")]
+        plan = dict(layout="splits", panes=[dict(where="tab", anchor=0, bias=50, target=target)])
+        projects.update(self.root, self.folder, away=[plan])
+        with patch.object(card, "terminals", return_value={tuple(target): dict(program="nvim")}):
+            book = card.index([], self.root, 0, 1)
+        self.assertEqual(card.listing(book)[0]["marks"], ("neovim",))
+        self.assertEqual(card.detail(book[self.folder], [])[-1]["marks"], ("neovim",))
+        self.assertNotIn("nvim", (self.root / "projects.json").read_text())
