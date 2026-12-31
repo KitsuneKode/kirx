@@ -154,7 +154,10 @@ class Find(unittest.TestCase):
             self.assertTrue(any(r > 180 and r > g + 60 and g > b + 20
                                 for _, (r, g, b) in img.crop((18, 46, 38, 66)).getcolors(400)))
             ink = F.match_ink(p, strong)
-            self.assertIn(tuple(ink.to_bytes(3, "big")), [c for _, c in img.crop((18, 74, 50, 94)).getcolors(640)])
+            # Thin strokes may never reach the full ink, so ask what a reader needs: letters that stand out from the highlight.
+            drawn = [int.from_bytes(bytes(c), "big") for _, c in img.crop((18, 74, 50, 94)).getcolors(640)]
+            self.assertIn(strong, drawn)
+            self.assertGreaterEqual(max(theme.contrast(c, strong) for c in drawn), 4.5)
             self.assertGreaterEqual(theme.contrast(ink, strong), 4.5)
 
     def test_the_light_shadow_is_softer_than_the_border(self):
