@@ -7,7 +7,7 @@ for dep in rex kitty Xvfb xdotool python3; do
 done
 
 REAL_RUNTIME=${XDG_RUNTIME_DIR:-/nonexistent}
-T=$(mktemp -d /tmp/kmx-rex.XXXXXX)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-rex.XXXXXX")
 RUN=$T/run
 SERVER=unix://$T/sock
 RPID= KPID= XPID= PHONE=
@@ -45,7 +45,7 @@ OTHERS_BEFORE=$(others)
 mkdir -m 700 "$RUN" "$T/home" "$T/config" "$T/cache" "$T/state"
 unset KITTY_WINDOW_ID KITTY_LISTEN_ON KITTY_PID KITTYMUX_TARGET KITTYMUX_TARGET_PID
 unset WAYLAND_DISPLAY XAUTHORITY HYPRLAND_INSTANCE_SIGNATURE REX_SERVER REX_SESSION REX_BLOCK REX_CONFIG
-export HOME=$T/home XDG_RUNTIME_DIR=$RUN XDG_CONFIG_HOME=$T/config XDG_CACHE_HOME=$T/cache XDG_STATE_HOME=$T/state
+export HOME=$T/home KITTY_CACHE_DIRECTORY=$T/cache XDG_RUNTIME_DIR=$RUN XDG_CONFIG_HOME=$T/config XDG_CACHE_HOME=$T/cache XDG_STATE_HOME=$T/state
 export KITTYMUX_SOCKET_DIRS=$RUN KITTYMUX_STATE=$T/state/kittymux REX_AUTOSTART=0
 export DO_NOT_TRACK=1
 
@@ -83,6 +83,9 @@ cat >"$KITTY_CONFIG_DIRECTORY/kitty.conf" <<'CONF'
 allow_remote_control socket-only
 listen_on unix:${XDG_RUNTIME_DIR}/mykitty
 enabled_layouts splits
+remember_window_size no
+initial_window_width 900
+initial_window_height 600
 shell_integration disabled
 CONF
 kitty -o linux_display_server=x11 --class kmx-rex-smoke --title Rex-rig bash --noprofile --norc     >"$T/kitty.log" 2>&1 & KPID=$!

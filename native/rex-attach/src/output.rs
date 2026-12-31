@@ -173,6 +173,8 @@ pub struct Output {
     pub painted: bool,
     boundary: Boundary,
     pending: bool,
+    ports: Option<String>,
+    published_ports: Option<String>,
     records: Vec<(String, usize, Value)>,
 }
 
@@ -183,6 +185,8 @@ impl Output {
             painted: false,
             boundary: Boundary::Ground,
             pending: false,
+            ports: None,
+            published_ports: None,
             records: Vec::new(),
         }
     }
@@ -196,6 +200,28 @@ impl Output {
             self.publish()?;
         }
         Ok(())
+    }
+    pub fn ports(&mut self, rows: &[Value]) {
+        let mut ports: Vec<_> = rows
+            .iter()
+            .filter(|p| p.get("protocol").is_none_or(|v| v == "tcp"))
+            .filter_map(|p| p["port"].as_u64())
+            .filter(|n| (1..=65535).contains(n))
+            .collect();
+        ports.sort_unstable();
+        ports.dedup();
+        self.ports = Some(
+            ports
+                .iter()
+                .take(32)
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+    }
+    pub fn disconnected(&mut self) -> Result<()> {
+        self.ports = None;
+        self.publish()
     }
     pub fn clear(&mut self) {
         self.records.clear()
@@ -257,8 +283,15 @@ impl Output {
                 .max_by_key(|r| r.1)
                 .map(|r| STANDARD.encode(r.2.to_string()))
                 .unwrap_or_default();
-            self.tty
-                .write(format!("\x1b]1337;SetUserVar=kittymux_psp={value}\x07").as_bytes())?;
+            let mut update = format!("\x1b]1337;SetUserVar=kittymux_psp={value}\x07");
+            if self.ports != self.published_ports {
+                let encoded = STANDARD.encode(self.ports.as_deref().unwrap_or("-"));
+                update.push_str(&format!(
+                    "\x1b]1337;SetUserVar=kittymux_rex_ports={encoded}\x07"
+                ));
+                self.published_ports.clone_from(&self.ports);
+            }
+            self.tty.write(update.as_bytes())?;
         }
         Ok(())
     }

@@ -9,19 +9,20 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from types import SimpleNamespace
 
 VAR = "kittymux_rex_ports"
-_LINK = re.compile(r"(https?)://(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::([0-9]{1,5}))?([/?#][^\s\x00-\x1f\x7f]*)?", re.I | re.ASCII)
+_LINK = re.compile(r"(https?)://(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::([0-9]{1,5}))?([/?#][^\s\x00-\x1f\x7f]*)?", re.I | re.ASCII)
 
 
 def link(url):
     m = _LINK.fullmatch(url)
     if m:
-        scheme, port, tail = m.groups()
+        scheme, host, port, tail = m.groups()
         n = int(port) if port else (443 if scheme.lower() == "https" else 80)
         if 1 <= n <= 65535:
-            return n, scheme.lower(), tail or ""
+            return n, scheme.lower(), tail or "", host.lower() == "localhost"
 
 
 def remote(ep):
@@ -95,45 +96,94 @@ def command(binary, authority, port):
     return client.command("forward", "open", "--url-only", "--bind", "127.0.0.1", "--port", str(port), str(port))
 
 
-def browse(program, url):
+def notice(port, message):
+    """The same short desktop notice as notify_kitty. No action, sound or focus request."""
     try:
-        subprocess.run([*program, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (OSError, ValueError):
-        pass
+        proc = subprocess.Popen(["notify-send", "-a", "kirX", "-t", "1800", "-u", "low",
+                                 "-h", "boolean:suppress-sound:true", "--", f"localhost:{port}", message],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        if __name__ == "__main__":
+            threading.Thread(target=proc.wait, daemon=True).start()
+        else:
+            from kittymux_scan import track_child
+            track_child(proc)
+    except OSError:
+        pass  # Desktop notifications are optional.
 
 
-def supervise(pid, cmd):
-    """Kitty holds the other end of stdin. A pidfd covers even a SIGKILL of the viewer.
-    Rex may keep listening through a disconnect. Kitty closes its end then too."""
-    owner = os.pidfd_open(pid)
+def browser_host(port, localhost):
+    if localhost:
+        # Probe without sending anything to another service. On uncertainty keep the IPv4 literal.
+        try:
+            with socket.socket(socket.AF_INET6, socket.SOCK_STREAM) as probe:
+                probe.bind(("::1", port))
+            return "localhost"
+        except OSError:
+            pass
+    return "127.0.0.1"
+
+
+def browse(program, port, scheme, tail, localhost):
+    url = f"{scheme}://{browser_host(port, localhost)}:{port}{tail}"
+    try:
+        subprocess.run([*program, url], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=True)
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        notice(port, "Check your browser settings and try again.")
+
+
+class ForwardError(Exception):
+    pass
+
+
+def wait_listener(owner, stream, port, started, progress):
     poll = select.poll()
     poll.register(owner, select.POLLIN)
-    poll.register(0, 0)  # HUP even while waiting for the first URL from Rex
+    poll.register(0, 0)  # HUP only. Clicks stay queued until the listener is ready.
+    poll.register(stream, select.POLLIN)
+    deadline = started + 6
+    line = bytearray()
+    while len(line) < 128:
+        now = time.monotonic()
+        if now >= deadline:
+            raise ForwardError("The forward timed out, so check Rex and retry.")
+        if now >= progress[0]:
+            notice(port, "Opening the forward…")
+            progress[0] = deadline
+        events = poll.poll(max(1, int((progress[0] - now) * 1000)))
+        if not events:
+            continue
+        if any(fd != stream.fileno() for fd, _ in events):
+            raise ForwardError("Reconnect to Rex and try again.")
+        part = os.read(stream.fileno(), 128)
+        if not part:
+            return None
+        line.extend(part)
+        if b"\n" in line:
+            match = re.fullmatch(rb"http://(?:127\.0\.0\.1|localhost):([0-9]{1,5})/?", line.strip())
+            if match and 1 <= int(match[1]) <= 65535:
+                return int(match[1])
+            break
+    raise ForwardError("Check the Rex version and try again.")
+
+
+def serve(owner, cmd):
+    started = time.monotonic()
+    progress = [started + .4]  # Share one progress notice across both bind attempts.
     for requested in (cmd[-1], "0"):
-        if poll.poll(0):
-            return
         cmd[-2] = requested
         with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) as child:
             try:
-                poll.register(child.stdout, select.POLLIN)
-                try:
-                    if len(events := poll.poll(6000)) != 1 or events[0][0] != child.stdout.fileno():
-                        return
-                    line = child.stdout.readline(128).strip()
-                finally:
-                    poll.unregister(child.stdout)
-                if not line and requested != "0":
+                local = wait_listener(owner, child.stdout, cmd[-1], started, progress)
+                if not local:
                     continue
-                result = re.fullmatch(rb"http://(?:127\.0\.0\.1|localhost):([0-9]{1,5})/?", line)
-                if not result or not 1 <= int(result[1]) <= 65535:
-                    return
                 while select.select([owner, 0, child.stdout], [], [])[0] == [0]:
                     packet = os.read(0, 131072)
                     if not packet:
                         return
-                    program, scheme, tail = json.loads(packet)
-                    url = f"{scheme}://127.0.0.1:{int(result[1])}{tail}"
-                    threading.Thread(target=browse, args=(program, url), daemon=True).start()
+                    program, scheme, tail, localhost = json.loads(packet)
+                    threading.Thread(target=browse, args=(program, local, scheme, tail, localhost), daemon=True).start()
                 return
             finally:
                 if child.poll() is None:
@@ -142,6 +192,26 @@ def supervise(pid, cmd):
                         child.wait(timeout=1)
                     except subprocess.TimeoutExpired:
                         child.kill()
+    raise ForwardError("Check the Rex server and retry the forward.")
+
+
+def supervise(pid, cmd):
+    """Watch the viewer pidfd and kitty's socket even if either dies by SIGKILL."""
+    failure = "Reconnect to Rex and try again."
+    try:
+        owner = os.pidfd_open(pid)
+        serve(owner, cmd)
+    except ForwardError as err:
+        failure = str(err)
+    except (OSError, ValueError):
+        failure = "Check Rex and try starting the forward again."
+    # Each queued packet is one click. Never include its content in the notice.
+    os.set_blocking(0, False)
+    try:
+        while os.read(0, 131072):
+            notice(cmd[-1], failure)
+    except OSError:
+        pass
 
 
 if __name__ == "__main__":
@@ -185,37 +255,45 @@ def open_link(w, target, *, explicit=False):
     import kittymux_switches as switches
     from kittymux_scan import track_child
 
-    port, scheme, tail = target
+    port, scheme, tail, localhost = target
     if not switches.enabled("rex-links") and not explicit:
         return False
     boss = get_boss()
     if w.user_vars.get(VAR) == "-":
+        notice(port, "Reconnect to Rex and try again.")
         return True
     table = live(boss)
     key = ep.authority, port
     f = table.get(key)
     if not f:
         client = rex.Client.discover()
-        if not client or len(table) >= 64:
+        if not client:
+            notice(port, "Install or enable Rex to open this link.")
+            return True
+        if len(table) >= 64:
+            notice(port, "Stop a forward to make room for another.")
             return True
         cmd = command(client.binary, ep.authority, port)
-        channel, peer = socket.socketpair(type=socket.SOCK_SEQPACKET)
+        channel = None
         try:
+            channel, peer = socket.socketpair(type=socket.SOCK_SEQPACKET)
             with peer:
                 proc = subprocess.Popen(["python3", "-I", os.path.realpath(__file__), str(w.child.root_pid), *cmd],
                                         stdin=peer, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                         env=client.env(), start_new_session=True)
         except OSError:
-            channel.close()
+            if channel:
+                channel.close()
+            notice(port, "Check Rex and try starting the forward again.")
             return True
         table[key] = f = SimpleNamespace(proc=track_child(proc), window=w.id, channel=channel, scheme="http")
     if scheme:
         f.scheme = scheme
     program = command_for_open(get_options().open_url_with)
     try:
-        f.channel.send(json.dumps((program, f.scheme, tail)).encode(), socket.MSG_DONTWAIT)
+        f.channel.send(json.dumps((program, f.scheme, tail, localhost)).encode(), socket.MSG_DONTWAIT)
     except OSError:
-        pass
+        notice(port, "The forward stopped, so open the link again.")
     return True
 
 
@@ -348,4 +426,4 @@ def act(boss, action):
     elif not remote(ep):
         boss.open_url(f"http://localhost:{n}")
     else:
-        open_link(w, (n, None, ""), explicit=True)
+        open_link(w, (n, None, "", True), explicit=True)

@@ -139,6 +139,7 @@ impl Client {
     }
 
     fn recover(&mut self, mut fresh: bool) -> Result<Option<Value>> {
+        self.out.disconnected()?;
         self.data = None;
         let deadline = Instant::now() + self.welcome.as_ref().unwrap().keep;
         let retry = deadline.max(Instant::now() + TIMEOUT);
@@ -160,17 +161,13 @@ impl Client {
                             }
                             self.welcome = Some(welcome);
                             self.data = Some(ws);
-                            if self.control.is_none() {
-                                self.connect(None)?;
-                            }
+                            self.restore_control()?;
                             return Ok(None);
                         }
                     }
                 }
                 fresh = true;
-                if self.control.is_none() {
-                    self.connect(None)?;
-                }
+                self.restore_control()?;
                 self.fresh()
             })();
             match attempt {
@@ -223,7 +220,7 @@ impl Client {
     }
     fn wait_key(&mut self, notice: &str) -> Result<()> {
         self.out.clear();
-        self.out.publish()?;
+        self.out.disconnected()?;
         self.out.write(
             format!("\x1b[0m\x1b[?25h\r\n{notice} Press any key to close.\r\n").as_bytes(),
         )?;
@@ -314,7 +311,7 @@ impl Client {
         }
         if self.out.painted {
             self.out.clear();
-            let _ = self.out.publish();
+            let _ = self.out.disconnected();
             let _ = self.out.write(
                 b"\x1b[?1049l\x1b[!p\x1b[?1000;1002;1003;1004;1006;2004l\x1b[=0u\x1b[0m\x1b[?25h",
             );

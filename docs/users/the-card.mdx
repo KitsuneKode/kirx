@@ -78,6 +78,10 @@ Search also lists Rex sessions. The sidebar shows tabs you have opened here. `ki
 
 In a pane opened with `kirx rex open` on another machine, Ctrl+Shift+click a link like `http://localhost:5173`. Your browser opens the site running there. The path and query stay with the browser. HTTP and HTTPS work with `localhost`, `127.0.0.1`, `[::1]` and `0.0.0.0`. A site that checks its host or certificate may reject the local address.
 
+A link to `localhost` keeps that name in the browser when the local IPv6 port is free. If another site could answer on `[::1]`, kirX uses `127.0.0.1` instead. It checks again each time, even on a shared forward. A different hostname or port can affect cookies and sign-in redirects.
+
+Both the native and Python clients report ports. If a forward takes longer than about 400 ms, a desktop notice says it is opening. If it fails, a notice suggests what to try. These notices need `notify-send` and a desktop notification service. They show the port and leave the path and query out.
+
 When Rex reports a listening port, the pane header shows `:5173` after the folder. Search **localhost** in the palette to see the machine beside each port. Reports can take time. You can click the link immediately.
 
 Search **Port forwards** or run `kirx rex forward`. From a Rex pane, type a port number and press Enter. On an existing forward, Enter opens the local web address and Delete stops the forward. Reverse forwards and SSH agents only offer Delete.

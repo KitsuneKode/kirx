@@ -5,7 +5,7 @@ ROOT=${KMX_TREE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 for dep in rex kitty Xvfb xdotool python3; do
     command -v "$dep" >/dev/null || { echo "SKIP: $dep missing"; exit 0; }
 done
-T=$(mktemp -d /tmp/kmx-sessions.XXXXXX)
+T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-sessions.XXXXXX")
 RUN=$T/run
 CFG=$T/config
 mkdir -m700 "$RUN" "$CFG" "$T/home" "$T/cache" "$T/state" "$T/data" "$T/project"

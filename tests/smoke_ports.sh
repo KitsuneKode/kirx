@@ -2,7 +2,7 @@
 # A real click and HTTP fetch. Both network namespaces are new and have no route to the host.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-for dep in rex kitty Xvfb xdotool xprop ip unshare ss pgrep python3; do
+for dep in rex kitty Xvfb xdotool xprop ip unshare ss pgrep python3 dbus-run-session; do
     command -v "$dep" >/dev/null || { echo "SKIP: $dep missing"; exit 0; }
 done
 others() {
@@ -16,24 +16,25 @@ if [ "${1:-}" != inside ]; then
     unshare -Urn true || { echo "SKIP: needs unprivileged network namespaces"; exit 0; }
     before=$(others)
     if [ -n "${PORTS_OUT:-}" ]; then mkdir -p "$PORTS_OUT"; PORTS_OUT=$(cd "$PORTS_OUT" && pwd); fi
-    T=$(mktemp -d /tmp/kirx-web.XXXXXX)
+    T=$(mktemp -d "${TMPDIR:-/tmp}/kirx-web.XXXXXX")
     trap 'rm -rf -- "$T"' EXIT
     rc=0
     env -i PATH="$PATH" HOME="$T/home" T="$T" LANG=C.UTF-8 SHELL=/bin/sh TERM=xterm-kitty REX_AUTOSTART=0 \
-        LATE="${SMOKE_PORTS_LATE:-0}" KITTYMUX_NO_PIXELS="${KITTYMUX_NO_PIXELS:-}" THEME="${THEME:-dark}" DPI="${KMX_DPI:-96}" OUT="${PORTS_OUT:-}" CONTROL="${SMOKE_PORTS_CONTROL:-}" \
-        unshare -Urn bash "$0" inside || rc=$?
-    [ "$before" = "$(others)" ] || { echo "FAIL: another kitty changed"; exit 1; }
+        TMPDIR="$T" KIRX_REX_ATTACH="${KIRX_REX_ATTACH:-}" LATE="${SMOKE_PORTS_LATE:-0}" KITTYMUX_NO_PIXELS="${KITTYMUX_NO_PIXELS:-}" THEME="${THEME:-dark}" DPI="${KMX_DPI:-96}" OUT="${PORTS_OUT:-}" CONTROL="${SMOKE_PORTS_CONTROL:-}" \
+        unshare -Urn dbus-run-session -- bash "$0" inside || rc=$?
+    after=$(others)
+    [ "$before" = "$after" ] || { echo "FAIL: another kitty changed ($before to $after)"; exit 1; }
     exit "$rc"
 fi
 RUN=$T/run CFG=$T/config STATE=$T/state
 mkdir -m700 "$RUN" "$CFG" "$STATE" "$HOME" "$HOME/web"
-export XDG_RUNTIME_DIR=$RUN KITTYMUX_SOCKET_DIRS=$RUN KITTY_CACHE_DIRECTORY=$T/cache KITTY_CONFIG_DIRECTORY=$CFG
+export XDG_RUNTIME_DIR=$RUN KITTYMUX_SOCKET_DIRS=$RUN KITTYMUX_LEGACY_SOCKET_DIR=$RUN KITTY_CACHE_DIRECTORY=$T/cache KITTY_CONFIG_DIRECTORY=$CFG
 export KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_REX_ENDPOINT=unix://$RUN/no-server KITTYMUX_PANETITLE_DUMP=1
 export LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa LP_NUM_THREADS=2
 server=http://192.0.2.2:8010
-xp="" kp="" rp="" busy=""
+xp="" kp="" rp="" busy="" dp="" decoy=""
 cleanup() {
-    for p in "$kp" "$rp" "$xp" "$busy"; do
+    for p in "$dp" "$decoy" "$kp" "$rp" "$xp" "$busy"; do
         if [ -n "$p" ]; then kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; fi
     done
 }
@@ -123,6 +124,46 @@ if [ "$THEME" = light ]; then
 else
     printf 'background #0d1116\nforeground #dce0e5\nactive_tab_background #0a0d13\nactive_tab_foreground #dce0e5\n' >>"$CFG/kitty.conf"
 fi
+# Only synthetic failures are intercepted. Real requests and browser launches stay in the namespaces.
+mkdir "$T/bin"
+export REAL_REX REAL_NOTIFY
+REAL_REX=$(command -v rex)
+REAL_NOTIFY=$(command -v notify-send || true)
+cat >"$T/bin/rex" <<'SHIM'
+#!/bin/sh
+case " $* " in
+    *" forward open "*)
+        if [ -f "$T/fail" ]; then exit 1; fi
+        if [ -f "$T/slow" ]; then exec sleep 15; fi ;;
+esac
+exec "$REAL_REX" "$@"
+SHIM
+cat >"$T/bin/notify-send" <<'SHIM'
+#!/bin/sh
+printf '%s\n' "$*" >>"$T/notices"
+if [ -n "$OUT" ]; then exec "$REAL_NOTIFY" "$@"; fi
+SHIM
+chmod 700 "$T/bin/"*
+export PATH=$T/bin:$PATH
+if [ -n "$OUT" ]; then
+    [ -n "$REAL_NOTIFY" ] || fail "pictures need notify-send"
+    fg=$(awk '/^foreground /{print $2}' "$CFG/kitty.conf")
+    bg=$(awk '/^active_tab_background /{print $2}' "$CFG/kitty.conf")
+    cat >"$T/dunstrc" <<CONF
+[global]
+width = 380
+origin = top-left
+offset = (22, 94)
+font = Sans 11
+frame_width = 1
+corner_radius = 8
+[urgency_low]
+background = "$bg"
+foreground = "$fg"
+frame_color = "$fg"
+CONF
+    dunst -config "$T/dunstrc" >"$T/dunst.log" 2>&1 & dp=$!
+fi
 cd "$HOME/web"
 kitty -o linux_display_server=x11 --class kmx-ports sh -c 'echo http://localhost:5173/demo?sample=42; exec sleep 300' >"$T/kitty.log" 2>&1 & kp=$!
 sock=unix:$RUN/mykitty-$kp
@@ -152,13 +193,15 @@ click() {
     if [ "$1" = local ] || [ "$1" = local-rex ] || [ "$1" = off ]; then
         [ "$ok" = 0 ] && [ "$host" = localhost ] || fail "negative control"
     else
-        [ "$ok" = 1 ] && [ "$host" = 127.0.0.1 ] || fail "could not fetch through a forward"
+        [ "$ok" = 1 ] || fail "could not fetch through a forward"
+        [ "$host" = "${2:-localhost}" ] || fail "wrong browser host"
     fi
 }
 attach() {
     KITTY_LISTEN_ON="$sock" KITTY_WINDOW_ID=1 "$ROOT/bin/kirx" rex open web -S "${1:-$server}" --tab >/dev/null
     wait_for has_link
     sleep .35
+    K ls | python3 "$ROOT/tests/check_rexattach.py"
 }
 if [ "$CONTROL" = local ]; then click first; exit 0; fi
 click local
@@ -184,6 +227,27 @@ click reused
 [ "$port" = 5173 ] && [ "$ms" -lt 100 ] || fail "reuse / repeat latency"
 wait_for grep -q ':5173' "$STATE/panetitle-dump.json"
 shot pane
+# An IPv6-only Vite must never receive a probe connection or a browser request.
+python3 - "$T" <<'DECOY' &
+from pathlib import Path
+import socket, sys
+root = Path(sys.argv[1])
+with socket.socket(socket.AF_INET6) as listener:
+    listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+    listener.bind(("::1", 5173))
+    listener.listen()
+    (root / "decoy-ready").touch()
+    listener.accept()
+    (root / "wrong-host").touch()
+DECOY
+decoy=$!
+wait_for test -e "$T/decoy-ready"
+click decoy 127.0.0.1
+[ ! -e "$T/wrong-host" ] || fail "decoy got a connection"
+kill "$decoy"
+wait "$decoy" || true
+decoy=""
+click restored
 watch_forward() {
     supervisor=$(pgrep -P "$kp" -f 'kittymux_ports.py' | head -1)
     tunnel=$(pgrep -P "$supervisor" -x rex)
@@ -214,7 +278,7 @@ shot palette
 : >"$T/opened"
 key Return
 wait_for test -s "$T/opened"
-grep -q '127.0.0.1 5173 1' "$T/opened" || fail "palette port"
+grep -q 'localhost 5173 1' "$T/opened" || fail "palette port"
 sleep .25
 page forwards
 shot forwards
@@ -225,6 +289,32 @@ sleep .2
 key Delete
 clean Delete
 
+# Real clicks must produce exactly one failure notice each, even across the second bind attempt.
+for cause in fail slow; do
+    : >"$T/notices"
+    : >"$T/opened"
+    touch "$T/$cause"
+    xdotool mousemove 95 "$((DPI * 29 / 96))" keydown ctrl keydown shift
+    sleep .1
+    xdotool click 1 keyup shift keyup ctrl
+    if [ "$cause" = slow ]; then
+        wait_for grep -q 'Opening the forward' "$T/notices"
+        if [ -n "$OUT" ]; then sleep .25; import -window root "$OUT/$THEME-$DPI-opening.png"; fi
+        for _ in {1..80}; do grep -q 'timed out' "$T/notices" && break; sleep .1; done
+        [ "$(grep -c 'Opening the forward' "$T/notices")" = 1 ] || fail "missing progress"
+    else
+        wait_for grep -q 'Check the Rex server' "$T/notices"
+    fi
+    sleep .3
+    [ "$(grep -Ec 'timed out|Check the Rex server' "$T/notices")" = 1 ] || fail "failure notice count"
+    ! grep -q 'demo\|sample' "$T/notices" || fail "private link in notice"
+    [ ! -s "$T/opened" ] || fail "failed forward opened browser"
+    [ "$(xdotool getwindowfocus)" = "$wid" ] || fail "notice moved focus"
+    if [ -n "$OUT" ]; then import -window root "$OUT/$THEME-$DPI-notice-$cause.png"; fi
+    if [ -n "$OUT" ]; then dunstctl close-all; fi
+    rm "$T/$cause"
+    echo "notice: $cause"
+done
 page forwards
 shot empty
 xdotool type --delay 30 5173
@@ -232,7 +322,7 @@ shot typed
 : >"$T/opened"
 key Return
 wait_for test -s "$T/opened"
-grep -q '127.0.0.1 5173 1' "$T/opened" || fail "type a port"
+grep -q 'localhost 5173 1' "$T/opened" || fail "type a port"
 watch_forward
 pane_pid() { K ls | python3 -c 'import json,sys;print(next(w["pid"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if w["title"]=="Rex"))'; }
 kill -9 "$(pane_pid)"

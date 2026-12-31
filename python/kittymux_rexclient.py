@@ -1158,6 +1158,18 @@ def live_block_ids(server: str | None = None) -> set[str] | None:
     return ids
 
 
+def viewer_executable(proc, argv0):
+    """An upgrade unlinks the old image. Trust the kernel path only for our two launchers."""
+    native = Path(__file__).resolve().parents[1] / "native/rex-attach/target/release/kirx-rex-attach"
+    python = shutil.which("python3")
+    if argv0 != str(native) and (not python or os.path.realpath(argv0) != os.path.realpath(python)):
+        return False
+    actual = os.readlink(proc / "exe")
+    if actual.endswith(" (deleted)"):
+        return actual == os.path.realpath(argv0) + " (deleted)"
+    return os.path.samefile(proc / "exe", argv0)
+
+
 def attach_child(w):
     """Match the attach launch, its executable and the whole foreground process group."""
     uv = w.get("user_vars") or {}
@@ -1176,7 +1188,7 @@ def attach_child(w):
         proc = Path("/proc", str(pid))
         if (proc / "cmdline").read_bytes().split(b"\0")[:-1] != [os.fsencode(t) for t in cmd]:
             return False
-        if not os.path.samefile(proc / "exe", cmd[0]):
+        if not viewer_executable(proc, cmd[0]):
             return False
     except (OSError, KeyError):
         return False

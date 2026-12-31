@@ -107,7 +107,7 @@ class Pane(ExitStack):
                                             "payload": result or {}}).encode(), 1) + extra)
         return req["payload"]
 
-    def control(self, reconnect=False, owner="me"):
+    def control(self, reconnect=False, owner="me", ports=()):
         self.ctrl = self.accept("control", "rex.control.v1")
         hello = message(self.ctrl)
         assert hello["type"] == "hello" and hello["api_revision"] == hello["api_min_revision"] == 30
@@ -120,6 +120,12 @@ class Pane(ExitStack):
         self.reply("session.attach", {"view": {"windows": [{"window_id": "w", "layers": [{"blocks": [block]}]}]}})
         self.own("request", owner)
         assert self.reply(CREATOR + ".resize")["args"] == {"columns": 80, "rows": 24}
+        if ports is None:
+            req = message(self.ctrl)
+            assert req["method"] == CREATOR + ".ports", req
+            self.ctrl.sendall(frame(json.dumps({"type": "response", "id": req["id"], "error": "unknown"}).encode(), 1))
+        else:
+            self.reply(CREATOR + ".ports", {"ports": list(ports)})
         self.reply(CREATOR + ".program_status")
 
     def own(self, mode, owner="me"):
@@ -132,7 +138,8 @@ class Pane(ExitStack):
         self.data = self.accept("data", "rex.data.terminal.v1")
         assert message(self.data) == b"\1" + bytes(16)
         self.data.sendall(frame(WELCOME) + frame(stream))
-        return self.until(PAINT).split(PAINT, 1)[1]
+        self.before_paint, after = self.until(PAINT).split(PAINT, 1)
+        return after
 
     def open(self, *args, **kwargs):
         self.launch(*args)

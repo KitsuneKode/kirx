@@ -10,6 +10,13 @@ import unittest
 
 from bench_rexattach import CREATOR, Pane, START, WELCOME, event, frame, message
 
+PORTS = b"\x1b]1337;SetUserVar=kittymux_rex_ports="
+
+
+def marker(value):
+    return PORTS + base64.b64encode(value) + b"\x07"
+
+
 WRITE = CREATOR + ".write"
 END = b"\x1b[?1049l\x1b[!p\x1b[?1000;1002;1003;1004;1006;2004l\x1b[=0u\x1b[0m\x1b[?25h"
 
@@ -60,11 +67,16 @@ class Attach(unittest.TestCase):
         sock = p.accept("data", "rex.data.terminal.v1")
         self.assertEqual(message(sock), b"\2" + bytes(16) + struct.pack("<Q", len(START) + 8))
         sock.sendall(frame(WELCOME) + frame(b'1;27;{"type":"resize"}\x1b\\live'))
-        self.assertEqual(p.until(b"live"), b"live")
+        p.reply(CREATOR + ".ports", {"ports": [{"port": 80}]})
+        restored = p.until(b"live")
+        self.assertIn(marker(b"-"), restored)
+        self.assertIn(marker(b"80"), restored)
+        self.assertTrue(restored.endswith(b"live"))
         sock.close()
         retry = p.accept("data", "rex.data.terminal.v1")
         self.assertEqual(message(retry)[0], 2)
         retry.sendall(frame(b"\x82\x01"))
+        p.reply(CREATOR + ".ports")
         p.fresh()
 
     def test_lost_control_no_write_replay(self):
@@ -173,6 +185,44 @@ class Attach(unittest.TestCase):
         p.until(b"Rex terminal exited (exit 7). Press any key to close.")
         os.write(p.fd, b" ")
         self.finish(p)
+
+    def test_ports(self):
+        with Pane() as p:
+            p.open(ports=[{"port": n} for n in (5173, 80, 0, True, 65536, 80)] + [{"port": 53, "protocol": "udp"}])
+            self.assertIn(marker(b"80,5173"), p.before_paint)
+            block = dict(creator_name=CREATOR, block_id="block:term", name="ports_changed",
+                         payload={"ports": [{"port": 8080, "protocol": "tcp"}]})
+            p.data.sendall(frame(b"ok\x1b]0;"))
+            p.until(b"ok\x1b]0;")
+            p.ctrl.sendall(event("block_event", dict(block, block_id="other")) +
+                           event("block_event", block) + frame(b"sync", 9))
+            self.assertEqual(message(p.ctrl), b"sync")
+            p.data.sendall(frame(b"title\x07"))
+            output = p.until(marker(b"8080"))
+            self.assertTrue(output.startswith(b"title\x07"))
+            self.assertEqual(output.count(PORTS), 1)
+            p.ctrl.sendall(event("block_event", dict(block, name="program_status_removed", payload={"ids": []})) +
+                           event("block_event", dict(block, payload={"ports": []})))
+            self.assertEqual(p.until(marker(b"")).count(PORTS), 1)
+            os.write(p.fd, b"\x1c\x1c")
+            self.assertIn(marker(b"-"), p.until(END))
+            self.assertEqual(p.child.wait(5), 0)
+
+    def test_ports_declined_and_reconnect(self):
+        with Pane() as p:
+            p.open(ports=None)
+            self.assertIn(marker(b""), p.before_paint)
+            p.ctrl.close()
+            sock = p.accept("data", "rex.data.terminal.v1")
+            self.assertEqual(message(sock)[0], 2)
+            self.assertIn(marker(b"-"), p.until(marker(b"-")))
+            sock.sendall(frame(WELCOME))
+            p.control(reconnect=True, ports=[{"port": 5173}])
+            p.until(marker(b"5173"))
+            sock.sendall(frame(struct.pack(">H", 4000), 8))
+            self.assertIn(marker(b"-"), p.until(b"Press any key to close."))
+            os.write(p.fd, b" ")
+            self.finish(p)
 
     def test_slow_terminal(self):
         self.pane().transfer(stall=True)

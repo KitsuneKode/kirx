@@ -68,6 +68,7 @@ impl Client {
         self.size = (0, 0);
         self.resize()?;
         self.out.clear();
+        self.read_ports()?;
         match self.terminal("com.superlogical.terminal.program_status", json!({})) {
             Ok(res) => {
                 for r in rows(&res["records"]) {
@@ -78,6 +79,24 @@ impl Client {
             Err(e) => return Err(e),
         }
         self.out.publish()
+    }
+
+    fn read_ports(&mut self) -> Result<()> {
+        match self.terminal("com.superlogical.terminal.ports", json!({})) {
+            Ok(res) => self.out.ports(rows(&res["ports"])),
+            Err(Error::Declined(_)) => self.out.ports(&[]),
+            Err(e) => return Err(e),
+        }
+        Ok(())
+    }
+
+    pub fn restore_control(&mut self) -> Result<()> {
+        if self.control.is_none() {
+            self.connect(None)
+        } else {
+            self.read_ports()?;
+            self.out.publish()
+        }
     }
 
     fn resolve(&mut self, query: &str) -> Result<(Value, Value)> {
@@ -211,6 +230,7 @@ impl Client {
         } else if inner["type"] == "block_event" && block["creator_name"] == TERM {
             let p = &block["payload"];
             match block["name"].as_str() {
+                Some("ports_changed") if p.is_object() => self.out.ports(rows(&p["ports"])),
                 Some("program_status_changed") => self.out.record(&p["record"]),
                 Some("program_status_removed") => self.out.remove(rows(&p["ids"])),
                 _ => return Ok(()),

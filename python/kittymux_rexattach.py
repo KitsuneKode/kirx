@@ -836,6 +836,7 @@ class Attachment:
         self.drop_data(graceful=True)
         self.drop_control(graceful=True)
         if self.painted:
+            self.ports = None
             self.status = psp.Records()
             self.publish_status()
             self.write(b"\x1b[?1049l\x1b[!p\x1b[?1000;1002;1003;1004;1006;2004l\x1b[=0u\x1b[0m\x1b[?25h")
