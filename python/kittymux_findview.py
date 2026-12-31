@@ -13,6 +13,7 @@ from kitty.rgb import color_as_int
 from kitty.tab_bar import as_rgb
 
 import kittymux_agents as agents
+import kittymux_logos as logos
 import kittymux_switches as switches
 import kittymux_barsize
 import kittymux_find as F
@@ -68,7 +69,7 @@ def app_mark(win):
         from kitty.child import cmdline_of_pid
         argv = cmdline_of_pid(os.tcgetpgrp(win.child.child_fd))
         name = agents.agent_in(argv, win.user_vars)
-        return agents.brand_of(name) if name else agents.TOOL_MARKS.get(agents.tool_in([argv]), "")
+        return logos.key_for_agent(name) if name else logos.key_for_tool(agents.tool_in([argv]))
     except (OSError, TypeError, ValueError, ImportError):
         return ""
 
@@ -88,6 +89,9 @@ class Find:
         self.boss, self.origin, self.overlay = boss, origin.id, overlay.id
         self.scope, self.query, self.index = 0, "", 0
         self.pages, self.hits, self.marked = {}, [], set()
+        self.frame = self.pressed = None
+        self.bounds, self.targets = (0, 0, 0, 0), []
+        self.row_indices = []
         self.partial = self.more = False
         self.jump = self.timer = None
         self.pending = []
@@ -128,6 +132,49 @@ class Find:
         kittymux_barsize._hook(overlay, "apply_options", on_config)
         overlay.add_kitten_result_processor(self.event)
         overlay.actions_on_removal.append(self.finish)
+        overlay.actions_on_focus_change.append(self.focus)
+        self.focus(overlay, overlay.is_focused)
+
+    def focus(self, overlay, focused):
+        # As in kitty's visual select, take the whole click including release.
+        # A peer may be running a mouse-aware editor. Do not send it either half.
+        from kitty.fast_data_types import redirect_mouse_handling
+        if (focused and _rt.active in (None, self) and not self.boss.current_visual_select
+                and self.boss.mouse_handler in (None, self.boss.visual_window_select_mouse_handler)):
+            self.previous_handler = self.boss.mouse_handler
+            self.boss.mouse_handler = self.mouse
+            redirect_mouse_handling(True)
+        elif not focused and self.boss.mouse_handler == self.mouse:
+            redirect_mouse_handling(False)
+            self.boss.mouse_handler = self.previous_handler
+            self.pressed = None
+
+    def mouse(self, event):
+        from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, GLFW_RELEASE
+        if event.button != GLFW_MOUSE_BUTTON_LEFT or _rt.active is not self:
+            return
+        try:
+            overlay = self.boss.window_id_map[self.overlay]
+            g = overlay.geometry
+            top = g.bottom - overlay.screen.lines * cell_size_for_window(overlay.os_window_id)[1]
+            hit = F.click(self.bounds, self.targets, event.x - g.left, event.y - top)
+            if event.window_id != self.overlay:
+                hit = ("close", 0)
+            if event.action == GLFW_PRESS:
+                self.pressed = hit
+            elif event.action == GLFW_RELEASE:
+                pressed, self.pressed = self.pressed, None
+                if hit and hit == pressed:
+                    op, index = hit
+                    if op == "scope":
+                        overlay.write_to_child("\x1bP@kitty-cmd" + json.dumps({"scope": index}) + "\x1b\\")
+                    elif op == "result":
+                        self.jump = self.hits[index]
+                        self.boss.mark_window_for_close(overlay)
+                    else:
+                        self.cancel()
+        except Exception:
+            self.cancel()
 
     def cancel(self, *args):
         self.jump = None
@@ -139,6 +186,7 @@ class Find:
         if _rt.active is not self:
             return
         _rt.active = None
+        self.focus(None, False)
         self.release()
         self.resources = None
         if self.jump:
@@ -151,6 +199,7 @@ class Find:
         self.query = ""
 
     def release(self):
+        self.frame = None
         self.restore()
         for wid in self.pages:
             win = self.boss.window_id_map.get(wid)
@@ -160,7 +209,7 @@ class Find:
         self.hits.clear()
         self.rows, self.chars = F.MAX_ROWS, F.MAX_CHARS
 
-    def restore(self):
+    def restore(self, *, keep_origin=False):
         self.pending.clear()
         for wid in self.marked:
             win = self.boss.window_id_map.get(wid)
@@ -169,6 +218,8 @@ class Find:
                 win.refresh()
         self.marked.clear()
         for wid in self.moved:
+            if keep_origin and wid == self.origin:
+                continue
             if win := self.boss.window_id_map.get(wid):
                 scroll(win, self.pages[wid].scroll)
         self.moved.clear()
@@ -195,10 +246,13 @@ class Find:
         return pages
 
     def update(self, origin):
-        self.restore()
+        # The preview sets the viewport itself. Avoid scrolling home and
+        # invalidating it twice for every keystroke in a long history.
+        self.restore(keep_origin=self.scope != 2)
         pages = self.capture(origin)
         self.hits, self.more = F.search(pages, self.query)
         self.index = 0
+        self.row_indices = []
         # Installing a native marker walks the entire history synchronously.
         # Coalesce typing and give kitty the event loop back between peers.
         if self.scope == 1 and self.hits:
@@ -241,7 +295,9 @@ class Find:
             self.jump = self.hits[self.index]
             self.boss.mark_window_for_close(overlay)
             return
-        if key in ("tab", "shift+tab"):
+        if key == "scope" and text in (0, 1, 2):
+            self.scope = text
+        elif key in ("tab", "shift+tab"):
             self.scope = (self.scope + (1 if key == "tab" else -1)) % 3
         elif key == "type":
             self.query = (self.query + clean_line(text))[:F.MAX_QUERY]
@@ -281,16 +337,26 @@ class Find:
         text = self.query or "Find"
         while text and wcswidth(text) > room:
             text = text[1:]
-        return ui.spread([S(" ⌕ ", p.text, bg), S(text, p.text if self.query else ui.ink(p.muted, bg), bg),
+        line = ui.spread([S(" ⌕ ", p.text, bg), S(text, p.text if self.query else ui.ink(p.muted, bg), bg),
                           S(" ", bg, p.text)], right, width, bg)
+        # Locate the actual spans after the narrow field has dropped labels.
+        buttons = []
+        offset = 0
+        for span in line:
+            end = offset + wcswidth(span.text)
+            for i, button in enumerate(modes):
+                if span is button:
+                    buttons.append((offset, end, i if len(right) == 4 else (self.scope + 1) % 3))
+            offset = end
+        return line, buttons
 
     def highlight(self, text, at, length, selected):
         p = self.ui.p
         bg = self.strong if selected else self.quiet
-        fg = T.ensure_contrast(p.bg if selected else p.text, bg, 4.5)
+        fg = F.match_ink(p, bg) if selected else T.ensure_contrast(p.text, bg, 4.5)
         return S(text[at:at+length], fg, bg, selected)
 
-    def preview(self, screen):
+    def preview(self, screen, cw, ch):
         page = self.pages[self.origin]
         top = max(page.top, -page.scroll)
         chosen = self.hits[self.index] if self.hits else None
@@ -308,6 +374,7 @@ class Find:
             scroll(self.boss.window_id_map[self.origin], -top)
         src = self.boss.window_id_map[self.origin].screen
         shift = 0 if page.alt else page.history - src.historybuf.count
+        bottom = False
         for y in range(min(screen.lines, page.height - top)):
             row = top + y
             text = page.line(row)
@@ -329,11 +396,16 @@ class Find:
                     c = screen.cursor.copy()
                     c.fg, c.bg, c.bold = as_rgb(style.fg), as_rgb(style.bg), style.bold
                     dest.apply_cursor(c, x, max(1, wcswidth(text[:end]) - x))
-        return bool(chosen and chosen[0] is page and chosen[0].row(chosen[1]) < top + 3)
+                    if y < 3 and (hit, pos) == chosen:
+                        # Leave the field still if the top hit is to its left.
+                        cover = (self.px.FIELD + 2*self.px.SHADOW) * self.px.card.scale_for(ch) if self.px else FIELD*cw
+                        bottom |= (screen.columns - wcswidth(text[:end])) * cw < cover
+        return bottom
 
     def results(self, width, room):
         start = max(0, self.index - max(0, room // 2 - 1))
         tab, rows = None, []
+        self.row_indices = []
         for i in range(start, len(self.hits)):
             page, pos = self.hits[i]
             win = self.boss.window_id_map.get(page.wid)
@@ -344,27 +416,38 @@ class Find:
                 label = clean(win.tabref().name or win.title) or "Terminal"
                 if not hasattr(page, "mark"):
                     page.mark = app_mark(win)
+                self.row_indices.append(None)
                 rows.append((label, page.mark, "", "", "", False))
             before, after = page.snippet(pos, width)
             n = len(self.query)
+            self.row_indices.append(i)
             rows.append(("", "", before, after[:n], after[n:], i == self.index))
             if len(rows) >= room:
                 break
         return rows[:room]
 
-    def cells(self, screen, bottom):
+    def cells(self, screen, bottom, cw, ch):
+        self.frame, self.targets = None, []
         ui, p = self.ui, self.ui.p
+        width = min(screen.columns, FIELD)
+        col, row = screen.columns - width, screen.lines - 1 if bottom else 0
+        self.bounds = (col*cw, row*ch, screen.columns*cw, (row+1)*ch)
+        field, buttons = self.field(width)
+        put(screen, col, row, field)
+        for left, right, i in buttons:
+            self.targets.append(((col+left)*cw, row*ch, (col+right)*cw, (row+1)*ch, "scope", i))
         if self.scope == 2:
             width = min(screen.columns, LIST)
             x = (screen.columns - width) // 2
             for y, (heading, _, before, match, after, selected) in enumerate(self.results(width, max(0, screen.lines-2)), 2):
+                self.bounds = (min(col, x)*cw, 0, screen.columns*cw, (y+1)*ch)
+                if not heading:
+                    self.targets.append((x*cw, y*ch, (x+width)*cw, (y+1)*ch, "result", self.row_indices[y-2]))
                 bg = p.surface_hi if selected else p.bg
                 spans = [S("  " + heading, p.muted, bg, True)] if heading else [
                     S("› " if selected else "  ", p.text, bg), S(before, p.text, bg),
                     self.highlight(match, 0, len(match), selected), S(after, p.text, bg)]
                 put(screen, x, y, ui.fit_line(spans, width, bg))
-        width = min(screen.columns, FIELD)
-        put(screen, screen.columns - width, screen.lines - 1 if bottom else 0, self.field(width))
 
     def pixels(self, overlay, bottom):
         px, s = self.px, overlay.screen
@@ -375,11 +458,19 @@ class Find:
             return False
         room = min(px.MAX_ROWS, int((height/scale - px.HEIGHT - px.PAD - 2*px.SHADOW) / px.ROW))
         rows = self.results(min(s.columns, LIST), room) if self.scope == 2 else []
+        signature = (width, height, scale, bottom, self.scope, rows, tuple(self.row_indices))
+        edit_only = self.frame == signature
         pic = px.render(self.ui.p, width, height, scale, self.query, self.scope, self.count(), rows,
-                        self.strong, self.quiet, self.resources, self.mono)
+                        self.strong, self.quiet, self.resources, self.mono, edit_only)
+        x, y = width - pic.width, height - pic.height if bottom else 0
+        if not edit_only:
+            self.bounds = (x, y, x + pic.width, y + pic.height)
+            self.targets = [(x+l, y+t, x+r, y+b, op, self.row_indices[i] if op == "result" else i)
+                            for l, t, r, b, op, i in pic.hits]
+        self.frame = signature
         # Send only a picture to our own raw-mode reader. It returns a
         # transient graphics placement above the cells, without a disk cache.
-        frame = dict(x=width-pic.width, y=height-pic.height if bottom else 0,
+        frame = dict(x=x+pic.offset[0], y=y+pic.offset[1], edit=edit_only,
                      png=base64.b64encode(pic.png).decode("ascii"))
         overlay.write_to_child("\x1bP@kitty-cmd" + json.dumps(frame) + "\x1b\\")
         return True
@@ -387,8 +478,15 @@ class Find:
     def draw(self, overlay):
         s = overlay.screen
         s.cursor.reset_display_attrs()
-        s.erase_in_display(2)
-        bottom = self.scope != 2 and self.preview(s)
+        # ED2 deletes graphics too. Clear only text between field updates.
+        if self.frame is None:
+            s.erase_in_display(2)
+        elif self.scope != 2 or self.frame[4] != 2:
+            for y in range(s.lines):
+                s.cursor.y = y
+                s.erase_in_line(2, False)
+        cell = cell_size_for_window(overlay.os_window_id)
+        bottom = self.scope != 2 and self.preview(s, *cell)
         self.drawn = False
         if self.px:
             try:
@@ -396,14 +494,17 @@ class Find:
             except Exception:
                 self.px = None
         if not self.drawn:
-            self.cells(s, bottom)
+            if self.frame is not None:
+                s.erase_in_display(2)
+                if self.scope != 2:
+                    self.preview(s, *cell)
+            self.cells(s, bottom, *cell)
             overlay.write_to_child('\x1bP@kitty-cmd{"cells":true}\x1b\\')
         src = self.boss.window_id_map[self.origin].screen
         s.cursor_visible = not self.query and self.scope != 2 and src.cursor_visible and not src.scrolled_by
         if s.cursor_visible:
             s.cursor.x, s.cursor.y = src.cursor.x, src.cursor.y
             s.cursor.shape, s.cursor.blink = src.cursor.shape, False
-        overlay.refresh()
 
 
 def put(screen, x, y, spans):

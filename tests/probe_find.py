@@ -8,7 +8,13 @@ def main(args):
 
 @result_handler(no_ui=True)
 def handle_result(args, answer, target_window_id, boss):
-    if args[1] == "view":
+    if args[1] == "geometry":
+        from kitty.fast_data_types import cell_size_for_window
+        win = boss.window_id_map[1]
+        cw, ch = cell_size_for_window(win.os_window_id)
+        g = win.geometry
+        return f"{g.left} {g.bottom-win.screen.lines*ch} {g.right} {cw} {ch}"
+    if args[1] in ("view", "card"):
         import sys
         view = getattr(sys.modules.get("kittymux_findview"), "_rt", None)
         active = view.active if view else None
@@ -22,6 +28,14 @@ def handle_result(args, answer, target_window_id, boss):
         g = overlay.geometry
         cw, ch = cell_size_for_window(overlay.os_window_id)
         top = g.bottom - overlay.screen.lines * ch
+        if args[1] == "card":
+            import kittymux_cards
+            header = getattr(overlay, "_kirx_header", None)
+            l, t, r, b = active.bounds
+            if (kittymux_cards.ready() and header and header[3] <= top
+                    and 0 <= l < r <= cw * overlay.screen.columns and 0 <= t < b <= ch * overlay.screen.lines):
+                return "inside"
+            return "outside"
         if active.drawn:
             px = active.px
             scale = px.card.scale_for(ch)

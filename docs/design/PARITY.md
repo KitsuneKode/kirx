@@ -24,7 +24,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Sidebar rows | A full pill, under session headings | A soft fill with radius 10, under project labels |
 | Sidebar with one tab | Can stay open | Hidden |
 | Palette | 330 px wide, rows of 28, a footer with key hints, centred on the window | 330 px wide, rows of 28, radius 16, scaled by `ui_scale`, plain line action icons with live keymap shortcuts, hairline footer, centred on the OS window in single-pane tabs and clamped to the largest pane in splits (stock kitty overlays cannot leave their host pane); other card pages keep 520 px |
-| Find | Small field over the pane, count, Pane / Tab / All and highlights | Ctrl+Shift+/ opens a rounded pixel field or a text row over a styled snapshot. Tab uses the first marker colour, All groups matching lines by tab. |
+| Find | Small field over the pane, count, Pane / Tab / All and highlights | Ctrl+Shift+/ opens a rounded pixel field or a text row over a styled snapshot. Click Pane, Tab or All to switch. Tab uses the first marker colour. All groups clickable lines under tab names with coloured app tiles. The current match uses high-contrast ink. |
 | Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette |
 | Floating pane | The same header as a docked pane; minimises to a chip | A separate window, no chip |
 | Motion | Borders and focus fade; a new card fades in | None |

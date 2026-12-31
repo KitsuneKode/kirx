@@ -92,3 +92,20 @@ def search(pages, query):
             hits.append((i, pos))
             waiting.append((i, matches))
     return [(pages[i], pos) for i, pos in sorted(hits[:MAX_HITS])], len(hits) > MAX_HITS
+
+
+def match_ink(p, background):
+    """Start from the more legible end of the theme on a solid highlight."""
+    import kittymux_theme as theme
+    ink = max((p.text, p.bg), key=lambda c: theme.contrast(c, background))
+    return theme.ensure_contrast(ink, background, 4.5)
+
+
+def click(bounds, hits, x, y):
+    left, top, right, bottom = bounds
+    if not (left <= x < right and top <= y < bottom):
+        return "close", 0
+    for x0, y0, x1, y1, action, index in hits:
+        if x0 <= x < x1 and y0 <= y < y1:
+            return action, index
+    return None

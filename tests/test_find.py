@@ -92,3 +92,67 @@ class Find(unittest.TestCase):
                     self.assertLessEqual(picture.width, width)
                     self.assertLessEqual(picture.height, 360)
                     self.assertTrue(picture.png.startswith(b"\x89PNG"))
+
+    def test_palette_has_one_find_action_with_live_shortcut(self):
+        import kittymux_palette as P
+        keys = P.action_keys(fallback_tpl=os.path.join(os.path.dirname(__file__), "..", "kittymux-keys.conf.tpl"))
+        rows = [it for it in P.actions() if it["action"]["id"] == "find"]
+        self.assertEqual([it["icon"] for it in rows], ["search"])
+        self.assertEqual(keys["find"], "ctrl+shift+slash")
+
+    def test_clicks_use_the_painted_rectangles(self):
+        bounds = (100, 20, 400, 200)
+        hits = [(250, 24, 300, 52, "scope", 1), (105, 78, 395, 106, "result", 7)]
+        self.assertEqual(F.click(bounds, hits, 251, 25), ("scope", 1))
+        self.assertEqual(F.click(bounds, hits, 277, 105), ("result", 7))
+        self.assertIsNone(F.click(bounds, hits, 277, 106))
+        self.assertEqual(F.click(bounds, hits, 400, 55), ("close", 0))
+
+    def test_strong_hit_uses_high_contrast_ink(self):
+        import kittymux_theme as T
+        for bg, fg, strong in ((0x0d1116, 0xdce0e5, 0xffd300), (0xffffff, 0x1f2328, 0xbe9900)):
+            p = T.from_colors(dict(background=bg, foreground=fg))
+            ink = F.match_ink(p, strong)
+            self.assertGreaterEqual(T.contrast(ink, strong), 4.5)
+            self.assertEqual(ink, min((bg, fg), key=T.luminance))
+
+    def test_edit_strip_matches_a_fresh_frame_and_omits_the_switch(self):
+        try:
+            from PIL import Image
+            import kittymux_findpx as px
+        except (ImportError, ValueError) as e:
+            self.skipTest(str(e))
+        import io
+        import kittymux_theme as theme
+        for scale in (1, 1.25):
+            for bg, fg in ((0x0d1116, 0xdce0e5), (0xffffff, 0x1f2328)):
+                pal = theme.from_colors({"background": bg, "foreground": fg})
+                def render(query, count, edit=False):
+                    pic = px.render(pal, 640, 480, scale, query, 1, count, [], pal.accent, pal.track, edit_only=edit)
+                    return pic, Image.open(io.BytesIO(pic.png)).convert("RGBA")
+                original, image = render("long old text", "No match")
+                strip, replacement = render("stats", "2 of 5", True)
+                _, fresh = render("stats", "2 of 5")
+                image.paste(replacement, strip.offset)
+                self.assertEqual(image.tobytes(), fresh.tobytes())
+                self.assertLess(len(strip.png), len(original.png))
+                self.assertEqual([t[-1] for t in original.hits], [0, 1, 2])
+
+    def test_all_tiles_and_match_text_are_visible(self):
+        try:
+            from PIL import Image
+            import kittymux_findpx as px
+        except (ImportError, ValueError) as e:
+            self.skipTest(str(e))
+        import io
+        import kittymux_theme as theme
+        for bg, fg, strong in ((0x0d1116, 0xdce0e5, 0xffd300), (0xffffff, 0x1f2328, 0xbe9900)):
+            p = theme.from_colors({"background": bg, "foreground": fg})
+            rows = [("Results", "claude", "", "", "", False), ("", "", "", "MMMM", "", True)]
+            pic = px.render(p, 600, 400, 1, "M", 2, "1 of 1", rows, strong, p.track)
+            img = Image.open(io.BytesIO(pic.png)).convert("RGB")
+            self.assertTrue(any(r > 180 and r > g + 60 and g > b + 20
+                                for _, (r, g, b) in img.crop((18, 46, 38, 66)).getcolors(400)))
+            ink = F.match_ink(p, strong)
+            self.assertIn(tuple(ink.to_bytes(3, "big")), [c for _, c in img.crop((18, 74, 50, 94)).getcolors(640)])
+            self.assertGreaterEqual(theme.contrast(ink, strong), 4.5)

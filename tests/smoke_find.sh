@@ -30,6 +30,9 @@ OTHERS_BEFORE=$(others)
 finish() { local status=$?; if [ "$(others)" != "$OTHERS_BEFORE" ]; then echo "FAIL: another kitty changed"; status=1; fi; cleanup; exit "$status"; }
 trap finish EXIT
 export REX_AUTOSTART=0 KITTYMUX_REX_ENDPOINT=unix://$RUN/unused
+if [ "${FIND_CARDS:-0}" = 1 ]; then
+    touch "$STATE/cards-on"
+fi
 cat >> "$CFG/kitty.conf" <<'C'
 scrollback_lines 12000
 remember_window_size no
@@ -72,8 +75,13 @@ else:
     print("    The \033[34mmedian\033[m test covers odd lists.")
     print("    Add an even-length case too.\n")
     print("    \033]8;;https://example.org\033\\Review notes\033]8;;\033\\   界  cafe\u0301\n")
-sys.stdout.flush()
-time.sleep(600)
+# Report only whether the program received a click, never the input itself.
+import os, tty
+tty.setraw(0)
+print("\033[?1000h\033[?1006h", end="", flush=True)
+while data := os.read(0, 1024):
+    if b"\033[<" in data:
+        Path("mouse-leaked").touch()
 PY
 cat > "$T/session" <<C
 new_tab Reports
@@ -91,8 +99,10 @@ for _ in $(seq 100); do [ -S "$RUN/mykitty-$KPID" ] && break; sleep 0.1; done
 SOCK=unix:$RUN/mykitty-$KPID
 [ -S "$RUN/mykitty-$KPID" ] || fail "no private socket"
 rc() { kitty @ --to "$SOCK" "$@"; }
+click() { X mousemove --window "$W" "$1" "$2" click 1; }
 X() { DISPLAY=$DISP xdotool "$@"; }
 K() { X key --clearmodifiers "$@"; }
+for _ in $(seq 100); do [ "$(rc kitten "$HOME_DIR/tests/settled.py" 2>/dev/null)" = yes ] && break; sleep 0.2; done
 W=$(X search --onlyvisible --class kmx-find | head -1)
 X windowsize "$W" "$wide" "$height"; X windowfocus "$W"; sleep 1
 touch "$T/root/ready"
@@ -119,6 +129,9 @@ scene() {
     local actual
     actual=$(state view | cut -d' ' -f1)
     if [ -n "${CI:-}${FIND_OUT:-}" ] && [ "$actual" != "$mode" ]; then fail "expected $mode but got $actual"; fi
+    if [ "${FIND_CARDS:-0}" = 1 ]; then
+        [ "$(state card)" = inside ] || fail "field outside card"
+    fi
     shot "$size-open"
     python3 - "$T/$size" "$(state view)" <<'PY' || fail "empty field changed the terminal"
 import sys
@@ -187,9 +200,41 @@ rc action --match id:2 remove_marker
 K ctrl+shift+slash; seen "0 empty"; X type --delay 20 completed; seen "200+"
 K ctrl+u; seen "0 empty"; K Escape; closed
 echo "  ok   existing marker, hit cap and clear"
+# Click the visible labels and the second tab's row. Check the actual
+# program can see pointer events before and after the overlay owns them.
+read -r left top right cw ch < <(state geometry)
+click "$((left+12))" "$((top+ch*5))"
+[ -e "$T/root/mouse-leaked" ] || fail "control: terminal did not receive mouse input"
+mv "$T/root/mouse-leaked" "$T/control"
+K ctrl+shift+slash; seen "0 empty"
+X type --delay 25 archive; seen "1 of 1"
+if [ "$mode" = drawn ]; then
+    step=$((46*dpi/96))
+    cy=$((top+step/2)); last=$((right-step*3/4))
+    result=$((top+step*140/46))
+else
+    step=$((5*cw)); cy=$((top+ch/2)); last=$((right-2*cw))
+    result=$((top+ch*5+ch/2))
+fi
+click "$((last-step))" "$cy"; seen "1 1 of 1"
+click "$((last-step*2))" "$cy"; seen "0 1 of 1"
+click "$last" "$cy"; seen "2 1 of 2"
+click "$((right-10*cw))" "$result"
+for _ in $(seq 30); do [[ $(state 3) =~ ^[1-9][0-9]*\ 0\ 1$ ]] && break; sleep .1; done
+[[ $(state 3) =~ ^[1-9][0-9]*\ 0\ 1$ ]] || fail "result click did not jump"
+rc scroll-window --match id:3 end
+rc focus-window --match id:1
+K ctrl+shift+slash; seen "0 empty"
+click "$((left+12))" "$((top+ch*5))"; closed
+K ctrl+shift+slash; seen "0 empty"
+click "$((wide-80))" "$((height/2))"; closed
+[ ! -e "$T/root/mouse-leaked" ] || fail "click leaked through Find"
+click "$((left+12))" "$((top+ch*5))"
+[ -e "$T/root/mouse-leaked" ] || fail "mouse still captured"
+echo "  ok   scope clicks, result jump, outside dismissal, no mouse input leaked"
 K ctrl+alt+shift+space
 for _ in $(seq 50); do rc get-text --match cmdline:palette-kit 2>/dev/null | grep -q "Search tabs" && break; sleep 0.1; done
-X type --delay 35 "find in terminals"; sleep 0.5; K Return; seen "0 empty"
+X type --delay 35 "find in terminals"; sleep 0.5; shot palette; K Return; seen "0 empty"
 K shift+Tab; X type --delay 20 archive; seen "1 of 2"
 K Down; seen "2 of 2"
 if [ "${SMOKE_FIND_CONTROL:-0}" = 1 ]; then K Escape; else K Return; fi

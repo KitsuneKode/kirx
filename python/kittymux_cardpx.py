@@ -179,6 +179,8 @@ def _action_icon(pt, name: str, cx: float, cy: float, color: int, row_bg: int) -
         B._stroke(pt, color, ICON_STROKE,
                   ((cx - ICON_PLUS_R, cy), (cx + ICON_PLUS_R, cy)),
                   ((cx, cy - ICON_PLUS_R), (cx, cy + ICON_PLUS_R)))
+    elif name == "search":
+        B._search_icon(pt, cx, cy, color)
     elif name == "split":
         pt.stroke_rrect(cx - ICON_SPLIT_W / 2, cy - ICON_SPLIT_H / 2, ICON_SPLIT_W, ICON_SPLIT_H,
                         ICON_SPLIT_R, color, 1.0, ICON_STROKE)

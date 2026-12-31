@@ -20,9 +20,11 @@ class Picture(NamedTuple):
     png: bytes
     width: int
     height: int
+    hits: tuple
+    offset: tuple[int, int]
 
 
-def render(p, width, height, scale, query, scope, count, rows, strong, quiet, resources=None, mono=dp.MONO_FONT):
+def render(p, width, height, scale, query, scope, count, rows, strong, quiet, resources=None, mono=dp.MONO_FONT, edit_only=False):
     """Draw only the covered rectangle. The overlay supplies all surrounding text."""
     s = scale
     w = min(LIST if scope == 2 else FIELD, width / s - 2 * SHADOW)
@@ -30,39 +32,48 @@ def render(p, width, height, scale, query, scope, count, rows, strong, quiet, re
     if scope == 2:
         h += min(len(rows), MAX_ROWS) * ROW + (PAD if rows else 0)
     W, H = round((w + 2 * SHADOW) * s), min(height, round((h + 2 * SHADOW) * s))
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
-    cr = cairo.Context(surface)
-    if scope == 2:
-        # All already cleared the preview. Flatten onto the theme background
-        # to use the sidebar's fast encoder on the larger list.
-        cr.set_source_rgba(*dp.rgb(p.bg))
-        cr.paint()
-    cr.translate(SHADOW * s, SHADOW * s)
-    pt = dp.Painter(cr, s, p, resources)
-    base = T.raised(p)
-    shadow = min((p.fg, p.bg), key=T.luminance)
-    for d in range(SHADOW, 0, -1):
-        pt.fill_rrect(-d, -d / 2, w + d * 2, h + 1.5 * d, RADIUS + d, shadow, .055)
-    pt.fill_rrect(0, 0, w, h, RADIUS, base)
-    pt.stroke_rrect(.5, .5, w - 1, h - 1, RADIUS, p.border, width=1)
     cy = HEIGHT / 2
-    compact = w < 280
     segment = min(SWITCH, (w - PAD) / 5)
-    labels = (F.SCOPES[scope],) if compact else F.SCOPES
+    labels = (F.SCOPES[scope],) if w < 280 else F.SCOPES
     x = w - len(labels) * segment - 6
-    pt.fill_rrect(x - 2, 3, len(labels) * segment + 4, HEIGHT - 6, 9, p.track)
-    for i, name in enumerate(labels):
-        selected = name == F.SCOPES[scope]
-        left = x + i * segment
-        bg = p.bg if selected else p.track
-        if selected:
-            pt.fill_rrect(left, 5, segment, HEIGHT - 10, 7, shadow, .30)
-            pt.fill_rrect(left, 4, segment, HEIGHT - 10, 7, bg)
-        kw = dict(family=FACE, weight=B.SEMIBOLD if selected else B.MEDIUM)
-        pt.text(left + (segment - pt.text_w(name, TYPE, **kw)) / 2, cy, name, TYPE,
-                p.text if selected else T.ensure_contrast(p.muted, bg, 4.5), **kw)
-    B._search_icon(pt, PAD + 7, cy, p.muted)
     left, right = PAD + 23, x - PAD
+    # The query, caret and count share a flat strip. Its opaque pixels
+    # replace the old text, leaving the rounded frame and switch in kitty.
+    x0 = y0 = 0
+    sw, sh = W, H
+    if edit_only:
+        x0, y0 = round((SHADOW + left - 2) * s), round((SHADOW + 4) * s)
+        sw = round((SHADOW + right + 2) * s) - x0
+        sh = round((HEIGHT - 8) * s)
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, sw, sh)
+    cr = cairo.Context(surface)
+    base = T.raised(p)
+    if edit_only or scope == 2:
+        cr.set_source_rgba(*dp.rgb(base if edit_only else p.bg))
+        cr.paint()
+    cr.translate(SHADOW * s - x0, SHADOW * s - y0)
+    pt = dp.Painter(cr, s, p, resources)
+    hits = []
+    if not edit_only:
+        shadow = min((p.fg, p.bg), key=T.luminance)
+        for d in range(SHADOW, 0, -1):
+            pt.fill_rrect(-d, -d / 2, w + d * 2, h + 1.5 * d, RADIUS + d, shadow, .055)
+        pt.fill_rrect(0, 0, w, h, RADIUS, base)
+        pt.stroke_rrect(.5, .5, w - 1, h - 1, RADIUS, p.border, width=1)
+        pt.fill_rrect(x - 2, 3, len(labels) * segment + 4, HEIGHT - 6, 9, p.track)
+        for i, name in enumerate(labels):
+            selected = name == F.SCOPES[scope]
+            segment_left = x + i * segment
+            hits.append((segment_left, 3, segment_left + segment, HEIGHT - 3, "scope",
+                         F.SCOPES.index(name) if len(labels) > 1 else (scope + 1) % 3))
+            bg = p.bg if selected else p.track
+            if selected:
+                pt.fill_rrect(segment_left, 5, segment, HEIGHT - 10, 7, shadow, .30)
+                pt.fill_rrect(segment_left, 4, segment, HEIGHT - 10, 7, bg)
+            kw = dict(family=FACE, weight=B.SEMIBOLD if selected else B.MEDIUM)
+            pt.text(segment_left + (segment - pt.text_w(name, TYPE, **kw)) / 2, cy, name, TYPE,
+                    p.text if selected else T.ensure_contrast(p.muted, bg, 4.5), **kw)
+        B._search_icon(pt, PAD + 7, cy, p.muted)
     if count:
         n = pt.text_w(count, COUNT, family=FACE, tnum=True)
         if right - n > left + PAD:
@@ -79,13 +90,14 @@ def render(p, width, height, scale, query, scope, count, rows, strong, quiet, re
         pt.text(left + 5, cy, "Find", TYPE, p.muted, family=FACE)
     pt.fill_rrect(end + 1, cy - 8, 1.5, 16, .75, p.text)
     cr.restore()
-    if scope == 2:
+    if scope == 2 and not edit_only:
         for i, (heading, mark, before, match, after, current) in enumerate(rows[:MAX_ROWS]):
             y = HEIGHT + i * ROW
             if heading:
-                B._mark(pt, PAD, y + ROW / 2, mark, p.muted)
-                pt.text(PAD + 23, y + ROW / 2, heading, TYPE, p.muted, family=FACE, weight=B.SEMIBOLD, width=w - 3 * PAD)
+                pt.tile(PAD, y + (ROW - B.TILE) / 2, mark)
+                pt.text(PAD + B.TILE + B.STEP, y + ROW / 2, heading, TYPE, p.muted, family=FACE, weight=B.SEMIBOLD, width=w - 2 * PAD - B.TILE - B.STEP)
                 continue
+            hits.append((5, y, w - 5, y + ROW, "result", i))
             if current:
                 pt.fill_rrect(5, y, w - 10, ROW, 7, p.surface_hi)
             cr.save()
@@ -95,7 +107,8 @@ def render(p, width, height, scale, query, scope, count, rows, strong, quiet, re
             x = PAD + pt.text(PAD, cy, before, TYPE, p.text, family=mono)
             bg = strong if current else quiet
             pt.fill_rrect(x, cy - 9, pt.text_w(match, TYPE, family=mono), 18, 3, bg)
-            x += pt.text(x, cy, match, TYPE, T.ensure_contrast(p.text, bg, 4.5), family=mono)
+            x += pt.text(x, cy, match, TYPE, F.match_ink(p, bg), family=mono)
             B._faded(pt, x, cy, after, TYPE, p.text, w - PAD - x, family=mono)
             cr.restore()
-    return Picture(B._png(surface, opaque=scope == 2), W, H)
+    device = tuple((*(round((v + SHADOW) * s) for v in rect), op, index) for *rect, op, index in hits)
+    return Picture(B._png(surface, opaque=edit_only or scope == 2), W, H, device, (x0, y0))

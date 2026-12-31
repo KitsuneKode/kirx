@@ -30,13 +30,17 @@ class Keys(Handler):
 
     def on_kitty_cmd_response(self, response):
         """Only emit a directly supplied PNG. N=1 keeps it in memory on kitty ≥ 0.49.1."""
+        if "scope" in response:
+            self.send("scope", response["scope"])
+            return
         if not self.pending:
             return
         self.pending -= 1
-        if self.pending:
+        if self.pending and response.get("edit"):
             return
         if response.get("cells"):
-            self.write("\x1b[?2026l")
+            if not self.pending:
+                self.write("\x1b[?2026l")
             return
         png = response.get("png", "")
         if not isinstance(png, str) or not re.fullmatch("[A-Za-z0-9+/]+={0,2}", png):
@@ -46,13 +50,16 @@ class Keys(Handler):
             return
         x, dx = divmod(response["x"], size.cell_width)
         y, dy = divmod(response["y"], size.cell_height)
-        head = f"a=T,N=1,f=100,C=1,i=1,p=1,z=1,X={dx},Y={dy},q=2"
+        layer = 2 if response.get("edit") else 1
+        head = f"a=T,N=1,f=100,C=1,i={layer},p=1,z={layer},X={dx},Y={dy},q=2"
         out = [f"\x1b7\x1b[{y+1};{x+1}H"]
+        if layer == 1:
+            out.append("\x1b_Ga=d,d=A,q=2;\x1b\\")
         for offset in range(0, len(png), 4096):
             chunk = png[offset:offset+4096]
             out.append(f"\x1b_G{head},m={int(offset+4096<len(png))};{chunk}\x1b\\")
             head = "q=2"
-        self.write("".join(out) + "\x1b8\x1b[?2026l")
+        self.write("".join(out) + "\x1b8" + ("" if self.pending else "\x1b[?2026l"))
 
     def on_text(self, text, in_bracketed_paste=False):
         if text:

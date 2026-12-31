@@ -82,7 +82,7 @@ ALWAYS = 5                        # New agent..., Split right, Float this pane, 
 
 ACTION_ICONS = {
     "newagent": "plus", "splitright": "split", "float": "float", "activity": "bell", "settings": "gear",
-    "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "join": "split",
+    "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "find": "search", "join": "split",
     "mute": "bell", "unmute": "bell", "save": "folder", "newsession": "plus",
     "back": "arrow-left", "forward": "arrow-right", "reopenpane": "arrow-left",
     "newfloat": "float", "minfloats": "float", "quickterm": "float",
@@ -111,6 +111,8 @@ def _match_action_id(action: str) -> str:
         for page in ("activity", "usage", "keys", "settings", "themes", "goto", "forwards"):
             if page in tokens:
                 return page
+    if "find-kit.py" in action:
+        return "find"
     if "join-kit.py" in action:
         return "join"
     if "focus-kit.py" in action:
