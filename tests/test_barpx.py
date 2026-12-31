@@ -292,10 +292,36 @@ class EndMarksTest(unittest.TestCase):
 
 @unittest.skipIf(B is None, "cairo/pango/rsvg not available")
 class RexBarTests(unittest.TestCase):
+    def test_glass_ink_keeps_its_contrast_on_light_and_dark_backdrops(self):
+        for background, foreground in ((0x0D1116, 0xDCE0E5), (0xFFFFFF, 0x1F2328)):
+            theme = th.from_colors({"background": background, "foreground": foreground})
+            ink = th.glass_ink(theme, 0.72)
+            for backdrop in (0xFFFFFF, 0):
+                surface = th.blend(background, backdrop, 0.72)
+                self.assertGreaterEqual(th.contrast(ink.muted, surface), th.MUTED_MIN)
+                self.assertGreaterEqual(th.contrast(ink.faint, surface), th.FAINT_MIN)
+
+    def test_glass_background_has_no_second_layer_but_text_and_selection_remain(self):
+        pic = B.render(G.group([G.Row(1, "Editor", "web", active=True)]), pal(), 240, 300, alpha=0.72)
+        _, _, rows = decode_png(pic.png)
+        self.assertEqual(rows[200][90][3], 0)
+        hit = next(h for h in pic.hits if h.kind == "tab")
+        self.assertGreater(rows[hit.y0 + 10][180][3], 0)
+        self.assertTrue(any(px[3] > 235 for line in rows[hit.y0:hit.y1] for px in line[54:120]))
+
+    def test_single_and_double_tiles_share_the_title_column(self):
+        from unittest.mock import patch
+        rows = [G.Row(1, "single", "web"), G.Row(2, "double", "web", stack=("codex",))]
+        with patch.object(B, "_faded", wraps=B._faded) as draw:
+            B.render(G.group(rows), pal(), 240, 320)
+        x = [args[1] for args, kw in draw.call_args_list if args[3] in ("single", "double")]
+        self.assertEqual(x, [B.PAD + B.TILE + B.STACK_STEP + B.TILE_GAP] * 2)
+
     def test_rex_rows_share_bar_layout_without_becoming_kitty_tabs(self):
-        from kittymux_rex import Host, Session
+        from kittymux_rex import Host, Session, Window
         sid = "session:0a1b2c3d-0000-4000-8000-000000000001"
-        groups = session() + G.rex_groups((Host("local", "laptop", (Session(sid, "calm-otter", 1, 1, "waiting"),)),))
+        row = Window("window", "Editor", "web", ("",), "waiting")
+        groups = session() + G.rex_groups((Host("local", "laptop", (Session(sid, "calm-otter", 1, 1, "waiting", rows=(row,)),)),))
         self.assertEqual(G.step(groups, 5, 1), 1)
         self.assertEqual(G.needs_you(groups), 1)
         for width in (110, 268):
