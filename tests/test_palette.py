@@ -148,6 +148,75 @@ class BuildTests(unittest.TestCase):
                     self.assertNotIn(ch, it[field])
 
 
+class EffectiveKeysTests(unittest.TestCase):
+    """The palette prints the chord kitty would act on, so it reads the config the way kitty does."""
+    ACT, SET = "kitten /x/python/modal-kit.py activity", "kitten /x/python/modal-kit.py settings"
+
+    def keys(self, kitty, ours="", **files):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in {"kitty.conf": kitty, "kittymux-keys.conf": ours, **{k + ".conf": v for k, v in files.items()}}.items():
+                with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            return P.action_keys(d)
+
+    def test_a_modes_own_key_is_not_a_shortcut(self):
+        for opt in ("--mode custom", "--mode=custom", "--when-focus-on title:x"):
+            self.assertEqual(self.keys(f"map {opt} ctrl+x {self.ACT}\n"), {}, opt)
+        self.assertEqual(self.keys(f"map ctrl+x {self.ACT}\nmap --new-mode m --timeout 3.0 ctrl+x\n"), {})
+
+    def test_kitty_mod_is_the_configs_not_the_files(self):
+        ours = f"map kitty_mod+x {self.ACT}\n"
+        self.assertEqual(self.keys("include kittymux-keys.conf\nkitty_mod super\n", ours), {"activity": "super+x"})
+
+    def test_sequences_keep_every_step(self):
+        got = self.keys(f"map ctrl+x>ctrl+a {self.ACT}\nmap ctrl+y>ctrl+a {self.SET}\n")
+        self.assertEqual(got, {"activity": "ctrl+x>ctrl+a", "settings": "ctrl+y>ctrl+a"})
+        self.assertEqual(P.chord_label(got["activity"]), "Ctrl X, Ctrl A")
+
+    def test_the_last_definition_wins_across_files(self):
+        ours = f"map ctrl+alt+x {self.ACT}\n"
+        self.assertEqual(self.keys("include kittymux-keys.conf\nmap ctrl+alt+x no_op\n", ours), {})
+        self.assertEqual(self.keys("map ctrl+alt+x no_op\ninclude kittymux-keys.conf\n", ours), {"activity": "ctrl+alt+x"})
+        self.assertEqual(self.keys("include kittymux-keys.conf\nclear_all_shortcuts yes\n", ours), {})
+
+    def test_a_config_too_big_to_read_shows_no_shortcuts(self):
+        from unittest.mock import patch
+        import kittymux_keymap as K
+        with patch.object(K, "CONFIG_BYTES", 400):
+            self.assertEqual(self.keys(f"map ctrl+x {self.ACT}\n"), {"activity": "ctrl+x"})
+            self.assertEqual(self.keys(f"map ctrl+x {self.ACT}\ninclude big.conf\n", big="# filler\n" * 100), {})
+
+
+class EventTabTests(unittest.TestCase):
+    TWINS = [{"id": 1, "title": "task", "cwd": "/code/api", "panes": 1, "state": "", "marks": ["codex"], "windows": [7], "pid": 50},
+             {"id": 2, "title": "task", "cwd": "/code/web", "panes": 1, "state": "", "marks": ["neovim"], "windows": [8], "pid": 50}]
+
+    def asked(self, tabs, **action):
+        row = {"kind": "event", "agent": "codex", "tone": "urgent", "text": "!  codex task \u2014 Run them?", "action": {"op": "jump", **action}}
+        items = P.build(tabs, [row], key_map={})
+        return next(it for it in items if it["action"]["op"] == "jump"), {it["action"]["tab"]: it for it in items if it["action"]["op"] == "focus-tab"}
+
+    def test_an_event_takes_the_project_and_logo_of_its_own_pane(self):
+        ev, tabs = self.asked(self.TWINS, pid=50, w="7")
+        self.assertEqual((ev["project"], tuple(ev["marks"])), ("api", ("codex",)))
+        self.assertTrue(tabs[1]["extra"])
+        self.assertFalse(tabs[2].get("extra"))                       # a tab that only shares the title is still listed
+
+    def test_another_kittys_pane_or_a_shared_title_borrows_nothing(self):
+        nameless = [{k: v for k, v in t.items() if k not in ("windows", "pid")} for t in self.TWINS]
+        for ev, _tabs in (self.asked(self.TWINS, pid=51, w="7"), self.asked(nameless, pid=50, w="7")):
+            self.assertFalse(ev.get("project"))
+            self.assertFalse(ev.get("marks"))
+
+    def test_a_promoted_tab_keeps_its_mark_in_text(self):
+        tabs = [{"id": 1, "title": "task", "cwd": "/w", "panes": 2, "state": "waiting", "agent": "", "marks": [""]}]
+        it = next(i for i in P.build(tabs, [], key_map={}) if i["title"] == "task")
+        self.assertEqual(it["group"], "Needs you")
+        k = kit()
+        self.assertIn(it["mark"][0], _plain(P._mark(k, it, k.p.bar)))
+
+
 class LsTests(unittest.TestCase):
     def ls(self):
         return [{"id": 1, "tabs": [
