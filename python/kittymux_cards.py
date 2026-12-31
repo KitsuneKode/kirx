@@ -243,6 +243,8 @@ def install():
                 # A real title screen gives mouse.c its own routing region.
                 # The shader covers its blank cells with the published strip.
                 for win in group.windows:
+                    if getattr(win, "_kirx_above", False):
+                        continue
                     if not getattr(win, "_kirx_title", None):
                         win._kirx_title = WindowTitleBarScreen(*cell)
                     set_window_title_bar_render_data(win.os_window_id, win.tab_id, win.id, win._kirx_title.screen, *header)

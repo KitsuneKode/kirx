@@ -357,5 +357,19 @@ class DimmedTests(unittest.TestCase):
         self.assertEqual(M.dimmed(""), "\x1b[0;2m\x1b[0m")
 
 
+
+class AboveTests(unittest.TestCase):
+    def test_center_on_window_even_with_narrow_origin(self):
+        import kittymux_above as above
+        self.assertEqual(above.position(1240, 800, 330, 500), (455, 150))
+        self.assertEqual(above.position(1240, 800, 220, 150, (70, 90)), (70, 90))
+
+    def test_only_a_new_position_can_steer_the_pick(self):
+        import kittymux_above as above
+        self.assertIsNone(above.mouse_code(0, -1, -1, (30, 50), (30, 50)))
+        self.assertEqual(above.mouse_code(0, -1, -1, (10, 50), (30, 50)), "\x1b[<35;10;50M")
+        self.assertEqual(above.mouse_code(0, 0, 0, (30, 50), (30, 50)), "\x1b[<0;30;50m")
+
+
 if __name__ == "__main__":
     unittest.main()

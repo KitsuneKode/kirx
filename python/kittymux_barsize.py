@@ -363,13 +363,13 @@ def _reload_config(timer_id) -> None:
         _debug(traceback.format_exc())
 
 
-def _open_tab_menu(tm, tab_id: int) -> None:
+def _open_tab_menu(tm, tab_id: int, x: float, y: float) -> None:
     """Right-click on a tab: the card with what you can do with it (python/modal-kit.py), over the active window."""
     try:
         from kitty.fast_data_types import get_boss
         window = tm.active_tab.active_window if tm.active_tab is not None else None
         if window is not None:
-            get_boss().run_kitten_with_metadata(os.path.join(os.path.dirname(os.path.realpath(__file__)), "modal-kit.py"), args=("tab", str(tab_id)), window=window)
+            get_boss().run_kitten_with_metadata(os.path.join(os.path.dirname(os.path.realpath(__file__)), "modal-kit.py"), args=("tab", str(tab_id), "--pointer", str(int(x)), str(int(y))), window=window)
     except Exception:
         import traceback
         _debug(traceback.format_exc())
@@ -529,7 +529,7 @@ def _handle(tm, x: float, y: float, button: int, action: int) -> bool:
         elif action == GLFW_RELEASE and _S.peek_down:
             tid, _S.peek_down = _S.peek_down, 0
             if tm.tab_bar.tab_id_at(int(x), int(y)) == tid:      # released on the same tab
-                _open_tab_menu(tm, tid)
+                _open_tab_menu(tm, tid, x, y)
             return True
     if button == GLFW_MOUSE_BUTTON_LEFT and _S.drag is None and tm.tab_bar.is_vertical and _pxbar_click(tm, x, y, action):
         return True

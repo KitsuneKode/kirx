@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 import time
-from base64 import standard_b64encode
+from base64 import b85encode, standard_b64encode
 from pathlib import Path
 
 from kittens.tui.handler import Handler, kitten_ui, result_handler
@@ -37,7 +37,7 @@ import kittymux_modal as M  # noqa: E402
 _DIRS.insert(0, os.path.dirname(os.path.realpath(M.__file__)))        # the pages load their modules later, wherever kitty found this one
 
 _BEHIND = ""
-if "--origin" in sys.argv and sys.stdin is not None and not sys.stdin.isatty():      # the kitten's own process, not kitty reading handle_result
+if "--above" not in sys.argv and "--origin" in sys.argv and sys.stdin is not None and not sys.stdin.isatty():      # the kitten's own process, not kitty reading handle_result
     # The pane the card lies over (type_of_input) goes back on screen before anything slow loads, so opening the card never blanks it.
     _BEHIND = M.dimmed(sys.stdin.read())
     sys.stdout.write("\x1b[?1049h\x1b[?25l\x1b[H" + _BEHIND)
@@ -292,6 +292,11 @@ class Palette(Handler):
     def __init__(self, page: str, arg=None):
         super().__init__()
         self.page, self.arg = page, arg
+        self.viewport = _json(M.word_after(_RT.args, "--above"), list)
+        if self.viewport:
+            self.use_alternate_screen = False
+        self.last_pointer = None
+        self.placement = 0
         self.back: list = []                 # the pages under this one: (page, arg, query, index)
         self.data: dict = {}                 # what each page has read
         self.cur, self.items, self.shown = P.Cursor(), [], []
@@ -396,7 +401,8 @@ class Palette(Handler):
         self.alive = False
         if self.rex_feed is not None:
             self.rex_feed.close()
-        if self.px:
+        # A floating reader keeps its last picture until kitty removes the window.
+        if self.px and not self.viewport:
             self.write("\x1b_Ga=d,d=A,q=2\x1b\\")
 
     # ── what the page lists ───────────────────────────────────────────────────
@@ -452,7 +458,9 @@ class Palette(Handler):
         self.cur.index = max(0, min(self.cur.index, len(self.shown) - 1))
 
     def _measure(self) -> None:
-        if self.px:
+        if self.viewport:
+            self.place = self.viewport[0], 0, self.viewport[2]
+        elif self.px:
             self.place = _window_placement(self.screen_size.cols * self.screen_size.cell_width)
 
     def _scale(self) -> float:
@@ -460,17 +468,32 @@ class Palette(Handler):
         return CP.scale_for(self.screen_size.cell_height, font_pt=self.font_pt, display_scale=self.place[2])
 
     # ── drawing ───────────────────────────────────────────────────────────────
+    def _bounds(self, width, height):
+        data = b85encode(json.dumps([width, height]).encode())
+        self.write(b"\x1bP@kitty-kitten-result|" + data + b"\x1b\\")
+
     def _image(self, png: bytes, col: int, row: int, x: int, y: int) -> None:
         data = standard_b64encode(png).decode()
         chunks = [data[i:i + 4096] for i in range(0, len(data), 4096)]
+        previous = self.placement
+        self.placement = 1 if previous != 1 else 2
+        fit = ""
+        if self.viewport:
+            col = row = x = y = 0
+            fit = f",c={self.screen_size.cols},r={self.screen_size.rows}"
         out = [set_cursor_position(col, row)]
         for n, chunk in enumerate(chunks):
-            head = f"a=T,f=100,q=2,C=1,i=1,p=1,z=1,X={x},Y={y}" if n == 0 else "q=2"
+            head = f"a=T,N=1,f=100,q=2,C=1,i=1,p={self.placement},z=1,X={x},Y={y}{fit}" if n == 0 else "q=2"
             out.append(f"\x1b_G{head},m={int(n < len(chunks) - 1)};{chunk}\x1b\\")
+        if previous:
+            out.append(f"\x1b_Ga=d,d=i,i=1,p={previous},q=2;\x1b\\")
         self.write("".join(out))
 
     @Handler.atomic_update
     def draw_screen(self) -> None:
+        if self.viewport and ((self.page == "tab" and "tab" not in self.data)
+                              or (self.page == "palette" and "tabs" not in self.data)):
+            return
         self._measure()
         if self.page == "request" and self.room and self.room != self._request_room():
             self._relist(self.shown[self.cur.index]["action"] if self.cur.index < len(self.shown) else None)      # moved to another display: check again what fits
@@ -494,18 +517,22 @@ class Palette(Handler):
         import kittymux_cardpx as CP
         size = self.screen_size
         cw, ch = size.cell_width, size.cell_height
-        pane_w, pane_h = size.cols * cw, size.rows * ch
+        pane_w, pane_h = self.viewport[:2] or (size.cols * cw, size.rows * ch)
+        menu = bool(self.viewport and self.page == "tab")
         win_w, pane_x, _display = self.place
         self.res = self.res or CP.dp.Resources()
         is_palette = self.page in COMPACT_PAGES
         project = self.data["projects"][self.arg] if self.page == "project" else None
         scale = self._scale()
         card = CP.render(self.items, self.cur.query, self.cur.index, self.scroll, self.pal, pane_w, pane_h, scale,
-                         title=self._title(page), placeholder=page.hint, keys=keys, note=note, resources=self.res,
+                         title=self._title(page), placeholder="" if menu else page.hint, menu=menu, keys=keys, note=note, resources=self.res,
                          subtitle=project.subtitle if project else "", back=bool(project),
                          palette=is_palette, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
         self.scroll, self.hits, self.clear, self.rect = card.scroll, card.hits, card.clear, (card.x, card.y, card.width, card.height)
         self._image(card.png, card.x // cw, card.y // ch, card.x % cw, card.y % ch)
+        if self.viewport:
+            self.rect = (0, 0, card.width, card.height)
+            self._bounds(card.width, card.height)
 
     def _ansi(self, line) -> str:
         return "".join(styled(s.text, fg=_C(s.fg) if s.fg is not None else None, bg=_C(s.bg) if s.bg is not None else None, bold=s.bold, dim=s.dim) for s in line)
@@ -547,7 +574,8 @@ class Palette(Handler):
         if self.px:
             import kittymux_cardpx as CP
             s = self._scale()
-            return CP.mono_columns(self.screen_size.cols * self.screen_size.cell_width / s), CP.list_room(self.screen_size.rows * self.screen_size.cell_height / s)
+            w, h = self.viewport[:2] or (self.screen_size.cols * self.screen_size.cell_width, self.screen_size.rows * self.screen_size.cell_height)
+            return CP.mono_columns(w / s), CP.list_room(h / s)
         _x, _y, width, height = M.palette_rect(self.screen_size.cols, self.screen_size.rows, 999)
         return width - 4, height - M.PALETTE_CHROME_ROWS - 2
 
@@ -648,6 +676,8 @@ class Palette(Handler):
         self._rebuild()
 
     def on_text(self, text: str, in_bracketed_paste: bool = False) -> None:
+        if self.viewport and self.page == "tab":
+            return
         item = None if in_bracketed_paste or self.page != "palette" else P.shortcut_item(self.shown, self.cur.query, text)
         if item is not None:
             self._choose(self.shown.index(item))
@@ -719,6 +749,10 @@ class Palette(Handler):
         return (x - x0, y - y0), next((i for top, end, i in self.hits if top <= y - y0 < end), -1)
 
     def on_mouse_move(self, mouse_event) -> None:
+        point = mouse_event.pixel_x, mouse_event.pixel_y
+        if not self.viewport and point == self.last_pointer:
+            return
+        self.last_pointer = point
         i = self._at(mouse_event)[1]
         if i >= 0 and i != self.cur.index and (self.shown[i]["action"] or self.page != "request"):
             self.moved, self.cur.index = True, i
@@ -737,9 +771,15 @@ class Palette(Handler):
             self.cur.clear()
             self._typed()
 
+    def on_kitty_cmd_response(self, response):
+        if self.viewport and "viewport" in response:
+            self.viewport = response["viewport"]
+            self._rebuild()
+
     def on_resize(self, new_size) -> None:
         self.screen_size = new_size
-        self.write("\x1b[2J\x1b[H" + _BEHIND)
+        if not self.viewport:
+            self.write("\x1b[2J\x1b[H" + _BEHIND)
         self._rebuild()
 
 

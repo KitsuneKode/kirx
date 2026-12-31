@@ -132,6 +132,7 @@ jobs:
         run: |
           bash tests/smoke_cards.sh
           bash tests/smoke_card_clicks.sh
+          bash tests/smoke_above.sh
       - name: ctrl+tab walks the tabs in the sidebar's drawn order (real keys)
         run: bash tests/smoke_tabnav.sh
       - name: the text sidebar tells same-named tabs apart by project, worktree and folder

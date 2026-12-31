@@ -226,5 +226,25 @@ class PaletteParityRenderTest(unittest.TestCase):
             self.assertEqual(y1 - y0, CP.PALETTE_ROW_H)
 
 
+
+@unittest.skipIf(CP is None, "cairo/pango/rsvg not available")
+class AboveTests(unittest.TestCase):
+    def test_menu_has_only_actions_and_fits_all_corners(self):
+        import kittymux_pages as pages
+        items = pages.tab(dict(id=1, title="Shell", muted=False))
+        for scale in (1, 1.375):
+            for x in (0, 799):
+                for y in (0, 599):
+                    c = CP.render(items, "", 0, 0, light_pal(), 800, 600, scale, menu=True)
+                    self.assertEqual(len(c.hits), len(items))
+                    self.assertEqual(c.hits[0][0], round(CP.MENU_PAD * scale))
+                    self.assertAlmostEqual(c.hits[-1][1], c.height - round(CP.MENU_PAD * scale), delta=1)
+                    import kittymux_above as above
+                    left, top = above.position(800, 600, c.width, c.height, (x, y))
+                    self.assertTrue(0 <= left <= 800 - c.width and 0 <= top <= 600 - c.height)
+                    self.assertLessEqual(min(abs(left-x), abs(left+c.width-x)), 8)
+                    self.assertLessEqual(min(abs(top-y), abs(top+c.height-y)), 8)
+
+
 if __name__ == "__main__":
     unittest.main()

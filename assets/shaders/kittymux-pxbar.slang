@@ -79,17 +79,23 @@ float4 card(float4 color, KittyTextures t, KittyCustomShaderData d, float2 span)
 
 public float4
 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
+    // The floating reader tags its render rectangle, never a pane's padding.
+    bool modal = all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
+                         - float4(1, 4, 3, 2)) < 0.1);
+
     if (HAS_CARDS) {
         if (color.a >= 0) return color;
         color.a = -color.a - 1;
     }
+    float4 box = d.active_window_geometry;
+    if (modal && all(t.pos >= box.xy) && all(t.pos < box.xy + box.zw)) return color;
     float2 span = bar_span(d);
     if (span.x < 0.0) return color;
     if (t.pos.x > span.y) return card(color, t, d, span);
     float2 px = 1.0 / float2(d.viewport_size_pixels);
     if (t.pos.x < px.x) color = t.backbuffer.Sample(t.pos + float2(px.x, 0.0));     // hide the row map
     float2 m = d.mouse_pos.xy;
-    if (d.mouse_pointer_hidden != 0.0 || m.x < 0.0 || m.x > span.y || m.y < 0.0 || m.y > 1.0) return color;
+    if (modal || d.mouse_pointer_hidden != 0.0 || m.x < 0.0 || m.x > span.y || m.y < 0.0 || m.y > 1.0) return color;
     float mx = px.x * 0.5;
     float sc = scale_of(t, px, mx);
     if (sc <= 0.0) return color;

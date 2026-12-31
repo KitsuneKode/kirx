@@ -221,7 +221,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     mark_os_window_dirty(os_window_id)
     wakeup_main_loop()
     _S.last_ms = (time.perf_counter() - t0) * 1000
-    _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "right": right, "shown": pic.shown, "total": pic.total}
+    _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "bar_height": bar_height, "right": right, "shown": pic.shown, "total": pic.total}
     return True
 
 

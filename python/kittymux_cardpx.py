@@ -18,6 +18,8 @@ import kittymux_theme as th
 # Card layout (logical px, scaled by ui_scale)
 WIDTH = 520                      # other pages: Activity, Usage, Settings, Keys, Themes, Goto, Request
 PALETTE_WIDTH = 330              # palette page (docs/design/PARITY.md)
+MENU_WIDTH = 208
+MENU_PAD = 8
 MIN_CARD_W = 160
 MARGIN = 2 * B.STEP              # between the card and the pane's edges, at least
 HEAD_H = 48                      # other pages
@@ -440,10 +442,11 @@ def _card_x(pane_w: int, card_w: int, margin_px: int, window_w: int, pane_x: int
 
 
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
-           resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0) -> Card:
+           resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0, menu: bool = False) -> Card:
     """The card for a pane of `pane_w` x `pane_h` device px. `palette=True` draws the 330 px command palette with 28 px rows,
     plain line action icons, right-hand project/key column, and hairline footer; other pages keep WIDTH (520 px) and ROW_H (32 px)."""
     s = scale
+    palette = palette or menu
     head_h = PALETTE_HEAD_H if palette else HEAD_H
     row_h = PALETTE_ROW_H if palette else ROW_H
     label_h = PALETTE_LABEL_H if palette else LABEL_H
@@ -456,11 +459,16 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     target_w = PALETTE_WIDTH if palette else WIDTH
 
     flat = P.rows_of(items, query)
+    if menu:
+        flat = [(k, v) for k, v in flat if k == "item"]
+        head_h, body_pad, target_w = MENU_PAD, 0, MENU_WIDTH
     heights = _heights(flat, label_h, row_h)
     max_w = max(MIN_CARD_W, pane_w / s - 2 * MARGIN)
     width = min(target_w, max_w, max(1.0, pane_w / s))
     top = max(MARGIN, round(pane_h / s / TOP_FRAC))
     foot = PALETTE_FOOT_H if palette else (FOOT_H if keys or any(it.get("help") for it in items) else B.INSET)
+    if menu:
+        foot = MENU_PAD
     total_h = sum(heights)
     max_body = min(total_h or row_h, _rows_room(pane_h / s, foot, head_h, row_h, body_pad))
     pos = next((n for n, (k, v) in enumerate(flat) if k == "item" and v == index), 0)
@@ -552,7 +560,9 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         max_off = max(1.0, total_h - body)
         thumb_y = head_h + (body - thumb_h) * min(1.0, off_h / max_off)
         pt.fill_rrect(width - SCROLLBAR_INSET - SCROLLBAR_W, thumb_y, SCROLLBAR_W, thumb_h, SCROLLBAR_W / 2, *pt.veil(SCROLLBAR_ALPHA))
-    if palette:
+    if menu:
+        pass  # No footer or search field in the tab menu.
+    elif palette:
         _draw_palette_footer(pt, width, height, pal, keys, back)
     else:
         cy = height - foot / 2

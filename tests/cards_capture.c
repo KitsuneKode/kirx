@@ -21,14 +21,25 @@ static void capture(void) {
     get(GL_VIEWPORT, v);
     if (v[2] > 4096 || v[2] < 100 || v[3] < 80)
         return;
-    unsigned char *buf = malloc(80 * 4 * v[2]);
+    int above = getenv("KMX_ABOVE") && *getenv("KMX_ABOVE");
+    int rows = above ? v[3] : 80;
+    if (rows > 4096)
+        return;
+    unsigned char *buf = malloc(rows * 4 * v[2]);
     if (!buf)
         return;
-    read_pixels(0, v[3] - 80, v[2], 80, GL_RGBA, GL_UNSIGNED_BYTE, buf);
+    read_pixels(0, v[3] - rows, v[2], rows, GL_RGBA, GL_UNSIGNED_BYTE, buf);
     FILE *f = fopen(getenv("CARDS_FRAMES_OUT"), "ab");
     if (f) {
+        if (above) {
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            double t = ts.tv_sec + ts.tv_nsec * 1e-9;
+            fwrite(&t, sizeof(t), 1, f);
+            fwrite(v + 3, sizeof(int), 1, f);
+        }
         fwrite(v + 2, sizeof(int), 1, f);
-        fwrite(buf, 4 * v[2], 80, f);
+        fwrite(buf, 4 * v[2], rows, f);
         fclose(f);
     }
     free(buf);

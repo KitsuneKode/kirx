@@ -1,4 +1,4 @@
-# Opens the card (palette-kit.py) on one page, over the largest pane of this tab, remembering the pane you were in. The same key again closes it;
+# Opens the card (palette-kit.py) on one page, above this tab, remembering the pane you were in. The same key again closes it;
 # another page's key replaces it. A no-UI kitten: it runs inside kitty.
 #   kitten modal-kit.py [palette|activity|usage|settings|keys|themes|goto|forwards|tab ID] [--rex-detail HOST ID]
 import json
@@ -38,6 +38,12 @@ def handle_result(args, answer, target_window_id, boss):
     args = [str(a) for a in args or []]
     kind = next((a for a in reversed(args) if a in M.PAGES), "palette")
     extra = ("--page", kind)
+    pointer = None
+    if "--pointer" in args:
+        i = args.index("--pointer")
+        if len(args) >= i + 3 and all(a.isdigit() for a in args[i+1:i+3]):
+            pointer = tuple(map(int, args[i+1:i+3]))
+        del args[i:i+3]
     if "tab" in args[:-1] and args[-1].isdigit():             # a right-click on that tab in the sidebar
         kind, extra = "tab", ("--page", "tab", "--tab", args[-1])
     if "--rex-detail" in args:
@@ -59,6 +65,10 @@ def handle_result(args, answer, target_window_id, boss):
         return
     host = boss.window_id_map.get(plan["host"]) or origin
     kit, words = os.path.join(here, "palette-kit.py"), ("--origin", str(plan["origin"]), "--colors", _colors(), *extra)
+    import kittymux_above
+    pane = boss.window_id_map.get(plan["origin"])
+    if pane and kittymux_above.launch(boss, pane, kit, words, pointer):
+        return
     sock = getattr(boss, "listening_on", "") or ""
     if not sock:
         boss.run_kitten_with_metadata(kit, args=words, window=host)

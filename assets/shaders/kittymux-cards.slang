@@ -12,6 +12,11 @@ float3 dimmed(float3 bg, float3 ink) {
     return pow(lerp(pow(max(bg, 0.0), float3(1.0 / 2.2)), pow(max(ink, 0.0), float3(1.0 / 2.2)), 0.70), float3(2.2));
 }
 public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
+    // The floating reader tags its render rectangle, never a pane's padding.
+    bool modal = all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
+                         - float4(1, 4, 3, 2)) < 0.1);
+    float4 box = d.active_window_geometry;
+    if (modal && all(t.pos >= box.xy) && all(t.pos < box.xy + box.zw)) return color;
     float2 size = float2(d.viewport_size_pixels);
     float2 p = float2(t.pos.x, 1.0 - t.pos.y) * size;
 
@@ -59,7 +64,7 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     if (any(p < lo) || any(p >= hi)) return gap;
     float2 a = d.active_window_geometry.xy + d.active_window_geometry.zw * 0.5;
     float2 center = float2(a.x, 1.0 - a.y) * size;
-    bool active = all(center > lo) && all(center < hi);
+    bool active = modal ? field(t, size, 5) == float(i + 1) : all(center > lo) && all(center < hi);
     float4 ink = color;
     float3 bg = d.background.rgb;
     float2 q = p - lo;
@@ -75,7 +80,7 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
             float slot = clamp(round((127 - (hi.x - m.x) / sc) / 26), 0.0, 4.0);
             float2 a0 = float2(hi.x - round((138 - 26 * slot) * sc), lo.y + round(7 * sc));
             float2 a1 = float2(hi.x - round((116 - 26 * slot) * sc), lo.y + round(29 * sc));
-            if (d.mouse_pointer_hidden == 0 && all(m >= a0) && all(m < a1) && all(p >= a0) && all(p < a1)) {
+            if (!modal && d.mouse_pointer_hidden == 0 && all(m >= a0) && all(m < a1) && all(p >= a0) && all(p < a1)) {
                 float2 origin = float2(d.mouse_pos.z, 1 - d.mouse_pos.w) * size;
                 bool pressed = d.mouse_button_pressed.x > 0.5 && all(origin >= a0) && all(origin < a1);
                 float2 edge = max(abs(p - (a0 + a1) * 0.5) - (a1 - a0) * 0.5 + 5 * sc, 0.0);

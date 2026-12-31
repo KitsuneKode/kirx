@@ -17,6 +17,10 @@ float3 dec(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
 
 public float4
 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
+    // The floating reader tags its render rectangle, never a pane's padding.
+    bool modal = all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
+                         - float4(1, 4, 3, 2)) < 0.1);
+    if (modal) return color;
     float4 a = d.central_area;
     if (any(t.pos < a.xy) || any(t.pos > a.xy + a.zw)) return color;
     float4 g = d.active_window_geometry;

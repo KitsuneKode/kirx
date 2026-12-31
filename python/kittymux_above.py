@@ -1,0 +1,152 @@
+"""A transient kitty overlay with an independent render rectangle.
+
+Kitty still owns the overlay group, keyboard focus and removal. Only the
+reader's C render rectangle changes. Its PTY and every pane keep their grids.
+"""
+import json
+import os
+
+
+def position(width, height, w, h, pointer=None):
+    if pointer is None:
+        return (width - w) // 2, (height - h) // 2
+    def clamp(p, room):
+        inset = min(8, room // 2)
+        return max(inset, min(p, room - inset))
+    return clamp(pointer[0], width - w), clamp(pointer[1], height - h)
+
+
+def mouse_code(left, button, action, point, last, origin=(0, 0)):
+    """Forward device pixels unchanged to kittens.tui.loop's SGR decoder."""
+    if button == -1 and point != last:
+        code, suffix = 35, "M"
+    elif button == left and action in (0, 1):
+        code, suffix = 0, "M" if action else "m"
+    else:
+        return None
+    x, y = point[0] - origin[0], point[1] - origin[1]
+    if x < 0 or y < 0:
+        x = y = 65535  # SGR coordinates are unsigned. Keep outside events outside.
+    return f"\x1b[<{code};{x};{y}{suffix}"
+
+
+def viewport(window):
+    from kitty.fast_data_types import pt_to_px, viewport_for_window
+    osw = window.os_window_id
+    return (*viewport_for_window(osw)[2:4], pt_to_px(72, osw) / 96)
+
+
+def launch(boss, origin, kit, words, pointer):
+    try:
+        from kitty.constants import version
+        import kittymux_switches as switches
+        if (tuple(version)[:3] != (0, 51, 1) or os.environ.get("KITTYMUX_NO_PIXELS") == "1"
+                or not switches.enabled("pxbar") or boss.current_visual_select
+                or boss.mouse_handler not in (None, boss.visual_window_select_mouse_handler)):
+            return False
+        import kittymux_cardpx  # noqa: F401
+        view = viewport(origin)
+    except (ImportError, ValueError, AttributeError):
+        return False
+    # Bypass the screen-ansi input of the old overlay entirely.
+    overlay = boss.run_kitten_with_metadata(kit, window=origin, input_data=b"",
+                                            args=(*words, "--above", json.dumps(view)))
+    if overlay:
+        Layer(boss, origin, overlay, view, pointer)
+    return True
+
+
+class Layer:
+    def __init__(self, boss, origin, overlay, view, pointer):
+        from kittymux_barsize import _hook
+        self.boss, self.origin, self.overlay = boss, origin, overlay
+        self.view, self.pointer, self.last = view, pointer, pointer
+        self.size = self.place = None
+        overlay._kirx_above = True
+        overlay.set_title(origin.title)
+        overlay.add_kitten_result_processor(self.frame)
+        overlay.actions_on_focus_change.append(self.focus)
+        overlay.actions_on_removal.append(self.finish)
+
+        def geometry(original):
+            def apply(g):
+                overlay.show_title_bar = False
+                original(g)
+                self.paint()
+            return apply
+
+        def visibility(original):
+            def apply(visible):
+                original(visible)
+                if visible:
+                    self.paint()
+            return apply
+
+        _hook(overlay, "set_geometry", geometry)
+        _hook(overlay, "set_visible_in_layout", visibility)
+        overlay.set_geometry(overlay.geometry)
+        self.focus(overlay, overlay.is_focused)
+
+    def focus(self, overlay, focused):
+        from kitty.fast_data_types import redirect_mouse_handling
+        boss = self.boss
+        if focused and not boss.current_visual_select and boss.mouse_handler in (None, boss.visual_window_select_mouse_handler):
+            self.previous = boss.mouse_handler
+            boss.mouse_handler = self.mouse
+            redirect_mouse_handling(True)
+        elif not focused and boss.mouse_handler == self.mouse:
+            redirect_mouse_handling(False)
+            boss.mouse_handler = self.previous
+
+    def finish(self, *args):
+        self.focus(self.overlay, False)
+
+    def mouse(self, ev):
+        from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT
+        if not self.place:
+            return
+        left, top = self.place
+        point = int(ev.x), int(ev.y)
+        data = mouse_code(GLFW_MOUSE_BUTTON_LEFT, ev.button, ev.action, point, self.last, self.place)
+        self.last = point
+        if data and not self.overlay.destroyed:
+            self.overlay.write_to_child(data)
+
+    def frame(self, overlay, data):
+        if isinstance(data, list) and len(data) == 2 and all(type(i) is int and i > 0 for i in data):
+            overlay.kitten_result = None  # geometry is never an action
+            self.size = data
+            self.paint()
+
+    def paint(self):
+        from kitty.fast_data_types import (set_window_padding, set_window_render_data,
+                                          set_window_title_bar_render_data, update_window_visibility)
+        a, w = self.overlay, self.origin
+        if a.destroyed or w.destroyed or not a.is_visible_in_layout:
+            return
+        ids = a.os_window_id, a.tab_id, a.id
+        if getattr(a, "_kirx_title", None):
+            set_window_title_bar_render_data(*ids, a._kirx_title.screen, 0, 0, 0, 0)
+            a._kirx_title = None
+        update_window_visibility(w.os_window_id, w.tab_id, w.id, True)
+        view = viewport(a)
+        if self.view != view:
+            self.view = view
+            a.write_to_child("\x1bP@kitty-cmd" + json.dumps({"viewport": view}) + "\x1b\\")
+        update_window_visibility(*ids, bool(self.size))
+        if self.size:
+            width, height, _ = view
+            cw, ch = min(width, self.size[0]), min(height, self.size[1])
+            # With pane cards the bottom of the sidebar holds the shader's
+            # source strips. Actual tab hits are always above this boundary.
+            if self.pointer:
+                import kittymux_pxbar as px
+                state = px._S.windows.get(a.os_window_id, {})
+                if state.get("cards"):
+                    height = max(ch, state.get("bar_height", height))
+            left, top = position(width, height, cw, ch, self.pointer)
+            self.place = (left, top)
+            # Unique spaces in the shader's active_window_padding (L,B,R,T).
+            # The mouse padding remains zero. No new borders or layout cells.
+            set_window_render_data(*ids, a.screen, left, top, left + cw, top + ch, 1, 2, 3, 4, 0, 0, 0, 0)
+            set_window_padding(*ids, 0, 0, 0, 0)
