@@ -21,11 +21,11 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Pane names | Program and folder; an agent shows its task; two panes of one tab never share a label | A plain shell is named after its project |
 | A tab with several panes | Stacked tiles, one per pane, up to five, the focused pane in front. The ones behind are plain sheets in their app's colour: a cut-off piece of a logo reads as dirt | Built in the drawn sidebar and palette/activity card (up to five, capped by bar width so names keep room, 1.5 pt gap ring in the row's background) |
 | Icons | Coloured rounded tile per program, our own artwork | Built in the drawn sidebar and palette/activity card (`assets/logos/`, `kittymux_logos.py`, cached per size and theme; shell tile fallback; pane headers keep monochrome marks; text sidebar and icon font unchanged) |
-| Sidebar rows | A full pill, under session headings | A soft fill with radius 10, under project labels |
+| Sidebar rows | A full pill, under session headings | A soft fill with radius 10 under project or Rex session names. One title column for one or two tiles. The drawn sidebar shares the panes’ background opacity, including with cards on |
 | Sidebar with one tab | Can stay open | Hidden |
 | Palette | 330 px wide, rows of 28, a footer with key hints, centred on the window | 330 px wide, rows of 28, radius 16, scaled by `ui_scale`, plain line action icons with live keymap shortcuts, hairline footer, centred on the OS window in single-pane tabs and clamped to the largest pane in splits (stock kitty overlays cannot leave their host pane); other card pages keep 520 px |
 | Find | Small field over the pane, count, Pane / Tab / All and highlights | Ctrl+Shift+/ opens a rounded pixel field or a text row over a styled snapshot. Click Pane, Tab or All to switch. Tab uses the first marker colour. All groups clickable lines under tab names with coloured app tiles. The current match uses high-contrast ink. |
-| Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette |
+| Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette under This computer or a remote name. Empty sessions appear in search only. The drawn sidebar lists windows once under each session and dims offline groups |
 | Floating pane | The same header as a docked pane; minimises to a chip | A separate window, no chip |
 | Motion | Borders and focus fade; a new card fades in | None |
 | Tabs at the top | A second layout, after the sidebar is right | One text line per tab |

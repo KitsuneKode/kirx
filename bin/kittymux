@@ -2211,11 +2211,11 @@ def _pick_data(now: float) -> tuple[list, list, list, list]:
                 verdicts = json.load(f)
         except (OSError, ValueError):
             verdicts = {}
+        names = {t["id"]: t["title"] for t in kittymux_palette.tabs_from_ls(data, {}, 0, 0)} if verdicts else {}
         for osw in data:
             for tab in osw.get("tabs", []):
-                covered = any((x.get("user_vars") or {}).get(kittymux_modal.MODAL_VAR) == "1" for x in tab.get("windows", []))
                 for w in tab.get("windows", []):
-                    name = str((w if covered else tab).get("title") or "")       # with the card open, kitty names the tab after the card
+                    name = names.get(tab.get("id")) or str(w.get("title") or "")
                     v = verdicts.get(str(w.get("id"))) or {}
                     if not v.get("agent"):
                         continue
@@ -3174,7 +3174,8 @@ def act_cmd(argv: list[str]) -> int:
             pass
         return kittymux_rexclient.launch_failed(sock, pane)
     if op == "rex-workspace":
-        return rex_cmd(["workspace", a["id"]])
+        endpoint = os.environ.get("KITTYMUX_REX_ENDPOINT")
+        return rex_cmd(["workspace", a["id"], *(["-S", endpoint] if endpoint else [])], start_empty=a.get("empty", False))
     if op == "jump":
         rc = inbox_jump({"pid": a["pid"], "w": a["w"]})
         if rc == 0 and a.get("ack"):
@@ -4004,7 +4005,7 @@ def tabs_cmd(argv: list[str]) -> int:
         print("no live tabs published in tabs.json yet")
         return 0
     for win in windows:
-        host = win.get("host") or "kitty"
+        host = kittymux_rex.machine()
         pid = win.get("kitty_pid", "?")
         print(c("1", f"{host} (pid {pid})"))
         for tab in win.get("tabs") or []:
@@ -4059,7 +4060,7 @@ def phone_cmd(argv: list[str]) -> int:
     return subprocess.call([rex, "pair", *argv])
 
 
-def rex_cmd(argv: list[str]) -> int:
+def rex_cmd(argv: list[str], *, start_empty=False) -> int:
     import kittymux_rexattach
 
     sub = argv[0] if argv else ""
@@ -4319,6 +4320,11 @@ def rex_cmd(argv: list[str]) -> int:
             try:
                 _sid, view = kittymux_rexclient.resolve_or_create_session(
                     ctrl, pos[0] if pos else None, create=create, label=label, cwd=os.getcwd(), theme=theme)
+                # Only the palette's explicit empty-session choice may start a shell.
+                # Recheck the attached view in case another client got there first.
+                if start_empty and pos == [_sid] and view.get("session_id") == _sid and view.get("windows", []) == []:
+                    kittymux_rexclient.create_window(ctrl, _sid, cwd=os.getcwd(), theme=theme)
+                    view = ctrl.call("session.attach", {"session_id": _sid})["view"]
             finally:
                 ctrl.ws.close(graceful=True)
             res = kittymux_rexclient.open_workspace_in_kitty(sock, os.path.realpath(__file__), srv, view)

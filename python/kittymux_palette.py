@@ -1,4 +1,4 @@
-"""The command palette (pure): one searchable list of everything you can go to or do, drawn with the shared kit.
+"""The command palette: one searchable list of everything you can go to or do, drawn with the shared kit.
 
 Sources, in the order the list shows them:
   Needs you   unread attention events that ask for you (`pick` rows of kind `event`, urgent)      → jump to the agent
@@ -9,7 +9,7 @@ Sources, in the order the list shows them:
 
 Every item carries ONE `action` dict. The kitten hands it to `kittymux act`, which re-validates it (`validate_action`): the palette only ever asks
 for things on a whitelist, with ids and names shaped like ids and names. Text from tabs, agents and events is untrusted and is cleaned before it
-is drawn. Nothing here talks to kitty or reads a file."""
+is drawn. Nothing here talks to kitty. Tab names use the local checkout and title preference."""
 from __future__ import annotations
 
 import os
@@ -18,6 +18,9 @@ import unicodedata
 from typing import NamedTuple
 
 import kittymux_agents
+import kittymux_bartext
+import kittymux_features
+import kittymux_git
 import kittymux_keymap
 import kittymux_logos
 import kittymux_place
@@ -190,7 +193,7 @@ def from_tabs(tabs) -> list:
                    {"op": "focus-tab", "tab": t["id"]})
         raw_marks = t.get("marks")
         marks = tuple(str(m or "") for m in raw_marks) if isinstance(raw_marks, (list, tuple)) and raw_marks else ()
-        out.append(dict(it, shell=True, marks=marks, project=project, state=state,
+        out.append(dict(it, shell=True, marks=marks, project=project, state=state, words=t.get("path", ""),
                         windows=tuple(str(w) for w in t.get("windows") or ()), pid=str(t.get("pid") or "")))    # a tab without an agent shows a shell's tile, so titles line up
     return out
 
@@ -251,8 +254,17 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
     out = []
     number = 0
     for host in hosts:
-        section = f"Rex · {host.label}"
+        section = f"Rex · {R.machine(host.id, host.label)}"
+        if host.offline:
+            section += " · Offline"
         for session in host.sessions:
+            if session.windows == 0:
+                action = {"op": "rex-workspace", "id": session.id, "empty": True} if host.id == "local" else {}
+                out.append(dict(_item("Sessions", session.label, "empty", action=action), section=section, extra=True))
+                continue
+            if host.offline:
+                out.append(dict(_item("Sessions", session.label, session.counts), section=section))
+                continue
             number += 1
             tone = {"waiting": "warm", "error": "hot", "working": "calm", "done": "calm"}.get(session.state, "muted")
             glyph = kittymux_agents.state_glyph(session.state) if session.state else "○"
@@ -369,6 +381,7 @@ def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[st
             tab = _tab_of(it, tab_items)
             if tab is not None:
                 asking.add(tab["action"]["tab"])
+                it["title"] = tab["title"]
                 it["project"] = it.get("project") or tab.get("project", "")
                 it["marks"] = it.get("marks") or tab.get("marks", ())
     for it in tab_items:
@@ -391,6 +404,7 @@ def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: fl
     """The `tabs` for `from_tabs`, from `kitty @ ls` output: every tab with a pane, its title with the agent prefix stripped, its folder, its pane count and its
     rolled-up state. The palette's own overlay is not a pane. `panes`: kittymux_agents.load_panes(...)."""
     out = []
+    titles = kittymux_features.enabled("titles")
     for os_window in data if isinstance(data, list) else []:
         if not isinstance(os_window, dict) or os_window.get("wm_class") == "kittymux-float":
             continue                                     # a floating pane is listed under Floating, not as a tab
@@ -420,8 +434,14 @@ def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: fl
             hidden = {str(w.get("title") or "") for w in tab.get("windows") or [] if isinstance(w, dict) and w not in wins}
             if not raw or raw in hidden:          # kitty names a tab after its active window: with the palette up, that is the palette
                 raw = str(aw.get("title") or raw)
-            title = kittymux_place.clean(kittymux_agents.strip_title_prefix(raw))
-            out.append({"os": os_window.get("id"), "id": tab["id"], "title": title or "tab", "cwd": str(aw.get("cwd") or ""), "panes": len(wins), "state": state, "agent": name or "",
+            cwd = str(aw.get("cwd") or "")
+            commands = [p["cmdline"] for p in aw.get("foreground_processes") or () if isinstance(p, dict) and p.get("cmdline")]
+            if not commands and aw.get("cmdline"):
+                commands = [aw["cmdline"]]
+            facts = kittymux_place.facts(cwd, kittymux_git.info(cwd)) if cwd else None
+            title, project, path = kittymux_bartext.tab_name(raw, cwd, commands, name, facts, titles, wide)
+            out.append({"os": os_window.get("id"), "id": tab["id"], "title": title or "tab", "cwd": cwd, "project": project,
+                        "path": path, "panes": len(wins), "state": state, "agent": name or "",
                         "marks": marks, "windows": [w.get("id") for w in wins], "pid": pid,
                         "current": bool(tab.get("is_focused") or any(isinstance(w, dict) and w.get("id") == own_window for w in tab.get("windows") or []))})
     return out
@@ -504,7 +524,10 @@ def validate_action(obj, known_agents=()) -> dict | None:
     if op == "rex-block" and R.valid_target(obj.get("session_id"), obj.get("window_id"), obj.get("block_id"), allow_unplaced=True):
         return {k: obj[k] for k in ("op", "session_id", "window_id", "block_id")}
     if op == "rex-workspace" and R.valid_session_id(obj.get("id")):
-        return {"op": op, "id": obj["id"]}
+        action = {"op": op, "id": obj["id"]}
+        if obj.get("empty") is True:
+            action["empty"] = True
+        return action
     if op == "rex-create" and isinstance(obj.get("name"), str) and _SESSION.fullmatch(obj["name"]):
         return {"op": op, "name": obj["name"]}
     if op == "focus-tab" and num(obj.get("tab")):

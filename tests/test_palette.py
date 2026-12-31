@@ -589,3 +589,32 @@ class TabLogosTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TabNameTests(unittest.TestCase):
+    def test_home_shell_and_real_task_match_sidebar_names(self):
+        from pathlib import Path
+        def row(program, title):
+            win = dict(id=1, cmdline=[program], title=title, cwd=str(Path.home()),
+                       foreground_processes=[dict(cmdline=[program])])
+            tab = dict(id=2, title=title, windows=[win])
+            return P.from_tabs(P.tabs_from_ls([dict(tabs=[tab])], {}, 1, 0))[0]
+        for name, title, expected in (("zsh", "~", "zsh"), ("zsh", "notes", "notes"),
+                                      ("claude", "Claude Code", "Claude"),
+                                      ("codex", "✳ **Fix login**.", "Fix login")):
+            with self.subTest(name=name, title=title):
+                item = row(name, title)
+                self.assertEqual((item["title"], item["detail"]), (expected, "home"))
+
+    def test_attached_shell_does_not_show_a_generated_window_number(self):
+        cmd = ["python3", "/bin/kirx", "rex", "attach", "-S", "/tmp/example.sock", "--", "block:example"]
+        win = dict(id=1, title="shell", cwd="/code/api", foreground_processes=[dict(cmdline=cmd)])
+        tab = dict(id=2, title="Window 00000001", windows=[win])
+        item, = P.tabs_from_ls([dict(tabs=[tab])], {}, 1, 0)
+        self.assertEqual(item["title"], "shell")
+
+    def test_an_attention_event_uses_the_live_name_after_a_rename(self):
+        event = dict(kind="event", agent="codex", tone="urgent", text="codex Old name — Run?",
+                     action={"op": "jump", "w": "2", "pid": 12})
+        item = P.build([dict(id=1, pid=12, windows=[2], title="New name")], [event])[0]
+        self.assertEqual((item["title"], item["detail"]), ("New name", "Run?"))

@@ -12,10 +12,13 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import unquote
+
+import kittymux_logos
 
 _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 _SESSION = re.compile("session:" + _UUID)
@@ -55,6 +58,24 @@ def windows(view: dict) -> tuple[tuple[str, int], ...]:
                  for w in _objects(view.get("windows")))
 
 
+def generated_window(label: str) -> bool:
+    return bool(re.fullmatch(r"Window [0-9a-f]{8}", label))
+
+
+def machine(host_id: str = "local", label: str = "") -> str:
+    """Only presentation uses this name. Keep the server identity for actions and JSON."""
+    return "This computer" if host_id == "local" else _text(label) or host_id
+
+
+@dataclass(frozen=True)
+class Window:
+    id: str
+    title: str
+    folder: str
+    marks: tuple[str, ...]
+    state: str
+
+
 @dataclass(frozen=True)
 class Session:
     id: str
@@ -62,6 +83,8 @@ class Session:
     windows: int | None
     blocks: int | None
     state: str = ""
+    block_states: tuple[tuple[str, str], ...] = ()
+    rows: tuple[Window, ...] = ()
 
     @property
     def counts(self) -> str:
@@ -76,6 +99,8 @@ class Host:
     id: str
     label: str
     sessions: tuple[Session, ...] = ()
+    endpoint: str = ""
+    offline: bool = False
 
 
 class Model:
@@ -85,6 +110,7 @@ class Model:
         self.endpoint = endpoint
         self.views: dict[str, dict] = {}
         self.blocks: dict[tuple[str, str, str], dict] = {}
+        self.programs: dict[tuple[str, str, str], dict] = {}
         self.labels: dict[str, str] = {}
 
     def remove(self, session: str) -> None:
@@ -92,6 +118,7 @@ class Model:
         self.labels.pop(session, None)
         for key in [key for key in self.blocks if key[1] == session]:
             del self.blocks[key]
+            self.programs.pop(key, None)
 
     def set_view(self, session: str, view: dict) -> list[str]:
         """Replace topology and return new terminal blocks whose status needs a baseline."""
@@ -107,10 +134,12 @@ class Model:
         }
         for key in [key for key in self.blocks if key[1] == session and key[2] not in members]:
             del self.blocks[key]
+            self.programs.pop(key, None)
         new = []
         for bid, block in members.items():
             key = (self.endpoint, session, bid)
             if key not in self.blocks:
+                self.programs[key] = {}
                 self.blocks[key] = {}
                 if block.get("creator_name") == _TERMINAL:
                     new.append(bid)
@@ -126,7 +155,8 @@ class Model:
     def _record(current: dict, record: dict) -> None:
         rid, state = record.get("id", ""), record.get("state")
         if isinstance(rid, str) and isinstance(state, str) and state in _ACTIVITY:
-            current[rid] = _ACTIVITY[state]
+            app = _text(record.get("effective_app")) or _text(record.get("app"))
+            current[rid] = (_ACTIVITY[state], app)
 
     def event(self, line: bytes | str) -> str | None:
         """Apply a Rex JSON line. Return the session id if a new view is needed."""
@@ -169,29 +199,69 @@ class Model:
         return None
 
     def _status_event(self, sid: str, data: dict) -> None:
-        records = self.blocks.get((self.endpoint, sid, data["block_id"]))
+        key = (self.endpoint, sid, data["block_id"])
+        records = self.blocks.get(key)
         if records is None:
             return
         name, payload = data.get("name"), _dict(data.get("payload"))
-        if name == "program_status_changed":
+        program = self.programs[key]
+        if name == "process_changed":
+            fg = _dict(payload.get("foreground")) or _dict(payload.get("child"))
+            program["name"] = _text(fg.get("name"))
+            if cwd := _text(fg.get("cwd")):
+                program["cwd"] = cwd
+        elif name == "pwd_changed":
+            program["cwd"] = _text(payload.get("pwd"))
+        elif name == "title_changed":
+            program["title"] = _text(payload.get("title"))
+        elif name == "program_status_changed":
             self._record(records, _dict(payload.get("record")))
         if name == "program_status_removed" and isinstance(payload.get("ids"), list):
             for rid in payload["ids"]:
                 if isinstance(rid, str):
                     records.pop(rid, None)
 
+    def _window(self, sid, window, states) -> Window:
+        blocks = [b for layer in _objects(window.get("layers")) for b in _objects(layer.get("blocks"))
+                  if isinstance(b.get("block_id"), str)]
+        blocks.sort(key=lambda b: b["block_id"] != window.get("focused_block_id"))
+        marks, activity = [], set()
+        title, folder = _text(window.get("label")), ""
+        for b in blocks:
+            bid = b["block_id"]
+            key = (self.endpoint, sid, bid)
+            program = self.programs[key]
+            reports = self.blocks[key].values()
+            state = states[bid]
+            activity.add(state)
+            app = next((app for st, app in reports if st == state and app), "")
+            name = app or program.get("name") or _text(b.get("label"))
+            if not marks:
+                if not title or generated_window(title):
+                    title = program.get("title") or name or "Window"
+                path = program.get("cwd") or _text(b.get("cwd"))
+                if path.startswith("file://"):
+                    path = unquote("/" + path[7:].partition("/")[2])
+                folder = _text(path.rstrip("/").rsplit("/", 1)[-1]) or ("/" if path == "/" else "")
+            marks.append(kittymux_logos.logo_for_cmdlines([[name]]) if name else "")
+        return Window(_text(window.get("window_id")), title or "Window", folder, tuple(marks),
+                      next((s for s in _STATES if s in activity), ""))
+
     def sessions(self) -> tuple[Session, ...]:
-        counts: dict[str, int] = {}
-        activity: dict[str, set] = {}
-        for (_, sid, _), records in self.blocks.items():
-            counts[sid] = counts.get(sid, 0) + 1
-            activity.setdefault(sid, set()).update(records.values())
-        return tuple(
-            Session(sid, name, len(_objects(self.views[sid].get("windows"))) if sid in self.views else None,
-                    counts.get(sid, 0) if sid in self.views else None,
-                    next((state for state in _STATES if state in activity.get(sid, ())), ""))
-            for sid, name in self.labels.items()
-        )
+        states = {}
+        for (_, sid, bid), records in self.blocks.items():
+            activity = {s for s, _ in records.values()}
+            states.setdefault(sid, {})[bid] = next((s for s in _STATES if s in activity), "")
+        out = []
+        for sid, name in self.labels.items():
+            if sid not in self.views:
+                out.append(Session(sid, name, None, None))
+                continue
+            by_block = states.get(sid, {})
+            rows = tuple(self._window(sid, w, by_block) for w in _objects(self.views[sid].get("windows")))
+            state = next((s for s in _STATES if s in by_block.values()), "")
+            out.append(Session(sid, name, len(rows), len(by_block), state, tuple(by_block.items()), rows))
+        return tuple(out)
 
 
 _RT = sys.modules.setdefault("_kittymux_rex_rt", SimpleNamespace(inactive_socket=None))  # (sock_sig, service_procs_path | None, checked_mono)
@@ -447,6 +517,8 @@ class Follower:
                 self.proc.kill()
 
     def _publish(self, host: Host | None) -> None:
+        if host is None and self.host_id != "local" and self.host is not None:
+            host = replace(self.host, offline=True)
         if host != self.host and not self.stop.is_set():
             self.host = host
             self.notify()
@@ -480,7 +552,12 @@ class Follower:
             if self.stop.is_set():
                 return
             proc = self.proc = client.events()
-        model = Model(client.endpoint)
+        endpoint = client.endpoint
+        if not endpoint:
+            socket_info = _default_local_socket_sig()
+            if socket_info and socket_info[0] != "remote":
+                endpoint = socket_info[0]
+        model = Model(endpoint)
         with proc, selectors.DefaultSelector() as poll:
             try:
                 poll.register(proc.stdout, selectors.EVENT_READ)
@@ -511,7 +588,7 @@ class Follower:
                             return
                         if len(line) <= _MAX_LINE and (sid := model.event(line)):
                             client.view_into(model, sid, self.stop)
-                    self._publish(Host(self.host_id, self.label, model.sessions()))
+                    self._publish(Host(self.host_id, self.label, model.sessions(), model.endpoint))
                     if exit_empty and not model.labels:
                         return
             finally:
@@ -530,12 +607,14 @@ class Follower:
             if valid_session_id(sid):
                 model.labels[sid] = _text(entry.get("label")) or "Session"
                 client.view_into(model, sid, self.stop)
-        self._publish(Host(self.host_id, self.label, model.sessions()))
+        self._publish(Host(self.host_id, self.label, model.sessions(), model.endpoint))
         return True
 
 
 class Feed:
     """Discover hosts off the UI thread and own their followers until closed."""
+
+    window_rows = True
 
     def __init__(self, notify=lambda: None):
         self.notify = notify

@@ -27,6 +27,10 @@ if not hasattr(_S, "view"):
 
 def rex_hosts() -> tuple:
     feed = getattr(_S, "rex_feed", None)
+    if feed is not None and not getattr(feed, "window_rows", False):
+        # A pre-window feed (and its running worker methods) survived a hot upgrade.
+        stop_rex()
+        feed = None
     if feed is None:
         from kittymux_rex import Feed
         feed = _S.rex_feed = Feed()
@@ -177,7 +181,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     right, fb_h, scale = m
     fb_h = picture_height(fb_h)
     scale = round(scale * ui_scale(font_points()) * 8) / 8   # device px per drawn px, in eighths: the scale run the shaders read encodes it exactly
-    alpha = material_alpha()
+    alpha = material_alpha(os_window_id)
     try:
         from kitty.fast_data_types import get_options
         tm = get_boss().os_window_map.get(os_window_id)
@@ -266,18 +270,19 @@ def font_points():
 
 
 def glass_alpha(opacity) -> float:
-    """The sidebar as material: a little denser than the terminal's background_opacity (a structural surface reads
-    heavier than the content beside it), opaque when the window is."""
+    """Kitty applies opacity to terminal cells. The background picture owns its own alpha."""
     try:
-        op = float(opacity)
+        return max(0.0, min(1.0, float(opacity)))
     except (TypeError, ValueError):
         return 1.0
-    if op >= 1.0:
-        return 1.0
-    return round(min(1.0, op + (1.0 - op) * 0.35), 3)
 
 
-def material_alpha() -> float:
+def material_alpha(os_window_id) -> float:
+    try:
+        from kitty.fast_data_types import background_opacity_of
+        return glass_alpha(background_opacity_of(os_window_id))
+    except (ImportError, AttributeError):
+        pass
     try:
         from kitty.fast_data_types import get_options
         return glass_alpha(getattr(get_options(), "background_opacity", 1.0))
