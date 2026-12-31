@@ -427,3 +427,21 @@ def tool_in(cmdlines: Iterable[Iterable[str]]) -> str | None:
 
 
 _LAUNCHERS = _WRAPPERS | {"trmw"}               # programs whose own `--` separates them from the program they start
+
+
+def program_names(cmdline: Iterable[str]) -> list[str]:
+    """What a command line runs, by position only, never an argument: argv[0] after any launcher or wrapper; for a runtime with a script
+    (`node …/claude`) the script first, then the runtime."""
+    argv, _shift = command_argv(cmdline or [])
+    if argv and os.path.basename(argv[0]).lower() in _LAUNCHERS and "--" in argv:
+        argv = argv[argv.index("--") + 1:]
+    while argv and os.path.basename(argv[0]).lower() in _WRAPPERS:
+        argv = argv[1:]
+        while argv and argv[0].startswith("-"):
+            argv = argv[1:]
+    if not argv:
+        return []
+    names = [argv[0]]
+    if len(argv) > 1 and os.path.basename(argv[0]).lower() in _RUNTIMES and not argv[1].startswith("-"):
+        names.insert(0, argv[1])
+    return [(os.path.basename(n) or n).lower().lstrip("-") for n in names]
