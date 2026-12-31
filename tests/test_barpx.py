@@ -309,6 +309,15 @@ class RexBarTests(unittest.TestCase):
         self.assertGreater(rows[hit.y0 + 10][180][3], 0)
         self.assertTrue(any(px[3] > 235 for line in rows[hit.y0:hit.y1] for px in line[54:120]))
 
+    def test_the_active_row_on_glass_lands_on_its_solid_colour_and_stays_thin(self):
+        for bar, dark in ((0x090C10, True), (0xDFDFDF, False)):
+            fill, a = B.row_fill(bar, dark, 0.8)
+            self.assertLess(a, 0.5)
+            for shift in (16, 8, 0):
+                over, under, want = (th._lin(c >> shift & 255) for c in (fill, bar, B.surface_bg(bar, dark)))
+                self.assertAlmostEqual(over * a + under * (1 - a), want, delta=0.002)
+            self.assertEqual(B.row_fill(bar, dark, 1.0), (B.surface_bg(bar, dark), 1.0))
+
     def test_single_and_double_tiles_share_the_title_column(self):
         from unittest.mock import patch
         rows = [G.Row(1, "single", "web"), G.Row(2, "double", "web", stack=("codex",))]

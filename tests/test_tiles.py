@@ -169,7 +169,7 @@ class TileRenderAndCacheTests(unittest.TestCase):
         self.assertTrue(any(abs(r - 0x1D) <= 4 and abs(g - 0x63) <= 4 and abs(b - 0xED) <= 4 for r, g, b in back_peek))
 
     def test_the_selected_row_and_its_gaps_have_one_alpha_on_glass(self):
-        # the fill was laid over the bar's own alpha (0.98) and the gap ring replaced it (0.87)
+        # the ring replaces the sheet behind it: a second veil there would show as a brighter gap
         row = G.Row(1, "Two", "web", mark="claude", stack=("docker",), active=True)
         for width in (260, 82):
             out = B.render(G.group([row]), dark_pal(), width=width, height=140, alpha=.87)
@@ -177,7 +177,7 @@ class TileRenderAndCacheTests(unittest.TestCase):
             hb = next(h for h in out.hits if h.kind == "tab")
             cy = (hb.y0 + hb.y1) // 2
             x = width - 30 if width > 130 else width // 2 - 14
-            self.assertAlmostEqual(px[cy][x][3], 222, delta=6)
+            self.assertAlmostEqual(px[cy][x][3], round(B.GLASS_VEIL * 255), delta=1)
             if width > 130:
                 self.assertEqual(px[cy][B.PAD + B.TILE], px[cy][x])
 

@@ -177,7 +177,7 @@ def shown_title(raw, cwd, foreground, agent, facts, enabled, limit, cells, last_
 
 
 def tab_name(raw, cwd, foreground, agent, facts, enabled, cells):
-    """The same title, group and path for the sidebar, palette and Projects."""
+    """The same title, group and path for the sidebar and the palette."""
     project = project_name(facts)
     if any(len(cmd) > i + 2 and _basename(cmd[i]) in ("kirx", "kittymux")
            and cmd[i + 1] == "rex" and cmd[i + 2] == "attach" for cmd in foreground for i in (0, 1)):

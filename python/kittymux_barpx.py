@@ -47,6 +47,7 @@ T_TITLE, T_META = 13, 11.5
 FADE = 24           # a title too long for its row fades out over this much
 MESSAGE_LINES = 2   # by activity, what an agent asks may take this many
 MAP_STEP = 6        # the row map's marker colours: the bar's red channel +6 and +12 (rows), +18 (the scale run)
+GLASS_VEIL = 0.25   # the active row's own alpha on glass: enough to land on its colour, thin enough to keep the wallpaper
 SCALE_RUN = 8       # column 0's last pixels: a run of round(8 × scale) device px in the scale marker, so the shader knows the scale
 BOTTOM = 12         # logical px kept clear at the bottom for the scale run
 MEDIUM, SEMIBOLD, REGULAR = dp.Pango.Weight.MEDIUM, dp.Pango.Weight.SEMIBOLD, dp.Pango.Weight.NORMAL
@@ -125,6 +126,20 @@ def title_x(count: int, cap: int) -> int:
 def surface_bg(bg: int, dark: bool) -> int:
     """The active row's fill colour over `bg`, shared with stacked tile gap rings so no seam shows."""
     return th.blend(0xFFFFFF, bg, 0.075) if dark else th.blend(0x000000, bg, 0.06)
+
+
+def row_fill(bar: int, dark: bool, alpha: float) -> tuple[int, float]:
+    """The active row's (colour, alpha). On glass it is a thin veil that lands on the solid row's colour, so the
+    wallpaper shows through the row as it does beside it. Kitty blends the picture in linear light."""
+    solid = surface_bg(bar, dark)
+    if alpha >= 1.0:
+        return solid, 1.0
+    out = 0
+    for shift in (16, 8, 0):
+        want, under = (th._lin(c >> shift & 255) for c in (solid, bar))
+        v = max(0.0, min(1.0, (want - (1 - GLASS_VEIL) * under) / GLASS_VEIL))
+        out |= round(255 * (12.92 * v if v <= 0.0031308 else 1.055 * v ** (1 / 2.4) - 0.055)) << shift
+    return out, GLASS_VEIL
 
 
 def scale_marker(bar: int) -> int:
@@ -304,8 +319,8 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
     lead = row.active or row.state in SPOKEN or row.state in ("working", "done", "unread")
     ink = p.faint if row.muted else p.text if lead else p.muted
     cy = y + ROW_PAD + LINE / 2
-    row_bg = surface_bg(p.bar, pt.dark) if row.active else p.bar
-    _, drawn_n = pt.tile_stack(PAD, cy - TILE / 2, row_tiles(row, cap), row_bg, limit=cap, alpha=alpha if row.active or alpha == 1 else 0)
+    ring_bg, ring_a = row_fill(p.bar, pt.dark, alpha) if row.active else (p.bar, 1.0 if alpha >= 1.0 else 0.0)
+    _, drawn_n = pt.tile_stack(PAD, cy - TILE / 2, row_tiles(row, cap), ring_bg, limit=cap, alpha=ring_a)
     text_x = title_x(drawn_n, cap)
     end = right
     if state_mark(pt, right - 4, cy, row, p):
@@ -337,10 +352,12 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
 def _surface(pt, x, y, w, h, bg: int | None = None, alpha: float = 1.0) -> None:
     """The row you are on: one soft fill, no outline."""
     if bg is not None:
+        y, bottom = round(y * pt.s) / pt.s, round((y + h) * pt.s) / pt.s        # the row map's own bounds: no soft line at 1.33x
+        h = bottom - y
         pt.cr.save()
         if alpha < 1.0:
             pt.cr.set_operator(cairo.OPERATOR_SOURCE)        # as the stack's gap ring: one alpha for the whole row on glass
-        pt.fill_rrect(x, y, w, h, ACTIVE_R, surface_bg(bg, pt.dark), alpha)
+        pt.fill_rrect(x, y, w, h, ACTIVE_R, *row_fill(bg, pt.dark, alpha))
         pt.cr.restore()
     elif pt.dark:
         pt.fill_rrect(x, y, w, h, ACTIVE_R, 0xFFFFFF, 0.075)
@@ -396,12 +413,12 @@ def _render_rail(pt, groups, pal, width, height, s, hits, start, alpha=1.0):
     return start, shown, total
 
 
-def _header(pt, groups, pal, width, hits, s, activity) -> None:
+def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
     cy, left, right = HEADER_H / 2, PAD + 7, width - PAD - 7
     _sidebar_icon(pt, left, cy, pal.muted)
     _action(hits, "collapse", left - 14, cy - 14, 28, 28, s)
     if activity:
-        _surface(pt, right - 14, cy - 14, 28, 28)
+        _surface(pt, right - 14, cy - 14, 28, 28, pal.bar, alpha)
     _activity_icon(pt, right, cy, pal.text if activity else pal.muted)
     if not activity and G.needs_you(groups):
         pt.dot(right + 8, cy - 8, 3, pal.accent)
@@ -434,7 +451,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     if width < RAIL_MAX:
         st, shown, total = _render_rail(pt, groups, pal, width, height, s, hits, start, alpha)
         return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
-    _header(pt, groups, pal, width, hits, s, activity)
+    _header(pt, groups, pal, width, hits, s, activity, alpha)
     right = width - PAD
     cap = stack_cap(width)
     words = {id(r): _lines(pt, r, activity and not g.heading, max(10, right - title_x(len(row_tiles(r, cap)), cap)))
