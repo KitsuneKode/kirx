@@ -29,8 +29,14 @@ UI = "SF Pro Text, Inter, Cantarell, sans-serif"     # the desktop's own face fi
 STEP = 8            # every distance is this or half of it
 INSET = STEP        # rows sit this far in from each edge
 PAD = 2 * STEP      # what a row holds starts here
-MARK = 16           # an agent's or a program's mark
-TEXT_X = PAD + MARK + STEP
+MARK = 16           # plain one-colour mark (used by pane headers)
+TILE = int(dp.TILE_SIZE)      # 20 pt rounded brand tile
+TILE_GAP = 10                 # logical pt between tile stack and title (matches approved mockup)
+STACK_STEP = int(dp.STACK_STEP)
+STACK_RING = dp.STACK_RING
+STACK_MAX = dp.STACK_MAX
+MIN_TITLE_ROOM = 88           # narrow bars trim the stack before squeezing the tab name
+TEXT_X = PAD + TILE + TILE_GAP
 LINE = 18           # one line of text
 ROW_PAD = 7         # above and below a row's text: one line makes a 32 px row
 ACTIVE_R = 10       # the one radius
@@ -81,15 +87,38 @@ def _rgb(c: int) -> tuple[float, float, float]:
     return ((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255
 
 
+def _nudge_ch(val: int, d: int) -> int:
+    return val + d if val + d <= 255 else val - d
+
+
 def _nudge(bar: int, d: int) -> int:
-    r = (bar >> 16) & 255
-    r = r + d if r + d <= 255 else r - d
+    r = _nudge_ch((bar >> 16) & 255, d)
     return (r << 16) | (bar & 0xFFFF)
 
 
-def marker(bar: int, i: int) -> int:
-    """The row map colour of the i-th tab row: the bar with its red channel nudged up (down on a very light bar)."""
-    return _nudge(bar, MAP_STEP * (1 + i % 2))
+def marker(bar: int, i: int, stack_n: int = 1) -> int:
+    """The row map colour of the i-th tab row: red alternates +6/+12 for row bounds, green encodes the tile stack
+    count (1..STACK_MAX) in steps of MAP_STEP so the hover/press shader leaves tiles untouched."""
+    r = _nudge_ch((bar >> 16) & 255, MAP_STEP * (1 + i % 2))
+    g = _nudge_ch((bar >> 8) & 255, MAP_STEP * max(1, min(STACK_MAX, int(stack_n))))
+    return (r << 16) | (g << 8) | (bar & 0xFF)
+
+
+def stack_cap(width: float) -> int:
+    """Most tiles that fit in a row of logical `width` while leaving MIN_TITLE_ROOM for the title and state mark."""
+    avail = width - 2 * PAD - 16
+    extra = int((avail - MIN_TITLE_ROOM - TILE - TILE_GAP) // STACK_STEP)
+    return max(1, min(STACK_MAX, 1 + max(0, extra)))
+
+
+def row_tiles(row: G.Row, limit: int) -> tuple[str, ...]:
+    """The logos drawn for a row: focused pane first, then stacked panes, capped at `limit`."""
+    return (row.mark, *row.stack)[:max(1, limit)]
+
+
+def surface_bg(bg: int, dark: bool) -> int:
+    """The active row's fill colour over `bg`, shared with stacked tile gap rings so no seam shows."""
+    return th.blend(0xFFFFFF, bg, 0.075) if dark else th.blend(0x000000, bg, 0.06)
 
 
 def scale_marker(bar: int) -> int:
@@ -234,11 +263,11 @@ def _more(pt, cx, y, label, p, hits, kind, s):
     hits.append(Hit(kind, int(round(y * s)), int(round((y + MORE_H) * s))))
 
 
-def _row_hit(cr, hits, row, pal, tab_i, y0, y1):
+def _row_hit(cr, hits, row, pal, tab_i, y0, y1, stack_n: int = 1):
     if row.rex_session:
         hits.append(Hit("rex-session", y0, y1, rex_session=row.rex_session))
         return tab_i
-    cr.set_source_rgb(*_rgb(marker(pal.bar, tab_i)))
+    cr.set_source_rgb(*_rgb(marker(pal.bar, tab_i, stack_n)))
     cr.rectangle(0, y0, 1, y1 - y0)
     cr.fill()
     hits.append(Hit("tab", y0, y1, tab_id=row.tab_id))
@@ -263,11 +292,13 @@ def _height(n: int) -> int:
     return 2 * ROW_PAD + LINE * n
 
 
-def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words) -> None:
+def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, alpha: float = 1.0) -> int:
     lead = row.active or row.state in SPOKEN or row.state in ("working", "done", "unread")
     ink = p.faint if row.muted else p.text if lead else p.muted
     cy = y + ROW_PAD + LINE / 2
-    _mark(pt, PAD, cy, row.mark, p.faint if row.muted else p.text if row.active or row.state in NEEDS else p.muted)
+    row_bg = surface_bg(p.bar, pt.dark) if row.active else p.bar
+    stack_w, drawn_n = pt.tile_stack(PAD, cy - TILE / 2, row_tiles(row, cap), row_bg, limit=cap, alpha=alpha)
+    text_x = PAD + stack_w + TILE_GAP
     end = right
     if state_mark(pt, right - 4, cy, row, p):
         end -= 16
@@ -278,25 +309,28 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words) -> None:
         w = pt.text_w(tail, T_META, family=UI, tnum=True)
         pt.text(end - w, cy, tail, T_META, p.faint, family=UI, tnum=True)
         end -= w + STEP
-    room = max(10, end - TEXT_X)
-    tw = _faded(pt, TEXT_X, cy, row.title or "Untitled", T_TITLE, ink, room, weight=MEDIUM if row.state in NEEDS and not row.muted else REGULAR, family=UI)
+    room = max(10, end - text_x)
+    tw = _faded(pt, text_x, cy, row.title or "Untitled", T_TITLE, ink, room, weight=MEDIUM if row.state in NEEDS and not row.muted else REGULAR, family=UI)
     beside = row.project if activity and not _agent_row(row, activity) else shown_path(row.path, branch)
     if beside and room - tw > 40:
-        pt.text(TEXT_X + tw + STEP, cy, beside, T_META, p.faint, family=UI, width=room - tw - STEP, mid=True)
+        pt.text(text_x + tw + STEP, cy, beside, T_META, p.faint, family=UI, width=room - tw - STEP, mid=True)
     if _agent_row(row, activity):
         cy += LINE
         w = pt.text_w(row.age, T_META, family=UI, tnum=True) if row.age else 0
         if w:
             pt.text(right - w, cy, row.age, T_META, p.faint, family=UI, tnum=True)
-        _faded(pt, TEXT_X, cy, row.project, T_META, p.faint, right - TEXT_X - (w + STEP if w else 0), family=UI)
+        _faded(pt, text_x, cy, row.project, T_META, p.faint, right - text_x - (w + STEP if w else 0), family=UI)
     for text in words:
         cy += LINE
-        _faded(pt, TEXT_X, cy, text, T_META, p.muted, right - TEXT_X, family=UI)
+        _faded(pt, text_x, cy, text, T_META, p.muted, right - text_x, family=UI)
+    return drawn_n
 
 
-def _surface(pt, x, y, w, h) -> None:
+def _surface(pt, x, y, w, h, bg: int | None = None, alpha: float = 1.0) -> None:
     """The row you are on: one soft fill, no outline."""
-    if pt.dark:
+    if bg is not None:
+        pt.fill_rrect(x, y, w, h, ACTIVE_R, surface_bg(bg, pt.dark), alpha)
+    elif pt.dark:
         pt.fill_rrect(x, y, w, h, ACTIVE_R, 0xFFFFFF, 0.075)
     else:
         pt.fill_rrect(x, y, w, h, ACTIVE_R, 0x000000, 0.06)
@@ -335,14 +369,13 @@ def _render_rail(pt, groups, pal, width, height, s, hits, start):
                 break
             tx, ty = cx - RAIL_TILE / 2, y + (RAIL_ROW - RAIL_TILE) / 2
             if row.active:
-                _surface(pt, tx, ty, RAIL_TILE, RAIL_TILE)
-            tab_i = _row_hit(cr, hits, row, pal, tab_i, int(round(y * s)), int(round((y + RAIL_ROW) * s)))
-            lead = row.active or (row.state in NEEDS and not row.muted)
-            _mark(pt, cx - MARK / 2, y + RAIL_ROW / 2, row.mark, pal.text if lead else pal.faint if row.muted else pal.muted)
+                _surface(pt, tx, ty, RAIL_TILE, RAIL_TILE, pal.bar)
+            tab_i = _row_hit(cr, hits, row, pal, tab_i, int(round(y * s)), int(round((y + RAIL_ROW) * s)), 1)
+            pt.tile(cx - TILE / 2, y + (RAIL_ROW - TILE) / 2, row.mark)
             if row.state == "working":
-                state_mark(pt, cx, ty + RAIL_TILE - 3.5, row, pal)            # its three dots go under the mark
+                state_mark(pt, cx, ty + RAIL_TILE - 3.5, row, pal)            # its three dots go under the tile
             else:
-                state_mark(pt, tx + RAIL_TILE - 7, ty + 7, row, pal)
+                state_mark(pt, tx + RAIL_TILE - 5.5, ty + 5.5, row, pal)
             shown += 1
             y += RAIL_ROW
         skip = 0
@@ -367,7 +400,7 @@ def _header(pt, groups, pal, width, hits, s, activity) -> None:
 
 
 def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1.0, alpha: float = 1.0, resources=None,
-           start: int = 0, activity: bool = False) -> Picture:
+           start: int = 0, activity: bool = False, encode=None) -> Picture:
     """Draw the bar. `width`/`height` are logical px; the picture is width*scale × height*scale device px. `start` tab rows
     are scrolled off the top when the tabs don't all fit (kittymux_pxbar keeps the active one in view). `activity`: the
     groups are kittymux_groups.by_activity's."""
@@ -381,11 +414,12 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     s, hits = scale, []
     if width < RAIL_MAX:
         st, shown, total = _render_rail(pt, groups, pal, width, height, s, hits, start)
-        return Picture(_png(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
+        return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
     _header(pt, groups, pal, width, hits, s, activity)
     right = width - PAD
-    room = right - TEXT_X
-    words = {id(r): _lines(pt, r, activity, room) for g in groups for r in g.rows}
+    cap = stack_cap(width)
+    words = {id(r): _lines(pt, r, activity, max(10, right - (PAD + TILE + (len(row_tiles(r, cap)) - 1) * STACK_STEP + TILE_GAP)))
+             for g in groups for r in g.rows}
     tall = {id(r): _height(1 + len(words[id(r)]) + _agent_row(r, activity)) for g in groups for r in g.rows}
     total = sum(len(g.rows) for g in groups)
     start = max(0, min(start, max(0, total - 1)))
@@ -417,16 +451,16 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
                 limit = 0                     # full: no later group either
                 break
             if row.active:
-                _surface(pt, INSET, y, width - 2 * INSET, h)
-            tab_i = _row_hit(cr, hits, row, pal, tab_i, int(round(y * s)), int(round((y + h) * s)))
-            _draw_row(pt, row, y, right, pal, activity, g.branch, words[id(row)])
+                _surface(pt, INSET, y, width - 2 * INSET, h, pal.bar, alpha)
+            drawn_n = _draw_row(pt, row, y, right, pal, activity, g.branch, words[id(row)], cap, alpha)
+            tab_i = _row_hit(cr, hits, row, pal, tab_i, int(round(y * s)), int(round((y + h) * s)), drawn_n)
             shown += 1
             y += h
         if not limit:
             break
     if total - start - shown > 0:
         _more(pt, width / 2, height - BOTTOM - MORE_H, f"↓ {total - start - shown} more", pal, hits, "down", s)
-    return Picture(_png(surf, alpha >= 1), tuple(hits), W, H, start, shown, total)
+    return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, start, shown, total)
 
 
 def _png(surf, opaque: bool = False) -> bytes:

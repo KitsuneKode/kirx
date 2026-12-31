@@ -54,8 +54,14 @@ grep -qE "Failed to load custom tab_bar|Custom draw tab function failed" "$T/kit
 
 # the upgrade: the files change under the running kitty, then kittymux upgrade's reload (twice, as it does)
 rm -rf "$TREE/python" "$TREE/assets" "$TREE/kittymux.conf"; cp -a "$T/new/." "$TREE/"
-for i in 1 2; do kitty @ --to "$SOCK" load-config >/dev/null 2>&1 || fail "load-config #$i failed"; sleep 1; redraw; done
-sleep 1; redraw
+# Back to back and without a redraw in between, as kittymux upgrade does it: the geninclude then runs against whatever
+# helpers the old release left in memory. (2026-12-31: kitty showed "Errors parsing configuration" and dropped the sidebar's
+# settings, because the old kittymux_switches did not know a new setting. kitty shows the error in a window of its own.)
+for i in 1 2; do kitty @ --to "$SOCK" load-config >/dev/null 2>&1 || fail "load-config #$i failed"; done
+no_errors() { local e; e=$(kitty @ --to "$SOCK" ls | python3 -c 'import sys,json
+print(" ".join(str(w["id"]) for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if any("__show_error__" in p["cmdline"] for p in w["foreground_processes"])))')
+  [ -z "$e" ] || { kitty @ --to "$SOCK" get-text --match "id:${e%% *}" | grep -vE "^ *[~^]*$" | tail -5 | sed 's/^/  | /'; fail "$1: kitty shows a config error"; }; }
+sleep 2; no_errors "after the upgrade"; redraw
 
 [ "$(tabs)" = "3" ] || fail "tabs changed across the upgrade: $(tabs)"
 kill -0 "$KPID" 2>/dev/null || fail "kitty died"
@@ -94,4 +100,5 @@ print(next(t["title"] for t in json.load(sys.stdin)[0]["tabs"] if t["is_active"]
   [ "$(active)" = api ] || fail "after the upgrade a click on the row drawn for 'api' activated '$(active)': the hit test is the old release's"
   echo "  ok   after the upgrade a click on a pixel-bar row activates the tab drawn there"
 fi
+no_errors "at the end"
 echo "PASS: a kitty started on $OLD_REV upgrades in place to ${SMOKE_UPGRADE_TO:-this checkout} and keeps drawing kittymux's bar (3 tabs intact)"

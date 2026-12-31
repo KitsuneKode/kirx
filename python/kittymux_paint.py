@@ -14,12 +14,22 @@ gi.require_version("Rsvg", "2.0")
 import cairo  # noqa: E402
 from gi.repository import Pango, PangoCairo, Rsvg  # noqa: E402
 
+import kittymux_logos as logos  # noqa: E402
 import kittymux_theme as th  # noqa: E402
 
 ICONS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "icons")
 
 INK_GROW_MAX = 1.5       # a mark drawn small inside its own box (goose fills 70 %) grows to fill it, at most this much
 WIDE_REACH = 1.15        # a very wide mark (Go: 100 % x 38 %) may run this far past the box's width, so it is not a sliver
+
+TILE_SIZE = 20.0         # logical pt: rounded app tile side
+TILE_R = 5.5             # logical pt: rounded tile corner radius
+TILE_RIM = 0.5           # logical pt: inset inner rim stroke width
+TILE_RIM_DARK = 0.141    # #ffffff24 on dark themes
+TILE_RIM_LIGHT = 0.122   # #0000001f on light themes
+STACK_STEP = 7.0         # logical pt: 20 - 13 overlap per extra tile in a stack
+STACK_RING = 1.5         # logical pt: gap ring around front tiles in the row's background
+STACK_MAX = 5            # most tiles drawn for a multi-pane tab
 
 
 @functools.lru_cache(maxsize=128)
@@ -73,16 +83,19 @@ def rrect(cr, x, y, w, h, r):
     cr.close_path()
 
 
+TILE_CACHE_LIMIT = 64       # about 3 KB each at 1.33x
+
+
 class Resources:
-    """Bounded, window-owned Pango/SVG caches. No context or timer survives the window."""
+    """Bounded, window-owned Pango/SVG/tile caches. No context or timer survives the window."""
     def __init__(self, limit=256):
         self.limit = max(1, limit)
-        self.layouts, self.fonts, self.icons = OrderedDict(), OrderedDict(), OrderedDict()
+        self.layouts, self.fonts, self.icons, self.tiles = OrderedDict(), OrderedDict(), OrderedDict(), OrderedDict()
 
-    def get(self, cache, key, create):
+    def get(self, cache, key, create, limit=None):
         if key not in cache:
             cache[key] = create()
-            if len(cache) > self.limit:
+            if len(cache) > (limit or self.limit):
                 cache.popitem(last=False)
         cache.move_to_end(key)
         return cache[key]
@@ -189,3 +202,108 @@ class Painter:
             cr.stroke()
         else:
             cr.fill()
+
+    # rounded brand tiles ---------------------------------------------------------------------------------------------
+    def _tile_surface(self, name: str, size: float = TILE_SIZE):
+        """Render a rounded brand tile once per (logo, device-px size, theme) and cache it in self.resources.tiles."""
+        spec = logos.spec_for(name)
+        px = max(1, int(round(size * self.s)))
+        key = (spec.key, px, self.dark)
+
+        def build():
+            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, px, px)
+            cr = cairo.Context(surf)
+            k = px / size
+            r = TILE_R * (size / TILE_SIZE) * k
+            ground = logos.ground_for(spec, self.dark)
+            cr.save()
+            rrect(cr, 0, 0, px, px, r)
+            cr.clip()
+            cr.set_source_rgba(*rgb(ground, 1.0))
+            cr.paint()
+            if spec.key == "shell" or not spec.svg:
+                # Drawn shell prompt (matches brand3/icons/index.html viewBox 0 0 14 14)
+                w = spec.scale * px
+                ox = (px - w) / 2
+                u = w / 14.0
+                cr.new_path()
+                cr.move_to(ox + 3.0 * u, ox + 4.0 * u)
+                cr.line_to(ox + 6.0 * u, ox + 7.0 * u)
+                cr.line_to(ox + 3.0 * u, ox + 10.0 * u)
+                cr.move_to(ox + 7.5 * u, ox + 10.5 * u)
+                cr.line_to(ox + 11.5 * u, ox + 10.5 * u)
+                cr.set_source_rgba(*rgb(spec.mark if spec.mark is not None else logos.SHELL_MARK, 1.0))
+                cr.set_line_width(1.6 * u)
+                cr.set_line_cap(cairo.LINE_CAP_ROUND)
+                cr.set_line_join(cairo.LINE_JOIN_ROUND)
+                cr.stroke()
+            else:
+                try:
+                    st = os.stat(spec.svg)
+                    ver = (st.st_mtime_ns, st.st_size)
+                except OSError:
+                    ver = (0, 0)
+                handle = Rsvg.Handle.new_from_file(spec.svg)      # the finished tile is cached, so the file is not kept
+                vp = Rsvg.Rectangle()
+                if spec.full_bleed:
+                    vp.x, vp.y, vp.width, vp.height = 0.0, 0.0, float(px), float(px)
+                elif spec.svg.startswith(ICONS + os.sep):
+                    try:
+                        fit_k, cx, cy = ink_fit(ink_box(spec.svg, ver))
+                    except Exception:
+                        fit_k, cx, cy = 1.0, 0.5, 0.5
+                    box = spec.scale * px
+                    full = box * fit_k
+                    vp.x, vp.y = px / 2 - cx * full, px / 2 - cy * full
+                    vp.width, vp.height = full, full
+                else:
+                    w = spec.scale * px
+                    vp.x, vp.y, vp.width, vp.height = (px - w) / 2, (px - w) / 2, w, w
+                if spec.mark is not None:
+                    cr.push_group()
+                    handle.render_document(cr, vp)
+                    mask = cr.pop_group()
+                    cr.set_source_rgba(*rgb(spec.mark, 1.0))
+                    cr.mask(mask)
+                else:
+                    handle.render_document(cr, vp)
+            cr.restore()
+            # Inset half-point rim
+            rim_w = TILE_RIM * k
+            rrect(cr, rim_w / 2, rim_w / 2, px - rim_w, px - rim_w, max(0.0, r - rim_w / 2))
+            if self.dark:
+                cr.set_source_rgba(1.0, 1.0, 1.0, TILE_RIM_DARK)
+            else:
+                cr.set_source_rgba(0.0, 0.0, 0.0, TILE_RIM_LIGHT)
+            cr.set_line_width(rim_w)
+            cr.stroke()
+            surf.flush()
+            return surf
+
+        return self.resources.get(self.resources.tiles, key, build, TILE_CACHE_LIMIT)
+
+    def tile(self, x: float, y: float, name: str, size: float = TILE_SIZE) -> None:
+        """Stamp a cached rounded brand tile at logical (x, y)."""
+        surf = self._tile_surface(name, size)
+        self.cr.set_source_surface(surf, round(x * self.s), round(y * self.s))
+        self.cr.paint()
+
+    def tile_stack(self, x: float, y: float, names, row_bg: int, *, size: float = TILE_SIZE, step: float = STACK_STEP,
+                   ring: float = STACK_RING, limit: int = STACK_MAX, alpha: float = 1.0) -> tuple[float, int]:
+        """Draw stacked rounded tiles front-one-first with a gap ring in `row_bg`. Returns (logical width, count)."""
+        items = tuple(names[:max(1, limit)]) if names else ("",)
+        n = len(items)
+        s = self.s
+        r_ring = TILE_R * (size / TILE_SIZE) + ring
+        for i in range(n - 1, -1, -1):
+            tx = x + i * step
+            if i < n - 1:
+                self.cr.save()
+                if alpha < 1.0:
+                    self.cr.set_operator(cairo.OPERATOR_SOURCE)
+                rrect(self.cr, (tx - ring) * s, (y - ring) * s, (size + 2 * ring) * s, (size + 2 * ring) * s, r_ring * s)
+                self.cr.set_source_rgba(*rgb(row_bg, alpha))
+                self.cr.fill()
+                self.cr.restore()
+            self.tile(tx, y, items[i], size)
+        return size + (n - 1) * step, n

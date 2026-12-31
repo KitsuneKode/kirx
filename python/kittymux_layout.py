@@ -164,16 +164,38 @@ def _import_here(name: str):
     return __import__(name)
 
 
+def _switches():
+    """The settings catalog of THIS release. kitty reads the config before tab_bar.py refreshes the helpers, so an upgraded
+    kitty still holds the old catalog here, without the new settings. It keeps no state: reading it again is safe."""
+    import importlib
+    import sys
+    old = "kittymux_switches" in sys.modules
+    module = _import_here("kittymux_switches")
+    return importlib.reload(module) if old else module
+
+
+def _cards_pipeline(sdir: str):
+    """The shader of the pane cards when they are on and built, else None. Never raises: that would drop the whole config."""
+    try:
+        if _switches().enabled("cards", sdir):
+            cards = _import_here("kittymux_cards")
+            if cards.available():
+                return cards.PIPE
+    except Exception:
+        pass
+    return None
+
+
 def _trail_on(sdir: str) -> bool:
     try:
-        return bool(_import_here("kittymux_switches").enabled("trail", sdir))
+        return bool(_switches().enabled("trail", sdir))
     except Exception:
         return False
 
 
 def _pxbar_on(sdir: str) -> bool:
     try:
-        return bool(_import_here("kittymux_switches").enabled("pxbar", sdir))
+        return bool(_switches().enabled("pxbar", sdir))
     except Exception:
         return False
 
@@ -487,7 +509,7 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
         if focus:
             shaders.append(focus)
             lines.append("active_border_color none")
-        shaders.append(PXBAR_PIPELINE)
+        shaders.append((version >= (0, 51, 1) and _cards_pipeline(sdir)) or PXBAR_PIPELINE)
         lines.append("custom_shaders " + " ".join(shaders))
         if known:                                    # a margin makes kitty draw every window's border: here it vanishes instead of boxing each pane
             lines.append("inactive_border_color " + bg)
@@ -530,8 +552,7 @@ def attention_allowed(sdir: str, steals: bool | None, env=None) -> bool:
         folder = os.path.dirname(os.path.realpath(here)) if here else ""
         if folder and folder not in sys.path:
             sys.path.insert(0, folder)
-        import kittymux_switches
-        if kittymux_switches.enabled("attention", sdir, env):
+        if _switches().enabled("attention", sdir, env):
             return True
     except Exception:
         pass                                  # cannot read the switch: the safe answer below (a bell that would steal focus stays off)
@@ -941,7 +962,10 @@ def main() -> int:
     if layout is not None:                     # nothing saved → print nothing, change nothing
         sys.stdout.write(render_conf(layout))
     sys.stdout.write(theme_conf(sdir))         # chosen theme override (only when saved via `kittymux theme`)
-    sys.stdout.write(hold_shaders(gated_conf(kitty_version(), sdir, have_slangc())))
+    gated = gated_conf(kitty_version(), sdir, have_slangc())
+    if "kittymux-pxbar-cards.pipeline" in gated and layout and layout.edge == "left" and layout.mode == "full":
+        sys.stdout.write("tab_bar_min_tabs 1\n")
+    sys.stdout.write(hold_shaders(gated))
     sys.stdout.write(attention_conf(sdir, hypr_focus_on_activate()))
     return 0
 

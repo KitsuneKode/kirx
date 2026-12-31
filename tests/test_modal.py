@@ -181,6 +181,38 @@ class HandleResultTests(unittest.TestCase):
         env = boss.run_background_process.call_args.kwargs.get("env") or boss.run_background_process.call_args[1].get("env")
         self.assertEqual(env["KITTY_WINDOW_ID"], "55")
 
+    def test_handle_result_runs_splitright_and_newagent_in_kitty(self):
+        mod = _load_palette()
+        win = MagicMock()
+        boss = MagicMock()
+        boss.window_id_map = {55: win}
+        mod.handle_result(["--origin", "55"], '{"op":"kitty","id":"splitright"}', 99, boss)
+        boss.combine.assert_called_once_with("launch --location=vsplit --cwd=current", window_for_dispatch=win)
+        boss.combine.reset_mock()
+        mod.handle_result(["--origin", "55"], '{"op":"kitty","id":"newagent"}', 99, boss)
+        cmd = boss.combine.call_args.args[0]
+        self.assertIn("mux-agent-new", cmd)
+        self.assertIs(boss.combine.call_args.kwargs["window_for_dispatch"], win)
+
+    def test_px_hover_and_click_hit_28px_rows(self):
+        mod = _load_palette()
+        palette = mod.Palette("palette", "")
+        palette.px = True
+        palette.shown = [
+            {"title": "First", "action": {"op": "focus-tab", "tab": 1}},
+            {"title": "Second", "action": {"op": "focus-tab", "tab": 2}},
+        ]
+        # 28 px rows starting at y=72 inside card placed at (215, 114)
+        palette.rect = (215, 114, 330, 220)
+        palette.hits = ((72, 100, 0), (100, 128, 1))
+        palette.draw_screen = MagicMock()
+        palette.quit_loop = MagicMock()
+        palette.on_mouse_move(types.SimpleNamespace(pixel_x=260, pixel_y=114 + 114))
+        self.assertEqual(palette.cur.index, 1)
+        palette.on_click(types.SimpleNamespace(buttons=1, pixel_x=260, pixel_y=114 + 114))
+        self.assertEqual(palette.result, '{"op": "focus-tab", "tab": 2}')
+        palette.quit_loop.assert_called_once()
+
 
 def _load_modal_kit():
     import importlib.util

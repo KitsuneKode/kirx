@@ -14,16 +14,16 @@ The terminal is the content. Every pane is a card with a name you can read and b
 
 | Element | Target | Today |
 | --- | --- | --- |
-| Pane surface | A card for every pane, with a gap between cards | An outline on the active pane only |
-| Pane header | 36 px, drawn in the UI font: icon, program, then the folder, dimmed and fading out | One terminal row in the terminal's font |
-| Header buttons | Split right, split down, float, zoom, close, on the focused pane, with hover | None |
-| Focus | The focused card is at full strength with a brighter border; the others are at about 70 % | Outline, and a dimmer header text |
+| Pane surface | A card for every pane, with a gap between cards | An outline on the active pane only. With `cards` on (experimental, kitty 0.51.1): built |
+| Pane header | 36 px, drawn in the UI font: icon, program, then the folder, dimmed and fading out | One terminal row in the terminal's font. With `cards` on (experimental, kitty 0.51.1): built |
+| Header buttons | Split right, split down, float, zoom, close, on the focused pane, with hover | None. With `cards` on (experimental, kitty 0.51.1): built |
+| Focus | The focused card is at full strength with a brighter border; the others are at about 70 % | Outline, and a dimmer header text. With `cards` on (experimental, kitty 0.51.1): built |
 | Pane names | Program and folder; an agent shows its task; two panes of one tab never share a label | A plain shell is named after its project |
-| A tab with several panes | Stacked tiles, one per pane, up to five, the focused pane in front | Not shown in the sidebar |
-| Icons | Coloured rounded tile per program, our own artwork | Marks in ink |
+| A tab with several panes | Stacked tiles, one per pane, up to five, the focused pane in front | Built in the drawn sidebar and palette/activity card (up to five, capped by bar width so names keep room, 1.5 pt gap ring in the row's background) |
+| Icons | Coloured rounded tile per program, our own artwork | Built in the drawn sidebar and palette/activity card (`assets/logos/`, `kittymux_logos.py`, cached per size and theme; shell tile fallback; pane headers keep monochrome marks; text sidebar and icon font unchanged) |
 | Sidebar rows | A full pill, under session headings | A soft fill with radius 10, under project labels |
 | Sidebar with one tab | Can stay open | Hidden |
-| Palette | 330 px wide, rows of 28, a footer with key hints, centred on the window | 520 px wide, centred on the pane |
+| Palette | 330 px wide, rows of 28, a footer with key hints, centred on the window | 330 px wide, rows of 28, radius 16, scaled by `ui_scale`, plain line action icons with live keymap shortcuts, hairline footer, centred on the OS window in single-pane tabs and clamped to the largest pane in splits (stock kitty overlays cannot leave their host pane); other card pages keep 520 px |
 | Projects | Folder list beside tabs, earlier conversations and Start | Two pages of the card, with a folder browser, saved tab layouts and Put away for local Rex |
 | Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette |
 | Floating pane | The same header as a docked pane; minimises to a chip | A separate window, no chip |
@@ -42,14 +42,15 @@ Logical pixels. They follow the font size and the screen's scale (`kittymux_pxba
 | Pane header | 36 | Palette row | 28 |
 | Text inset, left | 10 | Palette radius | 16 |
 | Text inset, below the header | 2 | Top toolbar, pill | 46, 30 |
+| App tile, radius, rim | 20, 5.5, 0.5 | Tile stack step, gap ring | 7, 1.5 (max 5) |
 
 A size is a named constant in the module that draws it, never a number in a draw function. Until a surface is rebuilt, the constants at the top of `kittymux_barpx.py` and `kittymux_cardpx.py` are the truth for it.
 
 ## Colour and marks
 
-- Every colour is a token of the live kitty theme with a checked contrast (`kittymux_theme`). Nothing is a fixed palette. Icon tiles are the exception: a tile carries its program's colour.
+- Every colour is a token of the live kitty theme with a checked contrast (`kittymux_theme`). Nothing is a fixed palette. Icon tiles are the exception: a tile carries its program's colour (`assets/logos/`, provenance and brand guideline links in `assets/logos/sources.json`). Programs without a logo wear the neutral shell tile; pane headers keep plain monochrome marks.
 - Text has three strengths: text, muted, faint.
-- The accent means one thing: something needs you. Red means a failure. A tile's colour never says anything about state.
+- The accent means one thing: something needs you. Red means a failure. A tile's colour never says anything about state, and a tile never moves on hover, press, or state change.
 - A state can be read without colour, because each has its own shape:
 
 | State | Mark | In text |
