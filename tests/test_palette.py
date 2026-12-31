@@ -496,7 +496,7 @@ class TabLogosTests(unittest.TestCase):
         import kittymux_palette as P
         wins = [{"id": i, "title": c, "cmdline": [c], "is_active": c == "git", "foreground_processes": [{"cmdline": [c]}]}
                 for i, c in enumerate(("zsh", "git", "nvim", "claude"), 1)]
-        tab, = P.tabs_from_ls([{"id": 1, "tabs": [{"id": 5, "title": "t", "windows": wins}]}], {}, 0, 0.0)
+        tab, = P.tabs_from_ls([{"id": 1, "tabs": [{"id": 5, "title": "t", "active_window_history": [2], "windows": wins}]}], {}, 2, 0.0)
         self.assertEqual(tuple(tab["marks"]), ("git", "claude", "neovim", ""))
 
 
