@@ -95,7 +95,7 @@ class Find:
         self.partial = self.more = False
         self.jump = self.timer = None
         self.pending = []
-        self.moved = set()
+        self.moved = {}                 # pane: [the offset to go back to, the offset Find left it at]
         self.rows, self.chars = F.MAX_ROWS, F.MAX_CHARS
         o = get_options()
         colors = T.colors_from_options(o, color_as_int(o.background), color_as_int)
@@ -217,12 +217,22 @@ class Find:
                 win.screen.set_marker()
                 win.refresh()
         self.marked.clear()
-        for wid in self.moved:
+        for wid in list(self.moved):
             if keep_origin and wid == self.origin:
                 continue
             if win := self.boss.window_id_map.get(wid):
-                scroll(win, self.pages[wid].scroll)
-        self.moved.clear()
+                self.place(win)
+            self.moved.pop(wid, None)
+
+    def place(self, win, amount=None):
+        """Scroll a pane for the preview, or with no amount back to what it showed. kitty raises the offset of a scrolled pane with every new
+        line to hold its text still. The offset to go back to has to grow with it, except at the bottom: that one follows the output."""
+        at = win.screen.scrolled_by
+        saved = self.moved.setdefault(win.id, [at, at])
+        if saved[0]:
+            saved[0] += max(0, at - saved[1])
+        scroll(win, saved[0] if amount is None else amount)
+        saved[1] = win.screen.scrolled_by
 
     def capture(self, origin):
         pages = []
@@ -367,11 +377,9 @@ class Find:
                 if not top <= row < top + screen.lines:
                     top = max(page.top, min(0, row - screen.lines // 2))
             elif (win := self.boss.window_id_map.get(target.wid)) and not target.alt:
-                self.moved.add(win.id)
-                scroll(win, max(0, win.screen.lines // 2 - row))
+                self.place(win, max(0, win.screen.lines // 2 - row))
         if not page.alt:
-            self.moved.add(self.origin)
-            scroll(self.boss.window_id_map[self.origin], -top)
+            self.place(self.boss.window_id_map[self.origin], -top)
         src = self.boss.window_id_map[self.origin].screen
         shift = 0 if page.alt else page.history - src.historybuf.count
         bottom = False

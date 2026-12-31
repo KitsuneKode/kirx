@@ -14,6 +14,10 @@ def handle_result(args, answer, target_window_id, boss):
         cw, ch = cell_size_for_window(win.os_window_id)
         g = win.geometry
         return f"{g.left} {g.bottom-win.screen.lines*ch} {g.right} {cw} {ch}"
+    if args[1] == "shown":                         # a digest of what pane 1 shows at its scroll offset
+        import hashlib
+        screen = boss.window_id_map[1].screen
+        return hashlib.sha256("\n".join(str(screen.visual_line(y)) for y in range(screen.lines)).encode()).hexdigest()
     if args[1] in ("view", "card"):
         import sys
         view = getattr(sys.modules.get("kittymux_findview"), "_rt", None)
