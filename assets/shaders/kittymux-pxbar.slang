@@ -85,7 +85,7 @@ float4 card(float4 color, KittyTextures t, KittyCustomShaderData d, float2 span)
 public float4
 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // The floating reader tags its render rectangle, never a pane's padding.
-    bool modal = all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
+    bool modal = d.active_window_padding.x > 1 || all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
                          - float4(1, 4, 3, 2)) < 0.1);
 
     if (HAS_CARDS) {

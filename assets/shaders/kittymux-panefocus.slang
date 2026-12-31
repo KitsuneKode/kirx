@@ -17,17 +17,24 @@ float3 dec(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
 
 public float4
 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
-    // The floating reader tags its render rectangle, never a pane's padding.
-    bool modal = all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
-                         - float4(1, 4, 3, 2)) < 0.1);
-    if (modal) return color;
+    // The pane-card shader draws its own focus border.
+    if (all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
+                - float4(1, 4, 3, 2)) < 0.1)) return color;
+    bool modal = d.active_window_padding.x > 1;
     float4 a = d.central_area;
     if (any(t.pos < a.xy) || any(t.pos > a.xy + a.zw)) return color;
     float4 g = d.active_window_geometry;
     if (g.z <= 0.0 || g.w <= 0.0) return color;
     float2 px = 1.0 / float2(d.viewport_size_pixels);
-    float2 lo = (g.xy - d.active_window_padding.xy) / px;
-    float2 hi = (g.xy + g.zw + d.active_window_padding.zw) / px;
+    float2 lo = round((g.xy - d.active_window_padding.xy) / px);
+    float2 hi = round((g.xy + g.zw + d.active_window_padding.zw) / px);
+    if (modal) {
+        if (all(t.pos >= g.xy) && all(t.pos < g.xy + g.zw)) return color;
+        // The overlay carries the origin pane's outer box. Keep the outline
+        // stationary even when the menu opens over a different pane.
+        lo = round(d.active_window_padding.xy / px) - float2(d.viewport_size_pixels.x + 1, 0);
+        hi = round(d.active_window_padding.zw / px);
+    }
     float2 alo = a.xy / px, ahi = (a.xy + a.zw) / px;
     bool split = lo.x - alo.x > SLACK || lo.y - alo.y > SLACK || ahi.x - hi.x > SLACK || ahi.y - hi.y > SLACK;
     if (!split) return color;                                       // one pane: the card is the frame

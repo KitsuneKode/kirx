@@ -14,7 +14,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 
 | Element | Target | Today |
 | --- | --- | --- |
-| Pane surface | A card for every pane, with a gap between cards | An outline on the active pane only. With `cards` on (experimental, kitty 0.51.1): built |
+| Pane surface | A card for every pane, with a gap between cards | The active pane keeps its outline when a menu or card opens. With `cards` on (experimental, kitty 0.51.1): built |
 | Pane header | 36 px, drawn in the UI font: icon, program, then the folder, dimmed and fading out | One terminal row in the terminal's font. With `cards` on (experimental, kitty 0.51.1): built |
 | Header buttons | Split right, split down, float, zoom, close, on the focused pane, with hover | None. With `cards` on (experimental, kitty 0.51.1): built |
 | Focus | The focused card is at full strength with a brighter border; the others are at about 70 % | Outline, and a dimmer header text. With `cards` on (experimental, kitty 0.51.1): built |

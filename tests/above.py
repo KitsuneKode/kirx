@@ -14,7 +14,10 @@ import time
 def writer():
     # A graphics placement, then changing text, both outside the card.
     home = Path.home()
-    signal.signal(signal.SIGWINCH, lambda *_: (home / "resized").touch())
+    def resized(*_):
+        with (home / "resized").open("a") as f:
+            print(os.environ.get("KITTY_WINDOW_ID"), os.get_terminal_size(), file=f)
+    signal.signal(signal.SIGWINCH, resized)
     data = base64.b64encode(bytes([41, 147, 211]) * 14 * 14).decode()
     print(f"\x1b[?25l\x1b_Ga=T,f=24,s=14,v=14,q=2;{data}\x1b\\", flush=True)
     # Keep the changing digit in the first column even when a wide page
@@ -108,8 +111,18 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
             x("key", chord)
         else:
             x("click", 3)
-        time.sleep(1.4 if label == page else .42)
+        time.sleep(.85 if label == page else .42)
         shot = snap(label)
+        if label == page:
+            # Software rendering under load can take seconds. Keep recording
+            # across every poll, including a settle interval after first paint.
+            for _ in range(16):
+                if ImageChops.difference(shot, start).getbbox() and active() != origin:
+                    break
+                time.sleep(.16)
+                shot = snap(label)
+            time.sleep(.35)
+            shot = snap(label)
         if label.endswith("-close"):
             continue
         # Independent of the reader's geometry report. A single leaked
@@ -130,7 +143,7 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
     record.unlink()
     time.sleep(.1)
     assert active() == origin and grid == [(w["id"], w["columns"], w["lines"]) for w in panes()]
-    assert not resized.exists(), "a pane received SIGWINCH"
+    assert not resized.exists(), f"{page} sent SIGWINCH: {resized.read_text()}"
     batches = [[] for _ in range(len(events)+1)]
     images = {}
     for stamp, image in capture():
@@ -258,7 +271,8 @@ if os.environ.get("ABOVE_CORNERS"):
               "tab", 1, "--pointer", px, py)
         time.sleep(.8)
         bounds = ImageChops.difference(baseline, snap("corner-"+name)).getbbox()
-        assert bounds and abs(bounds[0 if px == 1 else 2] - px) <= 9 and abs(bounds[1 if py == 1 else 3] - py) <= 9, bounds
+        assert bounds and bounds[2]-bounds[0] == round(208 * ui_scale) and bounds[3]-bounds[1] == round(156 * ui_scale), bounds
+        assert abs(bounds[0 if px == 1 else 2] - px) <= 9 and abs(bounds[1 if py == 1 else 3] - py) <= 9, bounds
         x("key", "Escape")
         time.sleep(.35)
         assert active() == origin

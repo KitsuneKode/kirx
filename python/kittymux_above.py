@@ -158,7 +158,13 @@ class Layer:
                     height = max(ch, state.get("bar_height", height))
             left, top = position(width, height, cw, ch, self.pointer, top=self.size[2])
             self.place = (left, top)
-            # Unique spaces in the shader's active_window_padding (L,B,R,T).
-            # The mouse padding remains zero. No new borders or layout cells.
-            set_window_render_data(*ids, a.screen, left, top, left + cw, top + ch, 1, 2, 3, 4, 0, 0, 0, 0)
+            # These spaces only reach the shaders. Pane cards already have
+            # the active pane in the atlas. The ordinary outline needs its
+            # outer box (bottom-up), tagged with an extra viewport of width.
+            spaces = (1, 2, 3, 4)
+            if not atlas:
+                from kittymux_cards import outer_box
+                l, t, r, b = outer_box(w.geometry)
+                spaces = width + 1 + l, height - t, r, height - b
+            set_window_render_data(*ids, a.screen, left, top, left + cw, top + ch, *spaces, 0, 0, 0, 0)
             set_window_padding(*ids, 0, 0, 0, 0)
