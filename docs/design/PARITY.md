@@ -19,7 +19,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Header buttons | Split right, split down, float, zoom, close, on the focused pane, with hover | None. With `cards` on (experimental, kitty 0.51.1): built |
 | Focus | The focused card is at full strength with a brighter border; the others are at about 70 % | Outline, and a dimmer header text. With `cards` on (experimental, kitty 0.51.1): built |
 | Pane names | Program and folder; an agent shows its task; two panes of one tab never share a label | A plain shell is named after its project |
-| A tab with several panes | Stacked tiles, one per pane, up to five, the focused pane in front | Built in the drawn sidebar and palette/activity card (up to five, capped by bar width so names keep room, 1.5 pt gap ring in the row's background) |
+| A tab with several panes | Stacked tiles, one per pane, up to five, the focused pane in front. The ones behind are plain sheets in their app's colour: a cut-off piece of a logo reads as dirt | Built in the drawn sidebar and palette/activity card (up to five, capped by bar width so names keep room, 1.5 pt gap ring in the row's background) |
 | Icons | Coloured rounded tile per program, our own artwork | Built in the drawn sidebar and palette/activity card (`assets/logos/`, `kittymux_logos.py`, cached per size and theme; shell tile fallback; pane headers keep monochrome marks; text sidebar and icon font unchanged) |
 | Sidebar rows | A full pill, under session headings | A soft fill with radius 10, under project labels |
 | Sidebar with one tab | Can stay open | Hidden |

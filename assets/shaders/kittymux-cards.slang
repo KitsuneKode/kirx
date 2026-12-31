@@ -72,7 +72,7 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
             // Kitty supplies both the current pointer and the left press origin.
             // No hover callbacks, animation, atlas updates or extra frames.
             float2 m = float2(d.mouse_pos.x, 1 - d.mouse_pos.y) * size;
-            float slot = clamp(round(((hi.x - m.x) / sc - 127) / 26), 0.0, 4.0);
+            float slot = clamp(round((127 - (hi.x - m.x) / sc) / 26), 0.0, 4.0);
             float2 a0 = float2(hi.x - round((138 - 26 * slot) * sc), lo.y + round(7 * sc));
             float2 a1 = float2(hi.x - round((116 - 26 * slot) * sc), lo.y + round(29 * sc));
             if (d.mouse_pointer_hidden == 0 && all(m >= a0) && all(m < a1) && all(p >= a0) && all(p < a1)) {
