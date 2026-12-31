@@ -63,6 +63,14 @@ assert kitty("get-text", "--extent=selection") == "Review changes", "text select
 print("ok  native selection in row one")
 x, y = point(one, "right")
 idle = capture("idle")
+buttons = dict(geometry()["cards"][str(one)][2])
+assert len(buttons) == 5, buttons
+for name in buttons:        # the button under the pointer answers, and only that one
+    pointer("mousemove", *point(one, name))
+    now = capture(f"hover-{name}")
+    changed = [n for n, box in buttons.items() if now.crop(box).tobytes() != idle.crop(box).tobytes()]
+    assert changed == [name], f"pointer on {name}: {changed} changed"
+print("ok  each of the five buttons shows the pointer")
 pointer("mousemove", x, y)
 hover = capture("hover")
 pointer("mousedown", 1)
