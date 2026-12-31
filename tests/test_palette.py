@@ -600,6 +600,9 @@ class TabNameTests(unittest.TestCase):
         env = patch.dict("os.environ", {"HOME": home.name})
         env.start()
         self.addCleanup(env.stop)
+        git = patch("kittymux_git.info", return_value=None)      # even a temporary folder can be inside a checkout
+        git.start()
+        self.addCleanup(git.stop)
         def row(program, title):
             win = dict(id=1, cmdline=[program], title=title, cwd=home.name,
                        foreground_processes=[dict(cmdline=[program])])

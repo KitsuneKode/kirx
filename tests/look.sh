@@ -227,8 +227,11 @@ COLS_NOW=""
 cols() { [ "$COLS_NOW" = "$1" ] && return; COLS_NOW=$1; python3 "$T/set.py" "$TREE" "$STATE" "$KPID" "$1"; K load-config; sleep 0.4; K load-config; sleep 0.8; }
 pane() { K ls | python3 -c 'import sys,json
 print([w["id"] for o in json.load(sys.stdin) for t in o["tabs"] if t["is_active"] for w in t["windows"] if w["is_active"]][0])'; }
-shot() { DISPLAY=$DISP import -window root rgb:- | sha256sum; }
-still() {   # still [OTHER]: the screen's hash once two pictures in a row agree (and differ from OTHER); nothing after 6 s
+shot() {   # the pixels around the pointer's resting place, so a redraw elsewhere is not taken for its highlight
+  local at=($KMX_POINTER) x y; x=$((at[0] > 40 ? at[0] - 40 : 0)); y=$((at[1] > 16 ? at[1] - 16 : 0))
+  DISPLAY=$DISP import -window root -crop "80x32+$x+$y" rgb:- | sha256sum
+}
+still() {   # still [OTHER]: the hash of those pixels once two pictures in a row agree (and differ from OTHER); nothing after 6 s
   local now last=
   for _ in $(seq 40); do now=$(shot); [ "$now" = "$last" ] && [ "$now" != "${1:-}" ] && { echo "$now"; return 0; }; last=$now; sleep 0.15; done
   return 1
