@@ -478,9 +478,9 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         kind, v = flat[n]
         h = heights[n]
         if kind == "header":
-            nxt = heights[n + 1] if n + 1 < len(flat) else 0
-            if used_h + h + nxt > max_body + HALF_PX:
-                break                                 # never draw an orphan heading whose first row would not fit
+            item = next((m for m in range(n, len(flat)) if flat[m][0] == "item"), len(flat) - 1)
+            if used_h + sum(heights[n:item + 1]) > max_body + HALF_PX:
+                break                                 # never draw a heading (or two in a row) whose first row would not fit
         elif kind == "item":
             if used_h + h > max_body + HALF_PX and visible:
                 break                                 # never draw a half-clipped row at the bottom

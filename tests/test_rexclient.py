@@ -631,3 +631,24 @@ class LocalSetupTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmptyWorkspaceTests(unittest.TestCase):
+    def test_palette_opens_a_shell_only_if_the_session_is_still_empty(self):
+        from test_kittymux_cli import load
+        cli = load()
+        view = json.loads((Path(__file__).parent / "fixtures/rex-session-view.json").read_text())
+        sid = view["session_id"]
+        for windows in (None, [], view["windows"]):
+            ctrl = mock.Mock()
+            ctrl.call.return_value = {"view": view}
+            with mock.patch.object(cli, "_own_kitty_socket", return_value="fake"), \
+                 mock.patch.object(cli, "_installed_agents", return_value=[]), \
+                 mock.patch.object(RC, "connect_client", return_value=(ctrl, "fake")), \
+                 mock.patch.object(RC, "resolve_or_create_session", return_value=(sid, dict(view, windows=windows) if windows is not None else {"session_id": sid, "revision": 0})), \
+                 mock.patch.object(RC, "create_window") as create, \
+                 mock.patch.object(RC, "open_workspace_in_kitty", return_value=dict(view, opened=[10], reused=[], failed=[])) as opened, \
+                 mock.patch("builtins.print"):
+                self.assertEqual(cli.act_cmd([json.dumps({"op": "rex-workspace", "id": sid, "empty": True})]), 0)
+            self.assertEqual(create.call_count, int(not windows))
+            self.assertEqual(opened.call_args.args[-1], view)

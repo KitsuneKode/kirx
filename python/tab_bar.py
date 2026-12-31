@@ -15,7 +15,6 @@
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time
@@ -59,7 +58,6 @@ import kittymux_theme  # noqa: E402
 import kittymux_groups  # noqa: E402
 import kittymux_pxbar  # noqa: E402
 import kittymux_switches  # noqa: E402
-import kittymux_titles  # noqa: E402
 
 # kitty re-runs this file on every config reload, but Python keeps imported modules
 # for the life of the process — so after an upgrade a running kitty would keep serving
@@ -81,24 +79,6 @@ except Exception:
     pass
 
 _SESSION_SOFT_MAX = 16
-_GENERIC_TITLES = {"kitty", "zsh", "bash", "fish", "sh", "node"}
-_EDITOR_NAMES = {"nvim", "vim", "vi", "hx", "helix", "micro"}
-_APP_LABELS = {
-    "claude": "Claude",
-    "codex": "Codex",
-    "nvim": "nvim",
-    "vim": "vim",
-    "hx": "hx",
-    "helix": "hx",
-    "lazygit": "lazygit",
-    "git": "git",
-    "ssh": "ssh",
-    "python": "python",
-    "python3": "python",
-    "node": "node",
-    "bun": "bun",
-}
-
 _ICON_SHELL = "\uf489"  # nerd-font terminal (oct-terminal): every plain shell tab gets an icon too, as in Rex
 _COLLAPSE, _EXPAND = "«", "»"   # sidebar collapse / expand button glyphs (kittymux_layout.toggle_collapsed)
 COMPACT_MAX_COLS = kittymux_layout.COMPACT_MAX_COLS   # a vertical bar at most this wide draws compact one-line rows
@@ -257,14 +237,6 @@ def _fit(text: str, width: int) -> str:
     return out + "…"
 
 
-def _basename(value: str) -> str:
-    return os.path.basename(value) or value
-
-
-def _strip_spinner(title: str) -> str:
-    return kittymux_agents.strip_title_prefix(title)
-
-
 def _compact_session_name(session_name: str) -> str:
     session_name = session_name.strip()
     if not session_name:
@@ -277,31 +249,6 @@ def _compact_session_name(session_name: str) -> str:
             return initials
 
     return _truncate(session_name, _SESSION_SOFT_MAX)
-
-
-def _title_from_cmdline(cmdline: list[str]) -> str:
-    if not cmdline:
-        return ""
-
-    argv = [_basename(arg) for arg in cmdline]
-    lowered = [arg.lower() for arg in argv]
-
-    if "--" in cmdline:
-        tail = cmdline[cmdline.index("--") + 1:]
-        tail_label = _title_from_cmdline(tail)
-        if tail_label:
-            return tail_label
-
-    for name in ("nvim", "vim", "hx", "helix", "claude", "codex"):
-        if name in lowered:
-            return _APP_LABELS[name]
-
-    for item in reversed(lowered):
-        if item in _APP_LABELS and item not in {"node"}:
-            return _APP_LABELS[item]
-
-    first = lowered[0].lstrip("-")
-    return _APP_LABELS.get(first, first)
 
 
 # draw_tab runs twice per tab per redraw (kitty measures, then draws) and the
@@ -391,47 +338,6 @@ def _active_window_info(tab_id: int) -> tuple[str, list[list[str]], str]:
     return result
 
 
-def _best_process_label(foreground: list[list[str]], last_cmd: str) -> str:
-    labels = [_title_from_cmdline(cmdline) for cmdline in foreground]
-    labels = [label for label in labels if label]
-
-    # Editors and agent CLIs are the user-facing app, even when wrapped by trmw,
-    # node, shell integration, or helper processes.
-    for preferred in ("nvim", "vim", "hx", "Claude", "Codex"):
-        if preferred in labels:
-            return preferred
-
-    if last_cmd:
-        try:
-            last_label = _title_from_cmdline(shlex.split(last_cmd))
-            if last_label and last_label not in _GENERIC_TITLES:
-                return last_label
-        except ValueError:
-            pass
-
-    for label in labels:
-        if label not in _GENERIC_TITLES:
-            return label
-
-    return labels[-1] if labels else ""
-
-
-def _clean_visible_title(title: str) -> str:
-    title = kittymux_place.clean(title)         # whatever the program in the window set: no control characters reach the screen
-    if title.startswith("[") and "] " in title:
-        title = title.split("] ", 1)[1]
-
-    if title.startswith("!scratch"):
-        return "scratch"
-
-    title = _strip_spinner(title)
-    title = title.replace("$HOME", "~")
-    if "/" in title:
-        title = title.rstrip("/").split("/")[-1] or title
-    return title
-
-
-_APP_TITLES = frozenset(_APP_LABELS) | _EDITOR_NAMES
 _AGENT_FALLBACK = kittymux_agents.FALLBACK
 
 
@@ -585,66 +491,10 @@ def _usage_alert() -> tuple[str, int] | None:
     return _usage_state[1]
 
 
-def _tidy_title(title: str, agent: str | None, cwd: str) -> str:
-    """What the row is CALLED (kittymux_titles): the task, or the project when the title is only a product name or an agent's reply."""
-    if not title or not _features().get("titles", True):
-        return title
-    try:
-        out = kittymux_titles.tidy(title, agent, _facts(cwd).project if cwd else "").text
-    except Exception:
-        return title
-    return out or title
-
-
-_UNCUT = 400                         # `_compact_title`'s limit when something later does the one and only cut (a word boundary, not mid-word)
-
-
 def _shown_title(tab, limit: int, info, cwd: str) -> str:
-    """The title a row draws, at most `limit` cells: with the `titles` switch on, the whole title is tidied FIRST (a clean-up must see the real text, not one
-    already cut with an ellipsis) and cut ONCE, at a word; off, it is the old path exactly (`_compact_title` cuts, the agent prefix goes)."""
-    agent = info[2] if info else None
-    if not _features().get("titles", True):
-        return kittymux_agents.strip_agent_prefix(_compact_title(tab, limit), agent)
-    whole = kittymux_agents.strip_agent_prefix(_compact_title(tab, _UNCUT), agent)
-    return kittymux_titles.shorten(_tidy_title(whole, agent, cwd), limit, _cells)
-
-
-def _compact_title(tab: TabBarData, limit: int) -> str:
-    title = _clean_visible_title(_title_of(tab))
-    cwd, foreground, last_cmd = _active_window_info(tab.tab_id)
-    process_label = _best_process_label(foreground, last_cmd)
-    agent = _agent_from_fg(foreground)
-    if agent and kittymux_agents.is_default_title(title, agent[2]):
-        title = ""        # only the agent's own product name ("Claude Code" on a freshly resumed session): nothing about THIS conversation
-
-    if process_label in _EDITOR_NAMES:
-        cwd_name = _basename(cwd.rstrip("/")) if cwd else ""
-        title = f"{process_label}:{cwd_name}" if cwd_name else process_label
-    elif process_label in {"Claude", "Codex"}:
-        if not title or title.lower() in _GENERIC_TITLES:
-            cwd_name = _basename(cwd.rstrip("/")) if cwd else ""
-            title = f"{process_label}:{cwd_name}" if cwd_name else process_label
-        elif not title.lower().startswith(process_label.lower()):
-            title = f"{process_label}: {title}"
-    elif title:
-        # Stale title: names an app that no longer owns the foreground.
-        head = re.split(r"[:\s]", title.strip(), maxsplit=1)[0].lower()
-        if head in _APP_TITLES and process_label.lower() != head:
-            if process_label and process_label not in _GENERIC_TITLES:
-                title = process_label
-            elif cwd:
-                title = _basename(cwd.rstrip("/"))
-    if not title or title.lower() in _GENERIC_TITLES:
-        cwd_name = _basename(cwd.rstrip("/")) if cwd else ""
-        if agent and process_label and cwd_name:
-            title = f"{process_label}:{cwd_name}"          # the logo says which agent; the title says where (the draw strips the prefix)
-        else:
-            title = process_label or cwd_name or "~"
-
-    if title.lower() in {"zsh", "bash", "fish", "sh"}:
-        title = _basename(cwd.rstrip("/")) if cwd else "~"
-
-    return _truncate(title, limit)
+    _, foreground, last_cmd = _active_window_info(tab.tab_id)
+    return kittymux_bartext.shown_title(_title_of(tab), cwd, foreground, info[2] if info else None,
+                                       _facts(cwd) if cwd else None, _features().get("titles", True), limit, _cells, last_cmd)
 
 
 def _git_anchor(cwd: str) -> tuple[str, str]:
@@ -958,7 +808,7 @@ def _heading(index: int, project: str, prev_tab) -> str:
     """The project's name above the first of its tabs, as in the drawn sidebar; "" while the tab above is in the same one."""
     if index > 1 and prev_tab is not None:
         cwd = _active_window_info(prev_tab.tab_id)[0]
-        if _px_project(_facts(cwd) if cwd else None) == project:
+        if kittymux_bartext.project_name(_facts(cwd) if cwd else None) == project:
             return ""
     return project
 
@@ -1057,9 +907,7 @@ def _pxbar_on() -> bool:
         return False
 
 
-def _agent_label(name: str) -> str:
-    """An agent's name on a row: the bar's short label where it has one ("Claude"), else the product's own ("Antigravity")."""
-    return _APP_LABELS.get(name) or kittymux_agents.product_label(name)
+_agent_label = kittymux_bartext.agent_label
 
 
 def _px_row(tab, pal) -> "kittymux_groups.Row":
@@ -1069,32 +917,14 @@ def _px_row(tab, pal) -> "kittymux_groups.Row":
     entry = _tab_verdict(tab.tab_id)[1] or {}
     age = kittymux_agents.state_age(state, entry.get("ts_state"), time.monotonic(),
                                     reset_at=entry.get("reset_at"), wall=time.time())
-    title = kittymux_bartext.display_title(_shown_title(tab, 80, info, cwd))
     facts = _facts(cwd) if cwd else None
-    mark, tint, path = "", None, ""
+    title, project, path = kittymux_bartext.tab_name(_title_of(tab), cwd, foreground, info[2] if info else None,
+                                                    facts, _features().get("titles", True), _cells)
     if info:
-        _glyph_, brand, name = info
-        mark, tint = kittymux_logos.key_for_agent(name), brand
-        if not title or (facts and title.lower() == facts.project.lower()) or (cwd and title == os.path.basename(os.path.realpath(cwd))):
-            title = _agent_label(name)                             # no task title yet: the agent, not the folder the label already names
+        mark, tint = kittymux_logos.key_for_agent(info[2]), info[1]
     else:
-        tool = kittymux_agents.tool_in(foreground)
         mark = kittymux_logos.logo_for_cmdlines(foreground)
         tint = kittymux_agents.TOOL_TINTS.get(mark)
-        if tool and facts and title and _features().get("titles", True):
-            # Strip redundant `:project` / ` - project` suffix (e.g. `nvim:kitsunesnipe` under group `kitsunesnipe`)
-            title = kittymux_bartext.strip_project_suffix(title, facts.project)
-            if cwd:                                     # `nvim:t3-f159fd72-983b…` in a worktree: the folder is the row's place, not its name
-                title = kittymux_bartext.strip_project_suffix(title, os.path.basename(os.path.realpath(cwd)))
-        if not tool:
-            # a plain shell says what it runs, and only where it is INSIDE its project: the group label already names it
-            shell = next((_basename(c[0]).lstrip("-") for c in foreground or () if c), "") or "shell"
-            home = os.path.realpath(os.path.expanduser("~"))
-            if not title or title in ("~", "Home") or (facts and title.lower() == facts.project.lower()) \
-                    or (cwd and title == os.path.basename(os.path.realpath(cwd))) or (cwd and os.path.realpath(cwd) == home):
-                title = shell
-            if facts:
-                path = "/".join(p for p in (facts.worktree, facts.inner) if p)
     ask = kittymux_place.clean(_close_ask(tab.tab_id) or "")          # the close guard asking on this row comes first
     msg = ask or kittymux_place.clean(kittymux_agents.resolve_msg(entry or None, state) or "")
     meta, tone = "", ""
@@ -1114,7 +944,7 @@ def _px_row(tab, pal) -> "kittymux_groups.Row":
         meta, tone = (summary, "diff") if summary and summary != "no changes" else ("", "")
     stack = _px_stack(tab.tab_id, mark)
     return kittymux_groups.Row(
-        tab_id=tab.tab_id, title=title, project=_px_project(facts), branch=facts.branch if facts else "",
+        tab_id=tab.tab_id, title=title, project=project, branch=facts.branch if facts else "",
         state=state, active=bool(tab.is_active), mark=mark, tint=tint, meta=meta, meta_tone=tone,
         age=age, path=path,
         progress=_tab_progress(tab), stack=stack,
@@ -1129,13 +959,6 @@ def _px_mutes() -> frozenset:
         return frozenset(kittymux_quiet.load_mutes(kittymux_features.state_dir(), os.getpid()))
     except Exception:
         return frozenset()
-
-
-def _px_project(facts) -> str:
-    """A group's label: the project, or "home" for tabs in your home folder (a lone "~" reads as a glitch), "other" without a folder."""
-    if not facts:
-        return "other"
-    return "home" if facts.project in ("~", "") else facts.project
 
 
 def _pane_logo(window, states: dict) -> tuple[str, str]:
@@ -1169,6 +992,26 @@ def _px_stack(tab_id: int, lead_mark: str) -> tuple:
         return ()
 
 
+def _attached_rows(rows, hosts):
+    """A viewer in this OS window takes the place of its Rex row, never another server's."""
+    import kittymux_rexclient as client
+    servers = {client._norm_socket(h.endpoint): h.id for h in hosts if h.endpoint}
+    attached = {}
+    for row in rows:
+        tab = get_boss().tab_for_id(row.tab_id)
+        if tab is None:
+            continue
+        for window in tab:
+            uv = getattr(window, "user_vars", None) or {}
+            if not uv.get(client.VAR_BLOCK):
+                continue
+            server = uv.get(client.VAR_SERVER)
+            host = servers.get(client._norm_socket(server)) if server else "local"
+            if host and uv.get(client.VAR_WINDOW):
+                attached.setdefault((host, uv.get(client.VAR_SESSION), uv[client.VAR_WINDOW]), row)
+    return attached
+
+
 def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
     osw = draw_data.os_window_id
     if not kittymux_start.pictures_ready():                  # a kitty's first moments: the empty bar, then the picture
@@ -1186,12 +1029,11 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
             else:
                 rows = [_px_row(t, pal) for t in tm.tab_bar_data] if tm is not None else []
                 activity = kittymux_pxbar.by_activity()
-                if activity:
-                    groups = kittymux_groups.by_activity(rows)
-                else:
-                    groups = kittymux_groups.group(rows, expanded=kittymux_pxbar.expanded())
+                hosts = kittymux_pxbar.rex_hosts()
+                attached = _attached_rows(rows, hosts) if hosts else {}
+                groups = kittymux_groups.sidebar(rows, hosts, attached, expanded=kittymux_pxbar.expanded(), activity=activity)
+                if not activity:
                     kittymux_pxbar.prune_expanded(g.project for g in groups)
-                groups.extend(kittymux_groups.rex_groups(kittymux_pxbar.rex_hosts()))
                 kittymux_pxbar.publish(osw, groups, pal, activity)
         except Exception:
             _log_exception(tab, index)

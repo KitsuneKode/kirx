@@ -22,6 +22,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ### Rex sessions
 
+- The drawn sidebar lists windows under each Rex session. It shows a machine name only for remote sessions and dims their windows when offline. Search for an empty local session and press Enter to start a shell.
+- The sidebar and palette agree on tab names. Single and double tiles share a title column. The sidebar now follows the panes’ background opacity on glass.
+- Fixed: on a translucent window at 1.25x or 1.33x, resting the pointer on a tab drew the highlight at the wrong size, with a coloured block behind the cross. The selected tab also had ragged corners and was too bright, and a thin line ran down the window's left edge.
+
 - Opening a workspace leaves the undo connection alone. Still running also opens terminals without a window.
 - Search **Still running** in the palette by name, program or folder and press Enter to reopen a Rex pane. `kirx rex running --json` gives scripts the same list.
 - Restore returns to the last Rex session, window and pane. If it fails to open, restore keeps the saved pane for the next attempt. If that pane is gone, choose from the palette.
