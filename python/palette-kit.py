@@ -296,6 +296,7 @@ class Palette(Handler):
         if self.viewport:
             self.use_alternate_screen = False
         self.last_pointer = None
+        self.hot = self.pressed = None
         self.placement = 0
         self.fixed_top = None
         self.back: list = []                 # the pages under this one: (page, arg, query, index)
@@ -342,6 +343,7 @@ class Palette(Handler):
 
     def _open(self, page: str, arg=None, *, restore=None) -> None:
         self.page, self.arg, self.asking, self.moved, self.scroll = page, arg, "", False, 0
+        self.hot = self.pressed = None
         self.cur.clear()
         if restore:
             self.cur.query, self.cur.index = restore
@@ -549,7 +551,8 @@ class Palette(Handler):
         pane_w, pane_h = self._pixel_room(scale)
         card = CP.render(self.items, self.cur.query, self.cur.index, self.scroll, self.pal, pane_w, pane_h, scale,
                          title=self._title(page), placeholder="" if menu else page.hint, menu=menu, fixed_top=None if menu else self.fixed_top,
-                         keys=keys, note=note, resources=self.res,
+                         keys=keys, note=note, resources=self.res, hot=self.hot,
+                         pressed=self.pressed if self.hot == self.pressed else None,
                          subtitle=project.subtitle if project else "", back=bool(project),
                          palette=is_palette, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
         self.scroll, self.hits, self.clear, self.rect = card.scroll, card.hits, card.clear, (card.x, card.y, card.width, card.height)
@@ -694,6 +697,7 @@ class Palette(Handler):
 
     # ── events ────────────────────────────────────────────────────────────────
     def _typed(self) -> None:
+        self.hot = self.pressed = None
         self.moved, self.scroll, self.asking = False, 0, ""
         self._rebuild()
 
@@ -751,6 +755,7 @@ class Palette(Handler):
             self.on_text(key_event.text or key_event.key, in_bracketed_paste or bool(mods))
 
     def _move(self, delta: int) -> None:
+        self.hot = self.pressed = None
         self.moved = True
         self.cur.move(delta)
         self._unask()
@@ -770,31 +775,68 @@ class Palette(Handler):
             return None, -1
         return (x - x0, y - y0), next((i for top, end, i in self.hits if top <= y - y0 < end), -1)
 
+    def _target(self, ev):
+        at, i = self._at(ev)
+        if at is None:
+            return "outside"
+        if i >= 0:
+            return i
+        if self.clear and self.clear[0] <= at[0] < self.clear[1] and (not self.hits or at[1] < self.hits[0][0]):
+            return "clear"
+        return None
+
+    def on_mouse_event(self, ev) -> None:
+        if not self.viewport:
+            return super().on_mouse_event(ev)
+        if ev.type.name == "MOVE":
+            self.on_mouse_move(ev)
+        elif ev.buttons == MouseButton.LEFT:
+            target = self._target(ev)
+            if ev.type.name == "PRESS":
+                self.hot = self.pressed = target
+                if target not in (None, "outside"):
+                    self.draw_screen()
+            else:
+                pressed, self.pressed = self.pressed, None
+                if pressed is not None and pressed == target:
+                    self.on_click(ev)
+                elif pressed is not None:
+                    self.draw_screen()
+
     def on_mouse_move(self, mouse_event) -> None:
         point = mouse_event.pixel_x, mouse_event.pixel_y
-        if not self.viewport and point == self.last_pointer:
+        if point == self.last_pointer:
             return
         self.last_pointer = point
+        old = self.hot
+        if self.viewport:
+            self.hot = self._target(mouse_event)
         i = self._at(mouse_event)[1]
         if i >= 0 and i != self.cur.index and (self.shown[i]["action"] or self.page != "request"):
             self.moved, self.cur.index = True, i
             self._unask()
             self.draw_screen()
+        elif old != self.hot and (self.pressed is not None or "clear" in (old, self.hot)):
+            self.draw_screen()
 
     def on_click(self, mouse_event) -> None:
         if not mouse_event.buttons & MouseButton.LEFT:         # a right or middle click does nothing
             return
-        at, i = self._at(mouse_event)
-        if at is None:
-            self.quit_loop()                                   # a click beside the card closes it, like Esc
-        elif i >= 0:
-            self._choose(i)
-        elif self.clear and self.clear[0] <= at[0] < self.clear[1] and (not self.hits or at[1] < self.hits[0][0]):
+        target = self._target(mouse_event)
+        if target == "outside":
+            self.quit_loop()
+        elif isinstance(target, int):
+            self._choose(target)
+        elif target == "clear":
             self.cur.clear()
             self._typed()
 
     def on_kitty_cmd_response(self, response):
-        if self.viewport and "viewport" in response:
+        if self.viewport and response.get("page") in M.PAGES:
+            page = response["page"]
+            self.back.clear()
+            self._open(PG.ALIAS.get(page, page))
+        elif self.viewport and "viewport" in response:
             if self.viewport != response["viewport"]:
                 self.fixed_top = None
             self.viewport = response["viewport"]

@@ -159,10 +159,10 @@ map --when-focus-on title:kittymux-cwd ctrl+alt+shift+i close_window
 # ============================================
 # ctrl+alt+u — usage and limits
 map ctrl+alt+u           kitten @KITTYMUX_HOME@/python/modal-kit.py usage
-map --when-focus-on cmdline:palette-kit.py ctrl+alt+u close_window
+map --when-focus-on 'cmdline:palette-kit.py and var:kittymux_modal_kind=usage' ctrl+alt+u close_window
 # ctrl+alt+g — activity: what every agent does
 map ctrl+alt+g           kitten @KITTYMUX_HOME@/python/modal-kit.py activity
-map --when-focus-on cmdline:palette-kit.py ctrl+alt+g close_window
+map --when-focus-on 'cmdline:palette-kit.py and var:kittymux_modal_kind=activity' ctrl+alt+g close_window
 # ctrl+alt+y — go to the next agent that needs you
 map ctrl+alt+y           launch --type=background @KITTYMUX_HOME@/bin/mux-agents.sh --next-waiting
 # ctrl+alt+shift+g — new agent in its own git worktree
@@ -204,11 +204,11 @@ map ctrl+shift+slash kitten @KITTYMUX_HOME@/python/find-kit.py
 map --when-focus-on cmdline:find-input.py ctrl+shift+slash close_window
 # ctrl+alt+shift+space — search tabs, agents and Still running
 map ctrl+alt+shift+space kitten @KITTYMUX_HOME@/python/modal-kit.py palette
-map --when-focus-on cmdline:palette-kit.py ctrl+alt+shift+space close_window
+map --when-focus-on 'cmdline:palette-kit.py and var:kittymux_modal_kind=palette' ctrl+alt+shift+space close_window
 # ctrl+alt+v — search, with one hand
 # kittymux:leader-covers v
 map ctrl+alt+v           kitten @KITTYMUX_HOME@/python/modal-kit.py palette
-map --when-focus-on cmdline:palette-kit.py ctrl+alt+v close_window
+map --when-focus-on 'cmdline:palette-kit.py and var:kittymux_modal_kind=palette' ctrl+alt+v close_window
 
 # ============================================
 # SIDEBAR
@@ -239,7 +239,7 @@ map --when-focus-on title:kittymux-layout ctrl+alt+shift+l close_window
 # ============================================
 # ctrl+alt+slash — these shortcuts
 map ctrl+alt+slash        kitten @KITTYMUX_HOME@/python/modal-kit.py keys
-map --when-focus-on cmdline:palette-kit.py ctrl+alt+slash close_window
+map --when-focus-on 'cmdline:palette-kit.py and var:kittymux_modal_kind=keys' ctrl+alt+slash close_window
 # ctrl+alt+shift+slash — output of the last command
 map ctrl+alt+shift+slash  show_last_command_output
 # ctrl+alt+q — close pane, keep Rex work running

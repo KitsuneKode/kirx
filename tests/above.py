@@ -108,7 +108,7 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
             x("key", chord)
         else:
             x("click", 3)
-        time.sleep(1.1 if label == page else .42)
+        time.sleep(1.4 if label == page else .42)
         shot = snap(label)
         if label.endswith("-close"):
             continue
@@ -181,10 +181,85 @@ time.sleep(.3)
 hover = snap("hover")
 area = (110, round(100*scale), 230, round(226*scale))
 assert menu.crop(area).tobytes() != hover.crop(area).tobytes(), "menu did not hover"
+x("mousedown", 1)
+time.sleep(.25)
+pressed = snap("pressed")
+assert pressed.crop(area).tobytes() != hover.crop(area).tobytes(), "missing pressed fill"
+x("mousemove", W-20, H-20, "mouseup", 1)
+time.sleep(.2)
+assert active() != origin, "sliding off picked the row"
 x("key", "Up")
 time.sleep(.25)
 assert snap("keyboard").crop(area).tobytes() != hover.crop(area).tobytes()
 x("mousemove", 160, round(114*scale), "click", 1)
 time.sleep(.6)
 assert active() == origin, "menu click did not return to the tab"
-print("PASS: frames, live graphics, keys, hover, menu, outside click, reload, grids and focus")
+(root / "home/printing").unlink()
+x("mousemove", W-20, H-20)
+time.sleep(.35)
+# Switch pages using the actual shortcuts. The same top and reader survive.
+x("key", "ctrl+alt+v")
+time.sleep(1.3)
+reader = active()
+box = ImageChops.difference(snap("reopened"), start).getbbox()
+x("key", "ctrl+alt+slash")
+time.sleep(.6)
+assert active() == reader != origin, "switched readers"
+assert ImageChops.difference(snap("switched"), start).getbbox()[1] == box[1], "page jump"
+x("windowsize", xid, W-140, H-70)
+time.sleep(.9)
+narrow = snap("narrow")
+assert active() == reader and narrow.size == (W-140, H-70)
+x("key", "Escape")
+time.sleep(.5)
+resize_box = ImageChops.difference(narrow, snap("narrow-closed")).getbbox()
+assert resize_box and abs(resize_box[0]+resize_box[2]-narrow.width) <= 1, resize_box
+assert active() == origin
+x("windowsize", xid, W, H)
+time.sleep(.7)
+x("key", "--delay", 12, "ctrl+alt+v", "ctrl+alt+v", "ctrl+alt+v")
+time.sleep(1.4)
+assert len(panes()) == len(grid)+1 and active() != origin, "rapid toggle stacked or lost a reader"
+snap("rapid")
+x("key", "Escape")
+time.sleep(.5)
+assert active() == origin and len(panes()) == len(grid)
+
+# The three icon buttons are shader-only, no CPU hover or polling.
+bar_right = json.loads((out / f"{prefix}.json").read_text())[0]["cards"]["1"][0][0] - round(8 * scale)
+buttons = (round(23 * ui_scale), bar_right - round(55 * ui_scale), bar_right - round(23 * ui_scale))
+cy = round(22 * ui_scale)
+x("mousemove", W-20, H-20)
+time.sleep(.2)
+rest = snap("rest")
+for n, cx in enumerate(buttons):
+    x("mousemove", cx, cy)
+    time.sleep(.2)
+    over = snap(f"button-{n}")
+    box = (cx-10, cy-10, cx+10, cy+10)
+    assert rest.crop(box).tobytes() != over.crop(box).tobytes(), ("missing button hover", n)
+    x("mousedown", 1)
+    time.sleep(.2)
+    down = snap(f"button-{n}-pressed")
+    assert over.crop(box).tobytes() != down.crop(box).tobytes(), ("missing button press", n)
+    x("mousemove", 70, H-20, "mouseup", 1)
+    time.sleep(.25)
+    assert active() == origin, "sliding off opened a page"
+
+# At the right-hand corners there is no tab to right-click. Exercise the same
+# placement entry point with synthetic coordinates and no header atlas.
+if os.environ.get("ABOVE_CORNERS"):
+    (root / "world/state/cards-on").unlink()
+    kitty("load-config")
+    time.sleep(1)
+    baseline = snap("no-cards")
+    for name, px, py in (("tl", 1, 1), ("tr", W-1, 1), ("bl", 1, H-1), ("br", W-1, H-1)):
+        kitty("kitten", Path(__file__).resolve().parents[1] / "python/modal-kit.py",
+              "tab", 1, "--pointer", px, py)
+        time.sleep(.8)
+        bounds = ImageChops.difference(baseline, snap("corner-"+name)).getbbox()
+        assert bounds and abs(bounds[0 if px == 1 else 2] - px) <= 9 and abs(bounds[1 if py == 1 else 3] - py) <= 9, bounds
+        x("key", "Escape")
+        time.sleep(.35)
+        assert active() == origin
+print("PASS: frames, live graphics, keys, hover, menu, outside click, reload, resize, rapid toggle, grids and focus")

@@ -309,6 +309,20 @@ class ModalKitLaunchTests(unittest.TestCase):
         self.assertIs(kw["window"], big)
         boss.mark_window_for_close.assert_not_called()
 
+    def test_another_shortcut_reuses_the_visible_reader_and_original_pane(self):
+        mod = _load_modal_kit()
+        origin = Pane(2, 20, 10)
+        overlay = Pane(3, 20, 10, overlay_parent=origin, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "palette"})
+        overlay._kirx_above = True
+        overlay.write_to_child = MagicMock()
+        overlay.tab = [Pane(1, 30, 10), origin, overlay]
+        boss = MagicMock()
+        boss.window_id_map = {w.id: w for w in overlay.tab}
+        mod.handle_result(["modal-kit.py", "keys"], "", 3, boss)
+        boss.mark_window_for_close.assert_not_called()
+        boss.run_kitten_with_metadata.assert_not_called()
+        self.assertIn('"keys"', overlay.write_to_child.call_args.args[0])
+
     def test_the_same_usage_modal_toggles_closed(self):
         mod = _load_modal_kit()
         origin = Pane(1, 20, 10)
@@ -369,6 +383,24 @@ class AboveTests(unittest.TestCase):
         self.assertEqual(above.position(1241, 800, 330, 100, top=110), (455, 110))
         self.assertEqual(above.position(1240, 800, 330, 750, margin=22), (455, 22))
         self.assertEqual(above.position(1240, 800, 330, 100, (1239, 799)), (902, 692))
+
+    def test_press_drag_off_then_release_does_not_choose(self):
+        mod = _load_palette()
+        ui = mod.Palette("tab")
+        ui.viewport = [800, 640, 1, 0]
+        ui.px, ui.rect, ui.hits = True, (0, 0, 208, 156), ((8, 36, 0), (36, 64, 1))
+        ui.shown = [{"action": {"op": "focus-tab", "tab": i}} for i in (1, 2)]
+        ui.draw_screen = MagicMock()
+        ui.on_click = MagicMock()
+        def mouse(kind, y):
+            ui.on_mouse_event(types.SimpleNamespace(type=types.SimpleNamespace(name=kind), buttons=1, pixel_x=60, pixel_y=y))
+        mouse("PRESS", 35)
+        mouse("MOVE", 37)
+        mouse("RELEASE", 37)
+        ui.on_click.assert_not_called()
+        mouse("PRESS", 37)
+        mouse("RELEASE", 38)
+        ui.on_click.assert_called_once()
 
     def test_only_a_new_position_can_steer_the_pick(self):
         import kittymux_above as above

@@ -99,7 +99,7 @@ class OverlayTests(unittest.TestCase):
 
     def test_toggle_binding_closes_the_overlay_instead_of_stacking_another(self):
         tpl = open(os.path.join(ROOT, "kittymux-keys.conf.tpl"), encoding="utf-8").read()
-        self.assertIn("map --when-focus-on cmdline:palette-kit.py ctrl+alt+slash close_window", tpl)
+        self.assertIn("map --when-focus-on 'cmdline:palette-kit.py and var:kittymux_modal_kind=keys' ctrl+alt+slash close_window", tpl)
 
 
 class TemplateTests(unittest.TestCase):
@@ -142,7 +142,7 @@ class OverlayCloseBindTests(unittest.TestCase):
                 if action.startswith("launch --type=overlay") or action.startswith("kitten "):
                     opens[parts[1]] = action
             elif len(parts) >= 4 and parts[0] == "map" and parts[1] == "--when-focus-on" and line.rstrip().endswith("close_window"):
-                closes.add(line.split()[3])
+                closes.add(line.split()[-2])  # a quoted match can contain spaces
         return opens, closes
 
     def test_every_overlay_chord_has_a_close_twin(self):

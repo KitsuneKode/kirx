@@ -56,6 +56,16 @@ def handle_result(args, answer, target_window_id, boss):
     tab = origin.tabref() if origin is not None else None
     if tab is None:
         return
+    # Keep the same reader, origin and search anchor across page chords.
+    # A pointer menu owns a different placement and cannot host a page.
+    for window in tab:
+        if getattr(window, "_kirx_above", False):
+            current = M.modal_kind_of(window)
+            if current != "tab" and current != kind and extra == ("--page", kind):
+                window.write_to_child("\x1bP@kitty-cmd" + json.dumps({"page": kind}) + "\x1b\\")
+                return
+            origin = window.overlay_parent or origin
+            break
     plan = M.modal_plan(list(tab), origin.id, kind)
     for wid in plan.get("close") or []:
         window = boss.window_id_map.get(int(wid))

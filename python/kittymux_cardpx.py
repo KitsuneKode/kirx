@@ -83,6 +83,8 @@ CARET_AFTER = 1
 QUERY_RIGHT_PAD = 32
 CLEAR_DOT_R = 8
 CLEAR_DOT_ALPHA = 0.14
+CLEAR_HOVER_ALPHA = 0.22
+CLEAR_PRESS_ALPHA = 0.31
 CLEAR_CROSS_HALF = 3
 CLEAR_STROKE = 1.3
 CLEAR_HIT_LEFT = 20
@@ -295,10 +297,16 @@ def _palette_right_text(it: dict, query: str) -> str:
     return it.get("project") or it.get("detail") or ""
 
 
-def _palette_item(pt, it, y, width, p, base, query, picked) -> None:
+def _row_bg(base, dark, picked, pressed):
+    if pressed:
+        return B.surface_bg(B.surface_bg(base, dark), dark)
+    return B.surface_bg(base, dark) if picked else base
+
+
+def _palette_item(pt, it, y, width, p, base, query, picked, pressed) -> None:
     cy, left, right = y + PALETTE_ROW_H / 2, PALETTE_PAD, width - PALETTE_PAD
-    row_bg = B.surface_bg(base, pt.dark) if picked else base
-    if picked:
+    row_bg = _row_bg(base, pt.dark, picked, pressed)
+    if picked or pressed:
         pt.fill_rrect(PALETTE_INSET, y, width - 2 * PALETTE_INSET, PALETTE_ROW_H, PALETTE_PILL_R, row_bg)
     tiles = _tiles_for(it)
     if tiles:
@@ -333,11 +341,11 @@ def _palette_item(pt, it, y, width, p, base, query, picked) -> None:
         B._faded(pt, left, cy, it["title"], B.T_TITLE, p.text, room, family=B.UI)
 
 
-def _item(pt, it, y, width, p, base, query, picked) -> None:
+def _item(pt, it, y, width, p, base, query, picked, pressed) -> None:
     cy, left, right = y + ROW_H / 2, PAGE_PAD, width - PAGE_PAD
-    if picked:
-        B._surface(pt, B.INSET, y, width - 2 * B.INSET, ROW_H, base)
-    row_bg = B.surface_bg(base, pt.dark) if picked else base
+    row_bg = _row_bg(base, pt.dark, picked, pressed)
+    if picked or pressed:
+        pt.fill_rrect(B.INSET, y, width - 2 * B.INSET, ROW_H, B.ACTIVE_R, row_bg)
     glyph, tone = it["mark"]
     tiles = _tiles_for(it)
     if tiles:
@@ -446,7 +454,7 @@ def _card_x(pane_w: int, card_w: int, margin_px: int, window_w: int, pane_x: int
 
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
            resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0,
-           menu: bool = False, fixed_top: int | None = None) -> Card:
+           menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None) -> Card:
     """The card for a pane of `pane_w` x `pane_h` device px. `palette=True` draws the 330 px command palette with 28 px rows,
     plain line action icons, right-hand project/key column, and hairline footer; other pages keep WIDTH (520 px) and ROW_H (32 px)."""
     s = scale
@@ -526,8 +534,9 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     if query:
         end = x + B._faded(pt, x, cy, query, field_size, pal.text, max(MIN_TITLE_ROOM, right - x - QUERY_RIGHT_PAD), family=B.UI)
         pt.fill_rrect(end + CARET_AFTER, cy - caret_h / 2, CARET_W, caret_h, CARET_R, caret_color)
-        pt.dot(right - CLEAR_DOT_R, cy, CLEAR_DOT_R, *pt.veil(CLEAR_DOT_ALPHA))
-        B._stroke(pt, pal.muted, CLEAR_STROKE,
+        alpha = CLEAR_PRESS_ALPHA if pressed == "clear" else CLEAR_HOVER_ALPHA if hot == "clear" else CLEAR_DOT_ALPHA
+        pt.dot(right - CLEAR_DOT_R, cy, CLEAR_DOT_R, *pt.veil(alpha))
+        B._stroke(pt, pal.text if hot == "clear" else pal.muted, CLEAR_STROKE,
                   ((right - CLEAR_DOT_R - CLEAR_CROSS_HALF, cy - CLEAR_CROSS_HALF),
                    (right - CLEAR_DOT_R + CLEAR_CROSS_HALF, cy + CLEAR_CROSS_HALF)),
                   ((right - CLEAR_DOT_R + CLEAR_CROSS_HALF, cy - CLEAR_CROSS_HALF),
@@ -552,9 +561,9 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
             B._faded(pt, left, y + row_h / 2, v, B.T_META, pal.muted, right - left, family=B.UI)
         elif kind == "item":
             if palette:
-                _palette_item(pt, shown[v], y, width, pal, base, query, v == index)
+                _palette_item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed)
             else:
-                _item(pt, shown[v], y, width, pal, base, query, v == index)
+                _item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed)
             hits.append((int(round(y * s)), int(round(min(y + row_h, head_h + body) * s)), v))
         y += h
     cr.restore()

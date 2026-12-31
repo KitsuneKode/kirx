@@ -11,6 +11,9 @@ import kitty_custom_shader_types;
 static const bool HAS_CARDS = false;
 static const float EPS = 0.008;      // distance between gamma-encoded colours: markers 6 levels apart stay ~0.02 apart
                                      // even on a black bar (in linear RGB they were 0.002 apart there and merged)
+static const float HEADER_CY = 22.0;
+static const float BUTTON_HALF = 14.0;
+static const float BUTTON_RADIUS = 8.0;
 static const float INSET = 8.0;      // logical px, matches kittymux_barpx.INSET
 static const float PAD = 16.0;       // logical px, matches kittymux_barpx.PAD
 static const float R = 10.0;         // logical px, the band's corner radius (kittymux_barpx.ACTIVE_R: hover and active nest)
@@ -101,6 +104,28 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float mx = px.x * 0.5;
     float sc = scale_of(t, px, mx);
     if (sc <= 0.0) return color;
+    // Same hit boxes as _header and _render_rail. The bar receives no
+    // motion events in Python. All feedback uses the current shader input.
+    float2 logical = float2(d.viewport_size_pixels) / sc;
+    float2 mouse = float2(m.x, 1.0 - m.y) * logical;
+    if (mouse.y < 2.0 * HEADER_CY) {
+        float width = span.y * logical.x;
+        bool compact = width < RAIL_MAX;
+        float cx = compact ? width * 0.5 : (mouse.x < 37 ? 23 : width - (mouse.x < width - 39 ? 55 : 23));
+        float2 center = float2(cx, HEADER_CY);
+        if (!compact && any(abs(mouse - center) >= BUTTON_HALF)) return color;
+        float2 pos = float2(t.pos.x, 1.0 - t.pos.y) * logical;
+        float edge = rrect_sd(pos, center, float2(BUTTON_HALF), BUTTON_RADIUS) * sc;
+        if (edge >= 0.5) return color;
+        float2 origin = float2(d.mouse_pos.z, 1.0 - d.mouse_pos.w) * logical;
+        bool down = d.mouse_button_pressed.x > 0.5 && all(abs(origin - center) < BUTTON_HALF);
+        float3 ground = straight(t.backbuffer.Sample(float2(2.5 * px.x, t.pos.y))).rgb;
+        bool pale = dot(ground, float3(0.2126, 0.7152, 0.0722)) > 0.4;
+        float3 shade = pale ? float3(0) : float3(1);
+        float3 surface = lerp(enc(ground), shade, down ? 0.14 : 0.08);
+        float3 highlighted = dec(saturate(surface + (enc(color.rgb) - enc(ground)) * 1.45));
+        return float4(lerp(color.rgb, highlighted, 1.0 - smoothstep(-0.5, 0.5, edge)), color.a);
+    }
     float reach = REACH * sc;
     if (m.y < (4.0 + RUN * sc) * px.y) return color;                               // the scale run, not a row
     if (abs(t.pos.y - m.y) / px.y > reach) return color;
