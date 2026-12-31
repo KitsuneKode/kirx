@@ -493,5 +493,14 @@ class RexPaletteTests(unittest.TestCase):
             self.assertIsNone(P.validate_action(action))
 
 
+class TabLogosTests(unittest.TestCase):
+    def test_sheets_come_in_the_sidebars_order(self):
+        import kittymux_palette as P
+        wins = [{"id": i, "title": c, "cmdline": [c], "is_active": c == "git", "foreground_processes": [{"cmdline": [c]}]}
+                for i, c in enumerate(("zsh", "git", "nvim", "claude"), 1)]
+        tab, = P.tabs_from_ls([{"id": 1, "tabs": [{"id": 5, "title": "t", "windows": wins}]}], {}, 0, 0.0)
+        self.assertEqual(tuple(tab["marks"]), ("git", "claude", "neovim", ""))
+
+
 if __name__ == "__main__":
     unittest.main()

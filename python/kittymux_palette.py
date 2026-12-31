@@ -410,7 +410,8 @@ def active_pane(tab, wins):
 
 
 def tab_logos(wins, active):
-    return (pane_logo(active), *(pane_logo(w) for w in wins if w is not active))
+    others = [(kittymux_agents.identify(w)[0], pane_logo(w)) for w in wins if w is not active]
+    return (pane_logo(active), *kittymux_logos.stack(others))          # in the sidebar's order
 
 
 def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: float = 15.0) -> list:
