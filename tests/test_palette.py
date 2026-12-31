@@ -156,6 +156,7 @@ class EffectiveKeysTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
             for name, text in {"kitty.conf": kitty, "kittymux-keys.conf": ours, **{k + ".conf": v for k, v in files.items()}}.items():
+                os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
                 with open(os.path.join(d, name), "w", encoding="utf-8") as f:
                     f.write(text)
             return P.action_keys(d)
@@ -179,6 +180,23 @@ class EffectiveKeysTests(unittest.TestCase):
         self.assertEqual(self.keys("include kittymux-keys.conf\nmap ctrl+alt+x no_op\n", ours), {})
         self.assertEqual(self.keys("map ctrl+alt+x no_op\ninclude kittymux-keys.conf\n", ours), {"activity": "ctrl+alt+x"})
         self.assertEqual(self.keys("include kittymux-keys.conf\nclear_all_shortcuts yes\n", ours), {})
+
+    def test_a_chord_and_a_sequence_that_starts_with_it_keep_only_the_later_one(self):
+        chord, seq = f"map ctrl+x {self.SET}\n", f"map ctrl+x>ctrl+a {self.ACT}\n"
+        self.assertEqual(self.keys(seq + chord), {"settings": "ctrl+x"})
+        self.assertEqual(self.keys(chord + seq), {"activity": "ctrl+x>ctrl+a"})
+        self.assertEqual(self.keys(seq + "map ctrl+x>ctrl+b no_op\n"), {"activity": "ctrl+x>ctrl+a"})
+
+    def test_tabs_separate_words_as_spaces_do(self):
+        self.assertEqual(self.keys(f"map\tctrl+x\t{self.ACT}\n"), {"activity": "ctrl+x"})
+        self.assertEqual(self.keys(f"map ctrl+x {self.ACT}\nmap\tctrl+x\tno_op\n"), {})
+
+    def test_includes_expand_variables_and_deep_globs(self):
+        from unittest.mock import patch
+        off = {"nested/deep/override": "map ctrl+x no_op\n"}
+        for include in ("include $KMX_TEST_DIR/deep/override.conf", "globinclude **/override.conf"):
+            with patch.dict(os.environ, {"KMX_TEST_DIR": "nested"}):
+                self.assertEqual(self.keys(f"map ctrl+x {self.ACT}\n{include}\n", **off), {}, include)
 
     def test_a_config_too_big_to_read_shows_no_shortcuts(self):
         from unittest.mock import patch
