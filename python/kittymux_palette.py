@@ -415,7 +415,7 @@ def tabs_from_ls(data, panes: dict, own_window: int, now: float, stale_after: fl
             try:
                 name, _tool = kittymux_agents.identify(aw)
                 state, _why = kittymux_agents.tab_verdict(panes or {}, [w.get("id") for w in wins], aw.get("id"), name is not None, now, stale_after)
-                marks = [_win_mark(aw)] + [_win_mark(w) for w in wins if w is not aw]
+                marks = [_win_mark(aw), *kittymux_logos.stack([(kittymux_agents.identify(w)[0], _win_mark(w)) for w in wins if w is not aw])]
             except Exception:
                 name, state, marks = "", "", [""]
             raw = str(tab.get("title") or "")
