@@ -202,7 +202,7 @@ def logo_for_cmdlines(cmdlines) -> str:
     # The text sidebar's order, whatever order the processes come in. node goes last: pnpm or vite say more than the
     # runtime they start.
     rank = kittymux_agents._TOOL_RANK
-    return _TOOL_LOGOS[min(names, key=lambda n: (n in ("node", "npx"), rank.get(n, len(rank))))] if names else ""
+    return _TOOL_LOGOS[min(names, key=lambda n: (n in ("node", "npx"), rank.get(n, len(rank)), n))] if names else ""
 
 
 def stack(panes) -> tuple[str, ...]:
