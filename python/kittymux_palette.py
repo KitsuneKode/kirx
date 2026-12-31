@@ -681,7 +681,8 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
         right.append(U.S(" ›", kit.ink(p.faint, bg, 3.0), bg))
     tail = right + [U.S("  ", None, bg)]
     rw = U.line_cells(tail, kit.cells)
-    if right and cols - rw >= 16 and U.line_cells(left, kit.cells) + rw + 1 > cols:
+    # A tab's project and an action's key stay; elsewhere the right column goes first (a running pane's state is on the left).
+    if (project or it.get("icon")) and right and cols - rw >= 16 and U.line_cells(left, kit.cells) + rw + 1 > cols:
         left = kit.fit_line(left, cols - rw - 2, bg)
     return kit.spread(left, tail, cols, bg)
 
