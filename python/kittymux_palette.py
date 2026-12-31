@@ -25,7 +25,7 @@ import kittymux_rex as R
 import kittymux_theme as T
 import kittymux_ui as U
 
-GROUPS = ("Needs you", "Inbox", "Tabs", "Floating", "Sessions", "Reopen", "New agent", "Actions")
+GROUPS = ("Needs you", "Inbox", "Tabs", "Ports", "Floating", "Sessions", "Reopen", "New agent", "Actions")
 TITLE_MAX = 160
 NEW_VISIBLE = 0                   # per-CLI spawn rows wait for a query; `+ New agent...` is the first Action
 
@@ -362,7 +362,7 @@ def actions(key_map: dict[str, str] | None = None) -> list:
     return out
 
 
-def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[str, str] | None = None, *, attached=False) -> list:
+def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[str, str] | None = None, *, attached=False, ports=()) -> list:
     tab_items = from_tabs(tabs)
     row_items = from_rows(rows)
     project_by_title = {it["title"]: it.get("project", "") for it in tab_items if it.get("project")}
@@ -381,7 +381,7 @@ def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[st
         elif it.get("state") in kittymux_agents.NEEDS_YOU:
             it["group"] = "Needs you"                # a waiting/limited tab without an inbox event still sits under Needs you
     items = row_items + tab_items + from_floats(floats) + (from_sessions(sessions) if sessions is not None else [])
-    items += from_rex(rex_hosts) + actions(key_map=key_map)
+    items += list(ports) + from_rex(rex_hosts) + actions(key_map=key_map)
     if attached:
         # The kitten confirms this in kitty. It cannot be invoked via "act".
         items.append(dict(_item("Actions", "End shell", "Stop it everywhere", action={"op": "rex-end"}), extra=True))
@@ -511,12 +511,21 @@ class Cursor:
 
 
 # ── the one door in: what `kittymux act` accepts ──────────────────────────────
-def validate_action(obj, known_agents=()) -> dict | None:
+def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
     """A copy of `obj` shaped as one of the palette's actions, or None. `known_agents`: the agent names `spawn` may start."""
     if not isinstance(obj, dict):
         return None
     op = obj.get("op")
     num = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40          # noqa: E731
+    if in_kitty and op in ("port", "port-stop", "port-local"):
+        n, wid = obj.get("port"), obj.get("window")
+        if type(n) is not int or not 1 <= n <= 65535:
+            return None
+        if op == "port-local":
+            return {"op": op, "port": n}
+        if num(wid) and wid > 0:
+            return {"op": op, "window": wid, "port": n}
+        return None
     if op == "project":
         import kittymux_projectcard
         return kittymux_projectcard.validate(obj)

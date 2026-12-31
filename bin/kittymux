@@ -3231,7 +3231,8 @@ def act_cmd(argv: list[str]) -> int:
             print("kirx act: Rex server not available", file=sys.stderr)
             return 1
         try:
-            kittymux_remote.close_forward(kittymux_rexattach.Endpoint.parse(client.endpoint), a["session"], a["block"])
+            import kittymux_ports
+            kittymux_remote.close_forward(kittymux_ports.local_endpoint(client), a["session"], a["block"])
         except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
             print(f"kirx act: {err}", file=sys.stderr)
             return 1

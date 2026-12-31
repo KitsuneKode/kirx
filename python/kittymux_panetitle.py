@@ -197,7 +197,7 @@ def _styled(role: str, text: str, style: dict, *, bold_override: bool | None = N
 def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
            icon: str = "", name: str = "", cells=len, state: str = "",
            state_mark: str = "", progress: tuple[str, int] | None = None, branch_icon: str = _ICON_BRANCH,
-           place: bool = True) -> str:
+           place: bool = True, ports: str = "") -> str:
     """One pane header: icon, bold name, the bar's place line in a fainter ink (`place`), then progress and the state mark on the right.
 
     The place comes from `kittymux_place.layout`. What is given up, in order: the path (middle), the branch, the percent,
@@ -207,6 +207,8 @@ def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
     mark = kittymux_place.clean(state_mark)
     progress_text = kittymux_progress.label(*progress) if progress else ""
     pieces = list(place_pieces(f, name, cells, branch_icon)) if place else []
+    if ports:
+        pieces.append((ports, "ports"))
     icon_seg = (icon + " ") if icon else ""
     name_text = name
     progress_on = bool(progress_text)
@@ -284,6 +286,7 @@ def colours(fg: int, bg: int, pal, active: bool, state: str) -> dict[str, tuple[
     muted = kittymux_theme.ensure_contrast(kittymux_theme.blend(fg, bg, 0.62), bg, 3.0)
     faint = kittymux_theme.ensure_contrast(kittymux_theme.blend(fg, bg, 0.45), bg, 3.0)
     out = {role: (faint, False) for role in ("icon", "project", "worktree", "inner", "where", "branch", "progress")}
+    out["ports"] = (muted, False)
     out["app"] = (muted if active else faint, False)
     out["name"] = (text if active else muted, active)
     rgb = {"waiting": pal.waiting, "limited": pal.waiting, "error": pal.alert}.get(state, muted)
@@ -416,8 +419,10 @@ def draw(data) -> str:
         name = pane_name(title, agent, hook.get("cmd") or "", f, titles=titles)
         icon = pane_icon(agent, hook.get("cmd") or "")
         progress = kittymux_progress.of_window(window)
+        import kittymux_ports
         out = render(f, int(window.screen.columns), colours(fg, bg, pal, active, state), active=active, icon=icon, name=name,
-                     cells=cells, state=state, state_mark=mark, progress=progress, place=not _same_place(window, f))
+                     cells=cells, state=state, state_mark=mark, progress=progress, place=not _same_place(window, f),
+                     ports=kittymux_ports.header(window))
         _dump(data.window_id, out)
         return out
     except Exception:

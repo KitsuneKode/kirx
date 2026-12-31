@@ -271,6 +271,18 @@ class ValidateTests(unittest.TestCase):
             for k, v in ok.items():
                 self.assertEqual(str(it["action"].get(k)) if k == "w" else it["action"].get(k), v)
 
+    def test_port_actions_stay_inside_kitty_and_never_accept_a_url_or_endpoint(self):
+        for op in ("port", "port-stop", "port-local"):
+            a = dict(op=op, port=5173)
+            if op != "port-local":
+                a["window"] = 2
+                for bad in (0, -1, "2", None, True):
+                    self.assertIsNone(P.validate_action(dict(a, window=bad), in_kitty=True))
+            self.assertIsNone(P.validate_action(a))
+            self.assertEqual(P.validate_action(dict(a, url="file:///tmp/example", endpoint="other"), in_kitty=True), a)
+            for bad in (0, -1, 65536, True, "5173", 1.5, None):
+                self.assertIsNone(P.validate_action(dict(a, port=bad), in_kitty=True))
+
     def test_anything_else_is_refused(self):
         bad = [{"op": "project", "path": "/", "do": "run"}, {"op": "project", "path": "relative", "do": "open"},
                {"op": "project", "path": "/", "do": "save", "argv": ["sh"]}, {"op": "project", "path": "/", "do": "away"},

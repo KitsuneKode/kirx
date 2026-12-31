@@ -373,6 +373,7 @@ def scene(tm, width, height, drawn):
     from kittymux_pxbar import RAIL_MAX
     import kittymux_agents as agents
     from kittymux_place import clean
+    import kittymux_ports
 
     tab = tm.active_tab
     osw = tm.os_window_id
@@ -442,7 +443,7 @@ def scene(tm, width, height, drawn):
                     rect,
                     group is tab.windows.active_group,
                     clean(name)[:80],
-                    clean(cwd)[:240],
+                    clean(cwd)[:240] + kittymux_ports.header(w),
                     agents.brand_of(agent) if agent else "",
                 )
             )

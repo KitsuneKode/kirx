@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Localhost links in remote Rex panes.** Open a web link to forward its port to this computer. The header and palette show ports reported by Rex. In **Port forwards**, type a port or select one and press Enter to open it. Delete stops a forward.
+
 - **Command palette parity.** The palette card is now 330 logical px wide with 28 px rows, 16 px corners scaled by `ui_scale`, a subtle border on both themes, plain line action icons (`+ New agent...`, `Split right`, `Float this pane`, `Activity`, `Settings`) with shortcuts read live from `kittymux-keys.conf` (and blank when unbound), right-aligned muted project labels on `Needs you` and `Tabs` rows, a hairline footer (`↑↓ Move` / `Enter Open` / `Esc Close`), and window-centred placement in single-pane tabs (clamped to the largest pane in splits, since stock kitty overlays cannot leave their host pane). Other card pages (Activity, Usage, Settings, Keys, Themes, Go to folder) keep their 520 px width, and the text twin keeps the same groups, right-aligned projects, real keys, and footer.
 - **Coloured app logos and the new kirX mark.** The drawn sidebar, the palette and the activity card show each agent's or program's real logo on its own colour. In a tab with several panes the focused pane's logo is in front, and the others are plain sheets in their app's colour. A logo never changes or moves with an agent's state. Notifications and the mascot pictures use the new kirX mark. Pane headers, the text sidebar and the icon font look as before.
 

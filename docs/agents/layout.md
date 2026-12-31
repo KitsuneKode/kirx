@@ -97,6 +97,7 @@ The target and the rules of the look are in [docs/design/PARITY.md](../design/PA
   `$KITTYMUX_STATE/theme.conf` (included by `kittymux_layout.theme_conf`) and applies live across running kitties via `kitty @ set-colors --all --configured`.
 - `python/kittymux_goto.py` + `palette-kit.py --goto` + `kittymux goto` — Rex's Go to Directory: browses local directories (starting at the origin pane's `cwd`, with `→`/`Tab`
   drill-in and `←`/`Backspace` step-up) or a remote Rex terminal's filesystem (`com.superlogical.terminal.list_dir`), and sends a shell-quoted `cd --` to the origin pane.
+- `python/kittymux_ports.py` checks the same foreground attach child as Projects (`kittymux_rexclient.attach_child`). The viewer sends bounded port numbers at a safe VT boundary on the baseline and block events. Kitty holds the live forwards by server and port. A private socket carries clicks to each supervisor, which watches the socket, viewer pidfd and Rex process. Only the browser receives the path as an argument.
 - `python/kittymux_remote.py` + `palette-kit.py --forwards` + `kittymux rex forward|drop` — remote Rex port-forward discovery/control (`com.superlogical.tunnel.info`, `block.close`,
   `rex forward -L/-R`) and batch file-drop uploads (`com.superlogical.terminal.upload_begin` + `rex.data.bytes.v1`).
 - `python/kittymux_rexclient.py` + `kirx rex workspace|new-tab|split|close|undo-close|rename|zoom|sync-theme|status|setup` — Level 3 local Rex GUI client: flattens a Rex `session.view`

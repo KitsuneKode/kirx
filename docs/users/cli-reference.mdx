@@ -421,6 +421,8 @@ Search **Still running** in the palette. Press Enter to open the selected pane. 
 
 Restore remembers only session, window and pane IDs in a private file for each server. Use the same `-S SERVER` for a custom endpoint. Without a bookmark, restore opens a sole session or directs you to the palette. A missing saved pane never selects a different session.
 
+Run `kirx rex forward` to open [Port forwards](/docs/users/the-card#port-forwards). A remote pane opened by `kirx rex open` can forward a localhost web link with one click. This needs Linux with pidfds and a Rex CLI with `forward open`. A shell running `kirx rex attach` by hand keeps kitty's usual link handling.
+
 From a Rex pane, new tabs and splits use the folder reported by the shell. Without a folder report, kirX asks Rex for the process folder. If Rex rejects the request or cannot identify the folder, the launch fails.
 
 ## `kirx answer`

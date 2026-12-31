@@ -59,6 +59,10 @@ def handle_result(args, answer, target_window_id, boss):
         return
     host = boss.window_id_map.get(plan["host"]) or origin
     kit, words = os.path.join(here, "palette-kit.py"), ("--origin", str(plan["origin"]), "--colors", _colors(), *extra)
+    if kind in ("palette", "forwards"):
+        import kittymux_ports
+        if active := kittymux_ports.snapshot(boss):
+            words += ("--listeners", json.dumps(active))
     sock = getattr(boss, "listening_on", "") or ""
     if not sock:
         boss.run_kitten_with_metadata(kit, args=words, window=host)

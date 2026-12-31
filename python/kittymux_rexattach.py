@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import kittymux_psp as psp
+import kittymux_ports as ports
 
 CONTROL = "rex.control.v1"
 TERMINAL = "rex.data.terminal.v1"
@@ -557,6 +558,7 @@ class Attachment:
         self.painted = False
         self.status = psp.Records()
         self.boundary = psp.Boundary()
+        self.ports = None
         self.status_pending = False
         self.owned = True
         self.held = ""             # input not sent yet: half an answer, or a key whose "take" failed
@@ -583,7 +585,7 @@ class Attachment:
         # Never splice an OSC into a split UTF-8 character or escape sequence.
         if self.boundary.feed(b""):
             self.status_pending = False
-            self.write(psp.user_var(self.status.summary()))
+            self.write(psp.user_var(self.status.summary()) + ports.marker(self))
         else:
             self.status_pending = True
 
@@ -611,7 +613,9 @@ class Attachment:
         payload = block.get("payload")
         if not isinstance(payload, dict):
             return
-        if block.get("name") == "program_status_changed":
+        if block.get("name") == "ports_changed":
+            self.ports = ports.numbers(payload)
+        elif block.get("name") == "program_status_changed":
             self._record_status(payload.get("record"))
         elif block.get("name") == "program_status_removed" and isinstance(payload.get("ids"), list):
             for key in payload["ids"]:
@@ -635,6 +639,7 @@ class Attachment:
             self.size = None
             self.resize()
             self.status = psp.Records()
+            self.ports = ports.initial(self)
             try:
                 records = self.terminal("program_status").get("records")
             except ProtocolError:
@@ -712,6 +717,8 @@ class Attachment:
             self.control = None
 
     def recover(self, *, fresh=False):
+        self.ports = None
+        self.publish_status()
         self.drop_data()
         deadline = time.monotonic() + self.welcome.keep_ms / 1000
         # Keep a retry interval even when the server does not retain the old stream.
@@ -729,10 +736,12 @@ class Attachment:
                         self.welcome = welcome
                         if self.control is None:
                             self.connect_control()
+                        ports.resumed(self)
                         return None
                 fresh = True
                 if self.control is None:
                     self.connect_control()
+                ports.resumed(self)
                 return self.fresh_stream()
             except OSError:
                 self.drop_data()
@@ -778,6 +787,7 @@ class Attachment:
             raise Detach()
 
     def wait_for_key(self, notice):
+        self.ports = None
         self.status = psp.Records()
         self.publish_status()
         self.write(b"\x1b[0m\x1b[?25h\r\n" + notice.encode("ascii") + b" Press any key to close.\r\n")

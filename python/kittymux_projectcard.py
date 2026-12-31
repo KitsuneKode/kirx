@@ -64,21 +64,7 @@ def attachment(w, server, live):
     srv = uv.get(RC.VAR_SERVER, "")
     if target not in live or RC._norm_socket(srv) != RC._norm_socket(server):
         return None
-    cmd = w.get("cmdline") or []
-    if len(cmd) != 8 or cmd[2:] != ["rex", "attach", "-S", srv, "--", target[2]]:
-        return None
-    if os.path.realpath(cmd[1]) != str(Path(__file__).resolve().parents[1] / "bin" / "kittymux"):
-        return None
-    try:
-        pid = w["pid"]
-        if {p["pid"] for p in w["foreground_processes"]} != {pid}:
-            return None
-        proc = Path("/proc", str(pid))
-        if (proc / "cmdline").read_bytes().split(b"\0")[:-1] != [os.fsencode(t) for t in cmd]:
-            return None
-        if not os.path.samefile(proc / "exe", cmd[0]):
-            return None
-    except (OSError, KeyError):
+    if not RC.attach_child(w):
         return None
     return target
 

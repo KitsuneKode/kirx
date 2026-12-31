@@ -1158,6 +1158,31 @@ def live_block_ids(server: str | None = None) -> set[str] | None:
     return ids
 
 
+def attach_child(w):
+    """Match the attach launch, its executable and the whole foreground process group."""
+    uv = w.get("user_vars") or {}
+    srv, block = uv.get(VAR_SERVER), uv.get(VAR_BLOCK)
+    if not srv or not block:
+        return False
+    cmd = w.get("cmdline") or []
+    if len(cmd) != 8 or cmd[2:] != ["rex", "attach", "-S", srv, "--", block]:
+        return False
+    if os.path.realpath(cmd[1]) != str(Path(__file__).resolve().parents[1] / "bin" / "kittymux"):
+        return False
+    try:
+        pid = w["pid"]
+        if {p["pid"] for p in w["foreground_processes"]} != {pid}:
+            return False
+        proc = Path("/proc", str(pid))
+        if (proc / "cmdline").read_bytes().split(b"\0")[:-1] != [os.fsencode(t) for t in cmd]:
+            return False
+        if not os.path.samefile(proc / "exe", cmd[0]):
+            return False
+    except (OSError, KeyError):
+        return False
+    return True
+
+
 def _norm_socket(raw: str) -> str:
     s = (raw or "").strip()
     if s.startswith("unix://"):
