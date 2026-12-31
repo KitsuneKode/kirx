@@ -264,8 +264,15 @@ for n, cx in enumerate(buttons):
 if os.environ.get("ABOVE_CORNERS"):
     (root / "world/state/cards-on").unlink()
     kitty("load-config")
-    time.sleep(1)
-    baseline = snap("no-cards")
+    # Wait for the cards to go, then for two equal pictures: a fixed delay is too short on a busy machine.
+    baseline = rest
+    for _ in range(40):
+        time.sleep(.25)
+        previous, baseline = baseline, snap("no-cards")
+        if ImageChops.difference(baseline.crop(strip), rest.crop(strip)).getbbox() and baseline.tobytes() == previous.tobytes():
+            break
+    else:
+        raise AssertionError("pane cards never went away")
     for name, px, py in (("tl", 1, 1), ("tr", W-1, 1), ("bl", 1, H-1), ("br", W-1, H-1)):
         kitty("kitten", Path(__file__).resolve().parents[1] / "python/modal-kit.py",
               "tab", 1, "--pointer", px, py)
