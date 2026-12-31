@@ -18,11 +18,11 @@ kitty alone restores an agent window as a **fresh** `claude`/`codex`: layout and
 ## What kirX adds
 
 1. **Resume.** Before kitty saves, `kirx sessions prepare` marks every agent window with `kittymux_agent`, `kittymux_resume` (`exact`/`latest`/`none`) and, when
-   known, `kittymux_sid`. After kitty writes the file, `kirx sessions rewrite` turns each agent's saved command into its resume command, keeping every flag it was started with
+   known, `kittymux_sid`. After kitty writes the file, `kirx sessions rewrite` turns each agent's saved command into its resume command, retaining supported flags
    (`claude --dangerously-skip-permissions --model opus` → `… --resume <id>`) and stripping stale hook state. Nothing is guessed: see "How the session id is found".
-   **A restored window asks first** (see below) — it never silently re-enters a conversation.
-2. **Autosave — the last state of things.** The scanner saves this kitty (`autosave-<pid>.kitty-session`, newest 5 kept) when the set of windows changes and has settled for 20 s (at most
-   once a minute) and at least every 15 minutes. A confirmed application quit also captures Kitty’s native session while its panes are alive and publishes it through an offline writer, so it does not depend on the closing socket. Cancelled quits do not save; uncatchable kills use the last periodic snapshot. `kirx sessions restore last` brings the newest back. Off: `touch ~/.local/state/kittymux/autosave-off` or `KITTYMUX_AUTOSAVE=0`.
+   **A rewritten window asks by default** (see below).
+2. **Autosave — the last state of things.** The scanner saves this kitty (`autosave-<pid>.kitty-session`, one file per kitty process, newest 5 across all processes kept) when the set of windows changes and has settled for 20 s (at most
+   once a minute) and at least every 15 minutes. A confirmed application quit also captures Kitty’s native session while its panes are alive and publishes it through an offline writer, so it does not depend on the closing socket. Cancelled quits do not save; uncatchable kills use the last periodic snapshot. `kirx sessions restore last` opens the newest session file, including manual saves and recovery layouts. Off: `touch ~/.local/state/kittymux/autosave-off` or `KITTYMUX_AUTOSAVE=0`.
 3. **Templates.** `kirx sessions new api --template agent --agent claude --cwd ~/code/api` writes a ready session (an agent with a shell beside it). Shipped: `plain`, `agent`, `duo`
    (two agents + a shell), `review` (agent + the working-tree diff + a shell). Your own `~/.config/kittymux/templates/<name>.kitty-session` wins. Every template is checked against kitty's own parser in the tests.
 4. **The restore prompt.** In the saved file an agent window's command is `kirx resume-prompt --info <json>` (the json carries the agent, the session id, the original command
@@ -35,15 +35,15 @@ kitty alone restores an agent window as a **fresh** `claude`/`codex`: layout and
      Enter resume   n new conversation   s shell   a resume all   i commands
    ```
 
-   `Enter`/`r` resume (every flag you started it with) · `n` a new conversation (the original command) · `s`/`Esc` a plain shell · `a` resume this and every other waiting prompt for the next 2 minutes ·
+   `Enter`/`r` resume with the proposed arguments · `n` a new conversation (the original command) · `s`/`Esc` a plain shell · `a` resume this and every other waiting prompt for the next 2 minutes ·
    `i` show both commands. The prompt then **replaces itself** (`exec`) with your answer, so the agent is the window's foreground process exactly as if you had typed it. Skip the question:
    `KITTYMUX_RESUME=auto`, or `touch ~/.local/state/kittymux/resume-auto`, or write the resume command straight into the file with `sessions save --direct`. The record is validated (a session file is
    editable): only string commands whose program matches, an id that is a plain token; anything else opens a shell. No tty to ask → the original command. A missing agent binary → a shell.
-5. **The journal — nothing is lost between saves.** The scanner keeps `agent-sessions.json`: one record per agent session (agent, session id when the agent exposes it, directory, tab title, the
+5. **The journal records recent activity when writes succeed.** The scanner keeps `agent-sessions.json`: one record per agent session (agent, session id when the agent exposes it, directory, tab title, the
    command with its flags, first/last seen, last state, runs finished, time spent working, whether it is open). It is updated on every state change and at least once a minute while the agent
-   runs (a session id that appears late, a `cd`, a renamed tab), written at most every 5 s, merged under a lock so several kitties share it, bounded (300 records, 90 days), private (0600).
+   runs (a session id that appears late, a `cd`, a renamed tab), written at most every 5 s, merged under a lock so several kitties share it, bounded (300 unpinned records, 90 days, pins exempt), private (0600).
    `kirx sessions history [--since 7d]` is the insight view (sessions, runs, work time, per agent); `kirx sessions recover [NAME] [--since 6h]` builds a session file with a tab per agent
-   conversation that was active recently and is not running now (a crash, a closed kitty) — each comes back through the prompt. Off: `touch ~/.local/state/kittymux/journal-off` or `KITTYMUX_JOURNAL=0`.
+   conversation that was active recently and is not running now (a crash, a closed kitty) — open the file separately and review the prompt. Deliberate closes can appear too, and recovery can offer latest without the normal uniqueness check. Off: `touch ~/.local/state/kittymux/journal-off` or `KITTYMUX_JOURNAL=0`.
 6. **`kirx sessions list`** shows what a save would do for each agent window, and why. **`kirx sessions check`** probes each installed CLI's own `--help` for the flags we use.
 
 ## Commands
@@ -86,8 +86,7 @@ not show the flags is **not** rewritten. The rules that keep this safe:
   directory; for agents that do not say, only when it is the single window of that agent.
 - **Never one conversation twice.** Two windows of one agent in one directory with no exposed ids are restored **as saved** (a new conversation each), not both as `--continue`.
 - **Ids are validated** (`[A-Za-z0-9][A-Za-z0-9._:-]*`, so never an option); the saved line is rebuilt as separate arguments, never through a shell.
-- **Flags you started with are kept**, the agent's old resume/continue flags are removed first so none is doubled, and a prompt argument is never replayed (a Codex started with a prompt or
-  as `codex exec` is left alone).
+- **Review arguments.** Removing old resume flags can leave positional arguments, including a prompt. Codex with a positional argument is left as saved.
 - What does **not** come back: the agent *process* (it restarts), its in-flight tool calls, scrollback, shell state. The conversation does.
 
 ### Adding an agent (or fixing a definition)

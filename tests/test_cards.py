@@ -155,3 +155,92 @@ class Cards(unittest.TestCase):
             tm._kirx_owner = None
             handle(tm, 7, 373, 18, 0, 0, 1)
             native.assert_called_once_with(tm, 7, 373, 18, 0, 0, 1)
+
+class Scene(unittest.TestCase):
+    """When the cards may take over the layout, with kitty faked."""
+
+    def run_scene(self, bar, drawn, pane, times=1, change=None, zoomed=False):
+        from collections import namedtuple
+        from types import SimpleNamespace as N
+        from unittest import mock
+
+        Spaces = namedtuple("Spaces", "left top right bottom", defaults=(0, 0, 0, 0))
+        Geometry = namedtuple("Geometry", "left top right bottom xnum ynum spaces compensatory")
+        w = N(id=1, geometry=None, child=None, title="", effective_padding=lambda side: 8)
+        group = N(id=1, windows=[w])
+        tab = N(id=1, _kirx_small=False, relayouts=0, width=pane)
+        tab.windows = N(iter_visible_groups=lambda: [group], active_group=group)
+        tab.current_layout = N(layout_state=lambda: {"maximized": zoomed})
+        bounds = N(left=bar, top=0, right=1800, bottom=1000)
+
+        def relayout():
+            tab.relayouts += 1
+            g = Geometry(bar, 0, bar + tab.width, 1000, 1, 1, Spaces(), Spaces())
+            setup = getattr(tab, "_kirx_cards", None)
+            tab._kirx_small = False
+            if setup:
+                new = C.reshape(g, setup[0], setup[1], (8, 8, 8, 8), setup[2])
+                tab._kirx_small = new is None
+                g = new or g
+            w.geometry = g
+
+        tab.relayout = relayout
+        relayout()
+        tab.relayouts = 0
+        tm = N(active_tab=tab, os_window_id=1)
+        fast = N(
+            get_options=lambda: N(background=0, background_opacity=1),
+            pt_to_px=lambda pt, osw: 96,
+            viewport_for_window=lambda osw: (bounds, None, 1800, 1000, 10, 20),
+        )
+        with mock.patch.dict(sys.modules, {"kitty": N(fast_data_types=fast), "kitty.fast_data_types": fast}), \
+                mock.patch.multiple(C, ready=lambda: True, available=lambda: True, install=lambda: True,
+                                    foreground=lambda child: (("sh",), "/")):
+            out = []
+            for i in range(times):
+                if change == i:
+                    tab.width = 700
+                    relayout()
+                    tab.relayouts = 0
+                out.append(C.scene(tm, bar, 1000, drawn))
+        return out, tab
+
+    def test_a_bar_drawn_as_a_rail_gets_no_cards(self):
+        # 168 px is wide enough at scale 1, but an 18 pt font draws it at 1.5: 112 logical px, a rail.
+        out, tab = self.run_scene(168, 1.5, 700)
+        self.assertEqual((out, tab.relayouts), ([None], 0))
+        self.assertTrue(self.run_scene(240, 1.5, 700)[0][0])
+
+    def test_a_pane_too_small_for_a_card_is_laid_out_once(self):
+        out, tab = self.run_scene(240, 1, 30, times=4)
+        self.assertEqual(out, [None] * 4)
+        self.assertEqual(tab.relayouts, 2)          # tried, put back, and then left alone
+
+    def test_a_pane_that_grows_gets_its_card(self):
+        out, tab = self.run_scene(240, 1, 30, times=4, change=2)
+        self.assertEqual([bool(x) for x in out], [False, False, True, True])
+        self.assertEqual(tab.relayouts, 1)
+
+    def test_a_zoomed_pane_without_a_header_is_refused_once_too(self):
+        out, tab = self.run_scene(240, 1, 30, times=4, zoomed=True)
+        self.assertEqual((out, tab.relayouts), ([None] * 4, 2))
+
+
+class OldHelpers(unittest.TestCase):
+    """kitty reads the config before the bar refreshes the helpers it kept from the release before an upgrade."""
+
+    def test_a_catalog_from_before_the_cards_does_not_break_the_config(self):
+        import tempfile
+        import kittymux_layout as L
+
+        with tempfile.TemporaryDirectory() as sdir:
+            real = S.enabled
+
+            def old(name, *args, **kw):
+                if name == "cards":
+                    raise ValueError("unknown setting 'cards'")
+                return real(name, *args, **kw)
+
+            S.enabled = old
+            self.assertIn("custom_shaders", L.gated_conf((0, 51, 1), sdir, True))
+            self.assertIsNot(S.enabled, old)        # it read this release's catalog instead

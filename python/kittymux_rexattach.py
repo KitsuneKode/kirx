@@ -6,6 +6,7 @@ import codecs
 import hashlib
 import json
 import os
+import re
 import select
 import signal
 import socket
@@ -33,6 +34,26 @@ PASTE_END = b"\x1b[201~"
 DETACH = b"\x1c"
 DETACH_CSI = b"\x1b[92;5u"
 DETACH_PRESS = b"\x1b[92;5:1u"
+
+
+# What a terminal sends by itself: answers to a program's questions, and focus coming or going. Nobody typed these.
+_ANSWERS = re.compile(r"\x1b(?:\[(?:[IO]|\d+;\d+R|[?>=][\d;:]*[cRnu]|\??[\d;]*\$y|[\d;]+[nt])|[\]P_][^\x07\x1b]*(?:\x07|\x1b\\))")
+
+
+# The start of such an answer, when the rest has not been read yet.
+_ANSWER_START = re.compile(r"\x1b(?:\[[?>=]?[\d;:]*\$?|[\]P_][^\x07\x1b]*\x1b?)?")
+ANSWER_WAIT = 0.1              # seconds the rest may take; after that it was a key, such as Alt+[
+
+
+def answer_start(data):
+    """Input that holds only the terminal's answers and the start of one more: that start. Otherwise "". """
+    rest = _ANSWERS.sub("", data)
+    return rest if rest and data.endswith(rest) and _ANSWER_START.fullmatch(rest) else ""
+
+
+def from_a_person(data):
+    """Is there a key, a paste or a click in this input, or only the terminal's own answers?"""
+    return bool(_ANSWERS.sub("", data))
 
 
 class ProtocolError(Exception):
@@ -392,7 +413,8 @@ class RexControl:
             if (welcome.get("type") != "welcome" or welcome.get("protocol") != CONTROL
                     or welcome.get("api_revision") != 30):
                 raise ProtocolError("Rex control API revision 30 is required")
-            self.token = (welcome.get("client") or {}).get("reconnect_token")
+            client = welcome.get("client") or {}
+            self.token, self.client_id = client.get("reconnect_token"), client.get("id")
         except BaseException:
             self.ws.close()
             raise
@@ -536,6 +558,19 @@ class Attachment:
         self.status = psp.Records()
         self.boundary = psp.Boundary()
         self.status_pending = False
+        self.owned = True
+        self.held = ""             # input not sent yet: half an answer, or a key whose "take" failed
+        self.held_by = 0.0
+        self.take_failed = False
+
+    def own(self, mode):
+        """The terminal has the size its owner asked for. "request" waits in line, "take" gets it now."""
+        block = self.target["block_id"]
+        result = self.control.call("session.own_block", {"session_id": self.target["session_id"],
+                                                         "block_ids": [block], "mode": mode})
+        for item in result.get("blocks") or []:
+            if isinstance(item, dict) and item.get("block_id") == block:
+                self.owned = item.get("owner") in (None, self.control.client_id)
 
     def _record_status(self, record):
         if not isinstance(record, dict) or record.get("state") not in psp.STATES or not isinstance(record.get("id", ""), str):
@@ -562,9 +597,15 @@ class Attachment:
         if not isinstance(data, dict) or data.get("session_id") != self.target["session_id"]:
             return
         inner = data.get("event")
-        if not isinstance(inner, dict) or inner.get("type") != "block_event":
+        if not isinstance(inner, dict):
             return
         block = inner.get("payload")
+        if (inner.get("type") == "block_owner_changed" and isinstance(block, dict)
+                and block.get("block_id") == self.target["block_id"]):
+            self.owned = block.get("owner") in (None, self.control.client_id)
+            return
+        if inner.get("type") != "block_event":
+            return
         if not isinstance(block, dict) or block.get("creator_name") != TERMINAL_CREATOR or block.get("block_id") != self.target["block_id"]:
             return
         payload = block.get("payload")
@@ -589,8 +630,8 @@ class Attachment:
                 self.target = {"session_id": sid, "block_id": bid}
             else:
                 self.control.call("session.attach", {"session_id": self.target["session_id"]})
-            self.control.call("session.own_block", {"session_id": self.target["session_id"],
-                                                   "block_ids": [self.target["block_id"]], "mode": "request"})
+            self.control.on_event = self.status_event
+            self.own("request")
             self.size = None
             self.resize()
             self.status = psp.Records()
@@ -601,7 +642,6 @@ class Attachment:
             if isinstance(records, list):
                 for record in records:
                     self._record_status(record)
-            self.control.on_event = self.status_event
             self.publish_status()
         except BaseException:
             self.drop_control()
@@ -715,7 +755,23 @@ class Attachment:
         return None
 
     def write_input(self, payload):
-        data, detach = self.input.feed(payload, time.monotonic())
+        now = time.monotonic()
+        data, detach = self.input.feed(payload, now)
+        waited = bool(self.held)
+        data, self.held = self.held + data, ""
+        if data and not self.owned and not self.take_failed:
+            start = "" if detach else answer_start(data)
+            # With no new payload the start already had its wait, here or in TerminalInput (a lone Esc).
+            if start and (now < self.held_by if waited else payload):
+                self.held_by = self.held_by if waited else now + ANSWER_WAIT
+                data, self.held = data[:-len(start)], start
+            elif from_a_person(data):
+                # Another client, such as a phone, had it: whoever types gets their size. Nothing is written yet, so if
+                # this fails the key is kept, and goes out after recovery without asking again.
+                self.held, self.take_failed = data, True
+                self.own("take")
+                self.held = ""
+        self.take_failed = False
         if data:
             self.terminal("write", data=data)
         if detach:

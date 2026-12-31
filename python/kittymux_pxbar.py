@@ -187,7 +187,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     bar_height = fb_h
     if tm and ("kittymux-pxbar-cards.pipeline" in str(get_options().custom_shaders) or getattr(tm, "_kirx_owner", None)):
         import kittymux_cards as cards
-        scene = cards.scene(tm, right, fb_h)
+        scene = cards.scene(tm, right, fb_h, scale)
         if scene:
             bar_height = scene[1]
             def encode(surface, opaque):

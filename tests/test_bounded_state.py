@@ -23,6 +23,7 @@ SAFE = {
 }
 
 SAFE_RT = {
+    ("kittymux_focushist.py", "_kittymux_focus_rt.bookmarks"): "one pending focus per endpoint and session, capped at BOOKMARK_MAX",
     ("kittymux_focushist.py", "_kittymux_focus_rt.closed"): "capped at CLOSED_MAX and CLOSED_MAX_AGE_S by remember_closed",
     ("kittymux_focushist.py", "_kittymux_focus_rt.cwds"): "popped in on_close, swept against window_id_map and capped at CWDS_MAX",
     ("kittymux_psp.py", "_kittymux_psp_rt.seen"): "capped at 1024 by kittymux_bounded.cap_newest",

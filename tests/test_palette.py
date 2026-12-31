@@ -448,6 +448,19 @@ class GapTests(unittest.TestCase):
 
 
 class RexPaletteTests(unittest.TestCase):
+    def test_running_row_keeps_state_and_age_with_a_long_folder(self):
+        row = dict(name="calm-otter", program="python3.14", folder="/demo/long-project-path/project",
+                   state="waiting", age="32m", session_id="", window_id="", block_id="")
+        items = P.running_items([row])
+        self.assertEqual(P.filter_items(items, "long-project-path"), items)
+        for cols in (46, 60):
+            view = P.view(items, "", 0, 0, cols, 3, kit())
+            line = _plain(view.lines[view.hits[0][0]])
+            for label in ("calm-otter", "python3.14", "waiting", "32m"):
+                self.assertIn(label, line)
+        self.assertIn("project", line)
+
+
     def test_grouped_hosts_shortcuts_and_filter_or_create(self):
         from kittymux_rex import Host, Session
         session = "session:0a1b2c3d-0000-4000-8000-000000000001"
