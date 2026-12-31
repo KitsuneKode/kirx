@@ -199,7 +199,7 @@ class ForwardSpecAndItemsTests(unittest.TestCase):
                                           {"flavor": "dial", "target": "127.0.0.1:5173", "client_address": "127.0.0.1:8080", "connections": 3})
         items = RM.forward_items([fw])
         self.assertEqual(items[0]["title"], "localhost:8080")
-        self.assertEqual(items[0]["right"], "local")
+        self.assertEqual(items[0]["right"], "This computer")
         self.assertEqual(items[0]["action"], {"op": "port-local", "port": 8080})
         self.assertEqual(P.validate_action(items[0]["stop"]), items[0]["stop"])
         self.assertEqual(RM.forward_items([]), [])

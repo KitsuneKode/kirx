@@ -500,7 +500,7 @@ def glyphs(cr, scale, y, color):
 def encode(side, scene, pal, resources, height, bar_scale, hits):
     from kittymux_paint import Painter, cairo, rgb
     from kittymux_theme import pane_lines
-    from kittymux_barpx import _faded, _mark, _scale_run
+    from kittymux_barpx import STACK_MAX, _faded, _mark, _scale_run, marker, row_fill, scale_marker
 
     scale, start, panes, bg, opacity, tile_height = scene
     width, h = side.get_width(), round(36 * scale)
@@ -573,6 +573,17 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         cr.set_source_rgb(*tag)
         cr.rectangle(68 + i, 0, 1, 1)
         cr.fill()
+    # Column 0's marks too. On glass the text's edges alone can take all 256 colours before the encoder reaches the scale run
+    # in the last lines, and a run in the background's colour makes the shader draw the hover at the wrong size.
+    marks = [scale_marker(pal.bar)] + [marker(pal.bar, i, n) for i in (0, 1) for n in range(1, STACK_MAX + 1)]
+    for i, c in enumerate(marks):
+        cr.set_source_rgb(*rgb(c)[:3])
+        cr.rectangle(71 + i, 0, 1, 1)
+        cr.fill()
+    cr.set_operator(cairo.OPERATOR_SOURCE)
+    cr.set_source_rgba(*rgb(*row_fill(pal.bar, pt.dark, opacity)))      # the largest fill: exact, whatever text sits on it
+    cr.rectangle(70, 0, 1, 1)
+    cr.fill()
     surface.flush()
     buf = ct.create_string_buffer(2 * width * height + 4096)
     src = ct.c_ubyte.from_buffer(surface.get_data())

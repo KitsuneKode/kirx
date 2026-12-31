@@ -7,11 +7,11 @@
 #
 # Pure Python, no kitty imports. Every reader is tolerant: nonsense in a config never raises.
 
-import glob
 import os
 import re
 
 import kittymux_files
+import kittymux_layout
 
 _MODS = (("super", "super"), ("cmd", "super"), ("ctrl", "ctrl"), ("control", "ctrl"), ("alt", "alt"), ("opt", "alt"), ("option", "alt"), ("shift", "shift"))
 _MOD_ORDER = {"super": 0, "ctrl": 1, "alt": 2, "shift": 3}
@@ -142,11 +142,18 @@ def _read_config(cfg_dir: str, conf: str | None = None, *, ours: bool = False) -
         for line in lines:
             parts = line.strip().split(None, 1)
             if len(parts) == 2 and parts[0] in ("include", "globinclude"):
-                target = os.path.expanduser(parts[1].strip())
+                target = os.path.expanduser(os.path.expandvars(parts[1].strip()))
                 if not os.path.isabs(target):
                     target = os.path.join(os.path.dirname(path), target)
-                for hit in sorted(glob.glob(target)) or [target]:
-                    visit(hit)
+                if parts[0] == "include":
+                    visit(target)
+                else:
+                    try:
+                        hits = kittymux_layout._bounded_glob(target)
+                    except kittymux_layout._TooBig:
+                        hits, whole = [], False
+                    for hit in hits:
+                        visit(hit)
                 out.append((base, mine := []))                       # what follows the include is read after it
             else:
                 mine.append(line)
@@ -176,7 +183,7 @@ def _global_maps(lines: list[str]) -> list[tuple[str, str]]:
     mod = _kitty_mod(lines)
     found: dict[str, tuple[str, str]] = {}
     for line in lines:
-        head, _, rest = line.strip().partition(" ")
+        head, rest = (line.split(None, 1) + ["", ""])[:2]
         rest = rest.strip()
         if head == "clear_all_shortcuts" and rest.lower() in ("y", "yes", "true"):
             found.clear()
@@ -185,12 +192,14 @@ def _global_maps(lines: list[str]) -> list[tuple[str, str]]:
         options, rest = {}, rest + " "
         while m := _MAP_OPTION.match(rest):
             options[m[1]], rest = m[2].strip("\"'"), rest[m.end():]
-        key, _, action = rest.strip().partition(" ")
+        key, action = (rest.split(None, 1) + ["", ""])[:2]
         if not key or options.get("mode") or options.get("when-focus-on"):
             continue
         key = key.strip(">").lower().replace("kitty_mod", mod)
         ck = chord_key(key)
-        found.pop(ck, None)
+        # Where one is the start of the other (`ctrl+x` and `ctrl+x>a`), kitty runs only what was defined last.
+        for old in [o for o in found if f"{o}>".startswith(f"{ck}>") or f"{ck}>".startswith(f"{o}>")]:
+            del found[old]
         found[ck] = (key, "" if options.get("new-mode") else action.strip())
     return list(found.values())
 

@@ -5,7 +5,9 @@ moves under the pointer when a state changes; what needs you shows through the r
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+
+import kittymux_rex as rex
 
 DEFAULT_BRANCHES = frozenset({"main", "master"})
 COLLAPSE_AFTER = 6                 # a group of only settled tabs larger than this shows just its header and a count
@@ -32,6 +34,7 @@ class Row:
     muted: bool = False
     stack: tuple = ()              # the marks of the other agents in this tab's splits, most important first
     rex_session: tuple[str, str] | None = None
+    unnamed: bool = False          # a Rex viewer whose title is only a placeholder: the Rex window's own name is better
 
 
 @dataclass(frozen=True)
@@ -40,7 +43,8 @@ class Group:
     branch: str
     rows: tuple = field(default_factory=tuple)
     hidden: int = 0                # rows folded away (the header says how many)
-    host_label: str = ""
+    heading: str = ""             # Rex session name, separate from its stable fold key
+    offline: bool = False
 
 
 def settled(r: Row) -> bool:
@@ -67,10 +71,14 @@ def group(rows, *, collapse_after: int = COLLAPSE_AFTER, expanded: frozenset = f
         branch = next(iter(branches)) if len(branches) == 1 else ""
         if branch in DEFAULT_BRANCHES:
             branch = ""
-        fold = (len(rs) > collapse_after and project not in expanded
-                and all(settled(r) for r in rs) and not any(r.active or reporting(r) for r in rs))
-        out.append(Group(project, branch, () if fold else tuple(rs), len(rs) if fold else 0))
+        out.append(_fold(project, branch, rs, expanded, collapse_after))
     return out
+
+
+def _fold(key, branch, rows, expanded, limit=COLLAPSE_AFTER, **labels):
+    fold = (len(rows) > limit and key not in expanded
+            and all(settled(r) and not r.active and not reporting(r) for r in rows))
+    return Group(key, branch, () if fold else tuple(rows), len(rows) if fold else 0, **labels)
 
 
 ACTIVITY = (("Needs you", ("waiting", "limited", "error")), ("Working", ("working",)), ("Finished", ("done", "unread")))
@@ -93,14 +101,56 @@ def by_activity(rows) -> list[Group]:
     return out
 
 
-def rex_groups(hosts) -> list[Group]:
-    return [
-        Group("rex:" + host.id, "", tuple(
-            Row(0, session.label, "rex:" + host.id, state=session.state, rex_session=(host.id, session.id))
-            for session in host.sessions
-        ), host_label=host.label)
-        for host in hosts
-    ]
+def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None, live_rows=True) -> list[Group]:
+    """Group by immutable server/session identity, even when names collide or change. `moved` collects {tab id: its row, with what Rex knows};
+    with `live_rows` off those rows are only collected, not listed."""
+    out = []
+    attached = attached or {}
+    if moved is None:
+        moved = {}
+    for host in hosts:
+        offline = host.offline
+        for session in host.sessions:
+            if not session.rows:
+                continue
+            heading = session.label
+            if host.id != "local":
+                heading += " · " + rex.machine(host.id, host.label)
+            if offline:
+                heading += " · Offline"
+            rows = []
+            for w in session.rows:
+                live = attached.get((host.id, session.id, w.id))
+                mark = w.marks[0] if w.marks else ""
+                state = "" if host.offline else w.state
+                # One tab can hold the viewers of several windows. The first takes the tab; the others stay as Rex rows.
+                if live and live.tab_id not in moved:
+                    # The viewer can be tagged before its foreground process is ready.
+                    title = w.title if live.unnamed or rex.generated_window(live.title) else live.title
+                    # Fresh output says less than what Rex reports, such as a question waiting for you.
+                    reported = settled(live) or (live.state == "unread" and state not in SETTLED)
+                    row = moved[live.tab_id] = replace(live, title=title, path=w.folder or live.path, mark=live.mark or mark,
+                                                       state=state if reported else live.state)
+                    if live_rows:
+                        rows.append(row)
+                else:
+                    rows.append(Row(0, w.title, session.label, path=w.folder, mark=mark, stack=w.marks[1:],
+                                    state=state, rex_session=(host.id, session.id)))
+            if not rows:
+                continue
+            offline = False                    # one heading per computer says it
+            key = f"rex:{host.id}:{session.id}"
+            out.append(_fold(key, "", rows, expanded, heading=heading, offline=host.offline))
+    return out
+
+
+def sidebar(rows, hosts, attached, *, expanded=frozenset(), activity=False):
+    """Only move a local tab once its window is present in the current Rex view."""
+    moved = {}
+    sessions = rex_groups(hosts, attached=attached, expanded=expanded, moved=moved, live_rows=not activity)
+    if activity:                               # every tab is ordered by what it is doing, attached or not
+        return by_activity([moved.get(r.tab_id, r) for r in rows]) + sessions
+    return group([r for r in rows if r.tab_id not in moved], expanded=expanded) + sessions
 
 
 def step(groups, active_tab_id: int, direction: int):

@@ -13,6 +13,7 @@ import uuid
 from dataclasses import dataclass
 
 import kittymux_palette as P
+import kittymux_rex as R
 import kittymux_rexattach as RA
 
 UPLOAD_PROTOCOL = "rex.data.bytes.v1"
@@ -117,7 +118,7 @@ def forward_items(forwards: list[Forward], *, error: str = "") -> list[dict]:
         port = _valid_port(local[1]) if local and fw.flavor == "dial" and not fw.ssh_agent else None
         title = f"localhost:{port}" if port else ("SSH agent" if fw.ssh_agent else fw.remote)
         action = dict(op="port-local", port=port) if port else None
-        out.append(dict(P._item("", title, right=fw.host, action=action), icon="arrow-right", stop=stop))
+        out.append(dict(P._item("", title, right=R.machine(fw.host), action=action), icon="arrow-right", stop=stop))
     return out
 
 

@@ -121,7 +121,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | `ctrl+alt+\`` | flip to previously active tab (MRU) |
 | `ctrl+alt+h j k l` | pane nav (`shift+alt+arrows`) · `ctrl+alt+o` last pane |
 | `ctrl+alt+1..9` · `ctrl+alt+0` | focus pane **N** of this tab straight away (the digit `ctrl+alt+e` draws on each pane) · `ctrl+alt+0` = the last pane |
-| `ctrl+alt+shift+space` or `ctrl+alt+v` | **palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent and a few actions, on a card over your pane. `⏎` or a click does it, one `esc` (or a click beside it) closes it, Ctrl+U clears the text. Search **Projects** to open a folder, find a tab or resume a conversation. Backspace with an empty search goes back. Search **Still running** for Rex panes without a view here or **End shell** to stop the current Rex program everywhere. With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty (`kirx palette` from a shell) |
+| `ctrl+alt+shift+space` or `ctrl+alt+v` | **palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent and a few actions, on a card over your pane. `⏎` or a click does it, one `esc` (or a click beside it) closes it, Ctrl+U clears the text. Search **Projects** to open a folder, find a tab or resume a conversation. Backspace with an empty search goes back. Search **Still running** for Rex panes without a view here or **End shell** to stop the current Rex program everywhere. With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty. Type an empty session’s name and press Enter to start its first local shell (`kirx palette` from a shell) |
 | `ctrl+alt+shift+j` | **join**: move this tab's panes into another tab as splits, keeping their shape — you pick the tab in a list (its keys are in its footer; `kirx join` from a shell) |
 | `ctrl+alt+shift+semicolon` | pane controls: `h/j/k/l` swap neighbours · `r` rotate · `s` swap split sides · `e` equalize · `a` choose a pane; Escape cancels |
 | `ctrl+alt+e` · `ctrl+alt+shift+y` | number every pane on screen, press its digit to **focus** it · to **swap** with it (tmux's display-panes) |
@@ -216,7 +216,7 @@ says what runs there and wears the same mark. Jumping to a tab that needs you la
 
 ### Where is this tab?
 
-The sidebar puts each tab under its project, so a tab only says what is different about it. `ctrl+alt+shift+b` orders the same rows by
+The sidebar groups local tabs by project. The drawn sidebar lists Rex windows under their session name. A window open here appears once. Only remote sessions show a machine name. `ctrl+alt+shift+b` orders the same rows by
 activity instead: what needs you, then working, finished and the rest.
 
 Drawn as plain text (no cairo, a bar at the top or bottom, or `kirx settings off pxbar`) a row has a second line that says where it is:
