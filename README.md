@@ -166,6 +166,9 @@ nothing gets silently swallowed.
 ## Attach a Rex terminal
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
+
+On Linux, `./install.sh` builds a small Rust client for Rex panes when Cargo is available. New panes use it automatically. Open panes keep running. If the client is missing or cannot start, kirX uses Python. Run `KIRX_REX_ATTACH=python kirx rex attach work` to use Python for one attachment.
+
 Use `kirx rex open work --split` to keep your shell and open the block beside it.
 Use `kirx phone` to open the same terminals in the Rex app on an iPhone or iPad.
 You can also use a block ID or pass `-S` to select a server. Closing the pane leaves the block running.

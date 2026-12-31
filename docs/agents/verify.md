@@ -70,6 +70,8 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 
 ## Also
 
+- Build with `cargo build --locked --release --manifest-path native/rex-attach/Cargo.toml`. Run `python3 tests/conformance_rexattach.py` and the three Rex smoke rigs below with `KIRX_REX_ATTACH=python` and again with `KIRX_REX_ATTACH=native`. The PTY peer checks recorded synthetic streams, recovery, ownership, input, status and output under backpressure. The rigs check the running child against `/proc`. A native run without a binary must fail. Run `cargo test --release --locked --manifest-path native/rex-attach/Cargo.toml fuzz_frames -- --ignored --nocapture` for a minute of mutated WebSocket frames.
+- `KIRX_REX_ATTACH=python python3 tests/bench_rexattach.py` and the same with `native` measure CLI launch through first VT content, one key through a scripted local echo, 100 MB through a PTY, Linux PSS and idle voluntary context switches per second. The numbers exclude Kitty rendering and network latency.
 - `bash tests/smoke_exit_save.sh` (a confirmed quit saves a layout changed less than the periodic settle time ago),
   `bash tests/smoke_pane_ux.sh` (native pane actions and the persistent Agents/Usage views, real keys in a private kitty) and
   `bash tests/smoke_workflow_argv.sh` (private native argv, scratch placement, stale-identity regressions).

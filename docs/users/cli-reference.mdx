@@ -110,6 +110,8 @@ kirx spawn c x d u o a g
 
 Attach a Kitty pane to a terminal on a running Rex server. Rex is an optional persistence backend. This is a beta feature for Rex control API revision 30, tested locally with Rex snapshot 2809.
 
+On Linux, `./install.sh` tries to build the Rust client with Cargo. New Rex panes use it automatically and sleep while idle. Existing panes keep their current client until you detach. If the binary is missing or cannot start, kirX uses Python. To use Python for a single connection, run `KIRX_REX_ATTACH=python kirx rex attach work`.
+
 ```bash
 kirx rex attach work
 kirx rex open work --split

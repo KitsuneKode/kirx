@@ -1,0 +1,236 @@
+use crate::{
+    wire::{Ws, CONTROL},
+    Client, Error, Result, TIMEOUT,
+};
+use serde_json::{json, Value};
+use std::time::Instant;
+
+const TERM: &str = "com.superlogical.terminal";
+fn rows(v: &Value) -> &[Value] {
+    v.as_array().map_or(&[], Vec::as_slice)
+}
+fn matches(row: &Value, key: &str, query: &str) -> bool {
+    row["label"] == query
+        || row[key]
+            .as_str()
+            .is_some_and(|s| s == query || s.split_once(':').is_some_and(|(_, id)| id == query))
+}
+
+pub struct Control {
+    pub ws: Ws,
+    id: Value,
+    next: u64,
+}
+impl Control {
+    fn receive(&mut self, deadline: Instant) -> Result<Value> {
+        let (op, body) = self.ws.receive(deadline)?;
+        if op == 1 {
+            if let Ok(msg @ Value::Object(_)) = serde_json::from_slice(&body) {
+                return Ok(msg);
+            }
+        }
+        Err(Error::Protocol("invalid Rex control message"))
+    }
+}
+
+impl Client {
+    pub fn connect(&mut self, query: Option<&str>) -> Result<()> {
+        let mut ctrl = Control {
+            ws: Ws::open(&self.endpoint, CONTROL)?,
+            id: Value::Null,
+            next: 0,
+        };
+        let mut hello = json!({"type":"hello","api_revision":30,"api_min_revision":30,"client":{"kind":"cli","name":"kirx"}});
+        if !self.token.is_null() {
+            hello["reconnect_token"] = self.token.clone();
+        }
+        ctrl.ws.send(1, hello.to_string().as_bytes())?;
+        let msg = ctrl.receive(Instant::now() + TIMEOUT)?;
+        if msg["type"] != "welcome" || msg["protocol"] != CONTROL || msg["api_revision"] != 30 {
+            return Err(Error::Protocol("Rex control API revision 30 is required"));
+        }
+        self.token = msg["client"]["reconnect_token"].clone();
+        ctrl.id = msg["client"]["id"].clone();
+        self.control = Some(ctrl);
+        if let Some(query) = query {
+            let (sid, bid) = self.resolve(query)?;
+            if !sid.is_string() || !bid.is_string() {
+                return Err(Error::Protocol("invalid terminal target"));
+            }
+            self.target = json!({"session_id":sid,"block_id":bid});
+        } else {
+            self.call(
+                "session.attach",
+                json!({"session_id":self.target["session_id"]}),
+            )?;
+        }
+        self.own("request")?;
+        self.size = (0, 0);
+        self.resize()?;
+        self.out.clear();
+        match self.terminal("com.superlogical.terminal.program_status", json!({})) {
+            Ok(res) => {
+                for r in rows(&res["records"]) {
+                    self.out.record(r)
+                }
+            }
+            Err(Error::Declined(_)) => (), // Older servers can decline this optional method.
+            Err(e) => return Err(e),
+        }
+        self.out.publish()
+    }
+
+    fn resolve(&mut self, query: &str) -> Result<(Value, Value)> {
+        let list = self.call("session.list", json!({}))?;
+        let sessions = rows(&list["sessions"]);
+        let mut matching = sessions.iter().filter(|s| matches(s, "session_id", query));
+        if let Some(session) = matching.next() {
+            if matching.next().is_some() {
+                return Err(Error::Protocol(
+                    "Rex session name is ambiguous. Use its full session ID.",
+                ));
+            }
+            let sid = &session["session_id"];
+            let result = self.call("session.attach", json!({"session_id":sid}))?;
+            let view = &result["view"];
+            let windows = rows(&view["windows"]);
+            let focus = windows
+                .iter()
+                .find(|w| w["window_id"] == view["active_window_id"])
+                .map(|w| &w["focused_block_id"]);
+            let blocks: Vec<_> = windows
+                .iter()
+                .flat_map(|w| rows(&w["layers"]))
+                .flat_map(|l| rows(&l["blocks"]))
+                .filter(|b| b["creator_name"] == TERM)
+                .map(|b| &b["block_id"])
+                .collect();
+            if let Some(id) = focus.filter(|id| blocks.contains(id)) {
+                return Ok((sid.clone(), id.clone()));
+            }
+            if blocks.len() == 1 {
+                return Ok((sid.clone(), blocks[0].clone()));
+            }
+            return Err(Error::Protocol(
+                "Rex session has no focused terminal. Use a terminal block ID.",
+            ));
+        }
+        self.call("session.attach_all", json!({"event_scope":"session"}))?;
+        let mut target = None;
+        for session in sessions {
+            let sid = &session["session_id"];
+            let blocks = self.call("session.list_blocks", json!({"session_id":sid}))?;
+            for b in rows(&blocks["blocks"]) {
+                if b["creator_name"] == TERM && matches(b, "block_id", query) {
+                    if target.is_some() {
+                        return Err(Error::Protocol(
+                            "Rex terminal block name is ambiguous. Use its full block ID.",
+                        ));
+                    }
+                    target = Some((sid.clone(), b["block_id"].clone()));
+                }
+            }
+        }
+        let target = target.ok_or(Error::Protocol(
+            "No Rex session or terminal block matches that name or ID.",
+        ))?;
+        self.call("session.attach", json!({"session_id":target.0}))?;
+        Ok(target)
+    }
+
+    pub fn call(&mut self, method: &'static str, payload: Value) -> Result<Value> {
+        let ctrl = self.control.as_mut().unwrap();
+        ctrl.next += 1;
+        let id = ctrl.next.to_string();
+        let req = json!({"type":"request","id":id,"method":method,"payload":payload});
+        ctrl.ws.send(1, req.to_string().as_bytes())?;
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let mut msg = self.control.as_mut().unwrap().receive(deadline)?;
+            if msg["type"] == "event" {
+                self.event(&msg)?;
+            }
+            if msg["type"] == "response" && msg["id"] == id {
+                if !msg["error"].is_null() && msg["error"] != false {
+                    return Err(Error::Declined(method));
+                }
+                if !msg["payload"].is_object() {
+                    return Err(Error::Protocol("invalid Rex result"));
+                }
+                return Ok(msg["payload"].take());
+            }
+        }
+    }
+
+    pub fn terminal(&mut self, name: &'static str, args: Value) -> Result<Value> {
+        let mut payload = self.target.clone();
+        payload["args"] = args;
+        self.call(name, payload)
+    }
+    pub fn resize(&mut self) -> Result<()> {
+        let (columns, rows) = self.out.tty.size()?;
+        if columns != 0 && rows != 0 && (columns, rows) != self.size {
+            self.terminal(
+                "com.superlogical.terminal.resize",
+                json!({"columns":columns,"rows":rows}),
+            )?;
+            self.size = (columns, rows);
+        }
+        Ok(())
+    }
+    pub fn own(&mut self, mode: &str) -> Result<()> {
+        let res=self.call("session.own_block",json!({"session_id":self.target["session_id"],"block_ids":[self.target["block_id"]],"mode":mode}))?;
+        for b in rows(&res["blocks"]) {
+            if b["block_id"] == self.target["block_id"] {
+                self.owner(&b["owner"]);
+            }
+        }
+        Ok(())
+    }
+    fn owner(&mut self, id: &Value) {
+        self.owned = id.is_null() || *id == self.control.as_ref().unwrap().id;
+    }
+    fn event(&mut self, event: &Value) -> Result<()> {
+        let event = if event["type"] == "event" {
+            &event["payload"]
+        } else {
+            event
+        };
+        let data = &event["payload"];
+        let inner = &data["event"];
+        let block = &inner["payload"];
+        if self.target.is_null()
+            || event["type"] != "session_event"
+            || data["session_id"] != self.target["session_id"]
+            || block["block_id"] != self.target["block_id"]
+        {
+            return Ok(());
+        }
+        if inner["type"] == "block_owner_changed" {
+            self.owner(&block["owner"]);
+        } else if inner["type"] == "block_event" && block["creator_name"] == TERM {
+            let p = &block["payload"];
+            match block["name"].as_str() {
+                Some("program_status_changed") => self.out.record(&p["record"]),
+                Some("program_status_removed") => self.out.remove(rows(&p["ids"])),
+                _ => return Ok(()),
+            }
+            self.out.publish()?;
+        }
+        Ok(())
+    }
+
+    pub fn drain(&mut self, readable: bool) -> Result<()> {
+        if readable {
+            self.control.as_mut().unwrap().ws.read()?;
+        }
+        while let Some((op, body)) = self.control.as_mut().unwrap().ws.message()? {
+            if op == 1 {
+                if let Ok(msg) = serde_json::from_slice(&body) {
+                    self.event(&msg)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}

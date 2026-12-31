@@ -117,6 +117,7 @@ wait_for window_by_title Rex >/dev/null
 ATTACHED=$(window_by_title Rex)
 [ "$ATTACHED" != "$ORIGIN" ] || fail "rex open did not open a new pane"
 wait_for text_has "$ATTACHED" rex-ready
+K ls | python3 "$ROOT/tests/check_rexattach.py"
 echo "  ok   new tab drew existing Rex screen"
 
 if text_has "$ATTACHED" kirx-ok; then fail "output control succeeded before input"; fi
