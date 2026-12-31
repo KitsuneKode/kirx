@@ -99,18 +99,7 @@ def _title_from_cmdline(cmdline: list[str]) -> str:
     """The program a command line runs, by its position only (as `kittymux_agents.tool_in`): argv[0], else what follows a `--`
     launcher or an env/sudo-style wrapper, else the script a runtime (`node …/claude`) runs. Never an argument: `git commit -m vim`
     is git, and `git diff -- src/nvim` is git."""
-    argv, _shift = kittymux_agents.command_argv(cmdline or [])
-    if argv and _basename(argv[0]).lower() in kittymux_agents._LAUNCHERS and "--" in argv:
-        argv = argv[argv.index("--") + 1:]
-    while argv and _basename(argv[0]).lower() in kittymux_agents._WRAPPERS:
-        argv = argv[1:]
-        while argv and argv[0].startswith("-"):
-            argv = argv[1:]
-    if len(argv) > 1 and _basename(argv[0]).lower() in kittymux_agents._RUNTIMES and not argv[1].startswith("-"):
-        argv = argv[1:]
-    if not argv:
-        return ""
-    first = _basename(argv[0]).lower().lstrip("-")
+    first = (kittymux_agents.program_names(cmdline) or [""])[0]
     return _APP_LABELS.get(first, first)
 
 

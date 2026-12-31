@@ -5,14 +5,17 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
-import kittymux_barpx as B
-import kittymux_cards as cards
-import kittymux_groups as G
-import kittymux_paint as dp
-import kittymux_theme as th
+try:
+    import kittymux_barpx as B
+    import kittymux_cards as cards
+    import kittymux_groups as G
+    import kittymux_paint as dp
+    import kittymux_theme as th
+except (ImportError, ValueError):
+    cards = None
 
 
-@unittest.skipUnless(cards.available(), "the encoder is not built")
+@unittest.skipUnless(cards and cards.available(), "cairo or the encoder is missing")
 class EncodedPicture(unittest.TestCase):
     def test_a_crowded_glass_sidebar_keeps_the_scale_run_and_the_row_marks(self):
         pal = th.from_colors({"background": 0x0D1116, "foreground": 0xDCE0E5})

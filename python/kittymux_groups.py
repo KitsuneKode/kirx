@@ -34,6 +34,7 @@ class Row:
     muted: bool = False
     stack: tuple = ()              # the marks of the other agents in this tab's splits, most important first
     rex_session: tuple[str, str] | None = None
+    unnamed: bool = False          # a Rex viewer whose title is only a placeholder: the Rex window's own name is better
 
 
 @dataclass(frozen=True)
@@ -100,12 +101,13 @@ def by_activity(rows) -> list[Group]:
     return out
 
 
-def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None) -> list[Group]:
-    """Group by immutable server/session identity, even when names collide or change."""
+def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None, live_rows=True) -> list[Group]:
+    """Group by immutable server/session identity, even when names collide or change. `moved` collects {tab id: its row, with what Rex knows};
+    with `live_rows` off those rows are only collected, not listed."""
     out = []
     attached = attached or {}
     if moved is None:
-        moved = set()
+        moved = {}
     for host in hosts:
         offline = host.offline
         for session in host.sessions:
@@ -116,26 +118,27 @@ def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None) -> lis
                 heading += " · " + rex.machine(host.id, host.label)
             if offline:
                 heading += " · Offline"
-                offline = False
             rows = []
             for w in session.rows:
                 live = attached.get((host.id, session.id, w.id))
                 mark = w.marks[0] if w.marks else ""
                 state = "" if host.offline else w.state
-                if live:
-                    # Multiple viewer panes can belong to the same kitty tab.
-                    if live.tab_id in moved:
-                        continue
-                    moved.add(live.tab_id)
+                # One tab can hold the viewers of several windows. The first takes the tab; the others stay as Rex rows.
+                if live and live.tab_id not in moved:
                     # The viewer can be tagged before its foreground process is ready.
-                    title = w.title if rex.generated_window(live.title) else live.title
-                    rows.append(replace(live, title=title, path=w.folder or live.path, mark=live.mark or mark,
-                                        state=state if settled(live) else live.state))
+                    title = w.title if live.unnamed or rex.generated_window(live.title) else live.title
+                    # Fresh output says less than what Rex reports, such as a question waiting for you.
+                    reported = settled(live) or (live.state == "unread" and state not in SETTLED)
+                    row = moved[live.tab_id] = replace(live, title=title, path=w.folder or live.path, mark=live.mark or mark,
+                                                       state=state if reported else live.state)
+                    if live_rows:
+                        rows.append(row)
                 else:
                     rows.append(Row(0, w.title, session.label, path=w.folder, mark=mark, stack=w.marks[1:],
                                     state=state, rex_session=(host.id, session.id)))
             if not rows:
                 continue
+            offline = False                    # one heading per computer says it
             key = f"rex:{host.id}:{session.id}"
             out.append(_fold(key, "", rows, expanded, heading=heading, offline=host.offline))
     return out
@@ -143,10 +146,11 @@ def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None) -> lis
 
 def sidebar(rows, hosts, attached, *, expanded=frozenset(), activity=False):
     """Only move a local tab once its window is present in the current Rex view."""
-    moved = set()
-    sessions = rex_groups(hosts, attached=attached, expanded=expanded, moved=moved)
-    local = [r for r in rows if r.tab_id not in moved]
-    return (by_activity(local) if activity else group(local, expanded=expanded)) + sessions
+    moved = {}
+    sessions = rex_groups(hosts, attached=attached, expanded=expanded, moved=moved, live_rows=not activity)
+    if activity:                               # every tab is ordered by what it is doing, attached or not
+        return by_activity([moved.get(r.tab_id, r) for r in rows]) + sessions
+    return group([r for r in rows if r.tab_id not in moved], expanded=expanded) + sessions
 
 
 def step(groups, active_tab_id: int, direction: int):

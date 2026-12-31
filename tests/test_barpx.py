@@ -340,6 +340,19 @@ class RexBarTests(unittest.TestCase):
             _, _, rows = decode_png(pic.png)
             self.assertEqual(rows[hit.y0 + 2][0], rows[hit.y0 + 2][1])
 
+    def test_an_offline_row_is_one_fainter_layer_at_every_width(self):
+        import dataclasses
+        row = G.Row(1, "Editor", "web", active=True, mark="codex", stack=("claude",))
+        on = G.Group("web", "", (row,))
+        for width in (60, 268):
+            with self.subTest(width=width):
+                live, off = (decode_png(B.render((g,), pal(), width, 200, alpha=0.85).png)[2]
+                             for g in (on, dataclasses.replace(on, offline=True)))
+                pairs = {(a[3], b[3]) for x, y in zip(live[B.HEADER_H + B.LABEL_H if width > 200 else B.HEADER_H:], off[B.HEADER_H + B.LABEL_H if width > 200 else B.HEADER_H:])
+                         for a, b in zip(x[2:], y[2:]) if a[3]}
+                self.assertTrue(pairs)
+                self.assertTrue(all(abs(b - a * B.OFFLINE_ALPHA) <= 2 for a, b in pairs), sorted(pairs)[:9])
+
 
 @unittest.skipIf(B is None, "cairo or pango missing")
 class PngTests(unittest.TestCase):
