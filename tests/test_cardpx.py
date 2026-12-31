@@ -225,6 +225,16 @@ class PaletteParityRenderTest(unittest.TestCase):
         for y0, y1, _idx in c2.hits:
             self.assertEqual(y1 - y0, CP.PALETTE_ROW_H)
 
+    def test_two_headings_in_a_row_need_room_for_their_first_row(self):
+        items = [P._item("Tabs", "one"), dict(P._item("Sessions", "two"), section="Rex")]
+        chrome = CP.PALETTE_HEAD_H + CP.PALETTE_BODY_PAD + CP.PALETTE_FOOT_H
+        heights = {}
+        for h in range(200, 330, 2):
+            c = CP.render(items, "", 0, 0, dark_pal(), 900, h, 1.0, palette=True)
+            heights.setdefault(len(c.hits), set()).add(round(c.height - chrome))
+        self.assertEqual(sorted(heights), [1, 2])
+        self.assertEqual(len(heights[1]), 1, heights)          # one row, or all of it: never a heading on its own
+
 
 if __name__ == "__main__":
     unittest.main()
