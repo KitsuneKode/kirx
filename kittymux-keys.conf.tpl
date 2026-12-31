@@ -199,6 +199,9 @@ map --mode spawn g launch --type=background @KITTYMUX_HOME@/bin/kittymux spawn g
 map --mode spawn shift+g launch --type=background @KITTYMUX_HOME@/bin/kittymux spawn grok --vsplit
 # per-window activity state feeding the picker's busy/waiting markers
 watcher @KITTYMUX_HOME@/python/pane-state.py
+# ctrl+shift+slash — find text in this pane, tab or kitty
+map ctrl+shift+slash kitten @KITTYMUX_HOME@/python/find-kit.py
+map --when-focus-on cmdline:find-input.py ctrl+shift+slash close_window
 # ctrl+alt+shift+space — search tabs, agents and Still running
 map ctrl+alt+shift+space kitten @KITTYMUX_HOME@/python/modal-kit.py palette
 map --when-focus-on cmdline:palette-kit.py ctrl+alt+shift+space close_window

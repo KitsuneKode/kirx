@@ -146,6 +146,8 @@ jobs:
         run: bash tests/smoke_demo.sh
       - name: the keys page closes in one keypress, searches, scrolls
         run: bash tests/smoke_keys.sh
+      - name: Find in panes, scrollback and tabs
+        run: bash tests/smoke_find.sh
       - name: clickable file:line (kitty >= 0.49.2) and kirx screenshot
         run: |
           bash tests/smoke_openref.sh

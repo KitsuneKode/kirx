@@ -16,6 +16,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 - Choose **Projects** in the palette or run `kirx projects` to open a folder, find its tabs or resume a conversation. Save the current tab for **Start**. When every pane runs on local Rex, **Put away** keeps the work running and **Start** brings the tabs back.
 
+### Find in terminals
+
+- Press **`ctrl+shift+/`** to search the pane and its scrollback. Tab includes the other panes, then shows matching lines across tabs. Click a scope to switch. In All, click a result or press Enter to jump. Esc or a click outside restores the view.
+
 ### Rex sessions
 
 - Opening a workspace leaves the undo connection alone. Still running also opens terminals without a window.

@@ -404,10 +404,11 @@ def draw(data) -> str:
             return asking
         f = kittymux_place.facts(cwd, kittymux_git.info(cwd))
         rt = sys.modules.get("_kittymux_scan_rt")
-        hook = (getattr(rt, "panes", (None, {}))[1].get(str(data.window_id)) or {})
+        wid = str(getattr(window, "id", data.window_id))
+        hook = (getattr(rt, "panes", (None, {}))[1].get(wid) or {})
         entry = kittymux_agents.merge_scan(
-            {str(data.window_id): hook},
-            {str(data.window_id): (getattr(rt, "verdicts", {}).get(str(data.window_id)) or {})}).get(str(data.window_id)) or {}
+            {wid: hook},
+            {wid: (getattr(rt, "verdicts", {}).get(wid) or {})}).get(wid) or {}
         agent = entry.get("agent")
         state = kittymux_agents.fresh_verdict(entry, time.monotonic())
         mark = kittymux_agents.state_glyph(state)
