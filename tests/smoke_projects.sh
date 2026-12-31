@@ -67,7 +67,8 @@ tabs() { K ls | python3 -c 'import json,sys
 tabs=json.load(sys.stdin)[0]["tabs"]
 print(*(len(t["windows"]) for t in tabs))'; }
 counts() { [ "$(tabs)" = "$*" ]; }
-W=$(xdotool search --sync --onlyvisible --class kmx-projects | head -1)
+window() { W=$(xdotool search --onlyvisible --class kmx-projects | head -1); [ -n "$W" ]; }
+wait_for window
 xdotool windowsize "$W" 1240 850
 xdotool windowfocus "$W"
 wait_for counts 1

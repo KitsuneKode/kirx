@@ -149,17 +149,20 @@ def load(state):
 
 
 def update(state, folder, *, remove=False, **changes):
-    """Lock the read/modify/write, including removals. Preserve the other kind of plan."""
+    """Lock the read/modify/write, including removals. Preserve the other kind of plan.
+    `away` may be a function of the tabs away right now: another kitty can change them while this one opens its own."""
     root = Path(state)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with os.fdopen(os.open(root / "projects.lock", os.O_WRONLY | os.O_CREAT, 0o600), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = load(root)
         entry = data.setdefault(folder, {})
+        if callable(changes.get("away")):
+            changes["away"] = changes["away"](entry.get("away") or [])
         entry.update(changes)
         if remove or not any(entry.values()):
             del data[folder]
-        elif entry.get("away") is None:
+        elif not entry.get("away"):
             entry.pop("away", None)
         raw = json.dumps(_validate(data), separators=(",", ":")).encode()
         if len(raw) > MAX_BYTES:

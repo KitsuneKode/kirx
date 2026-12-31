@@ -278,6 +278,18 @@ print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' 
     fi
   done
 }
+resized() {   # resized W H: size the window, then wait until kitty has laid out every pane again and two pictures agree
+  local was now last="" laid=""
+  was=$(K ls | grep -E '"(columns|lines)"' | sha256sum)
+  X windowsize "$(win)" "$1" "$2"
+  for _ in $(seq 60); do
+    [ -n "$laid" ] || [ "$(K ls | grep -E '"(columns|lines)"' | sha256sum)" = "$was" ] || laid=yes
+    now=$(DISPLAY=$DISP import -window root rgb:- | sha256sum)
+    [ -n "$laid" ] && [ "$now" = "$last" ] && return
+    last=$now; sleep 0.15
+  done
+  fail "the window never settled at $1x$2"
+}
 projects() {
   local before
   before=$(other_panes)
@@ -317,11 +329,11 @@ for name in ["青空の下で共有するプロジェクトの長い名前と設
 PY
   page projects-twenty projects
   page project-long projects "" "Down Down Down Down Return"
-  X windowsize "$(win)" "$((480 * ${KMX_DPI:-96} / 96))" "$SH"; sleep 1
+  resized "$((480 * ${KMX_DPI:-96} / 96))" "$SH"
   page projects-narrow projects
   page project-narrow projects web Return
   page project-long-narrow projects "" "Down Down Down Down Return"
-  X windowsize "$(win)" "$SW" "$SH"; sleep .5
+  resized "$SW" "$SH"
   [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
 }
 group() { case $1 in projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }

@@ -33,6 +33,7 @@ class Project:
     detach: list = field(default_factory=list)
     available: bool = True
     away_marks: list = field(default_factory=list)
+    dead: list = field(default_factory=list)          # tabs put away whose terminals have since ended
 
     @property
     def subtitle(self):
@@ -67,6 +68,10 @@ def attachment(w, server, live):
     if not RC.attach_child(w):
         return None
     return target
+
+
+def targets(tab):
+    return {tuple(p["target"]) for p in tab["panes"]}
 
 
 def strongest(values):
@@ -134,7 +139,8 @@ def index(data, directory, origin, pid, *, overlay=None):
             book[path] = Project(path, place.project(path)[1], not os.path.isdir(path))
         book[path].saved = entry
         away = entry.get("away", [])
-        book[path].available = all(tuple(p["target"]) in live for tab in away for p in tab["panes"])
+        book[path].dead = [tab for tab in away if not targets(tab) <= live.keys()]
+        book[path].available = not book[path].dead
         if book[path].available:
             for tab in away:
                 programs = [live[tuple(p["target"])]["program"] for p in tab["panes"]]
@@ -256,7 +262,8 @@ def items(ui):
 
 def read(ui, rc, origin, directory):
     page, path = ui.page, ui.arg
-    ui.data.pop(page, None)
+    if page != "projects":          # the last list stays up while it is read again, so going back keeps the pick
+        ui.data.pop(page, None)
 
     def load():
         if page == "project":
@@ -299,6 +306,7 @@ def validate(obj):
 
 
 def launch(sock, origin, plan, binary, server):
+    """Open one tab. A Rex tab that cannot open whole is closed again: its terminals keep running and its plan stays saved."""
     ids = []
     for p in plan["panes"]:
         where = p["where"]
@@ -307,6 +315,8 @@ def launch(sock, origin, plan, binary, server):
             kid = RC.launch_attached_pane(sock, binary, server, *p["target"], location=where,
                                           anchor_kitty_id=anchor, bias=p["bias"])
             if not kid:
+                for wid in ids:
+                    RC._kitty_rc(sock, "close-window", "--match", f"id:{wid}")
                 return False
         else:
             args = ["launch", "--match", f"window_id:{anchor}", "--cwd=" + p["cwd"]]
@@ -319,8 +329,12 @@ def launch(sock, origin, plan, binary, server):
                 return False
             kid = int(out)
         ids.append(kid)
-        if len(ids) == 1 and len(plan["panes"]) > 1:
-            if RC._kitty_rc(sock, "goto-layout", "--match", f"window_id:{kid}", plan["layout"])[0]:
+        # A folder with no saved plan has an empty command and opens in the user's own first layout.
+        if len(ids) == 1 and p.get("argv") != []:
+            failed = RC._kitty_rc(sock, "goto-layout", "--match", f"window_id:{kid}", plan["layout"])[0]
+            if failed and len(plan["panes"]) > 1:
+                if "target" in p:
+                    RC._kitty_rc(sock, "close-window", "--match", f"id:{kid}")
                 return False
     return True
 
@@ -345,7 +359,9 @@ def act(action, sock, data, origin, directory, pid, binary):
         plans.update(directory, path, start=plan)
         return True
     if do == "away" and plan:
-        plans.update(directory, path, away=plan)
+        # A tab that is still away stays saved, unless this one shows all of it or its terminals have ended.
+        seen = set().union(*map(targets, plan))
+        plans.update(directory, path, away=lambda now: [t for t in now if t not in proj.dead and not targets(t) <= seen] + plan)
         # Never close-tab. Even a new local pane appearing after validation must survive.
         for tab, *_ in proj.tabs:
             for w in tab["windows"]:
@@ -354,14 +370,19 @@ def act(action, sock, data, origin, directory, pid, binary):
         return True
     if do != "start":
         return False
+    away = proj.saved.get("away", [])
+    shown = {w["target"] for tab, *_ in proj.tabs for w in tab["windows"] if w.get("target")}
+    waiting = [tab for tab in away if not targets(tab) <= shown]
+    if waiting and proj.available:
+        for tab in waiting:
+            if not launch(sock, origin, tab, binary, server):
+                return False
+            # Forget each tab once it is open, and only that one: a later tab can fail, and another kitty can put more away.
+            plans.update(directory, path, away=lambda now, tab=tab: [t for t in now if t != tab])
+        return True
     if proj.tabs:
         return not RC._kitty_rc(sock, "focus-tab", "--match", f'id:{proj.tabs[0][0]["id"]}')[0]
-    if away := proj.saved.get("away"):
-        if not proj.available:
-            return False
-        if not all(launch(sock, origin, tab, binary, server) for tab in away):
-            return False
-        plans.update(directory, path, away=None)
-        return True
+    if away:
+        return False
     start = proj.saved.get("start") or plans.shell(path)
     return all(os.path.isdir(p["cwd"]) for p in start["panes"]) and launch(sock, origin, start, binary, server)
