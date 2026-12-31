@@ -75,13 +75,19 @@ else:
     print("    The \033[34mmedian\033[m test covers odd lists.")
     print("    Add an even-length case too.\n")
     print("    \033]8;;https://example.org\033\\Review notes\033]8;;\033\\   界  cafe\u0301\n")
-# Report only whether the program received a click, never the input itself.
+# Report only how many mouse events the program received, never the input itself. \x01 is answered once all input before it was
+# read; \x02 prints three more lines.
 import os, tty
 tty.setraw(0)
 print("\033[?1000h\033[?1006h", end="", flush=True)
+mouse = 0
 while data := os.read(0, 1024):
-    if b"\033[<" in data:
-        Path("mouse-leaked").touch()
+    mouse += data.count(b"\033[<")
+    Path("mouse-" + mode).write_text(str(mouse))
+    for _ in range(data.count(b"\x01")):
+        Path("read-" + mode).touch()
+    for _ in range(data.count(b"\x02")):
+        print("\033[999;1H\r\nlate one\r\nlate two\r\nlate three", end="", flush=True)
 PY
 cat > "$T/session" <<C
 new_tab Reports
@@ -122,6 +128,17 @@ shot() {
         cp "$path" "$FIND_OUT/${THEME:-dark}-$dpi-$mode-$1.png"
     fi
 }
+until_true() { for _ in $(seq 60); do "$@" && return 0; sleep 0.1; done; return 1; }
+all_read() { [ -e "$T/root/read-claude" ] && [ -e "$T/root/read-editor" ] && [ -e "$T/root/read-codex" ]; }
+clicks() {   # mouse events all three programs have received, once each has read everything sent to it so far
+    rm -f "$T"/root/read-*
+    rc send-text --match "id:1 or id:2 or id:3" '\x01'
+    until_true all_read || return 1
+    python3 -c 'import sys; print(sum(int(open(p).read() or 0) for p in sys.argv[1:]))' "$T"/root/mouse-*
+}
+clicked() { [ "$(clicks)" -gt "$1" ]; }
+shown() { state shown; }
+jumped() { [[ $(state 3) =~ ^[1-9][0-9]*\ 0\ 1$ ]]; }
 scene() {
     local size=$1
     shot "$size-before"
@@ -191,6 +208,18 @@ rc signal-child --match cmdline:find-input SIGKILL; sleep 0.4; closed
 K ctrl+shift+slash; seen "0 empty"; X type --delay 30 stats; K Tab; seen "1 of 5"
 rc load-config; sleep 0.5; closed
 echo "  ok   no match, Find toggle, smart case, reader death, reload"
+# New lines while Find is open: a scrolled-back pane returns to the text it showed, one at the bottom to the newest.
+rc scroll-window --match id:1 40-; sleep 0.3
+before=$(shown); K ctrl+shift+slash; seen "0 empty"; X type --delay 30 archive; seen "1 of 1"
+rc send-text --match id:1 '\x02'; clicks >/dev/null || fail "the program did not print"
+K Escape; until_true eval '! screen >/dev/null'; sleep 0.2
+[ "$(shown)" = "$before" ] || fail "new output moved the view that Find restored"
+[ "$(state 1)" = "43 0 1" ] || fail "expected the view 43 lines up, got $(state 1)"
+rc scroll-window --match id:1 end
+K ctrl+shift+slash; seen "0 empty"; X type --delay 30 archive; seen "1 of 1"
+rc send-text --match id:1 '\x02'; clicks >/dev/null || fail "the program did not print"
+K Escape; closed
+echo "  ok   new output while Find is open"
 rc create-marker --match id:2 itext 2 PASSED || fail "user marker"
 [ "$(state 2)" = "0 6 0" ] || fail "control: no user marker"
 K ctrl+shift+slash; seen "0 empty"; X type --delay 30 stats; K Tab; seen "1 of 5"; sleep 0.3
@@ -203,9 +232,10 @@ echo "  ok   existing marker, hit cap and clear"
 # Click the visible labels and the second tab's row. Check the actual
 # program can see pointer events before and after the overlay owns them.
 read -r left top right cw ch < <(state geometry)
+n=$(clicks) || fail "a program stopped reading"
 click "$((left+12))" "$((top+ch*5))"
-[ -e "$T/root/mouse-leaked" ] || fail "control: terminal did not receive mouse input"
-mv "$T/root/mouse-leaked" "$T/control"
+until_true clicked "$n" || fail "control: terminal did not receive mouse input"
+n=$(clicks)
 K ctrl+shift+slash; seen "0 empty"
 X type --delay 25 archive; seen "1 of 1"
 if [ "$mode" = drawn ]; then
@@ -220,17 +250,16 @@ click "$((last-step))" "$cy"; seen "1 1 of 1"
 click "$((last-step*2))" "$cy"; seen "0 1 of 1"
 click "$last" "$cy"; seen "2 1 of 2"
 click "$((right-10*cw))" "$result"
-for _ in $(seq 30); do [[ $(state 3) =~ ^[1-9][0-9]*\ 0\ 1$ ]] && break; sleep .1; done
-[[ $(state 3) =~ ^[1-9][0-9]*\ 0\ 1$ ]] || fail "result click did not jump"
+until_true jumped || fail "result click did not jump"
 rc scroll-window --match id:3 end
 rc focus-window --match id:1
 K ctrl+shift+slash; seen "0 empty"
 click "$((left+12))" "$((top+ch*5))"; closed
 K ctrl+shift+slash; seen "0 empty"
 click "$((wide-80))" "$((height/2))"; closed
-[ ! -e "$T/root/mouse-leaked" ] || fail "click leaked through Find"
+[ "$(clicks)" = "$n" ] || fail "click leaked through Find"
 click "$((left+12))" "$((top+ch*5))"
-[ -e "$T/root/mouse-leaked" ] || fail "mouse still captured"
+until_true clicked "$n" || fail "mouse still captured"
 echo "  ok   scope clicks, result jump, outside dismissal, no mouse input leaked"
 K ctrl+alt+shift+space
 for _ in $(seq 50); do rc get-text --match cmdline:palette-kit 2>/dev/null | grep -q "Search tabs" && break; sleep 0.1; done
@@ -238,8 +267,7 @@ X type --delay 35 "find in terminals"; sleep 0.5; shot palette; K Return; seen "
 K shift+Tab; X type --delay 20 archive; seen "1 of 2"
 K Down; seen "2 of 2"
 if [ "${SMOKE_FIND_CONTROL:-0}" = 1 ]; then K Escape; else K Return; fi
-sleep 0.6
-[[ $(state 3) =~ ^[1-9][0-9]*\ 0\ 1$ ]] || fail "Enter did not jump to the other tab and line"
+until_true jumped || fail "Enter did not jump to the other tab and line"
 rc focus-window --match id:1
 K ctrl+shift+slash; seen "0 empty"; X type --delay 20 stats; K Tab; seen "1 of 5"; sleep 0.3
 rc close-window --match id:1
