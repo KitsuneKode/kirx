@@ -4,6 +4,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Command palette parity.** The palette card is now 330 logical px wide with 28 px rows, 16 px corners scaled by `ui_scale`, a subtle border on both themes, plain line action icons (`+ New agent...`, `Split right`, `Float this pane`, `Activity`, `Settings`) with shortcuts read live from `kittymux-keys.conf` (and blank when unbound), right-aligned muted project labels on `Needs you` and `Tabs` rows, a hairline footer (`↑↓ Move` / `Enter Open` / `Esc Close`), and window-centred placement in single-pane tabs (clamped to the largest pane in splits, since stock kitty overlays cannot leave their host pane). Other card pages (Activity, Usage, Settings, Keys, Themes, Go to folder) keep their 520 px width, and the text twin keeps the same groups, right-aligned projects, real keys, and footer.
+- **Coloured app logo tiles and the new kirX mark.** The drawn sidebar, palette, and activity card now show 20 pt rounded brand tiles (radius 5.5 pt, half-point rim, cached once per size and theme) with stacked tiles and row-matched 1.5 pt gap rings for multi-pane tabs. Tiles never carry state or move; pane headers keep plain one-colour marks, programs without a logo keep the shell tile, and the text sidebar and icon font are unchanged. Logo SVGs and upstream provenance (with brand guideline links where available) live in `assets/logos/`. Product mascot pictures (`assets/brand/` and `assets/notify/`) now use the new damson/paper kirX mark while keeping the existing icon font glyph untouched.
+
+### Pane cards (experimental)
+- Added experimental pane cards for the full left pixel sidebar on kitty 0.51.1. Build with `./install.sh --cards`, enable with `kirx settings on cards` and reload. Off by default. Click a header to focus, double-click to zoom or drag to move the pane. The focused header has buttons to split right, split down, float, zoom and close. Closing a busy agent still asks first. Headers use agent task titles where available and number repeated names. Pane outlines follow the live theme.
+
 ### Find in terminals
 
 - Press **`ctrl+shift+/`** to search the pane and its scrollback. Tab includes the other panes, then shows matching lines across tabs. In All, press Enter to jump to a result. Esc restores the view.

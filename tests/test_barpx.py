@@ -237,7 +237,7 @@ class RailTest(unittest.TestCase):
             edge = px[(y0 + y1) // 2][x0 + 3][:3]            # inside the tile, left of the mark
             self.assertEqual(edge != bar, filled, tab_id)
 
-    def test_marks_are_monochrome_colour_is_for_state(self):
+    def test_brand_tiles_keep_their_own_ground_regardless_of_row_tint(self):
         a = self.render([G.Row(1, "a", "p", mark="claude", tint=0xD97757)])
         b = self.render([G.Row(1, "a", "p", mark="claude", tint=None)])
         self.assertEqual(a.png, b.png)
@@ -251,9 +251,10 @@ class RailTest(unittest.TestCase):
             x0, y0, x1, y1 = self.box(out, 1)
             inside = [px[y][x][:3] for y in range(y0 + 4, y1 - 4) for x in range(x0 + 4, x1 - 4)]
             self.assertNotIn(bar, inside, state)
+            dots = [px[y][x][:3] for y in range(y0 + 2, y1 - 2) for x in range(x0 + 4, x1 - 4)]
             tone = {"waiting": pal().waiting, "done": pal().done, "error": pal().alert, "working": pal().working}[state]
             t = ((tone >> 16) & 255, (tone >> 8) & 255, tone & 255)
-            near = [p for p in inside if sum(abs(a - b) for a, b in zip(p, t)) < 40]
+            near = [p for p in dots if sum(abs(a - b) for a, b in zip(p, t)) < 40]
             self.assertTrue(near, state)
 
     def test_the_shell_prompt_grows_with_the_tile(self):

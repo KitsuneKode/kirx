@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export DISPLAY=$1
+sock=$2 out=$3 scene=$4 repo=$5 win=$6 state=$7 pid=$8 cfg=$9
+k() { kitty @ --to "$sock" "$@"; }
+check() {
+    sleep .45
+    k kitten "$repo/tests/probe_card_geometry.py" > "$out/$1.json"
+    import -window root "$out/$1.png"
+    python3 - "$out/$1" "$2" <<'PY'
+import json,sys
+from PIL import Image
+base, count = sys.argv[1:]
+m=json.load(open(base+".json"))[0]
+cards=m["cards"]
+assert len(cards)==int(count), m
+im=Image.open(base+".png").convert("RGB")
+assert not m["errors"]
+if not cards: sys.exit()
+assert set(cards)==set(m["cells"])
+for wid,(rect,drag,buttons) in cards.items():
+    l,t,r,b=rect
+    x,y,x2,y2=m["cells"][wid]
+    sc=(drag[3]-t)/36
+    assert x-l==round(10*sc) and y-t==round(38*sc), (rect,m["cells"][wid])
+    assert x2<=r and y2<=b
+    if __import__("os").getenv("SMOKE_CARDS_CONTROL"): l+=6
+    probe=t+int(42*sc)
+    assert im.getpixel((l,probe))!=im.getpixel((l+3,probe)), ("border",rect)
+    assert im.getpixel((l-2,probe))!=im.getpixel((l+3,probe)), ("gap",rect)
+    assert len(im.crop((l+5,t+5,r-5,drag[3]-5)).getcolors(65536))>5, ("header",rect)
+assert sum(len(v[2]) for v in cards.values())==5
+print(base,count,"panes",m["ms"],"ms")
+PY
+}
+count=${scene#cards-}
+check "$scene" "$count"
+if [[ $count == 2 ]]; then
+    for mode in rail hidden right text full; do
+        python3 - "$repo" "$state" "$pid" "$mode" <<'PYTHON'
+import sys
+sys.path.insert(0, sys.argv[1]+"/python")
+import kittymux_layout as layout
+import kittymux_switches as switches
+state,pid,mode=sys.argv[2:]
+switches.set_switch(state,"pxbar",mode!="text")
+layout.save(state,int(pid),layout.Layout("right" if mode=="right" else "left",
+    {"rail":"compact","hidden":"hidden"}.get(mode,"full"),22))
+PYTHON
+        k load-config
+        if [[ $mode == full ]]; then check full 2; else check "$mode" 0; fi
+    done
+    echo 'window_padding_width 45 20 20 20' >> "$cfg/kitty.conf"
+    k load-config
+    sleep .6
+    k kitten "$repo/tests/probe_card_geometry.py" > "$out/padding.json"
+    python3 - "$out/padding.json" <<'PYTHON'
+import json,sys
+state=json.load(open(sys.argv[1]))[0]
+assert len(state["cards"])==2
+for wid,(rect,_,_) in state["cards"].items():
+    x,y,*_=state["cells"][wid]
+    assert x-rect[0]>=26 and y-rect[1]>=60, state
+PYTHON
+    sed -i '$d' "$cfg/kitty.conf"
+fi
+if [[ $count == 4 ]]; then
+    k goto-layout stack
+    check zoom 1
+    k goto-layout grid
+    check restore 4
+    overlay=$(k launch --type=overlay sleep 60)
+    check overlay 4
+    k close-window --match "id:$overlay"
+    k load-config
+    check reload 4
+    other=$(k launch --type=os-window sleep 120)
+    sleep 1
+    k kitten "$repo/tests/probe_card_geometry.py" > "$out/os-windows.json"
+    python3 - "$out/os-windows.json" <<'PYTHON'
+import sys, json
+states=json.load(open(sys.argv[1]))
+assert sorted(len(s["cards"]) for s in states)==[1,4], states
+assert all(set(s["cards"])==set(s["cells"]) for s in states)
+PYTHON
+    k close-window --match "id:$other"
+    sleep .45
+    : > "$out/resize.frames"
+    touch "$out/record-frames"
+    for i in {1..18}; do xdotool windowsize "$win" "$((1800-i*28))" 1100; sleep .065; done
+    sleep .25
+    for i in {1..6}; do xdotool windowsize "$win" "$((1296+i*50))" 1100; sleep .16; done
+    check resized 4
+    sleep .15
+    rm -f "$out/record-frames"
+    python3 "$repo/tests/cards_frames.py" "$out"
+    k kitten "$repo/tests/probe_card_geometry.py" fail-shader >/dev/null
+    sleep .5
+    k kitten "$repo/tests/probe_card_geometry.py" > "$out/shader-failure.json"
+    import -window root "$out/shader-failure.png"
+    python3 - "$out" <<'PYTHON'
+from PIL import Image
+import sys, json
+root=sys.argv[1]
+state=json.load(open(root+"/shader-failure.json"))[0]
+assert not state["cards"] and state["errors"], state
+im=Image.open(root+"/shader-failure.png").convert("RGB")
+assert len({im.getpixel((x,0)) for x in range(4,65)})<6, "atlas visible"
+PYTHON
+    k load-config
+    check recovered 4
+fi

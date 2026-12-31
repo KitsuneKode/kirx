@@ -88,7 +88,10 @@ class PaletteActionsTest(unittest.TestCase):
         for key in ("activity", "back", "forward", "reopenpane"):
             self.assertEqual(P.validate_action({"op": "run", "id": key}), {"op": "run", "id": key})
         self.assertEqual(P.ACTIONS["back"][2], ["focus", "back"])
-        self.assertEqual(P.chord_glyphs(P.ACTIONS["back"][1]), "⌃⌥⇧,")
+        tpl = os.path.join(os.path.dirname(__file__), "..", "kittymux-keys.conf.tpl")
+        keys = P.action_keys(None, fallback_tpl=tpl)
+        self.assertEqual(P.chord_glyphs(keys["back"]), "⌃⌥⇧,")
+        self.assertEqual(P.chord_label(keys["back"]), "Ctrl Alt Shift ,")
 
 
 if __name__ == "__main__":

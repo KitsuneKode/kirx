@@ -29,6 +29,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-pango-1.0 gir1.2-rsvg-2.0
+      - name: test the optional pane encoder
+        run: cargo test --locked --manifest-path native/cards-encode/Cargo.toml
       - name: python unit tests
         run: |
           python3 -m pip install --quiet fonttools      # the icon-font coverage tests read the font's real glyph table
@@ -125,6 +127,11 @@ jobs:
         run: bash tests/smoke_click.sh
       - name: the drawn sidebar (clicks land on the drawn row, the close cross, folding, no ghost picture once kitty hides the bar)
         run: bash tests/smoke_pxbar.sh
+      - name: build and exercise optional pane cards
+        if: matrix.kitty == '0.51.1'
+        run: |
+          bash tests/smoke_cards.sh
+          bash tests/smoke_card_clicks.sh
       - name: ctrl+tab walks the tabs in the sidebar's drawn order (real keys)
         run: bash tests/smoke_tabnav.sh
       - name: the text sidebar tells same-named tabs apart by project, worktree and folder

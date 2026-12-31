@@ -1,0 +1,631 @@
+{
+  "bun": {
+    "title": "Bun",
+    "site": "https://bun.sh",
+    "brand": "https://bun.sh/press-kit",
+    "route": {
+      "light": "https://svgl.app/library/bun.svg",
+      "dark": "https://svgl.app/library/bun.svg"
+    },
+    "files": {
+      "light": "bun.svg",
+      "dark": "bun.svg"
+    },
+    "ground": "#14151a",
+    "mark": null,
+    "scale": 0.66,
+    "full_bleed": false
+  },
+  "claude": {
+    "title": "Claude AI",
+    "site": "https://claude.ai/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/claude-ai-icon.svg",
+      "dark": "https://svgl.app/library/claude-ai-icon.svg"
+    },
+    "files": {
+      "light": "claude.svg",
+      "dark": "claude.svg"
+    },
+    "ground": "#d97757",
+    "mark": "#ffffff",
+    "scale": 0.709,
+    "full_bleed": false
+  },
+  "cloudflare": {
+    "title": "Cloudflare",
+    "site": "https://www.cloudflare.com/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/cloudflare.svg",
+      "dark": "https://svgl.app/library/cloudflare.svg"
+    },
+    "files": {
+      "light": "cloudflare.svg",
+      "dark": "cloudflare.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.746,
+    "full_bleed": false
+  },
+  "codex": {
+    "title": "Codex",
+    "site": "https://openai.com/codex/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/codex_light.svg",
+      "dark": "https://svgl.app/library/codex_dark.svg"
+    },
+    "files": {
+      "light": "codex-light.svg",
+      "dark": "codex-dark.svg"
+    },
+    "ground": "#ffffff",
+    "mark": "#000000",
+    "scale": 0.662,
+    "full_bleed": false
+  },
+  "cursor": {
+    "title": "Cursor",
+    "site": "https://www.cursor.com",
+    "brand": "https://cursor.com/brand",
+    "route": {
+      "light": "https://svgl.app/library/cursor_light.svg",
+      "dark": "https://svgl.app/library/cursor_dark.svg"
+    },
+    "files": {
+      "light": "cursor-light.svg",
+      "dark": "cursor-dark.svg"
+    },
+    "ground": "#14120b",
+    "mark": "#ffffff",
+    "scale": 0.687,
+    "full_bleed": false
+  },
+  "deno": {
+    "title": "Deno",
+    "site": "https://deno.com/",
+    "brand": "https://deno.com/brand",
+    "route": {
+      "light": "https://svgl.app/library/deno.svg",
+      "dark": "https://svgl.app/library/deno_dark.svg"
+    },
+    "files": {
+      "light": "deno-light.svg",
+      "dark": "deno-dark.svg"
+    },
+    "ground": "#000000",
+    "mark": null,
+    "scale": 0.703,
+    "full_bleed": false
+  },
+  "devin": {
+    "title": "Devin",
+    "site": "https://devin.ai/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/devin.svg",
+      "dark": "https://svgl.app/library/devin.svg"
+    },
+    "files": {
+      "light": "devin.svg",
+      "dark": "devin.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.701,
+    "full_bleed": false
+  },
+  "docker": {
+    "title": "Docker",
+    "site": "https://www.docker.com/",
+    "brand": "https://www.docker.com/company/newsroom/media-resources/",
+    "route": {
+      "light": "https://svgl.app/library/docker.svg",
+      "dark": "https://svgl.app/library/docker.svg"
+    },
+    "files": {
+      "light": "docker.svg",
+      "dark": "docker.svg"
+    },
+    "ground": "#1d63ed",
+    "mark": "#ffffff",
+    "scale": 0.689,
+    "full_bleed": false
+  },
+  "git": {
+    "title": "Git",
+    "site": "https://git-scm.com/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/git.svg",
+      "dark": "https://svgl.app/library/git.svg"
+    },
+    "files": {
+      "light": "git.svg",
+      "dark": "git.svg"
+    },
+    "ground": "#f03c2e",
+    "mark": "#ffffff",
+    "scale": 0.699,
+    "full_bleed": false
+  },
+  "github": {
+    "title": "GitHub",
+    "site": "https://github.com/",
+    "brand": "https://brand.github.com/",
+    "route": {
+      "light": "https://svgl.app/library/github_light.svg",
+      "dark": "https://svgl.app/library/github_dark.svg"
+    },
+    "files": {
+      "light": "github-light.svg",
+      "dark": "github-dark.svg"
+    },
+    "ground": "#1f2328",
+    "mark": "#ffffff",
+    "scale": 0.703,
+    "full_bleed": false
+  },
+  "go": {
+    "title": "Go",
+    "site": "https://go.dev/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/golang.svg",
+      "dark": "https://svgl.app/library/golang_dark.svg"
+    },
+    "files": {
+      "light": "go-light.svg",
+      "dark": "go-dark.svg"
+    },
+    "ground": "#00add8",
+    "mark": "#ffffff",
+    "scale": 0.781,
+    "full_bleed": false
+  },
+  "googlegemini": {
+    "title": "Gemini",
+    "site": "https://gemini.google.com/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/gemini.svg",
+      "dark": "https://svgl.app/library/gemini.svg"
+    },
+    "files": {
+      "light": "googlegemini.svg",
+      "dark": "googlegemini.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.715,
+    "full_bleed": false
+  },
+  "grok": {
+    "title": "Grok",
+    "site": "https://grok.com/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/grok-light.svg",
+      "dark": "https://svgl.app/library/grok-dark.svg"
+    },
+    "files": {
+      "light": "grok-light.svg",
+      "dark": "grok-dark.svg"
+    },
+    "ground": "#000000",
+    "mark": "#ffffff",
+    "scale": 0.739,
+    "full_bleed": false
+  },
+  "kimi": {
+    "title": "Kimi",
+    "site": "https://kimi.ai",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/kimi-icon.svg",
+      "dark": "https://svgl.app/library/kimi-icon.svg"
+    },
+    "files": {
+      "light": "kimi.svg",
+      "dark": "kimi.svg"
+    },
+    "ground": "#000000",
+    "mark": null,
+    "scale": 1,
+    "full_bleed": true
+  },
+  "kiro": {
+    "title": "Kiro",
+    "site": "https://kiro.dev/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/kiro.svg",
+      "dark": "https://svgl.app/library/kiro.svg"
+    },
+    "files": {
+      "light": "kiro.svg",
+      "dark": "kiro.svg"
+    },
+    "ground": "#9046ff",
+    "mark": null,
+    "scale": 1,
+    "full_bleed": true
+  },
+  "kubernetes": {
+    "title": "Kubernetes",
+    "site": "https://kubernetes.io/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/kubernetes.svg",
+      "dark": "https://svgl.app/library/kubernetes.svg"
+    },
+    "files": {
+      "light": "kubernetes.svg",
+      "dark": "kubernetes.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.672,
+    "full_bleed": false
+  },
+  "linux": {
+    "title": "Linux",
+    "site": "https://www.linux.org/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/linux.svg",
+      "dark": "https://svgl.app/library/linux.svg"
+    },
+    "files": {
+      "light": "linux.svg",
+      "dark": "linux.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.725,
+    "full_bleed": false
+  },
+  "mistral": {
+    "title": "Mistral AI",
+    "site": "https://mistral.ai/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/mistral-ai_logo.svg",
+      "dark": "https://svgl.app/library/mistral-ai_logo.svg"
+    },
+    "files": {
+      "light": "mistral.svg",
+      "dark": "mistral.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.654,
+    "full_bleed": false
+  },
+  "neovim": {
+    "title": "Neovim",
+    "site": "https://neovim.io/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/neovim.svg",
+      "dark": "https://svgl.app/library/neovim.svg"
+    },
+    "files": {
+      "light": "neovim.svg",
+      "dark": "neovim.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.694,
+    "full_bleed": false
+  },
+  "nextjs": {
+    "title": "Next.js",
+    "site": "https://nextjs.org/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/nextjs_icon_dark.svg",
+      "dark": "https://svgl.app/library/nextjs_icon_dark.svg"
+    },
+    "files": {
+      "light": "nextjs.svg",
+      "dark": "nextjs.svg"
+    },
+    "ground": "#000000",
+    "mark": null,
+    "scale": 0.65,
+    "full_bleed": false
+  },
+  "nodedotjs": {
+    "title": "Node.js",
+    "site": "https://nodejs.org/",
+    "brand": "https://nodejs.org/en/about/branding",
+    "route": {
+      "light": "https://svgl.app/library/nodejs.svg",
+      "dark": "https://svgl.app/library/nodejs.svg"
+    },
+    "files": {
+      "light": "nodedotjs.svg",
+      "dark": "nodedotjs.svg"
+    },
+    "ground": "#1f3a1f",
+    "mark": null,
+    "scale": 0.654,
+    "full_bleed": false
+  },
+  "npm": {
+    "title": "NPM",
+    "site": "https://www.npmjs.com/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/npm.svg",
+      "dark": "https://svgl.app/library/npm.svg"
+    },
+    "files": {
+      "light": "npm.svg",
+      "dark": "npm.svg"
+    },
+    "ground": "#cc0000",
+    "mark": null,
+    "scale": 1,
+    "full_bleed": true
+  },
+  "openai": {
+    "title": "OpenAI",
+    "site": "https://openai.com/",
+    "brand": "https://openai.com/brand/",
+    "route": {
+      "light": "https://svgl.app/library/openai.svg",
+      "dark": "https://svgl.app/library/openai_dark.svg"
+    },
+    "files": {
+      "light": "openai-light.svg",
+      "dark": "openai-dark.svg"
+    },
+    "ground": "#ffffff",
+    "mark": "#000000",
+    "scale": 1.087,
+    "full_bleed": false
+  },
+  "opencode": {
+    "title": "OpenCode",
+    "site": "https://opencode.ai/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/opencode.svg",
+      "dark": "https://svgl.app/library/opencode-dark.svg"
+    },
+    "files": {
+      "light": "opencode-light.svg",
+      "dark": "opencode-dark.svg"
+    },
+    "ground": "#131010",
+    "mark": null,
+    "scale": 1,
+    "full_bleed": true
+  },
+  "pnpm": {
+    "title": "Pnpm",
+    "site": "https://pnpm.io/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/pnpm.svg",
+      "dark": "https://svgl.app/library/pnpm_dark.svg"
+    },
+    "files": {
+      "light": "pnpm-light.svg",
+      "dark": "pnpm-dark.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.662,
+    "full_bleed": false
+  },
+  "postgresql": {
+    "title": "PostgreSQL",
+    "site": "https://www.postgresql.org/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/postgresql.svg",
+      "dark": "https://svgl.app/library/postgresql.svg"
+    },
+    "files": {
+      "light": "postgresql.svg",
+      "dark": "postgresql.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.659,
+    "full_bleed": false
+  },
+  "python": {
+    "title": "Python",
+    "site": "https://www.python.org/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/python.svg",
+      "dark": "https://svgl.app/library/python.svg"
+    },
+    "files": {
+      "light": "python.svg",
+      "dark": "python.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.674,
+    "full_bleed": false
+  },
+  "qwen": {
+    "title": "Qwen",
+    "site": "https://chat.qwenlm.ai/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/qwen_light.svg",
+      "dark": "https://svgl.app/library/qwen_dark.svg"
+    },
+    "files": {
+      "light": "qwen-light.svg",
+      "dark": "qwen-dark.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.776,
+    "full_bleed": false
+  },
+  "react": {
+    "title": "React",
+    "site": "https://react.dev/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/react_light.svg",
+      "dark": "https://svgl.app/library/react_dark.svg"
+    },
+    "files": {
+      "light": "react-light.svg",
+      "dark": "react-dark.svg"
+    },
+    "ground": "#20232a",
+    "mark": null,
+    "scale": 0.716,
+    "full_bleed": false
+  },
+  "redis": {
+    "title": "Redis",
+    "site": "https://redis.io/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/redis.svg",
+      "dark": "https://svgl.app/library/redis.svg"
+    },
+    "files": {
+      "light": "redis.svg",
+      "dark": "redis.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.651,
+    "full_bleed": false
+  },
+  "ruby": {
+    "title": "Ruby",
+    "site": "https://www.ruby-lang.org/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/ruby.svg",
+      "dark": "https://svgl.app/library/ruby.svg"
+    },
+    "files": {
+      "light": "ruby.svg",
+      "dark": "ruby.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.641,
+    "full_bleed": false
+  },
+  "rust": {
+    "title": "Rust",
+    "site": "https://www.rust-lang.org/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/rust.svg",
+      "dark": "https://svgl.app/library/rust_dark.svg"
+    },
+    "files": {
+      "light": "rust-light.svg",
+      "dark": "rust-dark.svg"
+    },
+    "ground": "#e4e0dc",
+    "mark": "#000000",
+    "scale": 0.712,
+    "full_bleed": false
+  },
+  "typescript": {
+    "title": "TypeScript",
+    "site": "https://www.typescriptlang.org",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/typescript.svg",
+      "dark": "https://svgl.app/library/typescript.svg"
+    },
+    "files": {
+      "light": "typescript.svg",
+      "dark": "typescript.svg"
+    },
+    "ground": "#3178c6",
+    "mark": null,
+    "scale": 1,
+    "full_bleed": true
+  },
+  "vercel": {
+    "title": "Vercel",
+    "site": "https://vercel.com/",
+    "brand": "https://vercel.com/geist/brands",
+    "route": {
+      "light": "https://svgl.app/library/vercel.svg",
+      "dark": "https://svgl.app/library/vercel_dark.svg"
+    },
+    "files": {
+      "light": "vercel-light.svg",
+      "dark": "vercel-dark.svg"
+    },
+    "ground": "#000000",
+    "mark": "#ffffff",
+    "scale": 0.693,
+    "full_bleed": false
+  },
+  "vim": {
+    "title": "Vim",
+    "site": "https://www.vim.org/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/vim.svg",
+      "dark": "https://svgl.app/library/vim.svg"
+    },
+    "files": {
+      "light": "vim.svg",
+      "dark": "vim.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.663,
+    "full_bleed": false
+  },
+  "vite": {
+    "title": "Vite",
+    "site": "https://vitejs.dev",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/vite.svg",
+      "dark": "https://svgl.app/library/vite.svg"
+    },
+    "files": {
+      "light": "vite.svg",
+      "dark": "vite.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.699,
+    "full_bleed": false
+  },
+  "yarn": {
+    "title": "Yarn",
+    "site": "https://yarnpkg.com/",
+    "brand": null,
+    "route": {
+      "light": "https://svgl.app/library/yarn.svg",
+      "dark": "https://svgl.app/library/yarn.svg"
+    },
+    "files": {
+      "light": "yarn.svg",
+      "dark": "yarn.svg"
+    },
+    "ground": "#ffffff",
+    "mark": null,
+    "scale": 0.649,
+    "full_bleed": false
+  }
+}

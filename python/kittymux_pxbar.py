@@ -95,8 +95,8 @@ def hook_exit(boss) -> None:
 
 
 def _resources():
-    if _S.resources is None:
-        import kittymux_paint as dp
+    import kittymux_paint as dp
+    if type(_S.resources) is not dp.Resources:      # after a reload it is the previous version's, without the caches this one uses
         _S.resources = dp.Resources()
     return _S.resources
 
@@ -178,12 +178,26 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     fb_h = picture_height(fb_h)
     scale = round(scale * ui_scale(font_points()) * 8) / 8   # device px per drawn px, in eighths: the scale run the shaders read encodes it exactly
     alpha = material_alpha()
+    try:
+        from kitty.fast_data_types import get_options
+        tm = get_boss().os_window_map.get(os_window_id)
+    except (ImportError, AttributeError):
+        tm = None
+    scene, card_hits, encode = None, {}, None
+    bar_height = fb_h
+    if tm and ("kittymux-pxbar-cards.pipeline" in str(get_options().custom_shaders) or getattr(tm, "_kirx_owner", None)):
+        import kittymux_cards as cards
+        scene = cards.scene(tm, right, fb_h, scale)
+        if scene:
+            bar_height = scene[1]
+            def encode(surface, opaque):
+                return cards.encode(surface, scene, pal, _resources(), fb_h, scale, card_hits)
     rows = [r for g in groups for r in g.rows]
     active = next((r.tab_id for r in rows if r.active), 0)
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
     if view["active"] != active:                 # you moved to another tab: the view follows it again
         view.update(user=False, active=active)
-    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity)
+    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
     w = _S.windows.get(os_window_id)
     if w is not None and w.get("sig") == sig:
         return False
@@ -191,7 +205,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     t0 = time.perf_counter()
     pic = None
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
-        pic = bp.render(groups, pal, width=right / scale, height=fb_h / scale, scale=scale,
+        pic = bp.render(groups, pal, width=right / scale, height=bar_height / scale, scale=scale, **({"encode": encode} if encode else {}),
                         resources=_resources(), start=view["start"], alpha=alpha, activity=activity)
         i = next((k for k, r in enumerate(rows) if r.tab_id == active), None)
         if view["user"] or i is None or pic.start <= i < pic.start + max(1, pic.shown):
@@ -200,14 +214,14 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         margin = min(MARGIN, max(0, shown - 1) // 2)          # a little context around the active tab, never past the ends
         view["start"] = max(0, i - margin) if i < pic.start else max(0, i - shown + 1 + min(margin, len(rows) - 1 - i))
     view["start"] = pic.start
-    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity)
+    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
     from kitty.fast_data_types import get_boss, mark_os_window_dirty, wakeup_main_loop
     hook_exit(get_boss())
     get_boss().set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=pic.png)
     mark_os_window_dirty(os_window_id)
     wakeup_main_loop()
     _S.last_ms = (time.perf_counter() - t0) * 1000
-    _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "right": right, "shown": pic.shown, "total": pic.total}
+    _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "right": right, "shown": pic.shown, "total": pic.total}
     return True
 
 
@@ -284,6 +298,14 @@ def configured_background(opts) -> tuple:
 def clear(os_window_id: int) -> None:
     """Take the picture away (the switch went off, the bar moved, the client attached): the window's own background, the
     one kitty.conf configures if any, comes back."""
+    try:
+        from kitty.fast_data_types import get_boss
+        tm = get_boss().os_window_map.get(os_window_id)
+        if getattr(tm, "_kirx_owner", None):
+            import kittymux_cards
+            kittymux_cards.reset(tm)
+    except Exception:
+        pass
     _S.view.pop(os_window_id, None)
     if _S.windows.pop(os_window_id, None) is None:
         return

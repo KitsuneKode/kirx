@@ -21,6 +21,21 @@ SIZE = 256
 PLATE = (30, 30, 46)            # a dark plate, so every brand colour reads
 OUT = ROOT / "assets" / "notify"
 MASCOT = ROOT / "assets" / "brand" / "mascot.png"
+ICON_SVG = ROOT / "assets" / "brand" / "icon.svg"
+ICON_SQUARE_SVG = ROOT / "assets" / "brand" / "icon-square.svg"
+
+
+def _render_svg(svg_path: Path, size: int) -> Image.Image | None:
+    if not svg_path.is_file():
+        return None
+    try:
+        import io
+        import subprocess
+        out = subprocess.run(["rsvg-convert", "-w", str(size), "-h", str(size), str(svg_path)],
+                             capture_output=True, check=True).stdout
+        return Image.open(io.BytesIO(out)).convert("RGBA")
+    except Exception:
+        return None
 
 
 def plate() -> Image.Image:
@@ -30,10 +45,12 @@ def plate() -> Image.Image:
 
 
 def badge(img: Image.Image) -> None:
-    if not MASCOT.is_file():
-        return
     d = 96
-    m = Image.open(MASCOT).convert("RGBA").resize((d, d), Image.LANCZOS)
+    m = _render_svg(ICON_SQUARE_SVG, d)
+    if m is None:
+        if not MASCOT.is_file():
+            return
+        m = Image.open(MASCOT).convert("RGBA").resize((d, d), Image.LANCZOS)
     mask = Image.new("L", (d, d), 0)
     ImageDraw.Draw(mask).ellipse((0, 0, d - 1, d - 1), fill=255)
     ring = Image.new("RGBA", (d + 12, d + 12), (0, 0, 0, 0))
@@ -59,7 +76,11 @@ def main() -> int:
         badge(img)
         img.save(OUT / f"{name}.png", optimize=True)
         made.append(name)
-    if MASCOT.is_file():
+    brand_icon = _render_svg(ICON_SVG, SIZE)
+    if brand_icon is not None:
+        brand_icon.save(OUT / "kittymux.png", optimize=True)
+        made.append("kittymux")
+    elif MASCOT.is_file():
         m = Image.open(MASCOT).convert("RGBA").resize((SIZE, SIZE), Image.LANCZOS)
         mask = Image.new("L", (SIZE, SIZE), 0)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, SIZE - 1, SIZE - 1), radius=SIZE // 5, fill=255)
