@@ -156,3 +156,19 @@ class Find(unittest.TestCase):
             ink = F.match_ink(p, strong)
             self.assertIn(tuple(ink.to_bytes(3, "big")), [c for _, c in img.crop((18, 74, 50, 94)).getcolors(640)])
             self.assertGreaterEqual(theme.contrast(ink, strong), 4.5)
+
+    def test_the_light_shadow_is_softer_than_the_border(self):
+        # Six dark rings added up to a thick grey frame around the panel on a white ground.
+        try:
+            from PIL import Image
+            import kittymux_findpx as px
+        except (ImportError, ValueError) as e:
+            self.skipTest(str(e))
+        import io
+        import kittymux_theme as theme
+        p = theme.from_colors({"background": 0xffffff, "foreground": 0x1f2328})
+        pic = px.render(p, 600, 400, 1, "M", 2, "1 of 1", [("", "", "", "M", "", True)], p.accent, p.track)
+        img = Image.open(io.BytesIO(pic.png)).convert("L")
+        shadow, border = (img.getpixel((x, pic.height // 2)) for x in (px.SHADOW - 1, px.SHADOW))
+        self.assertGreater(shadow, border + 15)
+        self.assertLess(shadow, 255)

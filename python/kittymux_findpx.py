@@ -56,8 +56,10 @@ def render(p, width, height, scale, query, scope, count, rows, strong, quiet, re
     hits = []
     if not edit_only:
         shadow = min((p.fg, p.bg), key=T.luminance)
+        # The rings add up at the edge. On a light ground dark ones turn into a second, thicker border.
+        light = T.luminance(p.bg) > .4
         for d in range(SHADOW, 0, -1):
-            pt.fill_rrect(-d, -d / 2, w + d * 2, h + 1.5 * d, RADIUS + d, shadow, .055)
+            pt.fill_rrect(-d, -d / 2, w + d * 2, h + 1.5 * d, RADIUS + d, shadow, .012 if light else .055)
         pt.fill_rrect(0, 0, w, h, RADIUS, base)
         pt.stroke_rrect(.5, .5, w - 1, h - 1, RADIUS, p.border, width=1)
         pt.fill_rrect(x - 2, 3, len(labels) * segment + 4, HEIGHT - 6, 9, p.track)
@@ -68,7 +70,7 @@ def render(p, width, height, scale, query, scope, count, rows, strong, quiet, re
                          F.SCOPES.index(name) if len(labels) > 1 else (scope + 1) % 3))
             bg = p.bg if selected else p.track
             if selected:
-                pt.fill_rrect(segment_left, 5, segment, HEIGHT - 10, 7, shadow, .30)
+                pt.fill_rrect(segment_left, 5, segment, HEIGHT - 10, 7, shadow, .12 if light else .30)
                 pt.fill_rrect(segment_left, 4, segment, HEIGHT - 10, 7, bg)
             kw = dict(family=FACE, weight=B.SEMIBOLD if selected else B.MEDIUM)
             pt.text(segment_left + (segment - pt.text_w(name, TYPE, **kw)) / 2, cy, name, TYPE,
