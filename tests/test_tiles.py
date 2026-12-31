@@ -168,6 +168,31 @@ class TileRenderAndCacheTests(unittest.TestCase):
         self.assertTrue(any(abs(r - 0xD9) <= 4 and abs(g - 0x77) <= 4 and abs(b - 0x57) <= 4 for r, g, b in front_area))
         self.assertTrue(any(abs(r - 0x1D) <= 4 and abs(g - 0x63) <= 4 and abs(b - 0xED) <= 4 for r, g, b in back_peek))
 
+    def test_the_selected_row_and_its_gaps_have_one_alpha_on_glass(self):
+        # the fill was laid over the bar's own alpha (0.98) and the gap ring replaced it (0.87)
+        row = G.Row(1, "Two", "web", mark="claude", stack=("docker",), active=True)
+        for width in (260, 82):
+            out = B.render(G.group([row]), dark_pal(), width=width, height=140, alpha=.87)
+            _, _, px = decode_png(out.png)
+            hb = next(h for h in out.hits if h.kind == "tab")
+            cy = (hb.y0 + hb.y1) // 2
+            x = width - 30 if width > 130 else width // 2 - 14
+            self.assertAlmostEqual(px[cy][x][3], 222, delta=6)
+            if width > 130:
+                self.assertEqual(px[cy][B.PAD + B.TILE], px[cy][x])
+
+    def test_a_rail_tile_never_carries_the_state(self):
+        def tile(state):
+            out = B.render(G.group([G.Row(1, "a", "web", mark="claude", state=state)]), dark_pal(), width=82, height=140, scale=2)
+            _, _, px = decode_png(out.png)
+            hb = next(h for h in out.hits if h.kind == "tab")
+            cx, cy = 82, (hb.y0 + hb.y1) // 2
+            inside = lambda x, y: (max(0, abs(x) - 9) ** 2 + max(0, abs(y) - 9) ** 2) ** .5 < 10      # inside the 11 px rounding
+            return [px[cy + y][cx + x] for y in range(-20, 20) for x in range(-20, 20) if inside(x, y)]
+        plain = tile("")
+        for state in ("waiting", "error", "done", "working"):
+            self.assertTrue(tile(state) == plain, state)
+
     def test_a_tile_behind_another_is_a_plain_sheet(self):
         # A cut-off piece of the logo behind showed past the front tile. Codex and Neovim share a ground: only a mark can differ.
         def behind(name):

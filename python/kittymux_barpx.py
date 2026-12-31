@@ -54,6 +54,7 @@ MEDIUM, SEMIBOLD, REGULAR = dp.Pango.Weight.MEDIUM, dp.Pango.Weight.SEMIBOLD, dp
 RAIL_MAX = 130      # logical px: narrower than this the bar is the rail (marks only)
 RAIL_ROW = 36
 RAIL_TILE = 32      # the active square and the shader's hover square
+RAIL_MARK = 4       # the state mark's centre from that square's corner: clear of the logo tile
 NEEDS = ("waiting", "limited")
 SPOKEN = NEEDS + ("error",)      # states whose words show in the project order too
 
@@ -329,7 +330,11 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
 def _surface(pt, x, y, w, h, bg: int | None = None, alpha: float = 1.0) -> None:
     """The row you are on: one soft fill, no outline."""
     if bg is not None:
+        pt.cr.save()
+        if alpha < 1.0:
+            pt.cr.set_operator(cairo.OPERATOR_SOURCE)        # as the stack's gap ring: one alpha for the whole row on glass
         pt.fill_rrect(x, y, w, h, ACTIVE_R, surface_bg(bg, pt.dark), alpha)
+        pt.cr.restore()
     elif pt.dark:
         pt.fill_rrect(x, y, w, h, ACTIVE_R, 0xFFFFFF, 0.075)
     else:
@@ -337,7 +342,7 @@ def _surface(pt, x, y, w, h, bg: int | None = None, alpha: float = 1.0) -> None:
 
 
 # ── the picture ──────────────────────────────────────────────────────────────
-def _render_rail(pt, groups, pal, width, height, s, hits, start):
+def _render_rail(pt, groups, pal, width, height, s, hits, start, alpha=1.0):
     """Marks only, one column. Returns (start, shown, total)."""
     cx, cr = width / 2, pt.cr
     _sidebar_icon(pt, cx, HEADER_H / 2, pal.muted)                 # the whole header opens the sidebar again
@@ -369,13 +374,13 @@ def _render_rail(pt, groups, pal, width, height, s, hits, start):
                 break
             tx, ty = cx - RAIL_TILE / 2, y + (RAIL_ROW - RAIL_TILE) / 2
             if row.active:
-                _surface(pt, tx, ty, RAIL_TILE, RAIL_TILE, pal.bar)
+                _surface(pt, tx, ty, RAIL_TILE, RAIL_TILE, pal.bar, alpha)
             tab_i = _row_hit(cr, hits, row, pal, tab_i, int(round(y * s)), int(round((y + RAIL_ROW) * s)), 1)
             pt.tile(cx - TILE / 2, y + (RAIL_ROW - TILE) / 2, row.mark)
             if row.state == "working":
                 state_mark(pt, cx, ty + RAIL_TILE - 3.5, row, pal)            # its three dots go under the tile
             else:
-                state_mark(pt, tx + RAIL_TILE - 5.5, ty + 5.5, row, pal)
+                state_mark(pt, tx + RAIL_TILE - RAIL_MARK, ty + RAIL_MARK, row, pal)
             shown += 1
             y += RAIL_ROW
         skip = 0
@@ -413,7 +418,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     pt = dp.Painter(cr, scale, pal, resources)
     s, hits = scale, []
     if width < RAIL_MAX:
-        st, shown, total = _render_rail(pt, groups, pal, width, height, s, hits, start)
+        st, shown, total = _render_rail(pt, groups, pal, width, height, s, hits, start, alpha)
         return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
     _header(pt, groups, pal, width, hits, s, activity)
     right = width - PAD

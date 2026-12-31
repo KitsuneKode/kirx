@@ -1138,14 +1138,11 @@ def _px_project(facts) -> str:
     return "home" if facts.project in ("~", "") else facts.project
 
 
-_STACK_ORDER = {"waiting": 0, "limited": 1, "error": 2, "working": 3, "done": 4}
-
-
-def _pane_logo(window, states: dict) -> tuple[int, str]:
-    """(priority, logo key) for one non-active pane in a multi-pane tab: agents first by urgency, then tools, then shell."""
-    st, agent = states.get(str(window.id), ("", ""))
+def _pane_logo(window, states: dict) -> tuple[str, str]:
+    """(agent name or "", logo key) for one pane."""
+    agent = states.get(str(window.id), ("", ""))[1]
     if agent:
-        return _STACK_ORDER.get(st, 5), kittymux_logos.key_for_agent(agent)
+        return agent, kittymux_logos.key_for_agent(agent)
     try:
         cmds = _leader_cmdlines(window)
     except Exception:
@@ -1153,8 +1150,7 @@ def _pane_logo(window, states: dict) -> tuple[int, str]:
     if not cmds:
         argv = getattr(getattr(window, "child", None), "argv", None) or ()
         cmds = [list(argv)] if argv else []
-    logo = kittymux_logos.logo_for_cmdlines(cmds)
-    return (6 if logo else 7), logo
+    return "", kittymux_logos.logo_for_cmdlines(cmds)
 
 
 def _px_stack(tab_id: int, lead_mark: str) -> tuple:
@@ -1168,13 +1164,7 @@ def _px_stack(tab_id: int, lead_mark: str) -> tuple:
         active_w = _base_window(t.active_window) if t.active_window is not None else None
         active = active_w.id if active_w is not None else 0
         states = kittymux_closeguard.window_states(wins)
-        found = []
-        for idx, w in enumerate(wins):
-            if w.id == active:
-                continue
-            order, logo = _pane_logo(w, states)
-            found.append((order, idx, logo))
-        return tuple(logo for _o, _i, logo in sorted(found))
+        return kittymux_logos.stack([_pane_logo(w, states) for w in wins if w.id != active])
     except Exception:
         return ()
 
