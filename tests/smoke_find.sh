@@ -191,12 +191,12 @@ rc signal-child --match cmdline:find-input SIGKILL; sleep 0.4; closed
 K ctrl+shift+slash; seen "0 empty"; X type --delay 30 stats; K Tab; seen "1 of 5"
 rc load-config; sleep 0.5; closed
 echo "  ok   no match, Find toggle, smart case, reader death, reload"
-rc action --match id:2 toggle_marker itext 2 PASSED || fail "user marker"
+rc create-marker --match id:2 itext 2 PASSED || fail "user marker"
 [ "$(state 2)" = "0 6 0" ] || fail "control: no user marker"
 K ctrl+shift+slash; seen "0 empty"; X type --delay 30 stats; K Tab; seen "1 of 5"; sleep 0.3
 [ "$(state 2)" = "0 6 0" ] || fail "replaced user marker"
 K Escape; closed 6
-rc action --match id:2 remove_marker
+rc remove-marker --match id:2
 K ctrl+shift+slash; seen "0 empty"; X type --delay 20 completed; seen "200+"
 K ctrl+u; seen "0 empty"; K Escape; closed
 echo "  ok   existing marker, hit cap and clear"
