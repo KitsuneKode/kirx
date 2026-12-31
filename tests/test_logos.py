@@ -70,7 +70,7 @@ class LogoAssetsTest(unittest.TestCase):
 
     def test_the_tool_does_not_depend_on_process_order(self):
         import kittymux_logos as L
-        for names, logo in ((("git", "nvim"), "neovim"), (("pnpm", "node"), "pnpm"), (("vite", "node"), "vite"), (("htop", "git"), "git"), (("htop",), "")):
+        for names, logo in ((("git", "nvim"), "neovim"), (("pnpm", "node"), "pnpm"), (("vite", "node"), "vite"), (("vite", "gh"), "github"), (("htop", "git"), "git"), (("htop",), "")):
             cmds = [[n] for n in names]
             self.assertEqual((L.logo_for_cmdlines(cmds), L.logo_for_cmdlines(cmds[::-1])), (logo, logo))
 
