@@ -27,6 +27,7 @@ TILE_R = 5.5             # logical pt: rounded tile corner radius
 TILE_RIM = 0.5           # logical pt: inset inner rim stroke width
 TILE_RIM_DARK = 0.141    # #ffffff24 on dark themes
 TILE_RIM_LIGHT = 0.122   # #0000001f on light themes
+SHEET_RIM_LIGHT = 0.24   # a white sheet behind another tile has no mark to show where it ends
 STACK_STEP = 7.0         # logical pt: 20 - 13 overlap per extra tile in a stack
 STACK_RING = 1.5         # logical pt: gap ring around front tiles in the row's background
 STACK_MAX = 5            # most tiles drawn for a multi-pane tab
@@ -204,11 +205,12 @@ class Painter:
             cr.fill()
 
     # rounded brand tiles ---------------------------------------------------------------------------------------------
-    def _tile_surface(self, name: str, size: float = TILE_SIZE):
-        """Render a rounded brand tile once per (logo, device-px size, theme) and cache it in self.resources.tiles."""
+    def _tile_surface(self, name: str, size: float = TILE_SIZE, sheet: bool = False):
+        """Render a rounded brand tile once per (logo, device-px size, theme) and cache it in self.resources.tiles.
+        `sheet`: only its colour and edge, for a tile that another one covers."""
         spec = logos.spec_for(name)
         px = max(1, int(round(size * self.s)))
-        key = (spec.key, px, self.dark)
+        key = (spec.key, px, self.dark, sheet)
 
         def build():
             surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, px, px)
@@ -221,7 +223,9 @@ class Painter:
             cr.clip()
             cr.set_source_rgba(*rgb(ground, 1.0))
             cr.paint()
-            if spec.key == "shell" or not spec.svg:
+            if sheet:
+                pass
+            elif spec.key == "shell" or not spec.svg:
                 # Drawn shell prompt (matches brand3/icons/index.html viewBox 0 0 14 14)
                 w = spec.scale * px
                 ox = (px - w) / 2
@@ -274,7 +278,7 @@ class Painter:
             if self.dark:
                 cr.set_source_rgba(1.0, 1.0, 1.0, TILE_RIM_DARK)
             else:
-                cr.set_source_rgba(0.0, 0.0, 0.0, TILE_RIM_LIGHT)
+                cr.set_source_rgba(0.0, 0.0, 0.0, SHEET_RIM_LIGHT if sheet else TILE_RIM_LIGHT)
             cr.set_line_width(rim_w)
             cr.stroke()
             surf.flush()
@@ -282,15 +286,15 @@ class Painter:
 
         return self.resources.get(self.resources.tiles, key, build, TILE_CACHE_LIMIT)
 
-    def tile(self, x: float, y: float, name: str, size: float = TILE_SIZE) -> None:
+    def tile(self, x: float, y: float, name: str, size: float = TILE_SIZE, sheet: bool = False) -> None:
         """Stamp a cached rounded brand tile at logical (x, y)."""
-        surf = self._tile_surface(name, size)
+        surf = self._tile_surface(name, size, sheet)
         self.cr.set_source_surface(surf, round(x * self.s), round(y * self.s))
         self.cr.paint()
 
     def tile_stack(self, x: float, y: float, names, row_bg: int, *, size: float = TILE_SIZE, step: float = STACK_STEP,
                    ring: float = STACK_RING, limit: int = STACK_MAX, alpha: float = 1.0) -> tuple[float, int]:
-        """Draw stacked rounded tiles front-one-first with a gap ring in `row_bg`. Returns (logical width, count)."""
+        """Draw the front tile over plain sheets in the other tiles' colours, a `row_bg` gap between. Returns (logical width, count)."""
         items = tuple(names[:max(1, limit)]) if names else ("",)
         n = len(items)
         s = self.s
@@ -305,5 +309,5 @@ class Painter:
                 self.cr.set_source_rgba(*rgb(row_bg, alpha))
                 self.cr.fill()
                 self.cr.restore()
-            self.tile(tx, y, items[i], size)
+            self.tile(tx, y, items[i], size, sheet=i > 0)
         return size + (n - 1) * step, n
