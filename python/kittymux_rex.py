@@ -62,6 +62,7 @@ class Session:
     windows: int | None
     blocks: int | None
     state: str = ""
+    block_states: tuple[tuple[str, str], ...] = ()
 
     @property
     def counts(self) -> str:
@@ -183,13 +184,16 @@ class Model:
     def sessions(self) -> tuple[Session, ...]:
         counts: dict[str, int] = {}
         activity: dict[str, set] = {}
-        for (_, sid, _), records in self.blocks.items():
+        states = {}
+        for (_, sid, bid), records in self.blocks.items():
+            state = next((s for s in _STATES if s in records.values()), "")
+            states.setdefault(sid, []).append((bid, state))
             counts[sid] = counts.get(sid, 0) + 1
             activity.setdefault(sid, set()).update(records.values())
         return tuple(
             Session(sid, name, len(_objects(self.views[sid].get("windows"))) if sid in self.views else None,
                     counts.get(sid, 0) if sid in self.views else None,
-                    next((state for state in _STATES if state in activity.get(sid, ())), ""))
+                    next((state for state in _STATES if state in activity.get(sid, ())), ""), tuple(states.get(sid, ())))
             for sid, name in self.labels.items()
         )
 

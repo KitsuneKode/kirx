@@ -51,6 +51,8 @@
   kirx float       floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
   kirx quick       drop-down quick terminal (`kitten quick-access-terminal`): quick [toggle] | set KEY VALUE | show [--json] | reset
   kirx theme       theme picker card and live colour switcher: theme | theme list [--dark|--light|--json] | theme set NAME | theme reset
+  kirx projects    find a project, return to a conversation or start a saved tab
+  kirx find        Find text in this pane, tab or kitty (ctrl+shift+/)
   kirx goto        Go to Directory card (browse local or remote Rex folders, cd this pane): goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [PATH]]
   kirx join        move this tab's panes into another tab as splits: join [--to TAB_ID] [--side right|below|left|above|auto] [--pane]
   kirx answer      answer an agent's prompt from outside its pane, only while that prompt is on screen: answer KEY allow|deny|text WORDS… [--expect Q] [--prompt-id ID]
@@ -3151,6 +3153,20 @@ def act_cmd(argv: list[str]) -> int:
         print("kirx act: not an action the palette can run", file=sys.stderr)
         return 2
     op = a["op"]
+    if op == "project":
+        import kittymux_projectcard
+        sock = _own_kitty_socket()
+        data = _ls(sock, fresh=True) if sock else None
+        if not data:
+            return _no_socket("projects")
+        try:
+            if kittymux_projectcard.act(a, sock, data, int(os.environ.get("KITTY_WINDOW_ID", "0")),
+                                        kittymux_layout.state_dir(), _socket_pid(sock), os.path.realpath(__file__)):
+                return 0
+        except (OSError, ValueError, KeyError):
+            pass
+        print("kirx projects: check the folder and open Projects again", file=sys.stderr)
+        return 1
     if op in ("rex-session", "rex-create"):
         return _rex_act(a)
     if op == "rex-block":
@@ -4696,6 +4712,23 @@ def _dispatch(argv: list[str]) -> int:
         return quick_cmd(argv[1:])
     if cmd == "theme":
         return theme_cmd(argv[1:])
+    if cmd == "projects":
+        if len(argv) == 1:
+            return modal_cmd(["projects"])
+        print("usage: kirx projects")
+        return 0 if argv[1:] in (["--help"], ["-h"]) else 2
+    if cmd == "find":
+        if argv[1:]:
+            print("usage: kirx find", file=sys.stderr)
+            return 2
+        sock = _own_kitty_socket()
+        if not sock:
+            return _no_socket("find")
+        wid = _pane_to_cover(sock)
+        if not wid.isdigit():
+            return 1
+        kit = os.path.join(HOME_DIR, "python", "find-kit.py")
+        return _run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{wid}", kit], 4)[0]
     if cmd == "goto":
         return goto_cmd(argv[1:])
     if cmd == "activity":

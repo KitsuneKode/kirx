@@ -15,8 +15,8 @@ def marker(kind: str) -> str:
     return "".join(f"\x1b]1337;SetUserVar={name}={base64.b64encode(value.encode()).decode()}\x07" for name, value in ((MODAL_VAR, "1"), (MODAL_KIND_VAR, kind)))
 
 
-PAGES = ("palette", "activity", "inbox", "usage", "settings", "keys", "themes", "goto", "forwards", "running")      # what may be opened from outside
-KINDS = PAGES + ("request", "session", "tab")
+PAGES = ("palette", "activity", "inbox", "usage", "settings", "keys", "themes", "goto", "forwards", "running", "projects")      # what may be opened from outside
+KINDS = PAGES + ("request", "session", "tab", "project", "folders")
 _HINT = "palette-kit.py"
 
 

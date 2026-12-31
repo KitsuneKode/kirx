@@ -26,6 +26,10 @@ cat > "$STATE/agent-usage.json" <<C
  {"name": "devin", "rows": [{"label": "today", "text": "5 sess · 37.6M tok", "tok": 37600000, "sess": 5}]}]}
 C
 cp "$TREE/assets/kittymux-icons.ttf" "$T/data/fonts/"
+if [[ " $SCENES " == *" projects "* ]] && command -v fc-match >/dev/null; then
+  cjk=$(fc-match -f '%{file}' ':lang=ja')
+  [ -f "$cjk" ] && ln -s "$cjk" "$T/data/fonts/"
+fi
 INTER=$HOME/.local/share/fonts/Inter; [ -d "$INTER" ] && ln -s "$INTER" "$T/data/fonts/"
 for f in tab_bar.py window_title_bar.py $(cd "$TREE/python" && ls kittymux_*.py); do ln -s "$TREE/python/$f" "$CFG/$f"; done
 
@@ -114,6 +118,16 @@ P() { printf 'launch --location=%s %s/agent %s\n' "$1" "$T" "$2"; }
 session() {   # the one window a group of scenes needs
   printf 'os_window_class kl-look\n'
   case $1 in
+  projects)
+    A web "claude working 'Split subagents for stats' 'Fixing the median'"
+    P vsplit "codex idle 'Check the totals' ''"
+    P hsplit "bash idle 'Run checks' ''"
+    printf 'focus_matching_window id:1\n'
+    A web "nvim idle 'geometry.py' ''"
+    A api "codex blocked 'Check the build' 'Run the tests?' permission"
+    A site "claude error 'Upgrade the bundler' 'Build failed'"
+    A infra "bash idle 'Shell' ''"
+    printf 'focus_tab 1\n' ;;
   eight)
     A web   "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"
     A api   "codex blocked 'Write the migration tests' 'Run the migration against the staging copy?' permission"
@@ -220,11 +234,11 @@ COLS_NOW=""
 cols() { [ "$COLS_NOW" = "$1" ] && return; COLS_NOW=$1; python3 "$T/set.py" "$TREE" "$STATE" "$KPID" "$1"; K load-config; sleep 0.4; K load-config; sleep 0.8; }
 pane() { K ls | python3 -c 'import sys,json
 print([w["id"] for o in json.load(sys.stdin) for t in o["tabs"] if t["is_active"] for w in t["windows"] if w["is_active"]][0])'; }
-snap() { DISPLAY=$DISP import -window root "$OUT/$THEME-$1.png" && echo "  $THEME-$1.png"; }
+snap() { local target=root; [[ "$1" == *-narrow ]] && target=$(win); DISPLAY=$DISP import -window "$target" "$OUT/$THEME-$1.png" && echo "  $THEME-$1.png"; }
 page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, picture it, close it
   K kitten --match "id:$(pane)" "$TREE/python/modal-kit.py" "$2" >/dev/null 2>&1
   for _ in $(seq 40); do K ls | grep -q kittymux_modal && break; sleep 0.1; done; sleep "${LOOK_WAIT:-1.8}"; [ -n "${3:-}" ] && { X type --delay 40 "$3"; sleep 0.6; }
-  [ -n "${4:-}" ] && { X key "$4"; sleep 0.8; }
+  [ -n "${4:-}" ] && { local -a keys; read -ra keys <<< "$4"; X key "${keys[@]}"; sleep 0.8; }
   snap "$1"; X key Escape; for _ in $(seq 30); do K ls | grep -q kittymux_modal || break; sleep 0.1; done;
 }
 idle() {   # CPU over KMX_CPU seconds with nothing happening (kitty stops its cursor blinking after 15), memory, and the time one redraw of the sidebar takes
@@ -233,7 +247,61 @@ idle() {   # CPU over KMX_CPU seconds with nothing happening (kitty stops its cu
   { head -1 "$STATE/tab_bar-profile.log"; tail -1 "$STATE/tab_bar-profile.log"; } 2>/dev/null | uniq
   if [ -n "${KMX_HOOK:-}" ]; then "$KMX_HOOK" "$KPID" "$T"; fi      # a profiler of your own: gets kitty's pid and the rig's folder
 }
-group() { case $1 in one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
+other_panes() {
+  for sock in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do
+    if [ -S "$sock" ] && [ ! "$sock" -ef "${SOCK#unix:}" ]; then
+      kitty @ --to "unix:$sock" ls 2>/dev/null | python3 -c 'import json,sys
+print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' 2>/dev/null || true
+    fi
+  done
+}
+projects() {
+  local before
+  before=$(other_panes)
+  # Use the same fake agents as the palette. Never open a saved command from the picture fixture.
+  PYTHONPATH="$TREE/python" python3 - "$STATE" "$W" <<'PY' || fail "projects fixture"
+import sys, time
+from pathlib import Path
+import kittymux_projects as projects
+import kittymux_journal as journal
+state, base = sys.argv[1], Path(sys.argv[2])
+path = str(base / "web")
+plan = projects.shell(path)
+left = plan["panes"][0]
+left.update(argv=["claude"])
+plan["panes"].extend([dict(left, argv=["pnpm", "dev"], where="vsplit"),
+                      dict(left, argv=["nvim"], where="hsplit", anchor=1)])
+projects.update(state, path, start=plan)
+now = time.time()
+records = {}
+for i, (agent, title, days) in enumerate((("claude", "Name the sessions after the folders", 1),
+                                          ("codex", "Find why the bar flickers on resize", 4),
+                                          ("claude", "Write the release notes", 9))):
+    records[f"{agent}:example{i}"] = dict(cwd=path, agent=agent, argv=[agent], tab=title, last=int(now)-days*86400)
+assert journal.flush(state, records, now, wait=1)
+PY
+  page projects projects
+  page project projects web Return
+  page project-empty projects infra Return
+  PYTHONPATH="$TREE/python" python3 - "$STATE" "$W" <<'PY' || fail "many projects fixture"
+import sys
+from pathlib import Path
+import kittymux_projects as projects
+for name in ["青空の下で共有するプロジェクトの長い名前と設計ノート"] + [f"studio-{i:02d}" for i in range(1, 16)]:
+    path = Path(sys.argv[2], name)
+    path.mkdir(exist_ok=True)
+    projects.update(sys.argv[1], str(path), start=projects.shell(str(path)))
+PY
+  page projects-twenty projects
+  page project-long projects "" "Down Down Down Down Return"
+  X windowsize "$(win)" "$((480 * ${KMX_DPI:-96} / 96))" "$SH"; sleep 1
+  page projects-narrow projects
+  page project-narrow projects web Return
+  page project-long-narrow projects "" "Down Down Down Down Return"
+  X windowsize "$(win)" "$SW" "$SH"; sleep .5
+  [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
+}
+group() { case $1 in projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
 for s in $SCENES; do
   g=$(group "$s")
@@ -251,6 +319,7 @@ for s in $SCENES; do
       if [ -n "${KMX_CARDS_CHECK:-}" ]; then
         bash "$REPO/tests/cards-check" "$DISP" "$SOCK" "$OUT" "$s" "$REPO" "$(win)" "$STATE" "$KPID" "$CFG" || fail "$s check"
       fi ;;
+    projects) projects ;;
     eight|one|empty|two|four) cols 30; snap "$s" ;;
     eight-26) cols 26; snap "$s" ;;
     eight-38) cols 38; snap "$s" ;;

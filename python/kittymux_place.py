@@ -41,6 +41,14 @@ def facts(cwd: str, info, home: str | None = None) -> Facts:
     return Facts(*(clean(x) for x in _facts(cwd, info, home)))
 
 
+def project(cwd: str) -> tuple[str, Facts]:
+    """Identity is the physical folder. Keep the checkout name in the display facts."""
+    import kittymux_git as git
+    path = os.path.realpath(cwd) if cwd else ""
+    info = git.info(path)
+    return git.repository(info) if info else path, facts(path, info)
+
+
 def _facts(cwd: str, info, home: str | None = None) -> Facts:
     home = home or os.path.expanduser("~")
     if not cwd:

@@ -53,6 +53,7 @@ import kittymux_pages as PG  # noqa: E402
 import kittymux_palette as P  # noqa: E402
 import kittymux_rex as R  # noqa: E402
 import kittymux_switches as SW  # noqa: E402
+import kittymux_tabsnap as TS  # noqa: E402
 import kittymux_theme as T  # noqa: E402
 import kittymux_ui as U  # noqa: E402
 
@@ -63,6 +64,11 @@ ACTIVITY_REFRESH_S = 2.0          # the page follows the agents while it is open
 USAGE_FRESH_S = 60.0
 USAGE_WAIT_S = 45.0
 NOTE_S = 4.0
+SINGLE_PANE_SLACK = 72            # max padding difference (device px) between a single-pane host and central area
+PALETTE_FOOT_LEFT = "↑↓ Move"
+PALETTE_FOOT_RIGHT = "Enter Open  Esc Close"
+PROJECT_FOOT_RIGHT = "Enter Open  Backspace Back  Esc Close"
+COMPACT_PAGES = ("palette", "projects", "project", "folders")
 
 
 def _C(rgb: int) -> Color:
@@ -101,6 +107,79 @@ def _json(text: str, kind):
     except ValueError:
         return kind()
     return out if isinstance(out, kind) else kind()
+
+
+def _read_font_size(cfg_dir: str) -> float | None:
+    """Configured `font_size` in kitty.conf (and its includes), or None."""
+    conf = os.path.join(cfg_dir, "kitty.conf")
+    seen: set[str] = set()
+    found: float | None = None
+
+    def visit(path: str) -> None:
+        nonlocal found
+        real = os.path.realpath(os.path.expanduser(path))
+        if real in seen or not os.path.isfile(real):
+            return
+        seen.add(real)
+        try:
+            with open(real, encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return
+        for raw in lines:
+            parts = raw.strip().split(None, 1)
+            if len(parts) != 2:
+                continue
+            if parts[0] == "include":
+                target = os.path.expanduser(parts[1].strip())
+                if not os.path.isabs(target):
+                    target = os.path.join(os.path.dirname(real), target)
+                visit(target)
+            elif parts[0] == "font_size":
+                try:
+                    val = float(parts[1].split()[0])
+                    if val > 0:
+                        found = val
+                except (ValueError, IndexError):
+                    pass
+
+    try:
+        visit(conf)
+    except Exception:
+        return None
+    return found
+
+
+def _window_placement(pane_w: int) -> tuple[int, int, float | None]:
+    """(os_window_w, host_pane_x, display_scale) from tabs.json when the host pane fills the central area.
+    In a split tab, tabs.json does not carry per-pane offsets, so (0, 0, display_scale) falls back to centring in the host pane."""
+    doc = TS._load(TS.path_for(_STATE_DIR))
+    if not isinstance(doc, dict):
+        return 0, 0, None
+    pid = os.getppid()
+    wins = [w for w in doc.get("windows") or [] if isinstance(w, dict) and w.get("kitty_pid") == pid]
+    if not wins:
+        return 0, 0, None
+    ow = next((w for w in wins if w.get("focused")), wins[0])
+    geom = ow.get("geometry")
+    if not isinstance(geom, dict):
+        return 0, 0, None
+    vw = geom.get("vw")
+    scale = geom.get("scale")
+    display_scale = float(scale) if isinstance(scale, (int, float)) and scale > 0 else None
+    bar = geom.get("bar")
+    edge = geom.get("edge")
+    if not (isinstance(vw, int) and vw > 0 and isinstance(bar, list) and len(bar) == 4 and edge in ("left", "right")):
+        return 0, 0, display_scale
+    if edge == "left":
+        central_w = vw - int(bar[2])
+        if abs(central_w - pane_w) <= SINGLE_PANE_SLACK:
+            return vw, int(bar[2]) + max(0, (central_w - pane_w) // 2), display_scale
+    elif edge == "right":
+        central_w = int(bar[0])
+        if abs(central_w - pane_w) <= SINGLE_PANE_SLACK:
+            return vw, max(0, (central_w - pane_w) // 2), display_scale
+    return 0, 0, display_scale
 
 
 # ── what each page reads (off the UI thread) ──────────────────────────────────
@@ -251,6 +330,8 @@ class Palette(Handler):
         self.polarity, self.asking, self.note, self.busy = "all", "", "", False
         self.rex_feed, self.moved, self.result, self.alive = None, False, "", True
         self.px, self.res, self.clear = False, None, ()
+        self.key_map: dict = {}
+        self.font_pt: float | None = None
 
     # ── reading ───────────────────────────────────────────────────────────────
     def _bg(self, fn, apply) -> None:
@@ -274,6 +355,8 @@ class Palette(Handler):
         colors = _json(M.word_after(_RT.args, "--colors"), dict) or T.parse_kitty_colors(_rc("get-colors", "--configured"))
         self.pal = T.from_colors(colors)
         self.px = _pixels(self.screen_size)
+        self.key_map = P.action_keys(_CONFIG_DIR, fallback_tpl=str(_ROOT / "kittymux-keys.conf.tpl"))
+        self.font_pt = _read_font_size(_CONFIG_DIR)
         self.write(set_cursor_visible(False) + "\x1b[H" + _BEHIND)
         if not self.px:
             self.pal = dataclasses.replace(self.pal, bar=T.raised(self.pal))
@@ -288,6 +371,9 @@ class Palette(Handler):
             self._read("tabs", read_tabs)
             self._read("rows", read_rows)
             self.rex_feed = R.Feed(self._rex_moved)
+        elif page in ("projects", "project", "folders"):
+            import kittymux_projectcard as projects
+            projects.read(self, _rc, _origin(), _STATE_DIR)
         elif page == "activity":
             self._follow()
         elif page == "usage":
@@ -347,7 +433,11 @@ class Palette(Handler):
         page, got = self.page, self.data.get(self.page)
         if page == "palette":
             tabs, sessions, floats, attached = self.data.get("tabs") or ([], None, [], False)
-            return P.build(tabs, self.data.get("rows") or [], sessions, self.rex_feed.hosts() if self.rex_feed else (), floats=floats, attached=attached)
+            return P.build(tabs, self.data.get("rows") or [], sessions, self.rex_feed.hosts() if self.rex_feed else (),
+                           floats=floats, key_map=self.key_map, attached=attached)
+        if page in ("projects", "project", "folders"):
+            import kittymux_projectcard as projects
+            return projects.items(self)
         if page == "request":
             return PG.request(self.arg, *self._request_room())
         if page == "settings":
@@ -409,16 +499,24 @@ class Palette(Handler):
         self.flush()
 
     def _title(self, page) -> str:
-        """A request is headed by the tab it came from."""
+        if self.page == "project":
+            return self.data["projects"][self.arg].facts.project
         return str((self.arg or {}).get("tab") or page.title) if self.page == "request" else page.title
 
     def _draw_px(self, page, keys, note) -> None:
         import kittymux_cardpx as CP
         size = self.screen_size
         cw, ch = size.cell_width, size.cell_height
+        pane_w, pane_h = size.cols * cw, size.rows * ch
+        win_w, pane_x, display_scale = _window_placement(pane_w)
         self.res = self.res or CP.dp.Resources()
-        card = CP.render(self.items, self.cur.query, self.cur.index, self.scroll, self.pal, size.cols * cw, size.rows * ch, CP.scale_for(ch), title=self._title(page),
-                         placeholder=page.hint, keys=keys, note=note, resources=self.res)
+        is_palette = self.page in COMPACT_PAGES
+        project = self.data["projects"][self.arg] if self.page == "project" else None
+        scale = CP.scale_for(ch, font_pt=self.font_pt, display_scale=display_scale)
+        card = CP.render(self.items, self.cur.query, self.cur.index, self.scroll, self.pal, pane_w, pane_h, scale,
+                         title=self._title(page), placeholder=page.hint, keys=keys, note=note, resources=self.res,
+                         subtitle=project.subtitle if project else "", back=bool(project),
+                         palette=is_palette, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
         self.scroll, self.hits, self.clear, self.rect = card.scroll, card.hits, card.clear, (card.x, card.y, card.width, card.height)
         self._image(card.png, card.x // cw, card.y // ch, card.x % cw, card.y % ch)
 
@@ -435,6 +533,9 @@ class Palette(Handler):
         ink = lambda c, low=4.5: kit.ink(c, p.bar, low)                                 # noqa: E731
         query, lead = self.cur.query, [U.S("  ", None, p.bar)] + ([U.S(page.title + "  ", ink(p.text), p.bar, bold=True)] if page.title else [])
         field = [U.S(query + "▏", ink(p.text), p.bar)] if query else [U.S("▏", ink(p.text), p.bar), U.S(page.hint, ink(p.faint, 3.0), p.bar)]
+        if self.page == "project" and not query:
+            lead.append(U.S(self._title(page) + "  ", ink(p.text), p.bar, bold=True))
+            field = [U.S(self.data["projects"][self.arg].subtitle, ink(p.muted), p.bar)]
         at(y0, kit.fit_line(lead + field, width, p.bar))
         at(y0 + 1, kit.blank(width, p.bar))
         v = P.view(self.items, query, self.cur.index, self.scroll, width, room, kit, gap=True)
@@ -443,7 +544,14 @@ class Palette(Handler):
             at(y0 + 2 + n, line)
         help_ = self.shown[self.cur.index].get("help") or "" if self.cur.index < len(self.shown) else ""
         at(y0 + 2 + room, kit.blank(width, p.bar))
-        at(y0 + 3 + room, kit.spread([U.S("  " + help_, ink(p.muted), p.bar)], [U.S(keys + "  ", ink(p.faint, 3.0), p.bar)], width, p.bar))
+        if self.page in ("projects", "project") and not keys:
+            foot_left = PALETTE_FOOT_LEFT
+            foot_right = PROJECT_FOOT_RIGHT if self.page == "project" else PALETTE_FOOT_RIGHT
+        elif self.page == "palette" and not keys and not help_:
+            foot_left, foot_right = PALETTE_FOOT_LEFT, PALETTE_FOOT_RIGHT
+        else:
+            foot_left, foot_right = help_, keys
+        at(y0 + 3 + room, kit.spread([U.S("  " + foot_left, ink(p.muted), p.bar)], [U.S(foot_right + "  ", ink(p.faint, 3.0), p.bar)], width, p.bar))
         self.scroll, self.rect = v.scroll, (x0, y0, width, height)
         self.hits, self.clear = [(2 + y, 3 + y, i) for y, i in v.hits], ()
 
@@ -484,6 +592,10 @@ class Palette(Handler):
             self._answer(action["how"])
         elif P.page_of(action):
             self._push(P.page_of(action))
+        elif action.get("op") == "show-project":
+            self._push("project", action["path"])
+        elif action.get("op") == "browse-project":
+            self._push("folders", os.environ.get("KITTYMUX_PROJECTS") or os.path.expanduser("~"))
         elif action.get("op") == "rex-session":
             self._push("session", (action["host"], action["id"]))
         else:
@@ -535,6 +647,9 @@ class Palette(Handler):
             self._rebuild()
 
     def _go_folder(self, path: str) -> None:
+        if self.page == "folders":
+            self._open("folders", path)
+            return
         self.data["goto"] = G.list_local(path), self.data["goto"][1]
         self.cur.clear()
         self.scroll, self.moved = 0, False
@@ -573,6 +688,8 @@ class Palette(Handler):
             self._go_folder(row["browse_path"])
         elif k == "RIGHT" and row.get("sub"):
             self._choose()
+        elif self.page == "folders" and k == "LEFT":
+            self._go_folder(G.join_child(self.arg, ".."))
         elif self.page == "goto" and self.data.get("goto") and (k == "LEFT" or k == "BACKSPACE" and not self.cur.query and not self.back):
             self._go_folder(G.join_child(self.data["goto"][0].path, ".."))
         elif k == "DELETE" and self.page == "activity":
@@ -692,6 +809,18 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
     if action.get("op") == "tab":                            # a right-click's action: done here, in kitty, on that very tab
         import kittymux_tabactions
         kittymux_tabactions.run(boss, str(action.get("do")), int(action.get("tab") or 0), target_window_id=origin)
+        return
+    if action.get("op") == "kitty":
+        valid = P.validate_action(action)
+        if valid is None:
+            return
+        w = boss.window_id_map.get(origin) or boss.active_window
+        if w is None:
+            return
+        if valid["id"] == "splitright":
+            boss.combine("launch --location=vsplit --cwd=current", window_for_dispatch=w)
+        elif valid["id"] == "newagent":
+            boss.combine(f"launch --type=overlay --title kittymux-agent-new --cwd=current {_ROOT / 'bin' / 'mux-agent-new'}", window_for_dispatch=w)
         return
     cwd = None
     try:                                                     # the action runs where you were: New session opens in that pane's folder

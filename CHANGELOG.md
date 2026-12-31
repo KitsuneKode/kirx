@@ -4,10 +4,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Command palette parity.** The palette card is now 330 logical px wide with 28 px rows, 16 px corners scaled by `ui_scale`, a subtle border on both themes, plain line action icons (`+ New agent...`, `Split right`, `Float this pane`, `Activity`, `Settings`) with shortcuts read live from `kittymux-keys.conf` (and blank when unbound), right-aligned muted project labels on `Needs you` and `Tabs` rows, a hairline footer (`↑↓ Move` / `Enter Open` / `Esc Close`), and window-centred placement in single-pane tabs (clamped to the largest pane in splits, since stock kitty overlays cannot leave their host pane). Other card pages (Activity, Usage, Settings, Keys, Themes, Go to folder) keep their 520 px width, and the text twin keeps the same groups, right-aligned projects, real keys, and footer.
 - **Coloured app logos and the new kirX mark.** The drawn sidebar, the palette and the activity card show each agent's or program's real logo on its own colour. In a tab with several panes the focused pane's logo is in front, and the others are plain sheets in their app's colour. A logo never changes or moves with an agent's state. Notifications and the mascot pictures use the new kirX mark. Pane headers, the text sidebar and the icon font look as before.
 
 ### Pane cards (experimental)
 - Added experimental pane cards for the full left pixel sidebar on kitty 0.51.1. Build with `./install.sh --cards`, enable with `kirx settings on cards` and reload. Off by default. Click a header to focus, double-click to zoom or drag to move the pane. The focused header has buttons to split right, split down, float, zoom and close. Closing a busy agent still asks first. Headers use agent task titles where available and number repeated names. Pane outlines follow the live theme.
+
+### Projects
+
+- Projects uses the compact palette, with stacked app logos and local dates. **Start opens** shows where each pane goes. The save action disappears when the tab matches its saved layout.
+
+- Choose **Projects** in the palette or run `kirx projects` to open a folder, find its tabs or resume a conversation. Save the current tab for **Start**. When every pane runs on local Rex, **Put away** keeps the work running and **Start** brings the tabs back.
+
+### Find in terminals
+
+- Press **`ctrl+shift+/`** to search the pane and its scrollback. Tab includes the other panes, then shows matching lines across tabs. Click a scope to switch. In All, click a result or press Enter to jump. Esc or a click outside restores the view.
 
 ### Rex sessions
 

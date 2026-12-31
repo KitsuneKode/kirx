@@ -240,10 +240,13 @@ class DrawTests(unittest.TestCase):
     def test_an_overlay_keeps_the_header_of_the_pane_under_it(self):
         fk = self.fake_kitty()
         pane = fk.window
-        pane.title, pane.overlay_parent = "nvim", None
+        pane.id, pane.title, pane.overlay_parent = 7, "nvim", None
         overlay = types.SimpleNamespace(child=pane.child, screen=pane.screen, progress=pane.progress, overlay_parent=pane, title="kittymux-settings")
         fk.boss.window_id_map[8] = overlay
-        body = plain(self.run_draw(fk, self.data(window_id=8, title="kittymux-settings")))
+        rt = types.SimpleNamespace(panes=(None, {"7": {"agent": "claude", "cmd": "claude"}}))
+        with mock.patch.dict(sys.modules, {"_kittymux_scan_rt": rt}):
+            body = plain(self.run_draw(fk, self.data(window_id=8, title="kittymux-settings")))
+            self.assertEqual(body, plain(self.run_draw(fk, self.data())))
         self.assertIn("nvim", body)
         self.assertNotIn("kittymux-settings", body)
 

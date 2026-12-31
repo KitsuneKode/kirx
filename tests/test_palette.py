@@ -82,9 +82,55 @@ class BuildTests(unittest.TestCase):
 
     def test_every_fixed_action_is_listed_and_points_at_a_known_id(self):
         acts = [it for it in P.actions()]
-        self.assertEqual({a["action"]["id"] for a in acts}, set(P.ACTIONS) - {"newsession"})      # New session sits with the sessions
+        self.assertEqual({a["action"]["id"] for a in acts}, (set(P.ACTIONS) | set(P.KITTY_ACTIONS)) - {"newsession"})      # New session sits with the sessions
         for it in acts:
             self.assertEqual(it["group"], "Actions")
+            self.assertTrue(it.get("icon"), it["title"])
+
+    def test_action_keys_read_from_real_keymap_and_unbound_is_empty(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            conf = os.path.join(d, "kittymux-keys.conf")
+            with open(conf, "w", encoding="utf-8") as f:
+                f.write(
+                    "map ctrl+alt+shift+g launch --type=overlay --title kittymux-agent-new --cwd=current /x/bin/mux-agent-new\n"
+                    "map ctrl+shift+enter launch --location=vsplit --cwd=current\n"
+                    "map ctrl+alt+x kitten /x/python/modal-kit.py activity\n"
+                )
+            keys = P.action_keys(d)
+            self.assertEqual(keys.get("newagent"), "ctrl+alt+shift+g")
+            self.assertEqual(keys.get("splitright"), "ctrl+shift+enter")
+            self.assertEqual(keys.get("activity"), "ctrl+alt+x")       # follows the live conf, not a hardcoded string
+            self.assertEqual(keys.get("float", ""), "")                # removed from conf -> shows nothing
+            self.assertEqual(keys.get("settings", ""), "")             # unbound -> shows nothing
+            acts = {a["action"]["id"]: a for a in P.actions(key_map=keys)}
+            self.assertEqual(acts["activity"]["right"], "ctrl+alt+x")
+            self.assertEqual(acts["float"]["right"], "")
+            self.assertEqual(acts["settings"]["right"], "")
+
+    def test_chord_label_formats_linux_shortcuts(self):
+        self.assertEqual(P.chord_label("ctrl+alt+shift+g"), "Ctrl Alt Shift G")
+        self.assertEqual(P.chord_label("ctrl+shift+enter"), "Ctrl Shift Enter")
+        self.assertEqual(P.chord_label("ctrl+alt+shift+equal"), "Ctrl Alt Shift =")
+        self.assertEqual(P.chord_label("ctrl+alt+g"), "Ctrl Alt G")
+        self.assertEqual(P.chord_label("ctrl+alt+slash"), "Ctrl Alt /")
+        self.assertEqual(P.chord_label("ctrl+alt+shift+backspace"), "Ctrl Alt Shift Bksp")
+        self.assertEqual(P.chord_label(""), "")
+
+    def test_waiting_tabs_promote_to_needs_you_with_project_and_no_duplicates(self):
+        tabs = [
+            {"id": 1, "title": "Write the migration tests", "cwd": "/code/api", "panes": 1, "state": "waiting", "agent": "codex", "marks": ["codex"], "current": False},
+            {"id": 2, "title": "geometry.py", "cwd": "/code/kirx", "panes": 1, "state": "", "agent": "", "marks": ["neovim"], "current": True},
+        ]
+        shown = P.filter_items(P.build(tabs, [], key_map={}), "")
+        groups = [it["group"] for it in shown]
+        self.assertEqual(groups[0], "Needs you")
+        self.assertEqual(shown[0]["title"], "Write the migration tests")
+        self.assertEqual(shown[0]["project"], "api")
+        self.assertEqual([it["title"] for it in shown if it["group"] == "Tabs"], ["geometry.py"])
+        self.assertEqual([it["project"] for it in shown if it["group"] == "Tabs"], ["kirx"])
+        self.assertEqual([it["title"] for it in shown if it["group"] == "Actions"],
+                         ["New agent...", "Split right", "Float this pane", "Activity", "Settings"])
 
     def test_junk_input_never_raises(self):
         for tabs in (None, 5, [None, 1, "x", {}, {"id": True}, {"id": "7"}, {"id": 5, "title": None, "cwd": None, "panes": "x", "state": 3}]):
@@ -145,7 +191,7 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(P.filter_items(self.items, ""), shown)
         self.assertEqual(P.filter_items(self.items, "   "), shown)
 
-    def test_only_the_first_few_new_agents_show_by_default_and_a_query_finds_the_rest(self):
+    def test_new_agent_and_reopen_wait_for_a_query_so_default_stays_needs_you_tabs_actions(self):
         names = ["claude", "codex", "devin", "cursor-agent", "opencode", "agy", "grok"]
         rows = []
         for n in names:
@@ -153,11 +199,10 @@ class MatchTests(unittest.TestCase):
                 rows.append({"kind": "new", "agent": n, "tone": "", "text": f"+  new {n}   {where}", "action": {"op": "spawn", "agent": n, "where": where}})
         items = P.build([], rows)
         default = [it["agent"] for it in P.filter_items(items, "") if it["action"].get("op") == "spawn"]
-        self.assertEqual(default, names[:P.NEW_VISIBLE])
-        self.assertTrue(all(it["action"]["where"] == "tab" for it in P.filter_items(items, "") if it["action"].get("op") == "spawn"))
+        self.assertEqual(default, [])
         found = [it["action"] for it in P.filter_items(items, "grok")]
         self.assertEqual({a["where"] for a in found}, {"tab", "vsplit"})
-        self.assertEqual(len(P.filter_items(items, "split")), len(names))
+        self.assertEqual(len(P.filter_items(items, "split")), len(names) + 1)
 
     def test_every_word_must_match_somewhere(self):
         self.assertEqual(self.titles("api"), [t for t in self.titles("api")])
@@ -227,11 +272,14 @@ class ValidateTests(unittest.TestCase):
                 self.assertEqual(str(it["action"].get(k)) if k == "w" else it["action"].get(k), v)
 
     def test_anything_else_is_refused(self):
-        bad = [None, 5, "x", [], {}, {"op": "rm"}, {"op": "focus-tab"}, {"op": "focus-tab", "tab": -1}, {"op": "focus-tab", "tab": True},
+        bad = [{"op": "project", "path": "/", "do": "run"}, {"op": "project", "path": "relative", "do": "open"},
+               {"op": "project", "path": "/", "do": "save", "argv": ["sh"]}, {"op": "project", "path": "/", "do": "away"},
+               None, 5, "x", [], {}, {"op": "rm"}, {"op": "focus-tab"}, {"op": "focus-tab", "tab": -1}, {"op": "focus-tab", "tab": True},
                {"op": "focus-tab", "tab": "7"}, {"op": "focus-tab", "tab": 2 ** 41}, {"op": "jump", "pid": 1, "w": "x"}, {"op": "jump", "w": 5},
                {"op": "reopen", "key": "../../etc"}, {"op": "reopen", "key": "a b"}, {"op": "reopen", "key": "claude:a..b"}, {"op": "reopen", "key": "/etc/passwd"}, {"op": "reopen", "key": "nocolon"}, {"op": "reopen", "key": 5}, {"op": "reopen", "key": "x" * 500},
                {"op": "spawn", "agent": "Claude;rm", "where": "tab"}, {"op": "spawn", "agent": "claude", "where": "elsewhere"},
-               {"op": "spawn", "agent": "--help", "where": "tab"}, {"op": "run", "id": "rm -rf"}, {"op": "run"}, {"op": "run", "id": ["join"]}]
+               {"op": "spawn", "agent": "--help", "where": "tab"}, {"op": "run", "id": "rm -rf"}, {"op": "run"}, {"op": "run", "id": ["join"]},
+               {"op": "kitty", "id": "evil"}, {"op": "kitty"}]
         for obj in bad:
             self.assertIsNone(P.validate_action(obj), obj)
 
@@ -249,7 +297,7 @@ class ValidateTests(unittest.TestCase):
         self.assertNotIn("ack", P.validate_action({"op": "jump", "pid": 1, "w": 2, "ack": "no spaces; allowed"}))
 
     def test_every_fixed_action_has_a_kittymux_argv_that_is_a_known_verb(self):
-        verbs = {"join", "notify", "sessions", "settings", "headers", "modal", "focus", "float", "quick", "rex"}
+        verbs = {"find", "join", "notify", "sessions", "settings", "headers", "modal", "focus", "float", "quick", "rex"}
         self.assertEqual(P.ACTIONS["newsession"][2], ["sessions", "start"])
         # the look switches (Rex keeps every setting in its palette) may only flip a switch, never turn on one with a risk
         self.assertEqual(P.ACTIONS["trail"][2], ["settings", "toggle", "trail"])
@@ -278,9 +326,11 @@ class ViewTests(unittest.TestCase):
     def test_the_grouped_list_has_headers_and_a_search_does_not(self):
         k = kit()
         grouped = "\n".join(_plain(x) for x in P.view(self.items(), "", 0, 0, 60, 30, k).lines)
-        for g in ("Needs you", "Tabs", "Reopen", "New agent", "Actions"):
-            self.assertIn(g, grouped)
-        self.assertNotIn("Inbox", grouped)                 # what finished is on the activity page, and one word away
+        lines = [ln.strip() for ln in grouped.splitlines()]
+        for g in ("Needs you", "Tabs", "Actions"):
+            self.assertIn(g, lines)
+        for hidden in ("Inbox", "Reopen", "New agent"):
+            self.assertNotIn(hidden, lines)
         flat = "\n".join(_plain(x) for x in P.view(self.items(), "api", 0, 0, 60, 30, k).lines)
         self.assertNotIn("Needs you", flat.split("api")[0])
 
@@ -292,13 +342,13 @@ class ViewTests(unittest.TestCase):
         filled = [n for n, line in enumerate(v.lines) if line and all(sp.bg not in (k.p.bar, None) for sp in line)]
         self.assertEqual(filled, [y])                                      # one row on a lighter surface, no second mark
 
-    def test_typed_letters_are_lit_and_shortcuts_are_glyphs(self):
+    def test_typed_letters_are_lit_and_shortcuts_are_formatted(self):
         k = kit()
-        items = self.items()
+        items = P.build(TABS, ROWS, key_map={"join": "ctrl+alt+shift+j"})
         v = P.view(items, "join", 0, 0, 60, 10, k)
         row = v.lines[v.hits[0][0]]
         self.assertTrue(any(sp.text.lower() == "join" and sp.bold for sp in row))
-        self.assertIn("⌃⌥⇧J", _plain(row))
+        self.assertIn("Ctrl Alt Shift J", _plain(row))
 
     def test_scrolling_keeps_the_pick_visible_with_its_group_header(self):
         k = kit()
@@ -316,7 +366,8 @@ class ViewTests(unittest.TestCase):
 
     def test_an_empty_world_is_just_the_fixed_actions(self):
         v = P.view(P.build([], []), "", 0, 0, 60, 10, kit())
-        self.assertEqual([i["title"] for i in P.filter_items(P.build([], []), "")][:1], ["Activity"])
+        self.assertEqual([i["title"] for i in P.filter_items(P.build([], []), "")],
+                         ["New agent...", "Split right", "Float this pane", "Activity", "Settings"])
         self.assertEqual(v.count, P.ALWAYS)
 
     def test_junk_arguments_never_raise(self):
@@ -440,6 +491,15 @@ class RexPaletteTests(unittest.TestCase):
             {"op": "rex-create", "name": "--help"},
         ]:
             self.assertIsNone(P.validate_action(action))
+
+
+class TabLogosTests(unittest.TestCase):
+    def test_sheets_come_in_the_sidebars_order(self):
+        import kittymux_palette as P
+        wins = [{"id": i, "title": c, "cmdline": [c], "is_active": c == "git", "foreground_processes": [{"cmdline": [c]}]}
+                for i, c in enumerate(("zsh", "git", "nvim", "claude"), 1)]
+        tab, = P.tabs_from_ls([{"id": 1, "tabs": [{"id": 5, "title": "t", "active_window_history": [2], "windows": wins}]}], {}, 2, 0.0)
+        self.assertEqual(tuple(tab["marks"]), ("git", "claude", "neovim", ""))
 
 
 if __name__ == "__main__":
