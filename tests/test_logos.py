@@ -68,6 +68,16 @@ class LogoAssetsTest(unittest.TestCase):
             self.assertEqual(sp.ground, L.SHELL_GROUND)
             self.assertEqual(sp.svg, "")
 
+    def test_the_tool_does_not_depend_on_process_order(self):
+        import kittymux_logos as L
+        for names, logo in ((("git", "nvim"), "neovim"), (("pnpm", "node"), "pnpm"), (("vite", "node"), "vite"), (("htop", "git"), "git"), (("htop",), "")):
+            cmds = [[n] for n in names]
+            self.assertEqual((L.logo_for_cmdlines(cmds), L.logo_for_cmdlines(cmds[::-1])), (logo, logo))
+
+    def test_the_stack_keeps_pane_order(self):
+        import kittymux_logos as L
+        self.assertEqual(L.stack([("", ""), ("claude", "claude"), ("", "neovim"), ("codex", "codex")]), ("claude", "codex", "neovim", ""))
+
     def test_full_bleed_marks_flagged(self):
         import kittymux_logos as L
 
