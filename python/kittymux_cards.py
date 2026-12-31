@@ -542,8 +542,10 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
             tile((l + inset + 7) // 8, (t + h + 7) // 8, (r - inset) // 8, (b - inset) // 8, 9 if active else 10)
         drag, buttons = targets(rect, scale, active, pt.text_w(name, 13))
         hits[wid] = (rect, drag, buttons)
-        if buttons:
-            fields[5] = i + 1
+        if active:
+            # Keep the pane index even if this header is too narrow for
+            # buttons. The shader uses it while a reader owns keyboard focus.
+            fields[5] = i + 1 if buttons else 16 + i + 1
         fields.extend(rect)
         y = (start + (i + 0.5) * h) / scale
         room = min((width - 4) / scale, (drag[2] - drag[0]) / scale - 6)

@@ -238,6 +238,24 @@ x("key", "Escape")
 time.sleep(.5)
 assert active() == origin and len(panes()) == len(grid)
 
+# A lower pane's native title padding can put a second focus line in
+# the pane above. Opening the reader must change only its own rectangle.
+if len(grid) == 4:
+    last = grid[-1][0]
+    kitty("focus-window", "--match", f"id:{last}")
+    time.sleep(.45)
+    baseline = snap("last-pane")
+    x("key", "ctrl+alt+v")
+    time.sleep(1.4)
+    bounds = ImageChops.difference(baseline, snap("last-pane-palette")).getbbox()
+    assert bounds and abs(bounds[0] + bounds[2] - W) <= 1, bounds
+    assert abs(bounds[1] + bounds[3] - .9 * H) <= 2, bounds
+    x("key", "Escape")
+    time.sleep(.4)
+    assert active() == last and baseline.tobytes() == snap("last-pane-back").tobytes()
+    kitty("focus-window", "--match", f"id:{origin}")
+    time.sleep(.35)
+
 # The three icon buttons are shader-only, no CPU hover or polling.
 bar_right = json.loads((out / f"{prefix}.json").read_text())[0]["cards"]["1"][0][0] - round(8 * scale)
 buttons = (round(23 * ui_scale), bar_right - round(55 * ui_scale), bar_right - round(23 * ui_scale))

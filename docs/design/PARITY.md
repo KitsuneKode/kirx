@@ -14,7 +14,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 
 | Element | Target | Today |
 | --- | --- | --- |
-| Pane surface | A card for every pane, with a gap between cards | The active pane keeps its outline when a menu or card opens. With `cards` on (experimental, kitty 0.51.1): built |
+| Pane surface | A card for every pane, with a gap between cards | The active pane keeps its outline when a menu or card opens, including on narrow panes with no header buttons. With `cards` on (experimental, kitty 0.51.1): built |
 | Rex pane content | Show the saved terminal, then live output, with no idle redraw | Native Linux client when built, Python fallback. Both keep the same pane and detach keys. |
 | Pane header | 36 px, drawn in the UI font: icon, program, then the folder, dimmed and fading out | One terminal row in the terminal's font. With `cards` on (experimental, kitty 0.51.1): built |
 | Header buttons | Split right, split down, float, zoom, close, on the focused pane, with hover | None. With `cards` on (experimental, kitty 0.51.1): built |

@@ -64,7 +64,9 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     if (any(p < lo) || any(p >= hi)) return gap;
     float2 a = d.active_window_geometry.xy + d.active_window_geometry.zw * 0.5;
     float2 center = float2(a.x, 1.0 - a.y) * size;
-    bool active = modal ? field(t, size, 5) == float(i + 1) : all(center > lo) && all(center < hi);
+    // The low nibble identifies the origin even on a buttonless header.
+    int focused = int(field(t, size, 5));
+    bool active = modal ? (focused & 15) == i + 1 : all(center > lo) && all(center < hi);
     float4 ink = color;
     float3 bg = d.background.rgb;
     float2 q = p - lo;
@@ -72,7 +74,7 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     if (q.y < h) {
         ink = float4(bg, field(t, size, 6) / 4095.0);
         if (q.x < width - 2) ink.rgb = t.backbuffer.tex.Load(int3(int(q.x), int(size.y - start - h * i - q.y), 0)).rgb;
-        if (active && field(t, size, 5) == float(i + 1) && right < 140 * sc) {
+        if (active && focused == i + 1 && right < 140 * sc) {
             ink.rgb = t.backbuffer.tex.Load(int3(int(140 * sc - right), int(size.y - start - h * n - q.y), 0)).rgb;
             // Kitty supplies both the current pointer and the left press origin.
             // No hover callbacks, animation, atlas updates or extra frames.
