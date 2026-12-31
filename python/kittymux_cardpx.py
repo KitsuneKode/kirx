@@ -291,6 +291,9 @@ def _palette_item(pt, it, y, width, p, base, query, picked) -> None:
         if right - left - mw - PALETTE_RIGHT_GAP >= PALETTE_MIN_TITLE:
             B._faded(pt, right - mw, cy, meta, B.T_META, p.muted, mw, family=B.UI, tnum=True)
             right -= mw + PALETTE_RIGHT_GAP
+    if it.get("state") == "error":
+        B.cross(pt, right - STATE_OX, cy, p.alert)          # beside the project: a failed tab reads without its colour
+        right -= STATE_ADV
     room = max(MIN_TITLE_ROOM, right - left)
     tw = pt.text_w(it["title"], B.T_TITLE, family=B.UI)
     if query and tw <= room:

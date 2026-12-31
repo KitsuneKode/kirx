@@ -49,6 +49,7 @@ import kittymux_files  # noqa: E402
 import kittymux_float  # noqa: E402
 import kittymux_goto as G  # noqa: E402
 import kittymux_inbox  # noqa: E402
+import kittymux_keymap  # noqa: E402
 import kittymux_pages as PG  # noqa: E402
 import kittymux_palette as P  # noqa: E402
 import kittymux_rex as R  # noqa: E402
@@ -108,44 +109,12 @@ def _json(text: str, kind):
 
 
 def _read_font_size(cfg_dir: str) -> float | None:
-    """Configured `font_size` in kitty.conf (and its includes), or None."""
-    conf = os.path.join(cfg_dir, "kitty.conf")
-    seen: set[str] = set()
-    found: float | None = None
-
-    def visit(path: str) -> None:
-        nonlocal found
-        real = os.path.realpath(os.path.expanduser(path))
-        if real in seen or not os.path.isfile(real):
-            return
-        seen.add(real)
-        try:
-            with open(real, encoding="utf-8", errors="replace") as f:
-                lines = f.read().splitlines()
-        except OSError:
-            return
-        for raw in lines:
-            parts = raw.strip().split(None, 1)
-            if len(parts) != 2:
-                continue
-            if parts[0] == "include":
-                target = os.path.expanduser(parts[1].strip())
-                if not os.path.isabs(target):
-                    target = os.path.join(os.path.dirname(real), target)
-                visit(target)
-            elif parts[0] == "font_size":
-                try:
-                    val = float(parts[1].split()[0])
-                    if val > 0:
-                        found = val
-                except (ValueError, IndexError):
-                    pass
-
+    """The `font_size` kitty was configured with, or None."""
     try:
-        visit(conf)
-    except Exception:
+        value = float(kittymux_keymap.setting(cfg_dir, "font_size").split()[0])
+    except (ValueError, IndexError):
         return None
-    return found
+    return value if value > 0 else None
 
 
 def _window_placement(pane_w: int) -> tuple[int, int, float | None]:
@@ -187,7 +156,7 @@ def read_tabs() -> tuple:
     import kittymux_rexclient as RC
     ctx = RC.current_pane_rex_context(data, _origin())
     attached = bool(ctx["session_id"] and ctx["block_id"])
-    return P.tabs_from_ls(data, panes, _origin(), time.monotonic(), _STALE_AFTER), P.sessions_from_ls(data, _origin()), kittymux_float.floats_from_ls(data), attached
+    return P.tabs_from_ls(data, panes, _origin(), time.monotonic(), _STALE_AFTER, os.getppid()), P.sessions_from_ls(data, _origin()), kittymux_float.floats_from_ls(data), attached
 
 
 def read_rows() -> list:
@@ -330,6 +299,8 @@ class Palette(Handler):
         self.px, self.res, self.clear = False, None, ()
         self.key_map: dict = {}
         self.font_pt: float | None = None
+        self.place: tuple = (0, 0, None)     # _window_placement, read once per drawing: everything in one card uses the same scale
+        self.room: tuple = ()                # what the request on screen was wrapped and checked for
 
     # ── reading ───────────────────────────────────────────────────────────────
     def _bg(self, fn, apply) -> None:
@@ -431,7 +402,8 @@ class Palette(Handler):
             return P.build(tabs, self.data.get("rows") or [], sessions, self.rex_feed.hosts() if self.rex_feed else (),
                            floats=floats, key_map=self.key_map, attached=attached)
         if page == "request":
-            return PG.request(self.arg, *self._request_room())
+            self.room = self._request_room()
+            return PG.request(self.arg, *self.room)
         if page == "settings":
             return PG.settings(_STATE_DIR, asking=self.asking)
         if got is None:
@@ -457,6 +429,11 @@ class Palette(Handler):
     def _rebuild(self) -> None:
         """Read the page's items again and keep the pick on the same one when it moved."""
         picked = self.shown[self.cur.index]["action"] if self.moved and self.cur.index < len(self.shown) else None
+        self._measure()
+        self._relist(picked)
+        self.draw_screen()
+
+    def _relist(self, picked=None) -> None:
         self.items = self._list()
         self.shown = P.filter_items(self.items, self.cur.query)
         self.cur.count = len(self.shown)
@@ -465,7 +442,14 @@ class Palette(Handler):
         elif self.page == "request":
             self.cur.index = next((i for i, it in enumerate(self.shown) if it["action"]), 0)
         self.cur.index = max(0, min(self.cur.index, len(self.shown) - 1))
-        self.draw_screen()
+
+    def _measure(self) -> None:
+        if self.px:
+            self.place = _window_placement(self.screen_size.cols * self.screen_size.cell_width)
+
+    def _scale(self) -> float:
+        import kittymux_cardpx as CP
+        return CP.scale_for(self.screen_size.cell_height, font_pt=self.font_pt, display_scale=self.place[2])
 
     # ── drawing ───────────────────────────────────────────────────────────────
     def _image(self, png: bytes, col: int, row: int, x: int, y: int) -> None:
@@ -479,6 +463,9 @@ class Palette(Handler):
 
     @Handler.atomic_update
     def draw_screen(self) -> None:
+        self._measure()
+        if self.page == "request" and self.room and self.room != self._request_room():
+            self._relist(self.shown[self.cur.index]["action"] if self.cur.index < len(self.shown) else None)      # moved to another display: check again what fits
         page = PG.PAGES[self.page]
         keys = self.note or page.keys
         empty = page.empty if self.page in self.data or self.page in ("palette", "request") else "Reading…"
@@ -499,10 +486,10 @@ class Palette(Handler):
         size = self.screen_size
         cw, ch = size.cell_width, size.cell_height
         pane_w, pane_h = size.cols * cw, size.rows * ch
-        win_w, pane_x, display_scale = _window_placement(pane_w)
+        win_w, pane_x, _display = self.place
         self.res = self.res or CP.dp.Resources()
         is_palette = self.page == "palette"
-        scale = CP.scale_for(ch, font_pt=self.font_pt, display_scale=display_scale)
+        scale = self._scale()
         card = CP.render(self.items, self.cur.query, self.cur.index, self.scroll, self.pal, pane_w, pane_h, scale,
                          title=self._title(page), placeholder=page.hint, keys=keys, note=note, resources=self.res,
                          palette=is_palette, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
@@ -542,7 +529,7 @@ class Palette(Handler):
         """(characters a request's line may take, rows the card has for it)."""
         if self.px:
             import kittymux_cardpx as CP
-            s = CP.scale_for(self.screen_size.cell_height)
+            s = self._scale()
             return CP.mono_columns(self.screen_size.cols * self.screen_size.cell_width / s), CP.list_room(self.screen_size.rows * self.screen_size.cell_height / s)
         _x, _y, width, height = M.palette_rect(self.screen_size.cols, self.screen_size.rows, 999)
         return width - 4, height - M.PALETTE_CHROME_ROWS - 2

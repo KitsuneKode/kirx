@@ -120,6 +120,56 @@ def _load_palette():
     return mod
 
 
+class RequestFitTests(unittest.TestCase):
+    """Allow and Deny are offered only for a request you can see all of, so the check uses the scale the card is drawn at."""
+
+    def palette(self, pk, place, font_pt=14.5):
+        p = pk.Palette("request", {"id": "1", "body": "run it", "pid": 1, "w": "1"})
+        p.px, p.font_pt, p.pal = True, font_pt, None
+        p.screen_size = types.SimpleNamespace(cols=80, rows=24, cell_width=11, cell_height=25, width=880, height=600)
+        self.drawn = []
+        p._draw_px = lambda page, keys, note: self.drawn.append(p._scale())
+        p.flush = lambda: None
+        pk._window_placement = lambda w: place[0]
+        return p
+
+    def test_the_fit_is_checked_at_the_scale_it_is_drawn_and_again_when_that_changes(self):
+        try:
+            import kittymux_cardpx as CP
+        except (ImportError, ValueError):
+            self.skipTest("no cairo")
+        from unittest.mock import patch
+        pk = _load_palette()
+        place = [(0, 0, 1.0)]
+        p = self.palette(pk, place)
+        with patch.object(pk.PG, "request", return_value=[]) as req:
+            p._rebuild()
+            for scale in (1.0, 2.0):
+                place[0] = (0, 0, scale)
+                p.draw_screen()                                   # a plain redraw: nothing was typed or resized
+                s = CP.scale_for(25, font_pt=14.5, display_scale=scale)
+                self.assertEqual(self.drawn[-1], s)
+                self.assertEqual(req.call_args.args[1:], (CP.mono_columns(880 / s), CP.list_room(600 / s)))
+            calls = req.call_count
+            p.draw_screen()
+            self.assertEqual(req.call_count, calls)               # nothing moved: nothing is wrapped again
+
+
+class FontSizeTests(unittest.TestCase):
+    def test_last_font_size_wins_and_an_oversized_config_gives_none(self):
+        import tempfile
+        from unittest.mock import patch
+        import kittymux_keymap as K
+        pk = _load_palette()
+        with tempfile.TemporaryDirectory() as d:
+            for name, text in (("kitty.conf", "include a.conf\nfont_size 14.5\n"), ("a.conf", "font_size 9.0\n" + "# filler\n" * 50)):
+                with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                    f.write(text)
+            self.assertEqual(pk._read_font_size(d), 14.5)
+            with patch.object(K, "CONFIG_BYTES", 200):
+                self.assertIsNone(pk._read_font_size(d))
+
+
 class PaletteEscapeTests(unittest.TestCase):
     def test_escape_with_text_closes_immediately(self):
         mod = _load_palette()
