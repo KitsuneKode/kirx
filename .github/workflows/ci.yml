@@ -31,6 +31,12 @@ jobs:
           sudo apt-get install -y -qq python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-pango-1.0 gir1.2-rsvg-2.0
       - name: test the optional pane encoder
         run: cargo test --locked --manifest-path native/cards-encode/Cargo.toml
+      - name: compare native and Python Rex clients on private PTYs
+        run: |
+          cargo test --locked --manifest-path native/rex-attach/Cargo.toml
+          cargo build --locked --release --manifest-path native/rex-attach/Cargo.toml
+          KIRX_REX_ATTACH=python python3 tests/conformance_rexattach.py
+          KIRX_REX_ATTACH=native python3 tests/conformance_rexattach.py
       - name: python unit tests
         run: |
           python3 -m pip install --quiet fonttools      # the icon-font coverage tests read the font's real glyph table

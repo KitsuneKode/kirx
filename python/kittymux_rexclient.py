@@ -893,7 +893,7 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
         "--var", f"{VAR_WINDOW}={window_id}",
         "--var", f"{VAR_BLOCK}={block_id}",
         "--var", f"{VAR_SERVER}={server}",
-        "--", sys.executable, bin_path, "rex", "attach", "-S", server, "--", block_id,
+        "--", str(Path(bin_path).with_name("kirx")), "rex", "attach", "-S", server, "--", block_id,
     ]
     rc, out = _kitty_rc(sock, *cmd, timeout=8.0)
     _TLS.last_launch_timed_out = bool(getattr(_TLS, "last_rc_timed_out", False))

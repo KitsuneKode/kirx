@@ -458,7 +458,7 @@ def doctor() -> int:
     print("\ninstall")
     for command in ("kirx", "kittymux"):
         on_path = shutil.which(command)
-        if on_path and os.path.realpath(on_path) == os.path.realpath(os.path.join(HOME_DIR, "bin", "kittymux")):
+        if on_path and os.path.realpath(on_path) == os.path.realpath(os.path.join(HOME_DIR, "bin", command)):
             r.ok(f"`{command}` command on PATH ({on_path})")
         elif on_path:
             r.warning(f"`{command}` on PATH is a different copy: {os.path.realpath(on_path)}", "run ./install.sh to point it at this checkout")
@@ -4624,8 +4624,7 @@ def rex_cmd(argv: list[str]) -> int:
     rc, window_id = _run(["kitty", "@", "--to", sock, "launch", *scope, "--match", f"window_id:{pane}",
                           "--source-window", f"id:{pane}", "--title=Rex",
                           *extra_vars,
-                          "--", sys.executable,
-                          os.path.realpath(__file__), "rex", "attach", "-S", args.server, "--", attach_target], 6)
+                          "--", os.path.join(HOME_DIR, "bin", "kirx"), "rex", "attach", "-S", args.server, "--", attach_target], 6)
     if rc:
         print("kirx rex open: could not launch in the current kitty pane", file=sys.stderr)
     elif window_id:
@@ -4758,4 +4757,6 @@ def _dispatch(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    if os.environ.pop("KIRX_CLI_NAME", "") == "kirx":
+        sys.argv[0] = os.path.join(HOME_DIR, "bin", "kirx")
     sys.exit(main(sys.argv[1:]))

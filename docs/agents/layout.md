@@ -37,6 +37,7 @@ The target and the rules of the look are in [docs/design/PARITY.md](../design/PA
 
 ## Everything else
 
+- `bin/kirx` dispatches Rex attach before Python starts. `native/rex-attach/` owns the optional Linux client. Its argv keeps the CLI path after the executable for the scanner and restore. `python/kittymux_rexattach.py` is the fallback and still supplies the Python control API. Both use revision 30.
 - `bin/kittymux` — the CLI. `layout` keeps its state in `$KITTYMUX_STATE/layout-<pid>.json`; `upgrade` links again, reloads every kitty twice and runs the doctor. `bin/mux-panel` and `python/sidebar-kit.py` are a line each: old keys still name them and get the activity page.
 - `python/kittymux_features.py` — the old names of the switches; everything goes to `kittymux_switches`.
 - `python/kittymux_usagecollect.py` + `python/collectors/` — usage collection, shared between kitties under one lock. `python/kittymux_usagebridge.py` reads the sibling rice cache, presentation fields only: no token, no fetch.

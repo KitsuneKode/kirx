@@ -1,0 +1,182 @@
+"""Exercise both actual CLI processes, with the same protocol and PTY assertions."""
+import base64
+import json
+import os
+import signal
+import struct
+import termios
+import time
+import unittest
+
+from bench_rexattach import CREATOR, Pane, START, WELCOME, event, frame, message
+
+WRITE = CREATOR + ".write"
+END = b"\x1b[?1049l\x1b[!p\x1b[?1000;1002;1003;1004;1006;2004l\x1b[=0u\x1b[0m\x1b[?25h"
+
+
+class Attach(unittest.TestCase):
+    def pane(self, tcp=False):
+        p = self.enterContext(Pane(tcp))
+        p.open()
+        return p
+
+    def finish(self, p, code=0):
+        self.assertEqual(p.child.wait(5), code)
+        self.assertIn(END, p.until(END))
+        self.assertEqual(termios.tcgetattr(p.slave), p.attrs)
+
+    def test_replay(self):
+        # Replay the same synthetic recording with every possible data-message cut.
+        output = b"ok\xc3\xa9\x1b_Gi=7;abc\x1b\\"
+        noise = b'\x1b_rex1;9;{"type":"child_exited"}\x1b\\\x1b_rex1;27;bad\x1b\\'
+        tape = START + output + noise + b"!"
+        for cut in range(len(tape) + 1):
+            with self.subTest(cut=cut), Pane() as p:
+                p.launch("attach", "lab")
+                p.control()
+                first = p.fresh(tape[:cut])
+                p.data.sendall(frame(tape[cut:]) + frame(b"END"))
+                self.assertEqual(first + p.until(b"END"), output + b"!END")
+
+    def test_fragment_and_ping(self):
+        p = self.pane()
+        p.data.sendall(b"\x02\x01a" + frame(b"ping", 9) + frame(b"b", 0))
+        self.assertEqual(message(p.data), b"ping")
+        self.assertEqual(p.until(b"ab"), b"ab")
+
+    def test_bad_frames(self):
+        for bad in (b"\xc2\0", b"\x82\x80", b"\x80\0", b"\x89\x7e", b"\x82\x7e\0\1x",
+                    b"\x82\x7f" + struct.pack(">Q", 1048577), frame(b"text", 1)):
+            with self.subTest(bad=bad), Pane() as p:
+                p.open()
+                p.data.sendall(bad)
+                self.finish(p, 1)
+
+    def test_resume(self):
+        p = self.pane()
+        p.data.sendall(frame(b"abc\x1b_rex"))
+        p.until(b"abc")
+        p.data.close()
+        sock = p.accept("data", "rex.data.terminal.v1")
+        self.assertEqual(message(sock), b"\2" + bytes(16) + struct.pack("<Q", len(START) + 8))
+        sock.sendall(frame(WELCOME) + frame(b'1;27;{"type":"resize"}\x1b\\live'))
+        self.assertEqual(p.until(b"live"), b"live")
+        sock.close()
+        retry = p.accept("data", "rex.data.terminal.v1")
+        self.assertEqual(message(retry)[0], 2)
+        retry.sendall(frame(b"\x82\x01"))
+        p.fresh()
+
+    def test_lost_control_no_write_replay(self):
+        p = self.pane()
+        os.write(p.fd, b"x")
+        self.assertEqual(message(p.ctrl)["payload"]["args"]["data"], "x")
+        p.ctrl.close()
+        sock = p.accept("data", "rex.data.terminal.v1")
+        self.assertEqual(message(sock)[0], 2)
+        sock.sendall(frame(WELCOME))
+        p.control(reconnect=True)
+        os.write(p.fd, b"z")
+        self.assertEqual(p.reply(WRITE)["args"]["data"], "z")
+
+    def test_take_failure_keeps_unsent_key(self):
+        with Pane() as p:
+            p.open(owner="phone")
+            os.write(p.fd, b"z")
+            req = message(p.ctrl)
+            self.assertEqual((req["method"], req["payload"]["mode"]), ("session.own_block", "take"))
+            p.ctrl.close()
+            sock = p.accept("data", "rex.data.terminal.v1")
+            self.assertEqual(message(sock)[0], 2)
+            sock.sendall(frame(WELCOME))
+            p.control(reconnect=True, owner="phone")
+            self.assertEqual(p.reply(WRITE)["args"]["data"], "z")
+
+    def test_close_and_signal(self):
+        p = self.pane()
+        p.data.sendall(frame(struct.pack(">H", 4000), 8))
+        p.until(b"Rex terminal block closed. Press any key to close.")
+        os.write(p.fd, b" ")
+        self.finish(p)
+        p = self.pane()
+        p.child.terminate()
+        self.finish(p)
+
+    def test_blob_offsets_and_utf8(self):
+        with Pane() as p:
+            p.launch("-S", p.server, "attach", "lab")
+            p.control()
+            p.reply("data.connect", {"ticket": base64.urlsafe_b64encode(bytes(16)).decode().rstrip("=")})
+            p.reply(CREATOR + ".process")
+            p.reply(CREATOR + ".format", {"content": "é", "id": "part", "eof": False})
+            p.data = p.accept("data", "rex.data.terminal.v1")
+            self.assertEqual(message(p.data), b"\1" + bytes(16))
+            p.data.sendall(frame(WELCOME) + frame(START))
+            req = p.reply(CREATOR + ".blob_read", {"data": "ok", "eof": True})
+            self.assertEqual(req["args"]["offset"], 2)
+            p.until("éok".encode())
+            os.write(p.fd, b"\xc3")
+            time.sleep(.01)
+            os.write(p.fd, b"\xa9")
+            self.assertEqual(p.reply(WRITE)["args"]["data"], "é")
+
+    def test_ownership(self):
+        a, b = self.pane(), self.pane()
+        for owner, other in ((a, b), (b, a)):
+            other.ctrl.sendall(event("block_owner_changed", {"block_id": "block:term", "owner": "phone"}))
+            time.sleep(.06)
+            os.write(other.fd, b"\x1b[I\x1b[12;")
+            time.sleep(.01)
+            os.write(other.fd, b"40R")
+            answer = ""
+            while not answer.endswith("R"):
+                answer += other.reply(WRITE)["args"]["data"]
+            self.assertEqual(answer, "\x1b[I\x1b[12;40R")
+            os.write(owner.fd, b"o")
+            self.assertEqual(owner.reply(WRITE)["args"]["data"], "o")
+            os.write(other.fd, b"n")
+            other.own("take")
+            self.assertEqual(other.reply(WRITE)["args"]["data"], "n")
+
+    def test_tcp_winch_and_keys(self):
+        p = self.pane(tcp=True)
+        termios.tcsetwinsize(p.fd, (35, 100))
+        p.child.send_signal(signal.SIGWINCH)
+        self.assertEqual(p.reply(CREATOR + ".resize")["args"], {"columns": 100, "rows": 35})
+        paste = b"\x1b[200~\x1c\x1c\x1b[201~"
+        os.write(p.fd, paste)
+        self.assertEqual(p.reply(WRITE)["args"]["data"].encode(), paste)
+        os.write(p.fd, b"\x1c")
+        self.assertEqual(p.reply(WRITE)["args"]["data"], "\x1c")
+        for part in (b"\x1b[9", b"2;5u", b"\x1b[92;5:", b"1u"):
+            os.write(p.fd, part)
+            time.sleep(.01)
+        self.finish(p)
+
+    def test_status_boundary_and_exit(self):
+        p = self.pane()
+        p.data.sendall(frame(b"abc\x1b]0;"))
+        p.until(b"abc\x1b]0;")
+        block = {"creator_name": CREATOR, "block_id": "block:term", "name": "program_status_changed",
+                 "payload": {"record": {"state": "working", "msg": "bad\n", "app": "codex"}}}
+        p.ctrl.sendall(event("block_event", block) + frame(b"sync", 9))
+        self.assertEqual(message(p.ctrl), b"sync")
+        p.data.sendall(frame(b"xyz\x07"))
+        buf = p.until(b"kittymux_psp=")
+        if not buf.endswith(b"\x07"):
+            buf += p.until(b"\x07")
+        self.assertTrue(buf.startswith(b"xyz\x07\x1b]1337;"))
+        rec = json.loads(base64.b64decode(buf.split(b"=", 2)[2]))
+        self.assertEqual(rec["app"], "codex")
+        self.assertNotIn("msg", rec)
+        p.data.sendall(frame(b'\x1b_rex1;27;{"type":"child_exited","exit_code":7}\x1b\\'))
+        p.until(b"Rex terminal exited (exit 7). Press any key to close.")
+        os.write(p.fd, b" ")
+        self.finish(p)
+
+    def test_slow_terminal(self):
+        self.pane().transfer(stall=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

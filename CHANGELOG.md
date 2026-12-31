@@ -24,6 +24,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ### Rex sessions
 
+- Rex panes start faster and sleep while idle with the new Linux client. The installer builds it when Cargo is available. Python remains available, and open panes keep running through upgrades.
 - Opening a workspace leaves the undo connection alone. Still running also opens terminals without a window.
 - Search **Still running** in the palette by name, program or folder and press Enter to reopen a Rex pane. `kirx rex running --json` gives scripts the same list.
 - Restore returns to the last Rex session, window and pane. If it fails to open, restore keeps the saved pane for the next attempt. If that pane is gone, choose from the palette.
