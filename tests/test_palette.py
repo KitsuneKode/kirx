@@ -593,9 +593,18 @@ if __name__ == "__main__":
 
 class TabNameTests(unittest.TestCase):
     def test_home_shell_and_real_task_match_sidebar_names(self):
-        from pathlib import Path
+        import tempfile
+        from unittest.mock import patch
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = patch.dict("os.environ", {"HOME": home.name})
+        env.start()
+        self.addCleanup(env.stop)
+        git = patch("kittymux_git.info", return_value=None)      # even a temporary folder can be inside a checkout
+        git.start()
+        self.addCleanup(git.stop)
         def row(program, title):
-            win = dict(id=1, cmdline=[program], title=title, cwd=str(Path.home()),
+            win = dict(id=1, cmdline=[program], title=title, cwd=home.name,
                        foreground_processes=[dict(cmdline=[program])])
             tab = dict(id=2, title=title, windows=[win])
             return P.from_tabs(P.tabs_from_ls([dict(tabs=[tab])], {}, 1, 0))[0]
@@ -605,6 +614,15 @@ class TabNameTests(unittest.TestCase):
             with self.subTest(name=name, title=title):
                 item = row(name, title)
                 self.assertEqual((item["title"], item["detail"]), (expected, "home"))
+
+    def test_a_program_is_never_read_from_its_arguments(self):
+        for cmd, title, expected in ((["git", "commit", "-m", "vim"], "", "git"), (["git", "diff", "--", "src/nvim"], "", "git"),
+                                     (["sudo", "nvim", "a"], "", "nvim"), (["python3", "app.py"], "", "python"),
+                                     (["git", "commit", "-m", "vim"], "Release notes", "Release notes")):
+            win = dict(id=1, title=title, cwd="/code/api", foreground_processes=[dict(cmdline=cmd)])
+            tab, = P.tabs_from_ls([dict(tabs=[dict(id=2, title=title, windows=[win])])], {}, 1, 0)
+            with self.subTest(cmd=cmd, title=title):
+                self.assertEqual(tab["title"], expected)
 
     def test_attached_shell_does_not_show_a_generated_window_number(self):
         cmd = ["python3", "/bin/kirx", "rex", "attach", "-S", "/tmp/example.sock", "--", "block:example"]

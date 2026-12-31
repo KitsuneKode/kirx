@@ -947,7 +947,7 @@ def _px_row(tab, pal) -> "kittymux_groups.Row":
         tab_id=tab.tab_id, title=title, project=project, branch=facts.branch if facts else "",
         state=state, active=bool(tab.is_active), mark=mark, tint=tint, meta=meta, meta_tone=tone,
         age=age, path=path,
-        progress=_tab_progress(tab), stack=stack,
+        progress=_tab_progress(tab), stack=stack, unnamed=kittymux_bartext.unnamed_viewer(_title_of(tab), foreground),
         muted=str(entry.get("wid", "")) in _px_mutes())
 
 

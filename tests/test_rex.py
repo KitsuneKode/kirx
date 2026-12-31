@@ -218,6 +218,45 @@ class SidebarTests(unittest.TestCase):
         self.assertFalse(groups[1].rows[0].rex_session)
         self.assertEqual(groups[1].rows[0].title, "Editor")
 
+    def attach(self, *rows):
+        return {("local", SESSION, w["window_id"]): r for w, r in zip(VIEW["windows"], rows)}
+
+    def test_two_windows_joined_in_one_tab_both_stay(self):
+        import kittymux_groups as G
+        here = G.Row(8, "Editor", "web")
+        group, = G.sidebar([here], self.hosts(), self.attach(here, here))
+        self.assertEqual([(r.tab_id, r.title) for r in group.rows], [(8, "Editor"), (0, "Logs")])
+
+    def test_fresh_output_does_not_hide_a_question(self):
+        import kittymux_groups as G
+        self.model.set_records(SESSION, BLOCK, [{"state": "blocked", "effective_app": "codex"}])
+        for live, shown, asks in (("", "waiting", 1), ("unread", "waiting", 1), ("error", "error", 0)):
+            here = G.Row(8, "Editor", "web", state=live)
+            groups = G.sidebar([here], self.hosts(), self.attach(here))
+            with self.subTest(live=live):
+                self.assertEqual((groups[0].rows[0].state, G.needs_you(groups)), (shown, asks))
+        quiet = G.Row(9, "Logs", "web", state="unread")
+        groups = G.sidebar([quiet], self.hosts(), {("local", SESSION, VIEW["windows"][1]["window_id"]): quiet})
+        self.assertEqual(groups[0].rows[1].state, "unread")
+
+    def test_an_attached_tab_is_ordered_by_what_it_is_doing(self):
+        import kittymux_groups as G
+        self.model.set_records(SESSION, BLOCK, [{"state": "blocked", "effective_app": "codex"}])
+        idle, here = G.Row(7, "notes", "web"), G.Row(8, "Editor", "web")
+        groups = G.sidebar([idle, here], self.hosts(), self.attach(here), activity=True)
+        self.assertEqual([(g.heading or g.project, [r.tab_id for r in g.rows]) for g in groups],
+                         [("Needs you", [8]), (G.REST, [7]), ("calm-otter", [0])])
+
+    def test_a_viewer_without_a_name_takes_the_windows_own(self):
+        import kittymux_bartext
+        import kittymux_groups as G
+        cmd = [["python3", "/bin/kirx", "rex", "attach", "block:example"]]
+        self.assertTrue(kittymux_bartext.unnamed_viewer("Window 00000001", cmd))
+        self.assertFalse(kittymux_bartext.unnamed_viewer("Fix login", cmd))
+        self.assertFalse(kittymux_bartext.unnamed_viewer("", [["zsh"]]))
+        here = G.Row(8, "shell", "web", unnamed=True)
+        self.assertEqual(G.sidebar([here], self.hosts(), self.attach(here))[0].rows[0].title, "Editor")
+
     def test_offline_keeps_last_remote_windows_once_and_clears_stale_activity(self):
         import kittymux_groups as G
         self.model.event(EVENTS[1])
