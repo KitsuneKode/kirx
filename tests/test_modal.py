@@ -331,6 +331,34 @@ class ModalKitLaunchTests(unittest.TestCase):
         boss.run_kitten_with_metadata.assert_not_called()
         self.assertIn('"keys"', overlay.write_to_child.call_args.args[0])
 
+    def test_third_key_before_reader_removal_reopens_once_after_removal(self):
+        mod = _load_modal_kit()
+        mod._colors = lambda: "{}"
+        pane = Pane(2, 30, 10)
+        reader = Pane(3, 30, 10, overlay_parent=pane,
+                      user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "palette"})
+        reader._kirx_above, reader.actions_on_removal = True, []
+
+        class Tab(list):
+            active_window = reader
+
+        tab = Tab([pane, reader])
+        pane.tab = reader.tab = tab
+        boss = MagicMock()
+        boss.active_tab = tab
+        boss.window_id_map = {2: pane, 3: reader}
+        for _ in range(2):
+            mod.handle_result(["modal-kit.py", "palette"], "", reader.id, boss)
+        boss.mark_window_for_close.assert_called_once_with(reader)
+        boss.run_kitten_with_metadata.assert_not_called()
+        tab.remove(reader)
+        tab.active_window = pane
+        for callback in reader.actions_on_removal:
+            callback(reader)
+        boss.run_kitten_with_metadata.assert_called_once()
+        self.assertIs(boss.run_kitten_with_metadata.call_args.kwargs["window"], pane)
+        self.assertEqual(boss.run_kitten_with_metadata.call_args.kwargs["args"], ("palette",))
+
     def test_the_same_usage_modal_toggles_closed(self):
         mod = _load_modal_kit()
         origin = Pane(1, 20, 10)

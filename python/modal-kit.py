@@ -64,6 +64,11 @@ def handle_result(args, answer, target_window_id, boss):
     for window in tab:
         if getattr(window, "_kirx_above", False):
             current = M.modal_kind_of(window)
+            if hasattr(window, "_kirx_reopen"):
+                # Removal is asynchronous. An additional key before it
+                # completes toggles the pending page, never the dying child.
+                window._kirx_reopen = None if window._kirx_reopen == kind else kind
+                return
             if current != "tab" and current != kind and extra == ("--page", kind):
                 window.write_to_child("\x1bP@kitty-cmd" + json.dumps({"page": kind}) + "\x1b\\")
                 return
@@ -73,6 +78,15 @@ def handle_result(args, answer, target_window_id, boss):
     for wid in plan.get("close") or []:
         window = boss.window_id_map.get(int(wid))
         if window is not None:
+            if getattr(window, "_kirx_above", False) and plan["action"] == "toggle":
+                window._kirx_reopen = None
+
+                def removed(reader):
+                    page = reader._kirx_reopen
+                    if page in M.PAGES and tab.active_window is origin and boss.active_tab is tab:
+                        boss.run_kitten_with_metadata(os.path.join(here, "modal-kit.py"), args=(page,), window=origin)
+
+                window.actions_on_removal.append(removed)
             boss.mark_window_for_close(window)
     if plan.get("action") != "open":
         return

@@ -230,7 +230,7 @@ assert resize_box and abs(resize_box[0]+resize_box[2]-narrow.width) <= 1, resize
 assert active() == origin
 x("windowsize", xid, W, H)
 time.sleep(.7)
-x("key", "--delay", 12, "ctrl+alt+v", "ctrl+alt+v", "ctrl+alt+v")
+x("key", "--delay", 4, "ctrl+alt+v", "ctrl+alt+v", "ctrl+alt+v")
 time.sleep(1.4)
 assert len(panes()) == len(grid)+1 and active() != origin, "rapid toggle stacked or lost a reader"
 snap("rapid")
