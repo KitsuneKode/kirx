@@ -168,6 +168,14 @@ class TileRenderAndCacheTests(unittest.TestCase):
         self.assertTrue(any(abs(r - 0xD9) <= 4 and abs(g - 0x77) <= 4 and abs(b - 0x57) <= 4 for r, g, b in front_area))
         self.assertTrue(any(abs(r - 0x1D) <= 4 and abs(g - 0x63) <= 4 and abs(b - 0xED) <= 4 for r, g, b in back_peek))
 
+    def test_a_tile_behind_another_is_a_plain_sheet(self):
+        # A cut-off piece of the logo behind showed past the front tile. Codex and Neovim share a ground: only a mark can differ.
+        def behind(name):
+            row = G.Row(1, "Two", "web", mark="claude", stack=(name,))
+            return B.render(G.group([row]), dark_pal(), width=260, height=140).png
+        self.assertTrue(behind("codex") == behind("neovim"), "a logo shows behind the front tile")
+        self.assertTrue(behind("codex") != behind("docker"), "the sheet lost its app's colour")
+
     def test_shader_masks_tiles_on_hover_and_press(self):
         shader = (Path(__file__).resolve().parent.parent / "assets" / "shaders" / "kittymux-pxbar.slang").read_text(encoding="utf-8")
         self.assertIn("TILE_R", shader)
