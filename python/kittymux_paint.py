@@ -294,10 +294,12 @@ class Painter:
             surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, px, px)
             cr = cairo.Context(surf)
             k = px / size
-            r = TILE_R * (size / TILE_SIZE) * k
+            # All app sizes scale from the same tile, including the 18 px top bar.
+            tile_scale = px / TILE_SIZE
+            r = TILE_R * tile_scale
             ground = logos.ground_for(spec, self.dark)
             cr.save()
-            rrect(cr, 0, 0, px, px, r, scale=k)
+            rrect(cr, 0, 0, px, px, r, scale=tile_scale)
             cr.clip()
             cr.set_source_rgba(*rgb(ground, 1.0))
             cr.paint()
@@ -349,7 +351,7 @@ class Painter:
             cr.restore()
             # Inset half-point rim
             rim_w = TILE_RIM * k
-            rrect(cr, rim_w / 2, rim_w / 2, px - rim_w, px - rim_w, max(0.0, r - rim_w / 2), scale=k, inset=rim_w / 2)
+            rrect(cr, rim_w / 2, rim_w / 2, px - rim_w, px - rim_w, max(0.0, r - rim_w / 2), scale=tile_scale, inset=rim_w / 2)
             if self.dark:
                 cr.set_source_rgba(1.0, 1.0, 1.0, TILE_RIM_DARK)
             else:
@@ -383,7 +385,7 @@ class Painter:
                 if alpha < 1.0:
                     self.cr.set_operator(cairo.OPERATOR_SOURCE)
                 rrect(self.cr, round(tx * s) - gap, round(y * s) - gap, px + 2 * gap, px + 2 * gap,
-                      r_ring, scale=px / size, inset=-gap)
+                      r_ring, scale=px / TILE_SIZE, inset=-gap)
                 self.cr.set_source_rgba(*rgb(row_bg, alpha))
                 self.cr.fill()
                 self.cr.restore()

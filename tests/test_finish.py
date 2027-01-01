@@ -121,6 +121,17 @@ class RowRendering(unittest.TestCase):
 
 
 class Corners(unittest.TestCase):
+    @unittest.skipUnless(paint, "needs cairo and Pango")
+    def test_small_brand_tiles_use_the_same_curve_as_large_tiles(self):
+        from unittest.mock import patch
+        c = paint.cairo
+        pt = paint.Painter(c.Context(c.ImageSurface(c.FORMAT_ARGB32, 120, 60)), 1, T.from_colors({}))
+        for size in (18, 20, 28):
+            with patch.object(paint, "rrect", wraps=paint.rrect) as path:
+                pt.tile_stack(0, 0, ("codex", "claude"), 0, size=size)
+            for args, kwargs in path.call_args_list:
+                self.assertGreaterEqual(args[5] + kwargs.get("inset", 0) + 1e-6, paint.TILE_R * kwargs["scale"])
+
     def test_shader_twins_share_the_same_distance_function(self):
         shaders = ROOT / 'assets' / 'shaders'
 
