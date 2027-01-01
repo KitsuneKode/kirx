@@ -23,6 +23,11 @@ case "$1" in
     mkdir -p "$RUNNER_TEMP/kitty-src"
     curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "https://github.com/kovidgoyal/kitty/releases/download/v$KITTY_VERSION/kitty-$KITTY_VERSION.tar.xz" -o "$RUNNER_TEMP/kitty-src/kitty.tar.xz"
     tar -xf "$RUNNER_TEMP/kitty-src/kitty.tar.xz" -C "$RUNNER_TEMP/kitty-src"
+    # The build is shared by machines with different processors. kitty's default tunes it for the one that built it,
+    # and it then dies with "illegal instruction" on an older one.
+    setup="$RUNNER_TEMP/kitty-src/kitty-$KITTY_VERSION/setup.py"
+    grep -q -- '-march=native -mtune=native' "$setup"
+    sed -i 's/-march=native -mtune=native//' "$setup"
     # A required upstream build input; never depend on host user fonts.
     curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/NerdFontsSymbolsOnly.tar.xz -o "$RUNNER_TEMP/kitty-src/symbols.tar.xz"
     mkdir -p "$RUNNER_TEMP/kitty-src/kitty-$KITTY_VERSION/fonts"
