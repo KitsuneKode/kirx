@@ -55,6 +55,7 @@ kirx hooks                       # print the snippet
 kirx hooks --install             # merge it into ~/.claude/settings.json, after a backup
 kirx hooks --install --ask       # also the permission hook (opt-in, below)
 kirx hooks --remove              # remove exactly those entries, after a backup
+kirx hooks --devin --install     # Devin CLI exec requests, in ~/.config/devin/config.json (--devin --remove takes it out)
 kirx hooks --codex --install     # Codex: only the permission hook, in ~/.codex/hooks.json (--codex --remove takes it out)
 ```
 
@@ -431,17 +432,16 @@ From a Rex pane, new tabs and splits use the folder reported by the shell. Witho
 
 ## `kirx answer`
 
-Answers an agent's prompt from outside its pane, for a shell's Allow and Deny buttons (the rice notch).
+Submit a decision for a [blocking hook request](/docs/developer/attention-protocol#hook-requests-in-asks) after reviewing it. Use the pane key and random ID from that same request.
 
 ```sh
-kirx answer w4035.19 allow --expect "Do you want to proceed?"
-kirx answer w4035.19 deny
-kirx answer w4035.19 text yes, update the docs too
+kirx answer "$key" allow --request-id "$id"
+kirx answer "$key" deny --request-id "$id"
 ```
 
-`KEY` is the row's `key` in `agents.json`. Before it types anything, kirX reads that pane's screen again: `allow` and `deny` need the agent's permission menu still on screen (and, with `--expect`, the same question; with `--prompt-id FINGERPRINT:COLUMNS`, the very request an Inbox event was made for, by a fingerprint of the whole request exactly as drawn (tool, command or path, question and options) and the pane's width, so a resized pane is refused: the panel's Inbox always passes it), and `text` needs the agent to be waiting on a question it asked at the end of its turn, with no menu on screen. `allow` and `deny` work for Claude Code (`1` / Esc) and Codex (Enter / Esc), the prompts captured from the real agents; other agents are refused, so you answer them in their pane. A typed answer is one plain line. It types into that one pane, never the focused one. `--dry-run` checks the same and prints what it would type, typing nothing.
+Choose one decision. Exit 0 means the decision was submitted, or the request was pending with `--dry-run`. Exit 3 means nothing was sent. An expired, replaced or already answered request cannot be reused. Exit 1 indicates an unavailable pane and 2 indicates invalid arguments.
 
-Exit status is 0 when it typed (or, with `--dry-run`, would have), 3 when it refused (the reason is on stderr: the prompt changed or is gone, the agent is not verified), 1 when that kitty or pane is gone, and 2 for an argument.
+Legacy screen calls with `--expect`, `--prompt-id` or `text` can open the pane for review. They return 3 and never type. Use `kirx inbox jump ID` to open an inbox event directly.
 
 ## `kirx join`
 

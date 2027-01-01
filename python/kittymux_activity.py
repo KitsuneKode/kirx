@@ -7,7 +7,6 @@ finished run is still unseen; one whose pane is gone still has its row. Every it
 from __future__ import annotations
 
 import kittymux_agents
-import kittymux_answer
 import kittymux_palette as P
 
 GROUPS = (("Needs you", ("waiting", "limited", "error")), ("Working", ("working",)), ("Finished", ("done",)), ("Idle", ("idle", "")))
@@ -29,7 +28,7 @@ def _item(rank: int, state: str, title: str, detail: str, agent: str, since, now
     if ev is not None:
         it["event"] = ev
         if rank == 0:
-            it["help"] = "Tab reads the whole request" if kittymux_answer.can_allow_deny(ev) else "Tab reads it"
+            it["help"] = "Tab reads it"
         it["help"] = it.get("help") or "Delete marks it as seen"
     return rank, -(now - since) if since else 0.0, it["title"].lower(), it
 

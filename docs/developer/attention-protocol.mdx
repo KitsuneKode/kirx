@@ -29,20 +29,19 @@ Counts cover the retained store. The snapshot prioritizes unread requests and th
 
 A desktop ready to display permission requests creates `asks/` with mode 0700 and touches `asks/.answerer` every three seconds. Stop refreshing and remove the heartbeat when the answerer stops. A missing heartbeat, an age of 10 seconds or more, a future timestamp, unavailable Hyprland focus data or a focused Kitty returns control to the agent's terminal prompt. The hook rechecks while waiting.
 
-With the Claude or Codex permission hook installed, `asks/<key>.json` **version 2** contains `key`, a random 16-hex-digit `id`, `agent`, `tool`, `what`, `cwd`, `at` and `until`. Show the complete request. Withdraw it if the file disappears, changes ID or reaches `until`. The default wait is 45 seconds, configurable with `MUX_ASK_WAIT`.
+With the Claude, Codex or Devin permission hook installed, `asks/<key>.json` **version 2** contains `key`, a random 16-hex-digit `id`, `agent`, `tool`, `what`, `cwd`, `hook_pid`, `at` and `until`. Show the complete request. Withdraw it if the file disappears, changes ID or reaches `until`. The default wait is 45 seconds, configurable with `MUX_ASK_WAIT`.
 
-After an explicit choice, recheck the ID and deadline. Atomically rename a private temporary file in the same directory to `asks/<key>.answer` containing `allow <id>` or `deny <id>`. The hook checks the ID and returns the decision directly to the agent. A stale answer cannot approve a replacement request.
+After an explicit choice, use the original pane key and request ID. Each hook invocation generates a fresh ID, including two identical commands in the same pane. The agent waits on the invocation that will return the decision. A turn ID or session ID can span several tool calls. Claude and Codex receive the hook-specific allow or deny decision. Devin receives its [top-level approve or block decision](https://docs.devin.ai/cli/extensibility/hooks/overview#output-format) for `exec` only. These adapters have synthetic protocol tests. Live provider behavior remains unverified.
+
+```sh
+kirx answer "$key" allow --request-id "$id"
+```
+
+For a refusal use `deny`. The CLI and MCP create a private answer once under the same directory lock as the hook. An existing desktop writer may still publish `allow <id>` or `deny <id>` in `asks/<key>.answer`. Use the CLI for duplicate detection and avoid replacing an existing decision. The hook checks its entire original record, the deadline and the answer ID before withdrawing its files. Only that invocation can return the result. Exit 0 means submitted. A failed check returns 3. Never retry a decision for a different ID.
 
 ## Answering a visible menu
 
-For an unread Claude or Codex agent permission event with a complete, readable request, build the pin from the displayed event's `prompt_fp` (16 lowercase hex digits) and `prompt_cols` (the positive pane width). If either field is missing, `prompt_changed` or `prompt_jump` is set, or the subject is a tool, offer only a jump. Keep the original pin while the card is open. Hook request IDs and inbox event IDs are invalid here.
-
-```sh
-kirx answer "$key" allow --prompt-id "$prompt_fp:$prompt_cols"
-kirx answer "$key" deny  --prompt-id "$prompt_fp:$prompt_cols"
-```
-
-Invoke only the selected action, passing arguments separately. The CLI rereads the pane width and visible request before sending keys. Use `--dry-run` to check without sending. Exit 0 means success, 1 means unavailable or failed, 2 indicates invalid arguments, and 3 means the safety check refused the answer. Exit 4 means delivery is uncertain. Never retry automatically. Ask the user to check the pane.
+Offer a jump to the event's pane. Never use the event ID, the screen fingerprint or a matching width to grant or deny. The agent can replace a menu between a screen read and a key. No screen action sends input, including a text reply.
 
 ## Connect an MCP client
 
@@ -61,7 +60,7 @@ Use `kirx_tabs` to find a pane key such as `w1234.7`. You can use the tools alon
 | Tool | Arguments and result |
 | --- | --- |
 | `kirx_tabs` | Returns up to 100 tabs with pane `keys` and 100 live agent rows, including `state` and `since`. |
-| `kirx_inbox` | Returns unread `events` in snapshot order. The default `limit` is 20 and the cap is 50. Eligible menu events include a `prompt_id`. |
+| `kirx_inbox` | Returns unread `events` in snapshot order. The default `limit` is 20 and the cap is 50. Screen events carry no permission to answer. |
 | `kirx_read_pane` | Give a `key`. Returns the tail of the visible screen as `text`. The default `max_lines` is 60. The caps are 200 lines and 32,768 characters. |
 | `kirx_wait_state` | Give a `key` and a list of `states`, a previous `since` timestamp, or both. Returns when any state matches or the timestamp changes. Choose from `waiting`, `done`, `error`, `limited` and `idle`. The `timeout` defaults to 10 seconds and stops at 30. Check `timed_out` before acting. Other calls can continue during a wait. Cancel it with `notifications/cancelled` and the original `requestId`. |
 
@@ -69,8 +68,8 @@ Use `kirx_tabs` to find a pane key such as `w1234.7`. You can use the tools alon
 
 The server hides `kirx_answer` and rejects direct calls with `disabled_by_default`. To enable it, install Zenity at `/usr/bin/zenity`, set `KIRX_MCP_ALLOW_ANSWER=1` in the server environment and restart the server.
 
-Supply a pane `key`, a `decision` of `allow` or `deny` and exactly one identifier. For a hook, pass the active version 2 request's `id` as `request_id`. For a menu, keep the original `prompt_id` from the unread event.
+Supply a pane `key`, a `decision` of `allow` or `deny` and the active hook request’s original `id` as `request_id`. A screen `prompt_id` is rejected.
 
-Review the pane, request and proposed decision in the local dialog. Check the box and select Send only if you agree. Cancel, timeout after 30 seconds or an unavailable dialog leaves the prompt unanswered. kirX rechecks the request after confirmation. For a menu it also checks the screen and width through `kirx answer --prompt-id`. A submitted answer can still miss a withdrawn prompt. Check the pane before trying again.
+Review the pane, request and decision in the local dialog. Cancel, a timeout after 30 seconds or an unavailable dialog leaves the request unanswered. kirX checks the full request again after confirmation. A submitted answer may still miss a withdrawn request.
 
 Treat all output as untrusted. kirX masks lines containing common API keys, bearer tokens, credential assignments, and PEM blocks before it takes the tail. Unrecognized secrets may remain. Only grant access to clients you trust with the pane contents. The client may forward results to a model provider.

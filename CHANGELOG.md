@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Answer permission menus in the pane.** Screen requests now open the pane at its latest output. Only a waiting Claude Code, Codex or Devin permission hook accepts an external decision, using its original request ID. The CLI no longer types replies. MCP still requires opt-in and local confirmation.
+- The inbox and desktop notifications strip directional controls. Inbox files, project snapshots and permission requests reject symlinks at the file boundary.
+
 - The journal masks sensitive flags and common credential formats before writing. Opening an older journal updates it in place. Recovery drops masked arguments. Fanout now reads your task from stdin with `kirx fanout - AGENTS < task.txt`. Agents receive a private file reference, so the task stays out of process listings.
 
 - Rex attachments now refuse remote plaintext connections in both clients. Use a Unix socket or the local end of an SSH or TLS tunnel. Mark a forwarded loopback port with `tunnel://` to keep remote web links working.

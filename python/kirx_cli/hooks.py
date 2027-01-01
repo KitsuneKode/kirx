@@ -3,6 +3,7 @@ import os
 import shutil
 import stat
 import sys
+import tempfile
 import time
 
 import kittymux_cliargs
@@ -39,7 +40,7 @@ def _ours(cmd: str, names=("mux-status", "mux-ask")) -> bool:
 
 
 def merge_hooks(settings: dict, agent: str = "claude", status: bool = True, ask: bool = False) -> tuple[dict, list[str]]:
-    """Add our hooks to a Claude Code (or, status=False, Codex) settings dict without
+    """Add our hooks to a Claude Code (or, status=False, Codex or Devin) settings dict without
     disturbing anything else. Idempotent. Returns (new settings, events added).
     `ask` adds the PermissionRequest hook (bin/mux-ask): opt-in, because the agent waits for it
     (up to 45 s) before showing its own prompt, which only helps when a desktop shell answers."""
@@ -100,22 +101,33 @@ def remove_hooks(settings: dict, names=("mux-status", "mux-ask")) -> tuple[dict,
 
 def _write_settings(path: str, data: dict) -> None:
     """Backup, then atomic write that never widens the file's permissions."""
+    mode = 0o600
     if os.path.exists(path):
+        mode = stat.S_IMODE(os.stat(path).st_mode) & 0o600
         stem = f"{path}.bak-kittymux-{time.strftime('%Y%m%d-%H%M%S')}"
         backup, n = stem, 1
-        while os.path.exists(backup):                       # never overwrite an earlier backup
-            n += 1
-            backup = f"{stem}-{n}"
-        shutil.copy2(path, backup)
+        while True:
+            try:
+                fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+                break
+            except FileExistsError:
+                n += 1
+                backup = f"{stem}-{n}"
+        with os.fdopen(fd, "wb") as dest, open(path, "rb") as src:
+            shutil.copyfileobj(src, dest)
         print(f"  backup: {backup}")
-    tmp = path + ".tmp-kittymux"
-    mode = stat.S_IMODE(os.stat(path).st_mode) if os.path.exists(path) else 0o600
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)      # never wider than the original
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-        f.write("\n")
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=parent, prefix=".settings-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(fd, mode)
+            json.dump(data, f, indent=2)
+            f.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 OPENCODE_PLUGIN = "kittymux-agent-state.js"
@@ -168,43 +180,48 @@ def opencode_hooks(argv: list[str]) -> int:
 def hooks(argv: list[str]) -> int:
     if "--opencode" in argv:
         return opencode_hooks([a for a in argv if a != "--opencode"])
-    codex = "--codex" in argv
-    ask = codex or "--ask" in argv                          # Codex gets only the permission hook; Claude gets it on request
-    agent = "codex" if codex else "claude"
-    path = os.path.expanduser("~/.codex/hooks.json" if codex else "~/.claude/settings.json")
+    agent = "codex" if "--codex" in argv else "devin" if "--devin" in argv else "claude"
+    only_ask = agent != "claude"
+    ask = only_ask or "--ask" in argv
+    path = os.path.expanduser({"claude": "~/.claude/settings.json", "codex": "~/.codex/hooks.json",
+                               "devin": "~/.config/devin/config.json"}[agent])
     if "--settings" in argv:
         it = iter(argv[argv.index("--settings"):])
         next(it)
         path = kittymux_cliargs.take(it, "--settings")
     if "--install" not in argv and "--remove" not in argv:
-        snippet, _ = merge_hooks({}, agent, status=not codex, ask=ask)
-        flags = " --codex" if codex else " --ask" if ask else ""
+        snippet, _ = merge_hooks({}, agent, status=not only_ask, ask=ask)
+        flags = f" --{agent}" if only_ask else " --ask" if ask else ""
         print(f"Add to {path} (or run: kirx hooks{flags} --install):\n")
         print(json.dumps(snippet, indent=2))
-        print(f"\nRemove again any time with: kirx hooks{' --codex' if codex else ''} --remove "
-              f"(backs up first, touches only {'mux-ask' if codex else 'mux-status and mux-ask'} entries)")
+        print(f"\nRemove again any time with: kirx hooks{flags if only_ask else ''} --remove "
+              f"(backs up first, touches only {'mux-ask' if only_ask else 'mux-status and mux-ask'} entries)")
         return 0
     try:
-        current = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as source:
+                current = json.load(source)
+        else:
+            current = {}
     except ValueError:
         print(f"{BAD} {path} is not valid JSON — not touching it", file=sys.stderr)
         return 1
     if "--remove" in argv:
-        pruned, gone = remove_hooks(current, ("mux-ask",) if codex else ("mux-status", "mux-ask"))
+        pruned, gone = remove_hooks(current, ("mux-ask",) if only_ask else ("mux-status", "mux-ask"))
         if not gone:
             print(f"{OK} no kirx hooks in {path} — nothing to remove")
             return 0
         _write_settings(path, pruned)
         print(f"{OK} removed {', '.join(gone)} from {path} (other hooks untouched)")
         return 0
-    merged, added = merge_hooks(current, agent, status=not codex, ask=ask)
+    merged, added = merge_hooks(current, agent, status=not only_ask, ask=ask)
     if not added:
         print(f"{OK} hooks already installed in {path}")
         return 0
     _write_settings(path, merged)
     print(f"{OK} added {', '.join(added)} → {path}")
-    if codex:
-        print("  new Codex sessions pick this up: a desktop shell can answer their permission prompts.")
+    if only_ask:
+        print(f"  New {agent.title()} sessions can receive permission decisions from a desktop shell.")
     else:
         print("  new Claude Code sessions pick this up; the tab dot flips working/waiting/done"
               + (", and a desktop shell can answer permission prompts." if ask else "."))

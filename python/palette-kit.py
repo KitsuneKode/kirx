@@ -6,14 +6,13 @@
 # Type to search · ↑ ↓ choose · Enter or a click does it · Backspace in an empty field goes back · Esc closes at once.
 #
 # This kitten only CHOOSES. What leaves the card is one action, handed to `kirx act` once the overlay is gone (handle_result), which validates it
-# again and does it. The two things done with the card open, a setting and an answer to an agent, run the same CLI a shell would. What a page lists
+# again and does it. A setting changed with the card open runs the same CLI a shell would. What a page lists
 # is pure and tested (kittymux_palette, kittymux_pages, kittymux_activity, …); kittymux_cardpx draws it as a picture, kittymux_palette.view as text.
 
 import atexit
 import dataclasses
 import json
 import os
-import signal
 import subprocess
 import sys
 import threading
@@ -44,7 +43,6 @@ if "--above" not in sys.argv and "--origin" in sys.argv and sys.stdin is not Non
     sys.stdout.flush()
 import kittymux_activity as A  # noqa: E402
 import kittymux_agents  # noqa: E402
-import kittymux_answer  # noqa: E402
 import kittymux_files  # noqa: E402
 import kittymux_float  # noqa: E402
 import kittymux_goto as G  # noqa: E402
@@ -282,33 +280,6 @@ def read_session(host: str, sid: str) -> list:
     client = R.Client.discover()
     client = client.for_host(host) if client else None
     return P.rex_details("Rex session", client.view(sid) if client else None)
-
-
-def send_answer(cmd: list, wait: float) -> tuple:
-    """Run `kirx answer` in its own process group, up to `wait` s. (True, line) sent; (False, why) refused, nothing typed; (None, why) stopped after
-    it said "sending": the keys may have landed. A run waited out is killed with all it started, so it never types after the card has reported it."""
-    try:
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    except OSError:
-        return False, "Could not send the answer"
-    try:
-        out, err = proc.communicate(timeout=wait)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
-        out, err = proc.communicate()
-        if any(line.startswith("sending ") for line in (out or "").splitlines()):
-            return None, "Sent, unconfirmed: check its pane"
-        return False, "The answer timed out; nothing was typed"
-    if proc.returncode == 4:                       # send-text started, then failed or overran: the keys may be in
-        return None, "Sent, unconfirmed: check its pane"
-    text = (err or out or "").strip()
-    text = text.splitlines()[-1] if text else ""
-    for lead in ("kirx answer: ", "kittymux answer: ", "not sent: "):
-        text = text[len(lead):] if text.startswith(lead) else text
-    return proc.returncode == 0, text
 
 
 def _pixels(size) -> bool:
@@ -710,8 +681,6 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.cur.index, action = i, self.shown[i]["action"]
         if action.get("op") == "toggle":
             self._switch(action["id"])
-        elif action.get("op") == "answer":
-            self._answer(action["how"])
         elif P.page_of(action):
             self._push(P.page_of(action))
         elif action.get("op") == "show-project":
@@ -741,23 +710,6 @@ class Palette(kittymux_redraw.Redraws, Handler):
                 if code:
                     self._say("Could not change it")
             self._bg(lambda: _cli("settings", "off" if on else "on", ident, "--yes")[0], done)
-
-    def _answer(self, how: str) -> None:
-        ev = self.arg
-        if self.busy or not kittymux_answer.can_allow_deny(ev):
-            return
-        self.busy, self.note = True, "Sending…"
-        self.draw_screen()
-        cmd = [str(_ROOT / "bin" / "kittymux"), "answer", kittymux_answer.event_key(ev), how, "--prompt-id", kittymux_answer.event_expect(ev) or ""]
-
-        def done(got):
-            ok, why = got
-            self.busy, self.note = False, ""
-            if ok is not False:                                # sent, or it may have been: never offer the same answer twice
-                kittymux_inbox.ack(_STATE_DIR, time.time(), ids=[str(ev.get("id"))], wait=False)
-                self._pop() if self.back else self._open("activity")
-            self._say(({"allow": "Allowed", "deny": "Denied"}[how]) if ok else why or "Could not send the answer")
-        self._bg(lambda: send_answer(cmd, kittymux_answer.WAIT_S), done)
 
     def _seen(self, everything: bool) -> None:
         rows = self.shown if everything else self.shown[self.cur.index:self.cur.index + 1]

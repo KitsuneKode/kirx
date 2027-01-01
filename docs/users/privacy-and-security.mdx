@@ -20,11 +20,13 @@ Anything it shows or stores that came from a terminal is treated as untrusted te
 | Tabs                                    | `tabs.json`                             | One file for every running kitty. The bar's title, place, state and a jump action for every tab. Mode `0600`, rewritten only when a visible field changed. |
 | Decision log                            | `decisions-<pid>.jsonl`                 | Reason codes and window ids, never screen text.                                         |
 | Agent journal                           | `agent-sessions.json`                   | Directory, tab title, command with sensitive values masked, session id, counts. Bounded to 300 records and 90 days. |
+| Fanout tasks | `fanout-*.txt` | One private task file per fanout. Successful cleanup or eviction removes it. Agents can share its contents with their provider. |
+| Blocking permission hooks | `asks/<key>.json` | A short tool request, directory, expiry and one-use ID for the desktop answerer. This opt-in file can hold commands even in notification private mode. |
 | Saved sessions                          | `sessions/*.kitty-session`              | Directories, commands, titles and session ids. No conversation content.                 |
 | What an agent changed                   | `changes-<pid>.json`, `changes-objects/` | A private object store. Your repository is never written to.                           |
 | Screenshots                             | `~/Pictures/kittymux-<time>.png`        | Mode `0600`, because they can show anything that was on screen.                         |
 
-The state directory is `~/.local/state/kittymux` with mode `0700`, and every file kirX writes is `0600` from creation, replaced atomically. Nothing leaves your machine.
+The state directory is `~/.local/state/kittymux` with mode `0700`, and every file kirX writes is `0600` from creation, with snapshots replaced atomically. Treat the configured state directory, executable search path and your local account as trusted.
 
 To reduce what notifications and the inbox hold, turn on private mode with `touch ~/.local/state/kittymux/notify-private`.
 

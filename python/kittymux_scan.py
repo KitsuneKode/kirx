@@ -155,7 +155,7 @@ def _panes() -> dict:
 
 
 # ── scanning ─────────────────────────────────────────────────────────────────
-_CTRL = {c: " " for c in list(range(0, 32)) + [127] + list(range(0x80, 0xA0))}
+_CTRL = {c: " " for c in list(range(0, 32)) + [127] + list(range(0x80, 0xA0)) + [0x61c, 0x200e, 0x200f] + list(range(0x202a, 0x202f)) + list(range(0x2066, 0x206a))}
 
 
 # ── decision log (kittymux explain) ──────────────────────────────────────────

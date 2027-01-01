@@ -103,17 +103,12 @@ def usage(data, now: float | None = None) -> list:
 
 
 def request(ev: dict, width: int = 56, room: int = 99) -> list:
-    """One agent's whole request, then what you can do about it. Opening its pane is first: an answer is never one key away, and
-    none is offered when the request does not fit `room` rows, so you never allow what you could not see."""
+    """Screen events offer navigation only, regardless of how much fits."""
     lines = kittymux_answer.request_lines(str(ev.get("body") or ev.get("title") or ""), width, P.wide)
     out = [dict(P._item("", ""), title=(kittymux_answer.CONTINUED if more else "") + line, mono=True) for more, line in lines]      # as drawn: not one space changes
     go = {"op": "jump", "pid": int(ev.get("pid") or 0), "w": str(ev.get("w") or ""), "ack": str(ev.get("id") or "")}
     out.append(P._item("Answer", "Go to its pane", "", action=go))
-    if kittymux_answer.can_allow_deny(ev) and len(out) + 2 <= room:
-        out.append(P._item("Answer", "Allow", "", action={"op": "answer", "how": "allow"}))
-        out.append(P._item("Answer", "Deny", "", action={"op": "answer", "how": "deny"}))
-    else:
-        out[-1]["help"] = kittymux_answer.jump_only_reason(ev)
+    out[-1]["help"] = kittymux_answer.jump_only_reason(ev)
     return out
 
 

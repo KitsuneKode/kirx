@@ -135,20 +135,21 @@ A kitty that exits last leaves its entries behind (no other kitty is left to pru
 
 ## asks/ — answering a permission prompt from the desktop {#asks}
 
-With the `PermissionRequest` hook installed (opt-in: `kirx hooks --install --ask`, or `--codex --install`), `bin/mux-ask` publishes each request it can show whole as `$KITTYMUX_STATE/asks/<key>.json` (the directory is 0700) and waits up to 45 seconds for an answer beside it. The agent then gets the answer as the hook's decision; nothing is typed into the pane.
+With the `PermissionRequest` hook installed (opt-in: `kirx hooks --install --ask`, `--codex --install` or `--devin --install`), `bin/mux-ask` publishes each request it can show whole as `$KITTYMUX_STATE/asks/<key>.json` (the directory is 0700) and waits up to 45 seconds for an answer beside it. The agent then gets the answer as the hook's decision; nothing is typed into the pane.
 
 | Field | Meaning |
 |---|---|
 | `version` | `2` |
 | `id` | 16 hex characters, new for every request |
+| `hook_pid` | process waiting to return this decision |
 | `key` | `w<kitty pid>.<window id>`: the pane, the same key as `agents.json` |
-| `agent` | `claude` or `codex` |
+| `agent` | `claude`, `codex` or `devin` (exec only) |
 | `tool`, `what` | the tool and the one line to show: `Run: <command>` or `<tool>: <file>` |
 | `cwd`, `at`, `until` | where it runs; when it was asked and when it stops waiting (epoch seconds) |
 
-To answer, write `allow <id>` or `deny <id>` to `asks/<key>.answer` atomically (a temp file in `asks/`, then rename), with the `id` of the request you showed; do not offer a request past its `until` (a hook killed hard leaves its file behind). A bare `allow`, an answer for another id, or one that arrives after the request file is gone is ignored, so a late click can never approve the next request on the same pane. The request file disappears when it is answered, withdrawn or out of time.
+Use `kirx answer KEY allow --request-id ID` or `deny` for the original request you reviewed. The hook rechecks its full record, deadline and ID under the directory lock. Screen events are for navigation only.
 
-It stays out of the way (the agent shows its own prompt) outside kitty, without `jq`, without a fresh desktop heartbeat (touch `asks/.answerer` every 3 seconds, expires at 10 seconds), when Hyprland cannot establish focus or this kitty has focus (checked again while waiting), and when the request cannot be read whole: a command over 240 characters or with a control character, a file path with one, or a tool that is neither a command nor a file edit. The wait is `MUX_ASK_WAIT` seconds (45).
+The agent keeps its own prompt outside kitty, without a fresh desktop heartbeat (touch `asks/.answerer` every 3 seconds, expires at 10 seconds), when Hyprland cannot establish focus or this kitty has focus, or when the request cannot be shown safely. The hook accepts one printable command up to 240 characters or a file operation, with at most 250 characters for the full summary. Set `MUX_ASK_WAIT` to 1–55 seconds (default 45).
 
 ## Notification hints
 

@@ -271,6 +271,30 @@ class HooksTests(unittest.TestCase):
         self.assertNotIn("mux-status", out)
         self.assertNotIn("mux-ask claude", out)
 
+    def test_devin_installs_only_the_blocking_permission_hook(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, HOME=d):
+            path = Path(d, ".config/devin/config.json")
+            self.assertEqual(self.m.hooks(["--devin", "--install"]), 0)
+            self.assertEqual(self.m.hooks(["--devin", "--install"]), 0)
+            settings = json.loads(path.read_text())
+            self.assertEqual(set(settings["hooks"]), {"PermissionRequest"})
+            group, = settings["hooks"]["PermissionRequest"]
+            self.assertTrue(group["hooks"][0]["command"].endswith("mux-ask devin"))
+            self.assertEqual(self.m.hooks(["--devin", "--remove"]), 0)
+            self.assertEqual(json.loads(path.read_text()), {})
+
+    def test_existing_temporary_symlink_cannot_redirect_hook_settings(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d, "settings.json")
+            victim = Path(d, "unrelated")
+            victim.write_text("original")
+            Path(str(path) + ".tmp-kittymux").symlink_to(victim)
+            self.assertEqual(self.m.hooks(["--install", "--settings", str(path)]), 0)
+            self.assertEqual(victim.read_text(), "original")
+            self.assertFalse(path.is_symlink())
+
     def test_codex_gets_only_the_ask_hook(self):
         merged, added = self.m.merge_hooks({"hooks": {"SessionStart": [{"hooks": [{"command": "x"}]}]}}, "codex", status=False, ask=True)
         self.assertEqual(added, ["PermissionRequest"])
@@ -535,7 +559,7 @@ class MuxAskTests(unittest.TestCase):
     """bin/mux-ask: a PermissionRequest hook answered by a desktop shell (asks/<pane>.answer)."""
     BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "mux-ask")
 
-    def run_ask(self, payload, env_extra, answer=None, wait="3", focused_pid=999, heartbeat=True, hypr=True):
+    def run_ask(self, payload, env_extra, answer=None, wait="3", focused_pid=999, heartbeat=True, hypr=True, agent="claude"):
         """bin/mux-ask, run from a temp bin beside a stub mux-status and a stub hyprctl: it must never reach a real kitty (the
         real mux-status writes to the terminal or to KITTY_LISTEN_ON) nor depend on the compositor running the tests."""
         import shutil, tempfile, threading, time
@@ -543,6 +567,8 @@ class MuxAskTests(unittest.TestCase):
             bindir, state = os.path.join(root, "bin"), os.path.join(root, "state")
             os.makedirs(bindir)
             shutil.copy(self.BIN, os.path.join(bindir, "mux-ask"))
+            os.mkdir(os.path.join(root, "python"))
+            shutil.copy(os.path.join(os.path.dirname(self.BIN), "../python/kittymux_ask.py"), os.path.join(root, "python"))
             calls = os.path.join(root, "mux-status.calls")
             for name, body in (("mux-status", f'printf "%s\\n" "$*" >> {shlex.quote(calls)}\n'),
                                ("hyprctl", f'printf \'{{"pid": %s}}\\n\' "$(cat {shlex.quote(os.path.join(root, "focused"))} 2>/dev/null || echo 0)"\n')):
@@ -563,7 +589,7 @@ class MuxAskTests(unittest.TestCase):
                     os.utime(beat, (1, 1))
             if not hypr:
                 os.unlink(os.path.join(bindir, "hyprctl"))
-                for tool in "bash dirname readlink jq timeout head stat date mkdir chmod od tr mv grep rm sleep".split():
+                for tool in "bash python3 dirname readlink jq timeout head stat date mkdir chmod od tr mv grep rm sleep".split():
                     os.symlink(shutil.which(tool), os.path.join(bindir, tool))
                 env["PATH"] = bindir
             self.asks_root = root
@@ -579,14 +605,16 @@ class MuxAskTests(unittest.TestCase):
                             with open(os.path.join(root, "focused"), "w") as f:
                                 f.write(env_extra.get("KITTY_PID", "0"))
                             return
-                        with open(os.path.join(asks, reqs[0][:-5] + ".answer"), "w") as f:
-                            f.write(answer(req) if callable(answer) else f"{answer} {req['id']}")
+                        reply = answer(req) if callable(answer) else f"{answer} {req['id']}"
+                        if reply is not None:
+                            with open(os.path.join(asks, reqs[0][:-5] + ".answer"), "w") as f:
+                                f.write(reply)
                         return
                     time.sleep(0.05)
             t = threading.Thread(target=answer_it)
             if answer:
                 t.start()
-            r = subprocess.run([os.path.join(bindir, "mux-ask"), "claude"], input=json.dumps(payload), capture_output=True,
+            r = subprocess.run([os.path.join(bindir, "mux-ask"), agent], input=json.dumps(payload), capture_output=True,
                                text=True, env=env, timeout=20, start_new_session=True)
             if answer:
                 t.join()
@@ -627,7 +655,7 @@ class MuxAskTests(unittest.TestCase):
     def test_it_never_reaches_a_real_kitty_or_the_compositor(self):
         r, _ = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"},
                             answer="allow")
-        self.assertEqual(self.status_calls, ["--msg Allow? Run: ls waiting", "working"])      # the stub, not the real mux-status
+        self.assertEqual(self.status_calls, ["--msg Allow Bash? waiting", "working"])      # the stub, not the real mux-status
 
     def test_the_focused_kitty_shows_its_own_prompt_at_once_and_when_you_come_back(self):
         r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "4242"},
@@ -668,6 +696,56 @@ class MuxAskTests(unittest.TestCase):
         self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls -la"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=grab)
         self.assertEqual(seen["what"], "Run: ls -la")
         self.assertRegex(seen["id"], r"^[0-9a-f]{16}$")
+
+    def test_replaced_request_rejects_even_an_answer_for_the_original_id(self):
+        def replace(req):
+            path = os.path.join(self.asks_root, "state", "asks", req["key"] + ".json")
+            with open(path, "w") as f:
+                json.dump(dict(req, id="b" * 16, what="Run: " + req["id"]), f)
+            return "allow " + req["id"]
+        r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}},
+                               {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=replace)
+        self.assertEqual(r.stdout, "")
+        self.assertIn("w1.7.json", left)
+
+    def test_cli_supplies_decision_only_to_the_waiting_hook(self):
+        def submit(req):
+            args = [os.path.join(ROOT, "bin", "kirx"), "answer", req["key"], "deny", "--request-id", req["id"]]
+            state = os.path.join(self.asks_root, "state")
+            result = subprocess.run(args, env=dict(os.environ, KITTYMUX_STATE=state, KITTYMUX_SOCKET_DIRS=state),
+                                    capture_output=True, timeout=5)
+            self.sent.append(result.returncode)
+        for agent in ("claude", "codex"):
+            self.sent = []
+            payload = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "make check"}}
+            r, left = self.run_ask(payload, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=submit, agent=agent, wait="6")
+            self.assertEqual(self.sent, [0])
+            self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["decision"]["behavior"], "deny")
+            self.assertEqual(left, [])
+            self.assertNotIn("make check", str(self.status_calls))
+
+    def test_devin_permission_hook_returns_top_level_decisions(self):
+        payload = {"hook_event_name": "PermissionRequest", "tool_name": "exec", "tool_input": {"command": "make"}}
+        for choice, expected in (("allow", "approve"), ("deny", "block")):
+            r, left = self.run_ask(payload, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=choice, agent="devin")
+            self.assertEqual(json.loads(r.stdout), {"decision": expected})
+            self.assertEqual(left, [])
+
+    def test_argument_boundaries_and_wait_override(self):
+        env = {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}
+        payload = {"tool_name": "Bash", "tool_input": {"command": ["echo", "a b", "c"]}}
+        seen = {}
+        self.run_ask(payload, env, answer=lambda req: (seen.update(req), "deny " + req["id"])[1])
+        self.assertEqual(seen["what"], "Run: echo 'a b' c")
+        for wait in ("0", "56", "not a number"):
+            r, left = self.run_ask(payload, env, wait=wait)
+            self.assertEqual((r.returncode, r.stdout, left, self.status_calls), (0, "", [], []))
+
+    def test_ambiguous_or_hidden_payload_is_not_offered(self):
+        for command in ("ls\n", "ls\x00hidden", "ls\u202ehidden", ["ls", 1], {"x": "ls"}):
+            r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": command}},
+                                   {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, wait="1")
+            self.assertEqual((r.stdout, left, self.status_calls), ("", [], []))
 
     def test_what_cannot_be_read_whole_is_not_offered(self):
         for cmd in ("echo " + "x" * 300, "echo a\necho b"):
