@@ -240,13 +240,13 @@ def _faded(pt: dp.Painter, x, cy, text, size, color, room, **kw) -> float:
     return room
 
 
-def wrap(pt: dp.Painter, text: str, room: float, lines: int, size=T_META) -> list[str]:
+def wrap(pt: dp.Painter, text: str, room: float, lines: int, size=T_META, **kw) -> list[str]:
     """`text` in at most `lines` lines of `room` px, broken between words; the last one keeps the rest (it fades)."""
     out, cur = [], ""
     words = text.split()
     for i, word in enumerate(words):
         longer = f"{cur} {word}".strip()
-        if cur and pt.text_w(longer, size, family=UI) > room:
+        if cur and pt.text_w(longer, size, family=UI, **kw) > room:
             if len(out) == lines - 1:
                 cur = " ".join([cur] + words[i:])
                 break

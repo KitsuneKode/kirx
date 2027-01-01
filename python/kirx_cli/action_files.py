@@ -1,20 +1,26 @@
-"""Read an action once into bounded memory. Review, hash and run those same bytes."""
+"""Read an action once into bounded memory. Review, hash and run those same bytes, and know the programs outside the folder they start."""
+import functools
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import stat
 import tempfile
 import tomllib
 
 from kittymux_custom import KEY, valid_name
+from .action_runner import unpack  # noqa: F401 (the same bytes, in the run's own folder)
 from .common import STATE
 
 MANIFEST = "action.toml"
 MAX_BYTES = 8 * 1024 * 1024
 MAX_FILES = 512
+MAX_PROGRAM = 512 * 1024 * 1024   # above this a program is known by its size and dates, not by its bytes
+# These run the file they are given, so that file is part of what you approve.
+RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "nu", "python", "node", "bun", "deno", "ruby", "perl", "lua", "php"}
 
 
 def root():
@@ -106,17 +112,6 @@ def snapshot(folder):
     return files, digest.hexdigest()
 
 
-def unpack(files, folder):
-    folder.mkdir(mode=0o700)
-    for name, (mode, data) in files.items():
-        path = folder / name
-        if data is None:
-            path.mkdir()
-        else:
-            path.write_bytes(data)
-            path.chmod(mode & 0o777)
-
-
 def line(text, field):
     return next((n for n, s in enumerate(text.splitlines(), 1)
                  if re.match(rf"""\s*["']?{re.escape(field)}["']?\s*=""", s)), 1)
@@ -159,13 +154,7 @@ def manifest(files):
         require(mods and KEY.fullmatch(key) and len(set(mods)) == len(mods) and set(mods) != {"shift"},
                 "key", "choose one chord with ctrl, alt or super and a letter, digit or f1–f12")
     require(fields["where"] or "key" in fields, "where", "add palette, tab-menu or a key")
-    prog = run[0]
-    resolved = prog if prog.startswith("./") else executable(prog) if "/" not in prog else None
-    if prog.startswith("./"):
-        entry = files.get(prog[2:])
-        if not entry or entry[1] is None or not entry[0] & stat.S_IXUSR:
-            resolved = None
-    return fields, line(text, "key"), resolved, line(text, "run")
+    return fields, line(text, "key"), line(text, "run")
 
 
 def executable(prog):
@@ -174,25 +163,94 @@ def executable(prog):
     return shutil.which(prog, path=search) if search else None
 
 
+def start(run, files):
+    """(the command that is really started, the files outside the folder it depends on). Scripts are followed to their interpreter, and
+    `#!/usr/bin/env tool` to the tool, so neither can become something else after the approval. ValueError says what to fix."""
+    argv, outside = list(run), []
+    for _ in range(5):                                           # as deep as Linux follows one
+        prog = argv[0]
+        if prog.startswith("./"):
+            mode, data = files.get(prog[2:], (0, None))
+            if data is None or not mode & stat.S_IXUSR:
+                raise ValueError(f"add {prog!a} and make it executable")
+            head = data[:256]
+        else:
+            path = prog if os.path.isabs(prog) and os.access(prog, os.X_OK) else None if "/" in prog else executable(prog)
+            if not path:
+                raise ValueError(f"install {prog!a} on PATH or use ./program")
+            argv[0] = path
+            outside.append(path)
+            try:
+                with open(path, "rb") as f:
+                    head = f.read(256)
+            except OSError:
+                head = b""                                       # may be run, not read: known by its dates
+        if not head.startswith(b"#!"):
+            break
+        words = head[2:].split(b"\n")[0].decode(errors="replace").strip().split(None, 1)
+        if not words:
+            break
+        if os.path.basename(words[0]) == "env":
+            rest = words[1] if len(words) > 1 else ""
+            try:
+                words = shlex.split(rest[2:]) if rest.startswith("-S") else rest.split()
+            except ValueError:
+                words = []
+            if not words or words[0].startswith("-") or "=" in words[0]:
+                raise ValueError(f"name the program in the first line of {os.path.basename(prog)!a} without env options")
+        argv = words + argv
+    runner = os.path.basename(argv[0]).rstrip("0123456789.") in RUNNERS
+    for arg in argv[1:]:
+        if runner and arg in ("-c", "-e", "-m"):
+            runner = False                                       # what follows is code or a module's name
+        script = runner and not arg.startswith("-")
+        if os.path.isabs(arg) and os.path.isfile(arg) and (script or os.access(arg, os.X_OK)):
+            outside.append(arg)
+        runner = runner and not script
+    return argv, sorted(set(outside))
+
+
+@functools.lru_cache(maxsize=256)
+def _bytes_of(path, *_facts):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def fingerprint(path):
+    """[as named, where it really is, its mode, what is in it]: one that was replaced or edited gets another."""
+    real = os.path.realpath(path)
+    try:
+        info = os.stat(real)
+        facts = info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+        try:
+            content = _bytes_of(real, *facts) if info.st_size <= MAX_PROGRAM else list(facts)
+        except PermissionError:
+            content = list(facts)
+    except OSError as e:
+        raise ValueError(f"check {path!a}: {e.strerror}") from None
+    return [path, real, info.st_mode, content]
+
+
 def inspect(name):
     if not valid_name(name):
         raise ValueError("choose a lowercase name with letters, numbers, underscores or hyphens")
     folder = root() / name
     try:
         files, digest = snapshot(folder)
-        fields, key_line, resolved, run_line = manifest(files)
+        fields, key_line, run_line = manifest(files)
     except (OSError, ValueError, RecursionError, OverflowError) as e:
         message = str(e)
         if not re.match(r"^\d+: ", message):
             message = "1: check the action folder and files: " + message
         raise ValueError(f"{folder / MANIFEST}:{message}") from None
-    if not resolved:
-        prog = fields["run"][0]
-        fix = f"add {prog!a} and make it executable" if prog.startswith("./") else f"install {prog!a} on PATH or use ./program"
-        fields.update(name=name, error=f"{folder / MANIFEST}:{run_line}: {fix}", reason="Missing program", approved=False)
+    try:
+        argv, outside = start(fields["run"], files)
+        seen = [fingerprint(path) for path in outside]
+    except ValueError as e:
+        fields.update(name=name, error=f"{folder / MANIFEST}:{run_line}: {e}", reason="Missing program", approved=False)
         return fields, {}
-    digest = hashlib.sha256((digest + "\0" + resolved).encode()).hexdigest()
-    fields.update(name=name, digest=digest, program=resolved, key_line=key_line)
+    digest = hashlib.sha256(json.dumps([digest, argv, seen]).encode()).hexdigest()
+    fields.update(name=name, digest=digest, program=argv[0], argv=argv, programs=[real for _, real, _, _ in seen], key_line=key_line)
     return fields, files
 
 

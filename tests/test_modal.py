@@ -95,20 +95,20 @@ class ModalPlanTests(unittest.TestCase):
         self.assertEqual(plan["close"], [])                     # neither the plain pane nor another kitten's overlay
 
 
-def _load_palette():
+def _load_palette(name="palette-kit"):
     import importlib.util
     from unittest.mock import patch
     root = os.path.join(os.path.dirname(__file__), "..")
-    path = os.path.join(root, "python", "palette-kit.py")
-    spec = importlib.util.spec_from_file_location("palette_kit_test", path)
+    path = os.path.join(root, "python", name + ".py")
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_") + "_test", path)
     mod = importlib.util.module_from_spec(spec)
     attrs = {
         "kittens.tui.handler": dict(Handler=type("Handler", (), {"atomic_update": staticmethod(lambda f: f)}),
                                     kitten_ui=lambda **kw: lambda fn: fn, result_handler=lambda **kw: lambda fn: fn),
-        "kittens.tui.loop": dict(Loop=MagicMock(), MouseButton=types.SimpleNamespace(LEFT=1)),
+        "kittens.tui.loop": dict(Loop=MagicMock(), MouseButton=types.SimpleNamespace(LEFT=1, WHEEL_UP=8, WHEEL_DOWN=16)),
         "kittens.tui.operations": dict(MouseTracking=types.SimpleNamespace(full=1), set_cursor_position=lambda *a: "", set_cursor_visible=lambda on: "", styled=lambda t, **kw: t),
         "kitty.fast_data_types": dict(wcswidth=len),
-        "kitty.key_encoding": dict(EventType=types.SimpleNamespace(RELEASE="release")),
+        "kitty.key_encoding": dict(EventType=types.SimpleNamespace(PRESS="press", REPEAT="repeat", RELEASE="release")),
         "kitty.rgb": dict(Color=MagicMock()),
         "kitty.typing_compat": dict(BossType=object),
     }
@@ -718,9 +718,9 @@ class AboveTests(unittest.TestCase):
         mouse("RELEASE", 38)
         ui.on_click.assert_called_once()
 
-    def hovering(self):
+    def hovering(self, page="palette"):
         mod = _load_palette()
-        ui = mod.Palette("tab")
+        ui = mod.Palette(page)
         ui.viewport, ui.px, ui.rect = [800, 640, 1, 0, 0], True, (0, 0, 208, 600)
         ui.hits = tuple((28 * i, 28 * i + 28, i) for i in range(20))
         ui.shown = [{"action": {"op": "focus-tab", "tab": i}} for i in range(20)]
@@ -743,6 +743,14 @@ class AboveTests(unittest.TestCase):
             ui._move(-1)
         queue.pop()()
         self.assertEqual((drawn, queue), ([19, 14], []))
+
+    def test_hovering_never_moves_what_enter_does_where_a_row_approves_closes_or_ends_something(self):
+        for page in ("request", "tab", "forwards", "project"):
+            with self.subTest(page=page):
+                ui, queue, drawn, move = self.hovering(page)
+                move(7)
+                queue.pop()()
+                self.assertEqual((ui.cur.index, ui.hot, drawn), (0, 7, [0]))      # lit up, not picked
 
     def test_a_drawing_waits_for_the_last_picture_to_leave(self):
         ui, queue, drawn, move = self.hovering()

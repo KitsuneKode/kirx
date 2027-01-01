@@ -17,8 +17,8 @@
                          Restored agent windows ASK before resuming (Enter resume · n new · s shell · a all); KITTYMUX_RESUME=auto or `touch $STATE/resume-auto` skips the question
   kirx spawn       start agents straight into a new tab or split of the focused kitty (current directory), several at once:
                          spawn claude | spawn claude,codex,devin [--tab|--hsplit|--vsplit] [--cwd DIR]     (names or c x d u o a g)
-  kirx actions     new NAME | list | check [NAME] | try NAME [--json]   personal programs in ~/.config/kirx/actions
-  kirx ask         "Question" [--timeout SECONDS]    pipe choices to kirx pick for the same card
+  kirx actions     new NAME | list | check [NAME] [--switch] | try NAME [--json]   personal programs in ~/.config/kirx/actions
+  kirx ask         "Question" [--timeout SECONDS]    pipe choices to kirx pick ["Title"] for the same card
   kirx pick        agent launcher for your window manager or shell: what needs you (longest-waiting first), every running agent, conversations you closed, a new agent — type, Enter, you are there:
                          pick [--menu rofi|fuzzel|fzf] [--list|--json]      (bind `kirx pick --menu rofi` in your window manager to reach any agent from anywhere)
   kirx pin         keep a conversation at the top of `pick` and out of the age limits; also unpin | settle | unsettle (settled ones fold away; `pick --all` shows them):
@@ -144,7 +144,7 @@ def _dispatch(argv: list[str]) -> int:
     if cmd == "actions":
         from .custom import actions
         return actions(argv[1:])
-    if cmd == "ask" or cmd == "pick" and ("--timeout" in argv or len(argv) == 1 and _choices_on_stdin()):
+    if cmd == "ask" or cmd == "pick" and ("--timeout" in argv or (len(argv) == 1 or len(argv) == 2 and not argv[1].startswith("-")) and _choices_on_stdin()):
         from .questions import question
         return question(cmd, argv[1:])
     if cmd == "pick":
@@ -258,10 +258,10 @@ def _dispatch_actions(cmd: str, argv: list[str]) -> int:
 
 
 def _choices_on_stdin():
-    # Window-manager launchers commonly inherit /dev/null.
+    # Window-manager launchers commonly inherit /dev/null. Node gives a child a socket, not a pipe.
     import stat
     try:
         mode = os.fstat(sys.stdin.fileno()).st_mode
-        return stat.S_ISFIFO(mode) or stat.S_ISREG(mode)
+        return stat.S_ISFIFO(mode) or stat.S_ISREG(mode) or stat.S_ISSOCK(mode)
     except (OSError, AttributeError, ValueError):
         return False

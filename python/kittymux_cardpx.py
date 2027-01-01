@@ -20,10 +20,12 @@ WIDTH = 520                      # other pages: Activity, Usage, Settings, Keys,
 PALETTE_WIDTH = 330              # palette page (docs/design/PARITY.md)
 MENU_WIDTH = 208
 MENU_PAD = 8
+MENU_RULE_H = 9                  # between two groups of a menu: a hairline with room
 MIN_CARD_W = 160
 MARGIN = 2 * B.STEP              # between the card and the pane's edges, at least
 HEAD_H = 48                      # other pages
 PALETTE_HEAD_H = 46              # palette search field
+HEADING_H = 32                   # a question above the field
 ROW_H = 32                       # other pages
 PALETTE_ROW_H = 28               # palette row height (docs/design/PARITY.md)
 PALETTE_AWAY_ROW_H = 44          # two-line "Since you last looked" row (title + question/error/changes)
@@ -41,6 +43,7 @@ PALETTE_BODY_PAD = 6             # breathing room between the last palette row a
 RADIUS = 16                      # palette card radius (docs/design/PARITY.md)
 PALETTE_INSET = B.INSET
 PALETTE_PILL_R = RADIUS - PALETTE_INSET
+OVER = 0.5                       # of the picked row's surface
 PAGE_PAD = B.PAD + B.STEP
 PALETTE_PAD = 18
 PALETTE_TILE_GAP = 8
@@ -184,7 +187,7 @@ def _row_height(it: dict, row_h: float, palette: bool) -> float:
 
 
 def _heights(flat, shown, label_h: float, row_h: float, palette: bool = False) -> list:
-    return [label_h if kind == "header" else 0 if kind == "gap" else (_row_height(shown[v], row_h, palette) if kind == "item" else row_h)
+    return [label_h if kind == "header" else 0 if kind == "gap" else MENU_RULE_H if kind == "rule" else (_row_height(shown[v], row_h, palette) if kind == "item" else row_h)
             for kind, v in flat]
 
 
@@ -309,10 +312,11 @@ def _palette_right_text(it: dict, query: str) -> str:
     return it.get("project") or it.get("detail") or ""
 
 
-def _row_bg(base, dark, picked, pressed):
+def _row_bg(base, dark, picked, pressed, over=False):
+    """`over`: the pointer is on a row that Enter does not choose, so it is fainter than the picked one."""
     if pressed:
         return B.surface_bg(B.surface_bg(base, dark), dark)
-    return B.surface_bg(base, dark) if picked else base
+    return B.surface_bg(base, dark) if picked else th.blend(B.surface_bg(base, dark), base, OVER) if over else base
 
 
 def _away_mark(pt, cx: float, cy: float, state: str, color: int) -> None:
@@ -365,13 +369,13 @@ def _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed) -> 
         B._faded(pt, left, y + AWAY_DETAIL_Y, it["detail"], B.T_META, p.muted, detail_room, family=B.UI)
 
 
-def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = PALETTE_ROW_H) -> None:
+def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = PALETTE_ROW_H, over=False) -> None:
     if it.get("away_state"):
         _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed)
         return
     cy, left, right = y + PALETTE_ROW_H / 2, PALETTE_PAD, width - PALETTE_PAD
-    row_bg = _row_bg(base, pt.dark, picked, pressed)
-    if picked or pressed:
+    row_bg = _row_bg(base, pt.dark, picked, pressed, over)
+    if picked or pressed or over:
         pt.fill_rrect(PALETTE_INSET, y, width - 2 * PALETTE_INSET, PALETTE_ROW_H, PALETTE_PILL_R, row_bg)
     tiles = _tiles_for(it)
     if tiles:
@@ -409,10 +413,10 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
         B._faded(pt, left, cy, it["title"], B.T_TITLE, p.text, room, family=B.UI)
 
 
-def _item(pt, it, y, width, p, base, query, picked, pressed) -> None:
+def _item(pt, it, y, width, p, base, query, picked, pressed, over=False) -> None:
     cy, left, right = y + ROW_H / 2, PAGE_PAD, width - PAGE_PAD
-    row_bg = _row_bg(base, pt.dark, picked, pressed)
-    if picked or pressed:
+    row_bg = _row_bg(base, pt.dark, picked, pressed, over)
+    if picked or pressed or over:
         pt.fill_rrect(B.INSET, y, width - 2 * B.INSET, ROW_H, B.ACTIVE_R, row_bg)
     glyph, tone = it["mark"]
     tiles = _tiles_for(it)
@@ -534,12 +538,13 @@ def surface(pt, width: float, height: float) -> int:
 
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
            resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0,
-           menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None) -> Card:
-    """The card for a pane of `pane_w` x `pane_h` device px. `palette=True` draws the 330 px command palette with 28 px rows,
+           menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None, heading: str = "") -> Card:
+    """The card for a pane of `pane_w` x `pane_h` device px. `heading`: a line above the field. `palette=True` draws the 330 px command palette with 28 px rows,
     plain line action icons, right-hand project/key column, and hairline footer; other pages keep WIDTH (520 px) and ROW_H (32 px)."""
     s = scale
     palette = palette or menu
-    head_h = PALETTE_HEAD_H if palette else HEAD_H
+    above = HEADING_H if heading else 0
+    head_h = above + (PALETTE_HEAD_H if palette else HEAD_H)
     row_h = PALETTE_ROW_H if palette else ROW_H
     label_h = PALETTE_LABEL_H if palette else LABEL_H
     label_bottom = PALETTE_LABEL_BOTTOM if palette else LABEL_BOTTOM
@@ -553,7 +558,9 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     shown = P.filter_items(items, query)
     flat = P.rows_of(items, query)
     if menu:
-        flat = [(k, v) for k, v in flat if k == "item"]
+        rows = [(k, v) for k, v in flat if k == "item"]
+        flat = [row for n, row in enumerate(rows) for row in
+                ([("rule", "")] if n and shown[row[1]]["group"] != shown[rows[n - 1][1]]["group"] else []) + [row]]
         head_h, body_pad, target_w = MENU_PAD, 0, MENU_WIDTH
     heights = _heights(flat, shown, label_h, row_h, palette)
     max_w = max(MIN_CARD_W, pane_w / s - 2 * MARGIN)
@@ -594,8 +601,10 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     cr = cairo.Context(surf)
     pt = dp.Painter(cr, s, pal, resources)
     base = surface(pt, width, height)
-    left, right, cy = pad, width - pad, head_h / 2
+    left, right, cy = pad, width - pad, (above + head_h) / 2
     x, clear = left, ()
+    if heading:
+        B._faded(pt, left, above / 2 + B.STEP, heading, field_size, pal.text, max(MIN_TITLE_ROOM, right - left), family=B.UI, weight=B.MEDIUM)
     if query or placeholder:
         B._search_icon(pt, left + SEARCH_ICON_OX, cy, pal.muted)
         x += search_adv
@@ -605,7 +614,7 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         B._faded(pt, x, cy, subtitle, B.T_META, pal.muted, max(MIN_TITLE_ROOM, right - x), family=B.UI)
     elif title and not subtitle:
         x += pt.text(x, cy, title, field_size, pal.text, family=B.UI, weight=B.MEDIUM) + B.STEP
-    caret_color = pal.accent if palette else pal.text
+    caret_color = pal.accent if palette and not heading else pal.text
     if query:
         end = x + B._faded(pt, x, cy, query, field_size, pal.text, max(MIN_TITLE_ROOM, right - x - QUERY_RIGHT_PAD), family=B.UI)
         pt.fill_rrect(end + CARET_AFTER, cy - caret_h / 2, CARET_W, caret_h, CARET_R, caret_color)
@@ -633,11 +642,13 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
             pt.text(left, y + label_h - label_bottom, v, B.T_META, pal.muted, family=B.UI, weight=weight, width=max(MIN_TITLE_ROOM, right - left))
         elif kind == "note":
             B._faded(pt, left, y + row_h / 2, v, B.T_META, pal.muted, right - left, family=B.UI)
+        elif kind == "rule":
+            _draw_hairline(pt, y + h / 2, width)
         elif kind == "item":
             if palette:
-                _palette_item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, h=h)
+                _palette_item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, h=h, over=v == hot)
             else:
-                _item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed)
+                _item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, over=v == hot)
             hits.append((int(round(y * s)), int(round(min(y + h, head_h + body) * s)), v))
         y += h
     cr.restore()

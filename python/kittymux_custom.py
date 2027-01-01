@@ -18,6 +18,12 @@ def read(path, limit=512 * 1024):
         return data
 
 
+def index(state):
+    """(the folder the menus belong to, its rows)."""
+    got = json.loads(read(os.path.join(state, "actions.json")))
+    return got["folder"], got["actions"]
+
+
 def valid_name(name):
     return isinstance(name, str) and NAME.fullmatch(name) is not None
 
@@ -26,7 +32,7 @@ def items(state, tab=0):
     import kittymux_palette as P
     where = "tab-menu" if tab else "palette"
     try:
-        rows = json.loads(read(os.path.join(state, "actions.json")))
+        _folder, rows = index(state)
         out = []
         for row in rows:
             name = row["name"]

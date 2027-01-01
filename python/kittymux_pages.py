@@ -134,10 +134,10 @@ def keys(sections) -> list:
     return [P._item(P._text(head, 40), desc[:1].upper() + desc[1:], "", right=chord) for head, rows in sections for chord, desc in rows]
 
 
-def tab(got: dict) -> list:
-    """What you can do with one tab: `{id, title, muted}`."""
+def tab(got: dict, mine=()) -> list:
+    """What you can do with one tab: `{id, title, muted}`, then `mine`, your own actions. Close stays last."""
     if not got:
         return []
     act = lambda title, do: P._item(got["title"], title, "", action={"op": "tab", "do": do, "tab": got["id"]})          # noqa: E731
     return [P._item(got["title"], "Go to it", "", action={"op": "focus-tab", "tab": got["id"]}), act("Rename", "rename"), act("Split right", "split"),
-            act("Unmute" if got["muted"] else "Mute", "mute"), act("Close", "close")]
+            act("Unmute" if got["muted"] else "Mute", "mute"), *mine, dict(act("Close", "close"), **({"group": ""} if mine else {}))]

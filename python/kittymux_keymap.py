@@ -13,7 +13,8 @@ import re
 import kittymux_files
 import kittymux_layout
 
-_MODS = (("super", "super"), ("cmd", "super"), ("ctrl", "ctrl"), ("control", "ctrl"), ("alt", "alt"), ("opt", "alt"), ("option", "alt"), ("shift", "shift"))
+_MODS = (("super", "super"), ("cmd", "super"), ("ctrl", "ctrl"), ("control", "ctrl"), ("alt", "alt"), ("opt", "alt"), ("option", "alt"), ("shift", "shift"),
+         ("⌘", "super"), ("⌃", "ctrl"), ("⌥", "alt"), ("⇧", "shift"))
 _MOD_ORDER = {"super": 0, "ctrl": 1, "alt": 2, "shift": 3}
 _MOD_NAME = dict(_MODS)
 _KEY_WORDS = {"slash": "/", "comma": ",", "period": ".", "semicolon": ";", "backslash": "\\", "bracketleft": "[", "bracketright": "]",
@@ -224,6 +225,13 @@ def maps_in(path: str) -> list[tuple[str, str]]:
 _OPTIONAL = {"ctrl+shift+p", "ctrl+shift+f", "ctrl+,", "ctrl+shift+n", "ctrl+shift+d"}
 
 
+def _generated(lines) -> bool:
+    """Whether a program or the environment adds to the config: that cannot be read here, so it may hold any key. Our own generator, which
+    install.sh adds, holds none."""
+    return any(line.split(None, 1)[:1] in (["envinclude"], ["geninclude"]) and not line.rstrip().endswith("/python/kittymux_layout.py")
+               for line in lines)
+
+
 def respect_user_shortcuts(template: str, cfg_dir: str) -> str:
     """Omit both the default and its focus-specific maps for a user-owned key or sequence prefix."""
     segments, whole = _read_config(cfg_dir)
@@ -238,11 +246,7 @@ def respect_user_shortcuts(template: str, cfg_dir: str) -> str:
                 return chord_key(rest.split()[0].lower().replace("kitty_mod", mod)).partition(">")[0]
         return ""
 
-    # What a program or the environment adds cannot be read here, so it may hold any of them.
-    # Our own generator, which install.sh adds, holds no keys.
-    unseen = not whole or any(
-        line.split(None, 1)[:1] in (["envinclude"], ["geninclude"]) and not line.rstrip().endswith("/python/kittymux_layout.py") for line in lines)
-    taken = _OPTIONAL if unseen else _OPTIONAL.intersection(map(first_key, lines))
+    taken = _OPTIONAL if not whole or _generated(lines) else _OPTIONAL.intersection(map(first_key, lines))
     return "".join(line for line in template.splitlines(keepends=True) if first_key(line) not in taken)
 
 
@@ -258,18 +262,32 @@ def user_map_sources(cfg_dir: str, conf: str | None = None) -> dict[str, tuple[s
     return src
 
 
-def reserved_chords(cfg_dir: str, templates) -> set[str] | None:
-    """Include conditional maps and sequence prefixes when adding optional keys."""
+def key_owners(cfg_dir: str, templates) -> tuple[dict[str, str], str]:
+    """({chord: "your kitty config" or "kirX"}, why that may not be all of them or ""): every key an optional shortcut must leave alone. A
+    conditional map, a mode's key, the first step of a sequence and a bare `map KEY` all count."""
     segments, whole = _read_config(cfg_dir)
-    if not whole:
-        return None
-    lines = [line for _, group in segments for line in group]
+    yours = [line for _, group in segments for line in group]
+    unseen = "" if whole else "your kitty config could not be read"
+    if _generated(yours):
+        unseen = "part of your kitty config comes from geninclude or envinclude, which kirX cannot read"
+    ours = []
     for path in templates:
         text = kittymux_files.read_text(path, CONFIG_BYTES)
         if text is None:
-            return None
-        lines.extend(text.splitlines())
-    return {chord_key(key).partition(">")[0] for key, _, _, _ in _parse(lines, _kitty_mod(lines))}
+            unseen = unseen or f"{path} could not be read"
+        ours += (text or "").splitlines()
+    owners, mod = {}, _kitty_mod(ours + yours)
+    for who, lines in (("kirX", ours), ("your kitty config", yours)):
+        for line in lines:
+            head, rest = (line.split(None, 1) + ["", ""])[:2]
+            if head != "map":
+                continue
+            key = (_map_options(rest)[1].split() or [""])[0].strip(">").lower().replace("kitty_mod", mod)
+            if key.startswith("--"):
+                unseen = unseen or "a map line in your kitty config could not be read"
+            elif key:
+                owners[chord_key(key).partition(">")[0]] = who
+    return owners, unseen
 
 
 def user_kitty_maps(cfg_dir: str, conf: str | None = None) -> list[tuple[str, str]]:

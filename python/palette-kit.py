@@ -63,7 +63,8 @@ SINGLE_PANE_SLACK = 72            # max padding difference (device px) between a
 PALETTE_FOOT_LEFT = "↑↓ Move"
 PALETTE_FOOT_RIGHT = "Enter Open  Esc Close"
 PROJECT_FOOT_RIGHT = "Enter Open  Backspace Back  Esc Close"
-COMPACT_PAGES = ("forwards", "palette", "projects", "project", "folders")
+COMPACT_PAGES = ("forwards", "palette", "projects", "project", "folders", "pick")
+STEADY_PAGES = ("request", "tab", "forwards", "project")      # a row may approve, close or end something: hovering never moves what Enter does
 
 
 def _C(rgb: int) -> Color:
@@ -316,6 +317,7 @@ def _pixels(size) -> bool:
 
 class Palette(kittymux_redraw.Redraws, Handler):
     mouse_tracking = MouseTracking.full                 # hover moves the pick, a left click does it
+    heading, behind = "", _BEHIND                       # a question above the field, the pane under it (kittymux_question)
 
     def __init__(self, page: str, arg=None):
         super().__init__()
@@ -496,7 +498,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if page == "keys":
             return PG.keys(got)
         if page == "tab":
-            return PG.tab(got) + (kittymux_custom.items(_STATE_DIR, got["id"]) if got else [])
+            return PG.tab(got, kittymux_custom.items(_STATE_DIR, got["id"]) if got else ())
         if page == "themes":
             import kittymux_themes
             return kittymux_themes.items(got[0], active=got[1], polarity=self.polarity)
@@ -626,7 +628,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
                          keys=keys, note=note, resources=self.res, hot=self.hot,
                          pressed=self.pressed if self.hot == self.pressed else None,
                          subtitle=project.subtitle if project else "", back=bool(project),
-                         palette=is_palette, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
+                         palette=is_palette, heading=self.heading, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
         self.scroll, self.hits, self.clear, self.rect = card.scroll, card.hits, card.clear, (card.x, card.y, card.width, card.height)
         self._image(card.png, card.x // cw, card.y // ch, card.x % cw, card.y % ch)
         if self.viewport:
@@ -891,11 +893,11 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if self.viewport:
             self.hot = self._target(mouse_event)
         i = self._at(mouse_event)[1]
-        if i >= 0 and i != self.cur.index and (self.shown[i]["action"] or self.page != "request"):
+        if self.page not in STEADY_PAGES and i >= 0 and i != self.cur.index:
             self.moved, self.cur.index = True, i
             self._unask()
             self.redraw()
-        elif old != self.hot and (self.pressed is not None or "clear" in (old, self.hot)):
+        elif old != self.hot and (self.page in STEADY_PAGES or self.pressed is not None or "clear" in (old, self.hot)):
             self.redraw()
 
     def on_click(self, mouse_event) -> None:
@@ -953,9 +955,7 @@ def main(args: list[str]) -> str:
     atexit.register(_leave)
     if "--dialog" in args:
         import kittymux_question
-        ui = kittymux_question.dialog(Palette, _STATE_DIR, M.word_after(args, "--dialog"))
-        Loop().loop(ui)
-        ui.finish()
+        kittymux_question.run(Palette, _STATE_DIR, M.word_after(args, "--dialog"))
         _RT.left = True
         return ""
     ui = Palette(page if page in PG.PAGES and (arg or page not in ("request", "session", "tab")) else "palette", arg)

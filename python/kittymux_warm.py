@@ -121,7 +121,7 @@ def run(boss, origin, kit: str, words: tuple):
     if overlay:
         if given:
             overlay._kirx_page = words[words.index("--page") + 1] if "--page" in words else None     # its command line does not say
-            send(overlay, given, listing(boss) if "--page" not in words or overlay._kirx_page == "palette" else None)
+            send(overlay, given, listing(boss) if "--dialog" not in words and ("--page" not in words or overlay._kirx_page == "palette") else None)
         keep(AFTER_CARD)
     return overlay
 

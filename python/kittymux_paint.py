@@ -146,14 +146,14 @@ class Painter:
         self.resources = resources or Resources()
 
     # text ------------------------------------------------------------------------------------------------------------
-    def layout(self, text, size, weight=Pango.Weight.NORMAL, family=UI_FONT, width=None, tnum=False, track=0.0, mid=False):
-        key = (text, size, weight, family, width, tnum, track, mid, self.s)
+    def layout(self, text, size, weight=Pango.Weight.NORMAL, family=UI_FONT, width=None, tnum=False, track=0.0, mid=False, plain=False):
+        key = (text, size, weight, family, width, tnum, track, mid, plain, self.s)
         lo = self.resources.get(self.resources.layouts, key,
-                                lambda: self._layout(text, size, weight, family, width, tnum, track, mid))
+                                lambda: self._layout(text, size, weight, family, width, tnum, track, mid, plain))
         PangoCairo.update_layout(self.cr, lo)
         return lo
 
-    def _layout(self, text, size, weight, family, width, tnum, track, mid=False):
+    def _layout(self, text, size, weight, family, width, tnum, track, mid=False, plain=False):
         lo = PangoCairo.create_layout(self.cr)
         def font():
             fd = Pango.FontDescription.from_string(family)
@@ -165,6 +165,8 @@ class Painter:
         attrs = Pango.AttrList()
         if tnum:
             attrs.insert(Pango.attr_font_features_new("tnum"))
+        if plain:                                # a command: every character as it is, no -> or != drawn as one sign
+            attrs.insert(Pango.attr_font_features_new("calt=0, liga=0, clig=0"))
         if track:
             attrs.insert(Pango.attr_letter_spacing_new(int(track * self.s * Pango.SCALE)))
         lo.set_attributes(attrs)

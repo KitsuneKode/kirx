@@ -29,18 +29,20 @@ Use `kirx palette --help` for usage. Exit status is 2 for an unknown argument, a
 
 ## `kirx actions`
 
-[Write your own actions](/docs/users/actions) in any language. Each runs as you, without a sandbox, after approval inside kitty. All four commands accept `--json`.
+[Write your own actions](/docs/users/actions) in any language. Each runs as you, without a sandbox, after approval inside kitty. All four commands accept `--json`, which leaves out anything that looks like a credential.
 
 ```sh
 kirx actions new sample
 kirx actions list
-kirx actions check [NAME]
+kirx actions check [NAME] [--switch]
 kirx actions try sample --json
 ```
 
+`list` only reads. `check` also brings the menus and shortcuts up to date. `--switch` moves the menus to the folder `XDG_CONFIG_HOME` names now. An action whose pane was closed before it finished exits 129, and a quiet one that took longer than 30 seconds exits 124.
+
 ## `kirx ask`
 
-Run `kirx ask "Branch name" [--timeout SECONDS]` to read one answer inside kitty. Pipe lines to `kirx pick` for a choice. Both print the answer and exit 0, or exit 130 on cancellation, 124 on timeout and 4 without a usable kitty.
+Run `kirx ask "Branch name" [--timeout SECONDS]` to read one answer inside kitty. Pipe lines to `kirx pick ["Title"]` for a choice. Both print the answer and exit 0, or exit 130 on cancellation, 124 on timeout and 4 without a usable kitty.
 
 ## `kirx projects`
 

@@ -1,35 +1,52 @@
 """Script requests are tied to the caller's own kitty and exact pane."""
-import json
 import os
-from pathlib import Path
+import select
 import sys
-import tempfile
 import time
 
+import kittymux_channel
 from . import HOME_DIR
 from .common import STATE
 from .sockets import _ls, _own_kitty_socket, _run
 
 CANCEL, TIMEOUT, NO_KITTY = 130, 124, 4
+OPEN_S = 10                       # for kitty to open the card or the window, on a busy machine
+MAX_INPUT = 65536
 
 
 def ask_card(sock, wid, request, timeout=30):
-    Path(STATE).mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=STATE, prefix="question-") as tmp:
-        folder = Path(tmp)
-        until = time.monotonic() + timeout
-        (folder / "request").write_text(json.dumps(dict(request, until=until), ensure_ascii=False))
-        kit = os.path.join(HOME_DIR, "python", "palette-kit.py")
+    """(exit code, answer). `timeout` None: as long as the card is open. The card closes by itself when this command ends."""
+    until = None if timeout is None else time.monotonic() + timeout
+    with kittymux_channel.Door(STATE, "question") as door:
         rc, _ = _run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{wid}",
-                      kit, "--origin", str(wid), "--dialog", folder.name], 5)
-        if rc:
-            return NO_KITTY, None
-        while time.monotonic() < until:
-            if (folder / "answer").exists():
-                value = json.loads((folder / "answer").read_text())
-                return (CANCEL if value is None else 0), value
-            time.sleep(0.025)
-    return TIMEOUT, None
+                      os.path.join(HOME_DIR, "python", "modal-kit.py"), "--dialog", door.name], 5)
+        opened = time.monotonic() + OPEN_S
+        link = None if rc else door.accept(opened if until is None else min(opened, until))
+        if link is None:
+            return TIMEOUT if until is not None and time.monotonic() >= until else NO_KITTY, None
+        with link:
+            try:
+                link.send(request, until)
+                value = link.recv(until)
+            except TimeoutError:
+                return TIMEOUT, None
+            except (EOFError, OSError):
+                return CANCEL, None
+    return (CANCEL if value is None else 0), value
+
+
+def _read(until):
+    """Everything piped in. The time limit counts here too: a pipe that never closes must not hold the script."""
+    fd, raw = sys.stdin.fileno(), b""
+    while len(raw) <= MAX_INPUT:
+        left = until - time.monotonic()
+        if left <= 0 or not select.select([fd], [], [], left)[0]:
+            raise TimeoutError
+        block = os.read(fd, MAX_INPUT + 1 - len(raw))
+        if not block:
+            break
+        raw += block
+    return raw
 
 
 def question(cmd, args):
@@ -38,24 +55,27 @@ def question(cmd, args):
         if "--timeout" in args:
             i = args.index("--timeout")
             timeout = float(args[i + 1])
-            del args[i:i + 2]
-        if not 0 < timeout <= 3600:
+            args = args[:i] + args[i + 2:]
+        if not 0 < timeout <= 3600 or len(args) > 1:
             raise ValueError
-        if cmd == "ask":
-            if len(args) != 1 or not args[0].isprintable() or not 0 < len(args[0]) <= 160:
-                raise ValueError
-            request = dict(kind=cmd, title=args[0])
-        else:
+        until = time.monotonic() + timeout
+        title = args[0] if args else "Choose one" if cmd == "pick" else ""
+        if not title.strip() or title.startswith("--") or not title.isprintable() or len(title) > 160:
+            raise ValueError
+        request = dict(kind=cmd, title=title)
+        if cmd == "pick":
             if sys.stdin.isatty():
                 raise ValueError
-            raw = sys.stdin.buffer.read(65537)
+            raw = _read(until)
             choices = raw.decode().splitlines()
-            if args or len(raw) > 65536 or not 0 < len(choices) <= 1000 or any(
+            if len(raw) > MAX_INPUT or not 0 < len(choices) <= 1000 or any(
                     not s.strip() or len(s) > 160 or not s.isprintable() for s in choices):
                 raise ValueError
-            request = dict(kind=cmd, choices=choices)
+            request["choices"] = choices
+    except TimeoutError:
+        return TIMEOUT
     except (IndexError, ValueError):
-        print('usage: kirx ask "Question" [--timeout SECONDS] or pipe one choice per line to kirx pick [--timeout SECONDS]', file=sys.stderr)
+        print('usage: kirx ask "Question" [--timeout SECONDS] or pipe one choice per line to kirx pick ["Title"] [--timeout SECONDS]', file=sys.stderr)
         return 2
     sock = _own_kitty_socket()
     wid = os.environ.get("KITTY_WINDOW_ID", "")
@@ -63,7 +83,9 @@ def question(cmd, args):
                                                 for t in o["tabs"] for w in t["windows"]):
         return NO_KITTY
     try:
-        code, answer = ask_card(sock, wid, request, timeout)
+        code, answer = ask_card(sock, wid, request, max(.1, until - time.monotonic()))
+    except KeyboardInterrupt:
+        return CANCEL
     except OSError:
         print("kirx: check permissions on the state folder", file=sys.stderr)
         return 1
