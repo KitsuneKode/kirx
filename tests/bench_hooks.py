@@ -96,7 +96,7 @@ def main():
     args = parser.parse_args()
     for name in ("status", "read"):
         exe = ROOT / "native/target/release" / f"kirx-{name}"
-        if subprocess.check_output([exe, "--kirx-abi"]) != f"{name}-1\n".encode():
+        if not subprocess.check_output([exe, "--kirx-abi"]).startswith(f"{name}-2-".encode()):
             raise SystemExit(f"build {exe} first")
     with tempfile.TemporaryDirectory() as tmp:
         if args.reads:

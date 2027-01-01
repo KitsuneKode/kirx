@@ -60,11 +60,16 @@ if [[ "${kitty_ver%%.*}" -eq 0 ]] && (( kitty_major < 48 )); then
 fi
 ok "deps: jq, python3, fzf, git, kitty ${kitty_ver:-?}"
 
-if command -v cargo >/dev/null && command -v rustc >/dev/null &&
+# A missing toolchain or a partial build must leave the fallbacks in use.
+clear_helpers() {
+    rm -f -- "$KITTYMUX_HOME/native/target/release/"{kirx-read,kirx-tabs,kirx-status}
+}
+if clear_helpers && command -v cargo >/dev/null && command -v rustc >/dev/null &&
     cargo build --quiet --locked --release --manifest-path "$KITTYMUX_HOME/native/Cargo.toml" \
         -p kirx-rex-attach -p kirx-hooks --target-dir "$KITTYMUX_HOME/native/target" 2>/dev/null; then
-    ok "Built native status, tabs and Rex pane clients. Open panes keep their current client."
+    ok "Built native status, reader and Rex pane clients. Open panes keep their current client."
 else
+    clear_helpers || warn "Could not remove previous helpers. The launchers will check their sources."
     say "Skipped the optional native build. Shell and Python commands remain available."
 fi
 

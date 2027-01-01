@@ -1,17 +1,42 @@
 #!/usr/bin/env bash
 # Keep argv[1:] identical for the scanner and for saved foreground commands.
-here=$(readlink -f -- "$0") || exit 1
+here=$0
+if [[ $here != /* || -L $here || -L ${here%/*} ]]; then
+    here=$(readlink -f -- "$here") || exit 1
+fi
 dir=${here%/*}
 release=${dir%/*}/native/target/release
 reader=$release/kirx-read
 if [[ $1 == target || ( $1 == tabs && $2 == --json && $# == 2 ) ||
       ( $1 == activity && $2 == --json ) || ( $1 == inbox && ( $2 == list || $2 == -* ) && " $* " == *" --json "* ) ]]; then
-    if [[ ${KIRX_NATIVE_HOOKS:-} != python && -f $reader && -x $reader ]] &&
-        abi=$(timeout -k 0.1 0.3 "$reader" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == read-1 ]]; then
-        "$reader" "$@"
+    locale_name=${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}
+    if [[ ${KIRX_NATIVE_HOOKS:-} != python && -f $reader && -x $reader &&
+          -z ${PYTHONIOENCODING:-}${PYTHONUTF8:-}${PYTHONCOERCECLOCALE:-} &&
+          ${locale_name,,} == *.utf?([_-])8 ]] &&
+        abi=$(timeout -k 0.1 0.3 "$reader" --kirx-abi "${dir%/*}" </dev/null 2>/dev/null) && [[ $abi =~ ^read-2-[0-9a-f]{16}$ ]]; then
+        # Each reply uses one stream. Keep even trailing newlines until the
+        # reader has exited successfully. Discard partial replies on failure.
+        reply=$(
+            {
+                timeout -k 0.1 1 "$reader" "$@" 2>&1
+                rc=$?
+                printf .
+                exit "$rc"
+            } 2>/dev/null
+        )
         rc=$?
-        # 75 means no output yet. Keep target's missing, usage and ambiguity exits.
-        (( rc <= 3 )) && exit "$rc"
+        reply=${reply%.}
+        if (( rc <= 3 )); then
+            trap '' PIPE
+            if (( rc == 0 )) || [[ $1 == target && $# == 1 && $rc == 2 ]]; then
+                printf %s "$reply" 2>/dev/null || exit 120
+            else
+                printf %s "$reply" >&2 2>/dev/null || exit 120
+            fi
+            exit "$rc"
+        fi
+        # Retry only explicit fallback or a signal before any output.
+        (( rc == 75 )) || { (( rc > 128 && rc <= 192 )) && [[ -z $reply ]]; } || exit "$rc"
     fi
 fi
 native=$release/kirx-rex-attach

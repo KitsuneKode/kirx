@@ -34,7 +34,7 @@ class Hooks(unittest.TestCase):
         for name in ("status", "read"):
             binary = RELEASE / f"kirx-{name}"
             self.assertTrue(binary.is_file(), f"build {binary} first")
-            self.assertEqual(subprocess.check_output([binary, "--kirx-abi"]), f"{name}-1\n".encode())
+            self.assertRegex(subprocess.check_output([binary, "--kirx-abi"]).decode(), rf"^{name}-2-[0-9a-f]{{16}}$")
 
     def files(self):
         return {f.name: (f.stat().st_mode, f.read_bytes()) for f in self.root.iterdir() if f.is_file()}
@@ -280,26 +280,128 @@ with socket.socket(socket.AF_UNIX) as s:
             (self.root / "fixture.json").unlink()
         self.assertEqual(*results)
 
+    def checkout(self):
+        # A real tree, so editing the copy can simulate a pull without rebuilding.
+        root = self.root / "checkout"
+        for name in ("bin", "lib", "python", "native"):
+            shutil.copytree(ROOT / name, root / name, ignore=shutil.ignore_patterns("target", "__pycache__"))
+        release = root / "native/target/release"
+        release.mkdir(parents=True)
+        return root, release
+
+    def stub(self, release, name, script):
+        # The real probe must validate this synthetic checkout first.
+        path = release / f"kirx-{name}"
+        probe = RELEASE / path.name
+        path.write_text('#!/bin/bash\nif [[ $1 == --kirx-abi ]]; then exec "'
+                        + str(probe) + '" "$@"; fi\n' + script + '\n')
+        path.chmod(0o700)
+
+    def test_failed_writes(self):
+        with open("/dev/full", "wb") as full:
+            for exe in (TABS, RELEASE / "kirx-read"):
+                for args, dest in [(("inbox", "--json"), "stdout"), (("target", "missing"), "stderr")]:
+                    with self.subTest(exe=exe, dest=dest):
+                        p = subprocess.run([exe, *args], env=self.env, timeout=3, **{dest: full})
+                        self.assertEqual(p.returncode, 120)
+
+    def test_late_reader(self):
+        path = self.root / "tabs.json"
+        path.write_text(json.dumps(dict(windows=[dict(title="t" * 300000)])))
+        for exe in (TABS, RELEASE / "kirx-read"):
+            with self.subTest(exe=exe):
+                r, w = os.pipe()
+                try:
+                    os.set_blocking(w, False)
+                    fcntl.fcntl(w, fcntl.F_SETPIPE_SZ, 4096)
+                    p = subprocess.run([exe, "tabs", "--json"], env=self.env, stdout=w, timeout=3)
+                    self.assertEqual(p.returncode, 120)
+                    self.assertTrue(os.read(r, 4096).startswith(b"{"))
+                finally:
+                    os.close(r)
+                    os.close(w)
+
+    def test_source_change(self):
+        root, release = self.checkout()
+        for name, cmd, files in [
+            ("read", [root / "bin/kirx", "tabs", "--json"],
+             ["python/kittymux_inbox.py", "python/kirx_cli/target.py", "native/hooks/src/bin/kirx-read/activity.rs"]),
+            ("status", [root / "bin/mux-status", "--print", "working"],
+             ["lib/mux-status.sh", "native/hooks/src/question.rs", "native/kitty/src/lib.rs"]),
+        ]:
+            self.stub(release, name, "echo ran")
+            expected = invoke(self.env, "python", *cmd)
+            self.assertEqual(invoke(self.env, "native", *cmd), (0, b"ran\n", b""))
+            for filename in files:
+                path = root / filename
+                original, stamp = path.read_bytes(), path.stat().st_mtime_ns
+                with self.subTest(filename=filename):
+                    try:
+                        path.write_bytes(original + b"\n")
+                        os.utime(path, ns=(stamp, stamp))
+                        self.assertEqual(invoke(self.env, "native", *cmd), expected)
+                    finally:
+                        path.write_bytes(original)
+
+    def test_failed_install(self):
+        root, release = self.checkout()
+        # Stop after the build section. A failed build may leave one fresh
+        # helper behind even though its sibling did not finish.
+        install = (ROOT / "install.sh").read_text().split("if (( BUILD_CARDS ));")[0]
+        (root / "install.sh").write_text(install)
+        for tool in ("kitty", "cargo", "rustc", "fzf", "jq"):
+            path = self.root / tool
+            path.write_text("#!/bin/bash\necho 'kitty 0.51.1'\n")
+            path.chmod(0o700)
+        (self.root / "cargo").write_text(
+            '#!/bin/bash\ncd "$HOME/checkout/native/target/release"\n'
+            'if [[ -f kirx-read || -f kirx-status ]]; then touch "$HOME/stale"; fi\n'
+            'touch kirx-status\nexit 1\n')
+        for name in ("read", "status"):
+            self.stub(release, name, "echo stale")
+        subprocess.run(["bash", root / "install.sh"], env=self.env, check=True, capture_output=True)
+        self.assertFalse((self.root / "stale").exists())
+        self.assertFalse(list(release.glob("kirx-*")))
+
+    def test_reader_failure(self):
+        root, release = self.checkout()
+        cmd = [root / "bin/kirx", "tabs", "--json"]
+        expected = invoke(self.env, "python", *cmd)
+        for script, result in [
+            ("exit 75", expected), ("kill -KILL $$", expected),
+            ("exit 255", (255, b"", b"")), ("exit 120", (120, b"", b"")), ("exit 4", (4, b"", b"")),
+            ("printf partial; kill -KILL $$", (137, b"", b"")),
+            ("printf partial; exec sleep 2", (124, b"", b"")),
+        ]:
+            with self.subTest(script=script):
+                self.stub(release, "read", script)
+                self.assertEqual(invoke(self.env, "native", *cmd), result)
+
+    def test_python_encoding(self):
+        root, release = self.checkout()
+        self.stub(release, "read", "echo ran")
+        cmd = [root / "bin/kirx", "tabs", "--json"]
+        for overrides in (dict(PYTHONIOENCODING="utf-16"), dict(PYTHONUTF8="0"),
+                          dict(PYTHONCOERCECLOCALE="warn"), dict(LC_ALL="C")):
+            with self.subTest(overrides=overrides):
+                env = dict(self.env, **overrides)
+                self.assertEqual(invoke(env, "native", *cmd), invoke(env, "python", *cmd))
+
     def test_guard_and_dispatch(self):
         # A missing or stale helper must not see the payload. A matching helper must run.
-        bindir = self.root / "bin"
-        bindir.mkdir()
-        for name in ("kirx", "kittymux", "mux-status"):
-            shutil.copy(ROOT / "bin" / name, bindir)
-        for name in ("python", "lib"):
-            (self.root / name).symlink_to(ROOT / name)
-        release = self.root / "native/target/release"
-        release.mkdir(parents=True)
-        for name, cmd in (("read", ["kirx", "tabs", "--json"]), ("status", ["mux-status", "--print", "working"])):
-            cmd[0] = bindir / cmd[0]
-            expected = invoke(self.env, "python", *cmd)
-            self.assertTrue(expected[1])
-            self.assertEqual(invoke(self.env, "native", *cmd), expected)
-            stub = release / f"kirx-{name}"
-            for abi in ("old", f"{name}-1"):
-                stub.write_text(f'#!/bin/bash\nif [[ $1 == --kirx-abi ]]; then echo {abi}; else echo ran; fi\n')
+        root, release = self.checkout()
+        for name, args in (("read", ["kirx", "tabs", "--json"]), ("status", ["mux-status", "--print", "working"])):
+            with self.subTest(helper=name):
+                cmd = [root / "bin" / args[0], *args[1:]]
+                expected = invoke(self.env, "python", *cmd)
+                self.assertTrue(expected[1])
+                self.assertEqual(invoke(self.env, "native", *cmd), expected)
+                stub = release / f"kirx-{name}"
+                stub.write_text(f'#!/bin/bash\nif [[ $1 == --kirx-abi ]]; then echo {name}-1; else echo ran; fi\n')
                 stub.chmod(0o700)
-                self.assertEqual(invoke(self.env, "native", *cmd), expected if abi == "old" else (0, b"ran\n", b""))
+                self.assertEqual(invoke(self.env, "native", *cmd), expected)
+                self.stub(release, name, "echo ran")
+                self.assertEqual(invoke(self.env, "native", *cmd), (0, b"ran\n", b""))
                 self.assertEqual(invoke(self.env, "python", *cmd), expected)
 
     def test_deadlines(self):

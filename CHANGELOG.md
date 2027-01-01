@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Safer command output after updates.** kirX checks that its optional reader and status hook match the installed sources. An interrupted reader can no longer mix a partial reply with a second JSON document. A failed output write returns exit code 120.
+
 - **Faster pane and inbox lookups.** The optional Rust reader now handles `kirx target`, `kirx inbox --json` and `kirx activity --json` when Activity has no live agent windows to look up. Live window details still come from the Python picker.
 
 - **Faster agent hooks and tab lists.** When Cargo is available, the installer builds optional Rust helpers for `mux-status` and `kirx tabs --json`. The shell and Python commands remain available. A stalled hook now times out even when the terminal or remote control stops responding.

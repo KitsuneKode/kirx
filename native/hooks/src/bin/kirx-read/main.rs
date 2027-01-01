@@ -33,8 +33,8 @@ fn run() -> Option<Reply> {
         .map(|a| a.into_string().ok())
         .collect::<Option<Vec<_>>>()?;
     let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-    if args == ["--kirx-abi"] {
-        return Some(Reply::Output(0, "read-1\n".into()));
+    if args.first() == Some(&"--kirx-abi") {
+        return Some(Reply::Output(0, kirx_hooks::abi("read")? + "\n"));
     }
     let root = directory()?;
     Some(Reply::Output(
@@ -50,15 +50,24 @@ fn run() -> Option<Reply> {
 }
 
 fn main() -> ExitCode {
-    match run() {
-        None => ExitCode::from(75),
+    let (code, result) = match run() {
+        None => return ExitCode::from(75),
         Some(Reply::Output(code, out)) => {
-            let _ = io::stdout().write_all(out.as_bytes());
-            ExitCode::from(code)
+            let mut stream = io::stdout().lock();
+            (
+                code,
+                stream
+                    .write_all(out.as_bytes())
+                    .and_then(|_| stream.flush()),
+            )
         }
         Some(Reply::Error(code, err)) => {
-            let _ = io::stderr().write_all(err.as_bytes());
-            ExitCode::from(code)
+            // A raw NUL in a damaged title cannot survive shell buffering.
+            if err.contains('\0') {
+                return ExitCode::from(75);
+            }
+            (code, io::stderr().write_all(err.as_bytes()))
         }
-    }
+    };
+    ExitCode::from(if result.is_ok() { code } else { 120 })
 }
