@@ -20,9 +20,9 @@ import sys
 import zlib
 from dataclasses import dataclass
 
-import cairo
 
 import kittymux_paint as dp
+from kittymux_paint import cairo
 import kittymux_groups as G
 import kittymux_rail
 import kittymux_theme as th
@@ -476,7 +476,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
 def _png(surf, opaque: bool = False) -> bytes:
     """The surface as a PNG. Cairo's writer is most of a redraw, so an opaque picture is packed here: a line equal to the
     one above it is written as "the same", which most lines of a sidebar are."""
-    if not opaque or sys.byteorder != "little":
+    if not opaque or sys.byteorder != "little" or dp.RUST:
         out = io.BytesIO()
         surf.write_to_png(out)
         return out.getvalue()

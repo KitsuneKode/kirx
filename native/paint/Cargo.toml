@@ -1,0 +1,26 @@
+# SPIKE (parity/renderer-spike): the painter under the sidebar and the card, without cairo, pango, rsvg or gi. Not shipped.
+[package]
+name = "kirx-paint"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
+skrifa = "0.40"
+zeno = "0.3.3"
+fdeflate = "=0.3.7"
+crc32fast = "=1.5.6"
+resvg = { version = "0.51", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true

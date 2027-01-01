@@ -8,12 +8,17 @@ import os
 import sys
 from collections import OrderedDict
 
-import gi
-gi.require_version("Pango", "1.0")
-gi.require_version("PangoCairo", "1.0")
-gi.require_version("Rsvg", "2.0")
-import cairo  # noqa: E402
-from gi.repository import Pango, PangoCairo, Rsvg  # noqa: E402
+RUST = os.environ.get("KIRX_PAINT") == "rust"      # SPIKE: native/paint instead of cairo, pango, rsvg and gi
+if RUST:
+    from kittymux_paintrs import Pango, PangoCairo, Rsvg, cairo, load_fonts, Layout as _RsLayout
+    load_fonts([f for f in os.environ.get("KIRX_PAINT_FONTS", "").split(":") if f], os.environ.get("KIRX_PAINT_HINT") != "0")
+else:
+    import gi
+    gi.require_version("Pango", "1.0")
+    gi.require_version("PangoCairo", "1.0")
+    gi.require_version("Rsvg", "2.0")
+    import cairo  # noqa: E402
+    from gi.repository import Pango, PangoCairo, Rsvg  # noqa: E402
 
 import kittymux_logos as logos  # noqa: E402
 import kittymux_theme as th  # noqa: E402
@@ -154,6 +159,8 @@ class Painter:
         return lo
 
     def _layout(self, text, size, weight, family, width, tnum, track, mid=False):
+        if RUST:
+            return _RsLayout(text, family, size * self.s, weight, None if width is None else max(1, width) * self.s, tnum, track * self.s, mid)
         lo = PangoCairo.create_layout(self.cr)
         def font():
             fd = Pango.FontDescription.from_string(family)

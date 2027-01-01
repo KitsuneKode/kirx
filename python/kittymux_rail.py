@@ -1,8 +1,7 @@
 """The compact pixel bar. Share the full sidebar's hit bands, icons and state shapes."""
 
-import cairo
-
 from kittymux_atlas import FOOTER, margin
+from kittymux_paint import cairo
 
 TILE = 28
 PAD = 7

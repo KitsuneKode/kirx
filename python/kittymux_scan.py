@@ -873,6 +873,10 @@ def scan_all(timer_id=None) -> None:
         from kitty.fast_data_types import get_boss
         boss = get_boss()
         reap_children()
+        if "trim" in os.environ.get("KIRX_MALLOC", "") and time.monotonic() - vars(_RT).get("trimmed", 0.0) > 20:      # SPIKE: what a rare malloc_trim costs and gives
+            import ctypes
+            t = time.perf_counter(); ctypes.CDLL(None).malloc_trim(0); _RT.trimmed = time.monotonic()
+            print(f"SPIKE trim {(time.perf_counter() - t) * 1000:.1f} ms", file=sys.stderr, flush=True)
         _drain_inbox()
         _socket_link()                                       # a flag check once it has run; retries until kitty is listening
         _maybe_autoreattach_rex()                            # a flag check once restored; retries if rex starts after kitty

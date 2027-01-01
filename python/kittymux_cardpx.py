@@ -6,11 +6,11 @@ from __future__ import annotations
 import math
 from typing import NamedTuple
 
-import cairo
 
 import kittymux_barpx as B
 import kittymux_logos as L
 import kittymux_paint as dp
+from kittymux_paint import cairo
 import kittymux_palette as P
 import kittymux_pxbar as PX
 import kittymux_theme as th

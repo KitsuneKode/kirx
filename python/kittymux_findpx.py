@@ -1,12 +1,12 @@
 """The small Find field and grouped results. All sizes are logical pixels."""
 from typing import NamedTuple
 
-import cairo
 
 import kittymux_barpx as B
 import kittymux_cardpx as card
 import kittymux_find as F
 import kittymux_paint as dp
+from kittymux_paint import cairo
 import kittymux_theme as T
 
 FIELD, HEIGHT, RADIUS = 336, 36, 10

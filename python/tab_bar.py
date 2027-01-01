@@ -31,6 +31,9 @@ _own = os.path.dirname(os.path.realpath(_here)) if _here else ""
 if _own and _own not in sys.path:       # kittymux_reload sits next to this file: findable before prefer_own orders the path
     sys.path.insert(0, _own)
 import importlib  # noqa: E402
+if "mmap" in os.environ.get("KIRX_MALLOC", ""):      # SPIKE: one freed full-window buffer (9 MB) makes glibc keep every later one on the heap, up to twice that size
+    import ctypes as _ct
+    _ct.CDLL(None).mallopt(-3, 1 << 20), _ct.CDLL(None).mallopt(-1, 2 << 20)       # M_MMAP_THRESHOLD, M_TRIM_THRESHOLD
 import kittymux_reload  # noqa: E402
 # A running kitty keeps the kittymux_reload it first imported, perhaps from before prefer_own existed: `import` hands back
 # that copy. Refresh it before calling into it, or the bar fails to load and kitty draws its plain one (test_reload).
