@@ -246,8 +246,7 @@ impl Output {
     pub fn link(&mut self, state: &'static str) -> Result<()> {
         if state != self.link {
             self.link = state;
-            let value = STANDARD.encode(state);
-            self.write(format!("\x1b]1337;SetUserVar=kittymux_rex_link={value}\x07").as_bytes())?;
+            self.write(kirx_kitty::user_var("kittymux_rex_link", state.as_bytes()).as_bytes())?;
         }
         Ok(())
     }
