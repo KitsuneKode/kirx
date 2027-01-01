@@ -21,28 +21,33 @@ def _paths() -> None:
             sys.path.insert(0, d)
 
 
+def _reveal(boss):
+    # Called before reload. The in-memory helpers may still be an older
+    # release. Leave parked floats in their home tabs and never move focus.
+    import kittymux_minimise
+    for tm in boss.os_window_map.values():
+        for tab in tm:
+            parked = [w for w in tab if getattr(w, "_kirx_min", None)]
+            if parked:
+                kittymux_minimise.unzoom(tab)
+                for w in parked:
+                    w._kirx_min = w._kirx_saved = None
+                tab.relayout()
+                tab.mark_tab_bar_dirty()
+    return "revealed"
+
+
 @result_handler(no_ui=True)
 def handle_result(args, answer, target_window_id, boss):
+    if tuple(args[1:]) == ("reveal",):
+        _paths()
+        return _reveal(boss)
     what = args[1] if len(args) > 1 else ""
-    if what not in ("toggle", "new", "minimize", "show", "reveal"):
+    if what not in ("toggle", "new", "minimize", "show"):
         return
     _paths()
     import kittymux_float as F
     window = boss.window_id_map.get(target_window_id) or boss.active_window
-    if what == "reveal":
-        # Called before reload. The in-memory helpers may still be an older
-        # release. Leave parked floats in their home tabs and never move focus.
-        import kittymux_minimise
-        for tm in boss.os_window_map.values():
-            for tab in tm:
-                parked = [w for w in tab if getattr(w, "_kirx_min", None)]
-                if parked:
-                    kittymux_minimise.unzoom(tab)
-                    for w in parked:
-                        w._kirx_min = w._kirx_saved = None
-                    tab.relayout()
-                    tab.mark_tab_bar_dirty()
-        return "revealed"
     if what == "toggle":
         F.float_window(boss, window)
     elif what == "new":
