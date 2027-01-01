@@ -214,6 +214,18 @@ class WithRex(Keep):
         old.read(b"$ ", 8)                                              # but what runs is waited for
         self.assertEqual((list(self.views()), self.views()[ident]["VIEWER"]), ([ident], str(old.pid)))
 
+    def test_a_pane_that_changes_its_size_as_it_opens_is_drawn_for_the_new_one(self):
+        p = self.keep("--shell", "--", "/bin/bash", "--norc")
+        p.read(b"\x1b[2J")
+        for wait, rows, pictures in ((0, 12, 2), (.8, 9, 2)):       # later the program draws, as in any terminal
+            time.sleep(wait)
+            fcntl.ioctl(p.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, 80, 800, 240))
+            p.read(wait=.5)
+            self.assertEqual(p.out.count(b"\x1b[2J"), pictures, p.out)
+        self.assertEqual(p.out.split(b"\x1b[2J")[2].split(b"\x1b]21;")[0].count(b"\r\n"), 11)
+        os.write(p.fd, b"stty size\r")
+        self.assertIn(b"9 80", p.read(b"9 80"))
+
     def test_rex_restarts_and_the_pane_says_so(self):
         where = self.lab.home / "home/one"
         where.mkdir()

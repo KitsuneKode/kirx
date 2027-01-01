@@ -171,11 +171,7 @@ impl Client {
         if let Some(hold) = hold {
             self.leave(hold)?;
             self.out.write(b"\x1b[?1049l")?;
-            // Rex sends the history again. Drop ours where the pane is only this client, or it would be there twice.
-            // SAFETY: both calls only read ids of this process.
-            if unsafe { libc::getsid(0) == libc::getpid() } {
-                self.out.write(b"\x1b[3J")?;
-            }
+            self.forget()?;
         }
         self.out.write(b"\x1b[!p\x1b[2J\x1b[H")?;
         let content = screen["content"]
@@ -205,6 +201,15 @@ impl Client {
             }
         }
         Ok(process.get("last_exit").filter(|v| !v.is_null()).cloned())
+    }
+
+    /// Rex sends the history again. Drop ours where the pane is only this client, or it would be there twice.
+    fn forget(&mut self) -> Result<()> {
+        // SAFETY: both calls only read ids of this process.
+        if unsafe { libc::getsid(0) == libc::getpid() } {
+            self.out.write(b"\x1b[3J")?;
+        }
+        Ok(())
     }
 
     /// Back to the same program, however long it takes. Ends only with Detach or Gone.
@@ -361,6 +366,9 @@ impl Client {
         }
         let mut answer = None; // the line must carry something by then
         let tunnel = matches!(self.endpoint, Endpoint::Tcp(..));
+        // A picture is made for one size. A pane that changes its size in the same moment, as all do while a window opens, would
+        // show it a few lines off for as long as nothing draws it again.
+        let young = Instant::now() + Duration::from_millis(500);
         let mut ask = Instant::now() + QUIET; // when a server at the end of a tunnel is asked whether it is still there
         while exit.is_none() {
             // Drain read-ahead on both connections BEFORE sleeping indefinitely.
@@ -393,6 +401,7 @@ impl Client {
                 }
                 Err(e) => return Err(e),
             }
+            let mut off = false;
             let step = (|| {
                 if self.keys.unsent.is_some() {
                     self.drain(false)?;
@@ -430,6 +439,7 @@ impl Client {
                 }
                 if resize {
                     self.resize()?;
+                    off = Instant::now() < young;
                 }
                 let mut buf = [0; 4096];
                 if input {
@@ -442,6 +452,14 @@ impl Client {
                 }
                 Ok(false)
             })();
+            let step = match step {
+                Ok(false) if off => self.forget().and_then(|()| {
+                    self.data = None; // Rex gives a viewer one stream
+                    exit = self.fresh(None)?;
+                    Ok(false)
+                }),
+                step => step,
+            };
             match step {
                 Ok(false) => (),
                 Ok(true) => exit = self.recover(false)?,
