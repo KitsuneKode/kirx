@@ -23,7 +23,8 @@ SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "xonsh", "elvish", "
 RUNNERS = {"python", "python3", "node", "bun", "deno", "ruby", "perl", "bash", "sh", "zsh"}      # the script says more than they do
 NAMED = 2                        # programs named before "and 3 more"
 WHOLE = ("handle_close_os_window_confirmation", "handle_quit_confirmation")        # about more than one tab: in the middle of the window
-DOING = {"working": "is working", "waiting": "needs you", "limited": "hit a limit"}
+DOING = {"working": "is working", "waiting": "needs you", "limited": "hit a limit", "running": "is still running",
+         "finished": "finished, and you have not looked", "ended": "ended, and you have not looked"}
 _RT = sys.modules.setdefault("_kittymux_ask_rt", types.SimpleNamespace(where=None))
 
 
@@ -147,15 +148,19 @@ def _pane(window):
 
 
 def reason(states: dict, ids) -> str:
-    """Why it asks about the busy windows `ids`: "Claude Code is working, and 2 more."."""
-    import kittymux_agents
-    state, agent = states[str(ids[0])]
-    who = kittymux_agents.product_label(agent) if agent else "An agent"
-    return f"{who} {DOING.get(state, 'is busy')}" + (f", and {len(ids) - 1} more." if len(ids) > 1 else ".")
+    """Why it asks about the windows `ids` (kittymux_closerule.check, the most urgent first): "Claude Code is working, and 2 more.",
+    "nvim and ssh are still running."."""
+    found = [states[str(i)] for i in ids]
+    if all(state == "running" for state, _who in found):
+        return words([(who, "run") for _state, who in found])[1]
+    state, who = found[0]
+    if state == "nothing":
+        return f"{len(ids)} panes, nothing running." if len(ids) > 1 else "Nothing is running."
+    return f"{who or 'An agent'} {DOING.get(state, 'is busy')}" + (f", and {len(ids) - 1} more." if len(ids) > 1 else ".")
 
 
 def busy(boss, windows, active, tab: int, states: dict, ids, again: str, then) -> bool:
-    """Ask before a busy agent is closed (kittymux_closeguard decided that), with the reason. `tab`: the id of the tab it would close, 0
+    """Ask before these panes close (kittymux_closerule decided that), with the reason. `tab`: the id of the tab it would close, 0
     for a pane. `then()` runs on a yes; `again` is the close key, and pressing it once more is one. False when the card cannot show."""
     title = words(describe(windows, active), "tab" if tab else "pane")[0]
     return question(boss, boss.active_window, title, reason(states, ids), "Close", lambda ok: then() if ok else None, "yes", again, tab) is not None
@@ -175,35 +180,25 @@ def ask_close(boss, tab_ids, anchor_rect=None, again: str = "click ×", always: 
                 boss.close_tab(tab)                      # never trap a close behind a bug
 
 
-def _busy_in(windows):
-    """(states, ids of the busy ones), or ({}, []) with the close guard off."""
-    import kittymux_closeguard as guard
-    import kittymux_switches
-    if not kittymux_switches.enabled("closeguard"):
-        return {}, []
-    states = guard.window_states(windows, closing=True)
-    return states, guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in windows])
-
-
 def _one(boss, tab, again: str, always: bool) -> None:
     import kittymux_closeguard as guard
-    wins = list(tab)
-    states, ids = _busy_in(wins)
+    import kittymux_closerule as rule
+    wins, mode = list(tab), rule.mode()
+    states, ids = rule.check(wins, mode)
     if always and not ids:
         title, line = words(describe(wins, tab.active_window))
         boss.confirm(Ask(f"{title} {line}", title, line, tab=tab.id), lambda ok, *_: boss.close_tab_no_confirm(tab) if ok else None, window=boss.active_window, title=title)
         return
     if guard.decide("tab", tab.id, ids) == "close":
-        (boss.close_tab_no_confirm if ids else boss.close_tab)(tab)
+        (boss.close_tab_no_confirm if ids or mode == "auto" and not rule.kittys_word(len(wins)) else boss.close_tab)(tab)
         return
     if busy(boss, wins, tab.active_window, tab.id, states, ids, "", lambda: boss.close_tab_no_confirm(tab)):
         guard.clear()
         return
-    import kittymux_agents
     import kittymux_pxbar
     import kittymux_timers
-    state, agent = states[str(ids[0])]
-    line = guard.question(kittymux_agents.product_label(agent) if agent else "", state, again, "tab", len(ids) - 1)
+    state, who = states[str(ids[0])]
+    line = guard.question(who, state, again, "tab", len(ids) - 1)
     if kittymux_pxbar.rail(tab.os_window_id):            # the compact bar has no room for a line: kitty's own question, not silence
         guard.clear()
         boss.confirm(line.split(" · ")[0], lambda ok, *_: boss.close_tab_no_confirm(tab) if ok else None, window=boss.active_window, title="Close a busy agent?")
@@ -215,10 +210,11 @@ def _one(boss, tab, again: str, always: bool) -> None:
 
 def _many(boss, tabs, always: bool) -> None:
     from kitty.fast_data_types import get_options
-    wins = [w for t in tabs for w in t]
-    states, ids = _busy_in(wins)
+    import kittymux_closerule as rule
+    wins, mode = [w for t in tabs for w in t], rule.mode()
+    states, ids = rule.check(wins, mode)
     _msg, running = boss.close_windows_with_confirmation_msg(wins, boss.active_window)
-    limit = get_options().confirm_os_window_close[0]
+    limit = get_options().confirm_os_window_close[0] if mode != "auto" or rule.kittys_word(len(wins)) else 0
 
     def close(ok=True, *_):
         for tab in tabs if ok else ():
@@ -313,6 +309,11 @@ def install() -> None:
         from kitty.boss import Boss
     except ImportError:
         return                                  # no kitty around this process: nothing asks
+    for name in ("kittymux_held", "kittymux_ending"):
+        try:
+            __import__(name).install()
+        except Exception:
+            _log()
     if not hasattr(Boss, "confirm"):
         return                                  # another kitty asks another way, and keeps its own question
     try:

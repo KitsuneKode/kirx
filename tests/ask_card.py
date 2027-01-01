@@ -40,6 +40,16 @@ def box(a, b):
     return ImageChops.difference(a, b).convert("RGB").point(lambda v: 255 if v > 1 else 0).getbbox()
 
 
+def drawn(act, quiet, wait=4):
+    """Do it, then wait for the first picture after it (a busy machine takes its time) and until kitty stopped drawing. When it was done."""
+    size, at = frames.stat().st_size, act()
+    end = time.monotonic() + wait
+    while frames.stat().st_size == size and time.monotonic() < end:
+        time.sleep(.01)
+    settle(quiet)
+    return at
+
+
 def watched(act, quiet=.3):
     """Every picture kitty showed from just before `act` until it stopped drawing."""
     frames.write_bytes(b"")
@@ -48,11 +58,7 @@ def watched(act, quiet=.3):
     settle(.2)
     move(*REST)
     settle(.25)
-    size, at = frames.stat().st_size, act()
-    end = time.monotonic() + 4
-    while frames.stat().st_size == size and time.monotonic() < end:         # a busy machine takes its time for the first picture
-        time.sleep(.01)
-    settle(quiet)
+    at = drawn(act, quiet)
     record.unlink(missing_ok=True)
     seen = list(swaps())
     return [p for t, p in seen if t < at], [p for t, p in seen if t >= at], at
@@ -171,6 +177,46 @@ for n, (door, act) in enumerate(doors):
     move(*REST)
     wid, tab = new_tab()
 
+# a held key asks once and answers nothing: the close key itself, and the Enter that chose Close in the menu
+B["P_"].hold("ctrl+shift+q", 1.5)
+settle(.2)
+assert tab in tabs() and active() != wid, "a held ctrl+shift+q answered its own question"
+key("ctrl+shift+q")
+until("a second press did not close it", lambda: tab not in tabs())
+wid, tab = new_tab()
+x, y = middle()
+move(x, y), time.sleep(.2), click(3), time.sleep(.5)
+key("Up"), time.sleep(.1)                                       # the last row: Close
+B["P_"].hold("Return", 1.5)
+settle(.2)
+assert tab in tabs() and active() != wid, "the Enter held in the menu also answered the question"
+key("Return")
+until("Enter again did not close it", lambda: tab not in tabs())
+print("ok  a held key asks once; only a new press answers", flush=True)
+move(*REST)
+
+# a command that ended in a tab you were not in
+marks = "sleep 1; printf '\\033]133;C;cmdline_url=make%20all\\007'; sleep 1.5; printf '\\033]133;D;0\\007\\033]133;A\\007$ '; exec sleep 600"
+wid, tab = new_tab(["bash", "-c", "printf '\\033]133;A\\007$ '; " + marks])
+time.sleep(1)
+kitty("focus-tab", "--match", f"id:{tabs()[0]}")
+until("the command never ended", lambda: next(w["at_prompt"] for t in json.loads(kitty("ls"))[0]["tabs"] for w in t["windows"] if w["id"] == wid))
+time.sleep(1)
+front = active()
+move(*cross()), time.sleep(.25), click()
+until("no question about what ended unseen", lambda: active() != front)
+settle(.2)
+assert said()[1] == "make ended, and you have not looked.", said()
+subprocess.run(["import", "-window", "root", out / f"{theme}-ask-ended.png"], check=True)
+key("Escape")
+until("Escape did not put it away", lambda: active() == front)
+kitty("focus-tab", "--match", f"id:{tab}"), time.sleep(.5)
+kitty("focus-tab", "--match", f"window_id:{front}"), time.sleep(.5)
+move(*REST), time.sleep(.1), move(*cross()), time.sleep(.25), click()
+until("it asked about something you looked at", lambda: tab not in tabs())
+print("ok  a command that ended in a hidden tab asks until you have looked", flush=True)
+move(*REST)
+
 # the compact bar, and a busy agent: it has no room for the one-line question, and once said nothing at all (right-click, Close)
 agent = ["bash", "-c", "printf '\\033[?25l\\n  * Thinking (esc to interrupt)\\n'; exec -a claude sleep 600"]
 move(*(round(v * scale) for v in (23, 22))), click(), time.sleep(.8)
@@ -201,10 +247,8 @@ for turn in range(8):
     move(*middle())
     settle(.15)
     record.touch()
-    click(3)
-    settle(.15)
-    at = key("Escape")
-    settle(.2)
+    drawn(lambda: click(3), .15)
+    at = drawn(lambda: key("Escape"), .2)
     record.unlink()
     seen = list(swaps())
     menu, closed = [p for t, p in seen if t < at][-1], seen[-1][1]

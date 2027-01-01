@@ -52,6 +52,17 @@ class Input:
         self.x.XSync(self.d, 0)
         return at
 
+    def hold(self, chord, seconds):
+        """Lean on it: X repeats the last key as it does for a real one."""
+        codes = [self._code({"ctrl": "Control_L", "shift": "Shift_L", "alt": "Alt_L"}.get(k, k)) for k in chord.split("+")]
+        for c in codes:
+            self.t.XTestFakeKeyEvent(self.d, c, 1, 0)
+        self.x.XSync(self.d, 0)
+        time.sleep(seconds)
+        for c in reversed(codes):
+            self.t.XTestFakeKeyEvent(self.d, c, 0, 0)
+        self.x.XSync(self.d, 0)
+
     def move(self, x, y):
         self.t.XTestFakeMotionEvent(self.d, -1, int(x), int(y), 0)
         self.x.XSync(self.d, 0)
