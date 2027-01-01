@@ -309,7 +309,7 @@ def scan_prompt(window, now: float) -> None:
             if cur:
                 table.pop(wid, None)
                 if cur.get("announced"):
-                    _ack_window(wid)
+                    _ack_window(wid, auto=True)    # it may have timed out by itself: no proof that you looked
                     rt.setdefault("unread", set()).discard(wid)
                 _record("prompt", wid, cur["who"], rule=cur["rule"], outcome="cleared: the prompt is gone")
             return
@@ -324,7 +324,7 @@ def scan_prompt(window, now: float) -> None:
         unread = rt.get("unread")
         if getattr(window, "is_focused", False) and unread and wid in unread:
             unread.discard(wid)                    # you are looking at it
-            _ack_window(wid)
+            _ack_window(wid, auto=_born_here(wid))
     except Exception:
         _debug()
 
@@ -539,7 +539,7 @@ def scan_window(window, now: float) -> bool:
     unread = vars(_RT).get("unread")
     if focused and unread and wid in unread:       # you are looking at it: whatever it reported is seen
         unread.discard(wid)
-        _ack_window(wid)
+        _ack_window(wid, auto=_born_here(wid))
     return changed or stepped
 
 
@@ -908,6 +908,9 @@ def scan_all(timer_id=None) -> None:
         unread = vars(_RT).get("unread")
         if unread:
             unread &= live                  # a window that reported and then closed unseen: its id must not outlive it
+        here = vars(_RT).get("unread_here")
+        if here:
+            here &= live
         for wid in [k for k in _RT.verdicts if k not in live]:      # closed windows
             _RT.verdicts.pop(wid, None)
             _RT.book.pop(wid, None)
@@ -1340,8 +1343,18 @@ def _drain_inbox():
         pending.popleft()
 
 
-def _ack_window(wid):
-    _submit_inbox(lambda: _inbox().ack(state_dir(), time.time(), window=wid, pid=os.getpid(), wait=False) or None)
+def _born_here(wid) -> bool:
+    """The news arrived in a pane that already had the focus. It is read, but nobody had to be at the desk for that: only
+    going to a pane proves you looked ("Since you last looked", kittymux_away)."""
+    here = vars(_RT).get("unread_here") or set()
+    born = wid in here
+    here.discard(wid)
+    return born
+
+
+def _ack_window(wid, auto=False):
+    now = time.time()
+    _submit_inbox(lambda: _inbox().ack(state_dir(), now, window=wid, pid=os.getpid(), wait=False, auto=auto) or None)
 
 
 def _announce(window, kind: str, agent: str, source: str, detail: str, *, confidence: str = "high", worked=None, reset_at=None, tag: str = "",
@@ -1379,7 +1392,12 @@ def _announce_saved(window, ev, result, prior, detail, worked, origin):
         wid, agent, kind, confidence, tag = ev["w"], ev["agent"], ev["kind"], ev["confidence"], ev.get("tag")
         is_new, canonical = result
         if is_new:
-            vars(_RT).setdefault("unread", set()).add(wid)
+            unread, here = vars(_RT).setdefault("unread", set()), vars(_RT).setdefault("unread_here", set())
+            if getattr(window, "is_focused", False) and wid not in unread:
+                here.add(wid)
+            else:
+                here.discard(wid)
+            unread.add(wid)
         if not is_new:
             same = prior is not None and prior.get("tag") == "psp" and (prior.get("body") or "") == (ev.get("body") or "")
             if kind == "error" and tag == "psp" and not same:

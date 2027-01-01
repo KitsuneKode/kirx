@@ -77,12 +77,15 @@ class BoundedStateTests(ScanBase):
                 w = FakeWindow(i, "codex", "› Ask Codex\n")
                 self.add(w)
                 KS.scan_all()
+                w.is_focused = i == 8                                # one of them had the focus: it is in `unread_here` too
                 KS._announce(w, "question", "codex", "screen", f"q{i}")
+            self.assertEqual(vars(KS._RT).get("unread_here"), {"8"})
             self.assertEqual(len(vars(KS._RT).get("unread", ())), 8, "the test must really populate the set, or it asserts about nothing")
             self.k.boss.all_windows[:] = []
             self.k.boss.window_id_map.clear()
             KS.scan_all()
         self.assertEqual(vars(KS._RT).get("unread", set()), set())
+        self.assertEqual(vars(KS._RT).get("unread_here", set()), set())
 
     def test_journal_records_in_memory_stop_at_the_files_limits(self):
         J, _ = KS._journal_mod()

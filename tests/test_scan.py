@@ -778,6 +778,7 @@ class PromptTests(ScanBase):
         w.screen = "installing...\n"
         KS.scan_prompt(w, 4.0)
         self.assertEqual(self.events()[0]["status"], "read")
+        self.assertTrue(self.events()[0]["ack_auto"])                # it may have timed out: nobody has to have looked
         self.assertNotIn("1", vars(KS._RT)["prompt"])
 
     def test_a_wrong_password_asks_again_and_is_a_second_occurrence(self):
@@ -1704,6 +1705,19 @@ class PspErrorTests(ScanBase):
             w.user_vars = self.report("tests failed")
             KS.scan_window(w, 105.0)
             self.assertEqual(popen.call_count, 2)
+
+    def test_only_going_to_a_pane_counts_as_having_looked(self):
+        for start, auto in ((True, True), (False, None)):
+            with self.subTest(focused_when_it_came=start):
+                w = FakeWindow(1 if start else 2, "claude", IDLE, title="build")
+                self.add(w)
+                KS.scan_window(w, 100.0)
+                w.is_focused = start
+                KS._announce(w, "error", "claude", "agent", f"failed {start}")
+                w.is_focused = True
+                KS.scan_window(w, 101.0)
+                event = [e for e in KS._inbox().load(self.state) if e["w"] == str(w.id)][0]
+                self.assertEqual((event["status"], event.get("ack_auto")), ("read", auto))
 
     def test_a_text_only_error_does_not_swallow_the_osc_notification(self):
         w = FakeWindow(1, "claude", IDLE, title="build")
