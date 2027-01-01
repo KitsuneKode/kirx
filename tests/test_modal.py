@@ -32,6 +32,13 @@ class LargestPaneTests(unittest.TestCase):
 
 
 class ExistingModalsTests(unittest.TestCase):
+    def test_a_menu_on_its_way_out_is_not_open(self):
+        """A right click on the next row closes the menu and opens that row's within one tick: kitty still has the old overlay."""
+        for over, action in ((False, "toggle"), (True, "open")):
+            menu = types.SimpleNamespace(id=2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "tab"}, _kirx_small=types.SimpleNamespace(over=over))
+            pane = types.SimpleNamespace(id=1, user_vars={}, overlay_parent=None)
+            self.assertEqual(M.modal_plan([pane, menu], 1, "tab")["action"], action)
+
     def test_finds_modal_overlays_by_user_var_and_cmdline(self):
         windows = [
             win(1),
