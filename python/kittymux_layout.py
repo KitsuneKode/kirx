@@ -155,11 +155,22 @@ def have_slangc(env=None) -> bool:
     return (os.path.isfile(exe) and os.access(exe, os.X_OK)) if "/" in exe else shutil.which(exe) is not None
 
 
+def shader_support():
+    if have_slangc():
+        return True
+    try:
+        return _import_here("kittymux_glsl").enable(SHADERS)
+    except Exception:
+        return False
+
+
 def _import_here(name: str):
     """Import a neighbour. This file is a geninclude: its directory is not on sys.path, and it must not raise."""
     import sys
     folder = os.path.dirname(os.path.realpath(__file__))
-    if folder and folder not in sys.path:
+    if folder and sys.path[:1] != [folder]:
+        if folder in sys.path:
+            sys.path.remove(folder)
         sys.path.insert(0, folder)
     return __import__(name)
 
@@ -179,6 +190,9 @@ def _cards_pipeline(sdir: str):
     try:
         if _switches().enabled("cards", sdir):
             cards = _import_here("kittymux_cards")
+            if os.path.dirname(cards.PIPE) != SHADERS:
+                import importlib
+                cards = importlib.reload(cards)
             if cards.available():
                 return cards.PIPE
     except Exception:
@@ -487,6 +501,8 @@ def gated_conf(version: tuple, sdir: str, slangc: bool = False,
     """Config lines for features the asking kitty supports. `version` is that kitty's (major, minor, patch);
     `slangc` says the shader compiler is installed (custom shaders cannot build without it)."""
     lines = []
+    if version >= (0, 49, 0):
+        lines.append("tab_title_max_lines 4")
     if version >= DETECT_URL_MIN:
         lines.append(f"detect_url_regex {DETECT_URL_REGEX}")
     if version >= PANE_TITLE_MIN:
@@ -972,8 +988,10 @@ def main() -> int:
     if layout is not None:                     # nothing saved → print nothing, change nothing
         sys.stdout.write(render_conf(layout))
     sys.stdout.write(theme_conf(sdir))         # chosen theme override (only when saved via `kittymux theme`)
-    gated = gated_conf(kitty_version(), sdir, have_slangc())
-    if "kittymux-pxbar-cards.pipeline" in gated and layout and layout.edge == "left" and layout.mode != "hidden":
+    gated = gated_conf(kitty_version(), sdir, shader_support())
+    cfg = os.environ.get("KITTY_CONFIG_DIRECTORY") or os.path.join(os.getenv("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "kitty")
+    chosen = layout or base_layout(sdir, pid, cfg)
+    if "kittymux-pxbar-cards.pipeline" in gated and chosen.edge == "left" and chosen.mode != "hidden":
         sys.stdout.write("tab_bar_min_tabs 1\n")
     sys.stdout.write(hold_shaders(gated, sdir))
     sys.stdout.write(attention_conf(sdir, hypr_focus_on_activate()))

@@ -68,7 +68,7 @@ export function softwareLd(base: string = siteUrl()) {
     applicationSubCategory: 'Terminal multiplexer',
     operatingSystem: 'Linux',
     keywords: KEYWORDS.join(', '),
-    softwareRequirements: 'kitty 0.48 or newer, python3, jq, fzf, git',
+    softwareRequirements: 'kitty 0.48 or newer, python3',
     downloadUrl: REPO_URL,
     installUrl: REPO_URL + '#install-in-30-seconds',
     featureList: ['Agent-aware sidebar with working, needs-you, limited and done states', 'Command palette', 'panes with headers and split focus', 'Sessions with generated names, save and restore', 'Usage and Settings cards', 'Desktop notifications and an inbox that never move focus'],

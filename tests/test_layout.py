@@ -669,8 +669,7 @@ class PxbarPaddingTests(unittest.TestCase):
             self.assertEqual(configured_padding(cfg), (3.0, 3.0, 3.0, 3.0))
 
     def test_install_checkout_migration_preserves_include_order(self):
-        import subprocess
-        install_sh = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "install.sh")
+        from kirx_cli.setup import replace_checkout_include
         with tempfile.TemporaryDirectory() as td:
             conf = os.path.join(td, "kitty.conf")
             with open(conf, "w", encoding="utf-8") as f:
@@ -680,13 +679,11 @@ class PxbarPaddingTests(unittest.TestCase):
                     "include /home/user/.config/kitty/include-tab-edge.conf\n"
                     "geninclude /home/user/kittymux/python/kittymux_layout.py\n"
                 )
-            script = (
-                'set -euo pipefail; KITTY_CONF="$1"; '
-                f'eval "$(sed -n \'/^replace_checkout_include()/,/^}}/p\' "{install_sh}")"; '
-                'replace_checkout_include "include" "/kittymux.conf" "include /home/user/kirx/kittymux.conf"; '
-                'replace_checkout_include "geninclude" "/python/kittymux_layout.py" "geninclude /home/user/kirx/python/kittymux_layout.py"'
-            )
-            subprocess.run(["bash", "-c", script, "_", conf], check=True)
+            from pathlib import Path
+            text = Path(conf).read_text()
+            for prefix, suffix in (("include", "/kittymux.conf"), ("geninclude", "/python/kittymux_layout.py")):
+                text = replace_checkout_include(text, prefix, suffix, f"{prefix} /home/user/kirx{suffix}")
+            Path(conf).write_text(text)
             with open(conf, encoding="utf-8") as f:
                 lines = [ln.strip() for ln in f if ln.strip()]
             self.assertEqual(lines, [

@@ -9,8 +9,7 @@ fi
 root=${here%/*/*}
 helper=$root/native/target/release/kirx-status
 if [[ ${KIRX_NATIVE_HOOKS:-} != python && -f $helper && -x $helper ]] &&
-    command -v jq >/dev/null &&
-    abi=$(timeout -k 0.1 0.3 "$helper" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == status-1 ]]; then
+    abi=$(timeout -k 0.1 0.3 "$helper" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == status-2 ]]; then
     set -- "$helper" --run "$@"
 else
     set -- bash "$root/lib/mux-status.sh" "$@"
