@@ -29,7 +29,7 @@ wait_for() {
     for _ in {1..65}; do if "$@" 2>/dev/null; then return; fi; sleep .12; done
     fail "timed out waiting for $1"
 }
-Xvfb -displayfd 3 -screen 0 1050x720x24 3>"$T/display" >"$T/x.log" 2>&1 & XPID=$!
+bash "$(dirname "${BASH_SOURCE[0]}")/xvfb.sh" -screen 0 1050x720x24 3>"$T/display" >"$T/x.log" 2>&1 & XPID=$!
 wait_for test -s "$T/display"
 DISPLAY=:$(cat "$T/display")
 export DISPLAY

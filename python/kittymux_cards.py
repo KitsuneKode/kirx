@@ -12,7 +12,9 @@ import kittymux_atlas as atlas
 import kittymux_minimise
 
 ROOT = Path(__file__).resolve().parents[1]
-LIB = ROOT / "native/cards-encode/target/release/libcards_encode.so"
+LIB = ROOT / "native/target/release/libcards_encode.so"
+if not LIB.is_file():  # Pre-workspace install.
+    LIB = ROOT / "native/cards-encode/target/release/libcards_encode.so"
 PIPE = str(ROOT / "assets/shaders/kittymux-pxbar-cards.pipeline")
 ACTIONS = ("right", "down", "float", "minimise", "zoom", "close")
 FLOAT_ACTIONS = ("back", "minimise", "zoom", "close")
