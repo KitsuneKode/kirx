@@ -191,7 +191,7 @@ def check():
 
 def two_at_once(more, parent):
     """Two kitties that look nothing alike open search in the same moment. Each card must be the one its own kitty gets without the waiting
-    program, pixel for pixel: colours, size, tabs."""
+    program, pixel for pixel: colours, size, tabs, and what its agents do."""
     theirs = f"unix:{root}/run/mykitty-{more.pid}"
     kit = Path(os.environ.get("KMX_TREE") or HERE.parent) / "python/modal-kit.py"
     sock, xid = B["sock"], B["xid"]
@@ -240,7 +240,9 @@ def another(*options):
     """One more kitty of the same login."""
     env = dict(e.split("=", 1) for e in Path(f"/proc/{pid}/environ").read_text().split("\0") if "=" in e)
     env.pop("LD_AUDIT", None)
-    (root / "one").write_text("new_tab\nlaunch sh\n")
+    (root / "agent").write_text(" Bash command\n   make\n   Build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n")
+    agent = f"""new_tab agent\nlaunch bash -c 'cat {root}/agent; exec -a claude sleep 86400'\n"""        # it needs you: the card says so first
+    (root / "one").write_text("new_tab\nlaunch sh\n" + (agent if options else ""))
     with open(root / "more.log", "ab") as log:
         return subprocess.Popen(["kitty", "-o", "linux_display_server=x11", *options, "--session", str(root / "one")], env=env, stdout=log, stderr=log)
 
