@@ -9,6 +9,7 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 
 - `python3 -m unittest discover -s tests` and `bash tests/test_mux_status.sh && bash tests/test_socket_lib.sh`.
 - `python3 -m unittest tests.test_usage_coordination` (isolated fake providers: cross-process scan sharing, live cooldowns, monotonic publication, opt-out, bounded lock waits and cached fallback on lock I/O failures).
+- `tests/test_change_notes.py` rejects a badly formed note in `changes/`, and an entry added to `CHANGELOG.md` by hand. It also runs `tools/change_notes.py` (`show`, `preview`, `convert`, `release`) in throwaway Git repositories.
 - `tests/test_source_size.py` limits Python, shell, Rust and Slang sources to 1,000 lines. Lower each exception as its file shrinks and remove it at 1,000. The CLI has tighter limits of 99 lines for the launcher, 800 per module and 150 per function. `tests/test_cli_startup.py` covers lazy imports, both installed links, read-only caching and exclusion from hot reload.
 - Real-kitty smoke tests (Xvfb, private config/socket, SKIP if tools are missing): `bash tests/smoke_state.sh`
   (states from screens, spinner frame rate on an idle window, spacer-row click, `agents.json` and `tabs.json`) and `bash tests/smoke_reload.sh`

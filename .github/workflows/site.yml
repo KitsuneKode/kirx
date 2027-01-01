@@ -3,9 +3,9 @@ name: site
 on:
   push:
     branches: [main]
-    paths: ['docs/**', 'site/**', 'tools/export_facts.py', 'tests/test_export_facts.py', 'tests/test_keys_rows.py', 'bin/mux-keys.py', 'python/**', 'kittymux-keys.conf.tpl', 'assets/**', 'CHANGELOG.md', '.github/workflows/site.yml']
+    paths: ['docs/**', 'site/**', 'tools/export_facts.py', 'tests/test_export_facts.py', 'tests/test_keys_rows.py', 'bin/mux-keys.py', 'python/**', 'kittymux-keys.conf.tpl', 'assets/**', 'CHANGELOG.md', 'changes/**', 'tools/change_notes.py', '.github/workflows/site.yml']
   pull_request:
-    paths: ['docs/**', 'site/**', 'tools/export_facts.py', 'tests/test_export_facts.py', 'tests/test_keys_rows.py', 'bin/mux-keys.py', 'python/**', 'kittymux-keys.conf.tpl', 'assets/**', 'CHANGELOG.md', '.github/workflows/site.yml']
+    paths: ['docs/**', 'site/**', 'tools/export_facts.py', 'tests/test_export_facts.py', 'tests/test_keys_rows.py', 'bin/mux-keys.py', 'python/**', 'kittymux-keys.conf.tpl', 'assets/**', 'CHANGELOG.md', 'changes/**', 'tools/change_notes.py', '.github/workflows/site.yml']
 
 permissions:
   contents: read

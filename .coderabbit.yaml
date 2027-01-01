@@ -65,9 +65,12 @@ reviews:
     - path: "docs/**/*.mdx"
       instructions: |
         Published to the site. Frontmatter `title` and `description`; links start `/docs/`; only Fumadocs components. A command, key or feature change must update its page in the same commit (`tests/test_docs.py` guards chords, the CLI reference and anchors). Do not claim a live-provider or compositor check that was only mocked or run under Xvfb.
+    - path: "changes/*.md"
+      instructions: |
+        One user-visible change per file, in the format of `changes/README.md`, written for the person using kirX (what they saw, what changed), not for the code.
     - path: "CHANGELOG.md"
       instructions: |
-        User-visible changes only, under `[Unreleased]`, written for the person using kittymux (what they saw, what changed), not for the code.
+        Written by `tools/change_notes.py release`. A new entry added here by hand belongs in `changes/`; correcting an old entry is fine.
     - path: "site/**"
       instructions: |
         TanStack Start + Fumadocs + Tailwind v4. Zero layout shift is a requirement (`bun run cls`); landing JavaScript has a budget (`bun run budget`); accessibility is gated (`bun run axe`). No hardcoded colours outside `site/src/styles/tokens.css`. The brand is the mascot; no generic template looks. A page that can break must degrade to the error page, not a blank screen.

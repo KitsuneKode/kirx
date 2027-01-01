@@ -6,5 +6,5 @@
 
 - [ ] `python3 -m unittest discover -s tests` and the shell tests pass
 - [ ] real-kitty rig(s) for anything a human can feel (clicks, keys, drags), with real events
-- [ ] docs / README key table / CHANGELOG updated where a user would look
+- [ ] docs / README key table updated, and a note added in `changes/`, where a user would look
 - [ ] hostile-input test if this touches terminal text, files, sockets or anything we execute
