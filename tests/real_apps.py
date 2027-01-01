@@ -1,5 +1,6 @@
 """Real keystrokes and pane contents in look.sh's private, credential-free kitty."""
 import json
+import os
 from pathlib import Path
 import re
 import socket
@@ -36,8 +37,8 @@ def text():
     return rc("get-text", "--match", f"id:{wid}")
 
 
-def wait(label, check):
-    end = time.monotonic() + 15
+def wait(label, check, seconds=15):
+    end = time.monotonic() + seconds
     while time.monotonic() < end:
         result = check()
         if result:
@@ -58,11 +59,16 @@ def shown(pattern):
     wait(pattern, lambda: re.search(pattern, text(), re.I))
 
 
+def windows():
+    return [w["id"] for o in json.loads(rc("ls")) for t in o["tabs"] for w in t["windows"]]
+
+
 def close():
-    key("ctrl+shift+w")
-    wait("close did not return to original pane", lambda: [
-        w["id"] for o in json.loads(rc("ls")) for t in o["tabs"] for w in t["windows"]
-    ] == [origin])
+    # Offline, Claude quits by itself after a while. It must still be up now and gone soon after the key.
+    assert wid in windows(), "the app closed before the close key"
+    if not os.environ.get("REAL_APPS_CONTROL"):     # the control: without the key, both modes must fail
+        key("ctrl+shift+w")
+    wait("close did not return to original pane", lambda: windows() == [origin], 4)
 
 
 def agents():

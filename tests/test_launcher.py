@@ -327,7 +327,7 @@ class LookTests(unittest.TestCase):
         self.assertEqual(t.count("{"), t.count("}"))
         self.assertIn(f'filename: "{self.MASCOT}"', t)
         import re
-        self.assertEqual(set(re.findall(r"#[0-9a-fA-F]{6}", t)), set(COLORS.values()))
+        self.assertEqual(set(re.findall(r"#[0-9a-fA-F]{6}", t.replace(self.MASCOT, ""))), set(COLORS.values()))
         for old in ("str:", "imagebox"):                       # rofi 2.0 spells these `content:` and the Icon widget
             self.assertNotIn(old, t)
 
