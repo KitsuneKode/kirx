@@ -24,7 +24,8 @@ def controls(pt, width, height, pal, hits, activity, needs, alpha):
     half = BUTTON / 2
     footer = height - FOOTER
     buttons = [("collapse", bar.HEADER_H / 2, bar._sidebar_icon)]
-    if footer >= bar.HEADER_H + ROW:
+    # Keep a tab on screen even between both paging lines. kittymux-pxbar.slang repeats this height (256).
+    if footer >= bar.HEADER_H + 2 * bar.MORE_H + ROW:
         buttons += [("search", footer + bar.HEADER_H / 2, bar._search_icon),
                     ("activity", height - bar.HEADER_H / 2 - STEP, bar._activity_icon),
                     ("new", height - bar.HEADER_H / 2, None)]

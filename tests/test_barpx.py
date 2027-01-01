@@ -2,6 +2,7 @@ import io
 import struct
 import sys
 import unittest
+from unittest.mock import patch
 import zlib
 from pathlib import Path
 
@@ -160,6 +161,12 @@ class ViewportTest(unittest.TestCase):
         self.assertEqual(tabs[0], 11)
         self.assertEqual({h.kind for h in out.hits} & {"up", "down"}, {"up", "down"})
 
+    def test_a_short_rail_always_shows_a_tab_on_every_page(self):
+        for height in range(160, 300):
+            for start in (0, 1, 2):
+                out = B.render(self.many(3), pal(), width=90, height=height, start=start)
+                self.assertTrue([h for h in out.hits if h.kind == "tab"], (height, start))
+
     def test_column_zero_ends_in_a_scale_run_of_eight_device_px_per_unit(self):
         for scale in (1, 2):
             out = B.render(self.many(3), pal(), width=268, height=200, scale=scale)
@@ -274,12 +281,17 @@ class RailTest(unittest.TestCase):
 
     def test_state_badge_has_theme_ink_and_a_cutout(self):
         for state in ("waiting", "done", "error", "working"):
-            out = self.render([G.Row(1, "a", "p", state=state, active=True, mark="claude")])
+            row = G.Row(1, "a", "p", state=state, active=True, mark="claude")
+            out = self.render([row])
+            with patch.object(rail, "BADGE", 0):
+                _, _, control = decode_png(self.render([row]).png)
             _, _, px = decode_png(out.png)
-            bar = self.bar(px)
             x0, y0, x1, y1 = self.box(out, 1)
+            surface = px[y0 + 10][x0 - 3][:3]
+            # Inside the tile's rounded corner, between the mark and the edge of its cutout.
+            self.assertEqual(px[y0 + 6][x1 - 3][:3], surface, state)
+            self.assertNotEqual(control[y0 + 6][x1 - 3][:3], surface, state)
             dots = [px[y][x][:3] for y in range(y0 - 4, y0 + 10) for x in range(x1 - 10, x1 + 6)]
-            self.assertIn(px[y0 + 10][x0 - 3][:3], dots)
             tone = {"waiting": pal().waiting, "done": pal().ok, "error": pal().alert, "working": pal().muted}[state]
             t = ((tone >> 16) & 255, (tone >> 8) & 255, tone & 255)
             near = [p for p in dots if sum(abs(a - b) for a, b in zip(p, t)) < 40]

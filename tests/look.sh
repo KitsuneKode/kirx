@@ -16,7 +16,13 @@ mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/kl.XXXXXX"); CFG=$T/cfg SOCK="" STATE=$T/world/state W=$T/home/code
 XPID="" KPID="" GPID=""
 # shellcheck disable=SC2329  # EXIT trap
-cleanup() { for p in $KPID $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; if [ -n "${KEEP:-}" ]; then echo "kept $T"; else rm -rf "$T"; fi; }
+cleanup() {
+  local status=$?
+  if [ -n "${OTHERS+x}" ] && [ "$(other_panes)" != "$OTHERS" ]; then echo "FAIL: another kitty changed"; [ "$status" != 0 ] || status=1; fi
+  for p in $KPID $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null
+  if [ -n "${KEEP:-}" ]; then echo "kept $T"; else rm -rf "$T"; fi
+  exit "$status"
+}
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; tail -8 "$T/k.log" 2>/dev/null; for l in "$STATE"/*error.log "$STATE"/*err.log; do [ -s "$l" ] && tail -15 "$l"; done; exit 1; }
 mkdir -p "$CFG" "$W" "$T/data/fonts" "$T/run"; chmod 700 "$T/run"
@@ -359,6 +365,7 @@ PY
 }
 group() { case $1 in projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
+OTHERS=$(other_panes)   # cleanup compares it, whether the run passed or not
 for s in $SCENES; do
   g=$(group "$s")
   if [ "$g" != "$NOW" ]; then [ -n "$NOW" ] && stop; boot "$g"; place; NOW=$g; cols 30; sleep 2.5; [ -n "${KMX_CPU:-}" ] && idle "$g"; fi

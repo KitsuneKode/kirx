@@ -110,7 +110,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float2 mouse = float2(m.x, 1.0 - m.y) * logical;
     float width = span.y * logical.x;
     bool compact = width < RAIL_MAX;
-    bool footer = compact && logical.y >= 208 && mouse.y >= logical.y - 108;
+    bool footer = compact && logical.y >= 256 && mouse.y >= logical.y - 108;
     if (mouse.y < 2.0 * HEADER_CY || footer) {
         float cx = compact ? width * 0.5 : (mouse.x < 37 ? 23 : width - (mouse.x < width - 39 ? 55 : 23));
         float2 center = float2(cx, HEADER_CY);
