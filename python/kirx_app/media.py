@@ -91,9 +91,11 @@ def write(path, payload):
     return dict(path=str(path), bytes=len(payload), sha256=hashlib.sha256(payload).hexdigest())
 
 
-def png(path, image, rows=None):
+def png(path, image, rows=None, boxes=None):
     from PIL.PngImagePlugin import PngInfo
     info = PngInfo()
+    if boxes:
+        info.add_text("kirx_boxes", json.dumps(boxes))
     if rows:
         info.add_text("kirx_rows", rows)
     buf = BytesIO()
@@ -109,9 +111,16 @@ def compare(path, frame, rows, font, crop):
         if source.width * source.height > MAX_PIXELS:
             raise ValueError("reference too large")
         old = source.convert("RGB")
-        new = render(frame, rows or source.info.get("kirx_rows"), font)
+        rows = rows or source.info.get("kirx_rows")
+        boxes = screen.regions({"placements": json.loads(source.info.get("kirx_boxes", "[]"))})
+        new = render(frame, rows, font)
     if old.size == new.size:
-        box = ImageChops.difference(old, new).getbbox()
+        delta = ImageChops.difference(old, new)
+        start, _ = region(rows, frame["size"][1])
+        for x, y, cols, lines in boxes + screen.regions(frame):
+            left, top = (x-1)*CELL[0], (y-start)*CELL[1]
+            delta.paste(0, (left, top, left+cols*CELL[0], top+lines*CELL[1]))
+        box = delta.getbbox()
         if not box:
             return dict(matched=True, path=str(path))
         x, y, r, b = box
@@ -170,7 +179,7 @@ def export(req, frames):
         if req["op"] == "compare":
             return compare(path, frames[0], rows, font, req.get("crop"))
         if req["op"] == "shot":
-            return png(path, render(frames[0], rows, font), rows)
+            return png(path, render(frames[0], rows, font), rows, screen.regions(frames[0]))
         if path.suffix == ".cast":
             return cast(path, frames, rows)
         return movie(path, frames, rows, font)

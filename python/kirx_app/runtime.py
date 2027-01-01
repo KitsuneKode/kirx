@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 
+from .pictures import Pictures
 from kittymux_rexattach import Endpoint, RexControl, TERMINAL_CREATOR
 
 
@@ -101,9 +102,19 @@ def launch(config):
     with tempfile.TemporaryDirectory(prefix="kx-") as root:
         try:
             server, ctrl = start(root)
+            pictures = Pictures()
             try:
-                yield Terminal(ctrl, argv, config["size"], config["unsafe"])
+                # Rex snapshots omit graphics. Subscribe before the app's first byte.
+                gate = Path(root) / "ready"
+                wait = 'until test -f "$1"; do sleep .01; done; shift; exec "$@"'
+                cmd = ["/bin/sh", "-c", wait, "app", str(gate), *argv]
+                term = Terminal(ctrl, cmd, config["size"], config["unsafe"])
+                term.pictures = pictures
+                pictures.connect(term)
+                gate.touch()
+                yield term
             finally:
+                pictures.close()
                 ctrl.ws.close()
                 server.terminate()
                 try:
@@ -134,6 +145,7 @@ class Terminal:
         return self.ctrl.call(TERMINAL_CREATOR + "." + method, dict(self.target, args=args))
 
     def exit(self):
+        self.pictures.drain()
         return self.call("process").get("last_exit")
 
     def capture(self, fmt="text", **options):

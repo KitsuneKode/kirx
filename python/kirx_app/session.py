@@ -121,6 +121,7 @@ def action(term, req, previous, peer=None):
         timing.setdefault("first_ms", None)
         timing["settled_ms"] = None if moving else round((settled-start)*1000, 1)
         result["timing"] = timing
+    previous.clear()
     previous.update(frame)
     if op in ("compare", "snapshot"):
         result["frame"] = frame

@@ -61,7 +61,9 @@ def cells(term):
     cursor = None
     if 25 in term.modes()[1]:
         cursor = screen.cursor(term.capture("vt", extra_cursor=True))
-    return dict(size=size, cursor=cursor, html=term.capture("html"))
+    html = term.capture("html")
+    info = term.pictures.info() if hasattr(term, "pictures") else {}
+    return dict(size=size, cursor=cursor, html=html, **info)
 
 
 class Recording:

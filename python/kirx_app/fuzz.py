@@ -4,7 +4,7 @@ from pathlib import Path
 import random
 import time
 
-from . import reduce, runtime
+from . import reduce, runtime, screen
 from .checks import comparable, inspect, overlap
 from .reduce import shrink, read_trace
 from kittymux_rexattach import ProtocolError
@@ -61,7 +61,7 @@ def frame(term, first=False, resize=False):
         time.sleep(.13 if resize else .022)
         vt, moving, _ = term.settle(.012, .035)
     text = term.capture()
-    return (vt, text, moving), inspect(term, text, moving)
+    return (vt, text, moving, screen.regions(term.pictures.info())), inspect(term, text, moving)
 
 
 def send(term, step):
@@ -114,7 +114,7 @@ def play(config, steps, fresh=False, sample=None):
                 if row := overlap(before[1], state[1]):
                     problem = ("overlapping text", row)
                 elif sample is not None and not sample:
-                    sample.append((used.copy(), state[1]))
+                    sample.append((used.copy(), state))
             if resized or before[0] != state[0]:
                 quiet.clear()
                 probes.clear()
@@ -130,14 +130,18 @@ def play(config, steps, fresh=False, sample=None):
         if not problem and used and time.monotonic() < deadline:
             # A replay can end immediately after a key that begins shutdown.
             time.sleep(.12)
+            if fresh or used[-1][0] == "size":
+                # A placement can arrive after the last text update.
+                state, problem = frame(term)
         if not problem and term.exit() is not None:
             state, problem = frame(term)
         return used, state, problem
 
 
-def differences(dirty, clean):
+def differences(dirty, clean, boxes=()):
     pairs = itertools.zip_longest(dirty.split("\n"), clean.split("\n"), fillvalue="")
-    rows = [i for i, (a, b) in enumerate(pairs, 1) if comparable(a) != comparable(b)]
+    rows = [i for i, (a, b) in enumerate(pairs, 1)
+            if comparable(screen.mask(a, i, boxes)) != comparable(screen.mask(b, i, boxes))]
     if rows:
         return "redraw mismatch", rows
 
@@ -145,13 +149,13 @@ def differences(dirty, clean):
 def compare(config, steps, dirty):
     _, clean, failed = play(config, steps, fresh=True)
     if not failed and not clean[2] and time.monotonic() < config.get("deadline", float("inf")):
-        return differences(dirty, clean[1])
+        return differences(dirty[1], clean[1], dirty[3] + clean[3])
 
 
 def trial(config, steps):
     used, state, problem = play(config, steps)
     if not problem and not state[2] and used and used[-1][0] == "size" and len(used) == len(steps):
-        problem = compare(config, used, state[1])
+        problem = compare(config, used, state)
     return used, problem
 
 

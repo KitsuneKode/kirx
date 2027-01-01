@@ -155,6 +155,7 @@ def picture(name, req):
         if req["op"] == "record":
             req["file"] = data.pop("destination")
         data.update(media.export(req, frames))
+        data["omits"] = "inline pictures"
     if observer:
         data["warning"] = capture.WARNING
     return data
@@ -186,7 +187,12 @@ def execute(req):
             saved = json.loads(path.read_text())
             if not isinstance(saved, dict) or not all(isinstance(saved.get(k), list) for k in ("lines", "styles", "focus")):
                 raise ValueError("invalid snapshot")
-            data.update(screen.diff(saved, frame, data["moving"]), matched=saved == frame)
+            boxes = screen.regions(saved) + screen.regions(frame)
+            old, new = (screen.comparable(f, boxes) for f in (saved, frame))
+            data.update(screen.diff(old, new, data["moving"]), matched=old == new)
+            if boxes:
+                data.update(pictures=frame.get("pictures", 0), placements=screen.regions(frame),
+                            omits="inline pictures")
     return data
 
 

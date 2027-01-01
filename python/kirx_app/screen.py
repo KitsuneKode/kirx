@@ -138,7 +138,7 @@ def snapshot(term, vt):
     html = term.capture("html")
     return dict(size=term.size, lines=term.capture().split("\n"), styles=styles(html),
                 focus=focus(html), cursor=cursor(vt) if 25 in modes else None,
-                visible=25 in modes, mouse=reporting(modes), screen=page)
+                visible=25 in modes, mouse=reporting(modes), screen=page, **term.pictures.info())
 
 
 def diff(old, new, moving, full=False, colors=False):
@@ -170,6 +170,11 @@ def display(data):
     flags = [data["screen"], "moving" if data["moving"] else "idle"]
     if data["mouse"]:
         flags.append("mouse")
+    if data.get("pictures", 0) is None:
+        flags.append("pictures ?")
+    elif data.get("pictures"):
+        flags.append(f"pictures {data['pictures']}")
+        flags.extend("@%d,%d %dx%d" % tuple(box) for box in data["placements"][:3])
     if data.get("cursor"):
         flags.append("cursor %d,%d" % tuple(data["cursor"]))
     if not data["changes"]:
@@ -187,3 +192,38 @@ def display(data):
         settled = timing["settled_ms"]
         yield (f"first {first} ms" if first is not None else "no visible change") + (
             f", settled {settled} ms" if settled is not None else ", still moving") + f", {timing['changes']} changes"
+
+
+def regions(frame):
+    boxes = frame.get("placements", [])
+    if not (isinstance(boxes, list) and len(boxes) <= 128 and
+            all(isinstance(box, list) and len(box) == 4 and
+                all(type(v) is int and 0 < v <= 99999 for v in box) for box in boxes)):
+        raise ValueError("invalid picture placements")
+    return boxes
+
+
+def mask(line, row, boxes):
+    spans = [(x, x+w) for x, y, w, h in boxes if y <= row < y+h]
+    if not spans:
+        return line
+    result = []
+    col = 1
+    for char in line:
+        advance = max(0, width(char))
+        result.append(" " * advance if any(a <= col < b for a, b in spans) else char)
+        col += advance
+    return "".join(result).rstrip()
+
+
+def comparable(frame, boxes):
+    if not boxes:
+        return frame
+    lines = [mask(line, i, boxes) for i, line in enumerate(frame["lines"], 1)]
+    styles = ["" if any(y <= i < y+h for _, y, _, h in boxes) else style
+              for i, style in enumerate(frame["styles"], 1)]
+    while lines and not lines[-1]:
+        lines.pop()
+    while styles and not styles[-1]:
+        styles.pop()
+    return dict(frame, lines=lines, styles=styles, pictures=0, placements=[])

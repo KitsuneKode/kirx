@@ -94,6 +94,7 @@ kirx app close --name demo
 
 - Start with text. Read the numbered changes and `>` selection. Use `wait TEXT`, `wait --gone TEXT` or `wait --idle`. Add `--json` for scripts.
 - Use `see --full` to recover context or `see --colors` for ambiguous selection. Click with `click --text Save` only when mouse reporting is on.
+- `pictures 1 @5,3 8x2` means a picture at column 5, row 3 spanning 8 columns and 2 rows. A blank row may hold a picture. Shots and recordings omit inline pictures. Never infer missing content from that gap.
 - For layout, use `shot before.png --rows 4-9`. After an action use `compare before.png`. Inspect the returned crop only on a mismatch.
 - For flicker, try `press --time down` first. Use `record start`, perform the action, then `record stop movement.gif --rows 4-9`. Use a .cast for plain text.
 - For random input, use `fuzz --seed 11 --for 12s -- CMD`. Review saved actions before `replay FILE -- CMD`.

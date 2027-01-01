@@ -49,9 +49,15 @@ kirx app record stop move.gif --rows 4-9
 
 A change returns 1 and saves the current pixels around the difference in `menu.diff.png`. Use `--crop FILE.png` to choose a new file. The PNG remembers the row range. A size change returns the whole new region.
 
-Pictures use Rex’s formatted cells, the bundled Liberation Mono fonts and kirX Dark for indexed colours. Use `--font FILE` on both shot and compare for another font. The same cells, fonts and Pillow build give identical PNGs. Complex emoji, font fallback and inline graphics can differ from a desktop terminal. Output contains the path, byte count and hash. Files require new names.
+Pictures use Rex’s formatted cells, the bundled Liberation Mono fonts and kirX Dark for indexed colours. Use `--font FILE` on both shot and compare for another font. The same cells, fonts and Pillow build give identical PNGs. Complex emoji and font fallback can differ from a desktop terminal. Output contains the path, byte count and hash. Files require new names.
 
 A recording samples up to five frames a second for ten seconds. Stop it to write a GIF or use `record stop move.cast` for a plain text asciicast. The filename can go on start or stop. Captures are limited to 8 MiB, four million pixels per picture and 24 million pixels per GIF. A busy app may yield fewer samples.
+
+## Recognise inline pictures
+
+`pictures 1 @26,14 48x1` means the private app placed one picture at column 26, row 14, spanning 48 columns and one row. The driver watches Kitty graphics commands. It can miss scrolling, virtual placements and indirect cursor moves. A count is a hint. A blank row may hold a picture.
+
+**Shots and recordings omit inline pictures.** For a private app, comparisons ignore known picture areas where text and graphics can substitute for each other. Check the actual terminal for pixel content. Capturing an existing block only reads the formatted screen and cannot recover earlier graphics commands.
 
 ## Capture one existing block
 

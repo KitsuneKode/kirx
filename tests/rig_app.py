@@ -50,6 +50,17 @@ with tempfile.TemporaryDirectory() as root:
         assert run("replay", replay, *TARGET, "clean")["quits"] == 1
         assert run("replay", replay, *TARGET, "dirty", code=1)["faults"][0][0] == "terminal not restored"
     try:
+        run("open", *TARGET[:-1], "app_picture.py")
+        assert run("see").get("pictures") == 1, "Rex picture went unreported"
+        assert run("see")["placements"] == [[5, 3, 5, 1]]
+        image = Path(root) / "picture.png"
+        assert run("shot", image)["omits"] == "inline pictures"
+        saved = Path(root) / "picture.json"
+        run("snapshot", saved)
+        assert not run("press", "a").get("pictures")
+        run("compare", saved)
+        run("compare", image)
+        run("close")
         result = run("open", "--size", "50x10", *TARGET)
         assert result["focus"] == [1] and result["mouse"] and result["screen"] == "alternate"
         assert run("list")["apps"] == ["default"]
@@ -122,11 +133,14 @@ with tempfile.TemporaryDirectory() as root:
                               text=True, env=dict(os.environ, KIRX_MCP_APP_DIR=str(ROOT / "tests"))) as mcp:
             for i, argv in enumerate((["open", "--", "cat"], ["type", "sample"], ["check", "sample"],
                                       ["snapshot", "screen"], ["compare", "screen"], ["shot", "a.png"],
-                                      ["compare", "a.png"], ["close"])):
+                                      ["compare", "a.png"], ["close"],
+                                      ["open", "--", "python3", "app_picture.py"], ["see"], ["close"])):
                 msg = dict(jsonrpc="2.0", id=i, method="tools/call",
                            params=dict(name="kirx_app", arguments=dict(argv=argv)))
                 print(json.dumps(msg), file=mcp.stdin, flush=True)
                 answer = json.loads(mcp.stdout.readline())["result"]
+                if argv == ["see"]:
+                    assert answer["structuredContent"]["pictures"] == 1
                 assert "structuredContent" in answer and answer["structuredContent"].get("matched", True), (argv, answer)
             mcp.stdin.close()
             assert mcp.wait(5) == 0
