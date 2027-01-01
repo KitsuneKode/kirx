@@ -572,6 +572,7 @@ pub fn keep(cli: String, args: impl Iterator<Item = OsString>) -> ! {
     let rest = resting(&server);
     let recent = rest
         .as_ref()
+        .filter(|p| !fs::read_to_string(p).is_ok_and(|why| why.contains("ConnectionRefused")))
         .and_then(|p| fs::metadata(p).ok()?.modified().ok()?.elapsed().ok());
     let endpoint = || match Endpoint::parse(&server) {
         Ok(e @ Endpoint::Unix(_)) => Some(e),

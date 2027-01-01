@@ -123,6 +123,17 @@ class WithoutRex(Keep):
         self.runs(path, .6)
         self.assertEqual(len(self.unwell()), 1)
 
+    def test_a_dead_servers_socket_is_asked_each_time(self):
+        with socket.socket(socket.AF_UNIX) as s:
+            s.bind(str(self.dir / "s"))
+            self.runs(self.dir / "s", .4)
+            self.assertEqual(self.unwell()[0][0], "Io(ConnectionRefused)")
+            s.listen()                                          # it is back within the minute
+            s.settimeout(3)
+            threading.Thread(target=lambda: self.runs(self.dir / "s", 1.2), daemon=True).start()
+            s.accept()[0].close()
+            time.sleep(.3)
+
     def test_a_handover_that_nobody_took_ends_quietly(self):
         got = subprocess.run([CLIENT, "cli", "rex", "shell", str(self.dir / "gone")], env=self.env, capture_output=True, stdin=subprocess.DEVNULL)
         self.assertEqual((got.returncode, got.stdout, got.stderr), (0, b"", b""))

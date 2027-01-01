@@ -86,6 +86,15 @@ def _unwell(srv: str, env) -> str:
             why = f.read(200)
     except OSError:
         return ""
+    if "ConnectionRefused" in why:                      # nobody listened, which costs nothing to ask again: it may be back
+        import socket
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.setblocking(False)
+                s.connect(srv.removeprefix("unix://"))
+            return ""
+        except OSError:
+            return "no Rex server runs here"
     if "Revision(Newer)" in why:
         return "Rex is newer than this kirX understands"
     return "this Rex is too old" if "Revision" in why else "Rex did not answer in time"

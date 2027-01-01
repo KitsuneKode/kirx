@@ -103,6 +103,11 @@ class Views(Folder):
                 for why, said in (("Revision(Newer)", "Rex is newer than this kirX understands"), ("Revision(Older)", "this Rex is too old"), ("Io(TimedOut)", "Rex did not answer in time")):
                     note.write_text(why)
                     self.assertEqual(K.lacking(env), said)
+                note.write_text("Io(ConnectionRefused)")      # a dead server left its socket: the first one that listens again ends the wait
+                self.assertEqual(K.lacking(env), "no Rex server runs here")
+                s.listen()
+                self.assertEqual(K.lacking(env), "")
+                note.write_text("Io(TimedOut)")
                 os.utime(note, (time.time() - 61,) * 2)
                 self.assertEqual(K.lacking(env), "")
         with mock.patch.object(K.os, "access", return_value=False):
