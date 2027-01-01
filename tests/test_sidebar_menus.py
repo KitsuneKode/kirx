@@ -56,6 +56,29 @@ class SidebarMenus(unittest.TestCase):
             actions.ask_tabs(boss, 1, [2, 3], other=True)
         self.assertEqual(boss.confirm.call_args.args[0].title, "Close 2 other tabs?")
 
+    def test_individual_activity_row_keeps_its_pane_when_the_menu_outlives_the_hit(self):
+        tab = Tab(3, [7, 8])
+        boss = Boss([tab])
+        tm = Mock(os_window_id=1)
+        tm.__iter__ = Mock(return_value=iter([tab]))
+        boss.os_window_map = {1: tm}
+        origin = tab[0]
+        origin.os_window_id = 1
+        tab[1].tabref = lambda: tab
+        boss.run_kitten_with_metadata = Mock()
+        items = pages.tab(dict(id=3, title="Tab", muted=False))
+        with patch.object(actions, "row_pane", return_value=8), patch.object(menu, "rows", return_value=items), \
+                patch.object(menu, "_open") as opened:
+            menu.open_menu(boss, origin, 3, (10, 50))
+        self.assertEqual(items[-1]["title"], "Close pane")
+        self.assertEqual(items[-1]["right"], actions.shortcuts()["close-pane"])
+        choose = opened.call_args.args[-1]
+        choose("close", None)
+        self.assertIs(boss.run_kitten_with_metadata.call_args.kwargs["window"], tab[1])
+        del boss.window_id_map[8]
+        choose("close", None)
+        boss.run_kitten_with_metadata.assert_called_once()
+
     def test_down_split_uses_the_chosen_pane(self):
         boss = Boss([Tab(1, [1]), Tab(2, [2, 3])])
         self.assertTrue(actions.run(boss, "down", 2, target_window_id=3))

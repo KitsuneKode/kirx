@@ -154,7 +154,7 @@ def fold_project(osw, project, fold):
 
 
 def prune(live) -> None:
-    """Forget OS windows that are gone (their picture and scroll): the state is keyed by something that keeps arriving."""
+    """Drop pictures, scroll positions and fold preferences when their OS window goes away."""
     for table in (_S.windows, _S.view, _S.folds):
         for osw in [k for k in table if k not in live]:
             table.pop(osw, None)

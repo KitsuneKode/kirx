@@ -386,7 +386,9 @@ def _dimmed(cr, offline: bool, y: float, w: float, h: float):
         cr.restore()
 
 
-def attention_dots(pt, counts, pal, x, y):
+def attention_dots(pt, counts, pal, cx, cy):
+    # Keep both dots outside the icon's right stroke, even on the narrowest rail.
+    x, y = cx + STEP * 1.5, cy - STEP
     for count, ink in zip(counts, (pal.accent, pal.alert)):
         if count:
             pt.dot(x, y, 3, ink)
@@ -415,7 +417,7 @@ def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
     if activity:
         _surface(pt, right - 14, cy - 14, 28, 28, pal.bar, alpha)
     _activity_icon(pt, right, cy, pal.text if activity else pal.muted)
-    attention_dots(pt, G.attention(groups), pal, right + STEP, cy - STEP)
+    attention_dots(pt, G.attention(groups), pal, right, cy)
     _action(hits, "activity", right - 14, cy - 14, 28, 28, s)
     _search_icon(pt, right - 32, cy, pal.muted)
     _action(hits, "search", right - 46, cy - 14, 28, 28, s)

@@ -78,7 +78,13 @@ def open_menu(boss, origin, tab_id: int, pointer):
             kittymux_ask.ask_close(boss, [tab_id], box, again="right-click it and choose Close", menu=True)
         elif do not in ("split", "down", "copy") or pane in actions._live_windows(boss, tab):
             actions.run(boss, do, tab_id, target_window_id=pane.id if pane else None)
-    return _open(boss, origin, pointer, rows(boss, tab), choose)
+    items = rows(boss, tab)
+    if wid:
+        # A pane close must never advertise the shortcut that closes the entire tab.
+        for item in items:
+            if item["action"]["do"] == "close":
+                item.update(title="Close pane", right=actions.shortcuts().get("close-pane", ""))
+    return _open(boss, origin, pointer, items, choose)
 
 
 def open_pane(boss, tm, pane, pointer):
