@@ -214,7 +214,7 @@ class Scene(unittest.TestCase):
         from unittest import mock
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        env = mock.patch.dict(os.environ, KITTYMUX_STATE=tmp.name)
+        env = mock.patch.dict(os.environ, KITTYMUX_STATE=tmp.name, KITTYMUX_CARD_FOCUS_COLOR="0")
         env.start()
         self.addCleanup(env.stop)
 
