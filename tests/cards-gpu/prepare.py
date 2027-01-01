@@ -13,6 +13,10 @@ def shaders(root):
         vert, frag, _ = slang.build_custom_shader_pipeline_glsl(pipeline, cache_dir=str(Path.cwd() / "cache"))
         Path(name + ".vert").write_text(vert)
         Path(name + ".frag").write_text(frag)
+    # The floor: what a shader over the whole window costs that changes nothing.
+    Path("copy.vert").write_text(vert)
+    Path("copy.frag").write_text("#version 330\nuniform sampler2D backbuffer_0; in vec2 texcoord_0; out vec4 colour;\n"
+                                 "void main() { colour = texture(backbuffer_0, texcoord_0); }\n")
 
 
 def images(root):
