@@ -1,5 +1,4 @@
-//! Cairo premultiplied BGRA to indexed PNG. Opaque pixels share 6-bit channel buckets;
-//! translucent ones 5-bit channels plus 4 bits of alpha, so a fill never takes a text edge's colour.
+//! Cairo premultiplied BGRA to lossless, straight-alpha RGBA PNG.
 use std::{io, panic, slice};
 
 fn chunk(out: &mut Vec<u8>, tag: &[u8; 4], data: &[u8]) {
@@ -14,16 +13,12 @@ fn png(pixels: &[u8], w: usize, h: usize) -> io::Result<Vec<u8>> {
     let mut out = Vec::from(b"\x89PNG\r\n\x1a\n");
     let mut header = Vec::from((w as u32).to_be_bytes());
     header.extend_from_slice(&(h as u32).to_be_bytes());
-    header.extend_from_slice(&[8, 3, 0, 0, 0]);
+    header.extend_from_slice(&[8, 6, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &header);
-    let mut palette = Vec::<u8>::new();
-    let mut alpha = Vec::new();
-    let mut sources = Vec::<[u8; 4]>::new();
-    let mut indices = vec![u16::MAX; (1 << 18) + (1 << 19)];
     let mut stream = fdeflate::Compressor::new(Vec::new())?;
-    let mut row = vec![0; w + 1];
-    let mut previous = vec![0u8; w];
-    row[0] = 2; // PNG Up. Almost all of the residuals are zero.
+    let mut row = vec![0; 4 * w + 1];
+    let mut previous = vec![0; 4 * w];
+    row[0] = 2; // PNG Up. Unchanged spans have all-zero residuals.
     let mut above: &[u8] = &[];
     for line in pixels.chunks_exact(w * 4) {
         row[1..].fill(0);
@@ -33,47 +28,22 @@ fn png(pixels: &[u8], w: usize, h: usize) -> io::Result<Vec<u8>> {
                 continue;
             }
             for (j, px) in block.chunks_exact(4).enumerate() {
-                let x = i * 64 + j;
-                let [b, g, r, a] = [px[0], px[1], px[2], px[3]].map(usize::from);
-                let bucket = if a == 255 {
-                    (b >> 2) << 12 | (g >> 2) << 6 | r >> 2
-                } else {
-                    (1 << 18) + ((b >> 3) << 14 | (g >> 3) << 9 | (r >> 3) << 4 | a >> 4)
-                };
-                let index = &mut indices[bucket];
-                if *index == u16::MAX {
-                    let a = u32::from(px[3]).max(1);
-                    let rgb = [px[2], px[1], px[0]]
-                        .map(|v| ((u32::from(v) * 255 + a / 2) / a).min(255) as u8);
-                    *index = if palette.len() < 768 {
-                        palette.extend_from_slice(&rgb);
-                        alpha.push(px[3]);
-                        sources.push([px[0], px[1], px[2], px[3]]);
-                        (palette.len() / 3 - 1) as u16
-                    } else {
-                        sources
-                            .iter()
-                            .enumerate()
-                            .min_by_key(|(_, c)| {
-                                c.iter()
-                                    .zip(px)
-                                    .map(|(&a, &b)| (i32::from(a) - i32::from(b)).pow(2))
-                                    .sum::<i32>()
-                            })
-                            .unwrap()
-                            .0 as u16
-                    };
+                let x = start + j * 4;
+                let a = u32::from(px[3]);
+                let mut rgba = [px[2], px[1], px[0], px[3]];
+                if a != 255 && a != 0 {
+                    for v in &mut rgba[..3] {
+                        *v = ((u32::from(*v) * 255 + a / 2) / a).min(255) as u8;
+                    }
                 }
-                row[x + 1] = (*index as u8).wrapping_sub(previous[x]);
-                previous[x] = *index as u8;
+                for (k, v) in rgba.into_iter().enumerate() {
+                    row[1 + x + k] = v.wrapping_sub(previous[x + k]);
+                    previous[x + k] = v;
+                }
             }
         }
         stream.write_data(&row)?;
         above = line;
-    }
-    chunk(&mut out, b"PLTE", &palette);
-    if alpha.iter().any(|v| *v != 255) {
-        chunk(&mut out, b"tRNS", &alpha);
     }
     chunk(&mut out, b"IDAT", &stream.finish()?);
     chunk(&mut out, b"IEND", &[]);
@@ -125,30 +95,30 @@ mod tests {
         }
     }
 
-    #[test]
-    fn translucent_bgra_is_unpremultiplied() {
-        let data = png(&[0, 32, 64, 128, 0, 0, 0, 0], 2, 1).unwrap();
-        assert!(data
-            .windows(10)
-            .any(|s| s == b"PLTE\x80\x40\x00\x00\x00\x00"));
-        assert!(data.windows(6).any(|s| s == b"tRNS\x80\x00"));
-    }
-
-    #[test]
-    fn alpha_keeps_a_dark_fill_apart_from_a_white_edge() {
-        let data = png(&[21, 21, 21, 22, 21, 21, 21, 202], 2, 1).unwrap();
-        assert!(data.windows(6).any(|s| s == b"tRNS\x16\xca"));
-    }
-
-    #[test]
-    fn up_residuals_round_trip() {
-        let pixels = [10, 10, 10, 255, 5, 5, 5, 255, 5, 5, 5, 255, 10, 10, 10, 255];
-        let data = png(&pixels, 1, 4).unwrap();
+    fn residuals(input: &[u8], width: usize) -> Vec<u8> {
+        let data = png(input, width, input.len() / (width * 4)).unwrap();
+        assert_eq!(data[25], 6); // RGBA
         let start = data.windows(4).position(|t| t == b"IDAT").unwrap() + 4;
-        let end = data.len() - 16;
+        fdeflate::decompress_to_vec(&data[start..data.len() - 16]).unwrap()
+    }
+
+    #[test]
+    fn translucent_bgra_is_unpremultiplied_without_bucketing() {
+        let input = [0, 32, 64, 128, 0, 0, 0, 0, 0, 32, 64, 129];
         assert_eq!(
-            fdeflate::decompress_to_vec(&data[start..end]).unwrap(),
-            [2, 0, 2, 1, 2, 0, 2, 255]
+            residuals(&input, 3),
+            [2, 128, 64, 0, 128, 0, 0, 0, 0, 127, 63, 0, 129]
         );
+    }
+
+    #[test]
+    fn up_residuals_skip_unchanged_blocks_and_keep_partial_tails() {
+        let mut input = [0; 65 * 4 * 3];
+        input[256..260].copy_from_slice(&[10, 20, 30, 255]);
+        input.copy_within(0..260, 260);
+        let raw = residuals(&input, 65);
+        assert_eq!(&raw[257..261], &[30, 20, 10, 255]);
+        assert_eq!(&raw[262..522], &[0; 260]);
+        assert_eq!(&raw[779..], &[226, 236, 246, 1]);
     }
 }

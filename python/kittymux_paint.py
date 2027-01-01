@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import math
 import os
+import sys
 from collections import OrderedDict
 
 import gi
@@ -85,6 +86,42 @@ def rrect(cr, x, y, w, h, r):
 
 
 TILE_CACHE_LIMIT = 64       # about 3 KB each at 1.33x
+
+
+def _linear_mark(handle, vp, px, ground, mark):
+    """Area-sample the SVG mask, then mix the two flat colours in linear light.
+
+    At half size each bilinear sample is the mean of four coverage samples.
+    For constant ink and ground, averaging coverage before mixing is exact.
+    The rounded clip and rim still belong to the destination tile.
+    """
+    mask = cairo.ImageSurface(cairo.FORMAT_A8, 2 * px, 2 * px)
+    cr = cairo.Context(mask)
+    cr.scale(2, 2)
+    handle.render_document(cr, vp)
+    tile = cairo.ImageSurface(cairo.FORMAT_ARGB32, px, px)
+    cr = cairo.Context(tile)
+    cr.scale(.5, .5)
+    cr.set_source_surface(mask)
+    cr.get_source().set_filter(cairo.FILTER_BILINEAR)
+    cr.paint()
+    tile.flush()
+    data = tile.get_data()
+    # Native ARGB32, including on big-endian hosts.
+    alpha = 3 if sys.byteorder == "little" else 0
+    coverage = bytes(data[alpha::4])
+
+    def srgb(value):
+        s = 12.92 * value if value <= .0031308 else 1.055 * value ** (1 / 2.4) - .055
+        return round(255 * s)
+
+    for i in range(3):
+        ink, bg = (th._lin((c >> (8 * i)) & 255) for c in (mark, ground))
+        ramp = bytes(srgb(bg + (ink - bg) * a / 255) for a in range(256))
+        data[i if alpha else 3 - i::4] = coverage.translate(ramp)
+    data[alpha::4] = b"\xff" * len(coverage)
+    tile.mark_dirty()
+    return tile
 
 
 class Resources:
@@ -184,11 +221,17 @@ class Painter:
         except Exception:
             k, cx, cy = 1.0, 0.5, 0.5
         full = size * k
-        cr.push_group()
         vp = Rsvg.Rectangle()
         vp.x, vp.y, vp.width, vp.height = (x + size / 2 - cx * full) * s, (y + size / 2 - cy * full) * s, full * s, full * s
+        # A group takes the whole clip by default. Keep each small header
+        # mask local even when drawing into a full-height sidebar atlas.
+        cr.save()
+        cr.rectangle(math.floor(vp.x) - 1, math.floor(vp.y) - 1, math.ceil(vp.width) + 3, math.ceil(vp.height) + 3)
+        cr.clip()
+        cr.push_group()
         handle.render_document(cr, vp)
         mask = cr.pop_group()
+        cr.restore()
         cr.set_source_rgba(*rgb(color, alpha))
         cr.mask(mask)
         return True
@@ -264,11 +307,8 @@ class Painter:
                     w = spec.scale * px
                     vp.x, vp.y, vp.width, vp.height = (px - w) / 2, (px - w) / 2, w, w
                 if spec.mark is not None:
-                    cr.push_group()
-                    handle.render_document(cr, vp)
-                    mask = cr.pop_group()
-                    cr.set_source_rgba(*rgb(spec.mark, 1.0))
-                    cr.mask(mask)
+                    cr.set_source_surface(_linear_mark(handle, vp, px, ground, spec.mark))
+                    cr.paint()
                 else:
                     handle.render_document(cr, vp)
             cr.restore()
