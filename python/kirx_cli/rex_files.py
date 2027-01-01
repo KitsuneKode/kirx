@@ -1,4 +1,5 @@
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -70,8 +71,12 @@ def forward(argv: list[str]) -> int:
             print("kirx rex forward new: rex binary not found on PATH", file=sys.stderr)
             return 1
         cmd = [rex_bin, "--autostart=false"]
-        if server:
-            cmd += ["-S", server]
+        if target := server or os.getenv("REX_SERVER"):
+            try:
+                cmd += ["-S", kittymux_rex.cli_endpoint(target)]
+            except ValueError:
+                print("For remote Rex, use an SSH or TLS tunnel to a loopback port.", file=sys.stderr)
+                return 1
         cmd += ["forward"]
         if session_name:
             cmd += ["--session", session_name]

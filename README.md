@@ -176,6 +176,8 @@ nothing gets silently swallowed.
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
 
+Both Rex attachment clients accept Unix sockets and loopback TCP only. For a remote server, point `-S` at the local end of an SSH or TLS tunnel.
+
 On Linux, `./install.sh` builds a small Rust client for Rex panes when Cargo is available. New panes use it automatically. Open panes keep running. If the client is missing or cannot start, kirX uses Python. Run `KIRX_REX_ATTACH=python kirx rex attach work` to use Python for one attachment.
 
 Use `kirx rex open work --split` to keep your shell and open the block beside it.

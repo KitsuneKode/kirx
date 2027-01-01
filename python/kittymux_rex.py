@@ -364,7 +364,7 @@ class Client:
         return cls(binary, os.environ.get("KITTYMUX_REX_ENDPOINT", "")) if binary else None
 
     def command(self, *args: str, request_timeout: int = 2) -> list[str]:
-        at = ["-S", self.endpoint] if self.endpoint else []
+        at = ["-S", cli_endpoint(self.endpoint)] if self.endpoint else []
         return [self.binary, "--autostart=false", f"--timeout={request_timeout}s", *at, *args]
 
     @staticmethod
@@ -381,7 +381,7 @@ class Client:
             return subprocess.run(self.command(*args, request_timeout=min(int(timeout) - 1, 10)), env=self.env(),
                                   text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
                                   capture_output=True, timeout=timeout)
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, ValueError, subprocess.SubprocessError):
             return None
 
     def json(self, *args: str, timeout: float = 4) -> dict | None:
@@ -451,12 +451,27 @@ class Client:
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
 
+def cli_endpoint(value: str) -> str:
+    """The external Rex CLI can handle TLS itself. Normalize local TCP before delegating."""
+    if value.startswith(("https://", "ssh://", "unix:///")):
+        return value
+    from kittymux_rexattach import Endpoint
+    ep = Endpoint.parse(value)
+    if ep.path:
+        return "unix://" + ep.path
+    return "http://" + ep.authority
+
+
 def _allowed_address(value) -> bool:
-    # The CLI can run an SSH helper on the remote machine. Background discovery
-    # uses direct endpoints, where the auto-start flag applies to this client.
-    return (isinstance(value, str) and 0 < len(value) <= 512 and not value.startswith("-")
-            and not any(ch.isspace() or not ch.isprintable() for ch in value)
-            and ("://" not in value or value.startswith(("unix://", "https://", "http://", "tailnet://"))))
+    # Never spawn an SSH helper from background discovery.
+    if (not isinstance(value, str) or not 0 < len(value) <= 512 or value.startswith(("-", "ssh://"))
+            or any(ch.isspace() or not ch.isprintable() for ch in value)):
+        return False
+    try:
+        cli_endpoint(value)
+        return True
+    except ValueError:
+        return False
 
 
 def valid_host_id(value) -> bool:
