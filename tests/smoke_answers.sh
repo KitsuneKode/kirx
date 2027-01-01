@@ -119,9 +119,14 @@ see "No restart"; snap hook-added
 cat "$H"/.claude/settings.json.bak-* | sha256sum | grep -qF "${BEFORE%% *}" || fail "no exact backup"
 X key Escape; until_ 40 closed || fail "one Esc did not close the card"
 echo "  ok   one yes on the card adds the hook beside an exact backup"
+keys=$(grep -c '"key"' "$T/fake/log"); about; see "Deny"; sleep .7; X key Down; pick "deny on the card"
+until_ 40 in_pane "The menu took '\\x1b'" || fail "Deny on the card did not cancel the menu"
+see "Cancelled with Escape" .8; snap cancelled
+[ "$(grep -c '"key"' "$T/fake/log")" = $((keys + 1)) ] && tail -n 1 "$T/fake/log" | grep -qF "u001b" || fail "Deny on the card typed something other than one Escape"
+X key Escape; until_ 40 closed || fail "the card stayed open after the deny"; until_ 60 idle
+echo "  ok   Deny on the card cancels a menu no hook holds, with one Escape"
 
 # 3. with it, no restart: the same agent's next request is decided on the card, whole and by its id
-K focus-window --match "id:$WID"; sleep .5; X key Escape; away; sleep .5
 echo "ask npm run deploy -- --region eu-west-1" >> "$T/fake/do"; until_ 60 offers request || fail "the hook did not hold the request"
 first=$(field request)
 about; see "Run: npm run deploy -- --region eu-west-1"; see "in $H/code/web"; see "Allow"; snap request
