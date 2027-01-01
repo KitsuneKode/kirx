@@ -261,7 +261,9 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
     number = 0
     for host in hosts:
         section = f"Rex · {R.machine(host.id, host.label)}"
-        if host.offline:
+        if host.lag:
+            section += f" · far away, {host.lag:.1f} s"
+        if host.offline and not host.far:
             section += " · Offline"
         for session in host.sessions:
             if session.windows == 0:
@@ -279,7 +281,10 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
                          action={"op": "rex-session", "host": host.id, "id": session.id})
             item["section"] = section
             out.append(item)
-        if not host.sessions:
+        if host.far:                                     # nobody has signed in to it, or it was let go
+            why = host.far.removeprefix(host.label + " ")            # the heading names it, and the row is short
+            out.append(dict(_item("Sessions", "Connect", why, action={"op": "rex-connect", "host": host.id}), section=section))
+        elif not host.sessions:
             item = _item("Sessions", "Add it to Rex as ssh://HOST") if host.why else _item("Sessions", "No sessions")
             item["section"] = section
             out.append(item)
@@ -601,6 +606,10 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         if isinstance(obj.get("ack"), str) and _ID.fullmatch(obj["ack"]):
             out["ack"] = obj["ack"]
         return out
+    if op == "rex-event" and isinstance(obj.get("id"), str) and _ID.fullmatch(obj["id"]):
+        return {"op": op, "id": obj["id"]}
+    if op == "rex-connect" and R.valid_host_id(obj.get("host")) and obj["host"] != "local":
+        return {"op": op, "host": obj["host"]}
     if op == "reopen" and isinstance(obj.get("key"), str) and _KEY.fullmatch(obj["key"]) and ".." not in obj["key"]:
         return {"op": op, "key": obj["key"]}
     if op == "spawn" and isinstance(obj.get("agent"), str) and _AGENT.fullmatch(obj["agent"]) and obj.get("where") in _WHERE:

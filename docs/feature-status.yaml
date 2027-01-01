@@ -48,7 +48,7 @@ features:
   - id: rex-attach
     label: Rex terminal attachment
     status: beta
-    description: Open a running Rex terminal block in a Kitty pane. It works with Rex control API revisions 20 to 76.
+    description: Open a running Rex terminal block in a Kitty pane. It works with Rex control API revisions 20 to 76, here or on a machine behind ssh.
   - id: agent-status
     label: Agent status
     status: shipped

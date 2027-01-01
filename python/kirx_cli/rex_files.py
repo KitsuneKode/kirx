@@ -7,6 +7,7 @@ import kittymux_remote
 import kittymux_rex
 import kittymux_rexattach
 import kittymux_rexhost
+import kittymux_rexssh
 
 from .modal import modal_cmd
 
@@ -69,8 +70,15 @@ def forward(argv: list[str]) -> int:
         if not rex_bin:
             print("kirx rex forward new: rex binary not found on PATH", file=sys.stderr)
             return 1
+        server = server or kittymux_rexhost.default_address()
+        if kittymux_rexssh.is_address(server):
+            try:
+                kittymux_rexssh.open_link(server, kittymux_rexssh.at_prompt())
+            except OSError as err:
+                print(f"kirx rex forward new: {err}", file=sys.stderr)
+                return 1
         try:
-            at = kittymux_rex.cli_endpoint(server or kittymux_rexhost.default_address())
+            at = kittymux_rex.cli_endpoint(server)
         except ValueError as err:
             print(f"kirx rex forward new: {err}", file=sys.stderr)
             return 1
@@ -83,6 +91,8 @@ def forward(argv: list[str]) -> int:
         # Files opened by whoever started us, such as a lock, are not the forward's to hold for hours.
         sys.stdout.flush()
         os.closerange(3, os.sysconf("SC_OPEN_MAX"))
+        if kittymux_rexssh.is_address(server):
+            os.set_inheritable(kittymux_rexssh.use(server).detach(), True)     # the link stays as long as the forward does
         try:
             os.execvp(cmd[0], cmd)
         except OSError as err:

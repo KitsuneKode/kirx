@@ -56,7 +56,7 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 | Command palette | yes | no | no |
 | Sessions survive closing the terminal | yes for Rex-backed workspaces, save and restore for ordinary tabs | yes, server-owned | yes, server-owned |
 | Floating panes | yes, in separate OS windows | popups | yes |
-| Remote hosts | attach to a reachable Rex server or use SSH | yes | yes |
+| Remote hosts | Rex servers behind SSH, or plain SSH | yes | yes |
 | Rendering | kitty's GPU renderer, images, ligatures | your terminal's | your terminal's |
 | Licence | MIT, open source | ISC, open source | MIT, open source |
 
@@ -176,7 +176,7 @@ nothing gets silently swallowed.
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
 
-Both Rex attachment clients accept Unix sockets and loopback TCP only. For a remote server, point `-S` at the local end of an SSH or TLS tunnel.
+For a Rex server on another machine, add it to Rex as `ssh://HOST` and open its sessions from the palette, or run `kirx rex open work -S ssh://HOST`. kirX uses your own `ssh` and its settings, signs in once and shares that connection. Both clients also accept Unix sockets and ports of this computer, such as the local end of a tunnel, and nothing else.
 
 On Linux, `./install.sh` builds a small Rust client for Rex panes when Cargo is available. New panes use it automatically. Open panes keep running. If the client is missing or cannot start, kirX uses Python. Run `KIRX_REX_ATTACH=python kirx rex attach work` to use Python for one attachment.
 

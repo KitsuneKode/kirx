@@ -1,8 +1,10 @@
 """Which server a remote row belongs to. Acting on the wrong machine is worse than not acting, so nothing here falls back to another one."""
 import os
 
+import kittymux_ports as ports
 import kittymux_rex as rex
 import kittymux_rexattach as RA
+import kittymux_rexssh as rexssh
 
 
 class Unavailable(Exception):
@@ -29,6 +31,8 @@ def address(host: str) -> str:
     if not usable:
         raise Unavailable(f"kirX cannot open sessions on {label} yet. It connects to a Unix socket or to a port on this computer.")
     for endpoint in usable:
+        if rexssh.is_address(endpoint):                  # opening it may need the person, so that is for the one who opens it
+            return endpoint
         server = rex.Client(client.binary, endpoint, local=False)
         if server.can_read() and server.status():
             return endpoint
@@ -49,6 +53,11 @@ def _can_open(endpoint: str) -> bool:
     except ValueError:
         return False
     return True
+
+
+def folder(server: str) -> str:
+    """This folder, for a new shell. On another machine it means nothing, and the shell starts where it does there."""
+    return "" if ports.remote(RA.Endpoint.parse(server)) else os.getcwd()
 
 
 def same(a: str, b: str) -> bool:

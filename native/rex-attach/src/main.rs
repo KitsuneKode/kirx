@@ -2,6 +2,7 @@
 mod control;
 mod hold;
 mod input;
+mod link;
 mod output;
 mod tty;
 mod wire;
@@ -13,6 +14,8 @@ use std::{
     io::{self, Read},
     os::unix::fs::FileTypeExt,
     path::Path,
+    sync::mpsc,
+    thread,
     time::{Duration, Instant},
 };
 use wire::{Endpoint, Ws, CONTROL, DATA};
@@ -21,7 +24,7 @@ const TIMEOUT: Duration = Duration::from_secs(5);
 /// A server on TCP is asked after this long a silence, and has this long to answer.
 const QUIET: Duration = Duration::from_secs(20);
 const ANSWER: Duration = Duration::from_secs(10);
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Clone)]
 enum Error {
     Io(io::ErrorKind),
     Protocol(&'static str),
@@ -32,6 +35,7 @@ enum Error {
     /// The method, and whether the session or block is no longer there.
     Declined(&'static str, bool),
     Gone,
+    Link(link::Found),
 }
 /// How the server's control API revisions miss ours.
 #[derive(Debug, Copy, Clone, PartialEq)]
@@ -52,8 +56,13 @@ struct Welcome {
     keep: Duration,
     nonce: u64,
 }
-fn open_data(mut ws: Ws, hello: &[u8]) -> Result<(Ws, Welcome)> {
+fn open_data(
+    mut ws: Ws,
+    hello: &[u8],
+    meanwhile: impl FnOnce() -> Result<()>,
+) -> Result<(Ws, Welcome)> {
     ws.send(2, hello)?;
+    meanwhile()?;
     let (op, b) = ws.receive(Instant::now() + TIMEOUT)?;
     if op != 2 {
         return Err(Error::Protocol("expected a binary Rex data welcome"));
@@ -89,16 +98,28 @@ struct Client {
     owned: bool,
     size: (u16, u16),
     data: Option<Ws>,
+    spare: Option<mpsc::Receiver<Result<Ws>>>,
     welcome: Option<Welcome>,
     stream: output::Stream,
 }
 
 impl Client {
-    fn fresh(&mut self, hold: Option<&mut Hold>) -> Result<Option<Value>> {
+    fn ticket_request(&self) -> Value {
         let mut args = self.target.clone();
         args["data_ref_id"] = json!("terminal");
         args["subprotocol"] = json!(DATA);
-        let res = self.call("data.connect", args)?;
+        args
+    }
+    /// Open the second connection while the first is still talking. Its ticket comes later.
+    fn open_ahead(&mut self) -> Result<()> {
+        let (send, spare) = mpsc::channel();
+        let to = self.endpoint.clone();
+        thread::Builder::new().spawn(move || send.send(Ws::open(&to, DATA)))?;
+        self.spare = Some(spare);
+        Ok(())
+    }
+    fn fresh(&mut self, hold: Option<&mut Hold>) -> Result<Option<Value>> {
+        let res = self.call("data.connect", self.ticket_request())?;
         let ticket = res["ticket"]
             .as_str()
             .unwrap_or("")
@@ -117,25 +138,32 @@ impl Client {
             json!({"format":"vt","extra_cursor":true,"extra_modes":true,
             "extra_style":true,"extra_scrolling_region":true,"max_bytes":49152}),
         )?;
-        let (ws, welcome) = open_data(Ws::open(&self.endpoint, DATA)?, &hello)?;
-        self.stream = output::Stream::new(welcome.nonce);
-        self.welcome = Some(welcome);
-        self.data = Some(ws);
-        self.out.painted = true;
-        if let Some(hold) = hold {
-            self.leave(hold)?;
-            self.out.write(b"\x1b[?1049l")?;
-            // Rex sends the history again. Drop ours where the pane is only this client, or it would be there twice.
-            // SAFETY: both calls only read ids of this process.
-            if unsafe { libc::getsid(0) == libc::getpid() } {
-                self.out.write(b"\x1b[3J")?;
-            }
-        }
-        self.out.write(b"\x1b[!p\x1b[2J\x1b[H")?;
+        let spare = self.spare.take().and_then(|s| s.recv().ok()?.ok());
+        let ws = match spare {
+            Some(ws) => ws,
+            None => Ws::open(&self.endpoint, DATA)?,
+        };
         let content = screen["content"]
             .as_str()
             .ok_or(Error::Protocol("invalid terminal format"))?;
-        self.out.write(content.as_bytes())?;
+        let (ws, welcome) = open_data(ws, &hello, || {
+            self.out.painted = true;
+            if let Some(hold) = hold {
+                self.leave(hold)?;
+                self.out.write(b"\x1b[?1049l")?;
+                // Rex sends the history again. Drop ours where the pane is only this client, or it would be there twice.
+                // SAFETY: both calls only read ids of this process.
+                if unsafe { libc::getsid(0) == libc::getpid() } {
+                    self.out.write(b"\x1b[3J")?;
+                }
+            }
+            self.out.write(b"\x1b[!p\x1b[2J\x1b[H")?;
+            self.out.write(content.as_bytes())
+        })?;
+        self.control.as_mut().unwrap().sent.clear();
+        self.stream = output::Stream::new(welcome.nonce);
+        self.welcome = Some(welcome);
+        self.data = Some(ws);
         let mut offset = content.len();
         if let Some(id) = screen.get("id").filter(|_| screen["eof"] != true) {
             loop {
@@ -186,7 +214,7 @@ impl Client {
                 }
                 Err(err) => err,
             };
-            let io = matches!(err, Error::Io(_) | Error::Closed(_));
+            let io = matches!(err, Error::Io(_) | Error::Closed(_) | Error::Link(_));
             if fresh || self.data.is_some() || !io {
                 self.control = None;
             }
@@ -208,7 +236,7 @@ impl Client {
         let mut hello = vec![2];
         hello.extend(old.token);
         hello.extend(self.stream.received.to_le_bytes());
-        let (ws, welcome) = open_data(ws, &hello)?;
+        let (ws, welcome) = open_data(ws, &hello, || Ok(()))?;
         if old.nonce != welcome.nonce {
             return Err(Error::Protocol(
                 "Rex changed the terminal channel during resume",
@@ -423,9 +451,9 @@ fn default_socket() -> String {
 fn args() -> Result<(Endpoint, String)> {
     // argv[1] is the CLI path, as with python3 bin/kittymux rex attach ...
     let mut args = env::args().skip(2);
-    let usage = Error::Protocol("usage: kirx rex attach SESSION_OR_BLOCK [-S SERVER]");
+    let usage = || Error::Protocol("usage: kirx rex attach SESSION_OR_BLOCK [-S SERVER]");
     if args.next().as_deref() != Some("rex") {
-        return Err(usage);
+        return Err(usage());
     }
     let (mut server, mut query) = (None, None);
     let mut options = true;
@@ -434,36 +462,50 @@ fn args() -> Result<(Endpoint, String)> {
         if options && s == "--" {
             options = false;
         } else if options && matches!(s.as_str(), "-S" | "--server") {
-            server = Some(args.next().ok_or(usage)?);
+            server = Some(args.next().ok_or_else(usage)?);
         } else if options && s.starts_with("--server=") {
             server = Some(s[9..].to_string());
         } else if options && s.starts_with("-S") {
             server = Some(s[2..].trim_start_matches('=').to_string());
         } else if options && s.starts_with('-') && s != "-" {
-            return Err(usage);
+            return Err(usage());
         } else if !attach && s == "attach" {
             attach = true;
         } else if !attach || query.replace(s).is_some() {
-            return Err(usage);
+            return Err(usage());
         }
     }
     Ok((
         Endpoint::parse(&server.unwrap_or_else(default_socket))?,
-        query.ok_or(usage)?,
+        query.ok_or_else(usage)?,
     ))
 }
 
-fn attach(endpoint: Endpoint, query: String) -> Result<()> {
+fn attach(mut endpoint: Endpoint, query: String) -> Result<()> {
+    let mut target = Value::Null;
+    let _in_use = match &mut endpoint {
+        Endpoint::Link(address, path) => {
+            // Before the keys are ours: ssh may have a question.
+            let (found, session) = link::find(address, true, &query)?;
+            if !session.is_empty() {
+                target = json!({"session_id":session,"block_id":query});
+            }
+            *path = found;
+            Some(link::hold(path)?)
+        }
+        _ => None,
+    };
     let mut client = Client {
         endpoint,
         out: output::Output::new(tty::Tty::open()?),
         keys: Default::default(),
-        target: Value::Null,
+        target,
         control: None,
         token: Value::Null,
         owned: true,
         size: (0, 0),
         data: None,
+        spare: None,
         welcome: None,
         stream: Default::default(),
     };
@@ -473,12 +515,13 @@ fn attach(endpoint: Endpoint, query: String) -> Result<()> {
 }
 fn main() {
     let (endpoint,query)=args().unwrap_or_else(|_|{
-        eprintln!("usage: kirx rex attach SESSION_OR_BLOCK [-S SERVER]\nUse a Unix socket path or a loopback host:port.");
+        eprintln!("usage: kirx rex attach SESSION_OR_BLOCK [-S SERVER]\nUse a Unix socket path, a loopback host:port or ssh://HOST.");
         std::process::exit(2)
     });
     let message = match attach(endpoint, query) {
         Ok(()) | Err(Error::Detach) => return,
         Err(Error::Protocol(msg)) => msg.to_owned(),
+        Err(Error::Link(found)) => found.why,
         Err(Error::Gone) => "the session has ended".into(),
         Err(Error::Declined(name, _)) => format!("Rex declined {name}"),
         Err(Error::Revision(Revision::Newer)) => {

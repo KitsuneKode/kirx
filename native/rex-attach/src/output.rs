@@ -202,7 +202,7 @@ pub struct Output {
     boundary: Boundary,
     pending: bool,
     ports: Ports,
-    link: &'static str,
+    link: String,
     records: Vec<(String, usize, Value)>,
 }
 
@@ -214,7 +214,7 @@ impl Output {
             boundary: Boundary::Ground,
             pending: false,
             ports: Ports::default(),
-            link: "",
+            link: String::new(),
             records: Vec::new(),
         }
     }
@@ -242,9 +242,9 @@ impl Output {
         self.tty.write(end)
     }
     /// A state name of kittymux_rexlink, empty for linked. Call at a clean boundary.
-    pub fn link(&mut self, state: &'static str) -> Result<()> {
+    pub fn link(&mut self, state: &str) -> Result<()> {
         if state != self.link {
-            self.link = state;
+            self.link = state.to_owned();
             let value = STANDARD.encode(state);
             self.write(format!("\x1b]1337;SetUserVar=kittymux_rex_link={value}\x07").as_bytes())?;
         }

@@ -130,6 +130,10 @@ pub fn network_events() -> Option<File> {
     }
 }
 
+pub fn plain(text: &str) -> String {
+    text.chars().filter(|c| matches!(c, ' '..='~')).collect()
+}
+
 pub fn discard(from: &mut File) {
     while from.read(&mut [0; 65536]).is_ok_and(|n| n > 0) {}
 }

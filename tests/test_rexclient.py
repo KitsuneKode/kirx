@@ -339,7 +339,7 @@ class PowerUxTests(unittest.TestCase):
         for first in (None, 42):
             ctrl = mock.Mock()
             ctrl.call.side_effect = [{"sessions": [{"session_id": view["session_id"]}]}, {"view": view}]
-            with tempfile.TemporaryDirectory() as d, mock.patch.object(RC, "connect_client", return_value=(ctrl, "fake")), \
+            with tempfile.TemporaryDirectory() as d, mock.patch.object(RC, "connect_client", return_value=(ctrl, "/fake")), \
                  mock.patch.object(RC, "_kitty_ls", return_value=[]), mock.patch.object(RC, "_kitty_rc"), \
                  mock.patch.object(RC, "launch_attached_pane", side_effect=[first, None]):
                 result = RC.restore_workspaces("fake", "fake", "fake", state_dir=d)
@@ -350,7 +350,7 @@ class PowerUxTests(unittest.TestCase):
             with mock.patch.object(rex_workspace, "_own_kitty_socket", return_value="fake"), \
                  mock.patch.object(rex, "_own_kitty_socket", return_value="fake"), \
                  mock.patch.object(RC, "restore_workspaces", return_value=result), \
-                 mock.patch.object(RC, "connect_client", return_value=(ctrl, "fake")), \
+                 mock.patch.object(RC, "connect_client", return_value=(ctrl, "/fake")), \
                  mock.patch.object(RC, "resolve_or_create_session", return_value=("s", view)), \
                  mock.patch.object(RC, "open_workspace_in_kitty", return_value=result["restored"][0]), \
                  mock.patch("sys.stdout", new_callable=io.StringIO) as out:
@@ -645,8 +645,8 @@ class EmptyWorkspaceTests(unittest.TestCase):
             ctrl.call.return_value = {"view": view}
             with mock.patch.object(rex_workspace, "_own_kitty_socket", return_value="fake"), \
                  mock.patch.object(actions.kittymux_pick, "installed_agents", return_value=[]), \
-                 mock.patch.object(RC, "connect_client", return_value=(ctrl, "fake")), \
-                 mock.patch("kittymux_rexhost.address", return_value="fake"), \
+                 mock.patch.object(RC, "connect_client", return_value=(ctrl, "/fake")), \
+                 mock.patch("kittymux_rexhost.address", return_value="/fake"), \
                  mock.patch.object(RC, "resolve_or_create_session", return_value=(sid, dict(view, windows=windows) if windows is not None else {"session_id": sid, "revision": 0})), \
                  mock.patch.object(RC, "create_window") as create, \
                  mock.patch.object(RC, "open_workspace_in_kitty", return_value=dict(view, opened=[10], reused=[], failed=[])) as opened, \

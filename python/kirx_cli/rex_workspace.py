@@ -57,7 +57,7 @@ def run(argv: list[str]) -> int:
     try:
         ctrl, srv = kittymux_rexclient.connect_client(server)
         try:
-            use_cwd = run_cwd or (kittymux_rexclient.query_block_pwd(ctrl, ctx["session_id"], ctx["block_id"]) if ctx["session_id"] and ctx["block_id"] else "") or os.getcwd()
+            use_cwd = run_cwd or (kittymux_rexclient.query_block_pwd(ctrl, ctx["session_id"], ctx["block_id"]) if ctx["session_id"] and ctx["block_id"] else "") or kittymux_rexhost.folder(srv)
             if not sid:
                 sessions_list = ctrl.call("session.list", {}).get("sessions") or []
                 if sessions_list:
@@ -127,11 +127,11 @@ def workspace(argv: list[str], *, start_empty: bool) -> int:
         ctrl, srv = kittymux_rexclient.connect_client(server)
         try:
             _sid, view = kittymux_rexclient.resolve_or_create_session(
-                ctrl, pos[0] if pos else None, create=create, label=label, cwd=os.getcwd(), theme=theme)
+                ctrl, pos[0] if pos else None, create=create, label=label, cwd=kittymux_rexhost.folder(srv), theme=theme)
             # Only the palette's explicit empty-session choice may start a shell.
             # Recheck the attached view in case another client got there first.
             if start_empty and pos == [_sid] and view.get("session_id") == _sid and view.get("windows", []) == []:
-                kittymux_rexclient.create_window(ctrl, _sid, cwd=os.getcwd(), theme=theme)
+                kittymux_rexclient.create_window(ctrl, _sid, cwd=kittymux_rexhost.folder(srv), theme=theme)
                 view = ctrl.call("session.attach", {"session_id": _sid})["view"]
         finally:
             ctrl.ws.close(graceful=True)

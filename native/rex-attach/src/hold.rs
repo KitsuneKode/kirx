@@ -2,6 +2,7 @@
 //! Keys typed meanwhile are refused in plain sight, never kept for later. kittymux_rexhold.py says the same words.
 use crate::{
     input,
+    link::{self, Found},
     output::Output,
     tty,
     wire::{Endpoint, Ws},
@@ -25,6 +26,8 @@ const PAUSES: [u64; 9] = [250, 500, 1000, 2000, 4000, 8000, 15000, 30000, 60000]
 const LOCAL: usize = 7; // a socket on this computer costs nothing to try: every 15 s
 const SLOW: usize = 8; // a server that answers and says no is not asked every second
 const LOST: &str = "Connection lost.";
+const ENTER: &[u8] = b"\x1b[?2026l\x1b[>0u\x1b[?25;6;7;1004l\x1b[r\x1b[?1000;1006;2004h";
+const LEAVE: &[u8] = b"\r\x1b[0m\x1b[2K\x1b[<u\x1b[?1000;1006;2004l\x1b[?7;25h";
 
 #[derive(Debug, Copy, Clone, PartialEq)]
 enum Action {
@@ -35,8 +38,9 @@ enum Action {
 type Spot = (usize, usize, Action);
 
 /// The state name of kittymux_rexlink, and one sentence, for a failed try.
-fn reason(err: &Error) -> (&'static str, &'static str) {
-    match err {
+fn reason(err: &Error) -> (String, String) {
+    let (state, why) = match err {
+        Error::Link(found) => (found.state.as_str(), found.why.as_str()),
         Error::Io(io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
             ("refused", "The Rex server is not running.")
         }
@@ -45,11 +49,19 @@ fn reason(err: &Error) -> (&'static str, &'static str) {
         Error::Revision(Revision::Older) => ("refused", "Rex there is too old. Update it."),
         Error::Revision(Revision::Unknown) => ("refused", "Update kirX and Rex."),
         _ => ("refused", "The server did not accept kirX."),
-    }
+    };
+    (state.into(), why.into())
 }
 
 /// The line for this width, and the columns of its actions. Plain ASCII, so a letter is a column.
-fn notice(why: &str, step: &str, typed: bool, paused: bool, cols: usize) -> (String, Vec<Spot>) {
+fn notice(
+    why: &str,
+    step: &str,
+    typed: bool,
+    paused: bool,
+    cols: usize,
+    ask: &str,
+) -> (String, Vec<Spot>) {
     let mut left = why.to_owned();
     for part in [if typed { "Typing is not sent." } else { "" }, step] {
         if !part.is_empty() {
@@ -59,13 +71,13 @@ fn notice(why: &str, step: &str, typed: bool, paused: bool, cols: usize) -> (Str
     }
     let middle = format!("{why}{}", if typed { " Not sent." } else { "" });
     let short = if typed { "Not sent." } else { why };
-    const FULL: [(Action, &str, &str); 3] = [
-        (Action::Retry, "Retry now", "Enter"),
+    let full = [
+        (Action::Retry, ask, "Enter"),
         (Action::Pause, "Pause", "Ctrl+P"),
         (Action::Close, "Close", "Ctrl+Q"),
     ];
     let actions = |size: u8| -> Vec<(Action, &str, String)> {
-        FULL.iter()
+        full.iter()
             .filter(|a| !(paused && a.0 == Action::Pause))
             .map(|&(action, name, key)| match size {
                 0 => (action, name, key.to_owned()),
@@ -128,8 +140,13 @@ pub struct Hold {
     asked: bool,
     changed: bool,
     local: bool,
-    state: &'static str,
-    why: &'static str,
+    state: String,
+    why: String,
+    link: Option<String>,
+    /// What ssh needs a person for.
+    person: Option<Found>,
+    /// The person has answered since the last try began.
+    met: bool,
     tries: usize,
     at: Option<Instant>,
     tried: Instant,
@@ -153,8 +170,14 @@ impl Hold {
             asked: false,
             changed: false,
             local,
-            state: "lost",
-            why: LOST,
+            state: "lost".into(),
+            why: LOST.into(),
+            link: match endpoint {
+                Endpoint::Link(address, _) => Some(address.clone()),
+                _ => None,
+            },
+            person: None,
+            met: false,
             tries: 0,
             at: Some(now),
             tried: now,
@@ -172,6 +195,10 @@ impl Hold {
         match pause {
             _ if self.paused => "Not trying again.".into(),
             _ if self.asked => "Trying now.".into(),
+            _ if self.person.is_some() => match &self.person {
+                Some(found) if found.sleeps() => "Its work is paused too.".into(),
+                _ => String::new(),
+            },
             ..15000 => "Trying again.".into(),
             60000 => "Trying again every minute.".into(),
             _ => format!("Trying again every {} s.", pause / 1000),
@@ -181,11 +208,15 @@ impl Hold {
     fn draw(&mut self, out: &mut Output, resized: bool) -> Result<()> {
         let (cols, rows) = out.tty.size()?;
         let (line, spots) = notice(
-            self.why,
+            &self.why,
             &self.step(),
             self.typed,
-            self.paused,
+            self.paused || self.person.is_some(),
             cols as usize,
+            match &self.person {
+                Some(found) if !found.act.is_empty() => &found.act,
+                _ => "Retry now",
+            },
         );
         self.spots = spots;
         if resized || self.line.as_ref() != Some(&line) {
@@ -209,14 +240,14 @@ impl Hold {
             out.finish()?;
             out.write(
                 format!(
-                    "\x1b[2*x\x1b[1;1;{rows};{cols};2$r\x1b[*x\x1b[?2026l\x1b[>0u\x1b[?25;6;7;1004l\
-                     \x1b[r\x1b[?1000;1006;2004h\x1b[{rows};1H"
+                    "\x1b[2*x\x1b[1;1;{rows};{cols};2$r\x1b[*x{}\x1b[{rows};1H",
+                    std::str::from_utf8(ENTER).unwrap()
                 )
                 .as_bytes(),
             )?;
         }
         self.draw(out, false)?;
-        out.link(if self.paused { "paused" } else { self.state })
+        out.link(if self.paused { "paused" } else { &self.state })
     }
 
     /// The program is about to be painted again, or the pane closes. True if our line was on the screen.
@@ -237,7 +268,7 @@ impl Hold {
             };
         }
         self.shown = false;
-        out.write(b"\r\x1b[0m\x1b[2K\x1b[<u\x1b[?1000;1006;2004l\x1b[?7;25h")?;
+        out.write(LEAVE)?;
         out.link("")?;
         Ok(true)
     }
@@ -309,6 +340,7 @@ impl Hold {
     fn act(&mut self, out: &mut Output, action: Action) -> Result<()> {
         match action {
             Action::Close => return Err(Error::Detach),
+            Action::Pause if self.person.is_some() => return Ok(()),
             Action::Pause if !self.paused => {
                 self.paused = true;
                 self.asked = false;
@@ -322,12 +354,28 @@ impl Hold {
             }
         }
         self.typed = false;
-        self.show(out)
+        self.show(out)?;
+        match (action, &self.person, &self.link) {
+            (Action::Retry, Some(_), Some(address)) => self.ask(out, &address.clone()),
+            _ => Ok(()),
+        }
+    }
+
+    /// The person is here and wants it back: let ssh ask them, and wake the machine.
+    fn ask(&mut self, out: &mut Output, address: &str) -> Result<()> {
+        // A question from ssh gets a clean screen. Ours waits beneath.
+        out.write(LEAVE)?;
+        out.write(b"\x1b[?1049h\x1b[2J\x1b[H")?;
+        let _ = link::open(address, true); // the next try says how it went
+        self.met = true;
+        out.write(b"\x1b[?1049l")?;
+        out.write(ENTER)?;
+        self.draw(out, true)
     }
 
     /// The computer woke, or its network changed: now is a better time than the one we picked.
     fn soon(&mut self) {
-        if !self.paused {
+        if !self.paused && self.person.is_none() {
             self.changed = true;
             self.tries = self.tries.min(3);
             let soon = (Instant::now() + Duration::from_millis(300))
@@ -382,24 +430,33 @@ impl Hold {
 
     /// Connect in a thread: a name lookup or a silent network must not take the keys away.
     pub fn dial(&mut self, out: &mut Output, to: &Endpoint, protocol: &'static str) -> Result<Ws> {
+        self.met = false;
         let (ours, theirs) = UnixStream::pair()?;
         let (send, result) = mpsc::channel();
-        let to = to.clone();
+        let target = to.clone();
         thread::Builder::new().spawn(move || {
-            let _ = send.send(Ws::open(&to, protocol));
+            let _ = send.send(Ws::open(&target, protocol));
             drop(theirs);
         })?;
         self.wait(out, Some(ours.as_raw_fd()))?;
-        result
+        let result = result
             .recv()
-            .unwrap_or(Err(Error::Io(io::ErrorKind::Other)))
+            .unwrap_or(Err(Error::Io(io::ErrorKind::Other)));
+        if self.met && result.is_err() {
+            return self.dial(out, to, protocol); // this try began before the person signed in
+        }
+        result
     }
 
     /// Say why, and wait for the next try.
     pub fn failed(&mut self, out: &mut Output, err: &Error) -> Result<()> {
         (self.state, self.why) = reason(err);
+        self.person = match err {
+            Error::Link(found) if found.waits() => Some(found.clone()),
+            _ => None,
+        };
         self.tries += 1;
-        if !matches!(err, Error::Io(_) | Error::Closed(_)) {
+        if !matches!(err, Error::Io(_) | Error::Closed(_) | Error::Link(_)) {
             self.tries = self.tries.max(SLOW);
         }
         self.tries = self.tries.min(match (self.changed, self.local) {
@@ -407,6 +464,9 @@ impl Hold {
             (_, true) => LOCAL,
             _ => PAUSES.len(),
         });
+        if self.person.is_some() {
+            self.tries = PAUSES.len(); // only looks whether another pane brought it back
+        }
         self.asked = false;
         self.changed = false;
         self.tried = Instant::now();
@@ -428,7 +488,14 @@ fn the_line_fits_every_width() {
     for paused in [false, true] {
         for typed in [false, true] {
             for cols in 1..200 {
-                let (line, spots) = notice(LOST, "Trying again every 30 s.", typed, paused, cols);
+                let (line, spots) = notice(
+                    LOST,
+                    "Trying again every 30 s.",
+                    typed,
+                    paused,
+                    cols,
+                    "Retry now",
+                );
                 let plain = line.replace("\x1b[2m", "").replace("\x1b[22m", "");
                 assert!(plain.len() < cols || plain.is_empty(), "{cols}: {plain}");
                 for (a, b, action) in &spots {
