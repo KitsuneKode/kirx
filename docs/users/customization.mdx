@@ -50,9 +50,9 @@ While the sidebar is a picture, it takes the place of your own `background_image
 
 On Linux with kitty 0.51.1, the drawn sidebar and `slangc`, build the optional encoder from the checkout with `cargo build --locked --release --manifest-path native/cards-encode/Cargo.toml` or use `./install.sh --cards`. Then run `kirx settings on cards` and reload the config. Use `kirx settings off cards` and reload to return to the regular headers.
 
-Click a header to focus its pane. Double-click to zoom or restore it in the splits layout. Drag the header to move the pane.
+Click a header to focus its pane. Double-click to maximise or restore. Drag the header to move the pane. [Pane controls and drops](/docs/users/tabs-and-panes#pane-headers-and-drag-and-drop) explains how to return a pane to its split.
 
-When there’s room, the focused header has five buttons. From left to right they split right, split below, float the pane, zoom and close. Release outside a button to cancel. If the close guard asks about a busy agent, click Close again to confirm.
+When there’s room, the focused header has six buttons. From left to right they split right, split below, float the pane, minimise, maximise or restore, and close. Hovering over another header reveals its buttons without changing focus. A float has Put back, Minimise, Maximise or Restore, and Close. Release outside a button to cancel. If the close guard asks about a busy agent, click Close again to confirm.
 
 A stronger outline shows which pane has focus. Its colour comes from your foreground. To use your theme’s active border instead, run `kirx settings on card-focus-color`. The colour can brighten or darken for contrast.
 

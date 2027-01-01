@@ -108,22 +108,29 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
         int title = int(field(t, size, 40, stride));
         int strip = int(field(t, size, 41, stride));
         int row = int(q.y) - (int(h) - strip) / 2;
-        bool button = active && focused == i + 1 && right < 140 * sc;
+        float2 m = float2(d.mouse_pos.x, 1 - d.mouse_pos.y) * size;
+        bool over = !modal && d.mouse_pointer_hidden == 0 && all(m >= lo) && m.x < hi.x && m.y < lo.y + h;
+        float span = field(t, size, 57, stride);
+        bool button = (active || over) && (int(field(t, size, 51, stride)) & (1 << i)) != 0 && right < span * sc;
         if (row >= 0 && row < strip && (button || q.x < title)) {
             int index = (i * strip + row) * title + int(q.x);
+            // Omit inter-button space in the atlas. Six glyphs still fit
+            // the original 140 px strip on the smallest rail.
+            float sampleX = span * sc - right;
+            float slotX = floor(sampleX / (26 * sc));
+            float local = sampleX - (slotX * 26 + 2) * sc;
             if (button)
-                index = n * title * strip + row * int(field(t, size, 42, stride)) + int(140 * sc - right);
-            float mask = coverage(t, size, width, margin, index, modal, box);
+                index = n * title * strip + row * int(field(t, size, 42, stride)) + int(slotX * 22 * sc + local);
+            float mask = button && (local < 0 || local >= 22 * sc || slotX >= (span - 10) / 26) ? 0 : coverage(t, size, width, margin, index, modal, box);
             bool muted = button || q.x >= field(t, size, 43 + i, stride);
             ink.rgb = lerp(bg, sampleField(t, size, muted ? 55 : 54, stride), mask);
         }
         if (button) {
             // Kitty supplies both the current pointer and the left press origin.
             // No hover callbacks, animation, atlas updates or extra frames.
-            float2 m = float2(d.mouse_pos.x, 1 - d.mouse_pos.y) * size;
-            float slot = clamp(round((127 - (hi.x - m.x) / sc) / 26), 0.0, 4.0);
-            float2 a0 = float2(hi.x - round((138 - 26 * slot) * sc), lo.y + round(7 * sc));
-            float2 a1 = float2(hi.x - round((116 - 26 * slot) * sc), lo.y + round(29 * sc));
+            float slot = clamp(round((span - 13 - (hi.x - m.x) / sc) / 26), 0.0, (span - 36) / 26);
+            float2 a0 = float2(hi.x - round((span - 2 - 26 * slot) * sc), lo.y + round(7 * sc));
+            float2 a1 = float2(hi.x - round((span - 24 - 26 * slot) * sc), lo.y + round(29 * sc));
             if (!modal && d.mouse_pointer_hidden == 0 && all(m >= a0) && all(m < a1) && all(p >= a0) && all(p < a1)) {
                 float2 origin = float2(d.mouse_pos.z, 1 - d.mouse_pos.w) * size;
                 bool pressed = d.mouse_button_pressed.x > 0.5 && all(origin >= a0) && all(origin < a1);
@@ -140,6 +147,22 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     float dist = length(p - clamp(p, lo + radius, hi - radius)) - radius;
     // Integral bounds and whole device pixels at both edges of the stroke.
     float stroke = max(1.0, round(sc * (active ? 1.5 : 0.75)));
+    int preview = int(field(t, size, 58, stride));
+    if ((preview >> 3) == i + 1) {
+        int edge = preview & 7;
+        float2 low = lo, high = hi;
+        float2 mid = round((lo + hi) * 0.5);
+        if (edge == 1) high.x = mid.x;
+        if (edge == 2) low.x = mid.x;
+        if (edge == 3) high.y = mid.y;
+        if (edge == 4) low.y = mid.y;
+        float2 halfSize = (high - low) * 0.5;
+        float rad = min(radius, min(halfSize.x, halfSize.y));
+        float2 delta = abs(p - (low + high) * 0.5) - halfSize + rad + 3 * sc;
+        float outline = length(max(delta, 0.0)) + min(max(delta.x, delta.y), 0.0) - rad;
+        float weight = (1 - smoothstep(-0.5, 0.5, outline)) * (0.16 + 0.65 * smoothstep(-2 * sc, -sc, outline));
+        ink.rgb = lerp(ink.rgb, sampleField(t, size, 56, stride), weight);
+    }
     if (dist < -stroke - 0.5) return ink;
     float3 line = sampleField(t, size, active ? 52 : 53, stride);
     ink.rgb = lerp(ink.rgb, line, smoothstep(-stroke - 0.5, 0.5 - stroke, dist));

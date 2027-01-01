@@ -269,10 +269,7 @@ def read_tab(ident: str) -> dict:
     import kittymux_quiet
     data = _json(_rc("ls"), list)
     muted = kittymux_quiet.load_mutes(_STATE_DIR, os.getppid())
-    raw = next((t for o in data for t in o.get("tabs", []) if str(t.get("id")) == ident), None)
-    name = next((t["title"] for t in P.tabs_from_ls(data, {}, _origin(), 0) if str(t["id"]) == ident), "")
-    wins = [str(w["id"]) for w in (raw or {}).get("windows", []) if M.modal_kind_of(w) is None]
-    return {"id": raw["id"], "title": name or "Tab", "muted": bool(wins) and all(w in muted for w in wins)} if raw else {}
+    return PG.tab_info(data, ident, _origin(), muted, M.modal_kind_of)
 
 
 def read_session(host: str, sid: str) -> list:
@@ -485,7 +482,7 @@ class Palette(Handler):
                 return []
             tabs, sessions, floats, attached, ports, rows, away = got
             return P.build(tabs, rows, sessions, self.rex_feed.hosts() if self.rex_feed else (),
-                           floats=floats, key_map=self.key_map, attached=attached, ports=ports, away=away)
+                           floats=floats, key_map=self.key_map, attached=attached, ports=ports, away=away, origin=_origin())
         if page in ("projects", "project", "folders"):
             import kittymux_projectcard as projects
             return projects.items(self)
@@ -1004,9 +1001,12 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         valid = P.validate_action(action)
         if valid is None:
             return
-        w = boss.window_id_map.get(origin) or boss.active_window
+        w = boss.window_id_map.get(origin)
         if w is None:
             return
+        if valid["id"] in ("zoom", "minimise", "close-pane"):
+            import kittymux_tabactions
+            return kittymux_tabactions.defer(boss, w, valid["id"])
         if valid["id"] == "splitright":
             if w.user_vars.get("kittymux_rex_session") and w.user_vars.get("kittymux_rex_block"):      # as the key does there
                 boss.run_background_process([str(_ROOT / "bin" / "kittymux"), "rex", "split", "--from-pane", str(w.id), "--dir", "horizontal"],
@@ -1016,11 +1016,10 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         elif valid["id"] == "newagent":
             boss.combine(f"launch --type=overlay --title kittymux-agent-new --cwd=current {_ROOT / 'bin' / 'mux-agent-new'}", window_for_dispatch=w)
         return
-    cwd = None
-    try:                                                     # the action runs where you were: New session opens in that pane's folder
+    try:
         w = boss.window_id_map.get(origin)
         cwd = (w.child.current_cwd or w.child.cwd) if w is not None else None
     except Exception:
-        pass
+        cwd = None
     boss.run_background_process([str(_ROOT / "bin" / "kittymux"), "act", json.dumps(action)], env={"KITTY_WINDOW_ID": str(origin)},
                                 **({"cwd": cwd} if cwd and os.path.isdir(cwd) else {}))

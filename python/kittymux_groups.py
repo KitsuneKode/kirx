@@ -34,6 +34,8 @@ class Row:
     muted: bool = False
     stack: tuple = ()              # the marks of the other agents in this tab's splits, most important first
     rex_session: tuple[str, str] | None = None
+    minimised: tuple = ()          # keep parent and child together across grouping
+    restore: int = 0               # original window id of a minimised pane
     unnamed: bool = False          # a Rex viewer whose title is only a placeholder: the Rex window's own name is better
 
 
@@ -77,7 +79,7 @@ def group(rows, *, collapse_after: int = COLLAPSE_AFTER, expanded: frozenset = f
 
 def _fold(key, branch, rows, expanded, limit=COLLAPSE_AFTER, **labels):
     fold = (len(rows) > limit and key not in expanded
-            and all(settled(r) and not r.active and not reporting(r) for r in rows))
+            and all(settled(r) and not r.active and not reporting(r) and not r.minimised for r in rows))
     return Group(key, branch, () if fold else tuple(rows), len(rows) if fold else 0, **labels)
 
 
@@ -149,15 +151,19 @@ def sidebar(rows, hosts, attached, *, expanded=frozenset(), activity=False):
     moved = {}
     sessions = rex_groups(hosts, attached=attached, expanded=expanded, moved=moved, live_rows=not activity)
     if activity:                               # every tab is ordered by what it is doing, attached or not
-        return by_activity([moved.get(r.tab_id, r) for r in rows]) + sessions
-    return group([r for r in rows if r.tab_id not in moved], expanded=expanded) + sessions
+        result = by_activity([moved.get(r.tab_id, r) for r in rows]) + sessions
+    else:
+        result = group([r for r in rows if r.tab_id not in moved], expanded=expanded) + sessions
+    if any(r.minimised for r in rows):
+        return [replace(g, rows=tuple(item for r in g.rows for item in (r, *r.minimised))) for g in result]
+    return result
 
 
 def step(groups, active_tab_id: int, direction: int):
     """The tab ctrl+tab (direction 1) or ctrl+shift+tab (-1) goes to: the next row the bar DRAWS, wrapping, never one folded
     away (a folded group has no rows). An active tab that is not drawn steps to the first or the last row. None when there is
     nowhere else to go."""
-    ids = [r.tab_id for g in groups for r in g.rows if not r.rex_session]
+    ids = [r.tab_id for g in groups for r in g.rows if not r.rex_session and not r.restore]
     if not ids or ids == [active_tab_id]:
         return None
     if active_tab_id not in ids:

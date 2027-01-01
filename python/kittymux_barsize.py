@@ -426,6 +426,9 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
         if tid:
             _S.px_down = ("close", tid)
             return True
+        if band is not None and band.kind == "restore":
+            _S.px_down = ("restore", (osw, band.tab_id))
+            return True
         if band is not None and band.kind == "rex-session":
             _S.px_down = ("rex-session", (osw, band.rex_session))
             return True
@@ -444,6 +447,11 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
         _S.px_down = None
         if kind == "close" and PX.close_hit(osw, x, y) == what:
             PX.close_tab(get_boss(), what)
+        elif kind == "restore":
+            import kittymux_float
+            band = PX.band_at(osw, x, y)
+            if band and band.kind == kind and (osw, band.tab_id) == what:
+                kittymux_float.show(get_boss(), band.tab_id)
         elif kind == "rex-session":
             band = PX.band_at(osw, x, y)
             window = tm.active_tab.active_window if tm.active_tab is not None else None
@@ -890,7 +898,7 @@ def pxbar_after_layout(tm) -> None:
     its picture away at once. The picture is the OS window's background image, so it would stay behind the terminal's
     text as a ghost sidebar. (A redraw of a hidden bar must not bring it back either: tab_bar._draw_px checks bar_shown.)"""
     import kittymux_pxbar as PX
-    if PX.active(tm.os_window_id) and not bar_shown(tm):
+    if PX.active(tm.os_window_id) and not bar_shown(tm) and getattr(tm, "wm_class", "") != "kittymux-float":
         PX.clear(tm.os_window_id)
 
 

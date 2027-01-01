@@ -19,10 +19,10 @@ class Cards(unittest.TestCase):
             self.assertEqual(a[:2], (p(8), p(8)))
             self.assertLessEqual(abs(b[0] - a[2] - p(8)), 1)
             drag, buttons = C.targets(a, scale, True, 40)
-            self.assertEqual(len(buttons), 5)
+            self.assertEqual(len(buttons), 6)
             self.assertEqual(drag[2], buttons[0][1][0])
             self.assertEqual(drag[3] - drag[1], p(36))
-            self.assertFalse(C.targets(a, scale, False, 40)[1])
+            self.assertEqual(C.targets(a, scale, False, 40)[1], buttons)
 
     def test_narrow(self):
         self.assertFalse(C.targets((0, 0, 120, 200), 1, True, 90)[1])
@@ -113,7 +113,7 @@ class Cards(unittest.TestCase):
                             self.assertEqual(C.hit(card, left, top), "header")
                             self.assertIsNone(C.hit(card, rect[2], top))
                             self.assertIsNone(C.hit(card, left, drag[3]))
-                            self.assertEqual(len(buttons), 5 if active and width > 100 else 0)
+                            self.assertEqual(len(buttons), 6 if width > 100 else 0)
                             for name, (l, t, r, b) in buttons:
                                 self.assertEqual(C.hit(card, l, t), name)
                                 self.assertEqual(C.hit(card, r - .01, b - .01), name)
@@ -135,31 +135,31 @@ class Cards(unittest.TestCase):
         px = NS(_S=NS(windows={1: {"cards": {7: card}}}))
         fdt = NS(
             GLFW_MOUSE_BUTTON_LEFT=0, GLFW_PRESS=1, GLFW_RELEASE=0, get_boss=lambda: boss,
-            get_window_being_dragged=lambda: (7, False, 373, 18),
+            get_window_being_dragged=lambda: (7, False, 347, 18),
             set_window_being_dragged=Mock(), mark_os_window_dirty=Mock(),
         )
         native = Mock()
         handle = C.title_mouse(native)
         with patch.dict(sys.modules, {"kitty.fast_data_types": fdt, "kittymux_pxbar": px}):
-            handle(tm, 7, 373, 18, 0, 0, 1)
+            handle(tm, 7, 347, 18, 0, 0, 1)
             for x in range(366, 381):
                 handle(tm, 7, x, 18, -1, 0, -1)
             fdt.mark_os_window_dirty.assert_called_once_with(1)
             native.assert_not_called()
             boss.combine.assert_not_called()
-            handle(tm, 7, 399, 18, 0, 0, 0)  # Released on split down.
+            handle(tm, 7, 373, 18, 0, 0, 0)  # Released on split down.
             boss.combine.assert_not_called()
-            handle(tm, 7, 373, 18, 0, 0, 1)
+            handle(tm, 7, 347, 18, 0, 0, 1)
             tab.active_window = NS(id=8)
-            handle(tm, 7, 373, 18, 0, 0, 0)
+            handle(tm, 7, 347, 18, 0, 0, 0)
             boss.combine.assert_not_called()
             tab.active_window = w
-            handle(tm, 7, 373, 18, 0, 0, 1)
-            handle(tm, 7, 374, 20, 0, 0, 0)
+            handle(tm, 7, 347, 18, 0, 0, 1)
+            handle(tm, 7, 348, 20, 0, 0, 0)
             boss.combine.assert_called_once_with("launch --location=vsplit --cwd=current", window_for_dispatch=w)
             tm._kirx_owner = None
-            handle(tm, 7, 373, 18, 0, 0, 1)
-            native.assert_called_once_with(tm, 7, 373, 18, 0, 0, 1)
+            handle(tm, 7, 347, 18, 0, 0, 1)
+            native.assert_called_once_with(tm, 7, 347, 18, 0, 0, 1)
 
 class Scene(unittest.TestCase):
     """When the cards may take over the layout, with kitty faked."""

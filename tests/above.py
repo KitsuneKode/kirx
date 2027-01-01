@@ -164,7 +164,7 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
         left, top, right, bottom = bounds
         if label == "menu":
             assert (left, top) == (100, round(92*scale)), bounds
-            assert right - left == round(208 * ui_scale) and bottom - top == round(156 * ui_scale), bounds
+            assert right - left == round(208 * ui_scale) and bottom - top == round(268 * ui_scale), bounds
         else:
             assert abs(left + right - W) <= 1, (label, bounds)
             if label == page:
@@ -362,7 +362,7 @@ if os.environ.get("ABOVE_CORNERS"):
               "tab", 1, "--pointer", px, py)
         time.sleep(.8)
         bounds = differs(baseline, snap("corner-"+name))
-        assert bounds and bounds[2]-bounds[0] == round(208 * ui_scale) and bounds[3]-bounds[1] == round(156 * ui_scale), bounds
+        assert bounds and bounds[2]-bounds[0] == round(208 * ui_scale) and bounds[3]-bounds[1] == round(268 * ui_scale), bounds
         assert abs(bounds[0 if px == 1 else 2] - px) <= 9 and abs(bounds[1 if py == 1 else 3] - py) <= 9, bounds
         x("key", "Escape")
         time.sleep(.35)

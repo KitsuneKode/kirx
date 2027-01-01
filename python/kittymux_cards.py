@@ -13,7 +13,8 @@ import kittymux_atlas as atlas
 ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "native/cards-encode/target/release/libcards_encode.so"
 PIPE = str(ROOT / "assets/shaders/kittymux-pxbar-cards.pipeline")
-ACTIONS = ("right", "down", "float", "zoom", "close")
+ACTIONS = ("right", "down", "float", "minimise", "zoom", "close")
+FLOAT_ACTIONS = ("back", "minimise", "zoom", "close")
 
 
 def card(rect, bounds, scale):
@@ -23,22 +24,24 @@ def card(rect, bounds, scale):
     )
 
 
-def targets(rect, scale, active, name_width):
+def targets(rect, scale, active, name_width, actions=ACTIONS):
     l, t, r, _ = rect
     bottom = t + round(36 * scale)
     buttons = ()
-    if active and r - l >= (180 + name_width) * scale:
+    # Reserve the same space before hover. Long titles fade before controls.
+    span = 26 * len(actions) + 10
+    if r - l >= (span + 40) * scale:
         buttons = tuple(
             (
                 name,
                 (
-                    r - round((138 - 26 * i) * scale),
+                    r - round((span - 2 - 26 * i) * scale),
                     t + round(7 * scale),
-                    r - round((116 - 26 * i) * scale),
+                    r - round((span - 24 - 26 * i) * scale),
                     t + round(29 * scale),
                 ),
             )
-            for i, name in enumerate(ACTIONS)
+            for i, name in enumerate(actions)
         )
     return (l, t, buttons[0][1][0] if buttons else r, bottom), buttons
 
@@ -124,18 +127,30 @@ def activate(tab, w, action):
     if action in ("right", "down"):
         where = "vsplit" if action == "right" else "hsplit"
         boss.combine(f"launch --location={where} --cwd=current", window_for_dispatch=w)
-    elif action == "zoom":
+    elif action == "minimise":
+        import kittymux_float
+        kittymux_float.minimise(boss, w)
+    elif action in ("zoom", "restore"):
+        from kitty.fast_data_types import toggle_maximized
+        if getattr(tab.tab_manager_ref(), "wm_class", "") == "kittymux-float" or tab.windows.num_groups == 1:
+            tab._kirx_maximized = toggle_maximized(tab.os_window_id)
+            tab.mark_tab_bar_dirty()
+            return
         from kittymux_zoom import maximized_axes, zoom_actions
 
         layout = tab.current_layout
+        if layout.name != "splits":
+            if "stack" in tab.enabled_layouts:
+                tab.toggle_layout("stack")
+            return
         state = {"layout_state": layout.layout_state(), "groups": tab.list_groups()}
-        axes = None
-        if layout.name == "splits":
-            path = layout.pairs_root.find_window_in_tree(tab.windows.active_group.id)
-            axes = {"horizontal" if p.horizontal else "vertical" for p, _ in path or () if not p.is_redundant}
+        path = layout.pairs_root.find_window_in_tree(tab.windows.active_group.id)
+        axes = {"horizontal" if p.horizontal else "vertical" for p, _ in path or () if not p.is_redundant}
         for _, name, axis in zoom_actions(layout.name, maximized_axes(state, w.id), axes):
             tab.layout_action(name, (axis,))
-    elif action in ("float", "close"):
+    elif action in ("float", "back", "close"):
+        if action == "back":
+            action = "float"
         args = ("toggle",) if action == "float" else ("window", "click ×")
         boss.run_kitten_with_metadata(str(ROOT / "python" / f"{action}-kit.py"), args=args, window=w)
 
@@ -154,17 +169,30 @@ def title_mouse(original):
 
         if press and button == -1:
             return  # A button can never start a native pane drag.
-        if button != GLFW_MOUSE_BUTTON_LEFT:
-            return original(tm, wid, x, y, button, mods, action)
 
         events = tm.recent_title_bar_mouse_events
         cards = px._S.windows.get(tm.os_window_id, {}).get("cards", {})
         target = hit(cards[wid], x, y) if wid in cards else None
+        if button == -1 and not press:
+            import kittymux_panedrag
+            if kittymux_panedrag.start(tm, x, y):
+                return
+        if button != GLFW_MOUSE_BUTTON_LEFT:
+            from kitty.fast_data_types import GLFW_MOUSE_BUTTON_RIGHT
+            if button == GLFW_MOUSE_BUTTON_RIGHT and target:
+                if action == GLFW_RELEASE:
+                    from kittymux_barsize import _open_tab_menu
+                    w = get_boss().window_id_map.get(wid)
+                    if w is not None and w.tabref() is tab:
+                        tab.set_active_window(w)
+                        _open_tab_menu(tm, tab.id, x, y)
+                return
+            return original(tm, wid, x, y, button, mods, action)
         if action == GLFW_PRESS:
             tm._kirx_press = None
-            if target in ACTIONS:
+            if target in ACTIONS or target in ("back", "restore"):
                 events.clear()
-                tm._kirx_press = wid, target
+                tm._kirx_press = wid, target, tab.active_window
                 mark_os_window_dirty(tm.os_window_id)
                 # Native pending drag routes release back here even over text.
                 set_window_being_dragged(wid, False, x, y)
@@ -175,8 +203,11 @@ def title_mouse(original):
                 tm._kirx_press = None
                 mark_os_window_dirty(tm.os_window_id)
                 set_window_being_dragged()
-                if tab and tab is tm.active_tab and dragged == wid and press == (wid, target):
-                    activate(tab, get_boss().window_id_map.get(wid), target)
+                if tab and tab is tm.active_tab and dragged == wid and press == (wid, target, tab.active_window):
+                    w = get_boss().window_id_map.get(wid)
+                    if w is not None and w is not tab.active_window and w.tabref() is tab:
+                        tab.set_active_window(w)
+                    activate(tab, w, target)
                 return
             if not started and wid in cards:
                 # Kitty normally opens the rename dialog on a double click.
@@ -208,6 +239,9 @@ def padding(original):
 
 
 def install():
+    from kitty.constants import version
+    if tuple(version)[:3] != (0, 51, 1):
+        return False
     from kitty.tabs import Tab, TabManager
     from kitty.window import Window
     from kitty.window_title_bar import WindowTitleBarScreen
@@ -215,6 +249,11 @@ def install():
     from kitty.window_list import WindowGroup
     from kitty.shaders.slang import load_shader_programs
     from kittymux_barsize import _hook
+
+    import kittymux_panedrag
+    import kittymux_floatbar
+    kittymux_panedrag.install()
+    kittymux_floatbar.install()
 
     def geometry(original):
         def apply(group, g):
@@ -230,7 +269,7 @@ def install():
                     if new:
                         g = new
                         rect = card(outer_box(g), bounds, scale)
-                        header = targets(rect, scale, False, 0)[0]
+                        header = (*rect[:3], rect[1] + round(36 * scale))
                         for win in group.windows:
                             win.show_title_bar = False
                     else:
@@ -314,6 +353,11 @@ def install():
 def reset(tm):
     owner = getattr(tm, "_kirx_owner", None)
     if owner is not None:
+        if getattr(tm, "_kirx_drop", None):
+            from kitty.fast_data_types import get_boss
+            drag = getattr(get_boss(), "_kirx_drag", None)
+            if drag and drag.tm is tm:
+                drag.cancel()
         tm._kirx_owner = None
         if getattr(tm, "_kirx_press", None):
             # Keep the native release capture, but invalidate the old target.
@@ -423,6 +467,14 @@ def scene(tm, width, height, drawn):
                 return None
         tm._kirx_rejected = None
         panes = []
+        floating = getattr(tm, "wm_class", "") == "kittymux-float"
+        layout = getattr(tab, "current_layout", None)
+        hidden = max(0, getattr(tab.windows, "num_groups", 1) - 1)
+        zoom = getattr(tab, "_kirx_maximized", False) if floating or not hidden else (
+            layout.name == "stack" or bool(layout.layout_state().get("maximized")))
+        actions = FLOAT_ACTIONS if floating else ACTIONS
+        if zoom:
+            actions = tuple("restore" if a == "zoom" else a for a in actions)
         for group in groups:
             w = group.windows[0]
             rect = card(outer_box(w.geometry), bounds, scale)
@@ -434,6 +486,13 @@ def scene(tm, width, height, drawn):
             home = os.path.expanduser("~")
             if cwd == home or cwd.startswith(home + "/"):
                 cwd = "~" + cwd[len(home) :]
+            if group is tab.windows.active_group:
+                import kittymux_closeguard as guard
+                if zoom and hidden and not floating:
+                    name = f"{hidden} hidden · {name}"
+                if guard.asking(w.id):
+                    name = guard.text()
+                name = getattr(w, "_kirx_notice", "") or name
             panes.append(
                 (
                     w.id,
@@ -455,12 +514,12 @@ def scene(tm, width, height, drawn):
                 border = opts.bell_border_color
             if border is not None:
                 accent = int(border)
-        return scale, packing, disambiguate(panes), int(opts.background), opts.background_opacity, vw, accent
+        return scale, packing, disambiguate(panes), int(opts.background), opts.background_opacity, vw, accent, actions, getattr(tm, "_kirx_drop", None)
     finally:
         tm._kirx_busy = False
 
 
-def glyphs(cr, scale, y, color):
+def glyphs(cr, scale, y, color, actions):
     from kittymux_paint import rrect, rgb
 
     cr.save()
@@ -468,21 +527,40 @@ def glyphs(cr, scale, y, color):
     cr.scale(scale, scale)
     cr.set_line_width(1.2)
     cr.set_source_rgba(*rgb(color))
-    for i in range(5):
+    for i, action in enumerate(actions):
         cr.save()
-        cr.translate(13 + i * 26, 18)
-        if i < 2:
+        cr.translate(11 + i * 22, 18)
+        if action in ("right", "down"):
             rrect(cr, -6, -5, 12, 10, 2)
             cr.move_to(*((0, -5) if i == 0 else (-6, 0)))
             cr.line_to(*((0, 5) if i == 0 else (6, 0)))
-        elif i == 2:
+        elif action == "float":
             cr.move_to(-3, 3)
             cr.line_to(-6, 3)
             cr.line_to(-6, -5)
             cr.line_to(3, -5)
             cr.line_to(3, -2)
             rrect(cr, -3, -2, 9, 8, 1)
-        elif i == 3:
+        elif action == "minimise":
+            cr.move_to(-5, 4)
+            cr.line_to(5, 4)
+        elif action == "back":
+            rrect(cr, -6, -5, 12, 10, 2)
+            cr.move_to(-2, -5)
+            cr.line_to(-2, 5)
+            cr.move_to(1, -2)
+            cr.line_to(-1, 0)
+            cr.line_to(1, 2)
+            cr.move_to(-1, 0)
+            cr.line_to(4, 0)
+        elif action == "restore":
+            for d in (-1, 1):
+                cr.move_to(5*d, -d)
+                cr.line_to(d, -d)
+                cr.line_to(d, -5*d)
+                cr.move_to(d, -d)
+                cr.line_to(5*d, -5*d)
+        elif action == "zoom":
             for d in (-1, 1):
                 cr.move_to(d, -d)
                 cr.line_to(5 * d, -5 * d)
@@ -503,21 +581,28 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     from kittymux_theme import pane_lines
     from kittymux_barpx import _faded, _mark
 
-    scale, packing, panes, bg, opacity, viewport, accent = scene
+    scale, packing, panes, bg, opacity, viewport, accent = scene[:7]
+    actions, drop = scene[7:] or (ACTIONS, None)
+    span = 26 * len(actions) + 10
     width, h = side.get_width(), round(36 * scale)
     strip, title = packing.strip, packing.title
     titles = cairo.ImageSurface(cairo.FORMAT_A8, title, max(1, len(panes)) * strip)
     ink = cairo.Context(titles)
     pt = Painter(ink, scale, pal, resources)
     buttons = cairo.ImageSurface(cairo.FORMAT_A8, packing.buttons, strip)
-    glyphs(cairo.Context(buttons), scale, -((h - strip) // 2), pal.muted)
+    glyphs(cairo.Context(buttons), scale, -((h - strip) // 2), pal.muted, actions)
 
     # Keep field indices in sync with kittymux-cards.slang. Field 5 retains
-    # the focus index even on headers that cannot fit all five buttons.
+    # the focus index even on headers that cannot fit all the buttons.
     fields = [2871, len(panes), packing.margin, h, width, 0, round(opacity * 4095), packing.tile_rows]
     paths = []
+    enabled = preview = 0
     for i, (wid, rect, active, name, path, mark) in enumerate(panes):
-        drag, controls = targets(rect, scale, active, pt.text_w(name, 13))
+        drag, controls = targets(rect, scale, active, pt.text_w(name, 13), actions)
+        if controls:
+            enabled |= 1 << i
+        if drop and drop[0] == "pane" and drop[1] == wid:
+            preview = (i + 1) * 8 + drop[2]
         hits[wid] = (rect, drag, controls)
         if active:
             fields[5] = i + 1 if controls else 16 + i + 1
@@ -538,6 +623,7 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         paths.append(transition)
 
     fields += [0] * (40 - len(fields)) + [title, strip, packing.buttons] + paths
+    fields += [0] * (51 - len(fields)) + [enabled]
     cr = cairo.Context(side)
 
     def pixel(index):
@@ -545,12 +631,17 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         cr.rectangle(4 + x, row, 1, 1)
         cr.fill()
 
-    for i, v in enumerate(fields):
+    def field(i, v):
         cr.set_source_rgb(*(atlas._SRGB[((v >> shift) & 15) * 17] / 255 for shift in (8, 4, 0)))
         pixel(4 + i)
-    for i, color in enumerate((*pane_lines(bg, pal.fg, accent, opacity), pal.text, pal.muted)):
+
+    for i, v in enumerate(fields):
+        field(i, v)
+    for i, color in enumerate((*pane_lines(bg, pal.fg, accent, opacity), pal.text, pal.muted, pal.accent)):
         cr.set_source_rgba(*rgb(color))
         pixel(56 + i)
+    field(57, span)
+    field(58, preview)
     atlas.store_masks(side, packing, titles, buttons)
     atlas.store_tiles(side, packing, viewport, panes)
     side.flush()

@@ -263,7 +263,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     pic = None
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
         pic = bp.render(groups, pal, width=right / scale, height=fb_h / scale,
-                        scale=scale, **({"encode": encode} if encode else {}),
+                        scale=scale, **({"encode": encode, "drop": getattr(tm, "_kirx_drop", None)} if encode else {}),
                         resources=_resources(), start=view["start"], alpha=alpha, activity=activity)
         i = next((k for k, r in enumerate(rows) if r and r.tab_id == active), None)
         if view["user"] or i is None or pic.start <= i < pic.start + max(1, pic.shown):

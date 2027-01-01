@@ -10,7 +10,29 @@ from __future__ import annotations
 
 import os
 
-ACTIONS = ("rename", "split", "mute", "close")
+PANE = ("float", "minimise", "zoom", "close-pane")
+ACTIONS = ("rename", "split", "mute", "close", *PANE)
+
+
+def defer(boss, window, action):
+    """Wait until kitty has detached the closing menu from the origin group."""
+    import kittymux_timers
+    if action in PANE:
+        timer = kittymux_timers.add(__name__, "perform", .001, False)
+        if timer is not None:
+            vars(boss).setdefault("_kirx_actions", {})[timer] = (window.tab_id, window.id, action)
+
+
+def perform(timer):
+    from kitty.fast_data_types import get_boss
+    import kittymux_cards
+    boss = get_boss()
+    pending = getattr(boss, "_kirx_actions", {}).pop(timer, None)
+    if pending:
+        tid, wid, action = pending
+        w = boss.window_id_map.get(wid)
+        if w and w.tab_id == tid:
+            kittymux_cards.activate(w.tabref(), w, "close" if action == "close-pane" else action)
 
 
 def toggle_mute(window_ids, state_dir: str, kitty_pid: int) -> bool:
@@ -75,7 +97,9 @@ def run(boss, action: str, tab_id: int, state_dir: str | None = None, kitty_pid:
     window = _pane(boss, tab, target_window_id)
     if window is None:
         return False
-    if action == "rename":
+    if action in PANE:
+        defer(boss, window, action)
+    elif action == "rename":
         boss.combine("set_tab_title", window_for_dispatch=window)
     elif action == "split":
         boss.combine("launch --location=vsplit --cwd=current", window_for_dispatch=window)

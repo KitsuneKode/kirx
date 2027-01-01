@@ -998,13 +998,13 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
         try:
             tm = get_boss().os_window_map.get(osw)
             if tm is not None and not kittymux_barsize.bar_shown(tm):
-                # kitty's TabBar.update draws a hidden bar too (refresh_bar on every agent state change, an OSC 11
-                # background change): publishing here would put the picture back behind the terminal as a ghost sidebar
-                if kittymux_pxbar.active(osw):
+                if kittymux_pxbar.active(osw) and getattr(tm, "wm_class", "") != "kittymux-float":
                     kittymux_pxbar.clear(osw)
             else:
                 rail = getattr(tm, "tab_bar", None) is not None and kittymux_pxbar.is_rail(osw)
-                rows = [_px_row(t, pal, rail) for t in tm.tab_bar_data] if tm is not None else []
+                rows = [_px_row(t, pal, rail) for t in tm.tab_bar_data if t.tab_id > 0] if tm is not None else []
+                import kittymux_float
+                rows = kittymux_float.with_minimised(get_boss(), tm, rows)
                 activity = kittymux_pxbar.by_activity()
                 hosts = kittymux_pxbar.rex_hosts()
                 attached = _attached_rows(rows, hosts) if hosts else {}

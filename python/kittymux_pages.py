@@ -134,10 +134,29 @@ def keys(sections) -> list:
     return [P._item(P._text(head, 40), desc[:1].upper() + desc[1:], "", right=chord) for head, rows in sections for chord, desc in rows]
 
 
+def tab_info(data, ident, origin, muted, modal):
+    raw = next((t for o in data for t in o.get("tabs", []) if str(t.get("id")) == ident), None)
+    name = next((t["title"] for t in P.tabs_from_ls(data, {}, origin, 0) if str(t["id"]) == ident), "")
+    if not raw:
+        return {}
+    import kittymux_float as floats
+    wins = [str(w["id"]) for w in raw.get("windows", []) if not modal(w)]
+    return dict(id=raw["id"], title=name or "Pane", muted=bool(wins) and all(w in muted for w in wins),
+                floating=any(o.get("wm_class") == floats.FLOAT_CLASS and raw in o.get("tabs", []) for o in data),
+                hidden=[f for f in floats.floats_from_ls(data) if f["home"] == raw["id"] and f["minimized"]])
+
+
 def tab(got: dict) -> list:
-    """What you can do with one tab: `{id, title, muted}`."""
     if not got:
         return []
-    act = lambda title, do: P._item(got["title"], title, "", action={"op": "tab", "do": do, "tab": got["id"]})          # noqa: E731
-    return [P._item(got["title"], "Go to it", "", action={"op": "focus-tab", "tab": got["id"]}), act("Rename", "rename"), act("Split right", "split"),
-            act("Unmute" if got["muted"] else "Mute", "mute"), act("Close", "close")]
+
+    def act(title, do):
+        return P._item(got["title"], title, "", action={"op": "tab", "do": do, "tab": got["id"]})
+
+    items = [P._item(got["title"], "Go to it", "", action={"op": "focus-tab", "tab": got["id"]}),
+             act("Rename", "rename"), act("Split right", "split"),
+             act("Put back" if got.get("floating") else "Float pane", "float"),
+             act("Minimise pane", "minimise"), act("Maximise or restore", "zoom")]
+    for f in got.get("hidden", ()):
+        items.append(P._item(got["title"], "Restore " + f["title"], "", action={"op": "float-show", "window": f["window"]}))
+    return items + [act("Unmute" if got["muted"] else "Mute", "mute"), act("Close pane", "close-pane"), act("Close tab", "close")]

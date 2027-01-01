@@ -27,8 +27,12 @@ def state():
     return json.loads(kitty("ls"))
 
 
+def views():
+    return json.loads(kitty("kitten", Path(__file__).with_name("probe_card_geometry.py")))
+
+
 def geometry():
-    return json.loads(kitty("kitten", Path(__file__).with_name("probe_card_geometry.py")))[0]
+    return views()[0]
 
 
 def until(label, check):
@@ -78,13 +82,13 @@ print("ok  native selection in row one")
 x, y = point(one, "right")
 idle = capture("idle")
 buttons = dict(geometry()["cards"][str(one)][2])
-assert len(buttons) == 5, buttons
+assert len(buttons) == 6, buttons
 for name in buttons:        # the button under the pointer answers, and only that one
     pointer("mousemove", *point(one, name))
     now = capture(f"hover-{name}")
     changed = [n for n, box in buttons.items() if now.crop(box).tobytes() != idle.crop(box).tobytes()]
     assert changed == [name], f"pointer on {name}: {changed} changed"
-print("ok  each of the five buttons shows the pointer")
+print("ok  each of the six buttons shows the pointer")
 pointer("mousemove", x, y)
 hover = capture("hover")
 pointer("mousedown", 1)
@@ -117,10 +121,18 @@ click(three, "zoom")
 capture("zoom")
 zoomed = geometry()["cells"][str(three)]
 assert zoomed[0] < cells[str(three)][0] and zoomed[1] < cells[str(three)][1], zoomed
+assert "restore" in dict(geometry()["cards"][str(three)][2]), "zoom did not change icon"
 click(three, count=2)
 assert geometry()["cells"] == cells, "double-click did not restore"
 print("ok  focus, zoom and double-click restore")
-click(three, "close")
+click(one)
+before = capture("inactive")
+pointer("mousemove", *((15, 15) if os.environ.get("SMOKE_CARD_HOVER_CONTROL") else point(three, "close")))
+hovered = capture("inactive-hover")
+assert active() == one
+for name, box in geometry()["cards"][str(three)][2]:
+    assert hovered.crop(box).tobytes() != before.crop(box).tobytes(), f"inactive {name} missing"
+pointer("click", 1)
 until("ordinary close", lambda: set(geometry()["cards"]) == {str(one), str(two)})
 for attempt in range(int(os.environ.get("CARD_CLOSE_REPEATS", "1"))):
     if attempt:
@@ -165,24 +177,127 @@ assert log.read_bytes() == b"\033[<0;1;1M\033[<0;1;1m", log.read_bytes()
 pointer("click", 4)
 assert log.read_bytes().endswith(b"\033[<64;1;1M"), log.read_bytes()
 print("ok  header silent, SGR text click and wheel intact")
+def drag_to(wid, dest):
+    x, y = point(wid)
+    pointer("mousemove", x, y, "mousedown", 1, "mousemove", x + 24, y)
+    pointer("mousemove", *dest)
+
+
+def restore(wid):
+    bands = geometry()["bands"]
+    i = next(i for i, b in enumerate(bands) if b[:2] == ["restore", wid])
+    assert bands[i-1][0] == "tab"
+    pointer("mousemove", 40, (bands[i][2]+bands[i][3])//2, "click", 1)
+
+
+def float_point(wid, action):
+    f = views()[1]
+    assert f["left"] == 0 and not f["bands"], f
+    _, _, buttons = f["cards"][str(wid)]
+    assert list(dict(buttons)) == ["back", "minimise", "zoom", "close"]
+    l, t, r, b = dict(buttons)[action]
+    return (l+r)//2, (t+b)//2
+
+
+original = geometry()["cells"]
+drag_to(tracked, point(two))
+assert geometry()["drop"] == ["pane", two, 5, None], "whole-card swap preview"
+capture("swap")
+data = log.read_bytes()
+pointer("key", "Escape")
+assert not geometry()["drop"] and data == log.read_bytes(), "Escape reached pty or left preview"
+pointer("mouseup", 1)
+assert geometry()["cells"] == original
+print("ok  Escape cancels swap and stays out of the pty")
+for dest in (point(tracked), (l+20, t+20)):
+    data = log.read_bytes()
+    kitty("kitten", Path(__file__).with_name("probe_card_geometry.py"), "file-drop", *dest)
+    until("unquoted path or wrong target", lambda: log.read_bytes() == data + b"'/tmp/one two.txt'")
+print("ok  dropped path quoted on header and cells")
+drag_to(tracked, point(two))
+pointer("mouseup", 1)
+swapped = geometry()["cells"]
+assert swapped[str(tracked)][0] < swapped[str(two)][0], "title swap did not land"
+click(tracked, "minimise")
+until("minimised split not shown", lambda: any(b[0] == "restore" for b in geometry()["bands"]))
+capture("minimised")
+assert set(geometry()["cards"]) == {str(two)}
+restore(tracked)
+until("split did not return to its place", lambda: geometry()["cells"] == swapped)
 click(tracked, "float")
 time.sleep(0.6)
 assert any(
     o["wm_class"] == "kittymux-float" and any(w["id"] == tracked for t in o["tabs"] for w in t["windows"])
     for o in state()
 )
+float_xid = run("xdotool", "search", "--onlyvisible", "--class", "kittymux-float").splitlines()[-1]
+pointer("windowmove", float_xid, 0, 0, "windowraise", float_xid)
+capture("float")
+pointer("mousemove", *float_point(tracked, "minimise"), "click", 1)
+restore(tracked)
+pointer("windowraise", float_xid, "windowfocus", float_xid)
+pointer("mousemove", *float_point(tracked, "back"), "click", 1)
+until("float did not return", lambda: len(state()) == 1 and geometry()["cells"] == swapped)
 kitty("close-window", "--match", f"id:{tracked}")
 time.sleep(0.5)
 print("ok  float kept the pane identity")
+agent = int(kitty("launch", "--location=vsplit", Path(tmp) / "agent",
+                  "claude", "blocked", "Review edits", "Approve changes?", "permission"))
+until("agent pane missing", lambda: str(agent) in geometry()["cards"])
+pointer("mousemove", *point(agent), "click", 3)
+until("no header menu", lambda: active() != agent)
+time.sleep(.55)
+capture("pane-menu")
+pointer("key", "Down", "Down", "Down", "Down", "Return")
+until("hidden request lost", lambda: geometry()["restored"].get(str(agent)) == "waiting")
+capture("waiting")
+# Bare Xvfb has no window manager to return keyboard focus after hiding a float.
+main_xid = run("xdotool", "search", "--onlyvisible", "--class", "kl-look").splitlines()[-1]
+pointer("windowfocus", "--sync", main_xid)
+row = next(h for h in geometry()["bands"] if h[0] == "tab")
+pointer("mousemove", geometry()["left"] - 26, (row[2] + row[3]) // 2, "click", 1)
+time.sleep(.3)
+until("no question before closing tab", lambda: active() != two)
+time.sleep(.4)
+capture("close-question")
+pointer("windowfocus", main_xid, "key", "n")
+until("tab was closed", lambda: active() == two)
+restore(agent)
+until("agent did not return", lambda: str(agent) in geometry()["cards"])
+kitty("close-window", "--match", f"id:{agent}")
+until("agent fixture remained", lambda: len(geometry()["cards"]) == 1)
+print("ok  right-click, waiting while minimised and close confirmation")
 click(two, "right")
 wid = active()
 n = len(state()[0]["tabs"])
+bands = geometry()["bands"]
 x, y = point(wid)
 pointer("mousemove", x, y, "mousedown", 1)
 for i in range(1, 9):
     pointer("mousemove", x + (90 - x) * i // 8, y + (520 - y) * i // 8)
+assert geometry()["bands"] == bands, "sidebar rows moved during drag"
+assert geometry()["drop"] == ["before", 0]
+capture("new-tab")
 pointer("mouseup", 1)
 time.sleep(0.7)
 tabs = state()[0]["tabs"]
 assert len(tabs) == n + 1 and any([w["id"] for w in t["windows"]] == [wid] for t in tabs)
-print("PASS: native pane drag to a new tab")
+print("ok  pane drag to a new tab")
+click(wid, "float")
+until("sole pane did not float", lambda: len(state()) == 2)
+home = active()
+float_xid = run("xdotool", "search", "--onlyvisible", "--class", "kittymux-float").splitlines()[-1]
+pointer("windowmove", float_xid, 0, 0, "windowraise", float_xid)
+pointer("mousemove", *float_point(wid, "back"), "click", 1)
+until("missing home created an extra tab", lambda: len(state()) == 1 and len(state()[0]["tabs"]) == n
+      and set(geometry()["cells"]) == {str(home), str(wid)})
+print("ok  missing home returns beside the active pane")
+for tab in state()[0]["tabs"]:
+    if not tab["is_active"]:
+        kitty("close-tab", "--match", f"id:{tab['id']}")
+kitty("close-window", "--match", f"id:{home}")
+until("last pane fixture", lambda: len(state()[0]["tabs"]) == 1 and list(geometry()["cards"]) == [str(wid)])
+click(wid, "float")
+assert len(state()) == 1 and geometry()["notice"] == "Open another pane or tab first"
+capture("last-pane")
+print("PASS: last pane stays in place with an explanation")

@@ -27,9 +27,9 @@ for wid,(rect,drag,buttons) in cards.items():
     if __import__("os").getenv("SMOKE_CARDS_CONTROL"): l+=6
     probe=t+int(42*sc)
     if 1.3 < sc < 1.4:
-        # At 128 DPI only the focused pane has buttons in this fixture.
+        # Inactive controls are also hit-tested on hover. Read focus independently.
         border = im.getpixel((l,probe))
-        assert (im.getpixel((l+1,probe)) == border) == bool(buttons), ("stroke width",rect)
+        assert (im.getpixel((l+1,probe)) == border) == (int(wid)==m["active"]), ("stroke width",rect)
         assert im.getpixel((l+2,probe)) != border, ("stroke over 2px",rect)
     assert im.getpixel((l,probe))!=im.getpixel((l+3,probe)), ("border",rect)
     gap = im.getpixel((l-2,probe))
@@ -38,7 +38,7 @@ for wid,(rect,drag,buttons) in cards.items():
     if float(__import__("os").getenv("KMX_OPACITY", "1")) >= 1:
         assert gap != im.getpixel((l+3,probe)), ("opaque gap",rect)
     assert len(im.crop((l+5,t+5,r-5,drag[3]-5)).getcolors(65536))>5, ("header",rect)
-assert sum(len(v[2]) for v in cards.values())==5
+assert all(len(v[2]) == 6 for v in cards.values())
 print(base,count,"panes",m["ms"],"ms")
 PY
 }
