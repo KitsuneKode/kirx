@@ -544,7 +544,7 @@ def cells(view, cols, lines, width):
 
     notes = footer(view, cols, width)
     # The name of the action and its key come first. A title that has no room beside them gets its own row.
-    beside = cols - max((width(b.label) + width(b.key) for b in view.buttons), default=0) - 8
+    beside = cols - max((width(b.label) + width(b.key) for b in view.buttons), default=0) - 7
     tall = 1 if beside >= 12 else 2
     n = max(1, min(len(view.buttons), lines // 3 // tall)) if view.caption else 0
     room = max(1, lines - n * (tall if view.buttons else 1) - 1 - len(notes) - bool(view.buttons) - bool(view.field))
