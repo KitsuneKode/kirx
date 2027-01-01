@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 try:
-    from kittymux_atlas import plan
+    from kittymux_atlas import CARD_FORMAT, CardField, plan
     import kittymux_barpx as B
     import kittymux_cards as cards
     import kittymux_groups as G
@@ -16,6 +16,18 @@ try:
     import kittymux_theme as th
 except (ImportError, ValueError):
     cards = None
+
+
+class CardFields(unittest.TestCase):
+    def test_shader_fields_match_the_encoder(self):
+        from pathlib import Path
+        import re
+        shaders = Path(__file__).resolve().parents[1]/"assets/shaders"
+        source = (shaders/"kittymux-cards.slang").read_text()
+        declared = dict(re.findall(r"static const int (\w+) = (\d+);", source))
+        for field in CardField:
+            self.assertEqual(declared[field.name], str(field.value))
+        self.assertIn(str(CARD_FORMAT), (shaders/"kittymux-panefocus.slang").read_text())
 
 
 @unittest.skipUnless(cards and cards.available(), "cairo or the encoder is missing")
@@ -67,9 +79,11 @@ class EncodedPicture(unittest.TestCase):
         a = plan(w, h, 1200, 1, 1, 8)
         side = dp.cairo.ImageSurface(dp.cairo.FORMAT_ARGB32, w, h)
         panes = [(i, (w, 95*i, 990, 95*i + 90), i == 0, "Review", "src", "") for i in range(8)]
-        png = cards.encode(side, (1, a, panes, pal.bg, 1, 1200, None), pal, dp.Resources(), h, 1, {})
+        scene = (1, a, panes, pal.bg, 1, 1200, None, cards.ACTIONS, ("pane", 7, 2, "right"))
+        png = cards.encode(side, scene, pal, dp.Resources(), h, 1, {})
         im = dp.cairo.ImageSurface.create_from_png(io.BytesIO(png))
-        for i, want in [(0, 2871), (39, 755), (40, a.title), (41, a.strip), (42, a.buttons)]:
+        for i, want in [(0, CARD_FORMAT), (39, 755), (40, a.title), (41, a.strip), (42, a.buttons),
+                        (CardField.DROP_TARGET, 8 * 8 + 2), (CardField.BUTTON_SPAN, 166)]:
             row, col = divmod(i, w - 4)
             off = row * im.get_stride() + 4 * (col + 4)
             actual = sum(round(th._lin(c) * 15) << (4 * j) for j, c in enumerate(im.get_data()[off:off + 3]))

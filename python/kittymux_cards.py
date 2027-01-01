@@ -612,7 +612,7 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
 
     # Keep field indices in sync with kittymux-cards.slang. Field 5 retains
     # the focus index even on headers that cannot fit all the buttons.
-    fields = [2871, len(panes), packing.margin, h, width, 0, round(opacity * 4095), packing.tile_rows]
+    fields = [atlas.CARD_FORMAT, len(panes), packing.margin, h, width, 0, round(opacity * 4095), packing.tile_rows]
     paths = []
     enabled = preview = 0
     for i, (wid, rect, active, name, path, mark) in enumerate(panes):
@@ -641,7 +641,7 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         paths.append(transition)
 
     fields += [0] * (40 - len(fields)) + [title, strip, packing.buttons] + paths
-    fields += [0] * (51 - len(fields)) + [enabled]
+    slot = atlas.CardField
     cr = cairo.Context(side)
 
     def pixel(index):
@@ -655,11 +655,14 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
 
     for i, v in enumerate(fields):
         field(i, v)
-    for i, color in enumerate((*pane_lines(bg, pal.fg, accent, opacity), pal.text, pal.muted, pal.accent)):
+    active, inactive = pane_lines(bg, pal.fg, accent, opacity)
+    for i, color in ((slot.ACTIVE_LINE, active), (slot.INACTIVE_LINE, inactive),
+                     (slot.TITLE_INK, pal.text), (slot.MUTED_INK, pal.muted), (slot.DROP_ACCENT, pal.accent)):
         cr.set_source_rgba(*rgb(color))
-        pixel(56 + i)
-    field(57, span)
-    field(58, preview)
+        pixel(4 + i)
+    field(slot.CONTROL_MASK, enabled)
+    field(slot.BUTTON_SPAN, span)
+    field(slot.DROP_TARGET, preview)
     atlas.store_masks(side, packing, titles, buttons)
     atlas.store_tiles(side, packing, viewport, panes)
     side.flush()
