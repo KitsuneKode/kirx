@@ -33,10 +33,11 @@ Inside kitty, open [Projects](/docs/users/sessions-and-restore#projects) to see 
 
 ## `kirx doctor`
 
-Checks your install and tells you how to fix what is off: dependencies, the remote control socket, chords that clash with your window manager or with your own configuration, missing hook events, installed agents without a resume definition, and a kitty that was updated while it ran.
+The quick check suggests one next step. Use `--full` to check dependencies, the remote control socket, chords that clash with your window manager or with your own configuration, missing hook events, installed agents without a resume definition, and a kitty that was updated while it ran.
 
 ```sh
 kirx doctor
+kirx doctor --full
 kirx doctor --bundle [DIRECTORY]
 ```
 
@@ -480,7 +481,7 @@ kirx screenshot [--tab|--window] [FILE]
 
 ## `kirx upgrade`
 
-After a `git pull`: refreshes the links, reloads every running kitty twice and runs `doctor`.
+A downloaded install selects the latest release. Use `kirx upgrade --rollback` for the previous one. Open a new kitty to pick up the change. In a checkout, run it after `git pull`. It refreshes the links, reloads every running kitty twice and runs `doctor`.
 
 ## `kirx uninstall`
 

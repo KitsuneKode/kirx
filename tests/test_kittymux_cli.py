@@ -543,6 +543,7 @@ class MuxAskTests(unittest.TestCase):
             bindir, state = os.path.join(root, "bin"), os.path.join(root, "state")
             os.makedirs(bindir)
             shutil.copy(self.BIN, os.path.join(bindir, "mux-ask"))
+            os.symlink(os.path.join(os.path.dirname(self.BIN), "..", "lib"), os.path.join(root, "lib"))
             calls = os.path.join(root, "mux-status.calls")
             for name, body in (("mux-status", f'printf "%s\\n" "$*" >> {shlex.quote(calls)}\n'),
                                ("hyprctl", f'printf \'{{"pid": %s}}\\n\' "$(cat {shlex.quote(os.path.join(root, "focused"))} 2>/dev/null || echo 0)"\n')):
@@ -563,7 +564,7 @@ class MuxAskTests(unittest.TestCase):
                     os.utime(beat, (1, 1))
             if not hypr:
                 os.unlink(os.path.join(bindir, "hyprctl"))
-                for tool in "bash dirname readlink jq timeout head stat date mkdir chmod od tr mv grep rm sleep".split():
+                for tool in "bash dirname readlink python3 timeout head stat date mkdir chmod od tr mv grep rm sleep".split():
                     os.symlink(shutil.which(tool), os.path.join(bindir, tool))
                 env["PATH"] = bindir
             self.asks_root = root

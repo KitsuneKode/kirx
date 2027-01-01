@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- New Linux release packaging includes the native helpers and kitty 0.51.1 shaders. The download installer checks the archive and supports `kirx upgrade --rollback`. New installs use a left sidebar and enable pane cards when supported. Setup preserves symlinked configs. `kirx doctor` gives a quick next step and `--full` runs the longer checks.
+- Hooks and project previews no longer need jq. Git and fzf are optional for worktrees and pickers.
+
 - **Faster agent hooks and tab lists.** When Cargo is available, the installer builds optional Rust helpers for `mux-status` and `kirx tabs --json`. The shell and Python commands remain available. A stalled hook now times out even when the terminal or remote control stops responding.
 - Pane cards now leave the full sidebar height available for tabs. The rail keeps a whole first word when a title needs shortening. The focused pane has a stronger outline. Inactive panes keep faint text at its original contrast and dim stronger text to no less than 3:1. Turn on `card-focus-color` to use kitty’s active border colour for focus.
 

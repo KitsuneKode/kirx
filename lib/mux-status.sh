@@ -40,17 +40,16 @@ case "$state" in
 esac
 shift
 
+json_field() { python3 -I "${BASH_SOURCE[0]%/*}/hook_json.py" "$1" 2>/dev/null; }
 json_msg() {  # stdin: JSON → message field, or nothing
-    command -v jq >/dev/null 2>&1 || return 0
-    jq -r '(.message // ."last-assistant-message" // empty) | tostring' 2>/dev/null | head -n1
+    json_field message | head -n1
 }
 # The question a turn ENDS with (the agent's own last reply: Claude's Stop hook sends last_assistant_message, Codex's
 # notify last-assistant-message): the last sentence of the reply's last line, without markdown, when it ends in "?".
 # A reply that ends inside a code block, or with a statement, asks nothing. Evidence from the agent, never from silence.
 json_question() {  # stdin: JSON → the closing question, or nothing
-    command -v jq >/dev/null 2>&1 || return 0
     local text line="" fence=0 l
-    text="$(jq -r '(.last_assistant_message // ."last-assistant-message" // empty) | tostring' 2>/dev/null | head -c 20000)"
+    text="$(json_field last_assistant_message | head -c 20000)"
     [[ -n "$text" ]] || return 0
     while IFS= read -r l; do
         if [[ "$l" =~ ^[[:space:]]*'```' ]]; then fence=$(( 1 - fence )); line=""; continue; fi
@@ -59,6 +58,7 @@ json_question() {  # stdin: JSON → the closing question, or nothing
     done <<< "$text"
     (( fence )) && return 0
     line="$(printf '%s' "$line" | sed -E 's/^[[:space:]]*([-*+>#]+|[0-9]+[.)])[[:space:]]+//; s/[*_`]+//g; s/[[:space:]]+$//')"
+    # shellcheck disable=SC1112  # Match literal typographic closing quotes.
     local ends_asking='[?]["'"'"')”’]*$'             # "…?" with any closing quote or bracket after it
     [[ "$line" =~ $ends_asking ]] || return 0
     printf '%s' "$line" | sed -E 's/^(.*[.!?:;][[:space:]]+)?([^.!?:;]*\?[^[:space:]]*)$/\2/'

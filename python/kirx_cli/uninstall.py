@@ -1,4 +1,6 @@
+import json
 import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -6,6 +8,7 @@ import sys
 import time
 
 from . import HOME_DIR
+from .setup import atomic, fingerprint, RECEIPT
 from .common import BAD, CFG, OK, STATE, c
 
 
@@ -25,6 +28,18 @@ def plan_uninstall(cfg_dir: str, home_dir: str, font_dir: str, bin_dir: str | No
     """What install.sh put in place, found by looking — nothing is removed here.
     {"conf_lines": [...], "links": [...], "files": [...], "font": path|None}"""
     conf = os.path.join(cfg_dir, "kitty.conf")
+    record = Path(cfg_dir) / RECEIPT
+    if record.is_file():
+        receipt = json.loads(record.read_text())
+        files, links = [], []
+        for name, expected in receipt["files"].items():
+            p = Path(name)
+            if p.parent not in (Path(cfg_dir), Path(font_dir), Path(bin_dir or cfg_dir)):
+                continue
+            if (p.is_symlink() or p.is_file()) and fingerprint(p) == expected:
+                (links if p.is_symlink() else files).append(name)
+        return dict(files=files + [str(record)], links=links, font=None,
+                    conf_lines=receipt["block"].splitlines(), receipt=receipt)
     ours = {f"include {os.path.join(cfg_dir, n)}" for n in ("kittymux-keys.conf", "kittymux-leader.conf",
                                                             "include-tab-edge.conf")}
     ours |= {f"include {os.path.join(home_dir, 'kittymux.conf')}",
@@ -60,7 +75,25 @@ def plan_uninstall(cfg_dir: str, home_dir: str, font_dir: str, bin_dir: str | No
 def apply_uninstall(plan: dict, cfg_dir: str, stamp: str) -> None:
     """Carry the plan out. kitty.conf is backed up first; only the exact lines install.sh added go."""
     conf = os.path.join(cfg_dir, "kitty.conf")
-    if plan["conf_lines"] and os.path.isfile(conf):
+    if "receipt" in plan and os.path.isfile(conf):
+        receipt = plan["receipt"]
+        path = Path(conf)
+        data = path.read_bytes()
+        block = receipt["block"].encode()
+        if block not in data:
+            raise SystemExit("Managed kirX section changed. Restore that section before uninstalling.")
+        shutil.copy2(conf, f"{conf}.bak.kittymux-uninstall-{time.time_ns()}")
+        if receipt.get("separator") and b"\n" + block in data:
+            block = b"\n" + block
+        kept = data.replace(block, b"", 1)
+        if receipt.get("legacy"):
+            legacy = {line.encode() for line in receipt["legacy"]}
+            kept = b"".join(line for line in kept.splitlines(keepends=True) if line.rstrip(b"\r\n") not in legacy)
+        if receipt.get("created") and not kept and not path.is_symlink():
+            path.unlink()
+        else:
+            atomic(path.resolve(), kept)
+    elif plan["conf_lines"] and os.path.isfile(conf):
         shutil.copy2(conf, f"{conf}.bak.kittymux-uninstall-{stamp}")
         with open(conf, encoding="utf-8") as f:
             kept = [ln for ln in f.read().split("\n") if ln.strip() not in set(plan["conf_lines"])]

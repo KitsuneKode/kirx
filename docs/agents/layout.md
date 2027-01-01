@@ -158,4 +158,6 @@ One Cargo workspace in `native/` shares a lockfile, dependencies and a release d
 - `bin/mux-ask` — the `PermissionRequest` hook: publishes a request it can show whole as `asks/<key>.json` (version 2, a random `id`), waits for `asks/<key>.answer` (`allow <id>` / `deny <id>`) and returns it as the hook's decision; out of the way when the pane's kitty is focused, outside kitty, or after 45 s (`docs/inbox.md#asks`)
 - `python/collectors/` — per-provider usage collectors (claude/codex/cursor/devin)
 - `tools/build-icons.py` — builds the PUA icon font the glyphs live in
-- `install.sh` — symlinks/copies into `~/.config/kitty`, renders the tpl
+- `get-kirx.sh` verifies the download. `packaging/deps.sh` prompts for distro packages. `packaging/switch.py` switches the current and previous release links. Both install paths run `install.sh` and `python/kirx_cli/setup.py`, which owns config, backups and the uninstall receipt.
+- `python/kittymux_glsl.py` builds the two portable pipeline variants and fills in theme floats on the matching kitty version. Kitty links the program on its GPU.
+- `lib/hook_json.py` parses shell status and permission events and serializes desktop requests.
