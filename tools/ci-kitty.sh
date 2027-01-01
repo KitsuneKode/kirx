@@ -51,6 +51,11 @@ case "$1" in
     "$launcher/kitty" --version
     "$launcher/kitty" +runpy 'import cairo, gi; gi.require_version("PangoCairo", "1.0"); gi.require_version("Rsvg", "2.0"); from gi.repository import PangoCairo, Rsvg'
     echo "$launcher" >> "$GITHUB_PATH"
+    # The first X server on a cold machine can take longer than a rig waits. Start one here so the rest are quick.
+    Xvfb -displayfd 3 -screen 0 800x600x24 3>"$RUNNER_TEMP/display" >"$RUNNER_TEMP/xvfb.log" 2>&1 & xvfb=$!
+    for _ in {1..600}; do [[ -s $RUNNER_TEMP/display ]] && break; sleep .1; done
+    kill "$xvfb"
+    [[ -s $RUNNER_TEMP/display ]] || { cat "$RUNNER_TEMP/xvfb.log"; exit 1; }
     ;;
   *) exit 2 ;;
 esac
