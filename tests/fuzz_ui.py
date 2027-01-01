@@ -55,9 +55,10 @@ def fail(why):
 
 
 def different(name):
-    """Pixels that differ from the first picture once the window is still; None while it keeps changing."""
+    """Pixels that differ from the first picture."""
     shot = out / f"{name}.png"
-    run("import", "-window", xid, shot)
+    shot.unlink(missing_ok=True)                                   # an old picture must not pass for the window
+    subprocess.run(["import", "-window", xid, shot], check=True, capture_output=True)
     p = subprocess.run(["compare", "-metric", "AE", "-fuzz", "3%", out / "fuzz-start.png", shot, "null:"], text=True, capture_output=True)
     try:
         return float(p.stderr.split()[0])
@@ -135,8 +136,8 @@ escape("settings")
 
 order = list(ACTIONS)                                              # everything once, then whatever comes
 pick.shuffle(order)
-start, base = time.monotonic(), None
-while order or time.monotonic() - start < SECONDS:
+start, base, after = time.monotonic(), None, 0
+while base is None or after < 3 or time.monotonic() - start < SECONDS:
     name = order.pop() if order else pick.choice(list(ACTIONS))
     trace.append(name)
     ACTIONS[name]()
@@ -145,8 +146,10 @@ while order or time.monotonic() - start < SECONDS:
         fail(f"after {name} the window did not return to its first picture ({different('fuzz-now'):g} pixels differ)")
     if panes() != HOME:
         fail(f"after {name} there are {panes()} panes, not {HOME}")
-    if base is None and not order:
-        base = memory()                                            # every card has been drawn once: caches are filled
+    if base is not None:
+        after += 1
+    elif not order:
+        base, start = memory(), time.monotonic()                   # every card has been drawn once: caches are filled, now it counts
 grown = memory() - base
 print(f"seed {SEED}: {len(trace)} steps, private memory {base:.0f} MB, {grown:+.1f} MB since every page was seen")
 print("slowest close: " + ", ".join(f"{k} {v:.2f} s" for k, v in sorted(slowest.items())))
