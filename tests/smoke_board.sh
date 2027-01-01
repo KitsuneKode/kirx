@@ -124,6 +124,7 @@ step 'one press, one paste, no Enter, and you are there'
 back; key up up; key c
 active "$CLAUDE" 'the paste did not go to Claude'
 got first '\033[200~One\033[201~' 'one idea'
+sleep .5; key c; expect "Already in Claude's prompt"; got first '' 'a second press after it had gone'
 back; key space; key down; key space; expect '2 ticked ideas on one line'
 key x x x                                                # pressed again while it is under way
 active "$CODEX" 'the paste did not go to Codex'

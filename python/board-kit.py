@@ -42,7 +42,7 @@ def handle_result(args, answer, target_window_id, boss):
         try:
             snapshot = board.read(board.location(kittymux_layout.state_dir(), root))
             if snapshot.revision() == args[4] and (text := board.paste(snapshot, int(args[5]))):
-                return delivery.put(boss, root, board.Target(*json.loads(args[3])), text)
+                return delivery.put(boss, root, board.Target(*json.loads(args[3])), text, boss.window_id_map.get(target_window_id))
         except ValueError:
             pass
         return "changed"

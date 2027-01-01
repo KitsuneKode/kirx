@@ -283,6 +283,7 @@ HELP = "↑↓ Select    Space Tick    e Edit    d Delete    K/J Move up/down"
 # What kitty answered, in the panel's words. The first two offer to go there.
 ASKS = {"waiting": "{0} is asking you something", "limited": "{0} has reached its usage limit"}
 SAYS = {"put": "In {0}'s prompt. Press Enter there to send", "went": "",
+        "already": "Already in {0}'s prompt. Press Enter there to send",
         "look": "Could not tell if {0} is ready. Nothing was pasted",
         "gone": "{0} is no longer in that pane. Nothing was pasted",
         "changed": "The list changed. Nothing was pasted",

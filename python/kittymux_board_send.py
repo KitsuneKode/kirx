@@ -78,7 +78,7 @@ def state(window):
     return verdict.get("state", "") if verdict.get("ts_scan", 0) >= now else ""
 
 
-def put(boss, root, dest, text=""):
+def put(boss, root, dest, text="", board=None):
     """Paste `text` and go to the pane. Without `text`, only go there. Returns one word for the panel."""
     window = boss.window_id_map.get(dest.window)
     if not window or target(window, root) != dest:
@@ -91,7 +91,13 @@ def put(boss, root, dest, text=""):
         # Something laid over the pane, or an agent that does not take pastes yet, would read the words as keys.
         covered = window.tabref().windows.group_for_window(window).active_window_id != window.id
         answer = "put" if now and not covered and window.screen.in_bracketed_paste_mode else "look"
+        # The same press again, before you left the board and came back, only takes you there.
+        press = dest, text, getattr(board, "last_focused_at", None)
+        if answer == "put" and press[2] is not None and getattr(board, "_ideas_press", None) == press:
+            answer = "already"
         if answer == "put":
+            if board:
+                board._ideas_press = press
             window.scroll_end()
             window.paste_text(text)
     boss.set_active_window(window, switch_os_window_if_needed=True)

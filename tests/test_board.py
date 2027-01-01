@@ -355,7 +355,7 @@ class IdeasTests(unittest.TestCase):
             self.assertEqual((asked, model.offer, model.note), (then, None, ""))
         self.assertEqual(B.read(self.path).ideas, (B.Idea("Plan"),))
 
-    def put(self, state, *, seen=True, bracketed=True, covered=False, agent="claude", text="One"):
+    def put(self, state, *, seen=True, bracketed=True, covered=False, agent="claude", text="One", board=None):
         from types import SimpleNamespace as N
         from unittest.mock import Mock, patch
         import kittymux_scan as scan
@@ -367,7 +367,7 @@ class IdeasTests(unittest.TestCase):
         look = lambda w: seen and scan._RT.verdicts.update({"1": {"state": state, "ts_scan": S.time.monotonic()}})
         with patch.object(S, "target", return_value=S.Target(1, agent) if agent else None), patch.object(scan, "poke", look), \
                 patch.object(scan._RT, "verdicts", {"1": {"state": "idle", "ts_scan": S.time.monotonic() - 1}}):
-            word = S.put(boss, "project", dest, text)
+            word = S.put(boss, "project", dest, text, board)
         # kitty leaves a window with any of these out of a saved session.
         self.assertEqual((w.actions_on_focus_change, w.actions_on_close, w.actions_on_removal), ([], [], []))
         w.write_to_child.assert_not_called()
@@ -376,6 +376,14 @@ class IdeasTests(unittest.TestCase):
     def test_put_pastes_once_goes_there_and_never_presses_enter(self):
         for state in ("idle", "done", "working", "error"):
             self.assertEqual(self.put(state), ("put", ["One"], True))
+
+    def test_the_same_press_pastes_again_only_after_you_came_back(self):
+        from types import SimpleNamespace as N
+        board = N(last_focused_at=5.0)
+        words = [self.put("idle", board=board)[0], self.put("idle", board=board), self.put("idle", board=board, text="Two")[0]]
+        board.last_focused_at = 9.0
+        words += [self.put("idle", board=board, text="Two")[0]]
+        self.assertEqual(words, ["put", ("already", [], True), "put", "put"])
 
     def test_put_holds_back_when_it_should(self):
         for state in ("waiting", "limited"):
