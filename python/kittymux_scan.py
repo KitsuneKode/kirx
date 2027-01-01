@@ -1,6 +1,6 @@
-# kittymux scan — the in-kitty side of agent status: scanner, spinner clock, notifier.
+# kittymux scan — the in-kitty side of agent status: scanner and notifier.
 #
-# Runs inside the kitty process. Twice a second (2 s when no pane runs an agent) it looks at
+# Runs inside the kitty process. On local changes and a fallback clock it looks at
 # every window whose foreground process is a known agent CLI, reads the bottom of its visible
 # screen, combines that with hook status from panes-<pid>.json, and stores the verdict from
 # kittymux_state.resolve() in scan-<pid>.json. The sidebar, the card and the jump queue all read
@@ -8,16 +8,8 @@
 # agents.json (kittymux_agentsnap): one file for every running kitty, rewritten only when a visible
 # field changed.
 #
-# Lifecycle — the part that is easy to get wrong in a long-lived process:
-#   * All runtime state lives in `_RT`, parked in sys.modules, so re-executing / reloading this
-#     file (every config reload does) NEVER forgets a timer id. ensure_started() is idempotent:
-#     it re-uses a live timer instead of stacking another.
-#   * Timers are removed the moment their job is gone (spinner: nothing working; scanner: kitty
-#     has no windows). Nothing here grows without bound: verdicts for closed windows are dropped
-#     each scan, the notify map is pruned, and files are rewritten only when something changed
-#     (plus a 3 s heartbeat so consumers can tell the scanner is alive).
-#   * Everything is wrapped: an exception here must never reach kitty's event loop.
-#
+# Runtime state survives reload in sys.modules. The scanner owns a single stable timer.
+# Hooks and focus resolve immediately. Output, command and title bursts share a trailing pass.
 # Privacy: only a matched marker and one short line (the prompt's question / the limit notice,
 # control characters stripped, <= 100 chars) are stored, in a 0600 file inside the 0700 state dir.
 
@@ -32,6 +24,8 @@ import time
 import types
 
 import kittymux_panecwd
+import kittymux_rest
+import kittymux_timers
 
 _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
     scan_timer=None, interval=0.0,
@@ -42,10 +36,10 @@ _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
     panes=(0.0, {}),              # (mtime, parsed panes-<pid>.json)
 ))
 
-SCAN_FAST, SCAN_REST, SCAN_IDLE = 0.5, 1.0, 2.0      # an agent at work, agents that all stand still, no agent
+SCAN_FAST, SCAN_REST, SCAN_IDLE = 0.5, 1.0, 4.0      # an agent at work, agents that all stand still, no agent
 HEARTBEAT = 3.0
 ACCOUNT_KEEP = 60.0           # an agent's account does not change while it runs; a reused process group must not keep a label for long
-AGE_REFRESH = 20.0            # tabs that show "waiting 5m" / "done 2m" are redrawn this often, so the minutes tick (a working tab already redraws with its spinner)
+AGE_REFRESH = 20.0            # tabs that show "waiting 5m" / "done 2m" are redrawn this often, so the minutes tick
 NOTIFY_EVERY = 10.0
 PROMPT_SETTLE = 1.0           # a password/yes-no prompt is announced once it has STAYED this long: a prompt answered at once is not news
 NOTIFY_DONE_MIN = 15.0        # a completion the AGENT announced (hook / its own notification) pops up after this much work: a quick reply is not news
@@ -749,10 +743,12 @@ def layout_changed(boss=None) -> None:
     """Publish once what is changing now. One split or sidebar toggle resizes every pane, and pane-state calls this for each:
     the files are written after the frame that shows the change, not between you and it."""
     if vars(_RT).get("publish_timer") is None:
-        vars(_RT)["publish_timer"] = _timers().add(__name__, "_publish_settled", 0.05, False)
+        vars(_RT)["publish_timer"] = kittymux_timers.add(__name__, "_publish_settled", 0.05, False)
 
 
 def _publish_settled(timer_id) -> None:
+    if timer_id != getattr(_RT, "publish_timer", None):
+        return
     vars(_RT)["publish_timer"] = None
     from kitty.fast_data_types import get_boss
     _publish_agents(get_boss())
@@ -878,11 +874,12 @@ def scan_all(timer_id=None) -> None:
             live.add(str(w.id))
             try:
                 changed = scan_window(w, now)
+                title_dirty = kittymux_rest.track(w)
                 state = (_RT.verdicts.get(str(w.id)) or {}).get("state")
                 if not state:
                     scan_prompt(w, now)
                 dirty = dirty or changed
-                if changed:
+                if changed or title_dirty:
                     try:
                         tab = w.tabref()
                         update = getattr(w, "update_title_bar", None)
@@ -893,7 +890,7 @@ def scan_all(timer_id=None) -> None:
                 if state:
                     n_agents += 1
                     busy = busy or state == "working"
-                if changed or (age_due and state in ("waiting", "limited", "done")):
+                if changed or title_dirty or (age_due and state in ("waiting", "limited", "done", "working", "error")):
                     if (tm := _tab_manager(w)) is not None:
                         bars[id(tm)] = tm
             except Exception:
@@ -922,6 +919,8 @@ def scan_all(timer_id=None) -> None:
             for wid in [k for k in table if k not in live]:
                 table.pop(wid, None)
         import kittymux_pxbar
+        if kittymux_rest.changed_mutes(muted):
+            bars.update((id(tm), tm) for tm in getattr(boss, "os_window_map", {}).values())
         for osw in kittymux_pxbar.changed_rex_windows():
             tm = boss.os_window_map.get(osw)
             if tm is not None:
@@ -934,7 +933,12 @@ def scan_all(timer_id=None) -> None:
                 pass
         _publish_agents(boss, muted=muted)
         _retire_gone(now)
-        _retime(SCAN_FAST if busy else SCAN_REST if n_agents else SCAN_IDLE)
+        if live:
+            kittymux_rest.maintain(boss, now)
+            urgent = busy or getattr(_RT, "pending_inbox", None) or getattr(_RT, "prompt", None)
+            _retime(SCAN_FAST if urgent else SCAN_REST if n_agents else SCAN_IDLE)
+        else:
+            stop()
     except Exception:
         _debug()
 
@@ -959,6 +963,8 @@ def poke(window) -> None:
     try:
         now = time.monotonic()
         if scan_window(window, now):
+            if _RT.scan_timer and _RT.interval > SCAN_FAST:
+                _retime(SCAN_FAST)
             _flush(now, force=True)                            # first: the bar reads its verdicts from this file (merge_scan)
             if (tm := _tab_manager(window)) is not None:
                 refresh_bar(tm)
@@ -999,13 +1005,6 @@ def _flush(now: float, force: bool = False, dirty: bool = True) -> None:
         _RT.last_sig, _RT.last_write = sig, now
     except Exception:
         pass
-
-
-# ── spinner clock ────────────────────────────────────────────────────────────
-def _timers():
-    _ensure_path()
-    import kittymux_timers
-    return kittymux_timers
 
 
 # ── autosave: the last state of things ───────────────────────────────────────
@@ -1477,6 +1476,7 @@ def _install_focus_history() -> None:
     try:
         import kittymux_focushist
         kittymux_focushist.install()
+        kittymux_rest.install()
     except Exception:
         _debug()
 
@@ -1675,7 +1675,7 @@ def _retime(interval: float) -> None:
         from kitty.fast_data_types import remove_timer
         if _RT.scan_timer is not None:
             remove_timer(_RT.scan_timer)
-        _RT.scan_timer = _timers().add(__name__, "scan_all", interval, True)       # a STABLE callable: see kittymux_timers (a freed one crashed kitty)
+        _RT.scan_timer = kittymux_timers.add(__name__, "scan_all", interval, True)       # a STABLE callable: see kittymux_timers (a freed one crashed kitty)
         _RT.interval = interval
     except Exception:
         _RT.scan_timer = None

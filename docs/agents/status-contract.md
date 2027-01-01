@@ -56,6 +56,8 @@ space's roll-up, `agents.json`'s `needs_you`), and is drawn quietly with a bell-
 
 `sources` (who reported it: `agent`, `hook`, `screen`) is not `source` (what it is about). `source` is `agent` or `tool`. A sudo/ssh/git/pacman/paru/login prompt is an inbox event with `source: tool` and `agent` set to that program; it is not an agent row. Old events omit `source`. The field is additive: inbox `version` stays 1.
 
+**The fallback clock covers missing events.** Focus, OSC 7501 and hooks keep their direct path. The scanner also checks every 0.5 s during work, pending inbox writes or tool prompts, every second with other agents, and every 4 s with plain panes. An empty kitty drops the timer. Kitty only reports background text activity before its unread flag is set. Keep the fallback for focused output, clears, silent foreground changes, per-process mute files and time-based decisions. Never watch the whole state directory. Peer heartbeats are not local activity.
+
 **A tool can change without a new title.** The scanner remembers only the recognised tool name on its window from the foreground read. A change refreshes the bar without creating an agent verdict.
 
 **A prompt that is over leaves "needs you".** When an agent stops waiting (it works again, finishes, fails or hits its limit, or exits; not `idle`, which focusing also reads as) the scanner marks that window's unread `permission`/`question` events read (`kittymux_inbox.settle`, the same rule as a tool prompt that is gone); its `done` or `error` stays news. At most once a minute any scanner marks read the unread events of a kitty that no longer runs (`retire_gone`).

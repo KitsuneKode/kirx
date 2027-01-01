@@ -23,7 +23,7 @@ When more than one applies, the order is limited, then waiting, then error, then
 
 ## How it knows
 
-Twice a second, and every two seconds when no agent is running, kirX reads the bottom of each agent pane's screen. It looks for the markers real agents print, such as `esc to interrupt`, `Do you want to proceed?` and `usage limit reached`, and combines them with hook status when you have hooks.
+Focus, hooks and program status reports update the pane directly. kirX groups bursts of title changes, shell command events and background output before reading the screen. A fallback check runs twice a second while an agent works, once a second with settled agents and every four seconds in a quiet shell. A program that starts without a command or title event can take until the next check to appear. It looks for the markers real agents print, such as `esc to interrupt`, `Do you want to proceed?` and `usage limit reached`, and combines them with hook status when you have hooks.
 
 **A state needs positive evidence. Silence is never "waiting".** A quiet title is not read as waiting. An agent you interrupted does not spin forever. A "waiting for your input" idle notice is not a request.
 
