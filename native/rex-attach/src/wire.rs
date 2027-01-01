@@ -1,5 +1,5 @@
 //! Rex uses two independent WebSockets, with the same framing and bounds.
-use crate::{Error, Result, TIMEOUT};
+use crate::{deadline, patience, Error, Result, TIMEOUT};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     fs::File,
@@ -100,7 +100,7 @@ impl Endpoint {
     fn connect(&self) -> Result<(File, String)> {
         let (fd, host): (OwnedFd, _) = match self {
             Self::Unix(path) => {
-                let s = connect_unix(Path::new(path), TIMEOUT)?;
+                let s = connect_unix(Path::new(path), patience())?;
                 (s.into(), "localhost".into())
             }
             Self::Tcp(name, port) => {
@@ -223,7 +223,7 @@ impl Ws {
         let path = if protocol == DATA { "data" } else { "control" };
         let request = format!("GET /api/{path} HTTP/1.1\r\nHost: {authority}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n");
         socket.write_all(request.as_bytes())?;
-        let deadline = Instant::now() + TIMEOUT;
+        let deadline = deadline();
         let mut head = Vec::new();
         let mut chunk = [0; 4096];
         loop {

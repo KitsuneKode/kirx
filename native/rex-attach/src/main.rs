@@ -2,6 +2,7 @@
 mod control;
 mod hold;
 mod input;
+mod keep;
 mod output;
 mod tty;
 mod wire;
@@ -18,6 +19,18 @@ use std::{
 use wire::{Endpoint, Ws, CONTROL, DATA};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+thread_local!(static HURRY: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) });
+/// When an answer is too late. A tab that is only opening has less time in all than one request has later.
+fn deadline() -> Instant {
+    let usual = Instant::now() + TIMEOUT;
+    HURRY.get().map_or(usual, |t| t.min(usual))
+}
+/// The same as a length, never zero: zero means for ever to the kernel.
+fn patience() -> Duration {
+    deadline()
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(1))
+}
 #[derive(Debug, Copy, Clone)]
 enum Error {
     Io(io::ErrorKind),
@@ -51,7 +64,7 @@ struct Welcome {
 }
 fn open_data(mut ws: Ws, hello: &[u8]) -> Result<(Ws, Welcome)> {
     ws.send(2, hello)?;
-    let (op, b) = ws.receive(Instant::now() + TIMEOUT)?;
+    let (op, b) = ws.receive(deadline())?;
     if op != 2 {
         return Err(Error::Protocol("expected a binary Rex data welcome"));
     }
@@ -84,13 +97,31 @@ struct Client {
     control: Option<control::Control>,
     token: Value,
     owned: bool,
-    size: (u16, u16),
+    size: tty::Size,
     data: Option<Ws>,
     welcome: Option<Welcome>,
     stream: output::Stream,
+    /// It stands in for an ordinary tab: it ends without a word when its program does, and takes no key for itself.
+    kept: bool,
 }
 
 impl Client {
+    fn new(endpoint: Endpoint) -> Result<Self> {
+        Ok(Client {
+            endpoint,
+            out: output::Output::new(tty::Tty::open()?),
+            keys: Default::default(),
+            target: Value::Null,
+            control: None,
+            token: Value::Null,
+            owned: true,
+            size: Default::default(),
+            data: None,
+            welcome: None,
+            stream: Default::default(),
+            kept: false,
+        })
+    }
     fn fresh(&mut self, hold: Option<&mut Hold>) -> Result<Option<Value>> {
         let mut args = self.target.clone();
         args["data_ref_id"] = json!("terminal");
@@ -230,7 +261,9 @@ impl Client {
     }
     fn leave(&mut self, hold: &mut Hold) -> Result<()> {
         if hold.leave(&mut self.out)? {
+            let plain = self.keys.plain;
             self.keys = Default::default(); // what was not sent by now is not sent at all
+            self.keys.plain = plain;
         }
         Ok(())
     }
@@ -249,6 +282,12 @@ impl Client {
     }
     fn input(&mut self, bytes: &[u8]) -> Result<()> {
         let (text, take, detach) = self.keys.feed(bytes, self.owned);
+        if let Some(theme) = self.keys.theme.take() {
+            match self.terminal("com.superlogical.terminal.set_theme", theme) {
+                Ok(_) | Err(Error::Declined(..)) => (), // it only answers programs that ask for colours
+                Err(err) => return Err(err),
+            }
+        }
         if take {
             self.keys.unsent = Some(text);
             self.own("take")?;
@@ -286,8 +325,11 @@ impl Client {
         }
     }
     fn follow(&mut self, query: &str) -> Result<()> {
-        self.connect(Some(query), None)?;
+        self.connect(if self.kept { None } else { Some(query) }, None)?;
         let mut exit = self.fresh(None)?;
+        if self.kept {
+            self.out.write(input::COLORS.as_bytes())?;
+        }
         let mut answer = None; // the line must carry something by then
         while exit.is_none() {
             // Drain read-ahead on both connections BEFORE sleeping indefinitely.
@@ -297,6 +339,7 @@ impl Client {
                     break;
                 }
                 Ok(None) => (),
+                Err(Error::Closed(1000 | 4000)) if self.kept => return Ok(()),
                 Err(Error::Closed(1000 | 4000)) => {
                     return self.wait_key("Rex terminal block closed.")
                 }
@@ -365,6 +408,9 @@ impl Client {
                 }
                 Err(e) => return Err(e),
             }
+        }
+        if self.kept {
+            return Ok(());
         }
         let detail = exit
             .and_then(|v| v["exit_code"].as_u64())
@@ -445,24 +491,31 @@ fn args() -> Result<(Endpoint, String)> {
 }
 
 fn attach(endpoint: Endpoint, query: String) -> Result<()> {
-    let mut client = Client {
-        endpoint,
-        out: output::Output::new(tty::Tty::open()?),
-        keys: Default::default(),
-        target: Value::Null,
-        control: None,
-        token: Value::Null,
-        owned: true,
-        size: (0, 0),
-        data: None,
-        welcome: None,
-        stream: Default::default(),
-    };
+    let mut client = Client::new(endpoint)?;
+    let kept = env::var(keep::KEPT).ok().filter(|s| !s.is_empty());
+    client.kept = kept.is_some();
+    client.keys.plain = client.kept;
+    if let Some(session) = kept {
+        client.target = json!({"session_id":session,"block_id":query});
+        keep::viewed_here(&query);
+    }
     let result = client.run(&query);
     client.close();
     result
 }
 fn main() {
+    let mut given = env::args_os().skip(1);
+    let cli = given
+        .next()
+        .and_then(|a| a.into_string().ok())
+        .unwrap_or_default();
+    if given.next().is_some_and(|a| a == "rex") {
+        match given.next().as_deref().and_then(|a| a.to_str()) {
+            Some("keep") => keep::keep(cli, given),
+            Some("shell") => keep::shell(given.next()),
+            _ => (),
+        }
+    }
     let (endpoint,query)=args().unwrap_or_else(|_|{
         eprintln!("usage: kirx rex attach SESSION_OR_BLOCK [-S SERVER]\nUse a Unix socket path or a TCP host:port.");
         std::process::exit(2)

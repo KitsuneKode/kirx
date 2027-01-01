@@ -1,6 +1,7 @@
 use crate::{
-    wire::{Ws, CONTROL},
-    Client, Error, Result, Revision, TIMEOUT,
+    deadline, tty,
+    wire::{Endpoint, Ws, CONTROL},
+    Client, Error, Result, Revision,
 };
 use serde_json::{json, Value};
 use std::time::Instant;
@@ -29,11 +30,11 @@ fn told(reason: &[u8]) -> Error {
     range.unwrap_or(Error::Revision(Revision::Unknown))
 }
 
-const TERM: &str = "com.superlogical.terminal";
-fn rows(v: &Value) -> &[Value] {
+pub const TERM: &str = "com.superlogical.terminal";
+pub fn rows(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
-fn matches(row: &Value, key: &str, query: &str) -> bool {
+pub fn matches(row: &Value, key: &str, query: &str) -> bool {
     row["label"] == query
         || row[key]
             .as_str()
@@ -45,34 +46,27 @@ pub struct Control {
     id: Value,
     next: u64,
 }
-impl Control {
-    fn receive(&mut self, deadline: Instant) -> Result<Value> {
-        let (op, body) = self.ws.receive(deadline)?;
-        if op == 1 {
-            if let Ok(msg @ Value::Object(_)) = serde_json::from_slice(&body) {
-                return Ok(msg);
-            }
-        }
-        Err(Error::Protocol("invalid Rex control message"))
-    }
+pub enum Heard {
+    Event(Value),
+    Answer(Value),
 }
-
-impl Client {
-    pub fn connect(&mut self, query: Option<&str>, ws: Option<Ws>) -> Result<()> {
+impl Control {
+    /// A control connection in a revision both sides speak, and the token that continues it.
+    pub fn open(endpoint: &Endpoint, ws: Option<Ws>, token: &Value) -> Result<(Self, Value)> {
         let mut ctrl = Control {
             ws: match ws {
                 Some(ws) => ws,
-                None => Ws::open(&self.endpoint, CONTROL)?,
+                None => Ws::open(endpoint, CONTROL)?,
             },
             id: Value::Null,
             next: 0,
         };
         let mut hello = json!({"type":"hello","api_revision":API.end(),"api_min_revision":API.start(),"client":{"kind":"cli","name":"kirx"}});
-        if !self.token.is_null() {
-            hello["reconnect_token"] = self.token.clone();
+        if !token.is_null() {
+            hello["reconnect_token"] = token.clone();
         }
         ctrl.ws.send(1, hello.to_string().as_bytes())?;
-        let msg = match ctrl.receive(Instant::now() + TIMEOUT) {
+        let msg = match ctrl.receive(deadline()) {
             Err(Error::Closed(1008)) => return Err(told(&ctrl.ws.reason)),
             msg => msg?,
         };
@@ -89,9 +83,54 @@ impl Client {
             Some(n) => return Err(mismatch(n, n)),
             None => return Err(Error::Revision(Revision::Unknown)),
         }
-        self.token = msg["client"]["reconnect_token"].clone();
         ctrl.id = msg["client"]["id"].clone();
+        Ok((ctrl, msg["client"]["reconnect_token"].clone()))
+    }
+    fn receive(&mut self, deadline: Instant) -> Result<Value> {
+        let (op, body) = self.ws.receive(deadline)?;
+        if op == 1 {
+            if let Ok(msg @ Value::Object(_)) = serde_json::from_slice(&body) {
+                return Ok(msg);
+            }
+        }
+        Err(Error::Protocol("invalid Rex control message"))
+    }
+    pub fn ask(&mut self, method: &str, payload: Value) -> Result<String> {
+        self.next += 1;
+        let id = self.next.to_string();
+        let req = json!({"type":"request","id":id,"method":method,"payload":payload});
+        self.ws.send(1, req.to_string().as_bytes())?;
+        Ok(id)
+    }
+    /// The next event, or the answer to what was asked.
+    pub fn hear(&mut self, id: &str, method: &'static str, deadline: Instant) -> Result<Heard> {
+        loop {
+            let mut msg = self.receive(deadline)?;
+            if msg["type"] == "event" {
+                return Ok(Heard::Event(msg));
+            }
+            if msg["type"] == "response" && msg["id"] == id {
+                if !msg["error"].is_null() && msg["error"] != false {
+                    // Asked about a block that left its session, own_block answers 400 where the others answer 404.
+                    let status = msg["error"]["status"].as_u64();
+                    let gone =
+                        status == Some(404) || status == Some(400) && method == "session.own_block";
+                    return Err(Error::Declined(method, gone));
+                }
+                if !msg["payload"].is_object() {
+                    return Err(Error::Protocol("invalid Rex result"));
+                }
+                return Ok(Heard::Answer(msg["payload"].take()));
+            }
+        }
+    }
+}
+
+impl Client {
+    pub fn connect(&mut self, query: Option<&str>, ws: Option<Ws>) -> Result<()> {
+        let (ctrl, token) = Control::open(&self.endpoint, ws, &self.token)?;
         self.control = Some(ctrl);
+        self.token = token;
         if let Some(query) = query {
             let (sid, bid) = self.resolve(query)?;
             if !sid.is_string() || !bid.is_string() {
@@ -105,7 +144,7 @@ impl Client {
             )?;
         }
         self.own("request")?;
-        self.size = (0, 0);
+        self.size = Default::default();
         self.resize()?;
         self.out.clear();
         self.read_ports()?;
@@ -198,29 +237,12 @@ impl Client {
     }
 
     pub fn call(&mut self, method: &'static str, payload: Value) -> Result<Value> {
-        let ctrl = self.control.as_mut().unwrap();
-        ctrl.next += 1;
-        let id = ctrl.next.to_string();
-        let req = json!({"type":"request","id":id,"method":method,"payload":payload});
-        ctrl.ws.send(1, req.to_string().as_bytes())?;
-        let deadline = Instant::now() + TIMEOUT;
+        let id = self.control.as_mut().unwrap().ask(method, payload)?;
+        let deadline = deadline();
         loop {
-            let mut msg = self.control.as_mut().unwrap().receive(deadline)?;
-            if msg["type"] == "event" {
-                self.event(&msg)?;
-            }
-            if msg["type"] == "response" && msg["id"] == id {
-                if !msg["error"].is_null() && msg["error"] != false {
-                    // Asked about a block that left its session, own_block answers 400 where the others answer 404.
-                    let status = msg["error"]["status"].as_u64();
-                    let gone =
-                        status == Some(404) || status == Some(400) && method == "session.own_block";
-                    return Err(Error::Declined(method, gone));
-                }
-                if !msg["payload"].is_object() {
-                    return Err(Error::Protocol("invalid Rex result"));
-                }
-                return Ok(msg["payload"].take());
+            match self.control.as_mut().unwrap().hear(&id, method, deadline)? {
+                Heard::Event(event) => self.event(&event)?,
+                Heard::Answer(answer) => return Ok(answer),
             }
         }
     }
@@ -231,13 +253,10 @@ impl Client {
         self.call(name, payload)
     }
     pub fn resize(&mut self) -> Result<()> {
-        let (columns, rows) = self.out.tty.size()?;
-        if columns != 0 && rows != 0 && (columns, rows) != self.size {
-            self.terminal(
-                "com.superlogical.terminal.resize",
-                json!({"columns":columns,"rows":rows}),
-            )?;
-            self.size = (columns, rows);
+        let size = tty::size()?;
+        if size.columns != 0 && size.rows != 0 && size != self.size {
+            self.terminal("com.superlogical.terminal.resize", size.json())?;
+            self.size = size;
         }
         Ok(())
     }

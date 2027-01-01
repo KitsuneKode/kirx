@@ -16,7 +16,7 @@ fi
 native=$release/kirx-rex-attach
 if [[ $1 == rex && ${KIRX_REX_ATTACH:-} != python && -x $native && -f $native ]]; then
     case "$2" in
-        attach) action=attach ;;
+        attach|keep) action=attach ;;
         -S|--server) action=$4 ;;
         -S?*|--server=*) action=$3 ;;
         *) action= ;;
@@ -34,6 +34,13 @@ if [[ $1 == rex && ${KIRX_REX_ATTACH:-} != python && -x $native && -f $native ]]
             exec "$native" "$dir/kittymux" "$@"
         fi
     fi
+fi
+if [[ $1 == rex && $2 == keep ]]; then
+    # Without the native client nothing keeps a tab: run what it was for, here.
+    while (( $# )) && [[ $1 != -- ]]; do shift; done
+    shift
+    (( $# )) || set -- kitten run-shell --inject-self-onto-path=never
+    exec "$@"
 fi
 export KIRX_CLI_NAME=kirx
 exec "$(command -v python3)" "$dir/kittymux" "$@"

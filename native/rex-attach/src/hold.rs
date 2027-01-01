@@ -180,7 +180,11 @@ impl Hold {
     }
 
     fn draw(&mut self, out: &mut Output, resized: bool) -> Result<()> {
-        let (cols, rows) = out.tty.size()?;
+        let tty::Size {
+            columns: cols,
+            rows,
+            ..
+        } = tty::size()?;
         let (line, spots) = notice(
             self.why,
             &self.step(),
@@ -206,7 +210,11 @@ impl Hold {
         if !self.shown {
             self.shown = true;
             self.line = None;
-            let (cols, rows) = out.tty.size()?;
+            let tty::Size {
+                columns: cols,
+                rows,
+                ..
+            } = tty::size()?;
             out.finish()?;
             out.write(
                 format!(
@@ -273,7 +281,7 @@ impl Hold {
             self.tail = tail.into();
             let mouse =
                 MOUSE.get_or_init(|| Regex::new(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])").unwrap());
-            let row = out.tty.size()?.1 as usize;
+            let row = tty::size()?.rows as usize;
             for c in mouse.captures_iter(data) {
                 let n = |i: usize| c[i].parse::<usize>().ok();
                 let (Some(0), Some(x), Some(y), "M") = (n(1), n(2), n(3), &c[4]) else {
