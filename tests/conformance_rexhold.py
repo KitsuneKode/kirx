@@ -146,6 +146,15 @@ class Hold(unittest.TestCase):
         os.write(p.fd, b" ")
         self.assertEqual(p.child.wait(2), 0)
 
+    def test_the_server_was_updated_past_us(self):
+        p = self.pane()
+        self.lose(p)
+        self.back(p)
+        os.write(p.fd, b"\r")
+        p.refuse(b"no common API revision: server speaks 77 to 200, client needs 20 to 76; update the client")
+        self.assertIn("Trying now.", plain(p.until(LINE)))
+        self.assertIn(" Rex there is newer. Update kirX. ", plain(p.until(LINE)))
+
     def test_half_a_sequence(self):
         for part, end in ((b"\x1b]0;half", b"\x1b\\"), (b"\x1b[3", b"\x18"), (b"\x1b(", b"B")):
             with self.subTest(part=part), Pane() as p:

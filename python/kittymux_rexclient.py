@@ -593,13 +593,13 @@ def close_idle_shell(ctrl: RA.RexControl, sid: str, bid: str) -> bool:
             or name not in ("bash", "zsh", "fish", "sh", "dash", "ksh")
             or not _idle_local_shell(ctrl, pid, name)):
         return False
-    ctrl.call("block.close", {**target, "undoable": True})
+    ctrl.call("block.close", {**target, **ctrl.undoable(UNDO_TTL_S)})
     return True
 
 
 def close_block(ctrl: RA.RexControl, session_id: str, block_id: str, *, undoable: bool = True) -> dict:
     ctrl.call("session.attach", {"session_id": session_id})
-    return ctrl.call("block.close", {"session_id": session_id, "block_id": block_id, "undoable": bool(undoable)})
+    return ctrl.call("block.close", {"session_id": session_id, "block_id": block_id, **(ctrl.undoable(UNDO_TTL_S) if undoable else {})})
 
 
 def undo_close(ctrl: RA.RexControl) -> dict:

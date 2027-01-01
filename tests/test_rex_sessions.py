@@ -49,6 +49,7 @@ class CloseTests(unittest.TestCase):
     def test_server_requires_positive_idle_evidence(self):
         child = {"name": "zsh", "pid": 10}
         ctrl = Mock()
+        ctrl.undoable.return_value = {"undoable_for_secs": 60}
         for fg, records, local, expected in [
                 ({}, [], True, False), ({"pid": 11}, [], True, False),
                 (child, [{"status": "blocked"}], True, False), (child, None, True, False),

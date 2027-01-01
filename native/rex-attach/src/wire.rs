@@ -202,6 +202,8 @@ pub struct Ws {
     random: File,
     frames: Frames,
     chunk: Box<[u8]>,
+    /// What the server said when it closed.
+    pub reason: Vec<u8>,
 }
 
 impl Ws {
@@ -240,6 +242,7 @@ impl Ws {
                     random,
                     frames,
                     chunk: vec![0; 65536].into_boxed_slice(),
+                    reason: Vec::new(),
                 });
             }
             if head.len() >= 16384 {
@@ -287,6 +290,7 @@ impl Ws {
             match op {
                 8 => {
                     let _ = self.send(8, &body);
+                    self.reason = body.get(2..).unwrap_or_default().to_vec();
                     return Err(Error::Closed(if body.is_empty() {
                         0
                     } else {

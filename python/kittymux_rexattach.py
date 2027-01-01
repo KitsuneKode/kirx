@@ -1,4 +1,4 @@
-"""Attach a local tty to a Rex terminal block using control API revision 30."""
+"""Attach a local tty to a Rex terminal block over its control and data WebSockets."""
 
 import argparse
 import base64
@@ -21,8 +21,10 @@ from urllib.parse import urlsplit
 
 import kittymux_psp as psp
 import kittymux_ports as ports
+import kittymux_rexapi as rexapi
 import kittymux_rexhold as rexhold
 import kittymux_rexlink as rexlink
+from kittymux_rexapi import API_MAX, API_MIN, ProtocolError, RevisionMismatch
 
 CONTROL = "rex.control.v1"
 TERMINAL = "rex.data.terminal.v1"
@@ -59,10 +61,6 @@ def from_a_person(data):
     return bool(_ANSWERS.sub("", data))
 
 
-class ProtocolError(Exception):
-    pass
-
-
 class ResumeRejected(ProtocolError):
     pass
 
@@ -82,9 +80,9 @@ class Gone(Exception):
 
 
 class Disconnected(OSError):
-    def __init__(self, status=None):
+    def __init__(self, status=None, reason=b""):
         super().__init__("Rex connection closed")
-        self.status = status
+        self.status, self.reason = status, reason
 
 
 def validate_upgrade(head, key, protocol):
@@ -244,7 +242,7 @@ class WebSocket:
                     self.send(8, payload)
                 except OSError:
                     pass
-                raise Disconnected(int.from_bytes(payload[:2], "big") if payload else None)
+                raise Disconnected(int.from_bytes(payload[:2], "big") if payload else None, payload[2:])
             if opcode == 9:
                 self.send(10, payload)
             elif opcode == 10:
@@ -426,16 +424,23 @@ class RexControl:
         self.ws = ws or WebSocket.open(endpoint, "/api/control", CONTROL)
         self.request_id = 0
         self.on_event = None
-        hello = {"type": "hello", "api_revision": 30, "api_min_revision": 30,
+        hello = {"type": "hello", "api_revision": API_MAX, "api_min_revision": API_MIN,
                  "client": {"kind": "cli", "name": "kirx"}}
         if reconnect_token:
             hello["reconnect_token"] = reconnect_token
         try:
             self.send(hello)
-            welcome = self.receive(time.monotonic() + HANDSHAKE_TIMEOUT)
-            if (welcome.get("type") != "welcome" or welcome.get("protocol") != CONTROL
-                    or welcome.get("api_revision") != 30):
-                raise ProtocolError("Rex control API revision 30 is required")
+            try:
+                welcome = self.receive(time.monotonic() + HANDSHAKE_TIMEOUT)
+            except Disconnected as err:
+                if err.status == 1008:
+                    raise RevisionMismatch.told(err.reason) from None
+                raise
+            if welcome.get("type") != "welcome" or welcome.get("protocol") != CONTROL:
+                raise ProtocolError("invalid Rex control welcome")
+            self.revision = welcome.get("api_revision", 0)      # Rex leaves it out for revision 0
+            if type(self.revision) is not int or not API_MIN <= self.revision <= API_MAX:
+                raise RevisionMismatch(self.revision, self.revision)
             client = welcome.get("client") or {}
             self.token, self.client_id = client.get("reconnect_token"), client.get("id")
         except BaseException:
@@ -472,6 +477,9 @@ class RexControl:
                 if not isinstance(result, dict):
                     raise ProtocolError(f"invalid Rex result for {method}")
                 return result
+
+    def undoable(self, seconds):
+        return rexapi.undoable(self.revision, seconds)
 
     def drain(self, *, readable=True):
         if readable:

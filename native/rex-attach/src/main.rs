@@ -1,4 +1,4 @@
-//! Rex API 30 client. One thread, and only a pending key or RPC arms a timeout. A second one connects again (hold.rs).
+//! Rex control API client. One thread, and only a pending key or RPC arms a timeout. A second one connects again (hold.rs).
 mod control;
 mod hold;
 mod input;
@@ -25,9 +25,17 @@ enum Error {
     Closed(u16),
     Detach,
     Rejected(u8),
+    Revision(Revision),
     /// The method, and whether the session or block is no longer there.
     Declined(&'static str, bool),
     Gone,
+}
+/// How the server's control API revisions miss ours.
+#[derive(Debug, Copy, Clone, PartialEq)]
+enum Revision {
+    Newer,
+    Older,
+    Unknown,
 }
 type Result<T> = std::result::Result<T, Error>;
 impl From<io::Error> for Error {
@@ -464,6 +472,15 @@ fn main() {
         Err(Error::Protocol(msg)) => msg.to_owned(),
         Err(Error::Gone) => "the session has ended".into(),
         Err(Error::Declined(name, _)) => format!("Rex declined {name}"),
+        Err(Error::Revision(Revision::Newer)) => {
+            "This Rex server is newer than this kirX understands. Update kirX.".into()
+        }
+        Err(Error::Revision(Revision::Older)) => {
+            "This Rex server is too old for this kirX. Update Rex there.".into()
+        }
+        Err(Error::Revision(Revision::Unknown)) => {
+            "kirX and this Rex server speak no common revision. Update both.".into()
+        }
         Err(Error::Rejected(n)) => format!("Rex refused the data handshake (reason {n})"),
         Err(Error::Closed(_)) => "Rex connection closed".into(),
         Err(Error::Io(kind)) => kind.to_string(),

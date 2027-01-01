@@ -33,7 +33,7 @@ def reason(err):
     """(state, one sentence) for a failed try."""
     code = getattr(err, "errno", None)
     if not isinstance(err, OSError):
-        return link.REFUSED, "The server did not accept kirX."
+        return link.REFUSED, getattr(err, "short", "The server did not accept kirX.")
     if code in (errno.ECONNREFUSED, errno.ENOENT):
         return link.REFUSED, "The Rex server is not running."
     return link.LOST, "No network." if code == errno.ENETUNREACH else "Connection lost."

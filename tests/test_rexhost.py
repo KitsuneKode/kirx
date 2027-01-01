@@ -82,6 +82,7 @@ class Panes(unittest.TestCase):
     """The pane's ids belong to the pane's server."""
     def pane(self, *argv, ctx=CONTEXT):
         ctrl = mock.Mock()
+        ctrl.undoable.return_value = {}
         ctrl.call.return_value = {"sessions": [{"session_id": "session:first"}]}
         with mock.patch.object(rex_panes, "_own_kitty_socket", return_value="fake"), mock.patch("sys.stderr", io.StringIO()), \
              mock.patch.object(rex_panes, "_run"), mock.patch.object(rex_panes, "_rex_pane_ctx", side_effect=[ctx]), \

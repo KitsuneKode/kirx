@@ -72,13 +72,14 @@ class Pane(ExitStack):
         termios.tcsetwinsize(self.fd, (24, 80))
         self.attrs = termios.tcgetattr(self.slave)
         self.proc = Path()
+        self.painted = False
         self.env = dict(os.environ, HOME=tmp, KITTYMUX_STATE=tmp, XDG_RUNTIME_DIR=tmp,
                         KITTYMUX_SOCKET_DIRS=tmp, REX_SERVER=self.server, REX_AUTOSTART="0")
 
-    def launch(self, *args):
+    def launch(self, *args, **kwargs):
         cmd = [ROOT / "bin/kirx", "rex", *(args or ["attach", "-S", self.server, "--", "lab"])]
         self.start = time.perf_counter()
-        self.child = subprocess.Popen(cmd, stdin=self.slave, stdout=self.slave, env=self.env)
+        self.child = subprocess.Popen(cmd, stdin=self.slave, stdout=self.slave, env=self.env, **kwargs)
         self.callback(self.child.wait)
         self.callback(self.child.kill)
         self.proc = Path("/proc", str(self.child.pid))
@@ -107,13 +108,27 @@ class Pane(ExitStack):
                                             "payload": result or {}}).encode(), 1) + extra)
         return req["payload"]
 
-    def control(self, reconnect=False, owner="me", ports=()):
+    def hello(self, reconnect=False):
         self.ctrl = self.accept("control", "rex.control.v1")
         hello = message(self.ctrl)
-        assert hello["type"] == "hello" and hello["api_revision"] == hello["api_min_revision"] == 30
+        assert hello["type"] == "hello" and (hello["api_min_revision"], hello["api_revision"]) == (20, 76)
         assert hello.get("reconnect_token") == ("again" if reconnect else None)
-        self.ctrl.sendall(frame(json.dumps({"type": "welcome", "protocol": "rex.control.v1", "api_revision": 30,
+
+    def refuse(self, revision):
+        """Answer with a revision the client does not know, or close with a sentence as Rex does when there is none."""
+        self.hello(reconnect=self.painted)
+        if isinstance(revision, bytes):
+            self.ctrl.sendall(frame(struct.pack(">H", 1008) + revision, 8))
+        else:
+            self.welcome(revision)
+
+    def welcome(self, revision):
+        self.ctrl.sendall(frame(json.dumps({"type": "welcome", "protocol": "rex.control.v1", "api_revision": revision,
                                            "client": {"id": "me", "reconnect_token": "again"}}).encode(), 1))
+
+    def control(self, reconnect=False, owner="me", ports=(), revision=76):
+        self.hello(reconnect)
+        self.welcome(revision)
         if not reconnect:
             self.reply("session.list", {"sessions": [{"session_id": "session:lab"}]})
         block = {"block_id": "block:term", "creator_name": CREATOR}
@@ -139,6 +154,7 @@ class Pane(ExitStack):
         assert message(self.data) == b"\1" + bytes(16)
         self.data.sendall(frame(WELCOME) + frame(stream))
         self.before_paint, after = self.until(PAINT).split(PAINT, 1)
+        self.painted = True
         return after
 
     def open(self, *args, **kwargs):

@@ -1,9 +1,33 @@
 use crate::{
     wire::{Ws, CONTROL},
-    Client, Error, Result, TIMEOUT,
+    Client, Error, Result, Revision, TIMEOUT,
 };
 use serde_json::{json, Value};
 use std::time::Instant;
+
+/// The same range as kittymux_rexattach: every call was run at each of them, with the same answers.
+const API: std::ops::RangeInclusive<u64> = 20..=76;
+
+fn mismatch(lowest: u64, highest: u64) -> Error {
+    Error::Revision(if lowest > *API.end() {
+        Revision::Newer
+    } else if highest < *API.start() {
+        Revision::Older
+    } else {
+        Revision::Unknown
+    })
+}
+/// Rex closes with a sentence: "no common API revision: server speaks 0 to 76, client needs ...".
+fn told(reason: &[u8]) -> Error {
+    let reason = String::from_utf8_lossy(reason);
+    let range = reason.split_once("server speaks ").and_then(|(_, rest)| {
+        let mut words = rest.split([' ', ',']);
+        let lowest = words.next()?.parse().ok()?;
+        let highest = words.nth(1)?.parse().ok()?;
+        Some(mismatch(lowest, highest))
+    });
+    range.unwrap_or(Error::Revision(Revision::Unknown))
+}
 
 const TERM: &str = "com.superlogical.terminal";
 fn rows(v: &Value) -> &[Value] {
@@ -43,14 +67,27 @@ impl Client {
             id: Value::Null,
             next: 0,
         };
-        let mut hello = json!({"type":"hello","api_revision":30,"api_min_revision":30,"client":{"kind":"cli","name":"kirx"}});
+        let mut hello = json!({"type":"hello","api_revision":API.end(),"api_min_revision":API.start(),"client":{"kind":"cli","name":"kirx"}});
         if !self.token.is_null() {
             hello["reconnect_token"] = self.token.clone();
         }
         ctrl.ws.send(1, hello.to_string().as_bytes())?;
-        let msg = ctrl.receive(Instant::now() + TIMEOUT)?;
-        if msg["type"] != "welcome" || msg["protocol"] != CONTROL || msg["api_revision"] != 30 {
-            return Err(Error::Protocol("Rex control API revision 30 is required"));
+        let msg = match ctrl.receive(Instant::now() + TIMEOUT) {
+            Err(Error::Closed(1008)) => return Err(told(&ctrl.ws.reason)),
+            msg => msg?,
+        };
+        if msg["type"] != "welcome" || msg["protocol"] != CONTROL {
+            return Err(Error::Protocol("invalid Rex control welcome"));
+        }
+        // Rex leaves the revision out when it is 0.
+        let revision = match msg.get("api_revision") {
+            None => Some(0),
+            Some(n) => n.as_u64(),
+        };
+        match revision {
+            Some(n) if API.contains(&n) => (),
+            Some(n) => return Err(mismatch(n, n)),
+            None => return Err(Error::Revision(Revision::Unknown)),
         }
         self.token = msg["client"]["reconnect_token"].clone();
         ctrl.id = msg["client"]["id"].clone();
