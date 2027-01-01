@@ -187,6 +187,12 @@ session() {   # the one window a group of scenes needs
     [ "$1" = two ] || { P hsplit "gemini done 'Roll out the new region' 'Applied'"; printf 'focus_matching_window title:pricing\nlaunch --location=hsplit sh\n'; } ;;
   esac
 }
+if [ -n "${KMX_PROJECT_ACTIONS:-}" ]; then
+  mkdir "$T/bin"
+  printf '%s\n' '#!/bin/sh' 'echo "Usage: codex fork [SESSION_ID]"' >"$T/bin/codex"
+  chmod 700 "$T/bin/codex"
+  export PATH="$T/bin:$PATH"
+fi
 cat > "$T/set.py" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1] + "/python")
@@ -342,6 +348,22 @@ for i, (agent, title, days) in enumerate((("claude", "Name the sessions after th
     records[f"{agent}:example{i}"] = dict(cwd=path, agent=agent, argv=[agent], tab=title, last=int(now)-days*86400)
 assert journal.flush(state, records, now, wait=1)
 PY
+  if [ -n "${KMX_PROJECT_ACTIONS:-}" ]; then
+    PYTHONPATH="$TREE/python" python3 - "$STATE" "$W/web" <<'PY' || fail "named setup fixture"
+import sys
+import kittymux_projects as projects
+import kittymux_setups as setups
+setups.save(sys.argv[1], "morning", projects.load(sys.argv[1])[sys.argv[2]]["start"])
+PY
+    K launch --type=tab --cwd="$W/web" bash -c 'exec -a codex sleep 600 8>"$HOME/rollout-2026-01-01-0a1b2c3d-0000-4000-8000-000000000001.jsonl"' >/dev/null
+    for size in wide narrow; do
+      if [ "$size" = narrow ]; then resized 480 "$SH"; fi
+      for word in setup fork worktree; do page "$word-$size" palette "$word"; done
+    done
+    K close-tab --match state:active
+    resized "$SW" "$SH"
+    return
+  fi
   page projects projects
   page project projects web Return
   page project-empty projects infra Return

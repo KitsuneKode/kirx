@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 ## [Unreleased]
 
 - **Five new shortcuts.** Open the palette with `ctrl+shift+p`, Find with `ctrl+shift+f` and Settings with `ctrl+,`. Press again to close. Start a session here with `ctrl+shift+n` or split the focused pane along its longer side with `ctrl+shift+d`. Existing kirX keys still work. Install and upgrade skip any of these five keys already mapped in your kitty config.
+- Save a Projects layout by name, open it from the palette or `kirx setup`, and optionally add a first prompt to an agent pane. Edits require review before launch.
+- Fork an identified Claude Code or Codex conversation into a split or a new worktree. Choose ignored files to copy into new worktrees and preview cleanup with `kirx worktree remove`.
+
 - Pane cards now leave the full sidebar height available for tabs. The rail keeps a whole first word when a title needs shortening. The focused pane has a stronger outline. Inactive panes keep faint text at its original contrast and dim stronger text to no less than 3:1. Turn on `card-focus-color` to use kitty’s active border colour for focus.
 
 - **Sharper sidebar and app tiles.** Pane cards keep the full colour and opacity of text and icon edges, including on translucent backgrounds. Dark marks such as Codex leave more room between strokes. Rebuild the optional encoder with `./install.sh --cards` to get the lossless picture.

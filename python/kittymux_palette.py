@@ -576,6 +576,14 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         if num(wid) and wid > 0:
             return {"op": op, "window": wid, "port": n}
         return None
+    if op == "setup" and set(obj) == {"op", "name"}:
+        import kittymux_setups
+        return dict(obj) if kittymux_setups.valid_name(obj["name"]) else None
+    if op == "save-setup" and set(obj) == {"op"}:
+        return dict(obj)
+    if (op == "fork" and set(obj) == {"op", "tree", "stamp"} and type(obj["tree"]) is bool
+            and isinstance(obj["stamp"], str) and re.fullmatch("[a-f0-9]{64}", obj["stamp"])):
+        return dict(obj)
     if op == "project":
         import kittymux_projectcard
         return kittymux_projectcard.validate(obj)

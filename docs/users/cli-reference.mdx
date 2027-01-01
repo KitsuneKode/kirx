@@ -27,6 +27,29 @@ kirx palette
 
 Use `kirx palette --help` for usage. Exit status is 2 for an unknown argument, and 1 when it is not started inside a kitty with a socket or when no pane is focused. `kirx act JSON` is what the palette runs after you choose. It is not meant to be typed: it refuses anything that is not one of the palette's own actions.
 
+## `kirx setup`
+
+Save this tab as a [named setup](/docs/users/sessions-and-restore#named-setups) or open one in a fresh tab in this kitty.
+
+```sh
+kirx setup --save morning
+kirx setup morning
+```
+
+## `kirx worktree`
+
+From a Git project, check the [copy list](/docs/users/launch-and-find-agents#prepare-a-worktree), replace it with the paths you choose or clear it with `--none`. Start a new branch from the main checkout’s HEAD or give a base as the last argument.
+
+```sh
+kirx worktree files
+kirx worktree files .env.local
+kirx worktree new fix-login codex
+kirx worktree remove fix-login
+kirx worktree remove fix-login --yes
+```
+
+The first removal command previews the branch, folder and agent tab. With `--yes`, removal also deletes ignored files inside that worktree. Keep anything you need elsewhere first. Dirty or unmerged work stays in place.
+
 ## `kirx projects`
 
 Inside kitty, open [Projects](/docs/users/sessions-and-restore#projects) to see open and saved folders. Choose a tab to go there, a conversation to resume it or **Start** to open a saved layout. **Open a folder** starts a shell in a new tab.

@@ -76,16 +76,21 @@ def _exclude_worktrees(repo: str) -> None:
         pass
 
 
-def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str = "HEAD") -> tuple[list[dict], str | None]:
+def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str = "HEAD", single: bool = False) -> tuple[list[dict], str | None]:
     """Make the worktrees. All or nothing: returns (made, None) or ([], why) after removing whatever it had made. Refuses an existing path or branch (never reuses someone's work)."""
-    items = plan(repo, name, agents)
+    if os.path.realpath(os.path.join(repo, ".worktrees")) != os.path.join(repo, ".worktrees"):
+        return [], "unsafe worktree directory"
+    if single:
+        items = [dict(agent=agents[0], branch=name, path=os.path.join(repo, ".worktrees", name.replace("/", "-")))]
+    else:
+        items = plan(repo, name, agents)
     # Remember the named base even if the main checkout switches branches before cleanup.
     rc, target, err = _git(["rev-parse", "--symbolic-full-name", "--verify", "--end-of-options", base_ref.strip()], repo)
     if rc:
         return [], err or "cannot verify fanout base"
     for it in items:
         it["base_ref"] = target if target.startswith("refs/") else base
-        if os.path.exists(it["path"]):
+        if os.path.lexists(it["path"]):
             return [], f"{it['path']} already exists (pick another --name)"
         rc, _, err = _git(["rev-parse", "--verify", "-q", f"refs/heads/{it['branch']}"], repo)
         if rc not in (0, 1):
@@ -106,11 +111,14 @@ def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str 
     return made, None
 
 
-def _remove_one(repo: str, item: dict, force: bool, name: str | None) -> str | None:
+def _remove_one(repo: str, item: dict, force: bool, name: str | None, *, single=False) -> str | None:
     branch, path, agent = item["branch"], item["path"], item["agent"]
-    expected = os.path.join(repo, ".worktrees", branch)
-    if (not branch.endswith("-" + agent) or (name and branch != f"{name}-{agent}")
-            or "/" in branch or path != expected or os.path.realpath(path) != expected
+    expected = os.path.join(repo, ".worktrees", branch.replace("/", "-"))
+    if single:
+        matches = branch == name
+    else:
+        matches = "/" not in branch and branch.endswith("-" + agent) and (not name or branch == f"{name}-{agent}")
+    if (not matches or path != expected or os.path.realpath(path) != expected
             or not valid_branch(branch, repo)):
         return "worktree path or branch does not match the fanout"
     ref = f"refs/heads/{branch}"
@@ -137,6 +145,11 @@ def _remove_one(repo: str, item: dict, force: bool, name: str | None) -> str | N
         # Older records have no named base. Check Git's deletion target as well,
         # so a checkout switch cannot strand a branch without its worktree.
         targets = [upstream] if upstream else [item.get("base_ref", "HEAD"), "HEAD"]
+        if single:
+            rc, dirty, _ = _git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], path)
+            if rc or dirty:
+                return "uncommitted changes"
+            targets.append(item["base_ref"])
         for target in dict.fromkeys(targets):
             if not target or target.startswith("-") or target == ref:
                 return "cannot verify merge target"
