@@ -100,8 +100,14 @@ class Rig:
         k = self.start()
         took = time.monotonic() - t
         kept = [t for t in was if any(p for _n, p in t)]
-        got = self.settled(4)
-        assert [t for t in got if any(p for _n, p in t)] == kept, f"after a crash {got}, before {kept}"
+        got = self.settled(5)                                    # four as they were, and a shell where the program outside Rex was
+        new = [t for t in got if t not in kept]
+        assert len(got) == len(was) and [[n for n, _p in t] for t in new] == [["home"]], f"after a crash {got}, before {was}"
+        for i, w in k.panes().items():
+            if self.pid(w) == new[0][0][1]:
+                assert "5000" not in str(w["foreground_processes"]), "a program ran again that nobody started"
+                k.rc("close-tab", "--match", f"window_id:{i}")
+        self.settled(4)
         by = {self.pid(w): i for i, w in k.panes().items()}
         busy = next(i for p, i in by.items() if b"7777" in b"".join(open(c, "rb").read() for c in glob.glob(f"/proc/{p}/cmdline")) or "marker-42" in k.text(i))
         until(lambda: f"title {k.panes()[busy]['title']}", lambda: "sleep 7777" in k.panes()[busy]["title"])
@@ -125,9 +131,6 @@ class Rig:
         assert [t for t in got if any(p for _n, p in t)] == kept, f"after closing {got}, before {kept}"
         self.ok("window closed: everything runs on, kirx left lists it, and the next kitty shows it")
 
-        for i, w in k.panes().items():                           # the program that was never in Rex
-            if not self.pid(w):
-                k.rc("close-tab", "--match", f"window_id:{i}")
         lab.stop_server()
         lab.start_server()
         until(lambda: f"after a restart {self.shape()}", lambda: all(p not in pids and alive(p) for t in self.shape() for _n, p in t), 15)
@@ -172,6 +175,17 @@ class Rig:
         self.ok("no other kitty was touched")
 
 
+def tell(lab, k):
+    """What a person would look at next."""
+    print(k.log.read_text()[-1500:])
+    for f in [*(lab.home / "run/kirx").rglob("*"), *(lab.home / "run/kirx").glob(".kitty-session")]:
+        if f.is_file():
+            print("──", f.relative_to(lab.home), "\n" + f.read_text(errors="replace")[:1500])
+    if k.proc.poll() is None:
+        for i, w in k.panes().items():
+            print("── pane", i, w["pid"], w["user_vars"], [p["cmdline"][:9] for p in w["foreground_processes"]], "\n" + k.text(i)[:400])
+
+
 def main():
     if gone := missing():
         print("SKIP: needs " + gone)
@@ -184,7 +198,7 @@ def main():
     except AssertionError as err:
         print("FAIL:", err)
         for k in rig.lab.kitties[-1:]:
-            print(k.log.read_text()[-1500:])
+            tell(rig.lab, k)
         return 1
     finally:
         rig.lab.close()

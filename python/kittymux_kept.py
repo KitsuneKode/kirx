@@ -531,7 +531,8 @@ def _as_launch_command(original):
         view = of(window)
         if line and view is not None:
             line = [t for t in line if not t.startswith((f"--var={VAR}=", f"--env={WAS}="))]
-            line.insert(1, f"--env={WAS}={was(view)}")
+            # kitty reads its own note about the pane only as the first word
+            line.insert(1 + (len(line) > 1 and not line[1].startswith("-")), f"--env={WAS}={was(view)}")
             spec = window.creation_spec
             if not (spec and spec.cmd):                          # opened again as it was: the line must say what it is
                 line += agent(view)

@@ -8,11 +8,13 @@ the window. Nothing is opened twice: a terminal that a window shows is not in th
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 import shlex
 
 import kittymux_kept as K
+import kittymux_resume
 
 NAME = ".kitty-session"              # kitty names a session after its file: this one has no name, so the tabs belong to none
 OWN = ("-d", "--directory", "--working-directory", "--session", "--hold", "--class", "--app-id", "--name", "--title", "-T", "--detach", "--version", "--help")
@@ -72,6 +74,26 @@ def without(text: str, gone) -> str:
     return "\n".join(out) + "\n"
 
 
+def inert(text: str) -> str:
+    """The layout without what would run again by itself. Nobody asked for that: a build or a `git push` that was going on must not start
+    once more because kitty did. A shell opens in the same folder. An agent asks first (resume-prompt), and a kept terminal goes on."""
+    out = []
+    for line in text.splitlines():
+        if line.startswith("launch"):
+            words = shlex.split(line)
+            for i, word in enumerate(words):
+                if word.startswith(kittymux_resume.UNSERIALIZE):
+                    note = json.loads(word.removeprefix(kittymux_resume.UNSERIALIZE))
+                    note.pop("cmd_at_shell_startup", None)
+                    words[i] = kittymux_resume.UNSERIALIZE + json.dumps(note)
+            start = kittymux_resume._command_start(words)
+            if "resume-prompt" not in words[start:start + 4] and not _LINE.search(line):
+                del words[start:]
+            line = shlex.join(words)
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
 def session(sdir: str, env=None) -> str:
     """The session to open now, or "": nothing was left."""
     files = glob.glob(os.path.join(sdir, "sessions", "autosave-*.kitty-session"))
@@ -79,7 +101,7 @@ def session(sdir: str, env=None) -> str:
     if not os.path.isdir(K.folder(env)):                      # the first kitty since the computer or the login started
         path = newest(files)
         text = _read(path)
-        return text if f"{K.WAS}=" in text else ""
+        return inert(text) if f"{K.WAS}=" in text else ""
     left = [v for v in K.views(env) if not v["shown"] and not os.path.exists(f"/proc/{v['kitty']}")]
     if not left:
         return ""
@@ -90,7 +112,7 @@ def session(sdir: str, env=None) -> str:
     for v in left:
         if v["id"] not in text and v["alive"]:                # opened after the last save
             text += "new_tab\nlaunch " + shlex.join(["--cwd=" + K.cwd(v), f"--env={K.WAS}={K.was(v)}", *K.agent(v)]) + "\n"
-    return text if "launch" in text else ""
+    return inert(text) if "launch" in text else ""
 
 
 def _read(path: str) -> str:

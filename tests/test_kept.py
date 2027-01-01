@@ -1,4 +1,5 @@
 """Tabs kept in Rex, without kitty and without Rex: what is kept, what runs without a window, and what may be ended."""
+import json
 import os
 from pathlib import Path
 import signal
@@ -255,10 +256,11 @@ class Closing(Folder):
                 self.assertEqual(Q.words(Q.describe([self.window], whole=whole), "kitty")[1].split("\n")[-1], said)
 
     def test_the_layout_names_the_terminal_and_what_runs_there(self):
-        line = ["launch", f"--var={K.VAR}=x", "--cwd=/x"]
+        note = 'kitty-unserialize-data={"id": 3}'
+        line = ["launch", note, f"--var={K.VAR}=x", "--cwd=/x"]
         self.window.creation_spec = None
         got = K._as_launch_command(lambda w: list(line))(self.window)
-        self.assertEqual(got, ["launch", f"--env={K.WAS}={ONE}:{self.pid}:{P.read(self.pid).start}", "--cwd=/x", "sleep", "60"])
+        self.assertEqual(got, ["launch", note, f"--env={K.WAS}={ONE}:{self.pid}:{P.read(self.pid).start}", "--cwd=/x", "sleep", "60"])
         self.window.child._kirx_kept = None
         self.assertEqual(K._as_launch_command(lambda w: list(line))(self.window), line)
 
@@ -330,7 +332,7 @@ class Reopen(Folder):
         self.assertNotIn(TWO, text)
         self.assertNotIn(THREE, text)
         self.assertNotIn("new_tab two", text)                # a tab without a pane would open a shell nobody asked for
-        self.assertIn("launch nvim", text)
+        self.assertIn("new_tab plain\nlaunch\nfocus", text)  # its folder and its place, not its program
 
     def test_what_was_opened_after_the_save_gets_a_tab(self):
         self.view(ONE, self.start("sleep", "60").pid, kitty=self.kitty)
@@ -352,9 +354,16 @@ class Reopen(Folder):
     def test_after_a_reboot_the_last_layout_comes_back_if_it_was_kept(self):
         import shutil
         shutil.rmtree(self.dir / "kirx")
-        self.assertEqual(R.session(str(self.dir)), LAYOUT)
+        self.assertEqual(R.session(str(self.dir)), LAYOUT.replace("launch nvim", "launch"))
         self.saved.write_text("new_tab\nlaunch nvim\n")
         self.assertEqual(R.session(str(self.dir)), "")
+
+    def test_nothing_runs_again_by_itself(self):
+        note = lambda **more: "'kitty-unserialize-data=" + json.dumps({"id": 4, **more}) + "'"
+        ask = "/x/bin/kittymux sessions resume-prompt --info '{\"a\": 1}'"
+        busy = f"launch {note(cmd_at_shell_startup=['git', 'push'])} --env={K.WAS}={ONE}:1:1 --cwd=/a"
+        self.assertEqual(R.inert(f"{busy}\nlaunch --cwd=/a make deploy\nlaunch --cwd=/a {ask}\n"),
+                         f"launch {note()} --env={K.WAS}={ONE}:1:1 --cwd=/a\nlaunch --cwd=/a\nlaunch --cwd=/a {ask}\n")
 
     def test_who_starts_kitty_for_something_gets_that(self):
         for argv, plain in ((["kitty"], True), (["kitty", "-o", "a=b", "--start-as=maximized"], True), (["kitty", "nvim"], False), (["kitty", "-d", "/x"], False),

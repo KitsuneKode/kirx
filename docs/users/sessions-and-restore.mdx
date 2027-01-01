@@ -12,7 +12,7 @@ Install [Rex](https://www.superlogical.com/rex/docs/linux/installation) and star
 | You | What happens |
 | --- | --- |
 | Close a pane or a tab | Its program ends, after the usual question when it is busy. |
-| Close the window, quit, crash or update kitty | Shells and agents keep running. Other programs kitty started itself, such as a tab opened with `nvim`, end with it. |
+| Close the window, quit, crash or update kitty | Shells and agents keep running. Other programs kitty started itself, such as a tab opened with `nvim`, end with it, and the next kitty opens a shell in their place. |
 | Start kitty again | The same tabs and splits, with the same programs in them. Nothing is opened when you start kitty for something of its own, such as a command or a folder, or when your config has a `startup_session`. |
 | Restart or update Rex | What ran in it ends. Each open pane says so in one line and has a new shell in the same folder. |
 | Log out or reboot | Everything ends. The next kitty opens the same tabs, folders and splits with new shells, and asks each agent to resume its conversation. |
