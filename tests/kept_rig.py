@@ -10,7 +10,12 @@ import time
 
 from kept_lab import ROOT, Lab, missing, until
 
-ENDED = "What ran here has ended."
+ENDED = "WhatranherehasEnded.".lower()
+
+
+def flat(text: str) -> str:
+    """Without the line breaks a narrow pane puts into a word."""
+    return "".join(text.split()).lower()
 
 
 def others(own: str) -> list:
@@ -133,13 +138,13 @@ class Rig:
         lab.start_server()
         until(lambda: f"after a restart {self.shape()}", lambda: all(p not in pids and alive(p) for t in self.shape() for _n, p in t), 15)
         for i in k.panes():
-            until(lambda: f"pane {i} does not say so: {k.text(i)!r}", lambda: ENDED in k.text(i).replace("\n", " "))
+            until(lambda: f"pane {i} does not say so: {k.text(i)!r}", lambda: ENDED in flat(k.text(i)))
         assert sorted(n for t in self.shape() for n, _p in t) == sorted(n for t in kept for n, _p in t), self.shape()
         until(lambda: f"Rex kept empty shells: {lab.blocks()}", lambda: len(lab.blocks()) == 5)
         self.ok("Rex restarted: each pane says what ended and has a new shell in its folder, and nothing is left behind")
 
         lab.stop_server(signal.SIGKILL)
-        until(lambda: f"no shells after Rex went: {[k.text(i) for i in k.panes()]}", lambda: all(k.text(i).count(ENDED) >= 1 and w["at_prompt"] and "rex-attach" not in str(w["foreground_processes"]) for i, w in k.panes().items()), 15)
+        until(lambda: f"no shells after Rex went: {[k.text(i) for i in k.panes()]}", lambda: all(ENDED in flat(k.text(i)) and w["at_prompt"] and "rex-attach" not in str(w["foreground_processes"]) for i, w in k.panes().items()), 15)
         assert sorted(w["cwd"].rsplit("/", 1)[-1] for w in k.panes().values()) == sorted(n for t in kept for n, _p in t), self.shape()
         t = time.monotonic()
         n = int(k.rc("launch", "--type=tab"))
@@ -167,7 +172,7 @@ class Rig:
         k = self.start()
         until(lambda: f"after a reboot {self.shape()}, before {shape}", lambda: [[n for n, _p in t] for t in self.shape()] == shape, 12)
         for i in k.panes():
-            until(lambda: f"pane {i} does not say so: {k.text(i)!r}", lambda: ENDED in k.text(i).replace("\n", " "))
+            until(lambda: f"pane {i} does not say so: {k.text(i)!r}", lambda: ENDED in flat(k.text(i)))
         self.ok("after a reboot: the same tabs, splits and folders, new shells, and each says so")
         assert others(str(lab.home)) == self.before, "another kitty on this computer changed"
         self.ok("no other kitty was touched")
