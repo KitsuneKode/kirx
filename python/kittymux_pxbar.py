@@ -186,7 +186,7 @@ def commands(window, read):
 
 
 def _panes(tab):
-    return [w for w in tab if getattr(w, "overlay_parent", None) is None]
+    return [w for w in tab if getattr(w, "overlay_parent", None) is None and not getattr(w, "_kirx_min", None)]
 
 
 def rail_lead(tab, read):
@@ -263,7 +263,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     pic = None
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
         pic = bp.render(groups, pal, width=right / scale, height=fb_h / scale,
-                        scale=scale, **({"encode": encode} if encode else {}),
+                        scale=scale, **({"encode": encode, "drop": getattr(tm, "_kirx_drop", None)} if encode else {}),
                         resources=_resources(), start=view["start"], alpha=alpha, activity=activity)
         i = next((k for k, r in enumerate(rows) if r and r.tab_id == active), None)
         if view["user"] or i is None or pic.start <= i < pic.start + max(1, pic.shown):
@@ -487,7 +487,7 @@ def close_tab(boss, tab_id: int, again: str = "click ×") -> None:
         if not kittymux_switches.enabled("closeguard"):
             boss.close_tab(tab)
             return
-        wins = list(tab)
+        wins = [w for w in tab if not getattr(w, "_kirx_min", None)]
         states = guard.window_states(wins, closing=True)
         busy = guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in wins])
         if guard.decide("tab", tab.id, busy) == "close":

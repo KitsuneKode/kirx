@@ -55,22 +55,44 @@ def handle_result(args, answer, target_window_id, boss):
         if validate_action({"op": "rex-session", "host": host, "id": sid}) is None:
             return
         extra = ("--rex-detail", host, sid)
-    origin = boss.window_id_map.get(target_window_id) or boss.active_window
+    origin = boss.window_id_map.get(target_window_id) if target_window_id else boss.active_window
     tab = origin.tabref() if origin is not None else None
     if tab is None:
         return
     if getattr(origin, "_kirx_find", False) and origin.overlay_parent is not None:
         M.replace_reader(boss, origin, origin.overlay_parent, os.path.join(here, "modal-kit.py"), tuple(args[1:]))
         return
+    requested_from = origin
     if origin.overlay_parent is not None and M.modal_kind_of(origin) in M.KINDS:
         # The card of a text window covers the largest pane, not always yours.
         # It was told whose card it is, and its replacement keeps that pane.
-        origin = boss.window_id_map.get(M.origin_of(origin)) or origin
+        if oid := M.origin_of(origin):
+            origin = boss.window_id_map.get(oid)
+            if origin is None or origin.tabref() is not tab:
+                return
+    # Close follows ctrl+shift+w: pin the covered window, even if it is
+    # itself an overlay. Other pane actions use the group's base.
+    close_id = origin.id
+    if kind == "tab":
+        target = boss.tab_for_id(int(args[-1]))
+        if not target or not target.active_window:
+            return
+        close_id = target.active_window.id
+        pane_id = M.origin_pane_id(list(target), close_id)
+        extra += ("--pane-target", str(pane_id or 0))
     # Keep the same reader, origin and search anchor across page chords.
     # A pointer menu owns a different placement and cannot host a page.
     plan = None
     for window in tab:
         if getattr(window, "_kirx_above", False):
+            # Page messages cannot change the reader's --origin or --close-target.
+            # A chord from a different pane must start a fresh reader there.
+            if requested_from is not window and window.overlay_parent is not origin:
+                pane_id = M.origin_pane_id(list(tab), origin.id)
+                if not pane_id:
+                    return
+                plan = {"action": "open", "host": pane_id, "origin": pane_id, "close": [window.id]}
+                break
             # A page just asked for counts as open before the reader says so.
             current = getattr(window, "_kirx_page", None) or M.modal_kind_of(window)
             page = M.ALIAS.get(kind, kind)
@@ -81,8 +103,6 @@ def handle_result(args, answer, target_window_id, boss):
                 return
             if current != "tab" and current != page and extra == ("--page", kind):
                 window._kirx_page = page
-                if tab.active_window is not window:            # you moved to another pane with the card still open
-                    tab.set_active_window(window)
                 window.write_to_child("\x1bP@kitty-cmd" + json.dumps({"page": kind}) + "\x1b\\")
                 return
             origin = window.overlay_parent or origin
@@ -106,7 +126,7 @@ def handle_result(args, answer, target_window_id, boss):
     if plan.get("action") != "open":
         return
     host = boss.window_id_map.get(plan["host"]) or origin
-    kit, words = os.path.join(here, "palette-kit.py"), ("--origin", str(plan["origin"]), "--colors", _colors(), *extra)
+    kit, words = os.path.join(here, "palette-kit.py"), ("--origin", str(plan["origin"]), "--close-target", str(close_id), "--colors", _colors(), *extra)
     import kittymux_above
     pane = boss.window_id_map.get(plan["origin"])
     if pane and kittymux_above.launch(boss, pane, kit, words, pointer):

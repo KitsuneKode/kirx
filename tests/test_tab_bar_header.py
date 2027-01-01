@@ -202,5 +202,17 @@ class RailLeadTests(unittest.TestCase):
             self.assertIs(tb._rail_lead(1), panes[1])
 
 
+class HiddenAttention(unittest.TestCase):
+    def test_tab_keeps_attention_when_a_minimised_agent_has_no_row(self):
+        import time
+        tb, boss = load_tab_bar()
+        active = types.SimpleNamespace(id=3, overlay_parent=None)
+        hidden = types.SimpleNamespace(id=4, _kirx_min="split")
+        boss.tab_for_id = lambda tid: types.SimpleNamespace(active_window=active, windows=[active, hidden])
+        panes = {"4": {"state": "waiting", "wid": "4", "ts_scan": time.monotonic()}}
+        with patch.object(tb, "_panes_state", return_value=panes), patch.object(tb, "_active_window_info", return_value=("", [], "")):
+            self.assertEqual(tb._tab_verdict(1)[0], "waiting")
+
+
 if __name__ == "__main__":
     unittest.main()

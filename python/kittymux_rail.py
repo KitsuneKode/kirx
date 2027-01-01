@@ -53,6 +53,11 @@ def item(pt, row, width, y, pal, alpha):
 
     cx = width / 2
     w = min(SURFACE, width - 2 * margin(width * pt.s, pt.s) / pt.s)
+    if row.restore:
+        pt.text(cx-6, y+18, "↗", 15, pal.muted)
+        bar.state_mark(pt, cx+10, y+13, row, pal)
+        bar._faded(pt, cx-w/2+4, y+37, row.title, LABEL, pal.muted, w-8)
+        return
     if row.active:
         bar._surface(pt, cx - w / 2, y, w, ROW, pal.bar, alpha)
     x, top = cx - TILE / 2, y + PAD

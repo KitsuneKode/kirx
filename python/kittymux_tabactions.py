@@ -10,7 +10,29 @@ from __future__ import annotations
 
 import os
 
-ACTIONS = ("rename", "split", "mute", "close")
+PANE = ("float", "minimise", "zoom", "close-pane")
+ACTIONS = ("rename", "split", "mute", "close", *PANE)
+
+
+def defer(boss, window, action):
+    """Wait until kitty has detached the closing menu from the origin group."""
+    import kittymux_timers
+    if action in PANE:
+        timer = kittymux_timers.add(__name__, "perform", .001, False)
+        if timer is not None:
+            vars(boss).setdefault("_kirx_actions", {})[timer] = (window.tab_id, window.id, action)
+
+
+def perform(timer):
+    from kitty.fast_data_types import get_boss
+    import kittymux_cards
+    boss = get_boss()
+    pending = getattr(boss, "_kirx_actions", {}).pop(timer, None)
+    if pending:
+        tid, wid, action = pending
+        w = boss.window_id_map.get(wid)
+        if w and w.tab_id == tid:
+            kittymux_cards.activate(w.tabref(), w, "close" if action == "close-pane" else action)
 
 
 def split_pane(boss, window, *, auto: bool) -> None:
@@ -66,6 +88,10 @@ def run(boss, action: str, tab_id: int, state_dir: str | None = None, kitty_pid:
     tab = boss.tab_for_id(tab_id) if action in ACTIONS else None
     if tab is None:
         return False
+    if action in PANE:
+        selected = boss.window_id_map.get(target_window_id)
+        if selected is None or selected not in tab:
+            return False
     if action == "close":
         import kittymux_pxbar
         kittymux_pxbar.close_tab(boss, tab_id, again="right-click it and choose Close")
@@ -88,10 +114,12 @@ def run(boss, action: str, tab_id: int, state_dir: str | None = None, kitty_pid:
         tm.set_active_tab(tab)
     else:
         boss.set_active_tab(tab)          # the user asked for this tab: it is where the prompt or the new pane appears
-    window = _pane(boss, tab, target_window_id)
+    window = selected if action in PANE else _pane(boss, tab, target_window_id)
     if window is None:
         return False
-    if action == "rename":
+    if action in PANE:
+        defer(boss, window, action)
+    elif action == "rename":
         boss.combine("set_tab_title", window_for_dispatch=window)
     elif action == "split":
         boss.combine("launch --location=vsplit --cwd=current", window_for_dispatch=window)

@@ -51,7 +51,7 @@ where() { RC ls 2>/dev/null | python3 -c 'import sys,json
 for o in json.load(sys.stdin):
     for t in o["tabs"]:
         for w in t["windows"]:
-            if w["title"] == sys.argv[1]: print(o.get("wm_class"), t["id"], w["id"], w.get("user_vars", {}).get("kittymux_float_min", "-")); raise SystemExit' "$1"; }
+            if w["title"] == sys.argv[1]: print(o.get("wm_class"), t["id"], w["id"], w.get("kirx_minimised") or w.get("user_vars", {}).get("kittymux_float_min", "-")); raise SystemExit' "$1"; }
 until_where() { local i; for i in $(seq 40); do case "$(where "$1")" in $2) return 0;; esac; sleep 0.125; done; return 1; }
 HOME_TAB=$(where two | cut -d' ' -f2); TWO_ID=$(where two | cut -d' ' -f3)
 [ -n "$TWO_ID" ] || fail "setup: no pane 'two'"
@@ -62,7 +62,9 @@ until_where two "kittymux-float * $TWO_ID *" || fail "ctrl+alt+shift+equal did n
 echo "  ok   ctrl+alt+shift+equal floats the pane: the same window, in an OS window of class kittymux-float"
 X windowactivate --sync "$(X search --class kittymux-float | head -1)" 2>/dev/null; sleep 0.3
 X key --clearmodifiers ctrl+alt+shift+minus
-until_where two "kittymux-float * $TWO_ID 1" || fail "ctrl+alt+shift+minus did not minimize the float ($(where two))"
+min_target="kittymux-float * $TWO_ID 1"
+if [[ $(kitty --version) == *"kitty 0.51.1"* ]]; then min_target="kmx-floattest $HOME_TAB $TWO_ID float"; fi
+until_where two "$min_target" || fail "ctrl+alt+shift+minus did not minimize the float ($(where two))"
 X windowactivate --sync "$W" 2>/dev/null; RC focus-window --match title:^one$ >/dev/null; sleep 0.3
 X key --clearmodifiers ctrl+alt+shift+minus
 until_where two "kittymux-float * $TWO_ID -" || fail "ctrl+alt+shift+minus again did not bring the float back ($(where two))"

@@ -34,7 +34,8 @@ NEW_VISIBLE = 0                   # per-CLI spawn rows wait for a query; `+ New 
 
 # Words that find an action although its title does not have them: what it was called before, or is called elsewhere.
 ALSO = {
-    "newagent": "spawn worktree claude codex", "splitright": "vsplit pane", "float": "put it back",
+    "newagent": "spawn worktree claude codex", "splitright": "vsplit pane", "float": "put back dock pane",
+    "minimise": "minimize hide pane", "zoom": "maximize restore zoom",
     "activity": "view inbox panel notifications quick look", "goto": "directory cd", "usage": "limits", "settings": "features options",
     "keys": "shortcuts help", "themes": "change colours", "mute": "quiet popups bells", "unmute": "bring popups bells back",
     "save": "agent conversations", "minfloats": "minimize", "headers": "hidden", "trail": "turn",
@@ -44,6 +45,9 @@ ALSO = {
 KITTY_ACTIONS = {
     "newagent": "New agent...",
     "splitright": "Split right",
+    "minimise": "Minimise pane",
+    "zoom": "Maximise or restore pane",
+    "close-pane": "Close pane",
     "split": "Split along the longer side",
 }
 
@@ -88,7 +92,7 @@ ALWAYS = {"newagent", "splitright", "float", "activity", "settings"}
 ACTION_ICONS = {
     "newagent": "plus", "splitright": "split", "split": "split", "float": "float", "activity": "bell", "settings": "gear",
     "projects": "folder", "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "find": "search",
-    "join": "split",
+    "join": "split", "minimise": "arrow-left", "zoom": "split",
     "mute": "bell", "unmute": "bell", "save": "folder", "newsession": "plus",
     "back": "arrow-left", "forward": "arrow-right", "reopenpane": "arrow-left",
     "newfloat": "float", "minfloats": "float", "quickterm": "float",
@@ -378,7 +382,7 @@ def _tab_of(event: dict, tab_items: list) -> dict | None:
     return same[0] if len(same) == 1 else None
 
 
-def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[str, str] | None = None, *, attached=False, ports=(), away=None) -> list:
+def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[str, str] | None = None, *, attached=False, ports=(), away=None, origin=None) -> list:
     tab_items = from_tabs(tabs)
     row_items = from_rows(rows)
     away_items = list(away.items) if hasattr(away, "items") and not isinstance(away, dict) else list(away or ())
@@ -425,6 +429,10 @@ def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[st
             it["group"] = "Needs you"                # a waiting/limited tab without an inbox event still sits under Needs you
     items = away_items + row_items + tab_items + from_floats(floats) + (from_sessions(sessions, key_map) if sessions is not None else [])
     items += list(ports) + from_rex(rex_hosts) + actions(key_map=key_map)
+    if origin and any(f.get("window") == origin for f in floats or () if isinstance(f, dict)):
+        for it in items:
+            if it.get("action") == {"op": "run", "id": "float"}:
+                it["title"] = "Put back floating pane"
     if attached:
         # The kitten confirms this in kitty. It cannot be invoked via "act".
         items.append(dict(_item("Actions", "End shell", "Stop it everywhere", action={"op": "rex-end"}), extra=True))

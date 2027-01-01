@@ -17,3 +17,4 @@ tripwire() {
 }
 trap tripwire EXIT
 KMX_CARD_CLICKS=1 KMX_SIZE=1240x800 bash tests/look.sh "${THEME:-dark}" "${1:-$(mktemp -d)}" cards-1
+KMX_LIFECYCLE=1 KMX_SIZE=1240x800 bash tests/look.sh "${THEME:-dark}" "${1:-$(mktemp -d)}" cards-1

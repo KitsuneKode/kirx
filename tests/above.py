@@ -164,7 +164,7 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
         left, top, right, bottom = bounds
         if label == "menu":
             assert (left, top) == (100, round(92*scale)), bounds
-            assert right - left == round(208 * ui_scale) and bottom - top == round(156 * ui_scale), bounds
+            assert right - left == round(208 * ui_scale) and bottom - top == round(268 * ui_scale), bounds
         else:
             assert abs(left + right - W) <= 1, (label, bounds)
             if label == page:
@@ -298,7 +298,7 @@ steady("before-twice", middle, start)
 x("key", "--delay", 4, "ctrl+alt+slash", "ctrl+alt+slash")
 until("the same page twice did not close the card", lambda: active() == origin and len(panes()) == len(grid))
 
-# A page shortcut pressed in another pane brings the open card back into focus.
+# A page shortcut from a different pane replaces the reader and keeps that pane.
 if len(grid) > 1:
     x("key", "ctrl+alt+v")
     until("the palette did not open", lambda: active() != origin)
@@ -307,9 +307,11 @@ if len(grid) > 1:
     kitty("focus-window", "--match", f"id:{other}")
     until("the other pane did not get focus", lambda: active() == other)
     x("key", "ctrl+alt+slash")
-    until("the card did not get focus back", lambda: active() == reader)
+    old = {w for w, _, _ in grid} | {reader}
+    until("the card kept its old owner", lambda: active() not in old and len(panes()) == len(grid)+1)
     x("key", "Escape")
-    until("Esc did not return to the pane", lambda: active() == origin and len(panes()) == len(grid))
+    until("Esc returned to the wrong pane", lambda: active() == other and len(panes()) == len(grid))
+    kitty("focus-window", "--match", f"id:{origin}")
 
 # A lower pane's native title padding can put a second focus line in
 # the pane above. Opening the reader must change only its own rectangle.
@@ -362,7 +364,7 @@ if os.environ.get("ABOVE_CORNERS"):
               "tab", 1, "--pointer", px, py)
         time.sleep(.8)
         bounds = differs(baseline, snap("corner-"+name))
-        assert bounds and bounds[2]-bounds[0] == round(208 * ui_scale) and bounds[3]-bounds[1] == round(156 * ui_scale), bounds
+        assert bounds and bounds[2]-bounds[0] == round(208 * ui_scale) and bounds[3]-bounds[1] == round(268 * ui_scale), bounds
         assert abs(bounds[0 if px == 1 else 2] - px) <= 9 and abs(bounds[1 if py == 1 else 3] - py) <= 9, bounds
         x("key", "Escape")
         time.sleep(.35)

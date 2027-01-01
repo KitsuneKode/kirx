@@ -42,9 +42,11 @@ def _tab_windows_for(sock: str, window_id: int) -> list | None:
             if any(isinstance(w, dict) and w.get("id") == window_id for w in wins):
                 dock_ids = {wid for g in (tab.get("groups") or []) if isinstance(g, dict) and g.get("is_dock")
                             for wid in (g.get("windows") or [])}
-                if not dock_ids:
-                    return wins
-                return [{**w, "is_dock": True} if isinstance(w, dict) and w.get("id") in dock_ids else w for w in wins]
+                parents = {wid: g["windows"][0] for g in tab.get("groups") or [] if isinstance(g, dict)
+                           for wid in (g.get("windows") or [])[1:]}
+                return [dict(w, is_dock=True) if w.get("id") in dock_ids else
+                        dict(w, overlay_parent=parents[w["id"]], is_overlay=True) if w.get("id") in parents else w
+                        for w in wins if isinstance(w, dict)]
     return None
 
 

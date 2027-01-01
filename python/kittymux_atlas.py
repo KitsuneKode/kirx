@@ -1,4 +1,5 @@
 """Use the sidebar margins for header ink. The tab list keeps its entire height."""
+from enum import IntEnum, unique
 from math import ceil
 from typing import NamedTuple
 
@@ -7,6 +8,48 @@ META = 4            # first rows, for geometry and colours
 STRIP = 22          # logical pixels of ink in a 36 px header
 TITLE = 240
 BUTTONS = 140
+CARD_FORMAT = 2874
+
+
+@unique
+class CardField(IntEnum):
+    """Picture layout for all card features. Arrays start at the named field.
+    Four rows of 28 values fit the narrowest rail. Mirror in the shader.
+    """
+    FORMAT_TAG = 0
+    PANE_COUNT = 1
+    INK_MARGIN = 2
+    HEADER_HEIGHT = 3
+    BAR_WIDTH = 4
+    FOCUSED_PANE = 5
+    PANE_OPACITY = 6
+    PILL_HEIGHT = 7
+    PANE_RECTS = 8
+    TITLE_WIDTH = 40
+    STRIP_HEIGHT = 41
+    BUTTON_WIDTH = 42
+    PATH_STARTS = 43
+    CONTROL_MASK = 51
+    ACTIVE_LINE = 52
+    INACTIVE_LINE = 53
+    TITLE_INK = 54
+    MUTED_INK = 55
+    QUIET_INK = 56
+    BUTTON_SPAN = 57
+    DROP_TARGET = 58
+    FOCUS_CLOCK = 59
+    FOCUS_WEIGHTS = 62
+    PREVIEW_CLOCK = 70
+    ZONE_WEIGHTS = 73
+    PULSE_CLOCK = 93
+    PULSE_TOP = 96
+    PULSE_BOTTOM = 97
+    PULSE_INK = 98
+    PULSE_STRENGTH = 99
+    OLD_BANDS = 100
+    TARGET_TOP = 109
+    TARGET_BOTTOM = 110
+    MOTION_FLAGS = 111
 
 
 class Atlas(NamedTuple):

@@ -64,7 +64,9 @@ Pick the one that fits. kirX is for people who want kitty's renderer and an agen
 
 ## Floating panes and persistent workspaces
 
-Use `ctrl+alt+shift+equal` to move a pane into its own floating OS window and back. `ctrl+alt+shift+minus` minimizes or restores all floats. Placement depends on the window manager.
+Use `ctrl+alt+shift+equal` to move a pane into its own floating OS window and back. `ctrl+alt+shift+minus` restores minimised panes on kitty 0.51.1. With none minimised, it hides floating panes. Placement depends on the window manager.
+
+With [pane cards](docs/users/customization.mdx) enabled on kitty 0.51.1, hover over a header or right-click it for pane controls. **Put back** returns a float to its split. **Minimise** keeps one pane running under its tab in the drawn or text sidebar. Click that row to bring it back. Double-click a header to maximise or restore. While dragging a card, press Escape or release outside the window to cancel.
 
 Ordinary tabs run under kitty. Saving a session restores the layout and can resume conversations after kitty closes. For processes that stay alive, start a workspace on a running local Rex server with `kirx rex workspace --new`. Use `kirx rex detach` to close the view and `kirx rex restore` to return to the last Rex pane while the server is still running. Use `kirx rex running` or search **Still running** in the palette to find Rex panes without a view in this kitty. Press Enter to open one. Persistent launches (`kirx rex mode on`) and startup restore (`kirx settings on rex-autoreattach`) are separate opt-ins.
 
@@ -136,7 +138,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 | Ctrl+backslash twice | detach from a Rex terminal inside `kirx rex attach` |
 | `ctrl+alt+shift+backspace` | reopen the pane you closed last: a shell in its folder, beside the pane it was next to (an agent's conversation comes back with `ctrl+alt+shift+u`) |
 | `ctrl+alt+shift+,` / `ctrl+alt+shift+.` | back / forward through the panes you were in, across tabs, like a browser's history |
-| `ctrl+alt+shift+equal` · `ctrl+alt+shift+minus` | float this pane over the kitty window (again: back in its tab) · minimize every floating pane, or bring them back (they keep running) |
+| `ctrl+alt+shift+equal` · `ctrl+alt+shift+minus` | float this pane over the kitty window (again: back in its tab) · restore minimised panes on kitty 0.51.1, otherwise hide floats (they keep running) |
 | `ctrl+shift+d` | split in the same folder, right for a wide pane or below for a tall one |
 | `ctrl+alt+enter` · `ctrl+shift+enter` | split below · split to the right. The new pane stays local or in the same Rex session and folder, including leader splits |
 | `ctrl+alt+space` | cycle layout — splits ↔ stack |

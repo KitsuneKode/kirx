@@ -286,6 +286,9 @@ def _more(pt, cx, y, label, p, hits, kind, s):
 
 
 def _row_hit(cr, hits, row, pal, tab_i, y0, y1, stack_n: int = 1):
+    if row.restore:
+        hits.append(Hit("restore", y0, y1, tab_id=row.restore))
+        return tab_i
     if row.rex_session:
         hits.append(Hit("rex-session", y0, y1, rex_session=row.rex_session))
         return tab_i
@@ -313,6 +316,13 @@ def _height(n: int) -> int:
 
 
 def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, alpha: float = 1.0) -> int:
+    if row.restore:
+        cy = y + 13
+        pt.text(PAD + 6, cy, "↳", T_META, p.muted)
+        _faded(pt, PAD + 24, cy, row.title, T_META, p.muted, right - PAD - 46)
+        if not state_mark(pt, right - 5, cy, row, p):
+            pt.text(right - 11, cy, "↗", T_META, p.muted)
+        return 0
     lead = row.active or row.state in SPOKEN or row.state in ("working", "done", "unread")
     ink = p.faint if row.muted else p.text if lead else p.muted
     cy = y + ROW_PAD + LINE / 2
@@ -402,7 +412,7 @@ def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
 
 
 def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1.0, alpha: float = 1.0, resources=None,
-           start: int = 0, activity: bool = False, encode=None) -> Picture:
+           start: int = 0, activity: bool = False, encode=None, drop=None) -> Picture:
     """Draw the bar. `width`/`height` are logical px; the picture is width*scale × height*scale device px. `start` tab rows
     are scrolled off the top when the tabs don't all fit (kittymux_pxbar keeps the active one in view). `activity`: the
     groups are kittymux_groups.by_activity's."""
@@ -421,15 +431,17 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     _scale_run(cr, pal.bar, H, scale)
     pt = dp.Painter(cr, scale, pal, resources)
     s, hits = scale, []
+    from kittymux_panedrag import paint
     if width < RAIL_MAX:
         st, shown, total = kittymux_rail.render(pt, groups, pal, width, height, hits, start, alpha, activity)
+        paint(pt, hits, pal, width, height, drop)
         return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
     _header(pt, groups, pal, width, hits, s, activity, alpha)
     right = width - PAD
     cap = stack_cap(width)
     words = {id(r): _lines(pt, r, activity and not g.heading, max(10, right - title_x(len(row_tiles(r, cap)), cap)))
              for g in groups for r in g.rows}
-    tall = {id(r): _height(1 + len(words[id(r)]) + _agent_row(r, activity and not g.heading)) for g in groups for r in g.rows}
+    tall = {id(r): 26 if r.restore else _height(1 + len(words[id(r)]) + _agent_row(r, activity and not g.heading)) for g in groups for r in g.rows}
     total = sum(len(g.rows) for g in groups)
     start = max(0, min(start, max(0, total - 1)))
     limit = height - BOTTOM
@@ -470,6 +482,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
             break
     if total - start - shown > 0:
         _more(pt, width / 2, height - BOTTOM - MORE_H, f"↓ {total - start - shown} more", pal, hits, "down", s)
+    paint(pt, hits, pal, width, height, drop)
     return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, start, shown, total)
 
 

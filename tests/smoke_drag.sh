@@ -25,7 +25,7 @@ geninclude $HOME_DIR/python/kittymux_layout.py
 CONF
 printf 'new_tab one\nlaunch sh\nlaunch --location=vsplit sh\nnew_tab two\nlaunch sh\nnew_tab three\nlaunch sh\nnew_tab four\nlaunch sh\nnew_tab five\nlaunch sh\nfocus_tab 0\n' > "$T/session"
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
-  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_PXBAR=0 KITTYMUX_DEBUG=1 \
+  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_SOCKET_DIRS=$T KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_PXBAR=0 KITTYMUX_DEBUG=1 \
   kitty ${SMOKE_KITTY_ARGS:-} -o linux_display_server=x11 --class kmx-drag --listen-on "$SOCK" --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 240); do [ -S "$T/sock" ] && break; sleep 0.25; done; sleep 3
 X() { DISPLAY=$DISP xdotool "$@"; }
@@ -74,4 +74,9 @@ after=$(tabs)
 echo "  ok   a split pane dragged (by its title bar) onto the bar's empty space became its own tab ('$before' → '$after')"
 [ -s "$STATE/barsize-debug.log" ] && fail "barsize logged an error"
 kill -0 "$KPID" 2>/dev/null || fail "kitty died"
+if [[ $(kitty --version) == *"kitty 0.51.1"* ]]; then
+  cargo build --locked --release --manifest-path "$HOME_DIR/native/cards-encode/Cargo.toml" || fail encoder
+  KMX_ABOVE="$HOME_DIR/tests/pane_drag.py" KMX_SIZE=1500x840 KMX_OPACITY=0.85 \
+    bash "$HOME_DIR/tests/look.sh" "${THEME:-dark}" "${1:-$T/glass}" cards-2 || fail "card drag"
+fi
 echo "PASS: dragging tabs in the vertical bar reorders them predictably (no jump on grab, no cascade)"

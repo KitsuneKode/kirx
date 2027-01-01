@@ -22,7 +22,7 @@ PR = {
     "spawn": 21,         # real spawn chords, picker, mute (panes)
     "inbox": 13,         # OSC 99 delivery, focus acknowledgement (state)
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
-    "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
+    "card_clicks": 80,   # header press/drag, guarded close, PTY bytes (cards)
     "toggle": 15,        # one visible change per sidebar click, steady text (above)
     "cards_ink": 20,     # contrast of dimmed panes, light and dark (cards)
     "fuzz": 60,          # seeded random use: pile-ups, leftovers, memory (above)
@@ -45,7 +45,7 @@ PR = {
     # parity/app-driver: register rig_app here with its own timing.
 }
 FULL = {
-    "drag": 26,          # reorder tabs with pointer (card_clicks drags panes)
+    "drag": 46,          # native reorder and glass card drops on 0.51.1
     "changes": 21,       # baseline excludes pre-existing edits (fanout)
     "fanout": 6,         # parallel agents in independent worktrees (spawn)
     "click": 25,         # slow, shaky and middle clicks (pxbar)
@@ -96,7 +96,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"card_clicks", "cards", "cards_ink", "toggle", "above", "fuzz"})}
+             "cargo": "drag" in names and version == VERSIONS[-1] or bool(set(names) & {"card_clicks", "cards", "cards_ink", "toggle", "above", "fuzz"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 

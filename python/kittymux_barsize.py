@@ -80,7 +80,9 @@ def _kittys_own(fn):
 def _hook(owner, attr: str, make) -> bool:
     """Put `make(kitty's own method)` on `owner.attr`, once per load of this module. A hook that does not say what it
     wraps is left alone: wrapping a wrapper would run our code twice. True when the hook in place is this load's."""
-    current = getattr(owner, attr)
+    current = getattr(owner, attr, None)
+    if not callable(current):
+        return False
     if getattr(current, "_kittymux_load", None) is _LOAD:
         return True
     own = _kittys_own(current)
@@ -417,7 +419,8 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
     from kitty.fast_data_types import GLFW_PRESS, GLFW_RELEASE, get_boss
     osw = tm.os_window_id
     if not PX.active(osw):
-        return False
+        import kittymux_minimise
+        return kittymux_minimise.text_click(tm, y, action)
     if action == GLFW_PRESS:
         if _in_divider(tm, x):                     # the resize grab zone overlaps the row ends: the divider comes first
             return False
@@ -425,6 +428,9 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
         band = PX.band_at(osw, x, y)
         if tid:
             _S.px_down = ("close", tid)
+            return True
+        if band is not None and band.kind == "restore":
+            _S.px_down = ("restore", (osw, band.tab_id))
             return True
         if band is not None and band.kind == "rex-session":
             _S.px_down = ("rex-session", (osw, band.rex_session))
@@ -444,6 +450,11 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
         _S.px_down = None
         if kind == "close" and PX.close_hit(osw, x, y) == what:
             PX.close_tab(get_boss(), what)
+        elif kind == "restore":
+            import kittymux_float
+            band = PX.band_at(osw, x, y)
+            if band and band.kind == kind and (osw, band.tab_id) == what:
+                kittymux_float.show(get_boss(), band.tab_id)
         elif kind == "rex-session":
             band = PX.band_at(osw, x, y)
             window = tm.active_tab.active_window if tm.active_tab is not None else None
@@ -890,7 +901,7 @@ def pxbar_after_layout(tm) -> None:
     its picture away at once. The picture is the OS window's background image, so it would stay behind the terminal's
     text as a ghost sidebar. (A redraw of a hidden bar must not bring it back either: tab_bar._draw_px checks bar_shown.)"""
     import kittymux_pxbar as PX
-    if PX.active(tm.os_window_id) and not bar_shown(tm):
+    if PX.active(tm.os_window_id) and not bar_shown(tm) and getattr(tm, "wm_class", "") != "kittymux-float":
         PX.clear(tm.os_window_id)
 
 

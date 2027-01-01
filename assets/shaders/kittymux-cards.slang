@@ -1,6 +1,42 @@
 #language slang 2026
 import kitty_custom_shader_types;
 
+// Mirrored from kittymux_atlas.CardField and checked by test_cards_encode.
+static const int FORMAT_TAG = 0;
+static const int PANE_COUNT = 1;
+static const int INK_MARGIN = 2;
+static const int HEADER_HEIGHT = 3;
+static const int BAR_WIDTH = 4;
+static const int FOCUSED_PANE = 5;
+static const int PANE_OPACITY = 6;
+static const int PILL_HEIGHT = 7;
+static const int PANE_RECTS = 8;
+static const int TITLE_WIDTH = 40;
+static const int STRIP_HEIGHT = 41;
+static const int BUTTON_WIDTH = 42;
+static const int PATH_STARTS = 43;
+static const int CONTROL_MASK = 51;
+static const int ACTIVE_LINE = 52;
+static const int INACTIVE_LINE = 53;
+static const int TITLE_INK = 54;
+static const int MUTED_INK = 55;
+static const int QUIET_INK = 56;
+static const int BUTTON_SPAN = 57;
+static const int DROP_TARGET = 58;
+static const int FOCUS_CLOCK = 59;
+static const int FOCUS_WEIGHTS = 62;
+static const int PREVIEW_CLOCK = 70;
+static const int ZONE_WEIGHTS = 73;
+static const int PULSE_CLOCK = 93;
+static const int PULSE_TOP = 96;
+static const int PULSE_BOTTOM = 97;
+static const int PULSE_INK = 98;
+static const int PULSE_STRENGTH = 99;
+static const int OLD_BANDS = 100;
+static const int TARGET_TOP = 109;
+static const int TARGET_BOTTOM = 110;
+static const int MOTION_FLAGS = 111;
+
 // How far from a cut or the window's edge every pixel is only text: kittymux_atlas.clear_of.
 float clearOf(float2 size) { return max(24, size.y / 52); }
 // The header ink beside the sidebar's rows is never wider than this: kittymux_atlas.margin_limit.
@@ -104,12 +140,12 @@ float4 ground(KittyTextures t, float2 size) {
     float4 gap = t.backbuffer.tex.Load(int3(1, int(size.y) - 5, 0));
     return float4(gap.rgb / max(0.001, gap.a), gap.a);
 }
-bool hasCards(KittyTextures t, float2 size) { return all(abs(sampleField(t, size, 0, 4096) * 15 - float3(11, 3, 8)) < 0.5); }
+bool hasCards(KittyTextures t, float2 size) { return all(abs(sampleField(t, size, FORMAT_TAG, 4096) * 15 - float3(11, 3, 10)) < 0.5); }
 // The floating reader tags its render rectangle, never a pane's padding.
 bool reader(KittyCustomShaderData d) {
     return all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels) - float4(1, 4, 3, 2)) < 0.1);
 }
-public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
+float4 paintCards(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float4 box = d.active_window_geometry, room = d.central_area;
     float2 size = float2(d.viewport_size_pixels);
     float2 p = float2(t.pos.x, 1.0 - t.pos.y) * size;
@@ -139,20 +175,20 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     if (own) return color;
     bool modal = reader(d);
     if (p.x < room.x * size.x) {
-        int width = int(field(t, size, 4));
-        int margin = int(field(t, size, 2));
+        int width = int(field(t, size, BAR_WIDTH));
+        int margin = int(field(t, size, INK_MARGIN));
         if (p.y < 4 || p.x < margin || p.x >= width - margin)
             return ground(t, size);
         return sidebar(color);
     }
     // The fields take a second row only in the narrowest rail.
-    int stride = room.x * size.x > 80 ? 4096 : max(1, int(field(t, size, 4)) - 4);
-    float h = field(t, size, 3);
+    int stride = room.x * size.x > 80 ? 4096 : max(1, int(field(t, size, BAR_WIDTH)) - 4);
+    float h = field(t, size, HEADER_HEIGHT);
     float sc = h / 36.0;
     int i = paneAt(t, size, p);
     float2 lo = float2(0), hi = float2(0);
     for (int j = max(0, i); j < 8; ++j) {
-        int k = 8 + 4 * j;
+        int k = PANE_RECTS + 4 * j;
         lo = float2(field(t, size, k, stride), field(t, size, k + 1, stride));
         hi = float2(field(t, size, k + 2, stride), field(t, size, k + 3, stride));
         if (i < 0 && all(p >= lo) && all(p < hi)) i = j;
@@ -162,32 +198,39 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     float2 a = d.active_window_geometry.xy + d.active_window_geometry.zw * 0.5;
     float2 center = float2(a.x, 1.0 - a.y) * size;
     // The low nibble identifies the origin even on a buttonless header.
-    bool active = modal ? (int(field(t, size, 5)) & 15) == i + 1 : all(center > lo) && all(center < hi);
+    bool active = modal ? (int(field(t, size, FOCUSED_PANE)) & 15) == i + 1 : all(center > lo) && all(center < hi);
     float4 ink = color;
     float3 bg = d.background.rgb;
     float2 q = p - lo;
     float right = hi.x - p.x;
     if (q.y < h) {
-        ink = float4(bg, field(t, size, 6) / 4095.0);
-        int title = int(field(t, size, 40, stride));
-        int strip = int(field(t, size, 41, stride));
+        ink = float4(bg, field(t, size, PANE_OPACITY) / 4095.0);
+        int title = int(field(t, size, TITLE_WIDTH, stride));
+        int strip = int(field(t, size, STRIP_HEIGHT, stride));
         int row = int(q.y) - (int(h) - strip) / 2;
-        bool button = active && right < 140 * sc && int(field(t, size, 5)) == i + 1;
+        float2 m = float2(d.mouse_pos.x, 1 - d.mouse_pos.y) * size;
+        bool over = !modal && d.mouse_pointer_hidden == 0 && all(m >= lo) && m.x < hi.x && m.y < lo.y + h;
+        float span = field(t, size, BUTTON_SPAN, stride);
+        bool button = (active || over) && (int(field(t, size, CONTROL_MASK, stride)) & (1 << i)) != 0 && right < span * sc;
         if (row >= 0 && row < strip && (button || q.x < title)) {
             int index = (i * strip + row) * title + int(q.x);
+            // Omit inter-button space in the atlas. Six glyphs still fit
+            // the original 140 px strip on the smallest rail.
+            float sampleX = span * sc - right;
+            float slotX = floor(sampleX / (26 * sc));
+            float local = sampleX - (slotX * 26 + 2) * sc;
             if (button)
-                index = int(field(t, size, 1)) * title * strip + row * int(field(t, size, 42, stride)) + int(140 * sc - right);
-            float mask = coverage(t, size, int(field(t, size, 4)), int(field(t, size, 2)), index, modal, box);
-            bool muted = button || q.x >= field(t, size, 43 + i, stride);
-            ink.rgb = lerp(bg, sampleField(t, size, muted ? 55 : 54, stride), mask);
+                index = int(field(t, size, PANE_COUNT)) * title * strip + row * int(field(t, size, BUTTON_WIDTH, stride)) + int(slotX * 22 * sc + local);
+            float mask = button && (local < 0 || local >= 22 * sc || slotX >= (span - 10) / 26) ? 0 : coverage(t, size, int(field(t, size, BAR_WIDTH)), int(field(t, size, INK_MARGIN)), index, modal, box);
+            bool muted = button || q.x >= field(t, size, PATH_STARTS + i, stride);
+            ink.rgb = lerp(bg, sampleField(t, size, muted ? MUTED_INK : TITLE_INK, stride), mask);
         }
         if (button) {
             // Kitty supplies both the current pointer and the left press origin.
             // No hover callbacks, animation, atlas updates or extra frames.
-            float2 m = float2(d.mouse_pos.x, 1 - d.mouse_pos.y) * size;
-            float slot = clamp(round((127 - (hi.x - m.x) / sc) / 26), 0.0, 4.0);
-            float2 a0 = float2(hi.x - round((138 - 26 * slot) * sc), lo.y + round(7 * sc));
-            float2 a1 = float2(hi.x - round((116 - 26 * slot) * sc), lo.y + round(29 * sc));
+            float slot = clamp(round((span - 13 - (hi.x - m.x) / sc) / 26), 0.0, (span - 36) / 26);
+            float2 a0 = float2(hi.x - round((span - 2 - 26 * slot) * sc), lo.y + round(7 * sc));
+            float2 a1 = float2(hi.x - round((span - 24 - 26 * slot) * sc), lo.y + round(29 * sc));
             if (!modal && d.mouse_pointer_hidden == 0 && all(m >= a0) && all(m < a1) && all(p >= a0) && all(p < a1)) {
                 float2 origin = float2(d.mouse_pos.z, 1 - d.mouse_pos.w) * size;
                 bool pressed = d.mouse_button_pressed.x > 0.5 && all(origin >= a0) && all(origin < a1);
@@ -205,7 +248,42 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     // Integral bounds and whole device pixels at both edges of the stroke.
     float stroke = max(1.0, round(sc * (active ? 1.5 : 0.75)));
     if (dist < -stroke - 0.5) return ink;
-    float3 line = sampleField(t, size, active ? 52 : 53, stride);
+    float3 line = sampleField(t, size, active ? ACTIVE_LINE : INACTIVE_LINE, stride);
     ink.rgb = lerp(ink.rgb, line, smoothstep(-stroke - 0.5, 0.5 - stroke, dist));
     return lerp(ink, ground(t, size), smoothstep(-0.5, 0.5, dist));
+}
+
+// Compose after the normal colour, including every fast return for terminal
+// cells. A drag needs only the destination rectangle, never a second pane scan.
+public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
+    float4 ink = paintCards(color, t, d);
+    if (d.mouse_button_pressed.x < 0.5 || ink.a < 0) return ink;
+    float2 size = float2(d.viewport_size_pixels);
+    if (!hasCards(t, size)) return ink;
+    int stride = max(1, int(field(t, size, BAR_WIDTH)) - 4);
+    int preview = int(field(t, size, DROP_TARGET, stride));
+    int i = (preview >> 3) - 1;
+    if (i < 0 || i >= 8) return ink;
+    int k = PANE_RECTS + 4 * i;
+    float2 low = float2(field(t, size, k, stride), field(t, size, k + 1, stride));
+    float2 high = float2(field(t, size, k + 2, stride), field(t, size, k + 3, stride));
+    int edge = preview & 7;
+    float2 mid = round((low + high) * 0.5);
+    if (edge == 1) high.x = mid.x;
+    if (edge == 2) low.x = mid.x;
+    if (edge == 3) high.y = mid.y;
+    if (edge == 4) low.y = mid.y;
+    float2 p = float2(t.pos.x, 1.0 - t.pos.y) * size;
+    if (any(p < low) || any(p >= high)) return ink;
+    float sc = field(t, size, HEADER_HEIGHT) / 36.0;
+    float2 halfSize = (high - low) * 0.5;
+    float rad = min(10 * sc, min(halfSize.x, halfSize.y));
+    float2 delta = abs(p - (low + high) * 0.5) - halfSize + rad + 3 * sc;
+    float outline = length(max(delta, 0.0)) + min(max(delta.x, delta.y), 0.0) - rad;
+    float weight = (1 - smoothstep(-0.5, 0.5, outline)) * (0.053 + 0.757 * smoothstep(-2 * sc, -sc, outline));
+    // Mix in display space so dark and light ground get the same quiet lift.
+    float3 base = pow(max(ink.rgb, 0.0), float3(1.0 / 2.2));
+    float3 tint = pow(sampleField(t, size, TITLE_INK, stride), float3(1.0 / 2.2));
+    ink.rgb = pow(lerp(base, tint, weight), float3(2.2));
+    return ink;
 }
