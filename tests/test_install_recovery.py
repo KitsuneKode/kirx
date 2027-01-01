@@ -124,6 +124,56 @@ class Recovery(unittest.TestCase):
             self.assertTrue(any(p.read_bytes() == edited and bytes(p) in result.stdout + result.stderr
                                 for p in self.cfg.glob("kittymux-keys.conf.bak.*")))
 
+    def test_upstream_key_changes_need_no_backup(self):
+        checkout = self.tree(1)
+        script = checkout / "install.sh"
+        self.call(script)
+        for i in range(3):
+            with (checkout / "kittymux-keys.conf.tpl").open("a") as f:
+                f.write(f"# upstream {i}\n")
+            self.call(script)
+        self.assertFalse(list(self.cfg.glob("kittymux-keys.conf.bak.*")))
+        self.assertIn("upstream 2", (self.cfg / "kittymux-keys.conf").read_text())
+
+    def test_damaged_marker(self):
+        self.switch(1)
+        marker = self.data / "current/RELEASE"
+        for name, damage in (("empty", lambda: marker.write_bytes(b"")), ("unreadable", lambda: marker.chmod(0)),
+                             ("missing", marker.unlink)):
+            with self.subTest(damage=name):
+                tree = self.tree(1).rename(self.home / name)
+                damage()
+                self.call(sys.executable, ROOT / "packaging/switch.py", self.data, tree)
+                self.assertEqual(marker.read_text(), "v1.0.1")
+        marker.unlink(missing_ok=True)
+        self.switch(2)
+        self.assertEqual(marker.read_text(), "v1.0.2")
+        self.switch(3)  # previous also lacks its marker
+
+    def test_preserve_generated_configs(self):
+        self.call(ROOT / "install.sh", "--leader")
+        self.switch(1)
+        edits = {}
+        for name in ("open-actions.conf", "kittymux-leader.conf"):
+            path = self.cfg / name
+            edits[name] = path.read_bytes() + b"# custom\n"
+            path.write_bytes(edits[name])
+        result = self.switch(1)
+        for name, data in edits.items():
+            with self.subTest(name=name):
+                self.assertTrue(any(p.read_bytes() == data and bytes(p) in result.stdout
+                                    for p in self.cfg.glob(name + ".bak.*")))
+
+    def test_repair_retains_displaced_tree(self):
+        self.switch(1)
+        (self.data / "current/notes").write_bytes(b"keep me")
+        result = self.switch(1)
+        saved = next(self.data.glob("v1.0.1.bak.*"), None)
+        self.assertIsNotNone(saved)
+        self.assertIn(bytes(saved), result.stdout)
+        self.assertEqual((saved / "notes").read_bytes(), b"keep me")
+        self.assertFalse((self.data / "current/notes").exists())
+
     def test_failed_checkout_migration(self):
         parent = self.home / "dotfiles"
         parent.mkdir()

@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- Reinstalling repairs missing or unreadable release markers and keeps the replaced folder. Setup backs up edited key bindings, leader settings and open actions. Checkout template updates no longer create backups of unchanged bindings.
+
 - Reinstalling a download repairs damaged files and works after cleaning up old versions. Setup backs up edited key bindings and prints the path. Moving from a checkout removes its old helper links, and interrupted migrations can be uninstalled.
 
 - Downloaded versions keep their generated config together. Upgrade and rollback switch versions in one step. Interrupted installs and removals can be repeated. Setup accepts `@` in paths and warns when font refresh or GitHub CLI verification is unavailable. A failed attestation check still stops setup.

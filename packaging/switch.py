@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 from kirx_cli.setup import install, transaction
@@ -30,7 +31,7 @@ def target(link):
         raise SystemExit(f"Unmanaged release path {link}")
     if not link.exists():
         return None
-    if name != version(link):
+    if not link.is_dir():
         raise SystemExit(f"Unmanaged release path {link}")
     return name
 
@@ -58,8 +59,7 @@ def sync(path):
 
 
 def publish(tree, dest):
-    # Keep current usable throughout a repair. The download trap cleans up
-    # the displaced tree. Never fall back to a delete followed by a rename.
+    # Keep current usable throughout a repair, including during cleanup.
     for folder, _, files in os.walk(tree, topdown=False):
         for name in files:
             path = Path(folder) / name
@@ -67,9 +67,14 @@ def publish(tree, dest):
                 sync(path)
         sync(folder)
     if dest.exists():
+        # Exchange outside the download trap so it cannot delete user additions.
+        backup = Path(tempfile.mkdtemp(prefix=f"{dest.name}.bak.", dir=dest.parent))
+        tree.rename(backup)
+        sync(dest.parent)
         exchange = ctypes.CDLL(None, use_errno=True).renameat2
-        if exchange(-100, os.fsencode(tree), -100, os.fsencode(dest), 2):  # AT_FDCWD, RENAME_EXCHANGE
+        if exchange(-100, os.fsencode(backup), -100, os.fsencode(dest), 2):  # AT_FDCWD, RENAME_EXCHANGE
             raise OSError(ctypes.get_errno(), "Cannot atomically exchange release folders")
+        print(f"Saved previous release folder at {backup}", flush=True)
     else:
         tree.rename(dest)
     sync(dest.parent)
@@ -83,8 +88,8 @@ def main(data, source):
         # selects both the program and its rollback target, even after SIGKILL.
         via = Path("current/.previous")
         if previous.is_symlink() and os.readlink(previous) == str(via):
-            prior = version(previous) if previous.exists() else None
-            if prior and previous.resolve() != data.resolve() / prior:
+            prior = previous.resolve().name if previous.exists() else None
+            if prior and (not TAG.fullmatch(prior) or previous.resolve() != data.resolve() / prior or not previous.is_dir()):
                 raise SystemExit("Invalid previous release link")
         else:
             prior = target(previous)
@@ -97,10 +102,15 @@ def main(data, source):
             tree = Path(source)
             name = version(tree)
             dest = data / name
-            if dest.is_symlink() or (dest.exists() and version(dest) != name):
+            if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
                 raise SystemExit("Release directory already in use.")
-            if tree != dest and (not dest.exists() or payload(tree) != payload(dest)):
-                stage = tree
+            if tree != dest:
+                try:
+                    installed = payload(dest)
+                except OSError:  # unreadable shipped files also need repair
+                    installed = None
+                if payload(tree) != installed:
+                    stage = tree
         folder = stage or data / name
         links = {}
         if old and (old != name or prior):

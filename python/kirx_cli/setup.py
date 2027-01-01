@@ -119,20 +119,22 @@ def install(root, leader_key, source, links, publish=None):
     if not leader_key and leader.is_file():
         match = re.search(r"^map --new-mode leader .* (\S+)$", leader.read_text(), re.M)
         leader_key = match[1] if match else ""
-    def template(name):
-        return (source / (name + ".tpl")).read_text().replace("@KITTYMUX_HOME@", str(root))
-    if leader_key:
-        targets[leader] = template(leader.name).replace("@KITTYMUX_LEADER@", leader_key).encode()
     keys = cfg / "kittymux-keys.conf"
-    def cover(m):
-        return (f"# off with leader mode (leader then {m[1]}): " if leader_key else "") + m[2]
-    def rendered(folder):
-        raw = (folder / "kittymux-keys.conf.tpl").read_text().replace("@KITTYMUX_HOME@", str(root))
-        return re.sub(r"^# kittymux:leader-covers (\S+)\n(map[ \t].*)", cover, raw, flags=re.M).encode()
-    targets[keys] = rendered(source)
     actions = cfg / "open-actions.conf"
-    if not actions.exists() or actions.read_bytes().startswith("# kittymux — click a file reference".encode()):
-        targets[actions] = template(actions.name).encode()
+
+    def rendered(folder, dest):
+        raw = (folder / (dest.name + ".tpl")).read_text().replace("@KITTYMUX_HOME@", str(root))
+        if dest == keys:
+            def cover(m):
+                return (f"# off with leader mode (leader then {m[1]}): " if leader_key else "") + m[2]
+            raw = re.sub(r"^# kittymux:leader-covers (\S+)\n(map[ \t].*)", cover, raw, flags=re.M)
+        return raw.replace("@KITTYMUX_LEADER@", leader_key).encode()
+
+    targets[keys] = rendered(source, keys)
+    if leader_key:
+        targets[leader] = rendered(source, leader)
+    if not actions.exists() or str(actions) in owned or actions.read_bytes().startswith("# kittymux — click a file reference".encode()):
+        targets[actions] = rendered(source, actions)
     else:
         print("Kept your open-actions.conf.")
     edge = cfg / "include-tab-edge.conf"
@@ -145,33 +147,39 @@ def install(root, leader_key, source, links, publish=None):
     old_font = fingerprint(font.resolve())
     font_bytes = (source / "assets" / font.name).read_bytes()
     targets[font] = font_bytes
-    generated = {}
+    generated, backups = {}, {}
+    for dest in (leader, actions, keys):
+        if dest not in targets:
+            continue
+        wanted = targets[dest]
+        if release:
+            generated[source / dest.name] = wanted
+            targets[dest] = root / dest.name
+        if not dest.is_file() or (dest.is_symlink() and fingerprint(dest) != identity(targets[dest])):
+            continue
+        prior = dest.read_bytes()
+        if prior == wanted or identity(prior) == owned.get(str(dest)):
+            continue
+        # A release receipt identifies the link. Compare its contents with
+        # the active version's template before switching to a new version.
+        if dest.is_symlink() and (root / (dest.name + ".tpl")).is_file() and prior == rendered(root, dest):
+            continue
+        if str(dest) in owned or prior.startswith(b"# kittymux"):
+            backups[dest] = prior
     if release:
-        # Kitty, its key sheet and open-actions all read the same fixed names.
-        for dest in (leader, actions, cfg / "kittymux-keys.conf"):
-            if dest in targets:
-                generated[source / dest.name] = targets[dest]
-                targets[dest] = root / dest.name
         targets[font] = root / "assets" / font.name
-    backups = {}
-    if keys.is_file() and (not keys.is_symlink() or fingerprint(keys) == identity(targets[keys])):
-        prior = keys.read_bytes()
-        if (str(keys) in owned or prior.startswith(b"# kittymux-keys.conf")) and prior != rendered(source) and (
-                not release or not keys.is_symlink() or not (root / "kittymux-keys.conf.tpl").exists() or prior != rendered(root)):
-            backup = keys.with_name(f"{keys.name}.bak.{time.time_ns()}")
-            backups[backup] = prior
     # Check every destination before changing any link. Recognize pre-receipt installs.
     for dest, value in list(targets.items()):
         if not os.path.lexists(dest) or fingerprint(dest) == identity(value):
             continue
-        if dest == keys and backups:
+        if dest in backups:
             continue
         if str(dest) in owned:
             if fingerprint(dest) != owned[str(dest)]:
                 raise SystemExit(f"Keep or move your changes in {dest} before upgrading.")
         elif dest == font and not dest.is_symlink() and dest.is_file():
             if dest.read_bytes() != font_bytes:
-                backups[font.with_name(f"{font.name}.bak.{time.time_ns()}")] = dest.read_bytes()
+                backups[font] = dest.read_bytes()
         elif dest.is_symlink() and isinstance(value, Path) and Path(os.readlink(dest)).parts[-2:] == value.parts[-2:]:
             continue
         elif not dest.is_symlink() and dest.is_file() and (isinstance(value, bytes) or dest.suffix == ".conf") and (
@@ -200,6 +208,7 @@ def install(root, leader_key, source, links, publish=None):
         targets[edge] = targets.pop(edge)  # publish its ownership before creating it
     # Preflight before replacing anything. A retry recognizes every completed
     # write by its contents. The managed section is the final installation step.
+    backups = {p.with_name(f"{p.name}.bak.{time.time_ns()}"): data for p, data in backups.items()}
     writes = {**backups, **generated, **links, **targets, **config}
     for path, value in writes.items():
         if fingerprint(path) != identity(value):
