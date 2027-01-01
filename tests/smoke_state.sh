@@ -19,6 +19,9 @@ done
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-state.XXXXXX")
 CFG=$T/cfg STATE=$T/state SOCK=unix:$T/sock BIN=$T/bin
 mkdir -p "$CFG" "$STATE" "$BIN" && chmod 700 "$STATE"
+# An idle-to-waiting transition can also ring kitty's bell. That mark
+# belongs to kitty and ring-off must leave it alone. Test the ring alone.
+touch "$STATE/bell-off"
 XPID="" KPID=""
 cleanup() { [ -n "${SMOKE_KEEP:-}" ] && { cp -r "$STATE" "$SMOKE_KEEP" 2>/dev/null; cp "$T/kitty.log" "$SMOKE_KEEP/" 2>/dev/null; };  [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
@@ -68,7 +71,7 @@ focus_tab 4
 SESS
 
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
-  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_PXBAR=0 \
+  KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_SOCKET_DIRS=$T KITTYMUX_NOTIFY=0 KITTYMUX_PXBAR=0 \
   kitty ${SMOKE_KITTY_ARGS:-} -o linux_display_server=x11 --class kmx-state --listen-on "$SOCK" --session "$T/session.kitty" \
   >"$T/kitty.log" 2>&1 &
 KPID=$!

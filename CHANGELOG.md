@@ -10,6 +10,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 - **Sidebar and rail.** The top button switches widths without a config reload. The drawn rail adds short titles, pane counts, project dividers and buttons for search, activity and a new tab. Moving between panes keeps the same tile. Attention messages no longer move the next project row.
 - **Pane cards.** The rail keeps the same headers and text height as the full sidebar when space allows. Both widths keep the sidebar visible with one tab. Theme-based outlines separate unfocused panes more clearly, including on glass.
+- **Sidebar icons.** Starting an agent now clears the cached shell icon. The sidebar also updates when a shell starts or leaves a recognised tool such as interactive Git, even if the title stays the same.
+- **Closing panes and moving through history.** Before closing a pane or tab, kirX checks for agents that started work between scans. A delayed focus event from an intermediate pane no longer clears Forward when you go Back across tabs.
 
 - **Faster CLI startup.** `kirx` and `kittymux` load commands on demand. Repeated calls can reuse Python’s bytecode cache even when the installation directory is read-only.
 

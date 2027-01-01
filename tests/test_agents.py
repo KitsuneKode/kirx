@@ -131,12 +131,15 @@ class AgentTableTests(unittest.TestCase):
         self.assertEqual(A.AGENTS["agy"], A.AGENTS["antigravity"])
 
     def test_every_agent_with_a_pua_glyph_is_in_the_icon_font(self):
-        import re
-        src = open(os.path.join(os.path.dirname(__file__), "..", "tools", "build-icons.py"), encoding="utf-8").read()
-        count = len(re.findall(r"\(0x10EA[0-9A-F]{2}, ", src))
+        try:
+            from fontTools.ttLib import TTFont
+        except ImportError:
+            self.skipTest("fontTools is not installed")
+        with TTFont(os.path.join(os.path.dirname(__file__), "..", "assets", "kittymux-icons.ttf")) as font:
+            cmap = font.getBestCmap()
         bmp = {ord(a.glyph) for a in A.AGENTS.values() if len(a.glyph) == 1 and 0xE0D8 <= ord(a.glyph) <= 0xE1FF}
         self.assertTrue(bmp)
-        self.assertLessEqual(max(bmp) - 0xE0D8, count - 1)                    # every glyph has an icon behind it
+        self.assertFalse(bmp - cmap.keys())
 
 
 class PickerStateTests(unittest.TestCase):

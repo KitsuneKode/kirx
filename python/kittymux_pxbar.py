@@ -488,7 +488,7 @@ def close_tab(boss, tab_id: int, again: str = "click ×") -> None:
             boss.close_tab(tab)
             return
         wins = list(tab)
-        states = guard.window_states(wins)
+        states = guard.window_states(wins, closing=True)
         busy = guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in wins])
         if guard.decide("tab", tab.id, busy) == "close":
             (boss.close_tab_no_confirm if busy else boss.close_tab)(tab)

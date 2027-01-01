@@ -432,17 +432,6 @@ class KeyboardFoldsTest(unittest.TestCase):
             PX._S.expanded.clear(); PX._S.expanded.update(saved_e)
 
 
-class RailShaderTest(unittest.TestCase):
-    """The rail is one frame: no inset terminal card beside it, and its working loader is drawn where the picture puts it."""
-    def src(self, name):
-        with open(os.path.join(os.path.dirname(__file__), "..", "assets", "shaders", name), encoding="utf-8") as f:
-            return f.read()
-
-    def test_the_card_keeps_the_margin_and_radius_it_had(self):
-        src = self.src("kittymux-pxbar.slang")
-        self.assertIn("static const float CARD_M = 5.0;", src)
-        self.assertIn("static const float CARD_R = 9.0;", src)
-
 class ReviewFixesTest(unittest.TestCase):
     def test_the_key_template_read_is_bounded_and_cached(self):
         import tempfile

@@ -27,8 +27,7 @@ BORROWED = r"(?i)\bRex[- ]style\b|\bpreset (?:[\w-]+\|)*rex\b|\bRex (?:Light|Dar
 class DocsSyncTests(unittest.TestCase):
     def test_tested_range_and_ci_matrix(self):
         minor = int(re.search(r"^TESTED_KITTY_MINOR = (\d+)", CLI, re.M)[1])
-        ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        versions = re.findall(r"0\.\d+\.\d+", re.search(r"^ +kitty: \[.*\]", ci, re.M)[0])
+        from tools.ci import VERSIONS as versions
         self.assertEqual(int(versions[-1].split(".")[1]), minor)
         span = f"tested range {versions[0]}–{versions[-1]}"
         for path in (README, RELEASE, MIGRATION, PLATFORMS, DOCS / "compatibility.md", SUMMARY):

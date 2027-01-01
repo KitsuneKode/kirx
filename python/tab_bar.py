@@ -243,7 +243,7 @@ def _compact_session_name(session_name: str) -> str:
 # foreground-process read is not free — cache it briefly.
 _AWI_CACHE: dict[int, tuple[float, tuple[str, list[list[str]], str], bool]] = {}
 _AWI_TTL = 0.25
-
+kittymux_scan._RT.drop_foreground = _AWI_CACHE.pop
 
 def _leader_cmdlines(window) -> list[list[str]] | None:
     """Command line of the pty's foreground process-group leader — two cheap syscalls

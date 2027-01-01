@@ -49,27 +49,25 @@ W=""; for _ in $(seq 80); do W=$(X search --class kmx-focus 2>/dev/null | head -
 [ -n "$W" ] || fail "kitty's window never appeared"
 X windowactivate --sync "$W" 2>/dev/null; X windowfocus --sync "$W" 2>/dev/null
 RC() { kitty @ --to "$SOCK" "$@"; }
-focused() { RC ls 2>/dev/null | python3 -c 'import sys,json
-for o in json.load(sys.stdin):
-    for t in o["tabs"]:
-        for w in t["windows"]:
-            if t["is_active"] and w["is_focused"]: print(w["title"]); raise SystemExit
-print("")'; }
+focused() { RC kitten "$HOME_DIR/tests/probe_focus.py" 2>/dev/null; }
 until_focused() { local i; for i in $(seq 40); do [ "$(focused)" = "$1" ] && return 0; sleep 0.125; done; [ "$(focused)" = "$1" ]; }
-sleep 2                                            # the bar's first draw starts the scanner, which installs the history watchers
-for t in one two three one; do RC focus-window --match "title:^$t\$" >/dev/null 2>&1; until_focused "$t" || fail "precondition: could not focus '$t'"; sleep 0.3; done
+for _ in $(seq 40); do [ -n "$(focused)" ] && break; sleep 0.125; done
+[ -n "$(focused)" ] || fail "focus history never observed the initial pane"
 press() { X key --clearmodifiers "$1"; }
-press ctrl+alt+shift+comma
-until_focused three || fail "back from 'one' went to '$(focused)', not 'three' (another tab: the history crosses tabs)"
-press ctrl+alt+shift+comma
-until_focused two || fail "back again went to '$(focused)', not 'two'"
-press ctrl+alt+shift+period
-until_focused three || fail "forward went to '$(focused)', not back to 'three'"
-echo "  ok   back and forward walk the panes you were in, across tabs (real key events)"
+for ((i=0; i<${FOCUS_REPEATS:-1}; i++)); do
+  for t in one two three one; do RC focus-window --match "title:^$t\$" >/dev/null 2>&1; until_focused "$t" || fail "precondition: could not focus '$t'"; done
+  press ctrl+alt+shift+comma
+  until_focused three || fail "back from 'one' went to '$(focused)', not 'three' (another tab: the history crosses tabs)"
+  press ctrl+alt+shift+comma
+  until_focused two || fail "back again went to '$(focused)', not 'two'"
+  press ctrl+alt+shift+period
+  until_focused three || fail "forward went to '$(focused)', not back to 'three'"
+  echo "  ok   back and forward walk the panes you were in, across tabs (real key events)"
+done
 RC focus-window --match 'title:^two$' >/dev/null 2>&1; until_focused two || fail "precondition: could not focus 'two'"
 RC close-window --match 'title:^two$' >/dev/null 2>&1
-sleep 0.5
 count() { RC ls 2>/dev/null | python3 -c 'import sys,json;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"] if t["title"]=="alpha"))'; }
+for _ in $(seq 40); do [ "$(count)" = 1 ] && break; sleep 0.125; done
 [ "$(count)" = 1 ] || fail "precondition: tab alpha should have one pane left after the close ($(count))"
 press ctrl+alt+shift+BackSpace
 for _ in $(seq 40); do [ "$(count)" = 2 ] && break; sleep 0.125; done

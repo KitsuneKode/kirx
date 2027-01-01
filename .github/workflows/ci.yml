@@ -4,205 +4,156 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: "41 2 * * *"
+  workflow_dispatch:
 
-# kittymux wraps a few kitty internals, so CI runs the real-kitty smoke tests against every kitty
-# release the project is tested with (TESTED_KITTY_MINOR in python/kirx_cli/doctor.py) — add a version here when a
-# new release passes locally, drop the oldest when it stops being supported.
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  REX_AUTOSTART: "0"
 
 jobs:
   secrets:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          fetch-depth: 0      # scan the whole history, not just the tip
-      - name: gitleaks (every commit)
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e   # v3.0.0, pinned by commit
+          fetch-depth: 0
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
 
-  unit:
+  fast:
     runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: renderer libraries (the drawn sidebar's and card's tests need cairo, Pango and rsvg via GObject)
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-pango-1.0 gir1.2-rsvg-2.0
-      - name: test the optional pane encoder
-        run: |
-          cargo test --locked --manifest-path native/cards-encode/Cargo.toml
-          cargo build --locked --release --manifest-path native/cards-encode/Cargo.toml
-          PYTHONPATH=python python3 -c 'import kittymux_barpx, kittymux_cards; assert kittymux_cards.available()'
-      - name: compare native and Python Rex clients on private PTYs
-        run: |
-          cargo test --locked --manifest-path native/rex-attach/Cargo.toml
-          cargo build --locked --release --manifest-path native/rex-attach/Cargo.toml
-          KIRX_REX_ATTACH=python python3 tests/conformance_rexattach.py
-          KIRX_REX_ATTACH=native python3 tests/conformance_rexattach.py
-      - name: python unit tests
-        run: |
-          python3 -m pip install --quiet fonttools      # the icon-font coverage tests read the font's real glyph table
-          python3 -m unittest discover -s tests
-      - name: shell tests
-        run: bash tests/test_mux_status.sh && bash tests/test_socket_lib.sh
-      - name: shellcheck
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
-          files=$(for f in bin/* lib/*.sh install.sh tests/*.sh; do [ -f "$f" ] && head -1 "$f" | grep -qE 'bash|/sh' && echo "$f"; done)
-          shellcheck -S error $files
-
-  smoke:
-    runs-on: ubuntu-24.04
-    needs: unit
     strategy:
       fail-fast: false
       matrix:
-        kitty: ["0.49.1", "0.49.2", "0.50.0", "0.51.1"]
+        check: [0, 1, 2, rust, lint]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - if: matrix.check == 'rust'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          fetch-depth: 0      # smoke_reload.sh upgrades a kitty running an OLD release of the modules
-      - name: system deps
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/*/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/*/Cargo.lock') }}-${{ hashFiles('native/*/src/**') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/*/Cargo.lock') }}-
+      - if: matrix.check == 'rust' || matrix.check == 'lint'
+        run: bash tools/ci-fast.sh ${{ matrix.check }}
+      - if: matrix.check != 'rust' && matrix.check != 'lint'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xdotool imagemagick libxfixes3 bc jq fzf fontconfig dbus \
-            python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-pango-1.0 gir1.2-rsvg-2.0 \
-            build-essential pkg-config python3-dev libpng-dev liblcms2-dev libharfbuzz-dev libfontconfig-dev libssl-dev libxxhash-dev libcairo2-dev \
-            libdbus-1-dev libxcursor-dev libxrandr-dev libxi-dev libxinerama-dev libgl1-mesa-dev libxkbcommon-x11-dev libx11-xcb-dev \
-            libgl1-mesa-dri libglx-mesa0 libegl1 libxkbcommon-x11-0 libxcb-xkb1 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
-            libxcb-image0 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 libxcursor1 libxi6 libxrandr2
-      # Bundled Kitty cannot import the runner's Python extension modules.
-      # Build the exact release against system Python so graphics really run.
-      - name: kitty ${{ matrix.kitty }} source
+          sudo apt-get install -y -qq python3-fonttools python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-pango-1.0 gir1.2-rsvg-2.0
+          /usr/bin/python3 tools/ci.py unit ${{ matrix.check }}
+
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      versions: ${{ steps.plan.outputs.versions }}
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - id: plan
+        run: python3 tools/ci.py matrix "$GITHUB_EVENT_NAME" >> "$GITHUB_OUTPUT"
+
+  kitty:
+    needs: plan
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        kitty: ${{ fromJSON(needs.plan.outputs.versions) }}
+    env:
+      KITTY_VERSION: ${{ matrix.kitty }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - id: image
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: ${{ runner.temp }}/kitty.tar.zst
+          key: kitty-${{ matrix.kitty }}-ubuntu24-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ hashFiles('tools/ci-kitty.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          mkdir -p "$RUNNER_TEMP/kitty-src"
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "https://github.com/kovidgoyal/kitty/releases/download/v${{ matrix.kitty }}/kitty-${{ matrix.kitty }}.tar.xz" -o "$RUNNER_TEMP/kitty-src/kitty.tar.xz"
-          tar -xf "$RUNNER_TEMP/kitty-src/kitty.tar.xz" -C "$RUNNER_TEMP/kitty-src"
-          # A required upstream build input; never depend on host user fonts.
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/NerdFontsSymbolsOnly.tar.xz -o "$RUNNER_TEMP/kitty-src/symbols.tar.xz"
-          mkdir -p "$RUNNER_TEMP/kitty-src/kitty-${{ matrix.kitty }}/fonts"
-          tar -xf "$RUNNER_TEMP/kitty-src/symbols.tar.xz" -C "$RUNNER_TEMP/kitty-src/kitty-${{ matrix.kitty }}/fonts" SymbolsNerdFontMono-Regular.ttf
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/simd-everywhere/simde/archive/refs/tags/v0.8.2.tar.gz -o "$RUNNER_TEMP/kitty-src/simde.tar.gz"
-          tar -xf "$RUNNER_TEMP/kitty-src/simde.tar.gz" -C "$RUNNER_TEMP/kitty-src"
-      - uses: actions/setup-go@v5
+          bash tools/ci-kitty.sh deps
+          bash tools/ci-kitty.sh source
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: ${{ runner.temp }}/kitty-src/kitty-${{ matrix.kitty }}/go.mod
           cache: false
-      - name: Slang shader compiler
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: bash tools/ci-kitty.sh build
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: kitty-${{ matrix.kitty }}
+          path: ${{ runner.temp }}/kitty.tar.zst
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+
+  display:
+    needs: [plan, kitty]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.jobs) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0 # reload and upgrade need old releases
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: kitty-${{ matrix.kitty }}
+          path: ${{ runner.temp }}
+      - run: |
+          bash tools/ci-kitty.sh deps
+          bash tools/ci-kitty.sh use
+      - if: matrix.cargo
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/*/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/*/Cargo.lock') }}-${{ hashFiles('native/*/src/**') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/*/Cargo.lock') }}-
+      - if: matrix.agents
         run: |
-          mkdir -p "$RUNNER_TEMP/slang"
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/shader-slang/slang/releases/download/v2026.18.2/slang-2026.18.2-linux-x86_64-glibc-2.27.tar.gz -o "$RUNNER_TEMP/slang/slang.tar.gz"
-          tar -xf "$RUNNER_TEMP/slang/slang.tar.gz" -C "$RUNNER_TEMP/slang"
-          "$RUNNER_TEMP/slang/bin/slangc" -version
-          echo "$RUNNER_TEMP/slang/bin" >> "$GITHUB_PATH"
-      - name: build kitty ${{ matrix.kitty }} with renderer-compatible Python
-        working-directory: ${{ runner.temp }}/kitty-src/kitty-${{ matrix.kitty }}
+          # Use the native Linux package directly. No installer scripts or global profile.
+          npm install --prefix "$RUNNER_TEMP/apps" --ignore-scripts --no-audit --no-fund \
+            @anthropic-ai/claude-code-linux-x64@2.1.358 @openai/codex@0.180.0
+          echo "$RUNNER_TEMP/apps/node_modules/@anthropic-ai/claude-code-linux-x64" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/apps/node_modules/.bin" >> "$GITHUB_PATH"
+      # parity/app-driver: the separate tests/rig_app.py step can go here.
+      - name: Run private Xvfb rigs
         env:
-          CFLAGS: -I${{ runner.temp }}/kitty-src/simde-0.8.2
-        run: |
-          /usr/bin/python3 setup.py build --ignore-compiler-warnings
-          ./kitty/launcher/kitty --version
-          ./kitty/launcher/kitty +runpy 'import cairo, gi; gi.require_version("PangoCairo", "1.0"); gi.require_version("Rsvg", "2.0"); from gi.repository import PangoCairo, Rsvg'
-          echo "$PWD/kitty/launcher" >> "$GITHUB_PATH"
-      - name: fresh-machine install / uninstall
-        run: bash tests/test_install.sh
-      - name: agent states, spinner, tab hit-testing (real kitty)
-        run: bash tests/smoke_state.sh
-      - name: a waiting agent stays waiting while its pane is scrolled (the scanner reads the live screen)
-        run: bash tests/smoke_scroll.sh
-      - name: OSC 7501 program status through the mux-pty relay (and a control window without it)
-        run: bash tests/smoke_psp.sh
-      - name: tab drag-to-reorder (real pointer events)
-        run: bash tests/smoke_drag.sh
-      - name: session save/restore resumes agents (real kitties)
-        run: bash tests/smoke_resume.sh
-      - name: socket-only refuses in-band control; private runtime-dir socket works
-        run: bash tests/smoke_socket.sh
-      - name: spawn / pick / reopen / mute in a real kitty
-        run: bash tests/smoke_spawn.sh
-      - name: Rex terminal attachment and Level 3 local workspace persistence (when Rex is available)
-        run: |
-          bash tests/smoke_rexattach.sh
-          bash tests/smoke_ports.sh
-          bash tests/smoke_rexclient.sh
-          bash tests/smoke_rexsessions.sh
-      - name: what the agent changed (snapshots at run start/end, repo untouched)
-        run: bash tests/smoke_changes.sh
-      - name: fan-out (one prompt, several agents, a worktree each)
-        run: bash tests/smoke_fanout.sh
-      - name: inbox from real OSC 99 agent notifications
-        run: bash tests/smoke_inbox.sh
-      - name: tab clicks survive wobble; agent tabs survive a stray middle-click
-        run: bash tests/smoke_click.sh
-      - name: the drawn sidebar (clicks land on the drawn row, the close cross, folding, no ghost picture once kitty hides the bar)
-        run: bash tests/smoke_pxbar.sh
-      - name: build and exercise optional pane cards
-        if: matrix.kitty == '0.51.1'
-        run: |
-          bash tests/smoke_cards.sh
-          for theme in light dark; do
-            KMX_INK_CHECK=1 bash tests/look.sh "$theme" "$RUNNER_TEMP/card-ink" cards-2
-          done
-          python3 tests/cards_ink.py "$RUNNER_TEMP/card-ink"
-          bash tests/smoke_toggle.sh
-          bash tests/smoke_card_clicks.sh
-          bash tests/smoke_above.sh
-      - name: ctrl+tab walks the tabs in the sidebar's drawn order (real keys)
-        run: bash tests/smoke_tabnav.sh
-      - name: the text sidebar tells same-named tabs apart by project, worktree and folder
-        run: bash tests/smoke_place.sh
-      - name: native divider (drawn by kitty, native resize arrow and drag; kitty >= 0.49.2)
-        run: bash tests/smoke_native.sh
-      - name: bar resize keeps up with a fast pointer (real pointer events)
-        run: bash tests/smoke_resize.sh
-      - name: pane jump keys agree with the pane overview (real key events)
-        run: bash tests/smoke_panes.sh
-      - name: kittymux demo opens every showcase tab
-        run: bash tests/smoke_demo.sh
-      - name: the keys page closes in one keypress, searches, scrolls
-        run: bash tests/smoke_keys.sh
-      - name: Find in panes, scrollback and tabs
-        run: bash tests/smoke_find.sh
-      - name: clickable file:line (kitty >= 0.49.2) and kirx screenshot
-        run: |
-          bash tests/smoke_openref.sh
-          bash tests/smoke_extras.sh
-      - name: two-instance scratch safety and unnamed-session attention jump
-        run: bash tests/smoke_workflows.sh
-      - name: an upgraded, running kitty draws cleanly after two reloads
-        run: bash tests/smoke_reload.sh
-      - name: a kitty started on an older release upgrades in place and keeps kittymux's bar (not kitty's plain fallback)
-        run: bash tests/smoke_upgrade.sh
-      - name: kitty survives a timer being removed inside a timer callback (the 2026-10-07 crash), with a control that proves the rig can see it
-        run: bash tests/smoke_timers.sh
-      - name: scripts written for /tmp/mykitty-<pid> still find kitty when its socket lives in a private directory
-        run: bash tests/smoke_legacy_socket.sh
-      - name: a plain terminal waiting on you (sudo, ssh, pacman) is announced once
-        run: bash tests/smoke_prompts.sh
-      - name: kittymux answer types only while the same prompt is on screen
-        run: bash tests/smoke_answer.sh
-      - name: the card (real keys and mouse)
-        run: bash tests/smoke_palette.sh
-      - name: projects with real keys
-        run: bash tests/smoke_projects.sh
-      - name: tab titles, pane headers, native pane controls
-        run: |
-          bash tests/smoke_titles.sh
-          bash tests/smoke_panetitle.sh
-          bash tests/smoke_pane_ux.sh
-          bash tests/smoke_closeguard.sh
-      - name: tabs.json for desktop bars and clients outside kitty
-        run: bash tests/smoke_tabsnap.sh
-      - name: join tabs (CLI and picker), exit save, workflow argv
-        run: |
-          bash tests/smoke_join.sh
-          bash tests/smoke_join_ui.sh
-          bash tests/smoke_exit_save.sh
-          bash tests/smoke_workflow_argv.sh
-      - name: focus history (back / forward / reopen), floating panes, theme picker, and Go to Directory (real keys)
-        run: |
-          bash tests/smoke_focus.sh
-          bash tests/smoke_float.sh
-          bash tests/smoke_themes.sh
-          bash tests/smoke_goto.sh
+          KITTY_VERSION: ${{ matrix.kitty }}
+          SHARD: ${{ matrix.shard }}
+        run: python3 tools/ci.py display "$KITTY_VERSION" "$GITHUB_EVENT_NAME" "$SHARD"
+      # Every scene is made-up, so its pictures are safe to publish. They show what a pixel check saw.
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pictures-${{ matrix.kitty }}-${{ matrix.shard }}
+          path: /tmp/tmp.*/*.png
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: ignore
