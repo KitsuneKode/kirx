@@ -1,26 +1,37 @@
 #!/usr/bin/env bash
-# A private kitty and real PTYs. BOARD_CONTROL=1 deliberately breaks the expected paste and must fail.
+# Ideas in a private kitty with kirX's own bar and scanner, fake agents and real PTYs.
+# BOARD_CONTROL=1 adds the focus callback that once dropped agents from saved sessions. It must fail.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-for tool in kitty Xvfb python3; do
+TREE=${KMX_TREE:-$ROOT}
+for tool in kitty Xvfb python3 xdotool; do
     command -v "$tool" >/dev/null || { echo "SKIP: missing $tool"; exit 77; }
 done
 T=$(mktemp -d "${TMPDIR:-/tmp}/board.XXXXXX")
+KPID="" XPID=""
 cleanup() {
     for pid in "$KPID" "$XPID"; do
         if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
     done
-    rm -rf -- "$T"
+    [ -n "${KEEP:-}" ] || rm -rf -- "$T"
 }
-KPID="" XPID=""
 trap cleanup EXIT
+ORIGINAL_RUNTIME=${XDG_RUNTIME_DIR:-/nonexistent}
+others() {
+    for socket in /tmp/mykitty-* "$ORIGINAL_RUNTIME"/mykitty-*; do
+        if [ -S "$socket" ] && [ -O "$socket" ]; then
+            kitty @ --to "unix:$socket" ls 2>/dev/null | python3 -c 'import json,sys;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' || true
+        fi
+    done
+}
+BEFORE=$(others)
 mkdir -m700 "$T"/{home,run,state,config,project,other}
 unset KITTY_LISTEN_ON KITTY_WINDOW_ID KITTY_PID KITTYMUX_TARGET KITTYMUX_TARGET_PID WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
-export HOME=$T/home XDG_RUNTIME_DIR=$T/run KITTYMUX_SOCKET_DIRS=$T/run KITTYMUX_STATE=$T/state
+export HOME=$T/home XDG_RUNTIME_DIR=$T/run KITTYMUX_SOCKET_DIRS=$T/run KITTYMUX_STATE=$T/state KITTYMUX_NOTIFY=0
 export XDG_STATE_HOME=$T/state XDG_CONFIG_HOME=$T/config KITTY_CONFIG_DIRECTORY=$T/config KITTY_CACHE_DIRECTORY=$T/cache
-export REX_AUTOSTART=0 KITTYMUX_NO_PIXELS=0 LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa
+export REX_AUTOSTART=0 LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa SHELL=/bin/sh ENV='' PS1='$ '
 touch "$KITTYMUX_STATE/pxbar-off"
-"$ROOT/tests/xvfb.sh" -screen 0 1350x840x24 3>"$T/display" 2>"$T/xlog" & XPID=$!
+bash "$ROOT/tests/xvfb.sh" -screen 0 1350x840x24 3>"$T/display" 2>"$T/xlog" & XPID=$!
 for _ in {1..100}; do [ ! -s "$T/display" ] || break; sleep .05; done
 [ -s "$T/display" ] || { echo "FAIL: Xvfb did not start"; exit 1; }
 DISPLAY=:$(cat "$T/display")
@@ -29,272 +40,155 @@ cd "$T/project"
 cp "$ROOT/tests/board_agent.py" "$T/claude"
 chmod +x "$T/claude"
 ln -s "$T/claude" "$T/codex"
-printf 'busy' > "$T/first"
-printf 'draft' > "$T/second"
-printf 'idle' > "$T/foreign"
-cat > "$T/config/kitty.conf" <<'CONF'
+for f in "$TREE"/python/tab_bar.py "$TREE"/python/kittymux_*.py; do ln -s "$f" "$T/config/"; done
+cat > "$T/config/kitty.conf" <<CONF
 allow_remote_control socket-only
-listen_on unix:${XDG_RUNTIME_DIR}/mykitty
-enabled_layouts splits,stack
-font_family Fira Code
+listen_on unix:$T/run/mykitty
+confirm_os_window_close 0
+update_check_interval 0
+include $TREE/kittymux.conf
+watcher $TREE/python/pane-state.py
+tab_bar_min_tabs 1
+geninclude $TREE/python/kittymux_layout.py
 initial_window_width 1200
 initial_window_height 720
 CONF
-kitty -o linux_display_server=x11 /usr/bin/sleep 120 >"$T/log" 2>&1 & KPID=$!
+# What a rig needs from inside kitty: the next scan saves the session, or (the control) a focus callback on every pane.
+cat > "$T/inside.py" <<'PY'
+from kittens.tui.handler import result_handler
+def main(args): return ""
+@result_handler(no_ui=True)
+def handle_result(args, answer, wid, boss):
+    if args[1] == "autosave":
+        import kittymux_scan
+        vars(kittymux_scan._RT)["autosave"]["last"] = 0
+    else:
+        for w in boss.all_windows:
+            w.actions_on_focus_change.append(lambda *a: None)
+PY
+kitty -o linux_display_server=x11 /usr/bin/sleep 300 >"$T/log" 2>&1 & KPID=$!
 export KITTY_LISTEN_ON=unix:$T/run/mykitty-$KPID KITTY_WINDOW_ID=1
 rc() { kitty @ --to "$KITTY_LISTEN_ON" "$@"; }
-for _ in {1..160}; do [ ! -S "$T/run/mykitty-$KPID" ] || break; sleep .05; done
+for _ in {1..200}; do [ ! -S "$T/run/mykitty-$KPID" ] || break; sleep .05; done
 [ -S "$T/run/mykitty-$KPID" ] || { echo "FAIL: private kitty unavailable"; exit 1; }
-# Only enumerate sockets in the private runtime. Never query a live instance.
-others() {
-    for socket in "$KITTYMUX_SOCKET_DIRS"/mykitty-*; do
-        if [ -S "$socket" ] && [ "unix:$socket" != "$KITTY_LISTEN_ON" ]; then
-            kitty @ --to "unix:$socket" ls | python3 -c 'import json,sys;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))'
-        fi
-    done
-}
-before=$(others)
-board() { "$ROOT/bin/kirx" board ideas "$@"; }
-board add One >/dev/null
-board add Two >/dev/null
-board tick 1 >/dev/null
-board tick 2 >/dev/null
-board
+sleep .5
+step() { echo "· $*"; }
+fail() { echo "FAIL: $*"; pane || true; tail -5 "$T/log"; exit 1; }
+board() { "$TREE/bin/kirx" board ideas "$@"; }
 pane() { rc get-text --match title:^Ideas$ --extent screen; }
-key() { rc send-key --match title:^Ideas$ "$1"; }
+key() { rc send-key --match title:^Ideas$ "$@"; }
 expect() {
-    for _ in {1..50}; do
-        if grep -Fq "$1" < <(pane 2>/dev/null | tr "\n" " "); then return; fi
+    for _ in {1..60}; do
+        if grep -Fq -- "$1" < <(pane 2>/dev/null | tr -s "\n " " "); then return; fi
         sleep .08
     done
-    echo "FAIL: expected $1"; pane || true; rc get-text --match id:2 || true; tail -12 "$T/log"; exit 1
+    fail "expected $1"
 }
-expect 'No agent is open in this project'
-for item in "claude first project" "codex second project" "claude foreign other"; do
-    read -r agent mode folder <<< "$item"
-    rc launch --keep-focus --type=tab --tab-title "Review $mode" --cwd "$T/$folder" "$T/$agent" "$T/$mode" >/dev/null
-done
-# Model the first atomic tabs publish after the board opened. No refresh key.
-python3 - "$KPID" "$KITTYMUX_STATE" <<'PYTABS'
-import json, os, sys
-from pathlib import Path
-path = Path(sys.argv[2], "tabs.json")
-tabs = [dict(active=True, members=[dict(window_id=2)])]
-for wid, agent, title in [(3, "claude", "Review first"), (4, "codex", "Review second")]:
-    tabs.append(dict(title=title, members=[dict(window_id=wid, agent=agent)]))
-temp = path.with_suffix(".new")
-temp.write_text(json.dumps(dict(windows=[dict(kitty_pid=int(sys.argv[1]), tabs=tabs)])))
-os.replace(temp, path)
-PYTABS
-expect 'Codex  Review second'
-expect 'Claude  Review first'
-expect 'Send 2 ideas to'
-board add Three >/dev/null
-expect 'Three'
-key down
-key down
-key e
-expect 'Enter Save'
-key ctrl+u
-key z
-key enter
-expect '[ ] z'
-key d
-expect 'Deleted. u to undo'
-key up
-key u
-expect '[ ] z'
-key d
-expect '2 selected'
-if grep -Fq '2/2' < <(pane); then exit 1; fi
-
-sleep 2.1
-key c
-expect 'busy'
-key x
-expect 'empty'
-grep -Fq 'Ask Codex to do anything' < <(rc get-text --match id:4)
-[ ! -e "$T/first.received" ] && [ ! -e "$T/second.received" ] || exit 1
-set_mode() {
+windows() { rc ls | python3 -c 'import json,sys
+ws=[(w,t["is_active"] and w["is_active"]) for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"]]
+print(*([w["id"] for w,_ in ws if w["title"]=="Ideas"] if sys.argv[1]=="ideas" else [w["id"] for w,a in ws if a]))' "$1"; }
+back() { rc focus-window --match title:^Ideas$; sleep .6; }
+active() {
+    for _ in {1..40}; do [ "$(windows active)" != "$1" ] || return 0; sleep .08; done
+    fail "$2: pane $(windows active) is active, not $1"
+}
+mode() {
     printf '%s' "$2" > "$T/$1"
-    for _ in {1..100}; do
-        if grep -Fxq "$2" "$T/$1.ready" 2>/dev/null; then sleep .08; return; fi
-        sleep .03
-    done
-    echo "FAIL: composer $1 did not draw $2"; exit 1
+    for _ in {1..100}; do if grep -Fxq "$2" "$T/$1.ready" 2>/dev/null; then return; fi; sleep .03; done
+    fail "the $1 agent did not draw $2"
 }
-set_mode first multiline
-key r
-expect "Space Tick"
-key c
-expect 'empty'
-[ ! -e "$T/first.received" ]
-set_mode first slow:0.5
-rc send-text --match id:3 'half typed'
-key c
-expect 'recent input'
-sleep .65
-[ "$(cat "$T/first.received")" = 'half typed' ]
-: > "$T/first.received"
-sleep 1.45
-for delay in 0.05 0.5 1; do
-    set_mode first "slow:$delay"
-    rc send-key --match title:^Ideas$ c c
-    expect 'Sent to Claude'
-    key c
-    sleep .18
-    printf '\033[200~1) One 2) Two\033[201~\r' >> "$T/expected"
-    if [ "${BOARD_CONTROL:-0}" = 1 ]; then printf 'extra' >> "$T/expected"; fi
-    cmp "$T/expected" "$T/first.received" || { echo "FAIL: paste bytes"; exit 1; }
-    sleep "$delay"
+got() { # NAME BYTES WHAT: exactly these bytes reached that agent
+    printf '%b' "$2" > "$T/want"; touch "$T/$1.received"
+    for _ in {1..25}; do if cmp -s "$T/want" "$T/$1.received"; then sleep .4; break; fi; sleep .08; done
+    cmp "$T/want" "$T/$1.received" || { od -c "$T/$1.received" | tail -5; fail "$3"; }
+    : > "$T/$1.received"
+}
+agent() { printf idle > "$T/$2"; rc launch --keep-focus --type=tab --tab-title "$4" --cwd "$T/$3" "$T/$1" "$T/$2"; }
+
+step 'two quick opens make one panel'
+board add One >/dev/null; board add Two >/dev/null
+( flock 9; exec sleep 300 ) 9>"$(dirname "$(find "$T/state/boards" -name ideas.md)")/open.lock" & HOLD=$!   # a crash while it held the lock
+sleep .2; kill -9 "$HOLD"; wait "$HOLD" 2>/dev/null || true
+board & A=$!; board & B=$!; wait "$A" "$B"
+[ "$(windows ideas | wc -w)" = 1 ] || fail "panels: $(windows ideas)"
+expect 'No agent is open in this project'
+CLAUDE=$(agent claude first project 'Review the checkout flow'); CODEX=$(agent codex second project 'Fix tests')
+agent claude foreign other Elsewhere >/dev/null
+expect "Put in Claude's prompt Review the checkout flow"
+expect "Put in Codex's prompt Fix tests"
+if grep -Fq Elsewhere < <(pane); then fail 'an agent of another project is listed'; fi
+
+step 'one press, one paste, no Enter, and you are there'
+back; key up up; key c
+active "$CLAUDE" 'the paste did not go to Claude'
+got first '\033[200~One\033[201~' 'one idea'
+back; key space; key down; key space; expect '2 ticked ideas on one line'
+key x x x                                                # pressed again while it is under way
+active "$CODEX" 'the paste did not go to Codex'
+got second '\033[200~1) One 2) Two\033[201~' 'ticked ideas as one line, once'
+WINDOW=$(xdotool search --pid "$KPID" | head -1)
+xdotool windowfocus "$WINDOW"; sleep .2
+back; key tab; expect 'Enter Put in prompt'
+xdotool keydown Return; sleep 1.5; xdotool keyup Return   # a held key repeats into whatever has focus
+active "$CLAUDE" 'Enter on the button'
+got first '\033[200~1) One 2) Two\033[201~' 'a held Enter must not reach the agent'
+
+step 'a draft stays, busy and status lines do not block'
+rc send-text --match "id:$CLAUDE" ' half typed '
+got first ' half typed ' draft
+for state in plan bypass busy; do
+    mode first "$state"; back; key c; active "$CLAUDE" "$state"
+    got first '\033[200~1) One 2) Two\033[201~' "$state"
 done
-[ ! -e "$T/foreign.received" ] && [ ! -e "$T/second.received" ] || exit 1
-set_mode second idle
-key x
-expect 'Sent to Codex'
-sleep .15
-printf '\033[200~1) One 2) Two\033[201~\r' > "$T/codex.expected"
-cmp "$T/codex.expected" "$T/second.received"
-board tick 1 >/dev/null
-board tick 2 >/dev/null
-expect 'Send this idea to'
-set_mode first idle
-key tab
-expect 'Enter Send'
-key enter
-expect 'Sent to Claude'
-sleep .15
-printf '\033[200~Two\033[201~\r' >> "$T/expected"
-cmp "$T/expected" "$T/first.received"
-set_mode first ask
-key r
-expect "Space Tick"
-key c
-expect "Press Enter there to send."
-printf '\033[200~Two\033[201~' >> "$T/expected"
-cmp "$T/expected" "$T/first.received"
-set_mode first slow:1
-key c
-expect 'Checking'
-rc send-text --match id:3 z
-expect "Press Enter there to send."
-sleep 2.2
-printf '\033[200~Two\033[201~z' >> "$T/expected"
-cmp "$T/expected" "$T/first.received"
-set_mode first silent
-key r
-expect "Space Tick"
-key c
-expect "Press Enter there to send."
-key c
-expect 'Waiting for Claude'
-printf '\033[200~Two\033[201~' >> "$T/expected"
-cmp "$T/expected" "$T/first.received"
-rc send-text --match id:3 z
-sleep 2.1
-printf z >> "$T/expected"
-set_mode first fold
-key r
-expect "Space Tick"
-key c
-expect "Added to Claude's prompt. Press Enter there to send."
-printf '\033[200~Two\033[201~' >> "$T/expected"
-cmp "$T/expected" "$T/first.received"
-if [ -n "${BOARD_OUT:-}" ]; then
-    mkdir -p "$BOARD_OUT"
-    window=$(xdotool search --pid "$KPID" | head -1)
-    cols() {
-        rc ls | python3 -c 'import json,sys; print(next(w["columns"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if w["id"]==2))'
-    }
-    shoot() {
-        local name=$1
-        for size in 1240 700 text; do
-            if [ "$size" = text ]; then
-                touch "$KITTYMUX_STATE/pxbar-off"
-                width=650
-                for _ in {1..5}; do
-                    xdotool windowsize "$window" "$width" 500
-                    sleep .35
-                    n=$(cols)
-                    [ "$n" != 36 ] || break
-                    width=$((width + (36-n)*width/n))
-                done
-                [ "$(cols)" = 36 ]
-            else
-                xdotool windowsize "$window" "$size" 500
-                sleep .35
-            fi
-            for theme in dark light; do
-                if [ "$theme" = dark ]; then
-                    rc set-colors -a background='#191b20' foreground='#eeeeee'
-                else
-                    rc set-colors -a background='#fafafa' foreground='#242424'
-                fi
-                sleep .5
-                import -window "$window" "$BOARD_OUT/$name-$size-$theme.png"
-            done
-        done
-    }
-    board add 'プランごとの年間割引をわかりやすく表示して確認する' >/dev/null
-    board add 'https://example.org/checklist/spacing-and-contrast' >/dev/null
-    mv "$KITTYMUX_STATE/pxbar-off" "$T/off"
-    shoot prompt
-    key d
-    expect 'Deleted. u to undo'
-    mv "$KITTYMUX_STATE/pxbar-off" "$T/off"
-    shoot undo
-    key u
-    expect Restored
-fi
-rc ls | python3 -c 'import json,sys
-tabs=json.load(sys.stdin)[0]["tabs"]
-assert len(tabs[0]["windows"])==2
-assert next(w["id"] for t in tabs for w in t["windows"] if w["is_active"] and t["is_active"])==1'
-board
-rc ls | python3 -c 'import json,sys
-tabs=json.load(sys.stdin)[0]["tabs"]
-assert len(tabs[0]["windows"])==2
-assert next(w["id"] for t in tabs for w in t["windows"] if w["is_active"] and t["is_active"])==2'
-rc close-window --match id:3
-number=$(board add 'check; touch unexpected; echo' --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ideas"][-1]["number"])')
-board tick "$number" >/dev/null
-expect '1 selected'
-# Keep an interactive plain shell behind each fake. The unread case would
-# execute the marker with the old combined paste and Enter.
-for shell in /bin/sh /bin/dash; do
-    [ -x "$shell" ] || continue
-    for step in unread read echo submitted; do
-        wid=$(rc launch --keep-focus --type=tab --cwd "$T/project" "$shell" -i)
-        rm -f "$T/$step.ready" "$T/$step.exit" "$T/$step.received"
-        printf '%s' "$step" > "$T/$step"
-        sleep .25
-        rc send-text --match "id:$wid" "$T/claude $T/$step\\r"
-        set_mode "$step" "$step"
-        key r
-        expect 'Claude'
-        sleep 2.1
-        key c
-        if [ "$step" = unread ]; then
-            expect 'Checking'
-            touch "$T/$step.exit"
-        fi
-        if [ "$step" = submitted ]; then
-            expect 'Sent to Claude'
-        else
-            expect 'Press Enter there to send.'
-        fi
-        sleep .3
-        rc ls | python3 -c 'import json, sys
-w = next(w for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if w["id"] == int(sys.argv[1]))
-assert all(p["pid"] == w["pid"] for p in w["foreground_processes"]), "fake still in foreground"' "$wid"
-        [ ! -e "$T/project/unexpected" ] || { echo "FAIL: shell executed idea"; exit 1; }
-        if [ "$step" != unread ]; then
-            printf '\033[200~check; touch unexpected; echo\033[201~' > "$T/exit.expected"
-            if [ "$step" = submitted ]; then printf '\r' >> "$T/exit.expected"; fi
-            cmp "$T/exit.expected" "$T/$step.received"
-        fi
-        rc close-window --match "id:$wid"
-    done
-done
-[ "$before" = "$(others)" ]
-echo 'PASS: split reuse, focus, drafts, slow echo, double send, folded paste, shell exits and isolation'
+grep -Fq 'half typed 1) One 2) Two' < <(rc get-text --match "id:$CLAUDE") || fail 'the draft changed'
+
+step 'a question, a covered pane, an unknown state and a shell get nothing'
+mode first question; back; key c
+expect 'Claude is asking you something'; expect 'Go to Claude'
+[ "$(windows active)" != "$CLAUDE" ] || fail 'it went without asking'
+key enter; active "$CLAUDE" 'Go to Claude'
+mode first keys; back; key c; active "$CLAUDE" 'unknown state'; back; expect 'Could not tell if Claude is ready'
+mode first idle
+rc launch --match "window_id:$CLAUDE" --type=overlay --keep-focus sleep 300 >/dev/null
+key c; sleep 1.2; back; expect 'Could not tell if Claude is ready'
+got first '' 'nothing may reach an agent that is asking, covered or not reading'
+SHELL_PANE=$(rc launch --keep-focus --type=tab --cwd "$T/project" /bin/sh -i)
+printf idle > "$T/third"; rc send-text --match "id:$SHELL_PANE" "$T/claude $T/third\\r"; mode third idle
+rc close-window --match "id:$CLAUDE" ; key r; expect "Put in Claude's prompt"; expect "c "
+printf exit > "$T/third"; sleep .2; key c
+expect 'Claude is no longer in that pane. Nothing was pasted'
+if grep -Fq '1) One' < <(rc get-text --match "id:$SHELL_PANE"); then fail 'a shell got the idea'; fi
+
+step 'the panel follows its file, and says what is wrong in words'
+FILE=$(board list --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["path"])')
+rm -rf "$(dirname "$FILE")"; expect 'Press a to add your first idea'
+board add Again >/dev/null; expect '[ ] Again'; board add Later >/dev/null; expect '[ ] Later'
+chmod 444 "$FILE"; key d; expect 'Ideas is read-only. Nothing was saved'; expect '[ ] Later'; chmod 640 "$FILE"
+key e; expect 'Enter Save'; board add Other >/dev/null; rc send-text --match title:^Ideas$ ' edited'; key enter; expect 'edited'
+[ "$(grep -c '' "$FILE")" = 3 ] || { cat "$FILE"; fail 'an edit made a copy'; }
+[ "$(stat -c %a "$FILE")" = 640 ] || fail 'the file mode changed'
+
+step 'every agent is in every saved session, with Ideas open and after a paste'
+CLAUDE=$(agent claude first project 'Review the checkout flow'); key r; expect 'Review the checkout flow'
+back; key c; active "$CLAUDE" 'the last paste'; back
+if [ "${BOARD_CONTROL:-0}" = 1 ]; then rc kitten "$T/inside.py" trap; fi
+saved() { # FILE HOW
+    for _ in {1..60}; do [ ! -s "$1" ] || break; sleep .15; done
+    [ -s "$1" ] || fail "$2 saved nothing"
+    python3 - "$1" "$T" "$2" <<'PY'
+import sys
+lines = [x for x in open(sys.argv[1]) if x.startswith("launch ")]
+for name in ("claude", "codex"):
+    want = 2 if name == "claude" else 1      # first and the other project's
+    found = sum(f"{sys.argv[2]}/{name}" in x for x in lines)
+    if found != want:
+        sys.exit(f"FAIL: {sys.argv[3]}: {found} of {want} {name} panes in the session\n" + "".join(lines))
+PY
+}
+"$TREE/bin/kirx" sessions save by-hand >/dev/null
+saved "$T/state/sessions/by-hand.kitty-session" 'by hand'
+AUTO=$T/state/sessions/autosave-$KPID.kitty-session
+rm -f "$AUTO"; rc kitten "$T/inside.py" autosave; saved "$AUTO" 'autosave'
+rm -f "$AUTO"; rc action quit; wait "$KPID" || true; KPID=""; saved "$AUTO" 'on exit'
+[ "$BEFORE" = "$(others)" ] || { echo 'FAIL: another kitty changed'; exit 1; }
+echo 'PASS: one panel, one paste without Enter, questions and shells get nothing, files, and every agent in every saved session'

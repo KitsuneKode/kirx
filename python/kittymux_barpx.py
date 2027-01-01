@@ -232,14 +232,17 @@ def _faded(pt: dp.Painter, x, cy, text, size, color, room, **kw) -> float:
         cr.move_to(x * s, cy * s - logical.height / 2)
         dp.PangoCairo.show_layout(cr, lo)
         return logical.width / s
-    grad = cairo.LinearGradient((x + max(0, room - FADE)) * s, 0, (x + room) * s, 0)
+    left, start, end = x * s, x + max(0, room - FADE), x + room
+    if dp.Pango.find_base_dir(text, -1) == dp.Pango.Direction.RTL:      # it starts at the right, so its end is on the left
+        left, start, end = (x + room) * s - logical.width, x + min(FADE, room), x
+    grad = cairo.LinearGradient(start * s, 0, end * s, 0)
     grad.add_color_stop_rgba(0, *dp.rgb(color))
     grad.add_color_stop_rgba(1, *dp.rgb(color, 0.0))
     cr.save()
     cr.rectangle(x * s, (cy - LINE) * s, room * s, 2 * LINE * s)
     cr.clip()
     cr.set_source(grad)
-    cr.move_to(x * s, cy * s - logical.height / 2)
+    cr.move_to(left, cy * s - logical.height / 2)
     dp.PangoCairo.show_layout(cr, lo)
     cr.restore()
     return room

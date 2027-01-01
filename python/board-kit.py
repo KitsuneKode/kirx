@@ -32,19 +32,18 @@ def handle_result(args, answer, target_window_id, boss):
         pairs = []
         for w in list(boss.window_id_map.values()):
             if dest := board.target(w, root):
-                delivery.observe(w)
                 tab = w.tabref()
                 title = getattr(tab, "effective_title", "") or w.title
                 pairs.append((dest, kittymux_place.clean(w.title if title == "Ideas" else title)))
         return json.dumps(pairs)
-    if args[1] == "send":
-        dest = board.Target(*json.loads(args[3]))
+    if args[1] == "go":
+        return delivery.put(boss, root, board.Target(*json.loads(args[3])))
+    if args[1] == "put":
         try:
             snapshot = board.read(board.location(kittymux_layout.state_dir(), root))
-            if snapshot.revision() != args[4]:
-                return "List changed. Refresh with r"
-            return board.deliver(boss.window_id_map.get(dest.window), root, dest, board.paste(snapshot, int(args[5])),
-                                 boss, target_window_id)
-        except (OSError, ValueError):
-            return "Cannot verify board or agent"
-    return "Unknown board action"
+            if snapshot.revision() == args[4] and (text := board.paste(snapshot, int(args[5]))):
+                return delivery.put(boss, root, board.Target(*json.loads(args[3])), text)
+        except ValueError:
+            pass
+        return "changed"
+    return ""

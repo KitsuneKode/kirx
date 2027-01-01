@@ -157,8 +157,8 @@ session() {   # the one window a group of scenes needs
   empty) printf 'new_tab\ncd %s\nlaunch sh\n' "$W/web" ;;
   cards-ideas)
     A web "claude working 'Polish the pricing page' 'Editing Pricing.svelte'"
-    A web "codex idle 'Check the checkout flow' ''"
-    A api "codex blocked 'Test the migration' 'Run the migration?' permission"
+    A web "codex blocked 'Check the checkout flow before the Friday release' 'Run the checkout tests?' permission"
+    A api "codex idle 'Test the migration' ''"
     A site "gemini done 'Rebuild the docs' 'All checks passed'"
     printf 'focus_tab 0\n' ;;
   cards-*)
@@ -392,6 +392,16 @@ for s in $SCENES; do
       sleep 1
       [ "$(pane)" = "$origin" ] || fail "Ideas took focus"
       snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry
+      ideas() { K "$1" --match 'title:^Ideas$' "${@:2}"; }
+      ideas send-key x; sleep 1.5; snap "$s-question"; ideas send-key escape; sleep .4
+      for _ in {1..8}; do
+        n=$(ideas ls | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["tabs"][0]["windows"][0]["columns"])')
+        [ "$n" != 30 ] || break
+        ideas resize-window --increment $((30 - n)) >/dev/null; sleep .4
+      done
+      [ "$n" = 30 ] || fail "Ideas has $n columns"
+      snap "$s-30"; touch "$STATE/pxbar-off"; ideas send-key r; sleep .8; snap "$s-30-text"
+      rm "$STATE/pxbar-off"; ideas send-key r; sleep .5; ideas resize-window --axis reset
       for count in 0 1 200; do
         PYTHONPATH="$TREE/python" python3 - "$STATE" "$W/web" "$count" <<'PYBOARD' || fail "replace Ideas"
 import os, sys, tempfile

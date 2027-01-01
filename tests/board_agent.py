@@ -1,75 +1,45 @@
 #!/usr/bin/python3
-"""Raw, deliberately slow test composer. Log exactly what came through the PTY."""
+"""Fake Claude or Codex: a composer whose mode is a file. Logs the exact bytes that came through the PTY."""
 import os
 from pathlib import Path
 import select
 import sys
-import time
 import tty
 
-agent = Path(sys.argv[0]).name
+claude = Path(sys.argv[0]).name == "claude"
 mode = Path(sys.argv[1])
+FOOT = {"plan": "⏸ plan mode on (shift+tab to cycle)", "bypass": "⏵⏵ bypass permissions on (shift+tab to cycle)",
+        "busy": "esc to interrupt"}
 tty.setraw(0)
+state, draft = "", ""
 
 
-def draw(state, draft=""):
-    busy = state == "busy"
-    lines = ["esc to interrupt"] if busy else []
+def draw():
+    os.write(1, (f"\033[?2004{'l' if state == 'keys' else 'h'}\033[2J\033[H").encode())
+    lines = ["● Hello"]
+    if state == "busy":
+        lines.append("✻ Undulating… (2s · ↓ 1k tokens · esc to interrupt)")
     if state == "question":
-        lines.append("Do you want to proceed?")
-    if agent == "claude":
-        lines.append("────────────")
-        if state == "multiline":
-            lines.append("❯\u00a0unfinished")
-        mark = "  ❯ " if state == "multiline" else "❯\u00a0"
-        tail = ["────────────", "  ⏵⏵ auto mode on (shift+tab to cycle)"]
-        value = draft
+        lines += ["─" * 20, " Bash command", "   rm -rf build", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "",
+                  " Esc to cancel · Tab to amend"]
+    elif claude:
+        lines += ["─" * 20, "❯ " + draft, "─" * 20, "  synthetic-model · 42% context · main*", "  " + FOOT.get(state, "? for shortcuts")]
     else:
-        mark = "› "
-        tail = ["", "  offline default · /work"]
-        style = "" if state == "draft" else "\033[2m"
-        value = draft or style + "Ask Codex to do anything\033[0m"
-    pos = f"\033[{len(lines)+1};{len(mark)+len(draft)+1}H"
-    text = "\r\n".join([*lines, mark + value, *tail])
-    os.write(1, ("\033[?2004h\033[2J\033[H" + text + pos).encode())
+        lines += ["", "› " + (draft or "\033[2mAsk Codex to do anything\033[0m"), "", "  offline default · /work"]
+    os.write(1, "\r\n".join(lines).encode())
 
 
-previous = ""
-buf = b""
 while True:
-    state = mode.read_text().strip()
-    if not state:
-        continue
-    if state != previous:
-        previous, buf = state, b""
-        draw(state)
+    now = mode.read_text().strip()
+    if now == "exit":
+        break
+    if now and now != state:
+        state = now
+        draw()
         mode.with_suffix(".ready").write_text(state)
-    if state == "unread":
-        if mode.with_suffix(".exit").exists():
-            break
-        time.sleep(.02)
-        continue
-    if not select.select([0], [], [], .02)[0]:
-        continue
-    data = os.read(0, 65536)
-    if not data:
-        break
-    with mode.with_suffix(".received").open("ab") as log:
-        log.write(data)
-    buf += data
-    if state == "read":
-        break
-    delay = float(state.split(":")[1]) if state.startswith("slow:") else 0
-    if b"\r" in buf:
-        if state == "submitted":
-            break
-        time.sleep(delay)
-        draw("busy")
-        buf = b""
-    elif b"\033[200~" not in buf or b"\033[201~" in buf:
-        time.sleep(delay)
-        draft = buf.replace(b"\033[200~", b"").replace(b"\033[201~", b"").decode()
-        if state != "silent":
-            draw("question" if state == "ask" else state, "[Pasted text]" if state == "fold" else draft)
-        if state == "echo":
-            break
+    if select.select([0], [], [], .02)[0]:
+        data = os.read(0, 65536)
+        with mode.with_suffix(".received").open("ab") as log:
+            log.write(data)
+        draft += data.replace(b"\033[200~", b"").replace(b"\033[201~", b"").decode()
+        draw()
