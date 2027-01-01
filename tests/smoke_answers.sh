@@ -68,6 +68,7 @@ open_() { K ls | grep -q kittymux_modal; }
 closed() { ! open_; }
 looking() { K ls | python3 -c "import json,sys; sys.exit(0 if any(t['is_active'] and w['is_active'] and w['id']==$WID for o in json.load(sys.stdin) for t in o['tabs'] for w in t['windows']) else 1)"; }
 offers() { kirx answer "$KEY" --json | python3 -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if d['$1'] else 1)"; }
+idle() { [ "$(field state)" != waiting ]; }
 field() { kirx answer "$KEY" --json | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['$1'] if '$1' != 'request' else d['request']['id'])"; }
 unread() { kirx inbox --json | python3 -c "import json,sys; sys.exit(0 if any(e.get('prompt_fp')=='$1' and e['status']=='unread' for e in json.load(sys.stdin)['events']) else 1)"; }
 pick() { open_ || fail "the card is gone before Enter: $*"; X key Return; }          # an Enter must never reach the agent because the card had closed
@@ -106,7 +107,7 @@ until_ 20 in_pane "The menu took '\\x1b'" || fail "the menu did not get exactly 
 tail -n 1 "$T/fake/log" | grep -qF "u001b" && [ "$(grep -c '"key"' "$T/fake/log")" = $((keys + 1)) ] || fail "more than one Escape was typed"
 kirx answer "$KEY" deny --request-id "$menu" >/dev/null; [ "$(grep -c '"key"' "$T/fake/log")" = $((keys + 1)) ] || fail "a second deny was typed after the menu had gone"
 echo "  ok   a menu takes no allow and no words, and one Escape for a deny that names its request"
-away; until_ 60 offers reply_id || fail "the agent is not back at its prompt after the Escape"      # a scan has seen it; the next menu is a new request
+away; until_ 60 idle || fail "the agent is not back at its prompt after the Escape"      # past the grace for a repaint, so the next menu is a new request
 echo "ask rm -rf dist" >> "$T/fake/do"; until_ 60 logged '["menu", "rm -rf dist"]' || fail "no second menu"; until_ 40 offers menu_id || fail "no deny is offered at the second menu"
 until_ 40 unread "$(field menu_id)" || fail "the inbox has no unread event for the second menu: $(kirx inbox --json | tail -c 900)"
 [ "$(sha256sum < "$H/.claude/settings.json")" = "$BEFORE" ] || fail "the settings changed before the yes"
