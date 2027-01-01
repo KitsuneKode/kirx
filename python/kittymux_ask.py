@@ -238,7 +238,12 @@ def _notice(boss, text):
         _log()
 
 
-def _change(before, after):
+def _change(before, after, previous_agent, current_agent):
+    # A completion stops being a close risk once read. The scanner still knows who finished.
+    if current_agent and previous_agent and current_agent[1] and current_agent[1] == previous_agent[1]:
+        if current_agent[0] == "done" and previous_agent[0] != "done":
+            import kittymux_agents
+            return f"{kittymux_agents.product_label(current_agent[1])} just finished."
     state, who = after or ("", "")
     if who and who == (before or ("", ""))[1]:
         if state == "finished":
@@ -283,7 +288,8 @@ def _many(boss, tabs, always: bool, batch="") -> None:
                 changed = next((key for key in (str(w.id) for w in current)
                                 if risk(latest, key) != risk(states, key) or now.get(key) != agent_snapshot.get(key)), None)
                 if changed is not None:
-                    skipped.append(_change(states.get(changed), latest.get(changed)))
+                    skipped.append(_change(states.get(changed), latest.get(changed),
+                                           agent_snapshot.get(changed), now.get(changed)))
                     continue
             boss.close_tab_no_confirm(tab)
         if skipped:

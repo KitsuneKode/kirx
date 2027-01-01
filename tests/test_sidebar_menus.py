@@ -130,7 +130,7 @@ class SidebarMenus(unittest.TestCase):
         boss = Boss(tabs)
         boss.active_window, boss.confirm, boss.close_tab_no_confirm = tabs[0][0], Mock(), Mock()
         states = {"1": ("working", "codex"), "2": ("waiting", "claude")}
-        with patch("kittymux_scan._RT.unread", {"1"}, create=True), \
+        with patch("kittymux_scan._RT.unread", set(), create=True), \
                 patch("kittymux_closeguard.window_states", return_value=states), \
                 patch("kittymux_ask._notice", create=True) as notice:
             actions.ask_tabs(boss, 1, [1, 2], other=True)
