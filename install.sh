@@ -61,16 +61,16 @@ fi
 ok "deps: jq, python3, fzf, git, kitty ${kitty_ver:-?}"
 
 if command -v cargo >/dev/null && command -v rustc >/dev/null &&
-    cargo build --quiet --locked --release --manifest-path "$KITTYMUX_HOME/native/rex-attach/Cargo.toml" \
-        --target-dir "$KITTYMUX_HOME/native/rex-attach/target" 2>/dev/null; then
-    ok "Built the native Rex pane client. Open panes keep their current client."
+    cargo build --quiet --locked --release --manifest-path "$KITTYMUX_HOME/native/Cargo.toml" \
+        -p kirx-rex-attach -p kirx-hooks --target-dir "$KITTYMUX_HOME/native/target" 2>/dev/null; then
+    ok "Built native status, tabs and Rex pane clients. Open panes keep their current client."
 else
-    say "Skipped the native Rex build. Python is available for Rex panes."
+    say "Skipped the optional native build. Shell and Python commands remain available."
 fi
 
 if (( BUILD_CARDS )); then
     if command -v cargo >/dev/null && command -v rustc >/dev/null; then
-        cargo build --locked --release --manifest-path "$KITTYMUX_HOME/native/cards-encode/Cargo.toml" ||
+        cargo build --locked --release --manifest-path "$KITTYMUX_HOME/native/cards-encode/Cargo.toml" --target-dir "$KITTYMUX_HOME/native/target" ||
             warn "The optional cards encoder failed to build. The existing sidebar is still available."
     else
         warn "Rust is unavailable, so pane cards stay off."

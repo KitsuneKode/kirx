@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Faster agent hooks and tab lists.** When Cargo is available, the installer builds optional Rust helpers for `mux-status` and `kirx tabs --json`. The shell and Python commands remain available. A stalled hook now times out even when the terminal or remote control stops responding.
+
 - **Faster CLI startup.** `kirx` and `kittymux` load commands on demand. Repeated calls can reuse Python’s bytecode cache even when the installation directory is read-only.
 
 - **Since you last looked.** The command palette starts with what your agents did while you looked elsewhere for five minutes or more: agents that need you (with their question), failed or out of quota, then finished runs (with their file and line summary when known). At most five rows appear, followed by **N more in Activity**. One agent appears once and is not repeated under **Needs you**; muted agents, closed panes and prompts the agent already moved past are left out. Once it has been on screen it does not repeat, while every event stays in **Activity**. Enter jumps to the pane and marks the event read; Tab opens its request. Built from existing inbox, agent and diff records in both the drawn and text cards.

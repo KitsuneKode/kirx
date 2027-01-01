@@ -339,8 +339,9 @@ variables — `kittymux_status` and `kittymux_msg` — that the watcher records 
 redraws on instantly. The message comes from `--msg`, from the hook's JSON on stdin
 (Claude Code `Notification` → `.message`) or from a JSON last argument (Codex `notify` →
 `.last-assistant-message`). It writes the OSC 1337 `SetUserVar` escape to the tty (works
-over ssh, no socket needed) and falls back to kitty remote control. It never blocks or
-fails the agent.
+over ssh, no socket needed) and falls back to kitty remote control. A stalled hook times out and returns success. Incorrect arguments exit with code 2.
+
+On Linux, `./install.sh` also tries to build Rust helpers for `bin/mux-status` and `kirx tabs --json`. If Cargo is unavailable, the build fails or a helper is missing or incompatible, the shell hook and Python tab reader still work. Set `KIRX_NATIVE_HOOKS=python` to use both fallbacks or `KIRX_NATIVE_HOOKS=native` to select compatible helpers. Plain `kirx tabs` stays in Python.
 
 Notifications and the "elsewhere" cues are covered under [Agent status → When you are elsewhere](#when-you-are-elsewhere).
 
