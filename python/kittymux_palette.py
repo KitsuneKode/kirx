@@ -280,7 +280,7 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
             item["section"] = section
             out.append(item)
         if not host.sessions:
-            item = _item("Sessions", "No sessions")
+            item = _item("Sessions", "Add it to Rex as ssh://HOST") if host.why else _item("Sessions", "No sessions")
             item["section"] = section
             out.append(item)
     return out

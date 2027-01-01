@@ -140,29 +140,6 @@ pub fn read_keys(buf: &mut [u8]) -> usize {
     unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) }.max(0) as usize
 }
 
-/// The kernel asks after 20 quiet seconds and gives up at 30. Nothing in this process wakes for it.
-pub fn notice_a_dead_line(fd: RawFd) -> io::Result<()> {
-    for (level, option, value) in [
-        (libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, 20),
-        (libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 5),
-        (libc::IPPROTO_TCP, libc::TCP_USER_TIMEOUT, 30_000),
-        (libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1),
-    ] {
-        let value: i32 = value;
-        // SAFETY: every one of these options reads one int.
-        check(unsafe {
-            libc::setsockopt(
-                fd,
-                level,
-                option,
-                std::ptr::addr_of!(value).cast(),
-                std::mem::size_of::<i32>() as _,
-            )
-        })?;
-    }
-    Ok(())
-}
-
 #[derive(Default, Copy, Clone, PartialEq)]
 pub struct Size {
     pub columns: u16,

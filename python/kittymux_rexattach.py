@@ -4,6 +4,7 @@ import argparse
 import base64
 import codecs
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -32,6 +33,7 @@ TERMINAL_CREATOR = "com.superlogical.terminal"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE = 1024 * 1024
 HANDSHAKE_TIMEOUT = 5
+QUIET, ANSWER = 20, 10         # a server on TCP is asked after this many silent seconds, and has this many to answer
 APC = b"\x1b_rex1;"
 ST = b"\x1b\\"
 PASTE_START = b"\x1b[200~"
@@ -123,6 +125,18 @@ class Endpoint:
     path: str = ""
     host: str = ""
     port: int = 0
+    tunnel: bool = False
+
+    def __post_init__(self):
+        if self.path or self.host == "localhost":
+            return
+        try:
+            addr = ipaddress.ip_address(self.host)
+            if "%" not in self.host and (getattr(addr, "ipv4_mapped", None) or addr).is_loopback:
+                return
+        except ValueError:
+            pass
+        raise ValueError("For remote Rex, use an SSH or TLS tunnel to a loopback port.")
 
     @classmethod
     def parse(cls, endpoint):
@@ -131,19 +145,22 @@ class Endpoint:
         if endpoint.startswith("/"):
             return cls(path=endpoint)
         url = urlsplit(endpoint if "://" in endpoint else "tcp://" + endpoint)
-        if (url.scheme not in ("tcp", "http", "ws") or not url.hostname or not url.port
+        if (url.scheme not in ("tcp", "http", "ws", "tunnel") or not url.hostname or not url.port
                 or url.username is not None or url.path not in ("", "/") or url.query or url.fragment
                 or not url.netloc.isascii() or any(c.isspace() for c in url.netloc)):
             raise ValueError("use a Unix socket path or a TCP host:port")
-        return cls(host=url.hostname, port=url.port)
+        host = "127.0.0.1" if url.hostname == "127.1" else url.hostname
+        return cls(host=host, port=url.port, tunnel=url.scheme == "tunnel")
 
     def connect(self):
         if not self.path:
-            sock = socket.create_connection((self.host, self.port), HANDSHAKE_TIMEOUT)
-            # The kernel asks after 20 quiet seconds and gives up at 30. Nothing in this process wakes for it.
-            for option, value in ((socket.TCP_KEEPIDLE, 20), (socket.TCP_KEEPINTVL, 5), (socket.TCP_USER_TIMEOUT, 30000)):
-                sock.setsockopt(socket.IPPROTO_TCP, option, value)
-            return sock
+            # Connect to numeric addresses only, even with a broken localhost mapping.
+            if self.host == "localhost":
+                try:
+                    return socket.create_connection(("::1", self.port), HANDSHAKE_TIMEOUT)
+                except OSError:
+                    return socket.create_connection(("127.0.0.1", self.port), HANDSHAKE_TIMEOUT)
+            return socket.create_connection((self.host, self.port), HANDSHAKE_TIMEOUT)
         sock = socket.socket(socket.AF_UNIX)
         try:
             sock.settimeout(HANDSHAKE_TIMEOUT)
@@ -188,8 +205,6 @@ class WebSocket:
                 if end >= 0 and end < 16384:
                     validate_upgrade(head[:end], key, protocol)
                     sock.settimeout(HANDSHAKE_TIMEOUT)
-                    if protocol == CONTROL:         # one of the two is enough: they share the way there
-                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
                     return cls(sock, head[end + 4:])
                 if len(head) >= 16384:
                     raise ProtocolError("WebSocket upgrade headers are too large")
@@ -598,6 +613,7 @@ class Attachment:
         self.link = ""             # the state kitty was told, one of kittymux_rexlink
         self.clock = None          # readable after the computer slept
         self.answer_by = None      # the line must carry something by then
+        self.ask_at = time.monotonic() + QUIET           # when a server behind a tunnel is asked whether it is still there
 
     def own(self, mode):
         """The terminal has the size its owner asked for. "request" waits in line, "take" gets it now."""
@@ -875,14 +891,17 @@ class Attachment:
             try:
                 # A response and the next status event may share one socket read.
                 self.control.drain(readable=control in ready)
+                now = time.monotonic()
                 if control in ready or data in ready:
-                    self.answer_by = None
-                if self.clock in ready:
+                    self.answer_by, self.ask_at = None, now + QUIET
+                if woke := self.clock in ready:
                     rexhold.read_clock(self.clock)
-                    self.control.ws.send(9, b"")        # a line that died in the sleep looks alive until it is used
-                    self.answer_by = time.monotonic() + HANDSHAKE_TIMEOUT
-                if self.answer_by and time.monotonic() > self.answer_by:
-                    raise TimeoutError("nothing came back after the computer slept")
+                # A line that died, in the sleep or behind a tunnel, looks alive until it is used.
+                if woke or not (self.endpoint.path or self.answer_by or now < self.ask_at):
+                    self.control.ws.send(9, b"")
+                    self.answer_by = now + (HANDSHAKE_TIMEOUT if woke else ANSWER)
+                if self.answer_by and now > self.answer_by:
+                    raise TimeoutError("the server does not answer")
                 if self.resized:
                     self.resize()
                 stdin = os.read(self.stdin, 4096) if self.stdin in ready else b""
@@ -953,7 +972,7 @@ def default_socket() -> str:
 def parse_args(argv):
     command_name = "kirx" if os.path.basename(sys.argv[0]) == "kirx" else "kittymux"
     parser = argparse.ArgumentParser(prog=f"{command_name} rex")
-    server_help = "Rex Unix socket or TCP host:port (default: REX_SERVER or the local Rex socket)"
+    server_help = "Rex Unix socket or loopback host:port (default: REX_SERVER or the local Rex socket)"
     parser.add_argument("-S", "--server", help=server_help)
     commands = parser.add_subparsers(dest="action", required=True)
     for name in ("attach", "open"):

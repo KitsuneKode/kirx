@@ -31,7 +31,7 @@ RUN=$T/run CFG=$T/config
 mkdir -m700 "$RUN" "$CFG" "$T/state" "$HOME"
 export XDG_RUNTIME_DIR=$RUN KITTYMUX_SOCKET_DIRS=$RUN KITTYMUX_LEGACY_SOCKET_DIR=$RUN KITTY_CACHE_DIRECTORY=$T/cache KITTY_CONFIG_DIRECTORY=$CFG
 export KITTYMUX_STATE=$T/state KITTYMUX_NOTIFY=0 KITTYMUX_PXBAR=0 KITTYMUX_USAGE_LIVE=0 LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa
-near=unix://$T/near.sock far=http://192.0.2.2:8010
+near=unix://$T/near.sock far=http://127.0.0.1:8010 there=http://192.0.2.2:8010
 export KITTYMUX_REX_ENDPOINT=$near REX_HOME=$near
 pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; done; }
@@ -53,15 +53,37 @@ unshare -n bash -ec '
     ip address add 192.0.2.2/24 dev there
     ip link set there up
     exec rex --autostart=false server run --listen "$1" --allow-anonymous --state-dir "$T/far" --restore=false --no-fs
-' _ "$far" >"$T/far.log" 2>&1 & farpid=$!; pids+=("$farpid")
+' _ "$there" >"$T/far.log" 2>&1 & farpid=$!; pids+=("$farpid")
 wait_for test -s "$T/ready"
 ip link set there netns "$farpid"
+# The local end of somebody's tunnel: kirX connects to this computer only.
+python3 - <<'RELAY' >"$T/relay.log" 2>&1 & pids+=("$!")
+import asyncio
+async def pump(reader, writer):
+    try:
+        while data := await reader.read(65536):
+            writer.write(data)
+            await writer.drain()
+    finally:
+        writer.close()
+async def relay(reader, writer):
+    try:
+        peer, target = await asyncio.wait_for(asyncio.open_connection("192.0.2.2", 8010), 2)
+    except (OSError, TimeoutError):
+        return writer.close()
+    await asyncio.gather(pump(reader, target), pump(peer, writer), return_exceptions=True)
+async def main():
+    async with await asyncio.start_server(relay, "127.0.0.1", 8010) as server:
+        await server.serve_forever()
+asyncio.run(main())
+RELAY
 rex --autostart=false server run --listen "$near" --state-dir "$T/near" --restore=false --no-fs >"$T/near.log" 2>&1 & pids+=("$!")
 N() { rex --autostart=false -S "$near" "$@"; }
 F() { rex --autostart=false --timeout=2s -S "$far" "$@"; }
 wait_for N ls --json >/dev/null
 wait_for F ls --json >/dev/null
 N hosts add studio "$far" >/dev/null
+N hosts add attic "$there" >/dev/null                # saved without encryption: kirX must not use it
 N new --shell none calm-otter -- sh -c 'echo on-the-near-machine; exec sleep 600' >/dev/null
 F new --shell none remote-build -- sh -c 'echo on-the-far-machine; exec sleep 600' >/dev/null
 "$HERE/xvfb.sh" -noreset -screen 0 1040x650x24 3>"$T/display" >"$T/x.log" 2>&1 & pids+=("$!")
@@ -119,7 +141,8 @@ if CLI rex rename oops >/dev/null 2>&1 || grep -q oops < <(N ls --json); then fa
 echo "  ok   rename from a remote pane reached only that machine, and no pane means no rename"
 
 session=$(F ls --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["sessions"][0]["session_id"])')
-host=$(N api call hosts.list | python3 -c 'import json,sys;print(json.load(sys.stdin)["hosts"][0]["id"])')
+saved() { N api call hosts.list | python3 -c 'import json,sys;print(next(h["id"] for h in json.load(sys.stdin)["hosts"] if h["label"] == sys.argv[1]))' "$1"; }
+host=$(saved studio) attic=$(saved attic)
 # Forward a port to the far machine with the real parser, and fetch through it.
 F run -s over-there --shell none --json -- python3 -c '
 import http.server
@@ -151,6 +174,7 @@ refused() { # MACHINE-ROW SENTENCE: nothing opens, and the person reads why
     wait_for back
 }
 refused "${host%?}$(printf %x $(( (16#${host: -1} + 1) % 16 )))" "not in your Rex hosts"
+refused "$attic" "attic is saved with a plain address"
 ip link set here down
 refused "$host" "studio is not answering"
 if grep -q over-there < <(N ls --json); then fail "the near machine got the session"; fi

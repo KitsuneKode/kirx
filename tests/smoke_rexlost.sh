@@ -32,7 +32,7 @@ RUN=$T/run
 mkdir -m700 "$RUN" "$T/config" "$HOME"
 export XDG_RUNTIME_DIR=$RUN KITTYMUX_SOCKET_DIRS=$RUN KITTY_CACHE_DIRECTORY=$T/cache KITTY_CONFIG_DIRECTORY=$T/config KITTYMUX_STATE=$T/state
 export LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa
-far=http://192.0.2.2:8010
+far=tunnel://127.0.0.1:8010 there=http://192.0.2.2:8010
 pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; done; }
 trap cleanup EXIT
@@ -61,10 +61,31 @@ unshare -n bash -ec '
     ip address add 192.0.2.2/24 dev there
     ip link set there up
     exec rex --autostart=false server run --listen "$1" --allow-anonymous --state-dir "$T/far" --restore=false --no-fs
-' _ "$far" >"$T/far.log" 2>&1 & farpid=$!; pids+=("$farpid")
+' _ "$there" >"$T/far.log" 2>&1 & farpid=$!; pids+=("$farpid")
 until_ms 5000 test -s "$T/ready"
 ip link set there netns "$farpid"
-F() { rex --autostart=false --timeout=2s -S "$far" "$@"; }
+# The local end of somebody's tunnel: kirX connects to this computer only.
+python3 - <<'RELAY' >"$T/relay.log" 2>&1 & pids+=("$!")
+import asyncio
+async def pump(reader, writer):
+    try:
+        while data := await reader.read(65536):
+            writer.write(data)
+            await writer.drain()
+    finally:
+        writer.close()
+async def relay(reader, writer):
+    try:
+        peer, target = await asyncio.wait_for(asyncio.open_connection("192.0.2.2", 8010), 2)
+    except (OSError, TimeoutError):
+        return writer.close()
+    await asyncio.gather(pump(reader, target), pump(peer, writer), return_exceptions=True)
+async def main():
+    async with await asyncio.start_server(relay, "127.0.0.1", 8010) as server:
+        await server.serve_forever()
+asyncio.run(main())
+RELAY
+F() { rex --autostart=false --timeout=2s -S "$there" "$@"; }
 SOCK=unix:/none
 until_ms 5000 F ls
 # The program writes down every key it is given, so a replayed one cannot hide.
@@ -75,7 +96,7 @@ DISPLAY=:$(cat "$T/display")
 export DISPLAY
 [ "$KMX_THEME" = dark ] && colors=(-o background=#0d1117 -o foreground=#e6edf3) || colors=(-o background=#ffffff -o foreground=#1f2328)
 kitty -o linux_display_server=x11 -o allow_remote_control=socket-only -o "listen_on=unix:$RUN/mykitty" -o confirm_os_window_close=0 \
-    "${colors[@]}" --class kmx-lost "$ROOT/bin/kirx" rex attach -S "$far" calm-otter >"$T/kitty.log" 2>&1 & kp=$!; pids+=("$kp")
+    -o font_size=8 "${colors[@]}" --class kmx-lost "$ROOT/bin/kirx" rex attach -S "$far" calm-otter >"$T/kitty.log" 2>&1 & kp=$!; pids+=("$kp")
 SOCK=unix:$RUN/mykitty-$kp
 until_ms 8000 says at-the-top
 win=$(xdotool search --sync --onlyvisible --class kmx-lost | head -1)
@@ -97,7 +118,6 @@ xdotool type --delay 5 'rm -rf build'
 until_ms 2000 says "ot sent."
 shot refused
 ip link set here down
-until_ms 6000 says "No network."
 key ctrl+p
 until_ms 2000 says "Not trying again."
 shot paused

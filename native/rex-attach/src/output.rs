@@ -1,7 +1,5 @@
 //! Strip Rex's snapshot and private APCs. Only insert a status between VT sequences.
 use crate::{tty::Tty, wire::MAX, Error, Result};
-#[cfg(test)]
-use base64::{engine::general_purpose::STANDARD, Engine};
 use memchr::{memchr, memmem::find};
 use serde_json::{json, Value};
 
@@ -362,6 +360,7 @@ fn never_splice_a_status() {
 
 #[test]
 fn a_lost_connection_is_reported_even_when_the_ports_are_back() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
     let port = |v: &str| {
         format!(
             "\x1b]1337;SetUserVar=kittymux_rex_ports={}\x07",
