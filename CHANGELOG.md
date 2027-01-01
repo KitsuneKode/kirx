@@ -4,9 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- **Custom actions.** Run a program in any language from search, a tab menu or your own shortcut. Start with `kirx actions new sample`. Review the command before it runs and again after changes. Use `kirx ask` or pipe choices to `kirx pick` for input from the card.
-
 - **Menus keep up with the pointer.** Sweeping across Settings or any other card draws only the newest row, so Escape closes it at once instead of waiting behind old pictures. Escape also works while a card is still opening; before, that key was lost. An upgrade now replaces the pane-card encoder in kitty windows that are already open; before, a pane could turn blank with a cut header. An encoder that is too old turns pane cards off. The whole top of the narrow sidebar now opens it again, so a second click in the same place always lands.
+
+- **Custom actions.** Run a program in any language from search, a tab menu or your own shortcut. Start with `kirx actions new sample`. Review the command before it runs and again after changes. Use `kirx ask` or pipe choices to `kirx pick` for input from the card.
 
 - **Five new shortcuts.** Open the palette with `ctrl+shift+p`, Find with `ctrl+shift+f` and Settings with `ctrl+,`. Press again to close. Start a session here with `ctrl+shift+n` or split the focused pane along its longer side with `ctrl+shift+d`. Existing kirX keys still work. Install and upgrade skip any of these five keys already mapped in your kitty config.
 - Pane cards now leave the full sidebar height available for tabs. The rail keeps a whole first word when a title needs shortening. The focused pane has a stronger outline. Inactive panes keep faint text at its original contrast and dim stronger text to no less than 3:1. Turn on `card-focus-color` to use kitty’s active border colour for focus.

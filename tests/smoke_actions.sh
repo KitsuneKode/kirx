@@ -29,7 +29,7 @@ unset HYPRLAND_INSTANCE_SIGNATURE WAYLAND_DISPLAY KITTY_LISTEN_ON KITTY_WINDOW_I
 export HOME=$T/home KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$T/state KITTYMUX_SOCKET_DIRS=$RUN PATH="$tree/bin:$PATH"
 export XDG_CONFIG_HOME=$HOME/.config XDG_CACHE_HOME=$T/cache KITTYMUX_NOTIFY=0 KITTYMUX_SOCKETLINK=0 KITTYMUX_PXBAR=${ACTION_PIXELS:-0}
 export KITTYMUX_REX_ENDPOINT=unix://$T/unused REX_AUTOSTART=0
-Xvfb -displayfd 3 -screen 0 960x640x24 3>"$T/display" >"$T/log" 2>&1 & xp=$!
+bash "$source_tree/tests/xvfb.sh" -screen 0 960x640x24 3>"$T/display" >"$T/log" 2>&1 & xp=$!
 for _ in {1..80}; do [[ -s $T/display ]] && break; sleep .05; done
 [[ -s $T/display ]] || { echo "FAIL: Xvfb would not start"; exit 1; }
 DISPLAY=:$(cat "$T/display")
@@ -113,6 +113,7 @@ if [[ -z ${ACTIONS_TREE:-} ]]; then
     xdotool type --delay 35 broken
     if [[ $KITTYMUX_PXBAR == 1 ]]; then shot disabled; else wait_for shown "Invalid files"; fi
     key Return ctrl+u
+    if [[ $KITTYMUX_PXBAR == 1 ]]; then sleep .5; else wait_for shown "Search tabs"; fi
 fi
 xdotool type --delay 35 sample
 if [[ $KITTYMUX_PXBAR == 1 ]]; then shot search; else wait_for shown "Hello from sample"; fi
