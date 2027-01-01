@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Usage shows what’s left.** Open a provider to see its accounts and their limits. A thin marker shows an even pace. The card estimates when you may run out and shows the age of old numbers. Name local Claude Code and Codex folders in `usage-accounts.json`.
+
 - **Menus keep up with the pointer.** Sweeping across Settings or any other card draws only the newest row, so Escape closes it at once instead of waiting behind old pictures. Escape also works while a card is still opening; before, that key was lost. An upgrade now replaces the pane-card encoder in kitty windows that are already open; before, a pane could turn blank with a cut header. An encoder that is too old turns pane cards off. The whole top of the narrow sidebar now opens it again, so a second click in the same place always lands.
 
 - **Five new shortcuts.** Open the palette with `ctrl+shift+p`, Find with `ctrl+shift+f` and Settings with `ctrl+,`. Press again to close. Start a session here with `ctrl+shift+n` or split the focused pane along its longer side with `ctrl+shift+d`. Existing kirX keys still work. Install and upgrade skip any of these five keys already mapped in your kitty config.

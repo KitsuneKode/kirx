@@ -10,7 +10,6 @@ import kittymux_agents
 import kittymux_answer
 import kittymux_meters as M
 import kittymux_palette as P
-import kittymux_place
 import kittymux_switches as SW
 from kittymux_modal import ALIAS  # noqa: F401 (the card reads it here)
 
@@ -66,40 +65,177 @@ def _amount(meter: dict) -> str:
     return f"{n} {'tokens' if meter.get('unit') == 'tok' else meter.get('unit') or ''}".strip()
 
 
-def usage(data, now: float | None = None) -> list:
-    """One group per provider, one row per limit: how much is used, and when it comes back."""
-    now = time.time() if now is None else now
+def _duration(seconds):
+    return "under 1m" if seconds < 60 else span(round(seconds / 60) * 60)
+
+
+def _age(stamp, now):
+    stamp = M.num(stamp)
+    if not stamp or stamp < 0 or stamp > now + 300:
+        return "Age unknown"
+    age = now - stamp
+    return f"{span(age)} ago" if age >= STALE_S else ""
+
+
+def _limits(account, collected, now, live):
+    """Time-to-reset is measured at collection. Sample age may be much older."""
     out = []
-    for prov in (data.get("providers") if isinstance(data, dict) else None) or []:
-        if not isinstance(prov, dict):
+    sample = account.get("sample_ts", collected)
+    rows = account.get("rows")
+    for raw in rows[:M.MAX_ROWS] if isinstance(rows, list) else []:
+        if not isinstance(raw, dict):
             continue
-        s = M.summary(prov)
-        name = s["name"]
-        group = kittymux_agents.product_label(name) if name in kittymux_agents.AGENTS else name.title()
-        add = lambda title, detail="", right="", **extra: out.append(dict(P._item(group, title, detail, ("·", "muted"), "", right), **extra))
-        if s["status"] == "missing":
+        live_rows = live.get("rows")
+        is_live = isinstance(live_rows, list) and raw in live_rows
+        stamp = live.get("ts") if is_live else None
+        age = _age(stamp if is_live else sample, now)
+        if is_live and live.get("error") and not age:
+            age = f"{_duration(max(0, now - stamp))} ago"
+        elapsed = max(0, now - (M.num(stamp or collected) or now))
+        if "@" in str(raw.get("label", "")) or "@" in str(raw.get("text", "")):
             continue
-        if s["status"] in ("error", "empty", "pending"):
-            add({"error": "Could not be read", "empty": "Nothing used yet", "pending": "Reading…"}[s["status"]],
-                kittymux_place.clean(str(prov.get("err") or ""))[:60] if s["status"] == "error" else "")
-            continue
-        sample = M.num(prov.get("sample_ts"))
-        old = f"as of {span(now - sample)} ago" if sample and now - sample >= STALE_S else ""
-        for m in M.meters(prov):
-            label = PERIOD.get(str(m.get("label") or "").lower(), str(m.get("label") or "").capitalize())
+        for m in M.meters({"rows": [raw]}):
+            key = m["label"].lower()
+            title = PERIOD.get(key, M.display_name(m["label"]).capitalize() or "Limit")
+            row = dict(P._item("", title), usage="info", age=age)
             if m["kind"] == "quota":
-                back = f"back in {span(m['rem_s'])}" if m.get("rem_s") is not None else ""
-                add(label or "Limit", old or back, f"{round(m['pct'])}%", meter=m["pct"], tone="muted" if m.get("clock") else ("hot" if m["pct"] >= 100 else "warm" if m["pct"] >= 80 else "calm"))
+                rem = m["rem_s"]
+                if rem is not None and rem > 0:
+                    rem -= elapsed
+                    if rem <= 0:
+                        row.update(detail="Reset passed", right="Awaiting sample")
+                        out.append(row)
+                        continue
+                else:
+                    rem = None
+                reset = "Resets in " + _duration(rem) if rem else ""
+                if m["clock"]:
+                    row.update(detail=age or reset, right="Window open")
+                else:
+                    # Legacy text and inferred periods are fine for labels, never for projections.
+                    window = None if age or raw.get("inferred_window") or not M.num(raw.get("rem_s")) else raw.get("window_s")
+                    used = M.num(raw.get("pct"))
+                    if used is None or not 0 <= used <= 100:
+                        continue
+                    left = 100 - used
+                    tone, marker, end = M.pace(used, rem, window)
+                    value = "<1% left" if 0 < left < 1 else f"{int(left)}% left"
+                    forecast = ("Used up" if not left else "Runs out in " + _duration(end) if end is not None
+                                else "Lasts until then" if marker is not None else "")
+                    short = ("Back in " + _duration(rem) if not left and rem else "Used up" if not left
+                             else "Out in " + _duration(end) if end is not None else value)
+                    row.update(usage="limit", meter=left, marker=marker, tone=tone, end=end, short=age or short,
+                               right=value, detail=age or reset, forecast=forecast)
             elif m["kind"] == "counter":
-                add(label or "Used", " · ".join(m.get("chips") or []), _amount(m))
-            elif m["kind"] == "spend" and m.get("text"):
-                add("Spent", m["text"])
-            elif m["kind"] == "state" and m.get("tone") in ("warm", "hot"):
-                text = str(m.get("text") or "")
-                add(label, text) if text.startswith("hit ") else add(text or label)      # "hit 6d ago" is about the limit, not a title
-        if not any(it["group"] == group for it in out):
-            add("Nothing used yet", old)
+                row.update(right=_amount(m), detail=age or " · ".join(m["chips"]))
+            elif key == "plan" or (key == "cap" and m.get("tone") == "hot"):
+                continue
+            else:
+                row.update(right=M.display_name(m.get("text")), detail=age)
+            out.append(row)
+    if not out:
+        status = M.summary(account)["status"]
+        text = {"error": "Could not be read", "pending": "Reading…"}.get(status, "Nothing used yet")
+        out.append(dict(P._item("", text), usage="info", age=""))
     return out
+
+
+def _risk(limit):
+    urgency = {"hot": 0, "warm": 1, "muted": 2, "calm": 3}[limit["tone"]]
+    return bool(limit["age"]), urgency, limit["end"] or 0, limit["meter"]
+
+
+def _headline(choices):
+    if not choices:
+        return "Usage", "No current quota available."
+    provider, title, limit = min(choices, key=lambda c: _risk(c[2]))
+    end = limit["end"]
+    if not limit["meter"]:
+        first = f"{title} is used up"
+    elif end is not None:
+        first = f"{title} runs out in about {_duration(end)}"
+    else:
+        first = f"{title} has {limit['right']}"
+    roomy = [(name == provider, other["meter"], who, other["right"]) for name, who, other in choices
+             if other is not limit and other["tone"] == "calm"]
+    second = ""
+    if limit["tone"] == "calm":
+        second = "At this pace it lasts until it resets."
+    elif roomy:
+        _, _, who, value = max(roomy)
+        second = f"{who} has {value}."
+    elif limit["detail"]:
+        second = limit["detail"] + "."
+    return first, second
+
+
+def usage(data, now: float | None = None, *, opened=None) -> list:
+    """Provider rows and their optional children. None expands everything for plain output."""
+    if not isinstance(data, dict) or not isinstance(data.get("providers"), list):
+        return []
+    now = time.time() if now is None else now
+    live = data.get("live") if isinstance(data.get("live"), dict) else {}
+    out, choices = [], []
+    providers = {}
+    for p in data["providers"][:32]:
+        if isinstance(p, dict) and (name := M.display_name(p.get("name"), 32).lower()):
+            providers.setdefault(name, []).extend((p, a, label, plan) for a, label, plan in M.accounts(p))
+    order = ["claude", "codex", "cursor"]
+    for name in sorted(providers, key=lambda n: order.index(n) if n in order else len(order)):
+        accounts = providers[name]
+        if not accounts:
+            continue
+        title = kittymux_agents.product_label(name)
+        expanded = opened is None or name in opened
+        children, minis = [], []
+        for account_index, (p, account, label, plan) in enumerate(accounts):
+            stamp = account.get("collected_at", p.get("collected_at", p.get("cache_ts", data.get("ts"))))
+            source = live.get(name) if account is p else None
+            limits = _limits(account, stamp, now, source if isinstance(source, dict) else {})
+            worst = min((r for r in limits if r["usage"] == "limit"), key=_risk, default=None)
+            minis.append(worst)
+            show_label = len(accounts) > 1 or bool(M.display_name(account.get("label")))
+            if worst and not worst["age"]:
+                choices.append((name, title + (" " + label if show_label else ""), worst))
+            if show_label:
+                children.append(dict(P._item("", label, plan if plan != label else ""), usage="account", divider=bool(children)))
+            for limit in limits:
+                limit["account"] = (account_index, label)
+            children.extend(limits)
+        worst = minis[0] or next(filter(None, minis), None)
+        info = next(r for r in children if r["usage"] != "account")
+        right = worst["short"] if worst else info["age"] or info["right"] or info["title"]
+        detail = f"{len(accounts)} accounts" if len(accounts) > 1 else accounts[0][-1]
+        head = P._item("", title, detail, agent=name, right=right, action={"op": "usage-fold", "id": name})
+        head.update(usage="provider", minis=minis, expanded=expanded, tone=worst["tone"] if worst else "muted",
+                    words=" ".join(a[2] for a in accounts))
+        out.append(head)
+        if expanded:
+            children[-1]["last"] = True
+            for r in children:
+                r["provider"] = name
+            out.extend(children)
+    if out:
+        out[0]["headline"] = _headline(choices)
+        ts = M.num(data.get("ts"))
+        ago = ("just now" if now - ts < 60 else f"{int((now-ts)//60)} min ago" if now-ts < 3600
+               else span(now-ts) + " ago") if ts and 0 < ts <= now + 300 else "age unknown"
+        out[0]["footer"] = "Read from this computer, " + ago
+    return out
+
+
+def changed_values(previous, rows):
+    """Only roll real samples for the same account and window, never interpolated quotas."""
+    def key(r):
+        return r.get("provider"), r.get("account"), r["title"]
+
+    old = {key(r): r["right"] for r in previous if r.get("usage") == "limit"}
+    changed = False
+    for row in rows:
+        if row.get("usage") == "limit" and key(row) in old and row["right"] != old[key(row)]:
+            row["previous"] = old[key(row)]
+            changed = True
+    return changed
 
 
 def request(ev: dict, width: int = 56, room: int = 99) -> list:

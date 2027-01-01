@@ -32,7 +32,10 @@ def num(v) -> float | None:
     """A finite number or None (bools are not numbers here)."""
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
-    f = float(v)
+    try:
+        f = float(v)
+    except OverflowError:
+        return None
     return f if math.isfinite(f) else None
 
 
@@ -227,3 +230,46 @@ def hints_for(providers, agents) -> dict:
         if h:
             out[agent] = h
     return out
+
+
+def pace(used, remaining, window):
+    """Tone, fraction of time left, seconds to exhaustion at the observed rate.
+    A reset and a duration together identify the start. No elapsed time means no rate.
+    """
+    used, remaining, window = map(num, (used, remaining, window))
+    if used is None or not 0 <= used <= 100:
+        return "muted", None, None
+    if not remaining or not window or not 0 < remaining < window:
+        return ("hot" if used == 100 else "muted"), None, None
+    marker = remaining / window
+    if used == 100:
+        return "hot", marker, None
+    if not used or (100 - used) * window >= 100 * remaining:
+        return "calm", marker, None
+    end = (window - remaining) * (100 - used) / used
+    return ("hot" if end <= 1800 else "warm"), marker, end
+
+
+def display_name(value, limit=48):
+    """Check the entire input before truncating. A clipped address still identifies someone."""
+    return _clean(value, limit) if isinstance(value, str) and "@" not in value else ""
+
+
+def accounts(provider):
+    """Local default plus configured folders, or the shared cache's own list, never its flattened rows."""
+    source = provider.get("accounts")
+    if not isinstance(source, list):
+        extra = provider.get("extra_accounts")
+        source = [provider] + (extra if isinstance(extra, list) else [])
+    for i, account in enumerate(source[:32]):
+        if not isinstance(account, dict) or summary(account)["status"] == "missing":
+            continue
+        plan = display_name(account.get("plan") or account.get("note"), 24)
+        if not account.get("plan"):
+            plan = plan_of({"note": plan})
+        rows = account.get("rows")
+        if not plan and isinstance(rows, list):
+            plan = next((display_name(r.get("plan"), 24) for r in rows[:MAX_ROWS]
+                         if isinstance(r, dict) and r.get("plan")), "")
+        label = display_name(account.get("label"))
+        yield account, label or plan or f"Account {i+1}", plan

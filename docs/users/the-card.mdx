@@ -64,7 +64,11 @@ The sidebar has the same view: the list button in its header, or `ctrl+alt+shift
 
 ## Usage
 
-One group for each provider, one row for each limit: how much is used and when it comes back. A provider that reports tokens and not a limit shows its number for today. An old sample says how old it is, and a window that has ended says so instead of showing its last value.
+The first two lines tell you which account may run out and which has room. Click a provider or press Enter to open or close its limits. Each small meter represents one account. The value beside them describes the first account with a quota. kirX never adds accounts together or switches your login.
+
+The ticks show how much you have left. The thin line marks how much would be left at an even pace. Green means your current pace lasts until reset. Amber means you may run out earlier. Red means you have used the limit or may reach it within 30 minutes, before reset.
+
+An old sample shows its age. When kirX lacks a reliable window or start time it skips the line and forecast. After a reset it waits for a new sample. Providers that report activity alone show counts instead of quota meters.
 
 The numbers come from files on this computer. Requests to a provider are [opt-in](/docs/users/customization#usage).
 

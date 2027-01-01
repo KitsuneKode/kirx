@@ -1,0 +1,16 @@
+{
+  "providers": [
+    {"name":"claude","accounts":[
+      {"label":"Personal","plan":"Max","rows":[
+        {"label":"5h","pct":78,"rem_s":7800,"window_s":18000},
+        {"label":"wk","pct":42,"rem_s":311040,"window_s":604800}]},
+      {"label":"Work","plan":"Team","rows":[
+        {"label":"5h","pct":9,"rem_s":14400,"window_s":18000},
+        {"label":"wk","pct":23,"rem_s":432000,"window_s":604800}]}]},
+    {"name":"codex","note":"Plus","rows":[
+      {"label":"5h","pct":12,"rem_s":12900,"window_s":18000},
+      {"label":"wk","pct":28,"rem_s":360000,"window_s":604800}]},
+    {"name":"cursor","note":"Pro","rows":[
+      {"label":"mo","pct":54,"rem_s":950400,"window_s":2592000}]}
+  ]
+}

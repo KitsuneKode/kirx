@@ -33,12 +33,18 @@ def usage_cmd(argv: list[str]) -> int:
     import kittymux_usagebridge
     sdir = kittymux_layout.state_dir()
     subprocess.run(["python3", os.path.join(HOME_DIR, "python", "kittymux_usagecollect.py"), "--collect-only"], check=False, stdin=subprocess.DEVNULL)
-    group = None
-    for it in kittymux_pages.usage(kittymux_usagebridge.shared(sdir, kittymux_files.read_json(os.path.join(sdir, "agent-usage.json"), {}))):
-        if it["group"] != group:
-            group = it["group"]
-            print(("" if group is None else "\n") + c("1", group))
-        print(f"  {it['title']:<24} {it['right']:>12}  {c('2', it['detail'])}")
-    if group is None:
+    data = kittymux_usagebridge.shared(sdir, kittymux_files.read_json(os.path.join(sdir, "agent-usage.json"), {}))
+    rows = kittymux_pages.usage(data)
+    if not rows:
         print(kittymux_pages.PAGES["usage"].empty)
+        return 0
+    print(*filter(None, rows[0]["headline"]), sep="\n")
+    for row in rows:
+        kind = row["usage"]
+        if kind == "provider":
+            print()
+        indent = {"provider": "", "account": "  "}.get(kind, "    ")
+        title = c("1", row["title"]) if kind in ("provider", "account") else row["title"]
+        print(indent + "  ".join(filter(None, (title, row["right"], row["detail"], row.get("forecast")))))
+    print("\n" + c("2", rows[0]["footer"]))
     return 0
