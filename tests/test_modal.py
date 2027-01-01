@@ -149,7 +149,7 @@ class RequestFitTests(unittest.TestCase):
                 p.draw_screen()                                   # a plain redraw: nothing was typed or resized
                 s = CP.scale_for(25, font_pt=14.5, display_scale=scale)
                 self.assertEqual(self.drawn[-1], s)
-                self.assertEqual(req.call_args.args[1:], (CP.mono_columns(880 / s), CP.list_room(600 / s)))
+                self.assertEqual(req.call_args.args[1:3], (CP.mono_columns(880 / s), CP.list_room(600 / s)))
             calls = req.call_count
             p.draw_screen()
             self.assertEqual(req.call_count, calls)               # nothing moved: nothing is wrapped again

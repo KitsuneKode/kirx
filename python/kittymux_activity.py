@@ -29,7 +29,7 @@ def _item(rank: int, state: str, title: str, detail: str, agent: str, since, now
         it["event"] = ev
         if rank == 0:
             it["help"] = "Tab reads it"
-        it["help"] = it.get("help") or "Delete marks it as seen"
+        it["help"] = it.get("help") or "Tab opens it. Delete marks it as seen"
     return rank, -(now - since) if since else 0.0, it["title"].lower(), it
 
 

@@ -145,6 +145,12 @@ def unread(root):
         body = row.get("body")
         if isinstance(body, str):
             event["body"] = redact(body)[:kittymux_inbox.REQUEST_MAX]
+        got = requests.offer(root, event["key"]) if event["key"] else {"request": None, "menu": ""}
+        held = got["request"]
+        if held:                                        # what kirx_answer takes, and for what. Absent: only the pane can answer
+            event.update(request_id=held["id"], body=redact(held["what"]), decisions=["allow", "deny"])
+        elif got["menu"] and got["menu"] == row.get("prompt_fp"):
+            event.update(request_id=got["menu"], decisions=["deny"])
         yield event
 
 
@@ -219,6 +225,14 @@ def answer_enabled():
 def decide(root, key, decision, request_id):
     if not answer_enabled():
         raise Unavailable("MCP answers are disabled by default.")
+    got = requests.offer(root, key)
+    if decision == "deny" and got["menu"] == request_id:         # no hook holds it: Escape in the menu that shows it (kittymux_reply.cancel)
+        if not answer.confirm_mcp_answer(key, "deny", request_id, {"agent": got["agent"], "asks": got["question"] or "a request on its screen", "sends": "Escape: it cancels"}):
+            raise Unavailable("Human confirmation required. No answer sent.")
+        from kirx_cli.answer import cancel_menu
+        if why := cancel_menu(key, got["agent"], request_id):
+            raise Unavailable(f"No answer sent: {why}.")
+        return {"key": key, "decision": "deny", "submitted": True}
     try:
         confirmed = requests.submit(root / "asks", key, decision, request_id, confirm=answer.confirm_mcp_answer)
     except (OSError, ValueError, RecursionError, OverflowError):
@@ -239,7 +253,7 @@ TOOLS = {
                         {"key": KEY, "states": {"type": "array", "items": {"type": "string", "enum": list(STATES)}},
                          "since": {"type": "number"}, "timeout": {"type": "number", "minimum": 0, "maximum": 30, "default": 10}},
                         ["key"]),
-    "kirx_answer": (decide, "Requires local human confirmation for every decision. Supply the active hook request_id. For a screen prompt, open the pane. Never retry.",
+    "kirx_answer": (decide, "Requires local human confirmation for every decision. Supply the event's request_id and one of its decisions. Without a permission hook only deny is possible. Never retry.",
                     {"key": KEY, "decision": {"type": "string", "enum": ["allow", "deny"]},
                      "request_id": {"type": "string", "pattern": "^" + HEX + "$"}}, ["key", "decision", "request_id"]),
 }

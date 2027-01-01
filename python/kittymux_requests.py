@@ -1,4 +1,7 @@
-"""One outstanding blocking permission hook per pane, shared by the desktop, CLI and MCP."""
+"""What an outside surface may do for an agent's pane, in one place: the card, notifications, the CLI and MCP all ask `offer`.
+
+Allow and Deny go to one outstanding blocking permission hook per pane (`run`, bin/mux-ask) and name its request. A screen never authorizes an Allow.
+Without a hook only Deny is left, by name too: Escape in the menu that shows that request (kittymux_reply.cancel). Words go through kittymux_reply as well."""
 from contextlib import contextmanager
 import fcntl
 import json
@@ -15,6 +18,10 @@ import time
 
 PANE = r"w[1-9][0-9]{0,9}\.[1-9][0-9]{0,9}"
 ID = r"[0-9a-f]{16}"
+AGENTS = ("claude", "codex", "devin")
+WAIT_MAX = 590          # seconds a hook may hold a request. Its timeout in the agent's settings is longer (kirx_cli/hooks.py)
+FRESH_S = 10
+LOOKING = ".looking-"
 
 
 class Stale(ValueError):
@@ -81,9 +88,9 @@ def _current(fd, key, request_id):
         raise Stale
     req = json.loads(_read(fd, key + ".json", 32768))
     if (not isinstance(req, dict) or req.get("version") != 2 or req.get("key") != key
-            or req.get("id") != request_id or req.get("agent") not in ("claude", "codex", "devin")
+            or req.get("id") != request_id or req.get("agent") not in AGENTS
             or not all(type(req.get(k)) in (float, int) for k in ("at", "until"))
-            or not req["at"] <= time.time() < req["until"] <= req["at"] + 55
+            or not req["at"] <= time.time() < req["until"] <= req["at"] + WAIT_MAX
             or type(req.get("hook_pid")) is not int or req["hook_pid"] <= 0
             or not all(isinstance(req.get(k), str) and req[k].isprintable() and req[k].strip()
                        for k in ("tool", "what", "cwd"))):
@@ -113,10 +120,84 @@ def submit(directory, key, decision, request_id, *, confirm=None, dry=False):
     return True
 
 
-def _available(directory, pid):
-    info = (directory / ".answerer").lstat()
-    if not stat.S_ISREG(info.st_mode) or not 0 <= time.time() - info.st_mtime < 10:
+def pending(state_dir, key):
+    """The request a hook holds for this pane now, or None."""
+    try:
+        with locked(Path(state_dir) / "asks") as fd:
+            return _current(fd, key, json.loads(_read(fd, key + ".json", 32768))["id"])
+    except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+        return None
+
+
+def offer(state_dir, key):
+    """{agent, request, menu, reply, state, question}: `request` is the live hook request (Allow and Deny), `menu` the id of a request that only stands on the agent's
+    screen (Deny, by Escape), `reply` the id words for this pane must name; each '' or None when it is not possible now. Opening the pane always is.
+    A notification cannot show every word of a request, so it only opens the pane."""
+    out = {"agent": "", "request": pending(state_dir, key), "menu": "", "reply": "", "state": "", "question": ""}
+    try:
+        with open(Path(state_dir) / "agents.json", encoding="utf-8") as f:
+            row = next(r for r in json.load(f)["agents"] if r.get("key") == key and time.time() - r["published_at"] < 30)
+        out.update(agent=row["agent"], state=row["state"], question=str(row.get("question") or ""))
+        if out["request"] is None:
+            out.update({k: row[k + "_id"] for k in ("menu", "reply") if re.fullmatch(ID, row.get(k + "_id") or "")})
+    except (OSError, ValueError, TypeError, KeyError, StopIteration, AttributeError):
+        pass
+    if out["request"]:
+        out["agent"] = out["request"]["agent"]
+    return out
+
+
+def presence(state_dir, pid, windows):
+    """Tell the hooks of this kitty which of its panes you are looking at. Written by the scanner, on every focus change and pass, once answering from outside
+    is on (`asks/` exists). A hook holds a request only while this is fresh and names another pane, so a prompt is never kept from someone in front of it."""
+    directory = Path(state_dir) / "asks"
+    if not directory.is_dir() or directory.is_symlink():
+        return
+    looking = str(next((w.id for w in windows if getattr(w, "is_focused", False)), 0))
+    path = directory / f"{LOOKING}{pid}"
+    try:
+        if path.read_text() == looking:
+            os.utime(path, follow_symlinks=False)
+            return
+    except OSError:
+        pass                                      # the first time, or the folder was cleared
+    try:
+        with locked(directory) as fd:
+            for old in os.listdir(fd):
+                if old.startswith(LOOKING) and not os.path.exists("/proc/" + old[len(LOOKING):]):
+                    _remove(fd, old)
+            _publish(fd, path.name, looking.encode(), replace=True)
+    except (OSError, Stale):
+        pass                                      # not written: the agent shows its own prompt
+
+
+def _fresh(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
         return False
+    return stat.S_ISREG(info.st_mode) and 0 <= time.time() - info.st_mtime < FRESH_S
+
+
+def _available(directory, pid, wid, asked=None):
+    """Someone can answer from outside, and nobody is looking at this pane: kirX's card (the kitty says which pane has the focus, on every desktop), or a desktop
+    answerer, which needs Hyprland to say so. `asked` remembers Hyprland's last word for a second while a request waits."""
+    looking = directory / (LOOKING + pid)
+    try:
+        if _fresh(looking):
+            return looking.read_text() != wid
+    except OSError:
+        pass
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not _fresh(directory / ".answerer"):
+        return False
+    asked = {} if asked is None else asked
+    if time.monotonic() - asked.get("at", -9) >= 1:
+        asked["free"] = _focus_is_elsewhere(pid)
+        asked["at"] = time.monotonic()
+    return asked["free"]
+
+
+def _focus_is_elsewhere(pid):
     result = subprocess.run(["hyprctl", "-j", "activewindow"], stdin=subprocess.DEVNULL,
                             capture_output=True, timeout=1, check=True)
     focused = json.loads(result.stdout).get("pid")
@@ -158,16 +239,16 @@ def _status(*args):
         pass
 
 
-def run(agent):
-    pid = os.getenv("KITTY_PID", "")
-    key = f"w{pid}.{os.getenv('KITTY_WINDOW_ID', '')}"
-    if agent not in ("claude", "codex", "devin") or not re.fullmatch(PANE, key):
+def run(agent, wait=45):
+    pid, wid = os.getenv("KITTY_PID", ""), os.getenv("KITTY_WINDOW_ID", "")
+    key = f"w{pid}.{wid}"
+    if agent not in AGENTS or not re.fullmatch(PANE, key):
         return
     directory = Path(os.environ["KITTYMUX_STATE"]) / "asks"
-    if directory.is_symlink() or not _available(directory, pid):
+    if directory.is_symlink() or not _available(directory, pid, wid):
         return
-    wait = int(os.getenv("MUX_ASK_WAIT", "45"))
-    if not 1 <= wait <= 55:
+    wait = int(os.getenv("MUX_ASK_WAIT", wait))
+    if not 1 <= wait <= WAIT_MAX:
         return
     def timeout(*_):
         raise Stale
@@ -191,11 +272,12 @@ def run(agent):
         os.fchmod(fd, 0o700)
         _remove(fd, answer)
         _publish(fd, request, json.dumps(req).encode(), replace=True)
+    asked = {}
     try:
         _status("--msg", f"Allow {tool}?", "waiting")
         while time.time() < req["until"]:
             time.sleep(0.2)
-            if not _available(directory, pid):
+            if not _available(directory, pid, wid, asked):
                 return
             with locked(directory) as fd:
                 if _current(fd, key, rid) != req:
@@ -213,8 +295,7 @@ def run(agent):
                 choice = match[1].decode()
                 _remove(fd, request)
                 _remove(fd, answer)
-            if choice == "allow":
-                _status("working")
+            _status("working")                     # a refused agent goes on too: its turn is not over
             if agent == "devin":
                 print(json.dumps({"decision": "approve" if choice == "allow" else "block"}))
                 return
@@ -239,6 +320,6 @@ def run(agent):
 
 if __name__ == "__main__":
     try:
-        run(sys.argv[1])
+        run(sys.argv[1], *sys.argv[2:3])
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError, StopIteration, subprocess.SubprocessError):
         pass  # No decision: let the agent show its own prompt.

@@ -4,7 +4,7 @@
 
   kirx doctor      check your install; doctor --bundle [DIR] writes generated, private support facts
   kirx demo        try kirX in an isolated window (your config is never touched)
-  kirx hooks       print Claude Code hooks or select --codex or --devin for permission hooks. --install backs up and merges
+  kirx hooks       print Claude Code hooks or select --codex or --devin for permission hooks. --install backs up and merges. --for KEY: the agent in one pane
   kirx layout      switch this kitty's bar on the fly:
                          layout mode [full|compact|hidden|cycle]   layout edge [left|right|bottom|top|cycle]
                          layout width [+N|-N|N]   layout preset NAME   layout pick   layout show
@@ -54,7 +54,7 @@
   kirx find        Find text in this pane, tab or kitty (ctrl+shift+/)
   kirx goto        Go to Directory card (browse local or remote Rex folders, cd this pane): goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [PATH]]
   kirx join        move this tab's panes into another tab as splits: join [--to TAB_ID] [--side right|below|left|above|auto] [--pane]
-  kirx answer      answer a blocking permission hook: answer KEY allow|deny --request-id ID [--dry-run]
+  kirx answer      answer an agent without opening its pane: answer KEY (what it waits for) | allow|deny --request-id ID | text WORDS (in its prompt; you press Enter)
   kirx keys        chords your own kitty config and kirX both define (kirX's wins: it loads later): keys [conflicts]
   kirx headers     when panes have a header: headers [always|splits|never|cycle|show]
   kirx screenshot  PNG of this kitty window (kitty's own renderer): screenshot [--tab|--window] [FILE]

@@ -220,6 +220,37 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(len(self.call("inbox", limit=500)["events"]), 50)
         self.refused("inbox", limit=False)
 
+    def test_inbox_names_a_request_only_while_a_hook_holds_it(self):
+        self.write("inbox-snapshot", events=[EVENT])
+        (self.root / "asks").mkdir(mode=0o700, exist_ok=True)
+        ask = dict(version=2, id=PIN, key=KEY, agent="claude", tool="Bash", what="Run: make release", cwd="/work", at=time.time() - 1, until=time.time() + 300, hook_pid=os.getpid())
+        for more, held in (({}, True), ({"until": time.time() - 0.5}, False)):
+            (self.root / "asks" / (KEY + ".json")).write_text(json.dumps({**ask, **more}))
+            event, = self.call("inbox")["events"]
+            self.assertEqual((event.get("request_id"), event["body"]), (PIN, "Run: make release") if held else (None, EVENT["body"]))
+
+    def test_a_request_on_a_screen_can_be_denied_by_its_fingerprint_after_a_human_yes(self):
+        from kirx_cli import answer as cli
+        self.write("agents", agents=[dict(self.agent, state="waiting", menu_id=PIN, question="Do you want to proceed?", published_at=time.time())])
+        self.write("inbox-snapshot", events=[dict(EVENT, prompt_fp=PIN)])
+        event, = self.call("inbox")["events"]
+        self.assertEqual((event["request_id"], event["decisions"]), (PIN, ["deny"]))
+        self.write("inbox-snapshot", events=[dict(EVENT, prompt_fp="f" * 16)])
+        self.assertNotIn("request_id", self.call("inbox")["events"][0])
+        confirm = self.enable_answers()
+        with patch.object(cli, "cancel_menu", return_value="") as cancel:
+            self.refused("answer", key=KEY, decision="allow", request_id=PIN)
+            self.refused("answer", key=KEY, decision="deny", request_id="f" * 16)
+            confirm.return_value = False
+            self.refused("answer", key=KEY, decision="deny", request_id=PIN)
+            cancel.assert_not_called()
+            confirm.return_value = True
+            self.assertTrue(self.call("answer", key=KEY, decision="deny", request_id=PIN)["submitted"])
+            cancel.assert_called_once_with(KEY, self.agent["agent"], PIN)
+            self.assertIn("Escape", confirm.call_args.args[3]["sends"])
+            cancel.return_value = "that request is no longer on screen"
+            self.refused("answer", key=KEY, decision="deny", request_id=PIN)
+
     def test_bad_snapshots(self):
         self.write("agents", version=2, agents=[AGENT])
         self.refused("tabs")

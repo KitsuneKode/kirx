@@ -35,6 +35,7 @@ PR = {
     "reload": 14,        # repeated reload of stale helpers (upgrade)
     "upgrade": 13,       # whole old release, existing CLI link (reload)
     "answer": 7,         # reject changed permission before typing (inbox)
+    "answers": 40,       # card allow, deny, reply, hook consent by effect (answer)
     "palette": 28,       # search, activation, hostile payloads (above)
     "projects": 11,      # save, reuse and rebuild splits (resume)
     "closeguard": 26,    # key confirmation, lapse, disable (card_clicks)

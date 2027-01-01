@@ -114,25 +114,35 @@ kirx inbox ledger           # how long agents waited on you; --json prints the n
 
 Focusing a window acknowledges everything it reported.
 
-### Answer a permission from the card
+### Answer from the card
 
-Press `ctrl+alt+g`, select a request and press `Tab` for a preview. Choose **Go to its pane** to see the latest output and answer there. Clicking a notification also opens the pane. A resize or a second request can change a menu between reading it and sending a key. Even a text reply ending in Enter could approve the next menu.
+Press `ctrl+alt+g`, pick an agent and press `Tab`. The card shows what it waits for and what you can do from here:
 
-### What changes for each agent
+- **Go to its pane** always works. A notification does the same.
+- **Allow** and **Deny** appear when the agent's permission hook holds the request. They decide the request on the card and no other. If another one takes its place, the card returns to **Go to its pane**.
+- **Deny** alone appears for Claude Code and Codex when the request is only on their screen. It presses Escape in that menu, and the agent stops there.
+- **Allow and deny from here** appears when that hook is missing. It names the settings file, asks once, keeps a backup beside the file and adds the hook. **Not now** is remembered for that file.
+- **Reply** appears when the agent waits at its normal prompt. Type your words and press Enter: they go in the agent's prompt, and its pane opens. Press Enter there to send.
 
-| Agent | How to answer |
-|---|---|
-| Claude Code | The card no longer presses 1 or Escape. Use the pane, or enable `kirx hooks --install --ask` for a [blocking permission hook](https://code.claude.com/docs/en/hooks#permissionrequest). |
-| Codex | The card no longer presses Enter or Escape. Use the pane, or install its [permission hook](https://developers.openai.com/codex/hooks#permissionrequest) with `kirx hooks --codex --install`. |
-| OpenCode | The kirX plugin reports requests. It has no connection to the [session and request reply API](https://opencode.ai/docs/build/api#permission). Keep using the pane. |
-| Gemini CLI | Its [BeforeTool hook](https://geminicli.com/docs/hooks/reference/) can block a call. kirX does not install a policy hook. Use the pane. |
-| Antigravity (`agy`) | Its [PreToolUse hook](https://antigravity.google/docs/hooks/?tab=cli) can change approval policy. kirX leaves that policy alone. Use the pane. |
-| Amp | Amp can [delegate tool permissions](https://ampcode.com/news/tool-level-permissions). kirX does not configure a delegate. Use the pane. |
-| Cursor Agent and Grok | The [Agents Window hooks](https://docs.grok.com/build/agents-window/hooks) do not establish a reply channel for a running terminal menu in kirX. Use the pane for either CLI. |
-| Devin CLI | Keep using the pane, or opt into `kirx hooks --devin --install` for [exec permission requests](https://docs.devin.ai/cli/extensibility/hooks/lifecycle-hooks#permissionrequest). Other tools stay in the pane. |
-| Droid | [PreToolUse](https://docs.factory.com/harness/hooks) can approve or block tools before execution. kirX leaves that policy alone. Use the pane. |
+With the hook, an agent holds its question while you are in another pane, for up to 9½ minutes. Look at its pane and it asks there within a second.
 
-Only Claude Code and Codex previously had screen Allow and Deny. All agents lose outside text replies. An installed hook still needs a [desktop answerer](/docs/developer/attention-protocol#hook-requests-in-asks) with a fresh heartbeat and a verified background window. If the request cannot be shown in full or nobody answers in time, the agent handles it in the terminal.
+kirX never presses Enter for you. What is on screen can change between reading it and a key arriving, so an Enter could approve something you did not see. That is why **Allow** needs the hook. Escape can only cancel. It goes in once, and only while the menu shows the request you read. If you answered it yourself in that instant, Escape stops the agent or clears your draft.
+
+### What works with each agent
+
+| Agent | Allow and deny, with its hook | Turn it on | Without the hook | Reply |
+|---|---|---|---|---|
+| Claude Code | Commands and file edits | On the card, or `kirx hooks --install --ask`. [Used at once](https://code.claude.com/docs/en/hooks) | Deny, or open the pane | In its prompt |
+| Codex | Commands and file edits | On the card, or `kirx hooks --codex --install`. Start a new session and [trust it in `/hooks`](https://developers.openai.com/codex/hooks) | Deny, or open the pane | In its prompt |
+| Devin CLI | [Commands](https://docs.devin.ai/cli/extensibility/hooks/lifecycle-hooks#permissionrequest) | On the card, or `kirx hooks --devin --install`. Restart Devin | Open the pane | In its prompt |
+| Cursor | No hook kirX can use | | Open the pane | In its prompt |
+| Antigravity (`agy`) | Its [PreToolUse hook](https://antigravity.google/docs/hooks/?tab=cli) sets policy, so kirX leaves it alone | | Open the pane | In its prompt |
+| OpenCode | Its [server](https://opencode.ai/docs/server) takes replies, but does not say which pane a session is in | | Open the pane | Open the pane |
+| Grok, Droid, Gemini CLI, Amp | No hook kirX can use | | Open the pane | Open the pane |
+
+A request too long or too unusual to show whole always stays in its pane. No agent offers a way to send a message into a running terminal session that also tells kirX it arrived, so a reply is never reported as sent. Codex has `codex queue`, which [exits successfully even when the session cannot continue](https://developers.openai.com/codex/cli/reference).
+
+The hooks are tested against the documented formats with stand-in agents, not against live providers.
 
 ### How long agents wait for you
 

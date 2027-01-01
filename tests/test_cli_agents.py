@@ -649,27 +649,60 @@ class AnswerOrderTests(unittest.TestCase):
         self.pin = kittymux_answer.event_expect(ev)
         self.calls = []
 
-    def test_swap_between_read_and_action_cannot_deliver_keys(self):
-        for action in ("allow", "deny", "text"):
-            current = [self.SCREEN]
-
-            def fake_run(cmd, timeout=3.0):
-                if cmd[4] == "ls":
-                    return 0, json.dumps([{"tabs": [{"windows": [{"id": 7, "columns": 80}]}]}])
-                read = current[0]
-                current[0] = self.SCREEN.replace("node_modules", "other")
-                return 0, read
-
+    def test_a_prompt_on_screen_opens_its_pane_and_gets_no_keys(self):
+        for action in (["allow"], ["deny"], ["text", "go", "on"]):
+            calls = []
             with mock.patch.object(self.K, "_inbox_socket", return_value="unix:/nonexistent"), \
-                 mock.patch.object(self.K, "_run", side_effect=fake_run), \
-                 mock.patch.object(self.K, "_run_input", create=True, return_value=(True, 0)) as send, \
+                 mock.patch.object(self.K, "_run", side_effect=lambda cmd, timeout=3.0: (calls.append(cmd), (1, ""))[1]), \
                  mock.patch.object(inbox, "inbox_jump", return_value=0) as jump, \
                  redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                rc = self.K.answer_cmd(["w4242.7", action, "--prompt-id", self.pin])
-            send.assert_not_called()
-            self.assertEqual(rc, 3)
-            self.assertNotEqual(current[0], self.SCREEN)
+                rc = self.K.answer_cmd(["w4242.7", *action, "--prompt-id", self.pin])
+            self.assertEqual((rc, calls), (3, []))
             jump.assert_called_once()
+
+    def test_deny_without_a_hook_names_the_request_on_screen_and_sends_nothing_else(self):
+        from pathlib import Path
+        row = {"key": "w4242.7", "agent": "claude", "state": "waiting", "menu_id": "c" * 16, "question": "Do you want to proceed?", "published_at": time.time()}
+        Path(self.state, "agents.json").write_text(json.dumps({"agents": [row]}))
+        asked = []
+
+        def kitten(cmd, timeout=3.0):
+            asked.append(json.loads(Path(cmd[-1]).read_text()))
+            return 0, json.dumps({"ok": True, "why": ""})
+        for argv, rc, says in ((["deny"], 3, "--request-id " + "c" * 16), (["deny", "--request-id", "d" * 16], 3, "Another request"), (["allow", "--request-id", "c" * 16], 3, "not sent"),
+                               (["deny", "--request-id", "c" * 16, "--dry-run"], 0, "Nothing sent"), (["deny", "--request-id", "c" * 16], 0, "Cancelled with Escape")):
+            said = io.StringIO()
+            with mock.patch.object(self.K, "_inbox_socket", return_value="unix:/nonexistent"), mock.patch.object(self.K, "_run", side_effect=kitten), \
+                 mock.patch.object(sys, "stdin", io.StringIO("")), redirect_stdout(said), redirect_stderr(said):
+                self.assertEqual(self.K.answer_cmd(["w4242.7", *argv]), rc, argv)
+            self.assertIn(says, said.getvalue())
+        self.assertEqual(asked, [{"window": 7, "agent": "claude", "id": "c" * 16}])
+
+    def test_words_travel_in_a_private_file_and_are_never_called_sent(self):
+        from pathlib import Path
+        said, seen = "keep going " + "x" * 5, {}
+        row = {"key": "w4242.7", "agent": "claude", "state": "idle", "reply_id": "a" * 16, "published_at": time.time()}
+        Path(self.state, "agents.json").write_text(json.dumps({"agents": [row]}))
+
+        def kitten(cmd, timeout=3.0):
+            seen["argv"], path = " ".join(cmd), Path(cmd[-1])
+            seen["mode"], seen["ask"] = path.stat().st_mode & 0o777, json.loads(path.read_text())
+            return 0, json.dumps({"ok": True, "why": ""})
+
+        out = io.StringIO()
+        with mock.patch.object(self.K, "_inbox_socket", return_value="unix:/nonexistent"), mock.patch.object(self.K, "_run", side_effect=kitten), \
+             mock.patch.object(inbox, "inbox_jump", return_value=0), mock.patch.object(sys, "stdin", io.StringIO(said)), redirect_stdout(out):
+            self.assertEqual(self.K.answer_cmd(["w4242.7", "text", "-", "--reply-id", "a" * 16]), 0)
+            self.assertEqual(seen["ask"], {"window": 7, "agent": "claude", "id": "a" * 16, "text": said, "stay": False})
+            self.assertNotIn(said, seen["argv"])
+            self.assertEqual(seen["mode"], 0o600)
+            self.assertEqual(out.getvalue(), "In Claude's prompt. Press Enter to send.\n")
+            self.assertEqual([n for n in os.listdir(self.state) if n.startswith(".reply-")], [])
+            seen.clear()
+            with redirect_stderr(io.StringIO()) as err:                                    # the conversation you saw is not this one
+                self.assertEqual(self.K.answer_cmd(["w4242.7", "text", "go", "on", "--reply-id", "b" * 16]), 3)
+            self.assertEqual(seen, {})
+            self.assertIn("moved on", err.getvalue())
 
     def test_same_pane_reused_and_two_successive_requests(self):
         from pathlib import Path

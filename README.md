@@ -310,7 +310,7 @@ pipeline), its hooks, and what the screen shows — de-duplicated into one event
 long); a finish inferred from a quiet screen is in the inbox and the bar but does not interrupt you. `~/.local/state/kittymux/inbox-snapshot.json` is the stable file a shell panel watches:
 see [docs/inbox.md](docs/inbox.md) and the Quickshell sample in [`addons/quickshell/`](addons/quickshell/README.md) (a sample against the documented contract; untested here).
 
-Choose **Go to its pane** to answer a screen prompt. Only a pending Claude Code, Codex or Devin permission hook accepts `kirx answer KEY allow --request-id ID` or the equivalent with `deny`. Use the original ID from the [request you reviewed](docs/inbox.md#asks). Screen fingerprints and text replies can no longer send keys.
+Press `Tab` on an agent in the Activity page to read its request and answer it. **Allow** and **Deny** go to the permission hook of Claude Code, Codex or Devin, for exactly the request on the card. If the hook is missing, **Allow and deny from here** shows which file changes and asks once. Until then **Deny** cancels a Claude Code or Codex request with Escape. **Reply** puts your words in the agent's prompt, and you press Enter. Everything else opens the pane. `kirx answer KEY` does the same from a shell. See [what works with each agent](docs/users/notifications-and-inbox.mdx#what-works-with-each-agent).
 
 Use `kirx-mcp` as a local stdio server to list tabs and unread events, read a redacted screen tail and wait for state changes. It is read-only by default. If you set `KIRX_MCP_ALLOW_ANSWER=1` for the server, you must still confirm each decision in a local Zenity dialog. See the [MCP setup and tool limits](docs/developer/attention-protocol.mdx#connect-an-mcp-client).
 
@@ -344,7 +344,7 @@ transitions — and are used as an input alongside the screen.
 kirx hooks --install      # merges the Claude Code hooks into ~/.claude/settings.json (backup first, idempotent)
 kirx hooks --devin --install  # Devin CLI permission hook for exec
 kirx hooks --codex --install  # Codex permission hook
-kirx hooks --install --ask  # also answer permission prompts from a desktop shell (opt-in; see docs/inbox.md)
+kirx hooks --install --ask  # also allow and deny Claude's requests from the card (opt-in; the card offers it too)
 kirx hooks --remove       # takes exactly those entries back out (backup first; every other hook untouched)
 kirx hooks                # or just print the snippet
 ```

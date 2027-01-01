@@ -68,29 +68,23 @@ PYTHONPATH="$HOME_DIR/python" python3 -c "import kittymux_inbox as I, sys
 e = next(e for e in I.load('$STATE') if e.get('kind') == 'permission' and str(e.get('w')) == '$WID' and e.get('prompt_fp'))
 sys.exit(0 if '$LONG' in [r.strip() for r in e['body'].split(chr(10))] else 1)" || fail "the card did not keep the wrapped row whole"
 echo "  ok   a row the pane wrapped is one row in kitty's text and on the card"
-out=$(ans "$KEY" allow --prompt-id "$PIN" --dry-run); rc=$?
-[ $rc = 3 ] && printf '%s' "$out" | grep -q "open its pane" || fail "the scanner's pin $PIN did not match the live pane (rc $rc: $out)"
-out=$(ans "$KEY" allow --prompt-id "${PIN%%:*}:$(( ${PIN##*:} + 1 ))"); rc=$?
-[ $rc = 3 ] && printf '%s' "$out" | grep -q "resized" || fail "a pin made at another width was not refused as a resize (rc $rc: $out)"
-out=$(ans "$KEY" allow --prompt-id "0123456789abcdef:${PIN##*:}"); rc=$?
-[ $rc = 3 ] && printf '%s' "$out" | grep -q "prompt changed" || fail "a pin for another request was not refused (rc $rc: $out)"
+fp() { PYTHONPATH="$HOME_DIR/python" python3 -c "import sys, kittymux_inbox as I, kittymux_state as S
+print(I.prompt_fp(S.request_text(sys.stdin.read())))"; }
+[ "$(pane | fp)" = "${PIN%%:*}" ] || fail "the scanner's fingerprint $PIN is not that of the live pane"
 # the request is read exactly as drawn: the two spaces the fake Claude drew before its line break are there, a line with nothing drawn
 # after it has no padding, and a pin made for the same request with ONE space there is another request
 pane | grep -q 'rm -rf "build  $' || fail "kitty did not keep the spaces drawn at a line's end ($(pane | grep -n build | cat -A))"
 pane | grep -q '^ Bash command$' || fail "kitty padded a line past what was drawn ($(pane | grep -n Bash | cat -A))"
-ONE=$(pane | PYTHONPATH="$HOME_DIR/python" python3 -c "import sys, kittymux_inbox as I, kittymux_state as S
-print(I.prompt_fp(S.request_text(sys.stdin.read().replace('build  \n', 'build \n'))))")
-out=$(ans "$KEY" allow --prompt-id "$ONE:${PIN##*:}"); rc=$?
-[ $rc = 3 ] && printf '%s' "$out" | grep -q "prompt changed" || fail "one space less at a line's end was not refused (rc $rc: $out)"
-pane | grep -q "GOT:" && fail "a refused bound answer still typed into the pane"
-echo "  ok   the Inbox's pin ($PIN) matches the live pane; another width, request or line-end space is refused and nothing is typed"
+[ "$(pane | sed 's/"build  $/"build /' | fp)" != "${PIN%%:*}" ] || fail "one space less at a line's end reads as the same request"
+echo "  ok   the Inbox's fingerprint is that of the live pane, to the space at a line's end"
 out=$(ans "$KEY" allow --expect "Delete the database?"); rc=$?
 [ $rc = 3 ] || fail "a different question was not refused (rc $rc: $out)"
 pane | grep -q "GOT:" && fail "a refused answer still typed into the pane"
 echo "  ok   a changed question is refused and nothing is typed"
-for action in allow deny text; do
-    out=$(ans "$KEY" "$action" --prompt-id "$PIN"); rc=$?
-    [ "$rc" = 3 ] && echo "$out" | grep -q "answer in the pane" || fail "$action did not redirect to the pane ($out)"
+for action in allow deny "text go on"; do
+    # shellcheck disable=SC2086  # the words of a reply are arguments of their own
+    out=$(ans "$KEY" $action --prompt-id "$PIN"); rc=$?
+    [ "$rc" = 3 ] && echo "$out" | grep -q "Its pane is open" || fail "$action did not redirect to the pane ($out)"
     pane | grep -q "GOT:" && fail "$action typed into a screen prompt"
 done
 kitty @ --to "$SOCK" ls | python3 -c "import json,sys

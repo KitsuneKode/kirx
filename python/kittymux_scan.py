@@ -436,6 +436,8 @@ def scan_window(window, now: float) -> bool:
         if adt and adt > float(view.get("ts_status") or 0):
             view["status"], view["ts_status"] = "done", adt    # the agent's own "finished" notification counts like its Stop hook
     new = st.resolve(view, agent, marker, now, focused)
+    import kittymux_reply
+    book.update(kittymux_reply.ids(window, agent, text, new))
     wall = _wall()
     reset_at = book.get("limit_reset")
     if marker == "limited":
@@ -671,7 +673,7 @@ def _agent_spec(window) -> dict | None:
     return {"window_id": wid, "agent": agent, "state": state, "title": getattr(window, "title", "") or "",
             "tab_title": tab_title, "cwd": cwd, "session": session, "account": _account(child, agent),
             "reason": "" if _private() else (verdict.get("reason") or ""),     # private mode: no screen text in agents.json/tabs.json either
-            "progress": _fraction(window), "limit_reset": verdict.get("reset_at")}
+            "progress": _fraction(window), "limit_reset": verdict.get("reset_at"), **{k: v for k, v in _RT.book.get(str(wid), {}).items() if k in ("reply_id", "menu_id")}}
 
 
 def _mutes() -> set:
@@ -702,12 +704,12 @@ def _publish_agents(boss, muted=None) -> None:
     try:
         _ensure_path()
         import kittymux_agentsnap
-        if muted is None:
-            muted = _mutes()
+        import kittymux_requests
+        kittymux_requests.presence(state_dir(), os.getpid(), boss.all_windows)
+        muted = _mutes() if muted is None else muted
         specs = []
         for window in list(getattr(boss, "all_windows", None) or []):
-            spec = _agent_spec(window)
-            if spec is not None:
+            if (spec := _agent_spec(window)) is not None:
                 spec["muted"] = str(spec.get("window_id")) in muted
                 specs.append(spec)
         sdir, rt = state_dir(), vars(_RT)
@@ -722,16 +724,11 @@ def _publish_agents(boss, muted=None) -> None:
             if sig is not None and (sig == rt.get("agents_idle_sig") or time.time() - st.st_mtime < kittymux_agentsnap.STALE_S):
                 need_agents = False
         if need_agents:
-            if specs:
-                kittymux_agentsnap.publish(sdir, os.getpid(), specs, time.time())
-                rt["agents_had_rows"] = True
-                rt["agents_idle_sig"] = None
-            else:
-                report = []
-                kittymux_agentsnap.publish(sdir, os.getpid(), specs, time.time(), report=report)
-                # A failed or contended publish must retry even if the old file is fresh.
-                rt["agents_had_rows"] = False if report else None
-                rt["agents_idle_sig"] = report[0][1] if report else None
+            report = None if specs else []
+            kittymux_agentsnap.publish(sdir, os.getpid(), specs, time.time(), report=report)
+            # A failed or contended publish must retry even if the old file is fresh.
+            rt["agents_had_rows"] = True if specs else False if report else None
+            rt["agents_idle_sig"] = report[0][1] if report else None
         _publish_tabs(boss, muted, {spec["window_id"]: spec for spec in specs})
     except Exception:
         _debug()

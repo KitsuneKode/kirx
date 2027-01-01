@@ -1,0 +1,174 @@
+"""Words for an agent, and a no to its menu, typed from outside its pane: when that is safe, and the one way each is done. Pure; python/reply-kit.py runs `place` and
+`cancel` inside kitty.
+
+kirX never sends them. It puts them in the agent's own empty prompt and takes you there, and you press Enter. A screen read is a moment old by the
+time a key arrives, and for an idle agent a permission menu can open in that moment (a background task asks): an Enter would then answer it. Words
+inside a bracketed paste cannot: no Enter, Escape or arrow is among them, and a lone key that a menu could take as its answer is refused.
+
+`reply_id` binds the words to what you saw: this pane, this agent process, and the end of this conversation. Anything new on screen makes another id.
+A menu takes one key from outside, Escape (`cancel`), and only while it is the very request you saw. Escape never approves: if the menu was answered in the moment
+between, it stops the work that started or clears a draft. There is no Allow here: only a permission hook can take one (kittymux_requests).
+
+The prompts below are as each agent draws them (docs/compatibility.md). An agent that is not listed gets a jump, never a guess."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+
+import kittymux_inbox
+import kittymux_state
+
+TEXT_MAX = 2000
+TASK_MAX = 8000
+START, END = "\x1b[200~", "\x1b[201~"
+# agent -> (the mark its prompt line starts with, the words it shows there while the prompt is empty)
+PROMPTS = {
+    "claude": ("❯", r'Try ".*"'),
+    "codex": ("›", r"Ask Codex to do anything"),
+    "devin": ("❭", r"Ask Devin to build features.*"),
+    "cursor-agent": ("→", r"Add a follow-up"),
+    "agy": (">", r""),
+}
+NAMES = {"claude": "Claude", "codex": "Codex", "devin": "Devin", "cursor-agent": "Cursor", "agy": "Antigravity"}
+CANCELS = ("claude", "codex")                     # whose permission menus were captured live and say themselves that Escape cancels (docs/compatibility.md)
+_BOX = "│┃|▌ \t"
+_SGR = re.compile(r"\x1b\[([0-9;:]*)m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;:?]*[A-Za-z]|\x1b[()].")
+
+
+def name(agent: str) -> str:
+    return NAMES.get(agent, str(agent or "the agent").capitalize())
+
+
+def undim(text: str) -> str:
+    """Kitty's ANSI text without escapes and without dim characters: an example or a suggestion in an empty prompt is dim, what you typed is not."""
+    out, dim, at = [], False, 0
+    for m in _SGR.finditer(text):
+        if not dim:
+            out.append(text[at:m.start()])
+        elif "\n" in text[at:m.start()]:
+            out.append("\n" * text.count("\n", at, m.start()))
+        at = m.end()
+        if m.group(1) is not None:
+            codes = re.split("[;:]", m.group(1)) if m.group(1) else ["0"]
+            i = 0
+            while i < len(codes):
+                if codes[i] in ("38", "48", "58"):                      # a colour: its numbers are not styles
+                    i += 3 if codes[i + 1:i + 2] == ["5"] else 5
+                    continue
+                dim = True if codes[i] == "2" else False if codes[i] in ("", "0", "22") else dim
+                i += 1
+    if not dim:
+        out.append(text[at:])
+    return "".join(out)
+
+
+def _prompt_line(agent: str, lines: list) -> int:
+    """The line of the agent's own prompt among the last lines of its screen, with nothing but a few lines of footer under it; -1 when it is not there."""
+    mark = PROMPTS[agent][0]
+    at = next((i for i in range(len(lines) - 1, max(-1, len(lines) - 9), -1) if lines[i].strip(_BOX).startswith(mark)), -1)
+    if at < 0 or any(kittymux_state._OPTION_RE.match(line.strip(_BOX)) for line in lines[at:]):
+        return -1
+    return at
+
+
+def at_prompt(agent: str, text: str) -> str:
+    """The end of the conversation above the agent's normal prompt, or '' when the agent is not waiting there: it works, a menu or a question is open, or
+    this prompt is not one we know."""
+    if agent not in PROMPTS or kittymux_state.classify_screen(text or "")[0]:
+        return ""
+    lines = [line.rstrip() for line in (text or "").splitlines() if line.strip()]
+    at = _prompt_line(agent, lines)
+    return "\n".join(["prompt", *lines[max(0, at - 12):at]]) if at >= 0 else ""
+
+
+def is_empty(agent: str, text: str, ansi: str) -> bool:
+    """Whether nothing is typed in that prompt yet: your draft is never mixed with other words."""
+    for screen in (ansi and undim(ansi), text):
+        lines = [line.rstrip() for line in (screen or "").splitlines() if line.strip()]
+        at = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].strip(_BOX).startswith(PROMPTS[agent][0])), -1)
+        rest = lines[at].strip(_BOX)[1:].strip(_BOX + "\xa0") if at >= 0 else "?"
+        if not rest or re.fullmatch(PROMPTS[agent][1] or r"(?!)", rest):
+            return True
+    return False
+
+
+def reply_id(key: str, agent: str, process: str, tail: str) -> str:
+    return hashlib.sha256(json.dumps([key, agent, process, tail]).encode()).hexdigest()[:16] if tail else ""
+
+
+def _process(window) -> str:
+    """The agent's process, by its pid and the moment it started: a pid alone can come back."""
+    pgrp = os.tcgetpgrp(window.child.child_fd)
+    with open(f"/proc/{pgrp}/stat", encoding="utf-8", errors="replace") as f:
+        return f"{pgrp}.{f.read().rpartition(')')[2].split()[19]}"
+
+
+def offered(window, agent: str, text: str) -> str:
+    """The id a reply to this pane must name now, '' when none is possible."""
+    try:
+        tail = at_prompt(agent, text)
+        return reply_id(f"w{os.getpid()}.{window.id}", agent, _process(window), tail) if tail else ""
+    except (OSError, ValueError, IndexError, AttributeError, TypeError):      # the program ended, or kitty is closing the pane
+        return ""
+
+
+def menu_id(agent: str, text: str) -> str:
+    """The fingerprint of the request a menu on this screen makes, whole (the one its inbox event carries), '' when there is none that Escape cancels."""
+    request = kittymux_state.request_text(text or "") if agent in CANCELS else ""
+    return kittymux_inbox.prompt_fp(request) if re.search(r"(?i)\besc\b", request) else ""
+
+
+def ids(window, agent: str, text: str, state: str) -> dict:
+    """What an outside surface must name to act on this pane now (agents.json): a reply at its prompt, or a no to its menu."""
+    return {"reply_id": offered(window, agent, text) if state in ("idle", "done", "waiting") else "", "menu_id": menu_id(agent, text) if state == "waiting" else ""}
+
+
+def clean(text, limit: int = TEXT_MAX) -> str | None:
+    """The words as they are typed, or None. One paragraph for a reply; a task (`limit` TASK_MAX) keeps its lines."""
+    if not isinstance(text, str):
+        return None
+    words = text.strip().replace("\r\n", "\n")
+    lines = words.split("\n")
+    if not 2 <= len(words) <= limit or words.isdigit() or (limit == TEXT_MAX and len(lines) > 1) or not all(line.replace("\t", "").isprintable() for line in lines):
+        return None
+    return words
+
+
+BAD_TEXT = f"write 2 to {TEXT_MAX} characters on one line (a single key or number could answer a menu)"
+
+
+def _read(window, ansi: bool) -> str:
+    parts: list = []
+    window.screen.as_text_non_visual(parts.append, ansi, False)
+    return "".join(parts)
+
+
+def place(window, agent: str, want: str, text: str, limit: int = TEXT_MAX) -> str:
+    """In kitty, in one go: check that this is the pane and the conversation `want` names (None for a fresh agent that has had no task), that its prompt is
+    open and empty, then paste. '' when the words are in the prompt, else why not. Never an Enter."""
+    words = clean(text, limit)
+    if words is None:
+        return BAD_TEXT
+    plain = _read(window, False)
+    now = offered(window, agent, plain)
+    if not now:
+        return f"{name(agent)} is not at its normal prompt"
+    if want is not None and now != want:
+        return "the conversation moved on since you saw it"
+    if not window.screen.in_bracketed_paste_mode:
+        return f"{name(agent)}'s prompt does not take a paste safely"
+    if not is_empty(agent, plain, _read(window, True)):
+        return f"there is already text in {name(agent)}'s prompt"
+    window.write_to_child((START + words + END).encode("utf-8"))
+    return ""
+
+
+def cancel(window, agent: str, want: str) -> str:
+    """In kitty, in one go: check that the request on screen is the one `want` names, then press Escape. '' when that was done, else why not."""
+    now = menu_id(agent, _read(window, False))
+    if not now or now != want:
+        return "another request is on screen now" if now else "that request is no longer on screen"
+    window.write_to_child(b"\x1b")
+    return ""

@@ -542,11 +542,11 @@ class Cursor:
     """The query and the picked row, with the keys' semantics (the kitten maps keys to these)."""
 
     def __init__(self):
-        self.query, self.index, self.count = "", 0, 0
+        self.query, self.index, self.count, self.limit = "", 0, 0, 200
 
     def type(self, text: str) -> None:
-        self.query += "".join(ch for ch in text if ch.isprintable())[:200]
-        self.query = self.query[:200]
+        self.query += "".join(ch for ch in text if ch.isprintable())[:self.limit]
+        self.query = self.query[:self.limit]
         self.index = 0
 
     def backspace(self) -> None:

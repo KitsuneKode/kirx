@@ -13,6 +13,7 @@ import kittymux_features
 import kittymux_journal
 import kittymux_launcher
 import kittymux_layout
+import kittymux_reply
 import kittymux_rexclient
 import kittymux_theme
 
@@ -20,7 +21,7 @@ from . import HOME_DIR, VERSION
 from .agents import _resume_agents, probe_agent
 from .banner import banner
 from .common import BAD, CFG, OK, STATE, WARN, c
-from .hooks import HOOK_EVENTS
+from .hooks import ASK_FILES, HOOK_EVENTS, ask_path, ask_plan
 from .keys import _hypr_conflicts, _key_clashes, twin_hints
 from .sockets import _ls, _run, _socket_pid, _sockets
 
@@ -346,6 +347,11 @@ def _check_hooks(r) -> None:
     cx = os.path.expanduser("~/.codex/config.toml")
     if os.path.exists(cx) and "mux-status" in open(cx, encoding="utf-8", errors="replace").read():
         r.ok("Codex notify calls mux-status")
+    plans = [ask_plan(a, ask_path(a, os.environ)) for a in ASK_FILES if shutil.which(a)]
+    off = [p["agent"] for p in plans if p["state"] == "off" and not p["declined"]]
+    if off:
+        names, flag = ", ".join(map(kittymux_reply.name, off)), "--ask" if off[0] == "claude" else f"--{off[0]}"
+        r.ok(f"optional: allow and deny from the card is off for {names} (turn it on from a request in the card, or: kirx hooks {flag} --install)")
     if not hooks_ok and not shutil.which("claude"):
         r.ok("no hook-capable agents detected (heuristic status still works)")
 

@@ -1,14 +1,13 @@
 import json
 import os
-import shutil
-import stat
+import re
 import sys
 import tempfile
-import time
 
 import kittymux_cliargs
+import kittymux_layout
 
-from . import HOME_DIR
+from . import HOME_DIR, agentfile
 from .common import BAD, OK
 
 
@@ -22,14 +21,20 @@ def hook_command(state: str) -> str:
     return f"{os.path.join(HOME_DIR, 'bin', 'mux-status')} {state}"
 
 
-# PermissionRequest → mux-ask: the agent's prompt can be answered from the desktop (a shell writes
-# asks/<pane>.answer); bin/mux-ask documents when it stays out of the way. Its timeout must exceed
-# mux-ask's own wait (45 s), or the agent kills the hook before the answer arrives.
-ASK_TIMEOUT = 60
+# PermissionRequest → mux-ask: a request can be answered from the card, `kirx answer`, MCP or a desktop shell while you are in another pane.
+# The agent's limit for the hook must exceed our own wait, or it kills the hook before the answer arrives (600 s is the agents' own default).
+ASK_WAIT = 570
+ASK_TIMEOUT = 600
+ASK_FILES = {"claude": ("CLAUDE_CONFIG_DIR", ".claude", "settings.json"), "codex": ("CODEX_HOME", ".codex", "hooks.json"),
+             "devin": ("", ".config/devin", "config.json")}
+# What each agent's own documentation says about a hook added while it runs (docs/users/notifications-and-inbox.mdx has the links).
+ASK_STARTS = {"claude": "Claude uses it at once. No restart.",
+              "codex": "Start a new Codex session, open /hooks in it and trust this hook.",
+              "devin": "Restart Devin to use it."}
 
 
 def ask_group(agent: str) -> dict:
-    return {"hooks": [{"type": "command", "command": f"{os.path.join(HOME_DIR, 'bin', 'mux-ask')} {agent}",
+    return {"hooks": [{"type": "command", "command": f"{os.path.join(HOME_DIR, 'bin', 'mux-ask')} {agent} {ASK_WAIT}",
                        "timeout": ASK_TIMEOUT}]}
 
 
@@ -42,22 +47,26 @@ def _ours(cmd: str, names=("mux-status", "mux-ask")) -> bool:
 def merge_hooks(settings: dict, agent: str = "claude", status: bool = True, ask: bool = False) -> tuple[dict, list[str]]:
     """Add our hooks to a Claude Code (or, status=False, Codex or Devin) settings dict without
     disturbing anything else. Idempotent. Returns (new settings, events added).
-    `ask` adds the PermissionRequest hook (bin/mux-ask): opt-in, because the agent waits for it
-    (up to 45 s) before showing its own prompt, which only helps when a desktop shell answers."""
+    `ask` adds the PermissionRequest hook (bin/mux-ask), and brings an older one of ours up to date: opt-in, because the agent waits for it
+    before showing its own prompt (only while you are in another pane)."""
     settings = json.loads(json.dumps(settings))            # deep copy
-    hooks = settings.setdefault("hooks", {})
+    hooks = settings["hooks"] = settings.get("hooks") or {}
     added = []
     if ask:
-        groups = hooks.setdefault("PermissionRequest", [])
-        if not any(_ours(h.get("command", ""), ("mux-ask",)) for g in groups for h in g.get("hooks", [])):
-            groups.append(ask_group(agent))
+        groups = hooks["PermissionRequest"] = hooks.get("PermissionRequest") or []
+        ours = [h for g in groups for h in g.get("hooks", []) if _ours(h.get("command", ""), ("mux-ask",))]
+        want = ask_group(agent)
+        if not ours:
+            groups.append(want)
             added.append("PermissionRequest")
-        if not groups:
-            hooks.pop("PermissionRequest")
+        elif any({**h, **want["hooks"][0]} != h for h in ours):
+            for h in ours:
+                h.update(want["hooks"][0])
+            added.append("PermissionRequest")
     if not status:
         return settings, added
     for event, state in HOOK_EVENTS.items():
-        groups = hooks.setdefault(event, [])
+        groups = hooks[event] = hooks.get(event) or []
         already = any("mux-status" in h.get("command", "")
                       for g in groups for h in g.get("hooks", []))
         if not already:
@@ -99,35 +108,124 @@ def remove_hooks(settings: dict, names=("mux-status", "mux-ask")) -> tuple[dict,
     return settings, removed
 
 
-def _write_settings(path: str, data: dict) -> None:
-    """Backup, then atomic write that never widens the file's permissions."""
-    mode = 0o600
-    if os.path.exists(path):
-        mode = stat.S_IMODE(os.stat(path).st_mode) & 0o600
-        stem = f"{path}.bak-kittymux-{time.strftime('%Y%m%d-%H%M%S')}"
-        backup, n = stem, 1
-        while True:
-            try:
-                fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-                break
-            except FileExistsError:
-                n += 1
-                backup = f"{stem}-{n}"
-        with os.fdopen(fd, "wb") as dest, open(path, "rb") as src:
-            shutil.copyfileobj(src, dest)
-        print(f"  backup: {backup}")
-    parent = os.path.dirname(os.path.abspath(path))
-    os.makedirs(parent, mode=0o700, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=parent, prefix=".settings-")
+def ask_path(agent: str, env=None, home: str = "") -> str:
+    """The file that agent reads its hooks from: in its own config folder, when its environment names another one."""
+    var, folder, name = ASK_FILES[agent]
+    return os.path.join((env or {}).get(var) or os.path.join(home or os.path.expanduser("~"), folder), name)
+
+
+def _declined_path() -> str:
+    return os.path.join(kittymux_layout.state_dir(), "answers-declined.json")
+
+
+def declined() -> list:
     try:
+        with open(_declined_path(), encoding="utf-8") as f:
+            return [p for p in json.load(f) if isinstance(p, str)]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def decline(path: str, no: bool = True) -> None:
+    """Remember a no for this settings file, so the card does not ask again. Turning answers on forgets it."""
+    want = sorted({*declined(), path} if no else {p for p in declined() if p != path})
+    if want != declined():
+        fd, tmp = tempfile.mkstemp(dir=kittymux_layout.state_dir(), prefix=".declined-")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            os.fchmod(fd, mode)
-            json.dump(data, f, indent=2)
-            f.write("\n")
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
+            json.dump(want, f)
+        os.replace(tmp, _declined_path())
+
+
+def _ask_entry(settings) -> dict | None:
+    try:
+        return next((h for g in settings["hooks"]["PermissionRequest"] for h in g["hooks"] if _ours(str(h.get("command", "")), ("mux-ask",))), None)
+    except (KeyError, TypeError, AttributeError):
+        return None
+
+
+def ask_plan(agent: str, path: str) -> dict:
+    """What turning on answers from outside would do for one agent: nothing is changed. `state`: off, on, or blocked with `why`."""
+    plan = {"agent": agent, "path": path, "file": os.path.realpath(path), "exists": os.path.exists(path), "starts": ASK_STARTS[agent],
+            "declined": path in declined(), "state": "off", "why": ""}
+    try:
+        settings = agentfile.parse(agentfile._read(path))
+        if settings.get("disableAllHooks") is True:
+            plan.update(state="blocked", why="hooks are switched off in it (disableAllHooks)")
+        elif _ask_entry(settings) is not None:
+            plan["state"] = "on"
+    except OSError as e:
+        plan.update(state="blocked", why=f"it cannot be read ({e.strerror})")
+    except agentfile.Unchanged as e:
+        plan.update(state="blocked", why=str(e))
+    return plan
+
+
+def _pane_plan(key: str) -> dict | None:
+    """ask_plan for the agent in one pane, with the config folder that very process uses. None: no agent there that has such a hook."""
+    import kittymux_requests
+    from .sockets import _inbox_socket, _ls
+    if not re.fullmatch(kittymux_requests.PANE, key):
+        return None
+    agent = kittymux_requests.offer(kittymux_layout.state_dir(), key)["agent"]
+    pid, wid = key[1:].split(".")
+    sock = _inbox_socket(pid)
+    if agent not in ASK_FILES or sock is None:
+        return None
+    window = next((w for o in _ls(sock) or [] for t in o["tabs"] for w in t["windows"] if str(w["id"]) == wid), {})
+    for process in window.get("foreground_processes") or []:
+        try:
+            with open(f"/proc/{process['pid']}/environ", "rb") as f:
+                env = dict(item.split("=", 1) for item in f.read().decode(errors="replace").split("\0") if "=" in item)
+        except (OSError, KeyError):
+            continue
+        return ask_plan(agent, ask_path(agent, env, env.get("HOME", "")))
+    return None
+
+
+def _install_ask(agent: str, path: str) -> tuple[str, list[str]]:
+    """Add (or bring up to date) the permission hook in `path`: (backup path, events changed)."""
+    backup, added = agentfile.edit(path, lambda settings: merge_hooks(settings, agent, status=False, ask=True))
+    _ask_on(path)
+    return backup, added
+
+
+def _ask_on(path: str) -> None:
+    os.makedirs(os.path.join(kittymux_layout.state_dir(), "asks"), mode=0o700, exist_ok=True)      # from now on the sidebar says which pane you are in
+    decline(path, no=False)
+
+
+def hooks_for(argv: list[str]) -> int:
+    """`kirx hooks --for KEY [--install | --no] [--json]`: answers from outside for the agent in one pane. Without --install nothing is changed."""
+    as_json = "--json" in argv
+    key = argv[argv.index("--for") + 1] if argv.index("--for") + 1 < len(argv) else ""
+    plan = _pane_plan(key)
+    if plan is None:
+        print("kirx hooks: no agent in that pane with a permission hook kirX knows (Claude Code, Codex, Devin)", file=sys.stderr)
+        return 1
+    if "--no" in argv:
+        decline(plan["path"])
+        plan["declined"] = True
+    elif "--install" in argv:
+        if plan["state"] == "blocked":
+            print(f"kirx hooks: {plan['path']} was not changed: {plan['why']}", file=sys.stderr)
+            return 1
+        try:
+            plan["backup"], added = _install_ask(plan["agent"], plan["path"])
+        except (OSError, ValueError) as e:
+            print(f"kirx hooks: {plan['path']} was not changed: {e}", file=sys.stderr)
+            return 1
+        plan.update(state="on", changed=bool(added), declined=False)
+    if as_json:
+        print(json.dumps(plan))
+    elif "--install" in argv:
+        print(f"{OK} {'added the permission hook to' if plan['changed'] else 'the permission hook was already in'} {plan['path']}\n  {plan['starts']}")
+    elif "--no" in argv:
+        print("The card will not offer this again. Turn it on any time: kirx hooks --for KEY --install")
+    elif plan["state"] == "on":
+        print(f"{OK} the permission hook is in {plan['path']}")
+    else:
+        print(f"{plan['path']}: " + (plan["why"] if plan["why"] else f"kirX would add its permission hook there, after a backup. {plan['starts']}\n  kirx hooks --for {key} --install"))
+    return 0
 
 
 OPENCODE_PLUGIN = "kittymux-agent-state.js"
@@ -180,11 +278,12 @@ def opencode_hooks(argv: list[str]) -> int:
 def hooks(argv: list[str]) -> int:
     if "--opencode" in argv:
         return opencode_hooks([a for a in argv if a != "--opencode"])
+    if "--for" in argv:
+        return hooks_for(argv)
     agent = "codex" if "--codex" in argv else "devin" if "--devin" in argv else "claude"
     only_ask = agent != "claude"
     ask = only_ask or "--ask" in argv
-    path = os.path.expanduser({"claude": "~/.claude/settings.json", "codex": "~/.codex/hooks.json",
-                               "devin": "~/.config/devin/config.json"}[agent])
+    path = ask_path(agent, os.environ)
     if "--settings" in argv:
         it = iter(argv[argv.index("--settings"):])
         next(it)
@@ -197,32 +296,26 @@ def hooks(argv: list[str]) -> int:
         print(f"\nRemove again any time with: kirx hooks{flags if only_ask else ''} --remove "
               f"(backs up first, touches only {'mux-ask' if only_ask else 'mux-status and mux-ask'} entries)")
         return 0
+    remove = "--remove" in argv
     try:
-        if os.path.exists(path):
-            with open(path, encoding="utf-8") as source:
-                current = json.load(source)
-        else:
-            current = {}
-    except ValueError:
-        print(f"{BAD} {path} is not valid JSON — not touching it", file=sys.stderr)
+        backup, changed = agentfile.edit(path, lambda now: remove_hooks(now, ("mux-ask",) if only_ask else ("mux-status", "mux-ask")) if remove
+                                         else merge_hooks(now, agent, status=not only_ask, ask=ask), undo=remove)
+    except (OSError, ValueError) as e:
+        print(f"{BAD} {path} was not changed: {e}", file=sys.stderr)
         return 1
-    if "--remove" in argv:
-        pruned, gone = remove_hooks(current, ("mux-ask",) if only_ask else ("mux-status", "mux-ask"))
-        if not gone:
-            print(f"{OK} no kirx hooks in {path} — nothing to remove")
-            return 0
-        _write_settings(path, pruned)
-        print(f"{OK} removed {', '.join(gone)} from {path} (other hooks untouched)")
+    if backup:
+        print(f"  backup: {backup}")
+    if remove:
+        print(f"{OK} removed {', '.join(changed)} from {path} (other hooks untouched)" if changed else f"{OK} no kirx hooks in {path} — nothing to remove")
         return 0
-    merged, added = merge_hooks(current, agent, status=not only_ask, ask=ask)
-    if not added:
+    if ask:
+        _ask_on(path)
+    if not changed:
         print(f"{OK} hooks already installed in {path}")
         return 0
-    _write_settings(path, merged)
-    print(f"{OK} added {', '.join(added)} → {path}")
-    if only_ask:
-        print(f"  New {agent.title()} sessions can receive permission decisions from a desktop shell.")
-    else:
-        print("  new Claude Code sessions pick this up; the tab dot flips working/waiting/done"
-              + (", and a desktop shell can answer permission prompts." if ask else "."))
+    print(f"{OK} added {', '.join(changed)} → {path}")
+    if not only_ask:
+        print("  Claude reports working, waiting and done itself; the tab follows.")
+    if ask:
+        print(f"  You can allow and deny its requests from the card. {ASK_STARTS[agent]}")
     return 0

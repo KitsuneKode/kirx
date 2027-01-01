@@ -59,7 +59,15 @@ kirx hooks --devin --install     # Devin CLI exec requests, in ~/.config/devin/c
 kirx hooks --codex --install     # Codex: only the permission hook, in ~/.codex/hooks.json (--codex --remove takes it out)
 ```
 
-`--ask` installs a Claude permission hook. `--codex` installs the Codex equivalent. A desktop can offer Allow and Deny while it refreshes `asks/.answerer` and Hyprland confirms another window has focus. Without both signals the terminal shows the prompt immediately. See the [desktop attention protocol](/docs/developer/attention-protocol) for heartbeat, timeout and answer formats.
+`--ask` installs a Claude permission hook. `--codex` and `--devin` install theirs. With it you can allow and deny from [the card](/docs/users/notifications-and-inbox#answer-from-the-card) and `kirx answer` while you are in another pane. Claude Code uses a new hook at once. In Codex, start a new session and trust the hook in `/hooks`. Restart Devin. Installing again brings an older permission hook up to date. `--remove` gives the file back as it was before kirX, and removes a file kirX made.
+
+```sh
+kirx hooks --for "$key"            # the agent in one pane: which file would change, and whether it needs a restart
+kirx hooks --for "$key" --install  # add the hook there. The file is the one that agent uses (CLAUDE_CONFIG_DIR, CODEX_HOME)
+kirx hooks --for "$key" --no       # the card stops offering it for that file
+```
+
+`--json` prints the plan. A desktop shell can use the same hook: see the [attention protocol](/docs/developer/attention-protocol).
 
 
 `kirx hooks --opencode --install` adds a plugin to OpenCode (`~/.config/opencode/plugins/kittymux-agent-state.js`) so it reports its own state from its events: working, waiting with the permission or question it asked, and done. `--opencode --remove` takes it out again; a file of that name you wrote yourself is never touched.
@@ -187,6 +195,8 @@ kirx fanout list
 kirx fanout compare NAME
 kirx fanout clean NAME [--yes] [--force]
 ```
+
+The task is in a private file in each worktree, never on an agent's command line. See [how each agent gets it](/docs/users/launch-and-find-agents#fan-one-task-out-to-several-agents).
 
 Cleanup previews the paths until you add `--yes`. It keeps dirty worktrees and checks for unmerged commits against the configured upstream or the original base and current checkout. Use `--force` only to discard that work. If ownership cannot be verified or deletion fails, the command returns nonzero and retains the record.
 
@@ -432,16 +442,22 @@ From a Rex pane, new tabs and splits use the folder reported by the shell. Witho
 
 ## `kirx answer`
 
-Submit a decision for a [blocking hook request](/docs/developer/attention-protocol#hook-requests-in-asks) after reviewing it. Use the pane key and random ID from that same request.
+Answer an agent without opening its pane. `key` is its row's `key` in `agents.json`, for example `w1234.7`.
 
 ```sh
-kirx answer "$key" allow --request-id "$id"
-kirx answer "$key" deny --request-id "$id"
+kirx answer "$key"                                  # what it waits for, and what you can do from here (--json for scripts)
+kirx answer "$key" allow --request-id "$id"         # or deny: decides that one request
+kirx answer "$key" text "now run the linter"        # puts the words in its prompt. You press Enter
+kirx answer "$key" text - --reply-id "$id" < reply  # words from stdin, only if the conversation has not moved on
 ```
 
-Choose one decision. Exit 0 means the decision was submitted, or the request was pending with `--dry-run`. Exit 3 means nothing was sent. An expired, replaced or already answered request cannot be reused. Exit 1 indicates an unavailable pane and 2 indicates invalid arguments.
+Allow and Deny go to the agent's waiting [permission hook](/docs/developer/attention-protocol#hook-requests-in-asks). Without `--request-id`, a terminal shows the request and asks you first. A request that was replaced, expired or already answered is refused.
 
-Legacy screen calls with `--expect`, `--prompt-id` or `text` can open the pane for review. They return 3 and never type. Use `kirx inbox jump ID` to open an inbox event directly.
+Without the hook, `deny` works for Claude Code and Codex. Use the `menu_id` from `--json` as the request ID. kirX presses Escape in that menu while it still shows that request, and says so. Allow needs the hook.
+
+`text` works when Claude Code, Codex, Devin, Cursor or Antigravity waits at its normal prompt with nothing typed in it. It prints `In Claude's prompt. Press Enter to send.` and shows the pane. kirX never presses Enter.
+
+Exit 0 means the decision was submitted or the words are in the prompt. Exit 3 means nothing was sent or typed, and the pane opens where it can. Exit 1 means there is no such agent, and 2 is a usage error. `--dry-run` only checks.
 
 ## `kirx join`
 
