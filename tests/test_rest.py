@@ -18,6 +18,16 @@ class Sleep(ScanBase):
         scan.scan_all()
         self.assertFalse(self.k.timers)
 
+    def test_stop_drops_an_event_scan_and_a_stale_callback_cannot_restart_it(self):
+        self.add(FakeWindow(1, None, ""))
+        scan.ensure_started()
+        scan.kittymux_rest.wake()
+        old = scan.kittymux_rest._RT.timer
+        self.assertEqual(len(self.k.timers), 2)
+        scan.stop()
+        scan.kittymux_rest.deliver(old)
+        self.assertFalse(self.k.timers)
+
     def test_plain_windows_only_need_the_fallback(self):
         self.add(FakeWindow(1, None, ""))
         scan.scan_all()
@@ -98,7 +108,8 @@ class Rest(unittest.TestCase):
     def test_output_is_coalesced_without_stealing_kittys_unread_marker(self):
         r = self.r
         w = NS(screen=NS(track_activity=False), title="Shell")
-        with mock.patch.object(r.kittymux_timers, "add", return_value=7) as timer:
+        fdt = NS(get_options=lambda: NS(tab_activity_symbol=""))
+        with mock.patch.dict(sys.modules, {"kitty.fast_data_types": fdt}), mock.patch.object(r.kittymux_timers, "add", return_value=7) as timer:
             r.track(w)
             self.assertTrue(w.screen.track_activity)
             self.assertFalse(r.output(lambda w: False)(w))

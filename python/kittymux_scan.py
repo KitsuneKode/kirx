@@ -1797,8 +1797,7 @@ def ensure_started() -> bool:
 
 
 def restart() -> None:
-    """Drop the timers and start fresh — used after this file was reloaded so the timer runs the
-    NEW code rather than the function objects of the previous version."""
+    """Reset the fallback clock and any pending event scan on config reload."""
     stop()
     vars(_RT).pop("socklink_done", None)                     # a reload re-checks the link (cheap): the user may have removed it, or a kitty may have exited
     vars(_RT).pop("agents_had_rows", None)
@@ -1813,7 +1812,8 @@ def restart() -> None:
 
 
 def stop() -> None:
-    """Remove the scan timer (tests, shutdown)."""
+    """Remove both scan timers (tests, shutdown)."""
+    kittymux_rest.cancel()
     try:
         from kitty.fast_data_types import remove_timer
         if _RT.scan_timer is not None:

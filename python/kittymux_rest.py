@@ -142,6 +142,16 @@ def wake(*_):
         _RT.timer = kittymux_timers.add(__name__, "deliver", .16, False)
 
 
+def cancel():
+    timer, _RT.timer = _RT.timer, None
+    if timer is not None:
+        try:
+            from kitty.fast_data_types import remove_timer
+            remove_timer(timer)
+        except Exception:
+            pass
+
+
 def remember(w):
     import kittymux_titles
     w._kirx_name = kittymux_titles.clean(w.title)
@@ -177,7 +187,8 @@ def output(original):
         if unread:
             wake()
         elif getattr(w, "_kirx_tracking", False):
-            w.screen.track_activity = False
+            from kitty.fast_data_types import get_options
+            w.screen.track_activity = bool(get_options().tab_activity_symbol)
             w._kirx_tracking = False
             wake()
         return unread
@@ -211,8 +222,6 @@ def install():
     gw = global_watchers()
     if _RT.callbacks == handlers and title in gw.on_title_change:
         return
-    for w in get_boss().all_windows:
-        w._kirx_tracking = False             # apply_options restored kitty's own activity setting
     _hook(Window, "on_activity_since_last_focus", output)
     _hook(Boss, "dispatch_possible_special_key", keyboard)
     for ws in [gw, *(w.watchers for w in get_boss().all_windows)]:

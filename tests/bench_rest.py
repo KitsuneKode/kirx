@@ -49,13 +49,13 @@ class Arm:
         num = until(lambda: (d / "display").read_text().strip())
         assert int(num) >= 1000
         e = dict(PATH=os.environ["PATH"], HOME=str(d / "home"), DISPLAY=":" + num, SHELL="/bin/sh",
-                            TMPDIR=tempfile.gettempdir(), LANG="C.UTF-8", XDG_RUNTIME_DIR=str(d / "run"),
-                            XDG_DATA_HOME=str(d / "data"), KITTY_CONFIG_DIRECTORY=str(d / "cfg"),
-                            KITTY_CACHE_DIRECTORY=str(d / "cache"), KITTYMUX_STATE=str(d / "state"),
-                            KITTYMUX_SOCKET_DIRS=str(d / "run"), KITTYMUX_NOTIFY="0", KITTYMUX_BELL="0",
-                            KITTYMUX_LEGACY_SOCKET_DIR=str(d / "run"), KITTYMUX_CHANGES="0",
-                            KITTYMUX_REX_ENDPOINT=f"unix://{d}/run/no-rex", REX_AUTOSTART="0",
-                            __GLX_VENDOR_LIBRARY_NAME="mesa", LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="2")
+                 TMPDIR=tempfile.gettempdir(), LANG="C.UTF-8", XDG_RUNTIME_DIR=str(d / "run"),
+                 XDG_DATA_HOME=str(d / "data"), KITTY_CONFIG_DIRECTORY=str(d / "cfg"),
+                 KITTY_CACHE_DIRECTORY=str(d / "cache"), KITTYMUX_STATE=str(d / "state"),
+                 KITTYMUX_SOCKET_DIRS=str(d / "run"), KITTYMUX_NOTIFY="0", KITTYMUX_BELL="0",
+                 KITTYMUX_LEGACY_SOCKET_DIR=str(d / "run"), KITTYMUX_CHANGES="0",
+                 KITTYMUX_REX_ENDPOINT=f"unix://{d}/run/no-rex", REX_AUTOSTART="0",
+                 __GLX_VENDOR_LIBRARY_NAME="mesa", LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="2")
         self.env = e.copy()
         sp.run(["xprop", "-root", "-f", "RESOURCE_MANAGER", "8s", "-set", "RESOURCE_MANAGER", "Xft.dpi:\t128"], env=e, check=True)
         if lib := os.getenv("KMX_VGL"):
@@ -96,7 +96,7 @@ geninclude {tree}/python/kittymux_layout.py
             launch = f"launch bash -c 'exec -a claude bash {d}/agent'\n"
         if mode == "scroll":
             launch = "launch sh -c 'seq 50000; exec sh'\n"
-        session = "new_tab\n" + launch + ("launch --location=vsplit sh\n" if mode == "titles" else "")
+        session = "new_tab\n" + launch + ("launch --location=vsplit sh\nfocus\n" if mode == "titles" else "")
         session += "new_tab\nlaunch sh\n" * (tabs - 1)
         if mode == "latency":
             assert tabs > 1
@@ -121,7 +121,10 @@ geninclude {tree}/python/kittymux_layout.py
             self.x("windowfocus", lib.XDefaultRootWindow(display))
             lib.XCloseDisplay(display)
         until(lambda: json.loads(self.at("ls"))[0]["is_focused"] == (mode != "unfocused"))
-        assert len(json.loads(self.at("ls"))[0]["tabs"]) == tabs
+        current = json.loads(self.at("ls"))[0]["tabs"]
+        assert len(current) == tabs
+        if mode in ("titles", "latency"):
+            assert not current[0]["windows"][0]["is_focused"], "the agent must be in the background"
 
     def x(self, *args):
         return sp.run(["xdotool", *map(str, args)], env=self.env, capture_output=True, text=True).stdout
@@ -201,14 +204,14 @@ geninclude {tree}/python/kittymux_layout.py
                                    ("working", "✻ Cogitating… (12s · esc to interrupt)"),
                                    ("done", "Ready"),
                                    ("error", r"\033]7501;state=error:app=claude\007"),
-                                   ("busy", r"\033]7501;state=working:app=claude\007"),
                                    ("resume", r"✻ Cogitating… (12s · esc to interrupt)\033]7501;state=idle:app=claude\007")):
                 time.sleep(.07 + (i * .113) % .38)
                 start = self.send(r"\033[2J\033[H" + message)
-                if state == "resume":
-                    continue
-                wanted = "working" if state == "busy" else state
-                delay = self.wait_for(start, lambda s, t: wanted in s)
+                wanted = "working" if state == "resume" else state
+                try:
+                    delay = self.wait_for(start, lambda s, t: wanted in s)
+                except RuntimeError as exc:
+                    raise RuntimeError(f"{self.name} never showed {state} in round {i}") from exc
                 samples.setdefault(state, []).append(round(delay, 2))
         print(self.name, "latency", json.dumps(samples), flush=True)
 
