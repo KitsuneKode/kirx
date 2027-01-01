@@ -39,6 +39,16 @@ def cpu():
     return main, every, int(text.split("voluntary_ctxt_switches:")[1].split()[0])
 
 
+def threads():
+    out = {}
+    for t in Path(f"/proc/{PID}/task").iterdir():
+        text, ms = (t / "status").read_text(), int((t / "schedstat").read_text().split()[0]) / 1e6
+        name = (t / "comm").read_text().strip()
+        old = out.get(name, (0, 0))
+        out[name] = old[0] + int(text.split("voluntary_ctxt_switches:")[1].split()[0]), old[1] + ms
+    return out
+
+
 def private():
     return sum(int(x.split()[1]) for x in Path(f"/proc/{PID}/smaps_rollup").read_text().splitlines() if x.startswith("Private_")) / 1024
 
@@ -55,11 +65,15 @@ def measure(name, count, go, settle=0.6):
     probe("start")
     g0, c0 = gl(), cpu()
     t0 = time.monotonic()
+    if name == os.environ.get("COST_PROFILE"):
+        probe("profile")
     go()
     while json.loads(probe("read"))["left"]:
         time.sleep(0.1)
     time.sleep(settle)
     span = time.monotonic() - t0
+    if name == os.environ.get("COST_PROFILE"):
+        print(probe("profiled"), flush=True)
     g1, c1 = gl(), cpu()
     data = json.loads(probe("read"))
     outer, calls = [ms for _, ms in data["outer"]], data["calls"]
@@ -126,7 +140,10 @@ def main():
     if os.environ.get("COST_IDLE"):
         xdo("mousemove", w - 300, 400)
         time.sleep(3)
+        before = threads()
         measure("idle", 1, lambda: time.sleep(int(os.environ["COST_IDLE"])), 0)
+        print("threads (wakeups, ms)", {k: (a - before.get(k, (0, 0))[0], round(b - before.get(k, (0, 0))[1]))
+                                        for k, (a, b) in threads().items()}, flush=True)
     if os.environ.get("COST_REPEAT"):
         for action in os.environ.get("COST_LEAK", "toggle tab focus").split():
             probe("run", action, 2, 50)

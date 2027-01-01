@@ -1,6 +1,8 @@
+import contextlib
 import gc
 import os
 import sys
+import types
 import unittest
 from unittest import mock
 
@@ -62,6 +64,55 @@ class PublishOnceTests(ScanBase):
             KS.poke(self.k.boss.all_windows[0])
             publish.assert_not_called()
             self.assertIsNotNone(KS._RT.publish_timer)
+
+
+class ProcessTableTests(ScanBase):
+    """kitty reads the stat file of every process there is to list one pane's group (5 to 7 ms on its main thread)."""
+    def setUp(self):
+        super().setUp()
+        walks, cached = self.walks, self.cached = [], []
+
+        @contextlib.contextmanager
+        def cached_process_data():               # as kitty.child's: the table is read on the first question, then kept
+            cached[:] = [False]
+            yield
+            cached.clear()
+        child = types.ModuleType("kitty.child")
+        child.cached_process_data = cached_process_data
+        self.patch = mock.patch.dict(sys.modules, {"kitty.child": child})
+        self.patch.start()
+        self.addCleanup(self.patch.stop)
+
+        class Child:
+            child_fd = None
+
+            @property
+            def foreground_processes(self):
+                if not (cached and cached[0]):
+                    walks.append(1)
+                    cached[:1] = [True] if cached else []
+                return [{"pid": 424242, "cmdline": ["claude"]}]
+        for wid in range(1, 9):
+            w = FakeWindow(wid, "claude", "idle")
+            w.child = Child()
+            self.add(w)
+
+    def test_a_beat_of_the_journal_reads_it_once_for_all_agents(self):
+        for now in (1000.0, 1100.0):             # first sight, then the beat a minute later
+            del self.walks[:]
+            with mock.patch.object(KS.time, "time", return_value=now), mock.patch.object(KS.time, "monotonic", return_value=now):
+                KS.scan_all()
+            self.assertEqual(len(self.walks), 1)
+        self.assertEqual(len(KS._journal_rt()["recs"]), 8)
+
+    def test_focus_history_does_not_read_it(self):
+        import kittymux_focushist as F
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        self.addCleanup(os.close, w)
+        window = types.SimpleNamespace(child=types.SimpleNamespace(child_fd=r), get_cwd_of_child=lambda: self.fail("read the whole table"))
+        with mock.patch("os.tcgetpgrp", return_value=os.getpid()):
+            self.assertEqual(F._cwd_of(window), os.getcwd())
 
 
 class BoundedStateTests(ScanBase):

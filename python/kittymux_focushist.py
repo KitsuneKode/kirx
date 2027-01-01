@@ -221,7 +221,8 @@ def _cwd_of(window) -> str:
     except Exception:
         pass
     try:
-        path = window.get_cwd_of_child()
+        import kittymux_procs
+        path = kittymux_procs.cwd(window.child)
         if path and os.path.isdir(path):
             return path
     except Exception:

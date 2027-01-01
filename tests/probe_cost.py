@@ -3,14 +3,18 @@
 start                       put clocks around every way in, and zero the counts
 run ACTION TIMES GAP_MS     repeat one action from a kitty timer
 read                        the counts so far, as JSON
+profile, profiled           start Python's profiler; stop it and print what took the time
 """
+import cProfile
+import io
 import json
 import os
+import pstats
 import struct
+import subprocess
 import sys
 import time
 import types
-from pathlib import Path
 
 from kittens.tui.handler import result_handler
 
@@ -52,8 +56,10 @@ def clock(owner, name, label=None, note=None):
 def install(boss):
     import kittymux_agentsnap
     import kittymux_cards
+    import kittymux_focushist
     import kittymux_pxbar
     import kittymux_scan
+    import kitty.child
     from kitty.boss import Boss
     from kitty.tabs import Tab, TabManager
 
@@ -74,6 +80,9 @@ def install(boss):
     clock(Boss, "set_background_image", note=png)
     for name in ("scan_all", "poke", "layout_changed", "refresh_bar", "_publish_agents", "_flush"):
         clock(kittymux_scan, name)
+    clock(kittymux_focushist, "_cwd_of", "history_cwd")
+    clock(kitty.child, "process_group_map", "process table")
+    clock(subprocess.Popen, "__init__", "new process")
     clock(kittymux_agentsnap, "publish", "agents.json")
     clock(kittymux_pxbar, "publish", "publish", swapped)
     clock(kittymux_cards, "scene")
@@ -126,8 +135,15 @@ def handle_result(args, answer, wid, boss):
                 add_timer(step, gap, False)
         add_timer(step, 0.01, False)
         return "ok"
-    if args[1] == "eval":           # a file of Python to run with boss and tm in scope
-        scope = dict(boss=boss, tm=tm, result="")
-        exec(Path(args[2]).read_text(), scope)
-        return str(scope["result"])
+    if args[1] == "profile":
+        _S.profile = cProfile.Profile()
+        _S.profile.enable()
+        return "ok"
+    if args[1] == "profiled":
+        _S.profile.disable()
+        out = io.StringIO()
+        stats = pstats.Stats(_S.profile, stream=out)
+        stats.sort_stats("tottime").print_stats(18)
+        stats.sort_stats("cumtime").print_stats(45)
+        return out.getvalue()
     return json.dumps(dict(left=_S.left, outer=_S.outer, calls=_S.calls, uploads=_S.uploads, pid=os.getpid()))

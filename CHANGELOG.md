@@ -6,6 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 - **Fewer typing hitches with agents open.** Kitty no longer waits for the disk each time the list of tabs and agents is saved. With 20 tabs open that wait could hold typing for up to 60 ms when you changed panes or an agent changed state. Splitting a pane or switching the sidebar's width now saves that list once, after the new frame; before, it was saved again for every pane, so the change itself had to wait.
 
+- **No pause once a minute with agents open.** To save each agent's command and folder, kitty read the list of every process on the machine several times in a row, which held typing for about 60 ms or more. It now reads the list once. Moving between panes no longer reads it at all.
+
 - **A calmer sidebar while agents work.** In the project order and in the rail, an agent moving to its next step no longer draws the whole sidebar again, because that step is only shown in the activity order. One working agent used to cause about two new pictures a second.
 
 - **Menus keep up with the pointer.** Sweeping across Settings or any other card draws only the newest row, so Escape closes it at once instead of waiting behind old pictures. Escape also works while a card is still opening; before, that key was lost. An upgrade now replaces the pane-card encoder in kitty windows that are already open; before, a pane could turn blank with a cut header. An encoder that is too old turns pane cards off. The whole top of the narrow sidebar now opens it again, so a second click in the same place always lands.

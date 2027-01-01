@@ -31,6 +31,8 @@ import sys
 import time
 import types
 
+import kittymux_procs
+
 _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
     scan_timer=None, interval=0.0,
     book={},                      # wid -> private resolver bookkeeping (kittymux_state.resolve)
@@ -605,18 +607,6 @@ def _env_var(pid, name: str) -> str:
     return ""
 
 
-def _cwd(child) -> str:
-    """The folder a pane is in: the foreground program's, else where the pane started. kitty's own `current_cwd` walks all of
-    /proc to list the process group; its leader answers in two system calls, and this runs for every pane on every scan."""
-    try:
-        pgrp = os.tcgetpgrp(child.child_fd)
-        if pgrp > 0:
-            return os.readlink(f"/proc/{pgrp}/cwd").removesuffix(" (deleted)")
-    except (OSError, AttributeError, TypeError):
-        pass
-    return getattr(child, "current_cwd", None) or getattr(child, "cwd", None) or ""
-
-
 def _account(child, agent: str) -> str:
     """The account the agent in this pane runs under (kittymux_agentsnap.account_label): read from the foreground processes'
     own environment, so a pane started with CLAUDE_CONFIG_DIR=~/.claude_personal says "personal". The label is kept for
@@ -658,7 +648,7 @@ def _agent_spec(window) -> dict | None:
     if not agent or state not in ("working", "waiting", "limited", "error", "done", "idle"):
         return None
     child = getattr(window, "child", None)
-    cwd = _cwd(child) if child is not None else ""
+    cwd = kittymux_procs.cwd(child) if child is not None else ""
     tab = None
     try:
         tab = window.tabref()
@@ -799,7 +789,7 @@ def _publish_tabs(boss, muted, by_window) -> None:
                 for w in list(tab):
                     spec = by_window.get(w.id, {})
                     child = getattr(w, "child", None)
-                    cwd = spec["cwd"] if spec else _cwd(child)
+                    cwd = spec["cwd"] if spec else kittymux_procs.cwd(child)
                     uv = getattr(w, "user_vars", None) or {}
                     wins.append({"window_id": w.id, "active": w is lead, "cwd": cwd, "agent": spec.get("agent") or "",
                                  "state": spec.get("state") or "", "reason": spec.get("reason") or "",
@@ -870,6 +860,7 @@ def _sync_rings(boss, live: set, muted=None) -> None:
         _debug()
 
 
+@kittymux_procs.once
 def scan_all(timer_id=None) -> None:
     if timer_id is not None and timer_id != _RT.scan_timer:
         return                                               # a tick of a timer that was removed in the same batch (see kittymux_timers): not ours any more
@@ -962,6 +953,7 @@ def _prune_mutes(live, muted=None) -> None:
         _debug()
 
 
+@kittymux_procs.once
 def poke(window) -> None:
     """Resolve focus and hook changes immediately, before the next scan tick."""
     try:

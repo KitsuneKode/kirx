@@ -3,6 +3,7 @@
 #   1. an agent in another tab takes 20 steps: the project order does not show them, so they draw no picture
 #   2. control: a tab whose title changes is drawn again, so the count can see a picture
 #   3. one sidebar toggle with four panes publishes tabs.json about once, not once for every pane
+#   4. going from pane to pane never lists every process of the machine (kitty opens a file for each)
 #   bash tests/smoke_cost.sh [OUT]      Needs kitty 0.51.1 and what look.sh needs, gcc, cargo; else SKIP.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -11,7 +12,7 @@ for dep in Xvfb xdotool git import python3 gcc cargo; do command -v "$dep" >/dev
 cargo build -q --locked --release --manifest-path native/cards-encode/Cargo.toml
 out=${1:-$(mktemp -d)}
 mkdir -p "$out"
-KMX_COST=1 COST_N=10 COST_ONLY="toggle titles-new steps" bash tests/look.sh dark "$out" cards-4 | tee "$out/cost.log"
+KMX_COST=1 COST_N=10 COST_ONLY="focus toggle titles-new steps" bash tests/look.sh dark "$out" cards-4 | tee "$out/cost.log"
 python3 - "$out/cost.log" <<'PY'
 import json
 import sys
@@ -31,6 +32,9 @@ check(titles["drawn"] >= 10, f"control: 50 new titles drew {titles['drawn']} pic
 check(toggle["drawn"] == toggle["n"], f"{toggle['n']} toggles drew {toggle['drawn']} pictures")
 asked, done = toggle["calls"]["layout_changed"][0], toggle["calls"]["_publish_agents"][0] - toggle["calls"]["scan_all"][0]
 check(asked >= 4 * toggle["n"] and done <= 2 * toggle["n"], f"{asked} pane resizes published {done} times")
+focus = rows["focus"]["calls"]
+walks = focus.get("process table", [0])[0]
+check(focus["history_cwd"][0] >= 5 and walks <= 2, f"{focus['history_cwd'][0]} focused panes were remembered with {walks} reads of the process table")
 sys.exit(bool(bad))
 PY
-echo 'PASS: steps that are not shown draw nothing, and one change is published once'
+echo 'PASS: steps that are not shown draw nothing, and one change is published once, and a focus does not read the process table'
