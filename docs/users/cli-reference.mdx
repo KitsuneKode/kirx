@@ -7,13 +7,13 @@ Start with **`kirx palette`** (`ctrl+alt+shift+space`) and search for a tab, age
 
 ## `kirx find`
 
-Press **`ctrl+shift+/`**, choose **Find in terminals** in the palette or run `kirx find` inside kitty. This replaces kitty’s search shortcut. If your layout needs Shift to type a slash, use the palette when the shortcut does not work. Type text exactly as it appears, including punctuation. A capital letter turns on case matching. Click Pane, Tab or All to change the search. Tab steps forward and Shift+Tab goes back.
+Press **`ctrl+shift+f`** or **`ctrl+shift+/`**, choose **Find in terminals** in the palette or run `kirx find` inside kitty. If you already use `ctrl+shift+f` in your kitty config, the slash shortcut still works. Type text exactly as it appears, including punctuation. A capital letter turns on case matching. Click Pane, Tab or All to change the search. Tab steps forward and Shift+Tab goes back.
 
 - **Pane** searches this pane and its scrollback. Enter or ↓ goes to the next match, Shift+Enter or ↑ to the previous one.
 - **Tab** includes the other panes here. Their matches light up when you pause typing. Find uses kitty’s first marker colour and gives the current match in your own pane a stronger shade. Panes with an existing kitty marker keep it, and panes cut short by the snapshot limit skip the extra highlights.
 - **All** lists matching lines by tab in this kitty process. Move with ↑ and ↓. Click a matching line or press Enter to go there.
 
-Click outside Find, press Esc or press `ctrl+shift+/` again to close Find and restore the scroll position. The click stays in Find, even over another pane. Ctrl+U clears the field. The command takes no arguments. Type your search in the field so it stays out of shell history.
+Click outside Find, press Esc or repeat the shortcut to close Find and restore the scroll position. The click stays in Find, even over another pane. Ctrl+U clears the field. The command takes no arguments. Type your search in the field so it stays out of shell history.
 
 Find shows a snapshot with the pane’s text colours and styles. Links appear as text. Inline images disappear until you close Find. Reopen it to include new output. In an editor or other alternate screen it searches only the visible grid. It joins soft wraps, though kitty's marks on other panes stop at the edge of a row. The field holds 128 characters. Find lists up to 200 hits and shows **200+** for more. **limited** means the snapshot reached 120,000 rows or 16 million characters across panes. It includes only history you can scroll to in kitty.
 

@@ -35,6 +35,22 @@ def perform(timer):
             kittymux_cards.activate(w.tabref(), w, "close" if action == "close-pane" else action)
 
 
+def split_pane(boss, window, *, auto: bool) -> None:
+    """Keep a persistent split in Rex, choosing the same pixel axis as kitty's --location=split."""
+    if window.user_vars.get("kittymux_rex_block"):
+        direction = "horizontal"
+        if auto:
+            g = window.geometry
+            if g.bottom - g.top > g.right - g.left:
+                direction = "vertical"
+        cli = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin", "kittymux")
+        boss.run_background_process([cli, "rex", "split", "--from-pane", str(window.id), "--dir", direction],
+                                    env={"KITTY_WINDOW_ID": str(window.id)})
+    else:
+        location = "split" if auto else "vsplit"
+        boss.combine(f"launch --location={location} --cwd=current", window_for_dispatch=window)
+
+
 def toggle_mute(window_ids, state_dir: str, kitty_pid: int) -> bool:
     """Mute every window, or unmute them all when every one is muted already. Returns the new state (True = muted)."""
     import kittymux_quiet as Q

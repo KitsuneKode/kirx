@@ -139,5 +139,28 @@ X key --clearmodifiers ctrl+alt+Home; sleep 0.8; home=$(top)
 [ -n "$home" ] && [ "$home" -lt "$up" ] || fail "ctrl+alt+Home did not go further back ($home vs $up)"
 X key --clearmodifiers ctrl+alt+End; sleep 0.8; back=$(top)
 [ "$back" = "$live" ] || fail "ctrl+alt+End did not return to the live screen ($back vs $live)"
+# Split a wide pane, then its tall child. Both shells must start in the same private folder.
+mkdir "$T/work"
+X windowsize "$W" 1100 740
+kitty @ --to "$SOCK" launch --type=tab --cwd="$T/work" sh >/dev/null || fail "split fixture"
+split_is() { kitty @ --to "$SOCK" ls | python3 -c 'import json, sys
+tab = next(t for t in json.load(sys.stdin)[0]["tabs"] if t["is_active"])
+ws = sorted(tab["windows"], key=lambda w: w["id"])
+assert len(ws) == int(sys.argv[1]) and all(w["cwd"] == sys.argv[2] for w in ws)
+if len(ws) > 1:
+    a, b = ws[:2]
+    assert abs(a["columns"] - b["columns"]) <= 1
+if len(ws) == 2:
+    assert a["lines"] == b["lines"]
+elif len(ws) == 3:
+    assert a["lines"] > b["lines"] and abs(b["lines"] - ws[2]["lines"]) <= 1' "$1" "$T/work"; }
+wait_split() { for _ in $(seq 40); do split_is "$1" 2>/dev/null && return 0; sleep 0.25; done; split_is "$1"; }
+wait_split 1 || fail "split fixture is not ready"
+for count in 2 3; do
+    X key --clearmodifiers ctrl+shift+d
+    wait_split "$count" || fail "auto split $count"
+done
+echo "  ok   Ctrl+Shift+D splits right then below in the same folder"
+
 [ "$(others)" = "$OTHERS_BEFORE" ] || fail "another kitty on this machine changed its focus while this rig ran (tripwire)"
 echo "PASS: ctrl+alt+1..4, ctrl+alt+0 (last pane), alt+shift+h/l resize, alt+shift+= equalize, ctrl+alt+z zoom on both axes, and the ctrl+alt+e overview agree on pane numbers; ctrl+alt+PgUp/Home/End scroll the scrollback"
