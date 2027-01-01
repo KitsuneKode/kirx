@@ -194,6 +194,10 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         }
     }
     hi = lerp(hi, color.rgb, tile_cov);
+    // A clipped title owns only the text slot. Keep its state visible
+    // until the pointer reaches the existing 34 px Close hit area.
+    if (abs(to_srgb(key.b) - to_srgb(bar.b)) * 255 > 3 && mouse.x < width - 34)
+        return float4(hi, color.a);
     // the close cross, in the top line of the row (a two-line row keeps its second line); every size in logical px × sc
     float cx = x1 - (PAD - INSET + 4.0) * sc;
     float2 r = (p - float2(cx, cy)) / sc;

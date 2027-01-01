@@ -62,15 +62,24 @@ float remaining(float age, float duration) {
 float pulse(float age, float initial) {
     return (1 - (1-initial) * remaining(age, .045)) * remaining(max(0.0, age - .045), .155);
 }
-float band(float2 p, float width, float margin, float top, float bottom) {
+// Match Cairo and hover: opacity is in display space. A linear-light
+// mix can turn a small lift into a bright outline on dark themes.
+float3 lift(float3 base, float3 fg, float amount) {
+    float3 a = pow(max(base, 0.0), float3(1.0 / 2.2));
+    float3 b = pow(max(fg, 0.0), float3(1.0 / 2.2));
+    return pow(lerp(a, b, saturate(amount)), float3(2.2));
+}
+float band(float2 p, float width, float margin, float top, float bottom, float inset = 0) {
     if (p.y < top || p.y >= bottom) return 0;
     float radius = min(7.0, (bottom-top)*.5);
-    float2 q = abs(p - float2(width, top + bottom)*.5) - float2(width*.5-max(8.0, margin), (bottom-top)*.5) + radius;
+    float2 q = abs(p - float2(width, top + bottom)*.5) - float2(width*.5-max(8.0, margin), (bottom-top)*.5) + radius + inset;
     return 1 - smoothstep(radius-.5, radius+.5, length(max(q, 0.0)));
 }
 float target(KittyTextures t, float2 size, int stride, float2 p, int width, int margin, int key) {
     float top = field(t, size, key, stride), bottom = field(t, size, key+1, stride);
-    return band(p, width, margin, top, bottom) * (bottom-top < 8 ? 1.0 : .22);
+    float outer = band(p, width, margin, top, bottom);
+    if (bottom-top < 8) return outer;
+    return .24 * (outer - band(p, width, margin, top, bottom, 2));
 }
 float highlight(float2 p, float2 lo, float2 hi, float radius, float sc, int edge) {
     float2 mid = round((lo + hi) * 0.5);
@@ -109,7 +118,13 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
         float glow = 0;
         if ((flags & 4) != 0 && p.y >= top && p.y < bottom) {
             float amount = pulse(elapsed(t, d, size, stride, 93), field(t, size, 99, stride)/4095);
-            glow = band(p, width, margin, top, bottom) * amount * .15;
+            // Leave the entire text line, state and tile at their original
+            // contrast. Only the rounded rim catches the light.
+            float rim = band(p, width, margin, top, bottom) - band(p, width, margin, top, bottom, 2);
+            float3 tint = sampleField(t, size, 56, stride);
+            if (amount * rim > 0)
+                color.rgb = (flags & 16) != 0 ? lerp(color.rgb, tint, rim * amount * .42)
+                                               : lift(color.rgb, tint, rim * amount * .11);
         }
         if ((flags & 2) != 0) {
             float old = remaining(elapsed(t, d, size, stride, 70), .080);
@@ -119,7 +134,7 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
                     glow += old * field(t, size, j+2, stride) / 4095 * target(t, size, stride, p, width, margin, j);
             }
         }
-        if (glow > 0) color.rgb = lerp(color.rgb, sampleField(t, size, 56, stride), saturate(glow));
+        if (glow > 0) color.rgb = lift(color.rgb, sampleField(t, size, 54, stride), glow);
         // While dragging, the row is a drop target. Do not paint a close
         // cross and its opaque cover over the highlight. Keep column 0 masked.
         return (flags & 8) != 0 && p.x >= 1 ? color : sidebar(color);
@@ -216,9 +231,12 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
             if (old > 0) weight += prior * old * highlight(p, lo, hi, radius, sc, edge);
         }
     }
-    if ((flags & 4) != 0 && int(field(t, size, 98, stride)) == i+1)
-        weight += remaining(elapsed(t, d, size, stride, 93), .200) * .85 * highlight(p, lo, hi, radius, sc, 5);
-    if (weight > 0) ink.rgb = lerp(ink.rgb, sampleField(t, size, 56, stride), weight);
+    if ((flags & 4) != 0 && int(field(t, size, 98, stride)) == i+1) {
+        // A landing stays in the gutter, clear of the terminal grid.
+        float rim = smoothstep(-6 * sc, -4 * sc, dist);
+        weight += remaining(elapsed(t, d, size, stride, 93), .200) * .18 * rim;
+    }
+    if (weight > 0) ink.rgb = lift(ink.rgb, sampleField(t, size, 54, stride), weight);
     float thick = max(1.0, round(sc * 1.5));
     float thin = max(1.0, round(sc * .75));
     if (dist < -thick - 0.5) return ink;

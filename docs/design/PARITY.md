@@ -31,8 +31,9 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Projects | Folder list beside tabs, earlier conversations and Start | Two 330 px palette pages with stacked app tiles, a folder and branch beside the project name, local dates, pane positions and Put away for local Rex |
 | Find | Small field over the pane, count, Pane / Tab / All and highlights | Ctrl+Shift+/ opens a rounded pixel field or a text row over a styled snapshot. Click Pane, Tab or All to switch. Tab uses the first marker colour. All groups clickable lines under tab names with coloured app tiles. The current match uses high-contrast ink. |
 | Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette under This computer or a remote name. Empty sessions appear in search only. The drawn sidebar lists windows once under each session and dims offline groups |
-| Floating pane | Keep the pane controls and minimise under its tab | A separate OS window. With cards it has no sidebar and four buttons for Put back, Minimise, Maximise or Restore and Close. A minimised pane has a restore row with its current state, including in the text sidebar when a line fits. Waiting panes come first there and their tab keeps its attention mark. Drop previews use the theme accent at 5.3% inside the outline. |
-| Motion | Focus and openings fade. Show where a pane lands | With pane cards on, pointer focus fades in 120 ms and a pointer-opened menu or Search in 100 ms. Pane previews crossfade over 80 ms. A destination or hidden agent row lights once over 200 ms. Reduced motion omits opening and landing. Off is instant. |
+| Floating pane | Keep the pane controls and minimise under its tab | A separate OS window. With cards it has no sidebar and four buttons for Put back, Minimise, Maximise or Restore and Close. A minimised pane has a restore row with its current state, including in the text sidebar when a line fits. Waiting panes come first there and their tab keeps its attention mark. Drop previews use the theme foreground. |
+| Motion | Focus and openings fade. Show where a pane lands | With pane cards on, pointer focus fades in 120 ms and previews in 80 ms. Only a pointer reader ready within 100 ms fades at the edge. Keyboard openings are instant. A 200 ms rim leaves the text clear. Pane actions are neutral. The first agent in a burst lights its row in the accent for a request, green for done or red for failure. The active tab stays quiet. |
+| Clipped titles | Read the full name without moving the mark | On Linux with kitty 0.51.1, hover a clipped drawn row for 600 ms. Its title slides once at 40 device px/s with fading edges. Leaving resets it. Reduced motion skips sliding, opening and landing. Motion off is instant. |
 | Tabs at the top | A second layout, after the sidebar is right | One text line per tab |
 
 ## Sizes
@@ -75,7 +76,7 @@ kitty shows a window's background picture through cells in the default backgroun
 
 The compiled cards encoder writes the sidebar as a lossless RGBA PNG. Header coverage occupies the side margins so the tab list can reach the footer. The shader reads the geometry and tile map from the same picture. The main window uses the sidebar width. A standalone float stores the masks in the outside inset of a transparent picture spanning its window. The ordinary sidebar keeps its own PNG path.
 
-**Quiet at rest.** A picture is made again only when what it shows, its colours or its size changed. Motion belongs to a shader, starts from something you did, is short, and ends. Nothing repaints the window while nothing happens.
+**Quiet at rest.** A picture is made again only when what it shows, its colours or its size changed. Shaders handle finite colour transitions. Only a clipped title under the pointer schedules steps, ending at its last pixel or on leave. Nothing repaints the window while nothing happens.
 
 **Text twins.** The sidebar and the card have a version in text cells for when cairo is missing or the drawing is off. It has to stay complete and correct. It does not have to have tiles, cards or buttons, and it never holds the drawn version back.
 

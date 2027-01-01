@@ -3,7 +3,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 import kittymux_switches as switches
@@ -43,8 +43,7 @@ class Motion(unittest.TestCase):
         tab = SimpleNamespace(id=3, tab_manager_ref=lambda: tm)
         window = SimpleNamespace(id=7, tabref=lambda: tab, is_visible_in_layout=True)
         pulse = Mock()
-        import unittest.mock as mock
-        with mock.patch.object(motion, "pulse", pulse):
+        with patch.object(motion, "pulse", pulse):
             for kind in ("permission", "question", "limit", "done"):
                 motion.agent(window, kind, "agent", lambda w: None)
             self.assertEqual(pulse.call_count, 4)
@@ -52,10 +51,125 @@ class Motion(unittest.TestCase):
             motion.agent(window, "done", "agent", lambda w: "snoozed")
             motion.agent(window, "question", "agent", lambda w: "muted")
             motion.agent(window, "question", "tool", lambda w: None)
-            motion.agent(window, "error", "agent", lambda w: None)
+            motion.agent(window, "info", "agent", lambda w: None)
             tm.active_tab = tab
             motion.agent(window, "done", "agent", lambda w: None)
             pulse.assert_not_called()
+
+    def rig(self):
+        self.now = 10.
+        api = SimpleNamespace(monotonic=lambda: self.now, fire_custom_shader_event=Mock(return_value=True))
+        for guard in (patch.dict(sys.modules, {"kitty.fast_data_types": api}),
+                      patch.object(motion, "enabled", return_value=True)):
+            guard.start()
+            self.addCleanup(guard.stop)
+        self.fire = api.fire_custom_shader_event
+        self.tm = SimpleNamespace(active_tab=SimpleNamespace(id=1), os_window_id=1, mark_tab_bar_dirty=Mock())
+
+    def event(self, kind, tab_id=2):
+        tab = SimpleNamespace(id=tab_id, tab_manager_ref=lambda: self.tm)
+        w = SimpleNamespace(id=tab_id, tabref=lambda: tab, is_visible_in_layout=False)
+        motion.agent(w, kind, "agent", lambda w: None)
+
+    def test_each_destination_requests_live_theme_ink(self):
+        self.rig()
+        for target in (("restore", 9), ("tab", 3), ("land", 3)):
+            with self.subTest(target=target):
+                motion.pulse(self.tm, target, "land" if target[0] == "land" else "row")
+                self.assertEqual(self.tm._kirx_pulse[-1], "fg")
+        for event, token in (("question", "accent"), ("permission", "accent"), ("limit", "accent"),
+                             ("done", "ok"), ("error", "alert")):
+            with self.subTest(event=event):
+                self.now += 1
+                self.tm._kirx_pulse = None
+                self.event(event)
+                self.assertEqual((self.tm._kirx_pulse or [None])[-1], token)
+
+    def test_eight_events_share_one_pulse_and_do_not_replay(self):
+        self.rig()
+        for i in range(8):
+            self.event("question", i + 2)
+            self.now += .010
+        self.fire.assert_called_once_with("kirx-row", 1)
+        self.tm.mark_tab_bar_dirty.assert_called_once()
+        self.now += .3
+        self.event("done")
+        self.assertEqual(self.fire.call_count, 2)
+
+    def test_active_tab_even_when_minimised_is_quiet(self):
+        self.rig()
+        tab = self.tm.active_tab
+        tab.tab_manager_ref = lambda: self.tm
+        w = SimpleNamespace(tabref=lambda: tab, id=3, is_visible_in_layout=False, _kirx_min=True)
+        motion.agent(w, "question", "agent", lambda w: None)
+        self.fire.assert_not_called()
+
+    def test_only_prompt_pointer_readers_fade(self):
+        self.rig()
+        for delay, event in ((.050, "open"), (.101, "cancel"), (.485, "cancel")):
+            with self.subTest(delay=delay):
+                ticket = self.tm._kirx_opening = (self.tm, 1, self.now)
+                self.now += delay
+                motion.opened(ticket)
+                self.fire.assert_called_with("kirx-" + event, 1)
+
+    def test_clipped_title_waits_then_stops_at_the_end(self):
+        import kittymux_slide as slide
+        self.assertEqual([slide.offset(ms / 1000, 83) for ms in (0, 599, 600, 850, 1600, 9000)],
+                         [0, 0, 0, 10, 40, 83])
+        self.assertFalse(motion.allowed("title", True, True))
+        self.assertFalse(motion.allowed("title", False, False))
+
+    def test_reader_budget_starts_at_input_including_dispatch(self):
+        self.rig()
+        origin = SimpleNamespace(tabref=lambda: SimpleNamespace(tab_manager_ref=lambda: self.tm))
+        self.tm._kirx_input = self.now - .08
+        ticket = motion.prime(origin)
+        self.now += .04
+        motion.opened(ticket)
+        self.fire.assert_called_with("kirx-cancel", 1)
+        self.fire.reset_mock()
+        self.assertIsNone(motion.prime(origin))
+        self.fire.assert_not_called()
+
+    def test_hover_timers_are_finite_and_leave_cancels_stale_ticks(self):
+        import kittymux_pxbar as px
+        import kittymux_slide as slide
+        self.rig()
+        boss = SimpleNamespace(mouse_handler=None, os_window_map={1: self.tm})
+        fdt = sys.modules["kitty.fast_data_types"]
+        fdt.get_boss = lambda: boss
+        fdt.remove_timer = Mock()
+        state = {"right": 240, "clipped": ((80, 112, (1, 0, "Long", 96, 25)),)}
+        with patch.dict(px._S.windows, {1: state}), patch.object(slide, "redraw") as paint, \
+                patch.object(slide.timers, "add", side_effect=range(1, 10)) as add, \
+                patch.object(motion, "reduced", return_value=True) as reduce, \
+                patch.object(switches, "enabled", return_value=True) as enabled:
+            slide.point(self.tm, 100, 90)
+            reduce.return_value = False
+            enabled.return_value = False
+            slide.point(self.tm, 100, 90)
+            enabled.return_value = True
+            slide.point(self.tm, 100, 113)
+            slide.point(self.tm, 241, 90)
+            add.assert_not_called()
+            slide.point(self.tm, 100, 90)
+            slide.point(self.tm, 102, 90)
+            add.assert_called_once_with("kittymux_slide", "tick", .6, False)
+            self.now += .85
+            slide.tick(1)
+            self.assertEqual(self.tm._kirx_slide.pixels, 10)
+            slide.point(self.tm, -1, -1)
+            fdt.remove_timer.assert_called_once_with(2)
+            self.assertIsNone(self.tm._kirx_slide)
+            slide.tick(2)
+            self.assertEqual(paint.call_count, 2)
+            slide.point(self.tm, 100, 90)
+            self.now += 2
+            slide.tick(3)
+            self.assertEqual(self.tm._kirx_slide.pixels, 25)
+            self.assertIsNone(self.tm._kirx_slide.timer)
+            self.assertEqual(add.call_count, 3)
 
     def test_bound_sidebar_reversals_and_atlas(self):
         track = None
@@ -89,7 +203,6 @@ class Motion(unittest.TestCase):
         self.assertEqual(motion.intensity(.2, start), 0)
 
     def test_system_preferences_and_off(self):
-        from unittest.mock import patch
         animations = Mock()
         animations.get_boolean.return_value = True
         a11y = Mock()

@@ -1390,10 +1390,12 @@ def _announce(window, kind: str, agent: str, source: str, detail: str, *, confid
 def _announce_saved(window, ev, result, prior, detail, worked, origin, focused):
     try:
         wid, agent, kind, confidence, tag = ev["w"], ev["agent"], ev["kind"], ev["confidence"], ev.get("tag")
+        import kittymux_motion
         is_new, canonical = result
         if not is_new:
             same = prior is not None and prior.get("tag") == "psp" and (prior.get("body") or "") == (ev.get("body") or "")
             if kind == "error" and tag == "psp" and not same:
+                kittymux_motion.agent(window, kind, origin, _quiet_reason)
                 return _notify(window, "error", detail, agent, canonical.get("id") or "", origin)
             return "merged into an earlier report of the same thing: no second popup"
         unread, here = vars(_RT).setdefault("unread", set()), vars(_RT).setdefault("unread_here", set())
@@ -1402,17 +1404,15 @@ def _announce_saved(window, ev, result, prior, detail, worked, origin, focused):
         else:
             here.discard(wid)
         unread.add(wid)
-        import kittymux_motion
-        kittymux_motion.agent(window, kind, origin, _quiet_reason)
+        if kind != "error" or tag == "psp":
+            kittymux_motion.agent(window, kind, origin, _quiet_reason)
         told = (canonical.get("id") or "", origin)
         if kind in ("permission", "question"):
             return _notify(window, "waiting", detail, agent, *told)
         if kind == "limit":
             return _notify(window, "limited", detail, agent, *told)
-        if kind == "error":
-            if tag == "psp":                               # the agent's own status report; a failure only mentioned in other text stays inbox-only
-                return _notify(window, "error", detail, agent, *told)
-            return "inbox only"
+        if kind == "error":  # A failure only mentioned in other text stays inbox-only.
+            return _notify(window, "error", detail, agent, *told) if tag == "psp" else "inbox only"
         if kind == "done":
             if confidence == "high":
                 if worked is not None and worked < NOTIFY_DONE_MIN:

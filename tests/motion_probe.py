@@ -32,10 +32,40 @@ def handle_result(args, answer, wid, boss):
             motion.fire = record
     if args[1:] == ["static"]:
         return json.dumps(getattr(tm, "motion_events", []))
-    if args[1:] == ["agent"]:
-        import kittymux_scan
-        tab = next(t for t in tm if t is not tm.active_tab)
-        kittymux_scan._announce(tab.active_window, "question", "codex", "screen", "Continue?")
+    if args[1:2] == ["rows"]:
+        # Give each real tab a deterministic stand-in verdict. Exercise the
+        # actual motion dispatch and painter without running any providers.
+        import kittymux_groups as groups
+        import kittymux_motion as motion
+        import kittymux_pxbar as px
+        from kittymux_scan import _announce, refresh_bar
+        if not hasattr(tm, "motion_rows"):
+            publish = px.publish
+
+            def fixture(osw, original, pal, activity):
+                return publish(osw, tm.motion_rows, pal, activity)
+
+            px.publish = fixture
+        hidden = [tab for tab in tm if tab != tm.active_tab]
+        mode = args[2]
+        names = ("Check imports", "Review migrations", "Build docs", "Run tests",
+                 "Update parser", "Check dependencies", "Review labels", "Format sources")
+        rows = [groups.Row(tm.active_tab.id, "Workspace", "web", active=True)]
+        for index, tab in enumerate(hidden):
+            state = mode if index == 0 or mode in ("eight", "working") else "idle"
+            if state == "eight":
+                state = "done"
+            name = names[index]
+            if state == "title":
+                name, state = "Check imports and review the final migration plan", "waiting"
+            rows.append(groups.Row(tab.id, name, "web", state=state, mark="codex"))
+            if mode == "eight":
+                motion.agent(tab.active_window, "done", "agent", lambda w: None)
+            elif state in ("waiting", "done", "error") and mode != "title":
+                kind = "question" if state == "waiting" else state
+                _announce(tab.active_window, kind, "codex", "agent", name, tag="psp")
+        tm.motion_rows = [groups.Group("web", "", tuple(rows))]
+        refresh_bar(tm)
     if args[1:] == ["search"]:
         import kittymux_pxbar
         band = next(h for h in kittymux_pxbar._S.windows[tm.os_window_id]["hits"] if h.project == "search")

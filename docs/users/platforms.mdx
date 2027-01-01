@@ -30,7 +30,7 @@ These were measured on kitty 0.49.2, and they shape what kirX can offer.
 
 | Question                                                  | Answer                                                                                                                                                  |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Does idle mouse motion over the tab bar reach Python?     | No. In a real-pointer test, none of eight idle moves arrived; only press and release did. Hover cannot open anything from the bar itself.               |
+| Does idle mouse motion over the tab bar reach Python?     | Kitty’s tab handler only gets presses and releases at rest. On Linux with kitty 0.51.1, kirX also listens to the window’s GLFW pointer events for clipped titles.               |
 | Can the pointer over the bar be something other than a hand? | No. kitty chooses the shape in C for the whole bar and ignores shape requests there.                                                                |
 | Does kitty hit-test split borders in a single-pane tab?   | No. The native resize arrow only appears in tabs with two or more panes.                                                                                |
 

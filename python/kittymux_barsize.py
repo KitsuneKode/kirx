@@ -964,13 +964,15 @@ def _install_pxbar_visibility() -> None:
 def _make_handle_tab_bar_mouse(original):
     def wrapped(self, x, y, button, modifiers, action):
         try:
-            if _handle(self, x, y, button, action):
-                return None
-            if _tap_before(self, x, y, button, action):
+            from kitty.fast_data_types import monotonic
+            self._kirx_input = monotonic()
+            if _handle(self, x, y, button, action) or _tap_before(self, x, y, button, action):
                 return None
         except Exception:
             import traceback
             _debug(traceback.format_exc())                  # never break kitty's own handling
+        finally:
+            self._kirx_input = None
         result = original(self, x, y, button, modifiers, action)
         try:
             _tap_after(self, x, y, button, action)

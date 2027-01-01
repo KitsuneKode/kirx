@@ -217,8 +217,10 @@ def _activity_icon(pt: dp.Painter, cx, cy, color):
 
 
 # ── text ─────────────────────────────────────────────────────────────────────
-def _faded(pt: dp.Painter, x, cy, text, size, color, room, **kw) -> float:
+def _faded(pt: dp.Painter, x, cy, text, size, color, room, *, row=None, **kw) -> float:
     """Text that runs out of room fades instead of ending in dots; returns the width it took."""
+    if room <= 0:
+        return 0
     s, cr = pt.s, pt.cr
     lo = pt.layout(text, size, **kw)
     _ink, logical = lo.get_pixel_extents()
@@ -227,14 +229,27 @@ def _faded(pt: dp.Painter, x, cy, text, size, color, room, **kw) -> float:
         cr.move_to(x * s, cy * s - logical.height / 2)
         dp.PangoCairo.show_layout(cr, lo)
         return logical.width / s
-    grad = cairo.LinearGradient((x + max(0, room - FADE)) * s, 0, (x + room) * s, 0)
-    grad.add_color_stop_rgba(0, *dp.rgb(color))
-    grad.add_color_stop_rgba(1, *dp.rgb(color, 0.0))
+    shift = 0
+    overflow = round(logical.width - room * s)
+    if row and getattr(pt, "clipped", None) is not None:
+        key = (row.tab_id, row.restore, text, round(cy * s), overflow)
+        pt.clipped[row.tab_id, row.restore] = key
+        if pt.slide and pt.slide.row == key:
+            shift = pt.slide.pixels
+    grad = cairo.LinearGradient(x * s, 0, (x + room) * s, 0)
+    fade = min(.45 if shift else 1., FADE / room)
+    if shift:
+        grad.add_color_stop_rgba(0, *dp.rgb(color, 0.0))
+        grad.add_color_stop_rgba(min(fade, shift / (room * s)), *dp.rgb(color))
+        fade = min(fade, (overflow - shift) / (room * s))
+    grad.add_color_stop_rgba(1 - fade, *dp.rgb(color))
+    if shift < overflow:
+        grad.add_color_stop_rgba(1, *dp.rgb(color, 0.0))
     cr.save()
     cr.rectangle(x * s, (cy - LINE) * s, room * s, 2 * LINE * s)
     cr.clip()
     cr.set_source(grad)
-    cr.move_to(x * s, cy * s - logical.height / 2)
+    cr.move_to(x * s - shift, cy * s - logical.height / 2)
     dp.PangoCairo.show_layout(cr, lo)
     cr.restore()
     return room
@@ -285,14 +300,17 @@ def _more(pt, cx, y, label, p, hits, kind, s):
     hits.append(Hit(kind, int(round(y * s)), int(round((y + MORE_H) * s))))
 
 
-def _row_hit(cr, hits, row, pal, tab_i, y0, y1, stack_n: int = 1):
+def _row_hit(cr, hits, row, pal, tab_i, y0, y1, stack_n: int = 1, clipped=False):
     if row.restore:
         hits.append(Hit("restore", y0, y1, tab_id=row.restore))
         return tab_i
     if row.rex_session:
         hits.append(Hit("rex-session", y0, y1, rex_session=row.rex_session))
         return tab_i
-    cr.set_source_rgb(*_rgb(marker(pal.bar, tab_i, stack_n)))
+    code = marker(pal.bar, tab_i, stack_n)
+    if clipped:  # the shader keeps the state mark until the pointer reaches Close
+        code = (code & ~255) | _nudge_ch(code & 255, MAP_STEP)
+    cr.set_source_rgb(*_rgb(code))
     cr.rectangle(0, y0, 1, y1 - y0)
     cr.fill()
     hits.append(Hit("tab", y0, y1, tab_id=row.tab_id))
@@ -319,7 +337,8 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
     if row.restore:
         cy = y + 13
         pt.text(PAD + 6, cy, "↳", T_META, p.muted)
-        _faded(pt, PAD + 24, cy, row.title, T_META, p.muted, right - PAD - 46)
+        ink = th.ensure_contrast(p.muted, p.bar, th.MUTED_MIN + .35)
+        _faded(pt, PAD + 24, cy, row.title, T_META, ink, right - PAD - 46, row=row)
         if not state_mark(pt, right - 5, cy, row, p):
             pt.text(right - 11, cy, "↗", T_META, p.muted)
         return 0
@@ -340,7 +359,7 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
         pt.text(end - w, cy, tail, T_META, p.faint, family=UI, tnum=True)
         end -= w + STEP
     room = max(10, end - text_x)
-    tw = _faded(pt, text_x, cy, row.title or "Untitled", T_TITLE, ink, room, weight=MEDIUM if row.state in NEEDS and not row.muted else REGULAR, family=UI)
+    tw = _faded(pt, text_x, cy, row.title or "Untitled", T_TITLE, ink, room, row=row, weight=MEDIUM if row.state in NEEDS and not row.muted else REGULAR, family=UI)
     beside = row.project if activity and not _agent_row(row, activity) else shown_path(row.path, branch)
     if not activity and row.meta and row.state in SPOKEN and not row.muted:
         beside = row.meta
@@ -412,7 +431,7 @@ def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
 
 
 def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1.0, alpha: float = 1.0, resources=None,
-           start: int = 0, activity: bool = False, encode=None, drop=None, bands=None) -> Picture:
+           start: int = 0, activity: bool = False, encode=None, drop=None, bands=None, clipped=None, slide=None) -> Picture:
     """Draw the bar. `width`/`height` are logical px; the picture is width*scale × height*scale device px. `start` tab rows
     are scrolled off the top when the tabs don't all fit (kittymux_pxbar keeps the active one in view). `activity`: the
     groups are kittymux_groups.by_activity's."""
@@ -430,6 +449,9 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
         cr.paint()
     _scale_run(cr, pal.bar, H, scale)
     pt = dp.Painter(cr, scale, pal, resources)
+    pt.clipped, pt.slide = clipped, slide
+    if clipped is not None:
+        clipped.clear()
     s, hits = scale, bands if bands is not None else []
     hits.clear()
     from kittymux_panedrag import paint
@@ -476,7 +498,8 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
                 if row.active:
                     _surface(pt, INSET, y, width - 2 * INSET, h, pal.bar, alpha)
                 drawn_n = _draw_row(pt, row, y, right, pal, activity and not g.heading, g.branch, words[id(row)], cap, alpha)
-            tab_i = _row_hit(cr, hits, row, pal, tab_i, int(round(y * s)), int(round((y + h) * s)), drawn_n)
+            tab_i = _row_hit(cr, hits, row, pal, tab_i, int(round(y * s)), int(round((y + h) * s)), drawn_n,
+                             clipped is not None and (row.tab_id, row.restore) in clipped)
             shown += 1
             y += h
         if not limit:

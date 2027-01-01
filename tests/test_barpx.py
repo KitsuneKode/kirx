@@ -83,6 +83,31 @@ class BarImageTest(unittest.TestCase):
         self.out = B.render(session(), pal(), width=268, height=400)
         self.w, self.h, self.px = decode_png(self.out.png)
 
+    def test_clipped_title_moves_alone_at_both_widths(self):
+        from types import SimpleNamespace
+        name = "Extraordinary investigation of the migration plan"
+        rows = G.group([G.Row(1, name, "web", state="waiting"), G.Row(2, "Go", "web")])
+        for width in (72, 208, 240):
+            with self.subTest(width=width):
+                clipped = {}
+                first = B.render(rows, pal(), width, 400, clipped=clipped)
+                self.assertEqual(list(clipped), [(1, 0)])
+                slide = SimpleNamespace(row=clipped[1, 0], pixels=36)
+                later = B.render(rows, pal(), width, 400, clipped=clipped, slide=slide)
+                self.assertEqual(slide.row, clipped[1, 0])
+                self.assertEqual(first.hits, later.hits)
+                before, after = [decode_png(pic.png)[2] for pic in (first, later)]
+                band = next(h for h in first.hits if h.kind == "tab")
+                self.assertNotEqual(before, after)
+                for y, (a, b) in enumerate(zip(before, after)):
+                    if not band.y0 <= y < band.y1:
+                        self.assertEqual(a, b)
+                    elif width < B.RAIL_MAX:
+                        if y < band.y1 - 22:
+                            self.assertEqual(a, b)
+                    else:
+                        self.assertEqual(a[:46] + a[-32:], b[:46] + b[-32:])
+
     def test_the_picture_has_the_size_asked_for(self):
         self.assertEqual((self.w, self.h), (268, 400))
 

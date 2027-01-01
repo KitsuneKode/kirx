@@ -659,13 +659,15 @@ def encode(side, scene, pal, resources, height, bar_scale, hits, tracks=(), band
 
     for i, v in enumerate(fields):
         field(i, v)
-    for i, color in enumerate((*pane_lines(bg, pal.fg, accent, opacity), pal.text, pal.muted, pal.accent)):
+    tone = tracks[2][-1] if tracks and tracks[2] else "fg"
+    glow = getattr(pal, tone)
+    for i, color in enumerate((*pane_lines(bg, pal.fg, accent, opacity), pal.text, pal.muted, glow)):
         cr.set_source_rgba(*rgb(color))
         pixel(56 + i)
     field(57, span)
     field(58, preview)
     flags = sum(1 << i for i, track in enumerate(tracks) if track)
-    field(111, flags | (8 if drop else 0))
+    field(111, flags | (8 if drop else 0) | (16 if tone != "fg" else 0))
     if flags:
         motion.encode(field, tracks, panes, bands, height, bar_scale)
     atlas.store_masks(side, packing, titles, buttons)

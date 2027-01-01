@@ -11,6 +11,8 @@ from types import SimpleNamespace
 FOCUS = .120
 PREVIEW = .080
 PULSE = .200
+OPEN_BUDGET = .100
+AGENT_INK = {"permission": "accent", "question": "accent", "limit": "accent", "done": "ok", "error": "alert"}
 
 
 @lru_cache(maxsize=1)
@@ -184,28 +186,33 @@ def intensity(age, initial):
     return rise * min(1., max(0., (PULSE-age)/(PULSE-.045)))**3
 
 
-def pulse(tm, target, kind="row"):
+def pulse(tm, target, kind="row", ink="fg"):
     if not enabled(tm, kind):
         return
     from kitty.fast_data_types import monotonic
+    now = monotonic()
+    previous = getattr(tm, "_kirx_pulse", None)
+    # All rows still get their new marks. Only the first arrival in a burst
+    # starts a clock, and a user action can always supersede it.
+    if (ink != "fg" and previous and previous[-1] != "fg"
+            and previous[0] == tm.active_tab.id and now - previous[1] < PULSE):
+        return
     if fire(tm, kind):
-        now = monotonic()
-        previous = getattr(tm, "_kirx_pulse", None)
         strength = 0.
         if previous and previous[0] == tm.active_tab.id and previous[2] == target:
             strength = intensity(now - previous[1], previous[3])
-        tm._kirx_pulse = (tm.active_tab.id, now, target, strength)
+        tm._kirx_pulse = (tm.active_tab.id, now, target, strength, ink)
         tm.mark_tab_bar_dirty()
 
 
 def agent(window, kind, origin, quiet):
-    if origin != "agent" or kind not in ("permission", "question", "limit", "done"):
+    if origin != "agent" or kind not in AGENT_INK:
         return
     try:
         tab = window.tabref()
         tm = tab.tab_manager_ref()
-        if tm and (tm.active_tab is not tab or not window.is_visible_in_layout) and not quiet(window):
-            pulse(tm, ("restore", window.id) if getattr(window, "_kirx_min", None) else ("tab", tab.id))
+        if tm and tm.active_tab is not tab and not quiet(window):
+            pulse(tm, ("restore", window.id) if getattr(window, "_kirx_min", None) else ("tab", tab.id), ink=AGENT_INK[kind])
     except Exception:
         pass  # Never hold back an inbox event or notification.
 
@@ -222,7 +229,7 @@ def snapshot(tm, scene):
             if prior != shape or track[3] != dest:
                 del tracks[kind]
     light = getattr(tm, "_kirx_pulse", None)
-    if light and light[0] != tm.active_tab.id:
+    if light and (len(light) != 5 or light[0] != tm.active_tab.id):
         light = tm._kirx_pulse = None
     return tracks.get("focus"), tracks.get("preview"), light
 
@@ -275,7 +282,7 @@ def encode(field, motion, panes, bands, height, scale):
         field(109, top)
         field(110, bottom)
     if light:
-        _, stamp, (kind, ident), strength = light
+        _, stamp, (kind, ident), strength, _ = light
         field(99, round(strength*4095))
         clock(93, stamp)
         field(96, 0)
@@ -294,8 +301,9 @@ def encode(field, motion, panes, bands, height, scale):
 def prime(origin):
     from kitty.fast_data_types import monotonic
     tm = origin.tabref().tab_manager_ref()
-    if enabled(tm, "open") and fire(tm, "prime"):
-        ticket = tm._kirx_opening = (tm, tm.active_tab.id, monotonic())
+    start = getattr(tm, "_kirx_input", None)
+    if start is not None and monotonic()-start <= OPEN_BUDGET and enabled(tm, "open") and fire(tm, "prime"):
+        ticket = tm._kirx_opening = (tm, tm.active_tab.id, start)
         return ticket
 
 
@@ -304,7 +312,7 @@ def opened(ticket):
     tm, tab, start = ticket
     if tm._kirx_opening is ticket:
         elapsed = monotonic()-start
-        if .016 < elapsed < 1.5 and tm.active_tab and tm.active_tab.id == tab:
+        if .016 < elapsed <= OPEN_BUDGET and tm.active_tab and tm.active_tab.id == tab:
             fire(tm, "open")
         else:
             finish(ticket)

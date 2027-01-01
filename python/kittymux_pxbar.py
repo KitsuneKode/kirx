@@ -251,24 +251,32 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
 
             def encode(surface, opaque):
                 return cards.encode(surface, scene, pal, _resources(), fb_h, scale, card_hits, tracks, bands)
+    import kittymux_switches
+    animate = tm and kittymux_switches.enabled("motion")
+    slide = getattr(tm, "_kirx_slide", None) if animate else None
+    position = (slide.row, slide.pixels) if slide and slide.pixels else None
     rail = right < RAIL_MAX * scale
     rows = [r for g in groups for r in (g.rows or ((None,) if rail else ()))]
     active = next((r.tab_id for r in rows if r and r.active), 0)
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
     if view["active"] != active:                 # you moved to another tab: the view follows it again
         view.update(user=False, active=active)
-    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, tracks, scene)
+    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, tracks, scene, position, animate)
     w = _S.windows.get(os_window_id)
     if w is not None and w.get("sig") == sig:
         return False
     import kittymux_barpx as bp
+    clipped = {} if animate else None
     t0 = time.perf_counter()
     pic = None
     # Keep the New tab label while the shader crossfades the target fills.
     drop = ("none", 0) if tracks and tracks[1] else getattr(tm, "_kirx_drop", None)
+    options = {"encode": encode, "bands": bands, "drop": drop} if encode else {}
+    if clipped is not None:
+        options.update(clipped=clipped, slide=slide)
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
         pic = bp.render(groups, pal, width=right / scale, height=fb_h / scale,
-                        scale=scale, **({"encode": encode, "bands": bands, "drop": drop} if encode else {}),
+                        scale=scale, **options,
                         resources=_resources(), start=view["start"], alpha=alpha, activity=activity)
         i = next((k for k, r in enumerate(rows) if r and r.tab_id == active), None)
         if view["user"] or i is None or pic.start <= i < pic.start + max(1, pic.shown):
@@ -277,7 +285,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         margin = min(MARGIN, max(0, shown - 1) // 2)          # a little context around the active tab, never past the ends
         view["start"] = max(0, i - margin) if i < pic.start else max(0, i - shown + 1 + min(margin, len(rows) - 1 - i))
     view["start"] = pic.start
-    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, tracks, scene)
+    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, tracks, scene, position, animate)
     from kitty.fast_data_types import get_boss, mark_os_window_dirty, wakeup_main_loop
     hook_exit(get_boss())
     get_boss().set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=pic.png)
@@ -287,6 +295,15 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     inset = max(scene[1].margin, scene[1].tile_rows) if scene else 0
     _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
                               "right": right, "shown": pic.shown, "total": pic.total}
+    if tm and (clipped or getattr(tm, "_kirx_slide", None)):
+        import kittymux_slide
+        by_id = {("restore", k[1]) if k[1] else ("tab", k[0]): k for k in (clipped or {}).values()}
+        rows = tuple((h.y0, h.y1, by_id[h.kind, h.tab_id]) for h in pic.hits if (h.kind, h.tab_id) in by_id)
+        _S.windows[os_window_id]["clipped"] = rows
+        try:
+            kittymux_slide.listen(tm, rows)
+        except (ImportError, AttributeError, OSError, ValueError):
+            pass  # An unavailable GLFW backend leaves the static fade intact.
     return True
 
 
@@ -367,6 +384,9 @@ def clear(os_window_id: int) -> None:
     try:
         from kitty.fast_data_types import get_boss
         tm = get_boss().os_window_map.get(os_window_id)
+        if getattr(tm, "_kirx_slide", None):
+            import kittymux_slide
+            kittymux_slide.cancel(tm)
         if getattr(tm, "_kirx_owner", None):
             import kittymux_cards
             kittymux_cards.reset(tm)

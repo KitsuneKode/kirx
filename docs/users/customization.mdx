@@ -32,7 +32,7 @@ A setting held by an environment variable says so and cannot be changed in the c
 | --- | --- | --- |
 | `pxbar` | Draws the sidebar and the card as pictures. Off, or without cairo: text. | On |
 | `cards` | Experimental rounded panes with pixel headers in both left sidebar widths. | Off |
-| `motion` | Snappy motion on pane cards. Follows reduced motion when enabled. | On |
+| `motion` | Title scrolling in the drawn sidebar and colour transitions on pane cards. | On |
 | `card-focus-color` | Use kitty’s `active_border_color` for the focused pane card. | Off |
 | `panetitle` | Each pane of a split has a quiet line with its name (kitty 0.49.2 and later). | On |
 | `titles` | A tab is called by its task or its project, never by an agent's reply. | On |
@@ -57,9 +57,11 @@ When there’s room, the focused header has six buttons. From left to right they
 
 A stronger outline shows which pane has focus. Its colour comes from your foreground. To use your theme’s active border instead, run `kirx settings on card-focus-color`. The colour can brighten or darken for contrast.
 
-**Snappy motion** fades the outline and text when you click another pane. Open Search or a menu with the mouse and it fades in. A brief highlight shows where a pane went after a drop, minimise or restore. A hidden agent’s row lights once when it asks for help or finishes, unless muted or snoozed. Keyboard focus, tab switches and closing stay instant.
+**Snappy motion** fades focus between panes when you click. A soft outline shows where a pane went after a drop, minimise or restore. Search and menus open at full strength from the keyboard. With the mouse, only the edge fades in, and only if the card is ready within 100 ms.
 
-Turn off **Snappy motion** in Settings or run `kirx settings off motion`. Turn it back on with `kirx settings on motion`. With reduced motion from the desktop portal or GNOME, GNOME animations disabled, or `REDUCE_MOTION=1` in kitty’s environment, only the focus, destination and attention colours fade.
+An agent in another tab can light its row once. Your theme’s accent means it needs you, green means it finished and red means it reported a failure. When several change together, only the first lights up. Each row keeps its own state mark. Muted and snoozed agents stay quiet.
+
+Turn off **Snappy motion** in Settings or run `kirx settings off motion`. Turn it back on with `kirx settings on motion`. With reduced motion from the desktop portal or GNOME, GNOME animations disabled, or `REDUCE_MOTION=1` in kitty’s environment, titles stay still and opening and landing effects are skipped. Focus, preview and row colours still fade.
 
 The tab list keeps its full height with cards on. When space is tight the pane headers show less of the folder or title. With a hidden or non-left bar, text rows, nonzero background tint, missing renderer, more than eight panes, insufficient space or a framebuffer above 4095 pixels on either side, the regular layout applies.
 

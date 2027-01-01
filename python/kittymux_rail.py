@@ -56,7 +56,7 @@ def item(pt, row, width, y, pal, alpha):
     if row.restore:
         pt.text(cx-6, y+18, "↗", 15, pal.muted)
         bar.state_mark(pt, cx+10, y+13, row, pal)
-        bar._faded(pt, cx-w/2+4, y+37, row.title, LABEL, pal.muted, w-8)
+        bar._faded(pt, cx-w/2+4, y+37, row.title, LABEL, pal.muted, w-8, row=row)
         return
     if row.active:
         bar._surface(pt, cx - w / 2, y, w, ROW, pal.bar, alpha)
@@ -86,11 +86,17 @@ def item(pt, row, width, y, pal, alpha):
             bar.state_mark(pt, bx, by, row, pal)
     title = " ".join(row.title.split()) or row.project or "Untitled"
     room = max(1, w - bar.STEP)
-    if pt.text_w(title, LABEL, family=bar.UI) > room:
-        title = title.split(maxsplit=1)[0]
+    full = title
+    measured = pt.text_w(title, LABEL, family=bar.UI)
+    if measured > room + .5 / pt.s:
+        if pt.clipped is not None:
+            key = (row.tab_id, row.restore, title, round((y + ROW - 12) * pt.s), round((measured - room) * pt.s))
+            pt.clipped[row.tab_id, row.restore] = key
+        if not pt.slide or pt.slide.row[:2] != (row.tab_id, row.restore) or not pt.slide.pixels:
+            title = title.split(maxsplit=1)[0]
     room = min(room, pt.text_w(title, LABEL, family=bar.UI))
     ink = pal.faint if row.muted else pal.text if row.active else pal.muted
-    bar._faded(pt, cx - room / 2, y + ROW - 12, title, LABEL, ink, room, family=bar.UI)
+    bar._faded(pt, cx - room / 2, y + ROW - 12, title, LABEL, ink, room, row=row if title == full else None, family=bar.UI)
 
 
 def render(pt, groups, pal, width, height, hits, start, alpha, activity):

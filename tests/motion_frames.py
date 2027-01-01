@@ -139,9 +139,20 @@ def measure(name, act, duration=.54, box=None):
     if name in ("key", "tab", "toggle", "close", "close-tab", "dismiss", "keyboard-card"):
         if any(tag != "cancel" for tag, _ in events) or len(distinct) != 2:
             failures.append(name+" unexpected animation or stale frame")
+    # The layout can precede PTY content. Motion must not insert a
+    # second intermediate picture or fire a transition on either launch.
+    if name in ("new", "split") and not baseline and (events or len(distinct) > 3):
+        failures.append(name+" extra startup frame")
+    if name in ("menu", "search") and not baseline:
+        if any(kind == "open" and ms > 105 for kind, ms in marks):
+            failures.append(name+" animated after startup budget")
+        if not any(kind == "open" for kind, _ in marks) and any(state == "intermediate" for _, state in rows):
+            failures.append(name+" extra frame while opening")
+    if name == "eight" and sum(kind == "row" for kind, _ in events) != 1:
+        failures.append("expected one pulse for eight changes")
     if name == "focus" and os.environ.get("SMOKE_MOTION_CONTROL"):
         distinct = [distinct[0], distinct[-1]]
-    if name in ("focus", "drag", "retarget", "sidebar", "land", "minimise", "restore", "agent", "menu", "search") and not baseline:
+    if name in ("focus", "drag", "retarget", "sidebar", "land", "minimise", "restore", "waiting", "done", "error", "eight") and not baseline:
         # Count actual visual states in the affected region. The firing of
         # a shader event alone says nothing about the pixels it produced.
         if not events:
@@ -228,17 +239,43 @@ source, dest = sorted(base["cards"], key=lambda key: base["cards"][key][0][0])
 l, t, r, b = base["cards"][dest][0]
 y = (t+b)//2
 band = next(h for h in base["bands"] if h[0] == "tab" and h[1] != 1)
-measure("agent", lambda: rc("kitten", probe, "agent"), box=(0, band[2], left, band[3]))
+
 buttons = dict(base["cards"][dest][2])
 a, c, d, e = buttons["minimise"]
 x("mousemove", (a+d)//2, (c+e)//2)
 time.sleep(.2)
-measure("minimise", lambda: x("click", 1), box=(0, 44, left, 220))
+minimised = measure("minimise", lambda: x("click", 1), box=(0, 44, left, 220))
 rest = next(h for h in geometry()["bands"] if h[0] == "restore")
 x("mousemove", 55, (rest[2]+rest[3])//2)
 time.sleep(.2)
-measure("restore", lambda: x("click", 1), box=(0, 44, left, 220))
+restored = measure("restore", lambda: x("click", 1), box=(0, 44, left, 220))
+
+
+def contrast(name, shots, row):
+    # Exclude icons and the fade at the ends. Measure the most opaque
+    # glyph pixel against the adjacent surface on every changed frame.
+    import kittymux_theme as theme_colors
+
+    def ratio(im):
+        area = im.crop((55, row[2]+4, left-48, row[3]-4)).convert("RGB")
+        colors = [theme_colors.luminance(r*65536 + g*256 + b) for _, (r, g, b) in area.getcolors(65536)]
+        return (max(colors)+.05)/(min(colors)+.05)
+    levels = [ratio(im) for _, im in shots[1:]]
+    report[name]["contrast"] = [round(v, 3) for v in levels]
+    if name in ("minimise", "restore"):
+        rim = [im.getpixel((left//2, row[2]))[:3] for _, im in shots[1:]]
+        delta = max(abs(c - d) for rgb in rim for c, d in zip(rgb, rim[-1]))
+        report[name]["peak_lift"] = delta
+        if delta > 30:
+            failures.append(f"{name} lift too bright: {delta} levels")
+    if min(levels) < levels[-1] - .01 or min(levels) < 4.5:
+        failures.append(f"{name} contrast fell to {min(levels):.2f} from {levels[-1]:.2f}")
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 base = geometry()
+contrast("minimise", minimised, rest)
+contrast("restore", restored, next(h for h in base["bands"] if h[0] == "tab"))
 a, c, d, e = base["cards"][source][1]
 sx, sy = (a+d)//2, (c+e)//2
 x("mousemove", sx, sy, "mousedown", 1, "mousemove", sx+35, sy)
@@ -248,7 +285,63 @@ measure("retarget", lambda: x("mousemove", l+25, y), box=(l, y-32, r, y+32))
 measure("sidebar", lambda: x("mousemove", 34, (band[2]+band[3])//2), box=(0, band[2], left, band[3]))
 x("mousemove", r-25, y)
 time.sleep(.24)
-measure("land", lambda: x("mouseup", 1), box=(l, y-32, r, y+32))
+measure("land", lambda: x("mouseup", 1), box=(l, t, r, t+96))
+idle()
+x("mousemove", l+40, y)
+for _ in range(7):
+    rc("launch", "--type=tab", "--keep-focus", "sleep", "120")
+time.sleep(.4)
+
+
+def fixture(mode):
+    rc("kitten", probe, "rows", mode)
+
+
+fixture("idle")
+time.sleep(.25)
+bands = [h for h in geometry()["bands"] if h[0] == "tab"]
+assert len(bands) == 9, bands
+row = bands[1]
+for mode in ("waiting", "done", "error", "eight"):
+    if mode == "eight":
+        fixture("working")
+        time.sleep(.3)
+    shots = measure(mode, lambda: fixture(mode), box=(0, row[2], left, bands[-1][3] if mode == "eight" else row[3]))
+    contrast(mode, shots, row)
+
+fixture("title")
+time.sleep(.3)
+
+
+def hover():
+    x("mousemove", 90, (row[2]+row[3])//2)
+    time.sleep(1.85)
+    x("mousemove", l+40, y)
+
+
+title = measure("title", hover, .4, box=(0, row[2], left, row[3]))
+if len(title) < 6 or title[-1][1].tobytes() != title[0][1].tobytes():
+    failures.append("title did not slide and reset")
+else:
+    moving = [im for _, im in title[1:-1]]
+    mark = left-32, row[2], left, row[3]
+    if len({im.crop(mark).tobytes() for im in moving}) != 1:
+        failures.append("title moved the end mark")
+    delay = title[2][0]-title[1][0]
+    if not .48 <= delay <= .9:
+        failures.append(f"title dwell {delay:.3f}")
+    # Compare central ink one second apart. Neither edge fade enters this crop.
+    initial, later = moving[0], moving[-1]
+    crop = 85, row[2]+4, 145, row[3]-4
+    def error(dx):
+        shifted = (crop[0]+dx, crop[1], crop[2]+dx, crop[3])
+        return sum(ImageChops.difference(initial.crop(shifted), later.crop(crop)).convert("L").tobytes())
+    distance = min(range(70), key=error)
+    speed = distance/(title[-2][0]-title[1][0]-.6)
+    report["title"].update(dwell=round(delay, 3), speed=round(speed, 1))
+    if not 31 <= speed <= 49:
+        failures.append(f"title speed {speed:.1f}")
+    strip("title", [title[0], *title[1:-1:max(1, len(title)//8)], title[-2], title[-1]], (0, row[2], left, row[3]))
 idle()
 (out / f"{theme}-frames.json").write_text(json.dumps(report, indent=2))
 if os.environ.get("MOTION_SOAK"):
