@@ -121,6 +121,7 @@ class Find:
                 self.px = px
             except (ImportError, ValueError):
                 pass
+        overlay._kirx_find = True
         overlay.set_title(origin.title)
         # Some kitty versions clear their tab-bar module cache *after* the
         # first load-config. The transient overlay still receives apply_options.

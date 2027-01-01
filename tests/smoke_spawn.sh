@@ -226,6 +226,22 @@ KMX unpin --window "$CLW" >/dev/null || fail "unpin --window failed"
 KMX pin --bogus >/dev/null 2>&1; [ $? = 1 ] || fail "an unknown option must be refused, not guessed"
 echo "  ok   pin/unpin/settle: folded 'show settled' row, ★ first, alt+p / alt+s through rofi, running agents pinnable, junk options refused"
 
+# New session must open here, with a fresh name and the focused shell's folder.
+kitty @ --to "$SOCK" focus-window --match title:scratch || fail "no scratch pane"
+X key --clearmodifiers ctrl+shift+n
+started() {
+    ls_json | python3 -c 'import json, sys, pathlib
+root = pathlib.Path(sys.argv[1])
+files = list((root / "state/sessions").glob("*.kitty-session"))
+os_windows = json.load(sys.stdin)
+assert len(os_windows) == 1 and len(files) == 1
+tab = next(t for t in os_windows[0]["tabs"] if t["is_active"])
+assert tab["title"] == files[0].stem and tab["windows"][0]["cwd"] == str(root / "b")' "$T"
+}
+for _ in $(seq 32); do started 2>/dev/null && break; sleep .25; done
+started || fail "Ctrl+Shift+N did not start a new session in the focused folder"
+echo "  ok   Ctrl+Shift+N starts a session here"
+
 [ "$(others)" = "$OTHERS_BEFORE" ] || fail "this rig changed the windows of ANOTHER kitty on this machine (before: $OTHERS_BEFORE after: $(others))"
 echo "  ok   no other kitty on this machine was touched"
 echo "PASS: spawn, pick, reopen, mute and snooze work in a real kitty (socket-only)"
