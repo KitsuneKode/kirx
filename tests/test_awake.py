@@ -146,15 +146,32 @@ class Deciding(Fake):
         A.tick(boss, {"1": {"state": "working"}, "2": {"state": "done"}}, 107.0)
         self.assertEqual(A.lines()[0].text, "Awake until 1 finishes")
 
-    def test_any_other_state_lets_go_at_once(self):
+    def test_any_other_state_lets_go_after_a_moment(self):
         for state in ("waiting", "limited", "done", "error", "idle"):
             with self.subTest(state):
                 self.forget()
                 boss = self.awake(1)
                 proc = H._RT.proc
-                self.assertTrue(self.scan(boss, 106.5, state), "the line has to be redrawn away")
+                self.assertTrue(self.scan(boss, 106.5 + A.LINGER_S, state), "the line has to be redrawn away")
                 self.assertEqual((H._RT.proc, A.lines()), (None, ()))
                 self.until(lambda: proc.poll() is not None)
+
+    def test_between_two_turns_it_holds_on_without_a_gap(self):
+        boss = self.awake(1)
+        proc, line = H._RT.proc, A.lines()
+        for now, state in ((107, "done"), (115, "done"), (116, "working"), (117, "idle"), (125, "idle"), (126, "working")):
+            self.assertEqual(self.scan(boss, now, state), {})
+            self.assertEqual((H._RT.proc, A.lines()), (proc, line), (now, state))
+        self.scan(boss, 137, "done")
+        self.assertIsNone(H._RT.proc)
+
+    def test_a_config_reload_keeps_the_hold_and_a_scan_that_cannot_start_does_not(self):
+        self.awake(1)
+        proc = H._RT.proc
+        for works in (True, False):
+            with mock.patch.object(S, "ensure_started", return_value=works), mock.patch.object(S, "_install_quit_capture"):
+                S.restart()
+            self.assertIs(H._RT.proc, proc if works else None)
 
     def test_off_by_default_and_then_nothing_is_started_or_counted(self):
         del os.environ["KITTYMUX_AWAKE"]

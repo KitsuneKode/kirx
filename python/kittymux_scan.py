@@ -1813,11 +1813,12 @@ def restart() -> None:
         vars(_RT).pop("rex_retry_at", None)
     vars(_RT).pop("rex_autoreattached", None)                # a reload re-checks rex-autoreattach if the user just turned it on
     _install_quit_capture()
-    ensure_started()
+    if not ensure_started() and "kittymux_hold" in sys.modules:
+        sys.modules["kittymux_hold"].release()               # nothing would ever let go of it. A reload that works keeps it: a gap could be enough to sleep
 
 
 def stop() -> None:
-    """Remove the scan timer (tests, shutdown), and with it what only a scan can let go of."""
+    """Remove the scan timer (tests, shutdown)."""
     try:
         from kitty.fast_data_types import remove_timer
         if _RT.scan_timer is not None:
@@ -1826,5 +1827,3 @@ def stop() -> None:
         pass
     _RT.scan_timer = None
     _RT.interval = 0.0
-    if "kittymux_hold" in sys.modules:
-        sys.modules["kittymux_hold"].release()

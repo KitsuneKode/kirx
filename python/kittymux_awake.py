@@ -1,7 +1,7 @@
 """Stay awake while agents work: when to hold off idle sleep, and the line at the foot of the sidebar that says so.
 
 Off until the `awake` switch is turned on. Then the hold (kittymux_hold) is taken only while an agent on THIS computer is seen
-working and the computer is on mains power, and let go by the scan that sees the last one stop. An agent that waits for you,
+working and the computer is on mains power, and let go a few seconds after the last one stopped. An agent that waits for you,
 is out of quota or has finished holds nothing: nothing is running then. Pressing the line lets go until every agent has
 stopped once, so it does not come back by itself a second later.
 """
@@ -12,8 +12,9 @@ from typing import NamedTuple
 
 import kittymux_hold as hold
 
-_RT = sys.modules.setdefault("_kittymux_awake_rt", types.SimpleNamespace(since=None, off=False, power=(0.0, False), lines=()))
+_RT = sys.modules.setdefault("_kittymux_awake_rt", types.SimpleNamespace(since=None, seen=0.0, off=False, power=(0.0, False), lines=()))
 TAKE_AFTER_S = 5.0        # idle sleep is minutes away: a quick reply does not need a process of its own
+LINGER_S = 10.0           # between two turns an agent looks finished for a moment. After hours without a key such a gap is enough to fall asleep
 POWER_EVERY_S = 5.0
 LET_GO = "let-go"
 # kittymux_rexREX_WINDOW and VAR_SERVER. Importing that module takes 0.2 s, which kitty must not spend on a pane without Rex.
@@ -122,6 +123,10 @@ def _tick(boss, verdicts, now: float) -> dict:
         return {}
     feed = getattr(kittymux_pxbar._S, "rex_feed", None)
     n = working_here(boss, verdicts, feed.hosts() if feed is not None else ()) if on else 0
+    if n:
+        _RT.seen = now
+    elif on and not _RT.off and hold.held(now) and now - _RT.seen < LINGER_S and _RT.power[1]:
+        return {}                         # the line stays too: this is still awake
     if not n:
         _RT.since, _RT.off = None, False
     elif _RT.since is None:
