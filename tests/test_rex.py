@@ -199,7 +199,7 @@ class SidebarTests(unittest.TestCase):
         item, = P.filter_items(items, "calm")
         self.assertEqual((item["title"], item["detail"], item["right"]), ("calm-otter", "empty", ""))
         self.assertEqual(item["section"], "Rex · This computer")
-        self.assertEqual(P.validate_action(item["action"]), {"op": "rex-workspace", "id": SESSION, "empty": True})
+        self.assertEqual(P.validate_action(item["action"]), {"op": "rex-workspace", "host": "local", "id": SESSION, "empty": True})
 
     def test_only_matching_host_window_is_replaced_by_a_live_tab(self):
         import kittymux_groups as G

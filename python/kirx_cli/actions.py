@@ -34,6 +34,20 @@ def _rex_act(action: dict) -> int:
     return _modal_launch(sock, "palette", int(window), ("--rex-detail", host, sid))
 
 
+def _rex_workspace(action: dict) -> int:
+    """Open a session on the machine its row named, or say why not. A palette action has no terminal to print to."""
+    import kittymux_rexhost
+    from .rex import rex_cmd
+    try:
+        server = kittymux_rexhost.address(action["host"])
+        if rex_cmd(["workspace", action["id"], "-S", server], start_empty=action.get("empty", False)) == 0:
+            return 0
+        message = "Could not open every pane of this session. Check that it still runs on that machine."
+    except kittymux_rexhost.Unavailable as err:
+        message = str(err)
+    return kittymux_rexclient.launch_failed(_own_kitty_socket(), os.environ.get("KITTY_WINDOW_ID", ""), message)
+
+
 def act_cmd(argv: list[str]) -> int:
     """`kirx act JSON` — do ONE command-palette action. The palette's kitten calls it after it closes; it is not meant to be typed. The action is validated again (a tab id,
     an agent that is installed, one of a few fixed ids): anything else is refused and nothing runs."""
@@ -86,9 +100,7 @@ def act_cmd(argv: list[str]) -> int:
             pass
         return kittymux_rexclient.launch_failed(sock, pane)
     if op == "rex-workspace":
-        endpoint = os.environ.get("KITTYMUX_REX_ENDPOINT")
-        from .rex import rex_cmd
-        return rex_cmd(["workspace", a["id"], *(["-S", endpoint] if endpoint else [])], start_empty=a.get("empty", False))
+        return _rex_workspace(a)
     if op == "jump":
         from .inbox import inbox_jump
         rc = inbox_jump({"pid": a["pid"], "w": a["w"]})

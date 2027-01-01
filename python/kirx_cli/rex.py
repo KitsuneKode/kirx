@@ -11,7 +11,7 @@ import kittymux_switches
 
 from . import CLI_PATH
 from .common import WARN
-from .rex_context import _rex_pane_ctx
+from .rex_context import PaneUnknown, _rex_pane_ctx
 from .sockets import _ls, _no_socket, _own_kitty_socket, _run
 
 
@@ -190,7 +190,11 @@ def detach(argv: list[str]) -> int:
     sock = _own_kitty_socket()
     if not sock:
         return _no_socket("rex detach")
-    ctx = _rex_pane_ctx(sock)
+    try:
+        ctx = _rex_pane_ctx(sock)
+    except PaneUnknown as err:
+        print(f"kirx rex detach: {err}", file=sys.stderr)
+        return 1
     if not ctx["block_id"]:
         print("kirx rex detach: current pane is not attached to a Rex block", file=sys.stderr)
         return 2

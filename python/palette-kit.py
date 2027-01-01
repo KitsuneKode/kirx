@@ -278,10 +278,10 @@ def read_tab(ident: str) -> dict:
 
 def read_session(host: str, sid: str) -> list:
     if host == "unavailable":
-        return P.rex_details("", None, "Could not create the Rex session")
+        return P.rex_details("", None, "Could not create the Rex session", host=host)
     client = R.Client.discover()
     client = client.for_host(host) if client else None
-    return P.rex_details("Rex session", client.view(sid) if client else None)
+    return P.rex_details("Rex session", client.view(sid) if client else None, host=host)
 
 
 def send_answer(cmd: list, wait: float) -> tuple:

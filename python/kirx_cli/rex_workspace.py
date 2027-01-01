@@ -6,9 +6,10 @@ import kittymux_agents
 import kittymux_layout
 import kittymux_rexattach
 import kittymux_rexclient
+import kittymux_rexhost
 
 from . import CLI_PATH
-from .rex_context import _rex_pane_ctx
+from .rex_context import PaneUnknown, _rex_pane_ctx
 from .sockets import _no_socket, _own_kitty_socket
 
 
@@ -43,8 +44,13 @@ def run(argv: list[str]) -> int:
     sock = _own_kitty_socket()
     if not sock:
         return _no_socket("rex run")
-    ctx = _rex_pane_ctx(sock)
+    try:
+        ctx = _rex_pane_ctx(sock)
+    except PaneUnknown as err:
+        print(f"kirx rex run: {err}", file=sys.stderr)
+        return 1
     server = server or ctx["server"] or None
+    ctx = kittymux_rexhost.pane_context(ctx, server, sid)
     sid = sid or ctx["session_id"]
     agent = kittymux_agents.agent_in(cmd_argv[:1]) or ""
     theme = kittymux_rexclient.active_theme_args(kittymux_layout.state_dir()) or None

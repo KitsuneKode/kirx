@@ -138,16 +138,18 @@ class WorkspacePlanTests(unittest.TestCase):
 
 class PaletteIntegrationTests(unittest.TestCase):
     def test_rex_details_attaches_workspace_action_and_validates(self):
+        host = "host:0a1b2c3d-0000-4000-8000-000000000002"
         sid = "session:0a1b2c3d-0000-4000-8000-000000000001"
         view = {
             "session_id": sid,
             "label": "calm-otter",
             "windows": [{"window_id": "window:1", "label": "Main", "layers": [{"kind": "tiled", "blocks": [{"block_id": "block:1"}]}]}],
         }
-        items = P.rex_details("Rex session", view)
-        self.assertEqual(items[0]["action"], {"op": "rex-workspace", "id": sid})
-        self.assertEqual(P.validate_action(items[0]["action"]), {"op": "rex-workspace", "id": sid})
-        self.assertIsNone(P.validate_action({"op": "rex-workspace", "id": "not-a-session"}))
+        items = P.rex_details("Rex session", view, host=host)
+        self.assertEqual(items[0]["action"], {"op": "rex-workspace", "host": host, "id": sid})
+        self.assertEqual(P.validate_action(items[0]["action"]), {"op": "rex-workspace", "host": host, "id": sid})
+        for bad in ({"id": "not-a-session", "host": host}, {"id": sid}, {"id": sid, "host": "studio"}, {"id": sid, "host": host, "empty": True}):
+            self.assertIsNone(P.validate_action({"op": "rex-workspace", **bad}))
         for aid in ("rex-workspace", "rex-new-tab", "rex-split", "rex-undo-close"):
             self.assertIn(aid, P.ACTIONS)
 
@@ -644,10 +646,11 @@ class EmptyWorkspaceTests(unittest.TestCase):
             with mock.patch.object(rex_workspace, "_own_kitty_socket", return_value="fake"), \
                  mock.patch.object(actions.kittymux_pick, "installed_agents", return_value=[]), \
                  mock.patch.object(RC, "connect_client", return_value=(ctrl, "fake")), \
+                 mock.patch("kittymux_rexhost.address", return_value="fake"), \
                  mock.patch.object(RC, "resolve_or_create_session", return_value=(sid, dict(view, windows=windows) if windows is not None else {"session_id": sid, "revision": 0})), \
                  mock.patch.object(RC, "create_window") as create, \
                  mock.patch.object(RC, "open_workspace_in_kitty", return_value=dict(view, opened=[10], reused=[], failed=[])) as opened, \
                  mock.patch("builtins.print"):
-                self.assertEqual(actions.act_cmd([json.dumps({"op": "rex-workspace", "id": sid, "empty": True})]), 0)
+                self.assertEqual(actions.act_cmd([json.dumps({"op": "rex-workspace", "host": "local", "id": sid, "empty": True})]), 0)
             self.assertEqual(create.call_count, int(not windows))
             self.assertEqual(opened.call_args.args[-1], view)

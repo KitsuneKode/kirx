@@ -395,7 +395,7 @@ Shells and agents can outlive kitty while their Rex server stays running. To rea
 
 Read the server state in `kirx rex status`. Its exit code reports whether Rex is installed. A socket file alone cannot confirm a working server. Connecting to a systemd activation socket may start its service even with Rex autostart disabled. With `-S`, the socket field changes but the session count and summary still use local discovery. Discovery uses `KITTYMUX_REX_ENDPOINT` and clears `REX_SERVER`.
 
-**New session** in the palette starts a local kitty session. With a local Rex server available, an unmatched name can offer a separate Rex creation row. When no Rex pane or explicit target selects a session, `rex run`, `rex new-tab` and `rex rename` can use the first server session. Use `--session ID` to choose one.
+**New session** in the palette starts a local kitty session. With a local Rex server available, an unmatched name can offer a separate Rex creation row. When no Rex pane or explicit target selects a session, `rex run` and `rex new-tab` can use the first server session. Use `--session ID` to choose one. `rex rename` needs a Rex pane or `--session ID`. With `-S SERVER` for another machine, a command ignores the ids of the pane you run it from.
 
 ```sh
 kirx rex status [--json]                                  # inspect local rex binary, socket, service, and sessions
@@ -415,7 +415,7 @@ kirx rex zoom                                             # toggle Rex zoom + Ki
 kirx rex sync-theme                                       # push active kirX theme colours to Rex terminal blocks
 kirx rex open TARGET [--tab|--split]                      # open one Rex block in a new tab or split
 kirx rex attach TARGET                                    # attach the current tty to a Rex terminal block
-kirx rex forward [ls [--json] | new SPEC]                 # list, close, or start Rex port forwards
+kirx rex forward [ls [--json] | new SPEC [--session NAME]] [-S SERVER]  # list, close, or start Rex port forwards
 kirx rex drop TARGET FILE [FILE…]                         # upload local files into a Rex terminal
 ```
 
@@ -423,7 +423,7 @@ Search **Still running** in the palette. Press Enter to open the selected pane. 
 
 Restore remembers only session, window and pane IDs in a private file for each server. Use the same `-S SERVER` for a custom endpoint. Without a bookmark, restore opens a sole session or directs you to the palette. A missing saved pane never selects a different session.
 
-Run `kirx rex forward` to open [Port forwards](/docs/users/the-card#port-forwards). A remote pane opened by `kirx rex open` can forward a localhost web link with one click. This needs Linux with pidfds and a Rex CLI with `forward open`. A shell running `kirx rex attach` by hand keeps kitty's usual link handling.
+Run `kirx rex forward` to open [Port forwards](/docs/users/the-card#port-forwards). `kirx rex forward new 8080:5173 -S SERVER` runs `rex forward new`: port 8080 here reaches port 5173 there until you press Ctrl+C. `R:9000:3000` goes the other way. A remote pane opened by `kirx rex open` can forward a localhost web link with one click. This needs Linux with pidfds and a Rex CLI with `forward open`. A shell running `kirx rex attach` by hand keeps kitty's usual link handling.
 
 From a Rex pane, new tabs and splits use the folder reported by the shell. Without a folder report, kirX asks Rex for the process folder. If Rex rejects the request or cannot identify the folder, the launch fails.
 

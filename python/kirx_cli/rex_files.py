@@ -6,6 +6,7 @@ import sys
 import kittymux_remote
 import kittymux_rex
 import kittymux_rexattach
+import kittymux_rexhost
 
 from .modal import modal_cmd
 
@@ -29,8 +30,7 @@ def forward(argv: list[str]) -> int:
         if [a for a in rest[1:] if a != "--json"]:
             print("usage: kirx rex forward ls [-S SERVER] [--json]", file=sys.stderr)
             return 2
-        client = kittymux_rex.Client.discover()
-        ep_str = server or (client.endpoint if client and client.endpoint else kittymux_rexattach.default_socket())
+        ep_str = server or kittymux_rexhost.default_address()
         try:
             fws = kittymux_remote.discover_forwards(kittymux_rexattach.Endpoint.parse(ep_str))
         except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:
@@ -69,15 +69,15 @@ def forward(argv: list[str]) -> int:
         if not rex_bin:
             print("kirx rex forward new: rex binary not found on PATH", file=sys.stderr)
             return 1
-        cmd = [rex_bin, "--autostart=false"]
-        if server:
-            cmd += ["-S", server]
-        cmd += ["forward"]
+        cmd = [rex_bin, "--autostart=false", "-S", server or kittymux_rexhost.default_address(), "forward", "new"]
         if session_name:
             cmd += ["--session", session_name]
         flag = "-R" if parsed.flavor == "listen" else "-L"
         cmd += [flag, f"{parsed.local_host}:{parsed.local_port}:{parsed.remote_host}:{parsed.remote_port}"]
-        return 0 if subprocess.run(cmd, check=False).returncode == 0 else 1
+        try:
+            return 0 if subprocess.run(cmd, check=False).returncode == 0 else 1
+        except KeyboardInterrupt:      # how a person ends it: rex has closed the forward by now
+            return 130
     print("usage: kirx rex forward [ls [--json] | new SPEC [--session NAME]] [-S SERVER]", file=sys.stderr)
     return 2
 
@@ -96,8 +96,7 @@ def drop(argv: list[str]) -> int:
         print("usage: kirx rex drop SESSION_OR_BLOCK FILE [FILE…] [-S SERVER]", file=sys.stderr)
         return 2
     target, files = rest[0], rest[1:]
-    client = kittymux_rex.Client.discover()
-    ep_str = server or (client.endpoint if client and client.endpoint else kittymux_rexattach.default_socket())
+    ep_str = server or kittymux_rexhost.default_address()
     try:
         names = kittymux_remote.upload_files(kittymux_rexattach.Endpoint.parse(ep_str), target, files)
     except (OSError, ValueError, kittymux_rexattach.ProtocolError) as err:

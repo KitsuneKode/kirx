@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import struct
@@ -278,9 +279,8 @@ def _tokens_path(state_dir: str | None = None) -> Path:
 
 
 def _read_tokens(state_dir: str | None = None) -> dict:
-    p = _tokens_path(state_dir)
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
+        data = json.loads(_tokens_path(state_dir).read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -791,12 +791,12 @@ def _kitty_rc(sock: str, *args: str, timeout: float = 6.0) -> tuple[int, str]:
         return 1, ""
 
 
-def launch_failed(sock: str, pane: str) -> int:
+def launch_failed(sock: str, pane: str, message: str = "") -> int:
     """A background key has no stderr visible to the person who pressed it."""
-    message = "Could not confirm the Rex launch. Check Still running before trying again."
+    message = message or "Could not confirm the Rex launch. Check Still running before trying again."
     print(message, file=sys.stderr)
     if sock and pane.isdecimal():
-        _kitty_rc(sock, "action", "--match", f"id:{pane}", f'show_error "Rex" "{message}"')
+        _kitty_rc(sock, "action", "--match", f"id:{pane}", "show_error Rex " + shlex.quote(message))
     return 1
 
 

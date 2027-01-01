@@ -4,9 +4,10 @@ import sys
 import kittymux_layout
 import kittymux_rexattach
 import kittymux_rexclient
+import kittymux_rexhost
 
 from . import CLI_PATH
-from .rex_context import _rex_pane_ctx
+from .rex_context import PaneUnknown, _rex_pane_ctx
 from .sockets import _ls, _no_socket, _own_kitty_socket, _run
 
 
@@ -29,11 +30,16 @@ def pane_action(argv: list[str]) -> int:
             return 2
         origin = argv[2]
         argv = [sub, *argv[3:]]
-    ctx = _rex_pane_ctx(sock, origin)
+    try:
+        ctx = _rex_pane_ctx(sock, origin)
+    except PaneUnknown as err:
+        if origin:
+            return kittymux_rexclient.launch_failed(sock, origin)
+        print(f"kirx rex {sub}: {err}", file=sys.stderr)
+        return 1
     if origin and not (ctx["session_id"] and ctx["block_id"]):
         return kittymux_rexclient.launch_failed(sock, origin)
-    server = ctx["server"] or None
-    sid, wid, bid = ctx["session_id"], ctx["window_id"], ctx["block_id"]
+    server, sid, wid, bid = None, "", "", ""
     label, direction, undoable, rename_session = "", "horizontal", True, False
     pos = []
     i = 1
@@ -60,6 +66,12 @@ def pane_action(argv: list[str]) -> int:
             return 2
         else:
             pos.append(tok); i += 1
+    server = server or ctx["server"] or None
+    ctx = kittymux_rexhost.pane_context(ctx, server, sid)
+    sid, wid, bid = sid or ctx["session_id"], wid or ctx["window_id"], bid or ctx["block_id"]
+    if sub == "rename" and not sid:
+        print("kirx rex rename: not in a Rex pane (pass --session SESSION)", file=sys.stderr)
+        return 2
     theme = kittymux_rexclient.active_theme_args(kittymux_layout.state_dir()) or None
     try:
         use_tok = sub in ("close", "undo-close")

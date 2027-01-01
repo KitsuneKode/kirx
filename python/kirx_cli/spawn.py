@@ -10,13 +10,16 @@ import kittymux_switches
 
 from . import CLI_PATH, HOME_DIR
 from .common import BAD, OK
-from .rex_context import _rex_pane_ctx
+from .rex_context import PaneUnknown, _rex_pane_ctx
 from .sockets import _focus_cwd, _focus_wm, _focused_socket, _launch, _launch_tab_before_scratch, _no_socket, _notify, _socket_pid
 
 
 def _spawn_in_rex(sock: str, agent: str, exe: str, where: str, cwd: str | None, source: str | None) -> bool:
     """Spawn an agent directly inside local rex-server (persistent across Kitty restarts/crashes) and attach Kitty."""
-    ctx = _rex_pane_ctx(sock) if sock else {"session_id": "", "window_id": "", "block_id": "", "server": ""}
+    try:
+        ctx = _rex_pane_ctx(sock)
+    except PaneUnknown:
+        return False
     srv_arg = ctx["server"] or None
     if not srv_arg and not kittymux_rexclient.is_local_rex_ready():
         return False
@@ -96,7 +99,11 @@ def spawn(argv: list[str]) -> int:
         return _no_socket("spawn")
     source = os.environ.get("KITTY_WINDOW_ID") if os.environ.get("KITTY_WINDOW_ID", "").isdigit() else None
     sdir = kittymux_layout.state_dir()
-    ctx = _rex_pane_ctx(sock) if (not no_rex and not force_rex) else {"session_id": ""}
+    try:
+        ctx = _rex_pane_ctx(sock) if (not no_rex and not force_rex) else {"session_id": ""}
+    except PaneUnknown as err:
+        print(f"{BAD} kirx spawn: {err}", file=sys.stderr)
+        return 1
     use_rex = (not no_rex) and (force_rex or kittymux_switches.enabled("rex-persist", sdir) or bool(ctx.get("session_id")))
     failed = 0
     for name in names:
