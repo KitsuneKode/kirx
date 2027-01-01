@@ -976,6 +976,13 @@ def install() -> bool:
     _install_pxbar_visibility()
     _install_pxbar_ellipsis()
     try:
+        import kittymux_ask
+        import kittymux_warm
+        kittymux_ask.install()
+        kittymux_warm.keep()
+    except Exception:
+        _debug_exc()
+    try:
         from kitty.tabs import TabManager
         _S.installed = _hook(TabManager, "handle_tab_bar_mouse", _make_handle_tab_bar_mouse)
         return _S.installed

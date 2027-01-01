@@ -1,0 +1,159 @@
+"""The close question with real keys and clicks and every swap recorded. Runs through tests/smoke_ask.sh in a private kitty."""
+import json
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+
+HERE = Path(__file__).resolve().parent
+if sys.argv[1:] == ["writer"]:
+    runpy.run_path(str(HERE / "open_times.py"))
+
+import time  # noqa: E402
+from PIL import Image, ImageChops  # noqa: E402
+
+os.environ["BENCH_LIBRARY"] = "1"
+B = runpy.run_path(str(HERE / "open_times.py"))           # the same input, recording and waiting as the measurement
+key, click, move, kitty, swaps, settle, same = B["P_"].key, B["P_"].click, B["P_"].move, B["kitty"], B["swaps"], B["settle"], B["same"]
+frames, record, out, theme, W, H, REST, sock = (B[n] for n in ("frames", "record", "out", "theme", "W", "H", "REST", "sock"))
+control = bool(os.environ.get("SMOKE_ASK_CONTROL"))
+scale = B["at"]["scale"]
+
+
+def tabs():
+    return [t["id"] for t in json.loads(kitty("ls"))[0]["tabs"]]
+
+
+def active():
+    return next(w["id"] for t in json.loads(kitty("ls"))[0]["tabs"] if t["is_active"] for w in t["windows"] if w["is_active"])
+
+
+def until(label, good, wait=6):
+    end = time.monotonic() + wait
+    while not good():
+        assert time.monotonic() < end, label
+        time.sleep(.05)
+
+
+def box(a, b):
+    return ImageChops.difference(a, b).convert("RGB").point(lambda v: 255 if v > 1 else 0).getbbox()
+
+
+def watched(act, quiet=.3):
+    """Every picture kitty showed from just before `act` until it stopped drawing."""
+    frames.write_bytes(b"")
+    record.touch()
+    move(*B["at"]["tabs"][0]["row"])                         # a row that answers the pointer: swaps to compare with
+    settle(.2)
+    move(*REST)
+    settle(.25)
+    at = act()
+    settle(quiet)
+    record.unlink(missing_ok=True)
+    seen = list(swaps())
+    return [p for t, p in seen if t < at], [p for t, p in seen if t >= at], at
+
+
+def new_tab():
+    """A tab with one program that is not a shell and no agent: what kitty asks about. Its cursor is off: a pane's cursor leaves while any card has the keyboard."""
+    wid = int(kitty("launch", "--type=tab", "--tab-title", "logs", "--cwd", "/", "bash", "-c", "printf '\\033[?25l'; exec -a tail sleep 600"))
+    until("the tab never came", lambda: active() == wid)
+    time.sleep(.4)
+    return wid, next(t["id"] for t in json.loads(kitty("ls"))[0]["tabs"] if any(w["id"] == wid for w in t["windows"]))
+
+
+def button(where, name):
+    """The middle of a button of the card at `where` = (left, top, right, bottom)."""
+    l, t, r, b = where
+    return (l + (r - l) * (.28 if name == "no" else .72), b - (14 + 14) * scale)
+
+
+wid, tab = new_tab()
+if control:                 # text mode: kitty's own question, which covers the pane. Every check below must see that.
+    (Path(B["root"]) / "world/state/pxbar-off").touch()
+    kitty("load-config", "--override", "confirm_os_window_close=-1", "--override", "map f7 close_tab")
+    time.sleep(1)
+
+# the question: one picture, over a pane that is never blanked, in the middle, and nothing else on the window moves
+subprocess.run(["import", "-window", "root", out / "still.png"], check=True)
+still = Image.open(out / "still.png").convert("RGBA")
+before, during, _ = watched(lambda: key("F7"))
+rest = before[-1] if before else still                            # the text sidebar of the control does not answer the pointer
+shown = during[-1]
+shown.save(out / f"{theme}-ask-tab.png")
+where = box(rest, shown)
+assert where, "no question came"                      # narrower than 296 only in a window without room for it beside the sidebar
+width, height = where[2] - where[0], where[3] - where[1]
+print("question", where, flush=True)
+assert 180 * scale <= width <= 296 * scale + 2 and abs(height - 108 * scale) <= 2, f"the question is {width} x {height}, not the small card"
+assert abs(where[0] + where[2] - W) <= 2, "not in the middle"
+wrong = [n for n, p in enumerate(during) if not same(p, rest) and not same(p, shown)]
+assert not wrong, f"swaps {wrong} of {len(during)} show something else than the pane or the finished card"
+print(f"ok  one finished picture over the live pane ({len(during)} swaps)")
+
+# every way to say no leaves the tab, gives the keyboard back and takes the card off without a trace
+for name, act in (("n", lambda: key("n")), ("Escape", lambda: key("Escape")), ("ctrl+c", lambda: key("ctrl+c")),
+                  ("click Cancel", lambda: (move(*button(where, "no")), click())[1]), ("click outside", lambda: click())):
+    until("the question is not open", lambda: active() != wid)
+    _, after, _ = watched(act, .25)
+    until(f"{name}: the focus did not come back", lambda: active() == wid)
+    assert tab in tabs(), f"{name} closed the tab"
+    move(*REST)
+    settle(.15)
+    assert after and same(after[-1], rest) or not box(after[-1].crop(where), rest.crop(where)), f"{name}: something stayed on the pane"
+    key("F7")
+print("ok  n, Escape, ctrl+c, Cancel and a click outside keep the tab")
+
+# hover, arrows, other keys: nothing is decided
+until("the question is not open", lambda: active() != wid)
+settle(.2)
+_, hovered, _ = watched(lambda: (move(*button(where, "no")), time.monotonic())[1])
+assert hovered and box(hovered[-1], shown), "the button does not answer the pointer"
+for k in ("x", "Left", "Right", "Left"):
+    key(k)
+time.sleep(.3)
+assert tab in tabs() and active() != wid, "a key that means nothing decided something"
+key("Return")                                                    # the arrow moved the default to Cancel
+until("Enter on Cancel did not cancel", lambda: active() == wid)
+assert tab in tabs()
+print("ok  hover, arrows and Enter on the chosen button")
+
+# every way to say yes, from every door
+middle = lambda: next(t["row"] for t in B["spots"]()["tabs"] if t["id"] == tab)             # noqa: E731
+cross = lambda: next(t["cross"] for t in B["spots"]()["tabs"] if t["id"] == tab)            # noqa: E731
+
+
+def by_menu():
+    x, y = middle()
+    move(x, y), time.sleep(.2), click(3), time.sleep(.5)
+    move(x + 60 * scale, y + 134 * scale), time.sleep(.2), click()
+
+
+doors = (("kitty's own close_tab", lambda: key("F7")), ("ctrl+shift+q", lambda: key("ctrl+shift+q")),
+         ("the close cross", lambda: (move(*cross()), time.sleep(.25), click())), ("a middle click", lambda: (move(*middle()), time.sleep(.25), click(2))),
+         ("the menu", by_menu))
+answers = (("Enter", lambda: key("Return")), ("y", lambda: key("y")), ("click Close", lambda: (move(*button(where, "yes")), time.sleep(.1), click())))
+for n, (door, act) in enumerate(doors):
+    act()
+    until(f"{door}: no question", lambda: active() != wid)
+    settle(.2)
+    assert tab in tabs(), f"{door} closed the tab without asking"
+    name, yes = answers[n % len(answers)]
+    yes()
+    until(f"{door}, {name}: the tab is still there", lambda: tab not in tabs())
+    print(f"ok  {door} asks, {name} closes", flush=True)
+    move(*REST)
+    wid, tab = new_tab()
+
+# a tab closed from outside while its question is open: the question goes too and the keyboard works again
+key("F7")
+until("no question", lambda: active() != wid)
+kitty("close-tab", "--match", f"id:{tab}")
+until("the tab did not close", lambda: tab not in tabs())
+wid, tab = new_tab()
+key("F8")                                                        # a pane, kitty's close_window_with_confirmation
+until("the keyboard is still held by a card that is gone", lambda: active() != wid)
+key("y")
+until("the pane is still there", lambda: tab not in tabs())
+print("PASS: the close question is one small card over the live pane, from every door, with keys and clicks")

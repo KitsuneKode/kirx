@@ -133,7 +133,9 @@ def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
                 else:
                     count = sum(w.has_running_program for w in local)
             if threshold and count >= abs(threshold):
-                boss.confirm(f"Close this tab and stop {len(local)} local pane(s)?", finish, window=window, title="Close tab?")
+                from kittymux_ask import Ask, describe, words
+                said = words(describe(wins, tab.active_window))
+                boss.confirm(Ask(f"Close this tab and stop {len(local)} local pane(s)?", *said), finish, window=window, title="Close tab?")
                 return
         finish(True)
     elif _is_rex_pane(window):
@@ -174,8 +176,11 @@ def handle_result(args, answer, target_window_id, boss):
         state, agent = states[first]
         line = guard.question(kittymux_agents.product_label(agent) if agent else "", state, chord, what, len(busy) - 1)
         if not _can_ask_inline(boss, busy):
-            guard.clear()                        # no title bar to ask on: kitty's own confirmation is the honest fallback
-            boss.confirm(line.split(" · ")[0], lambda ok, *_: ok and _close(boss, what, window, tab, answered=True), window=window,
+            guard.clear()                        # no title bar to ask on: kitty's own confirmation is the honest fallback (kittymux_ask)
+            from kittymux_ask import Ask
+            plain = line.split(" · ")[0]
+            title, _, doing = plain.partition("? ")
+            boss.confirm(Ask(plain, title + "?", doing[:1].upper() + doing[1:] + "."), lambda ok, *_: ok and _close(boss, what, window, tab, answered=True), window=window,
                          title="Close a busy agent?")
             return
         guard.set_text(line, guard.short(chord))
