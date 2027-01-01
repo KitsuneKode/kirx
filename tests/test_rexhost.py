@@ -66,7 +66,7 @@ class Address(unittest.TestCase):
                 follower = R.Follower(client, STUDIO, "studio", lambda: None, ())
                 follower.thread.join(5)
                 row, = P.from_rex((follower.host,))
-                self.assertEqual((row["title"], row["detail"], row.get("action") or {}), ("Not connected", says, {}))
+                self.assertEqual((row["title"], row["detail"], row.get("action") or {}), ("Add it to Rex as ssh://HOST", "", {}))
                 run.assert_not_called()
                 popen.assert_not_called()
 
