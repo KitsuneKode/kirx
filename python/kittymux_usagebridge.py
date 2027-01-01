@@ -41,7 +41,8 @@ def adapt(document, *, now=None):
             if not isinstance(account, dict):
                 continue
             plan = M.display_name(account.get('plan'), 40)
-            label = M.display_name(account.get('name')) or plan or f'Account {i + 1}'
+            label = M.display_name(account.get('name'))
+            display = label or plan or f'Account {i + 1}'
             sample = M.num(account.get('checkedAt'))
             windows = account.get('windows')
             account_rows = []
@@ -62,7 +63,7 @@ def adapt(document, *, now=None):
                     if duration and duration > 0:
                         row['window_s'] = duration * 60
                 account_rows.append(row)
-                rows.append(dict(row, label=f'{label} · {window_label}'))
+                rows.append(dict(row, label=f'{display} · {window_label}'))
             if account_rows:
                 checked = sample / 1000 if sample and sample > 0 and sample / 1000 <= now + 300 else None
                 accounts.append({'label': label, 'rows': account_rows, 'plan': plan,

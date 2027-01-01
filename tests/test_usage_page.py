@@ -37,6 +37,16 @@ class UsagePage(unittest.TestCase):
         rows = pages.usage(sample(), now=100000)
         self.assertEqual(rows[0]["headline"], ("Claude Code Personal runs out in about 48m", "Claude Code Work has 77% left."))
 
+    def test_single_shared_account_does_not_repeat_its_plan_as_a_label(self):
+        import kittymux_usagebridge as bridge
+        account = {"plan": "Plus", "checkedAt": 100000000,
+                   "windows": [{"label": "5 hours", "used": 12, "resetsAt": 112900000, "durationMins": 300}]}
+        data = {"cachedAt": 100000000, "providers": [{"driver": "codex", "accounts": [account]}]}
+        rows = pages.usage(bridge.adapt(data, now=100000), now=100000)
+        self.assertEqual([r["usage"] for r in rows], ["provider", "limit"])
+        self.assertEqual(rows[0]["detail"], "Plus")
+        self.assertEqual(rows[0]["headline"][0], "Codex has 88% left")
+
     def test_age_unknown_duration_expired_and_used_up(self):
         data = sample()
         account = data["providers"][0]["accounts"][0]
