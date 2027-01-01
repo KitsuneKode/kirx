@@ -74,7 +74,7 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 
 ## Also
 
-- `python3 tests/probe_install_kills.py` kills a fresh child after each successful directory creation, file sync, mode change, link, rename and removal. It retries install, upgrade, rollback and uninstall, and also goes straight from an interrupted upgrade to uninstall and reinstall. It tests Python filesystem boundaries in synthetic releases. It does not simulate power loss.
+- `python3 tests/probe_install_kills.py` kills a fresh child after each successful directory creation, file sync, mode change, link, rename and removal. Before retrying, it checks that all included files still exist. It covers install, upgrade, rollback, uninstall and checkout migration, including direct uninstall after interrupted upgrades and migrations. Pass 1, 2, rollback, uninstall, upgrade-uninstall, migration or migration-uninstall to run individual cases. It tests Python filesystem boundaries in synthetic releases. It does not simulate power loss.
 
 - The status hook reports ABI `status-2`. An older binary in a restored Cargo cache drops JSON messages with a BOM or trailing text. The launcher must fall back to Python for `status-1`. `tests/conformance_hooks.py` checks both dispatch and the decoded field.
 

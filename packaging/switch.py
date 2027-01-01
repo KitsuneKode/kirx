@@ -1,5 +1,7 @@
 """Prepare a versioned tree, then commit its links with the configuration."""
+import ctypes
 import os
+import stat
 from pathlib import Path
 import re
 import subprocess
@@ -10,9 +12,12 @@ from kirx_cli.setup import install, transaction
 import kittymux_switches  # load before the extracted tree moves
 
 
+TAG = re.compile(r"v\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?")
+
+
 def version(path):
     name = (path / "RELEASE").read_text().strip()
-    if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?", name):
+    if not TAG.fullmatch(name):
         raise SystemExit("Invalid release version")
     return name
 
@@ -20,9 +25,54 @@ def version(path):
 def target(link):
     if not os.path.lexists(link):
         return None
-    if not link.is_symlink() or os.readlink(link) != version(link):
+    name = os.readlink(link) if link.is_symlink() else ""
+    if not TAG.fullmatch(name) or (link.parent / name).is_symlink():
         raise SystemExit(f"Unmanaged release path {link}")
-    return os.readlink(link)
+    if not link.exists():
+        return None
+    if name != version(link):
+        raise SystemExit(f"Unmanaged release path {link}")
+    return name
+
+
+def payload(root):
+    # Compare shipped bytes and permissions, excluding local render output.
+    from kirx_cli.install_tx import fingerprint
+    local = {".previous", "kittymux-keys.conf", "kittymux-leader.conf", "open-actions.conf"}
+    result = {}
+    for path in root.rglob("*"):
+        rel = path.relative_to(root)
+        if str(rel) in local or "__pycache__" in rel.parts:
+            continue
+        mode = path.lstat().st_mode
+        result[rel] = (mode, fingerprint(path) if stat.S_ISREG(mode) else None)
+    return result
+
+
+def sync(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def publish(tree, dest):
+    # Keep current usable throughout a repair. The download trap cleans up
+    # the displaced tree. Never fall back to a delete followed by a rename.
+    for folder, _, files in os.walk(tree, topdown=False):
+        for name in files:
+            path = Path(folder) / name
+            if not path.is_symlink():
+                sync(path)
+        sync(folder)
+    if dest.exists():
+        exchange = ctypes.CDLL(None, use_errno=True).renameat2
+        if exchange(-100, os.fsencode(tree), -100, os.fsencode(dest), 2):  # AT_FDCWD, RENAME_EXCHANGE
+            raise OSError(ctypes.get_errno(), "Cannot atomically exchange release folders")
+    else:
+        tree.rename(dest)
+    sync(dest.parent)
 
 
 def main(data, source):
@@ -38,6 +88,7 @@ def main(data, source):
                 raise SystemExit("Invalid previous release link")
         else:
             prior = target(previous)
+        stage = None
         if source == "--rollback":
             if not prior:
                 raise SystemExit("No previous release to restore.")
@@ -45,16 +96,18 @@ def main(data, source):
         else:
             tree = Path(source)
             name = version(tree)
-            if not os.path.lexists(data / name):
-                tree.rename(data / name)
-            elif (data / name).is_symlink() or version(data / name) != name:
+            dest = data / name
+            if dest.is_symlink() or (dest.exists() and version(dest) != name):
                 raise SystemExit("Release directory already in use.")
+            if tree != dest and (not dest.exists() or payload(tree) != payload(dest)):
+                stage = tree
+        folder = stage or data / name
         links = {}
         if old and (old != name or prior):
-            links[data / name / ".previous"] = Path("..") / (old if old != name else prior)
+            links[folder / ".previous"] = Path("..") / (old if old != name else prior)
             links[previous] = via
         links[current] = Path(name)
-        install(current, "", data / name, links)
+        install(current, "", folder, links, (lambda: publish(stage, data / name)) if stage else None)
         print(f"kirX {name}")
 
 

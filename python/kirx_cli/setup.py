@@ -31,6 +31,18 @@ def replace_checkout_include(text, prefix, suffix, want):
     return "".join(out)
 
 
+def checkouts(text):
+    lines = set(text.splitlines())
+    return {base for base in re.findall(r"(?m)^geninclude (/.+)/python/kittymux_layout\.py$", text)
+            if f"include {base}/kittymux.conf" in lines}
+
+
+def helpers(cfg, roots):
+    dirs = [(Path(root) / "python").resolve() for root in roots]
+    return [p for p in cfg.glob("kittymux_*.py") if p.is_symlink()
+            and any(p.resolve().is_relative_to(d) for d in dirs)]
+
+
 def configure(conf, root, leader, receipt, targets):
     cfg = conf.parent
     old = conf.read_bytes() if conf.exists() else b""
@@ -47,8 +59,7 @@ def configure(conf, root, leader, receipt, targets):
                  if line.startswith(("allow_remote_control ", "listen_on "))]
     text = before.decode(errors="surrogateescape")
     # Recognize a legacy installation by the pair of generated directives.
-    paths = re.findall(r"(?m)^geninclude (.+)/python/kittymux_layout\.py$", text)
-    legacy = any(f"include {base}/kittymux.conf" in text.splitlines() for base in paths)
+    legacy = checkouts(text)
     if legacy:
         for prefix, suffix in (("include", "/kittymux.conf"), ("geninclude", "/python/kittymux_layout.py")):
             text = replace_checkout_include(text, prefix, suffix, f"{prefix} {root}{suffix}")
@@ -78,7 +89,7 @@ def configure(conf, root, leader, receipt, targets):
     receipt["block"] = block.decode()
 
 
-def install(root, leader_key, source, links):
+def install(root, leader_key, source, links, publish=None):
     home = Path.home()
     cfg, state = Path(CFG), Path(STATE)
     fonts = Path(os.getenv("XDG_DATA_HOME") or home / ".local/share") / "fonts"
@@ -90,8 +101,8 @@ def install(root, leader_key, source, links):
         raise SystemExit("kitty.conf points to a missing file. Repair the link first.")
     record = cfg / RECEIPT
     receipt = json.loads(record.read_text()) if record.is_file() else {"files": {}}
-    if record.exists() and conf.is_file():
-        text = conf.read_bytes()
+    text = conf.read_bytes() if conf.is_file() else b""
+    if record.exists() and text:
         if (BEGIN in text or END in text) and receipt["block"].encode() not in text and identity(text) != receipt.get("before"):
             raise SystemExit("Managed kirX section changed. Restore it before upgrading.")
     release = bool(links)
@@ -112,11 +123,13 @@ def install(root, leader_key, source, links):
         return (source / (name + ".tpl")).read_text().replace("@KITTYMUX_HOME@", str(root))
     if leader_key:
         targets[leader] = template(leader.name).replace("@KITTYMUX_LEADER@", leader_key).encode()
-    keys = template("kittymux-keys.conf")
+    keys = cfg / "kittymux-keys.conf"
     def cover(m):
         return (f"# off with leader mode (leader then {m[1]}): " if leader_key else "") + m[2]
-    keys = re.sub(r"^# kittymux:leader-covers (\S+)\n(map[ \t].*)", cover, keys, flags=re.M)
-    targets[cfg / "kittymux-keys.conf"] = keys.encode()
+    def rendered(folder):
+        raw = (folder / "kittymux-keys.conf.tpl").read_text().replace("@KITTYMUX_HOME@", str(root))
+        return re.sub(r"^# kittymux:leader-covers (\S+)\n(map[ \t].*)", cover, raw, flags=re.M).encode()
+    targets[keys] = rendered(source)
     actions = cfg / "open-actions.conf"
     if not actions.exists() or actions.read_bytes().startswith("# kittymux — click a file reference".encode()):
         targets[actions] = template(actions.name).encode()
@@ -124,9 +137,10 @@ def install(root, leader_key, source, links):
         print("Kept your open-actions.conf.")
     edge = cfg / "include-tab-edge.conf"
     if not edge.exists():
-        user = conf.read_bytes() if conf.exists() else b""
-        setting = re.search(rb"(?m)^\s*tab_bar_edge\s+(left|right|top|bottom)\b", user)
+        setting = re.search(rb"(?m)^\s*tab_bar_edge\s+(left|right|top|bottom)\b", text)
         targets[edge] = b"tab_bar_edge " + (setting[1] if setting else b"left") + b"\n"
+    elif not edge.is_symlink() and edge.read_bytes().startswith(b"# kittymux legacy default"):
+        targets[edge] = edge.read_bytes()
     font = fonts / "kittymux-icons.ttf"
     old_font = fingerprint(font.resolve())
     font_bytes = (source / "assets" / font.name).read_bytes()
@@ -140,9 +154,17 @@ def install(root, leader_key, source, links):
                 targets[dest] = root / dest.name
         targets[font] = root / "assets" / font.name
     backups = {}
+    if keys.is_file() and (not keys.is_symlink() or fingerprint(keys) == identity(targets[keys])):
+        prior = keys.read_bytes()
+        if (str(keys) in owned or prior.startswith(b"# kittymux-keys.conf")) and prior != rendered(source) and (
+                not release or not keys.is_symlink() or not (root / "kittymux-keys.conf.tpl").exists() or prior != rendered(root)):
+            backup = keys.with_name(f"{keys.name}.bak.{time.time_ns()}")
+            backups[backup] = prior
     # Check every destination before changing any link. Recognize pre-receipt installs.
     for dest, value in list(targets.items()):
         if not os.path.lexists(dest) or fingerprint(dest) == identity(value):
+            continue
+        if dest == keys and backups:
             continue
         if str(dest) in owned:
             if fingerprint(dest) != owned[str(dest)]:
@@ -157,7 +179,7 @@ def install(root, leader_key, source, links):
             continue
         else:
             raise SystemExit(f"Move {dest} aside first. kirX won't replace it.")
-    stale = []
+    stale = helpers(cfg, checkouts(text.decode(errors="surrogateescape"))) if release else []
     for name, expected in list(owned.items()):
         path = Path(name)
         if path.parent == cfg and path.match("kittymux_*.py") and path not in targets:
@@ -174,17 +196,23 @@ def install(root, leader_key, source, links):
         if switches.resolve("cards", str(state))[1] == "default":
             targets[state / switches.get("cards").on_file()] = b""
     targets[record] = json.dumps(receipt, sort_keys=True).encode()
+    if edge in targets:
+        targets[edge] = targets.pop(edge)  # publish its ownership before creating it
     # Preflight before replacing anything. A retry recognizes every completed
     # write by its contents. The managed section is the final installation step.
-    writes = {**generated, **backups, **links, **targets, **config}
+    writes = {**backups, **generated, **links, **targets, **config}
     for path, value in writes.items():
         if fingerprint(path) != identity(value):
             writable(path)
     for path, value in writes.items():
+        if path == root and publish:
+            publish()
         if path == record:
             for obsolete in stale:
                 obsolete.unlink(missing_ok=True)
         write(path, value)
+        if path in backups:
+            print(f"Saved a backup at {path}", flush=True)
     if old_font != identity(font_bytes):
         refresh_fonts(fonts)
     if str(bin_dir) not in os.get_exec_path():

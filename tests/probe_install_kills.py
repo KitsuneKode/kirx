@@ -33,7 +33,7 @@ def invoke(case, op, stop=0):
         for name in ("rename", "replace", "unlink", "mkdir", "symlink", "fsync", "chmod", "rmdir"):
             setattr(os, name, instrument(getattr(os, name)))
         if op == "uninstall":
-            cmd = [case.data / "current/bin/kittymux", "uninstall", "--yes"]
+            cmd = [ROOT / "bin/kittymux", "uninstall", "--yes"]
         else:
             source = case.home / f"stage-{op}"
             if not source.exists():
@@ -52,22 +52,38 @@ def invoke(case, op, stop=0):
     return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
 
 
+def stage(case, n):
+    # Keep every path used by setup, omit unrelated modules from the per-file fsync sweep.
+    tree = case.tree(n)
+    for folder, keep in (("python", {"tab_bar.py", "window_title_bar.py", "kittymux_layout.py"}),
+                         ("bin", {"kirx", "kittymux", "kirx-mcp"})):
+        for path in (tree / folder).iterdir():
+            if path.name not in keep:
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+
+
 def sweep(op):
     label = {1: "install", 2: "upgrade"}.get(op, op)
-    remove = op == "upgrade-uninstall"
-    if remove:
+    remove = str(op).endswith("-uninstall")
+    if op in ("migration", "migration-uninstall"):
+        op = 1
+    elif remove:
         op = 2
     case = Recovery()
     case.setUp()
     try:
         case.cfg.mkdir(parents=True)
         original = b"font_size 11\n# user's last line"
-        case.conf.write_bytes(original)
+        if label in ("migration", "migration-uninstall"):
+            case.legacy()
+            original = b"font_size 11\n"
+        else:
+            case.conf.write_bytes(original)
         for n in {1: (), 2: (1,), "rollback": (1, 2), "uninstall": (1,)}[op]:
-            case.tree(n)
+            stage(case, n)
             assert invoke(case, n) == 0
         if isinstance(op, int):
-            case.tree(op)
+            stage(case, op)
         with tempfile.TemporaryDirectory() as tmp:
             save = Path(tmp) / "start"
             shutil.copytree(case.home, save, symlinks=True)
@@ -81,6 +97,10 @@ def sweep(op):
                     return not failures
                 assert status == -signal.SIGKILL, (op, i, status)
                 try:
+                    # Check the broken process's state before any repair can hide it.
+                    for line in case.conf.read_text().splitlines():
+                        if line.startswith(("include ", "geninclude ")):
+                            assert Path(line.split(" ", 1)[1]).is_file(), line
                     if op == "uninstall" or remove:
                         assert invoke(case, "uninstall") == 0
                         assert case.conf.read_bytes() == original
@@ -99,9 +119,14 @@ def sweep(op):
                         assert (case.bin / "kirx").is_file()
                         assert case.conf.read_bytes().startswith(original)
                         assert all(p.exists() for p in case.cfg.glob("*") if p.is_symlink())
+                        if op == 1:
+                            assert invoke(case, "uninstall") == 0
+                            assert not (case.cfg / "include-tab-edge.conf").exists()
                         if op == 2 and (case.data / ".install-undo.json").exists():
                             raise AssertionError("unfinished upgrade")
-                except (OSError, AssertionError):
+                except (OSError, AssertionError) as exc:
+                    if not failures:
+                        print(label, "first failure", i, exc, "at line", exc.__traceback__.tb_lineno, flush=True)
                     failures.append(i)
             raise AssertionError("no clean completion")
     finally:
@@ -109,4 +134,5 @@ def sweep(op):
 
 
 if __name__ == "__main__":
-    sys.exit(not all([sweep(op) for op in (1, 2, "rollback", "uninstall", "upgrade-uninstall")]))
+    ops = (1, 2, "rollback", "uninstall", "upgrade-uninstall", "migration", "migration-uninstall")
+    sys.exit(not all([sweep(op) for op in ops if not sys.argv[1:] or str(op) in sys.argv[1:]]))

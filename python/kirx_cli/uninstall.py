@@ -8,7 +8,7 @@ import time
 
 from . import HOME_DIR
 from .install_tx import atomic, fingerprint, refresh_fonts, transaction
-from .setup import BEGIN, END, RECEIPT
+from .setup import BEGIN, END, RECEIPT, checkouts, helpers
 from .common import BAD, CFG, OK, STATE, c
 
 
@@ -27,86 +27,73 @@ def _is_ours(path: str) -> bool:
 def plan_uninstall(cfg_dir: str, home_dir: str, font_dir: str, bin_dir: str | None = None) -> dict:
     """What install.sh put in place, found by looking — nothing is removed here.
     {"conf_lines": [...], "links": [...], "files": [...], "font": path|None}"""
-    conf = os.path.join(cfg_dir, "kitty.conf")
-    record = Path(cfg_dir) / RECEIPT
-    if record.is_file():
-        receipt = json.loads(record.read_text())
-        files, links = [], []
-        for name, expected in receipt["files"].items():
-            p = Path(name)
-            if p.parent not in (Path(cfg_dir), Path(font_dir), Path(bin_dir or cfg_dir)):
-                continue
-            if (p.is_symlink() or p.is_file()) and fingerprint(p) == expected:
-                (links if p.is_symlink() else files).append(name)
-        return dict(files=files, links=links, font=None,
-                    conf_lines=receipt["block"].splitlines(), receipt=receipt)
-    ours = {f"include {os.path.join(cfg_dir, n)}" for n in ("kittymux-keys.conf", "kittymux-leader.conf",
-                                                            "include-tab-edge.conf")}
-    ours |= {f"include {os.path.join(home_dir, 'kittymux.conf')}",
-             f"geninclude {os.path.join(home_dir, 'python', 'kittymux_layout.py')}"}
-    try:
-        with open(conf, encoding="utf-8") as f:
-            lines = [ln.rstrip("\n") for ln in f]
-    except OSError:
-        lines = []
-    py_dir = os.path.join(home_dir, "python")
-    links = []
-    try:
-        for name in sorted(os.listdir(cfg_dir)):
-            path = os.path.join(cfg_dir, name)
-            if (name in ("tab_bar.py", "window_title_bar.py") or name.startswith("kittymux_")) and os.path.islink(path) \
-                    and os.path.realpath(path).startswith(os.path.realpath(py_dir) + os.sep):
-                links.append(path)
-    except OSError:
-        pass
-    if bin_dir:
-        for name in ("kittymux", "kirx", "kirx-mcp"):
-            cmd = os.path.join(bin_dir, name)
-            target = os.path.join(home_dir, "bin", name)
-            if os.path.islink(cmd) and os.path.realpath(cmd) == os.path.realpath(target):
-                links.append(cmd)
-    files = [os.path.join(cfg_dir, n) for n in _MANAGED_FILES if os.path.isfile(os.path.join(cfg_dir, n))
-             and (n != "open-actions.conf" or _is_ours(os.path.join(cfg_dir, n)))]
-    font = os.path.join(font_dir, "kittymux-icons.ttf")
-    return {"conf_lines": [ln for ln in lines if ln.strip() in ours], "links": links, "files": files,
-            "font": font if os.path.isfile(font) else None}
+    cfg = Path(cfg_dir)
+    conf, record = cfg / "kitty.conf", cfg / RECEIPT
+    data = conf.read_bytes() if conf.is_file() else b""
+    text = data.decode(errors="surrogateescape")
+    roots = checkouts(text)
+    receipt = json.loads(record.read_bytes()) if record.is_file() else {}
+    files, links = [], []
+    for name, expected in receipt.get("files", {}).items():
+        p = Path(name)
+        if p.parent in (cfg, Path(font_dir), Path(bin_dir or cfg_dir)) and fingerprint(p) == expected:
+            (links if p.is_symlink() else files).append(name)
+
+    # Before the final config rename, the old checkout and the incoming
+    # release can each own a subset of the links. Follow only those roots.
+    legacy = not receipt or (roots and BEGIN.decode() not in text)
+    font = None
+    loose = set(receipt.get("legacy", ()))
+    if legacy:
+        bases = roots | {home_dir, str(Path(font_dir).parent / "kirx/current")}
+        loose.update(f"include {cfg / n}" for n in _MANAGED_FILES[:3])
+        for base in bases:
+            loose.update((f"include {base}/kittymux.conf", f"geninclude {base}/python/kittymux_layout.py"))
+            for directory, folder, names in ((cfg, "python", ("tab_bar.py", "window_title_bar.py")),
+                                              (bin_dir, "bin", ("kirx", "kittymux", "kirx-mcp"))):
+                for name in names if directory else ():
+                    path = Path(directory) / name
+                    if path.is_symlink() and path.resolve() == (Path(base) / folder / name).resolve():
+                        links.append(str(path))
+        links.extend(map(str, helpers(cfg, bases)))
+        if not receipt:
+            files.extend(str(cfg / n) for n in _MANAGED_FILES if (cfg / n).is_file()
+                         and (n != "open-actions.conf" or _is_ours(cfg / n)))
+            path = Path(font_dir) / "kittymux-icons.ttf"
+            font = str(path) if path.is_file() else None
+
+    block = receipt.get("block", "").encode()
+    if block and block not in data and fingerprint(conf.resolve()) == receipt.get("before"):
+        block = BEGIN + data.partition(BEGIN)[2].partition(END)[0] + END if BEGIN in data else b""
+    lines = [line for line in text.splitlines() if line.strip() in loose]
+    return dict(conf_lines=lines + block.decode().splitlines(), links=sorted(set(links)), files=files,
+                font=font, receipt=receipt, block=block, loose=lines)
 
 
 def apply_uninstall(plan: dict, cfg_dir: str, stamp: str) -> None:
-    """Carry the plan out. kitty.conf is backed up first; only the exact lines install.sh added go."""
-    conf = os.path.join(cfg_dir, "kitty.conf")
-    if "receipt" in plan and os.path.isfile(conf):
-        receipt = plan["receipt"]
-        path = Path(conf)
+    """Remove directives first. Repeating this after the rename is harmless."""
+    path = Path(cfg_dir) / "kitty.conf"
+    if path.is_file():
         data = path.read_bytes()
-        block = receipt["block"].encode()
-        if block not in data:
-            if BEGIN in data or END in data:
-                raise SystemExit("Managed kirX section changed. Restore that section before uninstalling.")
-            # An earlier invocation already removed the managed section.
-        else:
-            shutil.copy2(conf, f"{conf}.bak.kittymux-uninstall-{time.time_ns()}")
-            if receipt.get("separator") and b"\n" + block in data:
-                block = b"\n" + block
-            kept = data.replace(block, b"", 1)
-            if receipt.get("legacy"):
-                legacy = {line.encode() for line in receipt["legacy"]}
-                kept = b"".join(line for line in kept.splitlines(keepends=True) if line.rstrip(b"\r\n") not in legacy)
-            if receipt.get("created") and not kept and not path.is_symlink():
+        block = plan["block"]
+        if block and block not in data and (BEGIN in data or END in data):
+            raise SystemExit("Managed kirX section changed. Restore that section before uninstalling.")
+        if plan["receipt"].get("separator") and b"\n" + block in data and block:
+            block = b"\n" + block
+        kept = data.replace(block, b"", 1) if block else data
+        loose = {os.fsencode(line) for line in plan["loose"]}
+        kept = b"".join(line for line in kept.splitlines(keepends=True) if line.rstrip(b"\r\n") not in loose)
+        if loose and not plan["receipt"]:
+            kept = re.sub(rb"\n{3,}", b"\n\n", kept)
+        if kept != data:
+            shutil.copy2(path, f"{path}.bak.kittymux-uninstall-{stamp}")
+            if plan["receipt"].get("created") and not kept and not path.is_symlink():
                 path.unlink()
             else:
                 atomic(path.resolve(), kept)
-    elif plan["conf_lines"] and os.path.isfile(conf):
-        shutil.copy2(conf, f"{conf}.bak.kittymux-uninstall-{stamp}")
-        with open(conf, encoding="utf-8") as f:
-            kept = [ln for ln in f.read().split("\n") if ln.strip() not in set(plan["conf_lines"])]
-        text = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).rstrip("\n") + "\n"
-        with open(conf, "w", encoding="utf-8") as f:
-            f.write(text)
-    # Keep the command available until the last possible step.
-    for path in plan["files"] + ([plan["font"]] if plan["font"] else []) + sorted(
+    for item in plan["files"] + ([plan["font"]] if plan["font"] else []) + sorted(
             plan["links"], key=lambda item: Path(item).name == "kirx"):
-        Path(path).unlink(missing_ok=True)
+        Path(item).unlink(missing_ok=True)
 
 
 def unsafe_purge_reason(path: str, home: str | None = None) -> str | None:
@@ -161,7 +148,7 @@ def _remove(yes, purge):
     if not yes:
         print("\nrerun with --yes to do it" + (" (and --purge also deletes the state dir)" if not purge else ""))
         return 0
-    apply_uninstall(plan, CFG, time.strftime("%Y%m%d-%H%M%S"))
+    apply_uninstall(plan, CFG, str(time.time_ns()))
     from .hooks import hooks
     hooks(["--remove"])
     if purge:
@@ -171,7 +158,7 @@ def _remove(yes, purge):
         else:
             shutil.rmtree(STATE, ignore_errors=True)
     refresh_fonts(font_dir)
-    if "receipt" in plan:
+    if plan["receipt"]:
         (Path(CFG) / RECEIPT).unlink(missing_ok=True)
     print(f"\n{OK} removed. Running kitties keep their loaded config until reloaded (ctrl+shift+alt+r) or restarted;")
     print("  until then their tab bar keeps working. Your kitty.conf backup: kitty.conf.bak.kittymux-uninstall-*")

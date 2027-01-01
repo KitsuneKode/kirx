@@ -86,7 +86,7 @@ Scripts of your own that look for `/tmp/mykitty-<pid>` keep working: kirX links 
 
 ## Update
 
-For a download, run `kirx upgrade`. Switch back with `kirx upgrade --rollback`. Open a new kitty to use the selected version. Your running terminals keep their processes. Hooks installed from a download follow the selected release. Each version keeps its own generated keys, actions and icon font. Switching `current` selects them together. If setup stops midway, run it again to finish. A replaced legacy icon font has a timestamped backup beside it.
+For a download, run `kirx upgrade`. Switch back with `kirx upgrade --rollback`. Open a new kitty to use the selected version. Your running terminals keep their processes. Hooks installed from a download follow the selected release. Each version keeps its own generated keys, actions and icon font. Switching `current` selects them together. Rerun the installer to finish interrupted setup or repair damaged release files. It backs up edited key bindings beside the generated file and prints the backup path. When you move from a checkout, setup removes helper links into that checkout and leaves unrelated links and files alone. A replaced legacy icon font has a timestamped backup beside it.
 
 For a checkout:
 
