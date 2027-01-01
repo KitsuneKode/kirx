@@ -486,11 +486,98 @@ class AboveTests(unittest.TestCase):
         self.assertEqual(above.position(1240, 800, 330, 750, margin=22), (455, 22))
         self.assertEqual(above.position(1240, 800, 330, 100, (1239, 799)), (902, 692))
 
+    def test_one_local_listing_and_no_picker_process_match_pick_json(self):
+        import json
+        import subprocess
+        import tempfile
+        import time
+        from pathlib import Path
+        from unittest.mock import patch
+        import kittymux_inbox as inbox
+        import kittymux_journal as journal
+        mod = _load_palette()
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {
+                "HOME": d, "KITTYMUX_STATE": d, "KITTYMUX_SOCKET_DIRS": d, "KITTY_LISTEN_ON": "",
+                "KITTYMUX_TARGET": "", "XDG_CONFIG_HOME": d, "PATH": d}):
+            Path(d, "claude").touch(mode=0o700)
+            now = time.time()
+            for i, kind in enumerate(("done", "question", "permission")):
+                inbox.add(d, inbox.make_event(kind, "claude", i+1, "hook", now - 150 - 180*i, pid=42,
+                                              body="private text", private=True))
+            records = {}
+            for i in range(2):
+                journal.observe(records, dict(agent="claude", cwd=d, argv=["claude", "private argument"],
+                                              tab="Topic", kitty_pid=2**22 + 7, wid=i+1), now - 630 - i)
+            journal.flush(d, records, now)
+            expected = json.loads(subprocess.check_output([sys.executable, mod._ROOT / "bin/kittymux", "pick", "--json"]))
+            self.assertEqual([r["kind"] for r in expected], ["event"]*3 + ["closed", "new", "new", "utility"])
+            self.assertEqual([str(r["action"]["w"]) for r in expected[:3]], ["3", "2", "1"])
+            self.assertNotIn("private", json.dumps(expected))
+            with patch.object(mod, "_STATE_DIR", d), patch.object(mod, "_rc", return_value="[]") as rc, patch.object(mod, "_cli") as cli:
+                *_, rows = mod.read_palette()
+            rc.assert_called_once_with("ls", timeout=6)
+            cli.assert_not_called()
+            self.assertEqual(rows, expected)
+
+    def test_failed_local_listing_cannot_leave_the_palette_hidden(self):
+        import subprocess
+        from unittest.mock import patch
+        mod = _load_palette()
+        with patch.object(mod, "_rc", side_effect=subprocess.TimeoutExpired("ls", 6)), patch.object(mod, "read_rows", return_value=[]) as rows:
+            self.assertEqual(mod.read_palette(), ([], [], [], False, [], []))
+            rows.assert_called_once_with([])
+
+    def test_each_kitty_supplies_only_its_own_agent_details(self):
+        import json
+        import tempfile
+        import time
+        from pathlib import Path
+        from unittest.mock import patch
+        import kittymux_inbox as inbox
+        import kittymux_sockets as sockets
+        mod = _load_palette()
+
+        def listing(title):
+            pane = dict(id=7, title=title, foreground_processes=[dict(cmdline=["claude", "private argument"])])
+            return [dict(id=1, tabs=[dict(id=1, title=title, windows=[pane])])]
+
+        with tempfile.TemporaryDirectory() as d, patch.object(mod, "_STATE_DIR", d):
+            for pid in (42, 43):
+                Path(d, f"scan-{pid}.json").write_text(json.dumps({"7": {"agent": "claude", "state": "waiting"}}))
+                inbox.add(d, inbox.make_event("question", "claude", 7, "hook", time.time()-pid, pid=pid))
+            sources = ["unix:/sample/mykitty-42", "unix:/sample/mykitty-43"]
+            with patch.object(sockets, "discover", return_value=sources), patch.object(os, "getppid", return_value=42), \
+                    patch.object(mod.subprocess, "run", return_value=types.SimpleNamespace(returncode=0, stdout=json.dumps(listing("Remote task")))) as run:
+                rows = mod.read_rows(listing("Local task"))
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], ["kitty", "@", "--to", sources[1], "ls"])
+            self.assertIn("Remote task", rows[0]["text"])
+            self.assertIn("Local task", rows[1]["text"])
+            self.assertNotIn("private argument", json.dumps(rows))
+
+    def test_the_palette_waits_for_the_whole_list_even_on_a_slow_read(self):
+        from unittest.mock import patch
+        mod = _load_palette()
+        for view in ([], [800, 640, 1, 0]):
+            ui = mod.Palette("palette")
+            ui.viewport, ui.px = view, True
+            ui.asyncio_loop, ui.write, ui._bg = MagicMock(), MagicMock(), MagicMock()
+            ui._measure = MagicMock()
+            ui._draw_px, ui.flush = MagicMock(), MagicMock()
+            with patch.object(mod.R, "Feed"):
+                ui._open("palette")
+            if ui.asyncio_loop.call_later.called:
+                ui.asyncio_loop.call_later.call_args.args[1]()
+            ui._draw_px.assert_not_called()
+            self.assertFalse(ui.shown)
+            ui._bg.assert_called_once()
+            ui._bg.call_args.args[1](([], [], [], False, [], []))
+            ui._draw_px.assert_called_once()
+
     def test_a_slow_list_shows_the_card_after_a_moment_instead_of_nothing(self):
         mod = _load_palette()
-        ui = mod.Palette("palette")
+        ui = mod.Palette("keys")
         ui.viewport, ui.fixed_top = [800, 640, 1, 0], None
-        ui.data = {"tabs": ([], None, [], False)}                 # `kirx pick` has not answered
         ui.asyncio_loop, ui.pal, ui.px = MagicMock(), None, True
         ui._measure, ui._draw_px, ui.flush = MagicMock(), MagicMock(), MagicMock()
         ui._await_rows()

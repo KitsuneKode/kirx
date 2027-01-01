@@ -103,6 +103,30 @@ class OverlayTests(unittest.TestCase):
 
 
 class TemplateTests(unittest.TestCase):
+    def test_one_shortcut_per_tab_action_and_session_picker(self):
+        import kittymux_keymap as K
+        maps = {K.chord_key(k): a for k, a in K.maps_in(os.path.join(ROOT, "kittymux-keys.conf.tpl"))}
+        for key in ("left", "right", "up", "down", "w", "n"):
+            with self.subTest(key=key):
+                self.assertNotIn(K.chord_key("ctrl+alt+shift+" + key), maps)
+        self.assertEqual(maps["ctrl+shift+,"], "move_tab_backward")
+        self.assertEqual(maps["ctrl+shift+."], "move_tab_forward")
+        self.assertIn("close-kit.py tab ctrl+shift+q", maps["ctrl+shift+q"])
+        self.assertIn("mux-sessionizer", maps["ctrl+shift+space"])
+
+    def test_projects_shortcuts_share_the_card_and_toggle(self):
+        import kittymux_palette as P
+        from pathlib import Path
+        keys = Path(ROOT, "kittymux-keys.conf.tpl")
+        leader = Path(ROOT, "kittymux-leader.conf.tpl").read_text()
+        action = "kitten @KITTYMUX_HOME@/python/modal-kit.py projects"
+        self.assertIn("map --mode leader shift+p " + action, leader)
+        self.assertIn("map ctrl+alt+shift+p " + action, keys.read_text())
+        self.assertIn("map --when-focus-on 'cmdline:palette-kit.py and var:kittymux_modal_kind=projects' ctrl+alt+shift+p close_window", keys.read_text())
+        actions = P.actions(key_map=P.action_keys(fallback_tpl=str(keys)))
+        projects = next(a for a in actions if a["action"]["id"] == "projects")
+        self.assertEqual(projects["right"], "ctrl+alt+shift+p")
+
     def test_no_unrendered_placeholders_besides_known(self):
         text = open(os.path.join(ROOT, "kittymux-leader.conf.tpl"), encoding="utf-8").read()
         import re
@@ -123,7 +147,7 @@ class OverlayCloseBindTests(unittest.TestCase):
     EXEMPT = {"ctrl+alt+b": "barview-kit.py has no window", "ctrl+alt+shift+b": "barview-kit.py has no window",
               # the close guard is a no-UI kitten (it runs inside kitty, opens nothing): a second press is the answer to its question
               "ctrl+alt+q": "close-kit.py has no window", "ctrl+shift+w": "close-kit.py has no window",
-              "ctrl+shift+q": "close-kit.py has no window", "ctrl+alt+shift+w": "close-kit.py has no window",
+              "ctrl+shift+q": "close-kit.py has no window",
               # tab navigation is a no-UI kitten too: it switches tabs and opens nothing
               "ctrl+tab": "tabnav-kit.py has no window", "ctrl+shift+tab": "tabnav-kit.py has no window",
               # back / forward / reopen are no-UI kittens: they move focus or open a pane, never an overlay

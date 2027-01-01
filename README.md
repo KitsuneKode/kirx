@@ -111,12 +111,13 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | Keys | Action |
 |---|---|
 | `ctrl+shift+space` | Kitty Home — manage local kitty sessions |
+| `ctrl+alt+shift+p` | open Projects on the card, press again to close |
 | `ctrl+alt+,` / `ctrl+alt+.` | prev / next session |
 | `ctrl+alt+shift+a` | last session |
 | `ctrl+alt+t` / `+shift` | new tab beside / at end |
 | `shift+←` / `shift+→` | prev / next tab (session-scoped) |
 | `ctrl+tab` / `ctrl+shift+tab` | next / prev tab in the order the bar draws (skips folded groups) |
-| `ctrl+alt+shift+←/→` · `↑/↓` | move the tab — arrows follow the bar: ←/→ on a horizontal bar, ↑/↓ on a vertical one (both always work) |
+| `ctrl+shift+comma` · `ctrl+shift+period` | move the tab earlier or later |
 | `alt+1..9` · `alt+0` | jump to tab N (session-scoped) · `alt+0` = the last tab (not the scratch tab) |
 | `ctrl+alt+\`` | flip to previously active tab (MRU) |
 | `ctrl+alt+h j k l` | pane nav (`shift+alt+arrows`) · `ctrl+alt+o` last pane |
@@ -156,7 +157,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | *kitty's own, still on* | `ctrl+shift+↑↓` or `j k` a line · `ctrl+shift+z` / `x` prompts · `ctrl+shift+h` scrollback in a pager (`/` searches) · `ctrl+shift+g` last command's output · `ctrl+shift+e` open a URL by letter · `ctrl+shift+p` then `n` pick a `file:line` · `ctrl+shift+f3` command palette (search every action) |
 | `alt+shift+hjkl` | resize pane (about 3 columns a press) |
 | `ctrl+alt+q` | close pane (asks about local programs, keeps Rex work running) |
-| `ctrl+shift+w` · `ctrl+shift+q` / `ctrl+alt+shift+w` | close pane · close tab. Rex work keeps running. A verified idle Rex shell closes with undo. If a local agent is **working or needs you**, its row in the bar asks first ("Close? Press again"; a pane title bar, when shown, says "Close Claude Code? It is working · ctrl+shift+w again") and the same key within 4 s closes. If the row is hidden, kitty can show a dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings off closeguard` stops asking |
+| `ctrl+shift+w` · `ctrl+shift+q` | close pane · close tab. Rex work keeps running. A verified idle Rex shell closes with undo. If a local agent is **working or needs you**, its row in the bar asks first ("Close? Press again"; a pane title bar, when shown, says "Close Claude Code? It is working · ctrl+shift+w again") and the same key within 4 s closes. If the row is hidden, kitty can show a dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings off closeguard` stops asking |
 | `ctrl+alt+shift+s` | save session now |
 | `ctrl+space` then a key | **leader mode** (opt-in: `install.sh --leader`) — `?` shows the card |
 
@@ -372,7 +373,7 @@ tab bar shows a LEADER badge while it is armed.
 | `h j k l` `o` | focus pane · last pane |
 | `\` `-` `z` `=` `x` `d` `space` | split right/down · zoom (fills the tab; already full on stack) · equalize · close pane · pane → tab · cycle layout |
 | `c` `n` `p` `1…9` `r` `X` | new / next / prev / Nth tab · rename · close tab |
-| `s` `P` | Kitty Home · project picker |
+| `s` `P` | Kitty Home · Projects page |
 | `a` `w` `g` `v` `;` | activity · **next waiting agent** · new worktree agent · palette · send prompt |
 | `b` `B` `u` `i` `e` | show or hide the sidebar · its order · usage · location pill · bar edge |
 | `f` `,` `.` | pixel bar: open every folded group (again: fold back) · page the tab list up · down |
@@ -462,7 +463,7 @@ Kitty has native drag and drop; kirX makes it work in the vertical bar:
 - **Tab ← split** — drag a pane's title bar onto **a tab in the bar** to move the split into that tab.
 - **Re-split** — drop it on another pane's edge to insert it there, or on that pane's title bar to swap.
 - **Keyboard** — `ctrl+alt+d` pane → new tab · `ctrl+alt+shift+d` pane → a tab you pick (a one-pane tab
-  moved this way *is* "tab → split") · `ctrl+alt+shift+j` this whole tab → a tab you pick, as splits, keeping its shape (type to filter, ↑/↓ or hover to choose, `⏎` or a click joins, `Tab` picks the side, `Ctrl+T` flips whole tab / only this pane, `Esc` clears the filter, then closes) · `ctrl+alt+shift+←/→` or `↑/↓` move the tab itself.
+  moved this way *is* "tab → split") · `ctrl+alt+shift+j` this whole tab → a tab you pick, as splits, keeping its shape (type to filter, ↑/↓ or hover to choose, `⏎` or a click joins, `Tab` picks the side, `Ctrl+T` flips whole tab / only this pane, `Esc` clears the filter, then closes) · `ctrl+shift+comma` or `ctrl+shift+period` move the tab itself.
 
 ### Click a `file:line`, take a screenshot (kitty ≥ 0.49.2)
 

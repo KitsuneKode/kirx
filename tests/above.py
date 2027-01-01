@@ -121,7 +121,7 @@ opening_top = None
 # While measuring, each PTY writes the SAME text. Compare all pixels including
 # alpha, pane headers, pictures and the sidebar. Enable a live counter below.
 for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+alt+g"),
-                  ("settings", "F6"), ("keys", "ctrl+alt+slash"), ("projects", "F7")):
+                  ("settings", "F6"), ("keys", "ctrl+alt+slash"), ("projects", "ctrl+alt+shift+p")):
     x("mousemove", *((100, round(92*scale)) if not key else (W-20, H-20)))
     time.sleep(.25)
     frames.write_bytes(b"")

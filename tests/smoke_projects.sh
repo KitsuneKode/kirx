@@ -49,12 +49,14 @@ private=(env -i PATH="$PATH" HOME="$HOME_TEST" SHELL=/bin/sh LANG=C.UTF-8 TERM=x
     DISPLAY="$DISPLAY" LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa)
 for module in "$ROOT"/python/kittymux_*.py; do ln -s "$module" "$CFG/"; done
 sed "s|@KITTYMUX_HOME@|$ROOT|g" "$ROOT/kittymux-keys.conf.tpl" >"$CFG/keys.conf"
+sed "s|@KITTYMUX_HOME@|$ROOT|g; s|@KITTYMUX_LEADER@|ctrl+space|g" "$ROOT/kittymux-leader.conf.tpl" >"$CFG/leader.conf"
 cat >"$CFG/kitty.conf" <<'CONF'
 allow_remote_control socket-only
 listen_on unix:${XDG_RUNTIME_DIR}/mykitty
 enabled_layouts splits
 confirm_os_window_close 0
 include keys.conf
+include leader.conf
 CONF
 "${private[@]}" kitty -o linux_display_server=x11 --class kmx-projects --directory "$HOME_TEST" sh >"$T/kitty.log" 2>&1 & KPID=$!
 SOCK=unix:$RUN/mykitty-$KPID
@@ -120,6 +122,14 @@ BENCH
     [ "$(others)" = "$before" ] || fail "another kitty changed"
     exit
 fi
+key ctrl+alt+shift+p
+wait_for has "Open a folder"
+key ctrl+alt+shift+p
+wait_for counts 1
+key ctrl+space shift+p
+wait_for has "Open a folder"
+key ctrl+space shift+p
+wait_for counts 1
 key ctrl+alt+shift+space
 wait_for has "Search tabs"
 type_text projects
@@ -205,4 +215,4 @@ wait_for has "Enter resume"
 key Return
 wait_for has "Synthetic resume --resume calm-otter"
 [ "$(others)" = "$before" ] || fail "another kitty changed"
-echo "PASS: Projects from the palette and CLI, browse, save, focus existing restore a split and resume a stand-in agent"
+echo "PASS: Projects toggle by chord and leader, palette and CLI, browse, save, focus existing restore a split and resume a stand-in agent"

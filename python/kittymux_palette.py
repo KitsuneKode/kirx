@@ -113,7 +113,7 @@ def _match_action_id(action: str) -> str:
         if "minimize" in tokens:
             return "minfloats"
     if "modal-kit.py" in action:
-        for page in ("activity", "usage", "keys", "settings", "themes", "goto", "forwards"):
+        for page in ("projects", "activity", "usage", "keys", "settings", "themes", "goto", "forwards"):
             if page in tokens:
                 return page
     if "find-kit.py" in action:
