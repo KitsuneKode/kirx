@@ -31,6 +31,15 @@ class Moves(unittest.TestCase):
             _, actions = cards.targets((0, 0, 270, 320), scale, True, 800, cards.FLOAT_ACTIONS)
             self.assertEqual(tuple(dict(actions)), ("back", "minimise", "zoom", "close"))
 
+    def test_sidebar_drop_never_uses_attention_ink(self):
+        from unittest.mock import Mock
+        from kittymux_panedrag import paint
+        pt = Mock(s=1)
+        pal = NS(text=1, muted=2, accent=3)
+        for dest in (("before", 0), ("before", 6), ("tab", 6)):
+            paint(pt, [NS(kind="tab", y0=50, y1=90, tab_id=6)], pal, 240, 400, dest)
+            self.assertEqual(pt.fill_rrect.call_args.args[5], pal.text)
+
     def test_preview_matches_visible_rows(self):
         from kittymux_panedrag import sidebar_target
         bands = [NS(kind="tab", y0=50, y1=90, tab_id=6), NS(kind="tab", y0=90, y1=130, tab_id=2)]

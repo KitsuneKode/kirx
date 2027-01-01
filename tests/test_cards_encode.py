@@ -27,6 +27,13 @@ class CardFields(unittest.TestCase):
         declared = dict(re.findall(r"static const int (\w+) = (\d+);", source))
         for field in CardField:
             self.assertEqual(declared[field.name], str(field.value))
+        self.assertEqual(CardField.PANE_RECTS + 4 * 8, CardField.TITLE_WIDTH)
+        self.assertEqual(CardField.PATH_STARTS + 8, CardField.CONTROL_MASK)
+        self.assertEqual(CardField.ZONE_WEIGHTS + 20, CardField.PULSE_CLOCK)
+        self.assertEqual(CardField.OLD_BANDS + 9, CardField.TARGET_TOP)
+        self.assertLess(max(CardField), 4 * (32 - 4))
+        tag = tuple(CARD_FORMAT >> shift & 15 for shift in (8, 4, 0))
+        self.assertIn(f"float3{tag}", source)
         self.assertIn(str(CARD_FORMAT), (shaders/"kittymux-panefocus.slang").read_text())
 
 

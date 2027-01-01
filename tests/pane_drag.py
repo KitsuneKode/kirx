@@ -82,6 +82,10 @@ preview = snap("half")
 # Checking the rim alone misses shaders that skip the interior of a pane.
 for xx in (r-20, (l+3*r)//4):
     assert preview.getpixel((xx, y)) != bare.getpixel((xx, y)), "missing split preview inside terminal cells"
+# The brightest part of the rim must be neutral on both fixture themes.
+rim = [preview.getpixel((r-dx, y)) for dx in range(2, 14)]
+strongest = max(rim, key=lambda rgb: sum(abs(a-b) for a,b in zip(rgb, bare.getpixel((r-20, y)))))
+assert max(strongest) - min(strongest) < 32, f"attention colour in the drop rim: {strongest}"
 assert preview.getpixel((l+20, y)) == bare.getpixel((l+20, y))
 # Keep the button held. A focused destination takes a different shader
 # path. Pin that case without changing focus (which would cancel the drag).
