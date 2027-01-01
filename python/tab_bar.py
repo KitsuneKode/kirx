@@ -942,8 +942,7 @@ def _px_row(tab, pal, rail=False, *, pane=None, selected=False) -> "kittymux_gro
     elif state == "working" and ask:
         meta, tone = ask, "waiting"
     elif state == "working":
-        doing = kittymux_place.clean(entry.get("activity") or "")      # what it is doing (plan 016 §2), else the state word
-        meta, tone = doing, "working"
+        meta, tone = kittymux_place.clean(entry.get("activity") or ""), "working"
     elif state == "done" and not pane:
         summary = _changes_summary(str(entry.get("wid", "")))
         meta, tone = (summary, "diff") if summary and summary != "no changes" else ("", "")
@@ -954,7 +953,8 @@ def _px_row(tab, pal, rail=False, *, pane=None, selected=False) -> "kittymux_gro
         tab_id=tab.tab_id, title=title, project=project, branch=facts.branch if facts else "",
         state=state, active=bool(tab.is_active and (not pane or selected)), mark=mark, tint=tint, meta=meta, meta_tone=tone,
         age=age, path=path,
-        pane=pane.id if pane else 0, progress=None if pane else _tab_progress(tab), stack=stack, unnamed=kittymux_bartext.unnamed_viewer(raw, foreground),
+        pane=pane.id if pane else 0, wait_kind=entry.get("wait_kind", "") if pane and not ask else "",
+        progress=None if pane else _tab_progress(tab), stack=stack, unnamed=kittymux_bartext.unnamed_viewer(raw, foreground),
         muted=str(pane.id if pane else entry.get("wid", "")) in _px_mutes())
 
 

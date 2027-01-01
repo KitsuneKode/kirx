@@ -355,6 +355,16 @@ def activity(text: str, line: str = "") -> str:
     return ""
 
 
+def wait_kind(rec, text):
+    """Describe an established wait. No inbox default and no inference from silence."""
+    if rec and rec.get("state") == "blocked" and rec.get("kind"):
+        kind = rec["kind"]
+    else:
+        import kittymux_inbox
+        kind = kittymux_inbox.classify_text("", text)[0]
+    return kind if kind in ("permission", "question") else ""
+
+
 def scanned_activity(marker, text, rec, previous):
     """Prefer the visible busy line. A report may supply its own message, never the classifier's stale line."""
     if marker == "working" and text:

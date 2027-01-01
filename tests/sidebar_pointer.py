@@ -44,6 +44,19 @@ run("xdotool", "key", "Escape")
 until(lambda d: not d["page"], "Escape left the request open")
 click("tab", 1)
 until(lambda d: d["active"] == 1, "wrong sibling pane")
+read = next(h for h in state()["hits"] if h["project"] == "read-done")
+region = f'{read["x1"]-read["x0"]}x{read["y1"]-read["y0"]}+{read["x0"]}+{read["y0"]}'
+
+
+def ink():
+    return subprocess.check_output(["import", "-window", "root", "-crop", region, "rgb:-"])
+
+
+time.sleep(.25)
+quiet = ink()
+run("xdotool", "mousemove", (read["x0"] + read["x1"]) // 2, (read["y0"] + read["y1"]) // 2)
+until(lambda _: ink() != quiet, "read action did not brighten on hover")
+run("import", "-window", "root", Path(folder) / f"{theme}-read-hover.png")
 click("act", "read-done")
 until(lambda d: "Done" not in d["groups"] and d["active"] == 1, "Done persisted or stole focus")
 print("ok  fold, unfold, split request, Escape, sibling focus and read Done")

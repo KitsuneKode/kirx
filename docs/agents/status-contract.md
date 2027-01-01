@@ -15,6 +15,8 @@ States, most important first — a state needs positive evidence, and silence is
 | `done` | it was busy and is not, or a Stop hook — *unseen*; focusing the pane clears it | dim `✓` |
 | `idle` | an agent runs and nothing above applies | nothing |
 
+A waiting verdict’s `wait_kind` follows an explicit OSC kind or the inbox classifier without its fallback. An unknown kind leaves the question unlabelled.
+
 **Mark all as read** in the drawn sidebar acknowledges the Done section in this window. `kittymux_read.mark_read` records the Stop time the scanner saw and clears the pending completion and its inbox attention. A later Stop stays new. No focus change or synthetic keypress is involved.
 
 **Who decides "done"** (false completions were the worst bug class — keep these invariants):

@@ -21,7 +21,7 @@ static const float TILE_HALF = 10.0; // logical px, half of kittymux_barpx.TILE 
 static const float TILE_R = 5.5;     // logical px, kittymux_paint.TILE_R
 static const float STACK_STEP = 7.0; // logical px, kittymux_paint.STACK_STEP (20 - 13)
 static const float STACK_RING = 1.5; // logical px, kittymux_paint.STACK_RING (gap ring in the row's background)
-static const float REACH = 96.0;     // logical px searched up and down the row map (taller than any row)
+static const float REACH = 112.0;     // logical px searched up and down the row map (taller than any row)
 static const float RAIL_MAX = 130.0; // logical px, kittymux_barpx.RAIL_MAX: narrower is the rail
 static const float RUN = 8.0;        // kittymux_barpx.SCALE_RUN: column 0 ends in a run of RUN × scale device px
 static const float CARD_M = 5.0;     // logical px: the terminal is a card inset this far from the window's top, right, bottom
@@ -137,6 +137,14 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float3 key = t.backbuffer.Sample(float2(mx, m.y)).rgb;
     float3 bar = t.backbuffer.Sample(float2(mx, 1.0 - 2.0 * px.y)).rgb;             // the header's top edge: plain bar
     if (far(key, bar) < EPS * 0.5) return color;                                    // a header, a label or a gap
+    // The Done heading uses only the blue channel of the map. Give its read action stronger ink, never a tab cross.
+    if (abs(to_srgb(key.b) - to_srgb(bar.b)) > 0.05) {
+        float start = width - PAD - (width >= 200.0 ? 98.0 : 56.0);
+        if (mouse.x < start || mouse.x >= width - PAD || t.pos.x * logical.x < start) return color;
+        if (far(t.backbuffer.Sample(float2(mx, t.pos.y)).rgb, key) > EPS) return color;
+        float3 base = enc(straight(t.backbuffer.Sample(float2(1.5 * px.x, t.pos.y))).rgb);
+        return float4(dec(saturate(base + (enc(color.rgb) - base) * 1.4)), color.a);
+    }
     float up = 0.0, down = 0.0;
     for (int k = 1; k <= int(reach); k++) {
         if (up == 0.0 && far(t.backbuffer.Sample(float2(mx, m.y + k * px.y)).rgb, key) > EPS) up = k;

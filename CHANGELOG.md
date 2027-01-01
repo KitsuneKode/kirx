@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- **Activity order in the sidebar.** Agents sharing a tab get separate rows with their project, time in this state and latest step or question. Failures have their own heading. Click to fold a section, open a request or mark Done as read.
+- **Activity order in the sidebar.** Agents sharing a tab get separate rows with their project, time in this state and latest step or question. Failures have their own heading. A green dot marks an unseen completion in both sidebar widths. Click to fold a section, open a request or mark Done as read.
 
 - **Menus keep up with the pointer.** Sweeping across Settings or any other card draws only the newest row, so Escape closes it at once instead of waiting behind old pictures. Escape also works while a card is still opening; before, that key was lost. An upgrade now replaces the pane-card encoder in kitty windows that are already open; before, a pane could turn blank with a cut header. An encoder that is too old turns pane cards off. The whole top of the narrow sidebar now opens it again, so a second click in the same place always lands.
 

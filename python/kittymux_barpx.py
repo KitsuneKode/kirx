@@ -47,6 +47,9 @@ LABEL_H = 32        # a group's label, with the space above it
 MORE_H = 24
 T_TITLE, T_META = 13, 11.5
 FADE = 24           # a title too long for its row fades out over this much
+WAIT_LABELS = {"permission": "Waiting for permission", "question": "Asks a question"}
+READ_WIDTH = 98
+READ_SHORT_WIDTH = 56
 MESSAGE_PAD = 7
 MESSAGE_GAP = 4
 MESSAGE_LINES = 2   # by activity, what an agent asks may take this many
@@ -195,7 +198,7 @@ def state_mark(pt: dp.Painter, cx, cy, row: G.Row, p: th.Palette) -> bool:
         for i in (-1, 0, 1):
             pt.dot(cx + i * 4, cy, 1.25, p.muted)
     elif row.state in ("done", "unread"):
-        pt.dot(cx, cy, 2.5, p.text if row.state == "done" else p.muted)
+        pt.dot(cx, cy, 3, p.ok if row.state == "done" else p.muted)
     elif row.state == "error":
         cross(pt, cx, cy, p.alert)
     else:
@@ -304,12 +307,19 @@ def _lines(pt, row: G.Row, activity: bool, room: float) -> list[str]:
     """What a row says under its title. Only activity order grows extra lines."""
     if not activity or row.muted or not row.meta:
         return []
-    return wrap(pt, row.meta, room - 2 * MESSAGE_PAD, MESSAGE_LINES) if row.state in SPOKEN else [row.meta]
+    if row.state not in SPOKEN:
+        return [row.meta]
+    room -= 2 * MESSAGE_PAD
+    lines = wrap(pt, row.meta, room, MESSAGE_LINES)
+    label = WAIT_LABELS.get(row.wait_kind) if row.state == "waiting" else None
+    if label and pt.text_w(label, T_META, family=UI, weight=MEDIUM) <= room:
+        lines.insert(0, label)
+    return lines
 
 
 def _agent_row(row: G.Row, activity: bool) -> bool:
     """By activity a reporting agent's row has a second line for its project and age."""
-    return activity and bool(row.pane or row.state not in G.SETTLED)
+    return activity and not row.muted and row.state in (*SPOKEN, "working", "done")
 
 
 def _height(n: int) -> int:
@@ -354,10 +364,11 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
             w = min(w, pt.text_w(words[0], T_META, family=UI) + 2 * MESSAGE_PAD)
         tone = p.alert if row.state == "error" else p.accent if not capsule else p.text
         pt.fill_rrect(text_x, cy + LINE / 2, w, LINE * len(words), LINE / 2 if capsule else MESSAGE_PAD, tone, 0.09)
-        for text in words:
+        for i, text in enumerate(words):
             cy += LINE
-            _faded(pt, text_x + MESSAGE_PAD, cy, text, T_META, p.muted if capsule else p.text,
-                   w - 2 * MESSAGE_PAD, family=UI)
+            label = i == 0 and text == WAIT_LABELS.get(row.wait_kind)
+            _faded(pt, text_x + MESSAGE_PAD, cy, text, T_META, p.accent if label else p.muted if capsule else p.text,
+                   w - 2 * MESSAGE_PAD, family=UI, weight=MEDIUM if label else REGULAR)
     return drawn_n
 
 
@@ -473,9 +484,14 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
         if activity and not g.heading and g.project == "Done" and any(r.pane for r in g.rows):
             label = "Mark all as read" if width >= 200 else "Read all"
             w = pt.text_w(label, T_META, family=UI)
-            pt.text(right - w, cy, label, T_META, pal.accent, family=UI)
-            _action(hits, "read-done", right - w - STEP, y, w + STEP, LABEL_H, s)
-            room -= w + STEP
+            pt.text(right - w, cy, label, T_META, pal.muted, family=UI)
+            hit_w = READ_WIDTH if width >= 200 else READ_SHORT_WIDTH
+            _action(hits, "read-done", right - hit_w, y, hit_w, LABEL_H, s)
+            room -= hit_w
+            # Blue alone in the map names a heading action. The shader brightens only its lettering.
+            cr.set_source_rgb(*_rgb((pal.bar & 0xffff00) | _nudge_ch(pal.bar & 255, MAP_STEP * 4)))
+            cr.rectangle(0, round(y * s), 1, round((y + LABEL_H) * s) - round(y * s))
+            cr.fill()
         _faded(pt, PAD, cy, g.heading or g.project, T_META, pal.faint if g.offline else pal.muted, room, weight=SEMIBOLD, family=UI)
         hits.append(Hit("group", int(round(y * s)), int(round((y + LABEL_H) * s)), project=g.project))
         y += LABEL_H

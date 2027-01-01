@@ -34,6 +34,7 @@ class Row:
     muted: bool = False
     stack: tuple = ()              # the marks of the other agents in this tab's splits, most important first
     rex_session: tuple[str, str] | None = None
+    wait_kind: str = ""            # permission or question, only with evidence
     pane: int = 0                  # the individual agent in activity order, else the whole tab
     unnamed: bool = False          # a Rex viewer whose title is only a placeholder: the Rex window's own name is better
 

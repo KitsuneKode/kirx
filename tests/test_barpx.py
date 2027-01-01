@@ -434,3 +434,21 @@ class ActivityRows(unittest.TestCase):
         self.assertEqual(first.hits, second.hits)
         self.assertNotEqual(first.png, second.png)
         self.assertEqual(second.png, B.render(G.by_activity(rows), pal(), width=200, height=560, activity=True).png)
+
+
+@unittest.skipIf(B is None, "needs the pixel renderer")
+class ActivityDetail(unittest.TestCase):
+    def test_wait_kind_needs_room_and_does_not_cost_a_question_line(self):
+        from unittest.mock import Mock
+        pt = Mock()
+        pt.text_w.side_effect = lambda text, *args, **kw: len(text) * 6
+        row = G.Row(1, "test", "app", state="waiting", meta="May I run the tests once more in the other directory?", wait_kind="permission")
+        self.assertEqual(len(B._lines(pt, row, True, 110)), 2)
+        wide = B._lines(pt, row, True, 185)
+        self.assertEqual(len(wide), 3)
+        self.assertEqual(wide[0], "Waiting for permission")
+
+    def test_idle_and_plain_rows_in_other_tabs_take_one_line(self):
+        rows = [G.Row(1, "app", "web", state="idle", pane=1, age="now"), G.Row(2, "other", "web", state="unread")]
+        pic = B.render(G.by_activity(rows), pal(), width=240, height=360, activity=True)
+        self.assertEqual([h.y1 - h.y0 for h in pic.hits if h.kind == "tab"], [32, 32])

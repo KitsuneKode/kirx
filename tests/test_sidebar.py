@@ -61,3 +61,13 @@ class ReorderTests(ScanBase):
             timer.assert_called_once()
             clock.return_value = 2.1
             self.assertFalse(px._defer(view, old, new))
+
+
+class WaitLabels(ScanBase):
+    def test_only_a_known_wait_gets_a_label(self):
+        import kittymux_state as st
+        self.assertEqual(st.wait_kind({"state": "blocked", "kind": "permission"}, "Ready?"), "permission")
+        self.assertEqual(st.wait_kind({"state": "blocked", "kind": "question"}, "Select a region"), "question")
+        self.assertEqual(st.wait_kind({"state": "blocked", "kind": "auth"}, "Login?"), "")
+        self.assertEqual(st.wait_kind(None, ""), "")
+        self.assertEqual(st.wait_kind(None, "Which region?"), "question")
