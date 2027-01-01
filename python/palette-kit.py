@@ -52,6 +52,7 @@ import kittymux_inbox  # noqa: E402
 import kittymux_keymap  # noqa: E402
 import kittymux_pages as PG  # noqa: E402
 import kittymux_palette as P  # noqa: E402
+import kittymux_redraw  # noqa: E402
 import kittymux_rex as R  # noqa: E402
 import kittymux_switches as SW  # noqa: E402
 import kittymux_theme as T  # noqa: E402
@@ -318,7 +319,7 @@ def _pixels(size) -> bool:
     return True
 
 
-class Palette(Handler):
+class Palette(kittymux_redraw.Redraws, Handler):
     mouse_tracking = MouseTracking.full                 # hover moves the pick, a left click does it
 
     def __init__(self, page: str, arg=None):
@@ -840,7 +841,7 @@ class Palette(Handler):
         self.moved = True
         self.cur.move(delta)
         self._unask()
-        self.draw_screen()
+        self.redraw()
 
     def _unask(self) -> None:
         if self.asking:                                        # a question left open does not wait for you on another row
@@ -891,17 +892,16 @@ class Palette(Handler):
         point = mouse_event.pixel_x, mouse_event.pixel_y
         if point == self.last_pointer:
             return
-        self.last_pointer = point
-        old = self.hot
+        self.last_pointer, old = point, self.hot
         if self.viewport:
             self.hot = self._target(mouse_event)
         i = self._at(mouse_event)[1]
         if i >= 0 and i != self.cur.index and (self.shown[i]["action"] or self.page != "request"):
             self.moved, self.cur.index = True, i
             self._unask()
-            self.draw_screen()
+            self.redraw()
         elif old != self.hot and (self.pressed is not None or "clear" in (old, self.hot)):
-            self.draw_screen()
+            self.redraw()
 
     def on_click(self, mouse_event) -> None:
         if not mouse_event.buttons & MouseButton.LEFT:         # a right or middle click does nothing

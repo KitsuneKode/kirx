@@ -12,7 +12,7 @@ slang() {
 case "$1" in
   deps)
     sudo apt-get update -qq
-    sudo apt-get install -y -qq xvfb xdotool imagemagick libxfixes3 bc jq fzf less htop neovim fontconfig dbus \
+    sudo apt-get install -y -qq xvfb xdotool x11-utils imagemagick libxfixes3 bc jq fzf less htop neovim fontconfig dbus \
       python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-pango-1.0 gir1.2-rsvg-2.0 \
       build-essential pkg-config python3-dev libpng-dev liblcms2-dev libharfbuzz-dev libfontconfig-dev libssl-dev libxxhash-dev libcairo2-dev \
       libdbus-1-dev libxcursor-dev libxrandr-dev libxi-dev libxinerama-dev libgl1-mesa-dev libxkbcommon-x11-dev libx11-xcb-dev \

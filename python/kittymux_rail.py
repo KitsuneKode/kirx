@@ -41,7 +41,10 @@ def controls(pt, width, height, pal, hits, activity, needs, alpha):
             bar._stroke(pt, pal.muted, 1.4, ((cx - PLUS, cy), (cx + PLUS, cy)), ((cx, cy - PLUS), (cx, cy + PLUS)))
         if name == "activity" and needs:
             pt.dot(cx + bar.STEP, cy - bar.STEP, 3, pal.accent)
-        bar._action(hits, name, cx - half, cy - half, BUTTON, BUTTON, pt.s)
+        if name == "collapse":      # all of the header: the icon is elsewhere on the wide bar, and a second click there must still land
+            bar._action(hits, name, 0, 0, width, bar.HEADER_H, pt.s)
+        else:
+            bar._action(hits, name, cx - half, cy - half, BUTTON, BUTTON, pt.s)
     return footer
 
 

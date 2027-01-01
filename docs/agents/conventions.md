@@ -81,3 +81,4 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 - **A pango kitten must not leave the normal way.** Its threads make the process abort at exit; `palette-kit._leave` flushes and calls `os._exit(0)`.
 
 - **Find keeps existing markers intact.** In kitty 0.51.1, `Window.current_marker_spec` drops the flags of an insensitive marker. `scroll_to_mark` steps by marked line and `Screen.set_marker` walks all history. Find counts matches in a row index and installs peer markers only after a typing pause. A transient overlay's `apply_options` handles the first reload even when the custom bar module is still cached.
+- **A running kitty keeps the first copy of a shared library.** The loader matches by path, so `importlib.reload` plus `CDLL(same path)` returns the OLD code after an upgrade. `kittymux_cards.encoder` loads through an open descriptor and checks what the library produces.
