@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Five new shortcuts.** Open the palette with `ctrl+shift+p`, Find with `ctrl+shift+f` and Settings with `ctrl+,`. Press again to close. Start a session here with `ctrl+shift+n` or split the focused pane along its longer side with `ctrl+shift+d`. Existing kirX keys still work. Install and upgrade skip any of these five keys already mapped in your kitty config.
+
 - **Faster CLI startup.** `kirx` and `kittymux` load commands on demand. Repeated calls can reuse Python’s bytecode cache even when the installation directory is read-only.
 
 - **Since you last looked.** The command palette starts with what your agents did while you looked elsewhere for five minutes or more: agents that need you (with their question), failed or out of quota, then finished runs (with their file and line summary when known). At most five rows appear, followed by **N more in Activity**. One agent appears once and is not repeated under **Needs you**; muted agents, closed panes and prompts the agent already moved past are left out. Once it has been on screen it does not repeat, while every event stays in **Activity**. Enter jumps to the pane and marks the event read; Tab opens its request. Built from existing inbox, agent and diff records in both the drawn and text cards.

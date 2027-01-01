@@ -15,6 +15,7 @@ Press `ctrl+alt+/` at any time to open the keymap overlay. It reads your generat
 
 | Keys                                    | Action                                                                              |
 | --------------------------------------- | ----------------------------------------------------------------------------------- |
+| `ctrl+shift+n` | Start the card’s **New session** in this pane’s folder. kirX picks a fresh name and opens a shell. |
 | `ctrl+shift+space`                      | Open Kitty Home for local kitty sessions.                                                |
 | `ctrl+alt+,` and `ctrl+alt+.`           | Previous and next session.                                                          |
 | `ctrl+alt+shift+a`                      | Last session.                                                                       |
@@ -36,6 +37,7 @@ Press `ctrl+alt+/` at any time to open the keymap overlay. It reads your generat
 | `ctrl+alt+e`                            | Number every pane, then press its digit to focus it. kitty's own `ctrl+shift+f7` does the same, for a window manager that takes `ctrl+alt+e`. |
 | `ctrl+alt+1` to `9`, and `ctrl+alt+0`   | Focus pane N directly, using those numbers; `ctrl+alt+0` is the last pane.          |
 | `ctrl+alt+shift+y`                      | Number every pane, then press a digit to swap with it.                              |
+| `ctrl+shift+d` | Split along the focused pane’s longer side, right if wide or below if tall. Keep the folder and any Rex session. |
 | `ctrl+alt+enter` and `ctrl+shift+enter` | Split below or to the right. Local panes stay local. Rex panes share the session and folder, including leader splits.                                                |
 | `ctrl+alt+space`                        | Cycle layout: splits, then stack.                                                   |
 | `ctrl+alt+z` and `alt+shift+=`          | Zoom the focused pane so it fills the tab (both axes; an axis already maximized stays that way, press again to restore), and equalize. On the stack layout the pane already fills the tab, so zoom does nothing. |
@@ -44,7 +46,8 @@ Press `ctrl+alt+/` at any time to open the keymap overlay. It reads your generat
 | `ctrl+shift+w` and `ctrl+shift+q` | Close the pane or tab. Rex jobs keep running. A verified idle Rex shell closes with undo. If a local agent is working or needs you, its row in the tab bar asks first ("Close? Press again") and the same key within 4 s closes. `kirx settings off closeguard` stops asking. |
 | `ctrl+alt+d`                            | Turn the pane into its own tab.                                                     |
 | `ctrl+alt+shift+d`                      | Send the pane to a tab you choose.                                                  |
-| `ctrl+alt+shift+space`                  | Command palette: find a tab, an agent that needs you, a conversation to reopen, a new agent or an action. See [the command palette](/docs/users/launch-and-find-agents#the-command-palette). |
+| `ctrl+,` | Open Settings on the card. Press again to close. |
+| `ctrl+shift+p` or `ctrl+alt+shift+space`                  | Command palette: find a tab, an agent that needs you, a conversation to reopen, a new agent or an action. See [the command palette](/docs/users/launch-and-find-agents#the-command-palette). |
 | `ctrl+alt+shift+j`                      | Join this whole tab into another as splits. See [Tabs and panes](/docs/users/tabs-and-panes#join-a-tab-into-another). |
 | `ctrl+alt+shift+c`                      | Show or hide pane headers.                                                          |
 
@@ -80,12 +83,22 @@ Press `ctrl+alt+/` at any time to open the keymap overlay. It reads your generat
 | --------------------------------------- | ----------------------------------------------------------------------------------- |
 | `ctrl+alt+PgUp` and `ctrl+alt+PgDn`     | Scroll a page back and forward.                                                     |
 | `ctrl+alt+Home` and `ctrl+alt+End`      | Go to the oldest output, and back to the live screen.                               |
-| `ctrl+shift+/` | [Find in terminals](/docs/users/cli-reference#kirx-find). Tab or a click changes scope. Esc or a click outside closes. |
+| `ctrl+shift+f` or `ctrl+shift+/` | [Find in terminals](/docs/users/cli-reference#kirx-find). Tab or a click changes scope. Esc or a click outside closes. |
 | `ctrl+alt+[` and `ctrl+alt+]`           | Jump between shell prompts in the scrollback.                                       |
 | `ctrl+alt+shift+/`                      | Show the last command's output in a pager.                                          |
 | `ctrl+alt+/`                            | Every key, searchable.                                                              |
 
-kitty's own keys stay on. A few worth knowing: `ctrl+shift+h` opens the scrollback in a pager where `/` searches, `ctrl+shift+g` shows the last command's output, `ctrl+shift+e` opens a URL by letter, `ctrl+shift+p` then `n` picks a `file:line`, and `ctrl+shift+f3` opens kitty's command palette, which searches every action.
+## Kitty defaults
+
+If you already mapped any of these five shortcuts, kirX leaves that key to you on install or upgrade. For example, if your editor uses `ctrl+shift+f`, press `ctrl+shift+/` for Find. See [Your own shortcuts](/docs/users/your-own-shortcuts).
+
+With kitty’s default modifiers on Linux, three keys change jobs.
+
+- `ctrl+shift+p` takes over the hints and file chooser prefix. In kitty’s command palette (`ctrl+shift+f3`), search for `kitten hints` or `kitten choose-files`. For example, `kitten hints --type linenum` opens a file at a line. To keep the prefix, map your preferred sequences in kitty before installing.
+- `ctrl+shift+f` replaces `move_window_forward`. Search for that action in kitty’s command palette (`ctrl+shift+f3`).
+- `ctrl+shift+n` replaces `new_os_window`, also available in kitty’s command palette. Use `ctrl+alt+n` for a new window in the current folder.
+
+Kitty leaves `ctrl+,` and `ctrl+shift+d` unbound by default. `ctrl+shift+h` opens scrollback in a pager, `ctrl+shift+g` shows the last command’s output and `ctrl+shift+e` opens a URL by letter.
 
 When tmux has focus, only the keys tmux really binds pass through: `shift+←`, `shift+→`, `ctrl+alt+←`, `ctrl+alt+→` and `ctrl+alt+z`. Everything else stays kitty's.
 

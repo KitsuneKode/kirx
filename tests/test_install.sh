@@ -20,8 +20,9 @@ CONF=$XDG_CONFIG_HOME/kitty
 fail() { echo "FAIL: $*"; exit 1; }
 ok()   { echo "  ok   $*"; }
 
-mkdir -p "$CONF" && printf 'font_size 12\n' > "$CONF/kitty.conf"       # a user who already has a config
+mkdir -p "$CONF" && printf 'font_size 12\ninclude preferences.conf\n' > "$CONF/kitty.conf"       # a user who already has a config
 
+printf 'map kitty_mod+f show_scrollback\n' > "$CONF/preferences.conf"
 "$HOME_DIR/install.sh" --leader >"$T/install.out" 2>&1 || { cat "$T/install.out"; fail "install.sh failed"; }
 [ -L "$CONF/tab_bar.py" ] && [ -L "$CONF/kittymux_state.py" ] && [ -L "$CONF/kittymux_scan.py" ] || fail "helper modules were not linked"
 [ -f "$CONF/kittymux-keys.conf" ] && [ -f "$XDG_DATA_HOME/fonts/kittymux-icons.ttf" ] || fail "keys conf / icon font missing"
@@ -53,6 +54,9 @@ ok "second install is a no-op for kitty.conf"
 # too many to keep; leader + one letter does those jobs). Without it, every chord stays.
 RETIRED="ctrl+alt+shift+b ctrl+alt+shift+bracketleft ctrl+alt+shift+bracketright ctrl+alt+shift+u ctrl+alt+d ctrl+alt+backslash ctrl+alt+space ctrl+alt+r ctrl+alt+h ctrl+alt+j ctrl+alt+k ctrl+alt+l ctrl+alt+o ctrl+alt+v"
 live() { grep -E "^map[[:space:]]+$(printf '%s' "$1" | sed 's/[+]/[+]/g')[[:space:]]" "$CONF/kittymux-keys.conf"; }
+grep -Eq '^map .*ctrl[+]shift[+]f ' "$CONF/kittymux-keys.conf" && fail "overwrote a personal shortcut"
+live ctrl+shift+slash >/dev/null && live ctrl+shift+p >/dev/null || fail "dropped unrelated shortcuts"
+ok "a user map keeps both the Find alias and its close binding out of the generated file"
 for k in $RETIRED; do live "$k" >/dev/null && fail "with leader mode, $k is still bound"; done
 grep -q "^# off with leader mode (leader then " "$CONF/kittymux-keys.conf" || fail "a retired chord does not say which leader key replaces it"
 live ctrl+tab >/dev/null && live ctrl+alt+z >/dev/null || fail "a daily chord was dropped with the leader's duplicates"

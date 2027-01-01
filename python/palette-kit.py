@@ -1011,12 +1011,9 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         w = boss.window_id_map.get(origin) or boss.active_window
         if w is None:
             return
-        if valid["id"] == "splitright":
-            if w.user_vars.get("kittymux_rex_session") and w.user_vars.get("kittymux_rex_block"):      # as the key does there
-                boss.run_background_process([str(_ROOT / "bin" / "kittymux"), "rex", "split", "--from-pane", str(w.id), "--dir", "horizontal"],
-                                            env={"KITTY_WINDOW_ID": str(w.id)})
-            else:
-                boss.combine("launch --location=vsplit --cwd=current", window_for_dispatch=w)
+        if valid["id"] in ("splitright", "split"):
+            import kittymux_tabactions
+            kittymux_tabactions.split_pane(boss, w, auto=valid["id"] == "split")
         elif valid["id"] == "newagent":
             boss.combine(f"launch --type=overlay --title kittymux-agent-new --cwd=current {_ROOT / 'bin' / 'mux-agent-new'}", window_for_dispatch=w)
         return

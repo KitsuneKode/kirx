@@ -10,7 +10,7 @@ EXCEPTIONS = {
     "python/kittymux_barsize.py": 1057,
     "python/kittymux_rexclient.py": 1269,
     "python/kittymux_scan.py": 1832,
-    "python/palette-kit.py": 1030,
+    "python/palette-kit.py": 1027,
     "python/tab_bar.py": 1176,
     "tests/test_scan.py": 2294,
 }

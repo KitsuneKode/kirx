@@ -81,7 +81,11 @@ import os, tty
 tty.setraw(0)
 print("\033[?1000h\033[?1006h", end="", flush=True)
 mouse = 0
+received = set()
 while data := os.read(0, 1024):
+    received.update(data)
+    if {4, 6, 14, 16} <= received:
+        Path("received-" + mode).touch()
     mouse += data.count(b"\033[<")
     Path("mouse-" + mode).write_text(str(mouse))
     for _ in range(data.count(b"\x01")):
@@ -180,6 +184,22 @@ echo "  ok   display ready"
 mode=drawn
 [ "${KITTYMUX_NO_PIXELS:-0}" != 1 ] || mode=cells
 sleep 1
+K ctrl+d ctrl+f ctrl+n ctrl+p
+until_true test -e "$T/root/received-claude" || fail "plain Ctrl keys did not reach the program"
+K ctrl+shift+f; seen "0 empty"
+X type --delay 25 stats; seen "1 of 4"
+K Tab; seen "1 of 5"; K Tab; seen "1 of 9"
+K ctrl+shift+f; closed
+echo "  ok   Ctrl+Shift+F searches history, panes and tabs, then closes"
+# Find has a different reader. Changing cards must retire it before opening the next one.
+palette_open() { rc ls | grep -Eq '"kittymux_modal_kind": *"palette"'; }
+K ctrl+shift+f; seen "0 empty"; K ctrl+shift+p
+until_true palette_open || fail "Find to palette"
+[ "$(state view)" = closed ] || fail "Find still open behind palette"
+K ctrl+shift+f; seen "0 empty"
+rc get-text --match cmdline:palette-kit >/dev/null 2>&1 && fail "palette still open behind Find"
+K ctrl+shift+f; closed
+echo "  ok   Find and palette replace one another"
 scene wide
 X windowsize "$W" "$narrow" "$height"; sleep 0.6
 scene narrow

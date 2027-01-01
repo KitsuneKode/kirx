@@ -20,6 +20,9 @@ map --when-focus-on cmdline:tmux ctrl+alt+z
 # ============================================
 # TABS — contextual placement, session-scoped nav
 # ============================================
+# ctrl+shift+d — split along the longer side
+map ctrl+shift+d launch --location=split --cwd=current
+map --when-focus-on var:^kittymux_rex_block$ ctrl+shift+d kitten @KITTYMUX_HOME@/python/pane-kit.py split
 # ctrl+alt+enter — split below
 map ctrl+alt+enter       launch --location=hsplit --cwd=current
 map --when-focus-on var:^kittymux_rex_block$ ctrl+alt+enter launch --type=background @KITTYMUX_HOME@/bin/kittymux rex split --from-pane @active-kitty-window-id --dir vertical
@@ -191,6 +194,15 @@ map --mode spawn g launch --type=background @KITTYMUX_HOME@/bin/kittymux spawn g
 map --mode spawn shift+g launch --type=background @KITTYMUX_HOME@/bin/kittymux spawn grok --vsplit
 # per-window activity state feeding the picker's busy/waiting markers
 watcher @KITTYMUX_HOME@/python/pane-state.py
+# ctrl+shift+p — open the command palette
+map ctrl+shift+p kitten @KITTYMUX_HOME@/python/modal-kit.py palette
+map --when-focus-on 'cmdline:palette-kit.py and var:kittymux_modal_kind=palette' ctrl+shift+p close_window
+# ctrl+comma — open settings
+map ctrl+comma kitten @KITTYMUX_HOME@/python/modal-kit.py settings
+map --when-focus-on 'cmdline:palette-kit.py and var:kittymux_modal_kind=settings' ctrl+comma close_window
+# ctrl+shift+f — find in panes, scrollback and tabs
+map ctrl+shift+f kitten @KITTYMUX_HOME@/python/find-kit.py
+map --when-focus-on cmdline:find-input.py ctrl+shift+f close_window
 # ctrl+shift+slash — find text in this pane, tab or kitty
 map ctrl+shift+slash kitten @KITTYMUX_HOME@/python/find-kit.py
 map --when-focus-on cmdline:find-input.py ctrl+shift+slash close_window
@@ -267,6 +279,8 @@ map alt+shift+equal       layout_action equalize
 # ============================================
 # SESSIONS — Kitty Home is the one shortcut to remember
 # ============================================
+# ctrl+shift+n — new session in this folder
+map ctrl+shift+n launch --type=background --cwd=current @KITTYMUX_HOME@/bin/kittymux sessions start
 # ctrl+shift+space — sessions: open, start or switch
 map ctrl+shift+space     launch --type=overlay --title kittymux-sessionizer @KITTYMUX_HOME@/bin/mux-sessionizer
 map --when-focus-on title:kittymux-sessionizer ctrl+shift+space close_window

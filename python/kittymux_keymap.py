@@ -19,7 +19,7 @@ _MOD_NAME = dict(_MODS)
 _KEY_WORDS = {"slash": "/", "comma": ",", "period": ".", "semicolon": ";", "backslash": "\\", "bracketleft": "[", "bracketright": "]",
               "grave_accent": "`", "equal": "=", "minus": "-"}
 _MOUSE_BUTTON = {"left": "left-click", "right": "right-click", "middle": "middle-click"}
-_NOT_OURS = {"include-tab-edge.conf", "include-tab-bar.conf"}          # written by install.sh and the layout engine
+_MANAGED = {"kittymux.conf", "kittymux-keys.conf", "kittymux-leader.conf", "include-tab-edge.conf", "include-tab-bar.conf"}
 CONFIG_BYTES = 1024 * 1024                                             # a whole kitty config, includes and all: far above any real one
 CONFIG_FILES = 256
 _MAP_OPTION = re.compile(r"""--([a-z-]+)(?:=|\s+)("[^"]*"|'[^']*'|\S+)\s+""")
@@ -133,7 +133,7 @@ def _read_config(cfg_dir: str, conf: str | None = None, *, ours: bool = False) -
             return
         seen.add(real)
         base = os.path.basename(real)
-        if not ours and (base.startswith("kittymux") or base in _NOT_OURS):
+        if not ours and base in _MANAGED:
             return
         text = kittymux_files.read_text(real, left)
         if text is None:
@@ -220,6 +220,28 @@ def maps_in(path: str) -> list[tuple[str, str]]:
     return _global_maps((kittymux_files.read_text(path, CONFIG_BYTES) or "").splitlines())
 
 
+# These extra defaults yield to personal shortcuts even when installed after them.
+_OPTIONAL = {"ctrl+shift+p", "ctrl+shift+f", "ctrl+,", "ctrl+shift+n", "ctrl+shift+d"}
+
+
+def respect_user_shortcuts(template: str, cfg_dir: str) -> str:
+    """Omit both the default and its focus-specific maps for a user-owned key or sequence prefix."""
+    segments, whole = _read_config(cfg_dir)
+    lines = [line for _, group in segments for line in group]
+    mod = _kitty_mod(lines)
+
+    def first_key(line):
+        parts = line.split(None, 1)
+        if len(parts) == 2 and parts[0] == "map":
+            options, rest = _map_options(parts[1])
+            if rest and not options.get("mode"):
+                return chord_key(rest.split()[0].lower().replace("kitty_mod", mod)).partition(">")[0]
+        return ""
+
+    taken = _OPTIONAL.intersection(map(first_key, lines)) if whole else _OPTIONAL
+    return "".join(line for line in template.splitlines(keepends=True) if first_key(line) not in taken)
+
+
 def user_map_sources(cfg_dir: str, conf: str | None = None) -> dict[str, tuple[str, str]]:
     """chord_key → (the file of yours that defines it, its action); the last definition wins, as in kitty."""
     segs = _segments(cfg_dir, conf)
@@ -291,3 +313,8 @@ def drop_overridden(groups: list, keys: set) -> list:
     """Kitty's built-in rows you have re-mapped (ctrl+shift+h is YOUR scrollback-in-nvim) must not be listed twice with two meanings."""
     gone = {k.lower() for k in keys}
     return [(title, [(k, d) for k, d in rows if k.lower() not in gone]) for title, rows in groups]
+
+
+if __name__ == "__main__":
+    import sys
+    sys.stdout.write(respect_user_shortcuts(sys.stdin.read(), sys.argv[1]))

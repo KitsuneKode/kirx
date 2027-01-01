@@ -266,6 +266,21 @@ class HandleResultTests(unittest.TestCase):
         self.assertIn("mux-agent-new", cmd)
         self.assertIs(boss.combine.call_args.kwargs["window_for_dispatch"], win)
 
+    def test_auto_split_uses_kitty_geometry_and_keeps_rex_panes_persistent(self):
+        mod = _load_palette()
+        boss = MagicMock()
+        pane = MagicMock(id=55, user_vars={})
+        boss.window_id_map = {55: pane}
+        def split():
+            mod.handle_result(["--origin", "55"], '{"op":"kitty","id":"split"}', 99, boss)
+        split()
+        boss.combine.assert_called_once_with("launch --location=split --cwd=current", window_for_dispatch=pane)
+        pane.user_vars = {"kittymux_rex_session": "s", "kittymux_rex_block": "b"}
+        for width, height, direction in [(640, 360, "horizontal"), (360, 640, "vertical")]:
+            pane.geometry = MagicMock(left=10, top=20, right=10 + width, bottom=20 + height)
+            split()
+            self.assertEqual(boss.run_background_process.call_args.args[0][1:], ["rex", "split", "--from-pane", "55", "--dir", direction])
+
     def test_split_right_in_a_rex_pane_splits_the_session_as_its_key_does(self):
         mod = _load_palette()
         boss = MagicMock()
@@ -320,6 +335,22 @@ class Pane:
 
 
 class ModalKitLaunchTests(unittest.TestCase):
+    def test_opening_settings_waits_for_find_to_leave(self):
+        mod = _load_modal_kit()
+        mod._colors = lambda: "{}"
+        pane = Pane(1, 80, 40)
+        reader = Pane(2, 80, 40, overlay_parent=pane)
+        reader._kirx_find = True
+        reader.actions_on_removal = []
+        pane.tab = reader.tab = [pane, reader]
+        boss = MagicMock(listening_on="", active_tab=pane.tab, window_id_map={1: pane, 2: reader})
+        mod.handle_result(["modal-kit.py", "settings"], "", 2, boss)
+        boss.mark_window_for_close.assert_called_once_with(reader)
+        boss.run_kitten_with_metadata.assert_not_called()
+        boss.active_window = pane
+        reader.actions_on_removal[0](reader)
+        self.assertEqual(boss.run_kitten_with_metadata.call_args.kwargs, {"window": pane, "args": ("settings",)})
+
     def test_kitty_args_open_usage_on_the_largest_pane_with_origin(self):
         mod = _load_modal_kit()
         mod._colors = lambda: "{}"
