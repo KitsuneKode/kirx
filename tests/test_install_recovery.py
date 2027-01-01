@@ -91,6 +91,16 @@ class Recovery(unittest.TestCase):
         self.assertTrue(mine.is_file() and foreign.is_symlink())
         self.assertEqual(self.conf.read_text(), "font_size 11\n")
 
+    def test_uninstall_after_main_removes_only_generated_blank_lines(self):
+        self.legacy()
+        original = b"font_size 12\n\n\nmap shift+ctrl+p show_scrollback\n"
+        keys, base, layout = self.conf.read_bytes().splitlines()[1:]
+        edge = os.fsencode(f"include {self.cfg}/include-tab-edge.conf")
+        self.conf.write_bytes(original + b"".join(b"\n" + line + b"\n" for line in (keys, base, edge, layout)))
+        self.switch(1)
+        self.call(self.bin / "kirx", "uninstall", "--yes")
+        self.assertEqual(self.conf.read_bytes(), original)
+
     def test_deleted_release(self):
         self.switch(1)
         self.call(self.bin / "kirx", "uninstall", "--yes")

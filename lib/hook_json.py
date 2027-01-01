@@ -34,8 +34,10 @@ def main(mode, *args):
     elif mode == "ending":
         if data.get("hook_event_name") == "SubagentStop" or any(field(data, key) for key in ("agent_id", "parent_session_id")):
             print("child")
-        elif field(data, "status", "stop_reason") in ("cancelled", "canceled", "interrupted", "aborted"):
+        elif (status := field(data, "status", "stop_reason")) in ("cancelled", "canceled", "interrupted", "aborted"):
             print("cancelled")
+        elif status in ("failed", "error"):
+            print("error")
     elif mode == "pid":
         print(data["pid"])
     else:

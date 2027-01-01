@@ -114,7 +114,7 @@ kirx uninstall --yes      # removes the include lines, links, generated files, i
 kirx uninstall --yes --purge   # also deletes the state directory (saved layouts and caches)
 ```
 
-`kitty.conf` is backed up first. `--purge` refuses a state directory that does not look like kirX's, so a mistyped path cannot delete your home directory. If removal stops midway, repeat it. If the command link is gone, use `~/.local/share/kirx/current/bin/kirx uninstall --yes` for a download. Downloaded versions and any separately installed kitty stay in place. Remove unused version folders once all windows using them are closed.
+`kitty.conf` is backed up first. When the old checkout’s includes still appear together at the end, removal also takes out their separator lines. `--purge` refuses a state directory that does not look like kirX's, so a mistyped path cannot delete your home directory. If removal stops midway, repeat it. If the command link is gone, use `~/.local/share/kirx/current/bin/kirx uninstall --yes` for a download. Downloaded versions and any separately installed kitty stay in place. Remove unused version folders once all windows using them are closed.
 
 ## Packaging
 

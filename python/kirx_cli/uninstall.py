@@ -81,6 +81,10 @@ def apply_uninstall(plan: dict, cfg_dir: str, stamp: str) -> None:
         if plan["receipt"].get("separator") and b"\n" + block in data and block:
             block = b"\n" + block
         kept = data.replace(block, b"", 1) if block else data
+        # The old installer appended a blank line before each include. Only
+        # remove those separators when the complete recorded suffix matches.
+        suffix = b"".join(b"\n" + os.fsencode(line) + b"\n" for line in plan["receipt"].get("legacy", ()))
+        kept = kept.removesuffix(suffix)
         loose = {os.fsencode(line) for line in plan["loose"]}
         kept = b"".join(line for line in kept.splitlines(keepends=True) if line.rstrip(b"\r\n") not in loose)
         if loose and not plan["receipt"]:

@@ -11,7 +11,7 @@ Every tab with an agent in it shows exactly one state. The sidebar, the Activity
 | --- | --- | --- |
 | Dot in the accent colour | **waiting** | It is asking you something: a permission prompt or a question. The question is shown under its name. |
 | Dot in the accent colour | **limited** | A usage limit or quota is exhausted. The row says when it lifts. |
-| Red cross | **error** | The agent reported an error. The message stays. It is not a finished run, and focusing the pane does not clear it. |
+| Red cross | **error** | The agent reported an error. A hook error clears when you look or work resumes. A program status report stays until the agent updates it. |
 | Three small dots | **working** | The agent is busy. |
 | Plain dot | **done** | It finished while you were looking elsewhere. It clears the moment you focus it. |
 | Faint dot | unread | Output arrived in a tab that has no agent. |
@@ -39,7 +39,7 @@ It is off by default. Turn it on with `kirx settings` (the **Agent status relay*
 
 A false "finished" is worse than none, so the rules are strict.
 
-- **The agent's own word wins.** When a hook announced the turn, only the agent's `Stop` hook ends it. A quiet screen between tool calls, a repaint or an `esc` interrupt is not a completion. Agents without hooks are judged by the screen alone.
+- **The agent's own word wins.** When a hook announced the turn, only the agent's `Stop` hook ends it. A quiet screen between tool calls, a repaint or an `esc` interrupt is not a completion. A cancelled turn returns to idle. A child finishing leaves the parent running. A stop marked `failed` or `error` shows an error even if the agent asks whether to retry. Agents without hooks are judged by the screen alone.
 - **An answered permission request is not "done".** It is why the agent paused.
 - **A limit ends when its reset time does.** When the message names a time ("try again at 9:21 PM", "resets in 2h 30m"), the row says when it lifts and stops being limited at that time, even while the old message is still on screen. A fresh message with a new time is a new limit. With no time in the message, the tab stays limited until the screen changes.
 - **One limit, one notification.** An agent that you retry prints the same limit message again, and the tab flips between working and limited. That is one episode: it is announced once, not once per retry.

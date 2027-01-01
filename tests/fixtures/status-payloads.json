@@ -16,6 +16,9 @@
   {"name": "a list is no payload", "state": "done", "payload": ["cancelled"], "status": "done"},
   {"name": "a child may still ask", "state": "waiting", "payload": {"agent_id": "calm-otter", "message": "Allow the edit?"}, "status": "waiting", "msg": "Allow the edit?"},
   {"name": "a cancelled status only ends a turn", "state": "waiting", "payload": {"status": "cancelled", "message": "Allow it?"}, "status": "waiting", "msg": "Allow it?"},
+  {"name": "failed stop", "state": "done", "payload": {"status": "failed", "message": "build failed", "last_assistant_message": "Retry?"}, "status": "error", "msg": "build failed"},
+  {"name": "error stop reason", "state": "done", "payload": {"stop_reason": "error"}, "status": "error"},
+  {"name": "failed child stop", "state": "done", "payload": {"agent_id": "calm-otter", "status": "failed"}},
   {"name": "a failed turn says why", "state": "error", "payload": {"message": "key rejected"}, "status": "error", "msg": "key rejected"},
   {"name": "a failed turn is not a question", "state": "error", "payload": {"last_assistant_message": "Try again?"}, "status": "error"}
 ]

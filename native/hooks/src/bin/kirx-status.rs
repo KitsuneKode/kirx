@@ -58,14 +58,6 @@ fn child(doc: &Value) -> bool {
             .any(|k| !matches!(&doc[*k], Value::Null | Value::Bool(false)) && doc[*k] != "")
 }
 
-/// The payload's own word for a turn that was stopped, not finished.
-fn cancelled(doc: &Value) -> bool {
-    matches!(
-        field(doc, ["status", "stop_reason"]).as_str(),
-        "cancelled" | "canceled" | "interrupted" | "aborted"
-    )
-}
-
 fn clean(msg: &[u8]) -> Vec<u8> {
     let mut text: Vec<u8> = msg
         .iter()
@@ -142,8 +134,12 @@ fn main() -> ExitCode {
                 if state == "done" && child(&doc) {
                     return ExitCode::SUCCESS;
                 }
-                if state == "done" && cancelled(&doc) {
-                    state = "idle";
+                if state == "done" {
+                    state = match field(&doc, ["status", "stop_reason"]).as_str() {
+                        "cancelled" | "canceled" | "interrupted" | "aborted" => "idle",
+                        "error" | "failed" => "error",
+                        _ => "done",
+                    };
                 }
                 if state != "idle" {
                     msg = field(&doc, ["message", "last-assistant-message"]).into_bytes();

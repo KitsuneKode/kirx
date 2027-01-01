@@ -80,7 +80,8 @@ if (( ! have_msg )) && [[ "$state" == "waiting" || "$state" == "done" || "$state
         if [[ "$state" == "done" ]]; then
             case "$(printf '%s' "$payload_json" | json_field ending)" in
                 child) exit 0 ;;                                       # the pane's own agent did not finish
-                cancelled) state=idle ;;  # you stopped it: nothing to announce
+                cancelled) state=idle ;;                             # you stopped it: nothing to announce
+                error) state=error ;;
             esac
         fi
         msg="$(printf '%s' "$payload_json" | json_msg)"
