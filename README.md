@@ -346,7 +346,7 @@ redraws on instantly. The message comes from `--msg`, from the hook's JSON on st
 `.last-assistant-message`). It writes the OSC 1337 `SetUserVar` escape to the tty (works
 over ssh, no socket needed) and falls back to kitty remote control. A stalled hook times out and returns success. Incorrect arguments exit with code 2.
 
-On Linux, `./install.sh` also tries to build Rust helpers for `bin/mux-status` and `kirx tabs --json`. If Cargo is unavailable, the build fails or a helper is missing or incompatible, the shell hook and Python tab reader still work. Set `KIRX_NATIVE_HOOKS=python` to use both fallbacks or `KIRX_NATIVE_HOOKS=native` to select compatible helpers. Plain `kirx tabs` stays in Python.
+On Linux, `./install.sh` tries to build Rust helpers for `mux-status`, `kirx target` and the JSON forms of `tabs`, `inbox` and `activity`. Activity uses Python when it needs a live window list. Plain `kirx tabs` and inbox actions stay in Python. If Cargo or a compatible helper is unavailable, the shell and Python commands still work. Set `KIRX_NATIVE_HOOKS=python` to use those paths or `KIRX_NATIVE_HOOKS=native` to select compatible helpers.
 
 Notifications and the "elsewhere" cues are covered under [Agent status → When you are elsewhere](#when-you-are-elsewhere).
 

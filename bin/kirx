@@ -1,14 +1,47 @@
 #!/usr/bin/env bash
 # Keep argv[1:] identical for the scanner and for saved foreground commands.
-here=$(readlink -f -- "$0") || exit 1
+here=$0
+if [[ $here != /* || -L $here || -L ${here%/*} ]]; then
+    here=$(readlink -f -- "$here") || exit 1
+fi
 dir=${here%/*}
 release=${dir%/*}/native/target/release
-if [[ $# == 2 && $1 == tabs && $2 == --json && ${KIRX_NATIVE_HOOKS:-} != python ]]; then
-    tabs=$release/kirx-tabs
-    if [[ -f $tabs && -x $tabs ]] &&
-        abi=$(timeout -k 0.1 0.3 "$tabs" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == tabs-1 ]]; then
-        "$tabs" && exit 0
-        # Unreadable JSON and unsupported input go back to Python before printing.
+reader=$release/kirx-read
+if [[ $1 == target || ( $1 == tabs && $2 == --json && $# == 2 ) ||
+      ( $1 == activity && $2 == --json ) || ( $1 == inbox && ( $2 == list || $2 == -* ) && " $* " == *" --json "* ) ]]; then
+    locale_name=${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}
+    # On nonterminal devices, Python's buffering decides whether a write
+    # error occurs in print or during the final interpreter flush.
+    if [[ ${KIRX_NATIVE_HOOKS:-} != python && -f $reader && -x $reader &&
+          ( ! -c /dev/stdout || -t 1 || /dev/stdout -ef /dev/null ) &&
+          -z ${PYTHONUNBUFFERED:-}${PYTHONIOENCODING:-}${PYTHONUTF8:-}${PYTHONCOERCECLOCALE:-} &&
+          ${locale_name,,} == *.utf?([_-])8 ]] &&
+        abi=$(timeout -k 0.1 0.3 "$reader" --kirx-abi "${dir%/*}" </dev/null 2>/dev/null) && [[ $abi =~ ^read-3-[0-9a-f]{16}$ ]]; then
+        # Each reply uses one stream. Keep even trailing newlines until the
+        # reader has exited successfully. Discard partial replies on failure.
+        reply=$(
+            {
+                timeout -k 0.1 1 "$reader" --buffered "$@"
+                rc=$?
+                printf .
+                exit "$rc"
+            } 2>/dev/null
+        )
+        rc=$?
+        reply=${reply%.}
+        if (( rc <= 3 )); then
+            trap '' PIPE
+            if (( rc == 0 )) || [[ $1 == target && $# == 1 && $rc == 2 ]]; then
+                printf %s "$reply" 2>/dev/null || exit 120
+            else
+                printf %s "$reply" >&2 2>/dev/null || exit 120
+            fi
+            exit "$rc"
+        fi
+        # No reply has reached the caller. Discard any partial document
+        # and let Python answer, except for a final output failure.
+        (( rc == 120 )) && exit 120
+        unset reply
     fi
 fi
 native=$release/kirx-rex-attach

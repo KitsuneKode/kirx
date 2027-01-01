@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Safer command output after updates.** kirX checks that its optional reader and status hook match the installed sources. If the reader crashes or times out, Python answers once. The launcher discards partial replies and reports output errors.
+
+- **Faster pane and inbox lookups.** The optional Rust reader now handles `kirx target`, `kirx inbox --json` and `kirx activity --json` when Activity has no live agent windows to look up. Live window details still come from the Python picker.
+
 - **Faster agent hooks and tab lists.** When Cargo is available, the installer builds optional Rust helpers for `mux-status` and `kirx tabs --json`. The shell and Python commands remain available. A stalled hook now times out even when the terminal or remote control stops responding.
 - **Menus keep up with the pointer.** Sweeping across Settings or any other card draws only the newest row, so Escape closes it at once instead of waiting behind old pictures. Escape also works while a card is still opening; before, that key was lost. An upgrade now replaces the pane-card encoder in kitty windows that are already open; before, a pane could turn blank with a cut header. An encoder that is too old turns pane cards off. The whole top of the narrow sidebar now opens it again, so a second click in the same place always lands.
 

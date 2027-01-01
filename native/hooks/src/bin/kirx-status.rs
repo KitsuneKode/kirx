@@ -79,7 +79,10 @@ fn main() -> ExitCode {
         .map(OsStringExt::into_vec)
         .peekable();
     if args.peek().is_some_and(|s| s == b"--kirx-abi") {
-        println!("status-1");
+        let Some(abi) = kirx_hooks::abi("status") else {
+            return ExitCode::from(75);
+        };
+        println!("{abi}");
         return ExitCode::SUCCESS;
     }
     if args.peek().is_some_and(|s| s == b"--run") {
