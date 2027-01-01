@@ -70,6 +70,8 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
             return gap;
         return sidebar(color);
     }
+    // No cells live here. The background holds the restore pills.
+    if (p.y >= size.y - field(t, size, 59, stride)) return color;
     float h = field(t, size, 3);
     float sc = h / 36.0;
     int n = int(field(t, size, 1));

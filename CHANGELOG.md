@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- With pane cards, click a pill at the bottom right to restore a minimised pane or float. The last line stays above the pills. You can still restore panes from the sidebar or palette.
+- Search the palette for **Toggle right drawer**, **Toggle bottom drawer** or **Toggle lazygit at repository root**. The two edges share one shell per session. Hide it and the program keeps running. Placement uses Hyprland when available.
+
 - Pane actions opened over an overlay target its own group. Minimised panes stay in the tab, can still notify you, and reappear on an inbox jump. Window and tab close prompts include them. The text sidebar can restore them too. Split previews now have a lighter fill.
 
 - **Pane controls.** Hover over an unfocused card to reach its buttons. Double-click the header to maximise or restore. A float has its own Put back button and no second sidebar. Minimise one pane and click its row under the tab to restore it. The row keeps the agent’s attention mark. Tab shortcuts stay with the visible window.

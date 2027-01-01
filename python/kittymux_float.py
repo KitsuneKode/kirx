@@ -120,7 +120,7 @@ def prepare(pid: int) -> dict:
     return {"parent": _rect(parent) if parent.get("pid") == pid and parent.get("class") != FLOAT_CLASS else None, "known": known}
 
 
-def place_later(pid: int, plan: dict) -> None:
+def place_later(pid: int, plan: dict, edge=None) -> None:
     """In a thread (kitty's loop never waits on hyprctl): find the float's new OS window and put it over the middle of the kitty window."""
     if not plan or not plan.get("parent"):
         return
@@ -130,7 +130,9 @@ def place_later(pid: int, plan: dict) -> None:
         while time.monotonic() < end:
             fresh = [c for c in _clients() if c.get("class") == FLOAT_CLASS and c.get("pid") == pid and c.get("address") not in plan["known"]]
             if fresh:
-                for cmd in place_lua(str(fresh[-1].get("address") or ""), placement(plan["parent"])):
+                from kittymux_drawer import place
+                rect = place(plan["parent"], edge) if edge else placement(plan["parent"])
+                for cmd in place_lua(str(fresh[-1].get("address") or ""), rect):
                     _hypr("dispatch", cmd)
                 return
             time.sleep(0.05)
@@ -249,12 +251,16 @@ def float_window(boss, window) -> bool:
     layout = tab.current_layout
     pairs = layout.layout_state().get("pairs")
     plan = prepare(os.getpid())
+    if plan:
+        # During an edge change the previous float may still be the
+        # compositor's active client. Retain the original parent rectangle.
+        window._kirx_parent = plan["parent"] = plan.get("parent") or getattr(window, "_kirx_parent", None)
     osw = boss.add_os_window(wclass=FLOAT_CLASS)
     window.set_user_var(HOME_VAR, str(tab.id))
     boss._move_window_to(window, target_tab_id="new", target_os_window_id=osw)
     if pairs and group and tab.windows.groups:
         window._kirx_split = group.id, pairs, layout.layout_state().get("pairs")
-    place_later(os.getpid(), plan)
+    place_later(os.getpid(), plan, getattr(window, "_kirx_edge", None))
     return True
 
 

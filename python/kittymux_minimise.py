@@ -6,6 +6,7 @@ normal focus action (including inbox jump) brings the group back into view.
 from __future__ import annotations
 
 from copy import copy
+import time
 
 
 def hidden(group):
@@ -38,6 +39,7 @@ def minimise(tab, w, kind):
     before = layout.layout_state().get("pairs")
     base = group.windows[0]
     base._kirx_min = kind
+    base._kirx_min_order = time.monotonic_ns()
     tab.windows._kirx_filtered = True
     if tab.windows.active_group is group:
         tab.windows.set_active_group(other.id)

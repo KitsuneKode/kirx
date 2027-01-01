@@ -47,7 +47,7 @@
   kirx usage       how much of each plan is used and when it resets: usage [--window | --print]
   kirx peek        what you can do with one tab (a right-click on it): peek TAB_ID;  without an id: the activity page
   kirx focus back|forward|reopen   back / forward through the panes you were in; reopen the pane you closed last
-  kirx float       floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
+  kirx float       floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID | drawer right|bottom|lazygit
   kirx quick       drop-down quick terminal (`kitten quick-access-terminal`): quick [toggle] | set KEY VALUE | show [--json] | reset
   kirx theme       theme picker card and live colour switcher: theme | theme list [--dark|--light|--json] | theme set NAME | theme reset
   kirx projects    find a project, return to a conversation or start a saved tab
