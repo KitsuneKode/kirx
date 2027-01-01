@@ -36,6 +36,10 @@ class Lab:
         self.home = Path(tempfile.mkdtemp(prefix="kept.", dir=os.environ.get("TMPDIR")))
         for d in ("home", "run", "rexrun", "state", "rexstate"):
             (self.home / d).mkdir(mode=0o700)
+        (self.home / "bin").mkdir()
+        fake = self.home / "bin/claude"
+        fake.write_text("#!/bin/sh\nprintf '> \\n'\nexec sleep 100000\n")
+        fake.chmod(0o755)
         rc = 'PS1="ready> "\nHISTFILE=\n'
         (self.home / "home/.bashrc").write_text(rc)
         (self.home / "home/.zshrc").write_text('PS1="ready> "\nunset HISTFILE\n')
@@ -43,6 +47,7 @@ class Lab:
         self.started, self.server, self.kitties = [], None, []
         # The server's own environment is poor on purpose: a tab must not depend on it.
         self.base = {k: os.environ[k] for k in ("PATH", "LANG", "USER", "TMPDIR") if k in os.environ}
+        self.base["PATH"] = f"{self.home}/bin:{self.base['PATH']}"
         self.base |= {"HOME": str(self.home / "home"), "SHELL": shell}
         if screen:
             number = self.home / "display"
@@ -135,7 +140,7 @@ class Kitty:
     def __init__(self, lab, env, n, args):
         self.lab, self.env, self.n = lab, env, n
         self.log = lab.home / f"kitty{n}.log"
-        self.proc = subprocess.Popen(["kitty", "-o", "linux_display_server=x11", "--class", f"kept{n}", *args], env=env, cwd=env["HOME"],
+        self.proc = subprocess.Popen(["kitty", "-o", "linux_display_server=x11", *args], env=env, cwd=env["HOME"],
                                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(self.log, "w"))
         self.sock = f"unix:{env['XDG_RUNTIME_DIR']}/mykitty-{self.proc.pid}"
         until(lambda: f"kitty {n} did not start: {self.log.read_text()[-800:]}", lambda: self.rc("ls", ok=False), 30)
@@ -166,7 +171,7 @@ class Kitty:
 
     def key(self, *chords):
         env = {**self.env}
-        wid = subprocess.run(["xdotool", "search", "--onlyvisible", "--class", f"kept{self.n}"], env=env, capture_output=True, text=True).stdout.split()
+        wid = subprocess.run(["xdotool", "search", "--onlyvisible", "--pid", str(self.proc.pid)], env=env, capture_output=True, text=True).stdout.split()
         subprocess.run(["xdotool", "windowfocus", "--sync", wid[0]], env=env, check=True)
         subprocess.run(["xdotool", "key", "--clearmodifiers", *chords], env=env, check=True)
 

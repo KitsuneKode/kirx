@@ -587,11 +587,14 @@ class PowerUxTests(unittest.TestCase):
             else:
                 rt["rex_autoreattached"] = old_flag
 
-    def test_rex_switches_default_off_and_toggleable(self):
+    def test_tabs_are_kept_unless_somebody_said_no(self):
         import kittymux_switches as S
         with tempfile.TemporaryDirectory() as d:
-            self.assertFalse(S.enabled("rex-persist", d, env={}))
+            self.assertTrue(S.enabled("rex-persist", d, env={}))
             self.assertFalse(S.enabled("rex-autoreattach", d, env={}))
+            self.assertFalse(S.enabled("rex-persist", d, env={"KITTYMUX_REX_PERSIST": "0"}))
+            S.set_switch(d, "rex-persist", False)
+            self.assertFalse(S.enabled("rex-persist", d, env={}))
             S.set_switch(d, "rex-persist", True)
             S.set_switch(d, "rex-autoreattach", True)
             self.assertTrue(S.enabled("rex-persist", d, env={}))
@@ -614,7 +617,7 @@ class PowerUxTests(unittest.TestCase):
              mock.patch("kittymux_rex.Client.discover", return_value=None):
             h = RC.rex_health(ls_data=ls, state_dir=d)
             self.assertEqual(h["stale_blocks"], [(11, "block:gone")])
-            self.assertFalse(h["persist_on"])
+            self.assertTrue(h["persist_on"])
 
 class LocalSetupTests(unittest.TestCase):
     def test_setup_without_rex_prints_install_url(self):
