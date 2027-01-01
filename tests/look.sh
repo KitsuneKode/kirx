@@ -239,6 +239,7 @@ if [ "${KMX_AWAKE:-}" = battery ]; then echo 0 > "$T/power/AC/online"; mkdir "$T
 [ -z "${KMX_AWAKE:-}" ] || : > "$STATE/awake-on"
 cat > "$T/bin/systemd-inhibit" <<A
 #!/bin/sh
+trap : TERM                 # kitty closes the pipe and sends this: write the last line all the same, in dash too
 echo "took \$\$ \$1" >> "$STATE/inhibit.log"
 while [ "\${1#--}" != "\$1" ]; do shift; done
 "\$@"
