@@ -76,10 +76,6 @@ others() {
     done
 }
 before=$(others)
-for item in "claude first project" "codex second project" "claude foreign other"; do
-    read -r agent mode folder <<< "$item"
-    rc launch --keep-focus --type=tab --cwd "$T/$folder" "$T/$agent" "$T/$mode" >/dev/null
-done
 board() { "$ROOT/bin/kirx" board ideas "$@"; }
 board add One >/dev/null
 board add Two >/dev/null
@@ -93,10 +89,28 @@ expect() {
         if grep -Fq "$1" < <(pane 2>/dev/null); then return; fi
         sleep .08
     done
-    echo "FAIL: expected $1"; pane || true; rc get-text --match id:5 || true; tail -12 "$T/log"; exit 1
+    echo "FAIL: expected $1"; pane || true; rc get-text --match id:2 || true; tail -12 "$T/log"; exit 1
 }
-expect 'Codex'
-expect 'Claude'
+expect 'No agent is open in this project'
+for item in "claude first project" "codex second project" "claude foreign other"; do
+    read -r agent mode folder <<< "$item"
+    rc launch --keep-focus --type=tab --tab-title "Review $mode" --cwd "$T/$folder" "$T/$agent" "$T/$mode" >/dev/null
+done
+# Model the first atomic tabs publish after the board opened. No refresh key.
+python3 - "$KPID" "$KITTYMUX_STATE" <<'PYTABS'
+import json, os, sys
+from pathlib import Path
+path = Path(sys.argv[2], "tabs.json")
+tabs = [dict(active=True, members=[dict(window_id=2)])]
+for wid, agent, title in [(3, "claude", "Review first"), (4, "codex", "Review second")]:
+    tabs.append(dict(title=title, members=[dict(window_id=wid, agent=agent)]))
+temp = path.with_suffix(".new")
+temp.write_text(json.dumps(dict(windows=[dict(kitty_pid=int(sys.argv[1]), tabs=tabs)])))
+os.replace(temp, path)
+PYTABS
+expect 'Codex  Review second'
+expect 'Claude  Review first'
+expect 'Send 2 ideas to'
 board add Three >/dev/null
 expect 'Three'
 key down
@@ -115,7 +129,7 @@ key c
 expect 'busy'
 key x
 expect 'empty'
-grep -Fq 'Ask Codex to do anything' < <(rc get-text --match id:3)
+grep -Fq 'Ask Codex to do anything' < <(rc get-text --match id:4)
 [ ! -e "$T/first.received" ] && [ ! -e "$T/second.received" ] || exit 1
 printf 'idle' > "$T/first"
 sleep .2
@@ -132,6 +146,16 @@ key x
 expect 'Sent to Codex'
 sleep .15
 cmp "$T/expected" "$T/second.received"
+board tick 1 >/dev/null
+board tick 2 >/dev/null
+expect 'Send this idea to'
+key tab
+expect 'Enter Send'
+key enter
+expect 'Sent to Claude'
+sleep .15
+printf '\033[200~- Two\033[201~\r' >> "$T/expected"
+cmp "$T/expected" "$T/first.received"
 rc ls | python3 -c 'import json,sys
 tabs=json.load(sys.stdin)[0]["tabs"]
 assert len(tabs[0]["windows"])==2
@@ -153,4 +177,4 @@ print(next(w["pid"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t[
 print("Ticked after pixel click:", sum(row["ticked"] for row in json.load(sys.stdin)["ideas"]))'
 fi
 [ "$before" = "$(others)" ]
-echo 'PASS: project split, focus, busy, preserved draft, one paste and submit, isolation'
+echo 'PASS: project split, focus, busy, preserved draft, ticked and highlighted sends, late discovery, isolation'

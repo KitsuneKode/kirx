@@ -76,7 +76,7 @@ class IdeasTests(unittest.TestCase):
         sent = []
 
         def act(key):
-            model.act(key, lambda target, rev: sent.append(target) or "Sent")
+            model.act(key, lambda target, rev, index: sent.append(target) or "Sent")
 
         for item in ("First", "Second"):
             act("a")
@@ -156,15 +156,15 @@ class IdeasTests(unittest.TestCase):
     def test_header_uses_real_room_and_omits_zero(self):
         model = B.Ideas(self.path, B.read(self.path))
         header = lambda lines: B.cells(model.view(), 60, lines, len)[0].splitlines()[0]
-        self.assertNotIn("selected", header(9))
+        self.assertNotIn("selected", header(8))
         for i in range(5):
             model.snapshot = B.change(self.path, "add", text=f"Task {i}")
-        self.assertNotIn("1/5", header(9))
+        self.assertNotIn("1/5", header(8))
         for i in range(2):
             model.snapshot = B.change(self.path, "tick", i)
-        self.assertIn("2 selected", header(9))
-        self.assertNotIn("1/5", header(9))
-        self.assertIn("1/5", header(8))
+        self.assertIn("2 selected", header(8))
+        self.assertNotIn("1/5", header(8))
+        self.assertIn("1/5", header(7))
 
     def test_palette_has_fixed_ideas_action(self):
         import kittymux_palette as p
@@ -210,3 +210,75 @@ class IdeasTests(unittest.TestCase):
             self.assertTrue(B.refusal("codex", [unsafe, *codex], 2, 1, dim))
         self.assertTrue(B.refusal("codex", ["› draft", *codex[1:]], 2, 0, dim))
         self.assertTrue(B.refusal("codex", [codex[0], "unfinished", *codex[2:]], 2, 0, dim))
+
+    def test_highlighted_send_yields_to_ticks_and_never_sends_done(self):
+        self.path.write_text("- [ ] One\n- [ ] Two\n- [x] Old <!-- done -->\n")
+        model = B.Ideas(self.path, B.read(self.path), (B.Target(2, 7, "1", "claude"),), current=1)
+        sent = []
+
+        def send(dest, revision, index):
+            self.assertEqual(revision, B.read(self.path).revision())
+            sent.append(B.paste(model.snapshot, index))
+            return "Sent"
+
+        self.assertEqual(model.view().send_to, "Send this idea to")
+        model.act("tab", send)
+        model.act("enter", send)
+        self.assertEqual(sent, [b"\033[200~- Two\033[201~\r"])
+        model.act("up", send)
+        model.act("down", send)
+        model.act("c", send)
+        self.assertEqual(len(sent), 1)
+        self.assertFalse(model.view().buttons)
+        model.snapshot = B.change(self.path, "tick", 0)
+        self.assertEqual(model.view().send_to, "Send 1 idea to")
+        model.act("c", send)
+        self.assertEqual(sent[-1], b"\033[200~- One\033[201~\r")
+        model.snapshot = B.change(self.path, "tick", 1)
+        self.assertEqual(model.view().send_to, "Send 2 ideas to")
+        model.act("c", send)
+        self.assertEqual(sent[-1], b"\033[200~- One\n- Two\033[201~\r")
+
+    def test_destination_titles_duplicates_and_empty_list(self):
+        targets = tuple(B.Target(i, 7, "1", "claude") for i in (11, 22, 33))
+        model = B.Ideas(self.path, B.read(self.path), targets)
+        def text():
+            return B.cells(model.view(), 70, 16, len)[0]
+        self.assertFalse(model.view().buttons)
+        self.assertNotIn("Send", text())
+        self.assertNotIn("Ideas", text())
+        model.snapshot = B.change(self.path, "add", text="One")
+        model.titles = {11: "Review", 22: "Review", 33: "Polish the pricing page"}
+        self.assertIn("Claude  Polish the pricing page", text())
+        self.assertNotIn("· 33", text())
+        self.assertEqual(len(set(model.view().buttons)), 3)
+        model.targets = ()
+        self.assertIn("No agent is open in this project", text())
+        self.assertNotIn("Sort", text())
+        self.assertNotIn("0 selected", text())
+
+    def test_digit_transitions_leave_neighbours_in_place(self):
+        positions = []
+        for n in (9, 10, 99, 100):
+            items = tuple(B.Idea(f"Inspect {i}", i < n) for i in range(200))
+            model = B.Ideas(self.path, B.Snapshot((), (), items), (B.Target(8, 5, "1", "codex"),), current=n - 1)
+            text, hits = B.cells(model.view(), 40, 15, len)
+            header, *rows = text.splitlines()
+            self.assertIn(f"{n}/200", header)
+            caption = next(row for row in rows if row.startswith("Send"))
+            positions.append((header.index("selected"), header.index("/200"), header.index("Add"),
+                              caption.index("ideas"), next(h for h in hits if h.key == "send")))
+        self.assertEqual(len(set(positions)), 1)
+
+    def test_titles_are_safe_and_do_not_change_the_target_signature(self):
+        path = self.root / "tabs.json"
+        tab = dict(active=True, members=[dict(window_id=4, agent="claude", title="Fix tests"), dict(window_id=5)])
+        def snapshot(title):
+            path.write_text(json.dumps(dict(windows=[dict(kitty_pid=8, tabs=[dict(tab, title=title)])])))
+            names = {}
+            return B.roster(path, 8, 5, names), names
+        first, titles = snapshot("Review\nchanges\033")
+        self.assertEqual(titles, {4: "Review changes"})
+        second, titles = snapshot("Ideas")
+        self.assertEqual(first, second)
+        self.assertEqual(titles, {4: "Fix tests"})

@@ -17,16 +17,23 @@ def handle_result(args, answer, target_window_id, boss):
         sys.path.insert(0, here)
     import kittymux_board as board
     import kittymux_layout
+    import kittymux_place
     root = args[2]
     if args[1] == "targets":
-        return json.dumps([t for w in list(boss.window_id_map.values()) if (t := board.target(w, root))])
+        pairs = []
+        for w in list(boss.window_id_map.values()):
+            if dest := board.target(w, root):
+                tab = w.tabref()
+                title = getattr(tab, "effective_title", "") or w.title
+                pairs.append((dest, kittymux_place.clean(w.title if title == "Ideas" else title)))
+        return json.dumps(pairs)
     if args[1] == "send":
         dest = board.Target(*json.loads(args[3]))
         try:
             snapshot = board.read(board.location(kittymux_layout.state_dir(), root))
             if snapshot.revision() != args[4]:
                 return "List changed. Refresh with r"
-            return board.deliver(boss.window_id_map.get(dest.window), root, dest, board.paste(snapshot))
+            return board.deliver(boss.window_id_map.get(dest.window), root, dest, board.paste(snapshot, int(args[5])))
         except (OSError, ValueError):
             return "Cannot verify board or agent"
     return "Unknown board action"

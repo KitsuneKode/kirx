@@ -14,7 +14,7 @@ import stat
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import NamedTuple
 
 import kittymux_git
@@ -127,8 +127,16 @@ def change(path, action, index=0, text="", expected=None):
         return read(path)
 
 
-def paste(snapshot):
-    body = "\n".join("- " + checked(i.text) for i in snapshot.ideas if i.ticked and not i.done).encode()
+def selection(snapshot, current):
+    items = snapshot.ideas
+    chosen = [i for i in items if i.ticked and not i.done]
+    if not chosen and 0 <= current < len(items) and not items[current].done:
+        chosen.append(items[current])
+    return chosen
+
+
+def paste(snapshot, current=-1):
+    body = "\n".join("- " + checked(i.text) for i in selection(snapshot, current)).encode()
     if len(body) > MAX_PASTE:
         raise ValueError("Select fewer ideas")
     return b"\033[200~" + body + b"\033[201~\r" if body else b""
@@ -150,7 +158,7 @@ class Target(NamedTuple):
     agent: str
 
     def label(self):
-        return f"{AGENTS[self.agent][0]} · {self.window}"
+        return AGENTS[self.agent][0]
 
 
 def target(window, root):
@@ -216,7 +224,7 @@ def deliver(window, root, dest, payload):
     import kittymux_psp
     import kittymux_scan
     if not payload:
-        return "Tick an idea first"
+        return "Choose an unfinished idea"
     if not window or target(window, root) != dest:
         return "Agent changed. Refresh with r"
     state, _ = kittymux_closeguard.window_states([window]).get(str(window.id), ("", ""))
@@ -294,10 +302,16 @@ class Row(NamedTuple):
     key: str = ""
     mark: str = ""
     icon: str = ""
+    detail: str = ""
+
+
+NO_AGENT = "No agent is open in this project"
+HELP = "↑↓ Select    Space Tick    e Edit    d Delete    K/J Move up/down"
+COMPACT_HELP = "Space Tick  e Edit  d Delete  K/J Move"
 
 
 class View(NamedTuple):
-    title: str
+    send_to: str
     count: str
     rows: tuple[Row, ...]
     current: int
@@ -317,25 +331,47 @@ class Ideas:
     editing: str = ""
     draft: str = ""
     note: str = ""
+    titles: dict = field(default_factory=dict)
 
     def reload(self):
         if not self.editing:
             self.snapshot = read(self.path)
             self.current = min(self.current, max(0, len(self.snapshot.ideas) - 1))
+            if not selection(self.snapshot, self.current):
+                self.button = -1
+
+    def destinations(self):
+        from collections import Counter
+        labels = [(t.label(), self.titles.get(t.window, "")) for t in self.targets]
+        counts = Counter(labels)
+        agents = Counter(t.agent for t in self.targets)
+        for t, (name, title) in zip(self.targets, labels):
+            if counts[name, title] > 1:
+                name += f" · {t.window}"
+            key = AGENTS[t.agent][1] if agents[t.agent] == 1 else ""
+            yield Row(name, key, icon=t.agent, detail=title)
 
     def view(self):
         items = self.snapshot.ideas
         selected = sum(i.ticked for i in items)
-        count = f"{selected} selected" if selected else ""
+        # Figure spaces and tabular numerals keep the following word anchored.
+        number = str(selected).rjust(len(str(len(items))), "\u2007")
+        count = f"{number} selected" if selected else ""
         rows = tuple(Row(i.text, " ", "done" if i.done else "tick" if i.ticked else "box") for i in items)
-        buttons = tuple(Row(t.label(), AGENTS[t.agent][1] if sum(a.agent == t.agent for a in self.targets) == 1
-                            else "", icon=t.agent) for t in self.targets)
-        help_text = "↑↓ Move    Space Tick    e Edit    d Delete    J/K Sort"
+        available = bool(selection(self.snapshot, self.current))
+        buttons = tuple(self.destinations()) if available else ()
+        send_to = ""
+        if available:
+            what = "this idea"
+            if selected:
+                what = f"{number} idea" + ("s" if selected > 1 else "")
+            send_to = f"Send {what} to"
+        help_text = HELP if items else "a Add    Esc Close"
         if self.button >= 0:
             help_text = "← → Agent    Enter Send    ↑ Ideas"
         if self.editing:
             help_text = "Enter Save    Esc Cancel    Ctrl+U Clear"
-        return View("Ideas", count, rows, self.current, buttons, self.button,
+        return View(send_to, count, rows, self.current, buttons, self.button,
                     self.note or help_text, (self.draft + "│") if self.editing else "")
 
     def act(self, key, send, index=None):
@@ -370,17 +406,19 @@ class Ideas:
             else:
                 self.current, self.button = index, -1
         if key in ("c", "x", "enter"):
+            if not selection(self.snapshot, self.current):
+                self.note = "Choose an unfinished idea" if items else "Press a to add an idea"
+                return
             if key == "enter" and self.button < 0:
                 return
             matches = ([self.targets[self.button]] if key == "enter" else
                        [a for a in self.targets if AGENTS[a.agent][1] == key])
             if len(matches) != 1:
-                self.note = "Choose a pane with Tab" if matches else "Agent unavailable. Refresh with r"
-            elif not paste(self.snapshot):
-                self.note = "Tick an idea first"
+                self.note = "Choose a pane with Tab" if matches else "No matching agent in this project"
             else:
-                self.note = send(matches[0], self.snapshot.revision())
-        elif key in ("left", "right", "tab") and self.targets:
+                paste(self.snapshot, self.current)  # check the size before asking kitty to send
+                self.note = send(matches[0], self.snapshot.revision(), self.current)
+        elif key in ("left", "right", "tab") and self.targets and selection(self.snapshot, self.current):
             self.button = (self.button + (-1 if key == "left" else 1)) % len(self.targets)
         elif key == "up":
             if self.button >= 0:
@@ -389,7 +427,8 @@ class Ideas:
                 self.current = max(0, self.current - 1)
         elif key == "down":
             if self.button >= 0 or self.current >= len(items) - 1:
-                self.button = min(self.button + 1, len(self.targets) - 1)
+                if selection(self.snapshot, self.current):
+                    self.button = min(self.button + 1, len(self.targets) - 1)
             else:
                 self.current += 1
         elif key == "a" or (key == "e" and items and self.button < 0):
@@ -420,11 +459,8 @@ def visible(rows, at, room):
     return enumerate(rows[start:start + room], start)
 
 
-def header(view, room):
-    if len(view.rows) <= room:
-        return view.count
-    position = f"{view.current + 1}/{len(view.rows)}"
-    return f"{view.count}   ·   {position}" if view.count else position
+def position(view, room):
+    return f"{view.current + 1}/{len(view.rows)}" if len(view.rows) > room else ""
 
 
 def cells(view, cols, lines, width):
@@ -441,26 +477,31 @@ def cells(view, cols, lines, width):
             label = label.rsplit(" ", 1)[0] + "…"
         out.append(label)
 
-    n = max(1, min(len(view.buttons), lines // 3))
-    room = max(1, lines - n - 3)
-    row(f"{view.title}  {header(view, room)}  [a Add]", "a")
+    n = max(1, min(len(view.buttons), lines // 3)) if view.send_to else 0
+    room = max(1, lines - n - 2 - bool(view.send_to and view.buttons) - bool(view.field))
+    right = (position(view, room) + "  [a Add]").lstrip()
+    row(view.count.ljust(max(0, cols - len(right))) + right, "a")
     for i, item in visible(view.rows, view.current, room):
-        prefix = "› " if i == view.current and view.button < 0 else "  "
+        prefix = "› " if i == view.current else "  "
         box = {"done": "✓ Done", "tick": "[x]", "box": "[ ]"}.get(item.mark, "")
         row(f"{prefix}{box} {item.label}", item.key, i)
-    if not view.rows:
+    if not view.rows and not view.field:
         row("Press a to add your first idea", "a")
-    row(view.field or "Send to")
-    for i, btn in visible(view.buttons, view.button, n):
-        row(("› " if i == view.button else "  ") + f"{btn.label}  {btn.key}", "send", i)
-    if not view.buttons:
-        row("No project agents · r Refresh", "r")
-    row(view.footer)
+    if view.field:
+        row(view.field)
+    if view.buttons:
+        row(view.send_to)
+        for i, btn in visible(view.buttons, view.button, n):
+            prefix = "› " if i == view.button else "  "
+            row(f"{prefix}{btn.label}  {btn.detail}  {btn.key}".rstrip(), "send", i)
+    elif view.send_to:
+        row(NO_AGENT, "r")
+    row(COMPACT_HELP if view.footer == HELP and width(HELP) > cols else view.footer)
     return "\r\n".join(out[:lines]), hits
 
 
 PAD, INSET, CHECKBOX, GAP, RADIUS = 16, 8, 14, 10, 10
-TITLE, BODY, META = 17, 14, 12
+BODY, META = 14, 12
 ADD_WIDTH, LABEL, BUTTON, EDIT = 88, 26, 36, 38
 
 
@@ -484,18 +525,28 @@ def draw(view, width, height, scale, pal):
         pt.fill_rrect(PAD, y, w - 2 * PAD, card.HAIRLINE_W, 0, pal.text, card.HAIRLINE_DARK_ALPHA)
 
     def button(x, y, wide, high, selected=False):
-        pt.fill_rrect(x, y, wide, high, RADIUS, pal.surface_hi if selected else pal.surface)
+        # On light glass a solid surface is brighter than the terminal.
+        # On dark glass kitty blends white alpha in linear light, washing out muted text.
+        if pt.dark:
+            pt.fill_rrect(x, y, wide, high, RADIUS, pal.surface_hi if selected else pal.surface)
+        else:
+            pt.fill_rrect(x, y, wide, high, RADIUS, pal.text, 0.13 if selected else 0.055)
         if selected:
             pt.stroke_rrect(x, y, wide, high, RADIUS, pal.muted, width=card.BORDER_W)
 
     count = max(1, min(len(view.buttons), int((h - head - foot - LABEL - 2*step) / BUTTON), 4))
+    if not view.send_to:
+        count = 0
     base = h - foot - count * BUTTON - INSET
-    bottom = base - LABEL - (EDIT if view.field else 0)
+    bottom = base - (LABEL if view.buttons else 0) - (EDIT if view.field else 0)
     room = max(1, int((bottom - head - 2*INSET) / step))
-    title_width = pt.text(PAD, head / 2, view.title, TITLE, pal.text, weight=bold)
-    _faded(pt, PAD + title_width + GAP, head / 2, header(view, room), META, pal.muted,
-           max(0, w - 2 * PAD - title_width - 2 * GAP - ADD_WIDTH))
     right = w - PAD - ADD_WIDTH
+    pos = position(view, room)
+    pos_x = right - PAD - pt.text_w(pos, META, tnum=True)
+    if pos:
+        pt.text(pos_x, head/2, pos, META, pal.muted, tnum=True)
+    if view.count:
+        _faded(pt, PAD, head/2, view.count, META, pal.muted, pos_x - PAD - GAP, tnum=True)
     button(right, (head-step)/2, ADD_WIDTH, step)
     pt.text(right + GAP, head/2, "+ Add", BODY, pal.text, weight=bold)
     pt.stroke_rrect(w-PAD-3*GAP, (head-2*GAP)/2, 2*GAP, 2*GAP, GAP/2, pal.faint, width=1)
@@ -505,8 +556,11 @@ def draw(view, width, height, scale, pal):
     y = head + INSET
     for i, item in visible(view.rows, view.current, room):
         mid = y + step/2
-        if i == view.current and view.button < 0:
-            pt.fill_rrect(INSET, y, w-2*INSET, step, RADIUS, pal.surface_hi)
+        if i == view.current:
+            if pt.dark:
+                pt.fill_rrect(INSET, y, w-2*INSET, step, RADIUS, pal.surface_hi)
+            else:
+                pt.fill_rrect(INSET, y, w-2*INSET, step, RADIUS, pal.text, 0.13)
         if item.mark == "tick":
             pt.fill_rrect(PAD, mid-CHECKBOX/2, CHECKBOX, CHECKBOX, CHECKBOX/4, pal.text)
             pt.text(PAD+1, mid, "✓", META, pal.bg, weight=bold)
@@ -528,20 +582,23 @@ def draw(view, width, height, scale, pal):
     if view.field:
         button(INSET, bottom, w - 2*INSET, step, True)
         pt.text(PAD, bottom+step/2, view.field, BODY, pal.text, width=w-2*PAD, mid=True)
-    pt.text(PAD, base-LABEL/2, "Send to", META, pal.muted, weight=bold)
-    if not view.buttons:
-        pt.text(PAD, base+step/2, "No project agents · r Refresh", BODY, pal.muted)
+    if view.buttons:
+        pt.text(PAD, base-LABEL/2, view.send_to, META, pal.muted, weight=bold, tnum=True)
+    elif view.send_to:
+        _faded(pt, PAD, base+step/2, NO_AGENT, BODY, pal.muted, w-2*PAD)
         hit(PAD, base, w-2*PAD, step, "r")
     for pos, (i, btn) in enumerate(visible(view.buttons, view.button, count)):
         y = base + pos*BUTTON
         button(INSET, y, w-2*INSET, step, i == view.button)
         pt.tile(PAD, y+(step-paint.TILE_SIZE)/2, btn.icon)
-        _faded(pt, PAD+paint.TILE_SIZE+GAP, y+step/2, btn.label, BODY, pal.text,
-               w-2*PAD-paint.TILE_SIZE-4*GAP)
+        x = PAD + paint.TILE_SIZE + GAP
+        x += pt.text(x, y+step/2, btn.label, BODY, pal.text, weight=bold, tnum=True) + GAP
+        _faded(pt, x, y+step/2, btn.detail, BODY, pal.muted, w-x-PAD-3*GAP)
         pt.text(w-PAD-2*GAP, y+step/2, btn.key or "↵", META, pal.muted)
         hit(INSET, y, w-2*INSET, step, "send", i)
     rule(h-foot)
-    _faded(pt, PAD, h-foot/2, view.footer, META, pal.muted, w-2*PAD)
+    footer = COMPACT_HELP if view.footer == HELP and pt.text_w(HELP, META) > w-2*PAD else view.footer
+    _faded(pt, PAD, h-foot/2, footer, META, pal.muted, w-2*PAD)
     out = io.BytesIO()
     surface.write_to_png(out)
     return out.getvalue(), hits
@@ -568,7 +625,7 @@ def watch(path, mask):
     return None
 
 
-def roster(path, pid, board):
+def roster(path, pid, board, titles=None):
     """A title, activity or another kitty changing cannot change the list of destinations."""
     import kittymux_tabsnap
     rows = []
@@ -586,6 +643,12 @@ def roster(path, pid, board):
                 if wid == board and tab.get("active"):
                     visible = True
                 if agent in ("claude", "codex"):
+                    if titles is not None and isinstance(wid, int):
+                        title = tab.get("title")
+                        # A tab with no explicit name follows its active pane, including Ideas itself.
+                        if not title or title == "Ideas":
+                            title = member.get("title")
+                        titles[wid] = kittymux_place.clean(str(title or ""))
                     rows.append((wid, agent, tab.get("cwd")))
     return tuple(rows) if visible else None
 
@@ -613,8 +676,8 @@ def run():
     def request(action, *args):
         return remote("kitten", "--match", "id:" + win, kit, action, root, *args)
 
-    def send(dest, revision):
-        return request("send", json.dumps(dest), revision) or "Delivery unknown. Check the agent"
+    def send(dest, revision, current):
+        return request("send", json.dumps(dest), revision, str(current)) or "Delivery unknown. Check the agent"
 
     mount(model, state, remote, win, request, send)
 
@@ -667,6 +730,8 @@ def mount(model, state, remote, win, request, send, picture=draw, text_view=cell
             self.schedule()
 
         def tabs_changed(self):
+            if self.waiting_for_tabs and b"tabs.json\0" not in os.read(self.tabs, 65536):
+                return
             self.asyncio_loop.remove_reader(self.tabs)
             os.close(self.tabs)
             self.tabs = None
@@ -681,15 +746,29 @@ def mount(model, state, remote, win, request, send, picture=draw, text_view=cell
             tabs_path = Path(state, "tabs.json")
             if self.tabs is None:
                 self.tabs = watch(tabs_path, 0x400 | 0x800)  # replaced or moved
+                self.waiting_for_tabs = self.tabs is None
+                if self.waiting_for_tabs:  # board opened before the scanner's first publish
+                    self.tabs = watch(tabs_path.parent, 0x080 | 0x100)
+                    if self.tabs is not None and tabs_path.exists():
+                        os.close(self.tabs)
+                        self.tabs = watch(tabs_path, 0x400 | 0x800)
+                        self.waiting_for_tabs = False
                 if self.tabs is not None:
                     self.asyncio_loop.add_reader(self.tabs, self.tabs_changed)
-            current = roster(tabs_path, os.getppid(), int(win))
+            titles = {}
+            current = roster(tabs_path, os.getppid(), int(win), titles)
+            if current is not None and titles != model.titles:
+                model.titles = titles
+                self.schedule()
             if not force and (current is None or current == self.previous):
                 if current is None:
                     self.previous = None
                 return
             try:
-                targets = tuple(Target(*t) for t in json.loads(request("targets")))
+                found = json.loads(request("targets"))
+                targets = tuple(Target(*t) for t, _ in found)
+                if current is None:
+                    model.titles = {t[0]: title for t, title in found}
                 self.previous = current
             except ValueError:
                 self.previous = None

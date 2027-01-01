@@ -391,7 +391,22 @@ for s in $SCENES; do
       K ls | grep -q kittymux_board || fail "Ideas did not open"
       sleep 1
       [ "$(pane)" = "$origin" ] || fail "Ideas took focus"
-      snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry ;;
+      snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry
+      for count in 0 1 200; do
+        PYTHONPATH="$TREE/python" python3 - "$STATE" "$W/web" "$count" <<'PYBOARD' || fail "replace Ideas"
+import os, sys, tempfile
+import kittymux_board as board
+path = board.location(sys.argv[1], board.project(sys.argv[2]))
+count = int(sys.argv[3])
+with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
+    for i in range(count):
+        title = "Show annual savings on each plan" if not i else f"Review checkout layout at {320+8*i} px"
+        print(board.Idea(title, i < 10 and count > 1).line(), file=f)
+os.replace(f.name, path)
+PYBOARD
+        sleep .7
+        snap "$s-$count"
+      done ;;
     cards-*) cols 30; snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry
       if [[ -n ${KMX_RAIL_PAIR:-} ]]; then
         cols rail; snap "$s-rail"
