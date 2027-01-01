@@ -1,0 +1,193 @@
+"""A lost connection, in both actual CLI processes: what the pane says, and what reaches the program afterwards."""
+import os
+import re
+import signal
+import socket
+import struct
+import sys
+import termios
+import time
+import unittest
+
+from bench_rexattach import CREATOR, Pane, ROOT, frame, message
+from conformance_rexattach import END, WRITE
+
+sys.path.insert(0, str(ROOT / "python"))
+import kittymux_rexhold as rexhold  # noqa: E402
+
+PUSH, POP = b"\x1b[>0u", b"\x1b[<u"
+DIM = b"\x1b[2*x\x1b[1;1;24;80;2$r\x1b[*x"
+LINE = b"Q\x1b[22m\r"                                # the last key on our line, long or short
+DOWN = "The Rex server is not running."
+
+
+def plain(data):
+    return re.sub(rb"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*\x07)", b"", data).decode("utf-8", "replace")
+
+
+class Hold(unittest.TestCase):
+    def pane(self, **kwargs):
+        p = self.enterContext(Pane(**kwargs))
+        p.open()
+        return p
+
+    def lose(self, p, end=b""):
+        """The server goes away completely, and the pane says so."""
+        p.listener.close()
+        p.data.close()
+        p.ctrl.close()
+        return p.until(end or LINE)
+
+    def back(self, p):
+        p.listener = p.enter_context(socket.socket(socket.AF_UNIX))
+        os.unlink(p.server)
+        p.listener.bind(p.server)
+        p.listener.listen()
+        p.listener.settimeout(5)
+
+    def rejoin(self, p):
+        self.back(p)
+        os.write(p.fd, b"\r")
+        p.control(reconnect=True)
+        p.fresh()
+        return p.before_paint
+
+    def first_write(self, p, key="z"):
+        os.write(p.fd, key.encode())
+        self.assertEqual(p.reply(WRITE)["args"]["data"], key)
+
+    def closed(self, p):
+        self.assertEqual(p.child.wait(2), 0)
+        self.assertIn(POP, p.until(END))
+        self.assertEqual(termios.tcgetattr(p.slave), p.attrs)
+
+    def test_the_pane_stays_and_nothing_typed_is_replayed(self):
+        p = self.pane()
+        start = time.monotonic()
+        said = self.lose(p)
+        self.assertGreater(time.monotonic() - start, .9)
+        self.assertEqual(said.count(DIM), 1)
+        self.assertEqual(said.count(PUSH), 1)
+        self.assertIn(f" {DOWN} Trying again.", plain(said))
+        os.write(p.fd, b"rm -rf build\r")
+        self.assertIn(f" {DOWN} Not sent.", plain(p.until(b"Not sent.")))
+        for paste in (b"\x1b[200~one\rtwo\x1b[201~", b"\x1b[200~one", b"\r", b"\x11", b"\x1b[201~"):
+            os.write(p.fd, paste)
+            time.sleep(.02)
+        before = self.rejoin(p)
+        self.assertEqual(before.count(POP), 1)
+        self.assertNotIn(b"\x1b[3J", before)            # this pane may have a shell's history above the client
+        self.first_write(p)
+        p.data.sendall(frame(b"live"))
+        self.assertEqual(p.until(b"live"), b"live")
+
+    def test_a_short_gap_is_not_mentioned(self):
+        p = self.pane()
+        p.data.close()
+        sock = p.accept("data", "rex.data.terminal.v1")
+        self.assertEqual(message(sock)[0], 2)
+        sock.sendall(frame(struct.pack("<B16s3xIQ", 129, bytes(16), 5000, 27)) + frame(b"live"))
+        p.reply(CREATOR + ".ports")
+        said = p.until(b"live")
+        self.assertNotIn(PUSH, said)
+        self.assertNotIn("lost", plain(said))
+
+    def test_pause_means_pause(self):
+        p = self.pane()
+        self.lose(p)
+        os.write(p.fd, b"\x10")
+        self.assertNotIn("Pause", plain(p.until(LINE)).split("Not trying again.")[1])
+        self.back(p)
+        p.listener.settimeout(1.5)
+        with self.assertRaises(TimeoutError):
+            p.listener.accept()
+        p.listener.settimeout(5)
+        os.write(p.fd, b"\r")
+        p.control(reconnect=True)
+        p.fresh()
+        self.first_write(p)
+
+    def test_close(self):
+        for keys in (b"\x11", b"\x1c\x1c"):
+            with self.subTest(keys=keys), Pane() as p:
+                p.open()
+                self.lose(p)
+                os.write(p.fd, keys)
+                self.closed(p)
+
+    def test_pointer(self):
+        p = self.pane()
+        said = plain(self.lose(p)).split("\r")[-2]
+        col = said.index("Pause") + 1
+        click = "\x1b[<0;{};{}M\x1b[<0;{};{}m".format
+        os.write(p.fd, click(col, 23, col, 23).encode())            # the row above is the old screen: nothing to press
+        raw = click(col, 24, col, 24).encode()
+        os.write(p.fd, raw[:5])
+        time.sleep(.02)
+        os.write(p.fd, raw[5:])
+        self.assertIn("Not trying again.", plain(p.until(LINE)))
+        os.write(p.fd, click(79, 24, 79, 24).encode())  # the last letter of the line
+        self.closed(p)
+
+    def test_the_program_ended_meanwhile(self):
+        p = self.pane()
+        self.lose(p)
+        self.back(p)
+        os.write(p.fd, b"\r")
+        p.ctrl = p.accept("control", "rex.control.v1")
+        message(p.ctrl)
+        p.ctrl.sendall(frame(b'{"type":"welcome","protocol":"rex.control.v1","api_revision":30,"client":{"id":"me"}}', 1))
+        req = message(p.ctrl)
+        self.assertEqual(req["method"], "session.attach")
+        p.ctrl.sendall(frame(b'{"type":"response","id":"%s","error":{"status":404}}' % req["id"].encode(), 1))
+        said = p.until(b"Press any key to close.")
+        self.assertIn("This session has ended. Press any key to close.", plain(said))
+        self.assertIn(POP, said)
+        os.write(p.fd, b" ")
+        self.assertEqual(p.child.wait(2), 0)
+
+    def test_half_a_sequence(self):
+        for part, end in ((b"\x1b]0;half", b"\x1b\\"), (b"\x1b[3", b"\x18"), (b"\x1b(", b"B")):
+            with self.subTest(part=part), Pane() as p:
+                p.open()
+                p.data.sendall(frame(b"ok" + part))
+                p.until(b"ok" + part)
+                self.assertTrue(self.lose(p).startswith(end + DIM))
+
+    def test_every_width_says_the_same(self):
+        p = self.pane()
+        self.lose(p)
+        os.write(p.fd, b"\x10")
+        p.until(LINE)
+        for cols in (79, 200, 90, 70, 52, 46, 38, 30, 20, 13, 12, 6):
+            termios.tcsetwinsize(p.fd, (30, cols))
+            p.child.send_signal(signal.SIGWINCH)
+            line = rexhold.notice(DOWN, "Not trying again.", False, True, cols)[0].encode()
+            want = b"\r\x1b[J\x1b[30;1H\x1b[0m\r\x1b[2K" + line + b"\r"
+            self.assertIn(want, p.until(want))
+            self.assertLess(len(plain(line)), max(cols, 1))
+
+    def test_a_silent_network_leaves_the_keys_alone(self):
+        p = self.pane(tcp=True)
+        p.data.close()
+        p.ctrl.close()
+        said = p.until(LINE)                       # the peer listens and never answers
+        self.assertIn("Connection lost. Trying again.", plain(said))
+        start = time.monotonic()
+        os.write(p.fd, b"\x11")
+        self.closed(p)
+        self.assertLess(time.monotonic() - start, 1)
+
+    def test_waiting_costs_nothing(self):
+        p = self.pane()
+        self.lose(p)
+        os.write(p.fd, b"\x10")
+        p.until(LINE)
+        time.sleep(.1)
+        before = p.switches()
+        time.sleep(2)
+        self.assertLessEqual(p.switches() - before, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

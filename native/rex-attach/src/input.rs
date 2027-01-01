@@ -5,13 +5,23 @@ use std::{
     time::{Duration, Instant},
 };
 
-const START: &[u8] = b"\x1b[200~";
-const END: &[u8] = b"\x1b[201~";
+pub const START: &[u8] = b"\x1b[200~";
+pub const END: &[u8] = b"\x1b[201~";
 const MARKERS: &[&[u8]] = &[START, b"\x1c", b"\x1b[92;5u", b"\x1b[92;5:1u"];
+
+/// What a terminal sends by itself. The same grammar as kittymux_rexattach.
+fn replies() -> &'static Regex {
+    static REPLIES: OnceLock<Regex> = OnceLock::new();
+    REPLIES.get_or_init(||Regex::new(r"\x1b(?:\[(?:[IO]|\d+;\d+R|[?>=][\d;:]*[cRnu]|\??[\d;]*\$y|[\d;]+[nt])|[\]P_][^\x07\x1b]*(?:\x07|\x1b\\))").unwrap())
+}
+/// Is there a key, a paste or a click in this input, or only the terminal's own answers?
+pub fn from_a_person(text: &str) -> bool {
+    !replies().replace_all(text, "").is_empty()
+}
 
 #[derive(Default)]
 pub struct Input {
-    paste: bool,
+    pub paste: bool,
     tail: Vec<u8>,
     utf: Vec<u8>,
     pending: Vec<u8>,
@@ -99,14 +109,12 @@ impl Input {
         if owned || text.is_empty() {
             return (text, false, detach);
         }
-        // Same reply grammar as kittymux_rexattach. Never take size for focus or a query response.
-        static REPLIES: OnceLock<Regex> = OnceLock::new();
+        // Never take size for focus or a query response.
         static PART: OnceLock<Regex> = OnceLock::new();
-        let replies=REPLIES.get_or_init(||Regex::new(r"\x1b(?:\[(?:[IO]|\d+;\d+R|[?>=][\d;:]*[cRnu]|\??[\d;]*\$y|[\d;]+[nt])|[\]P_][^\x07\x1b]*(?:\x07|\x1b\\))").unwrap());
         let part = PART.get_or_init(|| {
             Regex::new(r"^\x1b(?:\[[?>=]?[\d;:]*\$?|[\]P_][^\x07\x1b]*\x1b?)?$").unwrap()
         });
-        let rest = replies.replace_all(&text, "");
+        let rest = replies().replace_all(&text, "");
         if rest.is_empty() {
             return (text, false, detach);
         }

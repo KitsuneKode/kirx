@@ -181,6 +181,7 @@ On Linux, `./install.sh` builds a small Rust client for Rex panes when Cargo is 
 Use `kirx rex open work --split` to keep your shell and open the block beside it.
 Use `kirx phone` to open the same terminals in the Rex app on an iPhone or iPad.
 You can also use a block ID or pass `-S` to select a server. Closing the pane leaves the block running.
+If the connection drops, the pane keeps its last screen and reconnects by itself. Keys typed meanwhile are not sent.
 Workspace and restore commands report opened, reused and failed panes. A partial failure exits nonzero. Retry to reuse panes already open.
 
 If the server is on another machine, open a localhost web link as usual. kirX uses `rex forward open` to listen on this computer's loopback interface until the pane or connection closes. A `localhost` link keeps its hostname when the IPv6 port is free. Slow or failed opens use a quiet desktop notice. Search **localhost** for ports Rex has reported, or type a port in **Port forwards**. Use `kirx settings off rex-links` to leave clicks to kitty.

@@ -74,9 +74,10 @@ FULL = {
     "rexclient": 0,      # reconnect after kitty dies (rexattach)
     "rexsessions": 0,    # undo, bookmark, same PID after close (resume)
     "rexremote": 0,      # a remote row opens on its own server (rexclient)
+    "rexlost": 0,        # a silent line, and the way back (rexattach)
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
-OPTIONAL = {"rexattach", "rexclient", "rexsessions", "rexremote", "ports"}
+OPTIONAL = {"rexattach", "rexclient", "rexsessions", "rexremote", "rexlost", "ports"}
 NEWEST = {"card_clicks", "above", "fuzz", "cards", "cards_ink", "toggle", "agents"}
 SINCE_492 = {"panetitle", "native", "demo", "openref", "extras"}
 

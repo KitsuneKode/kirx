@@ -1,10 +1,12 @@
-//! Single-threaded Rex API 30 client. Only a pending key or RPC arms a timeout.
+//! Rex API 30 client. One thread, and only a pending key or RPC arms a timeout. A second one connects again (hold.rs).
 mod control;
+mod hold;
 mod input;
 mod output;
 mod tty;
 mod wire;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use hold::Hold;
 use serde_json::{json, Value};
 use std::{
     env,
@@ -13,7 +15,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-use wire::{Endpoint, Ws, DATA};
+use wire::{Endpoint, Ws, CONTROL, DATA};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, Copy, Clone)]
@@ -23,7 +25,9 @@ enum Error {
     Closed(u16),
     Detach,
     Rejected(u8),
-    Declined(&'static str),
+    /// The method, and whether the session or block is no longer there.
+    Declined(&'static str, bool),
+    Gone,
 }
 type Result<T> = std::result::Result<T, Error>;
 impl From<io::Error> for Error {
@@ -37,8 +41,7 @@ struct Welcome {
     keep: Duration,
     nonce: u64,
 }
-fn open_data(endpoint: &Endpoint, hello: &[u8]) -> Result<(Ws, Welcome)> {
-    let mut ws = Ws::open(endpoint, DATA)?;
+fn open_data(mut ws: Ws, hello: &[u8]) -> Result<(Ws, Welcome)> {
     ws.send(2, hello)?;
     let (op, b) = ws.receive(Instant::now() + TIMEOUT)?;
     if op != 2 {
@@ -80,7 +83,7 @@ struct Client {
 }
 
 impl Client {
-    fn fresh(&mut self) -> Result<Option<Value>> {
+    fn fresh(&mut self, hold: Option<&mut Hold>) -> Result<Option<Value>> {
         let mut args = self.target.clone();
         args["data_ref_id"] = json!("terminal");
         args["subprotocol"] = json!(DATA);
@@ -103,11 +106,20 @@ impl Client {
             json!({"format":"vt","extra_cursor":true,"extra_modes":true,
             "extra_style":true,"extra_scrolling_region":true,"max_bytes":49152}),
         )?;
-        let (ws, welcome) = open_data(&self.endpoint, &hello)?;
+        let (ws, welcome) = open_data(Ws::open(&self.endpoint, DATA)?, &hello)?;
         self.stream = output::Stream::new(welcome.nonce);
         self.welcome = Some(welcome);
         self.data = Some(ws);
         self.out.painted = true;
+        if let Some(hold) = hold {
+            self.leave(hold)?;
+            self.out.write(b"\x1b[?1049l")?;
+            // Rex sends the history again. Drop ours where the pane is only this client, or it would be there twice.
+            // SAFETY: both calls only read ids of this process.
+            if unsafe { libc::getsid(0) == libc::getpid() } {
+                self.out.write(b"\x1b[3J")?;
+            }
+        }
         self.out.write(b"\x1b[!p\x1b[2J\x1b[H")?;
         let content = screen["content"]
             .as_str()
@@ -138,51 +150,81 @@ impl Client {
         Ok(process.get("last_exit").filter(|v| !v.is_null()).cloned())
     }
 
+    /// Back to the same program, however long it takes. Ends only with Detach or Gone.
     fn recover(&mut self, mut fresh: bool) -> Result<Option<Value>> {
         self.out.disconnected()?;
         self.data = None;
         let deadline = Instant::now() + self.welcome.as_ref().unwrap().keep;
-        let retry = deadline.max(Instant::now() + TIMEOUT);
-        loop {
-            let attempt = (|| {
-                if !fresh && Instant::now() < deadline {
-                    let old = self.welcome.as_ref().unwrap();
-                    let mut hello = vec![2];
-                    hello.extend(old.token);
-                    hello.extend(self.stream.received.to_le_bytes());
-                    match open_data(&self.endpoint, &hello) {
-                        Err(Error::Rejected(_)) => (),
-                        Err(e) => return Err(e),
-                        Ok((ws, welcome)) => {
-                            if old.nonce != welcome.nonce {
-                                return Err(Error::Protocol(
-                                    "Rex changed the terminal channel during resume",
-                                ));
-                            }
-                            self.welcome = Some(welcome);
-                            self.data = Some(ws);
-                            self.restore_control()?;
-                            return Ok(None);
-                        }
-                    }
-                }
+        let mut hold = Hold::new(&self.endpoint, self.keys.paste);
+        let result = loop {
+            let resume = !fresh && !hold.shown && Instant::now() < deadline;
+            let attempt = if resume {
+                self.resume(&mut hold)
+            } else {
                 fresh = true;
-                self.restore_control()?;
-                self.fresh()
-            })();
-            match attempt {
-                Err(Error::Io(_) | Error::Closed(_)) if Instant::now() < retry => {
-                    if fresh || self.data.is_some() {
-                        self.control = None;
-                    }
-                    self.data = None;
-                    self.out
-                        .tty
-                        .pause(Instant::now() + Duration::from_millis(250))?;
+                self.rejoin(&mut hold)
+            };
+            let err = match attempt {
+                Ok(None) => continue, // resuming will not do any more
+                Ok(Some(exit)) => break Ok(exit),
+                Err(Error::Detach) => break Err(Error::Detach),
+                Err(Error::Declined(_, true)) => break Err(Error::Gone),
+                Err(Error::Rejected(_)) if resume => {
+                    fresh = true;
+                    continue;
                 }
-                _ => return attempt,
+                Err(err) => err,
+            };
+            let io = matches!(err, Error::Io(_) | Error::Closed(_));
+            if fresh || self.data.is_some() || !io {
+                self.control = None;
             }
+            self.data = None;
+            if let Err(err) = hold.failed(&mut self.out, &err) {
+                break Err(err);
+            }
+        };
+        self.leave(&mut hold)?;
+        result
+    }
+    /// Carry on with the old stream, if the server kept it. Ok(None): our line is on the screen, so it will not do.
+    fn resume(&mut self, hold: &mut Hold) -> Result<Option<Option<Value>>> {
+        let ws = hold.dial(&mut self.out, &self.endpoint, DATA)?;
+        if hold.shown {
+            return Ok(None);
         }
+        let old = self.welcome.as_ref().unwrap();
+        let mut hello = vec![2];
+        hello.extend(old.token);
+        hello.extend(self.stream.received.to_le_bytes());
+        let (ws, welcome) = open_data(ws, &hello)?;
+        if old.nonce != welcome.nonce {
+            return Err(Error::Protocol(
+                "Rex changed the terminal channel during resume",
+            ));
+        }
+        self.welcome = Some(welcome);
+        self.data = Some(ws);
+        self.restore_control(None)?;
+        Ok(Some(None))
+    }
+    /// A new picture, on a new connection where the old one is not known to work.
+    fn rejoin(&mut self, hold: &mut Hold) -> Result<Option<Option<Value>>> {
+        if hold.shown {
+            self.control = None;
+        }
+        let ws = match self.control {
+            None => Some(hold.dial(&mut self.out, &self.endpoint, CONTROL)?),
+            _ => None,
+        };
+        self.restore_control(ws)?;
+        self.fresh(Some(hold)).map(Some)
+    }
+    fn leave(&mut self, hold: &mut Hold) -> Result<()> {
+        if hold.leave(&mut self.out)? {
+            self.keys = Default::default(); // what was not sent by now is not sent at all
+        }
+        Ok(())
     }
 
     fn output(&mut self) -> Result<Option<Value>> {
@@ -224,14 +266,21 @@ impl Client {
         self.out.write(
             format!("\x1b[0m\x1b[?25h\r\n{notice} Press any key to close.\r\n").as_bytes(),
         )?;
-        while !self.out.tty.ready(-1, -1, None)?[0] {}
+        while !self.out.tty.ready([-1; 3], None)?[0] {}
         let _ = io::stdin().read(&mut [0]);
         Ok(())
     }
 
     fn run(&mut self, query: &str) -> Result<()> {
-        self.connect(Some(query))?;
-        let mut exit = self.fresh()?;
+        match self.follow(query) {
+            Err(Error::Gone) => self.wait_key("This session has ended."),
+            result => result,
+        }
+    }
+    fn follow(&mut self, query: &str) -> Result<()> {
+        self.connect(Some(query), None)?;
+        let mut exit = self.fresh(None)?;
+        let mut answer = None; // the line must carry something by then
         while exit.is_none() {
             // Drain read-ahead on both connections BEFORE sleeping indefinitely.
             match self.output() {
@@ -259,11 +308,25 @@ impl Client {
                     self.send_key()?;
                 }
                 self.drain(false)?;
-                let [input, ctrl, data, resize] = self.out.tty.ready(
+                let fds = [
                     self.control.as_ref().unwrap().ws.fd(),
                     self.data.as_ref().unwrap().fd(),
-                    self.keys.deadline(),
-                )?;
+                    self.out.tty.clock(),
+                ];
+                let first = [self.keys.deadline(), answer].into_iter().flatten().min();
+                let [input, ctrl, data, clock, resize] = self.out.tty.ready(fds, first)?;
+                if ctrl || data {
+                    answer = None;
+                }
+                if clock {
+                    self.out.tty.read_clock();
+                    // A line that died in the sleep looks alive until it is used.
+                    self.control.as_mut().unwrap().ws.send(9, b"")?;
+                    answer = Some(Instant::now() + TIMEOUT);
+                }
+                if answer.is_some_and(|t| t <= Instant::now()) {
+                    return Err(Error::Io(io::ErrorKind::TimedOut));
+                }
                 if data && self.data.as_mut().unwrap().read().is_err() {
                     return Ok(true);
                 }
@@ -275,13 +338,10 @@ impl Client {
                 }
                 let mut buf = [0; 4096];
                 if input {
-                    // SAFETY: read at most buf.len() bytes into this writable array.
-                    // Stdin's buffered reader could retain bytes past the next poll.
-                    let n = unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) };
-                    if n <= 0 {
-                        return Err(Error::Detach);
+                    match tty::read_keys(&mut buf) {
+                        0 => return Err(Error::Detach),
+                        n => self.input(&buf[..n])?,
                     }
-                    self.input(&buf[..n as usize])?;
                 } else if self.keys.deadline().is_some_and(|t| t <= Instant::now()) {
                     self.input(&[])?;
                 }
@@ -292,6 +352,7 @@ impl Client {
                 Ok(true) => exit = self.recover(false)?,
                 Err(Error::Io(_) | Error::Closed(_)) => {
                     self.control = None;
+                    answer = None;
                     exit = self.recover(false)?;
                 }
                 Err(e) => return Err(e),
@@ -401,7 +462,8 @@ fn main() {
     let message = match attach(endpoint, query) {
         Ok(()) | Err(Error::Detach) => return,
         Err(Error::Protocol(msg)) => msg.to_owned(),
-        Err(Error::Declined(name)) => format!("Rex declined {name}"),
+        Err(Error::Gone) => "the session has ended".into(),
+        Err(Error::Declined(name, _)) => format!("Rex declined {name}"),
         Err(Error::Rejected(n)) => format!("Rex refused the data handshake (reason {n})"),
         Err(Error::Closed(_)) => "Rex connection closed".into(),
         Err(Error::Io(kind)) => kind.to_string(),

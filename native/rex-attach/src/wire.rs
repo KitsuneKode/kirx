@@ -17,6 +17,7 @@ pub const MAX: usize = 1 << 20;
 pub const CONTROL: &str = "rex.control.v1";
 pub const DATA: &str = "rex.data.terminal.v1";
 
+#[derive(Clone)]
 pub enum Endpoint {
     Unix(String),
     Tcp(String, u16),
@@ -210,6 +211,9 @@ impl Ws {
 
     pub fn open(endpoint: &Endpoint, protocol: &str) -> Result<Self> {
         let (mut socket, authority) = endpoint.connect()?;
+        if protocol == CONTROL && matches!(endpoint, Endpoint::Tcp(..)) {
+            crate::tty::notice_a_dead_line(socket.as_raw_fd())?; // the data shares the way there
+        }
         let mut random = File::open("/dev/urandom")?;
         let mut raw = [0; 16];
         random.read_exact(&mut raw)?;

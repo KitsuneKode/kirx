@@ -34,9 +34,12 @@ impl Control {
 }
 
 impl Client {
-    pub fn connect(&mut self, query: Option<&str>) -> Result<()> {
+    pub fn connect(&mut self, query: Option<&str>, ws: Option<Ws>) -> Result<()> {
         let mut ctrl = Control {
-            ws: Ws::open(&self.endpoint, CONTROL)?,
+            ws: match ws {
+                Some(ws) => ws,
+                None => Ws::open(&self.endpoint, CONTROL)?,
+            },
             id: Value::Null,
             next: 0,
         };
@@ -75,7 +78,7 @@ impl Client {
                     self.out.record(r)
                 }
             }
-            Err(Error::Declined(_)) => (), // Older servers can decline this optional method.
+            Err(Error::Declined(..)) => (), // Older servers can decline this optional method.
             Err(e) => return Err(e),
         }
         self.out.publish()
@@ -84,15 +87,15 @@ impl Client {
     fn read_ports(&mut self) -> Result<()> {
         match self.terminal("com.superlogical.terminal.ports", json!({})) {
             Ok(res) => self.out.ports(rows(&res["ports"])),
-            Err(Error::Declined(_)) => self.out.ports(&[]),
+            Err(Error::Declined(..)) => self.out.ports(&[]),
             Err(e) => return Err(e),
         }
         Ok(())
     }
 
-    pub fn restore_control(&mut self) -> Result<()> {
+    pub fn restore_control(&mut self, ws: Option<Ws>) -> Result<()> {
         if self.control.is_none() {
-            self.connect(None)
+            self.connect(None, ws)
         } else {
             self.read_ports()?;
             self.out.publish()
@@ -171,7 +174,11 @@ impl Client {
             }
             if msg["type"] == "response" && msg["id"] == id {
                 if !msg["error"].is_null() && msg["error"] != false {
-                    return Err(Error::Declined(method));
+                    // Asked about a block that left its session, own_block answers 400 where the others answer 404.
+                    let status = msg["error"]["status"].as_u64();
+                    let gone =
+                        status == Some(404) || status == Some(400) && method == "session.own_block";
+                    return Err(Error::Declined(method, gone));
                 }
                 if !msg["payload"].is_object() {
                     return Err(Error::Protocol("invalid Rex result"));
