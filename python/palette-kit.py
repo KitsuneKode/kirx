@@ -655,7 +655,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         elif self.page == "forwards" and _cells(keys) + 5 > width:
             foot_left, foot_right = keys.removesuffix("    Esc Close").replace("    ", "  "), ""
         else:
-            foot_left, foot_right = help_, keys
+            foot_left, foot_right = (self.note, "") if self.note else (help_, keys)      # what your Enter just did outranks the row's help
         at(y0 + 3 + room, kit.spread([U.S("  " + foot_left, ink(p.muted), p.bar)], [U.S(foot_right + "  ", ink(p.faint, 3.0), p.bar)], width, p.bar))
         self.scroll, self.rect = v.scroll, (x0, y0, width, height)
         self.hits, self.clear = [(2 + y, 3 + y, i) for y, i in v.hits], ()

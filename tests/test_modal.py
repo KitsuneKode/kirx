@@ -155,6 +155,24 @@ class RequestFitTests(unittest.TestCase):
             self.assertEqual(req.call_count, calls)               # nothing moved: nothing is wrapped again
 
 
+class TextCardTests(unittest.TestCase):
+    def test_what_your_enter_did_is_shown_whole_and_not_lost_beside_the_rows_help(self):
+        import kittymux_theme as T
+        import kittymux_ui as U
+        pal = T.from_colors({"background": 0x1a1b26, "foreground": 0xc0caf5, "active_border_color": 0xbb9af7})
+        pk = _load_palette()
+        p, shown = pk.Palette("request", {"id": "1", "body": "run it", "pid": 1, "w": "1"}), []
+        p.px, p.pal, p.kit, p.items = False, pal, U.Kit(pal, len), [dict(pk.P._item("Answer", "Go to its pane", action={"op": "jump"}), help="help " * 20)]
+        p.shown, p.screen_size = p.items, types.SimpleNamespace(cols=100, rows=30)
+        p.write, p._ansi = shown.append, lambda line: "".join(s.text for s in line)
+        for note, there in (("Claude uses it at once. No restart.", True), ("", False)):
+            shown.clear()
+            p.note = note
+            p._draw_cells(pk.PG.PAGES["request"], note or "Esc Close", "")
+            self.assertEqual("No restart." in "".join(shown), there)
+            self.assertEqual("help help" in "".join(shown), not there)
+
+
 class FontSizeTests(unittest.TestCase):
     def test_last_font_size_wins_and_an_oversized_config_gives_none(self):
         import tempfile

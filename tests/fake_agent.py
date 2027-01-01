@@ -33,7 +33,7 @@ def prompt(said, typed):
 
 
 def menu(said, command):
-    draw(said, [" Bash command", "", "   " + command, "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No, and tell Claude what to do differently (esc)"])
+    draw(said, [RULE, " Bash command", "", "   " + command, "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No, and tell Claude what to do differently (esc)"])
 
 
 def hook(command):
