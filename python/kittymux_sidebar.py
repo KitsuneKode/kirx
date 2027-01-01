@@ -123,7 +123,7 @@ def click(tm, x, y, action):
                 if kittymux_pxbar.by_activity() and any(g.project == what and not g.heading for g in kittymux_pxbar.drawn_groups(osw) or ()):
                     kittymux_pxbar.toggle_section(osw, what)
                 else:
-                    kittymux_pxbar.toggle_group(what)
+                    kittymux_pxbar.toggle_group(what, osw)
                 tm.mark_tab_bar_dirty()
         elif kind == "page":
             band = kittymux_pxbar.band_at(osw, x, y)

@@ -39,9 +39,8 @@ def controls(pt, width, height, pal, hits, activity, counts, alpha):
             icon(pt, cx, cy, pal.text if on else pal.muted)
         else:
             bar._stroke(pt, pal.muted, 1.4, ((cx - PLUS, cy), (cx + PLUS, cy)), ((cx, cy - PLUS), (cx, cy + PLUS)))
-        if name == "collapse":
-            bar.attention_dots(pt, counts, pal, cx + bar.STEP, cy - bar.STEP)
         if name == "collapse":      # all of the header: the icon is elsewhere on the wide bar, and a second click there must still land
+            bar.attention_dots(pt, counts, pal, cx, cy)
             bar._action(hits, name, 0, 0, width, bar.HEADER_H, pt.s)
         else:
             bar._action(hits, name, cx - half, cy - half, BUTTON, BUTTON, pt.s)

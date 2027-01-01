@@ -31,7 +31,7 @@ class FoldAttention(unittest.TestCase):
             self.assertFalse(px.folds(8, "project"))
 
     def test_attention_ink_in_header_and_fold_at_both_widths(self):
-        from test_barpx import B, decode_png, pal
+        from tests.test_barpx import B, decode_png, pal
         if B is None:
             self.skipTest("needs the pixel renderer")
         for width in (48, 72, 240):

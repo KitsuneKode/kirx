@@ -88,6 +88,13 @@ class ActivityOrder(ScanBase):
                         self.sections("waiting", "done", active=1, folded={"Needs you"})):
                 self.assertFalse(px._defer({}, old, new))
 
+    def test_removing_a_folded_tab_updates_the_count_immediately(self):
+        import kittymux_pxbar as px
+        with mock.patch("kittymux_timers.add", return_value=4):
+            old = self.sections("working", "working", folded={"Working"})
+            new = self.sections("working", folded={"Working"})
+            self.assertFalse(px._defer({}, old, new))
+
     def test_first_change_sets_the_only_deadline(self):
         import kittymux_pxbar as px
         old = self.sections("working", "done")
@@ -98,7 +105,7 @@ class ActivityOrder(ScanBase):
                 self.assertEqual(px._defer(view, old, self.sections("idle", second)), now < 1.45)
 
     def test_working_step_does_not_shift_siblings(self):
-        from test_barpx import B, pal
+        from tests.test_barpx import B, pal
         if B is None:
             self.skipTest("needs the pixel renderer")
         import kittymux_groups as g

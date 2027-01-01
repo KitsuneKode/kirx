@@ -30,6 +30,7 @@ SAFE_RT = {
     ("kittymux_psp.py", "_kittymux_psp_rt.seen"): "capped at 1024 by kittymux_bounded.cap_newest",
     ("kittymux_psp.py", "_kittymux_psp_rt.stale"): "capped at 256 by kittymux_bounded.cap_newest",
     ("kittymux_pxbar.py", "_kittymux_pxbar_rt.expanded"): "pruned to live project groups in prune_expanded",
+    ("kittymux_pxbar.py", "_kittymux_pxbar_rt.folds"): "pruned per OS window, fixed activity sections and live projects only",
     ("kittymux_pxbar.py", "_kittymux_pxbar_rt.view"): "one entry per OS window; dropped by clear() and prune()",
     ("kittymux_pxbar.py", "_kittymux_pxbar_rt.windows"): "one entry per OS window; pruned against os_window_map in publish()",
     ("kittymux_scan.py", "_kittymux_scan_rt.accounts"): "capped at 256 by kittymux_bounded.cap_newest",

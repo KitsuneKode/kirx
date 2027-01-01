@@ -154,7 +154,7 @@ def fold_project(osw, project, fold):
 
 
 def prune(live) -> None:
-    """Forget OS windows that are gone (their picture and scroll): the state is keyed by something that keeps arriving."""
+    """Drop pictures, scroll positions and fold preferences when their OS window goes away."""
     for table in (_S.windows, _S.view, _S.folds):
         for osw in [k for k in table if k not in live]:
             table.pop(osw, None)
@@ -265,10 +265,13 @@ def _defer(view, old, groups):
         urgent = tuple(group for group in order if group[0] in ("Needs you", "Failed"))
         return order, active, urgent
 
+    def members(order):
+        return {key for _, folded, rows in order for key in (rows or folded)}
+
     before, focus, urgent = snapshot(old)
     after, selected, requests = snapshot(groups)
     if (view.pop("immediate", False) or not old or before == after or focus != selected or urgent != requests
-            or not {key for _, _, rows in before for key in rows}.issubset(key for _, _, rows in after for key in rows)):
+            or not members(before).issubset(members(after))):
         view.pop("deadline", None)
         return False
     now = time.monotonic()
@@ -514,8 +517,10 @@ def close_hit(os_window_id: int, x_px: float, y_px: float):
     return os_window_id, band.tab_id, getattr(band, "pane", 0)
 
 
-def toggle_group(project: str) -> None:
+def toggle_group(project: str, osw=None) -> None:
     """Open a folded group, or fold it again (a click on its label). The next pass redraws."""
+    if osw is not None:
+        folds(osw, "project").discard(project)
     if project in _S.expanded:
         _S.expanded.discard(project)
     else:
