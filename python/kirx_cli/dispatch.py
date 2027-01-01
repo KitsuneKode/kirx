@@ -41,7 +41,7 @@
                          explain [--window ID] [--last N] [--all] [--json]
   kirx settings    every on/off setting in one list (bar, notifications, safety, opt-in), what each does and why it is on or off:
                          settings [list] | on NAME [--yes] | off NAME | toggle NAME [--yes] | reset NAME|GROUP|all | apply | open     (open: the palette's Settings page)
-  kirx skill       install or print the kirX agent skill for Claude Code, Codex, and OpenCode: skill [--print|--install|--remove]
+  kirx skill       install or print the kirX agent skill for Claude Code, Codex, and OpenCode: skill [app] [--print|--install|--remove]
   kirx tabs        list every live tab across running kitties from tabs.json (safe for agents and scripts): tabs [--json]
   kirx target      name one pane (kid:…, kitty:<pid>:<window>, a window number, or a title). Two matches exit 3 and name both.
   kirx activity    every agent in every kitty, what needs you first (--json: the data). `kirx panel` opens the same page

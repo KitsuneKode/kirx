@@ -19,7 +19,7 @@ class Driver(unittest.TestCase):
 
     def test_compact(self):
         self.assertEqual(screen.compact("Save " + "─" * 50), "Save …")
-        self.assertEqual(screen.compact("█ ▀█ ▄█ ▀█"), "[art]")
+        self.assertEqual(screen.compact("█ ▀█ ▄█ ▀█"), "")
 
     def test_styles(self):
         html = ('<div><div style="filter: invert(100%);">Save</div>\n'
@@ -89,7 +89,7 @@ class Driver(unittest.TestCase):
         new = dict(lines=["█████", "▀▀▀▀▀"], styles=[], focus=[])
         old = dict(lines=["", "", "gone"], styles=[], focus=[])
         self.assertEqual(screen.diff(old, new, True)["changes"],
-                         [dict(line=1, through=2, text="[art]"), dict(line=3, text="")])
+                         [dict(line=3, text="")])
 
     def test_all_commands_json_and_literal_options(self):
         from kirx_app import cli
@@ -118,3 +118,101 @@ class Driver(unittest.TestCase):
             launch.return_value.__enter__.return_value = term
             _, _, issue = fuzz.play(dict(size=[5, 3]), [["press", k] for k in "abcde"])
         self.assertEqual(issue, ("no visible response", 5))
+
+    def test_noise_resize_and_marker(self):
+        old = dict(size=[50, 3], lines=["  ▀▀  Name ▄█", "▀▀▀", "gone"], styles=[], focus=[])
+        new = dict(size=[50, 3], lines=[" █ Name ▀", "▀▀▄", "gone"], styles=["change"], focus=[])
+        self.assertFalse(screen.diff(old, new, True)["changes"])
+        new["size"] = [30, 1]
+        self.assertEqual(screen.diff(old, new, True)["changes"], [dict(line=1, text="Name")])
+        html = '<div>  ▌ <div style="font-weight: bold;">One</div>\n    Two\n    Three</div>'
+        self.assertEqual(screen.focus(html), [1])
+        self.assertEqual(screen.focus('<div>One\n<div style="color: red;">Two</div>\nThree</div>'), [2])
+        self.assertEqual(screen.focus('<div>▌ One\n▌ Two\n▌ Three</div>'), [])
+
+    def test_picture_and_crop(self):
+        import tempfile
+        from kirx_app import media
+        frame = dict(html="<div>Line one\nLine two</div>", size=[32, 5], cursor=None)
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "expected.png"
+            pic = media.render(frame, "2-3")
+            a = media.png(path, pic, "2-3")
+            b = media.png(Path(root) / "again.png", media.render(frame, "2-3"), "2-3")
+            self.assertEqual(a["sha256"], b["sha256"])
+            self.assertEqual(a["pixels"], [288, 36])
+            self.assertTrue(media.compare(path, frame, None, None, None)["matched"])
+            frame["html"] = frame["html"].replace("two", "too")
+            delta = media.compare(path, frame, None, None, None)
+            self.assertFalse(delta["matched"])
+            self.assertLess(delta["pixels"][0], 50)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            with self.assertRaises(FileExistsError):
+                media.png(path, pic)
+            with self.assertRaises(ValueError):
+                media.render(frame, "0-2")
+            with patch.object(media, "LIMIT", 12), self.assertRaises(ValueError):
+                media.png(Path(root) / "big.png", pic)
+
+    def test_recording_limits_and_read_only(self):
+        from kirx_app import capture, cli, mcp
+        from unittest.mock import Mock
+        with patch.object(capture, "cells", return_value={"html": "ok"}):
+            record = capture.Recording()
+            for _ in range(60):
+                record.sample(None, final=True)
+            self.assertEqual(len(record.frames), 50)
+            self.assertTrue(record.capped)
+        for bad in (["shot", "pic.png", "--block", "short"], ["press", "--block", "short", "enter"],
+                    ["record", "start", "--socket", "/tmp/example"], ["shot", "wrong"]):
+            with self.assertRaises(ValueError):
+                cli.parse(bad)
+        ident = "0a1b2c3d-0000-4000-8000-000000000001"
+        req = cli.parse(["shot", "pic.png", "--session", "session:"+ident, "--block", "block:"+ident,
+                         "--socket", "/tmp/example"])
+        with self.assertRaises(ValueError):
+            mcp.restrict(req, Path("/out"), "/work")
+        ctrl = Mock()
+        target = capture.Observer(ctrl, req)
+        for method in ("input", "write", "resize", "reset"):
+            with self.assertRaises(ValueError):
+                target.call(method)
+        ctrl.call.assert_called_once_with("session.attach", {"session_id": req["session"]})
+
+    def test_timing_and_empty_result(self):
+        term = object.__new__(runtime.Terminal)
+        timing = dict(before="x", changes=0, start=0)
+        with patch.object(term, "capture", side_effect=["x", "a", "b", "b"]), \
+             patch("time.monotonic", side_effect=[0, .01, .02, .03, .1]), patch("time.sleep"):
+            self.assertEqual(term.settle(timing=timing), ("b", False, True))
+        self.assertEqual(timing["changes"], 2)
+        self.assertEqual(timing["first_ms"], 20)
+        line = next(screen.display(dict(cursor=None, size=[80, 24], screen="alternate", moving=True,
+                                        changes=[], mouse=False)))
+        self.assertNotIn("cursor", line)
+        self.assertIn("no text change", line)
+
+    def test_app_skill_separate_from_desktop_skill(self):
+        import tempfile
+        import kittymux_skill as skill
+        with tempfile.TemporaryDirectory() as root:
+            paths, _ = skill.install(root, app=True)
+            self.assertEqual(len(paths), 3)
+            self.assertIn("record stop", paths[0].read_text())
+            self.assertFalse(skill.skill_paths(root)[0].exists())
+            paths[0].write_text("custom")
+            self.assertEqual(skill.remove(root, app=True), (paths[1:], paths[:1]))
+
+    def test_selection_can_share_color_with_column_label(self):
+        selected = '<div style="background-color: red;">'
+        html = f'<div>Process {selected}sort</div> time\n{selected}First process</div>\nSecond process</div>'
+        self.assertEqual(screen.focus(html), [2])
+        footer = html[:-6] + f'\n\n{selected}Shortcuts</div></div>'
+        self.assertIn(2, screen.focus(footer))
+        old = dict(lines=["Cursor", "Hello", "World"], focus=[])
+        new = dict(lines=["Cursor", "~", "~"], focus=[])
+        self.assertEqual(screen.diff(old, new, False)["changes"], [dict(line=2, through=3, text="")])
+
+    def test_nested_marker_and_separate_footer(self):
+        html = '<div>│ ○ ✓ First\n│  ▌  ○ ✓ Second\n\n\n<div style="background-color: red;">Help</div></div>'
+        self.assertEqual(screen.focus(html), [2])

@@ -14,6 +14,8 @@ def enabled():
 
 
 def restrict(req, root, fixture):
+    if any(req.get(k) is not None for k in ("socket", "block", "session", "font", "crop")):
+        raise ValueError("MCP captures use private sessions and the bundled font only")
     if req.get("unsafe") or req.get("ro") or req.get("out", ".") != ".":
         raise ValueError("MCP uses only the configured read-only fixture")
     if "argv" in req:
@@ -21,7 +23,7 @@ def restrict(req, root, fixture):
         if "/" in name or not shutil.which(name, path=os.defpath):
             raise ValueError("use a system command name")
         req["ro"] = str(fixture)
-    if "file" in req:
+    if req.get("file") is not None:
         if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,95}", req["file"]):
             raise ValueError("use a simple filename")
         req["file"] = str(root / req["file"])
@@ -43,6 +45,8 @@ class Workspace:
                                input=json.dumps([argv, str(self.root), os.environ["KIRX_MCP_APP_DIR"]]),
                                capture_output=True, text=True)
         data = json.loads(child.stdout)
+        if "path" in data:
+            data["path"] = Path(data["path"]).name
         if isinstance(data.get("faults"), dict):
             for fault in data["faults"].values():
                 fault["file"] = Path(fault["file"]).name

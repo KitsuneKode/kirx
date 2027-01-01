@@ -270,12 +270,15 @@ With `kirx settings`, a setting that changes what leaves your machine, what move
 Installs or prints a small agent skill (`SKILL.md`) for Claude Code, Codex, and OpenCode so coding agents know how to inspect live tabs, open companion panes without stealing focus, read output, and clean up only panes they created.
 
 ```sh
+kirx skill app --print
 kirx skill --print
 kirx skill --install
 kirx skill --remove
 ```
 
 `--install` writes into `~/.claude/skills/kittymux/SKILL.md`, `~/.codex/skills/kittymux/SKILL.md`, and `~/.agents/skills/kittymux/SKILL.md`. It skips any file that does not carry kirX's own marker, and `--remove` removes only files kirX wrote.
+
+Add `app` before the option for the separate `kirx-app` skill. It covers text, colour, pictures and recordings in [headless terminal tests](/docs/developer/app-driver).
 
 ## `kirx tabs`
 

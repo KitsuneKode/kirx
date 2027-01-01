@@ -333,7 +333,7 @@ kirx app check hello
 kirx app close
 ```
 
-Each action shows the cursor and changed lines. Add `--json` for scripts. See the [agent guide](docs/developer/app-driver.mdx) for mouse input, snapshots, sandbox limits, seeded fuzzing, replays and the optional MCP tool.
+Use `kirx app press --time down` to measure a response. Use `kirx app shot menu.png --rows 4-9` for a crop or `kirx app record start` followed by `kirx app record stop demo.gif` for motion. Pictures require Pillow and may contain private text. Add `--json` for scripts. Print the short skill with `kirx skill app --print`. See the [agent guide](docs/developer/app-driver.mdx) for mouse input, snapshots, sandbox limits, seeded fuzzing, replays and the optional MCP tool.
 
 ## Agent status hooks (optional)
 

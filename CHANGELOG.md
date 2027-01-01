@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- **Headless terminal tests.** Use `kirx app` to open an app, read changed rows, send keys, click, resize and compare screens. Seeded tests save short replays on faults. Requires Linux and Rex. The default sandbox uses Bubblewrap. The optional MCP tool needs its own fixture directory.
+- **Headless terminal tests.** Use `kirx app` to open an app, read changed rows, send keys, click, resize and compare screens. Artwork stays quiet. Measure key response with `press --time`, compare PNG crops or record a GIF or text asciicast. Existing blocks require an explicit read-only capture target. Seeded tests save short replays on faults. Requires Linux and Rex. The default sandbox uses Bubblewrap. The optional MCP tool needs its own fixture directory.
 - **Faster CLI startup.** `kirx` and `kittymux` load commands on demand. Repeated calls can reuse Python’s bytecode cache even when the installation directory is read-only.
 
 - **Since you last looked.** The command palette starts with what your agents did while you looked elsewhere for five minutes or more: agents that need you (with their question), failed or out of quota, then finished runs (with their file and line summary when known). At most five rows appear, followed by **N more in Activity**. One agent appears once and is not repeated under **Needs you**; muted agents, closed panes and prompts the agent already moved past are left out. Once it has been on screen it does not repeat, while every event stays in **Activity**. Enter jumps to the pane and marks the event read; Tab opens its request. Built from existing inbox, agent and diff records in both the drawn and text cards.

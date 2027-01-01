@@ -6,11 +6,15 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = [ROOT / "bin/kirx", "app"]
 TARGET = ["--ro", ROOT / "tests", "--", "python3", "app_fixture.py"]
+sys.path.insert(0, str(ROOT / "python"))
+from kirx_app import runtime
+
 if not shutil.which("rex"):
     raise SystemExit(print("SKIP: install Rex to run the headless app rig"))
 
@@ -41,6 +45,23 @@ with tempfile.TemporaryDirectory() as root:
         result = run("open", "--size", "50x10", *TARGET)
         assert result["focus"] == [1] and result["mouse"] and result["screen"] == "alternate"
         assert run("list")["apps"] == ["default"]
+        png = Path(root) / "sample.png"
+        first = run("shot", png, "--rows", "1-2")
+        assert first["sha256"] == run("shot", Path(root)/"again.png", "--rows", "1-2")["sha256"]
+        run("compare", png)
+        run("record", "start")
+        timing = run("press", "--time", "down")["timing"]
+        assert timing["first_ms"] <= timing["settled_ms"] and timing["changes"] > 0
+        clip = run("record", "stop", Path(root)/"test.gif")
+        from PIL import Image
+        with Image.open(clip["path"]) as gif:
+            assert gif.n_frames >= 2
+        crop = run("compare", png, code=1)
+        assert crop["pixels"][0] < first["pixels"][0]
+        run("record", "start", Path(root)/"test.cast")
+        run("press", "up")
+        cast = run("record", "stop")
+        assert json.loads(Path(cast["path"]).read_text().splitlines()[0])["version"] == 2
         snap = Path(root) / "sample"
         run("snapshot", snap)
         run("compare", snap)
@@ -70,6 +91,17 @@ with tempfile.TemporaryDirectory() as root:
         run("open", *TARGET, "crash")
         assert run("press", "/", "tab", code=1)["exit"] == 17
         assert not run("list")["apps"]
+        runtime.supervise()
+        with runtime.launch(dict(argv=["python3", "app_fixture.py"], ro=ROOT / "tests",
+                                 unsafe=False, size=[50, 10])) as term:
+            term.settle(.1, 2, True)
+            target = ["--socket", term.ctrl.ws.sock.getpeername(), "--session", term.target["session_id"],
+                      "--block", term.target["block_id"]]
+            before = term.capture()
+            assert "private" in run("shot", Path(root)/"named.png", *target)["warning"]
+            run("record", "start", *target)
+            run("record", "stop", Path(root)/"named.gif", *target)
+            assert term.capture() == before and term.call("size")["owner"] is None
         proc = subprocess.Popen([*CLI, "fuzz", "--for", "60s", "--out", root, *TARGET],
                                 stdout=subprocess.DEVNULL)
         time.sleep(.7)
@@ -79,12 +111,13 @@ with tempfile.TemporaryDirectory() as root:
         with subprocess.Popen([ROOT / "bin/kirx-mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True, env=dict(os.environ, KIRX_MCP_APP_DIR=str(ROOT / "tests"))) as mcp:
             for i, argv in enumerate((["open", "--", "cat"], ["type", "sample"], ["check", "sample"],
-                                      ["snapshot", "screen"], ["compare", "screen"], ["close"])):
+                                      ["snapshot", "screen"], ["compare", "screen"], ["shot", "a.png"],
+                                      ["compare", "a.png"], ["close"])):
                 msg = dict(jsonrpc="2.0", id=i, method="tools/call",
                            params=dict(name="kirx_app", arguments=dict(argv=argv)))
                 print(json.dumps(msg), file=mcp.stdin, flush=True)
                 answer = json.loads(mcp.stdout.readline())["result"]
-                assert answer["structuredContent"].get("matched", True), answer
+                assert "structuredContent" in answer and answer["structuredContent"].get("matched", True), (argv, answer)
             mcp.stdin.close()
             assert mcp.wait(5) == 0
     finally:

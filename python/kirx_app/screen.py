@@ -1,5 +1,5 @@
 """Reduce Rex's formatted active screen. Never interpret a live VT stream."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from html.parser import HTMLParser
 import re
 import unicodedata
@@ -41,64 +41,103 @@ def mouse(modes, x, y, button):
 
 
 class Styles(HTMLParser):
+    """Rex formats one active grid as nested inline HTML with literal newlines."""
     def __init__(self):
         super().__init__()
-        self.line = 1
-        self.reverse = set()
-        self.background = defaultdict(set)
-        self.stack = []
+        self.rows = [[]]
+        self.stack = [{}]
 
     def handle_starttag(self, tag, attrs):
-        self.stack.append(dict(attrs).get("style", ""))
+        style = self.stack[-1].copy()
+        for field in dict(attrs).get("style", "").split(";"):
+            name, sep, value = field.partition(":")
+            if sep:
+                style[name.strip()] = value.strip()
+        self.stack.append(style)
 
     def handle_endtag(self, tag):
-        if self.stack:
+        if len(self.stack) > 1:
             self.stack.pop()
 
     def handle_data(self, text):
         for i, part in enumerate(text.split("\n")):
-            self.line += bool(i)
-            if re.search(r"\w", part):
-                for style in self.stack:
-                    if "invert(" in style:
-                        self.reverse.add(self.line)
-                    if color := re.search(r"background(?:-color)?:\s*([^;]+)", style):
-                        self.background[color[1]].add(self.line)
+            if i:
+                self.rows.append([])
+            if part:
+                self.rows[-1].append((part, self.stack[-1]))
+
+
+def spans(html):
+    parser = Styles()
+    parser.feed(html)
+    return parser.rows
 
 
 def focus(html):
-    styles = Styles()
-    styles.feed(html)
-    selected = styles.reverse
-    for rows in styles.background.values():
-        if len(rows) == 1 and styles.line > 1:
-            selected.update(rows)
+    rows = spans(html)
+    selected = set()
+    labels = {}
+    backgrounds = defaultdict(set)
+    for n, runs in enumerate(rows, 1):
+        line = "".join(text for text, _ in runs)
+        label = re.search(r"\w", line)
+        if not label:
+            continue
+        coverage = Counter()
+        for text, style in runs:
+            bg = style.get("background-color", style.get("background"))
+            if bg:
+                coverage[bg] += len(text)
+            if not re.search(r"\w", text):
+                continue
+            if "invert(" in style.get("filter", ""):
+                selected.add(n)
+            marker = any(ch in line[:label.start()] for ch in "▌▶❯>")
+            labels.setdefault(n, (label.start(), marker,
+                                  style.get("font-weight") == "bold", style.get("color")))
+        # A single accented column (htop sorts this way) does not make
+        # another row with that colour across its full width unselected.
+        for bg, count in coverage.items():
+            if count >= len(line):
+                backgrounds[bg].add(n)
+    for group in backgrounds.values():
+        for n in group:
+            if (n-1 in labels or n+1 in labels) and not any(0 < abs(i - n) <= 2 for i in group):
+                selected.add(n)
+    for n, (indent, marker, bold, color) in labels.items():
+        peers = [props for i, props in labels.items()
+                 if i != n and abs(i - n) <= 2 and abs(props[0] - indent) <= (5 if marker else 1)]
+        if peers and ((marker and not any(p[1] for p in peers)) or (bold and not any(p[2] for p in peers))):
+            selected.add(n)
+        if color and len(peers) > 1 and len({p[3] for p in peers}) == 1 and color != peers[0][3]:
+            selected.add(n)
     return sorted(selected)
 
 
 def compact(line):
-    if len(re.findall("[▀-▟]", line)) >= 4:
-        if not re.search(r"\w", line):
-            return "[art]"
-        line = re.sub(r"[▀-▟][▀-▟ ]{3,}", "[art]", line)
+    line = line.strip()
+    if re.fullmatch(r"~?[─-╿▀-▟╲╱\s]*", line):
+        return ""
+    # A single left bar is often a selection marker. Preserve it beside text.
+    line = re.sub(r"^(?:[▀-▋▍-▟]\s*)+", "", line)
+    line = re.sub(r"[▀-▟\s]+$", "", line)
     return re.sub("[─-╿▀-▟]{5,}", "…", line)
 
 
 def styles(html):
-    # The outer HTML container ends on the last occupied row. Keep its
-    # closing tag out of diffs when only the number of rows changes.
-    body = html.partition(">")[2].removesuffix("</div>")
-    return body.split("\n")
+    return html.partition(">")[2].removesuffix("</div>").split("\n")
+
+
+def cursor(vt):
+    positions = re.findall(r"\x1b\[(\d+);(\d+)H", vt)
+    return list(map(int, reversed(positions[-1]))) if positions else None
 
 
 def snapshot(term, vt):
-    # Rex can restore the character under the cursor after the final CUP.
-    cursors = re.findall(r"\x1b\[(\d+);(\d+)H", vt)
-    cursor = list(map(int, reversed(cursors[-1]))) if cursors else None
     page, modes = term.modes()
     html = term.capture("html")
     return dict(size=term.size, lines=term.capture().split("\n"), styles=styles(html),
-                focus=focus(html), cursor=cursor,
+                focus=focus(html), cursor=cursor(vt) if 25 in modes else None,
                 visible=25 in modes, mouse=reporting(modes), screen=page)
 
 
@@ -106,39 +145,45 @@ def diff(old, new, moving, full=False, colors=False):
     result = {k: v for k, v in new.items() if k not in ("lines", "styles")}
     changes = result["changes"] = []
     result["moving"] = moving
-
-    def row(frame, i):
-        return tuple(frame[k][i] if i < len(frame.get(k, [])) else "" for k in ("lines", "styles"))
-
-    for i in range(max(len(old.get("lines", [])), len(new["lines"]))):
-        text, html = row(new, i)
-        if not full and row(old, i) == (text, html) and ((i + 1 in old.get("focus", [])) == (i + 1 in new["focus"])):
+    if old.get("size") != new.get("size"):
+        old = {}
+    count = max(len(old.get("lines", [])), len(new["lines"]))
+    for i in range(min(count, new.get("size", [0, count])[1])):
+        raw = new["lines"][i] if i < len(new["lines"]) else ""
+        text = raw if full else compact(raw)
+        before = compact(old["lines"][i]) if i < len(old.get("lines", [])) else ""
+        selected = (i + 1 in old.get("focus", [])) != (i + 1 in new["focus"])
+        if not full and before == text and not (text and selected):
             continue
-        if not full and not old and not text.strip():
-            continue
-        if not full and not colors and changes and changes[-1]["text"] == "[art]" and compact(text) == "[art]":
+        if not full and not text and changes and not changes[-1]["text"]:
             if changes[-1].get("through", changes[-1]["line"]) == i:
                 changes[-1]["through"] = i + 1
                 continue
-        if not full or i < len(new["lines"]):
-            change = dict(line=i + 1, text=text if full else compact(text.rstrip()))
-            if colors:
-                change["html"] = html
-            changes.append(change)
+        change = dict(line=i + 1, text=text)
+        if colors:
+            change["html"] = new["styles"][i] if i < len(new["styles"]) else ""
+        changes.append(change)
     return result
 
 
 def display(data):
-    x, y = data["cursor"] or ("?", "?")
-    state = "moving" if data["moving"] else "idle"
-    flags = [data["screen"], state]
+    flags = [data["screen"], "moving" if data["moving"] else "idle"]
     if data["mouse"]:
         flags.append("mouse")
-    if not data["visible"]:
-        flags.append("hidden")
-    yield "%dx%d" % tuple(data["size"]) + f" cursor {x},{y} " + " ".join(flags)
+    if data.get("cursor"):
+        flags.append("cursor %d,%d" % tuple(data["cursor"]))
+    if not data["changes"]:
+        flags.append("no text change")
+    yield "%dx%d" % tuple(data["size"]) + " " + " ".join(flags)
     for change in data["changes"]:
         n = change["line"]
         mark = ">" if n in data["focus"] else " "
-        end = "-" + str(change["through"]) if "through" in change else ""
-        yield f"{mark}{n}{end} " + change.get("html", change["text"])
+        if "through" in change:
+            yield f" {n}-{change['through']} cleared"
+        else:
+            yield f"{mark}{n} " + change.get("html", change["text"])
+    if timing := data.get("timing"):
+        first = timing["first_ms"]
+        settled = timing["settled_ms"]
+        yield (f"first {first} ms" if first is not None else "no visible change") + (
+            f", settled {settled} ms" if settled is not None else ", still moving") + f", {timing['changes']} changes"

@@ -7,7 +7,7 @@ from pathlib import Path
 import signal
 import sys
 
-from . import session, screen, runtime
+from . import session, screen, runtime, capture, media
 from kittymux_rexattach import ProtocolError
 
 
@@ -40,7 +40,7 @@ def parse(argv):
     args = [a for a in argv[:split] if a != "--json"]
     cmds = p.add_subparsers(dest="op", required=True)
     for op in ("open", "see", "press", "type", "paste", "click", "scroll", "size", "wait", "check",
-               "snapshot", "compare", "list", "close", "fuzz", "replay"):
+               "shot", "record", "snapshot", "compare", "list", "close", "fuzz", "replay"):
         sub = cmds.add_parser(op, allow_abbrev=False)
         if op in ("open", "fuzz", "replay"):
             sub.add_argument("--ro", metavar="DIR", help="mount a fixture directory read-only at /work")
@@ -55,6 +55,7 @@ def parse(argv):
             sub.add_argument("--full", action="store_true")
             sub.add_argument("--colors", action="store_true", help="include Rex HTML styles")
         if op == "press":
+            sub.add_argument("--time", action="store_true")
             sub.add_argument("keys", nargs="+")
         if op in ("type", "paste", "check"):
             sub.add_argument("text")
@@ -72,7 +73,15 @@ def parse(argv):
             mode.add_argument("--gone", action="store_true")
             sub.add_argument("text", nargs="?")
             sub.add_argument("--timeout", default="10s")
-        if op in ("snapshot", "compare", "replay"):
+        if op in ("shot", "compare", "record"):
+            for flag in ("rows", "font", "block", "session", "socket"):
+                sub.add_argument("--" + flag)
+        if op == "compare":
+            sub.add_argument("--crop")
+        if op == "record":
+            sub.add_argument("mode", choices=["start", "stop"])
+            sub.add_argument("file", nargs="?")
+        if op in ("snapshot", "shot", "compare", "replay"):
             sub.add_argument("file")
         if op == "fuzz":
             sub.add_argument("--seed", type=int, default=1)
@@ -90,6 +99,16 @@ def parse(argv):
         return config
     req = vars(p.parse_args(args + argv[split:]))
     op = req["op"]
+    if op in ("shot", "compare", "record"):
+        capture.validate(req)
+        if op == "shot" and not req["file"].endswith(".png"):
+            raise ValueError("shot requires FILE.png")
+        if op == "record" and req["file"] and not req["file"].endswith((".gif", ".cast")):
+            raise ValueError("use record stop FILE.gif or FILE.cast")
+        if op == "record" and req["mode"] == "start":
+            if req["rows"] or req["font"]:
+                raise ValueError("give the font and rows to record stop")
+
     if op == "press":
         req["step"] = [op, *req["keys"]]
     if op in ("type", "paste"):
@@ -114,6 +133,32 @@ def save(path, data):
         json.dump(data, f, ensure_ascii=False)
 
 
+def picture(name, req):
+    observer = bool(req.get("block"))
+    if observer:
+        name = capture.observer_name(req)
+    if req["op"] == "record":
+        if req["file"]:
+            req["file"] = str(Path(req["file"]).absolute())
+        if observer and req["mode"] == "start":
+            data = session.open_app(name, req)
+        else:
+            data = session.request(name, req)
+    elif observer:
+        with capture.observe(req) as term:
+            data = {"frames": [capture.cells(term)]}
+    else:
+        data = session.request(name, {"op": "shot"})
+    if "frames" in data:
+        frames = data.pop("frames")
+        if req["op"] == "record":
+            req["file"] = data.pop("destination")
+        data.update(media.export(req, frames))
+    if observer:
+        data["warning"] = capture.WARNING
+    return data
+
+
 def execute(req):
     op = req["op"]
     if op == "list":
@@ -123,6 +168,10 @@ def execute(req):
         runtime.supervise()
         return fuzz.run(req)
     name = req.pop("name")
+    if name.startswith("_ro_"):
+        raise ValueError("reserved capture name")
+    if op in ("shot", "record") or (op == "compare" and req["file"].endswith(".png")):
+        return picture(name, req)
     if op == "open":
         return session.open_app(name, req)
     data = session.request(name, req)
@@ -163,7 +212,7 @@ def main(argv):
         req = parse(argv)
         data = execute(req.copy())
     except KeyboardInterrupt:
-        if "name" in req and req["op"] != "open":
+        if "name" in req and req["op"] != "open" and not req.get("block"):
             try:
                 session.request(req["name"], {"op": "close"})
             except (OSError, ValueError):

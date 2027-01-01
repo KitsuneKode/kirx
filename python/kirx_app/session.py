@@ -15,7 +15,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     __package__ = "kirx_app"
 
-from . import screen, runtime
+from . import screen, runtime, capture
 from kittymux_rexattach import ProtocolError
 
 
@@ -82,6 +82,15 @@ def action(term, req, previous, peer=None):
     op = req["op"]
     if op == "ping":
         return {"alive": True}
+    if op == "record":
+        return capture.record(term, req)
+    if op == "shot":
+        return {"frames": [capture.cells(term)]}
+    timing = None
+    if req.get("time"):
+        visible = 25 in term.modes()[1]
+        timing = dict(before=term.capture("vt", extra_cursor=visible), start=time.monotonic(),
+                      changes=0, cursor=visible)
     if op in ("click", "scroll"):
         x, y = req["position"]
         _, modes = term.modes()
@@ -101,11 +110,17 @@ def action(term, req, previous, peer=None):
     def cancelled():
         return peer is not None and select.select([peer], [], [], 0)[0] and not peer.recv(1, socket.MSG_PEEK)
 
-    vt, moving, ok = term.settle(quiet=.15 if op in ("wait", "open", "size") else .045,
-                                 limit=req.get("timeout", 3 if op == "open" else .5),
-                                 first=op == "open", match=match, cancelled=cancelled)
+    vt, moving, ok = term.settle(quiet=.15 if timing or op in ("wait", "open", "size") else .045,
+                                 limit=req.get("timeout", .8 if op == "open" else .5),
+                                 first=op == "open", match=match, cancelled=cancelled, timing=timing)
+    settled = time.monotonic()
     frame = screen.snapshot(term, vt)
     result = screen.diff(previous, frame, moving, req.get("full") or req.get("colors"), req.get("colors"))
+    if timing is not None:
+        start = timing.pop("start")
+        timing.setdefault("first_ms", None)
+        timing["settled_ms"] = None if moving else round((settled-start)*1000, 1)
+        result["timing"] = timing
     previous.update(frame)
     if op in ("compare", "snapshot"):
         result["frame"] = frame
@@ -125,25 +140,37 @@ def serve(config):
         peer = None
         try:
             listener.listen()
-            listener.settimeout(.4)
-            with runtime.launch(config) as term:
+            observer = config.get("block") is not None
+            context = capture.observe(config) if observer else runtime.launch(config)
+            with context as term:
                 previous = {}
-                result = action(term, {"op": "open"}, previous)
+                result = action(term, config if observer else {"op": "open"}, previous)
                 if "exit" in result:
                     return result
                 sys.stdout.buffer.write(packet(result))
                 sys.stdout.buffer.close()
-                deadline = time.monotonic() + 1800
+                deadline = time.monotonic() + (40 if observer else 1800)
                 while time.monotonic() < deadline:
+                    recording = getattr(term, "recording", None)
+                    delay = .4
+                    if recording and not recording.capped:
+                        recording.sample(term)
+                        delay = max(.01, recording.next - time.monotonic())
+                    listener.settimeout(delay)
                     try:
                         peer, _ = listener.accept()
                     except TimeoutError:
-                        if term.exit() is not None:
+                        if not observer and term.exit() is not None:
                             break
                         continue
                     peer.settimeout(5)
                     with peer.makefile("rb") as stream:
                         req = json.loads(stream.readline(1024 * 1024))
+                    if observer and not (req["op"] == "record" and req["mode"] == "stop"):
+                        peer.sendall(packet({"error": "read-only capture"}))
+                        peer.close()
+                        peer = None
+                        continue
                     if req["op"] == "close":
                         result = {"closed": True}
                         break
@@ -151,13 +178,13 @@ def serve(config):
                         result = action(term, req, previous, peer)
                     except (ProtocolError, ValueError) as exc:
                         result = {"error": str(exc)}
-                    if "exit" in result:
+                    if (observer and "frames" in result) or "exit" in result:
                         break
                     peer.sendall(packet(result))
                     peer.close()
                     peer = None
                     if req["op"] != "ping":
-                        deadline = time.monotonic() + 1800
+                        deadline = time.monotonic() + (40 if observer else 1800)
         finally:
             Path(path).unlink(missing_ok=True)
         if peer:

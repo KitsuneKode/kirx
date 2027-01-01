@@ -167,15 +167,25 @@ class Terminal:
         else:
             raise ValueError("unknown input")
 
-    def settle(self, quiet=.05, limit=.5, first=False, match=None, cancelled=None):
+    def settle(self, quiet=.05, limit=.5, first=False, match=None, cancelled=None, timing=None):
         start = time.monotonic()
         last = None
+        cursor = True
+        if timing is not None:
+            cursor = timing.pop("cursor", True)
+            last = timing.pop("before")
+            since = timing["start"]
         while True:
             if cancelled and cancelled():
                 raise BrokenPipeError("client disconnected")
-            data = self.capture("vt", extra_cursor=True)
+            if getattr(self, "recording", None):
+                self.recording.sample(self)
+            data = self.capture("vt", extra_cursor=cursor)
             now = time.monotonic()
             if data != last:
+                if timing is not None:
+                    timing["changes"] += 1
+                    timing.setdefault("first_ms", round((now - timing["start"]) * 1000, 1))
                 last, since = data, now
             stable = now - since >= quiet
             if match and match(self.capture()) and (stable or now - start >= min(limit, .15)):
