@@ -229,6 +229,12 @@ class ControlsTest(unittest.TestCase):
         self.assertEqual([call.args[3] for call in draw.call_args_list],
                          ["Review", "Fix lint", "Internationalization"])
 
+    def test_rail_titles_stay_on_one_line_and_blank_ones_name_the_project(self):
+        from unittest.mock import patch
+        with patch.object(B, "_faded", wraps=B._faded) as draw:
+            B.render(G.group([G.Row(1, "a\nb", "web"), G.Row(2, "   ", "web")]), pal(), 72, 510)
+        self.assertEqual([call.args[3] for call in draw.call_args_list], ["a b", "web"])
+
     def test_the_rail_uses_its_width(self):
         self.assertIn(rail.TILE, range(28, 31))
         out = B.render(session(), pal(), width=90, height=480)

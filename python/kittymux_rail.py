@@ -75,10 +75,10 @@ def item(pt, row, width, y, pal, alpha):
             pt.dot(bx, by, 3, pal.ok)
         else:
             bar.state_mark(pt, bx, by, row, pal)
-    title = row.title or row.project or "Untitled"
+    title = " ".join(row.title.split()) or row.project or "Untitled"
     room = max(1, w - bar.STEP)
     if pt.text_w(title, LABEL, family=bar.UI) > room:
-        title = title.split(maxsplit=1)[0] if title.strip() else "Untitled"
+        title = title.split(maxsplit=1)[0]
     room = min(room, pt.text_w(title, LABEL, family=bar.UI))
     ink = pal.faint if row.muted else pal.text if row.active else pal.muted
     bar._faded(pt, cx - room / 2, y + ROW - 12, title, LABEL, ink, room, family=bar.UI)
