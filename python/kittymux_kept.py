@@ -36,15 +36,20 @@ _WAS = re.compile(r"([0-9A-Za-z-]{1,64}):(\d{1,10}):(\d{1,20})")
 
 # ── what is kept: no kitty here ───────────────────────────────────────────────
 def server(env=None) -> str:
-    """This computer's Rex socket. A kitty with sockets of its own (a test) uses only a server it is given by name."""
+    """This computer's Rex socket. A kitty with sockets or a state folder of its own (a test, `kirx demo`) uses only a server it is given by
+    name: what somebody tries out must never end up among their real sessions."""
     env = os.environ if env is None else env
-    if env.get("KITTYMUX_SOCKET_DIRS"):
+    if private(env):
         return env.get("KITTYMUX_REX_ENDPOINT", "")
     if env.get("REX_SERVER"):
         return env["REX_SERVER"]
     base = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     new, old = os.path.join(base, "rex", "server.sock"), os.path.join(base, "rex")
     return old if not os.path.exists(new) and os.path.exists(old) and not os.path.isdir(old) else new
+
+
+def private(env) -> bool:
+    return bool(env.get("KITTYMUX_SOCKET_DIRS") or env.get("KITTYMUX_STATE"))
 
 
 def lacking(env=None) -> str:
@@ -59,6 +64,8 @@ def lacking(env=None) -> str:
         return "no private runtime folder"
     if srv.partition("://")[0] not in (srv, "unix"):
         return "REX_SERVER names another computer"
+    if not srv:
+        return "this kitty has a state folder of its own and no KITTYMUX_REX_ENDPOINT"
     path = srv.removeprefix("unix://")
     try:
         if os.stat(path).st_uid != os.getuid():

@@ -20,6 +20,7 @@ use std::{
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
         fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt},
+        net::UnixStream,
         process::CommandExt,
     },
     path::{Path, PathBuf},
@@ -235,24 +236,40 @@ fn started(pid: u32) -> Option<u64> {
     fields.nth(18)?.parse().ok().filter(|_| !dead)
 }
 
-/// Did a Rex of this account start in the last ten seconds?
-fn starting() -> bool {
-    let uptime = fs::read_to_string("/proc/uptime").unwrap_or_default();
-    let Some(now) = uptime.split('.').next().and_then(|s| s.parse::<u64>().ok()) else {
+/// Is this server only starting? It is when the process behind the socket is a Rex less than ten seconds old, or a
+/// service manager that keeps the socket for one.
+fn starting(endpoint: &Endpoint) -> bool {
+    let Endpoint::Unix(path) = endpoint else {
         return false;
     };
-    // SAFETY: both calls only read a number.
-    let (me, ticks) = unsafe { (libc::getuid(), libc::sysconf(libc::_SC_CLK_TCK) as u64) };
-    fs::read_dir("/proc").into_iter().flatten().any(|entry| {
-        let pid = entry
-            .ok()
-            .and_then(|e| e.file_name().to_str()?.parse().ok());
-        pid.is_some_and(|pid: u32| {
-            fs::read(format!("/proc/{pid}/comm")).is_ok_and(|c| c == b"rex\n")
-                && fs::metadata(format!("/proc/{pid}")).is_ok_and(|m| m.uid() == me)
-                && started(pid).is_some_and(|t| now.saturating_sub(t / ticks) < 10)
-        })
-    })
+    let Ok(socket) = UnixStream::connect(path) else {
+        return false;
+    };
+    // SAFETY: a plain structure, its true size, and a descriptor that lives until the end of this function.
+    let mut peer: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut size = size_of::<libc::ucred>() as libc::socklen_t;
+    let (level, option) = (libc::SOL_SOCKET, libc::SO_PEERCRED);
+    let to = (&raw mut peer).cast();
+    if unsafe { libc::getsockopt(socket.as_raw_fd(), level, option, to, &mut size) } != 0 {
+        return false;
+    }
+    let uptime = fs::read_to_string("/proc/uptime").unwrap_or_default();
+    let Some(now) = uptime.split('.').next().and_then(|s| s.parse().ok()) else {
+        return false;
+    };
+    // SAFETY: only reads a number.
+    let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) } as u64;
+    let young = |pid: u32| {
+        let name = fs::read(format!("/proc/{pid}/comm")).unwrap_or_default();
+        name == b"rex\n" && started(pid).is_some_and(|t| u64::saturating_sub(now, t / ticks) < 10)
+    };
+    let pid = peer.pid as u32;
+    if fs::read(format!("/proc/{pid}/comm")).is_ok_and(|name| name == b"systemd\n") {
+        let all = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"));
+        let all = all.unwrap_or_default();
+        return all.split(' ').filter_map(|p| p.parse().ok()).any(young);
+    }
+    young(pid)
 }
 
 /// The file `views/<block>`: who shows a kept terminal, and what runs in it. The viewer holds a lock on it as long as it
@@ -379,8 +396,10 @@ impl Server {
     }
     /// The same terminal again, if it still runs and nobody shows it.
     fn again(&mut self, was: &Was) -> Option<(Made, View)> {
-        let (file, path) = View::take(&was.block, false)?;
-        let text = fs::read_to_string(&path).ok()?;
+        let (mut file, path) = View::take(&was.block, false)?;
+        // Through this one descriptor: closing any other one of the same file would give up the lock.
+        let mut text = String::new();
+        file.read_to_string(&mut text).ok()?;
         let line = |name: &str| {
             let value = text
                 .lines()
@@ -469,7 +488,7 @@ fn make(keep: &Keep, endpoint: &Endpoint, server: &str, cli: &str, note: &str) -
     HURRY.set(Some(Instant::now() + PATIENCE));
     let open = || Control::open(endpoint, None, &Value::Null).map(|(control, _)| Server(control));
     let mut rex = match open() {
-        Err(Error::Io(_) | Error::Closed(_)) if starting() => {
+        Err(Error::Io(_) | Error::Closed(_)) if starting(endpoint) => {
             HURRY.set(Some(Instant::now() + STARTING));
             open()?
         }

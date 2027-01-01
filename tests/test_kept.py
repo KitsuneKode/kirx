@@ -85,7 +85,10 @@ class Views(Folder):
 
     def test_only_a_server_of_this_computer_that_is_there(self):
         with mock.patch.object(K.os, "access", return_value=True):
-            self.assertEqual(K.lacking(), "no Rex server runs here")          # a kitty of a test has none it was not given
+            for name in ("KITTYMUX_SOCKET_DIRS", "KITTYMUX_STATE"):           # a kitty of a test has none it was not given
+                env = {"XDG_RUNTIME_DIR": str(self.dir), name: "/x", "REX_SERVER": "unix:///real"}
+                self.assertEqual((K.server(env), K.lacking(env)), ("", "this kitty has a state folder of its own and no KITTYMUX_REX_ENDPOINT"))
+            self.assertEqual(K.lacking({"XDG_RUNTIME_DIR": str(self.dir)}), "no Rex server runs here")
             path = self.dir / "s"
             with socket.socket(socket.AF_UNIX) as s:
                 s.bind(str(path))

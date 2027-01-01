@@ -61,9 +61,9 @@ class Lab:
     # ── Rex ──
     def start_server(self, *more):
         env = {**self.base, "XDG_RUNTIME_DIR": str(self.home / "rexrun"), "REX_AUTOSTART": "0"}
-        self.server = subprocess.Popen(["rex", "server", "run", "--listen", self.sock, "--state-dir", str(self.home / "rexstate"), "--no-fs", *more],
-                                       env=env, stdin=subprocess.DEVNULL, stdout=open(self.home / "rex.log", "a"), stderr=subprocess.STDOUT,
-                                       start_new_session=True)
+        with open(self.home / "rex.log", "a") as log:
+            self.server = subprocess.Popen(["rex", "server", "run", "--listen", self.sock, "--state-dir", str(self.home / "rexstate"), "--no-fs", *more],
+                                           env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         self.started.append(self.server)
         until("the private Rex server did not start", self.answers)
 

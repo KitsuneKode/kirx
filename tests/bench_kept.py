@@ -83,7 +83,12 @@ def tree(pid):
 
 
 def ticks(pids):
-    got = [Path(f"/proc/{p}/stat").read_text().rsplit(")", 1)[1].split() for p in pids]
+    got = []
+    for p in pids:
+        try:
+            got.append(Path(f"/proc/{p}/stat").read_text().rsplit(")", 1)[1].split())
+        except OSError:                                     # a helper that is done
+            pass
     return sum(int(f[11]) + int(f[12]) for f in got) / os.sysconf("SC_CLK_TCK")
 
 
@@ -175,7 +180,7 @@ def main():
             pids = programs()
             a = {p: ticks([p]) for p in pids}
             time.sleep(6)
-            idle.setdefault(how, []).append(round(sum(ticks([p]) - a[p] for p in pids) / 6 * 100, 2))
+            idle.setdefault(how, []).append(round(sum(max(0, ticks([p]) - a[p]) for p in pids) / 6 * 100, 2))
             if "-v" in sys.argv:
                 print(how, {Path(f"/proc/{p}/comm").read_text().strip() + str(p): round(ticks([p]) - a[p], 2) for p in pids if ticks([p]) - a[p] > .005})
             for wid in wids:
