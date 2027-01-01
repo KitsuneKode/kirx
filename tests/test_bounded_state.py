@@ -10,6 +10,7 @@ from unittest import mock
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 
 SAFE = {
+    ("sockets.py", "_LS_MEMO"): "one listing per socket in a single short-lived CLI command",
     ("kittymux_agents.py", "TOOLS"): "filled once at import from a constant table",
     ("kittymux_agents.py", "TOOL_MARKS"): "filled once at import from a constant table",
     ("kittymux_barsize.py", "_DEFAULTS"): "a fixed set of named fields; copied into sys.modules['_kittymux_barsize_rt'], never grown",
@@ -64,7 +65,8 @@ CONTAINERS = {"dict", "list", "set", "deque", "OrderedDict", "defaultdict"}
 
 
 def _python_files():
-    return sorted(glob.glob(os.path.join(ROOT, "python", "*.py")) + glob.glob(os.path.join(ROOT, "python", "collectors", "*.py")))
+    return sorted(glob.glob(os.path.join(ROOT, "python", "*.py")) + glob.glob(os.path.join(ROOT, "python", "collectors", "*.py"))
+                  + glob.glob(os.path.join(ROOT, "python", "kirx_cli", "*.py")))
 
 
 def _is_container(node) -> bool:

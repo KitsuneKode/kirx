@@ -253,11 +253,11 @@ assert all(e["why"] for e in ev if e["kind"] == "state"), "a transition has no r
 PY
 echo "  ok   decision log: transitions recorded with their reasons (private file)"
 KITTYMUX_STATE=$STATE python3 - "$HOME_DIR" "$DEC" <<'PY' || fail "explain could not read the log back"
-import importlib.machinery, importlib.util, sys
-loader = importlib.machinery.SourceFileLoader("km", sys.argv[1] + "/bin/kittymux")
-spec = importlib.util.spec_from_loader("km", loader); m = importlib.util.module_from_spec(spec); loader.exec_module(m)
-evs = m.read_events(sys.argv[2], 50)
-assert evs and all(m.describe_event(e) for e in evs)
+import sys
+sys.path.insert(0, sys.argv[1] + "/python")
+from kirx_cli.explain import describe_event, read_events
+evs = read_events(sys.argv[2], 50)
+assert evs and all(describe_event(e) for e in evs)
 PY
 echo "  ok   explain reads the decision log back"
 

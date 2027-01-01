@@ -103,17 +103,11 @@ class TargetTests(unittest.TestCase):
         self.assertEqual(T.window_kind(Listed(group=object())), "pane")
 
     def test_the_command_exits_3_and_names_both_when_the_title_is_shared(self):
-        import importlib.machinery
-        import importlib.util
         import json
         import tempfile
         from contextlib import redirect_stderr, redirect_stdout
         from io import StringIO
-        path = os.path.join(os.path.dirname(__file__), "..", "bin", "kittymux")
-        loader = importlib.machinery.SourceFileLoader("kittymux_cli_target", path)
-        spec = importlib.util.spec_from_loader("kittymux_cli_target", loader)
-        cli = importlib.util.module_from_spec(spec)
-        loader.exec_module(cli)
+        from kirx_cli import target as cli
         state = tempfile.mkdtemp()
         kid = "kid:" + "ef" * 8
         doc = {"version": 1, "windows": [{"kitty_pid": os.getpid(), "tabs": [{"tab_id": 1, "title": "shell", "windows": [

@@ -29,7 +29,9 @@ mkdir -p "$CONF" && printf 'font_size 12\n' > "$CONF/kitty.conf"       # a user 
 grep -q '^font_size 12$' "$CONF/kitty.conf" || fail "the user's own kitty.conf line was lost"
 ok "fresh install: links, keys, font, 0700 state dir; the existing kitty.conf line is kept"
 
-[ -L "$HOME/.local/bin/kittymux" ] && [ "$("$HOME/.local/bin/kittymux" version)" = "kittymux $(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$HOME_DIR/bin/kittymux")" ] || fail "the kittymux command was not put on PATH"
+version=$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$HOME_DIR/python/kirx_cli/__init__.py")
+[ -n "$version" ] && [ -L "$HOME/.local/bin/kittymux" ] && [ "$("$HOME/.local/bin/kittymux" version)" = "kittymux $version" ] || fail "the kittymux command was not put on PATH"
+[ "$("$HOME/.local/bin/kirx" version)" = "kirX $version" ] || fail "the kirx link reported the wrong version"
 for cmd in kirx kirx-mcp; do
   [ -L "$HOME/.local/bin/$cmd" ] && [ -x "$HOME/.local/bin/$cmd" ] || fail "$cmd not linked"
 done

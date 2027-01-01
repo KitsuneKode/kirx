@@ -20,7 +20,7 @@ NOTES = ("compatibility", "try-it", "inbox", "sessions", "launcher", "notificati
 PAGES = [README, RELEASE, *DOCS.rglob("*.mdx"), *(DOCS / f"{name}.md" for name in NOTES)]
 SITE = ROOT / "site/src"
 SUMMARY = SITE / "routes/llms[.]txt.ts"
-CLI = (ROOT / "bin/kittymux").read_text()
+CLI = "\n".join(p.read_text() for p in [ROOT / "bin/kittymux", *(ROOT / "python/kirx_cli").glob("*.py")])
 BORROWED = r"(?i)\bRex[- ]style\b|\bpreset (?:[\w-]+\|)*rex\b|\bRex (?:Light|Dark)\b"
 
 

@@ -27,12 +27,8 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertFalse(F.positive_id(True));self.assertFalse(F.positive_id(-1));self.assertTrue(F.positive_id(7))
 
     def test_cli_dispatch_creates_generated_bundle(self):
-        import importlib.machinery, importlib.util
+        from kirx_cli import dispatch, doctor as module
         from unittest import mock
-        path=Path(__file__).resolve().parents[1]/'bin/kittymux'
-        loader=importlib.machinery.SourceFileLoader('diagnostic_cli',str(path))
-        spec=importlib.util.spec_from_loader('diagnostic_cli',loader)
-        module=importlib.util.module_from_spec(spec);loader.exec_module(module)
         with tempfile.TemporaryDirectory() as d, mock.patch.object(module.kittymux_layout,'state_dir',return_value=d), mock.patch.object(module,'_run',return_value=(0,'kitty 0.49.2')), mock.patch('builtins.print'):
-            self.assertEqual(module.main(['doctor','--bundle',d]),0)
+            self.assertEqual(dispatch.main(['doctor','--bundle',d]),0)
             self.assertEqual(len(list(Path(d).glob('*.tar.gz'))),1)

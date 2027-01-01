@@ -12,9 +12,9 @@ This page is the short version of `AGENTS.md`. When the two differ, `AGENTS.md` 
 | Pure modules    | No kitty imports. Unit-tested in `tests/`.                                                  | `kittymux_state`, `kittymux_agents`, `kittymux_theme`, `kittymux_place`, `kittymux_join`, `kittymux_inbox`, `kittymux_resume`, `kittymux_keymap`, `kittymux_barpx`, `kittymux_cardpx`, `kittymux_pages`, `kittymux_ui`, `kittymux_meters` |
 | In-kitty pieces | Run inside the kitty process. Reloaded by `tab_bar.py` on every configuration load.         | `tab_bar.py`, `kittymux_scan`, `kittymux_barsize`, `kittymux_panetitle`                          |
 | Kittens         | Overlay interfaces, run by path.                                                            | `palette-kit.py` (the card), `join-kit.py` (join list), `pane-kit.py` (pane controls) |
-| Scripts         | Shell and CLI glue.                                                                         | `bin/kittymux`, `bin/mux-*`, `lib/mux.sh`               |
+| Scripts         | Shell and CLI glue.                                                                         | `bin/kittymux`, `python/kirx_cli/`, `bin/mux-*`, `lib/mux.sh`               |
 
-Python files run under kitty's bundled interpreter, so `kitty.*` and `kittens.*` are importable there and not under the system Python. Kittens are executed, not imported: there is no `__file__`, so they find their directory through `KITTY_CONFIG_DIRECTORY` and `sys.argv`.
+The CLI uses system Python and loads each command on demand. In-kitty modules and kittens run under kitty's bundled interpreter, so `kitty.*` and `kittens.*` are importable there and not under the system Python. Kittens are executed, not imported: there is no `__file__`, so they find their directory through `KITTY_CONFIG_DIRECTORY` and `sys.argv`.
 
 ## One look for every surface
 
@@ -61,7 +61,8 @@ Rules that keep it honest:
 ```
 kittymux.conf                  options, path-free
 kittymux-keys.conf.tpl         keybinds; install.sh renders the output. Edit the template, never the output
-bin/kittymux                   the CLI
+bin/kittymux                   CLI launcher
+python/kirx_cli/               command dispatch and handlers
 bin/mux-*                      scripts: sessionizer, navigation, status hook, notifications
 lib/mux.sh, lib/socket.sh      session model and remote control plumbing
 python/                        modules, kittens and collectors

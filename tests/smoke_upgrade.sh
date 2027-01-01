@@ -23,10 +23,13 @@ trap cleanup EXIT
 fail() { echo "FAIL: $*"; grep -E "tab_bar|Traceback|Error" "$T/kitty.log" 2>/dev/null | sed 's/^/  | /' | tail -8; exit 1; }
 
 # the old release, laid out like an install: the config dir links each module into the checkout
-git -C "$HOME_DIR" archive "$OLD_REV" python assets kittymux.conf | tar -x -C "$TREE"
+git -C "$HOME_DIR" archive "$OLD_REV" bin/kittymux python assets kittymux.conf | tar -x -C "$TREE"
+ln -s "$TREE/bin/kittymux" "$T/kittymux"
 if [ -n "${SMOKE_UPGRADE_TO:-}" ]; then
-  git -C "$HOME_DIR" archive "$SMOKE_UPGRADE_TO" python assets kittymux.conf | tar -x -C "$T/new"
+  git -C "$HOME_DIR" archive "$SMOKE_UPGRADE_TO" bin/kittymux python assets kittymux.conf | tar -x -C "$T/new"
 else
+  mkdir "$T/new/bin"
+  cp "$HOME_DIR/bin/kittymux" "$T/new/bin/"
   cp -a "$HOME_DIR/python" "$HOME_DIR/assets" "$HOME_DIR/kittymux.conf" "$T/new/"
 fi
 for f in "$TREE"/python/tab_bar.py "$TREE"/python/kittymux_*.py; do ln -s "$f" "$CFG/$(basename "$f")"; done
@@ -51,6 +54,8 @@ sleep 2; redraw
 for _ in $(seq 40); do [ "$(tabs)" = "3" ] && break; sleep 0.5; done
 [ "$(tabs)" = "3" ] || fail "expected 3 tabs at start, got $(tabs)"
 grep -qE "Failed to load custom tab_bar|Custom draw tab function failed" "$T/kitty.log" && fail "the OLD release does not draw its own bar (precondition)"
+cli() { KITTYMUX_SOCKET_DIRS=$T KITTYMUX_STATE=$STATE "$T/kittymux" "$@"; }
+cli version >/dev/null || fail "the original CLI link does not work"
 
 # the upgrade: the files change under the running kitty, then kittymux upgrade's reload (twice, as it does)
 rm -rf "$TREE/python" "$TREE/assets" "$TREE/kittymux.conf"; cp -a "$T/new/." "$TREE/"
@@ -66,6 +71,17 @@ sleep 2; no_errors "after the upgrade"; redraw
 
 [ "$(tabs)" = "3" ] || fail "tabs changed across the upgrade: $(tabs)"
 kill -0 "$KPID" 2>/dev/null || fail "kitty died"
+# An installed link still names the same launcher after its commands move into python/.
+# Read the upgraded scanner's snapshot through that link, without reinstalling anything.
+if [ -z "${SMOKE_UPGRADE_TO:-}" ]; then
+  cli tabs --json > "$T/tabs.json" || fail "the upgraded CLI failed through the original link"
+  python3 - "$T/tabs.json" "$KPID" <<'PY' || fail "the new CLI did not see the original kitty's tabs"
+import json, sys
+with open(sys.argv[1]) as f:
+    windows = json.load(f)["windows"]
+assert sum(len(w["tabs"]) for w in windows if w["kitty_pid"] == int(sys.argv[2])) == 3
+PY
+fi
 if grep -qE "Failed to load custom tab_bar|Custom draw tab function failed" "$T/kitty.log"; then
   fail "after the upgrade kitty draws its plain bar: kittymux's tab_bar.py did not load"
 fi
