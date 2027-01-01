@@ -12,6 +12,7 @@ import kittymux_diag
 import kittymux_features
 import kittymux_launcher
 import kittymux_layout
+import kittymux_kept
 import kittymux_rexclient
 import kittymux_theme
 
@@ -431,7 +432,10 @@ def _check_rex(r, socks) -> None:
                 r.ok(f"Rex agent skills current ({rh['skills_current']} agent(s))")
             else:
                 r.warning("Rex agent skills not configured", "run `kirx rex setup --skills` for OSC 7501 / 7577 agent integration")
-            r.ok(f"modes: rex-persist {'on' if rh['persist_on'] else 'off'} · rex-autoreattach {'on' if rh['autoreattach_on'] else 'off'}")
+            lacking = kittymux_kept.lacking()
+            if rh["persist_on"] and lacking and rh["state"] == "Running":
+                r.warning(f"new tabs end with kitty: {lacking}", "turn off Keep tabs running in the settings if you do not want it")
+            r.ok(f"modes: keep tabs running {'on' if rh['persist_on'] else 'off'} · rex-autoreattach {'on' if rh['autoreattach_on'] else 'off'}")
             if rh["stale_blocks"]:
                 r.warning(f"{len(rh['stale_blocks'])} Kitty pane(s) reference Rex blocks that are no longer on rex-server",
                           "close or detach those stale panes and re-open with `kirx rex workspace`")

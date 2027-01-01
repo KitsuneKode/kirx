@@ -8,6 +8,7 @@ from typing import NamedTuple
 
 import kittymux_agents
 import kittymux_answer
+import kittymux_kept as K
 import kittymux_meters as M
 import kittymux_palette as P
 import kittymux_place
@@ -37,7 +38,7 @@ PAGES = {
     "project": Page("", "", ""),
     "folders": Page("Open a folder", "Search", "→ opens · ← goes up · Enter starts"),
     "goto": Page("Go to folder", "Search", "→ opens · ← goes up · Enter goes there"),
-    "running": Page("Still running", "Search", "Enter opens it", "Every Rex pane is open here."),
+    "running": Page("Still running", "Search", "Enter opens it    Delete ends it", "Nothing runs without a window."),
     "forwards": Page("Port forwards", "Type a port", "Enter Open    Delete Stop    Esc Close", "No ports are forwarded."),
     "tab": Page("", "Search", "", "This tab is gone."),
     "session": Page("Rex session", "Search", "Enter opens it"),
@@ -123,7 +124,8 @@ def settings(sdir: str | None = None, env=None, asking: str = "") -> list:
     for group, switches in SW.by_group():
         for sw in switches:
             on, where, what = SW.resolve(sw.id, sdir, env)
-            it = P._item(group, sw.label, f"set by {what}" if where == "env" else "", action={"op": "toggle", "id": sw.id})
+            missing = K.lacking(env) if sw.id == "rex-persist" and on else ""
+            it = P._item(group, sw.label, f"set by {what}" if where == "env" else missing[:1].upper() + missing[1:], action={"op": "toggle", "id": sw.id})
             it.update(**({"right": SW.label(sw.id, SW.choice(sw.id, sdir, env)[0])} if sw.choices else {"toggle": on}), help=(f"{sw.consequence} Enter again turns it on." if asking == sw.id else sw.help))
             out.append(it)
     return out

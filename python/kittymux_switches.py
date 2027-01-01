@@ -93,6 +93,7 @@ CATALOG: tuple[Switch, ...] = (
            **_legacy_off("KITTYMUX_JOURNAL", "journal-off")),
     Switch("changes", "Safety and recovery", "Track what an agent changed", "Take a snapshot at a run's start and end (never written into your repo).", True,
            **_legacy_off("KITTYMUX_CHANGES", "changes-off")),
+    Switch("rex-persist", "Safety and recovery", "Keep tabs running", "New shells and agents go on when kitty closes or crashes. Needs Rex on this computer.", True),
     Switch("rex-links", "Safety and recovery", "Open remote localhost links", "Forward a localhost link when you open it in a remote Rex pane.", True),
     Switch("socketlink", "Safety and recovery", "Legacy socket link", "A link at /tmp/mykitty-<pid> so scripts written for listen_on in /tmp still work.", True),
     # ── Opt-in ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -108,8 +109,6 @@ CATALOG: tuple[Switch, ...] = (
            **_legacy_on("KITTYMUX_USAGE_LIVE", ("1", "on", "true", "yes"), "usage-live-on")),
     Switch("trail", "Opt-in", "Cursor trail", "When the cursor jumps, a short trail follows it (kitty's own, drawn on the GPU).", False,
            flag_on="cursor-trail-on"),
-    Switch("rex-persist", "Opt-in", "Persistent Rex panes", "New tabs and agents use Rex. Splits follow the current pane.", False,
-           flag_on="rex-persist-on"),
     Switch("rex-autoreattach", "Opt-in", "Auto-reattach Rex on start", "Return to your last local Rex workspace when kitty starts.", False,
            flag_on="rex-autoreattach-on"),
 )

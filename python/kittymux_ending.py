@@ -8,6 +8,9 @@ reload or a quit in the middle changes nothing. No timer runs when nothing was c
 The helper gives all of them one shared second from the first close: a second signal (TERM) at half of it, and at the end of it a kill for what
 belongs to the pane and is still there. What was detached on purpose is never touched, only listed (kittymux_left).
 
+A pane kept in Rex (kittymux_kept) ends the same way when it, or its tab, is closed: the hangup goes to its program from here, since
+kitty's only reaches the viewer. When its window or kitty goes, it keeps running.
+
 Linux only: elsewhere kitty's own hangup is all there is."""
 from __future__ import annotations
 
@@ -27,17 +30,24 @@ _RT = sys.modules.setdefault("_kittymux_ending_rt", types.SimpleNamespace(panes=
 
 
 # ── inside kitty ──────────────────────────────────────────────────────────────
-def closing(windows) -> None:
+def closing(windows, kept_goes_on: bool = False) -> None:
     """These panes are about to be closed. Never raises, never waits."""
     if not LINUX:
         return
     try:
+        import kittymux_kept
         import kittymux_procs as P
         for w in windows:
-            pid = getattr(getattr(w, "child", None), "pid", None)
+            pid, view = getattr(getattr(w, "child", None), "pid", None), kittymux_kept.of(w)
+            if view is not None:
+                if kept_goes_on or w.id in _RT.panes:
+                    continue
+                pid = view["pid"]
             if not pid or w.id in _RT.panes or getattr(w, "_kirx_above", False):       # a card's stand-in has nothing to end
                 continue
             snap = P.snapshot(pid, os.getpid())
+            if view is not None:
+                kittymux_kept.hang_up(view)
             if snap is not None:
                 if not _RT.panes:
                     _RT.since = time.monotonic()
@@ -116,14 +126,14 @@ def install() -> None:
     def os_window(original):
         def on_os_window_closed(boss, os_window_id, *args):
             tm = boss.os_window_map.get(os_window_id)
-            closing([w for tab in tm or () for w in tab])
+            closing([w for tab in tm or () for w in tab], kept_goes_on=True)
             return original(boss, os_window_id, *args)
         return on_os_window_closed
 
     def destroy(original):
         def gone(boss):
             try:
-                closing([w for tm in boss.os_window_map.values() for tab in tm for w in tab])
+                closing([w for tm in boss.os_window_map.values() for tab in tm for w in tab], kept_goes_on=True)
                 quitting()
             except Exception:
                 _log()

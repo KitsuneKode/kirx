@@ -29,6 +29,8 @@ agent="${1:-agent}"
 dir="${KITTYMUX_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/kittymux}/asks"
 wait_s="${MUX_ASK_WAIT:-45}"
 here="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+# shellcheck source=../lib/kept.sh
+. "$here/../lib/kept.sh" 2>/dev/null || true
 
 case "${KITTY_WINDOW_ID:-}:${KITTY_PID:-}" in *[!0-9:]*|:*|*:) exit 0 ;; esac   # both set, both numbers (they name a file)
 answerer_alive() {

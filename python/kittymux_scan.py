@@ -235,17 +235,24 @@ def _screen_text(window) -> str:
     return window.as_text()
 
 
+def _front(child) -> tuple[int, int | None]:
+    """(the foreground process group, the first program) of a pane, here or in Rex; (0, None) without a terminal."""
+    import kittymux_kept
+    return (0, None) if getattr(child, "child_fd", None) is None else (kittymux_kept.front(child), kittymux_kept.root(child))
+
+
+def _argv(pid: int) -> list[str]:
+    with open(f"/proc/{pid}/cmdline", "rb") as f:
+        return [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+
+
 def agent_of(window):
     """Agent CLI in the pty's foreground process group (two cheap syscalls), else None."""
     agents, _ = _mods()
-    fd = getattr(window.child, "child_fd", None)
-    if fd is None:
-        return None
-    pgrp = os.tcgetpgrp(fd)
+    pgrp = _front(window.child)[0]
     if pgrp <= 0:
         return None
-    with open(f"/proc/{pgrp}/cmdline", "rb") as f:
-        args = [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+    args = _argv(pgrp)
     window._kirx_tool = agents.tool_in([args])  # A job like git add -p need not set a title or change agent state.
     if "attach" in args and "rex" in args:
         import kittymux_psp
@@ -257,14 +264,8 @@ def agent_of(window):
 def fg_job(window):
     """(argv, True) when a command other than the shell itself runs in the foreground of this window's pty, else ([], False).
     One tcgetpgrp compared with the shell's pid; /proc is read only when something really is running."""
-    fd = getattr(window.child, "child_fd", None)
-    if fd is None:
-        return [], False
-    pgrp = os.tcgetpgrp(fd)
-    if pgrp <= 0 or pgrp == getattr(window.child, "pid", None):
-        return [], False
-    with open(f"/proc/{pgrp}/cmdline", "rb") as f:
-        return [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a], True
+    pgrp, root = _front(window.child)
+    return ([], False) if pgrp <= 0 or pgrp == root else (_argv(pgrp), True)
 
 
 def _prompts():
@@ -609,7 +610,7 @@ def _cwd(child) -> str:
     """The folder a pane is in: the foreground program's, else where the pane started. kitty's own `current_cwd` walks all of
     /proc to list the process group; its leader answers in two system calls, and this runs for every pane on every scan."""
     try:
-        pgrp = os.tcgetpgrp(child.child_fd)
+        pgrp = _front(child)[0]
         if pgrp > 0:
             return os.readlink(f"/proc/{pgrp}/cwd").removesuffix(" (deleted)")
     except (OSError, AttributeError, TypeError):
@@ -627,7 +628,7 @@ def _account(child, agent: str) -> str:
         if not var or child is None:
             return ""
         try:
-            pgrp = os.tcgetpgrp(child.child_fd)
+            pgrp = _front(child)[0]
         except (OSError, AttributeError, TypeError):
             pgrp = 0                                          # no terminal to ask: read it every time
         key, now = (pgrp, agent), time.monotonic()
@@ -921,6 +922,7 @@ def scan_all(timer_id=None) -> None:
         if age_due:
             vars(_RT)["age_refresh"] = now
             _prune_mutes(live, muted=muted)
+            sys.modules["kittymux_kept"].tend(now)
         _maybe_autosave(now, live)
         _journal_tick(boss, live, time.time())
         for table in (_RT.notified, vars(_RT).get("alerted", {})):
@@ -1116,12 +1118,14 @@ def _maybe_autosave(now: float, window_ids) -> str:
     """Decide (and, when due, start) an autosave. Returns what it did (for tests/debugging)."""
     st = vars(_RT).setdefault("autosave", {"sig": None, "since": 0.0, "last": now, "pending": False})
     sig = hash(tuple(sorted(window_ids)))
-    if st["sig"] is None:
-        st["sig"], st["last"] = sig, now                       # first look: a baseline, nothing has changed yet
+    import kittymux_kept
+    settle, gap = kittymux_kept.PACE if (kept := kittymux_kept.any_here()) else (AUTOSAVE_SETTLE, AUTOSAVE_MIN_GAP)
+    if st["sig"] is None:                                      # first look: a baseline, nothing has changed yet. A kitty that may be opened again is saved soon
+        st.update(sig=sig, last=now - gap if kept else now, since=now, pending=kept)
         return "baseline"
     if sig != st["sig"]:
         st["sig"], st["since"], st["pending"] = sig, now, True
-    due = (st["pending"] and now - st["since"] >= AUTOSAVE_SETTLE and now - st["last"] >= AUTOSAVE_MIN_GAP) or now - st["last"] >= AUTOSAVE_PERIOD
+    due = (st["pending"] and now - st["since"] >= settle and now - st["last"] >= gap) or now - st["last"] >= AUTOSAVE_PERIOD
     if not due or not window_ids or not _autosave_enabled():
         return "idle"
     st["last"], st["pending"] = now, False
@@ -1741,17 +1745,13 @@ def _maybe_autoreattach_rex() -> None:
             return
         from kitty.fast_data_types import get_boss
         boss = get_boss()
-        if boss is None:
-            return
         listening = getattr(boss, "listening_on", "") or ""
         if not listening:
             return
         _ensure_path()
         import kittymux_switches
-        if not kittymux_switches.enabled("rex-autoreattach", state_dir()):
-            return
         import kittymux_rexclient
-        if not kittymux_rexclient.is_local_rex_ready():
+        if not kittymux_switches.enabled("rex-autoreattach", state_dir()) or not kittymux_rexclient.is_local_rex_ready():
             return
         # After a partial failure, retry even with attached blocks. Restore reuses them.
         if not attempts and any((getattr(w, "user_vars", None) or {}).get(kittymux_rexclient.VAR_BLOCK)
