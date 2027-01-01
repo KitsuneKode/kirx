@@ -69,7 +69,7 @@ class Cards(unittest.TestCase):
                 ctypes.CDLL(str(lib)).encode(None, 1, 1, out, 64)
                 return out.raw[25]
 
-            self.addCleanup(C.encoder.cache_clear)
+            self.addCleanup(lambda: C.encoder.cache_clear())   # the reload below replaces the wrapper
             with patch.object(C, "LIB", lib):
                 build(3)
                 self.assertFalse(C.available(), "an encoder that rounds colours must turn cards off")
