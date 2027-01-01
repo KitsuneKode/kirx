@@ -439,7 +439,7 @@ impl Client {
                 }
                 if resize {
                     self.resize()?;
-                    off = Instant::now() < young;
+                    off = self.kept.is_some() && Instant::now() < young;
                 }
                 let mut buf = [0; 4096];
                 if input {
