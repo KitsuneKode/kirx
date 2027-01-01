@@ -4,6 +4,7 @@
 #   bar, when kitty draws one, says it in full); then, with pane title bars forced on, the full question on the pane's own title bar;
 #   the question lapses after ~4 s and the pane is still there; the key twice closes it; an idle pane closes at once (the control);
 #   ctrl+shift+q on a tab with a working agent asks the same way; `closeguard` off closes at once. Then a tripwire: no other kitty touched.
+# With the text bar (KITTYMUX_PXBAR=0): where kirX draws, the question is a card (smoke_ask, smoke_card_clicks, smoke_pxbar).
 # Needs Xvfb, xdotool, kitty >= 0.49.2 (pane title bars), python3; else SKIP.
 set -u
 unset HYPRLAND_INSTANCE_SIGNATURE
@@ -41,7 +42,7 @@ launch --title keeper sh
 focus_tab 0
 S
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
-  XDG_RUNTIME_DIR=$RUN KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_SOCKET_DIRS=$RUN KITTYMUX_PANETITLE_DUMP=1 KITTYMUX_BAR_DUMP=1 \
+  XDG_RUNTIME_DIR=$RUN KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_SOCKET_DIRS=$RUN KITTYMUX_PANETITLE_DUMP=1 KITTYMUX_BAR_DUMP=1 KITTYMUX_PXBAR=0 \
   kitty -o linux_display_server=x11 -o initial_window_width=1240 -o initial_window_height=780 -o remember_window_size=no --class kmx-close --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 80); do ls "$RUN"/mykitty-* >/dev/null 2>&1 && break; sleep 0.25; done; sleep 2
 SOCK=unix:$(ls "$RUN"/mykitty-* 2>/dev/null | head -1)

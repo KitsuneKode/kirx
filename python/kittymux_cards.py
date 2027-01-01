@@ -124,6 +124,13 @@ def hit(card, x, y):
     return None
 
 
+def button_box(w, name):
+    """A header button of a pane in window pixels, or None when it is not drawn."""
+    import kittymux_pxbar as px
+    card = px._S.windows.get(w.os_window_id, {}).get("cards", {}).get(w.id)
+    return dict(card[2]).get(name) if card else None
+
+
 def activate(tab, w, action):
     from kitty.fast_data_types import get_boss
 
@@ -146,7 +153,9 @@ def activate(tab, w, action):
             tab.layout_action(name, (axis,))
     elif action in ("float", "close"):
         args = ("toggle",) if action == "float" else ("window", "click ×")
-        boss.run_kitten_with_metadata(str(ROOT / "python" / f"{action}-kit.py"), args=args, window=w)
+        import kittymux_ask
+        with kittymux_ask.near("button", lambda: button_box(w, action)):
+            boss.run_kitten_with_metadata(str(ROOT / "python" / f"{action}-kit.py"), args=args, window=w)
 
 
 def title_mouse(original):

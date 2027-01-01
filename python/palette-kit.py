@@ -983,17 +983,17 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         kittymux_ports.act(boss, action)
         return
     if action.get("op") == "rex-end":
-        import kittymux_rexclient as RC
-        window = boss.window_id_map.get(origin)
-        keys = (RC.VAR_SESSION, RC.VAR_BLOCK, RC.VAR_SERVER)
+        from kittymux_rexclient import VAR_BLOCK, VAR_SERVER, VAR_SESSION
+        window, keys = boss.window_id_map.get(origin), (VAR_SESSION, VAR_BLOCK, VAR_SERVER)
         target = tuple(window.user_vars.get(k) for k in keys) if window else ()
         if target and all(target[:2]):
             def end(ok, *_):
                 if ok and boss.window_id_map.get(origin) is window and tuple(window.user_vars.get(k) for k in keys) == target:
                     boss.run_background_process([str(_ROOT / "bin" / "kittymux"), "rex", "close"],
                                                 env={"KITTY_WINDOW_ID": str(origin)})
-            boss.confirm("End shell everywhere? This stops the program for every viewer.", end,
-                         window=window, title="End shell", confirm_on_accept=False)
+            from kittymux_ask import Ask
+            title, line = "End shell everywhere?", "This stops its program for every viewer."
+            boss.confirm(Ask(f"{title} {line}", title, line, "End"), end, window=window, title="End shell", confirm_on_accept=False)
         return
     if action.get("op") == "tab":                            # a right-click's action: done here, in kitty, on that very tab
         import kittymux_tabactions

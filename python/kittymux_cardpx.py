@@ -523,6 +523,15 @@ def _card_x(pane_w: int, card_w: int, margin_px: int, window_w: int, pane_x: int
     return max(0, (pane_w - card_w) // 2)
 
 
+def surface(pt, width: float, height: float) -> int:
+    """Every card's body and border. Returns the body's colour."""
+    base = th.raised(pt.p)
+    pt.fill_rrect(0, 0, width, height, RADIUS, base)
+    pt.stroke_rrect(BORDER_HALF, BORDER_HALF, width - BORDER_W, height - BORDER_W, RADIUS - BORDER_HALF, 0xFFFFFF if pt.dark else 0x000000,
+                    BORDER_DARK_ALPHA if pt.dark else BORDER_LIGHT_ALPHA, width=BORDER_W)
+    return base
+
+
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
            resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0,
            menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None) -> Card:
@@ -584,12 +593,7 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
     cr = cairo.Context(surf)
     pt = dp.Painter(cr, s, pal, resources)
-    base = th.raised(pal)
-    pt.fill_rrect(0, 0, width, height, RADIUS, base)
-    border_alpha = BORDER_DARK_ALPHA if pt.dark else BORDER_LIGHT_ALPHA
-    border_color = 0xFFFFFF if pt.dark else 0x000000
-    pt.stroke_rrect(BORDER_HALF, BORDER_HALF, width - BORDER_W, height - BORDER_W,
-                    RADIUS - BORDER_HALF, border_color, border_alpha, width=BORDER_W)
+    base = surface(pt, width, height)
     left, right, cy = pad, width - pad, head_h / 2
     x, clear = left, ()
     if query or placeholder:
