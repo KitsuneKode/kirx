@@ -215,8 +215,6 @@ def extra_groups() -> list[tuple[str, list[tuple[str, str]]]]:
         ("KITTY", [
             ("ctrl+shift+c / v", "copy / paste"),
             ("ctrl+shift+e", "open a URL by typing its letter"),
-            ("ctrl+shift+p, n", "pick a file:line on screen, open it in the editor"),
-            ("ctrl+shift+p, f / w / h", "insert a path / word / hash from the screen"),
             ("ctrl+shift+u", "unicode input"),
             ("ctrl+shift+alt+r", "reload config"),
             ("ctrl+shift+f3", "search every kitty action"),

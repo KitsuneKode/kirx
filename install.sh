@@ -88,7 +88,8 @@ sed "s|@KITTYMUX_HOME@|$(sed_esc "$KITTYMUX_HOME")|g" "$KITTYMUX_HOME/kittymux-k
   | awk -v leader="$LEADER_ON" '
       /^# kittymux:leader-covers / { cover = $3; next }
       cover != "" && /^map[ \t]/ { if (leader == 1) { print "# off with leader mode (leader then " cover "): " $0 } else { print }; cover = ""; next }
-      { print }' > "$KEYS_OUT"
+      { print }' \
+  | python3 "$KITTYMUX_HOME/python/kittymux_keymap.py" "$KITTY_CONF_DIR" > "$KEYS_OUT"
 ok "rendered keys → $KEYS_OUT$( (( LEADER_ON )) && echo ' (leader mode: the chords it covers are off)')"
 
 # ── leader mode (opt-in) ─────────────────────────────────────────────────────
