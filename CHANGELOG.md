@@ -6,12 +6,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 - With pane cards, click a pill at the bottom right to restore a minimised pane or float. The last line stays above the pills. The rail shows a dimmed app tile with a minus badge and a centred label. You can still restore panes from the sidebar or palette.
 - Search the palette for **Toggle right drawer**, **Toggle bottom drawer** or **Toggle lazygit at repository root**. The two edges share one shell per session. Hiding a standalone drawer keeps its window ready and its program running. Placement uses Hyprland when available.
+- Restoring a minimised pane or jumping to it from the inbox clears split maximisation first. Pane shortcuts skip minimised groups. A waiting agent still marks its tab when there is no room for a restore row. Closing a pane from an overlay dismisses the overlay, and closing a tab asks only once when kitty already requires confirmation.
 
 - Pane actions opened over an overlay target its own group. Minimised panes stay in the tab, can still notify you, and reappear on an inbox jump. Window and tab close prompts include them. The text sidebar can restore them too. Split previews now have a lighter fill.
 
 - **Pane controls.** Hover over an unfocused card to reach its buttons. Double-click the header to maximise or restore. A float has its own Put back button and no second sidebar. Minimise one pane and click its row under the tab to restore it. The row keeps the agent’s attention mark. Tab shortcuts stay with the visible window.
 - **Dragging pane cards.** A rounded preview shows the split or swap. The sidebar marks the destination and offers New tab without shifting the list. Escape and drops outside the window cancel. Dropping files onto a header or terminal inserts quoted paths.
 
+- **Five new shortcuts.** Open the palette with `ctrl+shift+p`, Find with `ctrl+shift+f` and Settings with `ctrl+,`. Press again to close. Start a session here with `ctrl+shift+n` or split the focused pane along its longer side with `ctrl+shift+d`. Existing kirX keys still work. Install and upgrade skip any of these five keys already mapped in your kitty config.
 - Pane cards now leave the full sidebar height available for tabs. The rail keeps a whole first word when a title needs shortening. The focused pane has a stronger outline. Inactive panes keep faint text at its original contrast and dim stronger text to no less than 3:1. Turn on `card-focus-color` to use kitty’s active border colour for focus.
 
 - **Sharper sidebar and app tiles.** Pane cards keep the full colour and opacity of text and icon edges, including on translucent backgrounds. Dark marks such as Codex leave more room between strokes. Rebuild the optional encoder with `./install.sh --cards` to get the lossless picture.

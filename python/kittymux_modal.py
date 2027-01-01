@@ -112,6 +112,19 @@ def modal_kind_of(window) -> str | None:
     return page if page in KINDS else "palette"
 
 
+def replace_reader(boss, reader, origin, kitten, args=()):
+    """Find and the card use different readers. Wait for the old one to release input and restore the pane."""
+    parent = reader.overlay_parent
+    tab = reader.tabref()
+
+    def removed(_reader):
+        if boss.active_tab is tab and boss.active_window is parent and boss.window_id_map.get(origin.id) is origin:
+            boss.run_kitten_with_metadata(kitten, args=args, window=origin)
+
+    reader.actions_on_removal.append(removed)
+    boss.mark_window_for_close(reader)
+
+
 def origin_of(window) -> int:
     """The pane an open card acts on: the `--origin` it was started with, else 0."""
     word = word_after(_cmdline(window).split(), "--origin")

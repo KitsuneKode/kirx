@@ -234,7 +234,7 @@ if [[ "$1" == cards-* ]]; then
     # Private binding for Settings, normally opened from the palette or CLI.
     echo "map f6 kitten $TREE/python/modal-kit.py settings" >> "$CFG/kitty.conf"
   fi
-  echo "enabled_layouts grid,stack,splits" >> "$CFG/kitty.conf"
+  echo "enabled_layouts grid,stack,splits,fat" >> "$CFG/kitty.conf"
   echo "background_opacity ${KMX_OPACITY:-1}" >> "$CFG/kitty.conf"
 else
   rm -f "$STATE/cards-on"

@@ -15,6 +15,18 @@ ALL = [(key, desc) for _, rows in SECTIONS for key, desc in rows]
 class RowQualityTests(unittest.TestCase):
     """The rows are what the `ctrl+alt+/` overlay, the docs site's Keys page and the README table are built from: each must read like help."""
 
+    def test_five_shortcuts_and_palette_hints(self):
+        import kittymux_palette as P
+        for key in ("ctrl+shift+p", "ctrl+shift+f", "ctrl+,", "ctrl+shift+n", "ctrl+shift+d", "ctrl+shift+/"):
+            self.assertIn(key, ROWS)
+        self.assertFalse(any(key.startswith("ctrl+shift+p,") for _, rows in K.extra_groups() for key, _ in rows))
+        keys = P.action_keys(fallback_tpl=os.path.join(ROOT, "kittymux-keys.conf.tpl"))
+        rows = P.build([], [], sessions=[], key_map=keys)
+        hints = {row["action"].get("id"): row["right"] for row in rows}
+        for action, key in (("find", "ctrl+shift+f"), ("settings", "ctrl+comma"), ("newsession", "ctrl+shift+n"),
+                            ("split", "ctrl+shift+d"), ("splitright", "ctrl+shift+enter")):
+            self.assertEqual(hints[action], key)
+
     def test_no_row_is_a_kitty_flag_or_a_mode_map(self):
         self.assertEqual([k for k, _ in ALL if k.startswith("-")], [])
 

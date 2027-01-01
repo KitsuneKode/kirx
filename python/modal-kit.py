@@ -59,6 +59,9 @@ def handle_result(args, answer, target_window_id, boss):
     tab = origin.tabref() if origin is not None else None
     if tab is None:
         return
+    if getattr(origin, "_kirx_find", False) and origin.overlay_parent is not None:
+        M.replace_reader(boss, origin, origin.overlay_parent, os.path.join(here, "modal-kit.py"), tuple(args[1:]))
+        return
     if origin.overlay_parent is not None and M.modal_kind_of(origin) in M.KINDS:
         # The card of a text window covers the largest pane, not always yours.
         # It was told whose card it is, and its replacement keeps that pane.
@@ -66,11 +69,15 @@ def handle_result(args, answer, target_window_id, boss):
             origin = boss.window_id_map.get(oid)
             if origin is None or origin.tabref() is not tab:
                 return
+    # Close follows ctrl+shift+w: pin the covered window, even if it is
+    # itself an overlay. Other pane actions use the group's base.
+    close_id = origin.id
     if kind == "tab":
         target = boss.tab_for_id(int(args[-1]))
         if not target or not target.active_window:
             return
-        pane_id = M.origin_pane_id(list(target), target.active_window.id)
+        close_id = target.active_window.id
+        pane_id = M.origin_pane_id(list(target), close_id)
         extra += ("--pane-target", str(pane_id or 0))
     # Keep the same reader, origin and search anchor across page chords.
     # A pointer menu owns a different placement and cannot host a page.
@@ -112,7 +119,7 @@ def handle_result(args, answer, target_window_id, boss):
     if plan.get("action") != "open":
         return
     host = boss.window_id_map.get(plan["host"]) or origin
-    kit, words = os.path.join(here, "palette-kit.py"), ("--origin", str(plan["origin"]), "--colors", _colors(), *extra)
+    kit, words = os.path.join(here, "palette-kit.py"), ("--origin", str(plan["origin"]), "--close-target", str(close_id), "--colors", _colors(), *extra)
     import kittymux_above
     pane = boss.window_id_map.get(plan["origin"])
     if pane and kittymux_above.launch(boss, pane, kit, words, pointer):

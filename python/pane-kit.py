@@ -1,5 +1,5 @@
 # Native pane controls. The choice overlay disappears BEFORE kitty moves the pane.
-# No remote-control discovery, subprocesses, timers or focus guessing.
+# The split action uses the Rex CLI for persistent panes.
 from kittens.tui.handler import result_handler
 
 
@@ -12,6 +12,16 @@ def handle_result(args, answer, target_window_id, boss):
     window = boss.window_id_map.get(target_window_id)
     tab = window.tabref() if window is not None else None
     if tab is None:
+        return
+
+    if args and args[-1] == "split":
+        import os
+        import sys
+        here = os.path.dirname(os.path.realpath(main.__code__.co_filename))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import kittymux_tabactions
+        kittymux_tabactions.split_pane(boss, window, auto=True)
         return
 
     def chosen(key):

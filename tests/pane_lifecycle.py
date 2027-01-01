@@ -70,6 +70,44 @@ def inbox():
 
 rc("goto-layout", "splits")
 original = geo()["active"]
+
+
+def select(wid):
+    rc("focus-window", "--match", f"id:{wid}")
+
+
+def navigation():
+    a = int(rc("launch", "--type=tab", "sleep", "600"))
+    rc("goto-layout", "splits")
+    b, c = [int(rc("launch", "--location="+side, "sleep", "600")) for side in ("vsplit", "hsplit")]
+    select(b)
+    click(b, "minimise")
+    for layout, start, command in (
+        ("splits", c, "previous_window"), ("splits", a, "next_window"),
+        ("stack", a, "neighboring_window right"), ("fat", a, "neighboring_window bottom"),
+    ):
+        rc("goto-layout", layout)
+        select(start)
+        rc("action", *command.split())
+        assert hidden(b) and geo()["active"] == (c if start == a else a), (layout, command, geo())
+    rc("goto-layout", "splits")
+    select(a)
+    x("key", "ctrl+alt+2")
+    assert hidden(b) and geo()["active"] == c
+    select(b)
+    click(b, "minimise")
+    x("key", "ctrl+alt+o")
+    assert hidden(b), "history revealed hidden pane"
+    close(geo()["active"])
+    assert hidden(b), "closing a pane revived a hidden sibling"
+    close(geo()["active"])
+    wait("last visible pane did not reveal one", lambda: geo()["active"] == b and not hidden(b))
+    close(b)
+    select(original)
+    print("ok  cycling, number, history, neighbours and close skip hidden panes", flush=True)
+
+
+navigation()
 base = int(rc("launch", "--location=vsplit", "sleep", "600"))
 overlay = int(rc("launch", "--type=overlay", "sleep", "600"))
 rc("focus-window", "--match", f"id:{original}")
@@ -87,9 +125,9 @@ x("windowfocus", xid, "key", "ctrl+alt+v")
 wait("palette did not open", lambda: geo()["menu_ready"])
 x("type", "--delay", 60, "close pane")
 x("key", "Return")
-wait("overlay action missed its group", lambda: base not in ids() or original not in ids())
-assert original in ids(), "palette closed an unrelated pane"
-close(overlay)
+wait("overlay action missed its group", lambda: overlay not in ids() or base not in ids())
+assert {original, base} <= ids() and overlay not in ids(), "Close pane must only dismiss the overlay"
+close(base)
 print("ok  overlay close targets only its own group", flush=True)
 
 second = int(rc("launch", "--location=vsplit", "sleep", "600"))
@@ -156,9 +194,15 @@ notices = root/"home/notices"
 wait("no popup for minimised agent", lambda: notices.exists() and f"x-kittymux-window:{agent}" in notices.read_text())
 wait("request not unread", lambda: any(str(e["w"]) == str(agent) for e in inbox()))
 snap("request")
+extra = int(rc("launch", "--location=vsplit", "sleep", "600"))
+click(extra, "zoom")
+wait("zoom missing", lambda: len(geo()["cards"]) == 1)
 run(repo/"bin/kirx", "inbox", "jump", env=env)
 wait("jump missed hidden pane", lambda: geo()["active"] == agent and str(agent) in geo()["cards"] and not hidden(agent))
+l, _, r, _ = geo()["cells"][str(agent)]
+assert r-l > 50 and len(geo()["cards"]) == 3, "inbox jump focused a collapsed split"
 assert not any(str(e["w"]) == str(agent) for e in inbox())
+close(extra)
 print("ok  synthetic popup, unread event, inbox jump and acknowledgement", flush=True)
 
 click(agent, "minimise")

@@ -159,15 +159,6 @@ def reveal(boss, w, focus=True):
     return True
 
 
-def focus_window(original):
-    def activate(boss, window, *args, **kwargs):
-        w = boss.window_id_map.get(window) if isinstance(window, int) else window
-        if getattr(w, "_kirx_parked", None):
-            reveal(boss, w, focus=False)
-        return original(boss, window, *args, **kwargs)
-    return activate
-
-
 def destroy_tab(original):
     def destroy(tab, *args, **kwargs):
         if getattr(tab, "_kirx_drawers", None):
@@ -190,7 +181,6 @@ def install():
         from kittymux_barsize import _hook
         return (callable(toggle_os_window_visibility) and callable(getattr(Tab, "destroy", None))
                 and callable(getattr(Boss, "set_active_window", None))
-                and _hook(Tab, "destroy", destroy_tab)
-                and _hook(Boss, "set_active_window", focus_window))
+                and _hook(Tab, "destroy", destroy_tab))
     except (ImportError, AttributeError):
         return False

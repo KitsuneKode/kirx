@@ -48,6 +48,7 @@ KITTY_ACTIONS = {
     "minimise": "Minimise pane",
     "zoom": "Maximise or restore pane",
     "close-pane": "Close pane",
+    "split": "Split along the longer side",
 }
 
 # Fixed actions: id -> (title, hint, kittymux argv). `act` runs exactly these argvs and nothing else.
@@ -89,10 +90,10 @@ ACTIONS = {
     "rex-persist": ("Persistent mode on or off (Rex)", "", ["rex", "mode", "toggle"]),
     "rex-autoreattach": ("Reattach on start on or off (Rex)", "", ["settings", "toggle", "rex-autoreattach"]),
 }
-ALWAYS = 5                        # New agent..., Split right, Float this pane, Activity, Settings
+ALWAYS = {"newagent", "splitright", "float", "activity", "settings"}
 
 ACTION_ICONS = {
-    "newagent": "plus", "splitright": "split", "float": "float", "activity": "bell", "settings": "gear",
+    "newagent": "plus", "splitright": "split", "split": "split", "float": "float", "activity": "bell", "settings": "gear",
     "projects": "folder", "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "find": "search",
     "join": "split", "minimise": "arrow-left", "zoom": "split",
     "mute": "bell", "unmute": "bell", "save": "folder", "newsession": "plus",
@@ -115,6 +116,8 @@ def _match_action_id(action: str) -> str:
         return "newagent"
     if tokens[0] == "launch" and "--location=vsplit" in tokens and "--cwd=current" in tokens and not any("mux" in t for t in tokens):
         return "splitright"
+    if tokens == ["launch", "--location=split", "--cwd=current"]:
+        return "split"
     if "float-kit.py" in action:
         if "toggle" in tokens:
             return "float"
@@ -134,7 +137,7 @@ def _match_action_id(action: str) -> str:
                 return aid
     if "mux-save.sh" in action:
         return "save"
-    if "mux-sessionizer" in action:
+    if tokens[-2:] == ["sessions", "start"] and ("kittymux" in action or "kirx" in action):
         return "newsession"
     if ("kittymux" in action or "kirx" in action) and "quick" in tokens:
         return "quickterm"
@@ -244,7 +247,7 @@ def from_rows(rows) -> list:
 _SESSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,63}")
 
 
-def from_sessions(sessions) -> list:
+def from_sessions(sessions, key_map=None) -> list:
     """[{name, current, tabs}] (from `kitty @ ls`): the sessions this kitty has open, the current one marked, then New session."""
     out = []
     for s in sessions if isinstance(sessions, list) else []:
@@ -255,7 +258,8 @@ def from_sessions(sessions) -> list:
         current = bool(s.get("current"))
         out.append(_item("Sessions", name, "current" if current else "", ("●" if current else "○", "accent" if current else "muted"),
                          "", f"{n} tabs" if n > 1 else "", {"op": "session", "name": name}))
-    new = _item("Sessions" if out else "Actions", "New session", "", ("+", "accent"), "", "", {"op": "run", "id": "newsession"})
+    new = _item("Sessions" if out else "Actions", "New session", "", ("+", "accent"), "", (key_map or {}).get("newsession", ""),
+                {"op": "run", "id": "newsession"})
     out.append(dict(new, extra=not out))             # a group of its own only when there are sessions to list
     return out
 
@@ -361,10 +365,9 @@ def actions(key_map: dict[str, str] | None = None) -> list:
     out = []
     ordered = [(k, title, {"op": "kitty", "id": k}) for k, title in KITTY_ACTIONS.items()]
     ordered += [(k, title, {"op": "run", "id": k}) for k, (title, _hint, _argv) in ACTIONS.items() if k != "newsession"]
-    ordered.sort(key=lambda row: row[0] in ("minimise", "zoom", "close-pane"))
-    for n, (key, title, act) in enumerate(ordered):
+    for key, title, act in ordered:
         it = _item("Actions", title, "", ("▸", "muted"), "", keys.get(key, ""), act)
-        it["extra"] = n >= ALWAYS
+        it["extra"] = key not in ALWAYS
         it["sub"] = bool(page_of(act))
         it["words"] = ALSO.get(key, "")
         it["icon"] = ACTION_ICONS.get(key, "gear")
@@ -428,7 +431,7 @@ def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[st
             it["extra"] = True                       # it is already the first thing you see
         elif it.get("state") in kittymux_agents.NEEDS_YOU:
             it["group"] = "Needs you"                # a waiting/limited tab without an inbox event still sits under Needs you
-    items = away_items + row_items + tab_items + from_floats(floats) + (from_sessions(sessions) if sessions is not None else [])
+    items = away_items + row_items + tab_items + from_floats(floats) + (from_sessions(sessions, key_map) if sessions is not None else [])
     items += list(ports) + from_rex(rex_hosts) + actions(key_map=key_map)
     if origin and any(f.get("window") == origin for f in floats or () if isinstance(f, dict)):
         for it in items:

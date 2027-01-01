@@ -131,7 +131,7 @@ def activate(tab, w, action):
     if w is None or tab is None:
         return
     if tab.active_window is not w:
-        if action not in ("close", "minimise", "float", "zoom") or not hasattr(tab, "windows"):
+        if action not in ("minimise", "float", "zoom") or not hasattr(tab, "windows"):
             return
         group = tab.windows.active_group
         if not group or group.windows[0] is not w:

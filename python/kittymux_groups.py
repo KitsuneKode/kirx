@@ -172,4 +172,4 @@ def step(groups, active_tab_id: int, direction: int):
 
 
 def needs_you(groups) -> int:
-    return sum(1 for g in groups for r in g.rows if r.state == "waiting" and not r.muted and not r.rex_session)
+    return len({r.tab_id for g in groups for r in g.rows if r.state == "waiting" and not r.muted and not r.rex_session})
