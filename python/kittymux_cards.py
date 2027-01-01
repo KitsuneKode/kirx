@@ -492,12 +492,6 @@ def scene(tm, width, height, drawn):
             tm._kirx_owner = tab
             tab._kirx_cards = setup
             tab.relayout()
-        if strip and any(outer_box(g.windows[0].geometry)[3] > bounds[3] for g in groups):
-            # A layout that did not yield the strip gets ordinary panes.
-            # The sidebar and palette remain available without hiding text.
-            reset(tm)
-            tm._kirx_rejected = shape(tab, setup)
-            return None
         if tab._kirx_small:
             # Splits maximizes by shrinking siblings to one cell. Keep the
             # zoomed pane's title available for restore, omit those slivers.
@@ -509,6 +503,12 @@ def scene(tm, width, height, drawn):
                 reset(tm)
                 tm._kirx_rejected = shape(tab, setup)
                 return None
+        if strip and any(outer_box(g.windows[0].geometry)[3] > bounds[3] for g in groups):
+            # A layout that did not yield the strip gets ordinary panes.
+            # The sidebar and palette remain available without hiding text.
+            reset(tm)
+            tm._kirx_rejected = shape(tab, setup)
+            return None
         tm._kirx_rejected = None
         panes = []
         floating = getattr(tm, "wm_class", "") == "kittymux-float"
