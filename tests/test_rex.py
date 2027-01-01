@@ -68,6 +68,13 @@ class ModelTests(unittest.TestCase):
         self.assertIn(("local", SESSION, BLOCK), a.blocks)
         self.assertIn(("remote", SESSION, BLOCK), b.blocks)
 
+    def test_kittys_own_tabs_have_no_second_row_here_but_another_machines_do(self):
+        new = json.dumps({"type": "session_created", "payload": {"session": {"session_id": SESSION, "label": "kirX"}}})
+        changed = json.dumps({"type": "session_event", "payload": {"session_id": SESSION, "event": {"type": "session_view_changed", "payload": {"revision": 9}}}})
+        here, there = R.Model("unix:///a", "kirX"), R.Model("unix:///b")
+        self.assertEqual([here.event(new), here.event(changed), here.sessions()], [None, None, ()])
+        self.assertEqual([there.event(new), there.event(changed), len(there.sessions())], [SESSION, SESSION, 1])
+
     def test_view_changes_reconcile_and_old_revisions_do_not_roll_back(self):
         model = R.Model("local")
         model.set_view(SESSION, VIEW)

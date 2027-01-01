@@ -21,13 +21,13 @@ pub fn from_a_person(text: &str) -> bool {
 
 /// What kitty answers to a question that the Rex server has already answered itself. A program must not hear both: the second
 /// answer would arrive after it stopped listening, and end up as text at the prompt. Focus is no answer, and what only
-/// kitty knows (notifications, pointer shapes, several cursors) passes.
+/// kitty knows (notifications, pointer shapes, several cursors, the clipboard by OSC 52) passes.
 fn echoes() -> &'static Regex {
     static ECHOES: OnceLock<Regex> = OnceLock::new();
     ECHOES.get_or_init(|| {
         Regex::new(concat!(
             r"\x1b(?:\[(?:\d+;\d+R|[?>=][\d;:]*[cRnu]|\??[\d;]*\$y|[\d;]+[nt])",
-            r"|(?:\](?:4|10|11|12|21|52|5522);|P|_)[^\x07\x1b]*(?:\x07|\x1b\\))"
+            r"|(?:\](?:4|10|11|12|21|5522);|P|_)[^\x07\x1b]*(?:\x07|\x1b\\))"
         ))
         .unwrap()
     })
@@ -307,6 +307,7 @@ fn an_ordinary_tab_hears_one_answer_and_every_key() {
     for text in [
         "\x1b]99;i=1:p=?;a=focus\x1b\\",
         "\x1b]22;0\x1b\\",
+        "\x1b]52;c;aGk=\x1b\\",
         "\x1b[200~\x1b[1;1R\x1b[201~",
     ] {
         assert_eq!(input.feed(text.as_bytes(), true).0, text);

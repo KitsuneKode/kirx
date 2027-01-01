@@ -92,10 +92,10 @@ rest = before[-1] if before else still                            # the text sid
 shown = during[-1]
 shown.save(out / f"{theme}-ask-tab.png")
 where = box(rest, shown)
-assert where, "no question came"                      # narrower than 296 only in a window without room for it beside the sidebar
+assert where, "no question came"                      # narrower than 296 only in a window without room for it beside the sidebar; two lines: what runs, and what becomes of it
 width, height = where[2] - where[0], where[3] - where[1]
 print("question", where, flush=True)
-assert 180 * scale <= width <= 296 * scale + 2 and abs(height - 108 * scale) <= 2, f"the question is {width} x {height}, not the small card"
+assert 180 * scale <= width <= 296 * scale + 2 and abs(height - 126 * scale) <= 2, f"the question is {width} x {height}, not the small card"
 side = B["at"]["right"]                                          # the sidebar's width: the pane is what is left of the window
 if side + width < W - side:                                      # a narrow window keeps the card clear of the sidebar's edge
     assert abs(where[0] + where[2] - side - W) <= 8 * scale, "not in the middle of the pane"

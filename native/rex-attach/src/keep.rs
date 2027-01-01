@@ -556,7 +556,7 @@ fn make(keep: &Keep, endpoint: &Endpoint, server: &str, cli: &str, note: &str) -
     })
 }
 
-const ENDED: &str = "Rex restarted. What ran here has ended.";
+const ENDED: &str = "Rex stopped. What ran here has ended.";
 const RUNS: &str = "Rex does not answer. What ran here goes on, and is listed under Still running.";
 const OVER: &str = "What ran here has ended.";
 
