@@ -25,7 +25,7 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
   `bash tests/smoke_tabsnap.sh` (a real kitty publishes `tabs.json`: every tab, the agent tab's state and brand, the theme palette, a new tab in and a closed one out, no rewrite while nothing changes, a left bar's geometry, and an attached client blanking the bar's tabs until it dies),
   `bash tests/smoke_fanout.sh` (one prompt → three fake agents in three real worktrees in a real kitty, each CLI's own prompt form, compare/clean, main checkout untouched),
   `bash tests/smoke_changes.sh` (a fake agent edits a real git repo: baseline at run start, summary at run end, dirty-before and ignored files excluded, repo untouched),
-  `bash tests/smoke_socket.sh` (`allow_remote_control socket-only` refuses a printed escape sequence — `yes` obeys it, the control — and the `$XDG_RUNTIME_DIR` socket is discovered),
+  `bash tests/smoke_socket.sh` (`allow_remote_control socket-only` refuses a printed escape sequence — `yes` obeys it, the control — and `kirx doctor --full` discovers the private socket),
   `bash tests/smoke_inbox.sh` (real OSC 99 notifications from an agent pane → typed inbox events, the pane follows a completion, focus acknowledges),
   `bash tests/smoke_click.sh` (tab clicks with wobble and slowness; a middle-click spares an agent tab),
   `bash tests/smoke_scroll.sh` (a waiting agent stays waiting while its pane is scrolled up 100 lines: the scanner reads the live screen; `tests/probe_scroll.py` is the control that kitty is scrolled and `as_text()` shows old output; on the release before the fix it read as idle),
