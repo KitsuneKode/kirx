@@ -230,6 +230,14 @@ def fold(ops: list[dict]) -> list[dict]:
                     if ev.get("status") == "unread":
                         ev["status"] = op.get("status") if op.get("status") in STATUSES else "read"
                         ev["ack_t"] = op.get("t", 0)                    # when you first looked at it (focused its window, read or dismissed it)
+                        if op.get("auto"):
+                            ev["ack_auto"] = True                       # automatic settle / retire_gone, not a user action
+        elif kind == "away_seen":
+            targets = set(op.get("ids") or ())
+            seen_t = op.get("t", 0)
+            for eid in order:
+                if eid in targets:
+                    events[eid]["away_seen_t"] = seen_t
         elif kind == "restore":                                    # an undone dismissal: the event is unread again, as if it had never been looked at
             ids = op.get("ids")
             for eid in ids if isinstance(ids, list) else []:
@@ -237,6 +245,7 @@ def fold(ops: list[dict]) -> list[dict]:
                 if ev is not None and ev.get("status") == "dismissed":
                     ev["status"] = "unread"
                     ev.pop("ack_t", None)
+                    ev.pop("ack_auto", None)
         elif kind == "clear":
             for ev in events.values():
                 if ev.get("status") == "unread" or op.get("all"):
@@ -389,11 +398,14 @@ def add(state_dir: str, ev: dict, *, wait: bool = True) -> tuple[bool, dict] | N
 
 
 def ack(state_dir: str, now: float, *, ids: list | None = None, window: str | int | None = None, pid: int | None = None,
-        status: str = "read", wait: bool = True) -> bool:
+        status: str = "read", wait: bool = True, auto: bool = False) -> bool:
     """Mark events read (or dismissed): by id, or everything of one window (when you focus it). wait=False skips (False)
-    when the inbox is busy instead of blocking."""
+    when the inbox is busy instead of blocking. `auto=True` marks automatic settlements/retirements so readers can tell
+    them apart from user acknowledgements."""
     try:
         op = {"op": "ack", "t": round(now, 1), "status": status}
+        if auto:
+            op["auto"] = True
         if ids:
             op["ids"] = list(ids)
         if window is not None:
@@ -418,6 +430,26 @@ def ack(state_dir: str, now: float, *, ids: list | None = None, window: str | in
         return False
 
 
+def mark_away_seen(state_dir: str, now: float, *, ids: list, wait: bool = False) -> bool:
+    """Record that the "While you were away" palette summary showed these events, using the inbox's own locked log.
+    Their `status` stays unread so they remain in Activity and their bound requests remain answerable."""
+    clean_ids = [str(i) for i in (ids or ()) if isinstance(i, str) and i]
+    if not clean_ids:
+        return False
+    try:
+        fd = _locked(state_dir, wait)
+        if fd is None:
+            return False
+        try:
+            _append(store_path(state_dir), {"op": "away_seen", "t": round(now, 1), "ids": clean_ids})
+            _refresh(state_dir, now)
+        finally:
+            os.close(fd)
+        return True
+    except Exception:
+        return False
+
+
 NEEDS_YOU_KINDS = tuple(k for k, sev in SEVERITY.items() if sev == "needs-you")
 
 
@@ -429,7 +461,7 @@ def settle(state_dir: str, now: float, *, window: str | int, pid: int | None = N
                and str(e.get("w")) == str(window) and (pid is None or e.get("pid") == pid) and e.get("id")]
     except Exception:
         return 0
-    if ids and not ack(state_dir, now, ids=ids, wait=wait):
+    if ids and not ack(state_dir, now, ids=ids, wait=wait, auto=True):
         return None
     return len(ids)
 
@@ -443,7 +475,7 @@ def retire_gone(state_dir: str, now: float, alive) -> int:
                and isinstance(e.get("pid"), int) and e.get("pid") > 0 and not alive(e["pid"])]
     except Exception:
         return 0
-    if ids and not ack(state_dir, now, ids=ids, wait=False):
+    if ids and not ack(state_dir, now, ids=ids, wait=False, auto=True):
         return 0
     return len(ids)
 

@@ -26,6 +26,11 @@ HEAD_H = 48                      # other pages
 PALETTE_HEAD_H = 46              # palette search field
 ROW_H = 32                       # other pages
 PALETTE_ROW_H = 28               # palette row height (docs/design/PARITY.md)
+PALETTE_AWAY_ROW_H = 44          # two-line "While you were away" row (title + question/error/changes)
+AWAY_TITLE_Y = 14                # first line centre from away row top
+AWAY_DETAIL_Y = 31               # second line centre from away row top
+AWAY_MARK_GAP = 6                # gap between state mark and right status text
+AWAY_DONE_DOT_R = 2.5            # finished dot radius (matches kittymux_barpx.state_mark)
 LABEL_H = B.LABEL_H              # other pages
 PALETTE_LABEL_H = 26             # palette group heading height
 LABEL_BOTTOM = 12
@@ -172,8 +177,15 @@ def mono_columns(pane_w: float) -> int:
     return int((min(WIDTH, pane_w - 2 * MARGIN) - 2 * PAGE_PAD) / (B.T_TITLE * MONO_CHAR_RATIO))
 
 
-def _heights(flat, label_h: float, row_h: float) -> list:
-    return [label_h if kind == "header" else 0 if kind == "gap" else row_h for kind, _v in flat]
+def _row_height(it: dict, row_h: float, palette: bool) -> float:
+    if palette and it.get("away_state") and it.get("detail"):
+        return PALETTE_AWAY_ROW_H
+    return row_h
+
+
+def _heights(flat, shown, label_h: float, row_h: float, palette: bool = False) -> list:
+    return [label_h if kind == "header" else 0 if kind == "gap" else (_row_height(shown[v], row_h, palette) if kind == "item" else row_h)
+            for kind, v in flat]
 
 
 def _toggle(pt, right, cy, on, p, base) -> None:
@@ -303,7 +315,60 @@ def _row_bg(base, dark, picked, pressed):
     return B.surface_bg(base, dark) if picked else base
 
 
-def _palette_item(pt, it, y, width, p, base, query, picked, pressed) -> None:
+def _away_mark(pt, cx: float, cy: float, state: str, color: int) -> None:
+    if state == "error":
+        B.cross(pt, cx, cy, color)
+    elif state == "done":
+        pt.dot(cx, cy, AWAY_DONE_DOT_R, color)
+    else:
+        pt.dot(cx, cy, STATE_DOT_R, color)
+
+
+def _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed) -> None:
+    cy, left, right = y + h / 2, PALETTE_PAD, width - PALETTE_PAD
+    two_line = bool(it.get("detail"))
+    y1 = y + AWAY_TITLE_Y if two_line else cy
+    row_bg = _row_bg(base, pt.dark, picked, pressed)
+    if picked or pressed:
+        pt.fill_rrect(PALETTE_INSET, y, width - 2 * PALETTE_INSET, h, PALETTE_PILL_R, row_bg)
+    tiles = _tiles_for(it)
+    if tiles:
+        stack_w, _ = pt.tile_stack(left, cy - B.TILE / 2, tiles, row_bg, limit=B.stack_cap(width))
+        left += stack_w + PALETTE_TILE_GAP
+    away_state = it["away_state"]
+    raw_ink = p.alert if away_state == "error" else (p.ok or p.done) if away_state == "done" else p.accent
+    state_ink = th.ensure_contrast(raw_ink, row_bg, 4.5)
+    meta = it.get("right") or ""
+    if meta:
+        max_right = max(MIN_TITLE_ROOM, (right - left) * PALETTE_RIGHT_MAX_FRAC)
+        mw = min(pt.text_w(meta, B.T_META, family=B.UI, tnum=True), max_right)
+        if right - left - mw - STATE_ADV - PALETTE_RIGHT_GAP >= PALETTE_MIN_TITLE:
+            B._faded(pt, right - mw, y1, meta, B.T_META, state_ink, mw, family=B.UI, tnum=True)
+            _away_mark(pt, right - mw - AWAY_MARK_GAP - STATE_OX, y1, away_state, state_ink)
+            right -= mw + AWAY_MARK_GAP + STATE_ADV + PALETTE_RIGHT_GAP
+        else:
+            _away_mark(pt, right - STATE_OX, y1, away_state, state_ink)
+            right -= STATE_ADV
+    else:
+        _away_mark(pt, right - STATE_OX, y1, away_state, state_ink)
+        right -= STATE_ADV
+    room = max(MIN_TITLE_ROOM, right - left)
+    tw = pt.text_w(it["title"], B.T_TITLE, family=B.UI)
+    if query and tw <= room:
+        x = left
+        for piece, hit in P.match_spans(it["title"], query):
+            x += pt.text(x, y1, piece, B.T_TITLE, p.text if hit else p.muted, family=B.UI)
+    else:
+        B._faded(pt, left, y1, it["title"], B.T_TITLE, p.text, room, family=B.UI)
+    if two_line:
+        detail_room = max(MIN_TITLE_ROOM, width - PALETTE_PAD - left)
+        B._faded(pt, left, y + AWAY_DETAIL_Y, it["detail"], B.T_META, p.muted, detail_room, family=B.UI)
+
+
+def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = PALETTE_ROW_H) -> None:
+    if it.get("away_state"):
+        _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed)
+        return
     cy, left, right = y + PALETTE_ROW_H / 2, PALETTE_PAD, width - PALETTE_PAD
     row_bg = _row_bg(base, pt.dark, picked, pressed)
     if picked or pressed:
@@ -470,11 +535,12 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     search_adv = SEARCH_ADV_PALETTE if palette else SEARCH_ADV_PAGE
     target_w = PALETTE_WIDTH if palette else WIDTH
 
+    shown = P.filter_items(items, query)
     flat = P.rows_of(items, query)
     if menu:
         flat = [(k, v) for k, v in flat if k == "item"]
         head_h, body_pad, target_w = MENU_PAD, 0, MENU_WIDTH
-    heights = _heights(flat, label_h, row_h)
+    heights = _heights(flat, shown, label_h, row_h, palette)
     max_w = max(MIN_CARD_W, pane_w / s - 2 * MARGIN)
     width = min(target_w, max_w, max(1.0, pane_w / s))
     top = max(MARGIN, round(pane_h / s / TOP_FRAC)) if fixed_top is None else fixed_top / s
@@ -548,7 +614,6 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     y, hits = head_h, []
     if not flat:
         B._faded(pt, left, y + row_h / 2, note, B.T_TITLE, pal.muted, max(MIN_TITLE_ROOM, right - left), family=B.UI)
-    shown = P.filter_items(items, query)
     cr.save()
     cr.rectangle(0, head_h * s, W, body * s)
     cr.clip()
@@ -560,10 +625,10 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
             B._faded(pt, left, y + row_h / 2, v, B.T_META, pal.muted, right - left, family=B.UI)
         elif kind == "item":
             if palette:
-                _palette_item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed)
+                _palette_item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, h=h)
             else:
                 _item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed)
-            hits.append((int(round(y * s)), int(round(min(y + row_h, head_h + body) * s)), v))
+            hits.append((int(round(y * s)), int(round(min(y + h, head_h + body) * s)), v))
         y += h
     cr.restore()
     if total_h > body and body > SCROLLBAR_MIN_H:

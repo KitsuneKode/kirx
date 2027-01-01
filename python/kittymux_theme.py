@@ -105,6 +105,7 @@ class Palette:
     card_hi: int = 0    # a hovered / selected card
     track: int = 0      # the empty part of a gauge or toggle
     on_accent: int = 0  # text on a filled accent (an active tab, a primary button)
+    ok: int = 0         # finished / success green from the live theme (color10 / color2)
 
 
 def glass_ink(pal: Palette, opacity: float) -> Palette:
@@ -149,15 +150,22 @@ def _surfaces(fg: int, bg: int, accent: int) -> dict[str, int]:
 # and even when borders are not drawn. It is not a theme accent.
 _STOCK_BORDER = 0x00FF00
 _STOCK_BELL = 0xFF5A00
+_PLAIN_FOCUS_WEIGHT = 0.28        # kittymux_layout.FOCUS_INK: active_border_color in plain_borders_conf
+
+
+def _near(a: int, b: int, tol: int = 2) -> bool:
+    return all(abs(((a >> s) & 255) - ((b >> s) & 255)) <= tol for s in (16, 8, 0))
 
 
 def _accent_of(c: dict[str, int], fg: int) -> int:
     override = _parse_hex(os.environ.get("KITTYMUX_ACCENT", ""))
     if override is not None:
         return override
+    bg = c.get("background", 0x000000)
     border = c.get("active_border_color")
-    if border is None and c.get("bell_border_color") != _STOCK_BELL:
-        border = c.get("bell_border_color")        # the drawn panes switch kitty's own outline off and pass its colour on here (kittymux_layout.gated_conf)
+    bell = c.get("bell_border_color")
+    if isinstance(bell, int) and bell != _STOCK_BELL and (border is None or _near(border, blend(fg, bg, _PLAIN_FOCUS_WEIGHT))):
+        border = bell                              # kittymux_layout's plain/drawn borders move the theme accent here
     if isinstance(border, int) and border != _STOCK_BORDER:
         return border
     return c.get("color4", c.get("color12", fg))
@@ -189,6 +197,7 @@ def from_colors(c: dict[str, int]) -> Palette:
         alert=ansi(9, fg),
         info=tier(fg, bg, 0.62, MUTED_MIN),
         border=ensure_contrast(c.get("inactive_border_color", blend(fg, bg, 0.24)), bg, 1.5),
+        ok=ansi(10, c.get("color2", fg)),
         **_surfaces(fg, bg, ensure_contrast(accent, bg, 3.0)),
     )
 

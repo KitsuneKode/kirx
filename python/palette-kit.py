@@ -308,6 +308,7 @@ class Palette(Handler):
         self.font_pt: float | None = None
         self.place: tuple = (0, 0, None)     # _window_placement, read once per drawing: everything in one card uses the same scale
         self.room: tuple = ()                # what the request on screen was wrapped and checked for
+        self.away = None                     # "While you were away" snapshot for this palette opening
 
     # ── reading ───────────────────────────────────────────────────────────────
     def _bg(self, fn, apply) -> None:
@@ -436,8 +437,11 @@ class Palette(Handler):
         page, got = self.page, self.data.get(self.page)
         if page == "palette":
             tabs, sessions, floats, attached, ports = self.data.get("tabs") or ([], None, [], False, [])
+            if self.away is None and "tabs" in self.data:
+                import kittymux_away
+                self.away = kittymux_away.for_palette(_STATE_DIR, tabs, os.getppid(), time.time())
             return P.build(tabs, self.data.get("rows") or [], sessions, self.rex_feed.hosts() if self.rex_feed else (),
-                           floats=floats, key_map=self.key_map, attached=attached, ports=ports)
+                           floats=floats, key_map=self.key_map, attached=attached, ports=ports, away=self.away)
         if page in ("projects", "project", "folders"):
             import kittymux_projectcard as projects
             return projects.items(self)

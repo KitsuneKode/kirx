@@ -28,7 +28,7 @@ import kittymux_rex as R
 import kittymux_theme as T
 import kittymux_ui as U
 
-GROUPS = ("Needs you", "Inbox", "Tabs", "Ports", "Floating", "Sessions", "Reopen", "New agent", "Actions")
+GROUPS = ("While you were away", "Needs you", "Inbox", "Tabs", "Ports", "Floating", "Sessions", "Reopen", "New agent", "Actions")
 TITLE_MAX = 160
 NEW_VISIBLE = 0                   # per-CLI spawn rows wait for a query; `+ New agent...` is the first Action
 
@@ -374,10 +374,34 @@ def _tab_of(event: dict, tab_items: list) -> dict | None:
     return same[0] if len(same) == 1 else None
 
 
-def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[str, str] | None = None, *, attached=False, ports=()) -> list:
+def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[str, str] | None = None, *, attached=False, ports=(), away=None) -> list:
     tab_items = from_tabs(tabs)
     row_items = from_rows(rows)
+    away_items = list(away.items) if hasattr(away, "items") and not isinstance(away, dict) else list(away or ())
+    away_keys = set(getattr(away, "covered", ()))
+    for it in away_items:
+        a = it.get("action") or {}
+        if a.get("op") == "jump" and a.get("pid") is not None and a.get("w") is not None:
+            away_keys.add((int(a["pid"]), str(a["w"])))
+    if away_keys:
+        row_items = [it for it in row_items if not (
+            it["group"] in ("Needs you", "Inbox")
+            and it["action"].get("op") == "jump"
+            and (int(it["action"].get("pid") or 0), str(it["action"].get("w") or "")) in away_keys
+        )]
     asking = set()
+    for it in away_items:
+        if it["action"].get("op") == "jump":
+            tab = _tab_of(it, tab_items)
+            if tab is not None:
+                asking.add(tab["action"]["tab"])
+                it["title"] = tab["title"]
+                it["project"] = it.get("project") or tab.get("project", "")
+                it["marks"] = it.get("marks") or tab.get("marks", ())
+    for pid, pane in away_keys:
+        for tab in tab_items:
+            if pane in tab.get("windows", ()) and (not tab.get("pid") or tab["pid"] == str(pid)):
+                asking.add(tab["action"]["tab"])
     for it in row_items:
         if it["group"] == "Needs you":
             tab = _tab_of(it, tab_items)
@@ -391,7 +415,7 @@ def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[st
             it["extra"] = True                       # it is already the first thing you see
         elif it.get("state") in kittymux_agents.NEEDS_YOU:
             it["group"] = "Needs you"                # a waiting/limited tab without an inbox event still sits under Needs you
-    items = row_items + tab_items + from_floats(floats) + (from_sessions(sessions) if sessions is not None else [])
+    items = away_items + row_items + tab_items + from_floats(floats) + (from_sessions(sessions) if sessions is not None else [])
     items += list(ports) + from_rex(rex_hosts) + actions(key_map=key_map)
     if attached:
         # The kitten confirms this in kitty. It cannot be invoked via "act".
@@ -699,7 +723,7 @@ def _mark(kit: U.Kit, it: dict, bg: int) -> list:
     """An agent's own mark in one ink; a tab's state when it asks for you or failed. An action is only its words."""
     glyph, tone = it["mark"]
     agent = kittymux_agents.AGENTS.get(it["agent"])
-    state = [U.S(glyph + "  ", kit.ink(kit.tone(tone), bg), bg)] if it.get("project_state") and glyph else []
+    state = [U.S(glyph + "  ", kit.ink(kit.tone(tone), bg), bg)] if (it.get("project_state") or it.get("away_state")) and glyph else []
     if agent is not None and agent.glyph:
         return [U.S(agent.glyph + "  ", kit.ink(kit.p.muted, bg), bg)] + state
     if state:
@@ -710,6 +734,7 @@ def _mark(kit: U.Kit, it: dict, bg: int) -> list:
 
 
 METER = 10
+AWAY_DETAIL_MAX = 48
 
 
 def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> list:
@@ -722,7 +747,8 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
         left.append(U.S(piece, kit.ink(p.text if hit or not query else p.muted, bg), bg, bold=hit))
     project = it.get("project") if it["group"] in ("Needs you", "Tabs") else ""
     if it["detail"] and it["detail"] != project:
-        left.append(U.S("  " + middle(it["detail"], DETAIL_MAX), kit.ink(p.faint, bg, 3.0), bg))
+        limit = AWAY_DETAIL_MAX if it.get("away_state") else DETAIL_MAX
+        left.append(U.S("  " + middle(it["detail"], limit), kit.ink(p.faint, bg, 3.0), bg))
     right = [U.S("●", int(h[1:], 16), bg) for h in list(it.get("swatches") or ())[:4] if isinstance(h, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", h)]
     if it.get("meter") is not None:
         n = max(0, min(METER, round(it["meter"] * METER / 100)))
@@ -730,6 +756,8 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
         right += [U.S("━" * n, tone, bg), U.S("━" * (METER - n) + " ", T.blend(p.text, bg, 0.2), bg)]
     if it.get("toggle") is not None:
         right.append(U.S("on" if it["toggle"] else "off", kit.ink(p.text if it["toggle"] else p.faint, bg, 3.0), bg))
+    elif it.get("away_state") and it["right"]:
+        right.append(U.S(it["right"], kit.ink(kit.tone(it["mark"][1]), bg), bg))
     elif project:
         right.append(U.S(project, kit.ink(p.muted, bg, 3.0), bg))
     elif it["right"] and not (query and it.get("section")):
@@ -739,8 +767,8 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
         right.append(U.S(" ›", kit.ink(p.faint, bg, 3.0), bg))
     tail = right + [U.S("  ", None, bg)]
     rw = U.line_cells(tail, kit.cells)
-    # A tab's project and an action's key stay; elsewhere the right column goes first (a running pane's state is on the left).
-    if (project or it.get("icon")) and right and cols - rw >= 16 and U.line_cells(left, kit.cells) + rw + 1 > cols:
+    # A tab's project, an away status and an action's key stay; elsewhere the right column goes first (a running pane's state is on the left).
+    if (project or it.get("icon") or it.get("away_state")) and right and cols - rw >= 16 and U.line_cells(left, kit.cells) + rw + 1 > cols:
         left = kit.fit_line(left, cols - rw - 2, bg)
     return kit.spread(left, tail, cols, bg)
 
