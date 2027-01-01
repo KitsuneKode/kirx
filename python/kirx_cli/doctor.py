@@ -13,6 +13,7 @@ import kittymux_features
 import kittymux_launcher
 import kittymux_layout
 import kittymux_rexclient
+import kittymux_switches
 import kittymux_theme
 
 from . import HOME_DIR, VERSION
@@ -187,14 +188,18 @@ def doctor_cmd(argv: list[str]) -> int:
     return 0
 
 
-def _can_draw() -> bool:
-    """Whether the Python kitty runs can draw the pictures: asked in kitty itself, since a packaged kitty may bring its own."""
+def _painter() -> tuple[str, str]:
+    """(what draws the pictures, or "" for text; what is wrong with the first choice). Asked in kitty itself: a packaged kitty may bring its own Python."""
     path = os.path.join(HOME_DIR, "python")
     try:
-        return subprocess.run(["kitty", "+runpy", f"import sys; sys.path.insert(0, {path!r}); import kittymux_paint"], timeout=15,
-                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
+        done = subprocess.run(["kitty", "+runpy", f"import sys; sys.path.insert(0, {path!r})\n"
+                               "try:\n    import kittymux_paint as p; print(p.PAINTER, p.WHY, sep='\\t')\n"
+                               "except (ImportError, ValueError) as e: print('', e, sep='\\t')"],
+                              timeout=15, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        return "", str(e)
+    name, tab, why = (done.stdout.splitlines() or [""])[-1].partition("\t")
+    return (name, why) if tab else ("", "kitty's Python did not answer")
 
 
 def _check_requirements(r) -> None:
@@ -220,10 +225,14 @@ def _check_requirements(r) -> None:
     for dep, why in (("notify-send", "desktop notifications when an agent waits"),
                      ("slangc", "the soft outline of the pane you are in, and the sidebar's hover")):
         r.ok(f"{dep} (optional)") if shutil.which(dep) else r.warning(f"{dep} not found — {why} disabled")
-    if _can_draw():
-        r.ok("pictures: cairo, Pango and librsvg (optional)")
+    painter, why = _painter()
+    wanted = kittymux_switches.painter(kittymux_layout.state_dir())[0]
+    if painter and why and wanted == "rust":
+        r.warning(f"pictures are drawn with Cairo, not with kirX's painter: {why}", "build it again with ./install.sh --painter, or run `kirx settings painter auto`")
+    elif painter:
+        r.ok({"rust": "pictures: kirX's painter", "cairo": "pictures: cairo, Pango and librsvg"}[painter] + " (optional)")
     else:
-        r.warning("kitty's Python has no cairo, Pango or librsvg", "the sidebar and the card are drawn in text; install python-cairo, python-gobject, pango and librsvg for pictures")
+        r.warning(f"no pictures, the sidebar and the card are text: {why}", "build kirX's painter with ./install.sh --painter (needs Rust), or install python-cairo, python-gobject, pango and librsvg")
 
 
 def _check_install(r) -> None:

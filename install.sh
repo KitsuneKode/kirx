@@ -15,14 +15,18 @@ set -euo pipefail
 
 # ── options ──────────────────────────────────────────────────────────────────
 #   --leader[=KEY]   also install leader mode (tap KEY, then one key; default KEY: ctrl+space)
+#   --cards          build the pane cards' encoder
+#   --painter        build kirX's own painter, also where kitty's Python has Cairo
 BUILD_CARDS=0
+BUILD_PAINTER=0
 LEADER=0; LEADER_KEY="ctrl+space"
 for arg in "$@"; do
     case "$arg" in
         --cards) BUILD_CARDS=1 ;;
+        --painter) BUILD_PAINTER=1 ;;
         --leader)       LEADER=1 ;;
         --leader=*)     LEADER=1; LEADER_KEY="${arg#--leader=}" ;;
-        -h|--help)      sed -n '2,13p;' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; echo "options: --leader[=KEY] --cards"; exit 0 ;;
+        -h|--help)      sed -n '2,13p;' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; echo "options: --leader[=KEY] --cards --painter"; exit 0 ;;
         *) echo "install.sh: unknown option $arg" >&2; exit 2 ;;
     esac
 done
@@ -74,6 +78,26 @@ if (( BUILD_CARDS )); then
             warn "The optional cards encoder failed to build. The existing sidebar is still available."
     else
         warn "Rust is unavailable, so pane cards stay off."
+    fi
+fi
+
+# kirX's painter draws the sidebar and the card where kitty's Python has no Cairo, as in the official kitty builds. Once built it is built
+# again with every install and upgrade: a library from another version of kirX is refused.
+if (( ! BUILD_PAINTER )) && [[ ! -f "$KITTYMUX_HOME/native/target/release/libkirx_paint.so" ]]; then
+    kitty +runpy 'import cairo, gi; gi.require_version("PangoCairo", "1.0"); gi.require_version("Rsvg", "2.0")' </dev/null >/dev/null 2>&1 || BUILD_PAINTER=1
+else
+    BUILD_PAINTER=1
+fi
+if (( BUILD_PAINTER )); then
+    if command -v cargo >/dev/null && command -v rustc >/dev/null; then
+        say "Building kirX's painter (about a minute the first time)"
+        if cargo build --quiet --locked --release --manifest-path "$KITTYMUX_HOME/native/Cargo.toml" -p kirx-paint --target-dir "$KITTYMUX_HOME/native/target"; then
+            ok "Built kirX's painter"
+        else
+            warn "kirX's painter failed to build. Without Cairo the sidebar and the card are text."
+        fi
+    else
+        warn "kitty's Python has no Cairo and Rust is unavailable, so the sidebar and the card are text."
     fi
 fi
 

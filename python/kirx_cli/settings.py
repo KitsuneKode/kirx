@@ -1,3 +1,4 @@
+import os
 import sys
 
 import kittymux_retired
@@ -5,6 +6,9 @@ import kittymux_switches
 
 from .common import BAD, OK, WARN, c
 from .sockets import _nudge_bars, _own_kitty_socket, _reloaded
+
+
+PAINTER = "Painter: what draws the sidebar and the card. auto takes Cairo where kitty's Python has it, and kirX's own library where it has not."
 
 
 def features_cmd(argv: list[str]) -> int:
@@ -17,7 +21,7 @@ def settings_cmd(argv: list[str], *, legacy_features: bool = False) -> int:
     SW = kittymux_switches
     sdir = SW.state_dir()
     cmd = argv[0] if argv else "list"
-    usage = "usage: kirx settings [list] | on NAME [NAME ...] [--yes] | off NAME [NAME ...] | toggle NAME [NAME ...] | reset NAME|GROUP|all | apply | open"
+    usage = "usage: kirx settings [list] | on NAME [NAME ...] [--yes] | off NAME [NAME ...] | toggle NAME [NAME ...] | reset NAME|GROUP|all | painter [auto|rust|cairo] | apply | open"
     if cmd in ("-h", "--help", "help"):
         print(usage)
         return 0
@@ -30,6 +34,9 @@ def settings_cmd(argv: list[str], *, legacy_features: bool = False) -> int:
                     src = {"env": c("33", f"env {what}"), "flag": c("2", "file"), "default": c("2", "")}[where]
                     note = c("2", "  (planned: not built yet)") if sw.status == SW.PLANNED else ""
                     print(f"  {sw.id:<15} {'on ' if on else 'off'}  {src:<28} {sw.label}: {sw.help}{note}")
+            word, where = SW.painter(sdir)
+            src = {"env": c("33", "env KITTYMUX_PAINTER"), "file": c("2", "file"), "default": c("2", "")}[where]
+            print(f"  {'painter':<15} {word:<5}{src:<28} {PAINTER}")
             print(c("2", "\n  change one: kirx settings on|off NAME · reset: kirx settings reset NAME|GROUP|all"))
             return 0
         if cmd == "preset" and len(argv) == 2:
@@ -68,10 +75,22 @@ def settings_cmd(argv: list[str], *, legacy_features: bool = False) -> int:
                 print(f"{OK} {sw.id} {'on' if want[sw.id] else 'off'}{note}")
             print(c("2", f"  {_reloaded(_nudge_bars())}"))
             return 0
+        if cmd == "painter" and len(argv) <= 2:
+            if len(argv) == 1:
+                print(SW.painter(sdir)[0])
+                return 0
+            SW.set_painter(sdir, argv[1])
+            note = f"  {WARN} KITTYMUX_PAINTER is set in this shell's environment and wins over this (kitty's own environment may differ)" if SW.painter(sdir)[1] == "env" else ""
+            print(f"{OK} painter {argv[1]}{note}")
+            print(c("2", f"  {_reloaded(_nudge_bars())}"))
+            return 0
         if cmd == "reset" and len(argv) == 2:
             target = argv[1]
-            names = list(SW.IDS) if target == "all" else [s.id for s in SW.CATALOG if s.group.lower().replace(" ", "-") == target.lower() or s.group.lower() == target.lower()] or [SW.get(target).id]
-            gone = SW.reset(sdir, names)
+            painter = target in ("painter", "all") and SW.painter(sdir)[1] != "default" and os.path.exists(os.path.join(sdir, "painter"))
+            if painter:
+                SW.set_painter(sdir, "auto")
+            names = [] if target == "painter" else list(SW.IDS) if target == "all" else [s.id for s in SW.CATALOG if s.group.lower().replace(" ", "-") == target.lower() or s.group.lower() == target.lower()] or [SW.get(target).id]
+            gone = SW.reset(sdir, names) + ["painter"] * painter
             print(f"{OK} {len(gone)} setting{'s' if len(gone) != 1 else ''} back to the default" if gone else f"{OK} already the default")
             if gone:
                 print(c("2", f"  {_reloaded(_nudge_bars())}"))
