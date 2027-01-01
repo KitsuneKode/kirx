@@ -162,7 +162,7 @@ class Rig:
         k.rc("launch", "--type=tab", "--cwd", str(home / "one"))
         k.rc("launch", "--location=vsplit", "--cwd", str(home / "two"))
         saved = lab.home / f"state/sessions/autosave-{k.proc.pid}.kitty-session"
-        until("the layout was not saved again", lambda: saved.exists() and "/two" in saved.read_text() and "KIRX_KEPT_WAS" in saved.read_text(), 25)
+        until("the layout was not saved again", lambda: saved.exists() and saved.read_text().count("KIRX_KEPT_WAS") == len(k.panes()), 25)
         shape = [[n for n, _p in t] for t in self.shape()]
         k.stop(signal.SIGKILL)
         lab.stop_server()
