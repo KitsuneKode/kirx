@@ -1,5 +1,14 @@
 """The close question: which words it uses, and the one place every one of them passes.
 
+ask_close(boss, tab_ids, anchor_rect=None) is the entry point for anything that closes tabs (a menu, a cross, a middle click, a list):
+- It closes them, or opens ONE small card first when a busy agent or kitty's own rule asks for it, and closes them on a yes. It returns
+  nothing, never raises, and never blocks: do nothing after it.
+- `anchor_rect` is (left, top, right, bottom) of the thing that was clicked, in window pixels from the top left, as kitty's mouse events
+  are. It may be a function that gives it, and then the card follows a resize. The card opens right below it, or above when there is no
+  room. None: the tab's own row in the sidebar, full or compact; without a row on screen, over the pane.
+- `always` asks even when nothing is busy: for a gesture that is easy to make by accident.
+- Call it from kitty's process, on the release of the button. Ids of tabs that are gone are ignored.
+
 kitty asks all its close questions through `Boss.confirm`: a tab, a pane, an OS window, quitting, from a key, the pointer or its own
 menu. `install` wraps that one public method. A question about closing, or one of ours (`Ask`), becomes the small card; anything else,
 an older kitty, text mode or a failure gets kitty's own question, unchanged. kitty still decides whether to ask."""
@@ -33,9 +42,9 @@ def near(kind: str, box):
 
 class Ask(str):
     """A question of ours for `boss.confirm`: the text is what kitty's own question would say, the rest is the card."""
-    def __new__(cls, text: str, title: str, line: str, yes: str = "Close"):
+    def __new__(cls, text: str, title: str, line: str, yes: str = "Close", tab: int = 0):
         self = super().__new__(cls, text)
-        self.title, self.line, self.yes = title, line, yes
+        self.title, self.line, self.yes, self.tab = title, line, yes, tab           # tab: the id of the one it would close
         return self
 
 
@@ -137,15 +146,99 @@ def _pane(window):
     return window
 
 
-def busy(boss, windows, active, noun: str, states: dict, ids, again: str, then) -> bool:
-    """Ask before a busy agent is closed (kittymux_closeguard decided that), with the reason. `then()` runs on a yes; `again` is the close
-    key, and pressing it once more is one. False when the card cannot show: the caller asks in the tab's row."""
+def reason(states: dict, ids) -> str:
+    """Why it asks about the busy windows `ids`: "Claude Code is working, and 2 more."."""
     import kittymux_agents
     state, agent = states[str(ids[0])]
     who = kittymux_agents.product_label(agent) if agent else "An agent"
-    line = f"{who} {DOING.get(state, 'is busy')}" + (f", and {len(ids) - 1} more." if len(ids) > 1 else ".")
-    title = words(describe(windows, active), noun)[0]
-    return question(boss, boss.active_window, title, line, "Close", lambda ok: then() if ok else None, "yes", again) is not None
+    return f"{who} {DOING.get(state, 'is busy')}" + (f", and {len(ids) - 1} more." if len(ids) > 1 else ".")
+
+
+def busy(boss, windows, active, tab: int, states: dict, ids, again: str, then) -> bool:
+    """Ask before a busy agent is closed (kittymux_closeguard decided that), with the reason. `tab`: the id of the tab it would close, 0
+    for a pane. `then()` runs on a yes; `again` is the close key, and pressing it once more is one. False when the card cannot show."""
+    title = words(describe(windows, active), "tab" if tab else "pane")[0]
+    return question(boss, boss.active_window, title, reason(states, ids), "Close", lambda ok: then() if ok else None, "yes", again, tab) is not None
+
+
+def ask_close(boss, tab_ids, anchor_rect=None, again: str = "click ×", always: bool = False) -> None:
+    """See the top of this file. `again` is only for the one-line question in the row, where the card cannot show."""
+    tabs = [t for t in (boss.tab_for_id(int(i)) for i in tab_ids) if t is not None]
+    if not tabs:
+        return
+    with near("row", anchor_rect if callable(anchor_rect) else lambda: anchor_rect):
+        try:
+            _one(boss, tabs[0], again, always) if len(tabs) == 1 else _many(boss, tabs, always)
+        except Exception:
+            _log()
+            for tab in tabs:
+                boss.close_tab(tab)                      # never trap a close behind a bug
+
+
+def _busy_in(windows):
+    """(states, ids of the busy ones), or ({}, []) with the close guard off."""
+    import kittymux_closeguard as guard
+    import kittymux_switches
+    if not kittymux_switches.enabled("closeguard"):
+        return {}, []
+    states = guard.window_states(windows, closing=True)
+    return states, guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in windows])
+
+
+def _one(boss, tab, again: str, always: bool) -> None:
+    import kittymux_closeguard as guard
+    wins = list(tab)
+    states, ids = _busy_in(wins)
+    if always and not ids:
+        title, line = words(describe(wins, tab.active_window))
+        boss.confirm(Ask(f"{title} {line}", title, line, tab=tab.id), lambda ok, *_: boss.close_tab_no_confirm(tab) if ok else None, window=boss.active_window, title=title)
+        return
+    if guard.decide("tab", tab.id, ids) == "close":
+        (boss.close_tab_no_confirm if ids else boss.close_tab)(tab)
+        return
+    if busy(boss, wins, tab.active_window, tab.id, states, ids, "", lambda: boss.close_tab_no_confirm(tab)):
+        guard.clear()
+        return
+    import kittymux_agents
+    import kittymux_pxbar
+    import kittymux_timers
+    state, agent = states[str(ids[0])]
+    line = guard.question(kittymux_agents.product_label(agent) if agent else "", state, again, "tab", len(ids) - 1)
+    if kittymux_pxbar.rail(tab.os_window_id):            # the compact bar has no room for a line: kitty's own question, not silence
+        guard.clear()
+        boss.confirm(line.split(" · ")[0], lambda ok, *_: boss.close_tab_no_confirm(tab) if ok else None, window=boss.active_window, title="Close a busy agent?")
+        return
+    guard.set_text(line, guard.short(again))
+    guard.refresh(boss, ids)
+    kittymux_timers.add("kittymux_closeguard", "lapse", guard.CONFIRM_S + 0.05, False)
+
+
+def _many(boss, tabs, always: bool) -> None:
+    from kitty.fast_data_types import get_options
+    wins = [w for t in tabs for w in t]
+    states, ids = _busy_in(wins)
+    _msg, running = boss.close_windows_with_confirmation_msg(wins, boss.active_window)
+    limit = get_options().confirm_os_window_close[0]
+
+    def close(ok=True, *_):
+        for tab in tabs if ok else ():
+            if boss.tab_for_id(tab.id) is tab:
+                boss.close_tab_no_confirm(tab)
+    if not always and not ids and not (limit and (running if limit < 0 else len(wins)) >= abs(limit)):
+        close()
+        return
+    title = f"Close {len(tabs)} tabs?"
+    line = reason(states, ids) if ids else words(describe(wins), "window", len(tabs))[1]
+    boss.confirm(Ask(f"{title} {line}", title, line), close, window=boss.active_window, title=title)
+
+
+def _row(boss, tab_id: int):
+    import kittymux_pxbar as px
+    tab = boss.tab_for_id(tab_id) if tab_id else None
+
+    def box():
+        return px.row_box(tab.os_window_id, tab_id)
+    return ("row", box) if tab is not None and box() else None
 
 
 def _middle(origin):
@@ -153,8 +246,8 @@ def _middle(origin):
     return "pane", lambda: outer_box(_pane(origin).geometry)
 
 
-def question(boss, origin, title: str, line: str, yes: str, answer, chosen: str, again: str = "", whole: bool = False):
-    """Show the card: at what was clicked, else over the pane, or over the `whole` window. `answer(True, False or None)` runs once: None
+def question(boss, origin, title: str, line: str, yes: str, answer, chosen: str, again: str = "", tab: int = 0, whole: bool = False):
+    """Show the card: at what was clicked, else at the row of the `tab` it would close, else over the pane, or over the `whole` window. `answer(True, False or None)` runs once: None
     when it went away without one. The overlay window, or None."""
     import kittymux_askpx
     import kittymux_small as S
@@ -192,25 +285,25 @@ def question(boss, origin, title: str, line: str, yes: str, answer, chosen: str,
             answer(None)
 
     Question.colors, Question.chosen = S.palette(), chosen
-    Question.where = None if whole else _RT.where or _middle(origin)
+    Question.where = None if whole else _RT.where or _row(boss, tab) or _middle(origin)
     return S.open_over(boss, origin, "ask", Question)
 
 
 def wrap_confirm(original):
     def confirm(boss, msg, callback, *args, window=None, confirm_on_cancel=False, confirm_on_accept=True, title=""):
         try:
+            what = getattr(callback, "__name__", "")
             said = (msg.title, msg.line) if isinstance(msg, Ask) else about(boss, callback, args)
             if said:
                 def answer(ok):
                     callback(confirm_on_cancel if ok is None else ok, *args)
                 overlay = question(boss, window or boss.active_window, *said, getattr(msg, "yes", "Quit" if said[0].startswith("Quit") else "Close"),
                                    answer, "yes" if confirm_on_accept else "no",
-                                   whole=getattr(callback, "__name__", "") in WHOLE)
+                                   tab=getattr(msg, "tab", 0) or (args[0] if what == "handle_close_tab_confirmation" else 0), whole=what in WHOLE)
                 if overlay is not None:
                     return overlay
         except Exception:
-            import traceback
-            sys.stderr.write("kirx question: " + traceback.format_exc())
+            _log()
         return original(boss, str(msg), callback, *args, window=window, confirm_on_cancel=confirm_on_cancel, confirm_on_accept=confirm_on_accept, title=title)
     return confirm
 
@@ -226,5 +319,9 @@ def install() -> None:
         from kittymux_barsize import _hook
         _hook(Boss, "confirm", wrap_confirm)
     except Exception:
-        import traceback
-        sys.stderr.write("kirx question: " + traceback.format_exc())
+        _log()
+
+
+def _log() -> None:
+    import traceback
+    sys.stderr.write("kirx question: " + traceback.format_exc())

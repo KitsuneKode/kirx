@@ -32,13 +32,14 @@ def _can_ask_inline(boss, ids) -> bool:
     screen (bar hidden, title bars off) there is nowhere to ask in a line."""
     try:
         import kittymux_features
+        import kittymux_pxbar
         for wid in ids:
             w = boss.window_id_map.get(int(wid))
             if w is None:
                 continue
             tab = w.tabref()
             tm = tab.tab_manager_ref() if tab is not None else None
-            if tm is not None and tm.tab_bar_should_be_visible:
+            if tm is not None and tm.tab_bar_should_be_visible and not kittymux_pxbar.rail(tm.os_window_id):
                 return True
             if getattr(w, "_title_bar_screen", None) is not None and kittymux_features.enabled("panetitle"):
                 return True
@@ -135,7 +136,7 @@ def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
             if threshold and count >= abs(threshold):
                 from kittymux_ask import Ask, describe, words
                 said = words(describe(wins, tab.active_window))
-                boss.confirm(Ask(f"Close this tab and stop {len(local)} local pane(s)?", *said), finish, window=window, title="Close tab?")
+                boss.confirm(Ask(f"Close this tab and stop {len(local)} local pane(s)?", *said, tab=tab.id), finish, window=window, title="Close tab?")
                 return
         finish(True)
     elif _is_rex_pane(window):
@@ -173,7 +174,7 @@ def handle_result(args, answer, target_window_id, boss):
             _close(boss, what, window, tab, confirm, answered=bool(busy))
             return
         import kittymux_ask
-        if kittymux_ask.busy(boss, list(tab) if what == "tab" and tab is not None else [window], window, "tab" if what == "tab" else "pane", states, busy, chord,
+        if kittymux_ask.busy(boss, list(tab) if what == "tab" and tab is not None else [window], window, tab.id if what == "tab" and tab is not None else 0, states, busy, chord,
                              lambda: _close(boss, what, window, tab, answered=True)):
             guard.clear()
             return

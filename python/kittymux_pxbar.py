@@ -481,39 +481,13 @@ def row_box(os_window_id: int, tab_id: int):
     return row and (row.x0, row.y0, row.x1 or w["right"], row.y1)
 
 
+def rail(os_window_id: int) -> bool:
+    """Is the compact bar drawn here?"""
+    w = _S.windows.get(os_window_id)
+    return bool(w and w["right"] / (w["sig"][4] if w.get("sig") else 1.0) < RAIL_MAX)
+
+
 def close_tab(boss, tab_id: int, again: str = "click ×") -> None:
-    """The close cross: closes the tab, except that a tab with a busy agent asks first (kittymux_closeguard, the same rule as the close
-    keys). The question is a card at the row; without cards it is in the row, and a second click inside the guard's window closes."""
-    tab = boss.tab_for_id(tab_id)
-    if tab is not None:
-        import kittymux_ask
-        with kittymux_ask.near("row", lambda: row_box(tab.os_window_id, tab_id)):
-            _close_tab(boss, tab, again)
-
-
-def _close_tab(boss, tab, again: str) -> None:
-    try:
-        import kittymux_agents
-        import kittymux_closeguard as guard
-        import kittymux_switches
-        if not kittymux_switches.enabled("closeguard"):
-            boss.close_tab(tab)
-            return
-        wins = list(tab)
-        states = guard.window_states(wins, closing=True)
-        busy = guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in wins])
-        if guard.decide("tab", tab.id, busy) == "close":
-            (boss.close_tab_no_confirm if busy else boss.close_tab)(tab)
-            return
-        import kittymux_ask
-        if kittymux_ask.busy(boss, wins, tab.active_window, "tab", states, busy, "", lambda: boss.close_tab_no_confirm(tab)):
-            guard.clear()
-            return
-        state, agent = states[str(busy[0])]
-        guard.set_text(guard.question(kittymux_agents.product_label(agent) if agent else "", state, again, "tab", len(busy) - 1),
-                       guard.short("click ×"))
-        guard.refresh(boss, busy)
-        import kittymux_timers
-        kittymux_timers.add("kittymux_closeguard", "lapse", guard.CONFIRM_S + 0.05, False)
-    except Exception:
-        boss.close_tab(tab)                      # never trap a close behind a bug
+    """The close cross, and the menu's Close: kittymux_ask.ask_close at the tab's row."""
+    import kittymux_ask
+    kittymux_ask.ask_close(boss, [tab_id], again=again)

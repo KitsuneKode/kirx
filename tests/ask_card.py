@@ -55,9 +55,9 @@ def watched(act, quiet=.3):
     return [p for t, p in seen if t < at], [p for t, p in seen if t >= at], at
 
 
-def new_tab():
+def new_tab(command=("bash", "-c", "printf '\\033[?25l'; exec -a tail sleep 600")):
     """A tab with one program that is not a shell and no agent: what kitty asks about. Its cursor is off: a pane's cursor leaves while any card has the keyboard."""
-    wid = int(kitty("launch", "--type=tab", "--tab-title", "logs", "--cwd", "/", "bash", "-c", "printf '\\033[?25l'; exec -a tail sleep 600"))
+    wid = int(kitty("launch", "--type=tab", "--tab-title", "logs", "--cwd", "/", *command))
     until("the tab never came", lambda: active() == wid)
     time.sleep(.4)
     return wid, next(t["id"] for t in json.loads(kitty("ls"))[0]["tabs"] if any(w["id"] == wid for w in t["windows"]))
@@ -72,13 +72,13 @@ def button(where, name):
 wid, tab = new_tab()
 if control:                 # text mode: kitty's own question, which covers the pane. Every check below must see that.
     (Path(B["root"]) / "world/state/pxbar-off").touch()
-    kitty("load-config", "--override", "confirm_os_window_close=-1", "--override", "map f7 close_tab")
+    kitty("load-config", "--override", "confirm_os_window_close=-1", "--override", "map f8 close_window_with_confirmation")
     time.sleep(1)
 
 # the question: one picture, over a pane that is never blanked, in the middle, and nothing else on the window moves
 subprocess.run(["import", "-window", "root", out / "still.png"], check=True)
 still = Image.open(out / "still.png").convert("RGBA")
-before, during, _ = watched(lambda: key("F7"))
+before, during, _ = watched(lambda: key("F8"))
 rest = before[-1] if before else still                            # the text sidebar of the control does not answer the pointer
 shown = during[-1]
 shown.save(out / f"{theme}-ask-tab.png")
@@ -104,7 +104,7 @@ for name, act in (("n", lambda: key("n")), ("Escape", lambda: key("Escape")), ("
     move(*REST)
     settle(.15)
     assert after and same(after[-1], rest) or not box(after[-1].crop(where), rest.crop(where)), f"{name}: something stayed on the pane"
-    key("F7")
+    key("F8")
 print("ok  n, Escape, ctrl+c, Cancel and a click outside keep the tab")
 
 # hover, arrows, other keys: nothing is decided
@@ -139,6 +139,15 @@ def card():
     return x, y, x + w, y + h
 
 
+def said():
+    return json.loads(kitty("kitten", HERE / "probe_card_geometry.py", "close-state"))["said"]
+
+
+def under_row(door):
+    row, at = next(t for t in B["spots"]()["tabs"] if t["id"] == tab), card()
+    assert at[0] <= 12 * scale and abs(at[1] - row["bottom"] - 4 * scale) <= 1, (door, at, row)
+
+
 doors = (("kitty's own close_tab", lambda: key("F7")), ("ctrl+shift+q", lambda: key("ctrl+shift+q")),
          ("the close cross", lambda: (move(*cross()), time.sleep(.25), click())), ("a middle click", lambda: (move(*middle()), time.sleep(.25), click(2))),
          ("the menu", by_menu))
@@ -149,11 +158,8 @@ for n, (door, act) in enumerate(doors):
     settle(.2)
     assert tab in tabs(), f"{door} closed the tab without asking"
     at = card()
-    if n < 2:                                                    # a key: over the pane
-        assert at == where, (door, at, where)
-    else:                                                        # the pointer: under the tab's own row, from its left end
-        row = next(t for t in B["spots"]()["tabs"] if t["id"] == tab)
-        assert at[0] <= 12 * scale and abs(at[1] - row["bottom"] - 4 * scale) <= 1, (door, at, row)
+    under_row(door)                                              # the tab's own row, for a key as well
+    if n == 2:
         subprocess.run(["import", "-window", "root", out / f"{theme}-ask-row.png"], check=True)
     name, yes = answers[n % len(answers)]
     yes()
@@ -161,6 +167,30 @@ for n, (door, act) in enumerate(doors):
     print(f"ok  {door} asks, {name} closes", flush=True)
     move(*REST)
     wid, tab = new_tab()
+
+# the compact bar, and a busy agent: it has no room for the one-line question, and once said nothing at all (right-click, Close)
+agent = ["bash", "-c", "printf '\\033[?25l\\n  * Thinking (esc to interrupt)\\n'; exec -a claude sleep 600"]
+move(*(round(v * scale) for v in (23, 22))), click(), time.sleep(.8)
+for door, act in (("the menu", by_menu), ("a middle click", lambda: (move(*middle()), time.sleep(.25), click(2))), ("ctrl+shift+q", lambda: key("ctrl+shift+q"))):
+    wid, tab = new_tab(agent)
+    act()
+    until(f"compact, {door}: no question", lambda: active() != wid)
+    settle(.2)
+    assert said() == ["Close Claude Code?", "Claude Code is working."], (door, said())
+    under_row(f"compact, {door}")
+    subprocess.run(["import", "-window", "root", out / f"{theme}-ask-compact.png"], check=True)
+    move(*button(card(), "no")), time.sleep(.1), click()
+    until(f"compact, {door}: Cancel did not give the pane back", lambda: active() == wid)
+    assert tab in tabs(), f"compact, {door}: Cancel closed it"
+    act()
+    until(f"compact, {door}: no second question", lambda: active() != wid)
+    settle(.2)
+    move(*button(card(), "yes")), time.sleep(.1), click()
+    until(f"compact, {door}: Close did not close", lambda: tab not in tabs())
+    print(f"ok  compact bar, a working agent: {door} asks under the row, Cancel keeps, Close closes", flush=True)
+move(*(round(v * scale) for v in (23, 22))), click(), time.sleep(.8)
+move(*REST)
+wid, tab = new_tab()
 
 # the menu lies over the strip where the sidebar hides the pane headers' pixels: closing it must never show them, not for one frame
 for turn in range(8):

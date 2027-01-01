@@ -128,16 +128,16 @@ class Route(unittest.TestCase):
 class Busy(unittest.TestCase):
     """An agent that is busy: the reason is on the card, and the close key pressed again is a yes."""
 
-    def ask(self, states, ids, card="card", noun="tab"):
+    def ask(self, states, ids, card="card"):
         boss, done = Boss(), []
         with patch.object(Q, "question", return_value=card) as shown, patch("kittymux_cards.foreground", lambda child: (child, "")):
-            shows = Q.busy(boss, boss.tab, boss.tab[1], noun, states, ids, "ctrl+shift+q", lambda: done.append(1))
+            shows = Q.busy(boss, boss.tab, boss.tab[1], 7, states, ids, "ctrl+shift+q", lambda: done.append(1))
         return shows, shown.call_args.args, done
 
     def test_it_says_why(self):
         for state, line in (("working", "Claude Code is working."), ("waiting", "Claude Code needs you."), ("limited", "Claude Code hit a limit.")):
             shows, args, _done = self.ask({"2": (state, "claude")}, [2])
-            self.assertEqual((shows, args[2], args[3], args[-1]), (True, "Close this tab?", line, "ctrl+shift+q"))
+            self.assertEqual((shows, *args[2:4], *args[-2:]), (True, "Close this tab?", line, "ctrl+shift+q", 7))
         _s, args, _d = self.ask({"1": ("working", "codex"), "2": ("waiting", "claude")}, [1, 2])
         self.assertEqual(args[3], "Codex is working, and 1 more.")
 
@@ -148,6 +148,65 @@ class Busy(unittest.TestCase):
         args[5](True)
         self.assertEqual(done, [1])
         self.assertFalse(self.ask({"2": ("working", "claude")}, [2], card=None)[0])
+
+
+class AskClose(unittest.TestCase):
+    """The entry point every way of closing a tab shares."""
+
+    def setUp(self):
+        self.boss, self.busy, self.shown = Boss(), {}, []
+        self.boss.close_tab = lambda tab: self.boss.answers.append(("kitty", tab.id))
+        self.boss.close_tab_no_confirm = lambda tab: self.boss.answers.append(("closed", tab.id))
+        self.boss.close_windows_with_confirmation_msg = lambda wins, active: ("", 1)
+        self.boss.confirm = lambda msg, callback, *args, **kw: Q.wrap_confirm(Boss.confirm)(self.boss, msg, callback, *args, **kw)
+        options = types.SimpleNamespace(get_options=lambda: types.SimpleNamespace(confirm_os_window_close=(-1, False)))
+        self.enterContext(patch.dict(sys.modules, {"kitty": types.ModuleType("kitty"), "kitty.fast_data_types": options}))
+        self.enterContext(patch("kittymux_cards.foreground", lambda child: (child, "")))
+        self.enterContext(patch.object(Q, "_busy_in", lambda wins: (self.busy, [int(k) for k in self.busy])))
+        self.enterContext(patch.object(Q, "question", self.question))
+
+    def question(self, boss, origin, title, line, yes, answer, chosen, again="", tab=0, whole=False):
+        self.shown.append((title, line, tab, Q._RT.where and (Q._RT.where[0], Q._RT.where[1]())))
+        self.answer = answer
+        return "card"
+
+    def test_a_plain_tab_is_kittys_to_ask_about(self):
+        Q.ask_close(self.boss, [7, 404], (1, 2, 3, 4))
+        self.assertEqual((self.boss.answers, self.shown), ([("kitty", 7)], []))
+        Q.ask_close(self.boss, [404])
+        self.assertEqual(len(self.boss.answers), 1)
+
+    def test_a_busy_agent_asks_at_what_was_clicked_and_closes_on_a_yes(self):
+        self.busy = {"2": ("working", "claude")}
+        Q.ask_close(self.boss, [7], (1, 2, 3, 4))
+        self.assertEqual(self.shown, [("Close this tab?", "Claude Code is working.", 7, ("row", (1, 2, 3, 4)))])
+        self.answer(False)
+        self.assertEqual(self.boss.answers, [])
+        self.answer(True)
+        self.assertEqual(self.boss.answers, [("closed", 7)])
+        self.assertIsNone(Q._RT.where)
+
+    def test_always_asks_about_a_quiet_tab_too(self):
+        Q.ask_close(self.boss, [7], always=True)
+        self.assertEqual(self.shown, [("Close this tab?", "nvim is still running.", 7, None)])
+        self.assertEqual(self.boss.answers, [])
+
+    def test_several_tabs_get_one_question(self):
+        other = Tab([Win(3, ["/bin/vite"])])
+        other.id = 8
+        self.boss.tab_for_id = {7: self.boss.tab, 8: other}.get
+        self.busy = {"2": ("working", "claude"), "3": ("waiting", "codex")}
+        Q.ask_close(self.boss, [7, 8], lambda: (1, 2, 3, 4))
+        self.assertEqual(self.shown, [("Close 2 tabs?", "Claude Code is working, and 1 more.", 0, ("row", (1, 2, 3, 4)))])
+        self.answer(None)
+        self.assertEqual(self.boss.answers, [])
+        self.answer(True)
+        self.assertEqual(self.boss.answers, [("closed", 7), ("closed", 8)])
+
+    def test_a_failure_never_traps_a_close(self):
+        with patch.object(Q, "_one", side_effect=RuntimeError("broken")), patch("sys.stderr"):
+            Q.ask_close(self.boss, [7])
+        self.assertEqual(self.boss.answers, [("kitty", 7)])
 
 
 class Place(unittest.TestCase):

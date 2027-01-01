@@ -24,7 +24,7 @@ PR = {
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
     "toggle": 15,        # one visible change per sidebar click, steady text (above)
-    "ask": 50,           # the close question from every door, keys and clicks (closeguard)
+    "ask": 67,           # the close question from every door, keys and clicks (closeguard)
     "cards_ink": 20,     # contrast of dimmed panes, light and dark (cards)
     "fuzz": 60,          # seeded random use: pile-ups, leftovers, memory (above)
     "above": 50,         # bad intermediate swaps, reader and reload (palette)
