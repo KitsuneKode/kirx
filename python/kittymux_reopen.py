@@ -12,6 +12,8 @@ import json
 import os
 import re
 import shlex
+import threading
+import time
 
 import kittymux_kept as K
 import kittymux_resume
@@ -141,4 +143,7 @@ def conf(sdir: str, env=None) -> str:
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as f:
         f.write(text)
+    # Until its own first save this is this kitty's layout too: closed in its first seconds, it must come back the same.
+    import kittymux_sessionfile
+    threading.Thread(target=kittymux_sessionfile.publish, args=(os.path.join(sdir, "sessions"), os.getpid(), time.time_ns(), text), daemon=True).start()
     return f"startup_session {path}\n"

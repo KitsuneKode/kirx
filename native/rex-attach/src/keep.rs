@@ -170,7 +170,7 @@ fn program(command: &[OsString]) -> Command {
 }
 
 fn say(note: &str) {
-    println!("\x1b[2m{note}\x1b[22m");
+    println!("{note}");
 }
 
 /// Run the command here, as an ordinary tab does.

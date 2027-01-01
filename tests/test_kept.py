@@ -365,6 +365,21 @@ class Reopen(Folder):
         self.assertEqual(R.inert(f"{busy}\nlaunch --cwd=/a make deploy\nlaunch --cwd=/a {ask}\n"),
                          f"launch {note()} --env={K.WAS}={ONE}:1:1 --cwd=/a\nlaunch --cwd=/a\nlaunch --cwd=/a {ask}\n")
 
+    def test_a_kitty_closed_before_its_first_save_comes_back_the_same(self):
+        two = [self.start("sleep", "60").pid for _ in range(2)]
+        for block, pid in zip((ONE, TWO), two):
+            self.view(block, pid, kitty=self.kitty)
+        with mock.patch.object(K, "lacking", return_value=""), mock.patch.object(R, "plain_start", return_value=True):
+            line = R.conf(str(self.dir), {"XDG_RUNTIME_DIR": str(self.dir), "KITTY_CONFIG_DIRECTORY": str(self.dir), "KITTYMUX_REX_PERSIST": "1"})
+        opened = Path(line.split()[1]).read_text()
+        self.assertIn(TWO, opened)
+        own = self.dir / f"sessions/autosave-{os.getpid()}.kitty-session"
+        for _ in range(200):
+            if own.exists():
+                break
+            time.sleep(.01)
+        self.assertEqual(own.read_text().split("\n", 1)[1], opened)
+
     def test_who_starts_kitty_for_something_gets_that(self):
         for argv, plain in ((["kitty"], True), (["kitty", "-o", "a=b", "--start-as=maximized"], True), (["kitty", "nvim"], False), (["kitty", "-d", "/x"], False),
                             (["kitty", "--class=float"], False), (["kitty", "--session", "x"], False), (["kitty", "--config", "c", "htop"], False)):
