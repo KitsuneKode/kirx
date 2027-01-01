@@ -1,5 +1,6 @@
 """Read a private kitty's horizontal tab geometry and time the installed update path."""
 import json
+import sys
 from statistics import median
 import time
 
@@ -17,10 +18,20 @@ def handle_result(args, answer, wid, boss):
     bar = tm.tab_bar
     if "start" in args:
         update, publish = bar.update, boss.set_background_image
-        counts = {"updates": 0, "pictures": 0}
+        counts = {"updates": 0, "pictures": 0, "sources": {}}
 
         def counted_update(*a, **kw):
             counts["updates"] += 1
+            # Only function names and the scanner's age flag. Never log arguments.
+            caller = sys._getframe(1)
+            source = caller.f_code.co_name
+            while caller:
+                if caller.f_code.co_name == "scan_all":
+                    source = "scan_age" if caller.f_locals.get("age_due") else "scan"
+                    break
+                caller = caller.f_back
+            sources = counts["sources"]
+            sources[source] = sources.get(source, 0) + 1
             return update(*a, **kw)
 
         def counted_publish(*a, **kw):
