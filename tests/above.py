@@ -170,7 +170,7 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
         left, top, right, bottom = bounds
         if label == "menu":
             assert (left, top) == (100, round(92*scale)), bounds
-            assert right - left == round(252 * ui_scale) and bottom - top in {round((34 + n * 28) * ui_scale) for n in (7, 8, 9)}, bounds
+            assert round(160 * ui_scale) <= right - left <= round(330 * ui_scale) and bottom - top in {round((34 + n * 28) * ui_scale) for n in (7, 8, 9)}, bounds
         else:
             assert abs(left + right - W) <= 1, (label, bounds)
             if label == page:

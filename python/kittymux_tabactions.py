@@ -79,11 +79,11 @@ def copy_folder(window):
     return bool(path)
 
 
-def ask_tabs(boss, osw, ids):
+def ask_tabs(boss, osw, ids, *, other=False, anchor=None):
     """Keep the batch inside the window where the menu opened, even if a tab moved since then."""
     import kittymux_ask
     targets = [tid for tid in dict.fromkeys(ids) if (tab := boss.tab_for_id(tid)) and tab.os_window_id == osw]
-    kittymux_ask.ask_close(boss, targets, batch=True)
+    kittymux_ask.ask_close(boss, targets, anchor, batch="others" if other else "all")
 
 
 def split_pane(boss, window, *, auto: bool, down: bool = False) -> None:
@@ -141,7 +141,7 @@ def run(boss, action: str, tab_id: int, state_dir: str | None = None, kitty_pid:
         return False
     tm = getattr(boss, "os_window_map", {}).get(tab.os_window_id)
     if action == "others" and tm:
-        ask_tabs(boss, tab.os_window_id, [t.id for t in tm if t is not tab])
+        ask_tabs(boss, tab.os_window_id, [t.id for t in tm if t is not tab], other=True)
         return True
     if action == "detach" and tm and len(tm) > 1:
         boss._move_tab_to(tab=tab)

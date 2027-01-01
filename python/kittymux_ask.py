@@ -159,15 +159,15 @@ def busy(boss, windows, active, tab: int, states: dict, ids, again: str, then) -
     """Ask before a busy agent is closed (kittymux_closeguard decided that), with the reason. `tab`: the id of the tab it would close, 0
     for a pane. `then()` runs on a yes; `again` is the close key, and pressing it once more is one. False when the card cannot show."""
     title = words(describe(windows, active), "tab" if tab else "pane")[0]
-    return question(boss, boss.active_window, title, reason(states, ids), "Close", lambda ok: then() if ok else None, "yes", again, tab) is not None
+    return question(boss, boss.active_window, title, reason(states, ids), "Close", lambda ok: then() if ok else None, "no", again, tab) is not None
 
 
-def ask_close(boss, tab_ids, anchor_rect=None, again: str = "click ×", always: bool = False, *, batch: bool = False, menu: bool = False) -> None:
+def ask_close(boss, tab_ids, anchor_rect=None, again: str = "click ×", always: bool = False, *, batch: str = "", menu: bool = False) -> None:
     """See the top of this file. `again` is only for the one-line question in the row, where the card cannot show."""
     tabs = [t for t in (boss.tab_for_id(int(i)) for i in tab_ids) if t is not None]
     if not tabs:
         return
-    with near("row", anchor_rect if callable(anchor_rect) else lambda: anchor_rect):
+    with near("menu" if batch else "row", anchor_rect if callable(anchor_rect) else lambda: anchor_rect):
         try:
             if batch or len(tabs) > 1:
                 _many(boss, tabs, always, batch)
@@ -221,7 +221,7 @@ def _one(boss, tab, again: str, always: bool, *, menu=False) -> None:
     kittymux_timers.add("kittymux_closeguard", "lapse", guard.CONFIRM_S + 0.05, False)
 
 
-def _many(boss, tabs, always: bool, batch=False) -> None:
+def _many(boss, tabs, always: bool, batch="") -> None:
     def panes(tab):
         return [w for w in tab if getattr(w, "overlay_parent", None) is None]
 
@@ -251,6 +251,15 @@ def _many(boss, tabs, always: bool, batch=False) -> None:
             return
     title = f"Close {len(tabs)} {'tab' if len(tabs) == 1 else 'tabs'}?"
     if batch:
+        if len(tabs) == 1:
+            import kittymux_pxbar as px
+            from kittymux_place import clean
+            tab = tabs[0]
+            name = next((r.title for g in px.drawn_groups(tab.os_window_id) or () for r in g.rows if r.tab_id == tab.id), "")
+            name = clean(name or getattr(tab, "name", "") or getattr(tab, "effective_title", ""))
+            title = f"Close {name}?" if name else "Close this tab?"
+        elif batch == "others":
+            title = f"Close {len(tabs)} other tabs?"
         working = sum(state == "working" for state, _ in states.values())
         line = f"{working} {'agent is' if working == 1 else 'agents are'} working."
     else:
@@ -324,7 +333,7 @@ def wrap_confirm(original):
                 def answer(ok):
                     callback(confirm_on_cancel if ok is None else ok, *args)
                 overlay = question(boss, window or boss.active_window, *said, getattr(msg, "yes", "Quit" if said[0].startswith("Quit") else "Close"),
-                                   answer, "yes" if confirm_on_accept else "no",
+                                   answer, "no",
                                    tab=getattr(msg, "tab", 0) or (args[0] if what == "handle_close_tab_confirmation" else 0), whole=what in WHOLE)
                 if overlay is not None:
                     return overlay

@@ -100,7 +100,7 @@ class Route(unittest.TestCase):
         got, shown = self.ask("Are you sure", self.boss.handle_close_tab_confirmation, 7, window=self.boss.tab[1], title="Close tab?")
         self.assertEqual((got, self.boss.asked), ("card", []))
         _boss, origin, title, line, yes, answer, chosen = shown.call_args.args
-        self.assertEqual((origin, title, line, yes, chosen), (self.boss.tab[1], "Close this tab?", "nvim is still running.", "Close", "yes"))
+        self.assertEqual((origin, title, line, yes, chosen), (self.boss.tab[1], "Close this tab?", "nvim is still running.", "Close", "no"))
         answer(True), answer(False), answer(None)
         self.assertEqual(self.boss.answers, [(True, 7), (False, 7), (False, 7)])
 
@@ -137,6 +137,7 @@ class Busy(unittest.TestCase):
     def test_it_says_why(self):
         for state, line in (("working", "Claude Code is working."), ("waiting", "Claude Code needs you."), ("limited", "Claude Code hit a limit.")):
             shows, args, _done = self.ask({"2": (state, "claude")}, [2])
+            self.assertEqual(args[6], "no")
             self.assertEqual((shows, *args[2:4], *args[-2:]), (True, "Close this tab?", line, "ctrl+shift+q", 7))
         _s, args, _d = self.ask({"1": ("working", "codex"), "2": ("waiting", "claude")}, [1, 2])
         self.assertEqual(args[3], "Codex is working, and 1 more.")

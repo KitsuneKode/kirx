@@ -110,7 +110,7 @@ print("ok  n, Escape, ctrl+c, Cancel and a click outside keep the tab")
 # hover, arrows, other keys: nothing is decided
 until("the question is not open", lambda: active() != wid)
 settle(.2)
-_, hovered, _ = watched(lambda: (move(*button(where, "no")), time.monotonic())[1])
+_, hovered, _ = watched(lambda: (move(*button(where, "yes")), time.monotonic())[1])
 assert hovered and box(hovered[-1], shown), "the button does not answer the pointer"
 for k in ("x", "Left", "Right", "Left"):
     key(k)
@@ -154,7 +154,7 @@ def under_row(door):
 doors = (("kitty's own close_tab", lambda: key("F7")), ("ctrl+shift+q", lambda: key("ctrl+shift+q")),
          ("the close cross", lambda: (move(*cross()), time.sleep(.25), click())), ("a middle click", lambda: (move(*middle()), time.sleep(.25), click(2))),
          ("the menu", by_menu))
-answers = (("Enter", lambda: key("Return")), ("y", lambda: key("y")), ("click Close", lambda: (move(*button(card(), "yes")), time.sleep(.1), click())))
+answers = (("Right then Enter", lambda: (key("Right"), key("Return"))), ("y", lambda: key("y")), ("click Close", lambda: (move(*button(card(), "yes")), time.sleep(.1), click())))
 for n, (door, act) in enumerate(doors):
     act()
     until(f"{door}: no question", lambda: active() != wid)

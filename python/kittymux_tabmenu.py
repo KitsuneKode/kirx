@@ -61,11 +61,11 @@ def open_menu(boss, origin, tab_id: int, pointer):
     others = tuple(t.id for t in tm if t is not tab)
     pane = actions._pane(boss, tab)
 
-    def choose(do):
+    def choose(do, anchor):
         if boss.tab_for_id(tab_id) is not tab or tab.os_window_id != tm.os_window_id:
             return
         if do == "others":
-            actions.ask_tabs(boss, tm.os_window_id, others)
+            actions.ask_tabs(boss, tm.os_window_id, others, other=True, anchor=anchor)
         elif do == "close":
             import kittymux_ask
             import kittymux_pxbar as px
@@ -95,7 +95,7 @@ def open_pane(boss, tm, pane, pointer):
         [("Close pane", "close-pane")],
     ])
 
-    def choose(do):
+    def choose(do, anchor):
         if tm.active_tab is not tab or boss.window_id_map.get(pane.id) is not pane or pane.tabref() is not tab:
             return
         if do == "copy":
@@ -124,10 +124,12 @@ def open_bar(boss, tm, project, pointer):
     if project is None:
         items = menu_items("Sidebar", 0, [
             [("New tab", "new"), ("New agent…", "agent")],
-            [("Project order" if px.by_activity() else "Activity order", "activity"),
-             ("Full sidebar" if px.is_rail(osw) else "Compact", "collapse")],
+            [("Group by activity", "activity"), ("Compact", "collapse")],
         ])
-        return _open(boss, origin, pointer, items, lambda do: bs._px_action(tm, do))
+        checked = {"activity": px.by_activity(), "collapse": px.is_rail(osw)}
+        for item in items:
+            item["checked"] = checked.get(item["action"]["do"], False)
+        return _open(boss, origin, pointer, items, lambda do, anchor: bs._px_action(tm, do))
     group = next((g for g in px.drawn_groups(osw) or () if g.project == project and not g.heading), None)
     if not group or px.by_activity():
         return
@@ -139,7 +141,7 @@ def open_bar(boss, tm, project, pointer):
         [ids and ("Close all", "all")],
     ])
 
-    def choose(do):
+    def choose(do, anchor):
         if do == "fold":
             px.fold_project(osw, project, not group.hidden)
             kittymux_scan.refresh_bar(tm)
@@ -147,7 +149,7 @@ def open_bar(boss, tm, project, pointer):
             px.fold_project(osw, project, False)
             boss.call_remote_control(origin, ("launch", "--type=tab", f"--cwd={path}"))
         elif do == "all":
-            actions.ask_tabs(boss, osw, ids)
+            actions.ask_tabs(boss, osw, ids, anchor=anchor)
     return _open(boss, origin, pointer, items, choose)
 
 
@@ -186,7 +188,9 @@ def _open(boss, origin, pointer, items, perform):
         def choose(self, target):
             action = items[target]["action"]
             # Once the overlay is gone, so that closing it cannot undo a change of focus.
-            self.overlay.actions_on_removal.append(lambda *_: perform(action["do"]))
+            left, top = self.place
+            rect = (left, top, left + self.size[0], top + self.size[1])
+            self.overlay.actions_on_removal.append(lambda *_: perform(action["do"], rect))
             self.close()
 
     overlay = S.open_over(boss, origin, "tab", Menu)

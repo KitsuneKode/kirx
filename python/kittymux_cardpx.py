@@ -18,7 +18,9 @@ import kittymux_theme as th
 # Card layout (logical px, scaled by ui_scale)
 WIDTH = 520                      # other pages: Activity, Usage, Settings, Keys, Themes, Goto, Request
 PALETTE_WIDTH = 330              # palette page (docs/design/PARITY.md)
-MENU_WIDTH = 252
+MENU_WIDTH = 330
+MENU_TICK = 18
+MENU_GAP = 22
 MENU_DIVIDER = 9
 MENU_PAD = 8
 MIN_CARD_W = 160
@@ -366,6 +368,19 @@ def _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed) -> 
         B._faded(pt, left, y + AWAY_DETAIL_Y, it["detail"], B.T_META, p.muted, detail_room, family=B.UI)
 
 
+def menu_width(items, scale, pal, resources):
+    """Fit the label and key on the longest row. Reserve the same check column whether on or off."""
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)
+    pt = dp.Painter(cairo.Context(surface), scale, pal, resources)
+    width = MIN_CARD_W
+    for it in items:
+        label = pt.text_w(it["title"], B.T_TITLE, family=B.UI)
+        key = _palette_right_text(it, "")
+        hint = MENU_GAP + pt.text_w(key, B.T_META, family=B.UI, tnum=True) if key else 0
+        width = max(width, label + hint + 2 * PALETTE_PAD + (MENU_TICK if "checked" in it else 0))
+    return min(MENU_WIDTH, math.ceil(width))
+
+
 def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = PALETTE_ROW_H) -> None:
     if it.get("away_state"):
         _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed)
@@ -374,6 +389,10 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
     row_bg = _row_bg(base, pt.dark, picked, pressed)
     if picked or pressed:
         pt.fill_rrect(PALETTE_INSET, y, width - 2 * PALETTE_INSET, PALETTE_ROW_H, PALETTE_PILL_R, row_bg)
+    if "checked" in it:
+        if it["checked"]:
+            B._stroke(pt, p.text, 1.5, ((left, cy), (left + 3, cy + 3), (left + 9, cy - 4)))
+        left += MENU_TICK
     tiles = _tiles_for(it)
     if tiles:
         stack_w, _ = pt.tile_stack(left, cy - B.TILE / 2, tiles, row_bg, limit=B.stack_cap(width))
@@ -389,7 +408,7 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
         right -= STATE_ADV
     meta = _palette_right_text(it, query)
     if meta:
-        max_right = max(MIN_TITLE_ROOM, (right - left) * PALETTE_RIGHT_MAX_FRAC)
+        max_right = right - left - PALETTE_MIN_TITLE - PALETTE_RIGHT_GAP if "divider" in it else max(MIN_TITLE_ROOM, (right - left) * PALETTE_RIGHT_MAX_FRAC)
         mw = min(pt.text_w(meta, B.T_META, family=B.UI, tnum=True), max_right)
         if right - left - mw - PALETTE_RIGHT_GAP >= PALETTE_MIN_TITLE:
             B._faded(pt, right - mw, cy, meta, B.T_META, p.muted, mw, family=B.UI, tnum=True)
@@ -549,7 +568,7 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     flat = P.rows_of(items, query)
     if menu:
         flat = [(k, v) for k, v in flat if k == "item"]
-        head_h, body_pad, target_w = MENU_PAD, 0, MENU_WIDTH
+        head_h, body_pad, target_w = MENU_PAD, 0, menu_width(shown, s, pal, resources)
     heights = _heights(flat, shown, label_h, row_h, palette)
     if menu:
         heights = [h + (MENU_DIVIDER if shown[i].get("divider") else 0) for h, (_, i) in zip(heights, flat)]

@@ -29,11 +29,17 @@ def picture(png: bytes, cols: int, rows: int, placement: int) -> bytes:
 GAP = 4                             # between a card and the row or button it belongs to
 
 
-def beside(kind: str, box, w: int, h: int, height: int, gap: int) -> tuple[int, int]:
+def beside(kind: str, box, w: int, h: int, height: int, gap: int, width: int = 0) -> tuple[int, int]:
     """Where a card of w x h goes: under the "row" from its left end, under the "button" from its right end (above either when there is
     no room below), or a little over the middle of the "pane". kittymux_above.position keeps it inside the window."""
     from kittymux_above import OPTICAL_CENTER
     left, top, right, bottom = box
+    if kind == "menu":
+        if right + gap + w <= width - gap:
+            return right + gap, bottom - h
+        if left - gap - w >= gap:
+            return left - gap - w, bottom - h
+        kind = "row"
     if kind == "pane":
         return (left + right - w) // 2, top + round((bottom - top) * OPTICAL_CENTER - h / 2)
     return left if kind == "row" else right - w, bottom + gap if bottom + gap + h <= height - gap else top - gap - h
@@ -119,6 +125,7 @@ class Small(Layer):
         if self.over or a.destroyed:
             return
         scale = scale_of(self.view, viewport_for_window(a.os_window_id)[5])
+        self.menu_scale = scale
         card = self.render(room(self.view, self.kind == "tab" or self.where, scale), scale)
         self.hits, self.placement = card.hits, 3 - self.placement
         self.grid = a.screen.columns, a.screen.lines
@@ -126,7 +133,7 @@ class Small(Layer):
         if self.size is None or list(self.size[:2]) != [card.width, card.height]:
             self.size = [card.width, card.height, position(*self.view[:2], card.width, card.height, margin=round(scale * CP.MARGIN))[1]]
         if self.where:
-            self.pointer = beside(self.where[0], self.where[1](), card.width, card.height, self.view[1], round(scale * GAP))
+            self.pointer = beside(self.where[0], self.where[1](), card.width, card.height, self.view[1], round(scale * GAP), self.view[0])
         super().paint()
 
     def moved(self) -> None:

@@ -45,7 +45,40 @@ class SidebarMenus(unittest.TestCase):
             answer(True)
             boss.close_tab_no_confirm.assert_called_once_with(tabs[2])
 
+    def test_other_tabs_heading_and_label(self):
+        tabs = [Tab(1, [1]), Tab(2, [2]), Tab(3, [3])]
+        boss = Boss(tabs)
+        boss.confirm = Mock()
+        boss.active_window = tabs[0][0]
+        with patch("kittymux_closeguard.window_states", return_value={}):
+            actions.ask_tabs(boss, 1, [2, 3], other=True)
+        self.assertEqual(boss.confirm.call_args.args[0].title, "Close 2 other tabs?")
+
     def test_down_split_uses_the_chosen_pane(self):
         boss = Boss([Tab(1, [1]), Tab(2, [2, 3])])
         self.assertTrue(actions.run(boss, "down", 2, target_window_id=3))
         self.assertEqual(boss.calls[-1], ("combine", "launch --location=hsplit --cwd=current", 3))
+
+    def test_a_single_other_tab_is_named_and_cancel_starts_selected(self):
+        tab = Tab(3, [7])
+        tab.name = "Review changes"
+        boss = Boss([tab])
+        boss.active_window = tab[0]
+        boss.confirm = Mock()
+        with patch("kittymux_closeguard.window_states", return_value={"7": ("working", "codex")}):
+            actions.ask_tabs(boss, 1, [3], other=True)
+        self.assertIn("Close Review changes?", boss.confirm.call_args.args[0])
+        self.assertFalse(boss.confirm.call_args.kwargs["confirm_on_accept"])
+
+    def test_narrow_group_menu_and_scaled_inset(self):
+        import kittymux_above as above
+        import kittymux_cardpx as cp
+        import kittymux_theme as theme
+        colors = theme.from_colors(dict(background=0, foreground=0xffffff))
+        group = pages.menu_items("Project", 0, [[("New tab here", "here"), ("Fold", "fold")], [("Close all", "all")]])
+        tab = pages.tab(dict(title="Tab", id=1, muted=False, folder=True, detach=True))
+        for scale in (1, 1.375):
+            a, b = [cp.render(rows, "", 0, 0, colors, 800, 600, scale, menu=True) for rows in (group, tab)]
+            self.assertLess(a.width, b.width)
+            x, y, h = above.menu_place(800, 600, a.width, a.height, (799, 599), None, 0, 0, scale=scale)
+            self.assertGreaterEqual(min(800-x-a.width, 600-y-h), round(8*scale))

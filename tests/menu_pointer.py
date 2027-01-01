@@ -43,6 +43,8 @@ def open_at(point, label, name):
     menu = info["menu"]
     left, top = menu["place"]
     width, high = menu["size"][:2]
+    screen_w, screen_h = map(int, run("xdotool", "getdisplaygeometry").split())
+    assert min(left, top, screen_w - left - width, screen_h - top - high) >= round(8 * info["scale"]), (name, menu)
     box = (left + 10, top + 10, left + width - 10, top + high - 10)
     bare = Image.open(Path(folder) / f"{theme}-cards-2.png").convert("RGB").crop(box)
 
@@ -81,10 +83,13 @@ until(lambda s: s["menu"].get("index") == 2, "letters did not cycle through spli
 pick(menu, "Close")
 until(lambda s: "working" in str(s["menu"].get("said")), "no working question")
 snap("close-question")
-escape()
+x("key", "Return")
+until(lambda s: not s["menu"] and s["active"] == start["active"], "Enter should cancel")
 other = open_at(start["tabs"][-1]["row"], "Close other tabs", "other-menu")
 pick(other, "Close other tabs")
-until(lambda s: "2 agents" in str(s["menu"].get("said")), "incorrect count of working agents")
+question = until(lambda s: "2 agents" in str(s["menu"].get("said")), "incorrect count of working agents")["menu"]
+assert question["said"][0] == "Close Review changes?", question
+assert question["place"][0] >= other["place"][0] + other["size"][0], question
 snap("batch-question")
 escape()
 point = (50, start["headings"][0])
@@ -93,11 +98,20 @@ pick(project, "Fold")
 until(lambda s: len(s["tabs"]) < len(start["tabs"]), "project stayed open")
 x("mousemove", *point, "click", 1)
 until(lambda s: len(s["tabs"]) == len(start["tabs"]), "project stayed folded")
-open_at((50, int(height) - 50), "Activity order", "bar-menu")
+open_at((50, int(height) - 50), "Group by activity", "bar-bottom")
 escape()
 _, drag, _ = next(iter(start["cards"].values()))
 menu = open_at(((drag[0]+drag[2])//2, (drag[1]+drag[3])//2), "Close pane", "pane-menu")
 assert "Maximise" in menu["labels"]
 escape()
 assert [t["id"] for t in state()["tabs"]] == [t["id"] for t in start["tabs"]]
+spot = (50, int(height) - 155)
+bar = open_at(spot, "Group by activity", "bar-menu")
+pick(bar, "Group by activity")
+time.sleep(.5)
+bar = open_at(spot, "Compact", "bar-activity")
+pick(bar, "Compact")
+until(lambda s: s["right"] < start["right"], "did not become compact")
+open_at((25, int(height) - 200), "Compact", "bar-compact")
+escape()
 print("ok  menu targets, keys, questions, cancellation, fold and focus")
