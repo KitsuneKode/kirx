@@ -21,7 +21,7 @@ def handle_result(args, answer, wid, boss):
         load_shader_programs.recompile_if_needed()
     if args[1:] == ["close-state"]:
         card = getattr(boss.active_window, "_kirx_small", None)
-        return json.dumps(card and dict(said=card.said, place=card.place, size=card.size[:2], over=card.origin.id))
+        return json.dumps(card and dict(said=getattr(card, "said", None), place=card.place, size=card.size[:2], over=card.origin.id))
     rt = sys.modules["_kittymux_pxbar_rt"]
     data = []
     for osw, tm in boss.os_window_map.items():

@@ -8,5 +8,5 @@ cd "$(dirname "$0")/.."
 for dep in Xvfb xdotool git import python3 gcc slangc; do command -v "$dep" >/dev/null || { echo "SKIP: $dep not installed"; exit 0; }; done
 frames=$(mktemp)
 trap 'rm -f "$frames"' EXIT
-export KMX_ABOVE=$PWD/tests/open_times.py KMX_ABOVE_FRAMES=$frames
+export KMX_ABOVE=$PWD/tests/${PROFILE:-open_times.py} KMX_ABOVE_FRAMES=$frames
 bash tests/look.sh "${THEME:-dark}" "${1:-$(mktemp -d)}" "${ABOVE_SCENE:-cards-2}"

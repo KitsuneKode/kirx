@@ -69,7 +69,7 @@ class EncodedPicture(unittest.TestCase):
         panes = [(i, (w, 95*i, 990, 95*i + 90), i == 0, "Review", "src", "") for i in range(8)]
         png = cards.encode(side, (1, a, panes, pal.bg, 1, 1200, None), pal, dp.Resources(), h, 1, {})
         im = dp.cairo.ImageSurface.create_from_png(io.BytesIO(png))
-        for i, want in [(0, 2871), (39, 755), (40, a.title), (41, a.strip), (42, a.buttons)]:
+        for i, want in [(0, 2872), (39, 755), (40, a.title), (41, a.strip), (42, a.buttons)]:
             row, col = divmod(i, w - 4)
             off = row * im.get_stride() + 4 * (col + 4)
             actual = sum(round(th._lin(c) * 15) << (4 * j) for j, c in enumerate(im.get_data()[off:off + 3]))

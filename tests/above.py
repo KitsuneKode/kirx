@@ -108,13 +108,20 @@ def capture():
 
 
 def children():
-    """kitty's children, without the card program it keeps ready for the next card."""
-    def command(child):
+    """kitty's children and the cards the waiting program made, without that program."""
+    def of(p):
         try:
-            return Path(f"/proc/{child}/cmdline").read_bytes()
+            return set(Path(f"/proc/{p}/task/{p}/children").read_text().split())
         except OSError:
-            return b""
-    return {c for c in Path(f"/proc/{pid}/task/{pid}/children").read_text().split() if b"kittymux_warm.wait" not in command(c)}
+            return set()
+
+    def waits(p):
+        try:
+            return b"kittymux_warm.serve" in Path(f"/proc/{p}/cmdline").read_bytes()
+        except OSError:
+            return False
+    parents = {c for c in of(pid) if waits(c)}
+    return of(pid) - parents | {card for p in parents for card in of(p)}
 
 
 origin = active()

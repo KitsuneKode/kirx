@@ -1,7 +1,6 @@
 """The close question: its words, where kitty's questions go, and what keys and clicks do to the card (no kitty needed)."""
 import json
 import os
-import pty
 import sys
 import tempfile
 import types
@@ -244,7 +243,7 @@ class Place(unittest.TestCase):
 
 K = types.SimpleNamespace(GLFW_REPEAT=2, GLFW_MOD_SHIFT=1, GLFW_MOD_ALT=2, GLFW_MOD_CONTROL=4, GLFW_MOD_SUPER=8, GLFW_FKEY_ENTER=57345, GLFW_FKEY_KP_ENTER=57414,
                           GLFW_FKEY_ESCAPE=57344, GLFW_FKEY_LEFT=57350, GLFW_FKEY_RIGHT=57351, GLFW_FKEY_UP=57352, GLFW_FKEY_DOWN=57353, GLFW_FKEY_TAB=57346,
-                          GLFW_MOUSE_BUTTON_LEFT=0, GLFW_PRESS=1, GLFW_RELEASE=0, is_modifier_key=lambda k: k == 57441,
+                          GLFW_MOUSE_BUTTON_LEFT=0, GLFW_MOUSE_BUTTON_RIGHT=1, GLFW_PRESS=1, GLFW_RELEASE=0, is_modifier_key=lambda k: k == 57441,
                           update_window_visibility=lambda *_: None, redirect_mouse_handling=lambda on: None)
 
 
@@ -344,6 +343,49 @@ class Card(unittest.TestCase):
         self.point(card, 2, 2, 0, 0)
         self.assertEqual(self.answers, [None])
 
+    def right_click(self, card, x, y):
+        """A press and a release, through whoever has the pointer at that moment, as kitty does."""
+        bar = card.boss.handle_tab_bar_mouse = MagicMock()
+        for action in (1, 0):
+            if card.boss.mouse_handler is not None:
+                card.boss.mouse_handler(types.SimpleNamespace(x=x, y=y, button=1, action=action, modifiers=0, in_tab_bar=x < 50))
+        return [c.args for c in bar.call_args_list]
+
+    def test_a_right_click_never_answers_a_question(self):
+        for target in ("yes", "no", None):
+            card = self.card()
+            self.assertEqual(self.right_click(card, *(self.centre(card, target) if target else (2, 2))), [])
+            self.assertEqual(self.answers, [])
+            card.boss.mark_window_for_close.assert_not_called()
+            self.press(card, ord("y"))
+            self.assertEqual(self.answers.pop(), True, "the question is still the one to answer")
+
+    def menu(self):
+        """A tab's menu, as far as the pointer is concerned."""
+        card = self.card()
+        card.kind, card.choose, card.leave = "tab", MagicMock(), MagicMock()
+        return card
+
+    def test_a_right_click_on_another_row_takes_the_menu_there(self):
+        card = self.menu()
+        self.assertEqual(self.right_click(card, 2, 300), [(1, 2, 300, 1, 0, 1)], "the sidebar gets the press; kitty gives it the release")
+        card.boss.mark_window_for_close.assert_called_once_with(card.overlay)
+        self.assertIsNone(card.boss.mouse_handler)
+        card.choose.assert_not_called()
+
+    def test_a_right_click_over_a_pane_only_puts_the_menu_away(self):
+        card = self.menu()
+        self.assertEqual(self.right_click(card, 900, 700), [])
+        card.boss.mark_window_for_close.assert_called_once_with(card.overlay)
+        card.choose.assert_not_called()
+
+    def test_a_right_click_on_the_menu_itself_does_nothing(self):
+        card = self.menu()
+        for at in (self.centre(card, "yes"), (103, 53)):
+            self.assertEqual(self.right_click(card, *at), [])
+        card.boss.mark_window_for_close.assert_not_called()
+        card.choose.assert_not_called()
+
     def test_the_tab_going_away_is_no_answer_and_gives_the_keys_back(self):
         card = self.card()
         card.finish()
@@ -371,42 +413,7 @@ class Picture(unittest.TestCase):
 
 
 class Warm(unittest.TestCase):
-    """The waiting program: used only when it is ready and is this very code."""
-
-    def setUp(self):
-        self.master, self.slave = pty.openpty()
-        os.set_blocking(self.master, False)
-        self.addCleanup(lambda: [os.close(fd) for fd in (self.slave,)])
-        self.child = types.SimpleNamespace(child_fd=self.master, pid=0, terminal_ready_fd=-1)
-        self.enterContext(patch.object(W, "_RT", types.SimpleNamespace(child=self.child, stamp=W.stamp(), timer=None)))
-
-    def test_not_ready_waits_for_the_next_card(self):
-        self.assertIsNone(W.take())
-        self.assertIs(W._RT.child, self.child)
-        os.write(self.slave, W.READY)
-        self.assertIs(W.take(), self.child)
-        self.assertIsNone(W._RT.child, "it would be used twice")
-        os.close(self.child.terminal_ready_fd)
-        os.close(self.master)
-
-    def test_an_upgrade_or_another_word_ends_it(self):
-        for changed in (False, True):
-            with patch("os.kill") as kill, patch("os.close") as close:
-                W._RT.child, W._RT.stamp = self.child, () if changed else W.stamp()
-                os.write(self.slave, W.READY if changed else b"Traceback")
-                self.assertIsNone(W.take())
-                kill.assert_called_once()
-                close.assert_called_once_with(self.master)
-        os.close(self.master)
-
-    def test_the_words_travel_whole(self):
-        wrote = []
-        overlay = types.SimpleNamespace(id=31, write_to_child=wrote.append)
-        W.send(overlay, {"cmd": ["kitty", "+runpy", "code", "/cfg", "kit.py", "--origin", "4"], "cwd": "/srv", "env": {"A": "é" * 3000}})
-        data = wrote[0]
-        self.assertEqual(int(data[:W.LENGTH]), len(data) - W.LENGTH)
-        words = json.loads(data[W.LENGTH:])
-        self.assertEqual((words["argv"], words["cwd"], words["env"]["KITTY_WINDOW_ID"]), (["/cfg", "kit.py", "--origin", "4"], "/srv", "31"))
+    """What kitty gives a waiting card. The program itself: test_warm."""
 
     def test_the_first_listing_comes_along_and_the_next_one_is_asked(self):
         ui = types.SimpleNamespace(remote_control=lambda cmd, **how: ("asked", cmd))
