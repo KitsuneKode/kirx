@@ -142,12 +142,13 @@ for state in plan bypass busy; do
 done
 grep -Fq 'half typed 1) One 2) Two' < <(rc get-text --match "id:$CLAUDE") || fail 'the draft changed'
 
+# The scanner keeps a question for 1.5 s after it leaves the screen.
 step 'a question, a covered pane, an unknown state and a shell get nothing'
 mode first question; back; key c
 expect 'Claude is asking you something'; expect 'Go to Claude'
 [ "$(windows active)" != "$CLAUDE" ] || fail 'it went without asking'
 sleep .4; key enter; active "$CLAUDE" 'Go to Claude'      # sooner would count as the same press
-mode first keys; back; key c; active "$CLAUDE" 'unknown state'; back; expect 'Could not tell if Claude is ready'
+mode first keys; sleep 2; back; key c; active "$CLAUDE" 'unknown state'; back; expect 'Could not tell if Claude is ready'
 mode first idle
 rc launch --match "window_id:$CLAUDE" --type=overlay --keep-focus sleep 300 >/dev/null
 key c; sleep 1.2; back; expect 'Could not tell if Claude is ready'
