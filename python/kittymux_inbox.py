@@ -59,6 +59,11 @@ _QUESTION = re.compile(r"\?\s*$|\bquestion\b|asks?\s+you|needs?\s+your\s+(?:inpu
 _ERROR = re.compile(r"\b(?:error|failed|failure|crash(?:ed)?|exception|could\s+not|cannot|unable\s+to)\b", _I)
 _DONE = re.compile(r"\b(?:turn|task|run|job|agent|session)\s+(?:is\s+)?(?:complete|completed|finished|done)\b|\bfinished\b|\bcompleted\b|\bdone\b"
                    r"|ready\s+for\s+(?:your\s+)?(?:next|review)", _I)
+# The whole message says "cancelled", or its subject is a sub-agent. A completion that only mentions either ("Cancelled orders are now hidden") is one.
+_NOT_THE_TURN = re.compile(
+    r"\W*(?:(?:the\s+)?(?:agent|turn|task|run|job|session|request|response)\s+)*(?:(?:is|was|were|has\s+been|got|finished|complete|completed|done|ended|stopped)\W+)*"
+    r"(?:cancelled|canceled|aborted|interrupted)(?:\s+by\s+(?:the\s+)?(?:user|you))?\W*$"
+    r"|\W*(?:(?:the|a|one)\s+)?sub[- ]?agent(?:\s+(?:task|run|turn))?\s+(?:is\s+|has\s+)?(?:complete|completed|finished|done|stopped)\b", _I)
 _IDLE = re.compile(r"waiting\s+for\s+your\s+input|is\s+idle|awaiting\s+(?:your\s+)?(?:next\s+)?(?:prompt|input)", _I)
 
 
@@ -78,8 +83,8 @@ def classify_text(title: str, body: str = "", urgency: int | None = None) -> tup
     if _ERROR.search(text):
         return "error", ""
     if _DONE.search(text):
-        if re.search(r"\b(?:cancelled|canceled|aborted|interrupted|sub[- ]?agent)\b", text, _I):
-            return "info", ""
+        if _NOT_THE_TURN.match(title or "") or _NOT_THE_TURN.match(body or ""):
+            return "info", ""                 # you stopped it, or only an agent inside the turn finished
         return "done", ""
     return "info", ""
 

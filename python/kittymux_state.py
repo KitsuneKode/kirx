@@ -422,7 +422,7 @@ def resolve(entry: dict, agent: str | None, marker: str, now: float, focused: bo
     if agent not in SCREEN_AGENTS:
         # an agent whose TUI we cannot read: hooks if it has them, else recent title activity
         if explicit == "error":
-            return _why(entry, "error", "it reports an error (OSC 7501)")
+            return _why(entry, "error", "it reports an error (OSC 7501 or its hook)")
         if explicit == "done":
             if focused:
                 entry["ack_ts"] = ts_status
@@ -448,7 +448,7 @@ def resolve(entry: dict, agent: str | None, marker: str, now: float, focused: bo
                     else "the screen shows a permission/question prompt")
     if marker == "error":
         entry["seen_working"], entry["unseen"] = False, False
-        return _why(entry, "error", "it reports an error (OSC 7501)")
+        return _why(entry, "error", "it reports an error (OSC 7501 or its hook)")
     if explicit == "working" and ts_status > float(entry.get("hook_turn_ts") or 0):
         entry["hook_turn"], entry["hook_turn_ts"] = True, ts_status    # a hook announced this turn: its Stop hook ends it
     if marker == "working":

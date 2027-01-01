@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Fallback for bin/mux-status — tell kittymux what the agent in this pane is doing.
 #
-#   mux-status [--msg TEXT] working|waiting|done|idle [extra…]
+#   mux-status [--msg TEXT] working|waiting|done|error|idle [extra…]
 #
 # Meant to be called from agent hooks (Claude Code: UserPromptSubmit / Notification /
 # Stop; see README "Agent status hooks"). It sets two kitty window user variables:
-#   kittymux_status  working|waiting|done|idle
+#   kittymux_status  working|waiting|done|error|idle
 #   kittymux_msg     one-line "what it's waiting for" (cleared on working/idle)
 # python/pane-state.py records them; the sidebar and the card show them, and a desktop
 # notification fires when an unfocused agent starts waiting.
@@ -35,14 +35,22 @@ done
 
 state="${1:-}"
 case "$state" in
-    working|waiting|done|idle) ;;
-    *) echo "usage: mux-status [--print] [--msg TEXT] working|waiting|done|idle" >&2; exit 2 ;;
+    working|waiting|done|error|idle) ;;
+    *) echo "usage: mux-status [--print] [--msg TEXT] working|waiting|done|error|idle" >&2; exit 2 ;;
 esac
 shift
 
 json_msg() {  # stdin: JSON → message field, or nothing
     command -v jq >/dev/null 2>&1 || return 0
     jq -r '(.message // ."last-assistant-message" // empty) | tostring' 2>/dev/null | head -n1
+}
+# How a turn ended, from its "done" payload: "child" for an agent inside the turn (its parent still works), else the payload's
+# own status word. kirx-status answers the same (tests/fixtures/status-payloads.json).
+json_ending() {  # stdin: JSON
+    command -v jq >/dev/null 2>&1 || return 0
+    jq -r 'def set: . != null and . != false and . != "";
+           if .hook_event_name == "SubagentStop" or (.agent_id | set) or (.parent_session_id | set) then "child"
+           else .status // .stop_reason // empty end' 2>/dev/null
 }
 # The question a turn ENDS with (the agent's own last reply: Claude's Stop hook sends last_assistant_message, Codex's
 # notify last-assistant-message): the last sentence of the reply's last line, without markdown, when it ends in "?".
@@ -65,7 +73,7 @@ json_question() {  # stdin: JSON → the closing question, or nothing
 }
 
 question=""
-if (( ! have_msg )) && [[ "$state" == "waiting" || "$state" == "done" ]]; then
+if (( ! have_msg )) && [[ "$state" == "waiting" || "$state" == "done" || "$state" == "error" ]]; then
     payload_json=""
     # a JSON payload as the last argument (Codex notify)…
     if (( $# )); then
@@ -77,6 +85,12 @@ if (( ! have_msg )) && [[ "$state" == "waiting" || "$state" == "done" ]]; then
         payload_json="$(timeout 0.4 head -c 1000000 2>/dev/null)"
     fi
     if [[ -n "$payload_json" ]]; then
+        if [[ "$state" == "done" ]]; then
+            case "$(printf '%s' "$payload_json" | json_ending)" in
+                child) exit 0 ;;                                       # the pane's own agent did not finish
+                cancelled|canceled|interrupted|aborted) state=idle ;;  # you stopped it: nothing to announce
+            esac
+        fi
         msg="$(printf '%s' "$payload_json" | json_msg)"
         [[ "$state" == "done" ]] && question="$(printf '%s' "$payload_json" | json_question)"
     fi

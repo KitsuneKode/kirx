@@ -339,7 +339,7 @@ kirx hooks --remove       # takes exactly those entries back out (backup first; 
 kirx hooks                # or just print the snippet
 ```
 
-`bin/mux-status <working|waiting|done|idle>` is what the hooks call. It sets two window
+`bin/mux-status <working|waiting|done|error|idle>` is what the hooks call. It sets two window
 variables — `kittymux_status` and `kittymux_msg` — that the watcher records and the bar
 redraws on instantly. The message comes from `--msg`, from the hook's JSON on stdin
 (Claude Code `Notification` → `.message`) or from a JSON last argument (Codex `notify` →

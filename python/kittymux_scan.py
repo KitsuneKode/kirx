@@ -430,7 +430,8 @@ def scan_window(window, now: float) -> bool:
     try:
         import kittymux_psp
         rec = kittymux_psp.read_window(window, now)
-        marker, line = kittymux_psp.apply_to_view(rec, view, marker, line)
+        marker, line = (kittymux_psp.apply_to_view(rec, view, marker, line) if rec
+                        else kittymux_psp.apply_hook_error(view, book, marker, line, focused, now))
     except Exception:
         pass
     if view.get("status") != "error":                          # an error is not a completion; a stale done time must not turn it into one
@@ -480,9 +481,10 @@ def scan_window(window, now: float) -> bool:
     stepped = (prev.get("activity") or "") != (_RT.verdicts[wid].get("activity") or "")
     if reset_at is not None and (marker == "limited" or new == "limited"):
         _RT.verdicts[wid]["reset_at"] = int(reset_at)
+    if _notices().moved_on(_RT, wid, old_state, new, marker, view, now):
+        clear_notice(wid)
+        _settle_prompts(wid, f"it moved on ({new})")
     if new != old_state:
-        if old_state and new in ("working", "idle", "done"):
-            clear_notice(wid, unless=new)
         _record("state", wid, agent, frm=old_state, to=new, why=why)
         if old_state == "waiting" and new in SETTLES_PROMPT:
             _settle_prompts(wid, f"it moved on ({new})")
@@ -539,7 +541,10 @@ def scan_window(window, now: float) -> bool:
             book.pop("done_since", None)           # settled: decide once
             worked = book.pop("done_worked", None)
             conf = book.pop("done_conf", "low")
-            outcome = _announce(window, "done", agent, "agent" if conf == "high" else "screen", "", confidence=conf, worked=worked)
+            if conf == "low" and _notices().asking(_RT, wid):
+                outcome = "ignored: it asked for you, and a quiet screen is no answer"
+            else:
+                outcome = _announce(window, "done", agent, "agent" if conf == "high" else "screen", "", confidence=conf, worked=worked)
             _record("notify", wid, agent, state="done", worked=None if worked is None else round(worked), confidence=conf, outcome=outcome)
     else:
         book.pop("done_since", None)               # it blinked back to work: that was no completion
@@ -927,8 +932,8 @@ def scan_all(timer_id=None) -> None:
             _prune_mutes(live, muted=muted)
         _maybe_autosave(now, live)
         _journal_tick(boss, live, time.time())
-        for wid in vars(_RT).get("notices", {}).keys() - live:
-            clear_notice(wid)
+        for wid, state, agent, outcome in _notices().poll(_RT, live):
+            _record("notify", wid, agent, state=state, outcome=outcome)
         for table in (_RT.notified, vars(_RT).get("alerted", {})):
             for wid in [k for k in table if k not in live]:
                 table.pop(wid, None)
@@ -1358,10 +1363,14 @@ def _born_here(wid) -> bool:
     return born
 
 
-def clear_notice(wid, unless=None):
-    if (notice := vars(_RT).get("notices", {}).get(str(wid))) and notice.state != unless:
-        import kittymux_notices
-        kittymux_notices.clear(_RT, wid)
+def _notices():
+    _ensure_path()
+    import kittymux_notices
+    return kittymux_notices
+
+
+def clear_notice(wid):
+    _notices().clear(_RT, wid)
 
 
 def _ack_window(wid, auto=False):
@@ -1611,9 +1620,6 @@ def _alert(window) -> str:
         return "error"
 
 
-NOTIFY_BURST, NOTIFY_WINDOW = 5, 10.0        # at most this many notifications per this many seconds, in total
-
-
 def _icon(agent: str) -> str:
     """The notification icon: the agent's own mark (assets/notify/<agent>.png, see tools/build-notify-icons.py),
     else kittymux's, else the kitty icon from the icon theme. Always chosen from OUR table, never from output."""
@@ -1630,19 +1636,9 @@ def _private() -> bool:
     return _switch("notify-private")
 
 
-def _within_budget(now: float) -> bool:
-    """A global cap on top of the per-window one: output that flips many windows' states cannot flood the desktop."""
-    log = vars(_RT).setdefault("notify_log", [])
-    log[:] = [t for t in log if now - t < NOTIFY_WINDOW]
-    if len(log) >= NOTIFY_BURST:
-        return False
-    log.append(now)
-    return True
-
-
 def _notify(window, state: str, detail: str, agent: str = "", event_id: str = "", origin: str = "agent") -> str:
     """Desktop notification when an agent you are not looking at starts needing you or finishes.
-    bin/mux-notify shows it and, if you invoke its action, jumps to this window. Returns "sent" or why not (for the decision log)."""
+    bin/mux-notify shows it and, if you invoke its action, jumps to this window. Returns "handed to the notice helper" or why not (for the decision log); "sent" is logged once the notification service took it (kittymux_notices.poll)."""
     try:
         kind = "done" if state == "done" else "needs"
         if getattr(window, "is_focused", False):
@@ -1657,8 +1653,8 @@ def _notify(window, state: str, detail: str, agent: str = "", event_id: str = ""
         # Inbox events already merge duplicates. Distinct events may replace a notice immediately.
         if not event_id and state != "error" and now - _RT.notified.get(wid, -1e9) < NOTIFY_EVERY:
             return f"suppressed: this window was notified less than {int(NOTIFY_EVERY)} s ago"
-        if not _within_budget(now):
-            return "suppressed: global notification rate limit"
+        if held := _notices().within_budget(_RT, wid, now):
+            return held
         _RT.notified[wid] = now
         suffix, default_body, urgency, category = _TEXT[state]
         private = _private()
@@ -1666,11 +1662,11 @@ def _notify(window, state: str, detail: str, agent: str = "", event_id: str = ""
         shown = agents.strip_agent_prefix(agents.strip_title_prefix(window.title or ""), agent) or agent or "agent"
         title = _plain(agent if private and agent else shown, 60)
         body = _plain(default_body if private else (detail or default_body), 120)
-        import kittymux_notices
-        track_child(kittymux_notices.show(_RT, [
-            _helper(), kittymux_notices.address(), wid, str(os.getpid()), urgency, category, _icon(agent), f"{title} {suffix}", body,
-            event_id or "", agent or "", agents.brand_of(agent), state or "", origin if origin in ("agent", "tool") else "agent"]))
-        return "sent"
+        outcome, helper = _notices().show(_RT, [
+            _helper(), _notices().address(), wid, str(os.getpid()), urgency, category, _icon(agent), f"{title} {suffix}", body,
+            event_id or "", agent or "", agents.brand_of(agent), state or "", origin if origin in ("agent", "tool") else "agent"])
+        track_child(helper)
+        return outcome
     except Exception:
         return "error: could not start the notifier"
 

@@ -50,6 +50,22 @@ fn field(doc: &Value, names: [&str; 2]) -> String {
     String::new()
 }
 
+/// An agent inside the turn ended, not the turn: its parent still works.
+fn child(doc: &Value) -> bool {
+    doc["hook_event_name"] == "SubagentStop"
+        || ["agent_id", "parent_session_id"]
+            .iter()
+            .any(|k| !matches!(&doc[*k], Value::Null | Value::Bool(false)) && doc[*k] != "")
+}
+
+/// The payload's own word for a turn that was stopped, not finished.
+fn cancelled(doc: &Value) -> bool {
+    matches!(
+        field(doc, ["status", "stop_reason"]).as_str(),
+        "cancelled" | "canceled" | "interrupted" | "aborted"
+    )
+}
+
 fn clean(msg: &[u8]) -> Vec<u8> {
     let mut text: Vec<u8> = msg
         .iter()
@@ -92,7 +108,7 @@ fn main() -> ExitCode {
         .map(OsStringExt::into_vec)
         .peekable();
     if args.peek().is_some_and(|s| s == b"--kirx-abi") {
-        println!("status-1");
+        println!("status-2");
         return ExitCode::SUCCESS;
     }
     if args.peek().is_some_and(|s| s == b"--run") {
@@ -108,11 +124,12 @@ fn main() -> ExitCode {
             Some(b"idle") => break "idle",
             Some(b"waiting") => break "waiting",
             Some(b"done") => break "done",
+            Some(b"error") => break "error",
             _ => return ExitCode::from(2),
         }
     };
     let mut msg = Vec::new();
-    if matches!(state, "waiting" | "done") {
+    if matches!(state, "waiting" | "done" | "error") {
         if let Some(text) = explicit {
             msg = text;
         } else {
@@ -121,8 +138,16 @@ fn main() -> ExitCode {
                 .filter(|s| s.starts_with(b"{"))
                 .unwrap_or_else(stdin_payload);
             if let Ok(doc) = from_slice::<Value>(&payload) {
-                msg = field(&doc, ["message", "last-assistant-message"]).into_bytes();
-                msg.truncate(msg.iter().position(|&b| b == b'\n').unwrap_or(msg.len()));
+                if state == "done" && child(&doc) {
+                    return ExitCode::SUCCESS;
+                }
+                if state == "done" && cancelled(&doc) {
+                    state = "idle";
+                }
+                if state != "idle" {
+                    msg = field(&doc, ["message", "last-assistant-message"]).into_bytes();
+                    msg.truncate(msg.iter().position(|&b| b == b'\n').unwrap_or(msg.len()));
+                }
                 if state == "done" {
                     let reply = field(&doc, ["last_assistant_message", "last-assistant-message"]);
                     if let Some(q) = question::closing(&reply) {

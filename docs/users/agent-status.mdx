@@ -71,7 +71,7 @@ The Claude Code events are `UserPromptSubmit` and `PostToolUse` for working, `No
 }
 ```
 
-`mux-status` takes `working`, `waiting`, `done` or `idle`. For another agent, call it from whatever hook or notify command that agent offers. It writes a window variable that kirX reads, works over ssh without a socket, and never blocks or fails the agent. The waiting message comes from `--msg`, from the hook's JSON on standard input, or from a JSON last argument.
+`mux-status` takes `working`, `waiting`, `done`, `error` or `idle`. For another agent, call it from whatever hook or notify command that agent offers. It writes a window variable that kirX reads, works over ssh without a socket, and never blocks or fails the agent. The waiting message comes from `--msg`, from the hook's JSON on standard input, or from a JSON last argument.
 
 Inside tmux the escape needs passthrough. kirX then falls back to kitty's remote control, which needs `listen_on`.
 

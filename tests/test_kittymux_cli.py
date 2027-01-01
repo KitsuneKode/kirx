@@ -170,6 +170,40 @@ class OpenCodePluginTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_how_a_turn_ended(self):
+        """A stand-in mux-status writes down what the plugin reports for one event list each."""
+        def error(name, sid="ses_1"):
+            return {"type": "session.error", "properties": {**({"sessionID": sid} if sid else {}), "error": {"name": name, "data": {"message": "key rejected"}}}}
+        idle = {"type": "session.idle", "properties": {"sessionID": "ses_1"}}
+        tool = {"type": "tool.execute.before", "properties": {"sessionID": "ses_1"}}
+        late = {"type": "tool.execute.after", "properties": {"sessionID": "ses_1"}}
+        child = {"type": "session.created", "properties": {"info": {"id": "ses_2", "parentID": "ses_1"}}}
+        failed = ["working", "--msg key rejected error"]
+        for name, events, want in (
+                ("a failure, then idle", [error("ProviderAuthError"), idle], failed),
+                ("a failure without a session id", [error("APIError", None), idle], failed),
+                ("your abort", [error("MessageAbortedError"), late, idle], ["working", "idle"]),
+                ("a failure it got over", [error("APIError"), tool, idle], [*failed, "working", "done"]),
+                ("a child that failed", [child, error("APIError", "ses_2"), idle], ["working", "done"]),
+                ("a plain end", [idle], ["working", "done"])):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                stub, log, plugin = (os.path.join(tmp, n) for n in ("mux-status", "log", "plugin.mjs"))
+                with open(stub, "w") as f:
+                    f.write(f'#!/bin/sh\necho "$@" >> {log}\n')
+                os.chmod(stub, 0o700)
+                with open(os.path.join(self.m.HOME_DIR, "integrations/opencode/kittymux-agent-state.js")) as src, open(plugin, "w") as f:
+                    f.write(src.read().replace("@KITTYMUX_HOME@/bin/mux-status", stub))
+                script = ("const [plugin, events] = process.argv.slice(1); const wait = () => new Promise(r => setTimeout(r, 60));"
+                          "const h = await (await import(plugin)).KittymuxAgentStatePlugin();"
+                          "await h['chat.message']({sessionID: 'ses_1'}); await wait();"
+                          "for (const event of JSON.parse(events)) { await h.event({event}); await wait(); }")
+                subprocess.run(["node", "--input-type=module", "-e", script, plugin, json.dumps(events)], check=True, timeout=20,
+                               env=dict(os.environ, KITTY_WINDOW_ID="1"))
+                with open(log) as f:
+                    self.assertEqual(f.read().splitlines(), want)
+
+
 class HooksTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

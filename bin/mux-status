@@ -1,5 +1,5 @@
 #!/bin/bash
-# mux-status [--print] [--msg TEXT] working|waiting|done|idle [extra…]
+# mux-status [--print] [--msg TEXT] working|waiting|done|error|idle [extra…]
 # Only usage errors reach the agent. Bound the whole process group, including
 # the tty write, a stuck kitty @ call and the legacy shell pipeline.
 here=$0
@@ -10,14 +10,14 @@ root=${here%/*/*}
 helper=$root/native/target/release/kirx-status
 if [[ ${KIRX_NATIVE_HOOKS:-} != python && -f $helper && -x $helper ]] &&
     command -v jq >/dev/null &&
-    abi=$(timeout -k 0.1 0.3 "$helper" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == status-1 ]]; then
+    abi=$(timeout -k 0.1 0.3 "$helper" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == status-2 ]]; then
     set -- "$helper" --run "$@"
 else
     set -- bash "$root/lib/mux-status.sh" "$@"
 fi
 timeout -k 0.1 1.2 "$@" 2>/dev/null
 if [[ $? == 2 ]]; then
-    echo "usage: mux-status [--print] [--msg TEXT] working|waiting|done|idle" >&2
+    echo "usage: mux-status [--print] [--msg TEXT] working|waiting|done|error|idle" >&2
     exit 2
 fi
 exit 0

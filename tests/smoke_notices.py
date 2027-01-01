@@ -1,6 +1,10 @@
-"""Run with python3 tests/smoke_notices.py. Never connect to the inherited bus."""
+"""The scanner, the real notice helper and a stand-in notification service on a bus of their own. Never the user's bus: the driver starts a
+dbus-daemon that knows only this rig's service folder, and a tripwire checks the address. SKIP without PyGObject or dbus-daemon."""
+import json
 import os
 from pathlib import Path
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -9,117 +13,243 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
+import kittymux_inbox as inbox  # noqa: E402
+import kittymux_notices as notices  # noqa: E402
+import kittymux_scan as scan  # noqa: E402
+
+BUS = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig><type>session</type><listen>unix:path={d}/bus</listen><auth>EXTERNAL</auth><servicedir>{d}/services</servicedir>
+<policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>"""
 
 
-def exercise():
-    from gi.repository import Gio, GLib
-    import kittymux_scan as scan
-    import kittymux_inbox as inbox
-    directory = Path(scan.state_dir())
-    kitty = directory / "kitty"
-    kitty.write_text('#!/bin/sh\necho "$@" > "$KITTYMUX_STATE/focus"\n')
+class Rig:
+    def __init__(self, d):
+        self.d, self.log, self.service, self.outcomes, self.live = d, d / "log", None, {}, set()
+
+    def start(self, service=True):
+        env = dict(os.environ, FAKE_LOG=str(self.log))
+        n = len(self.seen("own"))
+        self.service = subprocess.Popen([sys.executable, str(ROOT / "tests/fake_notifications.py")], env=env)
+        self.until(lambda: len(self.seen("own")) > n, "the stand-in service did not start")
+
+    def stop(self):
+        self.service.terminate()
+        self.service.wait()
+
+    def seen(self, *names):
+        try:
+            events = [json.loads(line) for line in self.log.read_text().splitlines()]
+        except OSError:
+            return []
+        return [e for e in events if not names or e["m"] in names]
+
+    def tell(self, line):
+        tmp = self.d / "ctl"
+        tmp.write_text(line + "\n")
+        n = len(self.seen("jump", "dismiss"))
+        tmp.rename(str(self.log) + ".ctl")
+        self.until(lambda: len(self.seen("jump", "dismiss")) > n, line)
+
+    def poll(self):
+        scan._drain_inbox()                                  # as every scan does: an event that met a busy inbox comes now
+        for wid, _state, _agent, outcome in notices.poll(scan._RT, self.live):
+            self.outcomes.setdefault(wid, []).append(outcome)
+
+    def until(self, test, what, seconds=6):
+        end = time.monotonic() + seconds
+        while not test():
+            self.poll()
+            if time.monotonic() > end:
+                raise SystemExit(f"FAIL {what}\n  log {self.seen()[-4:]}\n  outcomes {self.outcomes}")
+            time.sleep(.005)
+
+    def say(self, wid, kind, text):
+        vars(scan._RT).pop("notify_log", None)              # the budget has its own tests
+        self.live.add(str(wid))
+        window = SimpleNamespace(id=wid, is_focused=False, title="sample")
+        got = scan._announce(window, kind, "claude", "agent", text, tag="psp" if kind == "error" else "")
+        assert got in (notices.HANDED, "inbox busy: deferred"), got
+
+    def up(self, wid, body):
+        """The pane's newest notice says `body` and is on screen."""
+        mine = [e for e in self.seen("Notify") if e["window"] == str(wid)]
+        return bool(mine) and mine[-1]["body"] == body and not any(
+            e["id"] == mine[-1]["id"] and e["t"] > mine[-1]["t"] for e in self.seen("Close", "dismiss"))
+
+    def gone(self, wid):
+        mine = [e for e in self.seen("Notify") if e["window"] == str(wid)][-1]
+        return any(e["id"] == mine["id"] and e["t"] > mine["t"] for e in self.seen("Close"))
+
+    def helper(self):
+        return [p.pid for p in vars(scan._RT).get("children", []) if p.poll() is None]
+
+    def restart_helper(self):
+        for wid in list(self.live):
+            scan.clear_notice(wid)
+        if hub := vars(scan._RT).pop("notices", None):
+            if hub.channel:
+                hub.channel.close()
+        self.until(lambda: not self.helper(), "the helper outlived its channel")
+        self.outcomes.clear()
+        self.live.clear()
+
+
+def exercise(d):
+    r = Rig(d)
+    kitty = d / "bin/kitty"
+    kitty.write_text('#!/bin/sh\nsleep 0.4\necho "$@" >> "$KITTYMUX_STATE/focus"\n')
     kitty.chmod(0o700)
-    os.environ["PATH"] = f"{directory}:{os.environ['PATH']}"
-    os.environ.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
-    boss = SimpleNamespace(listening_on="unix:" + str(directory / "fake"))
+    boss = SimpleNamespace(listening_on=f"unix:{d}/fake")
     sys.modules["kitty.fast_data_types"] = SimpleNamespace(get_boss=lambda: boss)
 
-    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
-    name = "org.freedesktop.Notifications"
-    path = "/org/freedesktop/Notifications"
-    api = Gio.DBusNodeInfo.new_for_xml(f"""<node><interface name="{name}">
-        <method name="GetCapabilities"><arg type="as" direction="out"/></method>
-        <method name="GetServerInformation"><arg type="s" direction="out"/><arg type="s" direction="out"/>
-        <arg type="s" direction="out"/><arg type="s" direction="out"/></method>
-        <method name="Notify">{''.join(f'<arg type="{t}" direction="in"/>' for t in ('s','u','s','s','s','as','a{sv}','i'))}
-        <arg type="u" direction="out"/></method>
-        <method name="CloseNotification"><arg type="u" direction="in"/></method>
-        </interface></node>""")
-    sent, closed = [], []
+    # Nobody serves and nothing can be started: say so, never "sent".
+    r.say(1, "permission", "Allow nobody?")
+    r.until(lambda: r.outcomes.get("1"), "no outcome without a service")
+    assert r.outcomes["1"] == ["failed: no notification service, and notify-send is not installed"], r.outcomes
+    print("PASS no service and no notify-send: failed, not sent")
 
-    def call(_, sender, obj, iface, method, params, reply):
-        args = params.unpack()
-        if method == "Notify":
-            sent.append(args)
-            result = GLib.Variant("(u)", (args[1] or len(sent),))
-        elif method == "CloseNotification":
-            closed.append(args[0])
-            result = None
-        elif method == "GetCapabilities":
-            result = GLib.Variant("(as)", (["actions"],))
-        else:
-            result = GLib.Variant("(ssss)", ("fake", "fake", "1", "1.2"))
-        reply.return_value(result)
+    # A notify-send that works (and reports Jump) is used when D-Bus has nobody.
+    stub = d / "bin/notify-send"
+    stub.write_text('#!/bin/sh\necho "$@" >> "$KITTYMUX_STATE/sends"\necho 7\ncase "$*" in *action*) sleep 0.2; echo jump;; esac\n')
+    stub.chmod(0o700)
+    r.say(2, "permission", "Allow plain?")
+    r.until(lambda: r.outcomes.get("2") == ["sent"], "notify-send was not used")
+    r.until(lambda: (d / "state/focus").exists(), "notify-send's Jump did nothing")
+    assert (d / "state/focus").read_text().split()[-1] == "id:2"
+    r.restart_helper()
 
-    bus.register_object(path, api.interfaces[0], call)
-    def own(conn):
-        conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
-                       "RequestName", GLib.Variant("(su)", (name, 0)), None, 0, 1000)
-    own(bus)
+    # Without PyGObject the same, from the start.
+    (d / "nogi/gi").mkdir(parents=True)
+    (d / "nogi/gi/__init__.py").write_text("raise ImportError('not here')\n")
+    os.environ["PYTHONPATH"] = str(d / "nogi")
+    r.say(3, "permission", "Allow without gi?")
+    r.until(lambda: r.outcomes.get("3") == ["sent"], "notify-send was not used without PyGObject")
+    del os.environ["PYTHONPATH"]
+    stub.write_text("#!/bin/sh\nexit 1\n")
+    r.restart_helper()
+    print("PASS notify-send fallback: no service, no PyGObject, Jump")
 
-    def until(test, what):
-        end = time.monotonic() + 3
-        ctx = GLib.MainContext.default()
-        while not test():
-            if time.monotonic() > end:
-                raise AssertionError(what)
-            ctx.iteration(False)
-            time.sleep(.01)
+    # The service is installed but not running: D-Bus starts it.
+    (d / "services/fake.service").write_text("[D-BUS Service]\nName=org.freedesktop.Notifications\n"
+                                             f"Exec=/usr/bin/env FAKE_LOG={r.log} {sys.executable} {ROOT}/tests/fake_notifications.py\n")
+    subprocess.run(["dbus-send", "--session", "--dest=org.freedesktop.DBus", "--type=method_call", "--print-reply", "/", "org.freedesktop.DBus.ReloadConfig"],
+                   check=True, stdout=subprocess.DEVNULL)
+    r.say(4, "permission", "Allow on demand?")
+    r.until(lambda: r.up(4, "Allow on demand?") and r.outcomes.get("4") == ["sent"], "D-Bus did not start the service")
+    print("PASS the service starts on demand")
+    os.kill(r.seen("own")[-1]["pid"], signal.SIGTERM)
+    (d / "services/fake.service").unlink()
+    r.restart_helper()
+    r.log.unlink()
+    r.start()
 
-    def announce(wid, msg):
-        window = SimpleNamespace(id=wid, is_focused=False, title="sample")
-        assert scan._announce(window, "error", "claude", "agent", msg, tag="psp") == "sent"
+    # Replace in place; panes apart; one process for all; each way out clears only its own.
+    r.say(11, "error", "first")
+    r.until(lambda: r.up(11, "first"), "no notice")
+    r.say(11, "error", "next")
+    r.until(lambda: r.up(11, "next"), "no replacement")
+    first, second = r.seen("Notify")[-2:]
+    assert second["id"] == first["id"] == second["replaces"], "a second notice piled up"
+    for wid in range(12, 16):
+        r.say(wid, "permission", f"Allow {wid}?")
+        r.until(lambda: r.up(wid, f"Allow {wid}?"), "another pane's notice")
+    helper, = r.helper()
+    pss = next(int(line.split()[1]) for line in open(f"/proc/{helper}/smaps_rollup") if line.startswith("Pss:"))
+    inbox.ack(scan.state_dir(), time.time(), window=12, pid=os.getpid())
+    r.until(lambda: r.gone(12), "an answer elsewhere did not withdraw it")
+    scan._ack_window("13")
+    r.until(lambda: r.gone(13), "focus did not withdraw it")
+    r.live.discard("14")
+    r.until(lambda: r.gone(14), "a closed window kept its notice")
+    assert r.up(11, "next") and r.up(15, "Allow 15?")
+    print(f"PASS replace, answer, focus and close, one helper for 5 panes ({pss / 1024:.0f} MiB)")
 
-    announce(1, "first")
-    until(lambda: sent, "no notice")
-    announce(1, "next")
-    until(lambda: len(sent) == 2, "replacement missing")
-    assert sent[1][1] == 1, "a second notice piled up instead of replacing the first"
-    assert sent[1][4] == "next" and sent[1][6]["x-kittymux-window"] == "1"
-    announce(2, "another pane")
-    until(lambda: len(sent) == 3, "other pane missing")
-    assert sent[2][1] == 0
-    inbox.ack(scan.state_dir(), time.time(), window=1, pid=os.getpid())
-    until(lambda: closed == [1], "answer did not withdraw the right notice")
-    assert len(inbox.load(scan.state_dir())) == 2  # two reports of the same error fold
-    scan._ack_window("2")
-    until(lambda: closed == [1, 3], "focus did not withdraw the other notice")
-    announce(3, "exit")
-    until(lambda: len(sent) == 4, "exit case missing")
-    scan._RT.notices["3"].close()  # EOF, as on abrupt kitty exit
-    until(lambda: closed == [1, 3, 4], "helper leaked the notice on EOF")
-    announce(4, "old owner")
-    until(lambda: len(sent) == 5, "owner case missing")
-    bus.set_exit_on_close(False)
-    bus.close_sync()
-    other = Gio.DBusConnection.new_for_address_sync(os.environ["DBUS_SESSION_BUS_ADDRESS"],
-        Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None)
+    # A notice dismissed, answered or jumped from while the next one is on its way: the next one stays.
+    for n in range(10):
+        wid = 100 + n
+        r.say(wid, "permission", f"Q1 {n}?")
+        r.until(lambda: r.up(wid, f"Q1 {n}?"), "first question")
+        r.tell(f"dismiss {r.seen('Notify')[-1]['id']}")
+        r.say(wid, "error", f"E {n}")
+        r.until(lambda: r.up(wid, f"E {n}"), f"lost after a dismissal, try {n}")
+    for n in range(10):
+        wid = 200 + n
+        r.say(wid, "permission", f"Q1 {n}?")
+        if n % 2:
+            r.until(lambda: r.up(wid, f"Q1 {n}?"), "first question")
+        inbox.ack(scan.state_dir(), time.time(), window=str(wid), pid=os.getpid())
+        r.say(wid, "permission", f"Q2 {n}?")
+        r.until(lambda: r.up(wid, f"Q2 {n}?"), f"lost after an answer, try {n}")
+    for n in range(3):
+        wid = 300 + n
+        r.say(wid, "permission", "Q1?")
+        r.until(lambda: r.up(wid, "Q1?"), "first question")
+        r.tell(f"jump {r.seen('Notify')[-1]['id']}")
+        r.say(wid, "error", "next")
+        r.until(lambda: any(e["body"] == "next" and e["window"] == str(wid) for e in r.seen("Notify")), "lost during a jump", 1)
+        r.until(lambda: f"id:{wid}" in (d / "state/focus").read_text(), "the jump did not focus")
+    print("PASS nothing lost after a dismissal (10), an answer (10) or a slow jump (3)")
 
-    other.register_object(path, api.interfaces[0], call)
-    own(other)
-    scan._ack_window("4")
-    until(lambda: not scan.reap_children(), "helper survived exit")
-    assert closed == [1, 3, 4], "closed a recycled ID on another service"
-    scan._RT.notify_log.clear()
-    announce(6, "jump")
-    until(lambda: len(sent) == 6, "action notice missing")
-    assert sent[-1][5] == ["jump", "Jump to it"]
-    other.emit_signal(None, path, name, "ActionInvoked", GLib.Variant("(us)", (6, "jump")))
-    until(lambda: not scan.reap_children(), "action did not finish")
-    assert (directory / "focus").read_text().strip().endswith("focus-window --match id:6")
-    assert inbox.load(scan.state_dir())[-1]["status"] == "read"
-    other.close_sync()
-    announce(5, "no service")
-    until(lambda: not scan.reap_children(), "missing service blocked helper")
-    assert len(inbox.load(scan.state_dir())) == 6
-    print("PASS private bus: replace, answer, focus, EOF, owner change, absent service")
+    # The service restarts and its ids start over: no stranger's notice is touched.
+    r.say(401, "permission", "Allow before?")
+    r.until(lambda: r.up(401, "Allow before?"), "before the restart")
+    r.stop()
+    r.start()
+    r.say(402, "permission", "Allow stranger?")
+    r.until(lambda: r.up(402, "Allow stranger?"), "after the restart")
+    scan._ack_window("401")
+    r.say(401, "question", "Which one?")
+    r.until(lambda: r.up(401, "Which one?"), "the same pane after the restart")
+    assert r.up(402, "Allow stranger?") and not [e for e in r.seen("Close") if not e["known"]][-1:], "closed an id that was not ours"
+
+    # kitty dies: EOF withdraws everything and ends the helper.
+    helper, = r.helper()
+    scan._RT.notices.channel.close()
+    r.until(lambda: r.gone(401) and r.gone(402) and not Path(f"/proc/{helper}/fd/0").exists(), "EOF left something behind")
+    r.outcomes.clear()
+    vars(scan._RT).pop("notices")
+    r.until(lambda: not r.helper(), "EOF did not end the helper")
+
+    # A helper that is killed is not "sent", and the next notice gets a new one.
+    r.say(501, "permission", "Allow one?")
+    r.until(r.helper, "no helper started")
+    os.kill(r.helper()[0], signal.SIGKILL)
+    r.until(lambda: r.outcomes.get("501"), "a killed helper went unnoticed")
+    assert r.outcomes["501"][0].startswith("error:"), r.outcomes
+    r.say(501, "question", "Which two?")
+    r.until(lambda: r.up(501, "Which two?"), "no new helper")
+    scan._ack_window("501")
+    r.until(lambda: not r.helper(), "the helper stayed with nothing to show", notices.LINGER_S + 3)
+    assert r.seen()[-1]["open"] == 0, r.seen()[-1]
+    print("PASS service restart, EOF, a killed helper, no helper left")
+    r.stop()
 
 
+def main():
+    if not shutil.which("dbus-daemon") or subprocess.run([sys.executable, "-c", "from gi.repository import Gio"], capture_output=True).returncode:
+        print("SKIP: needs dbus-daemon and PyGObject")
+        return
+    with tempfile.TemporaryDirectory(prefix="kn-", dir="/tmp") as tmp:
+        d = Path(tmp)
+        for name in ("state", "services", "bin"):
+            (d / name).mkdir(mode=0o700)
+        for tool in ("env", "sh", "sleep", "python3", "dbus-send"):         # a PATH without this machine's notify-send and kitty
+            (d / "bin" / tool).symlink_to(shutil.which(tool))
+        (d / "bus.conf").write_text(BUS.format(d=d))
+        for var in ("DISPLAY", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE", "KITTY_LISTEN_ON", "KITTY_WINDOW_ID", "KITTY_PID", "KITTYMUX_TARGET", "PYTHONPATH"):
+            os.environ.pop(var, None)
+        os.environ.update(DBUS_SESSION_BUS_ADDRESS=f"unix:path={d}/bus", KITTYMUX_STATE=f"{d}/state", KITTYMUX_SOCKET_DIRS=tmp, KITTYMUX_NOTIFY="1",
+                          GIO_USE_VFS="local", XDG_RUNTIME_DIR=tmp, XDG_DATA_DIRS=tmp, XDG_DATA_HOME=tmp, PATH=f"{d}/bin")
+        bus = subprocess.Popen([DAEMON, f"--config-file={d}/bus.conf", "--nofork", "--nopidfile"])
+        try:
+            while not (d / "bus").exists():
+                time.sleep(.01)
+            exercise(d)
+        finally:
+            bus.terminate()
+            bus.wait()
+
+
+DAEMON = shutil.which("dbus-daemon")
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory() as d:
-        env = dict(os.environ, GIO_USE_VFS="local", KITTYMUX_STATE=d, KITTYMUX_NOTIFY="1", XDG_DATA_DIRS=d, XDG_DATA_HOME=d)
-        for var in ("DISPLAY", "WAYLAND_DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"):
-            env.pop(var, None)
-        # Only the private subprocess imports Gio and the scanner.
-        subprocess.run(["dbus-run-session", "--", sys.executable, "-c", "import smoke_notices; smoke_notices.exercise()"],
-                       cwd=ROOT / "tests", env=env, check=True, timeout=20)
+    main()

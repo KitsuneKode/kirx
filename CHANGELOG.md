@@ -4,7 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- With Python GObject, each pane keeps one desktop notice. It clears when you look, answer or the agent moves on. The inbox keeps the history. Child stops and explicit cancellations no longer announce a finished turn.
+- **Desktop notices clear themselves.** Each pane keeps one notice. It goes when you look at the pane, answer, or the agent works again or finishes, and never because a screen went quiet: a request stays up while the agent still asks. The inbox keeps the history. A notification service that is not running is started, and `kirx explain` says "sent" only after the service took the notice. One pane can no longer use up every pane's notices. One small helper serves a whole kitty window instead of one process per notice. Python GObject is needed for clearing; without it `notify-send` still shows notices.
+
+- **Turns end the way they ended.** A subagent that stops and a turn you cancel no longer announce "finished". A failed OpenCode turn now shows as an error with its message (run `kirx hooks --opencode --install` again). `mux-status` takes a new state, `error`. A finished turn that only mentions "cancelled" or "sub-agent" still counts as finished.
 
 - **Faster agent hooks and tab lists.** When Cargo is available, the installer builds optional Rust helpers for `mux-status` and `kirx tabs --json`. The shell and Python commands remain available. A stalled hook now times out even when the terminal or remote control stops responding.
 

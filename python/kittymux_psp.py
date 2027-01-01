@@ -289,6 +289,23 @@ def read_native(window, now: float) -> dict | None:
     return {k: v for k, v in best.items() if k != "n"}
 
 
+HOOK_ERROR_BUSY_S = 4.0      # a busy line may still be drawn when the hook reports the failure; one drawn longer is new work
+
+
+def apply_hook_error(view: dict, book: dict, marker: str, line: str, focused: bool, now: float) -> tuple[str, str]:
+    """`mux-status error` (the agent's turn failed), folded in like an OSC 7501 error. It is a report of one moment, not a record kitty
+    holds, and it outlives the agent in the window's user variable: looking at the pane, or new work on its screen, ends it."""
+    if view.get("status") != "error":
+        return marker, line
+    t = float(view.get("ts_status") or 0)
+    if focused or (marker == "working" and now - t > HOOK_ERROR_BUSY_S):
+        book["hook_error_over"] = t
+    if book.get("hook_error_over") == t:
+        view["status"] = "idle"
+        return marker, line
+    return (marker, line) if marker else ("error", view.get("msg") or "Reported an error")
+
+
 def apply_to_view(rec: dict | None, view: dict, marker: str, line: str) -> tuple[str, str]:
     """Fold a reported status into the scanner's inputs, as the strongest evidence there is: `view` is the scanner's
     bookkeeping (as hooks fill it), `marker`/`line` what the screen showed. Returns the (marker, line) to resolve with."""

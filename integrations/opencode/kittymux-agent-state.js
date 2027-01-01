@@ -3,14 +3,15 @@
 // GENERATED from kittymux's integrations/opencode/kittymux-agent-state.js — edit that file, then reinstall.
 //
 // It reports through bin/mux-status (the same path as Claude Code's hooks): working while a turn runs, waiting with the
-// question when OpenCode asks for a permission or asks you a question, done when the turn ends. Only inside a kitty pane;
-// a failure is ignored, so it can never block OpenCode.
+// question when OpenCode asks for a permission or asks you a question, done when the turn ends, error when it failed (an
+// abort of yours is neither). Only inside a kitty pane; a failure to report is ignored, so it can never block OpenCode.
 import { spawn } from "node:child_process";
 
 const MUX_STATUS = "@KITTYMUX_HOME@/bin/mux-status";
 const childSessions = new Map(); // a subagent's session → its parent: only its questions reach the pane
 
-const failed = new Set();
+const ended = new Set(); // sessions whose turn failed or was aborted: the session.idle that follows is not a completion
+let current; // the session you last wrote to: session.error may come without a session id
 
 function report(state, msg) {
   if (!process.env.KITTY_WINDOW_ID) return;
@@ -34,12 +35,18 @@ function askedText(properties) {
   return typeof q === "string" && q.trim() ? q.trim() : "OpenCode needs your answer";
 }
 
+function errorText(error) {
+  const text = error?.data?.message ?? error?.message ?? error?.name;
+  return typeof text === "string" && text.trim() ? text.trim() : "OpenCode reported an error";
+}
+
 export const KittymuxAgentStatePlugin = async () => {
   if (!process.env.KITTY_WINDOW_ID) return {};
   return {
     "chat.message": async ({ sessionID }) => {
       if (sessionID && childSessions.has(sessionID)) return;
-      failed.delete(sessionID);
+      ended.delete(sessionID);
+      current = sessionID;
       report("working");
     },
     event: async ({ event }) => {
@@ -62,20 +69,24 @@ export const KittymuxAgentStatePlugin = async () => {
           report("working");
           break;
         case "tool.execute.before":
+          if (child) break;
+          ended.delete(sessionID); // it went on after the error (a retry)
+          report("working");
+          break;
         case "tool.execute.after":
-          if (!child) report("working");
+          if (!child && !ended.has(sessionID)) report("working"); // a tool cut short by the abort finishes late
           break;
         case "session.error":
-          if (!child && sessionID) {
-            failed.add(sessionID);
-            report("idle");
-          }
+          if (child) break;
+          ended.add(sessionID ?? current);
+          if (properties.error?.name === "MessageAbortedError") report("idle"); // you stopped it
+          else report("error", errorText(properties.error));
           break;
         case "session.idle":
-          if (!child && !failed.has(sessionID)) report("done");
+          if (!child && !ended.has(sessionID)) report("done");
           break;
         case "session.deleted":
-          failed.delete(sessionID);
+          ended.delete(sessionID);
           if (sessionID) childSessions.delete(sessionID);
           break;
         default:
