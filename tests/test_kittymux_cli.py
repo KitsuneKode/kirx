@@ -30,7 +30,7 @@ def load():
 
 TPL = """\
 map ctrl+alt+u launch x
-map ctrl+alt+shift+left move_tab_backward
+map ctrl+alt+shift+p kitten modal-kit.py projects
 map ctrl+alt+comma launch y
 map ctrl+alt+n new_os_window
 map shift+left launch z
@@ -47,7 +47,7 @@ class ConflictTests(unittest.TestCase):
         self.assertEqual(self.m.conflicts_from_binds(binds, TPL), ["ctrl+alt+u"])
 
     def test_super_chord_is_not_a_conflict(self):
-        binds = [{"modmask": 76, "key": "U"}, {"modmask": 77, "key": "Left"}]   # super+ctrl+alt(+shift)
+        binds = [{"modmask": 76, "key": "U"}, {"modmask": 77, "key": "P"}]   # super+ctrl+alt(+shift)
         self.assertEqual(self.m.conflicts_from_binds(binds, TPL), [])
 
     def test_numlock_bits_ignored(self):
@@ -55,10 +55,10 @@ class ConflictTests(unittest.TestCase):
         self.assertEqual(self.m.conflicts_from_binds(binds, TPL), ["ctrl+alt+n"])
 
     def test_shift_distinguished(self):
-        binds = [{"modmask": 12, "key": "Left"}]                     # ctrl+alt+left, not +shift
+        binds = [{"modmask": 12, "key": "P"}]                     # ctrl+alt+p, not +shift
         self.assertEqual(self.m.conflicts_from_binds(binds, TPL), [])
-        binds = [{"modmask": 13, "key": "Left"}]
-        self.assertEqual(self.m.conflicts_from_binds(binds, TPL), ["ctrl+alt+shift+left"])
+        binds = [{"modmask": 13, "key": "P"}]
+        self.assertEqual(self.m.conflicts_from_binds(binds, TPL), ["ctrl+alt+shift+p"])
 
     def test_a_bind_inside_a_submap_is_not_a_conflict(self):
         # Hyprland's resize submap binds shift+left/right; they act only while that submap is entered, so they never take
@@ -76,10 +76,8 @@ class ConflictTests(unittest.TestCase):
         self.assertEqual(self.m.conflicts_from_binds(binds, tpl), ["shift+left"])
 
     def test_a_taken_chord_names_the_twin_that_still_works(self):
-        # the owner's Hyprland takes ctrl+alt+e and ctrl+alt+shift+w; both jobs have a chord that reaches kitty
         hints = self.m.twin_hints(["ctrl+alt+e", "ctrl+alt+shift+w", "ctrl+alt+z"])
-        self.assertEqual(hints, ["ctrl+alt+e → ctrl+shift+f7 (kitty's own: number the panes)",
-                                 "ctrl+alt+shift+w → ctrl+shift+q (close the tab)"])
+        self.assertEqual(hints, ["ctrl+alt+e → ctrl+shift+f7 (kitty's own: number the panes)"])
         self.assertEqual(self.m.twin_hints([]), [])
 
     def test_named_keys(self):
@@ -567,7 +565,7 @@ class LifecycleCliTests(unittest.TestCase):
             self.assertEqual(sorted(e["lifecycle"] for e in self.m._reopenable(self.now)), ["recent", "recent"])
         for bad in ("0", "-3", "9999", "soon", ""):
             with mock.patch.dict(os.environ, {"KITTYMUX_SETTLE_DAYS": bad}):
-                self.assertEqual(self.m._settle_after(), self.J.SETTLE_AFTER_S, bad)
+                self.assertEqual(self.m.kittymux_pick._settle_after(), self.J.SETTLE_AFTER_S, bad)
 
     def test_unknown_options_ambiguity_and_missing_records_are_refused_and_change_nothing(self):
         before = self.J.load(self.tmp.name)
@@ -1682,7 +1680,7 @@ class UsageLaunchTests(unittest.TestCase):
         self.m = load()
 
     def test_picker_usage_entry_is_available_without_any_agents(self):
-        with mock.patch.object(self.m, "_focused_socket", return_value=None), mock.patch.object(self.m, "_pick_data", return_value=([], [], [], [])), mock.patch.object(self.m, "_focus_cwd", return_value=""), mock.patch.object(self.m, "_risk_table", return_value={}), mock.patch("builtins.print") as out:
+        with mock.patch.object(self.m, "_focused_socket", return_value=None), mock.patch.object(self.m, "_pick_data", return_value=([], [], [], [])), mock.patch.object(self.m, "_focus_cwd", return_value=""), mock.patch("builtins.print") as out:
             self.assertEqual(self.m.pick(["--json"]), 0)
             rows = json.loads(out.call_args.args[0])
         self.assertEqual(rows[0]["action"]["op"], "usage")

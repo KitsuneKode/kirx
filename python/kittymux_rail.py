@@ -74,7 +74,7 @@ def item(pt, row, width, y, step, pal, alpha):
         bx, by = x + TILE, top + 2
         cutout(bx, by, bar.STEP if row.state == "working" else BADGE)
         if row.state == "done":
-            pt.dot(bx, by, 3, pal.success)
+            pt.dot(bx, by, 3, pal.ok)
         else:
             bar.state_mark(pt, bx, by, row, pal)
     if step == ROW:

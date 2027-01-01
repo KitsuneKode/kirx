@@ -92,6 +92,15 @@ class PaletteTests(unittest.TestCase):
         self.assertEqual(T.from_colors(colors).accent, T.ensure_contrast(0x7E9CD8, 0x1F1F28, 3.0))
         self.assertNotEqual(T.from_colors(colors).accent, 0x00FF00)
 
+    def test_plain_border_mode_keeps_theme_accent_from_bell_border(self):
+        bg, fg = 0x0D1116, 0xDCE0E5
+        colors = {"background": bg, "foreground": fg, "active_border_color": T.blend(fg, bg, 0.28),
+                  "bell_border_color": 0x4C9DF3, "color10": 0x56D364}
+        p = T.from_colors(colors)
+        self.assertEqual(p.accent, 0x4C9DF3)
+        self.assertEqual(p.waiting, 0x4C9DF3)
+        self.assertEqual(p.ok, 0x56D364)
+
     def test_accent_env_override(self):
         os.environ["KITTYMUX_ACCENT"] = "#89b4fa"
         try:

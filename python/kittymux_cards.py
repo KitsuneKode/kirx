@@ -583,7 +583,7 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
 
     if wrapped:
         fields += [0] * (40 - len(fields)) + [segments, strip, packing.end]
-        for index, color in enumerate((pal.accent, pal.success, pal.alert, pal.muted), 82):
+        for index, color in enumerate((pal.accent, pal.ok, pal.alert, pal.muted), 82):
             cr.set_source_rgb(*rgb(color)[:3])
             pixel(index)
     else:

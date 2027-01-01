@@ -66,14 +66,6 @@ map ctrl+alt+grave_accent       goto_tab -1
 map ctrl+shift+comma     move_tab_backward
 # ctrl+shift+period — move this tab later
 map ctrl+shift+period    move_tab_forward
-# ctrl+alt+shift+left — move this tab earlier
-map ctrl+alt+shift+left  move_tab_backward
-# ctrl+alt+shift+right — move this tab later
-map ctrl+alt+shift+right move_tab_forward
-# ctrl+alt+shift+up — move this tab up
-map ctrl+alt+shift+up    move_tab_backward
-# ctrl+alt+shift+down — move this tab down
-map ctrl+alt+shift+down  move_tab_forward
 
 # ============================================
 # PANES — vim-style nav, detach, zoom
@@ -278,9 +270,6 @@ map alt+shift+equal       layout_action equalize
 # ctrl+shift+space — sessions: open, start or switch
 map ctrl+shift+space     launch --type=overlay --title kittymux-sessionizer @KITTYMUX_HOME@/bin/mux-sessionizer
 map --when-focus-on title:kittymux-sessionizer ctrl+shift+space close_window
-# ctrl+alt+shift+n — sessions
-map ctrl+alt+shift+n     launch --type=overlay --title kittymux-sessionizer @KITTYMUX_HOME@/bin/mux-sessionizer
-map --when-focus-on title:kittymux-sessionizer ctrl+alt+shift+n close_window
 # ctrl+alt+shift+m — move this tab to another window
 map ctrl+alt+shift+m     launch --type=overlay --title kittymux-movetab @KITTYMUX_HOME@/bin/mux-movetab.sh
 map --when-focus-on title:kittymux-movetab ctrl+alt+shift+m close_window
@@ -293,9 +282,9 @@ map ctrl+alt+shift+a     launch --type=background @KITTYMUX_HOME@/bin/mux-cycle.
 map ctrl+alt+comma       launch --type=background @KITTYMUX_HOME@/bin/mux-cycle.sh prev
 # ctrl+alt+period — next session
 map ctrl+alt+period      launch --type=background @KITTYMUX_HOME@/bin/mux-cycle.sh next
-# ctrl+alt+shift+p — open a project
-map ctrl+alt+shift+p     launch --type=overlay --title kittymux-projects @KITTYMUX_HOME@/bin/mux-projects.sh
-map --when-focus-on title:kittymux-projects ctrl+alt+shift+p close_window
+# ctrl+alt+shift+p — open Projects
+map ctrl+alt+shift+p kitten @KITTYMUX_HOME@/python/modal-kit.py projects
+map --when-focus-on 'cmdline:palette-kit.py and var:kittymux_modal_kind=projects' ctrl+alt+shift+p close_window
 
 # ctrl+alt+shift+h / k / v / z / f / x are NOT ours: if your own kitty config maps them (quick config edits for Hyprland, kitty, nvim and zsh; a font toggle;
 # a screenshot) they keep working exactly as you wrote them. kitty reads this file AFTER yours and the last definition wins, so mapping one of them here would
@@ -307,7 +296,5 @@ map --when-focus-on title:kittymux-projects ctrl+alt+shift+p close_window
 # ============================================
 # ctrl+shift+alt+r — reload the kitty config
 map ctrl+shift+alt+r     combine : load_config_file : launch --type=background notify-send -i kitty -t 2000 "Kitty" "Config reloaded"
-# ctrl+alt+shift+w — close tab, keep Rex work running
-map ctrl+alt+shift+w     kitten @KITTYMUX_HOME@/python/close-kit.py tab ctrl+alt+shift+w
 # shift+enter — new line in an agent or shell prompt
 map shift+enter          send_text normal,application \x1b[13;2u

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pane jumping with REAL key events: ctrl+alt+shift+N focuses pane N of the tab, and N is the digit that
+# Pane jumping with REAL key events: ctrl+alt+N focuses pane N of the tab, and N is the digit that
 # ctrl+alt+e draws on that pane (tmux's display-panes). Needs Xvfb, xdotool, kitty; else SKIP.
 set -u
 HOME_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

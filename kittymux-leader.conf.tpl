@@ -69,8 +69,8 @@ map --mode leader shift+x kitten @KITTYMUX_HOME@/python/close-kit.py tab @KITTYM
 
 # Kitty Home — sessions
 map --mode leader s launch --type=overlay @KITTYMUX_HOME@/bin/mux-sessionizer
-# project picker
-map --mode leader shift+p launch --type=overlay @KITTYMUX_HOME@/bin/mux-projects.sh
+# open Projects
+map --mode leader shift+p kitten @KITTYMUX_HOME@/python/modal-kit.py projects
 
 # activity: every agent, what needs you first
 map --mode leader a kitten @KITTYMUX_HOME@/python/modal-kit.py activity

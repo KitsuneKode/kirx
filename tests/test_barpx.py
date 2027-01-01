@@ -274,7 +274,7 @@ class RailTest(unittest.TestCase):
             x0, y0, x1, y1 = self.box(out, 1)
             dots = [px[y][x][:3] for y in range(y0 - 4, y0 + 10) for x in range(x1 - 10, x1 + 6)]
             self.assertIn(px[y0 + 10][x0 - 3][:3], dots)
-            tone = {"waiting": pal().waiting, "done": pal().success, "error": pal().alert, "working": pal().muted}[state]
+            tone = {"waiting": pal().waiting, "done": pal().ok, "error": pal().alert, "working": pal().muted}[state]
             t = ((tone >> 16) & 255, (tone >> 8) & 255, tone & 255)
             near = [p for p in dots if sum(abs(a - b) for a, b in zip(p, t)) < 40]
             self.assertTrue(near, state)
