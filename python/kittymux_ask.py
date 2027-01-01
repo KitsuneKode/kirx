@@ -81,34 +81,63 @@ def program(cmd, user_vars=None) -> str:
     return clean(name)[:40] or "a program"
 
 
+def _names(names) -> str:
+    """"nvim", "nvim and vite", "nvim, vite and 2 more"."""
+    seen = list(dict.fromkeys(names))[:NAMED]
+    more = len(names) - len(seen)
+    return ", ".join(seen) + (f" and {more} more" if more else "") if len(seen) < 2 or more else " and ".join(seen)
+
+
+def after(panes) -> list[str]:
+    """What becomes of the panes, a line for each answer. `panes`: one (program, kind) per pane, as `words` takes them."""
+    lost, resume = ([name for name, kind in panes if kind == k] for k in ("run", "resume"))
+    keeps = sum(kind in ("rex", "kept") for _name, kind in panes)
+    alone = len(lost) + len(resume) == 1
+    out = []
+    if lost:
+        out.append("It will be lost." if alone else "They will be lost." if not resume else f"{_names(lost)} will be lost.")
+    if resume:
+        out.append("Its conversation can be resumed." if alone else "Their conversations can be resumed." if not lost else f"{_names(resume)} can be resumed.")
+    if keeps:
+        out.append("The rest keeps running." if out else "It keeps running." if len(panes) == 1 else "Everything keeps running.")
+    return out
+
+
 def words(panes, noun: str = "tab", tabs: int = 1) -> tuple[str, str]:
-    """(title, line). `panes`: one (program, kind) per pane, the active one first; kind is "run", "prompt" (only its shell is open),
-    "shell" (a shell that cannot say whether it is at its prompt) or "rex" (a view: the program lives on the Rex server)."""
+    """(title, lines). `panes`: one (program, kind) per pane, the active one first; kind is "run", "resume" (an agent whose conversation is
+    saved), "prompt" (only its shell is open), "shell" (a shell that cannot say whether it is at its prompt), "rex" (a view: the program
+    lives on a Rex server) or "kept" (it lives in Rex here, and this close leaves it running)."""
     panes = list(panes)
-    stops = [name for name, kind in panes if kind == "run"]
-    rex = [name for name, kind in panes if kind == "rex"]
+    stops = [name for name, kind in panes if kind in ("run", "resume")]
     title = f"Close {panes[0][0]}?" if len(panes) == 1 else f"Close this {noun}?"
     if noun == "kitty":
         title = "Quit kitty?"
+    lines = after(panes)
     if stops:
-        seen = list(dict.fromkeys(stops))[:NAMED]
-        more = len(stops) - len(seen)
-        named = ", ".join(seen) + (f" and {more} more" if more else "") if len(seen) < 2 or more else " and ".join(seen)
-        line = f"{named} {'is' if len(stops) == 1 else 'are'} still running" + (f" in {tabs} tabs." if tabs > 1 else ".")
-        if rex:
-            line += " Rex keeps the rest."
-    elif rex:
-        line = "It keeps running in Rex." if len(panes) == 1 else "Everything keeps running in Rex."
-    elif len(panes) == 1:
-        line = "Nothing else is running."
-    else:
-        line = f"{len(panes)} panes, nothing running."
-    return title, line
+        lines.insert(0, f"{_names(stops)} {'is' if len(stops) == 1 else 'are'} still running" + (f" in {tabs} tabs." if tabs > 1 else "."))
+    return title, "\n".join(lines) or ("Nothing else is running." if len(panes) == 1 else f"{len(panes)} panes, nothing running.")
 
 
-def describe(windows, active=None) -> list:
-    """`words`' input from kitty's windows. Overlays stand for the pane under them."""
+def resumable(window) -> bool:
+    """Can the conversation of the agent in this pane be opened again? By its own session id, or as the agent's latest one. Claude Code
+    registers each conversation: without that, there is none yet."""
+    try:
+        import kittymux_scan
+        _journal, R = kittymux_scan._journal_mod()
+        fg = [{"pid": p.get("pid"), "cmdline": p.get("cmdline") or []} for p in window.child.foreground_processes]
+        home = os.environ.get("KITTYMUX_CLAUDE_HOME") or os.path.expanduser("~/.claude")
+        known = kittymux_scan._journal_agents(R)
+        agent = R.identify(known, fg, home)
+        return agent is not None and bool(agent["sid"] or known[agent["agent"]].get("latest") and known[agent["agent"]].get("locator") != "claude-registry")
+    except Exception:
+        return False
+
+
+def describe(windows, active=None, whole: bool = False) -> list:
+    """`words`' input from kitty's windows. Overlays stand for the pane under them. `whole`: kitty or its window goes, not the panes
+    themselves, so what is kept in Rex goes on."""
     import kittymux_agents
+    import kittymux_kept
     from kittymux_cards import foreground
     out = []
     for w in sorted((w for w in windows if getattr(w, "overlay_parent", None) is None), key=lambda w: w is not active):
@@ -117,8 +146,14 @@ def describe(windows, active=None) -> list:
             agent = str(uv.get("kittymux_rex_agent") or "")
             out.append((kittymux_agents.product_label(agent) if agent in kittymux_agents.AGENTS else "this pane", "rex"))
             continue
-        name = program(foreground(w.child)[0], uv)
+        command = foreground(w.child)[0]
+        name = program(command, uv)
+        if whole and kittymux_kept.of(w) is not None:
+            out.append((name, "kept"))
+            continue
         kind = "prompt" if w.at_prompt else "shell" if name in SHELLS or name == "shell" else "run"
+        if kind == "run" and kittymux_agents.agent_in(command, uv) and resumable(w):
+            kind = "resume"
         out.append((name, kind))
     return out
 
@@ -137,8 +172,27 @@ def about(boss, callback, args):
     if what in WHOLE:
         managers = list(boss.os_window_map.values()) if what == "handle_quit_confirmation" else [boss.os_window_map[args[0]]]
         tabs = [t for tm in managers for t in tm]
-        return words(describe((w for t in tabs for w in t), _pane(boss.active_window)), "kitty" if what == "handle_quit_confirmation" else "window", len(tabs))
+        return words(describe((w for t in tabs for w in t), _pane(boss.active_window), whole=True), "kitty" if what == "handle_quit_confirmation" else "window", len(tabs))
     return None
+
+
+def _nothing_lost(boss, callback, args) -> bool:
+    """kitty asks because programs run, and every one of them lives in Rex. Somebody who set a number of panes is asked all the same."""
+    try:
+        from kitty.fast_data_types import get_options
+    except ImportError:
+        return False
+    limit = get_options().confirm_os_window_close
+    if (limit[0] if isinstance(limit, tuple) else limit) >= 0 or getattr(callback, "__self__", None) is not boss:
+        return False
+    managers = list(boss.os_window_map.values()) if not args else [boss.os_window_map[args[0]]]
+    return not any(kind in ("run", "resume", "shell") for _name, kind in describe((w for tm in managers for t in tm for w in t), whole=True))
+
+
+def _go_on(_timer=None) -> None:
+    then, _RT.then = getattr(_RT, "then", None), None
+    if then:
+        then[0](True, *then[1])
 
 
 def _pane(window):
@@ -147,23 +201,27 @@ def _pane(window):
     return window
 
 
-def reason(states: dict, ids) -> str:
-    """Why it asks about the windows `ids` (kittymux_closerule.check, the most urgent first): "Claude Code is working, and 2 more.",
-    "nvim and ssh are still running."."""
+def reason(states: dict, ids, windows=()) -> str:
+    """Why it asks about the windows `ids` (kittymux_closerule.check, the most urgent first), and what becomes of them: "Claude Code is
+    working, and 2 more.", "nvim and ssh are still running."."""
     found = [states[str(i)] for i in ids]
+    here = {w.id: w for w in windows}
+    fate = [(who or "the agent", "resume" if state != "running" and i in here and resumable(here[i]) else "run")
+            for i, (state, who) in zip(ids, found) if state not in ("nothing", "ended")]
+    said = after(fate)
     if all(state == "running" for state, _who in found):
-        return words([(who, "run") for _state, who in found])[1]
+        return "\n".join([words(fate)[1].split("\n")[0], *said])
     state, who = found[0]
     if state == "nothing":
         return f"{len(ids)} panes, nothing running." if len(ids) > 1 else "Nothing is running."
-    return f"{who or 'An agent'} {DOING.get(state, 'is busy')}" + (f", and {len(ids) - 1} more." if len(ids) > 1 else ".")
+    return "\n".join([f"{who or 'An agent'} {DOING.get(state, 'is busy')}" + (f", and {len(ids) - 1} more." if len(ids) > 1 else "."), *said])
 
 
 def busy(boss, windows, active, tab: int, states: dict, ids, again: str, then) -> bool:
     """Ask before these panes close (kittymux_closerule decided that), with the reason. `tab`: the id of the tab it would close, 0
     for a pane. `then()` runs on a yes; `again` is the close key, and pressing it once more is one. False when the card cannot show."""
     title = words(describe(windows, active), "tab" if tab else "pane")[0]
-    return question(boss, boss.active_window, title, reason(states, ids), "Close", lambda ok: then() if ok else None, "yes", again, tab) is not None
+    return question(boss, boss.active_window, title, reason(states, ids, windows), "Close", lambda ok: then() if ok else None, "yes", again, tab) is not None
 
 
 def ask_close(boss, tab_ids, anchor_rect=None, again: str = "click ×", always: bool = False) -> None:
@@ -224,7 +282,7 @@ def _many(boss, tabs, always: bool) -> None:
         close()
         return
     title = f"Close {len(tabs)} tabs?"
-    line = reason(states, ids) if ids else words(describe(wins), "window", len(tabs))[1]
+    line = reason(states, ids, wins) if ids else words(describe(wins), "window", len(tabs))[1]
     boss.confirm(Ask(f"{title} {line}", title, line), close, window=boss.active_window, title=title)
 
 
@@ -289,6 +347,11 @@ def wrap_confirm(original):
     def confirm(boss, msg, callback, *args, window=None, confirm_on_cancel=False, confirm_on_accept=True, title=""):
         try:
             what = getattr(callback, "__name__", "")
+            if what in WHOLE and _nothing_lost(boss, callback, args):
+                import kittymux_timers
+                _RT.then = (callback, args)
+                kittymux_timers.add("kittymux_ask", "_go_on", 0, False)      # not now: kitty writes down after this that it is asking
+                return types.SimpleNamespace(id=0)
             said = (msg.title, msg.line) if isinstance(msg, Ask) else about(boss, callback, args)
             if said:
                 def answer(ok):
@@ -300,7 +363,7 @@ def wrap_confirm(original):
                     return overlay
         except Exception:
             _log()
-        return original(boss, str(msg), callback, *args, window=window, confirm_on_cancel=confirm_on_cancel, confirm_on_accept=confirm_on_accept, title=title)
+        return original(boss, str(msg).replace("\n", " "), callback, *args, window=window, confirm_on_cancel=confirm_on_cancel, confirm_on_accept=confirm_on_accept, title=title)
     return confirm
 
 
@@ -309,7 +372,7 @@ def install() -> None:
         from kitty.boss import Boss
     except ImportError:
         return                                  # no kitty around this process: nothing asks
-    for name in ("kittymux_held", "kittymux_ending"):
+    for name in ("kittymux_held", "kittymux_ending", "kittymux_kept"):
         try:
             __import__(name).install()
         except Exception:
