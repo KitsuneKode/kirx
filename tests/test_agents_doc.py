@@ -73,8 +73,8 @@ class CiRuns(unittest.TestCase):
         # doctor warns "newer than the tested 0.<minor>.x": the number must be the newest kitty the smoke job really builds
         matrix = re.search(r"kitty:\s*\[([^\]]*)\]", read(".github", "workflows", "ci.yml")).group(1)
         newest = max(int(v.split(".")[1]) for v in re.findall(r"0\.\d+\.\d+", matrix))
-        tested = int(re.search(r"^TESTED_KITTY_MINOR\s*=\s*(\d+)", read("bin", "kittymux"), re.M).group(1))
-        self.assertEqual(tested, newest, "bin/kittymux TESTED_KITTY_MINOR must match the newest kitty in the CI matrix")
+        tested = int(re.search(r"^TESTED_KITTY_MINOR\s*=\s*(\d+)", read("python", "kirx_cli", "doctor.py"), re.M).group(1))
+        self.assertEqual(tested, newest, "kirx_cli/doctor.py TESTED_KITTY_MINOR must match the newest kitty in the CI matrix")
 
 
 if __name__ == "__main__":

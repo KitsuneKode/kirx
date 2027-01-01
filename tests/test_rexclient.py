@@ -330,9 +330,8 @@ class LoopbackRexControlTests(unittest.TestCase):
 
 class PowerUxTests(unittest.TestCase):
     def test_partial_and_total_launch_failures_reach_workspace_restore_and_cli(self):
-        from test_kittymux_cli import load
+        from kirx_cli import rex, rex_workspace
         import io
-        cli = load()
         view = json.loads((Path(__file__).parent / "fixtures/rex-session-view.json").read_text())
         blocks = view["windows"][0]["layers"][0]["blocks"]
         for first in (None, 42):
@@ -346,14 +345,15 @@ class PowerUxTests(unittest.TestCase):
             self.assertEqual(result["restored"][0]["failed"], failed)
             self.assertEqual(result["failed"], len(failed))
             self.assertEqual(result["opened"], int(bool(first)))
-            with mock.patch.object(cli, "_own_kitty_socket", return_value="fake"), \
+            with mock.patch.object(rex_workspace, "_own_kitty_socket", return_value="fake"), \
+                 mock.patch.object(rex, "_own_kitty_socket", return_value="fake"), \
                  mock.patch.object(RC, "restore_workspaces", return_value=result), \
                  mock.patch.object(RC, "connect_client", return_value=(ctrl, "fake")), \
                  mock.patch.object(RC, "resolve_or_create_session", return_value=("s", view)), \
                  mock.patch.object(RC, "open_workspace_in_kitty", return_value=result["restored"][0]), \
                  mock.patch("sys.stdout", new_callable=io.StringIO) as out:
                 for cmd in ("restore", "workspace"):
-                    self.assertEqual(cli.rex_cmd([cmd, "--json"]), 1)
+                    self.assertEqual(rex.rex_cmd([cmd, "--json"]), 1)
                     self.assertTrue(json.loads(out.getvalue())["failed"])
                     out.seek(0)
                     out.truncate()
@@ -635,20 +635,19 @@ if __name__ == "__main__":
 
 class EmptyWorkspaceTests(unittest.TestCase):
     def test_palette_opens_a_shell_only_if_the_session_is_still_empty(self):
-        from test_kittymux_cli import load
-        cli = load()
+        from kirx_cli import actions, rex_workspace
         view = json.loads((Path(__file__).parent / "fixtures/rex-session-view.json").read_text())
         sid = view["session_id"]
         for windows in (None, [], view["windows"]):
             ctrl = mock.Mock()
             ctrl.call.return_value = {"view": view}
-            with mock.patch.object(cli, "_own_kitty_socket", return_value="fake"), \
-                 mock.patch.object(cli, "_installed_agents", return_value=[]), \
+            with mock.patch.object(rex_workspace, "_own_kitty_socket", return_value="fake"), \
+                 mock.patch.object(actions, "_installed_agents", return_value=[]), \
                  mock.patch.object(RC, "connect_client", return_value=(ctrl, "fake")), \
                  mock.patch.object(RC, "resolve_or_create_session", return_value=(sid, dict(view, windows=windows) if windows is not None else {"session_id": sid, "revision": 0})), \
                  mock.patch.object(RC, "create_window") as create, \
                  mock.patch.object(RC, "open_workspace_in_kitty", return_value=dict(view, opened=[10], reused=[], failed=[])) as opened, \
                  mock.patch("builtins.print"):
-                self.assertEqual(cli.act_cmd([json.dumps({"op": "rex-workspace", "id": sid, "empty": True})]), 0)
+                self.assertEqual(actions.act_cmd([json.dumps({"op": "rex-workspace", "id": sid, "empty": True})]), 0)
             self.assertEqual(create.call_count, int(not windows))
             self.assertEqual(opened.call_args.args[-1], view)

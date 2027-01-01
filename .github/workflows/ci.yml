@@ -6,7 +6,7 @@ on:
   pull_request:
 
 # kittymux wraps a few kitty internals, so CI runs the real-kitty smoke tests against every kitty
-# release the project is tested with (TESTED_KITTY_MINOR in bin/kittymux) — add a version here when a
+# release the project is tested with (TESTED_KITTY_MINOR in python/kirx_cli/doctor.py) — add a version here when a
 # new release passes locally, drop the oldest when it stops being supported.
 
 jobs:

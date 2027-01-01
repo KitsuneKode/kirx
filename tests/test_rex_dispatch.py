@@ -31,3 +31,29 @@ class Dispatch(unittest.TestCase):
                 cmd = [link, "rex", "attach", "-S", "/test/lab", "--", "calm-otter"]
                 with self.subTest(mode=mode):
                     self.assertEqual(subprocess.check_output(cmd, env=env, text=True).strip(), " ".join(cmd[1:]))
+
+
+class PaneDispatch(unittest.TestCase):
+    def test_split_keeps_the_original_launcher_and_pane(self):
+        import sys
+        from unittest.mock import Mock, patch
+
+        root = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(root / "python"))
+        self.addCleanup(sys.path.remove, str(root / "python"))
+        from kirx_cli import dispatch, rex_panes
+
+        ctrl = Mock()
+        ctx = dict(session_id="session", window_id="window", block_id="block", server="local")
+        with patch.object(rex_panes, "_own_kitty_socket", return_value="private"), \
+             patch.object(rex_panes, "_rex_pane_ctx", return_value=ctx) as context, \
+             patch.object(rex_panes, "kittymux_rexclient") as client, patch("builtins.print"):
+            client.connect_client.return_value = ctrl, "local"
+            client.create_split.return_value = "new"
+            client.launch_attached_pane.return_value = 9
+            self.assertEqual(dispatch.main(["rex", "split", "--from-pane", "7", "--dir", "vertical"]), 0)
+            context.assert_called_once_with("private", "7")
+            client.launch_attached_pane.assert_called_once_with(
+                "private", str(root / "bin/kittymux"), "local", "session", "window", "new",
+                location="hsplit", pane_title="Rex", anchor_kitty_id=7)
+            ctrl.ws.close.assert_called_once_with(graceful=True)

@@ -39,16 +39,16 @@ reviews:
   path_instructions:
     - path: "python/**/*.py"
       instructions: |
-        This code runs inside kitty's embedded interpreter, on kitty's main thread, for as long as kitty runs (weeks). Check, in this order:
+        Except for the standalone kirx_cli package, this code runs inside kitty's embedded interpreter, on kitty's main thread, for as long as kitty runs (weeks). Check, in this order:
         - Anything on the main thread that can block (a subprocess without a timeout, a lock without a deadline, a file read of unbounded size) is a bug. Timers go through `kittymux_timers.add`, never straight to `add_timer`.
         - Anything keyed by something that keeps arriving (a window id, an error text, a path) must be bounded (`kittymux_bounded`) or pruned where windows close. `tests/test_bounded_state.py` lists every module-level container.
         - Long-lived state lives in `sys.modules["_kittymux_scan_rt"]` (or the barsize equivalent), never in plain module globals: a config reload re-executes the module.
         - No credential or screen text may be logged, stored or shown, with two bounded exceptions: the inbox event body (bounded, empty in private mode) and a verdict's one-line `reason` (≤ 100 characters) and `activity` (≤ 48 cells, credential-filtered, never read in private mode), which live in `scan-<pid>.json` (0600) so the bar can draw them (docs/agents/status-contract.md). Nothing else from a screen is kept, and nothing from one is ever logged. Text from a program or a directory name is `clean`ed before it is drawn.
         - A state needs positive evidence; silence is never "waiting". A new state or suppression rule must set a static `why` / outcome.
         - Pure modules (`kittymux_*` without kitty imports) must stay importable under system python.
-    - path: "bin/kittymux"
+    - path: "{bin/kittymux,python/kirx_cli/*.py}"
       instructions: |
-        One file, loaded by the tests with SourceFileLoader. A command started inside a kitty acts on THAT kitty (`_own_kitty_socket`), never on "the focused one"; focus-guessing is only for commands started from outside every kitty (`_focused_socket`).
+        Keep bin/kittymux a small launcher. Load command modules on demand in kirx_cli.dispatch. A command started inside a kitty acts on THAT kitty (`_own_kitty_socket`), never on "the focused one"; focus-guessing is only for commands started from outside every kitty (`_focused_socket`).
         Exit 2 is "used wrongly", 1 is "could not do it". Option values come through `kittymux_cliargs.take`. "No kitty" is `_no_socket(cmd)`, one wording. A new command updates the CLI reference page and the usage text in the same change.
     - path: "{bin/mux-*,lib/*.sh,install.sh}"
       instructions: |

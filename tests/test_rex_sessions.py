@@ -240,11 +240,10 @@ class RestoreTests(unittest.TestCase):
 
 class RunningTests(unittest.TestCase):
     def test_invalid_server_rejected_before_socket_lookup(self):
-        from test_kittymux_cli import load
-        cli = load()
-        with patch.object(cli, "_own_kitty_socket", return_value=None) as lookup:
+        from kirx_cli import dispatch, rex
+        with patch.object(rex, "_own_kitty_socket", return_value=None) as lookup:
             for args in (["-S", "--unknown", "--json"], ["-S", "--json", "server"]):
-                self.assertEqual(cli.main(["rex", "running", *args]), 2)
+                self.assertEqual(dispatch.main(["rex", "running", *args]), 2)
             lookup.assert_not_called()
 
     def test_hidden_only_on_this_server_waiting_first_no_arguments(self):

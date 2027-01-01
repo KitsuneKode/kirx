@@ -59,7 +59,7 @@ class UndefinedNamesTests(unittest.TestCase):
         self.assertEqual(undefined("def a():\n    global c\n    c = 1\ndef d():\n    return c\n"), set())
 
     def files(self):
-        return sorted([*(ROOT / "python").glob("*.py"), ROOT / "bin" / "kittymux", ROOT / "bin" / "kirx-mcp"])
+        return sorted([*(ROOT / "python").glob("*.py"), *(ROOT / "python/kirx_cli").glob("*.py"), ROOT / "bin" / "kittymux", ROOT / "bin" / "kirx-mcp"])
 
     def test_no_module_calls_what_its_neighbour_does_not_have(self):
         names = {p.stem: owned(p.read_text()) for p in (ROOT / "python").glob("kittymux_*.py")}
