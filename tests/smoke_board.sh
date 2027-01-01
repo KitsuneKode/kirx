@@ -20,36 +20,13 @@ export HOME=$T/home XDG_RUNTIME_DIR=$T/run KITTYMUX_SOCKET_DIRS=$T/run KITTYMUX_
 export XDG_STATE_HOME=$T/state XDG_CONFIG_HOME=$T/config KITTY_CONFIG_DIRECTORY=$T/config KITTY_CACHE_DIRECTORY=$T/cache
 export REX_AUTOSTART=0 KITTYMUX_NO_PIXELS=0 LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa
 touch "$KITTYMUX_STATE/pxbar-off"
-Xvfb -displayfd 1 -screen 0 1350x840x24 >"$T/display" 2>"$T/xlog" & XPID=$!
+"$ROOT/tests/xvfb.sh" -screen 0 1350x840x24 3>"$T/display" 2>"$T/xlog" & XPID=$!
 for _ in {1..100}; do [ ! -s "$T/display" ] || break; sleep .05; done
 [ -s "$T/display" ] || { echo "FAIL: Xvfb did not start"; exit 1; }
 DISPLAY=:$(cat "$T/display")
 export DISPLAY
 cd "$T/project"
-cat > "$T/claude" <<'PY'
-#!/usr/bin/python3
-import os, select, sys, tty
-from pathlib import Path
-tty.setraw(0)
-agent = Path(sys.argv[0]).name
-mode = Path(sys.argv[1])
-previous = ""
-while True:
-    state = mode.read_text().strip()
-    if state != previous:
-        previous = state
-        text = "esc to interrupt\r\n" if state == "busy" else ""
-        if agent == "claude":
-            text += "❯\u00a0\r\n────────────\r\n  ⏵⏵ auto mode on (shift+tab to cycle)"
-            text += "\033[2;3H" if state == "busy" else "\033[1;3H"
-        else:
-            style = "\033[2m" if state == "idle" else ""
-            text += "› " + style + "Ask Codex to do anything\033[0m\r\n\r\n  offline default · /work\033[1;3H"
-        os.write(1, ("\033[?2004h\033[2J\033[H" + text).encode())
-    if select.select([0], [], [], .03)[0]:
-        with mode.with_suffix(".received").open("ab") as f:
-            f.write(os.read(0, 65536))
-PY
+cp "$ROOT/tests/board_agent.py" "$T/claude"
 chmod +x "$T/claude"
 ln -s "$T/claude" "$T/codex"
 printf 'busy' > "$T/first"
@@ -59,6 +36,7 @@ cat > "$T/config/kitty.conf" <<'CONF'
 allow_remote_control socket-only
 listen_on unix:${XDG_RUNTIME_DIR}/mykitty
 enabled_layouts splits,stack
+font_family Fira Code
 initial_window_width 1200
 initial_window_height 720
 CONF
@@ -86,7 +64,7 @@ pane() { rc get-text --match title:^Ideas$ --extent screen; }
 key() { rc send-key --match title:^Ideas$ "$1"; }
 expect() {
     for _ in {1..50}; do
-        if grep -Fq "$1" < <(pane 2>/dev/null); then return; fi
+        if grep -Fq "$1" < <(pane 2>/dev/null | tr "\n" " "); then return; fi
         sleep .08
     done
     echo "FAIL: expected $1"; pane || true; rc get-text --match id:2 || true; tail -12 "$T/log"; exit 1
@@ -122,59 +100,201 @@ key z
 key enter
 expect '[ ] z'
 key d
+expect 'Deleted. u to undo'
+key up
+key u
+expect '[ ] z'
+key d
 expect '2 selected'
 if grep -Fq '2/2' < <(pane); then exit 1; fi
 
+sleep 2.1
 key c
 expect 'busy'
 key x
 expect 'empty'
 grep -Fq 'Ask Codex to do anything' < <(rc get-text --match id:4)
 [ ! -e "$T/first.received" ] && [ ! -e "$T/second.received" ] || exit 1
-printf 'idle' > "$T/first"
-sleep .2
+set_mode() {
+    printf '%s' "$2" > "$T/$1"
+    for _ in {1..100}; do
+        if grep -Fxq "$2" "$T/$1.ready" 2>/dev/null; then sleep .08; return; fi
+        sleep .03
+    done
+    echo "FAIL: composer $1 did not draw $2"; exit 1
+}
+set_mode first multiline
+key r
+expect "Space Tick"
 key c
-expect 'Sent to Claude'
-sleep .15
-printf '\033[200~- One\n- Two\033[201~\r' > "$T/expected"
-if [ "${BOARD_CONTROL:-0}" = 1 ]; then printf 'extra' >> "$T/expected"; fi
-cmp "$T/expected" "$T/first.received" || { echo "FAIL: paste bytes"; exit 1; }
+expect 'empty'
+[ ! -e "$T/first.received" ]
+set_mode first slow:0.5
+rc send-text --match id:3 'half typed'
+key c
+expect 'recent input'
+sleep .65
+[ "$(cat "$T/first.received")" = 'half typed' ]
+: > "$T/first.received"
+sleep 1.45
+for delay in 0.05 0.5 1; do
+    set_mode first "slow:$delay"
+    rc send-key --match title:^Ideas$ c c
+    expect 'Sent to Claude'
+    key c
+    sleep .18
+    printf '\033[200~1) One 2) Two\033[201~\r' >> "$T/expected"
+    if [ "${BOARD_CONTROL:-0}" = 1 ]; then printf 'extra' >> "$T/expected"; fi
+    cmp "$T/expected" "$T/first.received" || { echo "FAIL: paste bytes"; exit 1; }
+    sleep "$delay"
+done
 [ ! -e "$T/foreign.received" ] && [ ! -e "$T/second.received" ] || exit 1
-printf 'idle' > "$T/second"
-sleep .2
+set_mode second idle
 key x
 expect 'Sent to Codex'
 sleep .15
-cmp "$T/expected" "$T/second.received"
+printf '\033[200~1) One 2) Two\033[201~\r' > "$T/codex.expected"
+cmp "$T/codex.expected" "$T/second.received"
 board tick 1 >/dev/null
 board tick 2 >/dev/null
 expect 'Send this idea to'
+set_mode first idle
 key tab
 expect 'Enter Send'
 key enter
 expect 'Sent to Claude'
 sleep .15
-printf '\033[200~- Two\033[201~\r' >> "$T/expected"
+printf '\033[200~Two\033[201~\r' >> "$T/expected"
 cmp "$T/expected" "$T/first.received"
+set_mode first ask
+key r
+expect "Space Tick"
+key c
+expect "Press Enter there to send."
+printf '\033[200~Two\033[201~' >> "$T/expected"
+cmp "$T/expected" "$T/first.received"
+set_mode first slow:1
+key c
+expect 'Checking'
+rc send-text --match id:3 z
+expect "Press Enter there to send."
+sleep 2.2
+printf '\033[200~Two\033[201~z' >> "$T/expected"
+cmp "$T/expected" "$T/first.received"
+set_mode first silent
+key r
+expect "Space Tick"
+key c
+expect "Press Enter there to send."
+key c
+expect 'Waiting for Claude'
+printf '\033[200~Two\033[201~' >> "$T/expected"
+cmp "$T/expected" "$T/first.received"
+rc send-text --match id:3 z
+sleep 2.1
+printf z >> "$T/expected"
+set_mode first fold
+key r
+expect "Space Tick"
+key c
+expect "Added to Claude's prompt. Press Enter there to send."
+printf '\033[200~Two\033[201~' >> "$T/expected"
+cmp "$T/expected" "$T/first.received"
+if [ -n "${BOARD_OUT:-}" ]; then
+    mkdir -p "$BOARD_OUT"
+    window=$(xdotool search --pid "$KPID" | head -1)
+    cols() {
+        rc ls | python3 -c 'import json,sys; print(next(w["columns"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if w["id"]==2))'
+    }
+    shoot() {
+        local name=$1
+        for size in 1240 700 text; do
+            if [ "$size" = text ]; then
+                touch "$KITTYMUX_STATE/pxbar-off"
+                width=650
+                for _ in {1..5}; do
+                    xdotool windowsize "$window" "$width" 500
+                    sleep .35
+                    n=$(cols)
+                    [ "$n" != 36 ] || break
+                    width=$((width + (36-n)*width/n))
+                done
+                [ "$(cols)" = 36 ]
+            else
+                xdotool windowsize "$window" "$size" 500
+                sleep .35
+            fi
+            for theme in dark light; do
+                if [ "$theme" = dark ]; then
+                    rc set-colors -a background='#191b20' foreground='#eeeeee'
+                else
+                    rc set-colors -a background='#fafafa' foreground='#242424'
+                fi
+                sleep .5
+                import -window "$window" "$BOARD_OUT/$name-$size-$theme.png"
+            done
+        done
+    }
+    board add 'プランごとの年間割引をわかりやすく表示して確認する' >/dev/null
+    board add 'https://example.org/checklist/spacing-and-contrast' >/dev/null
+    mv "$KITTYMUX_STATE/pxbar-off" "$T/off"
+    shoot prompt
+    key d
+    expect 'Deleted. u to undo'
+    mv "$KITTYMUX_STATE/pxbar-off" "$T/off"
+    shoot undo
+    key u
+    expect Restored
+fi
 rc ls | python3 -c 'import json,sys
 tabs=json.load(sys.stdin)[0]["tabs"]
 assert len(tabs[0]["windows"])==2
 assert next(w["id"] for t in tabs for w in t["windows"] if w["is_active"] and t["is_active"])==1'
-if [ -n "${BOARD_SHOT:-}" ]; then
-    mv "$KITTYMUX_STATE/pxbar-off" "$T/off"
-    key r
-    sleep 1
-    import -window root "$BOARD_SHOT"
-    pid=$(rc ls | python3 -c 'import sys,json
-print(next(w["pid"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if w["title"]=="Ideas"))')
-    read_ticks() { awk '{print $14+$15}' "/proc/$pid/stat"; }
-    first=$(read_ticks)
-    sleep 2
-    echo "Board CPU ticks in two idle seconds: $(( $(read_ticks) - first ))"
-    xdotool mousemove 900 72 click 1
-    sleep .25
-    board list --json | python3 -c 'import json,sys
-print("Ticked after pixel click:", sum(row["ticked"] for row in json.load(sys.stdin)["ideas"]))'
-fi
+board
+rc ls | python3 -c 'import json,sys
+tabs=json.load(sys.stdin)[0]["tabs"]
+assert len(tabs[0]["windows"])==2
+assert next(w["id"] for t in tabs for w in t["windows"] if w["is_active"] and t["is_active"])==2'
+rc close-window --match id:3
+number=$(board add 'check; touch unexpected; echo' --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["ideas"][-1]["number"])')
+board tick "$number" >/dev/null
+expect '1 selected'
+# Keep an interactive plain shell behind each fake. The unread case would
+# execute the marker with the old combined paste and Enter.
+for shell in /bin/sh /bin/dash; do
+    [ -x "$shell" ] || continue
+    for step in unread read echo submitted; do
+        wid=$(rc launch --keep-focus --type=tab --cwd "$T/project" "$shell" -i)
+        rm -f "$T/$step.ready" "$T/$step.exit" "$T/$step.received"
+        printf '%s' "$step" > "$T/$step"
+        sleep .25
+        rc send-text --match "id:$wid" "$T/claude $T/$step\\r"
+        set_mode "$step" "$step"
+        key r
+        expect 'Claude'
+        sleep 2.1
+        key c
+        if [ "$step" = unread ]; then
+            expect 'Checking'
+            touch "$T/$step.exit"
+        fi
+        if [ "$step" = submitted ]; then
+            expect 'Sent to Claude'
+        else
+            expect 'Press Enter there to send.'
+        fi
+        sleep .3
+        rc ls | python3 -c 'import json, sys
+w = next(w for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if w["id"] == int(sys.argv[1]))
+assert all(p["pid"] == w["pid"] for p in w["foreground_processes"]), "fake still in foreground"' "$wid"
+        [ ! -e "$T/project/unexpected" ] || { echo "FAIL: shell executed idea"; exit 1; }
+        if [ "$step" != unread ]; then
+            printf '\033[200~check; touch unexpected; echo\033[201~' > "$T/exit.expected"
+            if [ "$step" = submitted ]; then printf '\r' >> "$T/exit.expected"; fi
+            cmp "$T/exit.expected" "$T/$step.received"
+        fi
+        rc close-window --match "id:$wid"
+    done
+done
 [ "$before" = "$(others)" ]
-echo 'PASS: project split, focus, busy, preserved draft, ticked and highlighted sends, late discovery, isolation'
+echo 'PASS: split reuse, focus, drafts, slow echo, double send, folded paste, shell exits and isolation'

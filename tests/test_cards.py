@@ -208,7 +208,7 @@ class Cards(unittest.TestCase):
 class Scene(unittest.TestCase):
     """When the cards may take over the layout, with kitty faked."""
 
-    def run_scene(self, bar, drawn, pane, times=1, change=None, zoomed=False, ideas_project=None):
+    def run_scene(self, bar, drawn, pane, times=1, change=None, zoomed=False, ideas_project=None, argv=("sh",)):
         from collections import namedtuple
         from types import SimpleNamespace as N
         from unittest import mock
@@ -246,7 +246,7 @@ class Scene(unittest.TestCase):
         )
         with mock.patch.dict(sys.modules, {"kitty": N(fast_data_types=fast), "kitty.fast_data_types": fast}), \
                 mock.patch.multiple(C, ready=lambda: True, available=lambda: True, install=lambda: True,
-                                    foreground=lambda child: (("sh",), "/")):
+                                    foreground=lambda child: (argv, "/")):
             out = []
             for i in range(times):
                 if change == i:
@@ -257,7 +257,10 @@ class Scene(unittest.TestCase):
         return out, tab
 
     def test_ideas_header_uses_project_and_list_mark_only_for_the_board(self):
-        out, _ = self.run_scene(240, 1, 700, ideas_project="web")
+        spoof, _ = self.run_scene(240, 1, 700, ideas_project="web")
+        self.assertEqual(spoof[0][2][0][3:], ("sh", "/", ""))
+        from kittymux_board import START
+        out, _ = self.run_scene(240, 1, 700, ideas_project="web", argv=("kitty", "+runpy", START, "/src", "ideas"))
         self.assertEqual(out[0][2][0][3:], ("Ideas", "web", "list"))
         plain, _ = self.run_scene(240, 1, 700)
         self.assertEqual(plain[0][2][0][3:], ("sh", "/", ""))

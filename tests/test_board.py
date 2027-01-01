@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 import kittymux_board as B
+import kittymux_board_send as S
 
 
 class IdeasTests(unittest.TestCase):
@@ -47,8 +48,8 @@ class IdeasTests(unittest.TestCase):
 
     def test_one_paste_and_no_control_sequences(self):
         self.path.write_text("- [x] One\n- [ ] Two\n- [x] Three\n")
-        self.assertEqual(B.paste(B.read(self.path)), b"\033[200~- One\n- Three\033[201~\r")
-        for text in ("quit\033[201~", "a\rb", "x\ny", "a\x9b", " ", "bad <!-- done -->"):
+        self.assertEqual(B.paste(B.read(self.path)), b"\033[200~1) One 2) Three\033[201~")
+        for text in ("quit\033[201~", "a\rb", "x\ny", "a\x9b", "a\u2028", " ", "bad <!-- done -->"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 B.change(self.path, "add", text=text)
 
@@ -132,26 +133,98 @@ class IdeasTests(unittest.TestCase):
         cursor = SimpleNamespace(x=2, y=0)
         screen = SimpleNamespace(lines=1, line=lambda n: "❯ ", cursor=cursor,
                                  in_bracketed_paste_mode=True, scrolled_by=0)
-        window = SimpleNamespace(id=1, screen=screen, is_focused=False, write_to_child=Mock())
-        with patch("kittymux_board.target", return_value=target) as find, \
+        write = Mock()
+        window = SimpleNamespace(id=1, screen=screen, is_focused=False, write_to_child=write, actions_on_focus_change=[])
+        boss = SimpleNamespace(window_id_map={1: window, 2: Mock()})
+        S.observe(window)
+        payload = B.paste(B.change(self.path, "add", text="test"), 0)
+        def send():
+            return S.deliver(window, "project", target, payload, boss, 2)
+        self.assertIn("recent input", send())
+        window._ideas_input -= 3
+        with patch("kittymux_board_send.target", return_value=target) as find, \
+                patch("kittymux_board_send.schedule", return_value=True), \
                 patch("kittymux_closeguard.window_states", return_value={}), \
                 patch("kittymux_scan._panes", return_value={}) as hooks, \
                 patch("kittymux_psp.read_window", return_value=None) as status:
             for attr in ("scrolled_by", "in_bracketed_paste_mode"):
                 with patch.object(screen, attr, not getattr(screen, attr)):
-                    B.deliver(window, "project", target, b"test")
+                    send()
             hooks.return_value = {"1": {"status": "working"}}
-            B.deliver(window, "project", target, b"test")
+            send()
             hooks.return_value = {}
             status.return_value = {"state": "blocked"}
-            B.deliver(window, "project", target, b"test")
+            send()
             status.return_value = None
             find.side_effect = [target, target._replace(start="2")]
-            B.deliver(window, "project", target, b"test")
-            window.write_to_child.assert_not_called()
+            send()
+            write.assert_not_called()
             find.side_effect = None
-            B.deliver(window, "project", target, b"test")
-            window.write_to_child.assert_called_once_with(b"test")
+            self.assertIn("Checking", send())
+            self.assertIn("Waiting", send())
+            pending = window._ideas_pending
+            S.check(boss, pending)
+            write.assert_called_once_with(payload)
+            screen.line = lambda n: "❯ test"
+            cursor.x = 6
+            S.check(boss, pending)
+            self.assertEqual([c.args[0] for c in write.call_args_list], [payload, b"\r"])
+            self.assertIn("Sent to Claude", str(boss.window_id_map[2].write_to_child.call_args))
+            send()
+            self.assertEqual(write.call_count, 2)
+
+    def test_no_enter_after_change_or_timeout(self):
+        from types import SimpleNamespace as N
+        from unittest.mock import Mock, patch
+        dest = B.Target(1, 11, "1", "claude")
+        for case in ("input", "focus", "exit", "approval", "fold", "expired", "suffix", "owner closed"):
+            with self.subTest(case=case), patch.object(S, "target", return_value=dest) as find, \
+                    patch("kittymux_closeguard.window_states", return_value={}), \
+                    patch("kittymux_scan._panes", return_value={}), \
+                    patch("kittymux_psp.read_window", return_value=None), patch.object(S, "schedule", return_value=True):
+                write = Mock()
+                lines = ["", "❯ "]
+                screen = N(lines=2, line=lines.__getitem__, cursor=N(x=2, y=1), in_bracketed_paste_mode=True, scrolled_by=0)
+                w = N(id=1, screen=screen, is_focused=False, write_to_child=write, actions_on_focus_change=[])
+                boss = N(window_id_map={1: w, 2: Mock()})
+                S.observe(w)
+                w._ideas_input -= 3
+                payload = B.paste(B.change(self.path, "add", text="test"), 0)
+                S.deliver(w, "project", dest, payload, boss, 2)
+                pending = w._ideas_pending
+                lines[1], screen.cursor.x = "❯ test", 6
+                if case == "input":
+                    w.write_to_child(b"z")
+                if case == "focus":
+                    w.is_focused = True
+                if case == "approval":
+                    lines[0] = "Do you want to proceed?"
+                if case == "exit":
+                    find.return_value = None
+                if case == "expired":
+                    pending.deadline = 0
+                if case == "fold":
+                    lines[1] = "❯ [Pasted text]"
+                if case == "suffix":
+                    lines[1] += "extra"
+                if case == "owner closed":
+                    del boss.window_id_map[2]
+                S.check(boss, pending)
+                self.assertEqual([c.args[0] for c in write.call_args_list], [payload] + ([b"z"] if case == "input" else []))
+
+    def test_colour_notifications_only_when_live_values_change(self):
+        from types import SimpleNamespace as N
+        from unittest.mock import Mock
+        board = N(current_colors={"background": 1}, refresh=Mock(), apply_options=Mock(), write_to_child=Mock())
+        S.follow_colors(board)
+        S.follow_colors(board)
+        board.refresh()
+        board.write_to_child.assert_not_called()
+        board.current_colors = {"background": 2}
+        board.refresh()
+        board.apply_options(True)
+        self.assertEqual(board.write_to_child.call_count, 1)
+
 
     def test_header_uses_real_room_and_omits_zero(self):
         model = B.Ideas(self.path, B.read(self.path))
@@ -224,7 +297,7 @@ class IdeasTests(unittest.TestCase):
         self.assertEqual(model.view().send_to, "Send this idea to")
         model.act("tab", send)
         model.act("enter", send)
-        self.assertEqual(sent, [b"\033[200~- Two\033[201~\r"])
+        self.assertEqual(sent, [b"\033[200~Two\033[201~"])
         model.act("up", send)
         model.act("down", send)
         model.act("c", send)
@@ -233,11 +306,11 @@ class IdeasTests(unittest.TestCase):
         model.snapshot = B.change(self.path, "tick", 0)
         self.assertEqual(model.view().send_to, "Send 1 idea to")
         model.act("c", send)
-        self.assertEqual(sent[-1], b"\033[200~- One\033[201~\r")
+        self.assertEqual(sent[-1], b"\033[200~One\033[201~")
         model.snapshot = B.change(self.path, "tick", 1)
         self.assertEqual(model.view().send_to, "Send 2 ideas to")
         model.act("c", send)
-        self.assertEqual(sent[-1], b"\033[200~- One\n- Two\033[201~\r")
+        self.assertEqual(sent[-1], b"\033[200~1) One 2) Two\033[201~")
 
     def test_destination_titles_duplicates_and_empty_list(self):
         targets = tuple(B.Target(i, 7, "1", "claude") for i in (11, 22, 33))
@@ -282,3 +355,98 @@ class IdeasTests(unittest.TestCase):
         second, titles = snapshot("Ideas")
         self.assertEqual(first, second)
         self.assertEqual(titles, {4: "Fix tests"})
+
+    def test_same_idea_after_external_delete_and_reorder(self):
+        self.path.write_text("- [ ] First\n- [ ] Repeat\n- [ ] Next\n- [ ] Repeat\n")
+        model = B.Ideas(self.path, B.read(self.path), (B.Target(1, 2, "3", "claude"),), 3, 0)
+        B.change(self.path, "delete", 0)
+        model.reload()
+        self.assertEqual((model.current, model.button), (2, 0))
+        B.change(self.path, "up", 2)
+        model.reload()
+        self.assertEqual(model.current, 1)
+        B.change(self.path, "delete", 1)
+        model.reload()
+        self.assertEqual(model.button, -1)
+        model.act("enter", lambda *a: self.fail("sent a different idea"))
+
+    def test_add_and_edit_survive_other_writers(self):
+        model = B.Ideas(self.path, B.change(self.path, "add", text="Plan"))
+        model.act("a", None)
+        model.draft = "New draft"
+        B.change(self.path, "tick")
+        model.reload()
+        model.act("enter", None)
+        self.assertEqual(B.read(self.path).ideas, (B.Idea("Plan", True), B.Idea("New draft")))
+        model.act("e", None)
+        model.draft = "Keep this"
+        B.change(self.path, "edit", 1, "Outside edit")
+        model.act("enter", None)
+        self.assertEqual(model.draft, "Keep this")
+        self.assertIn("Keep this", model.view().field)
+        self.assertIn("List changed", model.note)
+        model.act("enter", None)
+        self.assertEqual([i.text for i in B.read(self.path).ideas], ["Plan", "Outside edit", "Keep this"])
+
+    def test_odd_bytes_round_trip_and_repair(self):
+        odd = (b"- [ ] \r\n- [ ] tab\there\r\n- [ ] \xff\r\n"
+               b"note\v- [ ] Hidden\r\n" + "note\u2028- [x] Hidden\r\n".encode())
+        self.path.write_bytes(odd + b"- [ ] Good\r\n")
+        model = B.Ideas(self.path, B.read(self.path))
+        self.assertEqual(model.snapshot.ideas, (B.Idea("Good"),))
+        B.change(self.path, "tick")
+        B.change(self.path, "add", text="New")
+        self.assertEqual(self.path.read_bytes(), odd + b"- [x] Good\r\n- [ ] New\r\n")
+        model.note = "Cannot read Ideas"
+        self.path.write_bytes(b"- [ ] Fixed\n")
+        model.reload()
+        self.assertEqual(model.note, "")
+        self.assertEqual(model.snapshot.ideas, (B.Idea("Fixed"),))
+
+    def test_undo_after_navigation_and_another_writer(self):
+        self.path.write_bytes(b"# note\r\n- [X] One  \r\n- [ ] Two\r\n")
+        model = B.Ideas(self.path, B.read(self.path))
+        model.act("d", None)
+        self.assertEqual(model.note, "Deleted. u to undo")
+        model.act(" ", None)
+        B.change(self.path, "add", text="Three")
+        model.act("u", None)
+        model.act("u", None)
+        self.assertEqual(self.path.read_bytes(), b"# note\r\n- [X] One  \r\n- [x] Two\r\n- [ ] Three\r\n")
+
+    def test_narrow_text_keeps_long_tokens_and_notes(self):
+        model = B.Ideas(self.path, B.change(self.path, "add", text="台北"*14))
+        model.snapshot = B.change(self.path, "add", text="https://example.org/" + "a"*30)
+        model.note = "Added to Claude's prompt. Press Enter there to send."
+        width = lambda s: sum(2 if c in "台北" else 1 for c in s)
+        text, hits = B.cells(model.view(), 36, 12, width)
+        self.assertTrue(all(width(row) <= 36 for row in text.splitlines()))
+        self.assertIn("台北"*5, text)
+        self.assertIn("https://example.org/", text)
+        self.assertIn("Press Enter there to send.", " ".join(text.split()))
+        self.assertEqual([h.index for h in hits if h.key == " "][:2], [0, 0])
+
+    def test_stale_private_save_is_cleaned_up(self):
+        temp = self.root / ".ideas.md.stale.tmp"
+        temp.write_bytes(b"partial")
+        (self.root / "other.tmp").touch()
+        B.change(self.path, "add", text="Plan")
+        self.assertFalse(temp.exists())
+        self.assertTrue((self.root / "other.tmp").exists())
+
+    def test_prompt_must_start_here(self):
+        for agent, mark in (("claude", "❯"), ("codex", "›")):
+            for above in (mark+" unfinished", "  [Image #1]", "Do you want to proceed?"):
+                self.assertTrue(B.refusal(agent, [above, "  "+mark+" ", ""], 4, 1))
+
+    def test_exact_echo_includes_end_of_line_and_cursor(self):
+        for suffix in (" ", "x"):
+            self.assertTrue(B.refusal("claude", ["❯ test" + suffix], 6, 0, expected="test"))
+        self.assertTrue(B.refusal("claude", ["❯ unfinished", "", "❯ "], 2, 2))
+        self.assertTrue(B.refusal("codex", ["› test"], 2, 0, expected="test"))
+        self.assertFalse(B.refusal("codex", ["› 台北"], 6, 0, expected="台北", width=lambda _: 4))
+
+    def test_rig_uses_high_display_helper(self):
+        rig = (ROOT / "tests/smoke_board.sh").read_text()
+        self.assertIn("tests/xvfb.sh", rig)
+        self.assertNotRegex(rig, r"(?m)^Xvfb ")

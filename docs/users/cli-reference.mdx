@@ -29,11 +29,14 @@ Use `kirx palette --help` for usage. Exit status is 2 for an unknown argument, a
 
 ## `kirx board ideas`
 
-Search for **Ideas** in the palette or run `kirx board ideas` to open a local checklist beside this pane. Focus stays where you were. Click the board or move into it with your pane keys. Rex is optional.
+Search for **Ideas** in the palette or run `kirx board ideas` to open a local checklist beside this pane. The first time, focus stays where you were. Opening Ideas again in the same checkout and kitty focuses the existing list. Click the board or move into it with your pane keys. Rex is optional.
 
-- Press **a** to add or **e** to edit. Enter saves, Ctrl+U clears the field and Esc cancels. Use ↑ and ↓ to move, Space to tick, **K** to move an idea up, **J** to move it down and **d** to delete. Click a row to tick it. Esc closes the board.
+- Press **a** to add or **e** to edit. Enter saves, Ctrl+U clears the field and Esc cancels. Use ↑ and ↓ to move, Space to tick, **K** to move an idea up, **J** to move it down and **d** to delete. Press **u** to undo the last deletion while the panel stays open. Click a row to tick it. Esc closes the board.
 - Open Claude or Codex in the same kitty and checkout. The board lists destinations by tab title and updates when an agent opens. Press **r** for a manual refresh. Use **c** for Claude or **x** for Codex. If several match, choose a pane with Tab or ← and → and press Enter. Clicking a button also sends.
-- If nothing is ticked, **Send this idea to** sends the highlighted idea. Tick one or more ideas to send only those lines in one paste. Completed ideas stay out of the selection. Check the highlighted line or selection before sending. kirX checks the foreground process and live prompt immediately before writing. A busy agent, a draft, a scrolled screen or an unfamiliar prompt can block sending. A recognised Codex hint counts as empty only when every character uses its dim style. Typing the same words still blocks sending. If delivery is uncertain, check the agent before trying again. Sending leaves the list intact.
+- If nothing is ticked, **Send this idea to** sends the highlighted idea. Tick several to paste them together on one numbered line. Completed ideas stay out of the selection. Sending leaves the list intact.
+- Use an empty Claude or Codex prompt. Leave the agent pane unfocused and wait two seconds after typing there, leaving it or opening Ideas. A busy agent, a question, a draft, a scrolled screen or an unfamiliar prompt can block sending.
+- kirX pastes first. It presses Enter only if the same agent shows just the pasted text in its prompt within about a second and a half. **Sent** means kirX sent Enter. If the agent folds a long paste or kirX cannot verify the text, check the prompt yourself. Press Enter there only if the agent is still running and the text is right. If you see a shell instead, clear the line.
+- Other panes can update the checklist while you type. A new idea is added to the latest list. If the list changed during an edit, your draft stays open. Press Enter again to add it separately or Esc to cancel. Lines that kirX cannot read as ideas stay in the file.
 
 ```sh
 kirx board ideas add "Check the spacing" --json

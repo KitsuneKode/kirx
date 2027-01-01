@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- **Ideas.** Choose **Ideas** in the palette or run `kirx board ideas` to keep a Markdown checklist beside your work. The pane header shows Ideas and the project with the same list icon as the palette. Choose a local Claude or Codex tab by title. Send the highlighted idea or tick several to send them together. Use `list`, `add`, `tick` and `done` with `--json` from a script.
+- **Ideas.** Choose **Ideas** in the palette or run `kirx board ideas` to keep a Markdown checklist beside your work. The pane header shows Ideas and the project with the same list icon as the palette. Choose a local Claude or Codex tab by title. Send the highlighted idea or tick several to paste one numbered line. kirX waits for the exact text in the same prompt before pressing Enter. Reopen the list to focus it, and press `u` to undo a deletion. The panel follows theme changes, keeps drafts and the highlighted idea across outside changes, wraps long words in text mode and preserves unreadable lines. Use `list`, `add`, `tick` and `done` with `--json` from a script.
 
 - **Menus keep up with the pointer.** Sweeping across Settings or any other card draws only the newest row, so Escape closes it at once instead of waiting behind old pictures. Escape also works while a card is still opening; before, that key was lost. An upgrade now replaces the pane-card encoder in kitty windows that are already open; before, a pane could turn blank with a cut header. An encoder that is too old turns pane cards off. The whole top of the narrow sidebar now opens it again, so a second click in the same place always lands.
 

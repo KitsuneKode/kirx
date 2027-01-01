@@ -39,7 +39,7 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 - **A sidebar that knows who needs you.** Tabs under their project, each a mark and a title. One colour in the whole window: the dot of an agent that needs you, with its question under the title. Three dots mean working, a plain dot means finished, a cross means failed. Colours come from your kitty theme.
 - **Command palette (shipped)**, one for everything (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Activity, usage, settings, keys, themes and folders are pages of the same card. Type to filter, Enter does it, one Esc closes it.
 - **Quiet panes.** A soft outline around the pane you are in, a header with its name and place when a tab is split, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
-- **Ideas.** Search for **Ideas** in the palette or run `kirx board ideas` to open a split beside your work. Send the highlighted idea to an empty Claude or Codex prompt in this checkout, or tick several to send them together. The checklist lives in kirX state and works without Rex.
+- **Ideas.** Search for **Ideas** in the palette or run `kirx board ideas` to open a split beside your work. Send the highlighted idea to an empty Claude or Codex prompt in this checkout, or tick several to send them together. Open Ideas again to focus the list. If the agent hides the paste, check its prompt and press Enter there. The checklist lives in kirX state and works without Rex.
 - **Projects.** Run `kirx projects` to find tabs and earlier conversations by folder. Save a tab for **Start**. **Put away** leaves a project running when every pane is on local Rex.
 - **Sessions with names.** `kirx sessions start` or New session in the palette gives a fresh name like `quiet-harbor`. Switching hides a session while this kitty runs. Saving records its layout and can offer to resume agent conversations.
 - **Usage and settings.** How much of each plan is used and when it resets, and every switch in one list. Real local numbers or "unavailable", never made up; live quotas are opt-in.
@@ -115,7 +115,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 |---|---|
 | `ctrl+shift+n` | **New session** opens a named shell session in this pane’s folder |
 | `ctrl+shift+space` | Kitty Home — manage local kitty sessions |
-| In `kirx board ideas` | `a` add, `e` edit, Space tick, `d` delete, `K`/`J` move up/down, arrows or Tab select, Enter on a button sends, `c` Claude, `x` Codex, `r` refresh, Esc cancel or close |
+| In `kirx board ideas` | `a` add, `e` edit, Space tick, `d` delete, `u` undo the last deletion, `K`/`J` move up/down, arrows or Tab select, Enter on a button sends, `c` Claude, `x` Codex, `r` refresh, Esc cancel or close |
 | `ctrl+alt+shift+p` | open Projects on the card, press again to close |
 | `ctrl+alt+,` / `ctrl+alt+.` | prev / next session |
 | `ctrl+alt+shift+a` | last session |

@@ -13,25 +13,23 @@ import re
 import stat
 import sys
 import tempfile
-import time
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
-import kittymux_git
 import kittymux_place
-import kittymux_state
+from kittymux_board_send import AGENTS, Target, project
+from kittymux_board_send import program as program, refusal as refusal, target as target, deliver as deliver
 
 MAX_FILE = 1024 * 1024
 MAX_PASTE = 32768
 DONE = " <!-- done -->"
 CHECK = re.compile(r"^- \[([ xX])\] (.*)$")
-AGENTS = {"claude": ("Claude", "c"), "codex": ("Codex", "x")}
+START = ("import sys,os;sys.path.insert(0,sys.argv[1]);from kittymux_board import run;"
+         "run();sys.stdout.flush();os._exit(0)")
 
 
-def project(cwd):
-    path = os.path.realpath(cwd)
-    info = kittymux_git.info(path)
-    return info.top if info else path
+def is_board(argv):
+    return len(argv) == 5 and os.path.basename(argv[0]) == "kitty" and tuple(argv[1:3]) == ("+runpy", START) and argv[-1] == "ideas"
 
 
 def location(state, root):
@@ -49,16 +47,16 @@ class Idea(NamedTuple):
 
 @dataclass(frozen=True)
 class Snapshot:
-    lines: tuple[str, ...]
+    lines: tuple[bytes, ...]
     indices: tuple[int, ...]
     ideas: tuple[Idea, ...]
 
     def revision(self):
-        return hashlib.sha256("\n".join(self.lines).encode()).hexdigest()
+        return hashlib.sha256(b"".join(self.lines)).hexdigest()
 
 
 def checked(text):
-    if not text.strip() or len(text.splitlines()) != 1 or text != kittymux_place.clean_line(text) or text.rstrip().endswith(DONE):
+    if not text.strip() or text.splitlines() != [text] or text != kittymux_place.clean_line(text) or text.rstrip().endswith(DONE):
         raise ValueError("Use one plain line per idea")
     return text.strip()
 
@@ -73,15 +71,22 @@ def read(path):
         raw = b""
     if len(raw) > MAX_FILE:
         raise ValueError("Ideas file is too large")
-    lines = tuple(raw.decode().splitlines())
+    lines = tuple(io.BytesIO(raw))  # Only LF delimits a record. Retain every original byte.
     indices, items = [], []
     for i, line in enumerate(lines):
-        if match := CHECK.fullmatch(line):
-            value = match[2].rstrip()
-            done = value.endswith(DONE)
-            items.append(Idea(checked(value.removesuffix(DONE)), match[1] != " " and not done, done))
-            indices.append(i)
+        try:
+            if match := CHECK.fullmatch(line.removesuffix(ending(line)).decode()):
+                value = match[2].rstrip(" ")
+                done = value.endswith(DONE)
+                items.append(Idea(checked(value.removesuffix(DONE)), match[1] != " " and not done, done))
+                indices.append(i)
+        except ValueError:  # malformed UTF-8 or an invalid idea is an opaque note
+            continue
     return Snapshot(lines, tuple(indices), tuple(items))
+
+
+def ending(line):
+    return b"\r\n" if line.endswith(b"\r\n") else b"\n" if line.endswith(b"\n") else b""
 
 
 def change(path, action, index=0, text="", expected=None):
@@ -90,34 +95,49 @@ def change(path, action, index=0, text="", expected=None):
     with os.fdopen(os.open(path.with_suffix(".lock"), os.O_WRONLY | os.O_CREAT, 0o600), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         old = read(path)
-        if expected is not None and old != expected:
+        if action != "add" and expected is not None and old != expected:
             raise ValueError("List changed. Review and try again")
         lines = list(old.lines)
-        if action == "add":
-            lines.append(Idea(checked(text)).line())
+        if action in ("add", "restore"):
+            sep = next((ending(line) for line in lines if ending(line)), b"\n")
+            at = len(lines) if action == "add" else min(index, len(lines))
+            record = Idea(checked(text)).line().encode() + sep if action == "add" else text
+            if at and not ending(lines[at - 1]):
+                lines[at - 1] += sep
+            if at < len(lines) and not ending(record):
+                record += sep
+            lines.insert(at, record)
         elif not 0 <= index < len(old.ideas):
             raise ValueError("Choose an idea by its list number")
         else:
             item, at = old.ideas[index], old.indices[index]
+            sep = ending(lines[at])
             if action == "delete":
                 del lines[at]
             elif action in ("up", "down"):
                 other = index + (1 if action == "down" else -1)
                 if 0 <= other < len(old.ideas):
                     to = old.indices[other]
-                    lines[to], lines[at] = lines[at], lines[to]
+                    other_sep = ending(lines[to])
+                    lines[to], lines[at] = (lines[at].removesuffix(sep) + other_sep,
+                                            lines[to].removesuffix(other_sep) + sep)
             elif action == "edit":
-                lines[at] = item._replace(text=checked(text)).line()
+                lines[at] = item._replace(text=checked(text)).line().encode() + sep
             elif action == "tick":
-                lines[at] = Idea(item.text, not item.ticked and not item.done).line()
+                lines[at] = Idea(item.text, not item.ticked and not item.done).line().encode() + sep
             elif action == "done":
-                lines[at] = Idea(item.text, done=True).line()
+                lines[at] = Idea(item.text, done=True).line().encode() + sep
             else:
                 raise ValueError("Unknown action")
-        raw = "".join(line + "\n" for line in lines).encode()
+        raw = b"".join(lines)
         if len(raw) > MAX_FILE:
             raise ValueError("Ideas file is full")
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        # Only our private namespace, under the writer lock. A killed writer
+        # cannot run its finally block.
+        for orphan in path.parent.glob(".ideas.md.*.tmp"):
+            if orphan.is_file():
+                orphan.unlink(missing_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".ideas.md.", suffix=".tmp", delete=False) as tmp:
             try:
                 tmp.write(raw)
                 tmp.flush()
@@ -136,117 +156,11 @@ def selection(snapshot, current):
 
 
 def paste(snapshot, current=-1):
-    body = "\n".join("- " + checked(i.text) for i in selection(snapshot, current)).encode()
+    items = [checked(i.text) for i in selection(snapshot, current)]
+    body = (items[0] if len(items) == 1 else " ".join(f"{n}) {t}" for n, t in enumerate(items, 1))).encode()
     if len(body) > MAX_PASTE:
         raise ValueError("Select fewer ideas")
-    return b"\033[200~" + body + b"\033[201~\r" if body else b""
-
-
-def program(argv):
-    """Never infer a paste destination from arbitrary arguments, titles or a stale hook."""
-    names = [os.path.basename(a) for a in argv[:2]]
-    if names and names[0] in ("node", "nodejs", "bun", "python3", "python"):
-        names = names[1:]
-    if names and names[0] in AGENTS:
-        return names[0]
-
-
-class Target(NamedTuple):
-    window: int
-    pid: int
-    start: str
-    agent: str
-
-    def label(self):
-        return AGENTS[self.agent][0]
-
-
-def target(window, root):
-    try:
-        pid = os.tcgetpgrp(window.child.child_fd)
-        proc = Path("/proc", str(pid))
-        argv = os.fsdecode((proc / "cmdline").read_bytes()).split("\0")
-        agent = program(argv)
-        if agent and project(os.readlink(proc / "cwd")) == root:
-            start = (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
-            return Target(window.id, pid, start, agent)
-    except (OSError, ValueError, IndexError):
-        pass
-
-
-def placeholder(agent, text, x, cell):
-    # Codex 0.180.0 uses SGR faint on the whole hint, including spaces.
-    # Text and cursor position alone also match Home on a draft of the same words.
-    if not cell or agent != "codex" or text != "Ask Codex to do anything":
-        return False
-    try:
-        return all(cell(col).dim for col in range(x, x + len(text)))
-    except (AttributeError, IndexError, TypeError, ValueError):
-        return False
-
-
-def refusal(agent, rows, x, y, cell=None):
-    """Require both an empty insertion point and a known composer boundary."""
-    if kittymux_state.classify_screen("\n".join(rows))[0]:
-        return "Agent is busy or needs you"
-    glyph = {"claude": "❯", "codex": "›"}.get(agent)
-    if not glyph or not 0 <= y < len(rows):
-        return "Cannot verify prompt"
-    line = rows[y].rstrip(" ")
-    # Claude Code 2.1.358 separates the glyph from the cursor with NBSP.
-    prefix = line[:x].lstrip(" ")
-    start = len(line) - len(line.lstrip(" ")) + 2
-    if x != start or prefix not in (glyph, glyph + " ", glyph + "\u00a0"):
-        return "Need an empty agent prompt"
-    if line[x:] and not placeholder(agent, line[x:], x, cell):
-        return "Need an empty agent prompt"
-    # A multiline draft can have the cursor back on its empty first line.
-    below = rows[y + 1:]
-    tail = [r.strip() for r in below if r.strip()]
-    if agent == "claude" and below and re.fullmatch("[─━]{3,}", below[0].strip()):
-        tail.pop(0)
-        if len(tail) == 1 and re.fullmatch(
-                r"⏵⏵ (?:auto mode|accept edits) on \(shift\+tab to cycle\)(?: · ← for agents)?", tail[0]):
-            return ""
-    if agent == "codex" and below and not below[0].strip() and tail:
-        if tail[-1] == "← for agents · ? for shortcuts":
-            tail.pop()
-        if len(tail) == 1 and re.fullmatch(r"[\w.-]+ (?:default|minimal|low|medium|high|xhigh) · [~/].*", tail[0]):
-            return ""
-    if tail and tail != ["? for shortcuts"]:
-        return "Cannot verify empty input"
-    return ""
-
-
-def deliver(window, root, dest, payload):
-    """Inside kitty's event dispatch. Never enqueue a later Enter or switch focus."""
-    import kittymux_closeguard
-    import kittymux_psp
-    import kittymux_scan
-    if not payload:
-        return "Choose an unfinished idea"
-    if not window or target(window, root) != dest:
-        return "Agent changed. Refresh with r"
-    state, _ = kittymux_closeguard.window_states([window]).get(str(window.id), ("", ""))
-    hook = kittymux_scan._panes().get(str(window.id), {})
-    report = kittymux_psp.read_window(window, time.monotonic()) or {}
-    if (state not in ("", "idle", "done") or report.get("state") in ("working", "blocked", "error")
-            or hook.get("status") in ("working", "error", "limited")
-            or (hook.get("status") == "waiting" and kittymux_state.is_request(hook.get("msg", "")))):
-        return "Agent is busy or needs you"
-    screen = window.screen
-    if window.is_focused or not screen.in_bracketed_paste_mode or screen.scrolled_by:
-        return "Cannot verify live prompt"
-    rows = [str(screen.line(i)) for i in range(screen.lines)]
-    x, y = screen.cursor.x, screen.cursor.y
-    cell = getattr(screen.line(y), "cursor_from", None) if 0 <= y < len(rows) else None
-    reason = refusal(dest.agent, rows, x, y, cell)
-    if reason:
-        return reason
-    if target(window, root) != dest:
-        return "Agent changed. Refresh with r"
-    window.write_to_child(payload)
-    return "Sent to " + dest.label()
+    return b"\033[200~" + body + b"\033[201~" if body else b""
 
 
 def command(argv):
@@ -264,12 +178,18 @@ def command(argv):
         win, sock = os.environ.get("KITTY_WINDOW_ID", ""), _own_kitty_socket()
         if not win.isdecimal() or not sock:
             parser.error("open Ideas from a kirX pane")
-        start = ("import sys,os;sys.path.insert(0,sys.argv[1]);from kittymux_board import run;"
-                 "run();sys.stdout.flush();os._exit(0)")
-        label = kittymux_place.clean(os.path.basename(project(os.getcwd()))) or "/"
+        root = project(os.getcwd())
+        kit = str(Path(__file__).with_name("board-kit.py"))
+        rc, found = _run(["kitty", "@", "--to", sock, "kitten", "--match", "id:" + win, kit, "find", root])
+        if rc:
+            print("Could not check for an open Ideas pane", file=sys.stderr)
+            return rc
+        if found.strip().isdecimal():
+            return _run(["kitty", "@", "--to", sock, "focus-window", "--match", "id:" + found.strip()])[0]
+        label = kittymux_place.clean(os.path.basename(root)) or "/"
         rc, _ = _run(["kitty", "@", "--to", sock, "launch", "--match", "window_id:" + win, "--next-to", "id:" + win, "--location=vsplit",
                       "--keep-focus", "--cwd", os.getcwd(), "--title", "Ideas", "--env", "KITTYMUX_STATE=" + STATE,
-                      "--var", "kittymux_ideas_project=" + label, "kitty", "+runpy", start, str(Path(__file__).parent), "ideas"])
+                      "--var", "kittymux_ideas_project=" + label, "kitty", "+runpy", START, str(Path(__file__).parent), "ideas"])
         if rc:
             print("Could not open Ideas beside this pane", file=sys.stderr)
         return rc
@@ -332,13 +252,25 @@ class Ideas:
     draft: str = ""
     note: str = ""
     titles: dict = field(default_factory=dict)
+    deleted: tuple[int, bytes] | None = None
 
     def reload(self):
-        if not self.editing:
-            self.snapshot = read(self.path)
-            self.current = min(self.current, max(0, len(self.snapshot.ideas) - 1))
-            if not selection(self.snapshot, self.current):
-                self.button = -1
+        if self.editing:
+            return
+        old, i = self.snapshot.ideas, self.current
+        self.snapshot = read(self.path)
+        items = self.snapshot.ideas
+        if self.note == "Cannot read Ideas":
+            self.note = ""
+        if 0 <= i < len(old):
+            text = old[i].text
+            occurrence = sum(item.text == text for item in old[:i])
+            matches = [j for j, item in enumerate(items) if item.text == text]
+            self.current = matches[occurrence] if occurrence < len(matches) else -1
+        elif not old:
+            self.current = 0
+        if self.current < 0 or not selection(self.snapshot, self.current):
+            self.button = -1
 
     def destinations(self):
         from collections import Counter
@@ -381,8 +313,11 @@ class Ideas:
         except (ValueError, OSError) as exc:
             self.note = kittymux_place.clean(str(exc))
             if str(exc).startswith("List changed"):
-                self.editing = ""
+                editing, self.editing = self.editing, ""
                 self.reload()
+                if editing:
+                    self.editing = "add"
+                    self.note = "List changed. Enter saves draft as new"
 
     def _act(self, key, send, index):
         items = self.snapshot.ideas
@@ -431,13 +366,24 @@ class Ideas:
                     self.button = min(self.button + 1, len(self.targets) - 1)
             else:
                 self.current += 1
-        elif key == "a" or (key == "e" and items and self.button < 0):
+        elif key == "u" and self.deleted:
+            at, record = self.deleted
+            self.snapshot = change(self.path, "restore", at, record)
+            self.current = self.snapshot.indices.index(min(at, len(self.snapshot.lines) - 1))
+            self.button, self.deleted = -1, None
+            self.note = "Restored"
+        elif key == "a" or (key == "e" and items and self.current >= 0 and self.button < 0):
             self.button = -1
             self.editing = "add" if key == "a" else "edit"
             self.draft = "" if key == "a" else items[self.current].text
-        elif items and self.button < 0 and key in (" ", "d", "K", "J"):
+        elif items and self.current >= 0 and self.button < 0 and key in (" ", "d", "K", "J"):
             action = {" ": "tick", "d": "delete", "K": "up", "J": "down"}[key]
-            self.snapshot = change(self.path, action, self.current, expected=self.snapshot)
+            before = self.snapshot
+            self.snapshot = change(self.path, action, self.current, expected=before)
+            if action == "delete":
+                at = before.indices[self.current]
+                self.deleted = (at, before.lines[at])
+                self.note = "Deleted. u to undo"
             self.current = min(max(0, len(self.snapshot.ideas) - 1),
                                max(0, self.current + (key == "J") - (key == "K")))
 
@@ -460,7 +406,31 @@ def visible(rows, at, room):
 
 
 def position(view, room):
-    return f"{view.current + 1}/{len(view.rows)}" if len(view.rows) > room else ""
+    return f"{view.current + 1}/{len(view.rows)}" if len(view.rows) > room and view.current >= 0 else ""
+
+
+def wrap(text, limit, width, rows=2):
+    """Prefer a word boundary, falling back to the longest prefix that fits."""
+    result = []
+    for i in range(rows):
+        if width(text) <= limit:
+            result.append(text)
+            break
+        more = i == rows - 1
+        room = limit - (width("…") if more else 0)
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if width(text[:mid]) <= room:
+                lo = mid
+            else:
+                hi = mid - 1
+        at = text.rfind(" ", 0, lo + 1)
+        if at <= 0 or more:
+            at = lo
+        result.append(text[:at] + ("…" if more else ""))
+        text = text[at:].lstrip()
+    return result
 
 
 def cells(view, cols, lines, width):
@@ -470,25 +440,44 @@ def cells(view, cols, lines, width):
     def row(label, key="", index=None):
         if key:
             hits.append(Hit(0, len(out), cols, 1, key, index))
-        if width(label) > cols:
-            label = label[:cols]
-            while label and width(label) >= cols:
-                label = label[:-1]
-            label = label.rsplit(" ", 1)[0] + "…"
-        out.append(label)
+        out.append(wrap(label, cols, width, 1)[0])
 
+    footer = COMPACT_HELP if view.footer == HELP and width(HELP) > cols else view.footer
+    notes = wrap(footer, cols, width, 1 if footer == COMPACT_HELP else 2)
     n = max(1, min(len(view.buttons), lines // 3)) if view.send_to else 0
-    room = max(1, lines - n - 2 - bool(view.send_to and view.buttons) - bool(view.field))
-    right = (position(view, room) + "  [a Add]").lstrip()
+    room = max(1, lines - n - 1 - len(notes) - bool(view.buttons) - bool(view.field))
+    # Grow the viewport around the selection in physical rows. All lines
+    # belonging to an idea have the same click target.
+    showing = {}
+    remaining = room
+    current = max(0, view.current)
+    for offset in range(room):
+        for i in ([current] if not offset else [current + offset, current - offset]):
+            if not remaining or not 0 <= i < len(view.rows):
+                continue
+            item = view.rows[i]
+            prefix = "› " if i == view.current else "  "
+            box = {"done": "✓ Done", "tick": "[x]", "box": "[ ]"}.get(item.mark, "")
+            prefix += box + " "
+            indent = width(prefix)
+            parts = wrap(item.label, max(1, cols - indent), width, min(remaining, 3))
+            showing[i] = [prefix + parts[0], *(" " * indent + part for part in parts[1:])]
+            remaining -= len(parts)
+    right = (position(view, len(showing)) + "  [a Add]").lstrip()
     row(view.count.ljust(max(0, cols - len(right))) + right, "a")
-    for i, item in visible(view.rows, view.current, room):
-        prefix = "› " if i == view.current else "  "
-        box = {"done": "✓ Done", "tick": "[x]", "box": "[ ]"}.get(item.mark, "")
-        row(f"{prefix}{box} {item.label}", item.key, i)
+    for i in sorted(showing):
+        for part in showing[i]:
+            row(part, view.rows[i].key, i)
     if not view.rows and not view.field:
         row("Press a to add your first idea", "a")
     if view.field:
-        row(view.field)
+        field = view.field
+        if width(field) > cols:
+            field = field[-cols:]
+            while field and width("…" + field) > cols:
+                field = field[1:]
+            field = "…" + field
+        row(field)
     if view.buttons:
         row(view.send_to)
         for i, btn in visible(view.buttons, view.button, n):
@@ -496,7 +485,7 @@ def cells(view, cols, lines, width):
             row(f"{prefix}{btn.label}  {btn.detail}  {btn.key}".rstrip(), "send", i)
     elif view.send_to:
         row(NO_AGENT, "r")
-    row(COMPACT_HELP if view.footer == HELP and width(HELP) > cols else view.footer)
+    out.extend(notes)
     return "\r\n".join(out[:lines]), hits
 
 
@@ -517,6 +506,9 @@ def draw(view, width, height, scale, pal):
     w, h = width / scale, height / scale
     head, step, foot = card.HEAD_H, card.PALETTE_ROW_H, card.PALETTE_FOOT_H
     bold = paint.Pango.Weight.SEMIBOLD
+    footer = COMPACT_HELP if view.footer == HELP and pt.text_w(HELP, META) > w-2*PAD else view.footer
+    notes = wrap(footer, w-2*PAD, lambda text: pt.text_w(text, META))
+    foot += (len(notes) - 1) * (META + 4)
 
     def hit(x, y, wide, high, key, index=None):
         hits.append(Hit(*(round(v * scale) for v in (x, y, wide, high)), key, index))
@@ -597,8 +589,8 @@ def draw(view, width, height, scale, pal):
         pt.text(w-PAD-2*GAP, y+step/2, btn.key or "↵", META, pal.muted)
         hit(INSET, y, w-2*INSET, step, "send", i)
     rule(h-foot)
-    footer = COMPACT_HELP if view.footer == HELP and pt.text_w(HELP, META) > w-2*PAD else view.footer
-    _faded(pt, PAD, h-foot/2, footer, META, pal.muted, w-2*PAD)
+    for i, note in enumerate(notes):
+        pt.text(PAD, h-foot/2 + (i - (len(notes)-1)/2) * (META+4), note, META, pal.muted)
     out = io.BytesIO()
     surface.write_to_png(out)
     return out.getvalue(), hits
@@ -717,9 +709,19 @@ def mount(model, state, remote, win, request, send, picture=draw, text_view=cell
                     model.note = "Cannot read Ideas"
                 self.schedule()
 
-        def refresh(self):
+        def on_kitty_cmd_response(self, response):
+            if response.get("colors"):
+                self.colors()
+            if response.get("delivery"):
+                model.note = response["delivery"]
+            self.schedule()
+
+        def colors(self):
             colors = remote("get-colors", "--match", "id:" + win)
             self.pal = kittymux_theme.from_colors(kittymux_theme.parse_kitty_colors(colors))
+
+        def refresh(self):
+            self.colors()
             model.button = -1
             model.note = ""
             self.agents()
