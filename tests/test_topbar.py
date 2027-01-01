@@ -11,22 +11,31 @@ class TopBar(unittest.TestCase):
         for width in (480, 600, 1240, 2560):
             for count in (1, 2, 7, 16, 100):
                 for active in (0, count // 2, count - 1):
-                    strip = top.plan(width, count, active)
+                    strip = top.plan(width, [200] * count, [False] * count, active)
                     self.assertLessEqual(strip.start, active)
                     self.assertLess(active, strip.start + strip.shown)
                     self.assertLessEqual(strip.end, width - 90)
-                    self.assertGreaterEqual(strip.step, 42)
-                    self.assertLessEqual(strip.step, 240)
+                    self.assertGreaterEqual(min(strip.widths), 42)
+                    self.assertLessEqual(max(strip.widths), 240)
 
     def test_paging_clamps_and_keeps_geometry(self):
-        a = top.plan(480, 50, 0)
-        b = top.plan(480, 50, 0, 100)
+        a = top.plan(480, [160] * 50, [False] * 50, 0)
+        b = top.plan(480, [160] * 50, [False] * 50, 0, 100)
         self.assertEqual(b.start + b.shown, 50)
-        self.assertEqual(a, b._replace(start=0))
-        self.assertEqual(top.plan(480, 50, 0, -1), a)
+        self.assertEqual(a.shown, b.shown)
+        self.assertEqual(top.plan(480, [160] * 50, [False] * 50, 0, -1), a)
+
+    def test_content_width_and_priorities(self):
+        short = top.plan(1640, [101, 92], [False, False], 0)
+        self.assertEqual(short.widths, (101, 92))
+        self.assertLess(short.end, 450)
+        urgent = top.plan(1240, [205] * 10, [False] * 5 + [True] * 5, 0, project=72)
+        self.assertEqual(urgent.widths[0], 205)
+        self.assertEqual(urgent.widths[1:5], (42,) * 4)
+        self.assertTrue(all(w >= 120 for w in urgent.widths[5:]))
 
     def test_pixel_hits_and_release_slop(self):
-        frame = top.Frame(top.plan(480, 20, 0), ((9, 166, 222),), 640, 500, 52, 4/3, 20)
+        frame = top.Frame(top.plan(480, [160] * 20, [False] * 20, 0), ((9, 166, 222),), 640, 500, 52, 4/3, 20)
         self.assertEqual(frame.at(178, 499), ("", 0))
         self.assertEqual(frame.at(178, 500), ("tab", 9))
         self.assertEqual(frame.at(178, 551), ("tab", 9))
@@ -71,7 +80,7 @@ class TopBar(unittest.TestCase):
         for scale, alpha in ((1, 1), (4/3, .85)):
             pictures = []
             for state in ("idle", "working", "waiting", "error", "done"):
-                png = top.render([item._replace(state=state)], top.plan(480, 1, 0), pal, round(480*scale), 0,
+                png = top.render([item._replace(state=state)], top.plan(480, [240], [False], 0), pal, round(480*scale), 0,
                                  round(39*scale), scale, alpha, resources)
                 pic = bar.cairo.ImageSurface.create_from_png(BytesIO(png))
                 pictures.append(bytes(pic.get_data()))
@@ -106,3 +115,39 @@ class TopBar(unittest.TestCase):
                 bar._kirx_signature = ((row._replace(ask=ask),),)
                 bar.update([row])
                 dump.assert_called_with(1, title="Build", alert=ask)
+
+    def test_state_and_title_updates_cannot_move_neighbours(self):
+        from types import SimpleNamespace
+        try:
+            import kittymux_paint as paint
+        except (ImportError, ValueError):
+            self.skipTest("optional graphics unavailable")
+        import kittymux_theme as theme
+        pal = theme.from_colors({"background": 0x111111, "foreground": 0xeeeeee})
+        resources = paint.Resources()
+        bar = SimpleNamespace()
+        rows = [top.Item(i, "Refactor the application", "web", "shell", "idle", not i, "") for i in range(10)]
+        a = top.layout(bar, rows, 0, 1240, 1, pal, resources)
+        rows[-1] = rows[-1]._replace(title="Now waiting for permission", state="waiting")
+        self.assertEqual(a, top.layout(bar, rows, 0, 1240, 1, pal, resources))
+        bar._kirx_strip = top.Frame(a, (), 1240, 0, 39, 1, len(rows))
+        self.assertEqual(a, top.layout(bar, rows, 9, 1240, 1, pal, resources, dragging=True))
+        b = top.layout(bar, rows, 9, 1240, 1, pal, resources)
+        self.assertEqual(a.widths[-1], top.MIN_TAB)
+        self.assertGreaterEqual(b.widths[-1], top.CHROME + top.READABLE)
+
+    def test_last_shown_drop_precedes_first_hidden_tab(self):
+        strip = top.plan(480, [220] * 9, [False] * 9, 0)
+        spans = tuple((i + 1, x, end) for i, (x, end) in enumerate(strip.bounds()))
+        frame = top.Frame(strip, spans, 480, 0, 39, 1, 9, 4)
+        self.assertEqual(frame.drop_spans(strip.end - 1)[-1][0], 4)
+        self.assertEqual(frame.drop_spans(strip.end), spans)
+
+    def test_close_uses_shared_question_with_the_clicked_tab_as_anchor(self):
+        from unittest.mock import Mock, patch
+        ask = Mock()
+        boss = object()
+        frame = top.Frame(top.plan(480, [120], [False], 0), ((7, 90, 210),), 480, 500, 40, 1, 1)
+        with patch.dict(sys.modules, {"kittymux_ask": ask}):
+            top.close(boss, frame, 7)
+        ask.ask_close.assert_called_once_with(boss, [7], anchor_rect=(90, 500, 210, 540))

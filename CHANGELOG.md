@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- **Drawn tabs at the top and bottom.** See the active project, app tiles and status marks, page through tabs with the arrows and open search or Activity from the strip. The drawn strip stays visible with one tab unless you turn on `hide-single-tab`. It requires kitty 0.49.1 or 0.51.1, the graphics libraries, slangc and the optional encoder. The text bar remains available.
+- **Drawn tabs at the top and bottom.** See the active project, app tiles and status marks, page through tabs with the arrows and open search or Activity from the strip. Names fit their content and hidden titles appear on hover. The drawn strip stays visible with one tab unless you turn on `hide-single-tab`. It requires kitty 0.49.1 or 0.51.1, the graphics libraries, slangc and the optional encoder. The text bar remains available.
 
 - **Menus keep up with the pointer.** Sweeping across Settings or any other card draws only the newest row, so Escape closes it at once instead of waiting behind old pictures. Escape also works while a card is still opening; before, that key was lost. An upgrade now replaces the pane-card encoder in kitty windows that are already open; before, a pane could turn blank with a cut header. An encoder that is too old turns pane cards off. The whole top of the narrow sidebar now opens it again, so a second click in the same place always lands.
 

@@ -649,7 +649,7 @@ def make_drop_spans(original):
     def _drop_spans(self, x, y):
         frame = getattr(self, "_kirx_strip", None)
         if frame and not self.is_vertical:
-            return x, frame.spans
+            return x, frame.drop_spans(x)
         coordinate, spans = original(self, x, y)
         try:
             if getattr(self, "is_vertical", False) and spans:

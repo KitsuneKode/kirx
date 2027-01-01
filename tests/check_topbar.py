@@ -76,7 +76,7 @@ assert 35 <= height / s <= 41, first
 assert (edge == "top") == (y == 0)
 cy = y + height // 2
 spans = first["spans"]
-assert 4 <= len(spans) < first["total"]
+assert 3 <= len(spans) < first["total"]
 tid, l, r = spans[1]
 x = round(l + (r - l) * .3)
 mouse("mousemove", 100, 150, "sleep", ".3")
@@ -87,12 +87,18 @@ after = screenshot("hover")
 box = (r - round(17*s), cy - round(5*s), r - round(7*s), cy + round(5*s))
 assert before.crop(box).tobytes() != after.crop(box).tobytes(), "no hover"
 assert probe()["same_frame"], "hover published another PNG"
+# A collapsed title is shown in the pane margin on hover without covering its tile.
+assert r - l < 44 * s
+ty = y - round(36*s) if y else height
+tip = (0, ty, width, ty + round(36*s))
+assert before.crop(tip).tobytes() != after.crop(tip).tobytes(), "no full name on hover"
 click(x, y + 2)
 second = wait(lambda p: p["active"] == tid, "outer margin")
-assert second["grid"] == first["grid"] and second["spans"] == spans
-click(spans[0][1] + 10*s, y + height - 2)
+assert second["grid"] == first["grid"]
+screenshot("selected")
+click(second["spans"][0][1] + 10*s, y + height - 2)
 wait(lambda p: p["active"] == first["active"], "inner margin")
-click(spans[-1][2] + 10*s, cy)
+click(width - 106*s, cy)
 wait(lambda p: p["spans"] != spans, "next page")
 click(spans[0][1] - 10*s, cy)
 wait(lambda p: p["spans"] == spans, "previous page")
@@ -112,9 +118,9 @@ time.sleep(.8)
 mouse("key", "Return")
 wait(lambda p: p["panes"][1] == 1, "rename closed")
 kitty("focus-tab", "--match", "id:" + str(first["active"]))
-drag(x, cy, spans[3][2] - 5, cy)
+drag(x, cy, spans[2][2] - 5, cy)
 order = first["order"].copy()
-order.insert(3, order.pop(1))
+order.insert(2, order.pop(1))
 wait(lambda p: p["order"] == order, "native tab drag")
 click(width - 21*s, cy)
 new = wait(lambda p: p["total"] == first["total"] + 1, "new tab")

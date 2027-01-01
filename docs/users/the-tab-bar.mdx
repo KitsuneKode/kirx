@@ -58,9 +58,9 @@ The sidebar is a picture. It needs cairo, Pango and librsvg for the Python that 
 
 Run `kirx layout preset top` or `kirx layout preset bottom`. The left button puts the tabs back in the sidebar. Beside it is the active project. The three buttons on the right open search, show Activity and start a tab.
 
-The drawn strip needs kitty 0.49.1 or 0.51.1, the same graphics libraries as the sidebar, slangc and the optional encoder from `./install.sh --cards`. Keep `pxbar` on. Pane cards can stay off. Other versions and installations without the encoder keep the text strip.
+The drawn strip needs kitty 0.49.1 or 0.51.1, the same graphics libraries as the sidebar, slangc and the optional encoder from `./install.sh --cards`. Keep `pxbar` on. Pane cards can stay off. Choose the top edge for cheaper redraws. A bottom strip requires a picture as tall as the window. Other versions and installations without the encoder keep the text strip.
 
-- Each tab shows its app. Badges use the sidebar marks, with a green dot for finished. Titles fade as space runs out. At the smallest width only the tile and its badge fit.
+- Each tab shows its app. Badges use the sidebar marks, with a green dot for finished. The selected tab gets room for its name first, followed by tabs that need you, failed or finished. Long names fade at the edge. Hover over a tile with no label to read its full name. Status changes leave the tabs in place.
 - Use the arrows to page through more tabs. These versions of kitty send no wheel events over the bar. Selecting a tab brings it into view.
 - Double-click a tab to rename it. Right-click for its menu. Middle-click or use the cross on the active or hovered tab to close it. A busy agent asks first.
 - Drag a tab to reorder it. Drop a pane by its title onto the middle of a tab to move it there.

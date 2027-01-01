@@ -33,7 +33,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette under This computer or a remote name. Empty sessions appear in search only. The drawn sidebar lists windows once under each session and dims offline groups |
 | Floating pane | The same header as a docked pane; minimises to a chip | A separate window, no chip |
 | Motion | Borders and focus fade; a new card fades in | None |
-| Tabs at the top and bottom | A 36–40 px strip with shared app tiles, badges, close and overflow | On 0.49.1 and 0.51.1 with the encoder and shaders, one cell plus two margins, a 30 px pill, 18 px tiles and 42–240 px tabs. Selection follows the active tab. Arrows page through overflow because kitty drops wheel events. Activity uses the button position on 0.51.1 and the largest pane on 0.49.1. Other builds keep the text strip. |
+| Tabs at the top and bottom | A 36–40 px strip with shared app tiles, badges, close and overflow | On 0.49.1 and 0.51.1 with the encoder and shaders, one cell plus two margins, a 30 px pill, 18 px tiles and 42–240 px tabs. The active title gets room first, then waiting, failed and finished tabs. Long names with less than 64 px of room appear on hover. State changes and drag previews preserve widths. Arrows page through overflow because kitty drops wheel events. Activity uses the button position on 0.51.1 and the largest pane on 0.49.1. Other builds keep the text strip. |
 
 ## Sizes
 

@@ -15,6 +15,29 @@ def handle_result(args, answer, wid, boss):
     from kitty.fast_data_types import viewport_for_window
     tm = boss.active_tab_manager
     bar = tm.tab_bar
+    if "start" in args:
+        update, publish = bar.update, boss.set_background_image
+        counts = {"updates": 0, "pictures": 0}
+
+        def counted_update(*a, **kw):
+            counts["updates"] += 1
+            return update(*a, **kw)
+
+        def counted_publish(*a, **kw):
+            counts["pictures"] += 1
+            return publish(*a, **kw)
+
+        bar.update, boss.set_background_image = counted_update, counted_publish
+        bar._sample = counts, time.monotonic(), time.process_time(), time.thread_time()
+        return
+    if "stop" in args:
+        counts, t, cpu, main = bar._sample
+        elapsed = time.monotonic() - t
+        counts.update(seconds=round(elapsed, 2), cpu=round(100 * (time.process_time() - cpu) / elapsed, 2),
+                      main_cpu=round(100 * (time.thread_time() - main) / elapsed, 2),
+                      drawn=bool(getattr(bar, "_kirx_strip", None)))
+        del bar.update, boss.set_background_image, bar._sample
+        return json.dumps(counts)
     strip = getattr(bar, "_kirx_strip", None)
     if strip is None:
         return "null"

@@ -32,28 +32,95 @@ def config(gated, font_size, hide_single):
 
 class Strip(NamedTuple):
     left: float
-    step: float
-    shown: int
+    widths: tuple
     start: int
     overflow: bool
+    limit: float
+
+    @property
+    def shown(self):
+        return len(self.widths)
 
     @property
     def end(self):
-        return self.left + self.shown * self.step
+        return self.left + sum(self.widths)
+
+    def bounds(self):
+        x = self.left
+        for width in self.widths:
+            yield x, x + width
+            x += width
 
 
-def plan(width, count, active, start=None, project=PROJECT_MAX):
-    """Logical pixels. Reserve the same title and close space in every state."""
+CHROME = 56  # tile, gaps and the close button
+READABLE = 64
+
+
+def plan(width, natural, important, active, start=None, project=PROJECT_MAX):
+    """Reserve the active title first. Grant whole short names or at least 64 px of ink."""
     left = PAD + BUTTON + min(project, width * PROJECT)
-    room = width - PAD - 3 * BUTTON - left
-    overflow = room < MIN_TAB * count
+    limit = width - PAD - 3 * BUTTON
+    count = len(natural)
+    overflow = max(natural) + MIN_TAB * (count - 1) > limit - left
     if overflow:
         left += PAGE
-        room -= 2 * PAGE
-    shown = min(count, max(1, int(room // MIN_TAB)))
-    step = min(MAX_TAB, max(MIN_TAB, room / shown))
-    first = active - shown + 1 if start is None else start
-    return Strip(left, step, shown, max(0, min(first, count - shown)), overflow)
+        limit -= PAGE
+    room = limit - left
+    # Keep the same number of visible neighbours when the selection changes.
+    cap = min(max(natural), max(MIN_TAB, room - 2 * MIN_TAB))
+    shown = min(count, max(1, 1 + int((room - cap) // MIN_TAB)))
+    if start is None:
+        start = active - shown + 1
+    first = max(0, min(start, count - shown))
+    desired = natural[first:first + shown]
+    widths = [MIN_TAB] * shown
+    remaining = room - MIN_TAB * shown
+    chosen = active - first
+    if 0 <= chosen < shown:
+        widths[chosen] = min(desired[chosen], MIN_TAB + remaining)
+        remaining -= widths[chosen] - MIN_TAB
+    others = [i for i in range(shown) if i != chosen]
+    for priority in (True, False):
+        labelled = []
+        for i in others:
+            if important[first + i] != priority:
+                continue
+            minimum = min(desired[i], CHROME + READABLE)
+            if minimum - MIN_TAB <= remaining:
+                widths[i] = minimum
+                remaining -= minimum - MIN_TAB
+                labelled.append(i)
+        # Share leftover space between labels, stopping each at its measured width.
+        for n, i in enumerate(sorted(labelled, key=lambda i: desired[i])):
+            extra = min(desired[i] - widths[i], remaining / (len(labelled) - n))
+            widths[i] += extra
+            remaining -= extra
+    return Strip(left, tuple(widths), first, overflow, limit)
+
+
+def layout(bar, rows, active, width, scale, pal, resources, dragging=False):
+    """Freeze measurements and priority until a structural change or selection."""
+    key = (tuple(r.tab_id for r in rows), active, width, scale)
+    old = getattr(bar, "_kirx_strip", None)
+    # Kitty activates a tab after hovering it during a native drag. A shorter
+    # preview must not move the drop target out from under the pointer.
+    if old and old.width == width and old.total == len(rows) and dragging:
+        return old.strip
+    if getattr(bar, "_kirx_view", None) != key:
+        import kittymux_barpx as b
+        cr = b.cairo.Context(b.cairo.ImageSurface(b.cairo.FORMAT_ARGB32, 1, 1))
+        pt = b.dp.Painter(cr, scale, pal, resources)
+        natural = tuple(min(MAX_TAB, CHROME + pt.text_w(r.title, FONT, family=b.UI) + 2) for r in rows)
+        important = tuple(not r.muted and r.state in (*b.SPOKEN, "done", "unread") for r in rows)
+        project = min(PROJECT_MAX, 16 + max(len(r.project) for r in rows) * 8)
+        first = old.strip.start if old else 0
+        params = width / scale, natural, important, active
+        candidate = plan(*params, first, project)
+        bar._kirx_page = max(active - candidate.shown + 1, min(active, candidate.start))
+        bar._kirx_metrics = params, project
+        bar._kirx_view = key
+    params, project = bar._kirx_metrics
+    return plan(*params, bar._kirx_page, project)
 
 
 class Item(NamedTuple):
@@ -88,18 +155,23 @@ def _tab(pt, row, x, width, cy, alpha):
             b.state_mark(pt, bx, by, row, p)
     start = left + TILE + b.STEP
     room = x + width - CLOSE_WIDTH - start
-    if room >= 12:
-        b._faded(pt, start, cy, row.ask or row.title, FONT, p.alert if row.ask else p.text if row.active else p.muted,
+    # A title can grow while the geometry is frozen. Omit it rather than
+    # replacing a short name with two letters of a much longer one.
+    title = row.ask or row.title
+    labelled = room >= READABLE or (room > 0 and pt.text_w(title, FONT, family=b.UI) <= room)
+    if labelled:
+        b._faded(pt, start, cy, title, FONT, p.alert if row.ask else p.text if row.active else p.muted,
                  room, family=b.UI)
     if row.active or row.ask:
         b.cross(pt, x + width - CROSS, cy, p.alert if row.ask else p.muted)
+    return "" if labelled else title
 
 
 def render(rows, strip, pal, width, y, height, scale, alpha, resources, insert=None):
     """One clamped PNG. Bottom bars leave transparent pixels above the strip."""
     import kittymux_barpx as b
     import kittymux_cards as cards
-    from kittymux_atlas import _SRGB
+    import kittymux_tabhover as hover
     cairo = b.cairo
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, y + height)
     cr = cairo.Context(surface)
@@ -123,10 +195,9 @@ def render(rows, strip, pal, width, y, height, scale, alpha, resources, insert=N
         pt.dot(right - BUTTON + b.STEP, cy - b.STEP, 3, pal.accent)
     b._stroke(pt, pal.muted, 1.4, ((right - 5, cy), (right + 5, cy)), ((right, cy - 5), (right, cy + 5)))
     visible = rows[strip.start:strip.start + strip.shown]
-    for i, row in enumerate(visible):
-        _tab(pt, row, strip.left + i * strip.step, strip.step, cy, alpha)
+    tips = [_tab(pt, row, x, end - x, cy, alpha) for row, (x, end) in zip(visible, strip.bounds())]
     if strip.overflow:
-        for side, edge, more in ((-1, strip.left, strip.start > 0), (1, strip.end, strip.start + strip.shown < len(rows))):
+        for side, edge, more in ((-1, strip.left, strip.start > 0), (1, strip.limit, strip.start + strip.shown < len(rows))):
             cx = edge + side * PAGE / 2
             b._stroke(pt, pal.muted if more else pal.faint, 1.4,
                       ((cx - side * 2, cy - 4), (cx + side * 2, cy), (cx - side * 2, cy + 4)))
@@ -139,15 +210,8 @@ def render(rows, strip, pal, width, y, height, scale, alpha, resources, insert=N
                 cr.fill()
     if insert is not None:
         pos = next((i for i, r in enumerate(visible) if r.tab_id == insert), strip.shown)
-        pt.fill_rrect(strip.left + pos * strip.step - 1, cy - 12, 2, 24, 1, pal.accent)
-    # Six edge pixels describe the strip to the static hover shader. Four bits
-    # per channel survive kitty's sRGB conversion even on translucent windows.
-    fields = (0xA73, round(scale * 256), round(strip.left * scale), round(strip.step * scale * 4),
-              strip.shown, next((i + 1 for i, r in enumerate(visible) if r.active), 0))
-    for i, v in enumerate(fields):
-        cr.set_source_rgb(*(_SRGB[((v >> shift) & 15) * 17] / 255 for shift in (8, 4, 0)))
-        cr.rectangle(i, height - 1 if y else 0, 1, 1)
-        cr.fill()
+        pt.fill_rrect(strip.left + sum(strip.widths[:pos]) - 1, cy - 12, 2, 24, 1, pal.accent)
+    hover.store(surface, y, height, scale, strip, visible, tips, pt)
     return cards.png(surface)
 
 
@@ -159,6 +223,15 @@ class Frame(NamedTuple):
     height: int
     scale: float
     total: int
+    following: int = 0
+
+    def drop_spans(self, x):
+        # Kitty treats the final insertion boundary as EOF. The last visible
+        # tab can still have a neighbour on the next page.
+        end = self.spans[-1][2]
+        if self.following and x < end:
+            return (*self.spans, (self.following, end, end + 1))
+        return self.spans
 
     def at(self, x, y):
         if not self.y <= y < self.y + self.height:
@@ -172,7 +245,7 @@ class Frame(NamedTuple):
         if self.strip.overflow:
             if self.strip.left - PAGE <= pos < self.strip.left:
                 return "previous", 0
-            if self.strip.end <= pos < self.strip.end + PAGE:
+            if self.strip.limit <= pos < self.strip.limit + PAGE:
                 return "next", 0
         for tid, left, right in self.spans:
             if left <= x < right:
@@ -184,7 +257,7 @@ class Frame(NamedTuple):
 def clear(bar):
     if getattr(bar, "_kirx_strip", None):
         import kittymux_pxbar as px
-        bar._kirx_strip = bar._kirx_signature = bar._kirx_down = bar._kirx_page = None
+        bar._kirx_strip = bar._kirx_signature = bar._kirx_down = bar._kirx_view = None
         px.restore_background(bar.os_window_id)
 
 
@@ -217,18 +290,8 @@ def publish(bar, data, collect):
     if not rows:
         return False
     active = next((i for i, r in enumerate(rows) if r.active), 0)
-    # All projects share a column so selecting a tab leaves its title under the pointer.
-    project = min(PROJECT_MAX, 16 + max(len(r.project) for r in rows) * 8)
-    key = (rows[active].tab_id, active, width, scale, len(rows), project)
-    old = getattr(bar, "_kirx_strip", None)
-    start = getattr(bar, "_kirx_page", None)
-    if key != getattr(bar, "_kirx_view", None):
-        start = old.strip.start if old and old.width == width else None
-        candidate = plan(width / scale, len(rows), active, start, project)
-        start = max(active - candidate.shown + 1, min(active, candidate.start))
-        bar._kirx_view = key
-    strip = plan(width / scale, len(rows), active, start, project)
-    bar._kirx_page = strip.start
+    dragging = bool(getattr(tm, "tab_being_dropped", None) or getattr(tm, "window_drag_over_me", False))
+    strip = layout(bar, rows, active, width, scale, pal, px._resources(), dragging)
     insert = getattr(bar, "tab_drop_insert_before", None)
     if insert is None:
         insert = getattr(bar, "window_drop_insert_before", None)
@@ -236,7 +299,9 @@ def publish(bar, data, collect):
     visible = rows[strip.start:strip.start + strip.shown]
     # A hidden tab's activity only affects the toolbar dot. In particular
     # don't re-encode a bottom picture for a change outside the page.
-    sig = (visible, len(rows), rows[active].project, any(not r.muted and r.state in ("waiting", "limited") for r in rows),
+    next_i = strip.start + strip.shown
+    following = rows[next_i].tab_id if next_i < len(rows) else 0
+    sig = (visible, following, len(rows), rows[active].project, any(not r.muted and r.state in ("waiting", "limited") for r in rows),
            strip, pal, width, y, height, scale, alpha, insert)
     if sig != getattr(bar, "_kirx_signature", None):
         px.hook_exit(boss)
@@ -246,9 +311,9 @@ def publish(bar, data, collect):
         boss.set_background_image(px.PLACEHOLDER, (osw,), False, "clamped", png_data=png)
         mark_os_window_dirty(osw)
         wakeup_main_loop()
-        spans = tuple((row.tab_id, round((strip.left + i * strip.step) * scale), round((strip.left + (i + 1) * strip.step) * scale))
-                      for i, row in enumerate(visible))
-        bar._kirx_strip = Frame(strip, spans, width, y, height, scale, len(rows))
+        spans = tuple((row.tab_id, round(x * scale), round(end * scale))
+                      for row, (x, end) in zip(visible, strip.bounds()))
+        bar._kirx_strip = Frame(strip, spans, width, y, height, scale, len(rows), following)
         bar._kirx_signature = sig
     return True
 
@@ -332,8 +397,7 @@ def mouse(tm, frame, x, y, button, action):
     if kind == "menu":
         bs._open_tab_menu(tm, tid, x, y)
     elif kind == "close":
-        import kittymux_pxbar as px
-        px.close_tab(get_boss(), tid)
+        close(get_boss(), frame, tid)
     elif kind == "sidebar":
         import kittymux_layout as layout
         layout.save(layout.state_dir(), os.getpid(), layout.Layout("left", "full"))
@@ -351,3 +415,15 @@ def mouse(tm, frame, x, y, button, action):
     elif kind:
         bs._px_action(tm, kind)
     return True
+
+def close(boss, frame, tid):
+    """Use the shared question and its Cancel policy as soon as it is installed."""
+    try:
+        import kittymux_ask
+    except ModuleNotFoundError as exc:
+        if exc.name != "kittymux_ask":
+            raise
+        import kittymux_pxbar
+        return kittymux_pxbar.close_tab(boss, tid)
+    box = next(((x, frame.y, end, frame.y + frame.height) for tab, x, end in frame.spans if tab == tid), None)
+    kittymux_ask.ask_close(boss, [tid], anchor_rect=box)
