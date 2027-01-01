@@ -92,7 +92,12 @@ def steady(name, box=None, unlike=None):
 
 
 def differs(a, b, box=None):
-    return ImageChops.difference(a.crop(box), b.crop(box)).getbbox() if box else ImageChops.difference(a, b).getbbox()
+    """Where two pictures differ by more than one level of 255. An open card moves the header text to a second copy,
+    and software graphics may round one pixel of it the other way (87 to 88 on GitHub's machine)."""
+    if box:
+        a, b = a.crop(box), b.crop(box)
+    d = ImageChops.difference(a, b).point(lambda v: 255 if v > 1 else 0)
+    return d.getbbox(alpha_only=False)
 
 
 def capture():
@@ -144,7 +149,7 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
             # Software rendering under load can take seconds. Keep recording
             # across every poll, including a settle interval after first paint.
             for _ in range(16):
-                if ImageChops.difference(shot, start).getbbox() and active() != origin:
+                if differs(shot, start) and active() != origin:
                     break
                 time.sleep(.16)
                 shot = snap(label)
@@ -154,7 +159,7 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
             continue
         # Independent of the reader's geometry report. A single leaked
         # header pixel outside the box changes this rectangle.
-        bounds = ImageChops.difference(shot, start).getbbox()
+        bounds = differs(shot, start)
         assert bounds, f"{label} never appeared"
         left, top, right, bottom = bounds
         if label == "menu":
@@ -175,7 +180,9 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
     images = {}
     for stamp, image in capture():
         digest = hashlib.sha256(image.tobytes()).digest()
-        images.setdefault(digest, image)
+        if digest not in images:
+            digest = next((d for d, seen in images.items() if not differs(seen, image)), digest)
+            images.setdefault(digest, image)
         batches[sum(stamp >= t for _, t in events)].append((stamp, digest))
     assert all(batches), [len(b) for b in batches]
     if control and page == "palette":
@@ -188,7 +195,7 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
         print(f"{name}: {(changed-t)*1000:.1f} ms, {len(wrong)}/{len(new)} wrong", flush=True)
         for n, data in enumerate(dict.fromkeys(wrong)):
             images[data].save(out / f"{prefix}-{name}-wrong-{n}.png")
-            print("  diff", *(ImageChops.difference(images[data], images[d]).convert("RGB").getbbox() for d in (previous, current)))
+            print("  diff", *(differs(images[data], images[d]) for d in (previous, current)))
         assert current != previous, f"{name}: no change"
     if key:
         assert batches[-1][-1][1] == batches[0][-1][1], "panes changed after Esc"
@@ -260,11 +267,11 @@ x("key", "ctrl+alt+v")
 until("the palette did not open", lambda: active() != origin)
 reader = active()
 first = steady("reopened", middle, start)
-box = ImageChops.difference(first, start).getbbox()
+box = differs(first, start)
 x("key", "ctrl+alt+slash")
 switched = steady("switched", middle, first)
 assert active() == reader != origin, "switched readers"
-assert ImageChops.difference(switched, start).getbbox()[1] == box[1], "page jump"
+assert differs(switched, start)[1] == box[1], "page jump"
 x("windowsize", xid, W-140, H-70)
 until("the window did not resize", lambda p: p.size == (W-140, H-70), "narrow")
 time.sleep(.5)
@@ -272,7 +279,7 @@ narrow = steady("narrow")
 assert active() == reader and narrow.size == (W-140, H-70)
 x("key", "Escape")
 until("Esc did not return to the pane", lambda: active() == origin and len(panes()) == len(grid))
-resize_box = ImageChops.difference(narrow, steady("narrow-closed")).getbbox()
+resize_box = differs(narrow, steady("narrow-closed"))
 assert resize_box and abs(resize_box[0]+resize_box[2]-narrow.width) <= 1, resize_box
 x("windowsize", xid, W, H)
 until("the window did not resize back", lambda p: p.size == (W, H), "wide")
@@ -312,7 +319,7 @@ if len(grid) == 4:
     until("the last pane did not get focus", lambda: active() == last)
     baseline = steady("last-pane")
     x("key", "ctrl+alt+v")
-    bounds = ImageChops.difference(baseline, steady("last-pane-palette", middle, baseline)).getbbox()
+    bounds = differs(baseline, steady("last-pane-palette", middle, baseline))
     assert bounds and abs(bounds[0] + bounds[2] - W) <= 1, bounds
     assert abs(bounds[1] + bounds[3] - .9 * H) <= 2, bounds
     x("key", "Escape")
@@ -346,7 +353,7 @@ if os.environ.get("ABOVE_CORNERS"):
     for _ in range(40):
         time.sleep(.25)
         previous, baseline = baseline, snap("no-cards")
-        if ImageChops.difference(baseline.crop(strip), rest.crop(strip)).getbbox() and baseline.tobytes() == previous.tobytes():
+        if differs(baseline.crop(strip), rest.crop(strip)) and not differs(baseline, previous):
             break
     else:
         raise AssertionError("pane cards never went away")
@@ -354,7 +361,7 @@ if os.environ.get("ABOVE_CORNERS"):
         kitty("kitten", Path(__file__).resolve().parents[1] / "python/modal-kit.py",
               "tab", 1, "--pointer", px, py)
         time.sleep(.8)
-        bounds = ImageChops.difference(baseline, snap("corner-"+name)).getbbox()
+        bounds = differs(baseline, snap("corner-"+name))
         assert bounds and bounds[2]-bounds[0] == round(208 * ui_scale) and bounds[3]-bounds[1] == round(156 * ui_scale), bounds
         assert abs(bounds[0 if px == 1 else 2] - px) <= 9 and abs(bounds[1 if py == 1 else 3] - py) <= 9, bounds
         x("key", "Escape")

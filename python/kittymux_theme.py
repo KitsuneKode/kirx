@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 
 def blend(fg: int, bg: int, w: float) -> int:
@@ -73,14 +74,15 @@ def ensure_contrast(fg: int, bg: int, minimum: float = 3.0) -> int:
     return target if contrast(target, bg) >= contrast(other, bg) else other
 
 
-def pane_lines(bg: int, fg: int, accent: int) -> tuple[int, int]:
-    """Focused and quiet edges in perceptually encoded sRGB. Keep some
-    theme hue and a contrast floor even for nearly monochrome themes."""
-    dark = luminance(bg) < 0.4
+@lru_cache(maxsize=16)
+def pane_lines(bg: int, fg: int, accent: int | None = None, opacity: float = 1.0) -> tuple[int, int]:
+    """Neutral from the live foreground unless a coloured focus was requested."""
+    density = max(.7, min(1., opacity))
     ink = ensure_contrast(fg, bg, 4.5)
-    active = tier(blend(accent, ink, 0.12 if dark else 0.128), bg, 0.281 if dark else 0.406, 1.55)
-    quiet = tier(blend(accent, ink, 0.14 if dark else 0.18), bg, 0.082 if dark else 0.154, 1.10)
-    return active, quiet
+    active = tier(ink, bg, .35, 1 + 3.5 / density)
+    if accent is not None:
+        active = ensure_contrast(accent, bg, 3.0)
+    return active, tier(ink, bg, .1, 1 + .65 / density)
 
 
 @dataclass(frozen=True)

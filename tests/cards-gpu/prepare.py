@@ -19,6 +19,7 @@ def images(root):
     sys.path.insert(0, str(root / "python"))
     from PIL import Image
     import kittymux_cards as cards
+    import kittymux_atlas as atlas
     import kittymux_theme as theme
     import kittymux_paint as paint
     from kittymux_paint import cairo
@@ -34,13 +35,12 @@ def images(root):
             x, y = side + i % cols * dx, i // cols * dy
             rect = cards.card((x, y, x + dx, y + dy), bounds, scale)
             panes.append((i + 1, rect, i == 0, "Claude Code", "~/code/web", "claude"))
-        tile = h // 8
-        start = h - (count + 1) * round(36 * scale) - 16 - tile
+        packing = atlas.plan(side, h, w, scale, scale, count)
         sf = cairo.ImageSurface(cairo.FORMAT_ARGB32, side, h)
         cr = cairo.Context(sf)
         cr.set_source_rgba(*paint.rgb(pal.bar))
         cr.paint()
-        data = cards.encode(sf, (scale, start, panes, pal.bg, 1.0, tile), pal, paint.Resources(), h, scale, {})
+        data = cards.encode(sf, (scale, packing, panes, pal.bg, 1.0, w, None), pal, paint.Resources(), h, scale, {})
         image = Image.new("RGBA", (w, h), f"#{pal.bg:06x}")
         image.paste(Image.open(io.BytesIO(data)).convert("RGBA"), (0, 0))
         for y in range(80, h - 20, 24):

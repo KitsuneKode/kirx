@@ -70,6 +70,27 @@ class TileRenderAndCacheTests(unittest.TestCase):
         self.assertEqual((t_hi.get_width(), t_hi.get_height()), (27, 27))
         self.assertIsNot(t1, t_hi)
 
+    def test_half_covered_tile_pixels_are_mixed_in_linear_light(self):
+        # Paint a known device-pixel coverage into the SVG mask. A half-covered
+        # black-on-white edge should be ~187 in sRGB, a light stroke stays bright.
+        class HalfInk:
+            def render_document(self, cr, vp):
+                cr.set_source_rgba(0, 0, 0, .5)
+                cr.paint()
+
+        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 27, 27)
+        with patch.object(DP.Rsvg.Handle, "new_from_file", return_value=HalfInk()):
+            pt = DP.Painter(cairo.Context(surf), 4 / 3, light_pal())
+            for name in ("codex", "claude"):
+                tile = pt._tile_surface(name)
+                spec = L.spec_for(name)
+                self.assertEqual(tile.get_width(), 27)
+                offset = 13 * tile.get_stride() + 13 * 4
+                for i, value in enumerate(tile.get_data()[offset:offset + 3]):
+                    bg = th._lin((spec.ground >> (8 * i)) & 255)
+                    ink = th._lin((spec.mark >> (8 * i)) & 255)
+                    self.assertAlmostEqual(th._lin(value), (bg + ink) / 2, delta=.007)
+
     def test_white_tile_softens_in_dark_theme_and_stays_white_in_light(self):
         res = DP.Resources()
         surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 40, 40)
