@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 
 ROOT = Path(__file__).resolve().parents[1]
-BINARY = ROOT / "native/rex-attach/target/release/kirx-rex-attach"
+BINARY = ROOT / "native/target/release/kirx-rex-attach"
 CREATOR = "com.superlogical.terminal"
 START = b'GHOSTSNP\x00\xff\x1b_rex1;27;{"type":"resize"}\x1b\\'
 WELCOME = struct.pack("<B16s3xIQ", 129, bytes(16), 5000, 27)
