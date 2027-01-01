@@ -474,12 +474,24 @@ def prune_expanded(live_projects) -> None:
     _S.expanded &= set(live_projects)
 
 
+def row_box(os_window_id: int, tab_id: int):
+    """A tab's row in window pixels, or None when it is not on screen."""
+    w = _S.windows.get(os_window_id)
+    row = next((h for h in w["hits"] if h.kind == "tab" and h.tab_id == tab_id), None) if w else None
+    return row and (row.x0, row.y0, row.x1 or w["right"], row.y1)
+
+
 def close_tab(boss, tab_id: int, again: str = "click ×") -> None:
-    """The close cross: closes the tab, except that a tab with a busy agent asks on its row first and a second click inside
-    the guard's window closes it (kittymux_closeguard, the same rule as the close keys; no dialog)."""
+    """The close cross: closes the tab, except that a tab with a busy agent asks first (kittymux_closeguard, the same rule as the close
+    keys). The question is a card at the row; without cards it is in the row, and a second click inside the guard's window closes."""
     tab = boss.tab_for_id(tab_id)
-    if tab is None:
-        return
+    if tab is not None:
+        import kittymux_ask
+        with kittymux_ask.near("row", lambda: row_box(tab.os_window_id, tab_id)):
+            _close_tab(boss, tab, again)
+
+
+def _close_tab(boss, tab, again: str) -> None:
     try:
         import kittymux_agents
         import kittymux_closeguard as guard
@@ -492,6 +504,10 @@ def close_tab(boss, tab_id: int, again: str = "click ×") -> None:
         busy = guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in wins])
         if guard.decide("tab", tab.id, busy) == "close":
             (boss.close_tab_no_confirm if busy else boss.close_tab)(tab)
+            return
+        import kittymux_ask
+        if kittymux_ask.busy(boss, wins, tab.active_window, "tab", states, busy, "", lambda: boss.close_tab_no_confirm(tab)):
+            guard.clear()
             return
         state, agent = states[str(busy[0])]
         guard.set_text(guard.question(kittymux_agents.product_label(agent) if agent else "", state, again, "tab", len(busy) - 1),

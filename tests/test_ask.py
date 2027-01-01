@@ -34,16 +34,16 @@ class Words(unittest.TestCase):
     def test_what_stops(self):
         for panes, noun, tabs, said in (
                 ([("zsh", "prompt")], "pane", 1, ("Close zsh?", "Nothing else is running.")),
-                ([("nvim", "run")], "tab", 1, ("Close nvim?", "This stops nvim.")),
-                ([("nvim", "run"), ("zsh", "prompt")], "tab", 1, ("Close this tab?", "This stops nvim.")),
-                ([("nvim", "run"), ("vite", "run")], "tab", 1, ("Close this tab?", "This stops nvim and vite.")),
-                ([("nvim", "run"), ("vite", "run"), ("vite", "run"), ("top", "run")], "tab", 1, ("Close this tab?", "This stops nvim, vite and 2 more.")),
-                ([("node", "run"), ("node", "run")], "tab", 1, ("Close this tab?", "This stops node and 1 more.")),
-                ([("nvim", "run"), ("zsh", "prompt")], "window", 2, ("Close this window?", "This stops nvim in 2 tabs.")),
-                ([("nvim", "run")], "kitty", 1, ("Quit kitty?", "This stops nvim.")),
+                ([("nvim", "run")], "tab", 1, ("Close nvim?", "nvim is still running.")),
+                ([("nvim", "run"), ("zsh", "prompt")], "tab", 1, ("Close this tab?", "nvim is still running.")),
+                ([("nvim", "run"), ("vite", "run")], "tab", 1, ("Close this tab?", "nvim and vite are still running.")),
+                ([("nvim", "run"), ("vite", "run"), ("vite", "run"), ("top", "run")], "tab", 1, ("Close this tab?", "nvim, vite and 2 more are still running.")),
+                ([("node", "run"), ("node", "run")], "tab", 1, ("Close this tab?", "node and 1 more are still running.")),
+                ([("nvim", "run"), ("zsh", "prompt")], "window", 2, ("Close this window?", "nvim is still running in 2 tabs.")),
+                ([("nvim", "run")], "kitty", 1, ("Quit kitty?", "nvim is still running.")),
                 ([("zsh", "prompt"), ("zsh", "shell")], "tab", 1, ("Close this tab?", "2 panes, nothing running.")),
                 ([("this pane", "rex")], "tab", 1, ("Close this pane?", "It keeps running in Rex.")),
-                ([("this pane", "rex"), ("nvim", "run")], "tab", 1, ("Close this tab?", "This stops nvim. Rex keeps the rest."))):
+                ([("this pane", "rex"), ("nvim", "run")], "tab", 1, ("Close this tab?", "nvim is still running. Rex keeps the rest."))):
             with self.subTest(panes=panes):
                 self.assertEqual(Q.words(panes, noun, tabs), said)
 
@@ -100,13 +100,13 @@ class Route(unittest.TestCase):
         got, shown = self.ask("Are you sure", self.boss.handle_close_tab_confirmation, 7, window=self.boss.tab[1], title="Close tab?")
         self.assertEqual((got, self.boss.asked), ("card", []))
         _boss, origin, title, line, yes, answer, chosen = shown.call_args.args
-        self.assertEqual((origin, title, line, yes, chosen), (self.boss.tab[1], "Close this tab?", "This stops nvim.", "Close", "yes"))
+        self.assertEqual((origin, title, line, yes, chosen), (self.boss.tab[1], "Close this tab?", "nvim is still running.", "Close", "yes"))
         answer(True), answer(False), answer(None)
         self.assertEqual(self.boss.answers, [(True, 7), (False, 7), (False, 7)])
 
     def test_quitting_names_every_tab_and_its_button(self):
         _got, shown = self.ask("Quit?", self.boss.handle_quit_confirmation)
-        self.assertEqual(shown.call_args.args[2:5], ("Quit kitty?", "This stops nvim and 1 more in 2 tabs.", "Quit"))
+        self.assertEqual(shown.call_args.args[2:5], ("Quit kitty?", "nvim and 1 more are still running in 2 tabs.", "Quit"))
 
     def test_a_question_of_ours_keeps_its_default(self):
         said = Q.Ask("End shell everywhere? It stops.", title="End shell everywhere?", line="This stops zsh.", yes="End")
@@ -125,6 +125,52 @@ class Route(unittest.TestCase):
             self.assertEqual((got, msg, type(msg), kw["confirm_on_accept"], kw["window"]), ("kitty's", "Close it?", str, False, self.boss.tab[0]))
 
 
+class Busy(unittest.TestCase):
+    """An agent that is busy: the reason is on the card, and the close key pressed again is a yes."""
+
+    def ask(self, states, ids, card="card", noun="tab"):
+        boss, done = Boss(), []
+        with patch.object(Q, "question", return_value=card) as shown, patch("kittymux_cards.foreground", lambda child: (child, "")):
+            shows = Q.busy(boss, boss.tab, boss.tab[1], noun, states, ids, "ctrl+shift+q", lambda: done.append(1))
+        return shows, shown.call_args.args, done
+
+    def test_it_says_why(self):
+        for state, line in (("working", "Claude Code is working."), ("waiting", "Claude Code needs you."), ("limited", "Claude Code hit a limit.")):
+            shows, args, _done = self.ask({"2": (state, "claude")}, [2])
+            self.assertEqual((shows, args[2], args[3], args[-1]), (True, "Close this tab?", line, "ctrl+shift+q"))
+        _s, args, _d = self.ask({"1": ("working", "codex"), "2": ("waiting", "claude")}, [1, 2])
+        self.assertEqual(args[3], "Codex is working, and 1 more.")
+
+    def test_only_a_yes_closes_and_without_a_card_the_row_asks(self):
+        _shows, args, done = self.ask({"2": ("working", "claude")}, [2])
+        args[5](None), args[5](False)
+        self.assertEqual(done, [])
+        args[5](True)
+        self.assertEqual(done, [1])
+        self.assertFalse(self.ask({"2": ("working", "claude")}, [2], card=None)[0])
+
+
+class Place(unittest.TestCase):
+    """The card belongs to what was clicked."""
+
+    def test_under_the_row_or_the_button_and_above_at_the_bottom(self):
+        row, button = (0, 200, 240, 232), (1100, 15, 1122, 37)
+        self.assertEqual(S.beside("row", row, 296, 108, 800, 4), (0, 236))
+        self.assertEqual(S.beside("row", (0, 740, 240, 772), 296, 108, 800, 4), (0, 628))
+        self.assertEqual(S.beside("button", button, 296, 108, 800, 4), (826, 41))
+
+    def test_a_key_asks_over_the_pane(self):
+        x, y = S.beside("pane", (700, 100, 1200, 700), 296, 108, 800, 4)
+        self.assertEqual((x + 148, y + 54), (950, 370))
+
+    def test_what_was_clicked_counts_only_inside_and_only_when_it_is_drawn(self):
+        with Q.near("row", lambda: (0, 0, 9, 9)):
+            self.assertEqual(Q._RT.where[0], "row")
+        self.assertIsNone(Q._RT.where)
+        with Q.near("row", lambda: None):
+            self.assertIsNone(Q._RT.where)
+
+
 K = types.SimpleNamespace(GLFW_MOD_SHIFT=1, GLFW_MOD_ALT=2, GLFW_MOD_CONTROL=4, GLFW_MOD_SUPER=8, GLFW_FKEY_ENTER=57345, GLFW_FKEY_KP_ENTER=57414,
                           GLFW_FKEY_ESCAPE=57344, GLFW_FKEY_LEFT=57350, GLFW_FKEY_RIGHT=57351, GLFW_FKEY_UP=57352, GLFW_FKEY_DOWN=57353, GLFW_FKEY_TAB=57346,
                           GLFW_MOUSE_BUTTON_LEFT=0, GLFW_PRESS=1, GLFW_RELEASE=0, is_modifier_key=lambda k: k == 57441,
@@ -140,10 +186,10 @@ class Card(unittest.TestCase):
         self.enterContext(patch.dict(sys.modules, {"kitty": kitty, "kitty.fast_data_types": K}))
         self.answers = []
 
-    def card(self, chosen="yes"):
+    def card(self, chosen="yes", again=""):
         made = []
         with patch.object(S, "open_over", lambda boss, origin, kind, make: made.append(make)), patch.object(S, "palette", lambda: DARK):
-            Q.question(None, None, "Close nvim?", "This stops nvim.", "Close", self.answers.append, chosen)
+            Q.question(None, None, "Close nvim?", "This stops nvim.", "Close", self.answers.append, chosen, again)
         card = made[0].__new__(made[0])
         card.boss = types.SimpleNamespace(mappings=types.SimpleNamespace(), mouse_handler=None, current_visual_select=None, mark_window_for_close=MagicMock(),
                                           visual_window_select_mouse_handler=None)
@@ -156,8 +202,8 @@ class Card(unittest.TestCase):
         card.focus(card.overlay, True)
         return card
 
-    def press(self, card, key, mods=0, other=0):
-        ev = types.SimpleNamespace(key=key, mods=mods, alternate_key=other)
+    def press(self, card, key, mods=0, other=0, action=1):
+        ev = types.SimpleNamespace(key=key, mods=mods, action=action, alternate_key=other)
         self.assertTrue(card.boss.mappings.dispatch_possible_special_key(ev), "the key went on to the pane")
 
     def point(self, card, x, y, button, action):
@@ -182,6 +228,14 @@ class Card(unittest.TestCase):
 
     def test_another_layout_still_has_its_y_key(self):
         self.press(self.card("no"), 0x43D, other=ord("y"))
+        self.assertEqual(self.answers, [True])
+
+    def test_the_close_key_again_is_a_yes_but_holding_it_is_not(self):
+        card = self.card(again="ctrl+shift+q")
+        for key, mods, action in ((ord("q"), 5, 2), (ord("q"), 4, 1), (ord("w"), 5, 1)):         # held, without shift, another key
+            self.press(card, key, mods, action=action)
+        self.assertEqual(self.answers, [])
+        self.press(card, ord("q"), 5)
         self.assertEqual(self.answers, [True])
 
     def test_arrows_move_the_default_and_other_keys_do_nothing(self):

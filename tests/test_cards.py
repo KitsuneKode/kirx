@@ -43,6 +43,7 @@ class Cards(unittest.TestCase):
     def test_an_upgrade_reaches_a_process_that_already_loaded_the_old_encoder(self):
         """A kitty that kept the old, colour-rounding encoder drew a blank pane with a cut header."""
         import ctypes
+        import importlib
         import shutil
         import subprocess
         from pathlib import Path
@@ -76,6 +77,12 @@ class Cards(unittest.TestCase):
                 build(6)
                 self.assertEqual(kind_by_path(), 3, "control: the loader hands back the old library by path")
                 self.assertTrue(C.available())
+                opened = len(os.listdir("/proc/self/fd"))
+                for _ in range(5):                                # five reloads of an unchanged library
+                    importlib.reload(C)
+                    C.LIB = lib
+                    self.assertTrue(C.available())
+                self.assertEqual(len(os.listdir("/proc/self/fd")), opened)
 
     def test_padding_and_compensatory_pixels(self):
         from collections import namedtuple

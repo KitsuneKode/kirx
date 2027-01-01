@@ -43,13 +43,20 @@ def targets(rect, scale, active, name_width):
     return (l, t, buttons[0][1][0] if buttons else r, bottom), buttons
 
 
+_held = globals().get("_held", {})      # file → the descriptor it was loaded through; a module reload keeps it
+
+
 @lru_cache(maxsize=1)
 def encoder():
     """The PNG encoder, or None when this build cannot draw cards. Remembered either way until the next reload."""
     # The loader knows a library by its path, so after an upgrade it hands a running kitty the OLD one again. A descriptor that
     # stays open is a name nothing else has had; a file that did not change is still mapped only once.
     try:
-        fn = ct.CDLL(f"/proc/self/fd/{os.open(LIB, os.O_RDONLY | os.O_CLOEXEC)}").encode
+        st = os.stat(LIB)
+        key = st.st_dev, st.st_ino, st.st_mtime_ns
+        if key not in _held:
+            _held[key] = os.open(LIB, os.O_RDONLY | os.O_CLOEXEC)
+        fn = ct.CDLL(f"/proc/self/fd/{_held[key]}").encode
     except (OSError, AttributeError):
         return None
     fn.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_size_t, ct.c_void_p, ct.c_size_t]
@@ -117,6 +124,13 @@ def hit(card, x, y):
     return None
 
 
+def button_box(w, name):
+    """A header button of a pane in window pixels, or None when it is not drawn."""
+    import kittymux_pxbar as px
+    card = px._S.windows.get(w.os_window_id, {}).get("cards", {}).get(w.id)
+    return dict(card[2]).get(name) if card else None
+
+
 def activate(tab, w, action):
     from kitty.fast_data_types import get_boss
 
@@ -139,7 +153,9 @@ def activate(tab, w, action):
             tab.layout_action(name, (axis,))
     elif action in ("float", "close"):
         args = ("toggle",) if action == "float" else ("window", "click ×")
-        boss.run_kitten_with_metadata(str(ROOT / "python" / f"{action}-kit.py"), args=args, window=w)
+        import kittymux_ask
+        with kittymux_ask.near("button", lambda: button_box(w, action)):
+            boss.run_kitten_with_metadata(str(ROOT / "python" / f"{action}-kit.py"), args=args, window=w)
 
 
 def title_mouse(original):

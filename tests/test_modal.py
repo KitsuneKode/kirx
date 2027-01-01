@@ -737,6 +737,22 @@ class AboveTests(unittest.TestCase):
         queue.pop()()
         self.assertEqual(drawn, [4, 5])
 
+    def test_an_escape_pressed_while_the_card_starts_closes_it(self):
+        mod = _load_palette()
+        move = "\x1b[<35;10;50M"
+        for data, held, later, closes in (("\x1b", "\x1b", "\x1b", True), ("\x1b\x1b", "\x1b\x1b", "", True), ("\x1b" + move, "", "", True),
+                                          (move, "", "", False), (move + "\x1b", "\x1b", "\x1b[<35", False), ("\x1b[", "\x1b[", "\x1b[", False)):
+            with self.subTest(data), unittest.mock.patch.object(mod.Handler, "__enter__", lambda ui: None, create=True):
+                ui = mod.Palette("palette")
+                ui.asyncio_loop, ui.quit_loop = MagicMock(), MagicMock()
+                ui._tui_loop = types.SimpleNamespace(parse_input_from_terminal=lambda data, paste: held, read_buf="")
+                ui.__enter__()
+                self.assertEqual(ui._tui_loop.parse_input_from_terminal(data, False), held)
+                ui._tui_loop.read_buf = later                     # what the loop holds 20 ms on
+                for call in ui.asyncio_loop.call_later.call_args_list:
+                    call.args[1]()
+                self.assertEqual(ui.quit_loop.called, closes)
+
     def test_menu_leaves_the_left_mask_and_one_right_copy_clear(self):
         import kittymux_above as above
         place = lambda h, pointer, width=1240: above.menu_place(width, 600, 208, h, pointer, None, 250, 12)

@@ -39,10 +39,16 @@ def until(label, check):
 
 
 def question(wid):
-    result = json.loads(kitty("kitten", Path(__file__).with_name("probe_card_geometry.py"), "close-state"))
-    assert str(wid) in result, "working agent closed without asking"
-    asking, text = result[str(wid)]
-    return asking and "working" in text and str(wid) in geometry()["cards"]
+    """The card that asks, under the close button it came from."""
+    assert str(wid) in geometry()["cards"], "working agent closed without asking"
+    card = json.loads(kitty("kitten", Path(__file__).with_name("probe_card_geometry.py"), "close-state"))
+    if card is None:
+        return False
+    _l, _t, right, bottom = dict(geometry()["cards"][str(wid)][2])["close"]
+    (x, y), (w, _h) = card["place"], card["size"]
+    assert card["said"] == ["Close Claude Code?", "Claude Code is working."], card
+    assert x + w == right and 0 < y - bottom <= 8, (card, right, bottom)
+    return True
 
 
 def point(wid, name="header"):
@@ -138,7 +144,12 @@ for attempt in range(int(os.environ.get("CARD_CLOSE_REPEATS", "1"))):
     until("fixture did not report working", working)
     click(one, "close")
     until("no busy-agent question", lambda: question(one))
+    subprocess.run(["import", "-window", "root", Path(out) / "ask-pane.png"], check=True)
+    pointer("key", "Escape")
+    until("Escape did not put the pane back", lambda: active() == one)
     click(one, "close")
+    until("no second question", lambda: question(one))
+    pointer("key", "Return")
     until("confirmed close failed", lambda: list(geometry()["cards"]) == [str(two)])
     print("ok  close and busy-agent confirmation", flush=True)
 

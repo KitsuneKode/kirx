@@ -172,6 +172,11 @@ def handle_result(args, answer, target_window_id, boss):
         if guard.decide(what, target, busy) == "close":
             _close(boss, what, window, tab, confirm, answered=bool(busy))
             return
+        import kittymux_ask
+        if kittymux_ask.busy(boss, list(tab) if what == "tab" and tab is not None else [window], window, "tab" if what == "tab" else "pane", states, busy, chord,
+                             lambda: _close(boss, what, window, tab, answered=True)):
+            guard.clear()
+            return
         first = str(busy[0])
         state, agent = states[first]
         line = guard.question(kittymux_agents.product_label(agent) if agent else "", state, chord, what, len(busy) - 1)

@@ -87,7 +87,9 @@ assert where, "no question came"                      # narrower than 296 only i
 width, height = where[2] - where[0], where[3] - where[1]
 print("question", where, flush=True)
 assert 180 * scale <= width <= 296 * scale + 2 and abs(height - 108 * scale) <= 2, f"the question is {width} x {height}, not the small card"
-assert abs(where[0] + where[2] - W) <= 2, "not in the middle"
+side = B["at"]["right"]                                          # the sidebar's width: the pane is what is left of the window
+if side + width < W - side:                                      # a narrow window keeps the card clear of the sidebar's edge
+    assert abs(where[0] + where[2] - side - W) <= 8 * scale, "not in the middle of the pane"
 wrong = [n for n, p in enumerate(during) if not same(p, rest) and not same(p, shown)]
 assert not wrong, f"swaps {wrong} of {len(during)} show something else than the pane or the finished card"
 print(f"ok  one finished picture over the live pane ({len(during)} swaps)")
@@ -130,21 +132,57 @@ def by_menu():
     move(x + 60 * scale, y + 134 * scale), time.sleep(.2), click()
 
 
+def card():
+    """Where kitty has the card, as (left, top, right, bottom)."""
+    got = json.loads(kitty("kitten", HERE / "probe_card_geometry.py", "close-state"))
+    (x, y), (w, h) = got["place"], got["size"]
+    return x, y, x + w, y + h
+
+
 doors = (("kitty's own close_tab", lambda: key("F7")), ("ctrl+shift+q", lambda: key("ctrl+shift+q")),
          ("the close cross", lambda: (move(*cross()), time.sleep(.25), click())), ("a middle click", lambda: (move(*middle()), time.sleep(.25), click(2))),
          ("the menu", by_menu))
-answers = (("Enter", lambda: key("Return")), ("y", lambda: key("y")), ("click Close", lambda: (move(*button(where, "yes")), time.sleep(.1), click())))
+answers = (("Enter", lambda: key("Return")), ("y", lambda: key("y")), ("click Close", lambda: (move(*button(card(), "yes")), time.sleep(.1), click())))
 for n, (door, act) in enumerate(doors):
     act()
     until(f"{door}: no question", lambda: active() != wid)
     settle(.2)
     assert tab in tabs(), f"{door} closed the tab without asking"
+    at = card()
+    if n < 2:                                                    # a key: over the pane
+        assert at == where, (door, at, where)
+    else:                                                        # the pointer: under the tab's own row, from its left end
+        row = next(t for t in B["spots"]()["tabs"] if t["id"] == tab)
+        assert at[0] <= 12 * scale and abs(at[1] - row["bottom"] - 4 * scale) <= 1, (door, at, row)
+        subprocess.run(["import", "-window", "root", out / f"{theme}-ask-row.png"], check=True)
     name, yes = answers[n % len(answers)]
     yes()
     until(f"{door}, {name}: the tab is still there", lambda: tab not in tabs())
     print(f"ok  {door} asks, {name} closes", flush=True)
     move(*REST)
     wid, tab = new_tab()
+
+# the menu lies over the strip where the sidebar hides the pane headers' pixels: closing it must never show them, not for one frame
+for turn in range(8):
+    frames.write_bytes(b"")
+    move(*middle())
+    settle(.15)
+    record.touch()
+    click(3)
+    settle(.15)
+    at = key("Escape")
+    settle(.2)
+    record.unlink()
+    seen = list(swaps())
+    menu, closed = [p for t, p in seen if t < at][-1], seen[-1][1]
+    assert box(menu, closed), "the menu did not close"
+    wrong = [p for t, p in seen if t >= at and not same(p, menu) and not same(p, closed)]
+    if wrong:
+        wrong[0].convert("RGB").save(out / f"{theme}-menu-close-wrong.png")
+    assert not wrong, f"closing the menu showed something else for {len(wrong)} swaps (turn {turn}), at {box(wrong[0], closed)}"
+    move(*REST)
+    settle(.1)
+print("ok  the menu goes in one step, 8 times")
 
 # a tab closed from outside while its question is open: the question goes too and the keyboard works again
 key("F7")

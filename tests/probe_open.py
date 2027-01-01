@@ -15,6 +15,6 @@ def handle_result(args, answer, wid, boss):
     tm = boss.active_tab_manager
     state = px.windows[tm.os_window_id]
     scale = state["sig"][4]
-    tabs = [dict(id=h.tab_id, row=[round(60 * scale), round(h.y0 + 14 * scale)], cross=[round(state["right"] - 17 * scale), round(h.y0 + 16 * scale)])
+    tabs = [dict(id=h.tab_id, bottom=h.y1, row=[round(60 * scale), round(h.y0 + 14 * scale)], cross=[round(state["right"] - 17 * scale), round(h.y0 + 16 * scale)])
             for h in state["hits"] if h.kind == "tab"]
-    return json.dumps(dict(scale=scale, tabs=tabs))
+    return json.dumps(dict(scale=scale, right=state["right"], tabs=tabs))

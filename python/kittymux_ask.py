@@ -5,12 +5,27 @@ menu. `install` wraps that one public method. A question about closing, or one o
 an older kitty, text mode or a failure gets kitty's own question, unchanged. kitty still decides whether to ask."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import sys
+import types
 
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "xonsh", "elvish", "tcsh", "csh", "pwsh"}
 RUNNERS = {"python", "python3", "node", "bun", "deno", "ruby", "perl", "bash", "sh", "zsh"}      # the script says more than they do
 NAMED = 2                        # programs named before "and 3 more"
+WHOLE = ("handle_close_os_window_confirmation", "handle_quit_confirmation")        # about more than one tab: in the middle of the window
+DOING = {"working": "is working", "waiting": "needs you", "limited": "hit a limit"}
+_RT = sys.modules.setdefault("_kittymux_ask_rt", types.SimpleNamespace(where=None))
+
+
+@contextmanager
+def near(kind: str, box):
+    """A question asked inside belongs to what was clicked: `box()` is its rectangle in window pixels, `kind` as in kittymux_small.beside."""
+    try:
+        _RT.where = (kind, box) if box() else None
+        yield
+    finally:
+        _RT.where = None
 
 
 class Ask(str):
@@ -59,7 +74,7 @@ def words(panes, noun: str = "tab", tabs: int = 1) -> tuple[str, str]:
         seen = list(dict.fromkeys(stops))[:NAMED]
         more = len(stops) - len(seen)
         named = ", ".join(seen) + (f" and {more} more" if more else "") if len(seen) < 2 or more else " and ".join(seen)
-        line = f"This stops {named}" + (f" in {tabs} tabs." if tabs > 1 else ".")
+        line = f"{named} {'is' if len(stops) == 1 else 'are'} still running" + (f" in {tabs} tabs." if tabs > 1 else ".")
         if rex:
             line += " Rex keeps the rest."
     elif rex:
@@ -99,7 +114,7 @@ def about(boss, callback, args):
     if what == "handle_close_tab_confirmation":
         tab = boss.tab_for_id(args[0])
         return words(describe(tab, _pane(tab.active_window)), "tab") if tab is not None else None
-    if what in ("handle_close_os_window_confirmation", "handle_quit_confirmation"):
+    if what in WHOLE:
         managers = list(boss.os_window_map.values()) if what == "handle_quit_confirmation" else [boss.os_window_map[args[0]]]
         tabs = [t for tm in managers for t in tm]
         return words(describe((w for t in tabs for w in t), _pane(boss.active_window)), "kitty" if what == "handle_quit_confirmation" else "window", len(tabs))
@@ -112,15 +127,41 @@ def _pane(window):
     return window
 
 
-def question(boss, origin, title: str, line: str, yes: str, answer, chosen: str):
-    """Show the card. `answer(True, False or None)` runs once: None when it went away without one. The overlay window, or None."""
+def busy(boss, windows, active, noun: str, states: dict, ids, again: str, then) -> bool:
+    """Ask before a busy agent is closed (kittymux_closeguard decided that), with the reason. `then()` runs on a yes; `again` is the close
+    key, and pressing it once more is one. False when the card cannot show: the caller asks in the tab's row."""
+    import kittymux_agents
+    state, agent = states[str(ids[0])]
+    who = kittymux_agents.product_label(agent) if agent else "An agent"
+    line = f"{who} {DOING.get(state, 'is busy')}" + (f", and {len(ids) - 1} more." if len(ids) > 1 else ".")
+    title = words(describe(windows, active), noun)[0]
+    return question(boss, boss.active_window, title, line, "Close", lambda ok: then() if ok else None, "yes", again) is not None
+
+
+def _middle(origin):
+    from kittymux_cards import outer_box
+    return "pane", lambda: outer_box(_pane(origin).geometry)
+
+
+def question(boss, origin, title: str, line: str, yes: str, answer, chosen: str, again: str = "", whole: bool = False):
+    """Show the card: at what was clicked, else over the pane, or over the `whole` window. `answer(True, False or None)` runs once: None
+    when it went away without one. The overlay window, or None."""
     import kittymux_askpx
     import kittymux_small as S
 
     class Question(S.Small):
+        said = title, line
+
         def render(self, room, scale):
             return kittymux_askpx.render(title, line, yes, "Cancel", self.colors, room[0], scale, chosen=self.chosen, hot=self.hot,
                                          pressed=self.pressed if self.pressed == self.hot else None, resources=S.resources())
+
+        def press(self, ev):
+            from kitty.fast_data_types import GLFW_PRESS
+            if again and ev.action == GLFW_PRESS and S.chord(ev) == frozenset(again.split("+")):     # a held key repeats: not an answer
+                self.choose("yes")
+                return True
+            return super().press(ev)
 
         def key(self, name):
             if name == "enter" or name == " ":
@@ -141,6 +182,7 @@ def question(boss, origin, title: str, line: str, yes: str, answer, chosen: str)
             answer(None)
 
     Question.colors, Question.chosen = S.palette(), chosen
+    Question.where = None if whole else _RT.where or _middle(origin)
     return S.open_over(boss, origin, "ask", Question)
 
 
@@ -152,7 +194,8 @@ def wrap_confirm(original):
                 def answer(ok):
                     callback(confirm_on_cancel if ok is None else ok, *args)
                 overlay = question(boss, window or boss.active_window, *said, getattr(msg, "yes", "Quit" if said[0].startswith("Quit") else "Close"),
-                                   answer, "yes" if confirm_on_accept else "no")
+                                   answer, "yes" if confirm_on_accept else "no",
+                                   whole=getattr(callback, "__name__", "") in WHOLE)
                 if overlay is not None:
                     return overlay
         except Exception:

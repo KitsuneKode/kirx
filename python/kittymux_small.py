@@ -28,6 +28,27 @@ def picture(png: bytes, cols: int, rows: int, placement: int) -> bytes:
     return b"".join(out)
 
 
+GAP = 4                             # between a card and the row or button it belongs to
+
+
+def beside(kind: str, box, w: int, h: int, height: int, gap: int) -> tuple[int, int]:
+    """Where a card of w x h goes: under the "row" from its left end, under the "button" from its right end (above either when there is
+    no room below), or a little over the middle of the "pane". kittymux_above.position keeps it inside the window."""
+    from kittymux_above import OPTICAL_CENTER
+    left, top, right, bottom = box
+    if kind == "pane":
+        return (left + right - w) // 2, top + round((bottom - top) * OPTICAL_CENTER - h / 2)
+    return left if kind == "row" else right - w, bottom + gap if bottom + gap + h <= height - gap else top - gap - h
+
+
+def chord(ev) -> frozenset:
+    """A key event as the set {"ctrl", "shift", "q"}, to compare with a mapping's words."""
+    from kitty import fast_data_types as F
+    mods = (("ctrl", F.GLFW_MOD_CONTROL), ("shift", F.GLFW_MOD_SHIFT), ("alt", F.GLFW_MOD_ALT), ("super", F.GLFW_MOD_SUPER))
+    code = ev.alternate_key if ev.key > 127 and ev.alternate_key else ev.key
+    return frozenset([name for name, bit in mods if ev.mods & bit] + [chr(code).lower()])
+
+
 def palette():
     """The theme's colours as every card draws them."""
     from kitty.fast_data_types import get_options
@@ -70,6 +91,7 @@ class Small(Layer):
     """What the two cards share. A subclass draws (`render` -> png, width, height, hits) and says what a key does."""
 
     kind = "ask"
+    where = None                    # (kind, box()) for `beside`; None: the middle of the window, or the pointer
 
     def __init__(self, boss, origin, overlay, view, pointer=None):
         self.hot = self.pressed = None
@@ -100,12 +122,14 @@ class Small(Layer):
         if self.over or a.destroyed:
             return
         scale = scale_of(self.view, viewport_for_window(a.os_window_id)[5])
-        card = self.render(room(self.view, self.kind == "tab", scale), scale)
+        card = self.render(room(self.view, self.kind == "tab" or self.where, scale), scale)
         self.hits, self.placement = card.hits, 3 - self.placement
         self.grid = a.screen.columns, a.screen.lines
         a.screen.restore_scrollback(picture(card.png, *self.grid, self.placement))
         if self.size is None or list(self.size[:2]) != [card.width, card.height]:
             self.size = [card.width, card.height, position(*self.view[:2], card.width, card.height, margin=round(scale * CP.MARGIN))[1]]
+        if self.where:
+            self.pointer = beside(self.where[0], self.where[1](), card.width, card.height, self.view[1], round(scale * GAP))
         super().paint()
 
     def moved(self) -> None:
@@ -184,15 +208,14 @@ class Small(Layer):
 
     # leaving
     def close(self, then=None) -> None:
-        """Take the card off the screen now and let kitty remove the overlay, then run `then` (or `leave`)."""
+        """Let kitty remove the overlay, then run `then` (or `leave`). Never hide it first: for the frame in between the shader still
+        takes its place as covered, and shows the header pixels the sidebar keeps there."""
         if self.over:
             return
-        from kitty.fast_data_types import update_window_visibility
         a = self.overlay
         self.focus(a, False)
         self.over = True
         if not a.destroyed:
-            update_window_visibility(a.os_window_id, a.tab_id, a.id, False)
             self.boss.mark_window_for_close(a)
         (then or self.leave)()
 
