@@ -31,7 +31,7 @@ import sys
 import time
 import types
 
-import kittymux_procs
+import kittymux_panecwd
 
 _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
     scan_timer=None, interval=0.0,
@@ -648,7 +648,7 @@ def _agent_spec(window) -> dict | None:
     if not agent or state not in ("working", "waiting", "limited", "error", "done", "idle"):
         return None
     child = getattr(window, "child", None)
-    cwd = kittymux_procs.cwd(child) if child is not None else ""
+    cwd = kittymux_panecwd.cwd(child) if child is not None else ""
     tab = None
     try:
         tab = window.tabref()
@@ -789,7 +789,7 @@ def _publish_tabs(boss, muted, by_window) -> None:
                 for w in list(tab):
                     spec = by_window.get(w.id, {})
                     child = getattr(w, "child", None)
-                    cwd = spec["cwd"] if spec else kittymux_procs.cwd(child)
+                    cwd = spec["cwd"] if spec else kittymux_panecwd.cwd(child)
                     uv = getattr(w, "user_vars", None) or {}
                     wins.append({"window_id": w.id, "active": w is lead, "cwd": cwd, "agent": spec.get("agent") or "",
                                  "state": spec.get("state") or "", "reason": spec.get("reason") or "",
@@ -860,7 +860,7 @@ def _sync_rings(boss, live: set, muted=None) -> None:
         _debug()
 
 
-@kittymux_procs.once
+@kittymux_panecwd.once
 def scan_all(timer_id=None) -> None:
     if timer_id is not None and timer_id != _RT.scan_timer:
         return                                               # a tick of a timer that was removed in the same batch (see kittymux_timers): not ours any more
@@ -953,7 +953,7 @@ def _prune_mutes(live, muted=None) -> None:
         _debug()
 
 
-@kittymux_procs.once
+@kittymux_panecwd.once
 def poke(window) -> None:
     """Resolve focus and hook changes immediately, before the next scan tick."""
     try:
