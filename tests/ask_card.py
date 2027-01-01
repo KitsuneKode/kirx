@@ -142,14 +142,16 @@ def by_menu():
 
 
 def card():
-    """Where kitty has the card, as (left, top, right, bottom)."""
+    """Where kitty has the card, as (left, top, right, bottom). Nothing while there is none."""
     got = json.loads(kitty("kitten", HERE / "probe_card_geometry.py", "close-state"))
+    if not got:
+        return ()
     (x, y), (w, h) = got["place"], got["size"]
     return x, y, x + w, y + h
 
 
 def said():
-    return json.loads(kitty("kitten", HERE / "probe_card_geometry.py", "close-state"))["said"]
+    return (json.loads(kitty("kitten", HERE / "probe_card_geometry.py", "close-state")) or {}).get("said")
 
 
 def under_row(door):
@@ -260,6 +262,34 @@ for turn in range(8):
     move(*REST)
     settle(.1)
 print("ok  the menu goes in one step, 8 times")
+
+# another row's right click while a menu is open: that row's menu now, so Close is about that tab; and a question takes no right click.
+# From the lower row to the upper one: a menu opens below the pointer and covers the rows there.
+upper = next(t for t in reversed(B["spots"]()["tabs"]) if t["id"] != tab and t["bottom"] < middle()[1])
+move(*middle()), time.sleep(.2), click(3)
+until("no menu on the lower row", lambda: active() != wid and card())
+time.sleep(.3)
+x, y = upper["row"]
+move(x, y), time.sleep(.2), click(3)
+until("the menu did not move to the upper row", lambda: card() and abs(card()[1] - y) <= 4 * scale)
+time.sleep(.2)
+assert abs(card()[0] - x) <= 4 * scale, (card(), x, y)
+move(x + 60 * scale, y + 134 * scale), time.sleep(.2), click()
+until("Close in the second menu asked nothing", lambda: active() != wid and said())
+settle(.2)
+assert abs(card()[1] - upper["bottom"] - 4 * scale) <= 1, ("the question is not about the upper row", card(), upper)
+for at in (button(card(), "yes"), button(card(), "no"), middle()):
+    move(*at), time.sleep(.1), click(3), time.sleep(.2)
+    assert said() and {tab, upper["id"]} <= set(tabs()), "a right click answered the question"
+key("n")
+until("n did not close the question", lambda: not card())
+kitty("focus-tab", "--match", f"id:{tab}")                       # kitty's own close_tab went to the tab it asked about
+until("the keyboard did not come back", lambda: active() == wid)
+move(*middle()), time.sleep(.2), click(3)
+until("no menu on the lower row", lambda: active() != wid)
+move(*REST), time.sleep(.1), click(3)
+until("a right click on the pane left the menu open", lambda: active() == wid)
+print("ok  a right click takes the menu to that row, closes it over the pane, and never answers a question")
 
 # a tab closed from outside while its question is open: the question goes too and the keyboard works again
 key("F7")
