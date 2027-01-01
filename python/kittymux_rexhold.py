@@ -36,7 +36,7 @@ def reason(err):
         return link.REFUSED, getattr(err, "short", "The server did not accept kirX.")
     if code in (errno.ECONNREFUSED, errno.ENOENT):
         return link.REFUSED, "The Rex server is not running."
-    return link.LOST, "No network." if code == errno.ENETUNREACH else "Connection lost."
+    return link.LOST, "Connection lost."
 
 
 def notice(why, step, typed, paused, cols):

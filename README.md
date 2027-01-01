@@ -176,6 +176,8 @@ nothing gets silently swallowed.
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
 
+Both Rex attachment clients accept Unix sockets and loopback TCP only. For a remote server, point `-S` at the local end of an SSH or TLS tunnel.
+
 On Linux, `./install.sh` builds a small Rust client for Rex panes when Cargo is available. New panes use it automatically. Open panes keep running. If the client is missing or cannot start, kirX uses Python. Run `KIRX_REX_ATTACH=python kirx rex attach work` to use Python for one attachment.
 
 Use `kirx rex open work --split` to keep your shell and open the block beside it.
@@ -345,8 +347,9 @@ variables — `kittymux_status` and `kittymux_msg` — that the watcher records 
 redraws on instantly. The message comes from `--msg`, from the hook's JSON on stdin
 (Claude Code `Notification` → `.message`) or from a JSON last argument (Codex `notify` →
 `.last-assistant-message`). It writes the OSC 1337 `SetUserVar` escape to the tty (works
-over ssh, no socket needed) and falls back to kitty remote control. It never blocks or
-fails the agent.
+over ssh, no socket needed) and falls back to kitty remote control. A stalled hook times out and returns success. Incorrect arguments exit with code 2.
+
+On Linux, `./install.sh` also tries to build Rust helpers for `bin/mux-status` and `kirx tabs --json`. If Cargo is unavailable, the build fails or a helper is missing or incompatible, the shell hook and Python tab reader still work. Set `KIRX_NATIVE_HOOKS=python` to use both fallbacks or `KIRX_NATIVE_HOOKS=native` to select compatible helpers. Plain `kirx tabs` stays in Python.
 
 Notifications and the "elsewhere" cues are covered under [Agent status → When you are elsewhere](#when-you-are-elsewhere).
 

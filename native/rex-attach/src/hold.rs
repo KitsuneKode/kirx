@@ -40,7 +40,6 @@ fn reason(err: &Error) -> (&'static str, &'static str) {
         Error::Io(io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
             ("refused", "The Rex server is not running.")
         }
-        Error::Io(io::ErrorKind::NetworkUnreachable) => ("lost", "No network."),
         Error::Io(_) | Error::Closed(_) => ("lost", LOST),
         Error::Revision(Revision::Newer) => ("refused", "Rex there is newer. Update kirX."),
         Error::Revision(Revision::Older) => ("refused", "Rex there is too old. Update it."),

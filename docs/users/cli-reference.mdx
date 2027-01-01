@@ -136,7 +136,7 @@ kirx rex open work --tab -S unix:///path/to/rex.sock
 
 `attach` temporarily uses the current terminal. `open` creates a tagged Rex pane with session-aware actions. Run workspace commands from the viewing kitty, since the shell on Rex may have no access to its socket. Use a session name or ID to attach to its focused terminal, or pass a terminal block name or ID. If a name is ambiguous, use the full ID. `open` defaults to a new tab and uses the Kitty instance you ran it from. `--split` opens a pane in your current tab and works with Kitty's splits layout.
 
-By default the client uses `REX_SERVER` or `$XDG_RUNTIME_DIR/rex/server.sock` (or the older `$XDG_RUNTIME_DIR/rex` socket). Use `-S` to select a Unix socket or a TCP `host:port`. TCP carries terminal input and output over plain HTTP WebSockets. Use it on a trusted connection, such as a loopback port forwarded over SSH. Start or configure the server separately.
+By default the client uses `REX_SERVER` or `$XDG_RUNTIME_DIR/rex/server.sock` (or the older `$XDG_RUNTIME_DIR/rex` socket). Use `-S` to select a Unix socket, `localhost` or a numeric loopback address with a port. Both clients use plain WebSockets locally. For another machine, forward a loopback port over SSH or a verified TLS tunnel and give kirX the local end. Use `-S tunnel://127.0.0.1:8010` for a forwarded port so web links in that pane use Rex forwarding. This label only tells kirX the loopback port leads to another machine. You must set up and authenticate the tunnel separately. Direct remote TCP and direct TLS URLs are unsupported. Start or configure the server separately.
 
 Press Ctrl+backslash twice to detach. The pane and tab close keys leave running programs on Rex. If kirX can verify a local Rex shell is at its prompt with no jobs, it closes that shell with undo. Without prompt integration or when the server cannot answer, only the view closes. Use **End shell** in the palette and confirm to stop the program everywhere, or run `kirx rex close` from the viewing kitty. If the terminal program exits, press any key to close the attachment.
 
@@ -293,6 +293,8 @@ Lists every live tab across running kitties from `$KITTYMUX_STATE/tabs.json`, dr
 kirx tabs
 kirx tabs --json
 ```
+
+On Linux, `./install.sh` also tries to build Rust helpers for `bin/mux-status` and `kirx tabs --json`. If Cargo is unavailable, the build fails or a helper is missing or incompatible, the shell hook and Python tab reader still work. Set `KIRX_NATIVE_HOOKS=python` to use both fallbacks or `KIRX_NATIVE_HOOKS=native` to select compatible helpers. Plain `kirx tabs` stays in Python.
 
 ## `kirx target`
 
