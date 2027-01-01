@@ -166,7 +166,9 @@ key Return
 wait_for counts 1 2 1
 wait_for has "Stand-in fork $sid"
 cmp "$repo/.env" "$repo/.worktrees/trial/.env"
-(cd "$repo" && cli worktree remove trial) | grep -Fq "Ignored files beyond unchanged copies: 0"
+preview=$(cd "$repo" && cli worktree remove trial)
+grep -Fq "Ignored files beyond unchanged copies: 0" <<<"$preview"
+grep -Fq "Repeat with --yes" <<<"$preview"
 [ -f "$repo/.worktrees/trial/.env" ] || fail "preview removed a worktree"
 printf 'new value\n' >>"$repo/.worktrees/trial/.env"
 if (cd "$repo" && cli worktree remove trial --yes); then fail "removed edited ignored file"; fi

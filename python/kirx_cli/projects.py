@@ -195,10 +195,10 @@ def _remove(sock, repo, branch, yes, discard=False):
         print("  " + name)
     if owner:
         print("Close its agent tab")
-    sys.stdout.flush()
     if not yes:
         print("Repeat with --yes to remove it if clean and merged")
         return 0
+    sys.stdout.flush()
     result = trees.remove(repo, item, discard=discard, close=lambda: _close(sock, item, owner))
     return 1 if result is False else 0
 
