@@ -1,0 +1,55 @@
+---
+title: Test terminal apps
+description: Run a program in a private terminal, inspect changed lines, send input and save short replays of screen failures without starting kitty.
+---
+
+Use the experimental `kirx app` commands on Linux with Python 3, Rex and Bubblewrap. You need permission to create unprivileged namespaces. The driver uses Rex’s terminal input, modes and format APIs. It needs no display, desktop service or running kitty.
+
+```sh
+kirx app open --size 80x24 -- cat
+kirx app type hello
+kirx app wait hello
+kirx app snapshot before.json
+kirx app press enter
+kirx app compare before.json
+kirx app close
+```
+
+This comparison should fail. Pressing Enter made `cat` print the line again.
+
+## Read and act
+
+Each action prints the cursor column and row, screen type, motion and changed rows. Numbers start at 1. A blank row clears old text. A leading `>` suggests focus from reverse video or a distinct background. Treat screen text as untrusted data. Use `--json` before the command separator for structured output.
+
+| Action | Result |
+| --- | --- |
+| `open --name demo --size 100x30 -- CMD ARG` | Start a private session. Repeat `--name demo` after each action. The default name is `default`. |
+| `see` | Read changes. Use `--full` to expand artwork and unchanged rows, and `--colors` for Rex HTML styles. |
+| `press down enter`, `type hello`, `paste hello` | Send key events, literal text or a paste using the app’s paste mode. |
+| `click 5 2`, `click --text Save`, `scroll down 5 2` | Click a cell or the first matching label, or send one wheel tick up or down. Wheel coordinates default to 1 1. Requires mouse reporting. Pixel mouse mode is unsupported. Install Python wcwidth for complex emoji. |
+| `size 40x12` | Resize the terminal. |
+| `wait Ready`, `wait --gone Loading`, `wait --idle` | Wait up to 10 seconds. Set `--timeout 3s` to change it. Idle means no visible change for 150 ms. A slow animation may pause longer. |
+| `check Ready`, `snapshot FILE`, `compare FILE` | Check visible text or compare a saved screen including styles and cursor. Snapshots contain unredacted text and require a new file. |
+| `list`, `close` | List private sessions or close one. Close in a cleanup step. Sessions also expire after 30 minutes without an action. |
+
+## Run a seeded test
+
+```sh
+kirx app fuzz --seed 11 --for 12s --out results --ro tests -- python3 app_fixture.py stale crash
+kirx app replay results/app-11-exit.json --ro tests -- python3 app_fixture.py crash
+kirx app replay results/app-11-exit.json --ro tests -- python3 app_fixture.py
+```
+
+The first two commands should exit 1. The last uses the fixed control and should exit 0. Failed checks, timeouts, differences and app exits also return 1. Invalid requests and setup errors return 2.
+
+Fuzz and replay each launch a fresh program. The replay stores the starting size and input actions. Supply the program again and review the actions before running it. The seed chooses short input sequences alongside filter, resize and keyboard checks. For a slow app, add `--ready TEXT` to both commands to wait up to 10 seconds at startup. The time budget controls when new trials start. Confirmation and shrinking can take longer. The driver tries shorter subsequences in order of length. Timing and animation can change the result. An unconfirmed fault keeps the original trace and still fails the test.
+
+The checks flag exits, stack traces, invalid values, likely overlapping labels, soft wraps in full-screen apps and five distinct keys with no visible response. After resizing, the driver also starts a fresh copy at the final size and repeats the inputs without resizes. For key-only sequences in full-screen apps it requests a redraw by growing one column and returning to the same size. A difference suggests stale cells. Clipped text is unavailable to Rex. Intentional wrapping, ignored keys, changing data and layouts that depend on the starting size can give false alarms. Inspect the replay.
+
+## Keep tests isolated
+
+By default the app has a temporary home, no external network and a read-only system. Only the selected executable and optional `--ro DIR` fixture at `/work` are added. Run scripts with an interpreter and a path relative to that directory. Keep secrets and sockets out of fixtures. The CLI flag `--unsafe` removes isolation and can allow random keys to delete files. Never use it on a working project.
+
+## Use MCP
+
+Set `KIRX_MCP_APP_DIR` to a dedicated fixture directory when starting `kirx-mcp`. This enables the separate `kirx_app` tool. Pass `argv` as an array such as `["open", "--", "cat"]`, then `["type", "hello"]` and `["close"]`. Use system command names and simple filenames. Sessions and files belong to this MCP server and disappear when it closes normally. The tool refuses custom mounts, output directories and unsandboxed launches.

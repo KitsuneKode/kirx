@@ -5,6 +5,10 @@ description: Every kirX command with its options and an example, from the health
 
 Start with **`kirx palette`** (`ctrl+alt+shift+space`) and search for a tab, agent, session, action or Settings. `kittymux` remains an alias for `kirx`. Run `kirx help` for the same list in your terminal. Commands that act on a kitty use the kitty they were started inside. Outside kitty, they use the newest socket you own whose kitty is still running.
 
+## `kirx app`
+
+Drive a terminal program on Linux without starting kitty. Run `kirx app open -- cat`, `kirx app type hello`, `kirx app check hello` and `kirx app close`. Requires Rex and, by default, Bubblewrap. See [testing terminal apps](/docs/developer/app-driver) for the actions, isolation limits and replay format.
+
 ## `kirx find`
 
 Press **`ctrl+shift+/`**, choose **Find in terminals** in the palette or run `kirx find` inside kitty. This replaces kitty’s search shortcut. If your layout needs Shift to type a slash, use the palette when the shortcut does not work. Type text exactly as it appears, including punctuation. A capital letter turns on case matching. Click Pane, Tab or All to change the search. Tab steps forward and Shift+Tab goes back.

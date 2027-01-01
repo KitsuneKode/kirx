@@ -1,0 +1,93 @@
+"""Exercise the public CLI on a real PTY without a display or a user's server."""
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = [ROOT / "bin/kirx", "app"]
+TARGET = ["--ro", ROOT / "tests", "--", "python3", "app_fixture.py"]
+if not shutil.which("rex"):
+    raise SystemExit(print("SKIP: install Rex to run the headless app rig"))
+
+
+def run(*args, code=0):
+    p = subprocess.run([*CLI, args[0], "--json", *args[1:]], text=True,
+                       capture_output=True, timeout=55)
+    assert p.returncode == code, (args, p.returncode, p.stdout[:500], p.stderr[:300])
+    return json.loads(p.stdout)
+
+
+with tempfile.TemporaryDirectory() as root:
+    os.environ.update(TMPDIR=root, HOME=root, REX_AUTOSTART="0", KITTYMUX_SOCKET_DIRS=root,
+                      REX_SERVER="unix:///missing", KITTY_LISTEN_ON="unix:/missing")
+    start = time.monotonic()
+    bad = run("fuzz", "--seed", "11", "--for", "12s", "--out", root, *TARGET, "stale", "crash", code=1)
+    elapsed = time.monotonic() - start
+    assert elapsed < 60
+    faults = bad["faults"]
+    assert set(faults) == {"redraw mismatch", "exit"}, bad
+    assert faults["exit"]["steps"] == [["press", "/"], ["press", "tab"]], bad
+    assert faults["redraw mismatch"]["steps"] == [["size", 40, 12]], bad
+    for fault in faults.values():
+        run("replay", fault["file"], *TARGET, "stale", "crash", code=1)
+        run("replay", fault["file"], *TARGET)
+    assert not run("fuzz", "--seed", "11", "--for", "12s", "--out", root, *TARGET)["faults"]
+    try:
+        result = run("open", "--size", "50x10", *TARGET)
+        assert result["focus"] == [1] and result["mouse"] and result["screen"] == "alternate"
+        assert run("list")["apps"] == ["default"]
+        snap = Path(root) / "sample"
+        run("snapshot", snap)
+        run("compare", snap)
+        assert run("click", "--text", "Save")["changes"]
+        run("scroll", "down")
+        run("size", "40x12")
+        run("wait", "--gone", "wide menu")
+        run("compare", snap, code=1)
+        run("wait", "--idle")
+        run("wait", "Save")
+        assert "html" in run("see", "--colors")["changes"][0]
+        run("check", "missing", code=1)
+        run("wait", "--timeout", ".1", "missing", code=1)
+        run("close")
+        check = ("import os, pathlib, socket, time; "
+                 "assert os.environ['HOME'] == '/tmp/home'; "
+                 "assert not os.path.exists('/run/user'); "
+                 "assert [n for _, n in socket.if_nameindex()] == ['lo']; "
+                 "print('private', flush=True); time.sleep(10)")
+        assert run("open", "--", "python3", "-c", check)["changes"][0]["text"] == "private"
+        run("close")
+        run("open", "--", "cat")
+        run("click", "1", "1", code=2)
+        run("type", "海")
+        run("check", "海")
+        run("close")
+        run("open", *TARGET, "crash")
+        assert run("press", "/", "tab", code=1)["exit"] == 17
+        assert not run("list")["apps"]
+        proc = subprocess.Popen([*CLI, "fuzz", "--for", "60s", "--out", root, *TARGET],
+                                stdout=subprocess.DEVNULL)
+        time.sleep(.7)
+        proc.send_signal(signal.SIGINT)
+        assert proc.wait(5) != 0
+        assert not list(Path(root).glob("kx-*"))
+        with subprocess.Popen([ROOT / "bin/kirx-mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, env=dict(os.environ, KIRX_MCP_APP_DIR=str(ROOT / "tests"))) as mcp:
+            for i, argv in enumerate((["open", "--", "cat"], ["type", "sample"], ["check", "sample"],
+                                      ["snapshot", "screen"], ["compare", "screen"], ["close"])):
+                msg = dict(jsonrpc="2.0", id=i, method="tools/call",
+                           params=dict(name="kirx_app", arguments=dict(argv=argv)))
+                print(json.dumps(msg), file=mcp.stdin, flush=True)
+                answer = json.loads(mcp.stdout.readline())["result"]
+                assert answer["structuredContent"].get("matched", True), answer
+            mcp.stdin.close()
+            assert mcp.wait(5) == 0
+    finally:
+        for name in run("list")["apps"]:
+            run("close", "--name", name)
+    print(f"PASS: both seeded faults in {elapsed:.2f}s, minimized replays, fixed control, actions, exit and interrupt cleanup")

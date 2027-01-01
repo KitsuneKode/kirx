@@ -41,6 +41,8 @@ jobs:
         run: |
           python3 -m pip install --quiet fonttools      # the icon-font coverage tests read the font's real glyph table
           python3 -m unittest discover -s tests
+      - name: headless terminal app driver (when Rex is installed)
+        run: python3 tests/rig_app.py
       - name: shell tests
         run: bash tests/test_mux_status.sh && bash tests/test_socket_lib.sh
       - name: shellcheck

@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Headless terminal tests.** Use `kirx app` to open an app, read changed rows, send keys, click, resize and compare screens. Seeded tests save short replays on faults. Requires Linux and Rex. The default sandbox uses Bubblewrap. The optional MCP tool needs its own fixture directory.
+
 - **Since you last looked.** The command palette starts with what your agents did while you looked elsewhere for five minutes or more: agents that need you (with their question), failed or out of quota, then finished runs (with their file and line summary when known). At most five rows appear, followed by **N more in Activity**. One agent appears once and is not repeated under **Needs you**; muted agents, closed panes and prompts the agent already moved past are left out. Once it has been on screen it does not repeat, while every event stays in **Activity**. Enter jumps to the pane and marks the event read; Tab opens its request. Built from existing inbox, agent and diff records in both the drawn and text cards.
 - **Faster command palette.** Tabs and picker results now open together without starting a second Python process. Press `ctrl+alt+shift+p` or leader `P` for Projects. Press again to close.
 - **Fewer duplicate shortcuts.** Use `ctrl+shift+comma` and `ctrl+shift+period` to move tabs, `ctrl+shift+q` to close a tab and `ctrl+shift+space` for sessions. kirX releases `ctrl+alt+shift` with the four arrows, `w` and `n`.

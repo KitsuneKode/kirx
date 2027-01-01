@@ -322,6 +322,19 @@ Every state change and every notification decision — sent, or the reason it wa
 `--last N` sets how many, `--all` covers every running kitty, `--json` is for scripts. The log is a bounded in-memory ring (300 events) plus a private (0600) file per kitty that rotates at 192 KB; it holds
 reason codes and window ids, never screen text.
 
+## Drive a terminal app without a display
+
+On Linux with Rex and Bubblewrap installed, try a private terminal in a temporary home with no network.
+
+```sh
+kirx app open --size 80x24 -- cat
+kirx app type hello
+kirx app check hello
+kirx app close
+```
+
+Each action shows the cursor and changed lines. Add `--json` for scripts. See the [agent guide](docs/developer/app-driver.mdx) for mouse input, snapshots, sandbox limits, seeded fuzzing, replays and the optional MCP tool.
+
 ## Agent status hooks (optional)
 
 Hooks add what the screen cannot say — the exact message an agent is waiting on and instant
