@@ -24,16 +24,30 @@ def position(width, height, w, h, pointer=None, *, top=None, margin=MENU_MARGIN)
     return max(0, (width - w) // 2), clamp(top, height - h)
 
 
-def menu_place(width, height, w, h, pointer, top, atlas, bar_height):
-    """(left, top, height) of the card. With pane cards the bottom of the sidebar, below `bar_height`, holds the shader's
-    source strips, and a menu over them shows up in every pane header. One too tall to stay above them opens beside the
-    sidebar; only a window with no room for that cuts it short."""
+def menu_place(width, height, w, h, pointer, top, atlas, inset):
+    """A menu may cover one of the two copies in the right margin.
+    Leave the left margin, metadata and bottom tile map clear."""
     if pointer is None or pointer[0] >= atlas:
         return (*position(width, height, w, h, pointer, top=top), h)
-    if h > bar_height and width - w - MENU_MARGIN >= atlas:
+    from kittymux_atlas import META
+    limit = (height - META) // 2
+    if h > limit and width - w - MENU_MARGIN >= atlas:
         return (*position(width, height, w, h, (atlas, pointer[1])), h)
-    h = min(h, bar_height)
-    return (*position(width, min(height, bar_height), w, h, pointer), h)
+    h = min(h, limit)
+    return (*position(width, height, w, h, pointer, margin=max(MENU_MARGIN, inset)), h)
+
+
+def room(view, menu, scale):
+    """How much of the window the reader may draw in, clear of the sidebar margins that hold the header ink."""
+    from kittymux_cardpx import MARGIN
+    width, height, _, atlas, inset = view
+    if atlas and menu:
+        # Both sides, or a narrow window's menu covers the left margin.
+        width = max(1, width - 2 * max(MENU_MARGIN, inset))
+    elif atlas:
+        # render() reserves its own margin on each side.
+        width = max(1, width - 2 * atlas + int(2 * MARGIN * scale))
+    return width, height
 
 
 def mouse_code(left, button, action, point, last, origin=(0, 0)):
@@ -55,10 +69,10 @@ def viewport(window):
     osw = window.os_window_id
     import kittymux_pxbar as px
     state = px._S.windows.get(osw, {})
-    # Pane headers sample the bottom of the bar *after* kitty paints our
+    # Pane headers sample the margins of the bar *after* kitty paints our
     # image. Covering those source pixels echoes card text in every header.
-    atlas = state["right"] if state.get("cards") else 0
-    return (*viewport_for_window(osw)[2:4], pt_to_px(72, osw) / 96, atlas)
+    atlas, inset = (state["right"], state.get("atlas_inset", 0)) if state.get("cards") else (0, 0)
+    return (*viewport_for_window(osw)[2:4], pt_to_px(72, osw) / 96, atlas, inset)
 
 
 def launch(boss, origin, kit, words, pointer):
@@ -166,13 +180,9 @@ class Layer:
             a.write_to_child("\x1bP@kitty-cmd" + json.dumps({"viewport": view}) + "\x1b\\")
         update_window_visibility(*ids, bool(self.size))
         if self.size:
-            width, height, _, atlas = view
+            width, height, _, atlas, inset = view
             cw, ch = min(width, self.size[0]), min(height, self.size[1])
-            bar = height
-            if self.pointer and self.pointer[0] < atlas:
-                import kittymux_pxbar as px
-                bar = px._S.windows.get(a.os_window_id, {}).get("bar_height", height)
-            left, top, ch = menu_place(width, height, cw, ch, self.pointer, self.size[2], atlas, bar)
+            left, top, ch = menu_place(width, height, cw, ch, self.pointer, self.size[2], atlas, inset)
             self.place = (left, top)
             # These spaces only reach the shaders. Pane cards already have
             # the active pane in the atlas. The ordinary outline needs its

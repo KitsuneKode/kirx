@@ -15,7 +15,14 @@ for dep in Xvfb xdotool kitty git import python3; do command -v "$dep" >/dev/nul
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/kl.XXXXXX"); CFG=$T/cfg SOCK="" STATE=$T/world/state W=$T/home/code
 XPID="" KPID="" GPID=""
-cleanup() { for p in $KPID $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null; if [ -n "${KEEP:-}" ]; then echo "kept $T"; else rm -rf "$T"; fi; }
+# shellcheck disable=SC2329  # EXIT trap
+cleanup() {
+  local status=$?
+  if [ -n "${OTHERS+x}" ] && [ "$(other_panes)" != "$OTHERS" ]; then echo "FAIL: another kitty changed"; [ "$status" != 0 ] || status=1; fi
+  for p in $KPID $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null
+  if [ -n "${KEEP:-}" ]; then echo "kept $T"; else rm -rf "$T"; fi
+  exit "$status"
+}
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; tail -8 "$T/k.log" 2>/dev/null; for l in "$STATE"/*error.log "$STATE"/*err.log; do [ -s "$l" ] && tail -15 "$l"; done; exit 1; }
 mkdir -p "$CFG" "$W" "$T/data/fonts" "$T/run"; chmod 700 "$T/run"
@@ -104,7 +111,10 @@ cat > "$T/agent" <<'A'
 #!/usr/bin/env bash
 b() { printf %s "$1" | base64 -w0 | tr -d =; }
 printf '\033]2;%s\033\\' "$3"
-if [ -n "${KMX_CARDS_SCENE:-}" ]; then
+if [[ -n ${KMX_INK_CHECK:-} ]]; then
+  # Full-block text keeps the foreground sample independent of the selected font.
+  printf '\033[0m██\033[2m██\033[0;34m██\033[2m██\033[0;31m██\033[0m\n'
+elif [ -n "${KMX_CARDS_SCENE:-}" ]; then
   if [ -n "${LD_AUDIT:-}" ]; then printf '\033[7m  \033[0m'; fi
   printf '\033[1m%s\033[0m\n\033[2m%s\033[0m\n' "$3" "$4"
 else
@@ -165,6 +175,12 @@ session() {   # the one window a group of scenes needs
     else
       A api "codex done Tests Passed"
     fi
+    if [[ -n ${KMX_RAIL_MANY:-} ]]; then
+      A api "codex blocked 'Design' 'Run lint?' permission"
+      for task in Deploy Audit Compare; do A api "codex working '$task' 'Reviewing tests'"; done
+      A web "claude error 'Fix build' 'Build failed'"
+      for task in Restore Migrate Verify Report Clean; do A infra "claude working '$task' 'Running tests'"; done
+    fi
     printf "focus_tab 0\n" ;;
   two|four)
     A web   "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"; P vsplit "codex blocked 'Write the migration tests' 'Run the migration?' permission"
@@ -186,7 +202,7 @@ PY
 python3 "$T/set.py" "$TREE" "$STATE" 0 preset || fail "preset"
 
 # the server picks a free display itself, so several of these can run side by side
-Xvfb -noreset -displayfd 3 -screen 0 ${KMX_SIZE:-1240x800}x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+Xvfb -noreset -displayfd 3 -screen 0 "${KMX_SIZE:-1240x800}"x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
 for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep 0.1; done
 [ -s "$T/display" ] || fail "no display"
 DISP=:$(cat "$T/display")
@@ -208,6 +224,12 @@ local cards=""
 if [[ "$1" == cards-* ]]; then
   cards=1
   touch "$STATE/cards-on"
+  if [[ -n ${KMX_RAIL_PAIR:-} ]]; then
+    # Let the eight-pane fixture print both lines before the resize probe.
+    # A default-sized startup grid can have just one visible cell row.
+    printf 'initial_window_width %s\ninitial_window_height %s\n' "$SW" "$SH" >> "$CFG/kitty.conf"
+  fi
+  if [[ -n ${KMX_FOCUS_COLOR:-} ]]; then touch "$STATE/card-focus-color-on"; fi
   if [[ -n ${KMX_ABOVE:-} ]]; then
     # Private binding for Settings, normally opened from the palette or CLI.
     echo "map f6 kitten $TREE/python/modal-kit.py settings" >> "$CFG/kitty.conf"
@@ -218,11 +240,11 @@ else
   rm -f "$STATE/cards-on"
 fi
 local audit=""
-if [[ -n ${KMX_ABOVE:-} || ( "$1" == cards-4 && -n "${KMX_CARDS_CHECK:-}" ) ]]; then
+if [[ -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || ( "$1" == cards-4 && -n "${KMX_CARDS_CHECK:-}" ) ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/cards_capture.c" -o "$T/frames.so" || fail compiler
   audit=$T/frames.so
 fi
-env -i KMX_ABOVE="${KMX_ABOVE:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
+env -i KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
   KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_PROFILE="${KMX_CPU:+1}" \
   KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \
@@ -247,7 +269,7 @@ cols() { [ "$COLS_NOW" = "$1" ] && return; COLS_NOW=$1; python3 "$T/set.py" "$TR
 pane() { K ls | python3 -c 'import sys,json
 print([w["id"] for o in json.load(sys.stdin) for t in o["tabs"] if t["is_active"] for w in t["windows"] if w["is_active"]][0])'; }
 shot() {   # the pixels around the pointer's resting place, so a redraw elsewhere is not taken for its highlight
-  local at=($KMX_POINTER) x y; x=$((at[0] > 40 ? at[0] - 40 : 0)); y=$((at[1] > 16 ? at[1] - 16 : 0))
+  local -a at; local x y; read -ra at <<< "$KMX_POINTER"; x=$((at[0] > 40 ? at[0] - 40 : 0)); y=$((at[1] > 16 ? at[1] - 16 : 0))
   DISPLAY=$DISP import -window root -crop "80x32+$x+$y" rgb:- | sha256sum
 }
 still() {   # still [OTHER]: the hash of those pixels once two pictures in a row agree (and differ from OTHER); nothing after 6 s
@@ -259,7 +281,7 @@ hover() {   # rest the pointer and wait until its highlight is on screen
   [ -n "${KMX_POINTER:-}" ] || return 0
   local size rest; size=$(X getdisplaygeometry); X mousemove $((${size% *} - 1)) $((${size#* } - 1)); sleep 0.3
   rest=$(still) || { echo "FAIL: the picture never came to rest" >&2; exit 1; }
-  X mousemove $KMX_POINTER
+  local x y; read -r x y <<< "$KMX_POINTER"; X mousemove "$x" "$y"
   still "$rest" >/dev/null || { echo "FAIL: nothing changed under the pointer at $KMX_POINTER" >&2; exit 1; }
 }
 snap() { local target=root; [[ "$1" == *-narrow ]] && target=$(win); hover; DISPLAY=$DISP import -window "$target" "$OUT/$THEME-$1.png" && echo "  $THEME-$1.png"; }
@@ -343,11 +365,17 @@ PY
 }
 group() { case $1 in projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
+OTHERS=$(other_panes)   # cleanup compares it, whether the run passed or not
 for s in $SCENES; do
   g=$(group "$s")
   if [ "$g" != "$NOW" ]; then [ -n "$NOW" ] && stop; boot "$g"; place; NOW=$g; cols 30; sleep 2.5; [ -n "${KMX_CPU:-}" ] && idle "$g"; fi
   case $s in
     cards-*) cols 30; snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry
+      if [[ -n ${KMX_RAIL_PAIR:-} ]]; then
+        cols rail; snap "$s-rail"
+        K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s-rail.json" || fail geometry
+      fi
+      if [[ -n ${KMX_TOGGLE:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/check_toggle.py" "$SOCK" "$OUT" || fail toggle; fi
       if [[ -n ${KMX_CARDS_BENCH:-} ]]; then
         K kitten "$REPO/tests/probe_cards_redraw.py" "$STATE" || fail redraw
         for _ in {1..1200}; do [ -s "$STATE/redraw.json" ] && break; sleep .1; done

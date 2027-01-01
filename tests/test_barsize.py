@@ -66,6 +66,27 @@ class BarsizeTests(unittest.TestCase):
     def event(self, x, button=-1, action=1):
         self.m._mouse_handler(types.SimpleNamespace(x=x, button=button, action=action))
 
+    def test_button_and_cycle_apply_width_only_when_visible(self):
+        import kittymux_barwidth as width
+
+        self.opts.tab_bar_edge = self.fdt.LEFT_EDGE
+        self.opts.custom_shaders = ("kittymux-pxbar-cards.pipeline",)
+        L.save(self.temp.name, os.getpid(), L.Layout("left", "full", 26))
+        with patch.object(width, "apply_width") as apply:
+            self.assertTrue(width.change(self.tm, "compact"))
+            apply.assert_called_once_with(self.boss, 1, minimum=1)
+            self.assertTrue(width.change(self.tm, "compact"))
+            apply.assert_called_with(self.boss, 26, minimum=1)
+            self.assertTrue(width.change(self.tm, "cycle"))
+            self.assertFalse(width.change(self.tm, "cycle"))  # hidden
+            self.assertFalse(width.change(self.tm, "cycle"))  # restore
+            self.assertEqual(apply.call_count, 3)
+            self.assertEqual(L.load(self.temp.name, os.getpid()), L.Layout("left", "full", 26))
+
+    def test_picture_does_not_inherit_the_text_bars_bigger_button(self):
+        with patch("kittymux_pxbar.active", return_value=True):
+            self.assertFalse(self.m._toggle_zone(self.tm, 950, 10))
+
     def test_release_recomputes_final_width_inside_throttle_interval(self):
         self.press()
         with patch.object(self.m.time, "monotonic", return_value=10.0):

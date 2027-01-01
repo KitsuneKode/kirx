@@ -614,12 +614,8 @@ class Palette(Handler):
         if not self.viewport:
             size = self.screen_size
             return size.cols * size.cell_width, size.rows * size.cell_height
-        from kittymux_cardpx import MARGIN
-        width, height, _, atlas = self.viewport
-        if atlas and self.page != "tab":
-            # render() reserves its own margin on each side.
-            width = max(1, width - 2 * atlas + int(2 * MARGIN * scale))
-        return width, height
+        from kittymux_above import room
+        return room(self.viewport, self.page == "tab", scale)
 
     def _draw_px(self, page, keys, note) -> None:
         import kittymux_cardpx as CP

@@ -24,7 +24,7 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
   cursor blinks (a 10 fps spinner once ran at ~1 fps on an idle window; the working mark now steps every 3 s, and a missed step shows just as badly). Use `kittymux_scan.refresh_bar`.
 - `sys.path`: a module's OWN directory must win over the config dir (insert config first, own last),
   or tests/rigs silently import the installed copy instead of the code under test.
-- `kittymux_barsize` keeps its drag/button state in `sys.modules["_kittymux_barsize_rt"]`: changing the width makes kitty
+- `kittymux_barsize` keeps its drag/button state in `sys.modules["_kittymux_barsize_rt"]`: calling `apply_options` after a width change can make kitty
   re-run `tab_bar.py` (→ reloads helper modules) in the middle of a drag, and module globals would be wiped (the first
   motion applied a width, the second found no drag). Same rule as the scanner.
 - Redraw cost: kitty redraws the whole vertical bar tab by tab (~10×/s while an agent works). Shared lookups (palette, merged pane state, verdict roll-ups, keyboard mode, usage alert, native-edge check)
@@ -53,7 +53,8 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
   the seam between them (`DIVIDER_CELLS`), ±`GRAB_CELLS` — exactly those two columns — so it never steals a click meant for a tab; the collapse button stops where it starts.
   Right-edge bars still draw the divider on the screen-side (outer) edge: a known limitation, not mirrored yet.
 - The header row's `«`/`»` is a button: `kittymux_barsize._handle` consumes its press+release and toggles
-  full ↔ rail via a saved layout + `load_config_file`. Build the toggled layout from the LIVE bar when nothing was saved.
+  full ↔ rail via a saved layout and `kittymux_barwidth.apply_width`. Build the toggled layout from the live bar when nothing was saved.
+  In kitty 0.51.1, `TabBar.layout` reads the process-wide width from `viewport_for_window`. Changing only `draw_data.max_tab_title_length` from 22 to 1 left the bar at 30 columns after resize. Set the process option and replace the title limit before laying out the bar. `TabManager.apply_options` can reload the custom module and draw with the old size. Hidden and edge changes still reload.
 - kitty caps every vertical tab's HEIGHT at `tab_title_max_lines` (kittymux.conf sets 4): a tab that draws more rows spills into
   the spacer row (no gap, no hairline, wrong extent). The first tab's header (2 rows) + title + subtitle must fit in the cap —
   `kittymux_layout.header_rows` degrades to a 1-row header when the cap is 3.

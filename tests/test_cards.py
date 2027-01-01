@@ -71,19 +71,24 @@ class Cards(unittest.TestCase):
     def test_borders_track_the_theme(self):
         import kittymux_theme as theme
 
-        for bg, fg, accent, quiet, active in [
-            (0x0D1117, 0xE6EDF3, 0x4C9DF3, 0x1D2229, 0x454C55),
-            (0xFFFFFF, 0x1F2328, 0x0969DA, 0xDCDFE3, 0xA3A9B1),
-            (0x777777, 0x797979, 0x757575, None, None),
-            (0, 0xFFFFFF, 0xFFFFFF, None, None),
+        for bg, fg, accent in [
+            (0x0D1117, 0xE6EDF3, 0x4C9DF3),
+            (0xFFFFFF, 0x1F2328, 0x0969DA),
+            (0x777777, 0x797979, 0x757575),
+            (0, 0xFFFFFF, 0xFFFFFF),
         ]:
-            a, b = theme.pane_lines(bg, fg, accent)
-            self.assertGreater(theme.contrast(a, bg), theme.contrast(b, bg))
-            self.assertGreater(theme.contrast(b, bg), 1.08)
-            if active:
-                for actual, target in [(a, active), (b, quiet)]:
-                    for shift in (0, 8, 16):
-                        self.assertLessEqual(abs(((actual >> shift) & 255) - ((target >> shift) & 255)), 1)
+            for opacity in (1, .85):
+                active, quiet = theme.pane_lines(bg, fg, None, opacity)
+                self.assertGreaterEqual(theme.contrast(active, bg), 4.3)
+                self.assertGreaterEqual(theme.contrast(quiet, bg), 1.5)
+                self.assertGreater(theme.contrast(active, bg), theme.contrast(quiet, bg) * 1.35)
+
+    def test_coloured_focus_is_opt_in(self):
+        import kittymux_theme as theme
+        self.assertFalse(S.get("card-focus-color").default)
+        self.assertEqual(theme.pane_lines(0, 0xffffff, 0x4c9df3)[0], 0x4c9df3)
+        neutral = theme.pane_lines(0, 0xffffff, None)[0]
+        self.assertEqual(neutral >> 16, neutral & 255)
 
     def test_task_titles_and_duplicates(self):
         self.assertEqual(C.agent_title("claude", "Claude Code", "web"), "Claude Code")
@@ -205,11 +210,31 @@ class Scene(unittest.TestCase):
                 out.append(C.scene(tm, bar, 1000, drawn))
         return out, tab
 
-    def test_a_bar_drawn_as_a_rail_gets_no_cards(self):
-        # 168 px is wide enough at scale 1, but an 18 pt font draws it at 1.5: 112 logical px, a rail.
-        out, tab = self.run_scene(168, 1.5, 700)
-        self.assertEqual((out, tab.relayouts), ([None], 0))
-        self.assertTrue(self.run_scene(240, 1.5, 700)[0][0])
+    def test_rail_keeps_the_same_vertical_geometry(self):
+        for width in (60, 72, 168, 240):
+            out, tab = self.run_scene(width, 1.5, 700)
+            self.assertTrue(out[0])
+            self.assertEqual(tab.windows.active_group.windows[0].geometry.top, 46)
+
+    def test_atlas_budget(self):
+        from kittymux_atlas import plan
+        for scale in (1, 4/3, 2):
+            for count in (1, 3, 8):
+                for width in (40, 64, 96):
+                    w, h = round(width * scale), round(750 * scale)
+                    a = plan(w, h, 1800, scale, scale, count)
+                    self.assertIsNotNone(a)
+                    self.assertGreaterEqual(a.title, 32 * scale)
+                    self.assertLessEqual((count * a.title + a.buttons) * a.strip,
+                                         3 * (3 * a.margin - 4) * ((h - 4) // 2))
+                    if count == 3 and width >= 64:
+                        self.assertGreaterEqual(a.title, 140 * scale)
+        self.assertIsNone(plan(64, 140, 1200, 1, 1, 8))
+        self.assertIsNone(plan(240, 140, 1200, 1, 1, 8))
+        for height in range(260, 651, 10):
+            for count in (1, 3, 8):
+                self.assertEqual(bool(plan(72, height, 1200, 1, 1, count, 8)),
+                                 bool(plan(240, height, 1200, 1, 1, count, 8)))
 
     def test_a_pane_too_small_for_a_card_is_laid_out_once(self):
         out, tab = self.run_scene(240, 1, 30, times=4)

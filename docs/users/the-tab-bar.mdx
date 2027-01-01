@@ -24,7 +24,7 @@ Local tabs sit under their project name. A shell in your home folder sits under 
 | A red cross | Failed |
 | Nothing | Idle |
 
-A second line appears only while an agent asks, is at a limit or failed. It says what it asks, or when the limit ends. See [Agent status](/docs/users/agent-status).
+In the drawn project list, questions, limits and errors appear beside the title when space allows. The rows keep their place. Switch to activity order for more detail. See [Agent status](/docs/users/agent-status).
 
 A program that reports progress shows a percentage. A name that is too long fades out at the edge. A project with many quiet tabs folds them away and shows how many; click its name to open it.
 
@@ -56,7 +56,7 @@ The sidebar is a picture. It needs cairo, Pango and librsvg for the Python that 
 
 ## Wide, slim or hidden
 
-The layout belongs to one kitty instance and takes effect at once. A new kitty starts the way you last left one, or with your own `kitty.conf` if you never chose.
+All windows in one kitty process share the sidebar width. Windows in separate kitty processes can use different widths. A new kitty starts the way you last left one, or with your own `kitty.conf` if you never chose.
 
 | To                                          | Keys                                                                     |
 | ------------------------------------------- | ------------------------------------------------------------------------ |
@@ -77,7 +77,9 @@ kirx layout show
 kirx layout default             # start new windows like this one; "default clear" goes back to following your last choice
 ```
 
-The rail is the slim form: one mark for each tab, its state in the corner.
+The drawn rail shows a tile and a short title for each tab. A long title shows just its first word. Only an unusually long first word fades out. A number counts the panes. The first agent in pane order keeps its place on the tile as you change focus. A green dot means finished. A short line separates projects.
+
+Click the top button to switch widths. Search, activity and new tab sit at the bottom when there is room. The dot by activity means something needs you. Right-click a tile for its tab menu.
 
 ## Resize with the mouse
 

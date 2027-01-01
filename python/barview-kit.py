@@ -1,5 +1,6 @@
 # kittymux bar view: the sidebar's controls from the keyboard.
 #   kitten barview-kit.py show        hide the sidebar of this kitty, or bring it back at its width (ctrl+alt+b)
+#   kitten barview-kit.py cycle       full, rail, hidden in turn
 #   kitten barview-kit.py order       order it by project, or by activity (ctrl+alt+shift+b)
 #   kitten barview-kit.py folds       open every group the bar shows folded, or fold back the ones opened
 #   kitten barview-kit.py up|down     page the bar's list when its tabs don't all fit (as the "↑ N" / "↓ N" bands do)
@@ -30,9 +31,12 @@ def handle_result(args, answer, target_window_id, boss):
     if tm is None:
         return
     _paths()
-    if what == "show":
+    if what in ("show", "cycle"):
         import kittymux_barsize
-        kittymux_barsize.toggle_shown(tm)
+        if what == "cycle":
+            kittymux_barsize._toggle_collapsed(tm, "cycle")
+        else:
+            kittymux_barsize.toggle_shown(tm)
         return
     import kittymux_pxbar
     import kittymux_scan

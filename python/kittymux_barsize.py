@@ -10,7 +10,6 @@
 # wider than half the window or the hard cap. Dragging never switches modes silently — a
 # drag from the slim rail promotes it to the full sidebar, like the width keys do.
 
-import copy
 import os
 import sys
 import time
@@ -26,10 +25,10 @@ if not hasattr(kittymux_reload, "prefer_own"):   # an older copy a running kitty
     kittymux_reload = importlib.reload(kittymux_reload)
 kittymux_reload.prefer_own(_here)
 import kittymux_layout as L  # noqa: E402
+from kittymux_barwidth import apply_width, change  # noqa: E402
 
-# Live state lives in sys.modules, NOT in module globals: changing the width makes kitty re-run
-# tab_bar.py, which reloads this module — globals would be wiped in the middle of a drag (the
-# first motion event applied a width, the second found no drag and the mouse was given back).
+# A config reload can re-run tab_bar.py in the middle of a drag. Keep
+# the mouse capture and timer IDs across that reload.
 _DEFAULTS = dict(
     hot=False,              # pointer over the handle or dragging — the tab bar draws it lit
     drag=None,              # active drag: {"tm": TabManager, "edge": "left|right", "width": int, "last": float}
@@ -127,31 +126,6 @@ def _set_hot(tm, value: bool) -> None:
             wakeup_main_loop()
         except Exception:
             pass
-
-
-def apply_width(boss, n: int, final: bool = True) -> None:
-    """Change tab_title_max_length live for THIS kitty instance (all its OS windows).
-
-    `final=False` is the per-mouse-event path while dragging: re-layout the bar, redraw it and re-flow only the tab you are looking at
-    (every other tab's panes are invisible, and re-flowing 20 of them was ~30 % of the cost). The release applies `final=True`, which
-    re-flows everything once, so no tab is left with a stale size."""
-    from kitty.constants import is_wayland
-    from kitty.fast_data_types import get_options, mark_os_window_dirty, set_options, wakeup_main_loop
-    opts = copy.copy(get_options())
-    opts.tab_title_max_length = n
-    set_options(opts, is_wayland(), boss.args.debug_rendering, boss.args.debug_font_fallback)
-    for tm in boss.all_tab_managers:
-        if final:
-            tm.apply_options()
-            tm.resize()
-        else:
-            tm.tab_bar.apply_options()                 # the bar's draw data carries the new width
-            tm.layout_tab_bar()                        # …its screen takes the new column count…
-            tm.update_tab_bar_data()                   # …and is redrawn at that size
-            if tm.active_tab is not None:
-                tm.active_tab.relayout()
-        mark_os_window_dirty(tm.os_window_id)          # paint this frame, not whenever the cursor next blinks
-    wakeup_main_loop()
 
 
 def next_apply(now: float, last_apply: float, last_cost: float, applied: int, target: int, interval: float = 0.016):
@@ -315,6 +289,9 @@ def _mouse_handler(ev) -> None:
 
 
 def _toggle_zone(tm, x: float, y: float, slop: float = 0.0) -> bool:
+    import kittymux_pxbar
+    if kittymux_pxbar.active(tm.os_window_id):
+        return False  # the picture owns its precise hit boxes
     bar = tm.tab_bar
     g = bar.window_geometry
     cw, ch = bar.cell_width, bar.cell_height
@@ -323,38 +300,21 @@ def _toggle_zone(tm, x: float, y: float, slop: float = 0.0) -> bool:
     return L.in_toggle_zone(x, y, g.left, g.right, g.top, cw, ch, compact, rows, slop)
 
 
-def _live_layout(tm) -> "L.Layout":
-    """The layout the bar has RIGHT NOW (edge from kitty's options, mode from its width) — the truth
-    when nothing was saved for this kitty, e.g. a bar placed by a plain `tab_bar_edge left` line."""
-    from kitty.fast_data_types import LEFT_EDGE, RIGHT_EDGE, TOP_EDGE, get_options
-    opts = get_options()
-    edge = {LEFT_EDGE: "left", RIGHT_EDGE: "right", TOP_EDGE: "top"}.get(opts.tab_bar_edge, "bottom")
-    bar = tm.tab_bar
-    compact = (bar.window_geometry.right - bar.window_geometry.left) / bar.cell_width <= L.COMPACT_MAX_COLS
-    return L.Layout(edge, "compact" if compact else "full", int(opts.tab_title_max_length or L.DEFAULT_WIDTH)).normalized()
-
-
 def toggle_shown(tm) -> None:
     """Hide this kitty's sidebar, or bring it back."""
     _toggle_collapsed(tm, "hidden")
 
 
 def _toggle_collapsed(tm, small: str = "compact") -> None:
-    """The sidebar's collapse button: save the toggled layout for this kitty and reload its config
-    (the layout include reads it). Deferred one tick so we are out of the mouse handler."""
     try:
-        sdir, pid = L.state_dir(), os.getpid()
-        base = L.load(sdir, pid) or _live_layout(tm)
-        L.save(sdir, pid, L.toggle_collapsed(base, small))
-        _timers().add(__name__, "_reload_config", 0.01, False)
+        if not change(tm, small):
+            _timers().add(__name__, "_reload_config", 0.01, False)
     except Exception:
-        import traceback
-        _debug(traceback.format_exc())
+        _debug_exc()
 
 
 def _reload_config(timer_id) -> None:
-    """The collapse button's deferred reload (a timer, so it runs outside the mouse handler). A reload re-executes the helper modules and replaces the scanner's
-    timers from inside THIS callback: that is exactly the case kittymux_timers exists for."""
+    """Reload edge and visibility changes outside the input handler."""
     try:
         from kitty.fast_data_types import get_boss
         get_boss().load_config_file()
@@ -390,6 +350,7 @@ def _in_divider(tm, x: float) -> bool:
 # The pixel bar's controls run exactly what their keys run: the action is read from kittymux-keys.conf.tpl by its chord,
 # so a control and its key can never drift apart (test_pxbar pins every chord below to a map line).
 PX_CONTROL_KEYS = {
+    "new": "ctrl+alt+t",
     "search": "ctrl+alt+shift+space",   # the command palette
 }
 
@@ -777,45 +738,9 @@ def _tap_after(tm, x: float, y: float, button: int, action: int) -> None:
 
 
 # ── the native divider ────────────────────────────────────────────────────────
-def _theme():
-    """The theme palette (cached per colour set) for the native divider. Never raises."""
-    try:
-        from kitty.fast_data_types import get_options
-        from kitty.rgb import color_as_int
-        import kittymux_theme as T
-        o = get_options()
-        bg = color_as_int(o.tab_bar_background or o.background)
-        colors = T.colors_from_options(o, bg, color_as_int)
-        key = (tuple(sorted(colors.items())), os.environ.get("KITTYMUX_ACCENT", ""))
-        if _S.pal_key != key:
-            _S.pal_key, _S.pal = key, T.from_colors(colors)
-        return _S.pal
-    except Exception:
-        return None
-
-
-def _edge_plan(os_window_id: int):
-    """(side, geometry, central_rect) for this OS window's vertical bar, or None when the native divider does not apply (horizontal bar,
-    too little padding, hooks missing, a kitty without the pieces)."""
-    if not _S.edge_installed:
-        return None
-    try:
-        from kitty.constants import version
-        if tuple(version) < L.NATIVE_EDGE_MIN:                  # a kitty we have not verified the border internals on: keep the cell divider
-            return None
-        from kitty.fast_data_types import LEFT_EDGE, RIGHT_EDGE, get_options, pt_to_px, viewport_for_window
-        opts = get_options()
-        if opts.tab_bar_edge not in (LEFT_EDGE, RIGHT_EDGE):
-            return None
-        side = "left" if opts.tab_bar_edge == LEFT_EDGE else "right"
-        central, bar, _vw, _vh, cell_w, _cell_h = viewport_for_window(os_window_id)
-        if bar.width <= 0:
-            return None
-        pad = pt_to_px(getattr(opts.window_padding_width, side), os_window_id)
-        geo = L.edge_geometry(side, central.left, central.right, cell_w, pad)
-        return (side, geo, central) if geo else None
-    except Exception:
-        return None
+def _edge_plan(os_window_id):
+    import kittymux_divider
+    return kittymux_divider.plan(os_window_id, _S)
 
 
 def native_edge_active(os_window_id: int) -> bool:
@@ -831,7 +756,8 @@ def _borders_hook(orig, os_window_id: int, tab_id: int, rects):
             from kitty.borders import Border, BorderColor
             from kitty.fast_data_types import get_boss
             side, geo, central = plan
-            pal = _theme()
+            import kittymux_divider
+            pal = kittymux_divider.theme(_S)
             if pal is not None:
                 tone = pal.accent if _S.hot else pal.line
                 x0, x1 = geo["line"]

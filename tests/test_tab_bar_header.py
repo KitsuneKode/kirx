@@ -186,5 +186,21 @@ class AgentNameTests(unittest.TestCase):
         self.assertEqual(n("codex"), "Codex")
 
 
+class RailLeadTests(unittest.TestCase):
+    def test_focus_does_not_change_the_rail_lead(self):
+        tb, boss = load_tab_bar()
+        panes = [types.SimpleNamespace(id=i, child=types.SimpleNamespace(argv=[cmd]))
+                 for i, cmd in enumerate(("nvim", "codex", "claude"), 1)]
+
+        class Tab(list):
+            name = ""
+
+        t = Tab(panes)
+        boss.tab_for_id = lambda _: t
+        for w in panes:
+            t.active_window = w
+            self.assertIs(tb._rail_lead(1), panes[1])
+
+
 if __name__ == "__main__":
     unittest.main()

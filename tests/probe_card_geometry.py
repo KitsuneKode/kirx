@@ -32,8 +32,10 @@ def handle_result(args, answer, wid, boss):
         data.append(
             dict(
                 cards=cards,
+                shown=state.get("shown"), total=state.get("total"),
                 cells=cells,
                 size=viewport_for_window(osw)[2:4],
+                cell=viewport_for_window(osw)[4:6],
                 errors=load_shader_programs.custom_shader_errors,
                 ms=rt.last_ms,
             )
