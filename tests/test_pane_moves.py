@@ -156,3 +156,100 @@ class Moves(unittest.TestCase):
         self.assertEqual(windows.groups, [left, right])
         self.assertEqual(windows._active_group_idx, 1)
         child.set_visible_in_layout.assert_called_once_with(False)
+
+    def test_missing_kitty_method_leaves_native_behaviour_alone(self):
+        import kittymux_barsize as bars
+        owner = NS()
+        self.assertFalse(bars._hook(owner, "absent", lambda _: self.fail()))
+        self.assertFalse(hasattr(owner, "absent"))
+
+    def test_waiting_child_gets_the_only_text_slot(self):
+        from unittest.mock import patch
+        import kittymux_minimise as panes
+        import kittymux_closeguard as guard
+
+        class Tab(list):
+            windows = NS(_kirx_filtered=True)
+
+        tab = Tab([NS(id=i, title=str(i), _kirx_min="split") for i in (4, 5, 6)])
+        tm = NS(tab_for_id=lambda _: tab)
+        states = {"4": ("idle", ""), "5": ("working", "codex"), "6": ("waiting", "claude")}
+        with patch.object(guard, "window_states", return_value=states):
+            panes.text_rows(tm, 1, 1, NS(cursor=NS()), 2, 4, lambda *_: None, True)
+        self.assertEqual(tm._kirx_text_hits, {3: 6})
+
+    def test_workflow_cleanup_waits_for_both_writers_before_removing_state(self):
+        from pathlib import Path
+        import subprocess
+        import tempfile
+
+        source = Path(__file__).with_name("smoke_workflows.sh").read_text()
+        cleanup = source[source.index("cleanup()"):source.index("trap cleanup")]
+        with tempfile.TemporaryDirectory() as tmp:
+            command = '''
+T=$1/rig
+mkdir "$T"
+XPID=""
+writer() {
+    trap 'sleep .08; touch "$1/finished-$BASHPID"; exit 0' TERM
+    touch "$1/ready-$BASHPID"
+    while :; do sleep .02; done
+}
+writer "$1" & APID=$!
+writer "$1" & BPID=$!
+until [[ -e $1/ready-$APID && -e $1/ready-$BPID ]]; do sleep .01; done
+cleanup
+[[ -e $1/finished-$APID && -e $1/finished-$BPID && ! -e $T ]]
+'''
+            self.assertEqual(subprocess.run(["bash", "-c", cleanup + command, "test", tmp], timeout=4).returncode, 0)
+
+    def test_restore_unzooms_the_previous_owner_before_geometry(self):
+        from unittest.mock import Mock
+        import kittymux_minimise as panes
+        seen = []
+        old = NS(id=8, windows=[NS()])
+        target = NS(id=9, windows=[NS(_kirx_min="split")])
+        class Windows:
+            groups = [old, target]
+            active_main_group = target
+            _active_group_idx = 1
+            @property
+            def active_group(self):
+                return self.groups[self._active_group_idx]
+        def action(name, args, windows):
+            seen.append((name, args, windows.active_group.id))
+        layout = NS(layout_state=lambda: {"maximized": [{"window_id": 8, "is_horizontal": True}]}, layout_action=action)
+        tab = NS(windows=Windows(), current_layout=layout, relayout=lambda: seen.append("layout"))
+        panes.focus(Mock())(tab)
+        self.assertEqual(seen, [("maximize", ("horizontal",), 8), "layout"])
+        self.assertIs(tab.windows.active_group, target)
+
+    def test_after_native_confirmation_do_not_ask_again(self):
+        from unittest.mock import Mock
+        import kittymux_minimise as panes
+        class Tab(list):
+            def tab_manager_ref(self):
+                return tm
+        w = NS(id=1, _kirx_min="split", close_confirmed=True)
+        tab = Tab([w])
+        tm = NS(active_tab=tab, confirm_close_window_id=0, active_window=w)
+        boss = NS(confirm=Mock(), window_id_map={1: w})
+        close = Mock()
+        panes.close_tab(close)(boss, tab)
+        boss.confirm.assert_not_called()
+        close.assert_called_once_with(boss, tab)
+
+    def test_explicit_focus_preserves_float_kind(self):
+        from unittest.mock import patch
+        import kittymux_minimise as panes
+        w = NS(id=4, os_window_id=1, _kirx_min="float")
+        boss = NS(window_id_map={4: w})
+        def activate(boss, wid, **kwargs):
+            w._kirx_min = None
+            return 1
+        def detach(boss, window):
+            window.os_window_id = 2
+            return True
+        with patch.object(floats, "float_window", side_effect=detach) as move:
+            self.assertEqual(panes.explicit_focus(activate)(boss, 4, switch_os_window_if_needed=True), 2)
+            move.assert_called_once_with(boss, w)

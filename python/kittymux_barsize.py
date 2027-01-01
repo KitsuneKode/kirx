@@ -80,7 +80,9 @@ def _kittys_own(fn):
 def _hook(owner, attr: str, make) -> bool:
     """Put `make(kitty's own method)` on `owner.attr`, once per load of this module. A hook that does not say what it
     wraps is left alone: wrapping a wrapper would run our code twice. True when the hook in place is this load's."""
-    current = getattr(owner, attr)
+    current = getattr(owner, attr, None)
+    if not callable(current):
+        return False
     if getattr(current, "_kittymux_load", None) is _LOAD:
         return True
     own = _kittys_own(current)

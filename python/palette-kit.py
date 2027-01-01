@@ -970,12 +970,12 @@ def main(args: list[str]) -> str:
 
 @result_handler(type_of_input="screen-ansi")
 def handle_result(args: list[str], answer: str, target_window_id: int, boss: BossType) -> None:
-    """Runs in kitty after the overlay is gone, so a focus change is not undone by its closing. `kirx act` validates the action again; it is started
-    FROM kitty, which is how the CLI knows which kitty it belongs to, with the window the card was opened from."""
+    """Dispatch using the original pane and the close target captured before opening the card."""
     action = _json(answer, dict) if answer else {}
     if not action:
         return
     origin = M.origin_window_id(args, target_window_id)
+    close_target = int(M.word_after(args, "--close-target") or 0)
     if action.get("op") in ("port", "port-stop", "port-local"):
         import kittymux_ports
         kittymux_ports.act(boss, action)
@@ -995,13 +995,13 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         return
     if action.get("op") == "tab":                            # a right-click's action: done here, in kitty, on that very tab
         import kittymux_tabactions
-        kittymux_tabactions.run(boss, str(action.get("do")), int(action.get("tab") or 0), target_window_id=int(M.word_after(args, "--pane-target") or origin))
-        return
+        target = close_target if action.get("do") == "close-pane" else int(M.word_after(args, "--pane-target") or origin)
+        return kittymux_tabactions.run(boss, str(action.get("do")), int(action.get("tab") or 0), target_window_id=target)
     if action.get("op") == "kitty":
         valid = P.validate_action(action)
         if valid is None:
             return
-        w = boss.window_id_map.get(origin)
+        w = boss.window_id_map.get(close_target if valid["id"] == "close-pane" else origin)
         if w is None:
             return
         import kittymux_tabactions

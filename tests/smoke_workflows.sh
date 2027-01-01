@@ -9,9 +9,18 @@ done
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-workflows.XXXXXX")
 XPID="" APID="" BPID=""
 cleanup() {
-    for pid in "$APID" "$BPID" "$XPID"; do
+    # Kitty flushes its journal on exit. Keep Xvfb and the state directory
+    # available until both writers have completed their shutdown.
+    for pid in "$APID" "$BPID"; do
         [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
     done
+    for pid in "$APID" "$BPID"; do
+        [[ -n "$pid" ]] && wait "$pid" 2>/dev/null || true
+    done
+    if [[ -n "$XPID" ]]; then
+        kill "$XPID" 2>/dev/null || true
+        wait "$XPID" 2>/dev/null || true
+    fi
     rm -rf "$T"
 }
 trap cleanup EXIT
@@ -22,11 +31,12 @@ Xvfb -displayfd 3 -screen 0 1200x800x24 3>"$T/display" >"$T/x.log" 2>&1 &
 XPID=$!
 for _ in $(seq 40); do [[ -s "$T/display" ]] && break; sleep 0.1; done
 [[ -s "$T/display" ]] || { echo "FAIL: private X display did not start"; exit 1; }
-export DISPLAY=":$(cat "$T/display")"
+DISPLAY=":$(cat "$T/display")"
+export DISPLAY
 unset WAYLAND_DISPLAY KITTY_WINDOW_ID KITTY_LISTEN_ON KITTY_PID KITTYMUX_TARGET KITTYMUX_TARGET_PID
 export __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1
 export KITTY_CONFIG_DIRECTORY="$T/cfg" KITTYMUX_STATE="$T/state" KITTYMUX_NOTIFY=0 KITTYMUX_BELL=0 KITTYMUX_PXBAR=0
-export XDG_RUNTIME_DIR="$T/run"
+export XDG_RUNTIME_DIR="$T/run" KITTYMUX_SOCKET_DIRS="$T"
 for f in "$ROOT"/python/*.py; do cp "$f" "$T/cfg/"; done
 cat >"$T/cfg/kitty.conf" <<CONF
 allow_remote_control socket-only

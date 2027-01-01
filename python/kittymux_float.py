@@ -368,8 +368,8 @@ def show(boss, window_id: int, *, focus=True) -> bool:
         if not group:
             return False
         boss.set_active_window(group.windows[-1], switch_os_window_if_needed=True)
-        if kind == "float":
-            return float_window(boss, w)
+        if kind == "float" and not _is_float_os(boss, w.os_window_id):
+            return float_window(boss, w)  # the focused overlay was not the group base
         return True
     if tab is None or not _is_float_os(boss, tab.os_window_id):
         return False

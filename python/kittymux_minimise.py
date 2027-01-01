@@ -22,6 +22,22 @@ def count(tab):
     return getattr(tab.windows, "num_groups", 1)
 
 
+def unzoom(tab):
+    """Restore biases through kitty's own toggle, using the saved owner.
+    During a focus change the incoming group already owns the real index.
+    Toggling that group instead can leave a zero-width sibling."""
+    layout = tab.current_layout
+    for axis in layout.layout_state().get("maximized", ()):
+        for index, group in enumerate(tab.windows.groups):
+            if group.id == axis["window_id"]:
+                view = copy(tab.windows)
+                view._active_group_idx = index
+                view._active_dock_id = 0
+                direction = "horizontal" if axis["is_horizontal"] else "vertical"
+                layout.layout_action("maximize", (direction,), view)
+                break
+
+
 def minimise(tab, w, kind):
     from kittymux_float import notice
 
@@ -33,8 +49,7 @@ def minimise(tab, w, kind):
     other = next(g for g in groups if g is not group)
     layout = tab.current_layout
     # Never snapshot the zero-width siblings of a maximised split.
-    for axis in tuple(layout.layout_state().get("maximized", ())):
-        tab.layout_action("maximize", ("horizontal" if axis["is_horizontal"] else "vertical",))
+    unzoom(tab)
     before = layout.layout_state().get("pairs")
     base = group.windows[0]
     base._kirx_min = kind
@@ -82,6 +97,7 @@ def focus(original):
         group = tab.windows.active_main_group
         if not group or not hidden(group):
             return original(tab)
+        unzoom(tab)
         w = group.windows[0]
         w._kirx_min = None
         before, after = getattr(w, "_kirx_saved", (None, None))
@@ -95,6 +111,21 @@ def focus(original):
         original(tab)
         tab.relayout()
     return changed
+
+
+def explicit_focus(original):
+    """A targeted focus (including inbox jump) restores a parked float.
+    Finish kitty's focus dispatch before moving a group between windows."""
+    def set_active_window(boss, window, *args, **kwargs):
+        w = boss.window_id_map.get(window) if isinstance(window, int) else window
+        floating = getattr(w, "_kirx_min", None) == "float"
+        result = original(boss, window, *args, **kwargs)
+        if floating and result is not None and not w._kirx_min:
+            import kittymux_float
+            if kittymux_float.float_window(boss, w):
+                return w.os_window_id
+        return result
+    return set_active_window
 
 
 def listing(original):
@@ -132,7 +163,9 @@ def question(boss, tm, tabs, noun, answer):
 def close_tab(original):
     def ask(boss, tab):
         tm = tab.tab_manager_ref()
-        if tm and any(getattr(w, "_kirx_min", None) for w in tab):
+        # Kitty marks the whole tab immediately before calling this method
+        # from its own positive confirmation callback.
+        if tm and any(getattr(w, "_kirx_min", None) for w in tab) and not all(w.close_confirmed for w in tab):
             if tm.active_tab is not tab:
                 tm.set_active_tab(tab)
             def answer(ok):
@@ -154,16 +187,65 @@ def close_os(original):
     return ask
 
 
+def previous(original):
+    def make_previous_group_active(windows, which=1, notify=True):
+        if not getattr(windows, "_kirx_filtered", False):
+            return original(windows, which, notify)
+        groups = [g for g in windows.groups if not hidden(g)]
+        if not groups:
+            # Closing the last visible group reveals a survivor.
+            return original(windows, which, notify)
+        by_id = {g.id: g for g in groups}
+        for dock in windows.iter_dock_groups():
+            if dock.dock and dock.dock.focusable and dock.is_visible_in_layout:
+                by_id[dock.id] = dock
+        for gid in reversed(windows.active_group_history):
+            if gid in by_id and (not notify or by_id[gid] is not windows.active_group):
+                which -= 1
+                if which <= 0:
+                    windows._set_active_group(by_id[gid], notify=notify)
+                    return
+        windows._set_active_group(groups[-1], notify=notify)
+    return make_previous_group_active
+
+
+def numbered(original):
+    def activate_nth_window(layout, all_windows, num):
+        if getattr(all_windows, "_kirx_filtered", False):
+            indices = [i for i, g in enumerate(all_windows.groups) if not hidden(g)]
+            if indices:
+                num = indices[min(num, len(indices) - 1)]
+        return original(layout, all_windows, num)
+    return activate_nth_window
+
+
+def cycle(original):
+    def next_window(layout, all_windows, delta=1):
+        if getattr(all_windows, "_kirx_filtered", False):
+            groups = [g for g in all_windows.groups if not hidden(g)]
+            if groups:
+                index = groups.index(all_windows.active_main_group)
+                all_windows.set_active_group(groups[(index + delta) % len(groups)].id)
+                return
+        return original(layout, all_windows, delta)
+    return next_window
+
+
 def install():
     from kitty.boss import Boss
     from kitty.tabs import Tab
     from kitty.window import Window
+    from kitty.window_list import WindowList
     from kitty.layout.base import Layout
     from kittymux_barsize import _hook
 
     return all(_hook(owner, name, make) for owner, name, make in (
         (Layout, "__call__", layout), (Layout, "update_visibility", layout),
+        (WindowList, "make_previous_group_active", previous),
+        (Layout, "activate_nth_window", numbered), (Layout, "next_window", cycle),
+        (Layout, "neighbors", layout),
         (Tab, "active_window_changed", focus), (Window, "as_dict", listing),
+        (Boss, "set_active_window", explicit_focus),
         (Boss, "close_tab_no_confirm", close_tab), (Boss, "confirm_os_window_close", close_os)))
 
 
@@ -181,6 +263,7 @@ def text_rows(tm, tid, index, screen, start, stop, draw, paint):
 
     panes = [w for w in tab if getattr(w, "_kirx_min", None)]
     states = kittymux_closeguard.window_states(panes)
+    panes.sort(key=lambda w: states[str(w.id)][0] not in ("waiting", "limited"))
     for w in panes:
         if start + 1 >= stop:
             break

@@ -401,7 +401,7 @@ def _tab_verdict(tab_id: int) -> tuple[str, dict | None]:
             return "", None
         has_agent = _agent_from_fg(_active_window_info(tab_id)[1]) is not None
         panes = _panes_state()
-        state, wid = kittymux_agents.tab_verdict(panes, [w.id for w in tab.windows if not getattr(w, "_kirx_min", None)], window.id,
+        state, wid = kittymux_agents.tab_verdict(panes, [w.id for w in tab.windows], window.id,
                                                  has_agent, time.monotonic(), _STALE_AFTER)
         return state, panes.get(wid)
     except Exception:

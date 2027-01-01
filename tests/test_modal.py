@@ -366,7 +366,7 @@ class ModalKitLaunchTests(unittest.TestCase):
         kit = boss.run_kitten_with_metadata.call_args.args[0]
         kw = boss.run_kitten_with_metadata.call_args.kwargs
         self.assertTrue(kit.endswith("palette-kit.py"), kit)
-        self.assertEqual(kw["args"], ("--origin", "1", "--colors", "{}", "--page", "usage"))
+        self.assertEqual(kw["args"], ("--origin", "1", "--close-target", "1", "--colors", "{}", "--page", "usage"))
         self.assertIs(kw["window"], big)
         boss.mark_window_for_close.assert_not_called()
 
