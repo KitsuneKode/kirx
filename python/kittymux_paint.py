@@ -75,13 +75,43 @@ def rgb(c: int, a: float = 1.0) -> tuple[float, float, float, float]:
     return ((c >> 16 & 255) / 255, (c >> 8 & 255) / 255, (c & 255) / 255, a)
 
 
-def rrect(cr, x, y, w, h, r):
-    r = min(r, h / 2, w / 2)
+# A fourth-power superellipse. Reach farther along the edge to retain the
+# visual radius. Two cubics per quadrant approximate x^4 + y^4 = 1 to
+# within 0.00077 of the reach. The diagonal tangent has slope -1.
+CORNER_REACH = 1.55
+DIAGONAL = 2 ** -.25
+EDGE_HANDLE = .4385
+
+
+def rrect(cr, x, y, w, h, r, *, scale=1.0, inset=0.0):
+    """Device coordinates. Pass a positive inset for a rim, negative for a gap
+    ring. Measure the transition from the parent so the centres stay put."""
+    half = min(h, w) * .5
+    r = min(r, half)
     cr.new_sub_path()
-    cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
-    cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
-    cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
-    cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    if r >= half or r + inset < TILE_R * scale - 1e-6:
+        cr.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+        cr.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+        cr.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+        cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    else:
+        a = min(half, (r + inset) * CORNER_REACH - inset)
+        b = a * (1 - EDGE_HANDLE)
+        d = a * (1 - DIAGONAL)
+        far = 2 * d  # both controls on the edge: zero curvature at the join
+        u, v = x + w, y + h
+        cr.move_to(u - a, y)
+        cr.curve_to(u - b, y, u - far, y, u - d, y + d)
+        cr.curve_to(u, y + far, u, y + b, u, y + a)
+        cr.line_to(u, v - a)
+        cr.curve_to(u, v - b, u, v - far, u - d, v - d)
+        cr.curve_to(u - far, v, u - b, v, u - a, v)
+        cr.line_to(x + a, v)
+        cr.curve_to(x + b, v, x + far, v, x + d, v - d)
+        cr.curve_to(x, v - far, x, v - b, x, v - a)
+        cr.line_to(x, y + a)
+        cr.curve_to(x, y + b, x, y + far, x + d, y + d)
+        cr.curve_to(x + far, y, x + b, y, x + a, y)
     cr.close_path()
 
 
@@ -192,15 +222,15 @@ class Painter:
         """A lighter surface on a dark bar (white at `level`), a slightly darker one on a light bar."""
         return (0xFFFFFF, level) if self.dark else (0x000000, level * 0.75)
 
-    def fill_rrect(self, x, y, w, h, r, color, alpha=1.0):
+    def fill_rrect(self, x, y, w, h, r, color, alpha=1.0, *, inset=0.0):
         s = self.s
-        rrect(self.cr, x * s, y * s, w * s, h * s, r * s)
+        rrect(self.cr, x * s, y * s, w * s, h * s, r * s, scale=s, inset=inset * s)
         self.cr.set_source_rgba(*rgb(color, alpha))
         self.cr.fill()
 
-    def stroke_rrect(self, x, y, w, h, r, color, alpha=1.0, width=1.5):
+    def stroke_rrect(self, x, y, w, h, r, color, alpha=1.0, width=1.5, *, inset=0.0):
         s = self.s
-        rrect(self.cr, x * s, y * s, w * s, h * s, r * s)
+        rrect(self.cr, x * s, y * s, w * s, h * s, r * s, scale=s, inset=inset * s)
         self.cr.set_source_rgba(*rgb(color, alpha))
         self.cr.set_line_width(width * s)
         self.cr.stroke()
@@ -262,7 +292,7 @@ class Painter:
             r = TILE_R * (size / TILE_SIZE) * k
             ground = logos.ground_for(spec, self.dark)
             cr.save()
-            rrect(cr, 0, 0, px, px, r)
+            rrect(cr, 0, 0, px, px, r, scale=k)
             cr.clip()
             cr.set_source_rgba(*rgb(ground, 1.0))
             cr.paint()
@@ -314,7 +344,7 @@ class Painter:
             cr.restore()
             # Inset half-point rim
             rim_w = TILE_RIM * k
-            rrect(cr, rim_w / 2, rim_w / 2, px - rim_w, px - rim_w, max(0.0, r - rim_w / 2))
+            rrect(cr, rim_w / 2, rim_w / 2, px - rim_w, px - rim_w, max(0.0, r - rim_w / 2), scale=k, inset=rim_w / 2)
             if self.dark:
                 cr.set_source_rgba(1.0, 1.0, 1.0, TILE_RIM_DARK)
             else:
@@ -338,14 +368,17 @@ class Painter:
         items = tuple(names[:max(1, limit)]) if names else ("",)
         n = len(items)
         s = self.s
-        r_ring = TILE_R * (size / TILE_SIZE) + ring
+        px = max(1, round(size * s))
+        gap = ring * s
+        r_ring = TILE_R * (px / TILE_SIZE) + gap
         for i in range(n - 1, -1, -1):
             tx = x + i * step
             if i < n - 1:
                 self.cr.save()
                 if alpha < 1.0:
                     self.cr.set_operator(cairo.OPERATOR_SOURCE)
-                rrect(self.cr, (tx - ring) * s, (y - ring) * s, (size + 2 * ring) * s, (size + 2 * ring) * s, r_ring * s)
+                rrect(self.cr, round(tx * s) - gap, round(y * s) - gap, px + 2 * gap, px + 2 * gap,
+                      r_ring, scale=px / size, inset=-gap)
                 self.cr.set_source_rgba(*rgb(row_bg, alpha))
                 self.cr.fill()
                 self.cr.restore()

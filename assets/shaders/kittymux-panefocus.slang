@@ -5,6 +5,20 @@
 // kitty's own square border on that pane is turned off in card mode (active_border_color none).
 import kitty_custom_shader_types;
 
+// Twin of kittymux_paint.rrect for non-pill surfaces. Only corners
+// need the fourth norm. Divide by its gradient to keep the stroke
+// and antialiasing band one device pixel wide on the diagonal too.
+float smooth_rect(float2 p, float2 lo, float2 hi, float radius) {
+    float2 edge = min(p - lo, hi - p);
+    float reach = min(1.55 * radius, 0.5 * min(hi.x - lo.x, hi.y - lo.y));
+    if (max(edge.x, edge.y) >= reach) return -min(edge.x, edge.y);
+    float2 q = reach - edge;
+    float2 sq = q * q;
+    float norm = sqrt(length(sq));
+    float2 cube = sq * q;
+    return (norm - reach) * (norm * norm * norm) * rsqrt(max(dot(cube, cube), 1e-12));
+}
+
 static const float HL_R = 0.38;
 static const float HL_G = 0.58;
 static const float HL_B = 1.0;
@@ -46,8 +60,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         float3 tag = t.backbuffer.tex.Load(int3(4, int(d.viewport_size_pixels.y) - 1, 0)).rgb;
         if (dot(round(tag * 15.0), float3(256, 16, 1)) == 2871) return color;
     }
-    float2 c = clamp(p, lo + R, hi - R);
-    float dist = length(p - c) - R;                                 // < 0 inside the rounded pane
+    float dist = smooth_rect(p, lo, hi, R);
     float3 bg = enc(d.background.rgb);
     float3 e = enc(color.rgb);
     float out_ = smoothstep(-0.6, 0.6, dist);

@@ -110,6 +110,65 @@ class Palette:
     ok: int = 0         # finished / success green from the live theme (color10 / color2)
 
 
+@dataclass(frozen=True)
+class RowInk:
+    """Foreground roles on one surface. Compare project identities at the call site."""
+    active: int
+    current: int
+    other: int
+    quiet: int
+    machine: int
+    project: int
+    detail: int
+    waiting: int
+    failed: int
+    finished: int
+    finished_other: int
+    working: int
+    working_other: int
+
+    def title(self, *, active: bool, current: bool, muted: bool = False) -> int:
+        if muted:
+            return self.quiet
+        return self.active if active else self.current if current else self.other
+
+    def mark(self, state: str, current: bool, muted: bool = False) -> int | None:
+        if muted:
+            return None
+        if state in ("waiting", "limited"):
+            return self.waiting
+        if state == "error":
+            return self.failed
+        if state == "done":
+            return self.finished if current else self.finished_other
+        if state in ("working", "unread"):
+            return self.working if current else self.working_other
+        return None
+
+
+@lru_cache(maxsize=64)
+def row_ink(p: Palette, surface: int, opacity: float = 1.0) -> RowInk:
+    """Use the row's own ground, including selection. Model glass against
+    the opposite wallpaper extreme in sRGB, as in glass_ink. This is a
+    bound for ordinary dark/light themes, not a compositor readback."""
+    if opacity < 1:
+        backdrop = 0xFFFFFF if luminance(surface) < .4 else 0
+        surface = blend(surface, backdrop, max(.7, opacity))
+    active = ensure_contrast(p.fg, surface, 4.5)
+
+    def level(weight, floor=3.0):
+        return tier(active, surface, weight, floor)
+
+    green = ensure_contrast(p.ok, surface)
+    return RowInk(
+        active=active, current=level(.84, 4.5), other=level(.69, 4.5), quiet=level(.50, 4.5),
+        machine=level(.76, 4.5), project=level(.56), detail=level(.43),
+        waiting=ensure_contrast(p.waiting, surface), failed=ensure_contrast(p.alert, surface),
+        finished=green, finished_other=tier(green, surface, .76, 3.0),
+        working=level(.70), working_other=level(.52),
+    )
+
+
 def glass_ink(pal: Palette, opacity: float) -> Palette:
     """Keep both quiet tiers legible with wallpaper behind the terminal.
     Below 70% the backdrop can reverse polarity. Keep ink on the theme's side."""
