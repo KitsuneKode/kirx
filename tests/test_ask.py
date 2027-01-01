@@ -1,7 +1,6 @@
 """The close question: its words, where kitty's questions go, and what keys and clicks do to the card (no kitty needed)."""
 import json
 import os
-import pty
 import sys
 import tempfile
 import types
@@ -397,42 +396,7 @@ class Picture(unittest.TestCase):
 
 
 class Warm(unittest.TestCase):
-    """The waiting program: used only when it is ready and is this very code."""
-
-    def setUp(self):
-        self.master, self.slave = pty.openpty()
-        os.set_blocking(self.master, False)
-        self.addCleanup(lambda: [os.close(fd) for fd in (self.slave,)])
-        self.child = types.SimpleNamespace(child_fd=self.master, pid=0, terminal_ready_fd=-1)
-        self.enterContext(patch.object(W, "_RT", types.SimpleNamespace(child=self.child, stamp=W.stamp(), timer=None)))
-
-    def test_not_ready_waits_for_the_next_card(self):
-        self.assertIsNone(W.take())
-        self.assertIs(W._RT.child, self.child)
-        os.write(self.slave, W.READY)
-        self.assertIs(W.take(), self.child)
-        self.assertIsNone(W._RT.child, "it would be used twice")
-        os.close(self.child.terminal_ready_fd)
-        os.close(self.master)
-
-    def test_an_upgrade_or_another_word_ends_it(self):
-        for changed in (False, True):
-            with patch("os.kill") as kill, patch("os.close") as close:
-                W._RT.child, W._RT.stamp = self.child, () if changed else W.stamp()
-                os.write(self.slave, W.READY if changed else b"Traceback")
-                self.assertIsNone(W.take())
-                kill.assert_called_once()
-                close.assert_called_once_with(self.master)
-        os.close(self.master)
-
-    def test_the_words_travel_whole(self):
-        wrote = []
-        overlay = types.SimpleNamespace(id=31, write_to_child=wrote.append)
-        W.send(overlay, {"cmd": ["kitty", "+runpy", "code", "/cfg", "kit.py", "--origin", "4"], "cwd": "/srv", "env": {"A": "é" * 3000}})
-        data = wrote[0]
-        self.assertEqual(int(data[:W.LENGTH]), len(data) - W.LENGTH)
-        words = json.loads(data[W.LENGTH:])
-        self.assertEqual((words["argv"], words["cwd"], words["env"]["KITTY_WINDOW_ID"]), (["/cfg", "kit.py", "--origin", "4"], "/srv", "31"))
+    """What kitty gives a waiting card. The program itself: test_warm."""
 
     def test_the_first_listing_comes_along_and_the_next_one_is_asked(self):
         ui = types.SimpleNamespace(remote_control=lambda cmd, **how: ("asked", cmd))
