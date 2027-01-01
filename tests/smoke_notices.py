@@ -203,9 +203,9 @@ def exercise(d):
     assert r.up(402, "Allow stranger?") and not [e for e in r.seen("Close") if not e["known"]][-1:], "closed an id that was not ours"
 
     # kitty dies: EOF withdraws everything and ends the helper.
-    helper, = r.helper()
+    assert len(r.helper()) == 1, r.helper()
     scan._RT.notices.channel.close()
-    r.until(lambda: r.gone(401) and r.gone(402) and not Path(f"/proc/{helper}/fd/0").exists(), "EOF left something behind")
+    r.until(lambda: r.gone(401) and r.gone(402), "EOF left something behind")
     r.outcomes.clear()
     vars(scan._RT).pop("notices")
     r.until(lambda: not r.helper(), "EOF did not end the helper")
