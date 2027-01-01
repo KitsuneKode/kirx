@@ -200,7 +200,7 @@ class Deciding(Fake):
         self.power("0")
         self.scan(boss, 106.0 + A.POWER_EVERY_S)
         self.assertIsNone(H._RT.proc)
-        self.assertEqual(A.lines(), (A.Line("laptop", "On battery, sleeps as usual"),))
+        self.assertEqual(A.lines(), (A.Line("laptop", "On battery, may sleep"),))
 
     def test_a_computer_that_refuses_never_reads_awake(self):
         self.install(REFUSES)

@@ -141,7 +141,7 @@ def _tick(boss, verdicts, now: float) -> dict:
     line = None
     if n and not _RT.off:
         if not plugged:
-            line = Line("laptop", "On battery, sleeps as usual")
+            line = Line("laptop", "On battery, may sleep")
         elif hold.held(now):
             line = Line("cup", words(n), LET_GO, "Click to let it sleep")
         elif hold._RT.failed:

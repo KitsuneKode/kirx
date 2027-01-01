@@ -189,7 +189,7 @@ class FootTest(unittest.TestCase):
     def setUp(self):
         import kittymux_awake as A
         self.cup = A.Line("cup", "Awake until 2 finish", A.LET_GO, "Click to let it sleep")
-        self.battery = A.Line("laptop", "On battery, sleeps as usual")
+        self.battery = A.Line("laptop", "On battery, may sleep")
         self.groups = G.group([G.Row(tab_id=i, title=f"Tab {i}", project="web", state="working") for i in range(1, 31)])
 
     def draw(self, width, height=600, foot=(), **kw):
