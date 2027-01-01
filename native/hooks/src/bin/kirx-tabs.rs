@@ -54,6 +54,13 @@ fn main() -> ExitCode {
         windows.retain(live);
         result["windows"] = Value::Array(std::mem::take(windows));
     }
-    let _ = io::stdout().write_all(pretty(&result).as_bytes());
-    ExitCode::SUCCESS
+    // 75 asks for Python and means nothing was printed. This one may have printed a part.
+    let mut out = io::stdout().lock();
+    match out
+        .write_all(pretty(&result).as_bytes())
+        .and_then(|()| out.flush())
+    {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::from(74),
+    }
 }

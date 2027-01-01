@@ -1,4 +1,5 @@
 """Compare installed launchers in private sessions. Requires a release build."""
+import base64
 import concurrent.futures
 import fcntl
 import json
@@ -6,9 +7,11 @@ import os
 from pathlib import Path
 import pty
 import shutil
+import signal
 import subprocess
 import tempfile
 import termios
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,7 +56,8 @@ class Hooks(unittest.TestCase):
             with self.subTest(args=args):
                 self.compare(STATUS, "--print", *args)
         for msg in ("**Ready?**", "Done.\n1) *What next?*”", "Done.\n```\nwhat?\n```",
-                    "```\nopen?", "Statement.", "Use src/a.rs?", "A? B: **Next?**", "雪😀?\n\n"):
+                    "```\nopen?", "Statement.", "Use src/a.rs?", "A? B: **Next?**", "雪😀?\n\n",
+                    "Long " * 40 + "end. Ready?", "Long " * 40 + "end. Ready??", "A. Use b.rs?", "A! B?c d?", "Go. Why?!?"):
             self.compare(STATUS, "--print", "done", data=json.dumps({"last_assistant_message": msg}).encode())
         for data in (b"{}", b"oops", b'{"message":"first\\nsecond"}', b'{"message":false,"last-assistant-message":"yes"}'):
             self.compare(STATUS, "--print", "waiting", data=data)
@@ -94,6 +98,12 @@ class Hooks(unittest.TestCase):
         # The native command itself must handle the normal case without falling back.
         self.assertEqual(invoke(self.env, "native", RELEASE / "kirx-tabs"),
                          invoke(self.env, "python", TABS, "tabs", "--json"))
+        # A write that fails is a failure, never success and never a second answer.
+        path.write_bytes(json.dumps({"windows": windows}).encode())
+        with open("/dev/full", "wb") as full:
+            p = subprocess.run([TABS, "tabs", "--json"], env=dict(self.env, KIRX_NATIVE_HOOKS="native"), stdout=full,
+                               stderr=subprocess.PIPE, timeout=4)
+        self.assertEqual((p.returncode, p.stderr), (74, b""))
         self.env.update(KITTYMUX_STATE="", XDG_STATE_HOME=str(self.root))
         (self.root / "kittymux").mkdir()
         path.rename(self.root / "kittymux/tabs.json")
@@ -163,15 +173,32 @@ class Hooks(unittest.TestCase):
 
     def test_deadlines(self):
         stub = self.root / "kitty"
-        stub.write_text("#!/bin/bash\nexec sleep 10\n")
+        stub.write_text('#!/bin/bash\necho $$ > "$HOME/pid"\nexec sleep 10\n')
         stub.chmod(0o700)
         self.env.update(KITTY_LISTEN_ON="unix:/private", KITTY_WINDOW_ID="7", TMUX="private")
         for mode in ("python", "native"):
             self.assertEqual(invoke(self.env, mode, STATUS, "working"), (0, b"", b""))
+            # The hook's deadline must end the kitty call too, not only the launcher.
+            child = Path("/proc", (self.root / "pid").read_text().strip())
+            (self.root / "pid").unlink()
+            end = time.monotonic() + 1
+            while child.exists() and time.monotonic() < end:
+                time.sleep(0.01)
+            left = child.exists()
+            if left:
+                os.kill(int(child.name), signal.SIGKILL)
+            self.assertFalse(left, mode)
             with subprocess.Popen([STATUS, "--print", "waiting"], env=dict(self.env, KIRX_NATIVE_HOOKS=mode),
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True) as p:
                 self.assertEqual(p.wait(timeout=2), 0)
                 self.assertIn(b"kittymux_status=", p.stdout.read())
+            # A pipe left open after the whole payload still carries its question.
+            with subprocess.Popen([STATUS, "--print", "done"], env=dict(self.env, KIRX_NATIVE_HOOKS=mode),
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True) as p:
+                p.stdin.write(b'{"last_assistant_message":"Ready to continue?"}'.ljust(8192))
+                p.stdin.flush()
+                self.assertEqual(p.wait(timeout=2), 0)
+                self.assertIn(base64.b64encode(b"waiting"), p.stdout.read(), mode)
 
 
 if __name__ == "__main__":

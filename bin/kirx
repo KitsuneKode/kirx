@@ -7,8 +7,10 @@ if [[ $# == 2 && $1 == tabs && $2 == --json && ${KIRX_NATIVE_HOOKS:-} != python 
     tabs=$release/kirx-tabs
     if [[ -f $tabs && -x $tabs ]] &&
         abi=$(timeout -k 0.1 0.3 "$tabs" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == tabs-1 ]]; then
-        "$tabs" && exit 0
+        "$tabs"; rc=$?
         # Unreadable JSON and unsupported input go back to Python before printing.
+        # After any other failure part of the answer may be out: never print a second one.
+        [[ $rc == 75 ]] || exit "$rc"
     fi
 fi
 native=$release/kirx-rex-attach

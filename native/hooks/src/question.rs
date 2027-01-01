@@ -36,13 +36,25 @@ pub fn closing(text: &str) -> Option<String> {
     }
     let clean = strip_marker(line).replace(['*', '_', '`'], "");
     let line = clean.trim_end();
-    let body = line
+    if !line
         .trim_end_matches(['"', '\'', ')', '”', '’'])
-        .strip_suffix('?')?;
-    if let Some(index) = body.rfind(['.', '!', '?', ':', ';']) {
-        let tail = &line[index + 1..];
-        if tail.starts_with(char::is_whitespace) {
-            return Some(tail.trim_start().to_owned());
+        .ends_with('?')
+    {
+        return None;
+    }
+    // The shell's sed: after the last mark followed by a space, words up to a
+    // question mark, then anything without a space ("Ready??", "Ready?”").
+    let end = ['.', '!', '?', ':', ';'];
+    let split = line
+        .match_indices(end)
+        .map(|(i, _)| &line[i + 1..])
+        .rfind(|tail| tail.starts_with(char::is_whitespace));
+    if let Some(tail) = split.map(str::trim_start) {
+        let first = tail.find(end);
+        if first
+            .is_some_and(|i| tail[i..].starts_with('?') && !tail[i..].contains(char::is_whitespace))
+        {
+            return Some(tail.to_owned());
         }
     }
     Some(line.to_owned())
@@ -55,6 +67,8 @@ mod tests {
     fn only_last_sentence() {
         assert_eq!(closing("Prior.  Another?").as_deref(), Some("Another?"));
         assert_eq!(closing("1. **Try it?**”").as_deref(), Some("Try it?”"));
+        assert_eq!(closing("Completed. Ready??").as_deref(), Some("Ready??"));
+        assert_eq!(closing("A. Use b.rs?").as_deref(), Some("A. Use b.rs?"));
         assert_eq!(closing("Earlier?\n```\nQuestion?\n```"), None);
     }
 }

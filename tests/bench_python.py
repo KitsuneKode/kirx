@@ -37,6 +37,7 @@ def survey(tmp):
     import kittymux_barpx as bar
     import kittymux_cardpx as card
     import kittymux_cards as atlas
+    from kittymux_atlas import plan
     import kittymux_find as find
     import kittymux_groups as groups
     import kittymux_mcp as mcp
@@ -59,7 +60,8 @@ def survey(tmp):
     bench("sidebar paint 280 x 900", lambda: bar.render(model, theme, 280, 900, resources=resources, encode=capture))
     bench("sidebar opaque PNG", lambda: bar._png(surfaces[0], True))
     panes = [(i, (280, i * 250, 1080, i * 250 + 250), i == 1, "Shell", "web", "") for i in range(4)]
-    scene = (1, 900, panes, theme.bg, 1, 0)
+    packing = plan(280, 900, 1120, 1, 1, len(panes))
+    scene = (1, packing, panes, theme.bg, 1, 1120, theme.accent)
     if atlas.available():
         bench("4 headers + native atlas", lambda: atlas.encode(surfaces[0], scene, theme, resources, 1120, 1, {}))
         with patch.object(atlas, "encoder", lambda: lambda *args: 1):
