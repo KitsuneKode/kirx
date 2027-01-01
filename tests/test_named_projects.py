@@ -124,8 +124,11 @@ class Forks(unittest.TestCase):
                 os.utime(exe, ns=(1, 1))
                 run.return_value = subprocess.CompletedProcess([], 0, b"no flags", b"")
                 self.assertIsNone(forks.resolve(pane, state))
-                self.assertNotIn("Fork conversation", str(card.context_rows([], pane, state)))
+                self.assertIn("Fork conversation", str(card.context_rows([], pane, state)))
                 self.assertEqual(run.call_count, 2)
+                run.return_value = subprocess.CompletedProcess([], 0, b"--resume --fork-session", b"")
+                self.assertTrue(forks.resolve(pane, state))  # changed CLI behind an unchanged shim
+                self.assertEqual(run.call_count, 3)
 
     def test_unicode_input_is_not_truncated(self):
         from kirx_cli import projects

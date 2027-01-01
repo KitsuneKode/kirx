@@ -1,4 +1,5 @@
 """One agent per branch, with a private opt-in list of ignored project files."""
+from collections import defaultdict
 import hashlib
 import json
 import os
@@ -14,6 +15,9 @@ import kittymux_fanout as fanout
 import kittymux_files as files
 
 
+MAX_RECORD = 32 * 1024 * 1024
+
+
 def _record(state, repo, branch=""):
     key = hashlib.sha256(os.fsencode(repo) + b"\0" + branch.encode()).hexdigest()
     return Path(state, "worktrees", key + ".json")
@@ -24,6 +28,8 @@ def _write(path, data):
     with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as tmp:
         try:
             json.dump(data, tmp, indent=2)
+            if tmp.tell() > MAX_RECORD:
+                raise ValueError("Too many files to record safely. Choose fewer paths")
             tmp.flush()
             os.replace(tmp.name, path)
         finally:
@@ -116,9 +122,16 @@ def _check_tree(root):
     visit(root)
 
 
-def _copy(repo, tree, name):
+def _copy(repo, tree, name, *, resume=False):
     src = _checked(repo, name)
-    dst = _checked(tree, name, source=False, directory=src.is_dir())
+    dst = Path(tree, name)
+    if resume and dst.exists():  # Finish can fill gaps but must never follow a link or replace a file.
+        _checked(tree, name)
+        _check_tree(dst)
+        if any(p.is_symlink() and not (src / p.relative_to(dst)).is_symlink() for p in dst.rglob("*")):
+            raise ValueError(f"Unexpected link inside {name!r}")
+    else:
+        _checked(tree, name, source=False, directory=src.is_dir())
     _check_tree(src)
     dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     subprocess.run(["cp", "--reflink=auto", "--preserve=mode", "-R", "-P", "-T", "-n", "--", src, dst],
@@ -142,37 +155,103 @@ def _registration(path):
     return [info.st_dev, info.st_ino, info.st_mtime_ns]
 
 
+def _fingerprint(path):
+    mode = path.lstat().st_mode
+    if stat.S_ISLNK(mode):
+        return "link:" + hashlib.sha256(os.fsencode(path.readlink())).hexdigest()
+    if not stat.S_ISREG(mode):
+        raise ValueError(f"Unexpected file {str(path)!r}")
+    digest = hashlib.sha256(str(mode).encode())
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _manifest(repo, paths):
+    copies = {}
+    for name in paths:
+        src = _checked(repo, name)
+        _check_tree(src)
+        for path in src.rglob("*") if src.is_dir() else [src]:
+            if path.is_symlink() or not path.is_dir():
+                copies[str(path.relative_to(repo))] = _fingerprint(path)
+    return copies
+
+
+def _unfinished(branch):
+    return f"Worktree {branch} is unfinished. Use kirx worktree finish {branch} or kirx worktree remove {branch}"
+
+
 def create(state, repo, branch, agent, base_ref="HEAD"):
     check_branch(branch)
+    if not Path(repo, ".git").is_dir() or fanout._git(["rev-parse", "--show-superproject-working-tree"], repo)[1]:
+        raise ValueError("Cannot create worktrees inside a submodule or linked checkout")
+    record = _record(state, repo, branch)
+    if record.exists() and lookup(state, repo, branch).get("preparing"):
+        raise ValueError(_unfinished(branch))
     base = fanout.resolve_base(repo, base_ref)
     if not base:
         raise ValueError("Cannot find the base commit")
     paths = selection(state, repo)
-    made, error = fanout.create(repo, branch, base, [agent], base_ref=base_ref, single=True)
-    if error:
-        raise ValueError(error)
-    item = dict(made[0], token=secrets.token_hex(16), paths=paths, registration=_registration(made[0]["path"]))
-    recorded = False
+    copies = _manifest(repo, paths)
+
+    def prepare(item):
+        path = Path(item["path"])
+        path.mkdir(parents=True)
+        item.update(token=secrets.token_hex(16), paths=paths, base=base, preparing=True,
+                    directory=path.stat().st_ino, copies=copies)
+        try:
+            _write(record, item)
+        except BaseException:
+            path.rmdir()
+            raise
+
     try:
-        _write(_record(state, repo, branch), item)
-        recorded = True
-        for name in paths:
-            _copy(repo, item["path"], name)
+        made, error = fanout.create(repo, branch, base, [agent], base_ref=base_ref, single=True, before_add=prepare)
+    except KeyboardInterrupt:
+        raise ValueError(_unfinished(branch)) from None
+    if error:
+        if record.exists() and lookup(state, repo, branch).get("preparing"):
+            raise ValueError(_unfinished(branch))
+        raise ValueError(error.replace("pick another --name", "choose another branch"))
+    item = made[0]
+    try:
+        item["registration"] = _registration(item["path"])
+        _write(record, item)
+        return _complete(record, repo, item)
     except (KeyboardInterrupt, OSError, ValueError, subprocess.SubprocessError, RecursionError) as e:
         why = "Copy interrupted" if isinstance(e, KeyboardInterrupt) else f"Worktree preparation failed: {e}"
         try:
             remove(repo, item, rollback=base)
         except (ValueError, OSError) as kept:
             raise ValueError(f"{why}. Cleanup kept branch {branch} for inspection: {kept}") from e
-        if recorded:
-            forget(state, repo, branch)
+        forget(state, repo, branch)
         raise ValueError(f"{why}. Worktree and branch {branch} removed") from e
+
+
+def _complete(record, repo, item, **options):
+    for name in item["paths"]:
+        _copy(repo, item["path"], name, **options)
+    item["preparing"] = False
+    _write(record, item)
     return item
+
+
+def finish(state, repo, item):
+    _verify(item)
+    if not item.get("preparing") or fanout.registered_tip(repo, item["branch"], item["path"]) != item.get("base"):
+        raise ValueError("No unchanged, unfinished checkout to finish")
+    fanout.check_contents(item["path"])
+    if _manifest(repo, item["paths"]) != item["copies"] or _inventory(item)[1]:
+        raise ValueError("Copy inputs or checkout files changed. Review them before removing the worktree")
+    item["registration"] = _registration(item["path"])
+    return _complete(_record(state, repo, item["branch"]), repo, item, resume=True)
 
 
 def lookup(state, repo, branch):
     check_branch(branch)
-    item = files.read_json(_record(state, repo, branch), {})
+    item = files.read_json(_record(state, repo, branch), {}, limit=MAX_RECORD)
     expected = os.path.join(repo, ".worktrees", branch.replace("/", "-"))
     if (item.get("branch") != branch or item.get("path") != expected or not isinstance(item.get("agent"), str)
             or not isinstance(item.get("base_ref"), str) or not re.fullmatch("[0-9a-f]{32}", str(item.get("token")))):
@@ -183,33 +262,67 @@ def lookup(state, repo, branch):
 def _verify(item):
     if not os.path.lexists(item["path"]):
         raise ValueError(f'Worktree missing. Check branch {item["branch"]} before retrying')
+    if item.get("preparing") and not item.get("registration") and item.get("directory") == os.stat(item["path"]).st_ino:
+        return
     if item.get("registration") != _registration(item["path"]):
         raise ValueError("The worktree has been replaced")
 
 
-def ignored(item):
-    _verify(item)
+_REBUILDABLE = ("node_modules", "target", ".venv", "__pycache__", "dist")
+
+
+def _inventory(item):
     rc, listing, _ = fanout._git(["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], item["path"])
     if rc:
         raise ValueError("Cannot list ignored files")
-    return listing.count("\0"), listing.rstrip("\0").split("\0", 5)[:5] if listing else []
+    groups, protected = defaultdict(list), {}
+    copies = item.get("copies", {})
+    for name in filter(None, listing.split("\0")):
+        top = name.split("/")[0]
+        if name in copies or top not in _REBUILDABLE:
+            fingerprint = _fingerprint(Path(item["path"], name))
+            if copies.get(name) == fingerprint:
+                continue
+            if top not in _REBUILDABLE:
+                protected[name] = fingerprint
+        groups[top].append(name)
+    return groups, protected
 
 
-def remove(repo, item, *, rollback=None):
+def ignored(item):
+    _verify(item)
+    groups, protected = _inventory(item)
+    rows = []
+    for top, names in groups.items():
+        label = top if names == [top] else f"{top}/ ({len(names)})"
+        rows.append(ascii(label)[1:-1] + (" [keep]" if any(n in protected for n in names) else ""))
+    return sum(map(len, groups.values())), rows
+
+
+def _check(repo, item, discard):
+    path = item["path"]
+    tip = fanout.registered_tip(repo, item["branch"], path)
+    if not tip:
+        raise ValueError("Missing worktree")
+    fanout.check_contents(path)
+    _, protected = _inventory(item)
+    if protected and not discard:
+        examples = ", ".join(ascii(n) for n in list(protected)[:5])
+        raise ValueError(f"Keeping {examples}. Add --discard-ignored to --yes only after review")
+    return tip, protected
+
+
+def remove(repo, item, *, rollback=None, discard=False):
     branch, path = item["branch"], item["path"]
     check_branch(branch)
     if path != os.path.join(repo, ".worktrees", branch.replace("/", "-")):
         raise ValueError("Unexpected worktree path")
     _verify(item)
-    tip = fanout.registered_tip(repo, branch, path)
-    if not tip:
-        raise ValueError("Missing worktree")
-    fanout.check_contents(path)
+    tip, approved = _check(repo, item, discard)
     ref = "refs/heads/" + branch
-    if rollback:
-        if tip != rollback:
-            raise ValueError("Branch changed during setup")
-    else:
+    if rollback and tip != rollback:
+        raise ValueError("Branch changed during setup")
+    if tip != item.get("base"):
         rc, upstream, _ = fanout._git(["for-each-ref", "--format=%(upstream)", ref], repo)
         if rc:
             raise ValueError("Cannot check upstream")
@@ -217,12 +330,24 @@ def remove(repo, item, *, rollback=None):
             if not target or target.startswith("-") or target == ref or fanout._git(["merge-base", "--is-ancestor", tip, target], repo)[0]:
                 raise ValueError("Branch has unmerged commits")
     _verify(item)
-    rc, _, error = fanout._git(["worktree", "remove", path], repo)
+    moved = os.path.join(repo, ".worktrees", ".removing-" + secrets.token_hex(12))
+    pointer = Path(path, ".git").stat()
+    rc, _, error = fanout._git(["worktree", "move", path, moved], repo)
     if rc:
-        raise ValueError(error or "Cannot remove worktree")
-    # Rollback can be ahead of local HEAD. Compare-and-delete only our exact starting tip.
-    args = ["update-ref", "-d", ref, rollback] if rollback else ["branch", "-d", "--", branch]
-    if fanout._git(args, repo)[0]:
+        raise ValueError(error or "Cannot set aside worktree")
+    try:
+        if _check(repo, dict(item, path=moved), discard) != (tip, approved):
+            raise ValueError("Checkout changed during removal")
+        rc, _, error = fanout._git(["worktree", "remove", moved], repo)
+        if rc:
+            raise ValueError(error or "Cannot remove worktree")
+    except BaseException:
+        if os.path.lexists(path) or fanout._git(["worktree", "move", moved, path], repo)[0]:
+            raise ValueError(f"Could not restore the checkout. Inspect {moved}")
+        # Git rewrites the pointer during a move. Restore the original registration timestamp.
+        os.utime(Path(path, ".git"), ns=(pointer.st_atime_ns, pointer.st_mtime_ns), follow_symlinks=False)
+        raise
+    if fanout._git(["update-ref", "-d", ref, tip], repo)[0]:
         raise ValueError(f"Worktree removed, kept branch {branch}. Check its commits")
 
 

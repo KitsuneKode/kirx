@@ -1,6 +1,7 @@
 from pathlib import Path
 import os
 import sys
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_fanout import GitCase, GIT, sh
@@ -11,7 +12,7 @@ class Ready(GitCase):
     def setUp(self):
         super().setUp()
         self.root = Path(self.repo)
-        (self.root / ".git/info/exclude").write_text(".env\ndeps/\ncache/\n-flag\n")
+        (self.root / ".git/info/exclude").write_text(".env\ndeps/\ncache/\n-flag\ntarget/\ndanger*\n")
         self.env = self.root / ".env"
         self.env.write_text("sample")
         self.env.chmod(0o600)
@@ -101,12 +102,11 @@ class Ready(GitCase):
             (path / str(n)).touch()
         count, examples = trees.ignored(item)
         self.assertEqual(count, 12)
-        self.assertEqual(len(examples), 5)
-        self.assertIn("deps/0", examples)
+        self.assertEqual(len(examples), 1)
+        self.assertIn("deps", examples[0])
 
     def test_failure_and_interrupt_roll_back_against_ahead_commit(self):
         import subprocess
-        from unittest.mock import patch
         sh(GIT + ["commit", "-qm", "ahead", "--allow-empty"], self.repo)
         sh(GIT + ["update-ref", "refs/remotes/origin/main", "HEAD"], self.repo)
         sh(GIT + ["switch", "-qc", "behind", "HEAD~1"], self.repo)
@@ -128,7 +128,6 @@ class Ready(GitCase):
                 self.assertFalse(trees._record(self.state, self.repo, "try").exists())
 
     def test_interrupted_dirty_copy_is_recoverable(self):
-        from unittest.mock import patch
         trees.configure(self.state, self.repo, [".env"])
 
         def interrupt(repo, path, name):
@@ -178,13 +177,12 @@ class Ready(GitCase):
                 trees.remove(self.repo, item)
 
     def test_late_commit_survives_and_retry_explains_missing_tree(self):
-        from unittest.mock import patch
         item = trees.create(self.state, self.repo, "late", "codex")
         real = trees.fanout._git
 
         def race(args, cwd, *rest):
             if args[:2] == ["worktree", "remove"]:
-                sh(GIT + ["commit", "--allow-empty", "-qm", "late"], item["path"])
+                sh(GIT + ["commit", "--allow-empty", "-qm", "late"], args[-1])
             return real(args, cwd, *rest)
 
         with patch.object(trees.fanout, "_git", side_effect=race):
@@ -193,3 +191,148 @@ class Ready(GitCase):
         with self.assertRaisesRegex(ValueError, "branch.*late"):
             trees.remove(self.repo, item)
         self.assertIsNotNone(trees.fanout.resolve_base(self.repo, "late"))
+
+    def test_bare_repositories_protected_even_in_build_output(self):
+        for folder in ("deps", "target"):
+            with self.subTest(folder=folder):
+                item = trees.create(self.state, self.repo, folder, "codex")
+                bare = Path(item["path"], folder, "store")
+                sh(GIT + ["clone", "--bare", "-q", self.repo, str(bare)], self.t)
+                outside = self.root.parent / ("outside-" + folder)
+                sh(GIT + ["worktree", "add", "-qb", "new", str(outside)], bare)
+                sh(GIT + ["commit", "-qm", "only here", "--allow-empty"], outside)
+                with self.assertRaisesRegex(ValueError, "nested"):
+                    trees.remove(self.repo, item)
+                sh(GIT + ["status"], outside)
+
+    def test_only_rebuildable_and_unchanged_files_are_disposable(self):
+        trees.configure(self.state, self.repo, [".env"])
+        item = trees.create(self.state, self.repo, "check", "codex")
+        folder = Path(item["path"])
+        self.assertEqual(trees.ignored(item), (0, []))
+        (folder / ".env").write_text("edited")
+        (folder / "target").mkdir()
+        (folder / "target/output").touch()
+        with self.assertRaisesRegex(ValueError, "discard-ignored"):
+            trees.remove(self.repo, item)
+        self.assertEqual((folder / ".env").read_text(), "edited")
+        trees.remove(self.repo, item, discard=True)
+
+    def test_rebuildable_folder_is_disposable(self):
+        item = trees.create(self.state, self.repo, "build", "codex")
+        out = Path(item["path"], "target")
+        out.mkdir()
+        (out / "output").touch()
+        trees.remove(self.repo, item)
+        self.assertFalse(out.exists())
+
+    def test_ignored_names_are_terminal_safe(self):
+        item = trees.create(self.state, self.repo, "names", "codex")
+        for char in ("\u202e", "\x9b"):
+            Path(item["path"], "danger" + char).touch()
+        count, rows = trees.ignored(item)
+        self.assertEqual(count, 2)
+        self.assertTrue(all(row.isascii() and row.isprintable() for row in rows))
+
+    def test_readonly_cache_refused_before_git_removes_any_files(self):
+        item = trees.create(self.state, self.repo, "readonly", "codex")
+        cache = Path(item["path"], "target")
+        cache.mkdir()
+        (cache / "file").touch()
+        cache.chmod(0o555)
+        try:
+            with self.assertRaisesRegex(ValueError, "writable"):
+                trees.remove(self.repo, item)
+            self.assertTrue(Path(item["path"], ".git").is_file())
+        finally:
+            if cache.exists():
+                cache.chmod(0o755)
+
+    def test_changes_during_move_return_to_original_path(self):
+        item = trees.create(self.state, self.repo, "move", "codex")
+        real = trees.fanout._git
+        late = Path(item["path"], "deps/late")
+
+        def race(args, cwd, *rest):
+            if args[:3] == ["worktree", "move", item["path"]]:
+                late.parent.mkdir()
+                late.write_text("keep")
+            return real(args, cwd, *rest)
+
+        with patch.object(trees.fanout, "_git", side_effect=race):
+            with self.assertRaises(ValueError):
+                trees.remove(self.repo, item)
+        self.assertEqual(late.read_text(), "keep")
+        sh(GIT + ["status"], item["path"])
+        late.unlink()
+        trees.remove(self.repo, trees.lookup(self.state, self.repo, "move"))
+
+    def test_record_precedes_checkout_hook(self):
+        real = trees.fanout._git
+        during = []
+
+        def interrupt(args, cwd, *rest):
+            if args[:2] == ["worktree", "add"]:
+                during.append(trees._record(self.state, self.repo, "hook").exists())
+                real(args, cwd, *rest)
+                raise KeyboardInterrupt
+            return real(args, cwd, *rest)
+
+        with patch.object(trees.fanout, "_git", side_effect=interrupt):
+            with self.assertRaises((ValueError, KeyboardInterrupt)):
+                trees.create(self.state, self.repo, "hook", "codex")
+        self.assertEqual(during, [True])
+        item = trees.lookup(self.state, self.repo, "hook")
+        self.assertTrue(item["preparing"])
+        trees.remove(self.repo, item)
+
+    def test_abrupt_copy_exit_can_finish_or_remove_ahead(self):
+        trees.configure(self.state, self.repo, [".env", "-flag"])
+        sh(GIT + ["commit", "-qm", "ahead", "--allow-empty"], self.repo)
+        sh(GIT + ["update-ref", "refs/remotes/origin/main", "HEAD"], self.repo)
+        sh(GIT + ["switch", "-qc", "behind", "HEAD~1"], self.repo)
+        for branch in ("finish", "remove"):
+            with self.subTest(branch=branch):
+                with patch.object(trees, "_copy", side_effect=SystemExit):
+                    with self.assertRaises(SystemExit):
+                        trees.create(self.state, self.repo, branch, "codex", "origin/main")
+                with self.assertRaisesRegex(ValueError, "unfinished.*finish.*remove"):
+                    trees.create(self.state, self.repo, branch, "codex")
+                item = trees.lookup(self.state, self.repo, branch)
+                self.assertTrue(item["preparing"])
+                if branch == "finish":
+                    trees.finish(self.state, self.repo, item)
+                    self.assertFalse(trees.lookup(self.state, self.repo, branch)["preparing"])
+                    self.assertTrue(Path(item["path"], ".env").exists())
+                trees.remove(self.repo, item)
+
+    def test_submodule_creation_refused(self):
+        sub = self.root / "module"
+        sh(GIT + ["-c", "protocol.file.allow=always", "submodule", "add", "-q", self.repo, "module"], self.repo)
+        with self.assertRaisesRegex(ValueError, "submodule"):
+            trees.create(self.state, str(sub), "sub", "codex")
+        self.assertFalse((sub / ".worktrees").exists())
+
+    def test_nested_repository_added_after_first_scan_survives_even_with_discard(self):
+        item = trees.create(self.state, self.repo, "outer", "codex")
+        real = trees.fanout._git
+        child = Path(item["path"], "target/inner")
+
+        def race(args, cwd, *rest):
+            if args[:3] == ["worktree", "move", item["path"]]:
+                sh(GIT + ["worktree", "add", "-qb", "inner", str(child)], self.repo)
+                (child / "work").write_text("keep")
+            return real(args, cwd, *rest)
+
+        with patch.object(trees.fanout, "_git", side_effect=race):
+            with self.assertRaises(ValueError):
+                trees.remove(self.repo, item, discard=True)
+        self.assertEqual((child / "work").read_text(), "keep")
+        sh(GIT + ["status"], child)
+
+    def test_leading_space_preserved_in_ignored_name(self):
+        item = trees.create(self.state, self.repo, "space", "codex")
+        with (self.root / ".git/info/exclude").open("a") as patterns:
+            patterns.write("*cachefile\n")
+        Path(item["path"], " cachefile").touch()
+        self.assertTrue(trees.ignored(item)[1][0].startswith(" cachefile"))

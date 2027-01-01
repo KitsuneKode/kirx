@@ -36,7 +36,7 @@ Hold `shift` with the letter to open a split on the right instead of a new tab. 
 
 In a Claude Code or Codex pane, search for **Fork conversation**. The new split starts with the same conversation history and its own session. Neither pane receives a prompt. Both panes edit the same files. Choose **Fork in new worktree** in a Git project to start a tab on a new branch from the current commit. Uncommitted changes stay behind.
 
-kirX needs one live conversation ID from the Claude process registry or an open Codex rollout file. Opening the palette never starts an agent to check support. The first time you choose a fork, kirX checks the installed command’s help before launching it. It remembers the result until the executable changes and hides unsupported commands. If Claude is busy, wait for the turn to finish or type `fork` to continue with the available history.
+kirX needs one live conversation ID from the Claude process registry or an open Codex rollout file. Opening the palette never starts an agent to check support. The first time you choose a fork, kirX checks the installed command’s help before launching it. It remembers successful checks until the executable changes. If the check fails, choosing the action again checks for an upgrade. If Claude is busy, wait for the turn to finish or type `fork` to continue with the available history.
 
 ## Prepare a worktree
 
@@ -44,9 +44,15 @@ Run `kirx worktree files` to see suggested ignored paths. Nothing is selected by
 
 Files come from the main checkout. Copies keep their modes and share disk blocks where the filesystem supports reflinks. Both checkouts must ignore the paths. Relative links inside a selected directory, such as tools in `node_modules/.bin`, stay inside its copy. kirX rejects absolute, broken or escaping links, special files and nested repositories when you select them. If a selected file goes missing later, kirX names it and copies the remaining files.
 
-If copying fails or you press Ctrl+C during the copy, kirX tries to remove the new checkout and branch. If the branch changed or the checkout contains new work, kirX keeps it and reports what needs attention.
+If copying fails, kirX tries to undo its own work. After an interruption, try `kirx worktree finish BRANCH` to copy missing files into the unfinished checkout. This finishes the files without launching an agent. If the inputs changed, review them first. Creating a worktree from inside a submodule is unsupported.
 
-From another tab in the same kitty, preview removal with `kirx worktree remove BRANCH`. Add `--yes` to remove the clean, merged branch and worktree, including its ignored files, and close its agent pane. The preview shows how many ignored files would be deleted and up to five names. Check for files you want to keep before you confirm. Close extra splits first. Nested checkouts and files marked `skip-worktree` or `assume-unchanged` block cleanup. [See the commands](/docs/users/cli-reference#kirx-worktree).
+From another tab in the same kitty, preview cleanup with `kirx worktree remove BRANCH`. The preview groups ignored files by top folder and leaves out unchanged copies. Close extra splits first. Add `--yes` to remove the checkout, its branch and its agent pane. The branch must still point to the starting commit or have been merged.
+
+- Unchanged copies and ignored output in top-level `node_modules`, `target`, `.venv`, `__pycache__` and `dist` can be deleted with the worktree.
+- Other ignored files, including edited copies, stop removal. Save what you need first. Only add `--yes --discard-ignored` if you want to delete those files too.
+- Neither option removes a dirty checkout, a nested repository, a read-only directory or a checkout with `skip-worktree` or `assume-unchanged` flags. kirX moves the checkout aside and checks it again before deletion.
+
+[See the commands](/docs/users/cli-reference#kirx-worktree).
 
 ## Find an agent with pick
 

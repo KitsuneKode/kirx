@@ -165,9 +165,12 @@ key Return
 wait_for counts 1 2 1
 wait_for has "Stand-in fork $sid"
 cmp "$repo/.env" "$repo/.worktrees/trial/.env"
-(cd "$repo" && cli worktree remove trial)
+(cd "$repo" && cli worktree remove trial) | grep -Fq "Ignored files beyond unchanged copies: 0"
 [ -f "$repo/.worktrees/trial/.env" ] || fail "preview removed a worktree"
-(cd "$repo" && cli worktree remove trial --yes)
+printf 'new value\n' >>"$repo/.worktrees/trial/.env"
+if (cd "$repo" && cli worktree remove trial --yes); then fail "removed edited ignored file"; fi
+wait_for counts 1 2 1
+(cd "$repo" && cli worktree remove trial --yes --discard-ignored)
 wait_for counts 1 2
 K close-tab --match "window_id:$source_id"
 wait_for counts 1

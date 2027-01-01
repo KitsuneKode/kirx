@@ -26,7 +26,8 @@ def _git(args: list[str], cwd: str, timeout: float = 60.0) -> tuple[int, str, st
         r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as e:
         return 1, "", str(e)
-    return r.returncode, r.stdout.decode("utf-8", "replace").strip(), r.stderr.decode("utf-8", "replace").strip()
+    out = os.fsdecode(r.stdout) if "-z" in args else r.stdout.decode("utf-8", "replace").strip()
+    return r.returncode, out, r.stderr.decode("utf-8", "replace").strip()
 
 
 def main_repo(cwd: str) -> str | None:
@@ -76,7 +77,7 @@ def _exclude_worktrees(repo: str) -> None:
         pass
 
 
-def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str = "HEAD", single: bool = False) -> tuple[list[dict], str | None]:
+def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str = "HEAD", single: bool = False, before_add=None) -> tuple[list[dict], str | None]:
     """Make the worktrees. All or nothing: returns (made, None) or ([], why) after removing whatever it had made. Refuses an existing path or branch (never reuses someone's work)."""
     if os.path.realpath(os.path.join(repo, ".worktrees")) != os.path.join(repo, ".worktrees"):
         return [], "unsafe worktree directory"
@@ -102,6 +103,8 @@ def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str 
     _exclude_worktrees(repo)
     made: list[dict] = []
     for it in items:
+        if before_add:
+            before_add(it)
         rc, _out, err = _git(["worktree", "add", "-q", "-b", it["branch"], it["path"], base], repo)
         if rc != 0:
             kept = [note for note in remove(repo, made, name=name) if note.startswith("kept")]
@@ -142,7 +145,10 @@ def check_contents(path):
         raise ValueError("Cannot inspect the whole worktree") from error
 
     for root, dirs, names in os.walk(path, onerror=fail):
-        if root != path and (".git" in dirs or ".git" in names):
+        if not os.access(root, os.R_OK | os.W_OK | os.X_OK) or not os.stat(root).st_mode & 0o222:
+            raise ValueError(f"Directory is not writable: {os.path.relpath(root, path)!r}")
+        if root != path and (".git" in dirs or ".git" in names or
+                             ("HEAD" in names and ("objects" in dirs or "commondir" in names))):
             raise ValueError(f"Found a nested repository in {os.path.relpath(root, path)!r}")
     rc, flags, _ = _git(["ls-files", "-v", "-z"], path)
     if rc or any(row and (row[0] == "S" or row[0].islower()) for row in flags.split("\0")):

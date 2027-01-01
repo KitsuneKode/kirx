@@ -108,7 +108,7 @@ def _repo(cwd):
     return repo
 
 
-def _remove(sock, repo, branch, yes):
+def _remove(sock, repo, branch, yes, discard=False):
     item = trees.lookup(STATE, repo, branch)
     data = _ls(sock, fresh=True)
     if not data:
@@ -123,17 +123,19 @@ def _remove(sock, repo, branch, yes):
             if not (inside and tagged and len(ctx.tab["windows"]) == 1 and len(owners) == 0):
                 raise ValueError("Check the worktree panes before removing it")
             owners.append(ctx)
+    if item.get("preparing"):
+        print(trees._unfinished(branch))
     count, names = trees.ignored(item)
     print(f'Remove {item["path"]} and branch {branch}')
-    print(f"Ignored files to delete: {count}")
+    print(f"Ignored files beyond unchanged copies: {count}")
     for name in names:
-        print("  " + json.dumps(name, ensure_ascii=False))
+        print("  " + name)
     if owners:
         print("Close its agent tab")
     if not yes:
         print("Repeat with --yes to remove it if clean and merged")
         return 0
-    trees.remove(repo, item)
+    trees.remove(repo, item, discard=discard)
     for owner in owners:
         # Close only the original pane, even if another split appeared during cleanup.
         match = f'id:{owner.window_id} and pid:{owner.window["pid"]} and var:kirx_worktree={item["token"]}'
@@ -153,11 +155,16 @@ def _worktree(argv):
             trees.configure(STATE, repo, [] if argv[1:] == ["--none"] else argv[1:])
             print("Selected", json.dumps(trees.selection(STATE, repo)))
         return 0
+    if argv[:1] == ["finish"] and len(argv) == 2:
+        item = trees.lookup(STATE, repo, argv[1])
+        trees.finish(STATE, repo, item)
+        print("Files ready in", item["path"])
+        return 0
     sock = _own_kitty_socket()
     if not sock:
         return _no_socket("worktree")
-    if argv[:1] == ["remove"] and len(argv) >= 2 and argv[2:] in ([], ["--yes"]):
-        return _remove(sock, repo, argv[1], bool(argv[2:]))
+    if argv[:1] == ["remove"] and len(argv) >= 2 and argv[2:] in ([], ["--yes"], ["--yes", "--discard-ignored"]):
+        return _remove(sock, repo, argv[1], bool(argv[2:]), len(argv) == 4)
     if argv[:1] == ["new"] and len(argv) in (3, 4):
         agent = argv[2]
         if agent not in agents.AGENTS or not shutil.which(agent):
@@ -165,7 +172,7 @@ def _worktree(argv):
         ctx = _context(sock, os.environ.get("KITTY_WINDOW_ID"))
         item = trees.create(STATE, repo, argv[1], agent, argv[3] if len(argv) == 4 else "HEAD")
         return _launch(sock, ctx, agent, [], item)
-    raise ValueError("Use worktree new BRANCH AGENT, files [PATH…] or remove BRANCH [--yes]")
+    raise ValueError("Use worktree new BRANCH AGENT, files [PATH…], finish BRANCH or remove BRANCH [--yes [--discard-ignored]]")
 
 
 def _execute(argv, choice):

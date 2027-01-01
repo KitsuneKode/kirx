@@ -32,7 +32,7 @@ def supported(agent, probe, state=None, *, inspect_only=False):
     cache = Path(state, f"fork-check-{agent}.json") if state else None
     if cache:
         record = files.read_json(cache, {}, limit=4096)
-        if record.get("key") == key and type(record.get("ok")) is bool:
+        if record.get("key") == key and record.get("ok") is True:
             return record["ok"]
     if inspect_only:
         # Installed, known CLI. Verify its version when selected, before launch.
@@ -43,7 +43,7 @@ def supported(agent, probe, state=None, *, inspect_only=False):
         return False
     text = out.stdout + out.stderr
     ok = out.returncode == 0 and all(word.encode() in text for word in probe["expect"])
-    if cache:
+    if cache and ok:
         try:
             cache.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             with tempfile.NamedTemporaryFile(dir=cache.parent, mode="w", delete=False) as f:
