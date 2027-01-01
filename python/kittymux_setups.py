@@ -95,7 +95,11 @@ def _review(state, name, raw):
 
 def read(state, name):
     path = _path(state, name)
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        raise ValueError(f"No setup named {name}") from None
+    with os.fdopen(fd, "rb") as f:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             raise ValueError("Expected a setup file")
         return _review(state, name, f.read(projects.MAX_BYTES + 1))
@@ -110,6 +114,9 @@ def save(state, name, plan):
     with tempfile.NamedTemporaryFile(dir=path.parent) as tmp:
         tmp.write(raw)
         tmp.flush()
-        os.link(tmp.name, path)
+        try:
+            os.link(tmp.name, path)
+        except FileExistsError:
+            raise ValueError(f"Setup {name} already exists. Choose another name") from None
     review.approve()
     return path

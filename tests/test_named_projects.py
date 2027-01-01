@@ -61,8 +61,10 @@ class NamedPlans(unittest.TestCase):
         self.assertEqual(plans.capture(dict(windows=[pane]))["panes"][0]["argv"], ["codex"])
 
     def test_existing_names_oversize_and_duplicate_keys_are_refused(self):
-        with self.assertRaises(FileExistsError):
+        with self.assertRaisesRegex(ValueError, "already exists"):
             setups.save(self.state, "lake", self.plan)
+        with self.assertRaisesRegex(ValueError, "No setup"):
+            setups.read(self.state, "absent")
         self.file.write_bytes(b" " * (plans.MAX_BYTES + 1))
         with self.assertRaises(ValueError):
             setups.read(self.state, "lake")
@@ -102,3 +104,35 @@ class Forks(unittest.TestCase):
                 pane = self.pane("claude")
                 pane["foreground_processes"][0]["cmdline"] = ["claude", "--resume", self.sid, "--fork-session"]
                 self.assertIsNone(forks.resolve(pane))
+
+    def test_palette_uses_executable_cache_and_warns_about_busy_claude(self):
+        import os
+        import subprocess
+        import kittymux_projectcard as card
+        with tempfile.TemporaryDirectory() as state, patch.object(forks.resume, "claude_session", return_value=dict(id=self.sid, status="busy")):
+            exe = Path(state, "claude")
+            exe.touch(mode=0o700)
+            pane = self.pane("claude")
+            with patch.dict(os.environ, PATH=state), patch.object(forks.subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, b"--resume --fork-session", b"")
+                rows = card.context_rows([], pane, state)
+                run.assert_not_called()
+                self.assertIn("busy", palette.filter_items(rows, "fork")[0]["right"].lower())
+                self.assertTrue(forks.resolve(pane, state))
+                self.assertTrue(forks.resolve(pane, state))
+                self.assertEqual(run.call_count, 1)
+                os.utime(exe, ns=(1, 1))
+                run.return_value = subprocess.CompletedProcess([], 0, b"no flags", b"")
+                self.assertIsNone(forks.resolve(pane, state))
+                self.assertNotIn("Fork conversation", str(card.context_rows([], pane, state)))
+                self.assertEqual(run.call_count, 2)
+
+    def test_unicode_input_is_not_truncated(self):
+        from kirx_cli import projects
+        import io
+        value = "größe-" + "a"*130
+        stream = io.BytesIO((value + "\n").encode())
+        with patch.object(projects.sys, "stdin"), patch.object(projects.sys, "stdout"), \
+                patch.object(projects.termios, "tcgetattr"), patch.object(projects.termios, "tcsetattr"), \
+                patch.object(projects.tty, "setcbreak"), patch.object(projects.os, "read", side_effect=lambda fd,n: stream.read(n)):
+            self.assertEqual(projects._ask("Name"), value)

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SMOKE_PROJECTS_CONTROL=1 cancels the save and must fail. Only our Xvfb, sockets and home.
 set -eu
+export GIT_CONFIG_GLOBAL=/dev/null
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 for dep in kitty Xvfb xdotool python3 git; do
     command -v "$dep" >/dev/null || { echo "SKIP: $dep missing"; exit 0; }
@@ -43,7 +44,7 @@ echo "Synthetic resume $*"
 exec sleep 300
 FAKE
 chmod 700 "$T/claude"
-private=(env -i PATH="$T:$PATH" HOME="$HOME_TEST" SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-kitty
+private=(env -i GIT_CONFIG_GLOBAL=/dev/null PATH="$T:$PATH" HOME="$HOME_TEST" SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-kitty
     XDG_RUNTIME_DIR="$RUN" KITTYMUX_SOCKET_DIRS="$RUN" KITTYMUX_STATE="$STATE" KITTY_CONFIG_DIRECTORY="$CFG"
     KITTY_CACHE_DIRECTORY="$T/cache" KITTYMUX_PXBAR=0 KITTYMUX_NOTIFY=0 KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock"
     DISPLAY="$DISPLAY" LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa)

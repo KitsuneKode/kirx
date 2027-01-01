@@ -258,11 +258,12 @@ def context_rows(data, pane, directory):
     add("Save tab as setup…", "save", {"op": "save-setup"})
     for name in setups.names(directory):
         add(name, "start", dict(op="setup", name=name), "Setup")
-    fork = forks.resolve(pane)
+    fork = forks.resolve(pane, directory, inspect_only=True)
     if fork:
-        add("Fork conversation", "split", dict(op="fork", tree=False, stamp=fork.stamp), "Shared files")
+        warning = "Claude busy" if fork.busy else ""
+        add("Fork conversation", "split", dict(op="fork", tree=False, stamp=fork.stamp), warning or "Shared files")
         if place.project(pane["cwd"])[1].branch:
-            add("Fork in new worktree…", "plus", dict(op="fork", tree=True, stamp=fork.stamp))
+            add("Fork in new worktree…", "plus", dict(op="fork", tree=True, stamp=fork.stamp), "Busy" if fork.busy else "")
     return rows
 
 

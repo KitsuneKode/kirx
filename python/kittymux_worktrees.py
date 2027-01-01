@@ -7,6 +7,7 @@ import re
 import secrets
 import stat
 import subprocess
+import sys
 import tempfile
 
 import kittymux_fanout as fanout
@@ -29,17 +30,26 @@ def _write(path, data):
             Path(tmp.name).unlink(missing_ok=True)
 
 
-def _checked(repo, name, *, source=True, directory=False):
+def _checked(repo, name, *, source=True, directory=False, missing_ok=False):
     if (not isinstance(name, str) or not name or len(name) > 1024 or not name.isprintable()
             or any(p in ("", ".", "..", ".git", ".worktrees") for p in name.split("/"))):
         raise ValueError("Choose a relative path inside the repository")
     path = Path(repo, name)
-    if os.path.realpath(path) != str(path) or (source and not path.exists()) or (not source and os.path.lexists(path)):
-        raise ValueError("Missing, linked or already present path")
+    if os.path.realpath(path) != str(path) or path.is_symlink():
+        raise ValueError(f"Linked path: {name!r}")
+    if source:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            if missing_ok:
+                return None
+            raise ValueError(f"Missing file: {name!r}") from None
+    elif os.path.lexists(path):
+        raise ValueError(f"Already present: {name!r}")
     # A directory ignored today can contain files added to the index earlier.
     rc, tracked, _ = fanout._git(["--literal-pathspecs", "ls-files", "-z", "--", name], repo)
     if rc or tracked or fanout._git(["check-ignore", "-q", "--", name + ("/" if directory or path.is_dir() else "")], repo)[0]:
-        raise ValueError("Only ignored, untracked files and directories can be copied")
+        raise ValueError(f"Choose an ignored, untracked path: {name!r}")
     return path
 
 
@@ -47,9 +57,9 @@ def suggestions(repo):
     names = []
     for name in (".env", ".env.local", "node_modules", ".venv"):
         try:
-            _checked(repo, name)
+            _check_tree(_checked(repo, name))
             names.append(name)
-        except ValueError:
+        except (OSError, ValueError):
             pass
     return names
 
@@ -58,7 +68,7 @@ def configure(state, repo, names):
     if not isinstance(names, list) or len(names) > 64:
         raise ValueError("Choose up to 64 paths")
     for name in names:
-        _checked(repo, name)
+        _check_tree(_checked(repo, name))
     _write(_record(state, repo), dict(paths=list(dict.fromkeys(names))))
 
 
@@ -70,20 +80,40 @@ def selection(state, repo):
     paths = data.get("paths")
     if not isinstance(paths, list) or len(paths) > 64:
         raise ValueError("Check your worktree copy list")
+    present = []
     for name in paths:
-        _checked(repo, name)
-    return paths
+        if _checked(repo, name, missing_ok=True) is None:
+            print(f"Skipping missing worktree file {name!r}", file=sys.stderr)
+        else:
+            present.append(name)
+    return present
 
 
-def _check_tree(path):
-    mode = path.lstat().st_mode
-    if stat.S_ISDIR(mode):
-        for child in path.iterdir():
-            if child.name in (".git", ".worktrees"):
-                raise ValueError("Cannot copy nested repositories")
-            _check_tree(child)
-    elif not stat.S_ISREG(mode):
-        raise ValueError("Choose regular files and directories without symlinks")
+def _check_tree(root):
+    """Only preserve links whose targets move together with this directory."""
+    def visit(path):
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            for child in path.iterdir():
+                if child.name in (".git", ".worktrees"):
+                    raise ValueError(f"Cannot copy nested repository {str(child)!r}")
+                visit(child)
+        elif stat.S_ISLNK(mode):
+            target = path.readlink()
+            try:
+                resolved = path.resolve(strict=True)
+            except (OSError, RuntimeError) as e:
+                raise ValueError(f"Broken link {str(path)!r}") from e
+            depth = len(path.parent.relative_to(root).parts)
+            for part in target.parts:
+                depth += -1 if part == ".." else 1
+                if depth < 0:
+                    break
+            if depth < 0 or target.is_absolute() or not resolved.is_relative_to(root):
+                raise ValueError(f"Link would leave the copied folder: {str(path)!r}")
+        elif not stat.S_ISREG(mode):
+            raise ValueError(f"Cannot copy special file {str(path)!r}")
+    visit(root)
 
 
 def _copy(repo, tree, name):
@@ -91,23 +121,25 @@ def _copy(repo, tree, name):
     dst = _checked(tree, name, source=False, directory=src.is_dir())
     _check_tree(src)
     dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # Do not follow destination links or merge into a checked-out directory.
     subprocess.run(["cp", "--reflink=auto", "--preserve=mode", "-R", "-P", "-T", "-n", "--", src, dst],
                    check=True, stderr=subprocess.PIPE)
     _check_tree(dst)
 
 
 def check_branch(branch):
-    if not isinstance(branch, str) or not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9._/-]{0,100}", branch):
-        raise ValueError("Use a short branch name with letters, digits, slash, dot, dash or underscore")
+    if (not isinstance(branch, str) or not branch.isprintable() or not branch or branch.startswith("-")
+            or branch.startswith("@{-") or not fanout.valid_branch(branch, "/")):
+        raise ValueError("Choose a valid Git branch name")
 
 
 def _registration(path):
-    # Git recreates the .git pointer even if a replacement reuses the branch and folder.
-    info = Path(path, ".git").lstat()
+    try:
+        info = Path(path, ".git").lstat()
+    except FileNotFoundError:
+        raise ValueError("Cannot find the worktree registration") from None
     if not stat.S_ISREG(info.st_mode):
         raise ValueError("Cannot verify the worktree registration")
-    return [info.st_dev, info.st_ino, info.st_ctime_ns]
+    return [info.st_dev, info.st_ino, info.st_mtime_ns]
 
 
 def create(state, repo, branch, agent, base_ref="HEAD"):
@@ -120,14 +152,21 @@ def create(state, repo, branch, agent, base_ref="HEAD"):
     if error:
         raise ValueError(error)
     item = dict(made[0], token=secrets.token_hex(16), paths=paths, registration=_registration(made[0]["path"]))
+    recorded = False
     try:
+        _write(_record(state, repo, branch), item)
+        recorded = True
         for name in paths:
             _copy(repo, item["path"], name)
-        _write(_record(state, repo, branch), item)
-    except (OSError, ValueError, subprocess.SubprocessError, RecursionError) as e:
-        # Only remove our own still-clean, registered worktree. Never force cleanup.
-        remove(repo, item)
-        raise ValueError("Could not copy the selected files or record the worktree") from e
+    except (KeyboardInterrupt, OSError, ValueError, subprocess.SubprocessError, RecursionError) as e:
+        why = "Copy interrupted" if isinstance(e, KeyboardInterrupt) else f"Worktree preparation failed: {e}"
+        try:
+            remove(repo, item, rollback=base)
+        except (ValueError, OSError) as kept:
+            raise ValueError(f"{why}. Cleanup kept branch {branch} for inspection: {kept}") from e
+        if recorded:
+            forget(state, repo, branch)
+        raise ValueError(f"{why}. Worktree and branch {branch} removed") from e
     return item
 
 
@@ -141,13 +180,50 @@ def lookup(state, repo, branch):
     return item
 
 
-def remove(repo, item):
-    check_branch(item["branch"])
+def _verify(item):
+    if not os.path.lexists(item["path"]):
+        raise ValueError(f'Worktree missing. Check branch {item["branch"]} before retrying')
     if item.get("registration") != _registration(item["path"]):
         raise ValueError("The worktree has been replaced")
-    error = fanout._remove_one(repo, item, False, item["branch"], single=True)
-    if error:
-        raise ValueError(error.split(" (merge first")[0])
+
+
+def ignored(item):
+    _verify(item)
+    rc, listing, _ = fanout._git(["ls-files", "--others", "--ignored", "--exclude-standard", "-z"], item["path"])
+    if rc:
+        raise ValueError("Cannot list ignored files")
+    return listing.count("\0"), listing.rstrip("\0").split("\0", 5)[:5] if listing else []
+
+
+def remove(repo, item, *, rollback=None):
+    branch, path = item["branch"], item["path"]
+    check_branch(branch)
+    if path != os.path.join(repo, ".worktrees", branch.replace("/", "-")):
+        raise ValueError("Unexpected worktree path")
+    _verify(item)
+    tip = fanout.registered_tip(repo, branch, path)
+    if not tip:
+        raise ValueError("Missing worktree")
+    fanout.check_contents(path)
+    ref = "refs/heads/" + branch
+    if rollback:
+        if tip != rollback:
+            raise ValueError("Branch changed during setup")
+    else:
+        rc, upstream, _ = fanout._git(["for-each-ref", "--format=%(upstream)", ref], repo)
+        if rc:
+            raise ValueError("Cannot check upstream")
+        for target in {item["base_ref"], upstream or "HEAD"}:
+            if not target or target.startswith("-") or target == ref or fanout._git(["merge-base", "--is-ancestor", tip, target], repo)[0]:
+                raise ValueError("Branch has unmerged commits")
+    _verify(item)
+    rc, _, error = fanout._git(["worktree", "remove", path], repo)
+    if rc:
+        raise ValueError(error or "Cannot remove worktree")
+    # Rollback can be ahead of local HEAD. Compare-and-delete only our exact starting tip.
+    args = ["update-ref", "-d", ref, rollback] if rollback else ["branch", "-d", "--", branch]
+    if fanout._git(args, repo)[0]:
+        raise ValueError(f"Worktree removed, kept branch {branch}. Check its commits")
 
 
 def forget(state, repo, branch):

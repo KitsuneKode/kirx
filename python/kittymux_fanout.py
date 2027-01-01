@@ -111,32 +111,61 @@ def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str 
     return made, None
 
 
-def _remove_one(repo: str, item: dict, force: bool, name: str | None, *, single=False) -> str | None:
-    branch, path, agent = item["branch"], item["path"], item["agent"]
-    expected = os.path.join(repo, ".worktrees", branch.replace("/", "-"))
-    if single:
-        matches = branch == name
-    else:
-        matches = "/" not in branch and branch.endswith("-" + agent) and (not name or branch == f"{name}-{agent}")
-    if (not matches or path != expected or os.path.realpath(path) != expected
-            or not valid_branch(branch, repo)):
-        return "worktree path or branch does not match the fanout"
+def registered_tip(repo, branch, path):
+    """Check Git's own registration in both directions before inspecting the checkout."""
+    if os.path.realpath(path) != path or not valid_branch(branch, repo):
+        raise ValueError("Cannot verify checkout path and branch")
     ref = f"refs/heads/{branch}"
     rc, listing, err = _git(["worktree", "list", "--porcelain", "-z"], repo)
     if rc:
-        return err or "cannot verify worktree registration"
+        raise ValueError(err or "cannot verify worktree registration")
     entries = [row.split("\0") for row in listing.split("\0\0")]
+    if any(row[0].startswith("worktree " + path + "/") for row in entries):
+        raise ValueError("A nested worktree is registered here")
     entry = next((row for row in entries[1:] if row[0] == "worktree " + path), None)
     rc, tip, err = _git(["rev-parse", "--verify", "-q", ref], repo)
     if rc == 1 and not entry and not os.path.lexists(path):
         return None  # a previously completed item in a partial cleanup
     if rc or not entry or "branch " + ref not in entry or "HEAD " + tip not in entry:
-        return err or "cannot verify registered worktree and branch ownership"
+        raise ValueError(err or "cannot verify registered worktree and branch ownership")
     # An old registration can outlive the checkout. Never remove a replacement directory.
     rc, identity, err = _git(["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir",
                               "--symbolic-full-name", "HEAD"], path)
     if rc or identity.splitlines() != [path, os.path.join(repo, ".git"), ref]:
-        return err or "worktree checkout no longer matches its registration"
+        raise ValueError(err or "worktree checkout no longer matches its registration")
+    return tip
+
+
+def check_contents(path):
+    """Git can report clean while ignoring an entire checkout or hiding indexed changes."""
+    def fail(error):
+        raise ValueError("Cannot inspect the whole worktree") from error
+
+    for root, dirs, names in os.walk(path, onerror=fail):
+        if root != path and (".git" in dirs or ".git" in names):
+            raise ValueError(f"Found a nested repository in {os.path.relpath(root, path)!r}")
+    rc, flags, _ = _git(["ls-files", "-v", "-z"], path)
+    if rc or any(row and (row[0] == "S" or row[0].islower()) for row in flags.split("\0")):
+        raise ValueError("Check the index for skip-worktree or assume-unchanged files")
+    rc, dirty, _ = _git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], path)
+    if rc or dirty:
+        raise ValueError("uncommitted changes")
+
+
+def _remove_one(repo: str, item: dict, force: bool, name: str | None) -> str | None:
+    branch, path, agent = item["branch"], item["path"], item["agent"]
+    if ("/" in branch or not branch.endswith("-" + agent) or (name and branch != f"{name}-{agent}")
+            or path != os.path.join(repo, ".worktrees", branch)):
+        return "worktree path or branch does not match the fanout"
+    try:
+        tip = registered_tip(repo, branch, path)
+        if not tip:
+            return None
+        if not force:
+            check_contents(path)
+    except ValueError as error:
+        return str(error)
+    ref = f"refs/heads/{branch}"
     if not force:
         # Match git branch -d's merge target before removing even a clean worktree.
         rc, upstream, err = _git(["for-each-ref", "--format=%(upstream)", ref], repo)
@@ -145,11 +174,6 @@ def _remove_one(repo: str, item: dict, force: bool, name: str | None, *, single=
         # Older records have no named base. Check Git's deletion target as well,
         # so a checkout switch cannot strand a branch without its worktree.
         targets = [upstream] if upstream else [item.get("base_ref", "HEAD"), "HEAD"]
-        if single:
-            rc, dirty, _ = _git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], path)
-            if rc or dirty:
-                return "uncommitted changes"
-            targets.append(item["base_ref"])
         for target in dict.fromkeys(targets):
             if not target or target.startswith("-") or target == ref:
                 return "cannot verify merge target"

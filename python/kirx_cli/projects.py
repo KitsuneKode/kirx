@@ -1,4 +1,5 @@
 """Execute validated Projects choices in the originating kitty."""
+import codecs
 import json
 import os
 import shutil
@@ -28,6 +29,7 @@ def _ask(label):
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     value = ""
+    decode = codecs.getincrementaldecoder("utf-8")()
     try:
         tty.setcbreak(fd)
         print(label, end="", flush=True)
@@ -40,9 +42,13 @@ def _ask(label):
             if key in (b"\x7f", b"\b") and value:
                 print("\b \b", end="", flush=True)
                 value = value[:-1]
-            elif b" " <= key <= b"~" and len(value) < 101:
-                value += key.decode()
-                print(key.decode(), end="", flush=True)
+            else:
+                char = decode.decode(key)
+                if char and char.isprintable():
+                    if len(value) >= 4096:
+                        raise ValueError("Input too long")
+                    value += char
+                    print(char, end="", flush=True)
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
         print()
@@ -117,7 +123,11 @@ def _remove(sock, repo, branch, yes):
             if not (inside and tagged and len(ctx.tab["windows"]) == 1 and len(owners) == 0):
                 raise ValueError("Check the worktree panes before removing it")
             owners.append(ctx)
-    print(f'Remove {item["path"]} including ignored files and branch {branch}')
+    count, names = trees.ignored(item)
+    print(f'Remove {item["path"]} and branch {branch}')
+    print(f"Ignored files to delete: {count}")
+    for name in names:
+        print("  " + json.dumps(name, ensure_ascii=False))
     if owners:
         print("Close its agent tab")
     if not yes:
@@ -174,7 +184,7 @@ def _execute(argv, choice):
             return _open(sock, ctx, argv[1])
         raise ValueError("Use setup NAME or setup --save NAME")
     op = choice["op"]
-    if not parent and (op == "save-setup" or choice.get("tree") or op == "setup"):
+    if not parent:
         return _run(["kitty", "@", "--to", sock, "launch", "--type=overlay", "--cwd=current",
                      "--match", f"window_id:{ctx.window_id}", "--source-window", f"id:{ctx.window_id}",
                      "--env=KIRX_PROJECT_ORIGIN=" + str(ctx.window_id), "--", CLI_PATH, "act", json.dumps(choice)], 6)[0]
@@ -184,9 +194,17 @@ def _execute(argv, choice):
         return _open(sock, ctx, choice["name"])
     branch = _ask("Fork in a new worktree · Branch › ") if choice["tree"] else None
     ctx = _context(sock, ctx.window_id)
-    fork = forks.resolve(ctx.window)
+    fork = forks.resolve(ctx.window, STATE)
     if not fork or fork.stamp != choice["stamp"]:
         raise ValueError("Conversation changed or unavailable. Reopen the palette")
+    if fork.busy:
+        if branch is None:
+            print("Both panes will share files.")
+        if _ask("Claude is busy. The latest turn may be missing. Type fork to continue › ") != "fork":
+            return 1
+        current = forks.resolve(_context(sock, ctx.window_id).window, STATE)
+        if not current or current.stamp != fork.stamp:
+            raise ValueError("Conversation changed. Reopen the palette")
     item = None
     if branch is not None:
         cwd = ctx.window["cwd"]
