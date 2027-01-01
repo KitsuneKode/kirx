@@ -78,10 +78,17 @@ class Cards(unittest.TestCase):
             (0, 0xFFFFFF, 0xFFFFFF),
         ]:
             for opacity in (1, .85):
-                active, quiet = theme.pane_lines(bg, fg, accent, opacity)
-                self.assertGreaterEqual(theme.contrast(active, bg), 2.5)
+                active, quiet = theme.pane_lines(bg, fg, None, opacity)
+                self.assertGreaterEqual(theme.contrast(active, bg), 4.3)
                 self.assertGreaterEqual(theme.contrast(quiet, bg), 1.5)
                 self.assertGreater(theme.contrast(active, bg), theme.contrast(quiet, bg) * 1.35)
+
+    def test_coloured_focus_is_opt_in(self):
+        import kittymux_theme as theme
+        self.assertFalse(S.get("card-focus-color").default)
+        self.assertEqual(theme.pane_lines(0, 0xffffff, 0x4c9df3)[0], 0x4c9df3)
+        neutral = theme.pane_lines(0, 0xffffff, None)[0]
+        self.assertEqual(neutral >> 16, neutral & 255)
 
     def test_task_titles_and_duplicates(self):
         self.assertEqual(C.agent_title("claude", "Claude Code", "web"), "Claude Code")
@@ -216,14 +223,14 @@ class Scene(unittest.TestCase):
                 for width in (40, 64, 96):
                     w, h = round(width * scale), round(750 * scale)
                     a = plan(w, h, 1800, scale, scale, count)
-                    self.assertGreaterEqual(a.start, 148 * scale)
-                    self.assertGreaterEqual(a.segments, 1)
-                    self.assertLessEqual(a.end, h - 100 * scale)
-                    self.assertEqual(a.tile, 0)
-                    if count == 3:
-                        self.assertGreaterEqual(a.segments * w, 140 * scale)
-        self.assertIsNone(plan(64, 250, 1200, 1, 1, 8))
-        self.assertIsNone(plan(240, 250, 1200, 1, 1, 8))
+                    self.assertIsNotNone(a)
+                    self.assertGreaterEqual(a.title, 32 * scale)
+                    self.assertLessEqual((count * a.title + a.buttons) * a.strip,
+                                         3 * (3 * a.margin - 4) * ((h - 4) // 2))
+                    if count == 3 and width >= 64:
+                        self.assertGreaterEqual(a.title, 140 * scale)
+        self.assertIsNone(plan(64, 140, 1200, 1, 1, 8))
+        self.assertIsNone(plan(240, 140, 1200, 1, 1, 8))
         for height in range(260, 651, 10):
             for count in (1, 3, 8):
                 self.assertEqual(bool(plan(72, height, 1200, 1, 1, count, 8)),

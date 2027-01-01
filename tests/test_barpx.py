@@ -220,14 +220,14 @@ class ControlsTest(unittest.TestCase):
         following = B.render(groups, pal(), 64, 360, start=1)
         self.assertEqual(next(h.tab_id for h in following.hits if h.kind == "tab"), 1)
 
-    def test_matching_marks_have_distinct_titles_unless_explicitly_disabled(self):
+    def test_rail_uses_whole_words_before_fading(self):
         from unittest.mock import patch
-        def rendered(title):
-            return B.render(G.group([G.Row(1, title, "web", mark="claude")]), pal(), 64, 420)
-        with patch.dict("os.environ", KMX_RAIL_MARKS="1"):
-            self.assertEqual(rendered("Build"), rendered("Audit"))
-        with patch.dict("os.environ", KMX_RAIL_MARKS="0"):
-            self.assertNotEqual(rendered("Build").png, rendered("Audit").png)
+        with patch.object(B, "_faded", wraps=B._faded) as draw:
+            rows = [G.Row(i, title, "web", mark="codex") for i, title in
+                    enumerate(("Review changes", "Fix lint", "Internationalization test"), 1)]
+            B.render(G.group(rows), pal(), 72, 510)
+        self.assertEqual([call.args[3] for call in draw.call_args_list],
+                         ["Review", "Fix lint", "Internationalization"])
 
     def test_the_rail_uses_its_width(self):
         self.assertIn(rail.TILE, range(28, 31))

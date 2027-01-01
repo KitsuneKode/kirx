@@ -242,12 +242,10 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     except (ImportError, AttributeError):
         tm = None
     scene, card_hits, encode = None, {}, None
-    bar_height = fb_h
     if tm and ("kittymux-pxbar-cards.pipeline" in str(get_options().custom_shaders) or getattr(tm, "_kirx_owner", None)):
         import kittymux_cards as cards
         scene = cards.scene(tm, right, fb_h, scale)
         if scene:
-            bar_height = scene[1]
             def encode(surface, opaque):
                 return cards.encode(surface, scene, pal, _resources(), fb_h, scale, card_hits)
     rail = right < RAIL_MAX * scale
@@ -264,8 +262,8 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     t0 = time.perf_counter()
     pic = None
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
-        pic = bp.render(groups, pal, width=right / scale, height=(fb_h if rail else bar_height) / scale,
-                        scale=scale, **({"encode": encode, "list_height": bar_height / scale} if encode else {}),
+        pic = bp.render(groups, pal, width=right / scale, height=fb_h / scale,
+                        scale=scale, **({"encode": encode} if encode else {}),
                         resources=_resources(), start=view["start"], alpha=alpha, activity=activity)
         i = next((k for k, r in enumerate(rows) if r and r.tab_id == active), None)
         if view["user"] or i is None or pic.start <= i < pic.start + max(1, pic.shown):
@@ -281,7 +279,9 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     mark_os_window_dirty(os_window_id)
     wakeup_main_loop()
     _S.last_ms = (time.perf_counter() - t0) * 1000
-    _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "bar_height": bar_height, "right": right, "shown": pic.shown, "total": pic.total}
+    inset = max(scene[1].margin, scene[1].tile_rows) if scene else 0
+    _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
+                              "right": right, "shown": pic.shown, "total": pic.total}
     return True
 
 

@@ -687,15 +687,16 @@ class AboveTests(unittest.TestCase):
         mouse("RELEASE", 38)
         ui.on_click.assert_called_once()
 
-    def test_a_menu_never_covers_the_strips_below_the_sidebar(self):
+    def test_menu_leaves_the_left_mask_and_one_right_copy_clear(self):
         import kittymux_above as above
-        place = lambda h, pointer, width=1240: above.menu_place(width, 600, 208, h, pointer, None, 250, 500)  # noqa: E731
-        self.assertEqual(place(156, (70, 480)), (70, 336, 156))    # clamped above them
+        place = lambda h, pointer, width=1240: above.menu_place(width, 600, 208, h, pointer, None, 250, 12)
+        self.assertEqual(place(156, (70, 480)), (70, 432, 156))
+        self.assertEqual(place(156, (1, 30)), (12, 30, 156))
+        self.assertEqual(place(156, (100, 92)), (100, 92, 156))
         left, top, h = place(550, (70, 90))
-        self.assertTrue(left >= 250 and h == 550 and top + h <= 600)     # too tall: beside the sidebar, whole
-        _left, top, h = place(550, (70, 90), width=300)
-        self.assertLessEqual(top + h, 500)                          # no room beside it: cut short
-        self.assertEqual(place(550, (400, 20)), (400, 20, 550))    # opened over a pane
+        self.assertTrue(left >= 250 and h == 550 and top + h <= 600)
+        self.assertLessEqual(place(550, (70, 90), width=300)[2], 298)
+        self.assertEqual(place(550, (400, 20)), (400, 20, 550))
 
     def test_the_reader_answering_ends_the_wait_for_that_page_only(self):
         import kittymux_above as above

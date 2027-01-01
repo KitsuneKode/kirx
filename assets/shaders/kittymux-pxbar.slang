@@ -124,7 +124,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         if (edge >= 0.5) return color;
         float2 origin = float2(d.mouse_pos.z, 1.0 - d.mouse_pos.w) * logical;
         bool down = d.mouse_button_pressed.x > 0.5 && all(abs(origin - center) < BUTTON_HALF);
-        float3 ground = straight(t.backbuffer.Sample(float2(2.5 * px.x, t.pos.y))).rgb;
+        float3 ground = straight(t.backbuffer.Sample(float2(1.5 * px.x, t.pos.y))).rgb;
         bool pale = dot(ground, float3(0.2126, 0.7152, 0.0722)) > 0.4;
         float3 shade = pale ? float3(0) : float3(1);
         float3 surface = lerp(enc(ground), shade, down ? 0.14 : 0.08);
@@ -152,7 +152,8 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float x0 = INSET * sc, x1 = span.y / px.x - INSET * sc, y0 = bot / px.y, y1 = top / px.y;
     if (rail) {
         float mid = span.y / px.x * 0.5;
-        float halfWidth = min(28.0 * sc, mid - 4.0 * sc);
+        float gutter = min(floor(8 * sc), max(floor(4 * sc), floor(mid - 21 * sc)));
+        float halfWidth = min(28.0 * sc, mid - gutter);
         x0 = mid - halfWidth; x1 = mid + halfWidth;
     }
     float2 q = float2(max(max(x0 + r0 - p.x, p.x - (x1 - r0)), 0.0), max(max(y0 + r0 - p.y, p.y - (y1 - r0)), 0.0));

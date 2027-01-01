@@ -1,15 +1,13 @@
 """The compact pixel bar. Share the full sidebar's hit bands, icons and state shapes."""
-import os
 
 import cairo
 
-from kittymux_atlas import FOOTER
+from kittymux_atlas import FOOTER, margin
 
 TILE = 28
 PAD = 7
 LABEL = 10
 ROW = 56
-MARK_ROW = 42
 SURFACE = 56
 SEPARATOR = 12
 BUTTON = 28
@@ -46,13 +44,13 @@ def controls(pt, width, height, pal, hits, activity, needs, alpha):
     return footer
 
 
-def item(pt, row, width, y, step, pal, alpha):
+def item(pt, row, width, y, pal, alpha):
     import kittymux_barpx as bar
 
     cx = width / 2
-    w = min(SURFACE, width - bar.STEP)
+    w = min(SURFACE, width - 2 * margin(width * pt.s, pt.s) / pt.s)
     if row.active:
-        bar._surface(pt, cx - w / 2, y, w, step, pal.bar, alpha)
+        bar._surface(pt, cx - w / 2, y, w, ROW, pal.bar, alpha)
     x, top = cx - TILE / 2, y + PAD
     pt.tile(x, top, row.mark, TILE)
     # Cut the badge out of the logo. SOURCE restores the same translucency
@@ -77,20 +75,20 @@ def item(pt, row, width, y, step, pal, alpha):
             pt.dot(bx, by, 3, pal.ok)
         else:
             bar.state_mark(pt, bx, by, row, pal)
-    if step == ROW:
-        title = row.title or row.project or "Untitled"
-        room = min(w - bar.STEP, pt.text_w(title, LABEL, family=bar.UI))
-        ink = pal.faint if row.muted else pal.text if row.active else pal.muted
-        bar._faded(pt, cx - room / 2, y + ROW - 12, title, LABEL, ink, room, family=bar.UI)
+    title = row.title or row.project or "Untitled"
+    room = max(1, w - bar.STEP)
+    if pt.text_w(title, LABEL, family=bar.UI) > room:
+        title = title.split(maxsplit=1)[0] if title.strip() else "Untitled"
+    room = min(room, pt.text_w(title, LABEL, family=bar.UI))
+    ink = pal.faint if row.muted else pal.text if row.active else pal.muted
+    bar._faded(pt, cx - room / 2, y + ROW - 12, title, LABEL, ink, room, family=bar.UI)
 
 
-def render(pt, groups, pal, width, height, hits, start, alpha, activity, limit):
+def render(pt, groups, pal, width, height, hits, start, alpha, activity):
     import kittymux_barpx as bar
 
     cx, cr, s = width / 2, pt.cr, pt.s
-    footer = controls(pt, width, height, pal, hits, activity, bar.G.needs_you(groups), alpha)
-    bottom = min(footer, limit)
-    step = MARK_ROW if os.environ.get("KMX_RAIL_MARKS") == "1" else ROW
+    bottom = controls(pt, width, height, pal, hits, activity, bar.G.needs_you(groups), alpha)
     entries = [(g, r) for g in groups for r in (g.rows or (None,))]
     total = len(entries)
     start = max(0, min(start, max(0, total - 1)))
@@ -101,25 +99,25 @@ def render(pt, groups, pal, width, height, hits, start, alpha, activity, limit):
     for index, (group, row) in enumerate(entries[start:], start):
         gap = SEPARATOR if previous and previous is not group else 0
         reserve = bar.MORE_H if index + 1 < total else 0
-        if y + gap + step + reserve > bottom:
+        if y + gap + ROW + reserve > bottom:
             break
         if gap:
             cr.set_source_rgb(*bar._rgb(pal.line))
             cr.rectangle(round((cx - SEPARATOR) * s), round((y + gap / 2) * s), round(2 * SEPARATOR * s), 1)
             cr.fill()
             y += gap
-        lo, hi = round(y * s), round((y + step) * s)
+        lo, hi = round(y * s), round((y + ROW) * s)
         if row is None:
             label = f"+{group.hidden}"
-            pt.text(cx - pt.text_w(label, bar.T_META) / 2, y + step / 2, label, bar.T_META, pal.faint)
+            pt.text(cx - pt.text_w(label, bar.T_META) / 2, y + ROW / 2, label, bar.T_META, pal.faint)
             hits.append(bar.Hit("group", lo, hi, project=group.project))
         else:
             with bar._dimmed(cr, group.offline, lo, width * s, hi - lo):
-                item(pt, row, width, y, step, pal, alpha)
+                item(pt, row, width, y, pal, alpha)
             tab_i = bar._row_hit(cr, hits, row, pal, tab_i, lo, hi)
         shown += 1
         previous = group
-        y += step
+        y += ROW
     remaining = total - start - shown
     if remaining and bottom - bar.MORE_H >= y:
         bar._more(pt, cx, bottom - bar.MORE_H, f"↓{remaining}", pal, hits, "down", s)

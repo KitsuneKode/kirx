@@ -48,7 +48,7 @@ BUILTIN = Layout("left", "full", DEFAULT_WIDTH)
 
 PRESETS: dict[str, tuple[Layout, str]] = {
     "sidebar":       (Layout("left", "full"),                "vertical list: title, branch, status"),
-    "rail":          (Layout("left", "compact"),             "slim icon rail — logo, 4-char title, status"),
+    "rail":          (Layout("left", "compact"),             "slim rail — tile, short title, status"),
     "right-sidebar": (Layout("right", "full"),               "the sidebar on the right edge"),
     "bottom":        (Layout("bottom", "full"),              "classic horizontal bar at the bottom"),
     "top":           (Layout("top", "full"),                 "horizontal bar at the top"),

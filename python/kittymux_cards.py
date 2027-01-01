@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ctypes as ct
 from functools import lru_cache
-from math import ceil
 import os
 import sys
 from pathlib import Path
@@ -445,14 +444,18 @@ def scene(tm, width, height, drawn):
                     agents.brand_of(agent) if agent else "",
                 )
             )
-        return (
-            scale,
-            packing.start,
-            disambiguate(panes),
-            int(get_options().background),
-            get_options().background_opacity,
-            packing.tile, packing,
-        )
+        import kittymux_switches
+        opts = get_options()
+        accent = None
+        if kittymux_switches.enabled("card-focus-color"):
+            # gated_conf disables kitty's border and retains its configured
+            # colour in bell_border_color, as for the rest of the sidebar.
+            border = opts.active_border_color
+            if border is None:
+                border = opts.bell_border_color
+            if border is not None:
+                accent = int(border)
+        return scale, packing, disambiguate(panes), int(opts.background), opts.background_opacity, vw, accent
     finally:
         tm._kirx_busy = False
 
@@ -497,138 +500,62 @@ def glyphs(cr, scale, y, color):
 
 def encode(side, scene, pal, resources, height, bar_scale, hits):
     from kittymux_paint import Painter, cairo, rgb
-    from kittymux_theme import atlas_shades, pane_lines
-    from kittymux_barpx import STACK_MAX, _faded, _mark, _scale_run, marker, row_fill, scale_marker
+    from kittymux_theme import pane_lines
+    from kittymux_barpx import _faded, _mark
 
-    scale, start, panes, bg, opacity, tile_height = scene[:6]
+    scale, packing, panes, bg, opacity, viewport, accent = scene
     width, h = side.get_width(), round(36 * scale)
-    packing = scene[6] if len(scene) > 6 else atlas.Atlas(start, height, tile_height, 1, h)
-    segments, strip = packing.segments, packing.strip
-    wrapped = strip != h
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, height)
-    cr = cairo.Context(surface)
-    cr.set_source_surface(side, 0, 0)
-    cr.paint()
-    cr.set_source_rgba(*rgb(bg))
-    cr.rectangle(0, start, width, packing.end - start)
-    cr.fill()
-    title_width = width * segments
-    if wrapped:
-        buttons_wide = ceil(atlas.BUTTONS * h / 36 / width)
-        scratch = cairo.ImageSurface(cairo.FORMAT_ARGB32, width * max(segments, buttons_wide), h)
-        ink = cairo.Context(scratch)
-    else:
-        ink = cr
+    strip, title = packing.strip, packing.title
+    titles = cairo.ImageSurface(cairo.FORMAT_A8, title, max(1, len(panes)) * strip)
+    ink = cairo.Context(titles)
     pt = Painter(ink, scale, pal, resources)
-    # The shader reads these opaque fields from the rendered sidebar.
-    # Keep field order in sync with kittymux-cards.slang.
-    fields = [2871, len(panes), start, h, width, 0, round(opacity * 4095), tile_height]
-    levels = [0] + [1.055 * (n / 15) ** (1 / 2.4) - 0.055 for n in range(1, 16)]
+    buttons = cairo.ImageSurface(cairo.FORMAT_A8, packing.buttons, strip)
+    glyphs(cairo.Context(buttons), scale, -((h - strip) // 2), pal.muted)
 
-    def tile(x, y, right, bottom, index):
-        if right <= x or bottom <= y:
-            return
-        cr.set_source_rgb(*tags.get(index, (levels[index],) * 3))
-        cr.rectangle(x, height - 16 - tile_height + y, right - x, bottom - y)
-        cr.fill()
-
-    # Address tiles from the lower left so the shader can fetch one before
-    # looking up the header dimensions. Align partial tiles to the top edge.
-    tags = {9: (levels[9], 1, 0), 10: (levels[10], 1, 0)}
-    offset = (-height) % 8
-    if tile_height:
-        tile(0, 0, width, tile_height, 0)
+    # Keep field indices in sync with kittymux-cards.slang. Field 5 retains
+    # the focus index even on headers that cannot fit all five buttons.
+    fields = [2871, len(panes), packing.margin, h, width, 0, round(opacity * 4095), packing.tile_rows]
+    paths = []
     for i, (wid, rect, active, name, path, mark) in enumerate(panes):
-        if tile_height:
-            l, t, r, b = rect
-            t += offset
-            b += offset
-            tile(l // 8, t // 8, (r + 7) // 8, (b + 7) // 8, i + 1)
-            inset = round(scale * 11)
-            tile((l + inset + 7) // 8, (t + h + 7) // 8, (r - inset) // 8, (b - inset) // 8, 9 if active else 10)
-        drag, buttons = targets(rect, scale, active, pt.text_w(name, 13))
-        hits[wid] = (rect, drag, buttons)
+        drag, controls = targets(rect, scale, active, pt.text_w(name, 13))
+        hits[wid] = (rect, drag, controls)
         if active:
-            # Keep the pane index even if this header is too narrow for
-            # buttons. The shader uses it while a reader owns keyboard focus.
-            fields[5] = i + 1 if buttons else 16 + i + 1
+            fields[5] = i + 1 if controls else 16 + i + 1
         fields.extend(rect)
-        if wrapped:
-            ink.set_source_rgba(*rgb(bg))
-            ink.paint()
-        y = (h / 2 if wrapped else start + (i + 0.5) * h) / scale
-        room = min((title_width - 4) / scale, (drag[2] - drag[0]) / scale - 6)
+        y = (i * strip + h / 2 - (h - strip) // 2) / scale
+        room = min((title - 4) / scale, (drag[2] - drag[0]) / scale - 6)
+        ink.save()
+        ink.rectangle(0, i * strip, title, strip)
+        ink.clip()
         _mark(pt, 9, y, mark, pal.text, side=16)
+        transition = title
         if room > 32:
             n = _faded(pt, 32, y, name, 13, pal.text, room - 32)
             if room > n + 54:
+                transition = round((36 + n) * scale)
                 _faded(pt, 39 + n, y, path, 13, pal.muted, room - 39 - n)
-        if wrapped:
-            atlas.wrap(cr, scratch, start + i * segments * strip, width, segments, strip, h)
-    button_y = start + len(panes) * segments * strip
-    if wrapped:
-        ink.set_source_rgba(*rgb(bg))
-        ink.paint()
-        glyphs(ink, scale, 0, pal.muted)
-        atlas.wrap(cr, scratch, button_y, width, buttons_wide, strip, h)
-    else:
-        glyphs(cr, scale, button_y, pal.muted)
-    _scale_run(cr, pal.bar, height, bar_scale)
-    # Columns 0..3 remain plain for scale and glass sampling. The first
-    # eight fields always fit, including the width needed to find the rest.
+        ink.restore()
+        paths.append(transition)
+
+    fields += [0] * (40 - len(fields)) + [title, strip, packing.buttons] + paths
+    cr = cairo.Context(side)
+
     def pixel(index):
         row, x = divmod(index - 4, width - 4)
         cr.rectangle(4 + x, row, 1, 1)
         cr.fill()
 
-    if wrapped:
-        fields += [0] * (40 - len(fields)) + [segments, strip, packing.end]
-        for index, color in enumerate((pal.accent, pal.ok, pal.alert, pal.muted), 82):
-            cr.set_source_rgb(*rgb(color)[:3])
-            pixel(index)
-    else:
-        # Zero segments selects the original, unwrapped layout. Do not
-        # introduce extra colours ahead of the sidebar in the indexed PNG.
-        cr.set_source_rgb(0, 0, 0)
-        pixel(44)
     for i, v in enumerate(fields):
-        cr.set_source_rgb(*(levels[(v >> shift) & 15] for shift in (8, 4, 0)))
+        cr.set_source_rgb(*(atlas._SRGB[((v >> shift) & 15) * 17] / 255 for shift in (8, 4, 0)))
         pixel(4 + i)
-    # Reserve the precise header background and tile levels before Pango's
-    # antialiasing shades fill the indexed PNG palette. The shader masks row 0.
-    cr.set_source_rgba(*rgb(bg))
-    pixel(48)
-    for i, level in enumerate(levels):
-        cr.set_source_rgb(level, level, level)
-        pixel(49 + i)
-    lines = pane_lines(bg, pal.fg, pal.accent, opacity)
-    if not wrapped:
-        # Reuse the reserved grays for each nibble of the new outlines.
-        # Keep the old palette exactly, including its first-match order.
-        for i, line in enumerate(lines):
-            for j in range(6):
-                v = levels[(line >> (20 - 4 * j)) & 15]
-                cr.set_source_rgb(v, v, v)
-                pixel(82 + i * 6 + j)
-        lines = atlas_shades(bg, pal.fg, pal.accent)
-    for i, line in enumerate(lines):
-        cr.set_source_rgba(*rgb(line))
-        pixel(66 + i)
-    for i, tag in enumerate(tags.values()):
-        cr.set_source_rgb(*tag)
-        pixel(68 + i)
-    # Column 0's marks too. On glass the text's edges alone can take all 256 colours before the encoder reaches the scale run
-    # in the last lines, and a run in the background's colour makes the shader draw the hover at the wrong size.
-    marks = [scale_marker(pal.bar)] + [marker(pal.bar, i, n) for i in (0, 1) for n in range(1, STACK_MAX + 1)]
-    for i, c in enumerate(marks):
-        cr.set_source_rgb(*rgb(c)[:3])
-        pixel(71 + i)
-    cr.set_operator(cairo.OPERATOR_SOURCE)
-    cr.set_source_rgba(*rgb(*row_fill(pal.bar, pt.dark, opacity)))      # the largest fill: exact, whatever text sits on it
-    pixel(70)
-    surface.flush()
-    buf = ct.create_string_buffer(2 * width * height + 4096)
-    src = ct.c_ubyte.from_buffer(surface.get_data())
+    for i, color in enumerate((*pane_lines(bg, pal.fg, accent, opacity), pal.text, pal.muted)):
+        cr.set_source_rgba(*rgb(color))
+        pixel(56 + i)
+    atlas.store_masks(side, packing, titles, buttons)
+    atlas.store_tiles(side, packing, viewport, panes)
+    side.flush()
+    buf = ct.create_string_buffer(min(32_000_000, 4 * width * height + height + 4096))
+    src = ct.c_ubyte.from_buffer(side.get_data())
     size = encoder()(ct.byref(src), width, height, buf, len(buf))
     if not size:
         raise ValueError("cards PNG rejected")
