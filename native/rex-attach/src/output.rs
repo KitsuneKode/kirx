@@ -1,5 +1,6 @@
 //! Strip Rex's snapshot and private APCs. Only insert a status between VT sequences.
 use crate::{tty::Tty, wire::MAX, Error, Result};
+#[cfg(test)]
 use base64::{engine::general_purpose::STANDARD, Engine};
 use memchr::{memchr, memmem::find};
 use serde_json::{json, Value};
@@ -191,10 +192,7 @@ impl Ports {
         }
         values
             .iter()
-            .map(|v| {
-                let encoded = STANDARD.encode(v);
-                format!("\x1b]1337;SetUserVar=kittymux_rex_ports={encoded}\x07")
-            })
+            .map(|v| kirx_kitty::user_var("kittymux_rex_ports", v.as_bytes()))
             .collect()
     }
 }
@@ -310,9 +308,9 @@ impl Output {
                 .records
                 .iter()
                 .max_by_key(|r| r.1)
-                .map(|r| STANDARD.encode(r.2.to_string()))
+                .map(|r| r.2.to_string())
                 .unwrap_or_default();
-            let mut update = format!("\x1b]1337;SetUserVar=kittymux_psp={value}\x07");
+            let mut update = kirx_kitty::user_var("kittymux_psp", value.as_bytes());
             update.push_str(&self.ports.update());
             self.tty.write(update.as_bytes())?;
         }
