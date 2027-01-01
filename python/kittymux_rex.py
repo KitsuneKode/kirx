@@ -101,6 +101,7 @@ class Host:
     sessions: tuple[Session, ...] = ()
     endpoint: str = ""
     offline: bool = False
+    why: str = ""                                       # one sentence for the person, when it cannot be opened as it is saved
 
 
 class Model:
@@ -421,7 +422,7 @@ class Client:
             hid, label, endpoints = entry.get("id"), _text(entry.get("label")), entry.get("endpoints")
             if isinstance(hid, str) and _HOST.fullmatch(hid) and label and isinstance(endpoints, list):
                 addresses = tuple(dict.fromkeys(e for e in endpoints if _allowed_address(e) and e != self.endpoint))
-                if addresses:
+                if addresses or any(map(_plain, endpoints)):      # without an address it is listed, to say what to do
                     out.append((hid, label, addresses))
         return out
 
@@ -472,6 +473,15 @@ def _allowed_address(value) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _plain(value) -> bool:
+    """Is this a server on another machine, without encryption of its own? Nothing of ours connects to one."""
+    return isinstance(value, str) and (value.startswith("tailnet://") or "://" not in value.removeprefix("http://").removeprefix("tcp://")) and not _allowed_address(value)
+
+
+def only_plain(label: str) -> str:
+    return f"{label} is saved with a plain address. Add it to Rex as ssh://HOST."
 
 
 def valid_host_id(value) -> bool:
@@ -539,6 +549,8 @@ class Follower:
             self.notify()
 
     def _follow(self) -> None:
+        if self.host_id != "local" and not self.addresses:
+            return self._publish(Host(self.host_id, self.label, offline=True, why=only_plain(self.label)))
         while not self.stop.is_set():
             candidates = (Client(self.client.binary, addr, local=False) for addr in self.addresses) if self.addresses else (self.client,)
             for client in candidates:
