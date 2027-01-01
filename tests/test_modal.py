@@ -285,7 +285,7 @@ class HandleResultTests(unittest.TestCase):
         # 28 px rows starting at y=72 inside card placed at (215, 114)
         palette.rect = (215, 114, 330, 220)
         palette.hits = ((72, 100, 0), (100, 128, 1))
-        palette.draw_screen = MagicMock()
+        palette.draw_screen = palette.asyncio_loop = MagicMock()
         palette.quit_loop = MagicMock()
         palette.on_mouse_move(types.SimpleNamespace(pixel_x=260, pixel_y=114 + 114))
         self.assertEqual(palette.cur.index, 1)
@@ -675,7 +675,7 @@ class AboveTests(unittest.TestCase):
         ui.viewport = [800, 640, 1, 0, 0]
         ui.px, ui.rect, ui.hits = True, (0, 0, 208, 156), ((8, 36, 0), (36, 64, 1))
         ui.shown = [{"action": {"op": "focus-tab", "tab": i}} for i in (1, 2)]
-        ui.draw_screen = MagicMock()
+        ui.draw_screen = ui.asyncio_loop = MagicMock()
         ui.on_click = MagicMock()
         def mouse(kind, y):
             ui.on_mouse_event(types.SimpleNamespace(type=types.SimpleNamespace(name=kind), buttons=1, pixel_x=60, pixel_y=y))
@@ -686,6 +686,56 @@ class AboveTests(unittest.TestCase):
         mouse("PRESS", 37)
         mouse("RELEASE", 38)
         ui.on_click.assert_called_once()
+
+    def hovering(self):
+        mod = _load_palette()
+        ui = mod.Palette("tab")
+        ui.viewport, ui.px, ui.rect = [800, 640, 1, 0, 0], True, (0, 0, 208, 600)
+        ui.hits = tuple((28 * i, 28 * i + 28, i) for i in range(20))
+        ui.shown = [{"action": {"op": "focus-tab", "tab": i}} for i in range(20)]
+        ui.cur.count, queue, drawn = 20, [], []
+        ui.asyncio_loop = types.SimpleNamespace(call_soon=lambda fn: queue.append(fn) or fn)
+        ui._tui_loop = types.SimpleNamespace(total_pending_bytes_to_write=0)
+        ui.draw_screen = lambda: drawn.append(ui.cur.index)
+        move = lambda i: ui.on_mouse_event(types.SimpleNamespace(  # noqa: E731
+            type=types.SimpleNamespace(name="MOVE"), buttons=0, pixel_x=60, pixel_y=28 * i + 9))
+        return ui, queue, drawn, move
+
+    def test_a_sweep_over_the_rows_draws_the_last_one_once(self):
+        ui, queue, drawn, move = self.hovering()
+        for i in range(1, 20):
+            move(i)
+        self.assertEqual((len(queue), drawn), (1, []))
+        queue.pop()()
+        self.assertEqual(drawn, [19])
+        for _ in range(5):                                        # a held arrow key is the same flood
+            ui._move(-1)
+        queue.pop()()
+        self.assertEqual((drawn, queue), ([19, 14], []))
+
+    def test_a_drawing_waits_for_the_last_picture_to_leave(self):
+        ui, queue, drawn, move = self.hovering()
+        ui._tui_loop.total_pending_bytes_to_write = 9000
+        move(3)
+        queue.pop()()
+        self.assertEqual((drawn, queue), ([], []))                # and it does not spin while it waits
+        move(4)
+        ui._tui_loop.total_pending_bytes_to_write = 0
+        queue.pop()()
+        self.assertEqual(drawn, [4])
+        ui._tui_loop.total_pending_bytes_to_write = 9000
+        move(5)
+        queue.pop()()
+        ui._tui_loop.total_pending_bytes_to_write = 0
+        ui.on_writing_finished()
+        queue.pop()()
+        self.assertEqual(drawn, [4, 5])
+        ui.on_writing_finished()                                  # nothing new: a still card costs nothing
+        self.assertEqual(queue, [])
+        move(6)
+        ui.alive = False
+        queue.pop()()
+        self.assertEqual(drawn, [4, 5])
 
     def test_menu_leaves_the_left_mask_and_one_right_copy_clear(self):
         import kittymux_above as above

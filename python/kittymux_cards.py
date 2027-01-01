@@ -45,20 +45,22 @@ def targets(rect, scale, active, name_width):
 
 @lru_cache(maxsize=1)
 def encoder():
-    fn = ct.CDLL(str(LIB)).encode
+    """The PNG encoder, or None when this build cannot draw cards. Remembered either way until the next reload."""
+    # The loader knows a library by its path, so after an upgrade it hands a running kitty the OLD one again. A descriptor that
+    # stays open is a name nothing else has had; a file that did not change is still mapped only once.
+    try:
+        fn = ct.CDLL(f"/proc/self/fd/{os.open(LIB, os.O_RDONLY | os.O_CLOEXEC)}").encode
+    except (OSError, AttributeError):
+        return None
     fn.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_size_t, ct.c_void_p, ct.c_size_t]
     fn.restype = ct.c_size_t
-    return fn
+    # The tile map is stored as colours: a build that rounds them (not PNG colour type 6) blanks panes.
+    out = ct.create_string_buffer(256)
+    return fn if 26 <= fn(b"\xff" * 4, 1, 1, out, 256) <= 256 and out.raw[25] == 6 else None
 
 
 def available():
-    if sys.byteorder != "little" or not LIB.is_file() or not os.path.isfile(PIPE):
-        return False
-    try:
-        encoder()
-        return True
-    except (OSError, AttributeError):
-        return False
+    return sys.byteorder == "little" and LIB.is_file() and os.path.isfile(PIPE) and encoder() is not None
 
 
 def ready():
