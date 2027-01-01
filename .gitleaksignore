@@ -1,0 +1,5 @@
+# xdotool key events for the float and minimise shortcuts in this historical
+# commit. Each fingerprint is confined to the specific line and revision.
+1f3ee3d202a511726d5a14f4620ab6d377bc16cc:tests/pane_lifecycle.py:generic-api-key:109
+1f3ee3d202a511726d5a14f4620ab6d377bc16cc:tests/pane_lifecycle.py:generic-api-key:115
+1f3ee3d202a511726d5a14f4620ab6d377bc16cc:tests/pane_lifecycle.py:generic-api-key:128
