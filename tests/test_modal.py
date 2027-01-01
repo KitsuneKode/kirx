@@ -180,6 +180,28 @@ class PaletteEscapeTests(unittest.TestCase):
         palette.quit_loop.assert_called_once()
 
 
+class OtherKittiesTests(unittest.TestCase):
+    def test_stuck_kitties_share_one_short_wait(self):
+        import subprocess
+        from unittest.mock import patch
+        import kittymux_pick as pick
+        import kittymux_sockets as sockets
+        pk, clock, waits = _load_palette(), [100.0], []
+
+        def stuck(*_a, timeout, **_k):
+            waits.append(timeout)
+            clock[0] += timeout
+            raise subprocess.TimeoutExpired("kitty", timeout)
+
+        socks = [f"unix:/run/mykitty-{n}" for n in (900001, 900002, 900003)]
+        with patch.object(pk.time, "monotonic", lambda: clock[0]), patch.object(pk.subprocess, "run", stuck), \
+                patch.object(sockets, "discover", return_value=socks), patch.object(pick, "rows", lambda _s, _r, _n, inputs, _c: inputs), \
+                patch.object(pick, "collect", lambda _s, _n, sources, listing: [listing(x) for x in sources]):
+            self.assertEqual(pk.read_rows([]), [[], [], []])
+        self.assertEqual(waits, [pk.OTHERS_S])
+        self.assertLessEqual(pk.OTHERS_S, 2)
+
+
 class MarkerTests(unittest.TestCase):
     def test_the_overlay_marks_itself_with_two_user_variables(self):
         self.assertEqual(M.marker("usage"), "\x1b]1337;SetUserVar=kittymux_modal=MQ==\x07\x1b]1337;SetUserVar=kittymux_modal_kind=dXNhZ2U=\x07")

@@ -63,6 +63,7 @@ _STALE_AFTER = 15.0
 ACTIVITY_REFRESH_S = 2.0          # the page follows the agents while it is open
 USAGE_FRESH_S = 60.0
 USAGE_WAIT_S = 45.0
+OTHERS_S = 1.5                    # all other kitties together: the palette stays hidden until they answer, so a stuck one may not hold it
 NOTE_S = 4.0
 READY_S = 1.0                     # a page that is still reading after this shows what it has: a slow list must not look like a dead key
 SINGLE_PANE_SLACK = 72            # max padding difference (device px) between a single-pane host and central area
@@ -158,7 +159,7 @@ def read_rows(data: list) -> list:
     import kittymux_pick as pick
     import kittymux_sockets as sockets
     now = time.time()
-    deadline = time.monotonic() + 8
+    deadline = time.monotonic() + OTHERS_S
 
     def listing(sock):
         if sockets.socket_pid(sock) == os.getppid():
@@ -168,7 +169,7 @@ def read_rows(data: list) -> list:
             return []
         try:
             result = subprocess.run(["kitty", "@", "--to", sock, "ls"], capture_output=True, text=True,
-                                    stdin=subprocess.DEVNULL, timeout=min(6, remaining))
+                                    stdin=subprocess.DEVNULL, timeout=remaining)
             return _json(result.stdout, list) if result.returncode == 0 else []
         except (OSError, subprocess.SubprocessError):
             return []
