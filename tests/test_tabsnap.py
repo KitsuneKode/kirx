@@ -6,6 +6,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
@@ -34,6 +35,10 @@ class TabsnapTests(unittest.TestCase):
 
     def publish(self, specs, pid=4035, now=100.0, alive=lambda p: True):
         return T.publish(self.dir, pid, specs, now, alive=alive, home="/home/calm-otter")
+
+    def test_kitty_never_waits_for_the_disk(self):
+        with mock.patch("os.fsync", side_effect=AssertionError("waited for the disk")):
+            self.assertTrue(self.publish([spec([{"tab_id": 1, "title": "shell", "active": True, "windows": [win(5, True)]}])]))
 
     def test_every_tab_is_listed_even_without_an_agent(self):
         self.assertTrue(self.publish([spec([{"tab_id": 1, "title": "shell", "active": True, "windows": [win(5, True)]},

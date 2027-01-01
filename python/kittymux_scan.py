@@ -755,13 +755,17 @@ def _os_window_geometry(osw, tm) -> dict:
         return {}
 
 
-def layout_changed(boss) -> None:
-    """A window was resized (pane-state's on_resize): publish tabs.json now, so a client drawn over the bar follows without waiting
-    for the next scan. Cheap when nothing a client draws changed (the publish skips)."""
-    try:
-        _publish_agents(boss)
-    except Exception:
-        _debug()
+def layout_changed(boss=None) -> None:
+    """Publish once what is changing now. One split or sidebar toggle resizes every pane, and pane-state calls this for each:
+    the files are written after the frame that shows the change, not between you and it."""
+    if vars(_RT).get("publish_timer") is None:
+        vars(_RT)["publish_timer"] = _timers().add(__name__, "_publish_settled", 0.05, False)
+
+
+def _publish_settled(timer_id) -> None:
+    vars(_RT)["publish_timer"] = None
+    from kitty.fast_data_types import get_boss
+    _publish_agents(get_boss())
 
 
 def _publish_tabs(boss, muted, by_window) -> None:
@@ -964,13 +968,9 @@ def poke(window) -> None:
         now = time.monotonic()
         if scan_window(window, now):
             _flush(now, force=True)                            # first: the bar reads its verdicts from this file (merge_scan)
-            tm = _tab_manager(window)
-            if tm is not None:
+            if (tm := _tab_manager(window)) is not None:
                 refresh_bar(tm)
-            from kitty.fast_data_types import get_boss
-        boss = get_boss()
-        if boss is not None:
-            _publish_agents(boss)
+            layout_changed()
     except Exception:
         pass
 

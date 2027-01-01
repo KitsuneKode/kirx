@@ -40,6 +40,30 @@ class ForegroundTests(ScanBase):
                 self.assertFalse(KS._RT.verdicts)
 
 
+class PublishOnceTests(ScanBase):
+    def setUp(self):
+        super().setUp()
+        KS._RT.publish_timer = None
+
+    def test_resizing_every_pane_of_a_tab_publishes_once_after_it(self):
+        with mock.patch.object(KS, "_publish_agents") as publish:
+            for _ in range(8):                     # pane-state's on_resize, one call per pane
+                KS.layout_changed(self.k.boss)
+            publish.assert_not_called()            # never between the resize and its frame
+            self.assertEqual(len(self.k.timers), 1)
+            KS._publish_settled(KS._RT.publish_timer)
+            publish.assert_called_once_with(self.k.boss)
+            KS.layout_changed(self.k.boss)         # the next change is published too
+            self.assertIsNotNone(KS._RT.publish_timer)
+
+    def test_a_changed_agent_publishes_after_the_bar_is_drawn(self):
+        self.add(FakeWindow(1, "claude", ""))
+        with (mock.patch.object(KS, "_publish_agents") as publish, mock.patch.object(KS, "_tab_manager", return_value=None)):
+            KS.poke(self.k.boss.all_windows[0])
+            publish.assert_not_called()
+            self.assertIsNotNone(KS._RT.publish_timer)
+
+
 class BoundedStateTests(ScanBase):
     """The scanner lives as long as kitty. Windows come and go all day; nothing it keeps may grow with the number of windows it has EVER seen."""
 
