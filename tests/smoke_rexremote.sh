@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # A session that exists only on another Rex server, opened from the palette with real keys. Both servers are throwaway, each in
-# its own new network namespace with no route to the host. KMX_TREE=an older checkout is the control: it must fail.
+# its own new network namespace with no route to the host. The rig has its own process namespace too, so nothing it starts can
+# outlive it, however it ends. KMX_TREE=an older checkout is the control: it must fail.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=${KMX_TREE:-$(dirname "$HERE")}
@@ -21,7 +22,7 @@ if [ "${1:-}" != inside ]; then
     trap 'rm -rf -- "$T"' EXIT
     rc=0
     env -i PATH="$PATH" HOME="$T/home" T="$T" LANG=C.UTF-8 SHELL=/bin/sh TERM=xterm-kitty REX_AUTOSTART=0 DO_NOT_TRACK=1 \
-        TMPDIR="$T" KIRX_REX_ATTACH="${KIRX_REX_ATTACH:-}" KMX_TREE="$ROOT" unshare -Urn bash "$0" inside || rc=$?
+        TMPDIR="$T" KIRX_REX_ATTACH="${KIRX_REX_ATTACH:-}" KMX_TREE="$ROOT" unshare -Urn --pid --fork --mount-proc --kill-child bash "$0" inside || rc=$?
     after=$(others)
     [ "$before" = "$after" ] || { echo "FAIL: another kitty changed ($before to $after)"; exit 1; }
     exit "$rc"
@@ -35,6 +36,7 @@ export KITTYMUX_REX_ENDPOINT=$near REX_HOME=$near
 pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; done; }
 trap cleanup EXIT
+trap 'exit 143' TERM INT                          # the first process of a namespace ignores them otherwise
 fail() { echo "FAIL: $*" >&2; if [ -n "${SOCK:-}" ]; then K get-text | grep . | head -12 >&2 || true; fi; exit 1; }
 wait_for() {
     for _ in {1..100}; do if "$@" 2>/dev/null; then return; fi; sleep .1; done
@@ -125,12 +127,13 @@ class Web(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200); self.end_headers(); self.wfile.write(b"far-web")
 http.server.HTTPServer(("127.0.0.1", 5173), Web).serve_forever()' >/dev/null
-CLI rex forward new 8088:5173 -S "$far" --session over-there >"$T/forward.log" 2>&1 & fwd=$!; pids+=("$fwd")
+(export KITTY_LISTEN_ON=$SOCK KITTY_WINDOW_ID=$PANE; exec "$ROOT/bin/kirx" rex forward new 8088:5173 -S "$far" --session over-there) \
+    >"$T/forward.log" 2>&1 & fwd=$!; pids+=("$fwd")
 fetched() { [ "$(python3 -c 'import urllib.request;print(urllib.request.urlopen("http://127.0.0.1:8088", timeout=1).read().decode())')" = far-web ]; }
 wait_for fetched
 if [[ -n "$(N forward ls -A -q)" ]]; then fail "the forward went through the near machine"; fi
-below() { local p; for p in $(pgrep -P "$1"); do echo "$p"; below "$p"; done; }
-for p in $(below "$fwd"); do [ "$(cat "/proc/$p/comm")" != rex ] || kill -INT "$p"; done
+[ "$(cat "/proc/$fwd/comm")" = rex ] || fail "the command waits for its forward instead of being it"
+kill -TERM "$fwd"
 wait "$fwd" || true
 no_forward() { [ -z "$(F forward ls -A -q)" ]; }
 wait_for no_forward

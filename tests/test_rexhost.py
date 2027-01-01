@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -123,9 +124,24 @@ class Panes(unittest.TestCase):
 
 class ForwardNew(unittest.TestCase):
     def command(self, *argv):
-        with mock.patch.object(rex_files.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
-            self.assertEqual(rex_files.forward(["forward", "new", *argv]), 0)
-        return run.call_args.args[0]
+        with mock.patch.object(rex_files.os, "execvp") as run, mock.patch.object(rex_files.os, "closerange"):
+            rex_files.forward(["forward", "new", *argv])
+        return run.call_args.args[1]
+
+    def test_the_forward_is_this_process_and_holds_no_file_of_its_parent(self):
+        # A lock once stayed taken for 17 minutes: the command had handed it down, and its forward outlived it.
+        with tempfile.TemporaryDirectory() as d, open(os.path.join(d, "lock"), "w") as lock:
+            fake = os.path.join(d, "rex")
+            with open(fake, "w") as f:
+                f.write('#!/bin/sh\necho "$$"; ls -l /proc/$$/fd\n')
+            os.chmod(fake, 0o700)
+            child = subprocess.Popen([sys.executable, os.path.join(ROOT, "bin", "kittymux"), "rex", "forward", "new", "5173", "-S", LOCAL],
+                                     env=dict(os.environ, PATH=d + ":" + os.environ["PATH"]), stdout=subprocess.PIPE, text=True,
+                                     pass_fds=[lock.fileno()])
+            pid, _, files = child.communicate(timeout=20)[0].partition("\n")
+        self.assertEqual(int(pid), child.pid)
+        self.assertIn("pipe:", files)
+        self.assertNotIn(lock.name, files)
 
     def test_the_command_names_new_and_its_server(self):
         with mock.patch.object(R.Client, "discover", return_value=R.Client("rex")), \

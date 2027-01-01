@@ -110,7 +110,7 @@ def display(version, full, shard):
         script = "test_install" if name == "install" else f"smoke_{name}"
         print(f"::group::{script}", flush=True)
         start = time.monotonic()
-        result = subprocess.run(["flock", "/tmp/kirx-rigs.lock", "bash", f"tests/{script}.sh"],
+        result = subprocess.run(["flock", "-o", "/tmp/kirx-rigs.lock", "bash", f"tests/{script}.sh"],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         print(result.stdout, end="")
         print(f"::endgroup::\n{script} {time.monotonic()-start:.1f}s", flush=True)

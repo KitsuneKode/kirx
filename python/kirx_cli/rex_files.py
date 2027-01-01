@@ -1,6 +1,6 @@
 import json
+import os
 import shutil
-import subprocess
 import sys
 
 import kittymux_remote
@@ -74,10 +74,15 @@ def forward(argv: list[str]) -> int:
             cmd += ["--session", session_name]
         flag = "-R" if parsed.flavor == "listen" else "-L"
         cmd += [flag, f"{parsed.local_host}:{parsed.local_port}:{parsed.remote_host}:{parsed.remote_port}"]
+        # Become rex rather than wait for it: whatever stops this command stops the forward, and none is left behind.
+        # Files opened by whoever started us, such as a lock, are not the forward's to hold for hours.
+        sys.stdout.flush()
+        os.closerange(3, os.sysconf("SC_OPEN_MAX"))
         try:
-            return 0 if subprocess.run(cmd, check=False).returncode == 0 else 1
-        except KeyboardInterrupt:      # how a person ends it: rex has closed the forward by now
-            return 130
+            os.execvp(cmd[0], cmd)
+        except OSError as err:
+            print(f"kirx rex forward new: {err}", file=sys.stderr)
+            return 1
     print("usage: kirx rex forward [ls [--json] | new SPEC [--session NAME]] [-S SERVER]", file=sys.stderr)
     return 2
 
