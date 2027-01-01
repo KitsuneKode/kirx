@@ -972,8 +972,8 @@ def main(args: list[str]) -> str:
 def handle_result(args: list[str], answer: str, target_window_id: int, boss: BossType) -> None:
     """Dispatch using the original pane and the close target captured before opening the card."""
     action = _json(answer, dict) if answer else {}
-    if not action:
-        return
+    if not action or (action.get("op") == "focus-tab" and action.get("tab") == getattr(boss.active_tab, "id", None)):
+        return  # A background focus of the current tab can steal input from the next card.
     origin = M.origin_window_id(args, target_window_id)
     close_target = int(M.word_after(args, "--close-target") or 0)
     if action.get("op") in ("port", "port-stop", "port-local"):
