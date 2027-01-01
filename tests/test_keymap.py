@@ -69,7 +69,7 @@ class UserFilesTests(unittest.TestCase):
         ours = "map ctrl+shift+f kitten find-kit.py\n"
         with tempfile.TemporaryDirectory() as d:
             for conf, kept in (("map\n  \\ kitty_mod+f show_scrollback\n", ""), ("envinclude PERSONAL_KEYS\n", ""),
-                               ("geninclude keys.py\n", ""), ("map ctrl+shift+u next_tab\n", ours)):
+                               ("geninclude keys.py\n", ""), ("geninclude /x/kirx/python/kittymux_layout.py\n", ours), ("map ctrl+shift+u next_tab\n", ours)):
                 with self.subTest(conf):
                     Path(d, "kitty.conf").write_text(conf)
                     self.assertEqual(K.respect_user_shortcuts(ours, d), kept)

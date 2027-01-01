@@ -48,7 +48,10 @@ touch -d "2026-01-01 00:00:00" "$FONT"; font_before=$(stat -c %Y "$FONT")       
 [ "$(stat -c %Y "$FONT")" = "$font_before" ] || fail "a re-install rewrote an identical icon font (its newer timestamp hides the mascot in every running kitty)"
 ok "re-install leaves an identical icon font untouched (running kitties keep drawing the mascot)"
 [ "$before" = "$(cat "$CONF/kitty.conf")" ] || fail "a second install changed kitty.conf (it must be idempotent)"
-ok "second install is a no-op for kitty.conf"
+for key in ctrl+shift+p ctrl+comma ctrl+shift+n ctrl+shift+d; do
+    grep "^map " "$CONF/kittymux-keys.conf" | grep -qF " $key " || fail "a second install dropped $key"
+done
+ok "second install is a no-op for kitty.conf and keeps the optional shortcuts"
 
 # With leader mode, the chords it covers are off in the rendered keys (the owner, 2026-11-13: 70 ctrl+alt chords were
 # too many to keep; leader + one letter does those jobs). Without it, every chord stays.

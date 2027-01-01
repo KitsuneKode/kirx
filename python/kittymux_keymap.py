@@ -239,7 +239,9 @@ def respect_user_shortcuts(template: str, cfg_dir: str) -> str:
         return ""
 
     # What a program or the environment adds cannot be read here, so it may hold any of them.
-    unseen = not whole or any(line.split(None, 1)[:1] in (["envinclude"], ["geninclude"]) for line in lines)
+    # Our own generator, which install.sh adds, holds no keys.
+    unseen = not whole or any(
+        line.split(None, 1)[:1] in (["envinclude"], ["geninclude"]) and not line.rstrip().endswith("/python/kittymux_layout.py") for line in lines)
     taken = _OPTIONAL if unseen else _OPTIONAL.intersection(map(first_key, lines))
     return "".join(line for line in template.splitlines(keepends=True) if first_key(line) not in taken)
 
