@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- Closing a floating card now releases its picture before the window disappears. Repeatedly putting a float back used to leave a copy of the picture in memory.
+
 - With pane cards, click a pill at the bottom right to restore a minimised pane or float. The last line stays above the pills. The rail shows a dimmed app tile with a minus badge and a centred label. You can still restore panes from the sidebar or palette.
 - Search the palette for **Toggle right drawer**, **Toggle bottom drawer** or **Toggle lazygit at repository root**. The two edges share one shell per session. Hiding a standalone drawer keeps its window ready and its program running. Placement uses Hyprland when available.
 - Restoring a minimised pane or jumping to it from the inbox clears split maximisation first. Pane shortcuts skip minimised groups. A waiting agent still marks its tab when there is no room for a restore row. Closing a pane from an overlay dismisses the overlay, and closing a tab asks only once when kitty already requires confirmation.

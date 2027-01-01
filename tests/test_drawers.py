@@ -154,3 +154,19 @@ class DrawerTests(unittest.TestCase):
         answer.assert_called_with(True)
         boss.mark_window_for_close.assert_called_once_with(drawer)
         self.assertFalse(home._kirx_drawers)
+
+    def test_detached_float_drops_the_background_before_kitty_closes_the_context(self):
+        from unittest.mock import Mock
+        import kittymux_floatbar as bar
+        events = []
+        tm = NS(wm_class="kittymux-float", _kirx_frame=8, _kirx_float_picture=True)
+        boss = NS(os_window_map={3: tm, 4: NS(wm_class="kitty")},
+                  set_background_image=Mock(side_effect=lambda *a: events.append("release")))
+        close = bar.closing(lambda *a: events.append("close"), 2)
+        close(boss, 3, 0)
+        close(boss, 4)
+        self.assertEqual(tm._kirx_frame, 8)
+        close(boss, 3)
+        self.assertEqual(events, ["close", "close", "release", "close"])
+        boss.set_background_image.assert_called_once_with(None, (3,), False, None)
+        self.assertIsNone(tm._kirx_frame)
