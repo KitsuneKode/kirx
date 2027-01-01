@@ -559,7 +559,14 @@ class AboveTests(unittest.TestCase):
         with patch.object(mod.kittymux_inbox, "mark_away_seen") as mark:
             ui.draw_screen()                                      # still reading: nothing is drawn
             mark.assert_not_called()
-            ui.data["palette"] = ([], [], [], False, [], [], away.AwaySummary([], ["e1"], set()))
+            news = mod.P._item(away.GROUP, "Finished run", "", ("", "text"), "", "", {"op": "jump", "pid": 1, "w": "1"})
+            ui.data["palette"] = ([], [], [], False, [], [], away.AwaySummary([news], ["e1"], set()))
+            ui.cur.query = "zzzznoresult"                         # typed while the list was being read: the news is filtered out
+            ui._relist()
+            ui.draw_screen()
+            mark.assert_not_called()
+            ui.cur.query = ""
+            ui._relist()
             ui.draw_screen()
             ui.draw_screen()
         mark.assert_called_once()

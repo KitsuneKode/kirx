@@ -389,12 +389,14 @@ def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[st
             and it["action"].get("op") == "jump"
             and (int(it["action"].get("pid") or 0), str(it["action"].get("w") or "")) in away_keys
         )]
-    asking = set()
+    asking, answerable = set(), set()                   # tabs already listed above; those listed because they need you
     for it in away_items:
         if it["action"].get("op") == "jump":
             tab = _tab_of(it, tab_items)
             if tab is not None:
                 asking.add(tab["action"]["tab"])
+                if it.get("away_state") in kittymux_agents.NEEDS_YOU:
+                    answerable.add(tab["action"]["tab"])
                 it["title"] = tab["title"]
                 it["project"] = it.get("project") or tab.get("project", "")
                 it["marks"] = it.get("marks") or tab.get("marks", ())
@@ -407,11 +409,13 @@ def build(tabs, rows, sessions=None, rex_hosts=(), floats=None, key_map: dict[st
             tab = _tab_of(it, tab_items)
             if tab is not None:
                 asking.add(tab["action"]["tab"])
+                answerable.add(tab["action"]["tab"])
                 it["title"] = tab["title"]
                 it["project"] = it.get("project") or tab.get("project", "")
                 it["marks"] = it.get("marks") or tab.get("marks", ())
     for it in tab_items:
-        if it["action"]["tab"] in asking:
+        waits = it.get("state") in kittymux_agents.NEEDS_YOU and it["action"]["tab"] not in answerable      # another of its panes asks
+        if it["action"]["tab"] in asking and not waits:
             it["extra"] = True                       # it is already the first thing you see
         elif it.get("state") in kittymux_agents.NEEDS_YOU:
             it["group"] = "Needs you"                # a waiting/limited tab without an inbox event still sits under Needs you

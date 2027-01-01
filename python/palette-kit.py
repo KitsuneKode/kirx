@@ -200,7 +200,7 @@ def read_palette() -> tuple:
     tabs = P.tabs_from_ls(data, panes, origin, time.monotonic(), _STALE_AFTER, os.getppid())
     import kittymux_away
     try:
-        away = kittymux_away.for_palette(_STATE_DIR, tabs, os.getppid(), time.time())
+        away = kittymux_away.for_palette(_STATE_DIR, tabs, os.getppid(), time.time(), data)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         away = None  # a broken inbox must not hide the palette
     return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_ports.detected(data), rows, away)
@@ -595,7 +595,7 @@ class Palette(Handler):
         else:
             self._draw_cells(page, keys, note)
         self.flush()
-        if self.page == "palette" and not self.told:
+        if self.page == "palette" and not self.told and not self.cur.query:      # a search hides news it does not match
             self._tell()
 
     def _tell(self) -> None:

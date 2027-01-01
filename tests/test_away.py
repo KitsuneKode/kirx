@@ -325,6 +325,23 @@ class StoreAndSeenTests(unittest.TestCase):
             got = AW.for_palette(sdir, tabs, PID, NOW)
             self.assertEqual([it["title"] for it in got.items], ["Finished"])
 
+    def test_an_open_floating_pane_is_not_taken_for_a_closed_one(self):
+        with tempfile.TemporaryDirectory() as sdir:
+            for w in ("7", "9", "11"):
+                I.add(sdir, I.make_event("done", "claude", w, "agent", NOW - 900, pid=PID, tab=f"Run {w}"))
+            listing = [{"tabs": [{"windows": [{"id": 7}]}]}, {"wm_class": "kittymux-float", "tabs": [{"windows": [{"id": 9}]}]}]
+            got = AW.for_palette(sdir, [_tab(10, 7, "Run 7", "web", "done", "claude")], PID, NOW, listing)
+            self.assertEqual({it["action"]["w"] for it in got.items}, {"7", "9"})      # 11 is closed
+
+    def test_a_finished_pane_does_not_hide_another_waiting_pane_of_its_tab(self):
+        with tempfile.TemporaryDirectory() as sdir:
+            I.add(sdir, I.make_event("done", "claude", "1", "agent", NOW - 900, pid=PID, tab="Two panes"))
+            tab = _tab(10, 1, "Two panes", "web", "waiting", "codex")
+            tab["windows"] = [1, 2]                                                    # 2 waits, without an inbox event
+            away = AW.for_palette(sdir, [tab], PID, NOW)
+            rows = [it for it in P.build([tab], [], away=away) if it["action"].get("op") == "focus-tab"]
+            self.assertEqual([(it["group"], bool(it.get("extra"))) for it in rows], [("Needs you", False)])
+
     def test_muted_file_is_respected_by_for_palette(self):
         with tempfile.TemporaryDirectory() as sdir:
             ev = I.make_event("done", "claude", "1", "agent", NOW - 900, pid=PID, tab="Quiet tab")

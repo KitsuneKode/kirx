@@ -87,6 +87,29 @@ class BoundedStateTests(ScanBase):
         self.assertEqual(vars(KS._RT).get("unread", set()), set())
         self.assertEqual(vars(KS._RT).get("unread_here", set()), set())
 
+    def test_two_reports_in_the_focused_pane_are_still_not_a_look(self):
+        w = FakeWindow(1, "codex", "› Ask Codex\n")
+        self.add(w)
+        w.is_focused = True
+        with mock.patch.object(KS, "_notify", return_value="sent"):
+            KS._announce(w, "error", "codex", "screen", "failed")
+            KS._announce(w, "done", "codex", "screen", "")
+        self.assertTrue(KS._born_here("1"))
+
+    def test_focus_is_read_when_the_news_arrives_not_when_a_busy_inbox_lets_go(self):
+        for before, after in ((False, True), (True, False)):         # either way the user went somewhere in between
+            with self.subTest(before=before):
+                w = FakeWindow(1, "codex", "› Ask Codex\n")
+                self.add(w)
+                w.is_focused = before
+                with mock.patch.object(KS, "_notify", return_value="sent"):
+                    with mock.patch.object(KS._inbox(), "add", return_value=None):
+                        KS._announce(w, "question", "codex", "screen", f"q{before}")
+                    w.is_focused = after
+                    KS._drain_inbox()
+                self.assertIn("1", vars(KS._RT)["unread"])
+                self.assertFalse(KS._born_here("1"))
+
     def test_journal_records_in_memory_stop_at_the_files_limits(self):
         J, _ = KS._journal_mod()
         rt = KS._journal_rt()

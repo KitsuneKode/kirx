@@ -1368,6 +1368,7 @@ def _announce(window, kind: str, agent: str, source: str, detail: str, *, confid
         inbox = _inbox()
         wid = str(window.id)
         tab = agents.strip_agent_prefix(agents.strip_title_prefix(window.title or ""), agent) or agent
+        focused = getattr(window, "is_focused", False)       # now: a busy inbox can save this much later
         ev = inbox.make_event(kind, agent, wid, source, time.time(), pid=os.getpid(), tab=tab, title=f"{agent or 'agent'} {_TEXT_BY_KIND.get(kind, kind)}",
                               body=detail, confidence=confidence, reset_at=reset_at, private=_private(), tag=tag, origin=origin, prompt=prompt,
                               prompt_cols=prompt_cols, prompt_jump=prompt_jump)
@@ -1376,7 +1377,7 @@ def _announce(window, kind: str, agent: str, source: str, detail: str, *, confid
             result = inbox.add(state_dir(), ev, wait=False)
             if result is None:
                 return None
-            return _announce_saved(window, ev, result, prior, detail, worked, origin)
+            return _announce_saved(window, ev, result, prior, detail, worked, origin, focused)
 
         # A text-only error is inbox-only. If the agent's own OSC 7501 error then merges into it, the
         # popup was never sent. A different message is a different report even inside the merge window.
@@ -1387,13 +1388,13 @@ def _announce(window, kind: str, agent: str, source: str, detail: str, *, confid
         return "error: could not record the event"
 
 
-def _announce_saved(window, ev, result, prior, detail, worked, origin):
+def _announce_saved(window, ev, result, prior, detail, worked, origin, focused):
     try:
         wid, agent, kind, confidence, tag = ev["w"], ev["agent"], ev["kind"], ev["confidence"], ev.get("tag")
         is_new, canonical = result
         if is_new:
             unread, here = vars(_RT).setdefault("unread", set()), vars(_RT).setdefault("unread_here", set())
-            if getattr(window, "is_focused", False) and wid not in unread:
+            if focused and getattr(window, "is_focused", False) and (wid not in unread or wid in here):
                 here.add(wid)
             else:
                 here.discard(wid)

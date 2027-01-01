@@ -346,7 +346,7 @@ def build(events, *, agents=(), changes: dict | None = None, tabs=(), live_windo
     return AwaySummary(items, seen_ids, set(by_agent.keys()))
 
 
-def _live_windows_for(state_dir: str, tabs: list, own_pid: int) -> dict[int, set[str]]:
+def _live_windows_for(state_dir: str, tabs: list, own_pid: int, listing=()) -> dict[int, set[str]]:
     live: dict[int, set[str]] = {}
     doc = TS._load(TS.path_for(state_dir))
     if isinstance(doc, dict):
@@ -361,7 +361,7 @@ def _live_windows_for(state_dir: str, tabs: list, own_pid: int) -> dict[int, set
                 for m in (tab.get("members") or ()) if isinstance(tab, dict) else ():
                     if isinstance(m, dict) and not isinstance(m.get("window_id"), bool) and str(m.get("window_id", "")).isdigit():
                         wset.add(str(m["window_id"]))
-    own_set: set[str] = set()
+    own_set = {str(w["id"]) for ow in listing for t in ow.get("tabs") or () for w in t.get("windows") or () if "id" in w}
     for t in tabs if isinstance(tabs, list) else []:
         if not isinstance(t, dict):
             continue
@@ -374,8 +374,8 @@ def _live_windows_for(state_dir: str, tabs: list, own_pid: int) -> dict[int, set
     return live
 
 
-def for_palette(state_dir: str, tabs: list, own_pid: int, now: float) -> AwaySummary:
-    """Read local kirX state and build the summary. The card marks `seen_ids` once it is on screen, never before."""
+def for_palette(state_dir: str, tabs: list, own_pid: int, now: float, listing=()) -> AwaySummary:
+    """Read local kirX state and build the summary. `listing`: this kitty's own `ls`, because `tabs` leaves the floating panes out. The card marks `seen_ids` once it is on screen, never before."""
     try:
         events = I.load(state_dir)
     except Exception:
@@ -384,7 +384,7 @@ def for_palette(state_dir: str, tabs: list, own_pid: int, now: float) -> AwaySum
         return AwaySummary([], [], set())
     agents_doc = AS._read(AS.path_for(state_dir))
     agents = agents_doc.get("agents") if isinstance(agents_doc, dict) else []
-    live_windows = _live_windows_for(state_dir, tabs, own_pid)
+    live_windows = _live_windows_for(state_dir, tabs, own_pid, listing)
 
     unread_pids: set[int] = set()
     done_pids: set[int] = set()
