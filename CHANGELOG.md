@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Sharper sidebar and app tiles.** Pane cards keep the full colour and opacity of text and icon edges, including on translucent backgrounds. Dark marks such as Codex leave more room between strokes. Rebuild the optional encoder with `./install.sh --cards` to get the lossless picture.
+
 - **Sidebar and rail.** The top button switches widths without a config reload. The drawn rail adds short titles, pane counts, project dividers and buttons for search, activity and a new tab. Moving between panes keeps the same tile. Attention messages no longer move the next project row.
 - **Pane cards.** The rail keeps the same headers and text height as the full sidebar when space allows. Both widths keep the sidebar visible with one tab. Theme-based outlines separate unfocused panes more clearly, including on glass.
 

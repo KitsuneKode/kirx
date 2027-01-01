@@ -1,8 +1,10 @@
-"""The indexed picture the cards shader reads. Its 256 colours are taken first come first served."""
+"""Lossless sidebar and metadata pixels consumed by the cards shader."""
+import ctypes
 import io
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 try:
@@ -17,6 +19,33 @@ except (ImportError, ValueError):
 
 @unittest.skipUnless(cards and cards.available(), "cairo or the encoder is missing")
 class EncodedPicture(unittest.TestCase):
+    def test_exact_atlas_and_antialiasing_after_png_decode(self):
+        # Include all 256 alpha values and more than a palette's worth of colours.
+        width, height, start = 320, 720, 360
+        side = dp.cairo.ImageSurface(dp.cairo.FORMAT_ARGB32, width, start)
+        side.get_data()[width * 4:width * 4 + 2048] = bytes(
+            v for a in (False, True) for n in range(256)
+            for v in (0, n // 2, n, n if a else 255))
+        side.mark_dirty()
+        panes = [(1, (330, 10, 810, 710), True, "Shell", "", ""),
+                 (2, (820, 10, 1270, 710), False, "Tests", "", "")]
+        native = cards.encoder()
+
+        def capture(src, w, h, dst, cap):
+            self.original = ctypes.string_at(src, w * h * 4)
+            return native(src, w, h, dst, cap)
+
+        for bg, fg, opacity in [(0x0D1116, 0xDCE0E5, 1), (0xFFFFFF, 0x1F2328, 1), (0x0D1116, 0xDCE0E5, .85)]:
+            with self.subTest(bg=bg, opacity=opacity), patch.object(cards, "encoder", return_value=capture):
+                pal = th.from_colors({"background": bg, "foreground": fg})
+                scene = (4 / 3, start, panes, bg, opacity, 90)
+                png = cards.encode(side, scene, pal, dp.Resources(), height, 4 / 3, {})
+                image = dp.cairo.ImageSurface.create_from_png(io.BytesIO(png))
+                decoded = bytes(image.get_data())
+                for y in range(height):
+                    row = slice(y * width * 4, (y + 1) * width * 4)
+                    self.assertEqual(decoded[row], self.original[row], f"row {y}")
+
     def test_narrow_active_pane_has_an_index_even_without_buttons(self):
         pal = th.from_colors({"background": 0x0D1116, "foreground": 0xDCE0E5})
         panes = [(1, (240, 0, 420, 300), False, "Shell", "", ""),

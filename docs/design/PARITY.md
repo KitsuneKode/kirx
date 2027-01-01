@@ -21,7 +21,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Focus | The focused card is at full strength with a brighter border; the others are at about 70 % | With cards on, outlines use the live theme with contrast floors of 2.65 focused and 1.52 quiet, increased on glass |
 | Pane names | Program and folder; an agent shows its task; two panes of one tab never share a label | A plain shell is named after its project |
 | A tab with several panes | Stacked tiles, one per pane, up to five, the focused pane in front. The ones behind are plain sheets in their app's colour: a cut-off piece of a logo reads as dirt | Built in the drawn sidebar and palette/activity card (up to five, capped by bar width so names keep room, 1.5 pt gap ring in the row's background) |
-| Icons | Coloured rounded tile per program, our own artwork | Built in the drawn sidebar and palette/activity card (`assets/logos/`, `kittymux_logos.py`, cached per size and theme; shell tile fallback; pane headers keep monochrome marks; text sidebar and icon font unchanged) |
+| Icons | Coloured rounded tile per program, our own artwork | Built in the drawn sidebar and palette/activity card (`assets/logos/`, `kittymux_logos.py`, single-colour SVG marks sampled at twice the device resolution and mixed in linear light, cached per size and theme; shell tile fallback; pane headers keep monochrome marks; text sidebar and icon font unchanged) |
 | Sidebar rows | A full pill, under session headings | A soft fill with radius 10 under project or Rex session names. Project rows keep their height when attention changes. One title column for one or two tiles. The drawn sidebar shares the panes’ background opacity, including with cards on. Header buttons have a soft hover and a stronger press with shaders on |
 | Sidebar with one tab | Can stay open | Stays open in both left layouts with the cards pipeline. Otherwise follows kitty’s tab threshold. |
 | Compact sidebar | Keep panes identifiable and actions reachable | Nine cells wide. A 28 px tile, a 10 px fading title and a pane count. The first agent in pane order leads even when focus moves. Project dividers, corner badges and a bottom toolbar for search, activity and a new tab. |
@@ -71,9 +71,9 @@ A size is a named constant in the module that draws it, never a number in a draw
 
 ## How it is built
 
-kitty shows a window's background picture through cells in the default background and through pane padding. The sidebar uses this now (`kittymux_pxbar`). For the cards the picture covers the whole window, and the padding above each pane leaves room for its header. This works in stock kitty: no fork.
+kitty shows a window's background picture through cells in the default background and through pane padding. The sidebar uses this now (`kittymux_pxbar`). With pane cards on, the shader draws across the window and the padding above each pane leaves room for its header.
 
-Python's own PNG encoder takes about 108 ms for a 2560x1440 picture, so the full window needs a compiled one. The Python around it stays.
+The compiled cards encoder writes the sidebar and header strips as a lossless RGBA PNG. The shader reads the geometry and tile map from the same picture. Its width is the sidebar width even when the panes fill a large window. The ordinary sidebar keeps its own PNG path.
 
 **Quiet at rest.** A picture is made again only when what it shows, its colours or its size changed. Motion belongs to a shader, starts from something you did, is short, and ends. Nothing repaints the window while nothing happens.
 

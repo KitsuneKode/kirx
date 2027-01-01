@@ -27,7 +27,11 @@ for wid,(rect,drag,buttons) in cards.items():
     if __import__("os").getenv("SMOKE_CARDS_CONTROL"): l+=6
     probe=t+int(42*sc)
     assert im.getpixel((l,probe))!=im.getpixel((l+3,probe)), ("border",rect)
-    assert im.getpixel((l-2,probe))!=im.getpixel((l+3,probe)), ("gap",rect)
+    gap = im.getpixel((l-2,probe))
+    assert gap == im.getpixel((l-2,2)) and gap != im.getpixel((l,probe)), ("gap",rect)
+    # On glass both the field and the pane show the same transparent base.
+    if float(__import__("os").getenv("KMX_OPACITY", "1")) >= 1:
+        assert gap != im.getpixel((l+3,probe)), ("opaque gap",rect)
     assert len(im.crop((l+5,t+5,r-5,drag[3]-5)).getcolors(65536))>5, ("header",rect)
 assert sum(len(v[2]) for v in cards.values())==5
 print(base,count,"panes",m["ms"],"ms")
