@@ -871,13 +871,14 @@ def scan_all(timer_id=None) -> None:
         return                                               # a tick of a timer that was removed in the same batch (see kittymux_timers): not ours any more
     try:
         from kitty.fast_data_types import get_boss
+        import kittymux_undo
         boss = get_boss()
         reap_children()
         _drain_inbox()
         _socket_link()                                       # a flag check once it has run; retries until kitty is listening
         _maybe_autoreattach_rex()                            # a flag check once restored; retries if rex starts after kitty
         now = time.monotonic()
-        live, bars, n_agents, busy, dirty = set(), {}, 0, False, False
+        live, bars, n_agents, busy, dirty = kittymux_undo.windows(), {}, 0, False, False       # a closed pane that can still come back is there
         age_due = now - vars(_RT).get("age_refresh", 0.0) >= AGE_REFRESH
         for w in list(boss.all_windows):
             live.add(str(w.id))
@@ -909,8 +910,7 @@ def scan_all(timer_id=None) -> None:
         if seen := vars(_RT).get("prompt_seen"):
             seen &= live
         for key in ("unread", "unread_here"):
-            unread = vars(_RT).get(key)
-            if unread:
+            if unread := vars(_RT).get(key):
                 unread &= live              # the id must not outlive the window
         for wid in [k for k in _RT.verdicts if k not in live]:      # closed windows
             _RT.verdicts.pop(wid, None)

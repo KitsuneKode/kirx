@@ -121,7 +121,8 @@ def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
         local = [w for w in wins if not _is_rex_pane(w)]
         if len(local) == len(wins):
             if answered:
-                boss.close_tab_no_confirm(tab)
+                import kittymux_undo
+                kittymux_undo.close_tab(boss, tab)
             else:
                 boss.close_tab(tab)
             return
@@ -155,7 +156,8 @@ def _close(boss, what, window, tab, confirm=False, answered=False) -> None:
     elif confirm and not answered:
         boss.close_window_with_confirmation()
     else:
-        boss.mark_window_for_close(window)
+        import kittymux_undo
+        kittymux_undo.close_pane(boss, window)
 
 
 @result_handler(no_ui=True)

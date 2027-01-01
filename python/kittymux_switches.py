@@ -89,6 +89,8 @@ CATALOG: tuple[Switch, ...] = (
            **_legacy_off("KITTYMUX_AUTOSAVE", "autosave-off")),
     Switch("closeguard", "Safety and recovery", "Ask before closing", "Automatic asks when a program runs, or something finished that you have not seen.", True,
            choices=(("auto", "Automatic"), ("always", "Always"), ("never", "Never"))),
+    Switch("undo-close", "Safety and recovery", "Undo close", "A closed tab or pane keeps running, out of sight, and can come back for this long.", True,
+           choices=(("30s", "30 seconds"), ("1m", "1 minute"), ("5m", "5 minutes"), ("off", "Off"))),
     Switch("journal", "Safety and recovery", "Session journal", "Remember every agent session: what it ran, how long, in which folder.", True,
            **_legacy_off("KITTYMUX_JOURNAL", "journal-off")),
     Switch("changes", "Safety and recovery", "Track what an agent changed", "Take a snapshot at a run's start and end (never written into your repo).", True,

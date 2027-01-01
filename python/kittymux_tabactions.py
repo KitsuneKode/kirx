@@ -30,6 +30,17 @@ def split_pane(boss, window, *, auto: bool) -> None:
         boss.combine(f"launch --location={location} --cwd=current", window_for_dispatch=window)
 
 
+def picked(boss, window, what: str) -> None:
+    """One of the palette's own actions (kittymux_palette.KITTY_ACTIONS), at the pane the card was opened from."""
+    if window is None:
+        return
+    if what in ("splitright", "split"):
+        split_pane(boss, window, auto=what == "split")
+    elif what == "newagent":
+        new = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin", "mux-agent-new")
+        boss.combine(f"launch --type=overlay --title kittymux-agent-new --cwd=current {new}", window_for_dispatch=window)
+
+
 def toggle_mute(window_ids, state_dir: str, kitty_pid: int) -> bool:
     """Mute every window, or unmute them all when every one is muted already. Returns the new state (True = muted)."""
     import kittymux_quiet as Q

@@ -30,7 +30,7 @@ def runs(pid):
     return P.alive(pid, mine.get(pid, -1))
 
 
-def start(name, kirx):
+def start(name, kirx, conf_more="", env_more=()):
     cfg, state, run = (home / name / d for d in ("cfg", "state", "run"))
     for d in (cfg, state, run):
         d.mkdir(parents=True, mode=0o700)
@@ -38,10 +38,10 @@ def start(name, kirx):
     if kirx:
         for f in [*(ROOT / "python").glob("kittymux_*.py"), ROOT / "python/tab_bar.py", ROOT / "python/window_title_bar.py"]:
             (cfg / f.name).symlink_to(f)
-        conf += f"include {ROOT}/kittymux.conf\nwatcher {ROOT}/python/pane-state.py\ngeninclude {ROOT}/python/kittymux_layout.py\n"
+        conf += f"include {ROOT}/kittymux.conf\nwatcher {ROOT}/python/pane-state.py\ngeninclude {ROOT}/python/kittymux_layout.py\n{conf_more}"
     (cfg / "kitty.conf").write_text(conf)
     env = {**os.environ, "XDG_RUNTIME_DIR": str(run), "KITTY_CONFIG_DIRECTORY": str(cfg), "KITTYMUX_STATE": str(state), "KITTYMUX_NOTIFY": "0",
-           "KITTYMUX_SOCKET_DIRS": str(run)}
+           "KITTYMUX_SOCKET_DIRS": str(run), **dict(env_more)}
     sock = f"unix:{run}/mykitty"
     p = subprocess.Popen(["kitty", "-o", "linux_display_server=x11", "--listen-on", sock, "sh"], env=env, stderr=open(home / name / "log", "w"))
     kitties.append(p)
@@ -163,16 +163,23 @@ def main():
     print(f"ok  {mode}: another kitty's program untouched; control: closed without kirX it is still there", flush=True)
 
 
-try:
-    main()
-except AssertionError as e:
-    print(f"FAIL {mode}: {e}")
-    sys.exit(1)
-finally:
-    for p in kitties:
-        if p.poll() is None:
-            p.terminate()
-            p.wait(10)
-    for pid in mine:
-        if runs(pid):
-            os.kill(pid, signal.SIGKILL)
+
+def run_all(main):
+    """Run the checks, and end everything they started."""
+    try:
+        main()
+    except AssertionError as e:
+        print(f"FAIL {mode}: {e}")
+        sys.exit(1)
+    finally:
+        for p in kitties:
+            if p.poll() is None:
+                p.terminate()
+                p.wait(10)
+        for pid in mine:
+            if runs(pid):
+                os.kill(pid, signal.SIGKILL)
+
+
+if __name__ == "__main__":
+    run_all(main)

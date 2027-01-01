@@ -254,7 +254,7 @@ kirx settings [list]
 kirx settings on NAME [--yes]
 kirx settings off NAME
 kirx settings toggle NAME [--yes]
-kirx settings set NAME CHOICE      # a setting with more than on and off: closeguard auto|always|never
+kirx settings set NAME CHOICE      # a setting with more than on and off: closeguard auto|always|never, undo-close 30s|1m|5m|off
 kirx settings reset NAME|GROUP|all
 kirx settings apply
 kirx settings open
@@ -331,7 +331,7 @@ Exit status is 2 for an unknown option, and 1 when it is not started inside a ki
 
 ## `kirx focus`
 
-Back and forward through the panes you were in, across tabs, like a browser's history; and reopen the pane you closed last, a shell in its folder beside the pane it was next to. The keys run the same thing: `ctrl+alt+shift+,`, `ctrl+alt+shift+.` and `ctrl+alt+shift+backspace`.
+Back and forward through the panes you were in, across tabs, like a browser's history; and reopen the pane you closed last: the same program while it can still be undone (`kirx undo`), later a shell in its folder beside the pane it was next to. The keys run the same thing: `ctrl+alt+shift+,`, `ctrl+alt+shift+.` and `ctrl+alt+shift+backspace`.
 
 ```sh
 kirx focus back
@@ -365,6 +365,18 @@ kirx left end all
 ```
 
 The palette shows the same list under **Left running**. Servers made to run on, such as tmux, appear there only when you search.
+
+## `kirx undo`
+
+Brings back a tab or pane you just closed, with the same program still running. How long that is possible is the setting `undo-close`.
+
+```sh
+kirx undo                 # the one closed last
+kirx undo list            # all that can come back, and when each one ends
+kirx undo 3               # one of them
+```
+
+Exit status is 2 for an unknown argument, and 1 when nothing can come back or it is not started inside a kitty with a socket.
 
 ## `kirx quick`
 

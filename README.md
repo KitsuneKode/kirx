@@ -134,7 +134,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 | `ctrl+alt+shift+u` | reopen the agent conversation you closed last (it asks before resuming) |
 | Ctrl+Shift+click a localhost web link | Open a site from a remote pane launched with `kirx rex open`. Search **Port forwards** in the palette to open it again with Enter or stop it with Delete. |
 | Ctrl+backslash twice | detach from a Rex terminal inside `kirx rex attach` |
-| `ctrl+alt+shift+backspace` | reopen the pane you closed last: a shell in its folder, beside the pane it was next to (an agent's conversation comes back with `ctrl+alt+shift+u`) |
+| `ctrl+alt+shift+backspace` | bring back the tab or pane you closed last. For 30 seconds it is the same program, still running, in the same place (**Undo** at the foot of the sidebar does the same; `kirx settings set undo-close 1m`, `5m` or `off`). Later it is a new shell in its folder, beside the pane it was next to (an agent's conversation comes back with `ctrl+alt+shift+u`) |
 | `ctrl+alt+shift+,` / `ctrl+alt+shift+.` | back / forward through the panes you were in, across tabs, like a browser's history |
 | `ctrl+alt+shift+equal` · `ctrl+alt+shift+minus` | float this pane over the kitty window (again: back in its tab) · minimize every floating pane, or bring them back (they keep running) |
 | `ctrl+shift+d` | split in the same folder, right for a wide pane or below for a tall one |

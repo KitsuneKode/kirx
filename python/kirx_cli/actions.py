@@ -126,6 +126,9 @@ def act_cmd(argv: list[str]) -> int:
     if op == "goto-cd":                                  # cd the origin pane from the Go to Directory card
         from .goto import goto_cmd
         return goto_cmd(["--cd", a["path"]])
+    if op == "undo-close":                               # a tab or pane that was just closed and still runs
+        from .undo import undo_cmd
+        return undo_cmd([str(a["id"])])
     if op == "left-end":                                 # a program a closed pane left running
         import kittymux_left
         import kittymux_switches

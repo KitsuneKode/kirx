@@ -183,16 +183,17 @@ def ask_close(boss, tab_ids, anchor_rect=None, again: str = "click ×", always: 
 def _one(boss, tab, again: str, always: bool) -> None:
     import kittymux_closeguard as guard
     import kittymux_closerule as rule
+    import kittymux_undo as undo
     wins, mode = list(tab), rule.mode()
     states, ids = rule.check(wins, mode)
     if always and not ids:
         title, line = words(describe(wins, tab.active_window))
-        boss.confirm(Ask(f"{title} {line}", title, line, tab=tab.id), lambda ok, *_: boss.close_tab_no_confirm(tab) if ok else None, window=boss.active_window, title=title)
+        boss.confirm(Ask(f"{title} {line}", title, line, tab=tab.id), lambda ok, *_: undo.close_tab(boss, tab) if ok else None, window=boss.active_window, title=title)
         return
     if guard.decide("tab", tab.id, ids) == "close":
-        (boss.close_tab_no_confirm if ids or mode == "auto" and not rule.kittys_word(len(wins)) else boss.close_tab)(tab)
+        undo.close_tab(boss, tab) if ids or mode == "auto" and not rule.kittys_word(len(wins)) else boss.close_tab(tab)
         return
-    if busy(boss, wins, tab.active_window, tab.id, states, ids, "", lambda: boss.close_tab_no_confirm(tab)):
+    if busy(boss, wins, tab.active_window, tab.id, states, ids, "", lambda: undo.close_tab(boss, tab)):
         guard.clear()
         return
     import kittymux_pxbar
@@ -201,7 +202,7 @@ def _one(boss, tab, again: str, always: bool) -> None:
     line = guard.question(who, state, again, "tab", len(ids) - 1)
     if kittymux_pxbar.rail(tab.os_window_id):            # the compact bar has no room for a line: kitty's own question, not silence
         guard.clear()
-        boss.confirm(line.split(" · ")[0], lambda ok, *_: boss.close_tab_no_confirm(tab) if ok else None, window=boss.active_window, title="Close a busy agent?")
+        boss.confirm(line.split(" · ")[0], lambda ok, *_: undo.close_tab(boss, tab) if ok else None, window=boss.active_window, title="Close a busy agent?")
         return
     guard.set_text(line, guard.short(again))
     guard.refresh(boss, ids)
@@ -211,6 +212,7 @@ def _one(boss, tab, again: str, always: bool) -> None:
 def _many(boss, tabs, always: bool) -> None:
     from kitty.fast_data_types import get_options
     import kittymux_closerule as rule
+    import kittymux_undo as undo
     wins, mode = [w for t in tabs for w in t], rule.mode()
     states, ids = rule.check(wins, mode)
     _msg, running = boss.close_windows_with_confirmation_msg(wins, boss.active_window)
@@ -219,7 +221,7 @@ def _many(boss, tabs, always: bool) -> None:
     def close(ok=True, *_):
         for tab in tabs if ok else ():
             if boss.tab_for_id(tab.id) is tab:
-                boss.close_tab_no_confirm(tab)
+                undo.close_tab(boss, tab)
     if not always and not ids and not (limit and (running if limit < 0 else len(wins)) >= abs(limit)):
         close()
         return
@@ -309,7 +311,7 @@ def install() -> None:
         from kitty.boss import Boss
     except ImportError:
         return                                  # no kitty around this process: nothing asks
-    for name in ("kittymux_held", "kittymux_ending"):
+    for name in ("kittymux_held", "kittymux_ending", "kittymux_undo"):
         try:
             __import__(name).install()
         except Exception:

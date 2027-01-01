@@ -49,6 +49,7 @@
   kirx focus back|forward|reopen   back / forward through the panes you were in; reopen the pane you closed last
   kirx float       floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
   kirx left        programs still running after their pane was closed, because they were detached on purpose: left [list] | left end PID|all
+  kirx undo        bring back the tab or pane you just closed, still running (the setting Undo close says for how long): undo [list | ID]
   kirx quick       drop-down quick terminal (`kitten quick-access-terminal`): quick [toggle] | set KEY VALUE | show [--json] | reset
   kirx theme       theme picker card and live colour switcher: theme | theme list [--dark|--light|--json] | theme set NAME | theme reset
   kirx projects    find a project, return to a conversation or start a saved tab
@@ -210,6 +211,9 @@ def _dispatch_actions(cmd: str, argv: list[str]) -> int:
     if cmd == "left":
         from .left import left_cmd
         return left_cmd(argv[1:])
+    if cmd == "undo":
+        from .undo import undo_cmd
+        return undo_cmd(argv[1:])
     if cmd == "quick":
         from .quick import quick_cmd
         return quick_cmd(argv[1:])

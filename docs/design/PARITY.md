@@ -33,6 +33,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette under This computer or a remote name. Empty sessions appear in search only. The drawn sidebar lists windows once under each session and dims offline groups |
 | Floating pane | The same header as a docked pane; minimises to a chip | A separate window, no chip |
 | Close question | A small popover at the tab's row: what closes, why it asks, Cancel and a red Close | The same, 296 px wide: what would close, why it asks ("Claude Code is working."), Cancel and Close. It opens under the tab's row (full and compact), under the pane's close button, or over the pane when a shortcut closes one pane. Close is the plain filled button, because red means a failure here. Drawn in kitty, so it is there at the next frame. On older kitty or with the text sidebar, the row's one line or kitty's own question |
+| Undo close | A quiet way back for a few seconds | One 32 px row at the foot of the sidebar, only while something can come back: "Closed api" in the muted ink, **Undo** in the text ink, no accent. The whole row is the button. The compact bar has a turned arrow above the magnifier. Not in the text sidebar. |
 | Motion | Borders and focus fade; a new card fades in | None |
 | Tabs at the top | A second layout, after the sidebar is right | One text line per tab |
 

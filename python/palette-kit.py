@@ -190,6 +190,7 @@ def read_palette() -> tuple:
     panes = kittymux_agents.load_panes(os.path.join(_STATE_DIR, f"panes-{os.getppid()}.json"))
     import kittymux_left
     import kittymux_ports
+    import kittymux_undo
     origin = _origin()
     # Loading the Rex attach client is unnecessary for a local shell.
     pane = next((w for o in data for t in o.get("tabs", []) for w in t.get("windows", []) if w.get("id") == origin), {})
@@ -205,7 +206,7 @@ def read_palette() -> tuple:
         away = kittymux_away.for_palette(_STATE_DIR, tabs, os.getppid(), time.time(), data)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         away = None  # a broken inbox must not hide the palette
-    return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_ports.detected(data) + kittymux_left.items(_STATE_DIR), rows, away)
+    return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_undo.items(_STATE_DIR, os.getppid()) + kittymux_ports.detected(data) + kittymux_left.items(_STATE_DIR), rows, away)
 
 
 def read_activity() -> tuple:
@@ -999,14 +1000,12 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         valid = P.validate_action(action)
         if valid is None:
             return
-        w = boss.window_id_map.get(origin) or boss.active_window
-        if w is None:
-            return
-        if valid["id"] in ("splitright", "split"):
-            import kittymux_tabactions
-            kittymux_tabactions.split_pane(boss, w, auto=valid["id"] == "split")
-        elif valid["id"] == "newagent":
-            boss.combine(f"launch --type=overlay --title kittymux-agent-new --cwd=current {_ROOT / 'bin' / 'mux-agent-new'}", window_for_dispatch=w)
+        import kittymux_tabactions
+        kittymux_tabactions.picked(boss, boss.window_id_map.get(origin) or boss.active_window, valid["id"])
+        return
+    if action.get("op") == "undo-close" and P.validate_action(action):
+        import kittymux_undo
+        kittymux_undo.undo(boss, action["id"])
         return
     cwd = None
     try:                                                     # the action runs where you were: New session opens in that pane's folder

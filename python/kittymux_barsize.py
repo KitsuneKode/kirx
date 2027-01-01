@@ -390,12 +390,14 @@ def _px_action(tm, name: str) -> None:
     if name == "collapse":
         _toggle_collapsed(tm)
         return
-    if name == "activity":
+    if name == "undo":
+        import kittymux_undo
+        kittymux_undo.undo(None, tm=tm)
+    elif name == "activity":
         import kittymux_pxbar
         import kittymux_scan
         kittymux_pxbar.toggle_order()
         kittymux_scan.refresh_bar(tm)
-        return
     chord = PX_CONTROL_KEYS.get(name)
     if not chord:
         return

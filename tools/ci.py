@@ -41,6 +41,7 @@ PR = {
     "projects": 11,      # save, reuse and rebuild splits (resume)
     "closeguard": 40,    # key confirmation, held keys, lapse, disable (card_clicks)
     "ending": 30,        # leftovers of a closed pane, detached work survives (closeguard)
+    "undo": 35,          # the same program back in the same place, every way it ends (ending)
     "exit_save": 4,      # quit before autosave settles (resume)
     "workflow_argv": 7,  # newline paths and stale owners (workflows)
     "focus": 7,          # history and reopen in original cwd (panes)
