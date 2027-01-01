@@ -353,7 +353,8 @@ impl Client {
         }
     }
     fn follow(&mut self, query: &str) -> Result<()> {
-        self.connect(Some(query).filter(|_| self.kept.is_none()), None)?;
+        let query = self.kept.is_none().then_some(query);
+        self.connect(query, None)?;
         let mut exit = self.fresh(None)?;
         if self.kept.is_some() {
             self.out.write(input::COLORS.as_bytes())?;

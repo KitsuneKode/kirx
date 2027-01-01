@@ -169,8 +169,8 @@ def main():
 
         many, memory, idle = 10, {}, {}
         programs = lambda: tree(k.proc.pid) + tree(lab.server.pid)
-        weigh = lambda: sum(map(pss, set(programs())))
-        for turn, how in enumerate(("plain", "plain", "kept")):  # the first round is kitty's own growth, and counts for nobody
+        weigh = lambda: sum(map(pss, set(programs()) - {k.proc.pid}))      # kitty itself needs the same for both
+        for turn, how in enumerate(("plain", "plain", "kept")):  # the first round warms things up, and counts for nobody
             time.sleep(1)
             before = weigh()
             wids = [launch(how) for _ in range(many)]
