@@ -140,6 +140,12 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
     frames.write_bytes(b"")
     record.touch()
     time.sleep(.35)
+    # A window at rest is not drawn again. The first batch needs a picture to compare the first key with, so move the pointer there and back.
+    def drawn():
+        x("mousemove", pointer[0] - 1, pointer[1], "mousemove", *pointer)
+        return frames.stat().st_size > 0
+    until("no picture before the first key", drawn)
+    time.sleep(.2)
     events = []
     actions = [(page, key)]
     if page == "palette":
