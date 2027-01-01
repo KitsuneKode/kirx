@@ -66,6 +66,13 @@ class PaletteMarksTest(unittest.TestCase):
 
 @unittest.skipIf(CP is None, "cairo/pango/rsvg not available")
 class CardTileRenderTest(unittest.TestCase):
+    def test_what_your_enter_did_has_the_foot_to_itself(self):
+        row = lambda help_: [dict(P._item("Answer", "Go to its pane", action={"op": "jump"}), help=help_)]              # noqa: E731
+        draw = lambda items, **kw: CP.render(items, "", 0, 0, dark_pal(), 900, 700, 1.0, title="web", **kw).png      # noqa: E731
+        said = "Claude uses it at once. No restart."
+        self.assertEqual(draw(row("only its pane can allow"), keys=said, said=said), draw(row(said)))
+        self.assertNotEqual(draw(row("only its pane can allow"), keys=said), draw(row(said)))
+
     def test_palette_and_activity_render_coloured_tiles_and_stacks(self):
         pal = dark_pal()
         tab_items = P.from_tabs([

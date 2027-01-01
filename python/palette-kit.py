@@ -612,7 +612,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         scale = self._scale()
         pane_w, pane_h = self._pixel_room(scale)
         card = CP.render(self.items, self._search(), self.cur.index, self.scroll, self.pal, pane_w, pane_h, scale,
-                         title=self._title(page), placeholder="" if menu else page.hint, menu=menu, fixed_top=None if menu else self.fixed_top,
+                         title=self._title(page), said=self.note, placeholder="" if menu else page.hint, menu=menu, fixed_top=None if menu else self.fixed_top,
                          keys=keys, note=note, resources=self.res, hot=self.hot,
                          pressed=self.pressed if self.hot == self.pressed else None,
                          subtitle=project.subtitle if project else "", back=bool(project),
