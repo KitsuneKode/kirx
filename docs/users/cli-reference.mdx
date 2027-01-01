@@ -27,6 +27,23 @@ kirx palette
 
 Use `kirx palette --help` for usage. Exit status is 2 for an unknown argument, and 1 when it is not started inside a kitty with a socket or when no pane is focused. `kirx act JSON` is what the palette runs after you choose. It is not meant to be typed: it refuses anything that is not one of the palette's own actions.
 
+## `kirx board ideas`
+
+Open a local checklist beside this pane. Focus stays where you were. Click the board or move into it with your pane keys. Rex is optional.
+
+- Press **a** to add or **e** to edit. Enter saves, Ctrl+U clears the field and Esc cancels. Use ↑ and ↓ to move, Space to tick, **K** and **J** to reorder and **d** to delete. Click a row to tick it. Esc closes the board.
+- **Send to** lists local Claude and Codex panes in this kitty and checkout. Press **r** to refresh. Use **c** for Claude or **x** for Codex. If several match, choose a pane with Tab or ← and → and press Enter. Clicking a button also sends.
+- Sending pastes all ticked lines together and submits them. Check the selection first. kirX checks the foreground process and live prompt immediately before writing. A busy agent, a draft, a scrolled screen or an unfamiliar prompt including visible placeholder text can block sending. If delivery is uncertain, check the agent before trying again. Sending leaves the list intact.
+
+```sh
+kirx board ideas add "Check the spacing" --json
+kirx board ideas list --json
+kirx board ideas tick 1 --json
+kirx board ideas done 1 --json
+```
+
+Numbers start at one. The JSON result includes the Markdown path and current ideas. Each Git checkout has its own file under `$KITTYMUX_STATE/boards` (by default `~/.local/state/kittymux/boards`). Outside Git, each directory has its own list. Use the CLI for concurrent edits. A checked box selects a line for sending. **done** records completion separately and excludes it from sending. Space on a completed item reopens it.
+
 ## `kirx projects`
 
 Inside kitty, open [Projects](/docs/users/sessions-and-restore#projects) to see open and saved folders. Choose a tab to go there, a conversation to resume it or **Start** to open a saved layout. **Open a folder** starts a shell in a new tab.

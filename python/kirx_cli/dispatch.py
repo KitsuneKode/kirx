@@ -50,6 +50,7 @@
   kirx float       floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
   kirx quick       drop-down quick terminal (`kitten quick-access-terminal`): quick [toggle] | set KEY VALUE | show [--json] | reset
   kirx theme       theme picker card and live colour switcher: theme | theme list [--dark|--light|--json] | theme set NAME | theme reset
+  kirx board       project checklist in a split pane: board ideas [list | add TEXT | tick N | done N] [--json]
   kirx projects    find a project, return to a conversation or start a saved tab
   kirx find        Find text in this pane, tab or kitty (ctrl+shift+/)
   kirx goto        Go to Directory card (browse local or remote Rex folders, cd this pane): goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [PATH]]
@@ -212,6 +213,9 @@ def _dispatch_actions(cmd: str, argv: list[str]) -> int:
     if cmd == "theme":
         from .theme import theme_cmd
         return theme_cmd(argv[1:])
+    if cmd == "board":
+        from kittymux_board import command
+        return command(argv[1:])
     if cmd == "projects":
         if len(argv) == 1:
             from .modal import modal_cmd
