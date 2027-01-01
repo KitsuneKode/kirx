@@ -3,10 +3,12 @@
 #   1. control   a first start holds the shaders back and runs the compiler (so the rig can see both)
 #   2. warm      the next start has them on from the config and runs the compiler not once
 #   3. changed   a newer compiler is noticed: held back and asked again, then remembered
-#   bash tests/smoke_start.sh [TREE]      Needs Xvfb, kitty >= 0.49 and slangc; else SKIP.
+#   bash tests/smoke_start.sh [TREE]      Needs Xvfb, kitty >= 0.49.2 (kirX's shaders) and slangc; else SKIP.
 set -u
 R=$(cd "${1:-$(dirname "${BASH_SOURCE[0]}")/..}" && pwd)
 for dep in Xvfb kitty slangc python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
+kitty --version | python3 -c 'import re,sys;v=tuple(map(int,re.search(r"(\d+)\.(\d+)\.(\d+)",sys.stdin.read()).groups()));sys.exit(0 if v>=(0,49,2) else 1)' \
+    || { echo "SKIP: needs kitty >= 0.49.2"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-start.XXXXXX"); XPID="" KPID=""
 # The compiler is killed with its kitty, but may still be writing into the cache: try again rather than fail on that.
 cleanup() { [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T" 2>/dev/null || { sleep 1; rm -rf "$T"; }; }
