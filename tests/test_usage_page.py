@@ -64,6 +64,33 @@ class UsagePage(unittest.TestCase):
         del row["rem_s"]
         self.assertEqual(pages.usage(data, now=100000)[0]["right"], "Used up")
 
+    def test_forecast_advances_from_the_sample_even_when_read_later(self):
+        data = sample()
+        account = data["providers"][0]["accounts"][0]
+        account.update(sample_ts=100000, collected_at=100600)
+        # At the sample 80% had been used in the first 2h. 30m remained
+        # at that pace. Ten minutes later collection sees 2h50 to reset.
+        account["rows"][0].update(pct=80, rem_s=10200)
+        rows = pages.usage(data, now=100900)
+        self.assertEqual(rows[2]["end"], 900)
+        self.assertEqual(rows[2]["marker"], 9900/18000)
+        self.assertEqual(rows[2]["tone"], "hot")
+        self.assertEqual(rows[0]["right"], "Out in 15m")
+        later = pages.usage(data, now=102000)
+        self.assertIsNone(later[2]["end"])
+        self.assertIn("ago", later[2]["detail"])
+        self.assertNotEqual(later[2]["forecast"], "Used up")
+
+    def test_sample_before_start_or_future_has_no_prediction(self):
+        data = sample()
+        account = data["providers"][0]["accounts"][0]
+        account["rows"][0].update(pct=50, rem_s=17900)
+        for stamp in (99800, 100200, None):
+            account["sample_ts"] = stamp
+            limit = pages.usage(data, now=100000)[2]
+            self.assertIsNone(limit["marker"])
+            self.assertIsNone(limit["end"])
+
     def test_narrow_text_keeps_the_value_and_countdown(self):
         import kittymux_palette as P
         import kittymux_theme as T
@@ -86,6 +113,100 @@ class UsagePage(unittest.TestCase):
         self.assertEqual([r["title"] for r in rows if r["usage"] == "account"], ["個人", "Account 2"])
         a["label"] = "研究" * 100
         self.assertTrue(pages.usage(data, now=100000, opened={"claude"})[1]["title"].startswith("研究"))
+
+
+class ReviewCases(unittest.TestCase):
+    def page(self, *limits, now=100000, **attributes):
+        account = dict(rows=[dict(label="5h", pct=u, rem_s=r, window_s=w) for u, r, w in limits], **attributes)
+        return pages.usage({"ts": 100000, "providers": [{"name": "codex", **account}]}, now=now)
+
+    def test_ages_and_forecast_cutoffs(self):
+        for seconds in (299, 300, 720, 900, 901):
+            with self.subTest(seconds=seconds):
+                head, row = self.page((50, 10800, 18000), sample_ts=100000-seconds)
+                self.assertEqual(bool(row["age"]), seconds >= 300)
+                self.assertEqual(row["end"], 7200-2*seconds if seconds <= 900 else None)
+                if seconds == 720:
+                    self.assertIn("12m ago", row["detail"])
+                if seconds > 900:
+                    self.assertIsNone(row["marker"])
+                    self.assertNotIn("runs out", str(head["headline"]))
+
+    def test_overage_beats_all_other_limits_and_survives_the_bridge(self):
+        import kittymux_usagebridge as bridge
+        for used in (100.4, 105):
+            for rows in (self.page((used, 7200, 18000), (20, 302400, 604800)),
+                         pages.usage(bridge.adapt({"cachedAt": 100000000, "providers": [
+                             {"driver": "codex", "accounts": [{"checkedAt": 100000000, "windows": [
+                                 {"label": "5h", "used": used, "resetsAt": 107200000, "durationMins": 300}]}]}]},
+                             now=100000), now=100000)):
+                self.assertIn("is used up", rows[0]["headline"][0])
+                self.assertEqual(rows[1]["right"], "0% left")
+            self.assertEqual(M.pace(used, 7200, 18000)[0], "hot")
+
+    def test_require_enough_history(self):
+        for used, elapsed, window in ((1, 1, 18000), (0, 1, 18000), (4, 899, 18000),
+                                      (4, 599, 3600), (2, 1800, 18000), (4, 1200, 604800)):
+            with self.subTest(used=used, elapsed=elapsed):
+                head, row = self.page((used, window-elapsed, window))
+                self.assertEqual((row["tone"], row["marker"], row["forecast"]), ("muted", None, ""))
+                self.assertIn("Resets in", row["detail"])
+        self.assertEqual(M.pace(3, 17100, 18000)[0], "calm")
+        self.assertEqual(M.pace(3, 3000, 3600)[0], "calm")
+
+    def test_rank_unknown_windows_by_urgency_and_never_suggest_less(self):
+        head = self.page((98, 14000, None), (50, 362880, 604800))[0]
+        self.assertIn("2% left", head["headline"][0])
+        head = self.page((5, 14000, None), (97, 300, 18000))[0]
+        self.assertIn("3% left", head["headline"][0])
+        data = sample()
+        data["providers"] = data["providers"][:1]
+        a, b = data["providers"][0]["accounts"]
+        a["rows"] = [dict(label="5h", pct=40, window_s=18000, rem_s=12000)]
+        b["rows"] = [dict(label="5h", pct=80, window_s=18000, rem_s=900)]
+        self.assertNotIn("20% left", pages.usage(data, now=100000)[0]["headline"][1])
+
+    def test_expired_live_rows_never_show_a_balance(self):
+        for seconds in (0, -90):
+            rows = [dict(label="5h", pct=97, rem_s=seconds)]
+            data = {"ts": 100000, "providers": [dict(name="claude", rows=rows)],
+                    "live": {"claude": {"ts": 100000, "rows": rows}}}
+            head, row = pages.usage(data, now=100000)
+            self.assertEqual((row["detail"], row["right"]), ("Reset passed", "Awaiting sample"))
+            self.assertNotIn("3% left", str(head))
+
+    def test_duplicate_account_names_keep_stable_numbers(self):
+        for field in ("label", "plan"):
+            data = sample()
+            for a in data["providers"][0]["accounts"]:
+                a["label"] = ""
+                a[field] = "Work"
+            rows = pages.usage(data, now=100000)
+            self.assertEqual([r["title"] for r in rows if r["usage"] == "account"], ["Work 1", "Work 2"])
+            self.assertIn("Work 1", rows[0]["headline"][0])
+            self.assertIn("Work 2", rows[0]["headline"][1])
+
+    def test_clean_labels_before_printing_or_truncation(self):
+        for address in ("a@b.invalid", "a%40b.invalid", "a＠b.invalid", "a﹫b.invalid"):
+            with self.subTest(address=address):
+                self.assertEqual(M.display_name(address), "")
+        label = M.display_name("\ud800研\u202e究\u2066室")
+        self.assertEqual(label.encode(), "研究室".encode())
+
+    def test_average_is_described_as_an_average(self):
+        first, second = self.page((10, 9000, 18000))[0]["headline"]
+        self.assertIn("average pace so far", second)
+        self.assertIn("average", self.page((78, 7800, 18000))[1]["forecast"])
+
+    def test_open_rows_each_show_keyboard_selection(self):
+        try:
+            import kittymux_cardpx as CP
+            import kittymux_theme as theme
+        except (ImportError, ValueError):
+            self.skipTest("pixel dependencies unavailable")
+        rows = pages.usage(sample(), now=100000, opened={"claude"})
+        frames = {CP.render(rows, "", index, 0, theme.from_colors({}), 1240, 900, 1).png for index in range(7)}
+        self.assertEqual(len(frames), 7)
 
 
 class FolderAccounts(unittest.TestCase):
@@ -150,39 +271,62 @@ class UsageMotion(unittest.TestCase):
             usage.fold("claude", True)
             self.assertIsNone(usage.frame())
         card.asyncio_loop.call_later.assert_not_called()
+        usage.opened = {"claude"}
+        usage.fold("claude", True)
+        self.assertFalse(usage.opened)
+        self.assertIsNone(usage.frame())
+        card.asyncio_loop.call_later.assert_not_called()
+
+    def test_pointer_animates_only_the_visible_meter_bands(self):
+        from unittest.mock import MagicMock, patch
+        import kittymux_usagecard as reader
+        try:
+            import kittymux_cardpx as CP
+            import kittymux_theme as T
+        except (ImportError, ValueError):
+            self.skipTest("pixel dependencies unavailable")
+        card = MagicMock(px=True, pressed=None, items=pages.usage(sample(), now=100000, opened={"claude"}))
+        usage = reader.Usage(card, "", HERE)
+        usage.opened = set()
+        with patch.dict(reader.os.environ, REDUCE_MOTION="0"), patch.object(reader.time, "monotonic", return_value=10) as clock:
+            usage.fold("claude", True)
+            motion = usage.frame()
+            self.assertIsNotNone(motion)
+            pal = T.from_colors({})
+            args = card.items, "", 0, 0, pal, 1240, 900, 1
+            first, final = CP.render(*args, usage_motion=motion), CP.render(*args)
+            self.assertEqual(first[1:], final[1:])
+            self.assertNotEqual(first.png, final.png)
+            usage.presented()
+            card.asyncio_loop.call_later.assert_called_once()
+            self.assertEqual(len(motion.bands), 4)
+            clock.return_value += .025
+            usage.next_frame()
+            self.assertTrue(usage.patch())
+            packet = card.write.call_args.args[0]
+            self.assertIn("a=f", packet)
+            self.assertNotIn("a=T", packet)
+            self.assertEqual(packet.count("r=1,"), 1)
+            clock.return_value += reader.MAX_FRAME_GAP + .01
+            usage.next_frame()
+            self.assertTrue(usage.patch())
+            self.assertIsNone(usage.tick)
+            self.assertIsNone(usage.motion)
+            self.assertTrue(usage.slow)
+
+    def test_hover_exactly_on_a_known_pace_meter(self):
         try:
             import kittymux_usagepx as ux
         except (ImportError, ValueError):
             self.skipTest("pixel dependencies unavailable")
-        with patch.dict(reader.os.environ, REDUCE_MOTION="0"), patch.object(reader.time, "monotonic", return_value=10) as clock:
-            usage.fold("claude", True)
-            self.assertEqual(usage.frame(), ("claude", 0, True))
-            usage.frame()
-            card.asyncio_loop.call_later.assert_called_once()
-            clock.return_value += ux.CLOSE + .01
-            self.assertIsNone(usage.frame())
-            self.assertIsNone(usage.tick)
-            card._relist.assert_called_once()
+        row = pages.usage(sample(), now=100000)[2]
+        for scale in (1, 1.33):
+            self.assertEqual(ux.tip_at(row, 100*scale, ux.BAR_Y*scale, 440*scale, scale), "Even pace would leave 43%")
+            self.assertIsNone(ux.tip_at(row, 100*scale, ux.TOP_Y*scale, 440*scale, scale))
+            self.assertIsNone(ux.tip_at(row, 30*scale, ux.BAR_Y*scale, 440*scale, scale))
+            self.assertIsNone(ux.tip_at(dict(row, marker=None), 100*scale, ux.BAR_Y*scale, 440*scale, scale))
 
-    def test_a_slow_reader_finishes_and_stops_scheduling(self):
-        from unittest.mock import MagicMock, patch
-        import kittymux_usagecard as reader
-        try:
-            import kittymux_usagepx
-        except (ImportError, ValueError):
-            self.skipTest("pixel dependencies unavailable")
-        card = MagicMock(px=True, items=pages.usage(sample(), now=100000))
-        usage = reader.Usage(card, "", HERE)
-        with patch.dict(reader.os.environ, REDUCE_MOTION="0"), patch.object(reader.time, "monotonic", return_value=10) as clock:
-            usage.reset(True)
-            self.assertIsNotNone(usage.frame())
-            clock.return_value += reader.MAX_FRAME_GAP + .01
-            self.assertIsNone(usage.frame())
-            self.assertIsNone(usage.tick)
-            self.assertTrue(usage.slow)
-            card.asyncio_loop.call_later.assert_called_once()
-
-    def test_reopening_does_not_recompute_the_marker(self):
+    def test_rebuild_ages_the_same_snapshot_without_a_timer(self):
         from unittest.mock import MagicMock, patch
         import kittymux_usagecard as reader
         usage = reader.Usage(MagicMock(px=True), "", HERE)
@@ -193,8 +337,12 @@ class UsageMotion(unittest.TestCase):
             usage.fold("claude", False)
             self.assertEqual(len(usage.items(data)), 3)
             usage.fold("claude", False)
-            self.assertEqual(initial, usage.items(data))
-            self.assertNotEqual(initial, usage.items(sample()))
+            self.assertNotEqual(initial, usage.items(data))
+            clock.return_value += 3600
+            self.assertIn("1h ago", str(usage.items(data)[2]["age"]))
+            clock.return_value += 3*3600
+            self.assertEqual(usage.items(data)[2]["right"], "Awaiting sample")
+            usage.card.asyncio_loop.call_later.assert_not_called()
 
     def test_rolls_only_changed_values_from_the_same_account(self):
         data = sample()

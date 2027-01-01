@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- **Usage shows what’s left.** Open a provider to see its accounts and their limits. A thin marker shows an even pace. The card estimates when you may run out and shows the age of old numbers. Name local Claude Code and Codex folders in `usage-accounts.json`.
+- **Usage shows what’s left.** Open a provider to see its accounts and their limits. Hover over a bar to see what the even-pace marker means. Provider rows open at their final height and only the meters fill. Estimates use the average pace at the time of the reading. Readings show their age after five minutes and stop giving forecasts after 15 minutes. Name local Claude Code and Codex folders in `usage-accounts.json`.
 
 - **Menus keep up with the pointer.** Sweeping across Settings or any other card draws only the newest row, so Escape closes it at once instead of waiting behind old pictures. Escape also works while a card is still opening; before, that key was lost. An upgrade now replaces the pane-card encoder in kitty windows that are already open; before, a pane could turn blank with a cut header. An encoder that is too old turns pane cards off. The whole top of the narrow sidebar now opens it again, so a second click in the same place always lands.
 

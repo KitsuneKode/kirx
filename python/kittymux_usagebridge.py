@@ -54,7 +54,7 @@ def adapt(document, *, now=None):
                 row = {'label': window_label}
                 if reset and reset / 1000 <= now:
                     row['text'] = 'reset passed · awaiting a new sample'
-                elif used is None or not 0 <= used <= 100:
+                elif used is None or used < 0:
                     row['text'] = 'quota unknown'
                 else:
                     row['pct'] = max(0.0, min(100.0, used))

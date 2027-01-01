@@ -15,6 +15,7 @@ COLLECTORS = MUX_HOME / "python" / "collectors"
 sys.path.insert(0, str(COLLECTORS))  # collectors import _common from here
 
 import _common as C  # noqa: E402
+import kittymux_meters as M  # noqa: E402
 
 # Preferred display order; unknown collectors sort alphabetically after.
 _ORDER = ["codex", "claude", "cursor", "devin"]
@@ -123,8 +124,7 @@ def _folders(name):
                 continue
         except (ValueError, RuntimeError, OSError):
             continue
-        label = entry.get("label")
-        folders[path] = label[:48] if isinstance(label, str) and "@" not in label else ""
+        folders[path] = M.display_name(entry.get("label"))
     return folders
 
 

@@ -1,6 +1,10 @@
 """The Usage card's variable-height rows. All coordinates are logical pixels."""
 from __future__ import annotations
 
+import math
+
+import cairo
+
 import kittymux_barpx as B
 import kittymux_logos as L
 import kittymux_paint as dp
@@ -16,13 +20,9 @@ TICK, STEP, TALL, MARK, EXTRA = 2, 4, 12, 2, 3
 CHEV, CHEV_W, CHEV_PAD = 4, 1.5, 20
 TITLE_Y, SUB_Y, LARGE, SMALL = 27, 48, 15, 12
 TOP_Y, BAR_Y, BOTTOM_Y = 11, 31, 50
-OPEN, CLOSE, FILL, STAGGER, ROLL = .220, .170, .420, .035, .220
+FILL, STAGGER, ROLL = .420, .035, .220
 ROLL_HEIGHT = 20
 DIM, TRACK = .05, .15
-
-
-def fill_duration(count):
-    return OPEN if not count else FILL + min((count-1)*STAGGER, FILL/2)
 
 
 def ease(t):
@@ -33,17 +33,48 @@ def height(row):
     return {"provider": HEADER, "account": ACCOUNT, "limit": LIMIT, "info": INFO}[row["usage"]] + (BOTTOM if row.get("last") else 0) + (SEPARATOR if row.get("divider") else 0)
 
 
-def heights(shown, motion):
-    sizes = [height(r) for r in shown]
-    if motion and motion[0]:
-        name, elapsed, closing = motion
-        fraction = 1 - ease(elapsed / CLOSE) if closing else ease(elapsed / OPEN)
-        indices = [i for i, r in enumerate(shown) if r.get("provider") == name]
-        room = sum(sizes[i] for i in indices) * fraction
-        for i in indices:
-            sizes[i] = max(0, min(sizes[i], room))
-            room -= sizes[i]
-    return sizes
+def tip_at(row, x, y, width, scale):
+    if row.get("marker") is None:
+        return None
+    left = PAD + (INDENT if width / scale >= COMPACT else INSET)
+    if left <= x/scale <= width/scale-PAD-INSET and abs(y/scale-BAR_Y) <= TALL/2 + EXTRA:
+        return f"Even pace would leave {round(row['marker']*100)}%"
+
+
+class Animation:
+    """One final-size card, followed by edits to its visible meters or changed digits."""
+    def __init__(self, provider):
+        self.provider = provider  # "" for the page, None for a sample update
+        self.bands = []
+
+    def add(self, pt, bg, left, top, width, height, paint):
+        s = pt.s
+        x, y = math.floor(left*s), math.floor(top*s)
+        w, h = math.ceil((left+width)*s)-x, math.ceil((top+height)*s)-y
+        surface = cairo.ImageSurface(cairo.FORMAT_RGB24, w, h)
+        surface.set_device_offset(-x, -y)
+        brush = dp.Painter(cairo.Context(surface), s, pt.p, pt.resources)
+        duration = ROLL if self.provider is None else FILL
+        delay = 0 if self.provider is None else min(len(self.bands)*STAGGER, FILL/2)
+
+        def band(elapsed):
+            progress = ease((elapsed-delay) / duration)
+            brush.cr.set_source_rgba(*dp.rgb(bg))
+            brush.cr.paint()
+            paint(brush, progress)
+            return x, y, B._png(surface)
+
+        self.bands.append((delay, delay+duration, band))
+        paint(pt, 0)
+
+    def patches(self, elapsed):
+        active = []
+        for start, end, draw in self.bands:
+            if elapsed >= start:
+                yield draw(elapsed)
+            if elapsed < end:
+                active.append((start, end, draw))
+        self.bands = active
 
 
 def _ink(p, tone, bg, text=False):
@@ -100,9 +131,11 @@ def footer(pt, width, height, p, text):
     B._faded(pt, PAD, y+FOOT/2-GAP/2, text, SMALL, p.muted, width-2*PAD, family=B.UI)
 
 
-def draw(pt, row, y, width, p, base, picked, pressed, motion, sequence):
+def draw(pt, row, y, width, p, base, picked, pressed, motion, tip):
     provider = row["usage"] == "provider"
-    bg = th.blend(p.text, base, DIM) if not provider or row["expanded"] or picked else base
+    bg = th.blend(p.text, base, DIM) if not provider or row["expanded"] else base
+    if picked:
+        bg = B.surface_bg(bg, pt.dark)
     if pressed:
         bg = B.surface_bg(bg, pt.dark)
     left, right = PAD + INSET, width - PAD - INSET
@@ -114,10 +147,15 @@ def draw(pt, row, y, width, p, base, picked, pressed, motion, sequence):
         if row.get("expanded") or (not provider and not row.get("last")):
             bottom += RADIUS
         pt.fill_rrect(PAD, top, width-2*PAD, bottom-top, RADIUS, bg)
-    def fill():
-        if not motion or motion[0] is None or motion[2] or (motion[0] and row.get("provider") != motion[0]):
-            return 1
-        return ease((motion[1] - min(sequence*STAGGER, FILL/2)) / FILL)
+
+    def meter(x, cy, w, h, limit):
+        def paint(brush, progress):
+            _ticks(brush, x, cy, w, h, limit, p, bg, progress)
+
+        if motion and motion.provider is not None and (not motion.provider or row.get("provider") == motion.provider) and limit["meter"]:
+            motion.add(pt, bg, x, cy-h/2, w, h, paint)
+        else:
+            paint(pt, 1)
 
     if provider:
         cy = y + HEADER/2
@@ -140,8 +178,7 @@ def draw(pt, row, y, width, p, base, picked, pressed, motion, sequence):
                 step = min(MINI_H + MINI_GAP, (HEADER-GAP)/len(minis))
                 for i, m in enumerate(minis):
                     if m:
-                        _ticks(pt, right, cy+(i-(len(minis)-1)/2)*step, MINI, min(MINI_H, step*.7), m, p, bg, fill())
-                        sequence += 1
+                        meter(right, cy+(i-(len(minis)-1)/2)*step, MINI, min(MINI_H, step*.7), m)
             right -= GAP
         name = row["title"]
         detail = row["detail"]
@@ -150,7 +187,7 @@ def draw(pt, row, y, width, p, base, picked, pressed, motion, sequence):
             if len(row["minis"]) > 1:
                 detail = f"×{len(row['minis'])}"
         _label(pt, left, right, cy, name, detail, p)
-        return sequence
+        return
     left = PAD + (INDENT if width >= COMPACT else INSET)
     if row["usage"] == "account":
         if row.get("divider"):
@@ -159,24 +196,29 @@ def draw(pt, row, y, width, p, base, picked, pressed, motion, sequence):
         _label(pt, left, right, y+ACCOUNT/2, row["title"], row["detail"], p)
     elif row["usage"] == "limit":
         half = max(0, (right-left-GAP)/2)
-        B._faded(pt, left, y+TOP_Y, row["title"], B.T_TITLE, p.text, half, family=B.UI)
-        if motion and motion[0] is None and row.get("previous"):
-            dy = ROLL_HEIGHT * ease(motion[1] / ROLL)
-            pt.cr.save()
-            pt.cr.rectangle((right-half)*pt.s, (y+TOP_Y-ROLL_HEIGHT/2)*pt.s, half*pt.s, ROLL_HEIGHT*pt.s)
-            pt.cr.clip()
-            _right(pt, right, y+TOP_Y-dy, row["previous"], p.text, room=half)
-            _right(pt, right, y+TOP_Y+ROLL_HEIGHT-dy, row["right"], p.text, room=half)
-            pt.cr.restore()
+        if tip:
+            B._faded(pt, left, y+TOP_Y, tip, SMALL, p.muted, right-left-min(half, VALUE)-GAP, family=B.UI, tnum=True)
+        else:
+            B._faded(pt, left, y+TOP_Y, row["title"], B.T_TITLE, p.text, half, family=B.UI)
+        if motion and motion.provider is None and row.get("previous"):
+            def roll(brush, progress):
+                dy = ROLL_HEIGHT * progress
+                _right(brush, right, y+TOP_Y-dy, row["previous"], p.text, room=half)
+                if progress:
+                    _right(brush, right, y+TOP_Y+ROLL_HEIGHT-dy, row["right"], p.text, room=half)
+            motion.add(pt, bg, right-half, y+TOP_Y-ROLL_HEIGHT/2, half, ROLL_HEIGHT, roll)
         else:
             _right(pt, right, y+TOP_Y, row["right"], p.text, room=half)
-        _ticks(pt, left, y+BAR_Y, right-left, TALL, row, p, bg, fill())
-        sequence += 1
-        B._faded(pt, left, y+BOTTOM_Y, row["detail"], SMALL, p.muted, half, family=B.UI, tnum=True)
+        meter(left, y+BAR_Y, right-left, TALL, row)
+        detail, forecast = row["detail"], row["forecast"]
+        if pt.text_w(forecast, SMALL, family=B.UI, tnum=True) > half:
+            forecast = forecast.replace("at average pace", "at avg. pace")
+        if pt.text_w(detail, SMALL, family=B.UI, tnum=True) > half:
+            detail = detail.replace("Resets in ", "Reset ")
+        B._faded(pt, left, y+BOTTOM_Y, detail, SMALL, p.muted, half, family=B.UI, tnum=True)
         ink = _ink(p, row["tone"], bg, True) if row["tone"] in ("warm", "hot") else p.muted
-        _right(pt, right, y+BOTTOM_Y, row["forecast"], ink, SMALL, half)
+        _right(pt, right, y+BOTTOM_Y, forecast, ink, SMALL, half)
     else:
         room = min(VALUE, (right-left)/2) if row["right"] else 0
         _label(pt, left, right-room-GAP, y+INFO/2, row["title"], row["detail"], p)
         _right(pt, right, y+INFO/2, row["right"], p.text, room=room)
-    return sequence

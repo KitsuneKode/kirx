@@ -3,6 +3,7 @@
 off) and `help` (one line shown at the foot while the row is picked)."""
 from __future__ import annotations
 
+from collections import Counter
 import time
 from typing import NamedTuple
 
@@ -14,7 +15,7 @@ import kittymux_switches as SW
 from kittymux_modal import ALIAS  # noqa: F401 (the card reads it here)
 
 PERIOD = {"5h": "5 hours", "day": "Today", "today": "Today", "wk": "Week", "week": "Week", "mo": "Month", "cap": "Limit"}
-STALE_S = 3600.0
+SHOW_AGE_S = 300
 
 
 class Page(NamedTuple):
@@ -71,10 +72,10 @@ def _duration(seconds):
 
 def _age(stamp, now):
     stamp = M.num(stamp)
-    if not stamp or stamp < 0 or stamp > now + 300:
+    if not stamp or stamp < 0 or stamp > now:
         return "Age unknown"
     age = now - stamp
-    return f"{span(age)} ago" if age >= STALE_S else ""
+    return f"{span(age)} ago" if age >= SHOW_AGE_S else ""
 
 
 def _limits(account, collected, now, live):
@@ -88,44 +89,55 @@ def _limits(account, collected, now, live):
         live_rows = live.get("rows")
         is_live = isinstance(live_rows, list) and raw in live_rows
         stamp = live.get("ts") if is_live else None
-        age = _age(stamp if is_live else sample, now)
+        observed = M.num(stamp if is_live else sample)
+        age = _age(observed, now)
+        sample_age = now - observed if observed else None
+        stale = sample_age is None or not 0 <= sample_age <= M.MAX_SAMPLE_AGE or bool(is_live and live.get("error"))
         if is_live and live.get("error") and not age:
             age = f"{_duration(max(0, now - stamp))} ago"
-        elapsed = max(0, now - (M.num(stamp or collected) or now))
-        if "@" in str(raw.get("label", "")) or "@" in str(raw.get("text", "")):
-            continue
+        measured = M.num(stamp if is_live else collected)
+        elapsed = max(0, now - (measured or now))
+        raw = dict(raw, label=M.display_name(raw.get("label")), text=M.display_name(raw.get("text")))
         for m in M.meters({"rows": [raw]}):
             key = m["label"].lower()
             title = PERIOD.get(key, M.display_name(m["label"]).capitalize() or "Limit")
             row = dict(P._item("", title), usage="info", age=age)
             if m["kind"] == "quota":
                 rem = m["rem_s"]
-                if rem is not None and rem > 0:
+                if rem is not None:
                     rem -= elapsed
                     if rem <= 0:
                         row.update(detail="Reset passed", right="Awaiting sample")
                         out.append(row)
                         continue
-                else:
-                    rem = None
                 reset = "Resets in " + _duration(rem) if rem else ""
                 if m["clock"]:
                     row.update(detail=age or reset, right="Window open")
                 else:
                     # Legacy text and inferred periods are fine for labels, never for projections.
-                    window = None if age or raw.get("inferred_window") or not M.num(raw.get("rem_s")) else raw.get("window_s")
+                    window = M.num(raw.get("window_s"))
+                    if stale or raw.get("inferred_window") or not measured or not 0 < measured <= now or not M.num(raw.get("rem_s")):
+                        window = None
                     used = M.num(raw.get("pct"))
-                    if used is None or not 0 <= used <= 100:
+                    if used is None or used < 0:
                         continue
+                    used = min(100, used)
                     left = 100 - used
-                    tone, marker, end = M.pace(used, rem, window)
+                    tone, marker, end = M.pace(used, rem, window, sample_age)
+                    if window and rem and sample_age and marker is None:
+                        # A past projection is not proof of exhaustion.
+                        _, _, prior = M.pace(used, rem + sample_age, window)
+                        if prior is not None and prior <= sample_age:
+                            stale = True
+                            age = row["age"] = f"{_duration(sample_age)} ago"
                     value = "<1% left" if 0 < left < 1 else f"{int(left)}% left"
-                    forecast = ("Used up" if not left else "Runs out in " + _duration(end) if end is not None
-                                else "Lasts until then" if marker is not None else "")
+                    forecast = ("Used up" if not left else "Out in " + _duration(end) + " at average pace" if end is not None
+                                else "Lasts at average pace" if marker is not None else "")
                     short = ("Back in " + _duration(rem) if not left and rem else "Used up" if not left
                              else "Out in " + _duration(end) if end is not None else value)
-                    row.update(usage="limit", meter=left, marker=marker, tone=tone, end=end, short=age or short,
-                               right=value, detail=age or reset, forecast=forecast)
+                    detail = " · ".join(filter(None, (age, reset)))
+                    row.update(usage="limit", meter=left, marker=marker, tone=tone, end=end, stale=stale,
+                               short=age if stale else short, right=value, detail=detail, forecast=forecast)
             elif m["kind"] == "counter":
                 row.update(right=_amount(m), detail=age or " · ".join(m["chips"]))
             elif key == "plan" or (key == "cap" and m.get("tone") == "hot"):
@@ -141,8 +153,12 @@ def _limits(account, collected, now, live):
 
 
 def _risk(limit):
-    urgency = {"hot": 0, "warm": 1, "muted": 2, "calm": 3}[limit["tone"]]
-    return bool(limit["age"]), urgency, limit["end"] or 0, limit["meter"]
+    left, end = limit["meter"], limit["end"]
+    # A missing window must not bury the last few percent under a distant
+    # weekly forecast. A known imminent exhaustion still takes precedence.
+    priority = (0 if not left else 1 if end is not None and end <= 1800 else
+                2 if left < 10 and limit["marker"] is None else 3 if end is not None else 4)
+    return limit["stale"], priority, end or 0, left
 
 
 def _headline(choices):
@@ -157,10 +173,10 @@ def _headline(choices):
     else:
         first = f"{title} has {limit['right']}"
     roomy = [(name == provider, other["meter"], who, other["right"]) for name, who, other in choices
-             if other is not limit and other["tone"] == "calm"]
+             if other is not limit and other["tone"] == "calm" and other["meter"] > limit["meter"]]
     second = ""
     if limit["tone"] == "calm":
-        second = "At this pace it lasts until it resets."
+        second = "At the average pace so far, it lasts until reset."
     elif roomy:
         _, _, who, value = max(roomy)
         second = f"{who} has {value}."
@@ -188,14 +204,19 @@ def usage(data, now: float | None = None, *, opened=None) -> list:
         title = kittymux_agents.product_label(name)
         expanded = opened is None or name in opened
         children, minis = [], []
+        counts = Counter(a[2] for a in accounts)
+        seen = Counter()
         for account_index, (p, account, label, plan) in enumerate(accounts):
+            if counts[label] > 1:
+                seen[label] += 1
+                label = f"{label} {seen[label]}"
             stamp = account.get("collected_at", p.get("collected_at", p.get("cache_ts", data.get("ts"))))
             source = live.get(name) if account is p else None
             limits = _limits(account, stamp, now, source if isinstance(source, dict) else {})
             worst = min((r for r in limits if r["usage"] == "limit"), key=_risk, default=None)
             minis.append(worst)
             show_label = len(accounts) > 1 or bool(M.display_name(account.get("label")))
-            if worst and not worst["age"]:
+            if worst and not worst["stale"]:
                 choices.append((name, title + (" " + label if show_label else ""), worst))
             if show_label:
                 children.append(dict(P._item("", label, plan if plan != label else ""), usage="account", divider=bool(children)))

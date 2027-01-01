@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 import time
-from base64 import b85encode, standard_b64encode
+from base64 import b85encode
 from pathlib import Path
 
 from kittens.tui.handler import Handler, kitten_ui, result_handler
@@ -525,23 +525,6 @@ class Palette(kittymux_redraw.Redraws, Handler):
         data = b85encode(json.dumps([card.width, card.height, self.fixed_top]).encode())
         self.write(b"\x1bP@kitty-kitten-result|" + data + b"\x1b\\")
 
-    def _image(self, png: bytes, col: int, row: int, x: int, y: int) -> None:
-        data = standard_b64encode(png).decode()
-        chunks = [data[i:i + 4096] for i in range(0, len(data), 4096)]
-        previous = self.placement
-        self.placement = 1 if previous != 1 else 2
-        fit = ""
-        if self.viewport:
-            col = row = x = y = 0
-            fit = f",c={self.screen_size.cols},r={self.screen_size.rows}"
-        out = [set_cursor_position(col, row)]
-        for n, chunk in enumerate(chunks):
-            head = f"a=T,N=1,f=100,q=2,C=1,i=1,p={self.placement},z=1,X={x},Y={y}{fit}" if n == 0 else "q=2"
-            out.append(f"\x1b_G{head},m={int(n < len(chunks) - 1)};{chunk}\x1b\\")
-        if previous:
-            out.append(f"\x1b_Ga=d,d=i,i=1,p={previous},q=2;\x1b\\")
-        self.write("".join(out))
-
     @Handler.atomic_update
     def draw_screen(self) -> None:
         # Keep the live panes (or the previous page) until this page has its
@@ -551,6 +534,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if self.ready_timer is not None and not self.note and self.page not in ("settings", "request") and self.page not in self.data:
             return
         self._cancel_wait()
+        if self.page == "usage" and self.usage.patch():
+            return
         self.stale = False
         self._measure()
         if self.page == "request" and self.room and self.room != self._request_room():
@@ -606,15 +591,17 @@ class Palette(kittymux_redraw.Redraws, Handler):
         motion = self.usage.frame() if self.page == "usage" else None
         card = CP.render(self.items, self.cur.query, self.cur.index, self.scroll, self.pal, pane_w, pane_h, scale,
                          title=self._title(page), placeholder="" if menu else page.hint, menu=menu, fixed_top=None if menu else self.fixed_top,
-                         keys=keys, note=note, resources=self.res, hot=self.hot, usage_motion=motion,
+                         keys=keys, note=note, resources=self.res, hot=self.hot, usage_motion=motion, usage_tip=self.usage.tip,
                          pressed=self.pressed if self.hot == self.pressed else None,
                          subtitle=project.subtitle if project else "", back=bool(project),
                          palette=is_palette, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
         self.scroll, self.hits, self.clear, self.rect = card.scroll, card.hits, card.clear, (card.x, card.y, card.width, card.height)
-        self._image(card.png, card.x // cw, card.y // ch, card.x % cw, card.y % ch)
+        self._image(card.png, card.x // cw, card.y // ch, card.x % cw, card.y % ch, set_cursor_position)
         if self.viewport:
             self.rect = (0, 0, card.width, card.height)
             self._bounds(card, scale)
+        if motion:
+            self.usage.presented()
 
     def _ansi(self, line) -> str:
         return "".join(styled(s.text, fg=_C(s.fg) if s.fg is not None else None, bg=_C(s.bg) if s.bg is not None else None, bold=s.bold, dim=s.dim) for s in line)
@@ -826,6 +813,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.hot = self.pressed = None
         self.moved = True
         self.cur.move(delta)
+        if self.page == "usage":
+            self._relist()
         self._unask()
         self.redraw()
 
@@ -881,7 +870,9 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.last_pointer, old = point, self.hot
         if self.viewport:
             self.hot = self._target(mouse_event)
-        i = self._at(mouse_event)[1]
+        point, i = self._at(mouse_event)
+        if self.page == "usage":
+            self.usage.hover(point, i)
         if i >= 0 and i != self.cur.index and (self.shown[i]["action"] or self.page != "request"):
             self.moved, self.cur.index = True, i
             self._unask()

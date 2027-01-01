@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 
 import kittymux_place
 
@@ -232,27 +233,46 @@ def hints_for(providers, agents) -> dict:
     return out
 
 
-def pace(used, remaining, window):
+MIN_USED = 3
+MIN_WINDOW_SHARE = .05
+MIN_OBSERVED_S = 600
+MAX_SAMPLE_AGE = 900
+
+
+def pace(used, remaining, window, sample_age=0):
     """Tone, fraction of time left, seconds to exhaustion at the observed rate.
     A reset and a duration together identify the start. No elapsed time means no rate.
     """
-    used, remaining, window = map(num, (used, remaining, window))
-    if used is None or not 0 <= used <= 100:
+    used, remaining, window, age = map(num, (used, remaining, window, sample_age))
+    if used is None or used < 0:
         return "muted", None, None
-    if not remaining or not window or not 0 < remaining < window:
+    used = min(100, used)
+    if not remaining or not window or age is None or not 0 <= age <= MAX_SAMPLE_AGE or remaining <= 0 or remaining + age >= window:
         return ("hot" if used == 100 else "muted"), None, None
     marker = remaining / window
     if used == 100:
         return "hot", marker, None
-    if not used or (100 - used) * window >= 100 * remaining:
+    # Only time before the observation contributed to the measured rate.
+    # Reading the cache later cannot extend a forecast's deadline.
+    observed = window - remaining - age
+    if used < MIN_USED or observed < max(MIN_OBSERVED_S, window * MIN_WINDOW_SHARE):
+        return "muted", None, None
+    if (100 - used) * window >= 100 * (remaining + age):
         return "calm", marker, None
-    end = (window - remaining) * (100 - used) / used
+    end = observed * (100 - used) / used - age
+    if end <= 0:
+        return "muted", None, None  # only a new observation can confirm exhaustion
     return ("hot" if end <= 1800 else "warm"), marker, end
 
 
 def display_name(value, limit=48):
     """Check the entire input before truncating. A clipped address still identifies someone."""
-    return _clean(value, limit) if isinstance(value, str) and "@" not in value else ""
+    if not isinstance(value, str):
+        return ""
+    value = "".join(c for c in value if unicodedata.category(c) != "Cs" and
+                    c not in "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+    normalized = unicodedata.normalize("NFKC", value)
+    return "" if "@" in normalized or "%40" in normalized else _clean(value, limit)
 
 
 def accounts(provider):

@@ -73,4 +73,27 @@ def meters(im):
 counts = [meters(im) for im in (before, closed, after)]
 print("green scanlines", counts)
 assert counts[0] >= 15 and counts[1] < counts[0] - 12 and counts[2] == counts[0], "provider did not fold and reopen"
-assert ImageChops.difference(before, after).crop((x, y+40, x+160, y+160)).getbbox() is None
+scale = round(int(os.environ.get("KMX_DPI", 96)) / 96 * 8) / 8
+# A later reading can legitimately move the time marker. The account
+# names, value columns and rows below the provider must stay in place.
+labels = (x, y+round(35*scale), x+round(96*scale), y+round(70*scale))
+assert ImageChops.difference(before, after).crop(labels).getbbox() is None
+
+# Hover a bar, then move just above it within the same row. Only the label
+# should change, never the readout or the position of the rows below it.
+
+
+def move(delta):
+    subprocess.run(["xdotool", "mousemove", str(x+70), str(y+round(delta*scale))], check=True)
+    time.sleep(.4)
+
+
+move(65)
+plain = shot("plain")
+move(85)
+hover = shot("hover")
+move(65)
+restored = shot("restored")
+change = ImageChops.difference(hover, plain).getbbox()
+assert change and y + 45*scale < change[1] < change[3] < y + 80*scale, ("missing or displaced pace label", change)
+assert ImageChops.difference(restored, plain).crop((x, y+40, x+160, y+160)).getbbox() is None

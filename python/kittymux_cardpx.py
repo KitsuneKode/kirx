@@ -519,7 +519,7 @@ def _card_x(pane_w: int, card_w: int, margin_px: int, window_w: int, pane_x: int
 
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
            resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0,
-           menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None, usage_motion=None) -> Card:
+           menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None, usage_motion=None, usage_tip=None) -> Card:
     """The card for a pane of `pane_w` x `pane_h` device px. `palette=True` draws the 330 px command palette with 28 px rows,
     plain line action icons, right-hand project/key column, and hairline footer; other pages keep WIDTH (520 px) and ROW_H (32 px)."""
     s = scale
@@ -545,7 +545,7 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     if usage:
         import kittymux_usagepx as usagepx
         target_w, head_h, pad = usagepx.WIDTH, usagepx.HEAD, usagepx.PAD
-        heights = usagepx.heights(shown, usage_motion)
+        heights = [usagepx.height(row) for row in shown]
         title, placeholder = "", ""
     max_w = max(MIN_CARD_W, pane_w / s - 2 * MARGIN)
     width = min(target_w, max_w, max(1.0, pane_w / s))
@@ -627,7 +627,6 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     cr.save()
     cr.rectangle(0, head_h * s, W, body * s)
     cr.clip()
-    sequence = 0
     for kind, v, h in visible:
         if h <= 0:
             continue
@@ -641,7 +640,8 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
                 cr.save()
                 cr.rectangle(0, y*s, W, h*s)
                 cr.clip()
-                sequence = usagepx.draw(pt, shown[v], y, width, pal, base, v == index, v == pressed, usage_motion, sequence)
+                tip = usage_tip[1] if usage_tip and usage_tip[0] == v else None
+                usagepx.draw(pt, shown[v], y, width, pal, base, v == index, v == pressed, usage_motion, tip)
                 cr.restore()
             elif palette:
                 _palette_item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, h=h)
