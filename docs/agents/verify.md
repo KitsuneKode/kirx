@@ -99,6 +99,38 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 - Pictures for the docs: `tests/shot_panes.sh` (the pane guide, with real keys). `tests/probe_*.sh` are one-off probes of kitty behaviour.
 - The docs site (`site/`, with bun): `bun run check` (sync, unit tests, typecheck, build, crawl), `bun run axe` (accessibility in both themes, overflow at 320–1440, search, a click through the docs on a host with no server, no console errors under the CSP), `bun run budget` (first-visit JavaScript and requests that leave the site), `bun run cls` (layout shift on every page, theme and width, a slow first visit included; it must stay at 0).
 
+## One test screen, two kinds
+
+`tests/screen.sh` gives a rig its screen. `KMX_SCREEN=x11` (default, and CI) is Xvfb with software drawing. `KMX_SCREEN=hyprland` is a hidden Hyprland that draws with the graphics chip. A rig says the size and scale, uses `X` (xdotool's words, device pixels) and `screen_shot`, and starts kitty with `"${SCREEN_ENV[@]}"` and `"${SCREEN_KITTY[@]}"`. Nothing else in it knows which one it got.
+
+- On it now: `tests/look.sh`, `tests/smoke_click.sh`, `tests/smoke_drag.sh` and `bash tests/smoke_screen.sh [OUT]`, which makes one walk on both (new tab, four panes, typing, the search card, a tab menu, the sidebar slim, away and wide), checks every step in kitty's own state and lays the pictures side by side (`tests/hypr/apart.py`). Without a chip or Hyprland it checks Xvfb only and says so.
+- **Hyprland cannot start from nothing.** 0.57.2 always asks aquamarine for headless, DRM and Wayland together. Headless has no allocator of its own, so without a card or a parent compositor it stops with "no allocator available". `tests/hypr/screen.c` is that parent: a monitor made of software. It names the render node, receives finished pictures and shows each at the next refresh of a fixed clock. Hyprland runs as its one client and uses the render node only.
+- **The sandbox is the point.** `tests/hyprland.sh` starts it in bubblewrap: one `/dev/dri/renderD*`, no `card*`, `/dev/input`, uinput, seat, logind, D-Bus, network or host process, a fresh environment, and no inherited descriptors (a desktop's shells carry the compositor's open chip). `tests/hypr/inside.sh` checks all of that before anything starts. When the script ends or is killed, the kernel ends the rest. It compares the real monitors before and after, and fails if a window of ours appears there. Never add a device to make something work. NVIDIA's driver needs `/dev/nvidia*`, so that chip is skipped.
+- Keys and pointer enter through the compositor's virtual keyboard and pointer protocols (`tests/hypr/hands.py`). Never use `ydotool` or uinput: those reach the real desktop.
+- `bash tests/bench_feel.sh [OUT] [165|200] [1|4]` (under `flock -o /tmp/kirx-rigs.lock`) times what a hand feels: input to the first changed picture and to the one that changes most (a card first only makes the cursor hollow), and the cost of each kitty frame, for typing, tab switch, split, menu, search card, sidebar toggle and a pointer sweep. Budgets are 6.0 ms a frame at 165 Hz and 5.0 ms at 200 Hz. Two controls follow, typing only: kitty with no shader at all must be cheaper, and kitty held 20 ms a frame must go over budget. A tool, not a check: it needs the chip.
+  - In the latency: the compositor taking the event, kitty reading and drawing, the chip, Hyprland's own picture (gaps, rounding, blur, shadow) and the wait for the refresh. Not in it: a real keyboard and USB, scan-out, the panel, and NVIDIA's chip.
+  - Two differences from the real session: Hyprland offers no explicit sync here (it does so only with a DRM backend), and its compositing shares the one chip with kitty. On a laptop whose desktop runs on the other chip, kitty runs there too.
+  - A frame counts as changed when any of every fourth pixel differs (shifted by one in each row). At rest there must be no pictures at all.
+
+Rigs that cannot move as they are:
+
+| Rig | Why |
+|---|---|
+| `smoke_toggle`, `smoke_above`, `smoke_cards` | They read every GLX swap through `tests/cards_capture.c`. Wayland kitty swaps through EGL. |
+| `smoke_native` | It reads the pointer's name from X (XFixes). Wayland has no way to ask. Its pixel checks could move. |
+| `smoke_ports`, `smoke_rexattach`, `smoke_rexclient`, `smoke_rexsessions`, `smoke_agents` | They need Rex or the agents from your home, D-Bus or network namespaces. The sandbox has none, on purpose. |
+| `smoke_reload`, `smoke_upgrade` | They need Git history. A worktree keeps it outside the one folder the sandbox shows. |
+
+The other rigs differ only in how they start Xvfb. Move one when its feature depends on focus, scale, glass or timing.
+
+**Wayland on GitHub's machines** is possible but not built. They have no chip, and Hyprland needs one, so the compositor would be sway 1.9 from Ubuntu 24.04 (`WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1`), with `grim`. It offers the same virtual keyboard, pointer, screencopy and fractional scale protocols.
+
+1. Add `libwayland-dev wayland-protocols libxkbcommon-dev sway grim` to `tools/ci-kitty.sh deps`. Today kitty's build there prints "Disabling building of wayland backend", so CI has never run kitty on Wayland.
+2. Add a third kind, `KMX_SCREEN=sway`, to `tests/screen.sh`. `tests/hypr/hands.py` asks Hyprland for windows and outputs, and would ask `swaymsg` there.
+3. Add one job on kitty 0.51.1 that runs the rigs above with it.
+
+Expect about 20 s of installing and two to four minutes of rigs in one parallel job (an estimate: nothing was run there). It would catch what only kitty's Wayland half does: fractional scale, focus events, resizing by the compositor, keys through xkb, the clipboard and crashes in that backend. It would say nothing about Hyprland, graphics chips or speed.
+
 ## CI is a different machine
 
 | When | What runs |

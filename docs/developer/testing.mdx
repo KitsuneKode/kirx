@@ -19,6 +19,8 @@ Also run `bash -n` and `shellcheck -S error` on changed shell files, and `python
 
 Each rig starts its own kitty, usually in a virtual display (Xvfb) with a private configuration, socket and state directory. They skip when a tool is missing. **`SKIP` is not a pass.** Record the reason and the kitty version.
 
+`KMX_SCREEN=hyprland` runs `look.sh`, `smoke_click.sh` and `smoke_drag.sh` on that hidden Hyprland instead. It is sandboxed away from your real screens, keyboard and session. `bench_feel.sh` times keys and pointer on it.
+
 | Rig                         | What it proves                                                                                                         |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `smoke_apps.sh`             | Neovim, htop, less, fzf and interactive Git staging in a private terminal. |
@@ -30,6 +32,7 @@ Each rig starts its own kitty, usually in a virtual display (Xvfb) with a privat
 | `smoke_palette.sh`          | The card with real keys and mouse: open, close, search, pages, and choices that must be refused.                       |
 | `smoke_drag.sh`             | Tab drag-to-reorder with real pointer events.                                                                          |
 | `smoke_click.sh`            | Tab clicks with wobble and slowness. A middle-click spares an agent tab.                                               |
+| `smoke_screen.sh`           | One walk with real keys and pointer on Xvfb, and the same on a hidden Hyprland where there is a graphics chip, with the pictures compared. |
 | `smoke_native.sh`           | The native divider's pixels, the real X cursor name over it, a native drag and the single-pane fallback.               |
 | `smoke_resize.sh`           | A fast pointer burst: the bar edge reaches the pointer and every tab re-flows on release.                              |
 | `smoke_panes.sh`            | Pane numbers agree between `ctrl+alt+e`, `ctrl+alt+1` to `9`, `ctrl+alt+0`, resize and equalize. `ctrl+alt+z` zooms a corner pane on both axes and restores it. The scroll keys work. |
