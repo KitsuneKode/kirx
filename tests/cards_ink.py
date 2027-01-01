@@ -30,8 +30,8 @@ def check(root, theme):
     assert len(state["cards"]) == 2 and not state["errors"]
     image = Image.open(base.with_suffix(".png")).convert("RGB")
     cw, ch = state["cell"]
-    cells = sorted(state["cells"], key=lambda k: not bool(state["cards"][k][2]))
-    assert [bool(state["cards"][k][2]) for k in cells] == [True, False]
+    cells = sorted(state["cells"], key=lambda k: int(k) != state["active"])
+    assert int(cells[0]) == state["active"] and all(len(state["cards"][k][2]) == 6 for k in cells)
 
     def colours(key):
         x, y, *_ = state["cells"][key]

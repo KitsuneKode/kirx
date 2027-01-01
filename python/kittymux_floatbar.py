@@ -91,6 +91,7 @@ def removed(original):
         # never outlive its only way back into the UI.
         if not boss.shutting_down:
             for w in hidden:
+                boss.os_window_map[w.os_window_id]._kirx_parked_for = None
                 w.set_user_var(floats.MIN_VAR, None)
                 toggle_os_window_visibility(w.os_window_id, True)
     return remove
@@ -103,3 +104,30 @@ def install():
     _hook(TabManager, "mark_tab_bar_dirty", dirty)
     _hook(TabManager, "remove", removed)
     _hook(Boss, "close_tab_no_confirm", close)
+
+
+def visible_focus(original):
+    """Kitty 0.51.1 marks even WINDOW_HIDDEN as focused at creation.
+    Focusing the already-focused native window generates no FocusIn event.
+    Resolve only our own parking windows to their still-live source. Never
+    redirect an explicitly addressed operation or another visible window.
+    """
+    from kitty.fast_data_types import get_boss
+
+    def focused():
+        osw = original()
+        managers = get_boss().os_window_map
+        parent = getattr(managers.get(osw), "_kirx_parked_for", None)
+        return parent if parent in managers else osw
+    return focused
+
+
+def park(tm, parent):
+    # These modules import the two native getters by value. The boss
+    # dispatches keys, tabs publishes ls, and window matches focus selectors.
+    from kitty import boss, tabs, window
+    from kittymux_barsize import _hook
+    for module in (boss, tabs, window):
+        for getter in ("current_focused_os_window_id", "last_focused_os_window_id"):
+            _hook(module, getter, visible_focus)
+    tm._kirx_parked_for = parent

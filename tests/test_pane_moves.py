@@ -116,3 +116,20 @@ class Moves(unittest.TestCase):
         boss.tab_for_id.return_value = tab
         answer(True)
         close.assert_called_once_with(boss, tab)
+
+    def test_parked_native_focus_only_redirects_to_a_live_parent(self):
+        from unittest.mock import patch
+        import kittymux_floatbar as bar
+
+        managers = {1: NS(), 2: NS(_kirx_parked_for=1), 3: NS()}
+        fdt = NS(get_boss=lambda: NS(os_window_map=managers))
+        with patch.dict(sys.modules, {"kitty.fast_data_types": fdt}):
+            parked = bar.visible_focus(lambda: 2)
+            self.assertEqual(parked(), 1)
+            self.assertEqual(bar.visible_focus(lambda: 3)(), 3)
+            self.assertEqual(bar.visible_focus(lambda: 0)(), 0)
+            managers[2]._kirx_parked_for = None
+            self.assertEqual(parked(), 2)
+            managers[2]._kirx_parked_for = 1
+            del managers[1]
+            self.assertEqual(parked(), 2)

@@ -247,6 +247,9 @@ def float_window(boss, window, *, hidden=False) -> bool:
     pairs = layout.layout_state().get("pairs")
     plan = {} if hidden else prepare(os.getpid())
     osw = boss.add_os_window(wclass=FLOAT_CLASS, **({"window_state": "hidden"} if hidden else {}))
+    if hidden:
+        import kittymux_floatbar
+        kittymux_floatbar.park(boss.os_window_map[osw], tab.os_window_id)
     window.set_user_var(HOME_VAR, str(tab.id))
     window.set_user_var(MIN_VAR, "split" if hidden else None)
     boss._move_window_to(window, target_tab_id="new", target_os_window_id=osw)

@@ -254,14 +254,21 @@ capture("waiting")
 # Bare Xvfb has no window manager to return keyboard focus after hiding a float.
 main_xid = run("xdotool", "search", "--onlyvisible", "--class", "kl-look").splitlines()[-1]
 pointer("windowfocus", "--sync", main_xid)
+def check_tab_question(label):
+    until("no question before closing tab", lambda: active() != two)
+    time.sleep(.4)
+    assert geometry()["restored"].get(str(agent)) == "waiting", "close stopped the hidden agent"
+    capture(label)
+    pointer("windowfocus", main_xid, "key", "n")
+    until("tab was closed", lambda: active() == two)
+
+
+assert any(w["is_focused"] and w["id"] == two for t in state()[0]["tabs"] for w in t["windows"]), "hidden pane stole focus"
+pointer("key", "--clearmodifiers", "ctrl+shift+q")
+check_tab_question("key-question")
 row = next(h for h in geometry()["bands"] if h[0] == "tab")
 pointer("mousemove", geometry()["left"] - 26, (row[2] + row[3]) // 2, "click", 1)
-time.sleep(.3)
-until("no question before closing tab", lambda: active() != two)
-time.sleep(.4)
-capture("close-question")
-pointer("windowfocus", main_xid, "key", "n")
-until("tab was closed", lambda: active() == two)
+check_tab_question("close-question")
 restore(agent)
 until("agent did not return", lambda: str(agent) in geometry()["cards"])
 kitty("close-window", "--match", f"id:{agent}")
