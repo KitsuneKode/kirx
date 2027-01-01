@@ -40,6 +40,50 @@ class Cards(unittest.TestCase):
             S.set_switch(d, "cards", True)
             self.assertEqual(before, layout.gated_conf((0, 51, 1), d, True))
 
+    def test_an_upgrade_reaches_a_process_that_already_loaded_the_old_encoder(self):
+        """A kitty that kept the old, colour-rounding encoder drew a blank pane with a cut header."""
+        import ctypes
+        import importlib
+        import shutil
+        import subprocess
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        cc = shutil.which("cc")
+        if not cc:
+            self.skipTest("no C compiler")
+        code = """#include <stddef.h>
+        size_t encode(const void *s, size_t w, size_t h, unsigned char *out, size_t cap) { out[25] = KIND; return 60; }"""
+        with TemporaryDirectory() as d:
+            lib = Path(d) / "libcards_encode.so"
+
+            def build(kind):
+                new = Path(d) / "new.so"
+                subprocess.run([cc, "-shared", "-fPIC", "-xc", f"-DKIND={kind}", "-o", new, "-"], input=code.encode(), check=True)
+                new.replace(lib)                                  # as cargo does: another file under the same name
+                C.encoder.cache_clear()                           # as a reload does
+
+            def kind_by_path():
+                out = ctypes.create_string_buffer(64)
+                ctypes.CDLL(str(lib)).encode(None, 1, 1, out, 64)
+                return out.raw[25]
+
+            self.addCleanup(lambda: C.encoder.cache_clear())   # the reload below replaces the wrapper
+            with patch.object(C, "LIB", lib):
+                build(3)
+                self.assertFalse(C.available(), "an encoder that rounds colours must turn cards off")
+                self.assertEqual(kind_by_path(), 3)
+                build(6)
+                self.assertEqual(kind_by_path(), 3, "control: the loader hands back the old library by path")
+                self.assertTrue(C.available())
+                opened = len(os.listdir("/proc/self/fd"))
+                for _ in range(5):                                # five reloads of an unchanged library
+                    importlib.reload(C)
+                    C.LIB = lib
+                    self.assertTrue(C.available())
+                self.assertEqual(len(os.listdir("/proc/self/fd")), opened)
+
     def test_padding_and_compensatory_pixels(self):
         from collections import namedtuple
 
@@ -163,6 +207,16 @@ class Cards(unittest.TestCase):
 
 class Scene(unittest.TestCase):
     """When the cards may take over the layout, with kitty faked."""
+
+    def setUp(self):
+        # Never read the switches of the person running the tests.
+        import tempfile
+        from unittest import mock
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = mock.patch.dict(os.environ, KITTYMUX_STATE=tmp.name, KITTYMUX_CARD_FOCUS_COLOR="0")
+        env.start()
+        self.addCleanup(env.stop)
 
     def run_scene(self, bar, drawn, pane, times=1, change=None, zoomed=False):
         from collections import namedtuple

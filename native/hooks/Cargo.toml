@@ -1,0 +1,10 @@
+[package]
+name = "kirx-hooks"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+kirx-json.workspace = true
+kirx-kitty.workspace = true
+kirx-state.workspace = true

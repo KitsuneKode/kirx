@@ -22,6 +22,7 @@ The target and the rules of the look are in [docs/design/PARITY.md](../design/PA
 - `python/kittymux_start.py`: what waits until the first window is open. The geninclude holds the shaders back, the first draw is an empty bar, and a helper process fills kitty's shader cache. Without it every new window waits for `slangc`.
 - `python/kittymux_cardpx.py` (pure): the card as a picture, in the sidebar's system.
 - `python/palette-kit.py`: the card itself, the only overlay with a list: input, paging, drawing (`_draw_px`, or `_draw_cells` in text). It ONLY CHOOSES: `handle_result` runs `kittymux act JSON` from kitty after the overlay is gone, because a focus change made while it was open is undone when it closes. It leaves through `_leave`, since pango's threads make a normal exit abort.
+- `python/kittymux_redraw.py` (pure): `redraw()` for anything that can repeat faster than a card draws (pointer moves, held arrows). One drawing per picture kitty has taken; call `draw_screen()` only for a change that happens once.
 - `python/kittymux_pick.py` collects the inbox, scans, journal and usage hints for both `kirx pick` and the card. Both use `kittymux_sockets.discover` and the same row builder. The card reuses its own window listing and reads other kitties only for populated scans. One worker returns tabs and rows together while the reader loads the renderer.
 - `python/kittymux_palette.py` (pure): the items of the first page in groups, ranked by `score`, and `validate_action`: ids are ints, journal keys match one shape, `run` ids are a fixed list. Never add an op without extending it and the refusal list in `tests/test_palette.py`.
 - `python/kittymux_away.py` (pure): the "Since you last looked" palette group, built only from `kittymux_inbox`, `agents.json`, `tabs.json`, `kittymux_changes` and `kittymux_quiet` (no new scanner, timer, daemon or network call). Deduplicates one row per agent, caps at five rows plus "N more in Activity", excludes muted agents, closed panes and prompts the agent already moved past, and reads only. `palette-kit._tell` marks the events `away_seen` in `inbox.jsonl` after the first drawing; they stay unread in Activity.
@@ -40,6 +41,14 @@ The target and the rules of the look are in [docs/design/PARITY.md](../design/PA
 - `python/kittymux_layout.py`: the layout engine and the `geninclude`. Its output comes LAST in kitty.conf. Bar edge and width, padding floor (`PXBAR_MIN_PADDING`), and `gated_conf` for options only newer kitties know.
 - `python/kittymux_place.py` (pure): where a pane is: `facts` (project, worktree, inner path, branch), `layout` (what fits), and `clean`, which every piece of text from a program or a folder name goes through before it is drawn (kitty's own title sanitiser lets ESC through).
 - `python/kittymux_bartext.py`, `kittymux_agents.py`, `kittymux_progress.py` (pure): text helpers of the text bar, the marks and names of agents, OSC 9;4 progress.
+
+## Native commands
+
+One Cargo workspace in `native/` shares a lockfile, dependencies and a release directory. Keep the existing Rex WebSocket client and cards C ABI separate. Neither protocol belongs in an agent hook.
+- `kirx-kitty` owns caller-only socket selection and OSC framing. For a remote call, leave wire negotiation to `kitty @`. Hooks must never search for a focused kitty.
+- `kirx-state` owns state paths and private file I/O. `kirx-json` preserves field order and the Python CLI's JSON spelling.
+- `kirx-hooks` builds two short commands. Status sends variables in message-first order. Tabs filters the existing snapshot. Neither command publishes state. The scanner and watcher still own writes, permissions and redaction.
+- Launchers check the helper interface before giving it input. Bump both sides when that contract changes. No runtime build, service or async executor.
 
 ## Everything else
 
