@@ -150,11 +150,14 @@ W, H = (int(line.split("=")[1]) for line in run("xdotool", "getwindowgeometry", 
 scale = int(os.environ.get("KMX_DPI", 96)) / 96
 x("mousemove", W - 20, H - 20)
 first = next(iter(windows().values()))[0]
-api, infra = tab("api"), tab("infra")
+api, infra = tab("api", "bash", "-c", "exec -a claude sleep 86400"), tab("infra")   # only a known agent's state is read
 time.sleep(1.5)
-
+tabs = set(windows())
 step("tab", "new", lambda: key("ctrl+shift+t"))
-step("tab", "closed", lambda: kitty("close-tab", "--match", "state:active"))
+until = time.monotonic() + 15                                     # by its id: "the active tab" is the first one until the new one is there
+while not (made := set(windows()) - tabs) and time.monotonic() < until:
+    time.sleep(0.1)
+step("tab", "closed", lambda: kitty("close-tab", "--match", f"id:{made.pop()}"))
 step("toggle", "to rail", lambda: kitty("kitten", here / "probe_shift.py", "toggle"), 1.5)
 step("toggle", "to full", lambda: kitty("kitten", here / "probe_shift.py", "toggle"), 1.5)
 
@@ -201,8 +204,9 @@ step("hover", "the focused header", lambda: over(f"header {shell}"))
 step("hover", "a row", lambda: over(next(k for k in where()["rows"] if k.startswith("tab"))))
 step("hover", "away", lambda: x("mousemove", W - 20, H - 20))
 
-step("pane", "split", lambda: kitty("launch", "--location=vsplit", "--cwd=current", "sh"))
-step("pane", "closed", lambda: kitty("close-window", "--match", "state:focused"))
+split = []
+step("pane", "split", lambda: split.append(kitty("launch", "--location=vsplit", "--cwd=current", "sh")))
+step("pane", "closed", lambda: kitty("close-window", "--match", f"id:{split[0]}"))
 step("pane", "zoom", lambda: kitty("action", "toggle_layout", "stack"))
 step("pane", "zoom back", lambda: kitty("action", "toggle_layout", "stack"))
 
