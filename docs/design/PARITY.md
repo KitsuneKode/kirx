@@ -73,7 +73,7 @@ A size is a named constant in the module that draws it, never a number in a draw
 
 kitty shows a window's background picture through cells in the default background and through pane padding. The sidebar uses this now (`kittymux_pxbar`). With pane cards on, the shader draws across the window and the padding above each pane leaves room for its header.
 
-The compiled cards encoder writes the sidebar as a lossless RGBA PNG. Header coverage occupies the side margins so the tab list can reach the footer. The shader reads the geometry and tile map from the same picture. Its width is the sidebar width even when the panes fill a large window. The ordinary sidebar keeps its own PNG path.
+The compiled cards encoder writes the sidebar as a lossless RGBA PNG. Header coverage occupies the side margins so the tab list can reach the footer. The shader reads the geometry and the map of the panes from the same picture. Its width is the sidebar width even when the panes fill a large window. The ordinary sidebar keeps its own PNG path.
 
 **Quiet at rest.** A picture is made again only when what it shows, its colours or its size changed. Motion belongs to a shader, starts from something you did, is short, and ends. Nothing repaints the window while nothing happens.
 
