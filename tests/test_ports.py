@@ -129,8 +129,10 @@ class Ports(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             proc = Path(tmp)
-            native = Path(RC.__file__).resolve().parents[1] / "native/rex-attach/target/release/kirx-rex-attach"
-            for exe, actual, ok in ((native, native, True), (native, proc / native.name, False),
+            root = Path(RC.__file__).resolve().parents[1] / "native"
+            native = root / "target/release/kirx-rex-attach"
+            old = root / "rex-attach/target/release/kirx-rex-attach"
+            for exe, actual, ok in ((old, old, True), (native, native, True), (native, proc / native.name, False),
                                     (proc / native.name, proc / native.name, False),
                                     (Path(sys.executable), Path(sys.executable).resolve(), True),
                                     (proc / "python3.11", proc / "python3.11", True),         # not the one on PATH now

@@ -2,7 +2,16 @@
 # Keep argv[1:] identical for the scanner and for saved foreground commands.
 here=$(readlink -f -- "$0") || exit 1
 dir=${here%/*}
-native=${dir%/*}/native/rex-attach/target/release/kirx-rex-attach
+release=${dir%/*}/native/target/release
+if [[ $# == 2 && $1 == tabs && $2 == --json && ${KIRX_NATIVE_HOOKS:-} != python ]]; then
+    tabs=$release/kirx-tabs
+    if [[ -f $tabs && -x $tabs ]] &&
+        abi=$(timeout -k 0.1 0.3 "$tabs" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == tabs-1 ]]; then
+        "$tabs" && exit 0
+        # Unreadable JSON and unsupported input go back to Python before printing.
+    fi
+fi
+native=$release/kirx-rex-attach
 if [[ $1 == rex && ${KIRX_REX_ATTACH:-} != python && -x $native && -f $native ]]; then
     case "$2" in
         attach) action=attach ;;
