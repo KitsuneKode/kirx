@@ -190,7 +190,8 @@ kirx settle KEY
 Sends one task to several agents, each in its own git worktree, branch and tab.
 
 ```sh
-kirx fanout - claude,codex,devin [--name N] [--base REF] < task.txt
+kirx fanout "the task" claude,codex,devin [--name N] [--base REF]
+kirx fanout - claude,codex,devin < task.txt      # the task from stdin: for anything secret
 kirx fanout list
 kirx fanout compare NAME
 kirx fanout clean NAME [--yes] [--force]

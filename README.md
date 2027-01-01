@@ -174,7 +174,7 @@ nothing gets silently swallowed.
 
 ## Give several agents one task
 
-To start the same task in separate worktrees, run `kirx fanout - claude,codex --name fix < task.txt`. Agents receive a reference to a private task file and may ask before reading it. See [fanout](docs/launcher.md).
+To start the same task in separate worktrees, run `kirx fanout "fix the login bug" claude,codex --name fix`. Each agent finds the task in a private file in its own worktree. Use `kirx fanout - claude,codex < task.txt` for a task with anything secret in it. See [fanout](docs/launcher.md).
 
 ## Attach a Rex terminal
 

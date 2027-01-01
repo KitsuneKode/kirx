@@ -476,7 +476,8 @@ class LifecycleCliTests(unittest.TestCase):
 
 
 class FanoutCliTests(unittest.TestCase):
-    """`kittymux fanout` against a real repository, fake agents on PATH, and kitty's launch replaced by a recorder."""
+    """`kittymux fanout` against a real repository, fake agents on PATH (fake_reader.py), and kitty's launch replaced by a recorder."""
+    AGENTS = ("claude", "codex", "devin", "opencode", "cursor-agent", "grok", "droid", "agy")
 
     @classmethod
     def setUpClass(cls):
@@ -495,9 +496,8 @@ class FanoutCliTests(unittest.TestCase):
             f.write("one\n")
         subprocess.run(["git", "add", "."], cwd=self.repo, check=True)
         subprocess.run(self.git + ["commit", "-qm", "init"], cwd=self.repo, check=True)
-        for a in ("claude", "codex", "devin", "opencode"):
-            with open(os.path.join(self.bin, a), "w") as f:
-                f.write("#!/bin/sh\n")
+        for a in self.AGENTS:
+            shutil.copy(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fake_reader.py"), os.path.join(self.bin, a))
             os.chmod(os.path.join(self.bin, a), 0o755)
         self.env = mock.patch.dict(os.environ, {"KITTYMUX_STATE": self.state, "XDG_CONFIG_HOME": os.path.join(self.tmp.name, "xdg"), "PATH": self.bin + ":" + os.environ["PATH"]})
         self.env.start()
@@ -525,35 +525,47 @@ class FanoutCliTests(unittest.TestCase):
             rc = self.m.fanout(list(argv))
         return rc, out.getvalue(), err.getvalue()
 
-    def run_cli(self, *argv):
-        if len(argv) >= 2 and argv[0] not in ("list", "clean", "compare") and not argv[0].startswith("-"):
-            with mock.patch.object(sys, "stdin", io.StringIO(argv[0])):
-                return self.invoke("-", *argv[1:])
-        return self.invoke(*argv)
+    run_cli = invoke
 
-    def test_prompt_must_come_from_stdin(self):
-        self.assertEqual(self.invoke("private", "claude", "--cwd", self.repo)[0], 2)
-        self.assertFalse(self.launched)
+    def start(self, launched):
+        """Run what kitty was asked to run, in that folder: what the agent got, and whether it had to ask."""
+        import subprocess
+        log = tempfile.mkdtemp(dir=self.tmp.name)
+        cwd = next(x[len("--cwd="):] for x in launched if x.startswith("--cwd="))
+        subprocess.run(launched[launched.index("--") + 1:], cwd=cwd, env={**os.environ, "FANOUT_LOG": log}, stdin=subprocess.DEVNULL, check=True, timeout=20)
+        with open(os.path.join(log, os.listdir(log)[0])) as f:
+            return json.load(f)
 
-    def test_one_tab_per_agent_in_its_own_worktree_with_the_prompt_in_each_clis_own_form(self):
-        rc, out, err = self.run_cli("fix the login bug", "claude,devin,opencode", "--name", "fix", "--cwd", self.repo)
-        self.assertEqual(rc, 0, err)
-        self.assertEqual(len(self.launched), 3)
-        by_title = {a[a.index("--tab-title") + 1]: a for a in self.launched}
-        self.assertEqual(sorted(by_title), ["claude · fix", "devin · fix", "opencode · fix"])
-        tail = lambda a: a[a.index("--") + 1:]                                  # noqa: E731
-        self.assertNotIn("fix the login bug", str(self.launched))
-        task = tail(by_title["claude · fix"])[-1]
-        self.assertEqual(tail(by_title["claude · fix"])[1:], [task])
-        self.assertEqual(tail(by_title["devin · fix"])[1:], ["--", task])
-        self.assertEqual(tail(by_title["opencode · fix"])[1:], ["--prompt", task])
-        for title, a in by_title.items():
-            path = next(x[len("--cwd="):] for x in a if x.startswith("--cwd="))
-            self.assertTrue(os.path.isdir(path) and path.endswith(f".worktrees/fix-{title.split(' ')[0]}"), path)
-        self.assertEqual(sorted(self.m.kittymux_fanout.load(self.state)["fix"]["agents"][i]["agent"] for i in range(3)), ["claude", "devin", "opencode"])
-        self.assertIn("fanout compare fix", out)
-        for a in self.launched:
-            self.assertNotIn("mux-pty", " ".join(a))                       # the relay stays off until its switch is on
+    def test_every_agent_reads_the_whole_task_without_asking_and_it_is_in_no_command_line(self):
+        task = "fix the login bug\nkeep `tests` green"
+        for words, stdin in ((task, ""), ("-", task + "\n")):                        # the short form, and the one for secrets
+            self.launched.clear()
+            with mock.patch.object(sys, "stdin", io.StringIO(stdin)):
+                rc, out, err = self.invoke(words, "claude,codex,devin,opencode,cursor-agent,grok,droid", "--name", "s" if stdin else "w", "--cwd", self.repo)
+            self.assertEqual((rc, err), (0, ""))
+            self.assertEqual(len(self.launched), 7)
+            for a in self.launched:
+                got = self.start(a)
+                self.assertEqual((got["task"], got["asked"]), (task + "\n", False), got)
+                self.assertNotIn("login bug", str(a))
+                self.assertTrue(got["cwd"].endswith(f".worktrees/{'s' if stdin else 'w'}-{got['agent']}"), got)
+        self.assertIn("fanout compare s", out)
+        self.assertNotIn("login bug", json.dumps(self.m.kittymux_fanout.load(self.state)))
+
+    def test_an_agent_that_cannot_be_given_a_file_gets_the_task_in_its_prompt_unsent(self):
+        placed, why = [], ["Antigravity is not at its normal prompt", ""]
+
+        def put(key, agent, reply_id, text):
+            placed.append((key, agent, reply_id, text))
+            return why.pop(0)
+        window = {"id": 9, "cwd": os.path.join(self.repo, ".worktrees", "g-agy"), "user_vars": {"kittymux_agent": "agy"}}
+        with mock.patch.object(self.m, "put_in_prompt", put), mock.patch.object(self.m, "_ls", lambda sock, fresh=False: [{"tabs": [{"windows": [window]}]}]), \
+             mock.patch.object(self.m, "_socket_pid", lambda sock: 4242), mock.patch.object(self.m.time, "sleep", lambda s: None):
+            rc, out, err = self.invoke("fix it all", "agy", "--name", "g", "--cwd", self.repo)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(placed, [("w4242.9", "agy", None, "fix it all")] * 2)        # waited for the prompt, then put it there once
+        self.assertEqual(self.launched[0][-1], os.path.join(self.bin, "agy"))         # nothing on its command line
+        self.assertIn("Press Enter there to send", out)
 
     def test_fanout_starts_the_status_relay_when_the_switch_is_on(self):
         os.environ.pop("KITTYMUX_RELAY", None)
@@ -569,18 +581,17 @@ class FanoutCliTests(unittest.TestCase):
     def test_a_hostile_prompt_stays_in_a_private_file_until_clean(self):
         evil = 'x"; touch /tmp/pwned; `id` $(id)'
         self.assertEqual(self.run_cli(evil, "claude", "--name", "h", "--cwd", self.repo)[0], 0)
-        a = self.launched[0]
-        self.assertNotIn(evil, str(a))
-        task = json.loads(a[-1].split("file ", 1)[1])
+        self.assertNotIn(evil, str(self.launched[0]))
+        task = os.path.join(self.repo, ".worktrees", "h-claude", ".kirx", "task.md")
         self.assertEqual(stat_mode(task), 0o600)
         with open(task) as f:
-            self.assertEqual(f.read(), evil)
+            self.assertEqual(f.read(), evil + "\n")
         self.assertEqual(self.run_cli("clean", "h", "--yes")[0], 0)
         self.assertFalse(os.path.exists(task))
         self.assertFalse(os.path.exists("/tmp/pwned"))
 
     def test_refusals_change_nothing(self):
-        cases = [(("p", "nosuch"), 2), (("p", "claude,agy"), 1), (("-x", "claude"), 2), (("", "claude"), 2), (("p",), 2),
+        cases = [(("p", "nosuch"), 2), (("p", "claude,gemini"), 1), (("-x", "claude"), 2), (("", "claude"), 2), (("p",), 2),
                  (("p", "claude", "--name", "bad name"), 2), (("p", "claude", "--base", "nosuchref"), 1), (("p", "claude", "--bogus"), 2)]
         for args, want in cases:
             rc, _o, err = self.run_cli(*args, "--cwd", self.repo) if "--bogus" not in args else self.run_cli(*args)

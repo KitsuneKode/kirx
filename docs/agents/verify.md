@@ -24,7 +24,7 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
   `bash tests/smoke_spawn.sh` (`ctrl+shift+n` in the focused folder, spawn by CLI and by real keys, pick through a fake rofi, reopen, mute/snooze),
   `bash tests/smoke_closeguard.sh` (real close keys on a working fake agent: the tab's row asks, the question lapses, the key twice closes, an idle pane and `closeguard` off close at once, a pane title bar asks in full),
   `bash tests/smoke_tabsnap.sh` (a real kitty publishes `tabs.json`: every tab, the agent tab's state and brand, the theme palette, a new tab in and a closed one out, no rewrite while nothing changes, a left bar's geometry, and an attached client blanking the bar's tabs until it dies),
-  `bash tests/smoke_fanout.sh` (one prompt → three fake agents in three real worktrees in a real kitty, each CLI's own prompt form, compare/clean, main checkout untouched),
+  `bash tests/smoke_fanout.sh` (one task → four fake agents in four real worktrees in a real kitty. `tests/fake_reader.py` asks before reading outside its folder, like the real ones, and none asks; the task is on no command line, with a control that is; agy has it in its prompt unsent; compare/clean, main checkout untouched),
   `bash tests/smoke_changes.sh` (a fake agent edits a real git repo: baseline at run start, summary at run end, dirty-before and ignored files excluded, repo untouched),
   `bash tests/smoke_socket.sh` (`allow_remote_control socket-only` refuses a printed escape sequence — `yes` obeys it, the control — and the `$XDG_RUNTIME_DIR` socket is discovered),
   `bash tests/smoke_inbox.sh` (real OSC 99 notifications from an agent pane → typed inbox events, the pane follows a completion, focus acknowledges),

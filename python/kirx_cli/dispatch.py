@@ -22,7 +22,7 @@
   kirx pin         keep a conversation at the top of `pick` and out of the age limits; also unpin | settle | unsettle (settled ones fold away; `pick --all` shows them):
                          pin [KEY | --window ID]      (alt+p / alt+s in the picker do the same on the selected row)
   kirx fanout      ONE task to several agents at once, each in its own git worktree + branch + tab (they cannot collide), then compare what each did:
-                         fanout - claude,codex,devin [--name N] [--base REF] < task.txt    fanout list | compare NAME | clean NAME [--yes] [--force]
+                         fanout "the task" claude,codex,devin [--name N] [--base REF]   (fanout - … < task.txt for anything secret)   fanout list | compare NAME | clean NAME [--yes] [--force]
   kirx changes     what the agent in a window changed since its run started: `7 files +142 −30` + the biggest files (never writes into your repo):
                          changes [--window ID] [--files] [--diff] [--json] [--all]     (also shown on a finished tab and in `pick`)
   kirx rex         optional persistence: attach to a running Rex terminal, manage port forwards, or drop/upload local files into a remote terminal:
