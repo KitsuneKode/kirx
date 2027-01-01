@@ -31,19 +31,22 @@ float coverage(KittyTextures t, float2 size, int width, int margin, int sampleIn
 }
 float3 dimmed(float3 bg, float3 ink) {
     if (all(abs(bg - ink) < 0.0001)) return ink;
-    float3 soft = pow(lerp(pow(max(bg, 0.0), float3(1.0 / 2.2)), pow(max(ink, 0.0), float3(1.0 / 2.2)), 0.70), float3(2.2));
     float3 weights = float3(0.2126, 0.7152, 0.0722);
     float ground = dot(bg, weights) + 0.05;
     float source = dot(ink, weights) + 0.05;
+    // Faint text and antialiased edges keep their original colour. Leave
+    // headroom above 3:1 for 8-bit rounding when dimming stronger ink.
+    if (max(ground, source) <= 3.15 * min(ground, source)) return ink;
+
+    float3 soft = pow(lerp(pow(max(bg, 0.0), float3(1.0 / 2.2)), pow(max(ink, 0.0), float3(1.0 / 2.2)), 0.70), float3(2.2));
     float result = dot(soft, weights) + 0.05;
-    // Keep headroom for 8-bit rounding at 3:1. Rescue faint dark text on a
-    // light field, with a soft transition for antialiased stroke edges.
-    if (source < ground && ground > 0.1575 && result > ground / 3.15) {
-        float gain = (ground / 3.15 - 0.05) / max(0.0001, result - 0.05);
-        return soft * lerp(1.0, gain, smoothstep(1.10, 1.55, ground / source));
-    }
-    if (source >= 3 * ground && result < 3.15 * ground)
-        return lerp(soft, ink, saturate((3.15 * ground - result) / max(0.0001, source - result)));
+    // Interpolate in linear light only as far as the luminance bound.
+    // For dissimilar hues the gamma-space mix can even increase contrast.
+    bool bright = source > ground;
+    if (bright ? result >= source : result <= source) return ink;
+    float limit = bright ? 3.15 * ground : ground / 3.15;
+    if (bright ? result < limit : result > limit)
+        return lerp(ink, soft, (limit - source) / (result - source));
     return soft;
 }
 public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {

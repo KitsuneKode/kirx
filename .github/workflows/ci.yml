@@ -141,6 +141,10 @@ jobs:
         if: matrix.kitty == '0.51.1'
         run: |
           bash tests/smoke_cards.sh
+          for theme in light dark; do
+            KMX_INK_CHECK=1 bash tests/look.sh "$theme" "$RUNNER_TEMP/card-ink" cards-2
+          done
+          python3 tests/cards_ink.py "$RUNNER_TEMP/card-ink"
           bash tests/smoke_toggle.sh
           bash tests/smoke_card_clicks.sh
           bash tests/smoke_above.sh
