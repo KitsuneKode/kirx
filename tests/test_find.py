@@ -123,7 +123,7 @@ class Find(unittest.TestCase):
         keys = P.action_keys(fallback_tpl=os.path.join(os.path.dirname(__file__), "..", "kittymux-keys.conf.tpl"))
         rows = [it for it in P.actions() if it["action"]["id"] == "find"]
         self.assertEqual([it["icon"] for it in rows], ["search"])
-        self.assertEqual(keys["find"], "ctrl+shift+slash")
+        self.assertEqual(keys["find"], "ctrl+shift+f")
 
     def test_clicks_use_the_painted_rectangles(self):
         bounds = (100, 20, 400, 200)

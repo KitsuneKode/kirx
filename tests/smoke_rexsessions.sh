@@ -157,7 +157,7 @@ assert len(data if isinstance(data,list) else data["blocks"])==1'; }
 prompt() { K ls | python3 -c 'import sys,json
 assert any(w["is_focused"] and w["at_prompt"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"])'; }
 returned_to_shell() { K get-text | awk '/^shell-ready>/ {n++} END {exit n < 3}'; }
-for split in ctrl+shift+Return ctrl+alt+Return backslash minus; do
+for split in ctrl+shift+Return ctrl+alt+Return ctrl+shift+d backslash minus; do
     case "$split" in
         backslash|minus) key ctrl+space "$split" ;;
         *) key "$split" ;;
