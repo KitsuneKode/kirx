@@ -253,7 +253,7 @@ def publish(bar, data, collect):
     return True
 
 
-def install(new_pass, palette, px_row, question, log):
+def install(new_pass, palette, px_row, question, log, dump=None):
     """Hook the entire pass. Kitty truncates the list before the last draw_tab call."""
     from kitty.tab_bar import TabBar
     import kittymux_barsize as bs
@@ -271,6 +271,9 @@ def install(new_pass, palette, px_row, question, log):
         def update(bar, data):
             try:
                 if not bar.is_vertical and bar.laid_out_once and data and publish(bar, data, collect):
+                    if dump:
+                        for row in bar._kirx_signature[0]:
+                            dump(row.tab_id, title=row.title, alert=row.ask)
                     bar.last_laid_out_tabs, bar.tab_extents = data, ()
                     s = bar.screen
                     s.cursor.x = s.cursor.y = s.cursor.bg = s.cursor.fg = 0

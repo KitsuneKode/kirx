@@ -81,3 +81,28 @@ class TopBar(unittest.TestCase):
                     x = i + 4 * round(139*scale)
                     end = i + 4 * round(380*scale)  # Activity has its own needs-you dot.
                     self.assertTrue(pixels[x:end] == pictures[0][x:end])
+
+    def test_published_rows_report_guard_and_lapse(self):
+        from types import SimpleNamespace as NS
+        from unittest.mock import Mock, patch
+
+        class Bar:
+            is_vertical = False
+            laid_out_once = True
+            screen = Mock()
+            _update_edge_defaults = Mock(return_value=False)
+
+            def update(self, data):
+                raise AssertionError("unexpected fallback")
+
+        bar = Bar()
+        row = top.Item(1, "Build", "web", "shell", "working", True, "Close? Press again")
+        dump = Mock()
+        modules = {"kitty.tab_bar": NS(TabBar=Bar), "kitty.window": NS(Window=object),
+                   "kitty.fast_data_types": NS(get_options=lambda: NS(custom_shaders=()))}
+        with patch.dict(sys.modules, modules), patch.object(top, "publish", return_value=True):
+            top.install(None, None, None, None, self.fail, dump)
+            for ask in (row.ask, ""):
+                bar._kirx_signature = ((row._replace(ask=ask),),)
+                bar.update([row])
+                dump.assert_called_with(1, title="Build", alert=ask)

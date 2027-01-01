@@ -1146,6 +1146,6 @@ def _draw_safe(draw_data, screen, tab, index: int, max_title_length: int) -> int
 # Install after the row helpers exist, including on config reload.
 try:
     import kittymux_topbar
-    kittymux_topbar.install(_new_pass, _palette, _px_row, _close_ask, _log_exception)
+    kittymux_topbar.install(_new_pass, _palette, _px_row, _close_ask, _log_exception, _dump_row if _BAR_DUMP else None)
 except (ImportError, AttributeError):
     pass
