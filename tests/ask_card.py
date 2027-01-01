@@ -40,6 +40,16 @@ def box(a, b):
     return ImageChops.difference(a, b).convert("RGB").point(lambda v: 255 if v > 1 else 0).getbbox()
 
 
+def drawn(act, quiet, wait=4):
+    """Do it, then wait for the first picture after it (a busy machine takes its time) and until kitty stopped drawing. When it was done."""
+    size, at = frames.stat().st_size, act()
+    end = time.monotonic() + wait
+    while frames.stat().st_size == size and time.monotonic() < end:
+        time.sleep(.01)
+    settle(quiet)
+    return at
+
+
 def watched(act, quiet=.3):
     """Every picture kitty showed from just before `act` until it stopped drawing."""
     frames.write_bytes(b"")
@@ -48,8 +58,7 @@ def watched(act, quiet=.3):
     settle(.2)
     move(*REST)
     settle(.25)
-    at = act()
-    settle(quiet)
+    at = drawn(act, quiet)
     record.unlink(missing_ok=True)
     seen = list(swaps())
     return [p for t, p in seen if t < at], [p for t, p in seen if t >= at], at
@@ -201,10 +210,8 @@ for turn in range(8):
     move(*middle())
     settle(.15)
     record.touch()
-    click(3)
-    settle(.15)
-    at = key("Escape")
-    settle(.2)
+    drawn(lambda: click(3), .15)
+    at = drawn(lambda: key("Escape"), .2)
     record.unlink()
     seen = list(swaps())
     menu, closed = [p for t, p in seen if t < at][-1], seen[-1][1]

@@ -84,7 +84,8 @@ before=$(titles)
 reset; X mousemove $BX "$(y_of agent)" click 2; sleep 1.5
 case " $(titles) " in *" agent "*) ;; *) fail "a middle-click closed the tab running an agent (tabs: $(titles))" ;; esac
 echo "  ok   a middle-click does not close the tab running an agent"
-X key Escape; sleep 0.6                                       # it asked: put the question away
+X mousemove 1000 700 click 1; sleep 0.6                       # it asked: a click outside puts the question away (this window never gets the keyboard)
+probe                                                         # the drag and the agent's second line moved the rows
 X mousemove $BX "$(y_of bravo)" click 2; sleep 1.5
 case " $(titles) " in *" bravo "*) fail "a middle-click on a plain tab no longer closes it (tabs: $(titles))" ;; esac
 echo "  ok   a middle-click still closes a plain tab (before: $before; after: $(titles))"
