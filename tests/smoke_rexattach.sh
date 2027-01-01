@@ -74,7 +74,7 @@ R_text() { R capture -s rex-smoke -b "$BLOCK" --trim; }
 rex_ready() { R_text | grep -Fxq rex-ready; }
 wait_for rex_ready
 
-Xvfb -displayfd 3 -screen 0 960x640x24 3>"$T/display" >"$T/xvfb.log" 2>&1 & XPID=$!
+bash "$ROOT/tests/xvfb.sh" -screen 0 960x640x24 3>"$T/display" >"$T/xvfb.log" 2>&1 & XPID=$!
 wait_for test -s "$T/display"
 export DISPLAY=:$(cat "$T/display") LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa
 export KITTY_CONFIG_DIRECTORY=$T/config/kitty
