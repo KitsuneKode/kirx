@@ -114,8 +114,8 @@ board & A=$!; board & B=$!; wait "$A" "$B"
 expect 'No agent is open in this project'
 CLAUDE=$(agent claude first project 'Review the checkout flow'); CODEX=$(agent codex second project 'Fix tests')
 agent claude foreign other Elsewhere >/dev/null
-expect "Put in Claude's prompt Review the checkout flow"
-expect "Put in Codex's prompt Fix tests"
+expect "Put in Claude's prompt c Review the checkout flow"     # narrow: the key stays by the action, the title goes under it
+expect "Put in Codex's prompt x Fix tests"
 if grep -Fq Elsewhere < <(pane); then fail 'an agent of another project is listed'; fi
 
 step 'one press, one paste, no Enter, and you are there'
@@ -146,7 +146,7 @@ step 'a question, a covered pane, an unknown state and a shell get nothing'
 mode first question; back; key c
 expect 'Claude is asking you something'; expect 'Go to Claude'
 [ "$(windows active)" != "$CLAUDE" ] || fail 'it went without asking'
-key enter; active "$CLAUDE" 'Go to Claude'
+sleep .4; key enter; active "$CLAUDE" 'Go to Claude'      # sooner would count as the same press
 mode first keys; back; key c; active "$CLAUDE" 'unknown state'; back; expect 'Could not tell if Claude is ready'
 mode first idle
 rc launch --match "window_id:$CLAUDE" --type=overlay --keep-focus sleep 300 >/dev/null
