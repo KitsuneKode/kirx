@@ -159,7 +159,7 @@ def shader_support():
     if have_slangc():
         return True
     try:
-        return _import_here("kittymux_glsl").enable()
+        return _import_here("kittymux_glsl").enable(SHADERS)
     except Exception:
         return False
 
@@ -168,7 +168,9 @@ def _import_here(name: str):
     """Import a neighbour. This file is a geninclude: its directory is not on sys.path, and it must not raise."""
     import sys
     folder = os.path.dirname(os.path.realpath(__file__))
-    if folder and folder not in sys.path:
+    if folder and sys.path[:1] != [folder]:
+        if folder in sys.path:
+            sys.path.remove(folder)
         sys.path.insert(0, folder)
     return __import__(name)
 
@@ -188,6 +190,9 @@ def _cards_pipeline(sdir: str):
     try:
         if _switches().enabled("cards", sdir):
             cards = _import_here("kittymux_cards")
+            if os.path.dirname(cards.PIPE) != SHADERS:
+                import importlib
+                cards = importlib.reload(cards)
             if cards.available():
                 return cards.PIPE
     except Exception:

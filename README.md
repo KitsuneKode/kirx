@@ -28,10 +28,10 @@ From a checkout, run `~/kirx/install.sh`. Add `--leader` for a tmux-style prefix
 Once a Linux release with archives is published, use this command on x86_64 or aarch64:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/KitsuneKode/kirx/main/get-kirx.sh | bash
+curl --proto '=https' --proto-redir '=https' -fsSL https://raw.githubusercontent.com/KitsuneKode/kirx/main/get-kirx.sh | bash
 ```
 
-The download checks SHA256SUMS, asks before installing system packages and puts kirX in `~/.local/share/kirx`. Open a new kitty and run `kirx doctor`. Use `kirx doctor --full` for live checks. If your shell cannot find kirX, add `~/.local/bin` to PATH.
+The installer checks SHA256SUMS for download errors. When GitHub CLI is installed, it also verifies the release workflow’s attestation. It asks before installing system packages and puts kirX in `~/.local/share/kirx`. Rerun the installer to recover from an interruption. Open a new kitty and run `kirx doctor`. Use `kirx doctor --full` for live checks. If your shell cannot find kirX, add `~/.local/bin` to PATH.
 
 You need kitty 0.48+ (tested range 0.49.1–0.51.1) and Python 3. Git adds worktrees and change tracking. Install fzf for the terminal pickers. The left sidebar uses text when kitty's Python lacks Cairo, Pango or librsvg. New installs request pane cards on kitty 0.51.1+ with the drawn sidebar, native encoder and working shaders. Releases include shaders for 0.51.1. Other versions need `slangc`. Use `kirx settings off cards` to keep regular headers.
 

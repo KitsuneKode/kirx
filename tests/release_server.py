@@ -1,6 +1,7 @@
 """Serve intact, corrupt and interrupted downloads to a disposable installer client."""
 import http.server
-import os
+import ssl
+import tempfile
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import threading
 
 IMAGES = {"arch": "docker.io/library/archlinux:latest", "ubuntu": "docker.io/library/ubuntu:24.04",
+          "ubuntu-old": "docker.io/library/ubuntu:24.04",
           "fedora": "registry.fedoraproject.org/fedora:latest"}
 ROOT = Path(sys.argv[1])
 ASSET, = (ROOT / "v1.0.0").glob("*.tar.gz")
@@ -16,6 +18,11 @@ ASSET, = (ROOT / "v1.0.0").glob("*.tar.gz")
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         kind, _, name = self.path[1:].partition("/")
+        if kind == "downgrade":
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/v1.0.0/{name}")
+            self.end_headers()
+            return
         if kind not in ("v1.0.0", "v1.0.1", "bad", "short") or name not in ("SHA256SUMS", ASSET.name):
             self.send_error(404)
             return
@@ -49,12 +56,20 @@ def container(engine, distro, url):
 
 
 with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    with tempfile.TemporaryDirectory() as tmp:
+        key, cert = Path(tmp) / "key", ROOT / "cert.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-keyout", key, "-out", cert], stderr=subprocess.DEVNULL, check=True)
+        tls.load_cert_chain(cert, key)
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_port}"
+    url = f"https://127.0.0.1:{server.server_port}"
     print("Archive bytes", ASSET.stat().st_size, flush=True)
     failures = []
     for distro in sys.argv[2:] or IMAGES:
-        if distro == "local":
+        if distro in ("local", "live"):
             subprocess.run(["bash", "tests/release_client.bash", url, distro, ROOT], check=True)
             continue
         engine = shutil.which("podman") or shutil.which("docker")

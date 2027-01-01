@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 base=$1 distro=$2 fixtures=$3
-if [[ $distro != local ]]; then
+if [[ $distro != local && $distro != live ]]; then
     export TMPDIR=/var/tmp/kirx-t
     mkdir -p "$TMPDIR"
 fi
@@ -13,11 +13,27 @@ export PATH="$HOME/.local/bin:$PATH" KITTYMUX_SOCKET_DIRS=$HOME/run XDG_RUNTIME_
 mkdir -m700 "$HOME/run"
 case $distro in
     arch) packages() { pacman -Qq; }; pacman -Sy --noconfirm --needed curl tar gzip ;;
-    ubuntu) packages() { dpkg-query -W -f='${Package}\n'; }; export DEBIAN_FRONTEND=noninteractive
-        apt-get update -qq; apt-get install --no-install-recommends -qy curl ca-certificates ;;
+    ubuntu|ubuntu-old) packages() { dpkg-query -W -f='${Package}\n'; }; export DEBIAN_FRONTEND=noninteractive
+        apt-get update -qq; apt-get install --no-install-recommends -qy curl ca-certificates
+        if [[ $distro == ubuntu-old ]]; then apt-get install --no-install-recommends -qy kitty; kitty --version; fi ;;
     fedora) packages() { rpm -qa --qf '%{NAME}\n'; }; dnf -qy install tar gzip ;;
-    local) packages() { :; } ;;
+    local|live)
+        packages() { :; }
+        # Test archives have no hosted attestation. Assert the verifier invocation.
+        mkdir -p "$HOME/.local/bin"
+        cat > "$HOME/.local/bin/gh" <<'SH'
+#!/bin/bash
+[[ $1 == attestation && $2 == verify && $4 == --repo && $5 == KitsuneKode/kirx &&
+    $6 == --signer-workflow && $7 == KitsuneKode/kirx/.github/workflows/release.yml ]] || exit 1
+touch "$HOME/verified"
+SH
+        chmod +x "$HOME/.local/bin/gh"
+        ;;
+
 esac
+cat /etc/ssl/certs/ca-certificates.crt "$fixtures/cert.pem" > "$HOME/ca.pem" 2>/dev/null ||
+    cat /etc/pki/tls/certs/ca-bundle.crt "$fixtures/cert.pem" > "$HOME/ca.pem"
+export CURL_CA_BUNDLE=$HOME/ca.pem
 packages | sort > "$HOME/before"
 export KIRX_RELEASE_URL=$base/v1.0.0
 data=$HOME/.local/share/kirx
@@ -25,6 +41,15 @@ conf=$HOME/.config/kitty/kitty.conf
 start=$(date +%s%N)
 bash "$fixtures/get-kirx.sh" < <(printf 'y\ny\ny\n')
 end=$(date +%s%N)
+# Model a fresh shell after apt's older executable was cached by Bash.
+hash -r
+if [[ $distro == ubuntu-old ]]; then
+    [[ $(command -v kitty) == "$HOME/.local/bin/kitty" ]]
+    [[ $(kitty --version) == "kitty 0.51.1 "* ]]
+fi
+if [[ $distro == local || $distro == live ]]; then test -f "$HOME/verified"; fi
+if KIRX_RELEASE_URL=$base/downgrade bash "$fixtures/get-kirx.sh" 2>"$HOME/redirect"; then exit 1; fi
+grep -Ei 'protocol .*http.*disabled' "$HOME/redirect"
 packages | sort > "$HOME/after"
 echo "$distro first install $(((end-start)/1000000)) ms, added $(comm -13 "$HOME/before" "$HOME/after" | wc -l) packages"
 comm -13 "$HOME/before" "$HOME/after" | paste -sd ' ' -
@@ -43,10 +68,21 @@ for kind in bad short; do
     test "$(kirx --version)" = 1.0.0
 done
 if XDG_DATA_HOME=/sys/kirx-unwritable bash "$fixtures/get-kirx.sh"; then exit 1; fi
+if [[ $distro == live ]]; then
+    # shellcheck source=tests/release_live.bash
+    source tests/release_live.bash
+    start_kitty
+    check_cards v1.0.0
+fi
 KIRX_RELEASE_URL=$base/v1.0.1 kirx upgrade
+if [[ $distro == live ]]; then
+    check_cards v1.0.0
+    reload_cards v1.0.1
+fi
 test "$(readlink "$data/current")" = v1.0.1
 test "$(kirx --version)" = 1.0.1
 kirx upgrade --rollback
+if [[ $distro == live ]]; then reload_cards v1.0.0; stop_kitty; fi
 test "$(readlink "$data/current")" = v1.0.0
 test "$(kirx --version)" = 1.0.0
 timeout 4 kirx doctor | grep '^Next:'

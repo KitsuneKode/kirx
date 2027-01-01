@@ -17,7 +17,9 @@ def main(mode, *args):
         print(json.dumps(dict(version=2, id=nonce, key=key, agent=agent, tool=tool, what=what,
                               cwd=cwd, at=int(now), until=int(now) + int(wait))))
         return
-    data = json.load(sys.stdin)
+    # Like the old jq | head path, use the first complete hook object.
+    payload = sys.stdin.buffer.read().decode("utf-8-sig").lstrip()
+    data, _ = json.JSONDecoder().raw_decode(payload)
     if mode == "prompt":
         tool = data["tool_name"]
         item = data["tool_input"]

@@ -28,10 +28,14 @@ Used when present:
 When the first archive release is published, Arch, Fedora, Debian and Ubuntu users on x86_64 and aarch64 can install it with Bash, curl, tar and gzip.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/KitsuneKode/kirx/main/get-kirx.sh | bash
+curl --proto '=https' --proto-redir '=https' -fsSL https://raw.githubusercontent.com/KitsuneKode/kirx/main/get-kirx.sh | bash
 ```
 
-Review the command before agreeing to install missing system packages. kirX checks the archive against SHA256SUMS and links the selected version under `~/.local/share/kirx/current`. On Ubuntu and Debian without kitty, it also downloads the official kitty 0.51.1 bundle into that folder’s parent and links it in `~/.local/bin`. Its private Python uses the text sidebar. A distro kitty with Cairo, Pango and Rsvg in its Python can draw the sidebar. The download includes native helpers and shaders for kitty 0.51.1.
+Review the command before agreeing to install missing system packages. kirX checks the archive against SHA256SUMS and links the selected version under `~/.local/share/kirx/current`. On Ubuntu, Debian and Linux Mint with missing or outdated kitty, it also downloads the official kitty 0.51.1 bundle into that folder’s parent and links it in `~/.local/bin`. Start `~/.local/bin/kitty` directly or put `~/.local/bin` first on PATH and open a fresh shell to avoid a cached older kitty. The bundle’s private Python uses the text sidebar. A distro kitty with Cairo, Pango and Rsvg in its Python can draw the sidebar. The download includes native helpers and shaders for kitty 0.51.1.
+
+SHA256SUMS catches damaged downloads. Anyone able to replace both the archive and the checksum can make them agree. With GitHub CLI installed, setup also checks the archive’s [build attestation](https://cli.github.com/manual/gh_attestation_verify) against this repository and its release workflow. A failed check stops the install. Without GitHub CLI, setup prints a checksum-only notice.
+
+Set `KITTY_CONFIG_DIRECTORY` if your kitty config lives elsewhere. Use absolute paths with letters, digits, dots, underscores, hyphens or plus signs. Kitty reads these paths in key bindings. Setup refuses spaces and shell substitutions.
 
 For a checkout, use Git and optionally Cargo to build the native helpers.
 
@@ -82,7 +86,7 @@ Scripts of your own that look for `/tmp/mykitty-<pid>` keep working: kirX links 
 
 ## Update
 
-For a download, run `kirx upgrade`. Switch back with `kirx upgrade --rollback`. Open a new kitty to use the selected version. Your running terminals keep their processes.
+For a download, run `kirx upgrade`. Switch back with `kirx upgrade --rollback`. Open a new kitty to use the selected version. Your running terminals keep their processes. Hooks installed from a download follow the selected release. If setup stops midway, rerun it to restore the last complete setup before retrying. A replaced legacy icon font has a timestamped backup beside it.
 
 For a checkout:
 

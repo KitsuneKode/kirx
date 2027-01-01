@@ -1,11 +1,13 @@
-"""Serialize release changes. Point the stable path at a whole verified tree."""
-import fcntl
+"""Prepare a versioned tree, then commit its links with the configuration."""
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
+from kirx_cli.setup import install, transaction
+import kittymux_switches  # load before the extracted tree moves
 
 
 def version(path):
@@ -23,16 +25,8 @@ def target(link):
     return os.readlink(link)
 
 
-def swap(link, name):
-    with TemporaryDirectory(dir=link.parent) as tmp:
-        new = Path(tmp) / "link"
-        new.symlink_to(name)
-        new.replace(link)
-
-
 def main(data, source):
-    with (data / ".lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with transaction(data) as journal:
         current, previous = data / "current", data / "previous"
         old, prior = target(current), target(previous)
         if source == "--rollback":
@@ -42,24 +36,20 @@ def main(data, source):
         else:
             tree = Path(source)
             name = version(tree)
-            if not (data / name).exists():
+            if not os.path.lexists(data / name):
                 tree.rename(data / name)
             elif (data / name).is_symlink() or version(data / name) != name:
                 raise SystemExit("Release directory already in use.")
-        if old != name:
-            swap(current, name)
-        try:
-            subprocess.run([current / "install.sh"], check=True)
-            if old and old != name:
-                swap(previous, old)
-        except BaseException:
-            if old:
-                swap(current, old)
-            else:
-                current.unlink()
-            raise
+        links = {}
+        if old and old != name:
+            links[previous] = Path(old)
+        links[current] = Path(name)
+        install(current, "", journal, data / name, links)
         print(f"kirX {name}")
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), sys.argv[2])
+    try:
+        main(Path(sys.argv[1]), sys.argv[2])
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise SystemExit(f"kirX setup failed: {exc}") from None

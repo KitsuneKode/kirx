@@ -1,5 +1,4 @@
 """Shared checkout and release configuration. Keep the user's file and its symlink."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,29 +8,15 @@ import subprocess
 import sys
 import time
 
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from kirx_cli.common import CFG, STATE
+from kirx_cli.install_tx import apply, fingerprint, identity, transaction, writable
+
 BEGIN = b"# BEGIN kirX (managed)\n"
 END = b"# END kirX (managed)\n"
 RECEIPT = ".kirx-install.json"
-
-
-def fingerprint(path):
-    if path.is_symlink():
-        return "link:" + os.readlink(path)
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def atomic(path, data):
-    import tempfile
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        tmp = Path(f.name)
-        try:
-            f.write(data)
-            f.close()
-            if path.exists():
-                tmp.chmod(path.stat().st_mode & 0o777)
-            tmp.replace(path)
-        finally:
-            tmp.unlink(missing_ok=True)
 
 
 def replace_checkout_include(text, prefix, suffix, want):
@@ -47,7 +32,7 @@ def replace_checkout_include(text, prefix, suffix, want):
     return "".join(out)
 
 
-def configure(conf, root, leader, receipt):
+def configure(conf, root, leader, receipt, targets):
     cfg = conf.parent
     old = conf.read_bytes() if conf.exists() else b""
     if old.count(BEGIN) != old.count(END) or old.count(BEGIN) > 1:
@@ -89,19 +74,14 @@ def configure(conf, root, leader, receipt):
     new = before + block + after
     if new != old:
         if conf.exists():
-            shutil.copy2(conf, cfg / f"kitty.conf.bak.{time.time_ns()}")
-        if new.startswith(old):
-            with conf.open("ab") as f:
-                f.write(new[len(old):])
-        else:
-            atomic(conf.resolve(), new)
+            targets[cfg / f"kitty.conf.bak.{time.time_ns()}"] = old
+        targets[conf.resolve()] = new
     receipt["block"] = block.decode()
 
 
-def install(root, leader_key):
+def install(root, leader_key, journal, source, links):
     home = Path.home()
-    cfg = Path(os.getenv("XDG_CONFIG_HOME") or home / ".config") / "kitty"
-    state = Path(os.getenv("KITTYMUX_STATE") or Path(os.getenv("XDG_STATE_HOME") or home / ".local/state") / "kittymux")
+    cfg, state = Path(CFG), Path(STATE)
     fonts = Path(os.getenv("XDG_DATA_HOME") or home / ".local/share") / "fonts"
     bin_dir = Path(os.getenv("XDG_BIN_HOME") or home / ".local/bin")
     for p in (cfg, fonts, bin_dir, state, state / "sessions"):
@@ -109,14 +89,15 @@ def install(root, leader_key):
     conf = cfg / "kitty.conf"
     if conf.is_symlink() and not conf.exists():
         raise SystemExit("kitty.conf points to a missing file. Repair the link first.")
+    writable(conf.resolve())
     record = cfg / RECEIPT
     receipt = json.loads(record.read_text()) if record.is_file() else {"files": {}}
     if record.exists() and conf.is_file() and receipt["block"].encode() not in conf.read_bytes():
         raise SystemExit("Managed kirX section changed. Restore it before upgrading.")
     owned = receipt["files"]
     targets = {}
-    for p in [root / "python/tab_bar.py", root / "python/window_title_bar.py", *sorted((root / "python").glob("kittymux_*.py"))]:
-        targets[cfg / p.name] = p
+    for name in ["tab_bar.py", "window_title_bar.py", *sorted(p.name for p in (source / "python").glob("kittymux_*.py"))]:
+        targets[cfg / name] = root / "python" / name
     for name in ("kirx", "kittymux", "kirx-mcp"):
         targets[bin_dir / name] = root / "bin" / name
     leader = cfg / "kittymux-leader.conf"
@@ -124,7 +105,7 @@ def install(root, leader_key):
         match = re.search(r"^map --new-mode leader .* (\S+)$", leader.read_text(), re.M)
         leader_key = match[1] if match else ""
     def template(name):
-        return (root / (name + ".tpl")).read_text().replace("@KITTYMUX_HOME@", str(root))
+        return (source / (name + ".tpl")).read_text().replace("@KITTYMUX_HOME@", str(root))
     if leader_key:
         targets[leader] = template(leader.name).replace("@KITTYMUX_LEADER@", leader_key).encode()
     keys = template("kittymux-keys.conf")
@@ -143,7 +124,7 @@ def install(root, leader_key):
         setting = re.search(rb"(?m)^\s*tab_bar_edge\s+(left|right|top|bottom)\b", user)
         targets[edge] = b"tab_bar_edge " + (setting[1] if setting else b"left") + b"\n"
     font = fonts / "kittymux-icons.ttf"
-    targets[font] = (root / "assets" / font.name).read_bytes()
+    targets[font] = (source / "assets" / font.name).read_bytes()
     # Check every destination before changing any link. Recognize pre-receipt installs.
     for dest, value in list(targets.items()):
         if not os.path.lexists(dest):
@@ -151,6 +132,9 @@ def install(root, leader_key):
         if str(dest) in owned:
             if fingerprint(dest) != owned[str(dest)]:
                 raise SystemExit(f"Keep or move your changes in {dest} before upgrading.")
+        elif dest == font and not dest.is_symlink() and dest.is_file():
+            if dest.read_bytes() != value:
+                targets[font.with_name(f"{font.name}.bak.{time.time_ns()}")] = dest.read_bytes()
         elif dest.is_symlink() and isinstance(value, Path) and Path(os.readlink(dest)).parts[-2:] == value.parts[-2:]:
             continue
         elif not dest.is_symlink() and dest.is_file() and isinstance(value, bytes) and (
@@ -158,30 +142,30 @@ def install(root, leader_key):
             continue
         else:
             raise SystemExit(f"Move {dest} aside first. kirX won't replace it.")
-    for dest, value in targets.items():
-        if isinstance(value, Path):
-            if not dest.is_symlink() or os.readlink(dest) != str(value):
-                tmp = dest.with_name(f".kirx-{os.getpid()}")
-                tmp.symlink_to(value)
-                tmp.replace(dest)
-        elif not dest.exists() or dest.read_bytes() != value:
-            atomic(dest, value)
-            if dest == font and shutil.which("fc-cache"):
-                subprocess.run(["fc-cache", "-f", fonts], capture_output=True)
-        owned[str(dest)] = fingerprint(dest)
-    configure(conf, root, bool(leader_key), receipt)
+    owned.update({str(dest): identity(value) for dest, value in targets.items() if ".bak." not in dest.name})
+    configure(conf, root, bool(leader_key), receipt, targets)
     if not record.exists():
-        sys.path.insert(0, str(root / "python"))
         import kittymux_switches as switches
         if switches.resolve("cards", str(state))[1] == "default":
-            switches.set_switch(str(state), "cards", True)
-    data = json.dumps(receipt, sort_keys=True).encode()
-    if not record.exists() or record.read_bytes() != data:
-        atomic(record, data)
+            targets[state / switches.get("cards").on_file()] = b""
+    targets[record] = json.dumps(receipt, sort_keys=True).encode()
+    targets.update(links)  # previous and current are the last two writes
+
+    def refresh(path):
+        if path == font and shutil.which("fc-cache"):
+            subprocess.run(["fc-cache", "-f", fonts], capture_output=True, check=True, timeout=30)
+
+    apply(journal, targets, refresh)
     if str(bin_dir) not in os.get_exec_path():
         print(f'Add export PATH="{bin_dir}:$PATH" to your shell profile.')
     print(f"Installed in {root}. Open a new kitty and run kirx doctor.")
 
 
 if __name__ == "__main__":
-    install(Path(sys.argv[1]), sys.argv[2])
+    root = Path(sys.argv[1])
+    data = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "kirx"
+    try:
+        with transaction(data) as journal:
+            install(root, sys.argv[2], journal, root, {})
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise SystemExit(f"kirX setup failed: {exc}") from None

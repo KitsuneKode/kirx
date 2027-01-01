@@ -7,7 +7,13 @@ bin=${XDG_BIN_HOME:-$HOME/.local/bin}
 export PATH="$bin:$PATH"
 packages=()
 bundle=false
-case $ID in
+family=$ID
+case " $ID ${ID_LIKE:-} " in
+    *" ubuntu "*|*" debian "*) family=debian ;;
+    *" fedora "*) family=fedora ;;
+    *" arch "*) family=arch ;;
+esac
+case $family in
     arch|archlinux)
         manager=(pacman -S --needed)
         command -v kitty >/dev/null || packages+=(kitty)
@@ -25,7 +31,9 @@ case $ID in
     ubuntu|debian)
         manager=(apt-get install --no-install-recommends)
         command -v python3 >/dev/null || packages+=(python3)
-        if ! command -v kitty >/dev/null; then
+        installed=$(kitty --version 2>/dev/null || :)
+        if [[ -z $installed ]] || [[ $installed =~ ^kitty\ 0\.([0-9]+) && ${BASH_REMATCH[1]} -lt 48 ]]; then
+            echo "Using kitty 0.51.1 in $bin. Your system kitty stays installed." >&2
             bundle=true
             for package in xz-utils fontconfig libgl1 libx11-xcb1 libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libxinerama1 libdbus-1-3 libwayland-client0 libegl1; do
                 [[ $(dpkg-query -W -f='${Status}' "$package" 2>/dev/null) == 'install ok installed' ]] || packages+=("$package")
@@ -55,7 +63,7 @@ if "$bundle"; then
         *) exit 1 ;;
     esac
     if [[ ! -d $target ]]; then
-        curl -fsSL "https://github.com/kovidgoyal/kitty/releases/download/v0.51.1/kitty-0.51.1-$arch.txz" -o kitty.txz
+        curl --proto '=https' --proto-redir '=https' -fsSL "https://github.com/kovidgoyal/kitty/releases/download/v0.51.1/kitty-0.51.1-$arch.txz" -o kitty.txz
         printf '%s  kitty.txz\n' "$sha" | sha256sum -c -
         mkdir kitty
         tar --no-same-owner -xJf kitty.txz -C kitty
@@ -66,5 +74,6 @@ if "$bundle"; then
     for name in kitty kitten; do
         if [[ ! -e $bin/$name && ! -L $bin/$name ]]; then ln -s "$target/bin/$name" "$bin/$name"; fi
     done
+    echo "Start $bin/kitty directly, or put $bin first on PATH and open a fresh shell."
 fi
 command -v kitty >/dev/null || exit 1

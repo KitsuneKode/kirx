@@ -8,7 +8,8 @@ import sys
 import time
 
 from . import HOME_DIR
-from .setup import atomic, fingerprint, RECEIPT
+from .install_tx import atomic, fingerprint
+from .setup import RECEIPT
 from .common import BAD, CFG, OK, STATE, c
 
 

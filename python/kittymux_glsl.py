@@ -48,19 +48,23 @@ def render(data, pipeline):
     return vertex, fragment, dict(metadata, pipeline=pipeline)
 
 
-def enable():
+def enable(directory):
     """Install once, delegating other shader groups and cache requests unchanged."""
     from kitty.constants import version
     from kitty.shaders import slang
+    # A geninclude can belong to a new tree before kitty refreshes modules.
+    # Capture that tree in the wrapper and avoid stacking wrappers on reload.
+    directory = Path(directory).resolve()
     saved = slang.build_custom_shader_pipeline_glsl
-    if getattr(saved, "_kirx_dir", None) == DIR:
+    if getattr(saved, "_kirx_dir", None) == directory:
         return True
+    saved = getattr(saved, "_kirx_original", saved)
     cache = {}
     for name in NAMES:
-        data = json.loads((DIR / (name + ".glsl.json")).read_text())
+        data = json.loads((directory / (name + ".glsl.json")).read_text())
         if tuple(data[0]) != tuple(version):
             return False
-        group = slang.parse_pipeline(str(DIR / (name + ".pipeline")))["groups"][0]
+        group = slang.parse_pipeline(str(directory / (name + ".pipeline")))["groups"][0]
         cache[group["shaders"]] = data
 
     def build_glsl(pipeline, *args, **kwargs):
@@ -68,12 +72,13 @@ def enable():
         if len(groups) == 2 and not args and not kwargs and not pipeline["textures"]:
             focus, bar = groups
             if (focus["shaders"] == ("kittymux-panefocus",) and bar["shaders"] in cache
-                    and Path(bar["pipeline_dir"]).resolve() == DIR
-                    and (Path(focus["pipeline_dir"]) / "kittymux-panefocus.slang").resolve() == DIR / "kittymux-panefocus.slang"):
+                    and Path(bar["pipeline_dir"]).resolve() == directory
+                    and (Path(focus["pipeline_dir"]) / "kittymux-panefocus.slang").resolve() == directory / "kittymux-panefocus.slang"):
                 return render(cache[bar["shaders"]], pipeline)
         return saved(pipeline, *args, **kwargs)
 
-    build_glsl._kirx_dir = DIR
+    build_glsl._kirx_dir = directory
+    build_glsl._kirx_original = saved
     slang.build_custom_shader_pipeline_glsl = build_glsl
     return True
 

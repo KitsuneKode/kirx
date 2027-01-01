@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- Linux setup now restores files after a failed migration and recovers interrupted upgrades on the next run. It respects custom kitty config folders, keeps hooks on the selected release and handles older distro kitty packages. Downloads require HTTPS and reject archive links. GitHub CLI verifies build attestations when installed.
+- Status hooks accept a UTF-8 byte order mark and read the first complete JSON event even when extra text follows.
+
 - New Linux release packaging includes the native helpers and kitty 0.51.1 shaders. The download installer checks the archive and supports `kirx upgrade --rollback`. New installs use a left sidebar and enable pane cards when supported. Setup preserves symlinked configs. `kirx doctor` gives a quick next step and `--full` runs the longer checks.
 - Hooks and project previews no longer need jq. Git and fzf are optional for worktrees and pickers.
 

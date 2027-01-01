@@ -1,4 +1,4 @@
-use kirx_json::{from_slice, Value};
+use kirx_json::{Deserializer, Value};
 use std::{
     io::{self, IsTerminal, Read, Write},
     os::unix::ffi::OsStringExt,
@@ -107,7 +107,8 @@ fn main() -> ExitCode {
                 .last()
                 .filter(|s| s.starts_with(b"{"))
                 .unwrap_or_else(stdin_payload);
-            if let Ok(doc) = from_slice::<Value>(&payload) {
+            let bytes = payload.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&payload);
+            if let Some(Ok(doc)) = Deserializer::from_slice(bytes).into_iter::<Value>().next() {
                 msg = field(&doc, ["message", "last-assistant-message"]).into_bytes();
                 msg.truncate(msg.iter().position(|&b| b == b'\n').unwrap_or(msg.len()));
                 if state == "done" {

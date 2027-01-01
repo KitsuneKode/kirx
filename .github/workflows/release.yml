@@ -26,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y libgl1 libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxrandr2 libxi6 libxinerama1
-          curl -fsSL --retry 3 https://github.com/kovidgoyal/kitty/releases/download/v0.51.1/kitty-0.51.1-x86_64.txz -o kitty.txz
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 https://github.com/kovidgoyal/kitty/releases/download/v0.51.1/kitty-0.51.1-x86_64.txz -o kitty.txz
           echo 'd309be978f017dbdcccae175d281092fefe7c8bc64478fa620581604ab0b53c0  kitty.txz' | sha256sum -c -
           mkdir kitty glsl
           tar -xJf kitty.txz -C kitty
@@ -42,7 +42,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
-    container: rust:1.94-bookworm
+    container: rust:1.94-bookworm@sha256:6ae102bdbf528294bc79ad6e1fae682f6f7c2a6e6621506ba959f9685b308a55
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -67,12 +67,18 @@ jobs:
     needs: linux
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: linux-*
           merge-multiple: true
+      - name: Attest the Linux archives
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3
+        with:
+          subject-path: 'kirx-linux-*.tar.gz'
       - name: Attach both verified builds to a new draft
         env:
           GH_TOKEN: ${{ github.token }}

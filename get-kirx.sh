@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
-# curl -fsSL https://raw.githubusercontent.com/KitsuneKode/kirx/main/get-kirx.sh | bash
+# curl --proto '=https' --proto-redir '=https' -fsSL https://raw.githubusercontent.com/KitsuneKode/kirx/main/get-kirx.sh | bash
 set -euo pipefail
 umask 077
+# These paths also appear in unquoted kitty map and geninclude directives.
+for path in "$HOME" "${KITTY_CONFIG_DIRECTORY:-}" "${XDG_CONFIG_HOME:-}" "${XDG_DATA_HOME:-}" \
+            "${XDG_BIN_HOME:-}" "${XDG_STATE_HOME:-}" "${KITTYMUX_STATE:-}" ; do
+    if [[ -n $path && ! $path =~ ^/[[:alnum:]_./+-]*$ ]]; then
+        echo 'Unsupported path. Use an absolute path without spaces or shell characters.' >&2
+        exit 1
+    fi
+done
 base=${KIRX_RELEASE_URL:-https://github.com/KitsuneKode/kirx/releases/latest/download}
 data=${XDG_DATA_HOME:-$HOME/.local/share}/kirx
 arch=$(uname -m)
@@ -13,7 +21,7 @@ trap 'rm -rf -- "$stage"' EXIT
 cd "$stage"
 file=kirx-linux-$arch.tar.gz
 for asset in SHA256SUMS "$file"; do
-    curl -fsSL --connect-timeout 10 --max-time 120 "$base/$asset" -o "$asset"
+    curl --proto '=https' --proto-redir '=https' -fsSL --connect-timeout 10 --max-time 120 "$base/$asset" -o "$asset"
 done
 while read -r hash name; do
     if [[ $name == "$file" && $hash =~ ^[[:xdigit:]]{64}$ ]]; then
@@ -21,8 +29,24 @@ while read -r hash name; do
     fi
 done < SHA256SUMS
 sha256sum -c expected
+if command -v gh >/dev/null; then
+    gh attestation verify "$file" --repo KitsuneKode/kirx \
+        --signer-workflow KitsuneKode/kirx/.github/workflows/release.yml
+else
+    echo "GitHub CLI unavailable. Checked the download checksum only." >&2
+fi
+# Bootstrap runs before Python is installed. Accept only the release builder's
+# plain relative names, regular files and directories. Never extract a link.
+unset TAR_OPTIONS
+LC_ALL=C tar --numeric-owner --absolute-names --quoting-style=escape -tzvf "$file" > members
+while read -r mode _owner _size _date _time member; do
+    if [[ ! $mode =~ ^[-d] || ! $member =~ ^\./[-a-zA-Z0-9_./]*$ || /$member/ == */../* ]]; then
+        echo 'Unsafe archive member. Installation stopped.' >&2
+        exit 1
+    fi
+done < members
 mkdir unpack
-tar --no-same-owner -xzf "$file" -C unpack
+tar --no-same-owner --no-same-permissions -xzf "$file" -C unpack
 # A piped script shares stdin with Bash. Read package consent from the terminal.
 if [[ -z ${BASH_SOURCE[0]:-} ]]; then
     if { : </dev/tty; } 2>/dev/null; then
@@ -39,5 +63,10 @@ if [[ :$PATH: != *":$bin:"* ]]; then
     printf 'Add export PATH="%s:$PATH" to your shell profile.\n' "$bin"
 fi
 export PATH="$bin:$PATH"
+version=$(kitty --version)
+if [[ ! $version =~ ^kitty\ ([0-9]+)\.([0-9]+) ]] || (( BASH_REMATCH[1] == 0 && BASH_REMATCH[2] < 48 )); then
+    echo "kirX needs kitty 0.48 or newer. Check which kitty is first on PATH." >&2
+    exit 1
+fi
 python3 -I unpack/packaging/switch.py "$data" "$stage/unpack"
 "$data/current/bin/kirx" doctor
