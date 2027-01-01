@@ -963,7 +963,7 @@ def main() -> int:
         sys.stdout.write(render_conf(layout))
     sys.stdout.write(theme_conf(sdir))         # chosen theme override (only when saved via `kittymux theme`)
     gated = gated_conf(kitty_version(), sdir, have_slangc())
-    if "kittymux-pxbar-cards.pipeline" in gated and layout and layout.edge == "left" and layout.mode == "full":
+    if "kittymux-pxbar-cards.pipeline" in gated and layout and layout.edge == "left" and layout.mode != "hidden":
         sys.stdout.write("tab_bar_min_tabs 1\n")
     sys.stdout.write(hold_shaders(gated))
     sys.stdout.write(attention_conf(sdir, hypr_focus_on_activate()))

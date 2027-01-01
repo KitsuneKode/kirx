@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 
 def blend(fg: int, bg: int, w: float) -> int:
@@ -73,13 +74,26 @@ def ensure_contrast(fg: int, bg: int, minimum: float = 3.0) -> int:
     return target if contrast(target, bg) >= contrast(other, bg) else other
 
 
-def pane_lines(bg: int, fg: int, accent: int) -> tuple[int, int]:
-    """Focused and quiet edges in perceptually encoded sRGB. Keep some
-    theme hue and a contrast floor even for nearly monochrome themes."""
+@lru_cache(maxsize=16)
+def atlas_shades(bg: int, fg: int, accent: int) -> tuple[int, int]:
+    """Original wide atlas palette anchors. Changing their buckets also
+    changes the antialiased glyphs and tiles mapped to those buckets."""
     dark = luminance(bg) < 0.4
     ink = ensure_contrast(fg, bg, 4.5)
-    active = tier(blend(accent, ink, 0.12 if dark else 0.128), bg, 0.281 if dark else 0.406, 1.55)
-    quiet = tier(blend(accent, ink, 0.14 if dark else 0.18), bg, 0.082 if dark else 0.154, 1.10)
+    return (tier(blend(accent, ink, 0.12 if dark else 0.128), bg, 0.281 if dark else 0.406, 1.55),
+            tier(blend(accent, ink, 0.14 if dark else 0.18), bg, 0.082 if dark else 0.154, 1.10))
+
+
+@lru_cache(maxsize=16)
+def pane_lines(bg: int, fg: int, accent: int, opacity: float = 1.0) -> tuple[int, int]:
+    """Focused and quiet edges in perceptually encoded sRGB. Keep some
+    theme hue and a contrast floor even for nearly monochrome themes."""
+    # Allow for loss of contrast when the one-pixel stroke is translucent.
+    density = max(.7, min(1., opacity))
+    ink = ensure_contrast(fg, bg, 4.5)
+    hue = ensure_contrast(blend(accent, ink, .16), bg, 3.5)
+    active = tier(hue, bg, .1, 1 + 1.65 / density)
+    quiet = tier(hue, bg, .1, 1 + .52 / density)
     return active, quiet
 
 
@@ -105,6 +119,7 @@ class Palette:
     card_hi: int = 0    # a hovered / selected card
     track: int = 0      # the empty part of a gauge or toggle
     on_accent: int = 0  # text on a filled accent (an active tab, a primary button)
+    success: int = 0  # terminal green, for completion badges
 
 
 def glass_ink(pal: Palette, opacity: float) -> Palette:
@@ -186,6 +201,7 @@ def from_colors(c: dict[str, int]) -> Palette:
         working=tier(fg, bg, 0.62, MUTED_MIN),
         waiting=ensure_contrast(accent, bg, 3.0),
         done=fg,
+        success=ansi(2, fg),
         alert=ansi(9, fg),
         info=tier(fg, bg, 0.62, MUTED_MIN),
         border=ensure_contrast(c.get("inactive_border_color", blend(fg, bg, 0.24)), bg, 1.5),

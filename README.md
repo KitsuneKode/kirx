@@ -424,13 +424,13 @@ Layout is **per kitty instance** (all OS windows of one kitty share it), takes e
 instantly and survives config reloads: `kirx layout <mode|edge|width|preset|pick|default|show>`.
 A new kitty starts the way you last left one (and with your own kitty.conf if you never chose a layout); `kirx layout default` pins a layout as the start instead, `kirx layout default clear` goes back to following your last choice.
 
-**Layout shortcuts** (all act on this kitty only):
+**Layout shortcuts** apply to every window in the same kitty process.
 
 | | |
 |---|---|
 | `ctrl+alt+b` | show or hide the sidebar |
-| `ctrl+alt+\` | full sidebar → slim icon rail → hidden → back |
-| the button at the top left | full sidebar ⇄ rail |
+| `ctrl+alt+\` | full sidebar → labelled rail → hidden → back |
+| the button at the top left | switch between the full sidebar and rail without reloading the config |
 | `ctrl+alt+shift+e` | move the bar: left → bottom → top → right (vertical sidebar or horizontal bar, top included) |
 | `ctrl+alt+shift+l` | pick a preset: sidebar, rail, right-sidebar, bottom, top, zen |
 | `ctrl+alt+shift+[` / `]` · drag the edge | narrower / wider sidebar |

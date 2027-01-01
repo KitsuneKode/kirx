@@ -345,12 +345,13 @@ class ActionsTest(unittest.TestCase):
                 patch.dict(sys.modules, {"kittymux_scan": types.SimpleNamespace(refresh_bar=lambda tm: drawn.append(tm))}), \
                 patch.object(PX, "toggle_order") as order, \
                 patch.dict(sys.modules, {"kitty.fast_data_types": types.SimpleNamespace(get_boss=lambda: boss)}):
-            for name in ("collapse", "search", "activity", "nothing"):
+            for name in ("collapse", "search", "activity", "new", "nothing"):
                 BS._px_action(tm, name)
         tog.assert_called_once_with(tm)
         order.assert_called_once_with()
         self.assertEqual(drawn, [tm])
-        self.assertEqual(len(ran), 1)
+        self.assertEqual(len(ran), 2)
+        self.assertTrue(ran[1].endswith("/bin/mux-newtab.sh --next"))
         self.assertTrue(ran[0].startswith("kitten ") and ran[0].endswith("python/modal-kit.py palette"))
         self.assertNotIn("@KITTYMUX_HOME@", " ".join(ran))
 

@@ -95,7 +95,7 @@ map --mode leader i launch --type=overlay --cwd=current @KITTYMUX_HOME@/bin/mux-
 # cycle tab bar edge (this window)
 map --mode leader e launch --type=background @KITTYMUX_HOME@/bin/kittymux layout edge cycle
 # bar: sidebar → rail → hidden
-map --mode leader t launch --type=background @KITTYMUX_HOME@/bin/kittymux layout mode cycle
+map --mode leader t kitten @KITTYMUX_HOME@/python/barview-kit.py cycle
 # narrower sidebar
 map --mode leader bracketleft launch --type=background @KITTYMUX_HOME@/bin/kittymux layout width -2
 # wider sidebar

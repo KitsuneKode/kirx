@@ -31,6 +31,39 @@ class EncodedPicture(unittest.TestCase):
         self.assertEqual(round(th._lin(b) * 15), 2)
         self.assertEqual(round(th._lin(g) * 15), 1)
 
+    def test_new_outlines_do_not_requantize_wide_headers_or_sidebar(self):
+        from unittest.mock import patch
+        pal = th.from_colors({"background": 0x0D1116, "foreground": 0xDCE0E5})
+        side = dp.cairo.ImageSurface(dp.cairo.FORMAT_ARGB32, 260, 400)
+        cr = dp.cairo.Context(side)
+        for x in range(260):
+            cr.set_source_rgb(x / 260, x / 260, x / 260)
+            cr.rectangle(x, 10, 1, 200)
+            cr.fill()
+        panes = [(1, (260, 0, 850, 400), True, "Review", "src", "claude")]
+        def pixels():
+            png = cards.encode(side, (1, 300, panes, pal.bg, 1, 0), pal, dp.Resources(), 400, 1, {})
+            im = dp.cairo.ImageSurface.create_from_png(io.BytesIO(png))
+            return bytes(im.get_data()[im.get_stride():])
+        baseline = pixels()
+        with patch.object(th, "pane_lines", return_value=(0x202121, 0x444545)):
+            self.assertTrue(baseline == pixels())
+
+    def test_narrow_fields_wrap_without_overwriting_the_map(self):
+        from kittymux_atlas import plan
+        pal = th.from_colors({"background": 0x0D1116, "foreground": 0xDCE0E5})
+        w, h = 36, 900
+        a = plan(w, h, 1200, 1, 1, 8)
+        side = dp.cairo.ImageSurface(dp.cairo.FORMAT_ARGB32, w, h)
+        panes = [(i, (w, 95*i, 990, 95*i + 90), i == 0, "Review", "src", "") for i in range(8)]
+        png = cards.encode(side, (1, a.start, panes, pal.bg, 1, 0, a), pal, dp.Resources(), h, 1, {})
+        im = dp.cairo.ImageSurface.create_from_png(io.BytesIO(png))
+        for i, want in [(0, 2871), (39, 755), (40, a.segments), (41, a.strip), (42, a.end)]:
+            row, col = divmod(i, w - 4)
+            off = row * im.get_stride() + 4 * (col + 4)
+            actual = sum(round(th._lin(c) * 15) << (4 * j) for j, c in enumerate(im.get_data()[off:off + 3]))
+            self.assertEqual(actual, want)
+
     def test_a_crowded_glass_sidebar_keeps_the_scale_run_and_the_row_marks(self):
         pal = th.from_colors({"background": 0x0D1116, "foreground": 0xDCE0E5})
         logos = ("claude", "codex", "gemini", "nvim", "docker", "python")

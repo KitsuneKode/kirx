@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Sidebar and rail.** The top button switches widths without a config reload. The drawn rail adds short titles, pane counts, project dividers and buttons for search, activity and a new tab. Moving between panes keeps the same tile. Attention messages no longer move the next project row.
+- **Pane cards.** The rail keeps the same headers and text height as the full sidebar when space allows. Both widths keep the sidebar visible with one tab. Theme-based outlines separate unfocused panes more clearly, including on glass.
+
 - **Cards over live panes.** On kitty 0.51.1 with the drawn sidebar, the palette and its pages open just above the centre of the window. The list grows down without moving the search field. Right-click a sidebar tab to open its menu at the pointer. The original pane keeps its outline, even in a narrow split with no room for header buttons. Esc and outside clicks return to it. A different page shortcut switches pages in place. Opening, closing and reopening quickly no longer loses the last keypress. While a page loads, clicks on the old list cannot select a new action. Rows and sidebar controls highlight on hover and darken or lighten on press.
 
 - **Localhost links in remote Rex panes.** Open a web link to forward its port to this computer. Both the native and Python viewers show ports in the header and palette and stop the forward on disconnect. A safe `localhost` link keeps its hostname. Slow and failed opens show a desktop notice. In **Port forwards**, type a port or select one and press Enter to open it. Delete stops a forward.
@@ -12,7 +15,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 - **Coloured app logos and the new kirX mark.** The drawn sidebar, the palette and the activity card show each agent's or program's real logo on its own colour. In a tab with several panes the focused pane's logo is in front, and the others are plain sheets in their app's colour. A logo never changes or moves with an agent's state. Notifications and the mascot pictures use the new kirX mark. Pane headers, the text sidebar and the icon font look as before.
 
 ### Pane cards (experimental)
-- Added experimental pane cards for the full left pixel sidebar on kitty 0.51.1. Build with `./install.sh --cards`, enable with `kirx settings on cards` and reload. Off by default. Click a header to focus, double-click to zoom or drag to move the pane. The focused header has buttons to split right, split down, float, zoom and close. Closing a busy agent still asks first. Headers use agent task titles where available and number repeated names. Pane outlines follow the live theme.
+- Added experimental pane cards for the left pixel sidebar on kitty 0.51.1. Build with `./install.sh --cards`, enable with `kirx settings on cards` and reload. Off by default. Click a header to focus, double-click to zoom or drag to move the pane. The focused header has buttons to split right, split down, float, zoom and close. Closing a busy agent still asks first. Headers use agent task titles where available and number repeated names. Pane outlines follow the live theme.
 
 ### Projects
 

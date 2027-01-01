@@ -123,21 +123,7 @@ def _palette(draw_data: DrawData) -> "kittymux_theme.Palette":
 
 def _palette_uncached(draw_data: DrawData) -> "kittymux_theme.Palette":
     try:
-        o = get_options()
-        colors = {
-            "background": color_as_int(draw_data.default_bg),
-            "foreground": color_as_int(o.foreground),
-        }
-        abc = o.active_border_color
-        if abc is not None:
-            colors["active_border_color"] = color_as_int(abc)
-        if o.bell_border_color is not None:
-            colors["bell_border_color"] = color_as_int(o.bell_border_color)
-        ibc = o.inactive_border_color
-        if ibc is not None:
-            colors["inactive_border_color"] = color_as_int(ibc)
-        for n in range(1, 16):
-            colors[f"color{n}"] = int(o.color_table[n]) & 0xFFFFFF
+        colors = kittymux_theme.colors_from_options(get_options(), color_as_int(draw_data.default_bg), color_as_int)
     except Exception:
         colors = {}
     key = (tuple(sorted(colors.items())), os.environ.get("KITTYMUX_ACCENT", ""))
@@ -912,15 +898,22 @@ def _pxbar_on() -> bool:
 _agent_label = kittymux_bartext.agent_label
 
 
-def _px_row(tab, pal) -> "kittymux_groups.Row":
-    cwd, foreground, _last_cmd = _active_window_info(tab.tab_id)
+def _px_row(tab, pal, rail=False) -> "kittymux_groups.Row":
+    lead = _rail_lead(tab.tab_id) if rail else None
+    if lead is None:
+        cwd, foreground, _last_cmd = _active_window_info(tab.tab_id)
+        raw = _title_of(tab)
+    else:
+        cwd = lead.child.current_cwd or lead.child.cwd or ""
+        foreground = kittymux_pxbar.commands(lead, _leader_cmdlines)
+        raw = lead.tabref().name or lead.title
     info = _agent_from_fg(foreground)
     state = _tab_state(tab)
     entry = _tab_verdict(tab.tab_id)[1] or {}
     age = kittymux_agents.state_age(state, entry.get("ts_state"), time.monotonic(),
                                     reset_at=entry.get("reset_at"), wall=time.time())
     facts = _facts(cwd) if cwd else None
-    title, project, path = kittymux_bartext.tab_name(_title_of(tab), cwd, foreground, info[2] if info else None,
+    title, project, path = kittymux_bartext.tab_name(raw, cwd, foreground, info[2] if info else None,
                                                     facts, _features().get("titles", True), _cells)
     if info:
         mark, tint = kittymux_logos.key_for_agent(info[2]), info[1]
@@ -944,12 +937,12 @@ def _px_row(tab, pal) -> "kittymux_groups.Row":
     elif state == "done":
         summary = _changes_summary(str(entry.get("wid", "")))
         meta, tone = (summary, "diff") if summary and summary != "no changes" else ("", "")
-    stack = _px_stack(tab.tab_id, mark)
+    stack = _px_stack(tab.tab_id, lead)
     return kittymux_groups.Row(
         tab_id=tab.tab_id, title=title, project=project, branch=facts.branch if facts else "",
         state=state, active=bool(tab.is_active), mark=mark, tint=tint, meta=meta, meta_tone=tone,
         age=age, path=path,
-        progress=_tab_progress(tab), stack=stack, unnamed=kittymux_bartext.unnamed_viewer(_title_of(tab), foreground),
+        progress=_tab_progress(tab), stack=stack, unnamed=kittymux_bartext.unnamed_viewer(raw, foreground),
         muted=str(entry.get("wid", "")) in _px_mutes())
 
 
@@ -963,33 +956,14 @@ def _px_mutes() -> frozenset:
         return frozenset()
 
 
-def _pane_logo(window, states: dict) -> tuple[str, str]:
-    """(agent name or "", logo key) for one pane."""
-    agent = states.get(str(window.id), ("", ""))[1]
-    if agent:
-        return agent, kittymux_logos.key_for_agent(agent)
-    try:
-        cmds = _leader_cmdlines(window)
-    except Exception:
-        cmds = None
-    if not cmds:
-        argv = getattr(getattr(window, "child", None), "argv", None) or ()
-        cmds = [list(argv)] if argv else []
-    return "", kittymux_logos.logo_for_cmdlines(cmds)
+def _rail_lead(tab_id):
+    return kittymux_pxbar.rail_lead(get_boss().tab_for_id(tab_id), _leader_cmdlines)
 
 
-def _px_stack(tab_id: int, lead_mark: str) -> tuple:
-    """Logo keys of this tab's OTHER panes for stacked tiles behind the focused pane (agents, tools, and shells)."""
+def _px_stack(tab_id, lead):
     try:
         t = get_boss().tab_for_id(tab_id)
-        wins = [w for w in (list(t) if t is not None else []) if getattr(w, "overlay_parent", None) is None]
-        if len(wins) < 2:
-            return ()
-        import kittymux_closeguard
-        active_w = _base_window(t.active_window) if t.active_window is not None else None
-        active = active_w.id if active_w is not None else 0
-        states = kittymux_closeguard.window_states(wins)
-        return kittymux_logos.stack([_pane_logo(w, states) for w in wins if w.id != active])
+        return kittymux_pxbar.stack(t, lead or _base_window(t.active_window), _leader_cmdlines)
     except Exception:
         return ()
 
@@ -1029,7 +1003,8 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
                 if kittymux_pxbar.active(osw):
                     kittymux_pxbar.clear(osw)
             else:
-                rows = [_px_row(t, pal) for t in tm.tab_bar_data] if tm is not None else []
+                rail = getattr(tm, "tab_bar", None) is not None and kittymux_pxbar.is_rail(osw)
+                rows = [_px_row(t, pal, rail) for t in tm.tab_bar_data] if tm is not None else []
                 activity = kittymux_pxbar.by_activity()
                 hosts = kittymux_pxbar.rex_hosts()
                 attached = _attached_rows(rows, hosts) if hosts else {}

@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 try:
+    import kittymux_rail as rail
     import kittymux_barpx as B  # noqa: E402
     import kittymux_groups as G  # noqa: E402
     import kittymux_theme as th  # noqa: E402
@@ -111,7 +112,7 @@ class BarImageTest(unittest.TestCase):
         self.assertEqual([h.y0 * 2 for h in t1], [h.y0 for h in t2])
 
     def test_the_rail_keeps_one_band_per_tab_and_its_row_map(self):
-        out = B.render(session(), pal(), width=90, height=400)
+        out = B.render(session(), pal(), width=90, height=480)
         w, h, px = decode_png(out.png)
         tabs = [hb for hb in out.hits if hb.kind == "tab"]
         self.assertEqual([hb.tab_id for hb in tabs], [1, 2, 3, 4, 5])
@@ -198,22 +199,45 @@ class ControlsTest(unittest.TestCase):
         self.assertEqual(accents([G.Row(1, "a", "p", state="working"), G.Row(2, "b", "p", state="done")]), 0)
 
     def test_the_rail_s_header_opens_the_bar_again(self):
-        out = B.render(session(), pal(), width=90, height=400)
-        self.assertEqual(set(self.acts(out)), {"collapse"})
+        out = B.render(session(), pal(), width=90, height=480)
+        acts = self.acts(out)
+        self.assertEqual(set(acts), {"collapse", "search", "activity", "new"})
+        for h in acts.values():
+            self.assertEqual((h.x0 + h.x1, h.x1 - h.x0, h.y1 - h.y0), (90, 28, 28))
+        self.assertGreater(acts["search"].y0, 360)
+
+    def test_attention_keeps_project_rows_in_place(self):
+        def bands(state):
+            rows = [G.Row(1, "Work", "web", state=state, meta="Run tests?"), G.Row(2, "Next", "web")]
+            return B.render(G.group(rows), pal(), 260, 500).hits
+        self.assertEqual(bands("waiting"), bands("idle"))
+
+    def test_folded_project_is_a_pageable_entry_and_not_a_tab(self):
+        groups = [G.Group("quiet", "", (), hidden=12), *session()]
+        picture = B.render(groups, pal(), 64, 360)
+        fold = next(h for h in picture.hits if h.kind == "group")
+        self.assertEqual((fold.project, fold.tab_id), ("quiet", 0))
+        following = B.render(groups, pal(), 64, 360, start=1)
+        self.assertEqual(next(h.tab_id for h in following.hits if h.kind == "tab"), 1)
+
+    def test_matching_marks_have_distinct_titles_unless_explicitly_disabled(self):
+        from unittest.mock import patch
+        def rendered(title):
+            return B.render(G.group([G.Row(1, title, "web", mark="claude")]), pal(), 64, 420)
+        with patch.dict("os.environ", KMX_RAIL_MARKS="1"):
+            self.assertEqual(rendered("Build"), rendered("Audit"))
+        with patch.dict("os.environ", KMX_RAIL_MARKS="0"):
+            self.assertNotEqual(rendered("Build").png, rendered("Audit").png)
 
     def test_the_rail_uses_its_width(self):
-        # 2026-11-12, the owner: the rail had "too much margin" (20 px tiles in a 9-column bar) and no visible way back open.
-        # 2026-11-20: kitty gives a custom-drawn left bar title + 8 cells at the least, so the rail is ~80 px wide; the tile
-        # is what fills it, and a row is the tile with 2 px above and below (Rex's rhythm, 2026-11-20: "too much spacing").
-        self.assertGreaterEqual(B.RAIL_TILE, 30)
-        self.assertEqual(B.RAIL_ROW, B.RAIL_TILE + 4)
-        out = B.render(session(), pal(), width=90, height=400)
+        self.assertIn(rail.TILE, range(28, 31))
+        out = B.render(session(), pal(), width=90, height=480)
         tabs = [hb for hb in out.hits if hb.kind == "tab"]
-        self.assertTrue(all(hb.y1 - hb.y0 == B.RAIL_ROW for hb in tabs))
+        self.assertTrue(all(hb.y1 - hb.y0 == rail.ROW for hb in tabs))
 
 @unittest.skipIf(B is None, "cairo/pango/rsvg not installed")
 class RailTest(unittest.TestCase):
-    """The compact rail (2026-11-20, the owner: "gross"): one frame, colour only for state, nothing cut into a tile."""
+    """Rail tiles, selected surfaces and corner badges."""
     W, H = 82, 400
 
     def render(self, rows, **kw):
@@ -221,9 +245,9 @@ class RailTest(unittest.TestCase):
 
     def box(self, out, tab_id):
         hb = next(h for h in out.hits if h.kind == "tab" and h.tab_id == tab_id)
-        ty = hb.y0 + (B.RAIL_ROW - B.RAIL_TILE) // 2
-        x0 = round(self.W / 2 - B.RAIL_TILE / 2)
-        return x0, ty, x0 + B.RAIL_TILE, ty + B.RAIL_TILE
+        ty = hb.y0 + rail.PAD
+        x0 = round(self.W / 2 - rail.TILE / 2)
+        return x0, ty, x0 + rail.TILE, ty + rail.TILE
 
     def bar(self, px):
         return px[2][self.W // 2][:3]
@@ -234,7 +258,7 @@ class RailTest(unittest.TestCase):
         bar = self.bar(px)
         for tab_id, filled in ((1, True), (2, False)):
             x0, y0, x1, y1 = self.box(out, tab_id)
-            edge = px[(y0 + y1) // 2][x0 + 3][:3]            # inside the tile, left of the mark
+            edge = px[(y0 + y1) // 2][x0 - 3][:3]
             self.assertEqual(edge != bar, filled, tab_id)
 
     def test_brand_tiles_keep_their_own_ground_regardless_of_row_tint(self):
@@ -242,17 +266,15 @@ class RailTest(unittest.TestCase):
         b = self.render([G.Row(1, "a", "p", mark="claude", tint=None)])
         self.assertEqual(a.png, b.png)
 
-    def test_the_state_dot_sits_inside_the_tile_without_a_notch(self):
-        # a dot drawn over a ring of the bar's colour cut a notch into the active (and hovered) card
+    def test_state_badge_has_theme_ink_and_a_cutout(self):
         for state in ("waiting", "done", "error", "working"):
             out = self.render([G.Row(1, "a", "p", state=state, active=True, mark="claude")])
             _, _, px = decode_png(out.png)
             bar = self.bar(px)
             x0, y0, x1, y1 = self.box(out, 1)
-            inside = [px[y][x][:3] for y in range(y0 + 4, y1 - 4) for x in range(x0 + 4, x1 - 4)]
-            self.assertNotIn(bar, inside, state)
-            dots = [px[y][x][:3] for y in range(y0 + 2, y1 - 2) for x in range(x0 + 4, x1 - 4)]
-            tone = {"waiting": pal().waiting, "done": pal().done, "error": pal().alert, "working": pal().working}[state]
+            dots = [px[y][x][:3] for y in range(y0 - 4, y0 + 10) for x in range(x1 - 10, x1 + 6)]
+            self.assertIn(px[y0 + 10][x0 - 3][:3], dots)
+            tone = {"waiting": pal().waiting, "done": pal().success, "error": pal().alert, "working": pal().muted}[state]
             t = ((tone >> 16) & 255, (tone >> 8) & 255, tone & 255)
             near = [p for p in dots if sum(abs(a - b) for a, b in zip(p, t)) < 40]
             self.assertTrue(near, state)
@@ -348,7 +370,8 @@ class RexBarTests(unittest.TestCase):
             with self.subTest(width=width):
                 live, off = (decode_png(B.render((g,), pal(), width, 200, alpha=0.85).png)[2]
                              for g in (on, dataclasses.replace(on, offline=True)))
-                pairs = {(a[3], b[3]) for x, y in zip(live[B.HEADER_H + B.LABEL_H if width > 200 else B.HEADER_H:], off[B.HEADER_H + B.LABEL_H if width > 200 else B.HEADER_H:])
+                hit = next(h for h in B.render((on,), pal(), width, 200).hits if h.kind == "tab")
+                pairs = {(a[3], b[3]) for x, y in zip(live[hit.y0:hit.y1], off[hit.y0:hit.y1])
                          for a, b in zip(x[2:], y[2:]) if a[3]}
                 self.assertTrue(pairs)
                 self.assertTrue(all(abs(b - a * B.OFFLINE_ALPHA) <= 2 for a, b in pairs), sorted(pairs)[:9])

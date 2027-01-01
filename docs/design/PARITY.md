@@ -14,16 +14,17 @@ The terminal is the content. Every pane is a card with a name you can read and b
 
 | Element | Target | Today |
 | --- | --- | --- |
-| Pane surface | A card for every pane, with a gap between cards | The active pane keeps its outline when a menu or card opens, including on narrow panes with no header buttons. With `cards` on (experimental, kitty 0.51.1): built |
+| Pane surface | A card for every pane, with a gap between cards | The active pane keeps its outline when a menu or card opens, including on narrow panes with no header buttons. With `cards` on (experimental, kitty 0.51.1), both left sidebar widths keep the same header height and gaps when the atlas fits. |
 | Rex pane content | Show the saved terminal, then live output, with no idle redraw | Native Linux client when built, Python fallback. Both keep the same pane and detach keys. |
 | Pane header | 36 px, drawn in the UI font: icon, program, then the folder, dimmed and fading out | One terminal row in the terminal's font. With `cards` on (experimental, kitty 0.51.1): built |
 | Header buttons | Split right, split down, float, zoom, close, on the focused pane, with hover | None. With `cards` on (experimental, kitty 0.51.1): built |
-| Focus | The focused card is at full strength with a brighter border; the others are at about 70 % | Outline, and a dimmer header text. With `cards` on (experimental, kitty 0.51.1): built |
+| Focus | The focused card is at full strength with a brighter border; the others are at about 70 % | With cards on, outlines use the live theme with contrast floors of 2.65 focused and 1.52 quiet, increased on glass |
 | Pane names | Program and folder; an agent shows its task; two panes of one tab never share a label | A plain shell is named after its project |
 | A tab with several panes | Stacked tiles, one per pane, up to five, the focused pane in front. The ones behind are plain sheets in their app's colour: a cut-off piece of a logo reads as dirt | Built in the drawn sidebar and palette/activity card (up to five, capped by bar width so names keep room, 1.5 pt gap ring in the row's background) |
 | Icons | Coloured rounded tile per program, our own artwork | Built in the drawn sidebar and palette/activity card (`assets/logos/`, `kittymux_logos.py`, cached per size and theme; shell tile fallback; pane headers keep monochrome marks; text sidebar and icon font unchanged) |
-| Sidebar rows | A full pill, under session headings | A soft fill with radius 10 under project or Rex session names. One title column for one or two tiles. The drawn sidebar shares the panes’ background opacity, including with cards on. Header buttons have a soft hover and a stronger press with shaders on |
-| Sidebar with one tab | Can stay open | Hidden |
+| Sidebar rows | A full pill, under session headings | A soft fill with radius 10 under project or Rex session names. Project rows keep their height when attention changes. One title column for one or two tiles. The drawn sidebar shares the panes’ background opacity, including with cards on. Header buttons have a soft hover and a stronger press with shaders on |
+| Sidebar with one tab | Can stay open | Stays open in both left layouts with the cards pipeline. Otherwise follows kitty’s tab threshold. |
+| Compact sidebar | Keep panes identifiable and actions reachable | Nine cells wide. A 28 px tile, a 10 px fading title and a pane count. The first agent in pane order leads even when focus moves. Project dividers, corner badges and a bottom toolbar for search, activity and a new tab. |
 | Palette | 330 px wide, rows of 28, a footer with key hints, centred on the window | 330 px wide, rows of 28, radius 16, scaled by `ui_scale`, plain line action icons with live keymap shortcuts, hairline footer, centred on the window at 45% height with a fixed top on kitty 0.51.1 with the pixel bar. Projects, its folder picker and Port forwards use the same card. Other pages use up to 520 px. Cards narrow to keep the pane header source strips clear. The previous page stays visible for up to a second while the new list loads. Its rows stop accepting clicks immediately. Other versions and text mode use the largest pane |
 | Tab menu | At the pointer, with keyboard and mouse | Five 28 px rows with hover and press feedback at the pointer on kitty 0.51.1 with the pixel bar. Kept inside the window and clear of the header strips |
 | Port forwards | Open a localhost link in the remote pane | Both Rex viewers open remote web links through a loopback listener. Slow and failed opens use a quiet desktop notice with the port. Reported ports follow the folder in the header and appear in the palette. Port forwards uses the 330 px card with Enter to open and Delete to stop. |
@@ -61,7 +62,7 @@ A size is a named constant in the module that draws it, never a number in a draw
 | --- | --- | --- |
 | Needs you, or out of quota | accent dot | `●` |
 | Working | three small dots | `⋯` |
-| Finished, not looked at yet | plain dot | `•` |
+| Finished, not looked at yet | plain dot, green on the rail | `•` |
 | Failed | red cross | `✕` |
 | Idle | nothing | |
 

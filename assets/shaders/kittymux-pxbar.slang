@@ -3,7 +3,7 @@
 // image through blank tab-bar cells. Column 0 of the picture is a row map: every tab row's pixels there share one marker
 // colour (alternating per row), the bar's own colour everywhere else. This shader paints column 0 back to its neighbour,
 // and gives the row under the pointer a rounded highlight with a close cross at its end (over a cover that hides the age);
-// on the rail the highlight is the active tile's square and there is no cross. The terminal is a rounded card of its own
+// on the rail the highlight follows the active row and there is no cross. The terminal is a rounded card of its own
 // colour on the sidebar's: two tones, no outline and no shadow.
 // A press darkens the band a little. Static: kitty redraws it when the pointer moves, not while it is still.
 import kitty_custom_shader_types;
@@ -104,16 +104,21 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float mx = px.x * 0.5;
     float sc = scale_of(t, px, mx);
     if (sc <= 0.0) return color;
-    // Same hit boxes as _header and _render_rail. The bar receives no
+    // Same hit boxes as _header and kittymux_rail.controls. The bar receives no
     // motion events in Python. All feedback uses the current shader input.
     float2 logical = float2(d.viewport_size_pixels) / sc;
     float2 mouse = float2(m.x, 1.0 - m.y) * logical;
-    if (mouse.y < 2.0 * HEADER_CY) {
-        float width = span.y * logical.x;
-        bool compact = width < RAIL_MAX;
+    float width = span.y * logical.x;
+    bool compact = width < RAIL_MAX;
+    bool footer = compact && logical.y >= 208 && mouse.y >= logical.y - 108;
+    if (mouse.y < 2.0 * HEADER_CY || footer) {
         float cx = compact ? width * 0.5 : (mouse.x < 37 ? 23 : width - (mouse.x < width - 39 ? 55 : 23));
         float2 center = float2(cx, HEADER_CY);
-        if (!compact && any(abs(mouse - center) >= BUTTON_HALF)) return color;
+        if (footer) {
+            float last = logical.y - HEADER_CY;
+            center.y = last - 32 * clamp(round((last - mouse.y) / 32), 0.0, 2.0);
+        }
+        if (any(mouse < center - BUTTON_HALF) || any(mouse >= center + BUTTON_HALF)) return color;
         float2 pos = float2(t.pos.x, 1.0 - t.pos.y) * logical;
         float edge = rrect_sd(pos, center, float2(BUTTON_HALF), BUTTON_RADIUS) * sc;
         if (edge >= 0.5) return color;
@@ -142,12 +147,13 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float top = m.y + (up - 1.0) * px.y, bot = m.y - (down - 1.0) * px.y;
     if (t.pos.y > top + px.y * 0.5 || t.pos.y < bot - px.y * 0.5) return color;
     float2 p = t.pos / px;
-    bool rail = span.y / px.x < RAIL_MAX * sc;
+    bool rail = compact;
     float r0 = R * sc;
     float x0 = INSET * sc, x1 = span.y / px.x - INSET * sc, y0 = bot / px.y, y1 = top / px.y;
-    if (rail) {                                                     // the rail's tile: kittymux_barpx draws the active one the same square
+    if (rail) {
         float mid = span.y / px.x * 0.5;
-        x0 = mid - 16.0 * sc; x1 = mid + 16.0 * sc; y0 += 2.0 * sc; y1 -= 2.0 * sc;
+        float halfWidth = min(28.0 * sc, mid - 4.0 * sc);
+        x0 = mid - halfWidth; x1 = mid + halfWidth;
     }
     float2 q = float2(max(max(x0 + r0 - p.x, p.x - (x1 - r0)), 0.0), max(max(y0 + r0 - p.y, p.y - (y1 - r0)), 0.0));
     float inside = 1.0 - smoothstep(r0 - 0.75, r0 + 0.75, length(q));
@@ -166,7 +172,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float2 thalf = float2(TILE_HALF * sc, TILE_HALF * sc);
     if (rail) {
         float mid = span.y / px.x * 0.5;
-        float sd = rrect_sd(p, float2(mid, (y0 + y1) * 0.5), thalf, rt);
+        float sd = rrect_sd(p, float2(mid, y1 - 21 * sc), float2(14 * sc), 7.7 * sc);
         tile_cov = 1.0 - smoothstep(-0.5, 0.5, sd);
         return float4(lerp(hi, color.rgb, tile_cov), color.a);     // the rail: no cross over the tile
     }

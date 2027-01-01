@@ -167,6 +167,60 @@ def toggle_order() -> bool:
     return True
 
 
+def draw_scale(scale):
+    # The shader's scale run encodes eighths of a logical pixel.
+    return round(scale * ui_scale(font_points()) * 8) / 8
+
+
+def is_rail(osw):
+    m = metrics(osw)
+    return bool(m and m[0] < RAIL_MAX * draw_scale(m[2]))
+
+
+def commands(window, read):
+    try:
+        cmds = read(window)
+    except (OSError, ValueError, TypeError):
+        cmds = None
+    return cmds or [list(window.child.argv or ())]
+
+
+def _panes(tab):
+    return [w for w in tab if getattr(w, "overlay_parent", None) is None]
+
+
+def rail_lead(tab, read):
+    """First agent in tab order, otherwise the first pane. Focus is irrelevant."""
+    import kittymux_agents
+    import kittymux_closeguard
+
+    panes = _panes(tab) if tab else []
+    if len(panes) < 2:
+        return None
+    states = kittymux_closeguard.window_states(panes)
+    for w in panes:
+        if states[str(w.id)][1] or any(kittymux_agents.agent_in(cmd) for cmd in commands(w, read)):
+            return w
+    return panes[0]
+
+
+def stack(tab, lead, read):
+    import kittymux_closeguard
+    import kittymux_logos as logos
+
+    panes = _panes(tab)
+    if len(panes) < 2:
+        return ()
+    states = kittymux_closeguard.window_states(panes)
+    others = []
+    for w in panes:
+        if w is not lead:
+            agent = states[str(w.id)][1]
+            key = logos.key_for_agent(agent) if agent else logos.logo_for_cmdlines(commands(w, read))
+            others.append((agent, key))
+    return logos.stack(others)
+
+
 def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     """Render and show the picture when what it shows changed. Returns True when it swapped."""
     try:
@@ -180,7 +234,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         return False
     right, fb_h, scale = m
     fb_h = picture_height(fb_h)
-    scale = round(scale * ui_scale(font_points()) * 8) / 8   # device px per drawn px, in eighths: the scale run the shaders read encodes it exactly
+    scale = draw_scale(scale)
     alpha = material_alpha(os_window_id)
     try:
         from kitty.fast_data_types import get_options
@@ -196,8 +250,9 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
             bar_height = scene[1]
             def encode(surface, opaque):
                 return cards.encode(surface, scene, pal, _resources(), fb_h, scale, card_hits)
-    rows = [r for g in groups for r in g.rows]
-    active = next((r.tab_id for r in rows if r.active), 0)
+    rail = right < RAIL_MAX * scale
+    rows = [r for g in groups for r in (g.rows or ((None,) if rail else ()))]
+    active = next((r.tab_id for r in rows if r and r.active), 0)
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
     if view["active"] != active:                 # you moved to another tab: the view follows it again
         view.update(user=False, active=active)
@@ -209,9 +264,10 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     t0 = time.perf_counter()
     pic = None
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
-        pic = bp.render(groups, pal, width=right / scale, height=bar_height / scale, scale=scale, **({"encode": encode} if encode else {}),
+        pic = bp.render(groups, pal, width=right / scale, height=(fb_h if rail else bar_height) / scale,
+                        scale=scale, **({"encode": encode, "list_height": bar_height / scale} if encode else {}),
                         resources=_resources(), start=view["start"], alpha=alpha, activity=activity)
-        i = next((k for k, r in enumerate(rows) if r.tab_id == active), None)
+        i = next((k for k, r in enumerate(rows) if r and r.tab_id == active), None)
         if view["user"] or i is None or pic.start <= i < pic.start + max(1, pic.shown):
             break
         shown = max(1, pic.shown)

@@ -121,6 +121,7 @@ class OverlayCloseBindTests(unittest.TestCase):
     a `--when-focus-on` twin on the same chord that runs `close_window`."""
 
     EXEMPT = {"ctrl+alt+b": "barview-kit.py has no window", "ctrl+alt+shift+b": "barview-kit.py has no window",
+              "ctrl+alt+backslash": "barview-kit.py has no window",
               # the close guard is a no-UI kitten (it runs inside kitty, opens nothing): a second press is the answer to its question
               "ctrl+alt+q": "close-kit.py has no window", "ctrl+shift+w": "close-kit.py has no window",
               "ctrl+shift+q": "close-kit.py has no window", "ctrl+alt+shift+w": "close-kit.py has no window",

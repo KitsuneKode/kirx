@@ -48,7 +48,7 @@ layout.save(state,int(pid),layout.Layout("right" if mode=="right" else "left",
     {"rail":"compact","hidden":"hidden"}.get(mode,"full"),22))
 PYTHON
         k load-config
-        if [[ $mode == full ]]; then check full 2; else check "$mode" 0; fi
+        if [[ $mode == full || $mode == rail ]]; then check "$mode" 2; else check "$mode" 0; fi
     done
     echo 'window_padding_width 45 20 20 20' >> "$cfg/kitty.conf"
     k load-config

@@ -5,7 +5,7 @@ One visual system: an 8 px step, 18 px text lines, one radius, two text sizes, o
 program's mark in one ink, its title, and at most one state mark: an accent dot (needs you), three dots (working), a plain
 dot (finished, not seen yet), a red cross (failed). Nothing else has colour, nothing has an outline.
 
-Two orders of the same rows: by project, one line each, a second line only when an agent needs you or failed; and by
+Two orders of the same rows: by project, one line each, with room for a short question beside the title; and by
 activity (needs you, working, finished, the rest), where a row also says its project, its age and what it is doing.
 
 Column 0 of the picture is a row map the shader reads for hover and the close cross (assets/shaders/kittymux-pxbar.slang):
@@ -24,6 +24,7 @@ import cairo
 
 import kittymux_paint as dp
 import kittymux_groups as G
+import kittymux_rail
 import kittymux_theme as th
 
 UI = "SF Pro Text, Inter, Cantarell, sans-serif"     # the desktop's own face first
@@ -53,10 +54,7 @@ SCALE_RUN = 8       # column 0's last pixels: a run of round(8 × scale) device 
 BOTTOM = 12         # logical px kept clear at the bottom for the scale run
 MEDIUM, SEMIBOLD, REGULAR = dp.Pango.Weight.MEDIUM, dp.Pango.Weight.SEMIBOLD, dp.Pango.Weight.NORMAL
 
-RAIL_MAX = 130      # logical px: narrower than this the bar is the rail (marks only)
-RAIL_ROW = 36
-RAIL_TILE = 32      # the active square and the shader's hover square
-RAIL_MARK = 4       # the state mark's centre from that square's corner: clear of the logo tile
+RAIL_MAX = 130      # logical px: narrower than this the bar is the rail
 NEEDS = ("waiting", "limited")
 SPOKEN = NEEDS + ("error",)      # states whose words show in the project order too
 
@@ -299,12 +297,10 @@ def _row_hit(cr, hits, row, pal, tab_i, y0, y1, stack_n: int = 1):
 
 
 def _lines(pt, row: G.Row, activity: bool, room: float) -> list[str]:
-    """What a row says under its title. By project only an agent that needs you or failed says anything."""
-    if row.muted or not row.meta or not (activity or row.state in SPOKEN):
+    """What a row says under its title. Only activity order grows extra lines."""
+    if not activity or row.muted or not row.meta:
         return []
-    if activity:
-        return wrap(pt, row.meta, room, MESSAGE_LINES if row.state in SPOKEN else 1)
-    return [row.meta]
+    return wrap(pt, row.meta, room, MESSAGE_LINES if row.state in SPOKEN else 1)
 
 
 def _agent_row(row: G.Row, activity: bool) -> bool:
@@ -336,6 +332,8 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
     room = max(10, end - text_x)
     tw = _faded(pt, text_x, cy, row.title or "Untitled", T_TITLE, ink, room, weight=MEDIUM if row.state in NEEDS and not row.muted else REGULAR, family=UI)
     beside = row.project if activity and not _agent_row(row, activity) else shown_path(row.path, branch)
+    if not activity and row.meta and row.state in SPOKEN and not row.muted:
+        beside = row.meta
     if beside and room - tw > 40:
         pt.text(text_x + tw + STEP, cy, beside, T_META, p.faint, family=UI, width=room - tw - STEP, mid=True)
     if _agent_row(row, activity):
@@ -388,54 +386,6 @@ def _dimmed(cr, offline: bool, y: float, w: float, h: float):
         cr.restore()
 
 
-def _render_rail(pt, groups, pal, width, height, s, hits, start, alpha=1.0):
-    """Marks only, one column. Returns (start, shown, total)."""
-    cx, cr = width / 2, pt.cr
-    _sidebar_icon(pt, cx, HEADER_H / 2, pal.muted)                 # the whole header opens the sidebar again
-    _action(hits, "collapse", 0, 0, width, HEADER_H, s)
-    total = sum(len(g.rows) for g in groups)
-    start = max(0, min(start, max(0, total - 1)))
-    limit = height - BOTTOM
-    if start or HEADER_H + sum((STEP if gi else 0) + RAIL_ROW * max(1, len(g.rows)) for gi, g in enumerate(groups)) > limit:
-        limit -= MORE_H
-    y, tab_i, skip, shown, drew = HEADER_H, 0, start, 0, False
-    if start:
-        _more(pt, cx, y, f"↑{start}", pal, hits, "up", s)
-        y += MORE_H
-    for g in groups:
-        if skip and skip >= len(g.rows):
-            skip -= len(g.rows)
-            continue
-        y, drew = y + (STEP if drew else 0), True
-        if y + RAIL_ROW > limit:
-            break
-        if g.hidden:
-            label = f"+{g.hidden}"
-            pt.text(cx - pt.text_w(label, T_META, family=UI, tnum=True) / 2, y + RAIL_ROW / 2, label, T_META, pal.faint, family=UI, tnum=True)
-            hits.append(Hit("group", int(round(y * s)), int(round((y + RAIL_ROW) * s)), project=g.project))
-            y += RAIL_ROW
-            continue
-        for row in g.rows[skip:]:
-            if y + RAIL_ROW > limit:
-                break
-            tx, ty = cx - RAIL_TILE / 2, y + (RAIL_ROW - RAIL_TILE) / 2
-            with _dimmed(cr, g.offline, y * s, width * s, RAIL_ROW * s):
-                if row.active:
-                    _surface(pt, tx, ty, RAIL_TILE, RAIL_TILE, pal.bar, alpha)
-                pt.tile(cx - TILE / 2, y + (RAIL_ROW - TILE) / 2, row.mark)
-                if row.state == "working":
-                    state_mark(pt, cx, ty + RAIL_TILE - 3.5, row, pal)            # its three dots go under the tile
-                else:
-                    state_mark(pt, tx + RAIL_TILE - RAIL_MARK, ty + RAIL_MARK, row, pal)
-            tab_i = _row_hit(cr, hits, row, pal, tab_i, int(round(y * s)), int(round((y + RAIL_ROW) * s)), 1)
-            shown += 1
-            y += RAIL_ROW
-        skip = 0
-    if total - start - shown > 0:
-        _more(pt, cx, height - BOTTOM - MORE_H, f"↓{total - start - shown}", pal, hits, "down", s)
-    return start, shown, total
-
-
 def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
     cy, left, right = HEADER_H / 2, PAD + 7, width - PAD - 7
     _sidebar_icon(pt, left, cy, pal.muted)
@@ -452,7 +402,7 @@ def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
 
 
 def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1.0, alpha: float = 1.0, resources=None,
-           start: int = 0, activity: bool = False, encode=None) -> Picture:
+           start: int = 0, activity: bool = False, encode=None, list_height=None) -> Picture:
     """Draw the bar. `width`/`height` are logical px; the picture is width*scale × height*scale device px. `start` tab rows
     are scrolled off the top when the tabs don't all fit (kittymux_pxbar keeps the active one in view). `activity`: the
     groups are kittymux_groups.by_activity's."""
@@ -472,7 +422,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     pt = dp.Painter(cr, scale, pal, resources)
     s, hits = scale, []
     if width < RAIL_MAX:
-        st, shown, total = _render_rail(pt, groups, pal, width, height, s, hits, start, alpha)
+        st, shown, total = kittymux_rail.render(pt, groups, pal, width, height, hits, start, alpha, activity, list_height or height)
         return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
     _header(pt, groups, pal, width, hits, s, activity, alpha)
     right = width - PAD

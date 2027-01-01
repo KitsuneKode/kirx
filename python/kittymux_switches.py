@@ -61,7 +61,7 @@ def _legacy_on(var: str, values: tuple[str, ...], flag: str) -> dict:
 CATALOG: tuple[Switch, ...] = (
     # ── Bar ────────────────────────────────────────────────────────────────────────────────────────────────────────────
     Switch("pxbar", "Sidebar and tabs", "Drawn sidebar", "Draw the sidebar as a picture. Off, or without cairo: plain text cells.", True),
-    Switch("cards", "Sidebar and tabs", "Pane cards", "Pixel headers and rounded panes with the full left sidebar. Requires the native encoder.", False),
+    Switch("cards", "Sidebar and tabs", "Pane cards", "Rounded panes with the left sidebar or rail. Requires the native encoder.", False),
     Switch("panetitle", "Sidebar and tabs", "Task in pane headers", "Each pane's header names its task, folder and state (needs kitty 0.49.2).", True),
     Switch("titles", "Sidebar and tabs", "Tidy tab names", "A tab is called by its task or project, never by an agent's reply.", True),
     # ── Notifications ──────────────────────────────────────────────────────────────────────────────────────────────────
