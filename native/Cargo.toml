@@ -1,0 +1,18 @@
+[workspace]
+resolver = "2"
+members = ["cards-encode", "rex-attach", "hooks", "kitty", "state", "json"]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+publish = false
+
+[workspace.dependencies]
+base64 = "=0.22.1"
+serde_json = "=1.0.154"
+kirx-json = { path = "json" }
+kirx-state = { path = "state" }
+kirx-kitty = { path = "kitty" }
+
+[profile.release]
+strip = true
