@@ -201,6 +201,16 @@ def rail_lead(tab, read):
     return panes[0]
 
 
+def home_cwd(boss, tab_id, read):
+    """The folder a tab is listed under: that of `rail_lead`. "" for a single pane. A click into another pane must not move the
+    row, and every row below it, to another project's heading."""
+    try:
+        w = rail_lead(boss.tab_for_id(tab_id), read)
+        return (w.child.current_cwd or w.child.cwd or "") if w else ""
+    except Exception:
+        return ""
+
+
 def stack(tab, lead, read):
     import kittymux_closeguard
     import kittymux_logos as logos

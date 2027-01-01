@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **The sidebar holds still.** In a tab with panes in different folders, clicking another pane no longer moves the tab and everything below it under another project. The tab stays with the folder of its first agent, or of its first pane, as on the narrow sidebar. A long title keeps its length while progress goes from 9% to 100%.
 - **Fewer typing hitches with agents open.** Kitty no longer waits for the disk each time the list of tabs and agents is saved. With 20 tabs open that wait could hold typing for up to 60 ms when you changed panes or an agent changed state. Splitting a pane or switching the sidebar's width now saves that list once, after the new frame; before, it was saved again for every pane, so the change itself had to wait.
 
 - **No pause once a minute with agents open.** To save each agent's command and folder, kitty read the list of every process on the machine several times in a row, which held typing for about 60 ms or more. It now reads the list once. Moving between panes no longer reads it at all.

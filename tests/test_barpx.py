@@ -430,6 +430,18 @@ class RexBarTests(unittest.TestCase):
                 self.assertTrue(all(abs(b - a * B.OFFLINE_ALPHA) <= 2 for a, b in pairs), sorted(pairs)[:9])
 
 
+    def test_a_long_title_ends_at_the_same_place_from_9_to_100_percent(self):
+        # Each digit more pushed the end of the title 7 px to the left.
+        ends = []
+        for percent in (9, 10, 99, 100):
+            row = G.Row(1, "Move the release notes to the new page", "web", mark="claude", progress=("normal", percent))
+            with patch.object(B, "_faded", wraps=B._faded) as faded:
+                B.render((G.Group("web", "", (row,)),), pal(), 268, 200)
+            ends += [call.args[6] for call in faded.call_args_list if call.args[3] == row.title]
+        self.assertEqual(len(ends), 4)
+        self.assertEqual(len(set(ends)), 1, ends)
+
+
 @unittest.skipIf(B is None, "cairo or pango missing")
 class PngTests(unittest.TestCase):
     def test_our_own_writer_gives_the_same_pixels_as_cairos(self):

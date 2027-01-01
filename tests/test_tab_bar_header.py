@@ -146,6 +146,7 @@ class RowTests(unittest.TestCase):
         self.assertEqual(self.draw(index=1)[0][0], ["alpha"])
         with patch.object(self.tb, "_heading", return_value=""):
             self.assertNotIn(["alpha"], self.draw()[0])
+        self.tb._new_pass()
         with patch.object(self.tb, "_active_window_info", return_value=("/w/beta", [], None)), \
              patch.object(self.tb, "_facts", return_value=types.SimpleNamespace(project="beta")):
             prev = types.SimpleNamespace(tab_id=9)
@@ -200,6 +201,31 @@ class RailLeadTests(unittest.TestCase):
         for w in panes:
             t.active_window = w
             self.assertIs(tb._rail_lead(1), panes[1])
+
+    def test_focus_does_not_move_a_tab_to_another_project(self):
+        # Two panes in two projects: each click moved the row, and all below it, by a heading's height (44 px at 1.33x).
+        tb, boss = load_tab_bar()
+        panes = [types.SimpleNamespace(id=i, title="", last_cmd_cmdline="", child=types.SimpleNamespace(
+                     argv=["bash"], current_cwd=f"/src/{name}", cwd="", foreground_processes=[]))
+                 for i, name in enumerate(("web", "infra"), 1)]
+
+        class Tab(list):
+            name = ""
+
+        t = Tab(panes)
+        boss.tab_for_id = lambda _: t
+        bar_tab = types.SimpleNamespace(tab_id=1, title="work", is_active=True, needs_attention=False, has_activity_since_last_focus=False)
+        place = lambda cwd: types.SimpleNamespace(project=cwd.split("/")[2], branch=cwd[-3:], worktree="", inner="") if cwd else None
+        seen = []
+        with patch.object(tb, "_facts", place), patch.object(tb, "_close_ask", return_value=""), \
+                patch.object(tb, "_px_stack", return_value=()), patch.object(tb, "_title_of", return_value="work"):
+            for w in panes:
+                t.active_window = w
+                tb._AWI_CACHE.clear()
+                tb._new_pass()
+                row = tb._px_row(bar_tab, None)
+                seen.append((row.project, row.branch, tb._heading(2, "web", bar_tab)))
+        self.assertEqual(seen, [("web", "web", "")] * 2)
 
 
 if __name__ == "__main__":
