@@ -1,5 +1,9 @@
-"""What the pictures are painted with: text (pango), marks (rsvg) and shapes (cairo) at any scale, in the theme's colours. The sidebar
-(kittymux_barpx) and the card (kittymux_cardpx) share it, so they are one system. No kitty imports."""
+"""What the pictures are painted with: text, marks and shapes at any scale, in the theme's colours. The sidebar (kittymux_barpx) and the
+card (kittymux_cardpx) share it, so they are one system. No kitty imports.
+
+Sizes, colours and rules are all here. Two modules know how to put ink on a surface, and only this one imports them: kittymux_paintcairo
+(Cairo, Pango, librsvg) and kittymux_paintrust (kirX's own library, for a kitty whose Python has none of those). A caller uses `Surface`,
+`Coverage`, `Canvas` and the constants below, never a name of theirs. Importing this fails when neither works; then kirX draws text."""
 from __future__ import annotations
 
 import functools
@@ -8,15 +12,40 @@ import os
 import sys
 from collections import OrderedDict
 
-import gi
-gi.require_version("Pango", "1.0")
-gi.require_version("PangoCairo", "1.0")
-gi.require_version("Rsvg", "2.0")
-import cairo  # noqa: E402
-from gi.repository import Pango, PangoCairo, Rsvg  # noqa: E402
+import kittymux_logos as logos
+import kittymux_switches
+import kittymux_theme as th
 
-import kittymux_logos as logos  # noqa: E402
-import kittymux_theme as th  # noqa: E402
+
+def _cairo():
+    import kittymux_paintcairo
+    return kittymux_paintcairo
+
+
+def _rust():
+    import kittymux_paintrust
+    return kittymux_paintrust
+
+
+def _choose(want: str):
+    """(the painter, why it is not the first choice). `auto` keeps Cairo where kitty's Python has it: the two have not been compared on
+    enough real screens yet. Asked for one that is not there, `rust` takes Cairo, and `cairo` takes nothing, so the switch can show text."""
+    missing = []
+    for find in {"auto": (_cairo, _rust), "rust": (_rust, _cairo), "cairo": (_cairo,)}[want]:
+        try:
+            return find(), "; ".join(missing)
+        except (ImportError, ValueError) as e:           # ValueError: gi without Pango's or librsvg's description
+            missing.append(str(e))
+    raise ImportError("; ".join(missing))
+
+
+_back, WHY = _choose(kittymux_switches.painter()[0])
+PAINTER = _back.NAME
+Surface, Coverage, Canvas = _back.surface, _back.coverage, _back.canvas
+SOURCE, ROUND_CAP, ROUND_JOIN = _back.SOURCE, _back.ROUND_CAP, _back.ROUND_JOIN      # set_operator, set_line_cap, set_line_join
+REGULAR, MEDIUM, SEMIBOLD = 400, 500, 600
+release = _back.release
+Error = _back.Error        # the painter could not draw it: show text
 
 ICONS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "icons")
 
@@ -39,10 +68,8 @@ def ink_box(path: str, mtime: float = 0.0) -> tuple[float, float, float, float]:
     """(x0, y0, x1, y1): where a mark's visible ink sits in its own square, as fractions of it. Measured once per file
     (`mtime` keys a changed file), so every mark is sized by what you see, not by the padding its author left around it."""
     n = 96
-    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, n, n)
-    vp = Rsvg.Rectangle()
-    vp.x, vp.y, vp.width, vp.height = 0, 0, n, n
-    Rsvg.Handle.new_from_file(path).render_document(cairo.Context(surf), vp)
+    surf = Surface(n, n)
+    _back.draw_mark(Canvas(surf), _back.mark(path), 0, 0, n, n)
     surf.flush()
     data, stride = surf.get_data(), surf.get_stride()
     xs, ys = [], []
@@ -88,28 +115,17 @@ def rrect(cr, x, y, w, h, r):
 TILE_CACHE_LIMIT = 64       # about 3 KB each at 1.33x
 
 
-def _linear_mark(handle, vp, px, ground, mark):
+def _linear_mark(handle, frame, px, ground, mark):
     """Area-sample the SVG mask, then mix the two flat colours in linear light.
 
-    At half size each bilinear sample is the mean of four coverage samples.
     For constant ink and ground, averaging coverage before mixing is exact.
     The rounded clip and rim still belong to the destination tile.
     """
-    mask = cairo.ImageSurface(cairo.FORMAT_A8, 2 * px, 2 * px)
-    cr = cairo.Context(mask)
-    cr.scale(2, 2)
-    handle.render_document(cr, vp)
-    tile = cairo.ImageSurface(cairo.FORMAT_ARGB32, px, px)
-    cr = cairo.Context(tile)
-    cr.scale(.5, .5)
-    cr.set_source_surface(mask)
-    cr.get_source().set_filter(cairo.FILTER_BILINEAR)
-    cr.paint()
-    tile.flush()
+    coverage = _back.mark_cover(handle, *frame, px)
+    tile = Surface(px, px)
     data = tile.get_data()
     # Native ARGB32, including on big-endian hosts.
     alpha = 3 if sys.byteorder == "little" else 0
-    coverage = bytes(data[alpha::4])
 
     def srgb(value):
         s = 12.92 * value if value <= .0031308 else 1.055 * value ** (1 / 2.4) - .055
@@ -125,10 +141,10 @@ def _linear_mark(handle, vp, px, ground, mark):
 
 
 class Resources:
-    """Bounded, window-owned Pango/SVG/tile caches. No context or timer survives the window."""
+    """Bounded, window-owned text/SVG/tile caches. No context or timer survives the window."""
     def __init__(self, limit=256):
         self.limit = max(1, limit)
-        self.layouts, self.fonts, self.icons, self.tiles = OrderedDict(), OrderedDict(), OrderedDict(), OrderedDict()
+        self.layouts, self.icons, self.tiles = OrderedDict(), OrderedDict(), OrderedDict()
 
     def get(self, cache, key, create, limit=None):
         if key not in cache:
@@ -146,46 +162,29 @@ class Painter:
         self.resources = resources or Resources()
 
     # text ------------------------------------------------------------------------------------------------------------
-    def layout(self, text, size, weight=Pango.Weight.NORMAL, family=UI_FONT, width=None, tnum=False, track=0.0, mid=False):
+    def layout(self, text, size, weight=REGULAR, family=UI_FONT, width=None, tnum=False, track=0.0, mid=False):
+        """A line of text, set once and kept. `mid`: cut in the middle, so that a branch keeps its end."""
         key = (text, size, weight, family, width, tnum, track, mid, self.s)
-        lo = self.resources.get(self.resources.layouts, key,
-                                lambda: self._layout(text, size, weight, family, width, tnum, track, mid))
-        PangoCairo.update_layout(self.cr, lo)
-        return lo
+        return self.resources.get(self.resources.layouts, key, lambda: _back.line(
+            self.cr, text, size * self.s, weight, family, None if width is None else max(1, width) * self.s, tnum, track * self.s, mid))
 
-    def _layout(self, text, size, weight, family, width, tnum, track, mid=False):
-        lo = PangoCairo.create_layout(self.cr)
-        def font():
-            fd = Pango.FontDescription.from_string(family)
-            fd.set_weight(weight)
-            fd.set_absolute_size(size * self.s * Pango.SCALE)
-            return fd
-        fd = self.resources.get(self.resources.fonts, (family, weight, size, self.s), font)
-        lo.set_font_description(fd)
-        attrs = Pango.AttrList()
-        if tnum:
-            attrs.insert(Pango.attr_font_features_new("tnum"))
-        if track:
-            attrs.insert(Pango.attr_letter_spacing_new(int(track * self.s * Pango.SCALE)))
-        lo.set_attributes(attrs)
-        lo.set_text(text, -1)
-        if width is not None:
-            lo.set_width(int(max(1, width) * self.s * Pango.SCALE))
-            lo.set_ellipsize(Pango.EllipsizeMode.MIDDLE if mid else Pango.EllipsizeMode.END)   # middle: a branch keeps its end
-        return lo
+    def size(self, line) -> tuple[int, int]:
+        """A line's width and height, device pixels."""
+        return _back.size(self.cr, line)
+
+    def show(self, line, x, y, color, alpha=1.0, fade=None):
+        """Draw a line with its top left corner at (x, y), device pixels. `fade`: (from, to), where its colour runs out."""
+        _back.show(self.cr, line, x, y, rgb(color, alpha), fade)
 
     def text(self, x, cy, text, size, color, alpha=1.0, **kw):
         """Draw text vertically centred on cy (logical px); returns its logical width."""
         lo = self.layout(text, size, **kw)
-        _ink, logical = lo.get_pixel_extents()
-        self.cr.set_source_rgba(*rgb(color, alpha))
-        self.cr.move_to(x * self.s, cy * self.s - logical.height / 2)
-        PangoCairo.show_layout(self.cr, lo)
-        return logical.width / self.s
+        w, h = self.size(lo)
+        self.show(lo, x * self.s, cy * self.s - h / 2, color, alpha)
+        return w / self.s
 
     def text_w(self, text, size, **kw):
-        _ink, logical = self.layout(text, size, **kw).get_pixel_extents()
-        return logical.width / self.s
+        return self.size(self.layout(text, size, **kw))[0] / self.s
 
     # surfaces --------------------------------------------------------------------------------------------------------
     def veil(self, level: float) -> tuple[int, float]:
@@ -209,36 +208,24 @@ class Painter:
         path = os.path.join(ICONS, f"{name}.svg")
         if not os.path.exists(path):
             return False
-        s, cr = self.s, self.cr
+        s = self.s
         try:
             st = os.stat(path)
             ver = (st.st_mtime_ns, st.st_size)
         except OSError:
             ver = (0, 0)
-        handle = self.resources.get(self.resources.icons, (path, ver), lambda: Rsvg.Handle.new_from_file(path))
+        handle = self.resources.get(self.resources.icons, (path, ver), lambda: _back.mark(path))
         try:
             k, cx, cy = ink_fit(ink_box(path, ver))
         except Exception:
             k, cx, cy = 1.0, 0.5, 0.5
         full = size * k
-        vp = Rsvg.Rectangle()
-        vp.x, vp.y, vp.width, vp.height = (x + size / 2 - cx * full) * s, (y + size / 2 - cy * full) * s, full * s, full * s
-        # A group takes the whole clip by default. Keep each small header
-        # mask local even when drawing into a full-height sidebar atlas.
-        cr.save()
-        cr.rectangle(math.floor(vp.x) - 1, math.floor(vp.y) - 1, math.ceil(vp.width) + 3, math.ceil(vp.height) + 3)
-        cr.clip()
-        cr.push_group()
-        handle.render_document(cr, vp)
-        mask = cr.pop_group()
-        cr.restore()
-        cr.set_source_rgba(*rgb(color, alpha))
-        cr.mask(mask)
+        _back.draw_mark(self.cr, handle, (x + size / 2 - cx * full) * s, (y + size / 2 - cy * full) * s, full * s, full * s, rgb(color, alpha))
         return True
 
     def dot(self, cx, cy, r, color, alpha=1.0, ring=False):
         s, cr = self.s, self.cr
-        cr.new_path()        # Pango leaves a current point behind; arc() would join a line from it
+        cr.new_path()
         cr.arc(cx * s, cy * s, r * s, 0, 2 * math.pi)
         cr.set_source_rgba(*rgb(color, alpha))
         if ring:
@@ -256,8 +243,8 @@ class Painter:
         key = (spec.key, px, self.dark, sheet)
 
         def build():
-            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, px, px)
-            cr = cairo.Context(surf)
+            surf = Surface(px, px)
+            cr = Canvas(surf)
             k = px / size
             r = TILE_R * (size / TILE_SIZE) * k
             ground = logos.ground_for(spec, self.dark)
@@ -281,8 +268,8 @@ class Painter:
                 cr.line_to(ox + 11.5 * u, ox + 10.5 * u)
                 cr.set_source_rgba(*rgb(spec.mark if spec.mark is not None else logos.SHELL_MARK, 1.0))
                 cr.set_line_width(1.6 * u)
-                cr.set_line_cap(cairo.LINE_CAP_ROUND)
-                cr.set_line_join(cairo.LINE_JOIN_ROUND)
+                cr.set_line_cap(ROUND_CAP)
+                cr.set_line_join(ROUND_JOIN)
                 cr.stroke()
             else:
                 try:
@@ -290,10 +277,9 @@ class Painter:
                     ver = (st.st_mtime_ns, st.st_size)
                 except OSError:
                     ver = (0, 0)
-                handle = Rsvg.Handle.new_from_file(spec.svg)      # the finished tile is cached, so the file is not kept
-                vp = Rsvg.Rectangle()
+                handle = _back.mark(spec.svg)      # the finished tile is cached, so the file is not kept
                 if spec.full_bleed:
-                    vp.x, vp.y, vp.width, vp.height = 0.0, 0.0, float(px), float(px)
+                    frame = 0.0, 0.0, float(px), float(px)
                 elif spec.svg.startswith(ICONS + os.sep):
                     try:
                         fit_k, cx, cy = ink_fit(ink_box(spec.svg, ver))
@@ -301,16 +287,15 @@ class Painter:
                         fit_k, cx, cy = 1.0, 0.5, 0.5
                     box = spec.scale * px
                     full = box * fit_k
-                    vp.x, vp.y = px / 2 - cx * full, px / 2 - cy * full
-                    vp.width, vp.height = full, full
+                    frame = px / 2 - cx * full, px / 2 - cy * full, full, full
                 else:
                     w = spec.scale * px
-                    vp.x, vp.y, vp.width, vp.height = (px - w) / 2, (px - w) / 2, w, w
+                    frame = (px - w) / 2, (px - w) / 2, w, w
                 if spec.mark is not None:
-                    cr.set_source_surface(_linear_mark(handle, vp, px, ground, spec.mark))
+                    cr.set_source_surface(_linear_mark(handle, frame, px, ground, spec.mark))
                     cr.paint()
                 else:
-                    handle.render_document(cr, vp)
+                    _back.draw_mark(cr, handle, *frame)
             cr.restore()
             # Inset half-point rim
             rim_w = TILE_RIM * k
@@ -344,7 +329,7 @@ class Painter:
             if i < n - 1:
                 self.cr.save()
                 if alpha < 1.0:
-                    self.cr.set_operator(cairo.OPERATOR_SOURCE)
+                    self.cr.set_operator(SOURCE)
                 rrect(self.cr, (tx - ring) * s, (y - ring) * s, (size + 2 * ring) * s, (size + 2 * ring) * s, r_ring * s)
                 self.cr.set_source_rgba(*rgb(row_bg, alpha))
                 self.cr.fill()

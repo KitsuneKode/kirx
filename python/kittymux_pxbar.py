@@ -59,16 +59,14 @@ def stop_rex() -> None:
 
 
 def release_cairo() -> None:
-    """Let go of every cairo object the picture keeps alive, before kitty exits. kitty calls cairo_debug_reset_static_data() on
-    its way out, which asserts that cairo's font caches are empty: pango's shared font map still held the fonts the picture
-    was drawn with, so every kitty with the pixel bar dumped core on quit (`_cairo_hash_table_destroy: Assertion`)."""
+    """Let go of every cairo object the picture keeps alive, before kitty exits (why: kittymux_paintcairo.release). Nothing drawn, nothing to do."""
     _S.resources = None
     try:
         import gc
         gc.collect()
-        if "gi.repository.PangoCairo" in sys.modules:          # only if the picture ever loaded pango
-            from gi.repository import PangoCairo
-            PangoCairo.FontMap.set_default(PangoCairo.FontMap.new())   # an empty one: the old map and the cairo fonts it cached go (None is refused by gi)
+        paint = sys.modules.get("kittymux_paint")
+        if paint is not None:
+            paint.release()
         gc.collect()
     except Exception:
         pass

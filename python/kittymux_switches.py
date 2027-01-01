@@ -123,6 +123,38 @@ def get(name: str) -> Switch:
         raise ValueError(f"unknown setting {name!r} (known: {', '.join(IDS)})") from None
 
 
+# The one choice that is not on or off. `auto`: Cairo where kitty's Python has it, kirX's own library where it has not.
+PAINTERS = ("auto", "rust", "cairo")
+
+
+def painter(sdir: str | None = None, env=None) -> tuple[str, str]:
+    """(what draws the pictures, where that was said: 'env', 'file' or 'default'). A word nobody knows counts as not said."""
+    env = os.environ if env is None else env
+    word = env.get("KITTYMUX_PAINTER", "").strip().lower()
+    if word in PAINTERS:
+        return word, "env"
+    try:
+        with open(os.path.join(sdir or state_dir(env), "painter"), encoding="utf-8") as f:
+            word = f.read(20).strip().lower()
+    except (OSError, UnicodeDecodeError):
+        return "auto", "default"
+    return (word, "file") if word in PAINTERS else ("auto", "default")
+
+
+def set_painter(sdir: str, word: str) -> None:
+    """Remember the choice; `auto` is the default, so it leaves no file."""
+    if word not in PAINTERS:
+        raise ValueError(f"unknown painter {word!r} (known: {', '.join(PAINTERS)})")
+    path = os.path.join(sdir, "painter")
+    if word == "auto":
+        if os.path.exists(path):
+            os.remove(path)
+        return
+    os.makedirs(sdir, mode=0o700, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(word + "\n")
+
+
 def resolve(name: str, sdir: str | None = None, env=None) -> tuple[bool, str, str]:
     """(on, where, what): `where` is 'env', 'flag' or 'default'; `what` names the variable or the file that decided it ('' for the default)."""
     sw = get(name)
