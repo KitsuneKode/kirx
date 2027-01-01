@@ -4,6 +4,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Work outlives kitty, by default.** With a Rex server running on this computer, new shells and agents live in it. Close the window, update kitty or lose it to a crash: they keep running, and the next kitty opens the same tabs and splits with the same programs. Closing a tab still ends what runs in it. After a reboot nothing runs on, and kirX says so: layout, folders and agent conversations come back as before. Without Rex, or with one that does not answer, tabs open as ordinary ones, and **Keep tabs running** in Settings says what is missing. kirX never installs or starts Rex. If you had switched `rex-persist` off with its file or `KITTYMUX_REX_PERSIST=0`, it stays off. Open tabs are not changed.
+- **The close question says what becomes of each program.** It will be lost, its conversation can be resumed, or it keeps running.
+- **Still running has everything without a window.** Enter opens a kept shell or agent where it was, Delete ends it. `kirx left` lists and ends them too. An empty shell without a window is ended after three days; nothing that works or waits is.
+
 - **Rex sessions on other machines open on those machines.** A session picked in the palette or the sidebar used to be looked up on this computer's server. If a machine is unknown or silent, kirX now says so by name and opens nothing. `kirx rex forward new` works: it always failed before. `kirx rex rename` outside a Rex pane asks for `--session` instead of renaming the first session on this computer, and no Rex command treats a pane it could not read as a local one.
 
 - **A dropped Rex connection keeps its pane.** When a connection drops or the laptop sleeps, the pane keeps its last screen, dimmed, with one line that says what happened. It tries again with growing pauses, and within seconds when the computer wakes or the network changes. Keys typed meanwhile are refused in plain sight and never sent later. Enter tries now, Ctrl+P pauses and Ctrl+Q closes; all three can be clicked. An idle pane notices a silent line to another machine after about 30 seconds.

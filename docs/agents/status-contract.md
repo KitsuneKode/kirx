@@ -29,6 +29,13 @@ States, most important first — a state needs positive evidence, and silence is
 - Claude hooks installed by `kittymux hooks --install`: `UserPromptSubmit`/`PostToolUse` → working, `Notification` → waiting, `Stop` → done, `SessionEnd` → idle.
   `kittymux doctor` reports missing events. Change `HOOK_EVENTS`, README's snippet and the tests together.
 
+**What survives what** (`kittymux_kept`, `kittymux_ending`, `kittymux_ask`; the switch is `rex-persist`, on by default, and an explicit no always wins):
+- A pane or a tab that is closed ends its program, kept in Rex or not, after the usual question. Kitty or its window going away, for any reason, ends nothing that is kept. `mark_window_for_close` is the first, `on_os_window_closed` and `destroy` the second: never swap them.
+- Nothing runs unseen for good. What has no window is on the page Still running and in `kirx left`. `kittymux_kept.tidy` ends only a shell at its prompt with no child at all, after three days without a window on the monotonic clock. A program that works, waits, is stopped or has a job is never ended by us. Rex's own empty replacements (session `kirX`, started with the server, never typed in) go at the next tidy.
+- A server that is missing, hung or incompatible costs at most 0.4 s once a minute, and then the command runs as in any pane. One that started in the last ten seconds gets 3 s. Once the handover file is gone, the program runs in Rex: never run it a second time here.
+- Rex restarted, or the computer: the program is over. Say so in the pane (`ENDED`), start a shell in the same folder, and offer the agent's conversation through the resume prompt. Never let it look as if something went on.
+- A kitty with `KITTYMUX_SOCKET_DIRS` uses only the server named by `KITTYMUX_REX_ENDPOINT`. That keeps every rig away from the real one.
+
 **Restore asks; the journal remembers.** A rewritten agent window runs `kittymux resume-prompt --info <json>` (default; `--direct` writes the resume command) — never auto-resume without the user's switch (`KITTYMUX_RESUME=auto`,
 `resume-auto`). The prompt validates the record (`kittymux_resume.parse_info`: a session file is editable), reads keys with `select`/`os.read` (a lone ESC = shell), and `exec`s the answer. `python/kittymux_journal.py` (pure) + the scanner
 (`_journal_note` on state changes, `_journal_tick` heartbeat; coalesced non-blocking writes; state in `_RT.journal`) keep `agent-sessions.json`: bounded, 0600, lock-merged; `sessions history` / `recover` read it.

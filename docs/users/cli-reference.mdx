@@ -164,7 +164,7 @@ kirx phone remove ID     # unpair one
 
 Scan the code with the Camera app. Both screens then show the same six digits. Accept the phone only if they match, because a paired phone can type in these terminals. The code works for five minutes and needs no Tailscale account. The computer has to be awake and online.
 
-The phone sees tabs that run on the Rex server, not ordinary kitty tabs. Open one with `kirx rex workspace --new`, or make every new tab one with `kirx rex mode on`.
+The phone sees what runs on the Rex server: your shells and agents while **Keep tabs running** is on, and workspaces opened with `kirx rex workspace --new`. Ordinary kitty tabs are not there.
 
 A terminal has the size of the device that used it last. After you use one on the phone, type in its kitty pane to give it the pane's size again.
 
@@ -368,7 +368,7 @@ Exit status is 2 for an unknown argument, and 1 when it is not started inside a 
 
 ## `kirx left`
 
-Programs that run on after their pane was closed, because they were detached on purpose (`nohup`, `setsid`, a background job). Closing a pane ends everything else that ran in it.
+What runs on without a window: shells and agents [kept in Rex](/docs/users/sessions-and-restore#tabs-that-outlive-kitty) after kitty closed, and programs that were detached on purpose (`nohup`, `setsid`, a background job). Closing a pane ends everything else that ran in it.
 
 ```sh
 kirx left                 # list them
@@ -376,7 +376,7 @@ kirx left end 12345       # end one for good, with everything it started
 kirx left end all
 ```
 
-The palette shows the same list under **Left running**. Servers made to run on, such as tmux, appear there only when you search.
+The palette shows the same list under **Still running** and **Left running**. Servers made to run on, such as tmux, appear there only when you search.
 
 ## `kirx quick`
 
@@ -418,7 +418,7 @@ kirx goto --rex TARGET [-S SERVER] [PATH]    # list directories on a remote Rex 
 
 ## Persistent workspaces and server commands
 
-Shells and agents can outlive kitty while their Rex server stays running. To reattach automatically, enable `kirx settings on rex-autoreattach`. Startup skips a kitty that already has a Rex pane and tries at most three launches. `kirx rex mode on` separately opts into persistent new tabs and agent launches.
+New shells and agents outlive kitty while their Rex server stays running. [Sessions and restore](/docs/users/sessions-and-restore#tabs-that-outlive-kitty) says how. `kirx rex mode off` turns that off for new tabs. The commands below are for workspaces you share with other Rex clients. To open the last one at startup, enable `kirx settings on rex-autoreattach`. Startup skips a kitty that already shows one and tries at most three launches.
 
 Read the server state in `kirx rex status`. Its exit code reports whether Rex is installed. A socket file alone cannot confirm a working server. Connecting to a systemd activation socket may start its service even with Rex autostart disabled. With `-S`, the socket field changes but the session count and summary still use local discovery. Discovery uses `KITTYMUX_REX_ENDPOINT` and clears `REX_SERVER`.
 
@@ -427,7 +427,7 @@ Read the server state in `kirx rex status`. Its exit code reports whether Rex is
 ```sh
 kirx rex status [--json]                                  # inspect local rex binary, socket, service, and sessions
 kirx rex setup [--start] [--install-service] [--linger] [--skills]
-kirx rex mode [on|off|toggle|status]                      # toggle persistent mode (new tabs and spawned agents use Rex, splits follow the pane)
+kirx rex mode [on|off|toggle|status]                      # keep new shells and agents running without kitty
 kirx rex running [--json] [-S SERVER]                     # list Rex terminals without a view in this kitty
 kirx rex restore [--all] [-S SERVER] [--json]             # restore the last workspace and focus the last pane, or restore all
 kirx rex workspace [SESSION] [--new] [--label NAME]       # open or reattach a full Rex session's tabs and splits

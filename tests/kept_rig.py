@@ -1,0 +1,191 @@
+"""The life of tabs kept in Rex, in private kitties (tests/smoke_kept.sh)."""
+import glob
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+from kept_lab import ROOT, Lab, missing, until
+
+ENDED = "What ran here has ended."
+
+
+def others(own: str) -> list:
+    """How many windows every other kitty on this computer has: the same before and after."""
+    out = []
+    for sock in sorted(glob.glob("/tmp/mykitty-*") + glob.glob(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent", "mykitty-*"))):
+        if not sock.startswith(own):
+            got = subprocess.run(["kitten", "@", "--to", "unix:" + sock, "ls"], capture_output=True, text=True, timeout=10)
+            if got.returncode == 0:
+                out.append((sock, sum(len(t["windows"]) for o in json.loads(got.stdout) for t in o["tabs"])))
+    return out
+
+
+def alive(pid: int) -> bool:
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] not in "ZX"
+    except OSError:
+        return False
+
+
+class Rig:
+    def __init__(self):
+        self.lab, self.env = Lab(), {"KITTYMUX_REX_PERSIST": "0"} if os.environ.get("KEPT_CONTROL") else {}
+        self.before = others(str(self.lab.home))
+        self.t = time.monotonic()
+
+    def ok(self, what):
+        print(f"ok: {what} ({time.monotonic() - self.t:.1f} s)", flush=True)
+        self.t = time.monotonic()
+
+    def start(self):
+        self.k = self.lab.kitty(env=self.env)
+        return self.k
+
+    def shape(self):
+        """{folder and program: the program's pid} by tab, as a person would see it."""
+        tabs = {}
+        for w in self.k.panes().values():
+            tabs.setdefault(w["tab"], []).append((w["cwd"].rsplit("/", 1)[-1], self.pid(w)))
+        return sorted(tabs.values())
+
+    @staticmethod
+    def pid(w):
+        return int((w["user_vars"].get("kittymux_kept") or ":0:").split(":")[1])
+
+    def settled(self, panes, wait=12):
+        """Every pane but the plain ones says what it keeps."""
+        until(lambda: f"{panes} kept panes, got {self.shape()}", lambda: sum(alive(self.pid(w)) for w in self.k.panes().values()) == panes, wait)
+        return self.shape()
+
+    def run(self):
+        lab = self.lab
+        lab.start_server()
+        home = lab.home / "home"
+        for d in ("one", "two"):
+            (home / d).mkdir()
+        k = self.start()
+        if self.env:
+            time.sleep(1)
+        else:
+            self.settled(1)
+            self.ok("the very first tab lives in Rex")
+        first, = k.panes()
+        k.type(first, f"cd {home}/one\r")
+        a = int(k.rc("launch", "--type=tab", "--cwd", str(home / "two")))
+        k.rc("launch", "--location=vsplit", "--cwd=current")
+        k.rc("launch", "--type=tab", "claude")
+        k.rc("launch", "--type=tab", "sleep", "5000")
+        k.type(a, "echo marker-$((40+2)); sleep 7777\r")
+        until("no marker", lambda: "marker-42" in k.text(a))
+        if not self.env:
+            self.settled(4)
+        until("the folder does not follow", lambda: self.shape()[0][0][0] == "home" or any(n == "one" for t in self.shape() for n, _ in t))
+        time.sleep(1)
+        was = self.shape()
+        saved = lab.home / f"state/sessions/autosave-{k.proc.pid}.kitty-session"
+        until("the layout was not saved", lambda: saved.exists() and (self.env or saved.read_text().count("KIRX_KEPT_WAS") == 4), 20)
+        self.ok("shells, a split and an agent, and their layout is saved")
+
+        k.stop(signal.SIGKILL)
+        pids = [p for t in was for _n, p in t if p]
+        assert pids and all(map(alive, pids)), f"kitty was killed and took its programs along: {was}"
+        t = time.monotonic()
+        k = self.start()
+        took = time.monotonic() - t
+        kept = [t for t in was if any(p for _n, p in t)]
+        got = self.settled(4)
+        assert [t for t in got if any(p for _n, p in t)] == kept, f"after a crash {got}, before {kept}"
+        by = {self.pid(w): i for i, w in k.panes().items()}
+        busy = next(i for p, i in by.items() if b"7777" in b"".join(open(c, "rb").read() for c in glob.glob(f"/proc/{p}/cmdline")) or "marker-42" in k.text(i))
+        until(lambda: f"title {k.panes()[busy]['title']}", lambda: "sleep 7777" in k.panes()[busy]["title"])
+        self.ok(f"kitty killed: the same programs in the same tabs, splits, folders and titles, {took:.2f} s after the start")
+
+        n = int(k.rc("launch", "--type=tab"))
+        until("the new tab is not kept", lambda: self.pid(k.panes()[n]))
+        pid = self.pid(k.panes()[n])
+        k.rc("close-tab", "--match", f"window_id:{n}")
+        until("a closed tab runs on", lambda: not alive(pid))
+        until("its terminal is still in Rex", lambda: len(lab.blocks()) == 4)
+        self.ok("closing a tab ends what ran in it")
+
+        k.rc("action", "close_os_window", ok=False)
+        k.proc.wait(10)
+        assert all(map(alive, pids)), "closing the window ended a program"
+        left = subprocess.run([str(ROOT / "bin/kirx"), "left"], env=k.env, capture_output=True, text=True).stdout
+        assert left.count("kept") >= 4 and "sleep" in left and "claude" not in left.split("\n")[0], left
+        k = self.start()
+        got = self.settled(4)
+        assert [t for t in got if any(p for _n, p in t)] == kept, f"after closing {got}, before {kept}"
+        self.ok("window closed: everything runs on, kirx left lists it, and the next kitty shows it")
+
+        for i, w in k.panes().items():                           # the program that was never in Rex
+            if not self.pid(w):
+                k.rc("close-tab", "--match", f"window_id:{i}")
+        lab.stop_server()
+        lab.start_server()
+        until(lambda: f"after a restart {self.shape()}", lambda: all(p not in pids and alive(p) for t in self.shape() for _n, p in t), 15)
+        for i in k.panes():
+            until(lambda: f"pane {i} does not say so: {k.text(i)!r}", lambda: ENDED in k.text(i).replace("\n", " "))
+        assert sorted(n for t in self.shape() for n, _p in t) == sorted(n for t in kept for n, _p in t), self.shape()
+        until(lambda: f"Rex kept empty shells: {lab.blocks()}", lambda: len(lab.blocks()) == 4)
+        self.ok("Rex restarted: each pane says what ended and has a new shell in its folder, and nothing is left behind")
+
+        lab.stop_server(signal.SIGKILL)
+        until(lambda: f"no shells after Rex went: {[k.text(i) for i in k.panes()]}", lambda: all(k.text(i).count(ENDED) >= 1 and w["at_prompt"] and "rex-attach" not in str(w["foreground_processes"]) for i, w in k.panes().items()), 15)
+        t = time.monotonic()
+        n = int(k.rc("launch", "--type=tab"))
+        until("no ordinary tab without Rex", lambda: "ready>" in k.text(n))
+        took = time.monotonic() - t
+        assert took < 1.5 and not k.panes()[n]["user_vars"].get("kittymux_kept"), (took, k.panes()[n])
+        self.ok(f"Rex gone: ordinary shells in the same folders, and a new tab opens in {took:.2f} s")
+        k.rc("close-tab", "--match", f"window_id:{n}")
+
+        # A reboot: nothing in memory is left, and Rex brings back empty terminals.
+        lab.start_server()
+        k.stop()
+        k = self.start()
+        until("no tab with Rex back", lambda: k.panes())
+        k.rc("launch", "--type=tab", "--cwd", str(home / "one"))
+        k.rc("launch", "--location=vsplit", "--cwd", str(home / "two"))
+        saved = lab.home / f"state/sessions/autosave-{k.proc.pid}.kitty-session"
+        until("the layout was not saved again", lambda: saved.exists() and "/two" in saved.read_text() and "KIRX_KEPT_WAS" in saved.read_text(), 25)
+        shape = [[n for n, _p in t] for t in self.shape()]
+        k.stop(signal.SIGKILL)
+        lab.stop_server()
+        shutil.rmtree(lab.home / "run")
+        (lab.home / "run").mkdir(mode=0o700)
+        lab.start_server()
+        k = self.start()
+        until(lambda: f"after a reboot {self.shape()}, before {shape}", lambda: [[n for n, _p in t] for t in self.shape()] == shape, 12)
+        for i in k.panes():
+            until(lambda: f"pane {i} does not say so: {k.text(i)!r}", lambda: ENDED in k.text(i).replace("\n", " "))
+        self.ok("after a reboot: the same tabs, splits and folders, new shells, and each says so")
+        assert others(str(lab.home)) == self.before, "another kitty on this computer changed"
+        self.ok("no other kitty was touched")
+
+
+def main():
+    if gone := missing():
+        print("SKIP: needs " + gone)
+        return 0
+    rig = Rig()
+    try:
+        rig.run()
+        print("PASS")
+        return 0
+    except AssertionError as err:
+        print("FAIL:", err)
+        for k in rig.lab.kitties[-1:]:
+            print(k.log.read_text()[-1500:])
+        return 1
+    finally:
+        rig.lab.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
