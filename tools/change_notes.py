@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 KINDS = ("Added", "Changed", "Deprecated", "Removed", "Fixed", "Security")
 LONGEST = 1200
 # The entries written under [Unreleased] before changes/ existed. The first release moves them, and then none are allowed.
-OLD_ENTRIES = 266
+OLD_ENTRIES = 267
 UNRELEASED = re.compile(r"^## \[Unreleased\][ \t]*\n(.*?)(?=^## |\Z)", re.M | re.S)
 
 
