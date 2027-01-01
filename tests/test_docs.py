@@ -287,7 +287,7 @@ class ShortcutTests(unittest.TestCase):
 
 class CliReferenceTests(unittest.TestCase):
     def test_session_help_does_not_overpromise(self):
-        for path in ("README.md", "docs/users/shortcuts.mdx", "docs/users/glossary.mdx", "bin/kittymux"):
+        for path in ("README.md", "docs/users/shortcuts.mdx", "docs/users/glossary.mdx", "python/kirx_cli/dispatch.py"):
             text = read(os.path.join(ROOT, path)).lower()
             for claim in ("every session operation", "crash-proof"):
                 self.assertNotIn(claim, text, path)
@@ -300,7 +300,7 @@ class CliReferenceTests(unittest.TestCase):
             self.assertIn(command, guide)
 
     def test_every_command_in_the_help_has_a_reference_entry(self):
-        src = read(os.path.join(ROOT, "bin", "kittymux"))
+        src = read(os.path.join(ROOT, "python", "kirx_cli", "dispatch.py"))
         doc = src.split('"""', 2)[1]
         commands = re.findall(r"(?m)^  kirx ([\w-]+)\s", doc)
         self.assertGreater(len(commands), 15)
@@ -393,7 +393,7 @@ class FactTests(unittest.TestCase):
                 self.assertIn(var, self.src, f"{p}: {var} is not read anywhere in the code")
 
     def test_every_kittymux_command_in_code_exists(self):
-        cli = read(os.path.join(ROOT, "bin", "kittymux"))
+        cli = read(os.path.join(ROOT, "python", "kirx_cli", "dispatch.py"))
         known = set(re.findall(r'(?m)^    if cmd == "([\w-]+)"', cli))
         for group in re.findall(r"cmd in \(([^)]*)\)", cli):
             known |= set(re.findall(r'"([\w-]+)"', group))

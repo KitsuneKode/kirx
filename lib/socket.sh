@@ -45,7 +45,7 @@ mux_kitty_sockets() {
     done < <(while IFS= read -r d; do ls -t "$d"/mykitty-* 2>/dev/null; done < <(mux_socket_dirs))
 }
 
-# Where kitty sockets are looked for, one directory per line, in the same order as bin/kittymux's _socket_dirs(): $KITTYMUX_SOCKET_DIRS (':'-separated, existing
+# Where kitty sockets are looked for, one directory per line, in the same order as kirx_cli.sockets._socket_dirs(): $KITTYMUX_SOCKET_DIRS (':'-separated, existing
 # directories only: tests, or a setup that keeps its sockets elsewhere) replaces the defaults; otherwise the private $XDG_RUNTIME_DIR first, then /tmp.
 mux_socket_dirs() {
     local d

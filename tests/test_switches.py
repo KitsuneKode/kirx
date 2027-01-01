@@ -213,7 +213,7 @@ class NoInlineChecksTests(unittest.TestCase):
     ALLOWED = {"kittymux_switches.py", "kittymux_features.py"}      # the catalog, and the facade that names the twelve
 
     def sources(self):
-        for folder, pattern in (("python", ".py"), ("bin", ""), ("lib", ".sh")):
+        for folder, pattern in (("python", ".py"), ("python/kirx_cli", ".py"), ("bin", ""), ("lib", ".sh")):
             base = os.path.join(self.ROOT, folder)
             for name in sorted(os.listdir(base)):
                 path = os.path.join(base, name)

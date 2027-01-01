@@ -1,5 +1,4 @@
-import importlib.machinery
-import importlib.util
+import importlib
 import json
 import socket
 import subprocess
@@ -46,9 +45,7 @@ class DiscoverTests(unittest.TestCase):
             started.update(args=args, env=env or {})
             raise KeyboardInterrupt
 
-        loader = importlib.machinery.SourceFileLoader("kittymux_cli_demo_test", str(ROOT / "bin" / "kittymux"))
-        cli = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-        loader.exec_module(cli)
+        from kirx_cli import demo as cli
         with tempfile.TemporaryDirectory() as d, patch.object(tempfile, "tempdir", d), \
                 patch.object(cli.shutil, "which", side_effect=lambda name: "/usr/bin/kitty" if name == "kitty" else None), \
                 patch.object(cli, "_fc_families", return_value=set()), patch.object(cli.subprocess, "Popen", start), \

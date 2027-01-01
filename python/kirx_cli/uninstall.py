@@ -1,0 +1,131 @@
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+
+from . import HOME_DIR
+from .common import BAD, CFG, OK, STATE, c
+
+
+_MANAGED_FILES = ("kittymux-keys.conf", "kittymux-leader.conf", "include-tab-edge.conf", "include-tab-bar.conf", "open-actions.conf")
+
+
+def _is_ours(path: str) -> bool:
+    """A file install.sh rendered (it starts with kittymux's marker), not one you wrote yourself."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.readline().startswith("# kittymux —")
+    except OSError:
+        return False
+
+
+def plan_uninstall(cfg_dir: str, home_dir: str, font_dir: str, bin_dir: str | None = None) -> dict:
+    """What install.sh put in place, found by looking — nothing is removed here.
+    {"conf_lines": [...], "links": [...], "files": [...], "font": path|None}"""
+    conf = os.path.join(cfg_dir, "kitty.conf")
+    ours = {f"include {os.path.join(cfg_dir, n)}" for n in ("kittymux-keys.conf", "kittymux-leader.conf",
+                                                            "include-tab-edge.conf")}
+    ours |= {f"include {os.path.join(home_dir, 'kittymux.conf')}",
+             f"geninclude {os.path.join(home_dir, 'python', 'kittymux_layout.py')}"}
+    try:
+        with open(conf, encoding="utf-8") as f:
+            lines = [ln.rstrip("\n") for ln in f]
+    except OSError:
+        lines = []
+    py_dir = os.path.join(home_dir, "python")
+    links = []
+    try:
+        for name in sorted(os.listdir(cfg_dir)):
+            path = os.path.join(cfg_dir, name)
+            if (name in ("tab_bar.py", "window_title_bar.py") or name.startswith("kittymux_")) and os.path.islink(path) \
+                    and os.path.realpath(path).startswith(os.path.realpath(py_dir) + os.sep):
+                links.append(path)
+    except OSError:
+        pass
+    if bin_dir:
+        for name in ("kittymux", "kirx", "kirx-mcp"):
+            cmd = os.path.join(bin_dir, name)
+            target = os.path.join(home_dir, "bin", name)
+            if os.path.islink(cmd) and os.path.realpath(cmd) == os.path.realpath(target):
+                links.append(cmd)
+    files = [os.path.join(cfg_dir, n) for n in _MANAGED_FILES if os.path.isfile(os.path.join(cfg_dir, n))
+             and (n != "open-actions.conf" or _is_ours(os.path.join(cfg_dir, n)))]
+    font = os.path.join(font_dir, "kittymux-icons.ttf")
+    return {"conf_lines": [ln for ln in lines if ln.strip() in ours], "links": links, "files": files,
+            "font": font if os.path.isfile(font) else None}
+
+
+def apply_uninstall(plan: dict, cfg_dir: str, stamp: str) -> None:
+    """Carry the plan out. kitty.conf is backed up first; only the exact lines install.sh added go."""
+    conf = os.path.join(cfg_dir, "kitty.conf")
+    if plan["conf_lines"] and os.path.isfile(conf):
+        shutil.copy2(conf, f"{conf}.bak.kittymux-uninstall-{stamp}")
+        with open(conf, encoding="utf-8") as f:
+            kept = [ln for ln in f.read().split("\n") if ln.strip() not in set(plan["conf_lines"])]
+        text = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).rstrip("\n") + "\n"
+        with open(conf, "w", encoding="utf-8") as f:
+            f.write(text)
+    for path in plan["links"] + plan["files"] + ([plan["font"]] if plan["font"] else []):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def unsafe_purge_reason(path: str, home: str | None = None) -> str | None:
+    """Why `uninstall --purge` must NOT delete `path` (it comes from $KITTYMUX_STATE, which can be mistyped): the root, your home or anything above it, a symlink, or a directory that
+    does not look like kittymux's own (named `kittymux`, or holding files only kittymux writes). None = safe."""
+    home = os.path.realpath(home or os.path.expanduser("~"))
+    try:
+        real = os.path.realpath(path)
+        if os.path.islink(path):
+            return f"{path} is a symlink"
+        if not os.path.isdir(real):
+            return None                                     # nothing there: nothing to delete
+        if real == "/" or real == home or home.startswith(real.rstrip("/") + "/"):
+            return f"{real} is your home directory or one above it"
+        ours = ("inbox.jsonl", "agent-sessions.json", "scan-", "panes-", "layout-", "decisions-", "notify-mute-until", "sessions")
+        names = os.listdir(real)
+        if os.path.basename(real) != "kittymux" and not any(n.startswith(ours) for n in names):
+            return f"{real} does not look like a kittymux state directory (set KITTYMUX_STATE to a directory named 'kittymux', or delete it yourself)"
+    except OSError as e:
+        return str(e)
+    return None
+
+
+def uninstall(argv: list[str]) -> int:
+    """Take kittymux back out of kitty: the include lines, symlinks, generated files, icon font and
+    Claude hooks. Dry run unless --yes; the state dir (layouts, caches) only goes with --purge."""
+    yes, purge = "--yes" in argv, "--purge" in argv
+    font_dir = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "fonts")
+    bin_dir = os.environ.get("XDG_BIN_HOME") or os.path.expanduser("~/.local/bin")
+    plan = plan_uninstall(CFG, HOME_DIR, font_dir, bin_dir)
+    print(c("1", "kirx uninstall") + ("" if yes else c("2", "  (dry run — nothing is changed)")))
+    for ln in plan["conf_lines"]:
+        print(f"  kitty.conf  - {ln}")
+    for path in plan["links"] + plan["files"] + ([plan["font"]] if plan["font"] else []):
+        print(f"  remove      {path}")
+    print(f"  Claude Code hooks: `kirx hooks --remove`" + ("" if yes else " (would run)"))
+    if purge:
+        print(f"  state dir   {STATE}")
+    if not (plan["conf_lines"] or plan["links"] or plan["files"] or plan["font"]):
+        print(f"  {OK} nothing of kirX is installed in {CFG}")
+    if not yes:
+        print("\nrerun with --yes to do it" + (" (and --purge also deletes the state dir)" if not purge else ""))
+        return 0
+    apply_uninstall(plan, CFG, time.strftime("%Y%m%d-%H%M%S"))
+    from .hooks import hooks
+    hooks(["--remove"])
+    if purge:
+        why = unsafe_purge_reason(STATE)
+        if why:
+            print(f"{BAD} not deleting the state dir: {why}", file=sys.stderr)
+        else:
+            shutil.rmtree(STATE, ignore_errors=True)
+    if shutil.which("fc-cache"):
+        subprocess.run(["fc-cache", "-f", font_dir], capture_output=True)
+    print(f"\n{OK} removed. Running kitties keep their loaded config until reloaded (ctrl+shift+alt+r) or restarted;")
+    print("  until then their tab bar keeps working. Your kitty.conf backup: kitty.conf.bak.kittymux-uninstall-*")
+    return 0

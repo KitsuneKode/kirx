@@ -1,6 +1,4 @@
 """Tests for kittymux_skill, `kittymux skill`, `kittymux tabs`, and `kittymux settings preset pixel`."""
-import importlib.machinery
-import importlib.util
 import io
 import json
 import os
@@ -14,16 +12,9 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 
+from kirx_cli import skill, tabs
 import kittymux_skill as SK  # noqa: E402
 import kittymux_switches as SW  # noqa: E402
-
-
-def load_cli():
-    loader = importlib.machinery.SourceFileLoader("kittymux_skill_cli_test", str(ROOT / "bin" / "kittymux"))
-    spec = importlib.util.spec_from_loader(loader.name, loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    return mod
 
 
 class SkillTests(unittest.TestCase):
@@ -79,36 +70,32 @@ class SkillTests(unittest.TestCase):
 
 
 class PixelPresetAndTabsCLITests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.cli = load_cli()
-
     def test_tabs_cmd_json_outputs_live_snapshot(self):
         with tempfile.TemporaryDirectory() as sdir, patch.dict(os.environ, {"KITTYMUX_STATE": sdir}, clear=False):
             doc = {"version": 1, "windows": [{"kitty_pid": os.getpid(), "host": "devbox", "tabs": [{"title": "web", "state": "waiting"}]}]}
             (Path(sdir) / "tabs.json").write_text(json.dumps(doc), encoding="utf-8")
             buf = io.StringIO()
             with redirect_stdout(buf):
-                rc = self.cli.tabs_cmd(["--json"])
+                rc = tabs.tabs_cmd(["--json"])
             self.assertEqual(rc, 0)
             parsed = json.loads(buf.getvalue())
             self.assertEqual(parsed["windows"][0]["tabs"][0]["title"], "web")
             self.assertEqual(parsed["windows"][0]["host"], "devbox")
             text = io.StringIO()
             with redirect_stdout(text):
-                self.assertEqual(self.cli.tabs_cmd([]), 0)
+                self.assertEqual(tabs.tabs_cmd([]), 0)
             self.assertIn("This computer", text.getvalue())
             self.assertNotIn("devbox", text.getvalue())
 
     def test_skill_cmd_print_outputs_skill_markdown(self):
         buf = io.StringIO()
         with redirect_stdout(buf):
-            rc = self.cli.skill_cmd(["--print"])
+            rc = skill.skill_cmd(["--print"])
         self.assertEqual(rc, 0)
         self.assertIn("kittymux tabs --json", buf.getvalue())
         err = io.StringIO()
         with redirect_stderr(err):
-            self.assertEqual(self.cli.skill_cmd(["--bogus"]), 2)
+            self.assertEqual(skill.skill_cmd(["--bogus"]), 2)
 
 
 if __name__ == "__main__":
