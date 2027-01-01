@@ -48,7 +48,10 @@ def watched(act, quiet=.3):
     settle(.2)
     move(*REST)
     settle(.25)
-    at = act()
+    size, at = frames.stat().st_size, act()
+    end = time.monotonic() + 4
+    while frames.stat().st_size == size and time.monotonic() < end:         # a busy machine takes its time for the first picture
+        time.sleep(.01)
     settle(quiet)
     record.unlink(missing_ok=True)
     seen = list(swaps())
