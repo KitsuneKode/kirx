@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- **Safer command output after updates.** kirX checks that its optional reader and status hook match the installed sources. An interrupted reader can no longer mix a partial reply with a second JSON document. A failed output write returns exit code 120.
+- **Safer command output after updates.** kirX checks that its optional reader and status hook match the installed sources. If the reader crashes or times out, Python answers once. The launcher discards partial replies and reports output errors.
 
 - **Faster pane and inbox lookups.** The optional Rust reader now handles `kirx target`, `kirx inbox --json` and `kirx activity --json` when Activity has no live agent windows to look up. Live window details still come from the Python picker.
 

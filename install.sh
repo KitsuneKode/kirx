@@ -62,9 +62,11 @@ ok "deps: jq, python3, fzf, git, kitty ${kitty_ver:-?}"
 
 # A missing toolchain or a partial build must leave the fallbacks in use.
 clear_helpers() {
-    rm -f -- "$KITTYMUX_HOME/native/target/release/"{kirx-read,kirx-tabs,kirx-status}
+    rm -f -- "$KITTYMUX_HOME/native/target/release/"{kirx-read,kirx-tabs,kirx-status,kirx-read.manifest,kirx-status.manifest}
 }
-if clear_helpers && command -v cargo >/dev/null && command -v rustc >/dev/null &&
+if [[ -f $KITTYMUX_HOME/RELEASE && ! -e $KITTYMUX_HOME/native/Cargo.toml ]]; then
+    say "Using packaged helpers when their manifests match."
+elif clear_helpers && command -v cargo >/dev/null && command -v rustc >/dev/null &&
     cargo build --quiet --locked --release --manifest-path "$KITTYMUX_HOME/native/Cargo.toml" \
         -p kirx-rex-attach -p kirx-hooks --target-dir "$KITTYMUX_HOME/native/target" 2>/dev/null; then
     ok "Built native status, reader and Rex pane clients. Open panes keep their current client."

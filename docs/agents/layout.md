@@ -48,7 +48,23 @@ One Cargo workspace in `native/` shares a lockfile, dependencies and a release d
 - `kirx-hooks` builds `kirx-status` (message-first variables) and `kirx-read`. The reader shares `tabs.json` between tabs and target, and replays `inbox.jsonl` for inbox and activity. The widget snapshot is truncated and can lag. The scanner and watcher still own writes, permissions and redaction.
 - `native/hooks/src/bin/kirx-read/` returns 75 without output for Python fallback. This includes unsupported JSON or arguments, complex missing-name quoting, and merges involving bound prompts or competing message bodies. Activity checks for possible populated scans without connecting. Only `kittymux_pick.collect` lists live windows, resolves titles and handles stale panes. Never substitute a focused pane, cached agent list or journal argv.
 - Before forwarding input, both launchers probe the helper against the launcher’s checkout. `native/hooks/build.rs` embeds fingerprints of the files listed in `native/hooks/contract.rs`. The probe recomputes them from source bytes, even after a pull without a rebuild. Add any new contract files to that list. The fingerprint detects stale builds and does not authenticate executables. Installation clears both helpers before building and again on failure.
-- `bin/kirx` buffers the read helper’s single output stream until it exits. The probe has 300 ms and the read has one second. Exit 120 means a failed write and is final. Retry in Python only for exit 75 or a signal with no reply. Non-UTF-8 locales and Python encoding overrides use Python directly.
+- `bin/kirx` buffers only the reader’s stdout. In `--buffered` mode the reader puts target errors there too, so the launcher can route them by exit code while keeping crash diagnostics out of the reply. The probe has 300 ms and the read has one second. Publish exits 0–3 and preserve 120 on write failure. For every other exit, discard the buffer and run Python once. Non-UTF-8 locales, Python encoding or buffering overrides, and nonterminal character devices other than `/dev/null` go directly to Python.
+
+### Packaging the native helpers
+
+Build `kirx-hooks` in the full source checkout. Ship `kirx-read` (includes tabs) and `kirx-status`, each with its own `.manifest` file beside it. There is no separate `kirx-tabs` binary. From the checkout root, with `stage` pointing at the unpacked release directory, run the following under `set -e` before creating the archive.
+
+```bash
+dest="$stage/native/target/release"
+mkdir -p "$dest"
+for name in kirx-read kirx-status; do
+    helper="native/target/release/$name"
+    cp "$helper" "$dest/$name"
+    "$helper" --kirx-abi "$PWD" > "$dest/$name.manifest"
+done
+```
+
+Ship the root `RELEASE` marker and the matching `bin/`, `lib/` and `python/` files. Without `native/Cargo.toml`, each packaged helper checks the manifest against its embedded build identity and recomputes the fingerprint of its shipped inputs. Missing or mismatched files select the fallback. Source checkouts still verify Rust inputs even if a manifest exists. The installer leaves packaged binaries in place. Archive signing and verification remain separate.
 
 ## Everything else
 

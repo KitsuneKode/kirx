@@ -36,12 +36,22 @@ fn run() -> Option<Reply> {
     if args.first() == Some(&"--kirx-abi") {
         return Some(Reply::Output(0, kirx_hooks::abi("read")? + "\n"));
     }
+    let buffered = args.first() == Some(&"--buffered");
+    let args = args.strip_prefix(&["--buffered"]).unwrap_or(&args);
     let root = directory()?;
     Some(Reply::Output(
         0,
-        match args.as_slice() {
+        match args {
             ["tabs", "--json"] => tabs::list(load_tabs(&root)?),
-            ["target", rest @ ..] => return target::resolve(&root, rest),
+            ["target", rest @ ..] => {
+                // Keep diagnostics from timeout and the runtime off the
+                // launcher's pipe. It routes target errors by exit status.
+                return match target::resolve(&root, rest)? {
+                    Reply::Error(_, err) if err.contains('\0') => None,
+                    Reply::Error(code, err) if buffered => Some(Reply::Output(code, err)),
+                    reply => Some(reply),
+                };
+            }
             ["inbox", rest @ ..] => inbox::list(&root, rest)?,
             ["activity", "--json"] => activity::list(&root)?,
             _ => return None,
@@ -61,13 +71,7 @@ fn main() -> ExitCode {
                     .and_then(|_| stream.flush()),
             )
         }
-        Some(Reply::Error(code, err)) => {
-            // A raw NUL in a damaged title cannot survive shell buffering.
-            if err.contains('\0') {
-                return ExitCode::from(75);
-            }
-            (code, io::stderr().write_all(err.as_bytes()))
-        }
+        Some(Reply::Error(code, err)) => (code, io::stderr().write_all(err.as_bytes())),
     };
     ExitCode::from(if result.is_ok() { code } else { 120 })
 }

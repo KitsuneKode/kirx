@@ -10,15 +10,18 @@ reader=$release/kirx-read
 if [[ $1 == target || ( $1 == tabs && $2 == --json && $# == 2 ) ||
       ( $1 == activity && $2 == --json ) || ( $1 == inbox && ( $2 == list || $2 == -* ) && " $* " == *" --json "* ) ]]; then
     locale_name=${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}
+    # On nonterminal devices, Python's buffering decides whether a write
+    # error occurs in print or during the final interpreter flush.
     if [[ ${KIRX_NATIVE_HOOKS:-} != python && -f $reader && -x $reader &&
-          -z ${PYTHONIOENCODING:-}${PYTHONUTF8:-}${PYTHONCOERCECLOCALE:-} &&
+          ( ! -c /dev/stdout || -t 1 || /dev/stdout -ef /dev/null ) &&
+          -z ${PYTHONUNBUFFERED:-}${PYTHONIOENCODING:-}${PYTHONUTF8:-}${PYTHONCOERCECLOCALE:-} &&
           ${locale_name,,} == *.utf?([_-])8 ]] &&
-        abi=$(timeout -k 0.1 0.3 "$reader" --kirx-abi "${dir%/*}" </dev/null 2>/dev/null) && [[ $abi =~ ^read-2-[0-9a-f]{16}$ ]]; then
+        abi=$(timeout -k 0.1 0.3 "$reader" --kirx-abi "${dir%/*}" </dev/null 2>/dev/null) && [[ $abi =~ ^read-3-[0-9a-f]{16}$ ]]; then
         # Each reply uses one stream. Keep even trailing newlines until the
         # reader has exited successfully. Discard partial replies on failure.
         reply=$(
             {
-                timeout -k 0.1 1 "$reader" "$@" 2>&1
+                timeout -k 0.1 1 "$reader" --buffered "$@"
                 rc=$?
                 printf .
                 exit "$rc"
@@ -35,8 +38,10 @@ if [[ $1 == target || ( $1 == tabs && $2 == --json && $# == 2 ) ||
             fi
             exit "$rc"
         fi
-        # Retry only explicit fallback or a signal before any output.
-        (( rc == 75 )) || { (( rc > 128 && rc <= 192 )) && [[ -z $reply ]]; } || exit "$rc"
+        # No reply has reached the caller. Discard any partial document
+        # and let Python answer, except for a final output failure.
+        (( rc == 120 )) && exit 120
+        unset reply
     fi
 fi
 native=$release/kirx-rex-attach

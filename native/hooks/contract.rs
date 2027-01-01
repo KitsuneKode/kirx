@@ -37,6 +37,10 @@ pub const READ: &[&str] = &[
     "native/state/Cargo.toml",
     "native/state/src/lib.rs",
     "python/kirx_cli/dispatch.py",
+    "python/kirx_cli/common.py",
+    "python/kittymux_retired.py",
+    "python/kittymux_cliargs.py",
+    "python/kittymux_launcher.py",
     "python/kirx_cli/target.py",
     "python/kirx_cli/tabs.py",
     "python/kirx_cli/inbox.py",
@@ -57,9 +61,12 @@ pub fn paths<'a>(inputs: &'a [&'a str]) -> impl Iterator<Item = &'a str> {
     SHARED.iter().chain(inputs).copied()
 }
 
-pub fn fingerprint(root: &Path, inputs: &[&str]) -> io::Result<String> {
+pub fn fingerprint(root: &Path, inputs: &[&str], packaged: bool) -> io::Result<String> {
     let mut hash = DefaultHasher::new();
     for path in paths(inputs) {
+        if packaged && path.starts_with("native/") {
+            continue;
+        }
         path.hash(&mut hash);
         fs::read(root.join(path))?.hash(&mut hash);
     }

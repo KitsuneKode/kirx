@@ -31,10 +31,10 @@ class Hooks(unittest.TestCase):
         self.root = root = Path(tmp.name)
         self.env = dict(HOME=tmp.name, PATH=f"{root}:{os.environ['PATH']}", KITTYMUX_STATE=tmp.name,
                         KITTYMUX_SOCKET_DIRS=tmp.name, REX_AUTOSTART="0", LC_ALL="C.UTF-8")
-        for name in ("status", "read"):
+        for name, version in (("status", 2), ("read", 3)):
             binary = RELEASE / f"kirx-{name}"
             self.assertTrue(binary.is_file(), f"build {binary} first")
-            self.assertRegex(subprocess.check_output([binary, "--kirx-abi"]).decode(), rf"^{name}-2-[0-9a-f]{{16}}$")
+            self.assertRegex(subprocess.check_output([binary, "--kirx-abi"]).decode(), rf"^{name}-{version}-[0-9a-f]{{16}}$")
 
     def files(self):
         return {f.name: (f.stat().st_mode, f.read_bytes()) for f in self.root.iterdir() if f.is_file()}
@@ -302,8 +302,59 @@ with socket.socket(socket.AF_UNIX) as s:
             for exe in (TABS, RELEASE / "kirx-read"):
                 for args, dest in [(("inbox", "--json"), "stdout"), (("target", "missing"), "stderr")]:
                     with self.subTest(exe=exe, dest=dest):
-                        p = subprocess.run([exe, *args], env=self.env, timeout=3, **{dest: full})
+                        streams = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                        streams[dest] = full
+                        p = subprocess.run([exe, *args], env=self.env, timeout=3, **streams)
                         self.assertEqual(p.returncode, 120)
+
+    def test_full_device_matches_python(self):
+        # A small reply can fail in the interpreter's final flush (120).
+        # A large reply can fail in print itself (1), depending on Python.
+        with open("/dev/full", "wb") as full:
+            def run(mode):
+                result = subprocess.run([TABS, "inbox", "--json"], stdout=full, stderr=subprocess.PIPE,
+                                        env=dict(self.env, KIRX_NATIVE_HOOKS=mode), timeout=4)
+                return result.returncode, result.stderr
+
+            for size in (0, 4000):
+                events = [dict(op="add", id=f"sample-{i}", t=i, pid=7, w=str(i), kind="question",
+                               status="unread", body="x" * size) for i in range(60)]
+                (self.root / "inbox.jsonl").write_text("\n".join(map(json.dumps, events)))
+                with self.subTest(size=size):
+                    expected = run("python")
+                    self.assertNotEqual(expected[0], 0)
+                    self.assertEqual(run("native"), expected)
+
+    def test_packaged_helpers(self):
+        root, release = self.checkout()
+        (root / "RELEASE").write_text("v0.0.1\n")
+        for path in (root / "native").iterdir():
+            if path.name != "target":
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+        for name, args, source in [
+            ("read", ["kirx", "tabs", "--json"], "python/kirx_cli/common.py"),
+            ("status", ["mux-status", "--print", "working"], "lib/mux-status.sh"),
+        ]:
+            with self.subTest(helper=name):
+                exe = release / f"kirx-{name}"
+                shutil.copy(RELEASE / exe.name, exe)
+                cmd = [root / "bin" / args[0], *args[1:]]
+                expected = invoke(self.env, "python", *cmd)
+                # The source tree exports the exact build identity for the archive.
+                identity = subprocess.check_output([RELEASE / exe.name, "--kirx-abi", ROOT])
+                manifest = exe.with_suffix(".manifest")
+                self.assertEqual(invoke(self.env, "native", exe, "--kirx-abi"), (75, b"", b""))
+                manifest.write_bytes(identity)
+                self.assertEqual(invoke(self.env, "native", exe, "--kirx-abi"), (0, identity, b""))
+                self.assertEqual(invoke(self.env, "native", *cmd), expected)
+                self.stub(release, name, "echo ran")
+                self.assertEqual(invoke(self.env, "native", *cmd), (0, b"ran\n", b""))
+                manifest.write_text("stale\n")
+                self.assertEqual(invoke(self.env, "native", *cmd), expected)
+                manifest.write_bytes(identity)
+                with (root / source).open("a") as f:
+                    f.write("\n")
+                self.assertEqual(invoke(self.env, "native", *cmd), expected)
 
     def test_late_reader(self):
         path = self.root / "tabs.json"
@@ -325,7 +376,9 @@ with socket.socket(socket.AF_UNIX) as s:
         root, release = self.checkout()
         for name, cmd, files in [
             ("read", [root / "bin/kirx", "tabs", "--json"],
-             ["python/kittymux_inbox.py", "python/kirx_cli/target.py", "native/hooks/src/bin/kirx-read/activity.rs"]),
+             ["python/kittymux_inbox.py", "python/kirx_cli/target.py", "native/hooks/src/bin/kirx-read/activity.rs",
+              "python/kittymux_retired.py", "python/kittymux_cliargs.py", "python/kirx_cli/common.py",
+              "python/kittymux_launcher.py"]),
             ("status", [root / "bin/mux-status", "--print", "working"],
              ["lib/mux-status.sh", "native/hooks/src/question.rs", "native/kitty/src/lib.rs"]),
         ]:
@@ -363,25 +416,48 @@ with socket.socket(socket.AF_UNIX) as s:
         self.assertFalse((self.root / "stale").exists())
         self.assertFalse(list(release.glob("kirx-*")))
 
+        # Installing a source-free release must not clear its helper pairs.
+        (root / "RELEASE").write_text("v0.0.1\n")
+        (root / "native/Cargo.toml").unlink()
+        for name in ("read", "status"):
+            self.stub(release, name, "echo packaged")
+            (release / f"kirx-{name}.manifest").write_bytes(
+                subprocess.check_output([RELEASE / f"kirx-{name}", "--kirx-abi"]))
+        before = {f.name: f.read_bytes() for f in release.iterdir()}
+        subprocess.run(["bash", root / "install.sh"], env=self.env, check=True, capture_output=True)
+        self.assertEqual(before, {f.name: f.read_bytes() for f in release.iterdir()})
+
     def test_reader_failure(self):
         root, release = self.checkout()
         cmd = [root / "bin/kirx", "tabs", "--json"]
         expected = invoke(self.env, "python", *cmd)
         for script, result in [
             ("exit 75", expected), ("kill -KILL $$", expected),
-            ("exit 255", (255, b"", b"")), ("exit 120", (120, b"", b"")), ("exit 4", (4, b"", b"")),
-            ("printf partial; kill -KILL $$", (137, b"", b"")),
-            ("printf partial; exec sleep 2", (124, b"", b"")),
+            ("exit 255", expected), ("exit 120", (120, b"", b"")), ("exit 4", expected),
+            ("printf partial; kill -KILL $$", expected),
+            ("printf partial; exec sleep 2", expected),
+            ("printf panic >&2; exit 101", expected),
+            ("printf 'dumped core' >&2; exit 139", expected),
+            ("printf noise >&2; echo ran", (0, b"ran\n", b"")),
         ]:
             with self.subTest(script=script):
                 self.stub(release, "read", script)
                 self.assertEqual(invoke(self.env, "native", *cmd), result)
 
+    def test_reader_removed_after_probe(self):
+        root, release = self.checkout()
+        cmd = [root / "bin/kirx", "tabs", "--json"]
+        stub = release / "kirx-read"
+        stub.write_text('#!/bin/bash\nmv "$0" "$0.old"\nexec "' + str(RELEASE / stub.name) + '" "$@"\n')
+        stub.chmod(0o700)
+        self.assertEqual(invoke(self.env, "native", *cmd), invoke(self.env, "python", *cmd))
+        self.assertFalse(stub.exists())
+
     def test_python_encoding(self):
         root, release = self.checkout()
         self.stub(release, "read", "echo ran")
         cmd = [root / "bin/kirx", "tabs", "--json"]
-        for overrides in (dict(PYTHONIOENCODING="utf-16"), dict(PYTHONUTF8="0"),
+        for overrides in (dict(PYTHONIOENCODING="utf-16"), dict(PYTHONUTF8="0"), dict(PYTHONUNBUFFERED="1"),
                           dict(PYTHONCOERCECLOCALE="warn"), dict(LC_ALL="C")):
             with self.subTest(overrides=overrides):
                 env = dict(self.env, **overrides)

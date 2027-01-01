@@ -94,9 +94,9 @@ def main():
     parser.add_argument("--runs", type=int, default=200)
     parser.add_argument("--before", type=Path, help="optional directory containing original bin/ launchers and python/")
     args = parser.parse_args()
-    for name in ("status", "read"):
+    for name, version in (("status", 2), ("read", 3)):
         exe = ROOT / "native/target/release" / f"kirx-{name}"
-        if not subprocess.check_output([exe, "--kirx-abi"]).startswith(f"{name}-2-".encode()):
+        if not subprocess.check_output([exe, "--kirx-abi"]).startswith(f"{name}-{version}-".encode()):
             raise SystemExit(f"build {exe} first")
     with tempfile.TemporaryDirectory() as tmp:
         if args.reads:
