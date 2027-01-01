@@ -131,3 +131,9 @@ class SidebarMenus(unittest.TestCase):
             boss.confirm.call_args.args[1](True)
             boss.close_tab_no_confirm.assert_called_once_with(tabs[1])
             notice.assert_called_once_with(boss, "Left 1 tab open. Codex just finished.")
+
+    def test_toggling_without_an_os_window_does_not_allocate_a_project_fold(self):
+        import kittymux_pxbar as px
+        with patch.object(px._S, "expanded", set()), patch.object(px._S, "folds", {}):
+            px.toggle_group("web")
+            self.assertNotIn(None, px._S.folds)

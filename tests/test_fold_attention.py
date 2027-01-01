@@ -21,9 +21,6 @@ class FoldAttention(unittest.TestCase):
     def test_reload_discards_geometry_but_only_window_death_discards_preferences(self):
         from unittest.mock import patch
         with patch.object(px._S, "view", {}), patch.object(px._S, "windows", {}), patch.object(px._S, "folds", {}, create=True):
-            with patch.object(px._S, "expanded", set()):
-                px.toggle_group("web")
-            self.assertNotIn(None, px._S.folds)
             px._S.view[8] = {"start": 8}
             px.fold_project(8, "web", True)
             px.clear(8)
