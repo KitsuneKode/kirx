@@ -120,6 +120,32 @@ class ReviewCases(unittest.TestCase):
         account = dict(rows=[dict(label="5h", pct=u, rem_s=r, window_s=w) for u, r, w in limits], **attributes)
         return pages.usage({"ts": 100000, "providers": [{"name": "codex", **account}]}, now=now)
 
+    def test_only_old_data_names_the_last_known_balance_in_the_past(self):
+        for age, text in ((3540, "59m ago"), (259200, "3d ago")):
+            with self.subTest(age=age):
+                now = 1000000
+                account = dict(name="codex", sample_ts=now-age, collected_at=now,
+                               rows=[dict(label="wk", pct=39, rem_s=60480, window_s=604800)])
+                rows = pages.usage({"ts": now, "providers": [account]}, now=now)
+                self.assertEqual(rows[0]["headline"], ("Codex had 61% left", text + ". No forecast from old data."))
+                self.assertEqual(rows[0]["footer"], "Last sample " + text)
+                self.assertEqual(rows[1]["forecast"], "")
+                self.assertIsNone(rows[1]["marker"])
+
+    def test_footer_uses_the_newest_observation_instead_of_file_age(self):
+        data = sample()
+        data["providers"] = data["providers"][:1]
+        personal, work = data["providers"][0]["accounts"]
+        personal["sample_ts"] = 100000 - 3540
+        work["sample_ts"] = 100000 - 720
+        head = pages.usage(data, now=100000)[0]
+        self.assertEqual(head["footer"], "Last sample 12m ago")
+        self.assertIn("Claude Code Work", head["headline"][0])
+        personal["sample_ts"] = work["sample_ts"] = None
+        head = pages.usage(data, now=100000)[0]
+        self.assertNotIn("just now", head["footer"])
+        self.assertIn("time unknown", head["footer"])
+
     def test_ages_and_forecast_cutoffs(self):
         for seconds in (299, 300, 720, 900, 901):
             with self.subTest(seconds=seconds):

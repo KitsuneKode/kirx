@@ -102,6 +102,8 @@ def _limits(account, collected, now, live):
             key = m["label"].lower()
             title = PERIOD.get(key, M.display_name(m["label"]).capitalize() or "Limit")
             row = dict(P._item("", title), usage="info", age=age)
+            if observed and 0 < observed <= now:
+                row["sample_ts"] = observed
             if m["kind"] == "quota":
                 rem = m["rem_s"]
                 if rem is not None:
@@ -164,7 +166,12 @@ def _risk(limit):
 def _headline(choices):
     if not choices:
         return "Usage", "No current quota available."
-    provider, title, limit = min(choices, key=lambda c: _risk(c[2]))
+    current = [c for c in choices if not c[2]["stale"]]
+    if not current:
+        _, title, limit = max(choices, key=lambda c: c[2].get("sample_ts", 0))
+        age = limit["age"] if limit.get("sample_ts") else "Sample time unknown"
+        return f"{title} had {limit['right']}", f"{age}. No forecast from old data."
+    provider, title, limit = min(current, key=lambda c: _risk(c[2]))
     end = limit["end"]
     if not limit["meter"]:
         first = f"{title} is used up"
@@ -172,7 +179,7 @@ def _headline(choices):
         first = f"{title} runs out in about {_duration(end)}"
     else:
         first = f"{title} has {limit['right']}"
-    roomy = [(name == provider, other["meter"], who, other["right"]) for name, who, other in choices
+    roomy = [(name == provider, other["meter"], who, other["right"]) for name, who, other in current
              if other is not limit and other["tone"] == "calm" and other["meter"] > limit["meter"]]
     second = ""
     if limit["tone"] == "calm":
@@ -191,7 +198,7 @@ def usage(data, now: float | None = None, *, opened=None) -> list:
         return []
     now = time.time() if now is None else now
     live = data.get("live") if isinstance(data.get("live"), dict) else {}
-    out, choices = [], []
+    out, choices, samples = [], [], []
     providers = {}
     for p in data["providers"][:32]:
         if isinstance(p, dict) and (name := M.display_name(p.get("name"), 32).lower()):
@@ -216,12 +223,14 @@ def usage(data, now: float | None = None, *, opened=None) -> list:
             worst = min((r for r in limits if r["usage"] == "limit"), key=_risk, default=None)
             minis.append(worst)
             show_label = len(accounts) > 1 or bool(M.display_name(account.get("label")))
-            if worst and not worst["stale"]:
+            if worst:
                 choices.append((name, title + (" " + label if show_label else ""), worst))
             if show_label:
                 children.append(dict(P._item("", label, plan if plan != label else ""), usage="account", divider=bool(children)))
             for limit in limits:
                 limit["account"] = (account_index, label)
+                if (expanded or limit is worst or not worst) and limit.get("sample_ts"):
+                    samples.append(limit["sample_ts"])
             children.extend(limits)
         worst = minis[0] or next(filter(None, minis), None)
         info = next(r for r in children if r["usage"] != "account")
@@ -238,10 +247,11 @@ def usage(data, now: float | None = None, *, opened=None) -> list:
             out.extend(children)
     if out:
         out[0]["headline"] = _headline(choices)
-        ts = M.num(data.get("ts"))
-        ago = ("just now" if now - ts < 60 else f"{int((now-ts)//60)} min ago" if now-ts < 3600
-               else span(now-ts) + " ago") if ts and 0 < ts <= now + 300 else "age unknown"
-        out[0]["footer"] = "Read from this computer, " + ago
+        if samples:
+            age = now - max(samples)
+            out[0]["footer"] = "Last sample " + ("just now" if age < 60 else span(age) + " ago")
+        else:
+            out[0]["footer"] = "Sample time unknown"
     return out
 
 

@@ -213,9 +213,10 @@ def draw(pt, row, y, width, p, base, picked, pressed, motion, tip):
         detail, forecast = row["detail"], row["forecast"]
         if pt.text_w(forecast, SMALL, family=B.UI, tnum=True) > half:
             forecast = forecast.replace("at average pace", "at avg. pace")
-        if pt.text_w(detail, SMALL, family=B.UI, tnum=True) > half:
+        detail_room = half if forecast else right-left
+        if pt.text_w(detail, SMALL, family=B.UI, tnum=True) > detail_room:
             detail = detail.replace("Resets in ", "Reset ")
-        B._faded(pt, left, y+BOTTOM_Y, detail, SMALL, p.muted, half, family=B.UI, tnum=True)
+        B._faded(pt, left, y+BOTTOM_Y, detail, SMALL, p.muted, detail_room, family=B.UI, tnum=True)
         ink = _ink(p, row["tone"], bg, True) if row["tone"] in ("warm", "hot") else p.muted
         _right(pt, right, y+BOTTOM_Y, forecast, ink, SMALL, half)
     else:
