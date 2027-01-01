@@ -233,7 +233,7 @@ class Place(unittest.TestCase):
 
 K = types.SimpleNamespace(GLFW_MOD_SHIFT=1, GLFW_MOD_ALT=2, GLFW_MOD_CONTROL=4, GLFW_MOD_SUPER=8, GLFW_FKEY_ENTER=57345, GLFW_FKEY_KP_ENTER=57414,
                           GLFW_FKEY_ESCAPE=57344, GLFW_FKEY_LEFT=57350, GLFW_FKEY_RIGHT=57351, GLFW_FKEY_UP=57352, GLFW_FKEY_DOWN=57353, GLFW_FKEY_TAB=57346,
-                          GLFW_MOUSE_BUTTON_LEFT=0, GLFW_PRESS=1, GLFW_RELEASE=0, is_modifier_key=lambda k: k == 57441,
+                          GLFW_MOUSE_BUTTON_LEFT=0, GLFW_MOUSE_BUTTON_RIGHT=1, GLFW_PRESS=1, GLFW_RELEASE=0, is_modifier_key=lambda k: k == 57441,
                           update_window_visibility=lambda *_: None, redirect_mouse_handling=lambda on: None)
 
 
@@ -327,6 +327,49 @@ class Card(unittest.TestCase):
         self.point(card, 2, 2, 0, 1)
         self.point(card, 2, 2, 0, 0)
         self.assertEqual(self.answers, [None])
+
+    def right_click(self, card, x, y):
+        """A press and a release, through whoever has the pointer at that moment, as kitty does."""
+        bar = card.boss.handle_tab_bar_mouse = MagicMock()
+        for action in (1, 0):
+            if card.boss.mouse_handler is not None:
+                card.boss.mouse_handler(types.SimpleNamespace(x=x, y=y, button=1, action=action, modifiers=0, in_tab_bar=x < 50))
+        return [c.args for c in bar.call_args_list]
+
+    def test_a_right_click_never_answers_a_question(self):
+        for target in ("yes", "no", None):
+            card = self.card()
+            self.assertEqual(self.right_click(card, *(self.centre(card, target) if target else (2, 2))), [])
+            self.assertEqual(self.answers, [])
+            card.boss.mark_window_for_close.assert_not_called()
+            self.press(card, ord("y"))
+            self.assertEqual(self.answers.pop(), True, "the question is still the one to answer")
+
+    def menu(self):
+        """A tab's menu, as far as the pointer is concerned."""
+        card = self.card()
+        card.kind, card.choose, card.leave = "tab", MagicMock(), MagicMock()
+        return card
+
+    def test_a_right_click_on_another_row_takes_the_menu_there(self):
+        card = self.menu()
+        self.assertEqual(self.right_click(card, 2, 300), [(1, 2, 300, 1, 0, 1)], "the sidebar gets the press; kitty gives it the release")
+        card.boss.mark_window_for_close.assert_called_once_with(card.overlay)
+        self.assertIsNone(card.boss.mouse_handler)
+        card.choose.assert_not_called()
+
+    def test_a_right_click_over_a_pane_only_puts_the_menu_away(self):
+        card = self.menu()
+        self.assertEqual(self.right_click(card, 900, 700), [])
+        card.boss.mark_window_for_close.assert_called_once_with(card.overlay)
+        card.choose.assert_not_called()
+
+    def test_a_right_click_on_the_menu_itself_does_nothing(self):
+        card = self.menu()
+        for at in (self.centre(card, "yes"), (103, 53)):
+            self.assertEqual(self.right_click(card, *at), [])
+        card.boss.mark_window_for_close.assert_not_called()
+        card.choose.assert_not_called()
 
     def test_the_tab_going_away_is_no_answer_and_gives_the_keys_back(self):
         card = self.card()
