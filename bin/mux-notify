@@ -7,7 +7,7 @@ ICON is a PNG inside this checkout's assets/ directory, or a bare icon-theme nam
 Nothing else is accepted — the icon is never taken from agent output.
 
 Started detached by kittymux_scan when an agent you are not looking at needs you or finishes.
-It lives only as long as the notification (hard cap: 30 s), so it can never pile up. If the
+One helper per pane waits up to 30 s after its latest replacement. If the
 notification daemon reports the "jump" action being invoked, it focuses that window — through
 kitty's remote control, then the compositor — so the notification takes you to the agent.
 Daemons without action support still show the notification; they just cannot jump.
@@ -22,6 +22,7 @@ import os
 import re
 import shutil
 import subprocess
+import stat
 import sys
 import time
 
@@ -97,8 +98,99 @@ def jump(socket: str, window_id: str, kitty_pid: str) -> None:
         pass
 
 
-def main(argv: list[str]) -> int:
-    if not 9 <= len(argv) <= 14 or not shutil.which("notify-send"):
+def managed(argv):
+    """Only the connection which received a Notify reply may use its ID."""
+    import json
+    import kittymux_inbox as inbox
+    import kittymux_layout
+    from gi.repository import Gio, GLib
+
+    name = "org.freedesktop.Notifications"
+    path = "/org/freedesktop/Notifications"
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+    proxy = Gio.DBusProxy.new_sync(bus, Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES | Gio.DBusProxyFlags.DO_NOT_AUTO_START, None, name, path, name)
+    owner = proxy.get_name_owner()
+    if not owner:
+        return
+    loop = GLib.MainLoop()
+    notice = expiry = 0
+    current = argv
+    state_dir = kittymux_layout.state_dir()
+
+    def withdraw(*_):
+        nonlocal notice
+        if notice:
+            old, notice = notice, 0
+            try:
+                bus.call_sync(owner, path, name, "CloseNotification", GLib.Variant("(u)", (old,)), None, 0, 1000)
+            except GLib.Error:
+                pass
+        loop.quit()
+        return False
+
+    def answered(*_):
+        event = current[9]
+        if event and any(e["id"] == event and e.get("status") != "unread" for e in inbox.load(state_dir)):
+            withdraw()
+            return True
+        return False
+
+    def signal(proxy, sender, method, params):
+        nonlocal notice
+        if sender != owner or not notice or params.unpack()[0] != notice:
+            return
+        if method == "NotificationClosed":
+            notice = 0
+            loop.quit()
+        elif method == "ActionInvoked" and params.unpack()[1] == "jump" and current[1]:
+            withdraw()
+            (jump if _HINT.fullmatch(current[9]) else focus)(*current[1:4])
+
+    def show(urgency, category, icon, title, body, with_action, where, hints):
+        nonlocal notice, expiry
+        fields = {"category": GLib.Variant("s", category),
+                  "urgency": GLib.Variant("y", ("low", "normal", "critical").index(urgency)),
+                  "x-kittymux-pid": GLib.Variant("s", where[0]), "x-kittymux-window": GLib.Variant("s", where[1])}
+        for hint in hints:
+            _, key, value = hint.split(":")
+            fields[key] = GLib.Variant("s", value)
+        actions = ["jump", "Jump to it"] if with_action else []
+        args = GLib.Variant("(susssasa{sv}i)", ("kittymux", notice, safe_icon(icon), title, body, actions, fields, EXPIRE_MS))
+        result = bus.call_sync(owner, path, name, "Notify", args, GLib.VariantType.new("(u)"), 0, 2000)
+        notice, = result.unpack()
+        if expiry:
+            GLib.source_remove(expiry)
+        expiry = GLib.timeout_add_seconds(TIMEOUT, withdraw)
+
+    def update(*_):
+        nonlocal current
+        try:
+            packet = os.read(0, 65536)
+            if not packet:
+                return withdraw()
+            current = json.loads(packet)
+            if current[1:4] != argv[1:4] or answered() or main(current, show):
+                return withdraw()
+            return True
+        except (GLib.Error, ValueError, OSError):
+            return withdraw()
+
+    proxy.connect("g-signal", signal)
+    proxy.connect("notify::g-name-owner", lambda *_: loop.quit() if proxy.get_name_owner() != owner else None)
+    # CLI answers acknowledge the inbox. Watch atomic snapshot changes,
+    # then check the canonical event (also once after subscribing, to cover startup).
+    watch = Gio.File.new_for_path(inbox.snapshot_path(state_dir)).monitor_file(Gio.FileMonitorFlags.NONE)
+    watch.connect("changed", answered)
+    GLib.io_add_watch(0, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, update)
+    if not answered() and not main(argv, show):
+        try:
+            loop.run()
+        finally:
+            withdraw()
+
+
+def main(argv: list[str], send=None) -> int:
+    if not 9 <= len(argv) <= 14 or (not send and not shutil.which("notify-send")):
         return 2
     socket, window_id, kitty_pid, urgency, category, icon, title, body = argv[1:9]
     event, agent, brand, state, source = (list(argv[9:]) + ["", "", "", "", ""])[:5]
@@ -112,6 +204,9 @@ def main(argv: list[str]) -> int:
         _hint("state", state, _STATES),
         _hint("source", source, _SOURCES),
     ) if h]
+    if send:
+        send(urgency, category, icon, title, body, bool(socket), (kitty_pid, window_id), hints)
+        return 0
     started = time.monotonic()
     answer = ""
     if socket:
@@ -128,4 +223,11 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    if len(sys.argv) == 14 and stat.S_ISSOCK(os.fstat(0).st_mode):
+        try:
+            managed(sys.argv)
+        except ImportError:  # text-only installations without PyGObject
+            os.close(0)  # the fallback cannot consume replacements
+            sys.exit(main(sys.argv))
+    else:
+        sys.exit(main(sys.argv))

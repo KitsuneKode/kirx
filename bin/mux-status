@@ -77,6 +77,13 @@ if (( ! have_msg )) && [[ "$state" == "waiting" || "$state" == "done" ]]; then
         payload_json="$(timeout 0.4 head -c 1000000 2>/dev/null)"
     fi
     if [[ -n "$payload_json" ]]; then
+        if [[ "$state" == done ]] && command -v jq >/dev/null 2>&1; then
+            case "$(jq -r 'if .hook_event_name == "SubagentStop" or .parent_session_id or .agent_id then "child"
+                           else .status // .stop_reason // empty end' <<< "$payload_json" 2>/dev/null)" in
+                child) exit 0 ;;
+                cancelled|canceled|interrupted|aborted) state=idle ;;
+            esac
+        fi
         msg="$(printf '%s' "$payload_json" | json_msg)"
         [[ "$state" == "done" ]] && question="$(printf '%s' "$payload_json" | json_question)"
     fi

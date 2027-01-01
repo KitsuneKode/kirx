@@ -458,6 +458,12 @@ def resolve(entry: dict, agent: str | None, marker: str, now: float, focused: bo
             entry["handled_wait_ts"] = ts_status
         return _why(entry, "working", "it reports it is working (OSC 7501)" if entry.get("reported_working") else "the screen shows a busy marker")
 
+    # An explicit stop without completion (e.g. cancellation) supersedes the
+    # preceding busy marker. A later turn may still be judged by its own screen.
+    if explicit == "idle" and ts_status and ts_status >= float(entry.get("marker_ts") or 0):
+        entry["seen_working"], entry["unseen"], entry["hook_turn"] = False, False, False
+        return _why(entry, "idle", "the agent returned to idle without a completion")
+
     # nothing recognisable on screen
     if explicit == "working" and now - ts_status < _HOOK_GRACE:
         return _why(entry, "working", "its hook said working and the TUI has not drawn yet")

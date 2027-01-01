@@ -164,12 +164,17 @@ class Records:
         for k in [k for k, r in self.by_id.items() if r["state"] in ("working", "blocked", "idle")]:
             del self.by_id[k]
 
+    def candidates(self):
+        # A child may ask for input, but cannot complete the parent turn.
+        return [r for key, r in self.by_id.items() if not key or r["state"] != "done"
+                or ("/" not in key and "" not in self.by_id)]
+
     def summary(self) -> dict | None:
         """The one record that speaks for the program: the most urgent, then the newest."""
-        if not self.by_id:
+        if not (records := self.candidates()):
             return None
         rank = {"blocked": 5, "error": 4, "working": 3, "done": 2, "idle": 1}
-        return max(self.by_id.values(), key=lambda r: (rank.get(r["state"], 0), r["t"], r.get("n", 0)))   # n: kitty's own order
+        return max(records, key=lambda r: (rank.get(r["state"], 0), r["t"], r.get("n", 0)))   # n: kitty's own order
 
 
 def user_var(summary: dict | None) -> bytes:
@@ -278,9 +283,9 @@ def read_native(window, now: float) -> dict | None:
         recs.by_id[rid] = {**rec, "t": t, "n": n}
     import kittymux_bounded
     kittymux_bounded.cap_newest(_SEEN, _SEEN_MAX)
-    if not recs.by_id:
+    if not (records := recs.candidates()):
         return None
-    best = max(recs.by_id.values(), key=lambda r: (KITTY_URGENCY.get(r["state"], 0), r["n"]))   # as kitty ranks them
+    best = max(records, key=lambda r: (KITTY_URGENCY.get(r["state"], 0), r["n"]))   # as kitty ranks them
     return {k: v for k, v in best.items() if k != "n"}
 
 

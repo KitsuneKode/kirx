@@ -1,6 +1,6 @@
 ---
 title: Notifications and inbox
-description: "What reaches you and when: one desktop notification per event, a bell that never moves your focus, an inbox for everything, and switches to quiet it."
+description: "What reaches you and when: one desktop notification per pane, a bell that never moves your focus, an inbox for everything, and switches to quiet it."
 ---
 
 kirX tells you about an agent only when you are not looking at it. Focusing the agent clears the cue.
@@ -17,6 +17,8 @@ kirX tells you about an agent only when you are not looking at it. Focusing the 
 | Window manager urgency               | An agent starts waiting or hits its limit. This is kitty's own bell path.                     | `touch ~/.local/state/kittymux/bell-off`, or `KITTYMUX_BELL=0`. |
 | `ctrl+alt+y`                         | Jumps to the next agent that needs you, longest-waiting first.                                | Not switchable.                                                |
 
+With Python GObject installed, each pane keeps one desktop notification. A newer notice replaces it. Looking at the pane, answering from another app, or the agent resuming work clears it. Closing the pane or quitting kitty clears it too. The inbox keeps the events. Without Python GObject, `notify-send` can still show a notice, but the desktop controls its lifetime. Without a notification service, use the inbox.
+
 A window seen for the first time never notifies, so restarting kirX does not replay old completions.
 
 ## Who sends what
@@ -30,7 +32,7 @@ A window seen for the first time never notifies, so restarting kirX does not rep
 
 Before kirX filtered anything, an event could notify twice: once from the agent through kitty and once from kirX. Now each event notifies once. Delete the `filter_notification` line in `kittymux.conf` to let the agents' own notifications through again, and expect doubles.
 
-Every notification wears its agent's own mark, with the kitty icon as the fallback. Notifications are rate limited: one per window every 10 seconds and five in total every 10 seconds. The sixth inside 10 seconds is not shown, though the bar still shows the state.
+Every notification wears its agent's own mark, with the kitty icon as the fallback. Notifications are rate limited: repeated reports merge in the inbox and at most five notices appear in 10 seconds. The sixth inside 10 seconds is not shown, though the bar still shows the state.
 
 ### Jump to it
 

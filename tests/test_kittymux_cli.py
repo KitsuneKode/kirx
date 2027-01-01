@@ -615,6 +615,7 @@ class MuxAskTests(unittest.TestCase):
             r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "rm -rf node_modules"}},
                                    {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, answer=choice)
             self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["decision"]["behavior"], choice)
+            self.assertEqual(self.status_calls[-1], "working")
             self.assertEqual(left, [])                     # request and answer cleaned up
 
     def test_an_answer_without_this_requests_id_is_ignored(self):

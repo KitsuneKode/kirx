@@ -20,6 +20,9 @@ check "--msg ignored for working" "$(esc kittymux_msg '')$(esc kittymux_status w
                              "$("$bin" --print --msg 'nope' working </dev/null)"
 
 if command -v jq >/dev/null 2>&1; then
+    check "child stop stays quiet" "" "$("$bin" --print done '{"hook_event_name":"SubagentStop"}' </dev/null)"
+    check "cancelled turn is idle" "$(esc kittymux_msg '')$(esc kittymux_status idle)" \
+        "$("$bin" --print done '{"status":"cancelled","last_assistant_message":"Continue?"}' </dev/null)"
     check "stdin JSON .message" "$(esc kittymux_msg 'Claude needs your permission')$(esc kittymux_status waiting)" \
         "$(printf '%s' '{"message":"Claude needs your permission","hook_event_name":"Notification"}' | "$bin" --print waiting)"
     check "argv JSON (codex)" "$(esc kittymux_msg 'all done')$(esc kittymux_status done)" \

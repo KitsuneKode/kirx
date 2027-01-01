@@ -78,6 +78,8 @@ def classify_text(title: str, body: str = "", urgency: int | None = None) -> tup
     if _ERROR.search(text):
         return "error", ""
     if _DONE.search(text):
+        if re.search(r"\b(?:cancelled|canceled|aborted|interrupted|sub[- ]?agent)\b", text, _I):
+            return "info", ""
         return "done", ""
     return "info", ""
 

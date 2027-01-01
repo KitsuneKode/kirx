@@ -392,6 +392,8 @@ def scan_window(window, now: float) -> bool:
     tool_changed = previous_tool != getattr(window, "_kirx_tool", None)
     if (tool_changed or agent != prev.get("agent")) and (drop := getattr(_RT, "drop_foreground", None)):
         drop(getattr(window, "tab_id", None), None)  # A focus callback can beat the periodic scan and cache the shell.
+    if getattr(window, "is_focused", False) or (prev.get("agent") and agent != prev["agent"]):
+        clear_notice(wid)
     if agent is None:
         try:
             import kittymux_psp
@@ -479,6 +481,8 @@ def scan_window(window, now: float) -> bool:
     if reset_at is not None and (marker == "limited" or new == "limited"):
         _RT.verdicts[wid]["reset_at"] = int(reset_at)
     if new != old_state:
+        if old_state and new in ("working", "idle", "done"):
+            clear_notice(wid, unless=new)
         _record("state", wid, agent, frm=old_state, to=new, why=why)
         if old_state == "waiting" and new in SETTLES_PROMPT:
             _settle_prompts(wid, f"it moved on ({new})")
@@ -923,6 +927,8 @@ def scan_all(timer_id=None) -> None:
             _prune_mutes(live, muted=muted)
         _maybe_autosave(now, live)
         _journal_tick(boss, live, time.time())
+        for wid in vars(_RT).get("notices", {}).keys() - live:
+            clear_notice(wid)
         for table in (_RT.notified, vars(_RT).get("alerted", {})):
             for wid in [k for k in table if k not in live]:
                 table.pop(wid, None)
@@ -1352,7 +1358,14 @@ def _born_here(wid) -> bool:
     return born
 
 
+def clear_notice(wid, unless=None):
+    if (notice := vars(_RT).get("notices", {}).get(str(wid))) and notice.state != unless:
+        import kittymux_notices
+        kittymux_notices.clear(_RT, wid)
+
+
 def _ack_window(wid, auto=False):
+    clear_notice(wid)
     now = time.time()
     _submit_inbox(lambda: _inbox().ack(state_dir(), now, window=wid, pid=os.getpid(), wait=False, auto=auto) or None)
 
@@ -1639,12 +1652,10 @@ def _notify(window, state: str, detail: str, agent: str = "", event_id: str = ""
         quiet = _quiet_reason(window)
         if quiet:
             return quiet
-        if not shutil.which("notify-send"):
-            return "suppressed: notify-send is not installed"
         now = time.monotonic()
         wid = str(window.id)
-        # A new error report is a different occurrence. The 10 s cooldown is for a repeated needs-you, not a second failure.
-        if state != "error" and now - _RT.notified.get(wid, -1e9) < NOTIFY_EVERY:
+        # Inbox events already merge duplicates. Distinct events may replace a notice immediately.
+        if not event_id and state != "error" and now - _RT.notified.get(wid, -1e9) < NOTIFY_EVERY:
             return f"suppressed: this window was notified less than {int(NOTIFY_EVERY)} s ago"
         if not _within_budget(now):
             return "suppressed: global notification rate limit"
@@ -1655,21 +1666,10 @@ def _notify(window, state: str, detail: str, agent: str = "", event_id: str = ""
         shown = agents.strip_agent_prefix(agents.strip_title_prefix(window.title or ""), agent) or agent or "agent"
         title = _plain(agent if private and agent else shown, 60)
         body = _plain(default_body if private else (detail or default_body), 120)
-        try:
-            from kitty.fast_data_types import get_boss
-            socket = getattr(get_boss(), "listening_on", "") or ""
-        except Exception:
-            socket = ""
-        brand = ""
-        try:
-            brand = agents.brand_of(agent)
-        except Exception:
-            brand = ""
-        track_child(subprocess.Popen(
-            [_helper(), socket, wid, str(os.getpid()), urgency, category, _icon(agent), f"{title} {suffix}", body,
-             event_id or "", agent or "", brand, state or "", origin if origin in ("agent", "tool") else "agent"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True))
+        import kittymux_notices
+        track_child(kittymux_notices.show(_RT, [
+            _helper(), kittymux_notices.address(), wid, str(os.getpid()), urgency, category, _icon(agent), f"{title} {suffix}", body,
+            event_id or "", agent or "", agents.brand_of(agent), state or "", origin if origin in ("agent", "tool") else "agent"]))
         return "sent"
     except Exception:
         return "error: could not start the notifier"

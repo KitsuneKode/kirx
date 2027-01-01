@@ -1686,13 +1686,13 @@ class PspErrorTests(ScanBase):
         KS._RT.notified.clear()
         with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY": "1"}), \
              mock.patch("kittymux_scan.shutil.which", return_value="notify-send"), \
-             mock.patch("kittymux_scan.subprocess.Popen") as popen:
+             mock.patch("kittymux_notices.show") as show:
             w.user_vars = self.report("build failed")
             w.screen = IDLE
             KS.scan_window(w, 101.0)
-            self.assertEqual(popen.call_count, 1)
+            self.assertEqual(show.call_count, 1)
             KS.scan_window(w, 102.0)                                 # the same report, still error
-            self.assertEqual(popen.call_count, 1)
+            self.assertEqual(show.call_count, 1)
             w.screen = PERMISSION
             w.user_vars = {}
             KS.scan_window(w, 103.0)                                 # a prompt outranks the error
@@ -1701,10 +1701,10 @@ class PspErrorTests(ScanBase):
             w.screen = IDLE
             KS.scan_window(w, 104.0)                                 # the same report again: not a new one
             self.assertEqual(KS._RT.verdicts["1"]["state"], "error")
-            self.assertEqual(popen.call_count, 1)
+            self.assertEqual(show.call_count, 2)  # the prompt replaced the first error
             w.user_vars = self.report("tests failed")
             KS.scan_window(w, 105.0)
-            self.assertEqual(popen.call_count, 2)
+            self.assertEqual(show.call_count, 3)
 
     def test_only_going_to_a_pane_counts_as_having_looked(self):
         for start, auto in ((True, True), (False, None)):

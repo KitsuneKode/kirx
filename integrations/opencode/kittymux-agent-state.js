@@ -10,6 +10,8 @@ import { spawn } from "node:child_process";
 const MUX_STATUS = "@KITTYMUX_HOME@/bin/mux-status";
 const childSessions = new Map(); // a subagent's session → its parent: only its questions reach the pane
 
+const failed = new Set();
+
 function report(state, msg) {
   if (!process.env.KITTY_WINDOW_ID) return;
   try {
@@ -37,6 +39,7 @@ export const KittymuxAgentStatePlugin = async () => {
   return {
     "chat.message": async ({ sessionID }) => {
       if (sessionID && childSessions.has(sessionID)) return;
+      failed.delete(sessionID);
       report("working");
     },
     event: async ({ event }) => {
@@ -62,10 +65,17 @@ export const KittymuxAgentStatePlugin = async () => {
         case "tool.execute.after":
           if (!child) report("working");
           break;
+        case "session.error":
+          if (!child && sessionID) {
+            failed.add(sessionID);
+            report("idle");
+          }
+          break;
         case "session.idle":
-          if (!child) report("done");
+          if (!child && !failed.has(sessionID)) report("done");
           break;
         case "session.deleted":
+          failed.delete(sessionID);
           if (sessionID) childSessions.delete(sessionID);
           break;
         default:
