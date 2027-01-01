@@ -290,6 +290,9 @@ class Plan(Folder):
     def test_off_or_without_rex_it_is_an_ordinary_pane(self):
         self.assertIsNone(self.plan(on=False))
         self.assertIsNone(self.plan(lacking="no Rex server runs here"))
+        with mock.patch.object(K, "server", return_value="/s"), mock.patch.object(K.os, "access", return_value=True):
+            old = f"{ONE}:12:34"                              # what it stood for has ended, and the client is who says so
+            self.assertEqual(self.plan(lacking="no Rex server runs here", env={K.WAS: old}), (None, old))
         # Turned off since: what still runs can be opened all the same.
         self.assertIsNotNone(self.plan(on=False, env={K.WAS: f"{ONE}:12:34"}))
 
@@ -323,6 +326,7 @@ class Reopen(Folder):
     def setUp(self):
         super().setUp()
         (self.dir / "sessions").mkdir()
+        os.environ["KITTYMUX_REX_ENDPOINT"] = "unix:///nowhere"
         p = self.start("true")
         p.wait()
         self.kitty = p.pid                                   # a kitty that is gone
@@ -346,6 +350,10 @@ class Reopen(Folder):
         self.view(new, pid, kitty=self.kitty)
         tail = R.session(str(self.dir)).split("new_tab")[-1]
         self.assertEqual(tail, f"\nlaunch --cwd={self.dir} --env={K.WAS}={new}:{pid}:{P.read(pid).start} sleep 61\n")
+
+    def test_what_another_server_has_is_not_opened_here(self):
+        self.view(ONE, self.start("sleep", "60").pid, kitty=self.kitty, SERVER="unix:///elsewhere")
+        self.assertEqual(R.session(str(self.dir)), "")
 
     def test_nothing_is_opened_twice(self):
         path = self.view(ONE, self.start("sleep", "60").pid, kitty=self.kitty)
@@ -374,8 +382,8 @@ class Reopen(Folder):
         two = [self.start("sleep", "60").pid for _ in range(2)]
         for block, pid in zip((ONE, TWO), two):
             self.view(block, pid, kitty=self.kitty)
-        with mock.patch.object(K, "lacking", return_value=""), mock.patch.object(R, "plain_start", return_value=True):
-            line = R.conf(str(self.dir), {"XDG_RUNTIME_DIR": str(self.dir), "KITTY_CONFIG_DIRECTORY": str(self.dir), "KITTYMUX_REX_PERSIST": "1"})
+        with mock.patch.object(R, "plain_start", return_value=True):         # and Rex is not there: the layout comes back all the same
+            line = R.conf(str(self.dir), {"REX_SERVER": "unix:///nowhere", "XDG_RUNTIME_DIR": str(self.dir), "KITTY_CONFIG_DIRECTORY": str(self.dir), "KITTYMUX_REX_PERSIST": "1"})
         opened = Path(line.split()[1]).read_text()
         self.assertIn(TWO, opened)
         own = self.dir / f"sessions/autosave-{os.getpid()}.kitty-session"

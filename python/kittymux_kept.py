@@ -322,9 +322,12 @@ def _plan(args: dict, default: list[str]) -> tuple[list[str] | None, str] | None
             return None
         cmd = list(cmd)
     old = (args.get("env") or {}).get(WAS, "")
-    if old == NO or not (old or enabled()) or lacking():
+    old = old if old == NO or _WAS.fullmatch(old) else ""
+    if old == NO or not (old or enabled()):
         return None
-    return cmd, old if _WAS.fullmatch(old) else ""
+    if lacking() and not (old and server() and os.access(CLIENT, os.X_OK)):      # with one, the client opens an ordinary pane and says what ended
+        return None
+    return cmd, old
 
 
 def _shell(default: list[str], env: dict) -> tuple[list[str], dict]:

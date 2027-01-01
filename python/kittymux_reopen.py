@@ -106,7 +106,7 @@ def session(sdir: str, env=None) -> str:
         path = newest(files)
         text = _read(path)
         return inert(text) if f"{K.WAS}=" in text else ""
-    left = [v for v in K.views(env) if not v["shown"] and not os.path.exists(f"/proc/{v['kitty']}")]
+    left = [v for v in K.views(env) if not v["shown"] and v["server"] == K.server(env) and not os.path.exists(f"/proc/{v['kitty']}")]
     if not left:
         return ""
     here = {v["id"] for v in left}
@@ -131,7 +131,9 @@ def conf(sdir: str, env=None) -> str:
     """The line for kitty's config while it starts, or ""."""
     env = os.environ if env is None else env
     import kittymux_switches
-    if env.get("KITTYMUX_PANEL") == "1" or not kittymux_switches.enabled("rex-persist", sdir, env) or K.lacking(env):
+    if env.get("KITTYMUX_PANEL") == "1" or not kittymux_switches.enabled("rex-persist", sdir, env):
+        return ""
+    if not K.LINUX or not env.get("XDG_RUNTIME_DIR") or not K.server(env):           # Rex itself may be gone: the layout comes back all the same
         return ""
     with open("/proc/self/cmdline", "rb") as f:
         argv = [a.decode("utf-8", "replace") for a in f.read().split(b"\0")[:-1]]

@@ -560,6 +560,20 @@ const ENDED: &str = "Rex stopped. What ran here has ended.";
 const RUNS: &str = "Rex does not answer. What ran here goes on, and is listed under Still running.";
 const OVER: &str = "What ran here has ended.";
 
+/// An ordinary pane after all, which says what became of the one it stands for.
+fn without_rex(keep: &Keep, note: &str) -> ! {
+    if keep.was.as_ref().is_some_and(Was::alive) {
+        say(RUNS);
+        ordinary(&[]) // never the command: it would be there twice
+    }
+    if !note.is_empty() {
+        say(note);
+    } else if keep.shell && keep.was.is_some() {
+        say(OVER);
+    }
+    ordinary(&keep.command)
+}
+
 /// `cli` is the path of bin/kittymux, which everything that reads a command line expects to see.
 pub fn keep(cli: String, args: impl Iterator<Item = OsString>) -> ! {
     let Some(mut keep) = options(args) else {
@@ -581,7 +595,7 @@ pub fn keep(cli: String, args: impl Iterator<Item = OsString>) -> ! {
     let runs = keep.was.as_ref().is_some_and(Was::alive);
     let rested = recent.is_none_or(|t| t > REST);
     let Some(mut to) = endpoint().filter(|_| rested || runs) else {
-        ordinary(&keep.command)
+        without_rex(&keep, "")
     };
     let mut note = "";
     loop {
@@ -592,14 +606,7 @@ pub fn keep(cli: String, args: impl Iterator<Item = OsString>) -> ! {
                     let _ = fs::remove_file(&rest);
                     let _ = write_private(&rest, format!("{err:?}").as_bytes());
                 }
-                if keep.was.as_ref().is_some_and(Was::alive) {
-                    say(RUNS);
-                    ordinary(&[]) // never the command: it would be there twice
-                }
-                if !note.is_empty() {
-                    say(note);
-                }
-                ordinary(&keep.command)
+                without_rex(&keep, note)
             }
         };
         HURRY.set(None);

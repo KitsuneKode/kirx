@@ -123,6 +123,12 @@ class WithoutRex(Keep):
         self.runs(path, .6)
         self.assertEqual(len(self.unwell()), 1)
 
+    def test_a_pane_that_comes_back_without_rex_says_what_ended(self):
+        was = ("--was", "0a1b2c3d-0000-4000-8000-000000000001:1:1")
+        for more, said in ((("--shell",), True), ((), False)):            # an agent's own question says it
+            p = self.pane("-S", str(self.dir / "nobody"), *was, *more, *self.SAY)
+            self.assertEqual(b"What ran here has ended." in p.read(b"it-runs"), said)
+
     def test_a_dead_servers_socket_is_asked_each_time(self):
         with socket.socket(socket.AF_UNIX) as s:
             s.bind(str(self.dir / "s"))
