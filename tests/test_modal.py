@@ -266,6 +266,21 @@ class HandleResultTests(unittest.TestCase):
         self.assertIn("mux-agent-new", cmd)
         self.assertIs(boss.combine.call_args.kwargs["window_for_dispatch"], win)
 
+    def test_auto_split_uses_kitty_geometry_and_keeps_rex_panes_persistent(self):
+        mod = _load_palette()
+        boss = MagicMock()
+        pane = MagicMock(id=55, user_vars={})
+        boss.window_id_map = {55: pane}
+        def split():
+            mod.handle_result(["--origin", "55"], '{"op":"kitty","id":"split"}', 99, boss)
+        split()
+        boss.combine.assert_called_once_with("launch --location=split --cwd=current", window_for_dispatch=pane)
+        pane.user_vars = {"kittymux_rex_session": "s", "kittymux_rex_block": "b"}
+        for width, height, direction in [(640, 360, "horizontal"), (360, 640, "vertical")]:
+            pane.geometry = MagicMock(left=10, top=20, right=10 + width, bottom=20 + height)
+            split()
+            self.assertEqual(boss.run_background_process.call_args.args[0][1:], ["rex", "split", "--from-pane", "55", "--dir", direction])
+
     def test_split_right_in_a_rex_pane_splits_the_session_as_its_key_does(self):
         mod = _load_palette()
         boss = MagicMock()
@@ -285,7 +300,7 @@ class HandleResultTests(unittest.TestCase):
         # 28 px rows starting at y=72 inside card placed at (215, 114)
         palette.rect = (215, 114, 330, 220)
         palette.hits = ((72, 100, 0), (100, 128, 1))
-        palette.draw_screen = MagicMock()
+        palette.draw_screen = palette.asyncio_loop = MagicMock()
         palette.quit_loop = MagicMock()
         palette.on_mouse_move(types.SimpleNamespace(pixel_x=260, pixel_y=114 + 114))
         self.assertEqual(palette.cur.index, 1)
@@ -320,6 +335,22 @@ class Pane:
 
 
 class ModalKitLaunchTests(unittest.TestCase):
+    def test_opening_settings_waits_for_find_to_leave(self):
+        mod = _load_modal_kit()
+        mod._colors = lambda: "{}"
+        pane = Pane(1, 80, 40)
+        reader = Pane(2, 80, 40, overlay_parent=pane)
+        reader._kirx_find = True
+        reader.actions_on_removal = []
+        pane.tab = reader.tab = [pane, reader]
+        boss = MagicMock(listening_on="", active_tab=pane.tab, window_id_map={1: pane, 2: reader})
+        mod.handle_result(["modal-kit.py", "settings"], "", 2, boss)
+        boss.mark_window_for_close.assert_called_once_with(reader)
+        boss.run_kitten_with_metadata.assert_not_called()
+        boss.active_window = pane
+        reader.actions_on_removal[0](reader)
+        self.assertEqual(boss.run_kitten_with_metadata.call_args.kwargs, {"window": pane, "args": ("settings",)})
+
     def test_kitty_args_open_usage_on_the_largest_pane_with_origin(self):
         mod = _load_modal_kit()
         mod._colors = lambda: "{}"
@@ -675,7 +706,7 @@ class AboveTests(unittest.TestCase):
         ui.viewport = [800, 640, 1, 0, 0]
         ui.px, ui.rect, ui.hits = True, (0, 0, 208, 156), ((8, 36, 0), (36, 64, 1))
         ui.shown = [{"action": {"op": "focus-tab", "tab": i}} for i in (1, 2)]
-        ui.draw_screen = MagicMock()
+        ui.draw_screen = ui.asyncio_loop = MagicMock()
         ui.on_click = MagicMock()
         def mouse(kind, y):
             ui.on_mouse_event(types.SimpleNamespace(type=types.SimpleNamespace(name=kind), buttons=1, pixel_x=60, pixel_y=y))
@@ -686,6 +717,72 @@ class AboveTests(unittest.TestCase):
         mouse("PRESS", 37)
         mouse("RELEASE", 38)
         ui.on_click.assert_called_once()
+
+    def hovering(self):
+        mod = _load_palette()
+        ui = mod.Palette("tab")
+        ui.viewport, ui.px, ui.rect = [800, 640, 1, 0, 0], True, (0, 0, 208, 600)
+        ui.hits = tuple((28 * i, 28 * i + 28, i) for i in range(20))
+        ui.shown = [{"action": {"op": "focus-tab", "tab": i}} for i in range(20)]
+        ui.cur.count, queue, drawn = 20, [], []
+        ui.asyncio_loop = types.SimpleNamespace(call_soon=lambda fn: queue.append(fn) or fn)
+        ui._tui_loop = types.SimpleNamespace(total_pending_bytes_to_write=0)
+        ui.draw_screen = lambda: drawn.append(ui.cur.index)
+        move = lambda i: ui.on_mouse_event(types.SimpleNamespace(  # noqa: E731
+            type=types.SimpleNamespace(name="MOVE"), buttons=0, pixel_x=60, pixel_y=28 * i + 9))
+        return ui, queue, drawn, move
+
+    def test_a_sweep_over_the_rows_draws_the_last_one_once(self):
+        ui, queue, drawn, move = self.hovering()
+        for i in range(1, 20):
+            move(i)
+        self.assertEqual((len(queue), drawn), (1, []))
+        queue.pop()()
+        self.assertEqual(drawn, [19])
+        for _ in range(5):                                        # a held arrow key is the same flood
+            ui._move(-1)
+        queue.pop()()
+        self.assertEqual((drawn, queue), ([19, 14], []))
+
+    def test_a_drawing_waits_for_the_last_picture_to_leave(self):
+        ui, queue, drawn, move = self.hovering()
+        ui._tui_loop.total_pending_bytes_to_write = 9000
+        move(3)
+        queue.pop()()
+        self.assertEqual((drawn, queue), ([], []))                # and it does not spin while it waits
+        move(4)
+        ui._tui_loop.total_pending_bytes_to_write = 0
+        queue.pop()()
+        self.assertEqual(drawn, [4])
+        ui._tui_loop.total_pending_bytes_to_write = 9000
+        move(5)
+        queue.pop()()
+        ui._tui_loop.total_pending_bytes_to_write = 0
+        ui.on_writing_finished()
+        queue.pop()()
+        self.assertEqual(drawn, [4, 5])
+        ui.on_writing_finished()                                  # nothing new: a still card costs nothing
+        self.assertEqual(queue, [])
+        move(6)
+        ui.alive = False
+        queue.pop()()
+        self.assertEqual(drawn, [4, 5])
+
+    def test_an_escape_pressed_while_the_card_starts_closes_it(self):
+        mod = _load_palette()
+        move = "\x1b[<35;10;50M"
+        for data, held, later, closes in (("\x1b", "\x1b", "\x1b", True), ("\x1b\x1b", "\x1b\x1b", "", True), ("\x1b" + move, "", "", True),
+                                          (move, "", "", False), ("\x1b[200~a\x1b\x1bb\x1b[201~", "", "", False), (move + "\x1b", "\x1b", "\x1b[<35", False), ("\x1b[", "\x1b[", "\x1b[", False)):
+            with self.subTest(data), unittest.mock.patch.object(mod.Handler, "__enter__", lambda ui: None, create=True):
+                ui = mod.Palette("palette")
+                ui.asyncio_loop, ui.quit_loop = MagicMock(), MagicMock()
+                ui._tui_loop = types.SimpleNamespace(parse_input_from_terminal=lambda data, paste: held, read_buf="")
+                ui.__enter__()
+                self.assertEqual(ui._tui_loop.parse_input_from_terminal(data, False), held)
+                ui._tui_loop.read_buf = later                     # what the loop holds 20 ms on
+                for call in ui.asyncio_loop.call_later.call_args_list:
+                    call.args[1]()
+                self.assertEqual(ui.quit_loop.called, closes)
 
     def test_menu_leaves_the_left_mask_and_one_right_copy_clear(self):
         import kittymux_above as above

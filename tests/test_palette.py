@@ -289,7 +289,7 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(default, [])
         found = [it["action"] for it in P.filter_items(items, "grok")]
         self.assertEqual({a["where"] for a in found}, {"tab", "vsplit"})
-        self.assertEqual(len(P.filter_items(items, "split")), len(names) + 1)
+        self.assertEqual(len(P.filter_items(items, "split")), len(names) + 2)  # per-agent splits, Split right and auto split
 
     def test_every_word_must_match_somewhere(self):
         self.assertEqual(self.titles("api"), [t for t in self.titles("api")])
@@ -467,7 +467,7 @@ class ViewTests(unittest.TestCase):
         v = P.view(P.build([], []), "", 0, 0, 60, 10, kit())
         self.assertEqual([i["title"] for i in P.filter_items(P.build([], []), "")],
                          ["New agent...", "Split right", "Float this pane", "Activity", "Settings"])
-        self.assertEqual(v.count, P.ALWAYS)
+        self.assertEqual(v.count, len(P.ALWAYS))
 
     def test_junk_arguments_never_raise(self):
         k = kit()

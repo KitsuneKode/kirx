@@ -52,6 +52,7 @@ import kittymux_inbox  # noqa: E402
 import kittymux_keymap  # noqa: E402
 import kittymux_pages as PG  # noqa: E402
 import kittymux_palette as P  # noqa: E402
+import kittymux_redraw  # noqa: E402
 import kittymux_rex as R  # noqa: E402
 import kittymux_switches as SW  # noqa: E402
 import kittymux_theme as T  # noqa: E402
@@ -321,7 +322,7 @@ def _pixels(size) -> bool:
     return True
 
 
-class Palette(Handler):
+class Palette(kittymux_redraw.Redraws, Handler):
     mouse_tracking = MouseTracking.full                 # hover moves the pick, a left click does it
 
     def __init__(self, page: str, arg=None):
@@ -843,7 +844,7 @@ class Palette(Handler):
         self.moved = True
         self.cur.move(delta)
         self._unask()
-        self.draw_screen()
+        self.redraw()
 
     def _unask(self) -> None:
         if self.asking:                                        # a question left open does not wait for you on another row
@@ -894,17 +895,16 @@ class Palette(Handler):
         point = mouse_event.pixel_x, mouse_event.pixel_y
         if point == self.last_pointer:
             return
-        self.last_pointer = point
-        old = self.hot
+        self.last_pointer, old = point, self.hot
         if self.viewport:
             self.hot = self._target(mouse_event)
         i = self._at(mouse_event)[1]
         if i >= 0 and i != self.cur.index and (self.shown[i]["action"] or self.page != "request"):
             self.moved, self.cur.index = True, i
             self._unask()
-            self.draw_screen()
+            self.redraw()
         elif old != self.hot and (self.pressed is not None or "clear" in (old, self.hot)):
-            self.draw_screen()
+            self.redraw()
 
     def on_click(self, mouse_event) -> None:
         if not mouse_event.buttons & MouseButton.LEFT:         # a right or middle click does nothing
@@ -1007,12 +1007,9 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         w = boss.window_id_map.get(origin) or boss.active_window
         if w is None:
             return
-        if valid["id"] == "splitright":
-            if w.user_vars.get("kittymux_rex_session") and w.user_vars.get("kittymux_rex_block"):      # as the key does there
-                boss.run_background_process([str(_ROOT / "bin" / "kittymux"), "rex", "split", "--from-pane", str(w.id), "--dir", "horizontal"],
-                                            env={"KITTY_WINDOW_ID": str(w.id)})
-            else:
-                boss.combine("launch --location=vsplit --cwd=current", window_for_dispatch=w)
+        if valid["id"] in ("splitright", "split"):
+            import kittymux_tabactions
+            kittymux_tabactions.split_pane(boss, w, auto=valid["id"] == "split")
         elif valid["id"] == "newagent":
             boss.combine(f"launch --type=overlay --title kittymux-agent-new --cwd=current {_ROOT / 'bin' / 'mux-agent-new'}", window_for_dispatch=w)
         return

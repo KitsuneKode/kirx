@@ -109,8 +109,11 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 
 ## Keymap spine
 
+On install or upgrade, kirX skips any of the five new shortcuts you already mapped in your kitty config. See [Shortcuts](docs/users/shortcuts.mdx#kitty-defaults) for the kitty actions they replace.
+
 | Keys | Action |
 |---|---|
+| `ctrl+shift+n` | **New session** opens a named shell session in this pane’s folder |
 | `ctrl+shift+space` | Kitty Home — manage local kitty sessions |
 | In `kirx board ideas` | `a` add, `e` edit, Space tick, `d` delete, `K`/`J` reorder, arrows or Tab select, Enter on a button sends, `c` Claude, `x` Codex, `r` refresh, Esc cancel or close |
 | `ctrl+alt+shift+p` | open Projects on the card, press again to close |
@@ -124,7 +127,8 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | `ctrl+alt+\`` | flip to previously active tab (MRU) |
 | `ctrl+alt+h j k l` | pane nav (`shift+alt+arrows`) · `ctrl+alt+o` last pane |
 | `ctrl+alt+1..9` · `ctrl+alt+0` | focus pane **N** of this tab straight away (the digit `ctrl+alt+e` draws on each pane) · `ctrl+alt+0` = the last pane |
-| `ctrl+alt+shift+space` or `ctrl+alt+v` | **palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent and a few actions, on a card over your panes. `⏎` or a click does it, one `esc` (or a click beside it) closes it, Ctrl+U clears the text. A different page shortcut switches pages. The same shortcut closes the page. Search **Projects** to open a folder, find a tab or resume a conversation. Backspace with an empty search goes back. Search **Still running** for Rex panes without a view here or **End shell** to stop the current Rex program everywhere. With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty. Type an empty session’s name and press Enter to start its first local shell (`kirx palette` from a shell) |
+| `ctrl+,` | open Settings, press again to close |
+| `ctrl+shift+p`, `ctrl+alt+shift+space` or `ctrl+alt+v` | **palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent and a few actions, on a card over your panes. `⏎` or a click does it, one `esc` (or a click beside it) closes it, Ctrl+U clears the text. A different page shortcut switches pages. The same shortcut closes the page. Search **Projects** to open a folder, find a tab or resume a conversation. Backspace with an empty search goes back. Search **Still running** for Rex panes without a view here or **End shell** to stop the current Rex program everywhere. With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty. Type an empty session’s name and press Enter to start its first local shell (`kirx palette` from a shell) |
 | `ctrl+alt+shift+j` | **join**: move this tab's panes into another tab as splits, keeping their shape — you pick the tab in a list (its keys are in its footer; `kirx join` from a shell) |
 | `ctrl+alt+shift+semicolon` | pane controls: `h/j/k/l` swap neighbours · `r` rotate · `s` swap split sides · `e` equalize · `a` choose a pane; Escape cancels |
 | `ctrl+alt+e` · `ctrl+alt+shift+y` | number every pane on screen, press its digit to **focus** it · to **swap** with it (tmux's display-panes) |
@@ -135,6 +139,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | `ctrl+alt+shift+backspace` | reopen the pane you closed last: a shell in its folder, beside the pane it was next to (an agent's conversation comes back with `ctrl+alt+shift+u`) |
 | `ctrl+alt+shift+,` / `ctrl+alt+shift+.` | back / forward through the panes you were in, across tabs, like a browser's history |
 | `ctrl+alt+shift+equal` · `ctrl+alt+shift+minus` | float this pane over the kitty window (again: back in its tab) · minimize every floating pane, or bring them back (they keep running) |
+| `ctrl+shift+d` | split in the same folder, right for a wide pane or below for a tall one |
 | `ctrl+alt+enter` · `ctrl+shift+enter` | split below · split to the right. The new pane stays local or in the same Rex session and folder, including leader splits |
 | `ctrl+alt+space` | cycle layout — splits ↔ stack |
 | `ctrl+alt+d` / `+shift` | pane → new tab / chooser · `ctrl+alt+shift+c` shows/hides pane title bars (the drag handles) |
@@ -153,10 +158,10 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | *drag the bar's inner edge* | resize the vertical bar with the mouse |
 | `ctrl+alt+/` | every key, searchable, read live from your conf |
 | `ctrl+alt+shift+/` | last command output in pager |
-| `ctrl+shift+/` | **Find in terminals** (`kirx find`). Tab cycles Pane, Tab and All. Enter and Shift+Enter step through hits. Click a scope to switch. In All, click a result or press Enter to jump. Esc or a click outside restores the view. |
+| `ctrl+shift+f` or `ctrl+shift+/` | **Find in terminals** (`kirx find`). Tab cycles Pane, Tab and All. Enter and Shift+Enter step through hits. Click a scope to switch. In All, click a result or press Enter to jump. Esc or a click outside restores the view. |
 | `ctrl+alt+[` / `]` | jump between shell prompts in scrollback |
 | `ctrl+alt+PgUp` / `PgDn` · `ctrl+alt+Home` / `End` | scroll the scrollback a page · to the oldest output / back to the live screen |
-| *kitty's own, still on* | `ctrl+shift+↑↓` or `j k` a line · `ctrl+shift+z` / `x` prompts · `ctrl+shift+h` scrollback in a pager (`/` searches) · `ctrl+shift+g` last command's output · `ctrl+shift+e` open a URL by letter · `ctrl+shift+p` then `n` pick a `file:line` · `ctrl+shift+f3` command palette (search every action) |
+| *kitty's own, still on* | `ctrl+shift+↑↓` or `j k` a line · `ctrl+shift+z` / `x` prompts · `ctrl+shift+h` scrollback in a pager (`/` searches) · `ctrl+shift+g` last command's output · `ctrl+shift+e` open a URL by letter · `ctrl+shift+f3` command palette (search every action) |
 | `alt+shift+hjkl` | resize pane (about 3 columns a press) |
 | `ctrl+alt+q` | close pane (asks about local programs, keeps Rex work running) |
 | `ctrl+shift+w` · `ctrl+shift+q` | close pane · close tab. Rex work keeps running. A verified idle Rex shell closes with undo. If a local agent is **working or needs you**, its row in the bar asks first ("Close? Press again"; a pane title bar, when shown, says "Close Claude Code? It is working · ctrl+shift+w again") and the same key within 4 s closes. If the row is hidden, kitty can show a dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings off closeguard` stops asking |
