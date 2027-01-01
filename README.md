@@ -157,7 +157,7 @@ Arch: `packaging/PKGBUILD` builds `kittymux-git`. A look-only demo with fake age
 | *kitty's own, still on* | `ctrl+shift+↑↓` or `j k` a line · `ctrl+shift+z` / `x` prompts · `ctrl+shift+h` scrollback in a pager (`/` searches) · `ctrl+shift+g` last command's output · `ctrl+shift+e` open a URL by letter · `ctrl+shift+p` then `n` pick a `file:line` · `ctrl+shift+f3` command palette (search every action) |
 | `alt+shift+hjkl` | resize pane (about 3 columns a press) |
 | `ctrl+alt+q` | close pane (asks about local programs, keeps Rex work running) |
-| `ctrl+shift+w` · `ctrl+shift+q` | close pane · close tab. Rex work keeps running. A verified idle Rex shell closes with undo. If a local agent is **working or needs you**, its row in the bar asks first ("Close? Press again"; a pane title bar, when shown, says "Close Claude Code? It is working · ctrl+shift+w again") and the same key within 4 s closes. If the row is hidden, kitty can show a dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings off closeguard` stops asking |
+| `ctrl+shift+w` · `ctrl+shift+q` | close pane · close tab. Rex work keeps running. A verified idle Rex shell closes with undo. If a local agent is **working or needs you**, a small card asks first and says why ("Claude Code is working."): Enter, `y` or the same key again closes, Escape keeps it. Without the drawn sidebar on kitty 0.51.1 its row in the bar asks ("Close? Press again") and the same key within 4 s closes. If the row is hidden, kitty can show a dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings off closeguard` stops asking |
 | `ctrl+alt+shift+s` | save session now |
 | `ctrl+space` then a key | **leader mode** (opt-in: `install.sh --leader`) — `?` shows the card |
 

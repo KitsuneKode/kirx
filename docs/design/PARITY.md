@@ -32,7 +32,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Find | Small field over the pane, count, Pane / Tab / All and highlights | Ctrl+Shift+/ opens a rounded pixel field or a text row over a styled snapshot. Click Pane, Tab or All to switch. Tab uses the first marker colour. All groups clickable lines under tab names with coloured app tiles. The current match uses high-contrast ink. |
 | Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette under This computer or a remote name. Empty sessions appear in search only. The drawn sidebar lists windows once under each session and dims offline groups |
 | Floating pane | The same header as a docked pane; minimises to a chip | A separate window, no chip |
-| Close question | A small sheet with the name, one line and two buttons | The same: a 296 px card over the live pane with "Close zsh?", what stops, Cancel and Close. Drawn in kitty, so it is there at the next frame. A busy agent still asks in its own row. On older kitty or with the text sidebar, kitty's own question |
+| Close question | A small popover at the tab's row: what closes, why it asks, Cancel and a red Close | The same, 296 px wide: what would close, why it asks ("Claude Code is working."), Cancel and Close. It opens under the tab's row, under the pane's close button, or over the pane after a shortcut. Close is the plain filled button, because red means a failure here. Drawn in kitty, so it is there at the next frame. On older kitty or with the text sidebar, the row's one line or kitty's own question |
 | Motion | Borders and focus fade; a new card fades in | None |
 | Tabs at the top | A second layout, after the sidebar is right | One text line per tab |
 

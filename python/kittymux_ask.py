@@ -22,7 +22,10 @@ _RT = sys.modules.setdefault("_kittymux_ask_rt", types.SimpleNamespace(where=Non
 def near(kind: str, box):
     """A question asked inside belongs to what was clicked: `box()` is its rectangle in window pixels, `kind` as in kittymux_small.beside."""
     try:
-        _RT.where = (kind, box) if box() else None
+        try:
+            _RT.where = (kind, box) if box() else None
+        except Exception:
+            _RT.where = None                     # where it opens is a nicety: closing must go on
         yield
     finally:
         _RT.where = None
@@ -34,6 +37,13 @@ class Ask(str):
         self = super().__new__(cls, text)
         self.title, self.line, self.yes = title, line, yes
         return self
+
+
+def row_at(os_window_id: int, x: float, y: float):
+    """The tab row under the pointer, as a box."""
+    import kittymux_pxbar as px
+    band = px.band_at(os_window_id, x, y)
+    return px.row_box(os_window_id, band.tab_id) if band is not None and band.kind == "tab" else None
 
 
 def program(cmd, user_vars=None) -> str:

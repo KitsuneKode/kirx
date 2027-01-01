@@ -958,7 +958,9 @@ def _make_handle_tab_bar_mouse(original):
         except Exception:
             import traceback
             _debug(traceback.format_exc())                  # never break kitty's own handling
-        result = original(self, x, y, button, modifiers, action)
+        import kittymux_ask                     # kitty closes a tab on a middle click: its question belongs to the row under the pointer
+        with kittymux_ask.near("row", lambda: button == 2 and kittymux_ask.row_at(self.os_window_id, x, y)):
+            result = original(self, x, y, button, modifiers, action)
         try:
             _tap_after(self, x, y, button, action)
         except Exception:

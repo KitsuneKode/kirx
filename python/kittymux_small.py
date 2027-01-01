@@ -8,11 +8,9 @@ from __future__ import annotations
 from base64 import standard_b64encode
 import shutil
 import sys
-import types
 
 from kittymux_above import Layer, usable, viewport
 
-_RT = sys.modules.setdefault("_kittymux_small_rt", types.SimpleNamespace(resources=None))
 STAND_IN = ("sleep", "86400")       # holds the overlay open; nobody leaves a question for a day
 OUTSIDE = "outside"
 
@@ -65,11 +63,10 @@ def scale_of(view, cell_height: int) -> float:
 
 
 def resources():
-    """One bounded set of fonts and marks for every small card of this kitty."""
-    if _RT.resources is None:
-        import kittymux_paint
-        _RT.resources = kittymux_paint.Resources(64)
-    return _RT.resources
+    """The sidebar's fonts and marks. Never a set of our own: kitty aborts when it quits with fonts still held, and the sidebar's are
+    let go in time (kittymux_pxbar.hook_exit)."""
+    import kittymux_pxbar
+    return kittymux_pxbar._resources()
 
 
 def key_name(ev) -> str:
