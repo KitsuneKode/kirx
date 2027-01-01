@@ -2,10 +2,14 @@
 (kittymux_barpx) and the card (kittymux_cardpx) share it, so they are one system. No kitty imports."""
 from __future__ import annotations
 
+import atexit
 import functools
+import gc
 import math
 import os
 import sys
+import types
+import weakref
 from collections import OrderedDict
 
 import gi
@@ -32,6 +36,21 @@ SHEET_RIM_LIGHT = 0.24   # a white sheet behind another tile has no mark to show
 STACK_STEP = 7.0         # logical pt: 20 - 13 overlap per extra tile in a stack
 STACK_RING = 1.5         # logical pt: gap ring around front tiles in the row's background
 STACK_MAX = 5            # most tiles drawn for a multi-pane tab
+
+
+# what release() has to empty, across reloads of this file
+_RT = sys.modules.setdefault("_kittymux_paint_rt", types.SimpleNamespace(resources=weakref.WeakSet(), hooked=False))
+
+
+def release() -> None:
+    """Let go of every cairo font. A process with kitty inside resets cairo on its way out (cairo_debug_reset_static_data), and cairo
+    aborts when a font is still held: by a layout we kept, by the frames of an error that ended the process, or by pango's shared font
+    map. The last is replaced with an empty one, because gi takes no None."""
+    for resources in list(_RT.resources):
+        resources.clear()
+    sys.last_exc = sys.last_value = sys.last_traceback = None
+    PangoCairo.FontMap.set_default(PangoCairo.FontMap.new())
+    gc.collect()
 
 
 @functools.lru_cache(maxsize=128)
@@ -129,6 +148,11 @@ class Resources:
     def __init__(self, limit=256):
         self.limit = max(1, limit)
         self.layouts, self.fonts, self.icons, self.tiles = OrderedDict(), OrderedDict(), OrderedDict(), OrderedDict()
+        _RT.resources.add(self)
+
+    def clear(self) -> None:
+        for cache in (self.layouts, self.fonts, self.icons, self.tiles):
+            cache.clear()
 
     def get(self, cache, key, create, limit=None):
         if key not in cache:
@@ -351,3 +375,10 @@ class Painter:
                 self.cr.restore()
             self.tile(tx, y, items[i], size, sheet=i > 0)
         return size + (n - 1) * step, n
+
+
+if not _RT.hooked:
+    # A card, or any other process that draws, ends in Python's own exit unless it left earlier. kitty itself is earlier still:
+    # kittymux_pxbar.hook_exit.
+    _RT.hooked = True
+    atexit.register(release)

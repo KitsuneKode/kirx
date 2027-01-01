@@ -28,6 +28,7 @@ PR = {
     "fuzz": 60,          # seeded random use: pile-ups, leftovers, memory (above)
     "above": 50,         # bad intermediate swaps, reader and reload (palette)
     "cost": 45,          # pictures and publishes per action, by count (cards)
+    "exit": 40,          # what draws ends without a signal: kitty and the card (exit_save)
     "tabnav": 3,         # keyboard order follows grouped rows (panes)
     "native": 16,        # native divider pixels, cursor and fallback (resize)
     "panes": 27,         # numbers, zoom, equalize, scroll keys (pane_ux)
