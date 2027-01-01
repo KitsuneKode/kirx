@@ -68,6 +68,36 @@ def idle():
         failures.append("idle")
 
 
+def cadence():
+    """Swap completions on the private display, not physical scan-out."""
+    log = Path(os.environ["KMX_PRESENT_LOG"])
+    hz = int(os.environ["KMX_HZ"])
+    period = 1000 / hz
+    samples = []
+    for wid in (dest, source, dest, source):
+        l, t, r, b = base["cards"][wid][0]
+        x("mousemove", (l+r)//2, (t+b)//2)
+        time.sleep(.15)
+        log.write_text("")
+        record.touch()
+        start = time.monotonic()
+        x("mousedown", 1, "mouseup", 1)
+        time.sleep(.45)
+        record.unlink()
+        stamps = [(float(line)-start)*1000 for line in log.read_text().splitlines()]
+        assert len(stamps) >= 3, (hz, stamps)
+        intervals = [b-a for a, b in zip(stamps, stamps[1:])]
+        missed = sum(max(0, round(gap/period)-1) for gap in intervals)
+        samples.append(dict(swaps_ms=stamps, intervals_ms=intervals, missed=missed))
+        print(hz, "Hz budget, intervals ms", [round(v, 2) for v in intervals], "missed", missed, flush=True)
+    log.write_text("")
+    record.touch()
+    time.sleep(2)
+    record.unlink()
+    assert not log.read_text(), "idle swaps after focus"
+    (out / f"{hz}-present.json").write_text(json.dumps(samples, indent=2))
+
+
 def soak():
     """Five batches of real focus reversals after a warm-up. Count accepted
     focus events, not attempted clicks, and measure private pages at rest."""
@@ -188,6 +218,9 @@ l, t, r, b = base["cards"][dest][0]
 y = (t+b)//2
 x("mousemove", l+40, y)
 time.sleep(.4)
+if os.environ.get("KMX_PRESENT_LOG"):
+    cadence()
+    sys.exit()
 idle()
 measure("focus", lambda: x("mousedown", 1, "mouseup", 1), box=(l-36, t, l+120, t+92))
 measure("key", lambda: x("key", "ctrl+alt+1"))

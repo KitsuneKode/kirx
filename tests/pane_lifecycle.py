@@ -76,6 +76,125 @@ def select(wid):
     rc("focus-window", "--match", f"id:{wid}")
 
 
+def covered(which):
+    initial = ids()
+    cwd = root/"home/code/web"
+    a = int(rc("launch", "--type=tab", "--cwd", cwd, "--title", "Notes", "sleep", "600"))
+    rc("goto-layout", "splits")
+    b = int(rc("launch", "--location=vsplit", "--cwd", cwd, "--title", "Build", "sh", "-c",
+               r"printf '\033[7mBUILD OUTPUT\033[0m\n'; exec sleep 600"))
+    panes = initial | {a, b}
+    x("windowfocus", xid)
+
+    def card(key="ctrl+alt+v"):
+        x("key", key)
+        wait("card did not open", lambda: geo()["menu_ready"])
+
+    def parked(wid):
+        wait("reader survived or marker lost", lambda: ids() == panes and hidden(wid))
+        assert str(wid) not in geo()["cards"]
+
+    if which == "owner":
+        select(a)
+        card("ctrl+alt+g")
+        x("key", "ctrl+alt+l")
+        assert geo()["active"] == b
+        card()
+        snap("new-owner")
+        x("type", "--delay", 60, "close pane")
+        x("key", "Return")
+        wait("Close did not run", lambda: len(ids()) == len(panes)-1)
+        assert ids() == panes - {b}, "Close used the previous pane"
+    elif which == "float":
+        x("key", "ctrl+alt+shift+equal")
+        wait("no float", lambda: len(json.loads(rc("ls"))) == 2)
+        floating = run("xdotool", "search", "--class", "kittymux-float").splitlines()[0]
+        x("windowfocus", floating)
+        card()
+        x("type", "unfinished")
+        x("key", "ctrl+alt+shift+minus")
+        x("windowfocus", xid)
+        wait("float not parked", lambda: hidden(b))
+        snap("float-min")
+        # The surviving shell is blank. Look for the other pane's inverse
+        # video banner in its text area, excluding the cursor at the left.
+        from PIL import Image
+        left, top, right, bottom = geo()["cells"][str(a)]
+        with Image.open(Path(dest)/f"{theme}-float-min.png") as picture:
+            body = picture.crop((left+60, top, right, bottom)).convert("L")
+            low, high = body.getextrema()
+            assert high-low < 80, "parked float still painted over the visible pane"
+        parked(b)
+        x("key", "ctrl+alt+shift+minus")
+        wait("float did not return", lambda: len(json.loads(rc("ls"))) == 2)
+    elif which == "click":
+        for side in ("hsplit", "vsplit"):
+            panes.add(int(rc("launch", "--location="+side, "--cwd", cwd, "sleep", "600")))
+        select(a)
+        card()
+        x("key", "ctrl+alt+l")
+        assert geo()["active"] in panes - {a}
+        click(a, "minimise")
+        parked(a)
+        card()
+        snap("after-min")
+        assert hidden(a)
+        x("key", "Escape")
+        parked(a)
+    elif which == "others":
+        click(b, "minimise")
+        parked(b)
+        extra = int(rc("launch", "--location=hsplit", "sleep", "600"))
+        select(a)
+        rc("action", "close_other_windows_in_tab")
+        wait("visible sibling survived", lambda: extra not in ids())
+        assert ids() == panes and hidden(b), "Close others killed a minimised pane"
+    elif which == "direct":
+        for key in ("ctrl+alt+v", "ctrl+shift+f", "set_tab_title", "close_window_with_confirmation"):
+            select(b)
+            if key.startswith("ctrl"):
+                x("key", key)
+            else:
+                rc("action", key)
+            wait("missing reader "+key, lambda: len(ids()) > len(panes))
+            time.sleep(.45)
+            if key != "close_window_with_confirmation":
+                x("type", "unfinished")
+            rc("kitten", repo/"tests/probe_card_geometry.py", "minimise", b)
+            parked(b)
+            select(b)
+            wait("cannot restore", lambda: geo()["active"] == b)
+    elif which == "maintenance":
+        click(b, "minimise")
+        parked(b)
+        # Use a separate, empty config directory. Never unlink the running
+        # fixture's own keys, modules or fonts.
+        private = dict(env, KITTY_CONFIG_DIRECTORY=str(root/"empty-config"))
+        run(repo/"bin/kirx", "uninstall", "--yes", env=private)
+        wait("uninstall left pane hidden", lambda: not hidden(b) and str(b) in geo()["cards"])
+        assert geo()["active"] == a and ids() == panes
+    elif which == "same":
+        select(a)
+        card()
+        x("key", "ctrl+alt+l")
+        card()
+        x("type", "--delay", 60, "minimise pane")
+        x("key", "Return")
+        parked(b)
+    for wid in ids() - initial:
+        close(wid)
+    select(original)
+    print("ok  covered pane", which, flush=True)
+
+
+for case in ("owner", "float", "click", "others", "direct", "same", "maintenance"):
+    if os.getenv("KMX_LIFECYCLE") == case:
+        covered(case)
+        sys.exit()
+    if os.getenv("KMX_LIFECYCLE") == "1":
+        covered(case)
+
+
 def navigation():
     a = int(rc("launch", "--type=tab", "sleep", "600"))
     rc("goto-layout", "splits")

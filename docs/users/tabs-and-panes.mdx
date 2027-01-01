@@ -112,6 +112,8 @@ Press the pane-controls chord, then `h/j/k/l` to swap with a neighbour, `r` to r
 
 ## Pane headers and drag and drop
 
+With pane cards on, a neutral outline and tint show where the pane will land. The same highlight marks a tab or an insertion point in the sidebar.
+
 A tab with splits has a quiet line above each pane: the program's mark, the pane's name, and the folder when the panes are in different ones. At the right edge is the same state mark as in the sidebar, and only a pane that needs you has colour. `ctrl+alt+shift+c` hides the lines or shows them again, also on a single pane, and `kirx headers always`, `splits` or `never` sets it for good. The lines are drag handles too. They need kitty 0.49.2 or later.
 
 | Drag                                                    | Result                                                              |
@@ -130,6 +132,10 @@ Press `ctrl+shift+comma` to move the tab earlier or `ctrl+shift+period` to move 
 ### Pane cards on kitty 0.51.1
 
 With [pane cards enabled](/docs/users/customization), hover over a header for controls or right-click it for their names. Double-click the header to maximise or restore. The maximised header shows how many other panes are hidden. If you open the palette over an overlay, **Close pane** dismisses that overlay and leaves the program underneath running.
+
+If you change panes while a card is open, the next card shortcut opens it for the pane you moved to. Minimising a pane dismisses its card, including unfinished input or a close question. Kitty’s **Close other windows in tab** leaves minimised panes running.
+
+`kirx upgrade` and `kirx uninstall --yes` bring minimised panes back in their tabs before changing the setup. Before switching to an older checkout or reloading it by hand, press `ctrl+alt+shift+minus` if any panes are minimised. Older versions may have no way to restore them.
 
 - **Float pane** moves your terminal into a separate window. Keep one pane or tab in the original window. **Put back** returns it to its split. If its neighbour has gone, it goes beside the active pane in the same tab. If the tab has gone, it joins the current tab in the original window.
 - **Minimise pane** keeps the program running. Leave at least one pane in the tab. Click the small row under its tab to restore a split or show a float again. A dot on that row means the agent needs you. You can also search the palette for the pane. On kitty 0.51.1, `ctrl+alt+shift+minus` brings back all minimised panes, including any that do not fit in the text sidebar. Number keys, history, cycling and directional focus skip minimised panes. Closing the last visible pane reveals one remaining pane. An inbox jump restores the requested pane and clears split maximisation so you can see where you type. The text sidebar lists waiting panes first. The tab carries the attention mark even if the row does not fit. Closing the tab or window asks before stopping its minimised panes. Saved sessions reopen them as visible panes in the same tab.

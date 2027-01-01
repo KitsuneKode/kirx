@@ -65,7 +65,85 @@ static void set(const char *n, const void *v, int sz) {
         exit(3);
     memcpy(ub + o, v, sz);
 }
-int main(int c, char **v) { // device panes shader gap_ms
+// compare.py: draw every scene of a list once ("WIDTH HEIGHT INPUT COUNT", then COUNT lines "uniform a b c d") and print a hash of
+// its pixels. With a directory in CARDS_GPU_OUT also keep them.
+static int scenes(const char *list, GLuint buffer) {
+    FILE *f = fopen(list, "r");
+    int w, h, count, n = 0;
+    char input[400], name[80], path[500];
+    if (!f)
+        return 2;
+    while (fscanf(f, "%d %d %399s %d", &w, &h, input, &count) == 4) {
+        long length;
+        unsigned char *px = (void *)rd(input, &length);
+        if (w < 1 || h < 1 || w > 8192 || h > 8192 || length != (long)w * h * 4)
+            return 2;
+        memset(ub, 0, sizeof ub);
+        unsigned size[] = {w, h};
+        set("viewport_size_pixels_0", size, 8);
+        for (int i = 0; i < count; i++) {
+            float a[4];
+            if (fscanf(f, "%79s %f %f %f %f", name, a, a + 1, a + 2, a + 3) != 5)
+                return 2;
+            set(name, a, strcmp(name, "mouse_pointer_hidden_0") ? 16 : 4);
+        }
+        glBindBuffer(GL_UNIFORM_BUFFER, buffer);
+        glBufferData(GL_UNIFORM_BUFFER, sizeof ub, ub, GL_STATIC_DRAW);
+        static GLuint t[2], fb;
+        if (fb) {
+            glDeleteFramebuffers(1, &fb);
+            glDeleteTextures(2, t);
+        }
+        glGenTextures(2, t);
+        for (int i = 1; i >= 0; i--) {
+            glBindTexture(GL_TEXTURE_2D, t[i]);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, i ? 0 : px);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        }
+        glGenFramebuffers(1, &fb);
+        glBindFramebuffer(GL_FRAMEBUFFER, fb);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t[1], 0);
+        glViewport(0, 0, w, h);
+        glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+        if (getenv("CARDS_GPU_TIME")) { // print the median of 100 frames instead
+            double took[100];
+            GLuint query;
+            glGenQueries(1, &query);
+            for (int i = -20; i < 100; i++) {
+                GLuint64 ns;
+                glBeginQuery(GL_TIME_ELAPSED, query);
+                glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+                glEndQuery(GL_TIME_ELAPSED);
+                glGetQueryObjectui64v(query, GL_QUERY_RESULT, &ns);
+                if (i >= 0)
+                    took[i] = ns / 1e6;
+            }
+            qsort(took, 100, sizeof(double), cmp);
+            printf("%d %.2f\n", n++, took[50]);
+            free(px);
+            continue;
+        }
+        glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        if (glGetError() != GL_NO_ERROR)
+            return 3;
+        unsigned long long hash = 1469598103934665603ull;
+        for (long i = 0; i < length; i++)
+            hash = (hash ^ px[i]) * 1099511628211ull;
+        printf("%d %016llx\n", n, hash);
+        if (getenv("CARDS_GPU_OUT")) {
+            snprintf(path, sizeof path, "%s/%d.raw", getenv("CARDS_GPU_OUT"), n);
+            FILE *o = fopen(path, "wb");
+            if (!o || fwrite(px, 1, length, o) != (size_t)length || fclose(o))
+                return 2;
+        }
+        n++;
+        free(px);
+    }
+    fclose(f);
+    return n ? 0 : 2;
+}
+int main(int c, char **v) { // device panes shader gap_ms, or: device scenes LIST shader
     EGLDeviceEXT d[16];
     EGLint n = 0;
     PFNEGLQUERYDEVICESEXTPROC q = (void *)eglGetProcAddress("eglQueryDevicesEXT");
@@ -107,7 +185,8 @@ int main(int c, char **v) { // device panes shader gap_ms
     }
     int W = 2560, H = 1600;
     char f[200];
-    int np = atoi(v[2]);
+    int list = !strcmp(v[2], "scenes"), np = list ? 4 : atoi(v[2]);
+    const char *shader = v[list ? 4 : 3];
     if (np != 1 && np != 4 && np != 8)
         return 2;
     char file[32];
@@ -116,9 +195,9 @@ int main(int c, char **v) { // device panes shader gap_ms
     glGenVertexArrays(1, &vao);
     glBindVertexArray(vao);
     P = glCreateProgram();
-    snprintf(f, 200, "%s.vert", v[3]);
+    snprintf(f, 200, "%s.vert", shader);
     glAttachShader(P, sh(GL_VERTEX_SHADER, f));
-    snprintf(f, 200, "%s.frag", v[3]);
+    snprintf(f, 200, "%s.frag", shader);
     glAttachShader(P, sh(GL_FRAGMENT_SHADER, f));
     glLinkProgram(P);
     GLint ok;
@@ -126,13 +205,17 @@ int main(int c, char **v) { // device panes shader gap_ms
     if (!ok)
         return puts("link"), 3;
     glUseProgram(P);
-    snprintf(f, sizeof(f), "%s.group", v[3]);
-    char *group = rd(f, NULL);
-    glUniform1i(glGetUniformLocation(P, "group_0"), atoi(group));
-    free(group);
-    long length;
-    unsigned char *src = (void *)rd(file, &length), *fl = malloc(W * H * 4);
-    if (!fl || length != W * H * 4)
+    if (strcmp(shader, "copy")) {
+        snprintf(f, sizeof(f), "%s.group", shader);
+        char *group = rd(f, NULL);
+        if (!group)
+            return 2;
+        glUniform1i(glGetUniformLocation(P, "group_0"), atoi(group));
+        free(group);
+    }
+    long length = W * H * 4;
+    unsigned char *src = list ? calloc(1, length) : (void *)rd(file, &length), *fl = malloc(W * H * 4);
+    if (!src || !fl || length != W * H * 4)
         return 2;
     for (int y = 0; y < H; y++)
         memcpy(fl + (H - 1 - y) * W * 4, src + y * W * 4, W * 4);
@@ -169,6 +252,12 @@ int main(int c, char **v) { // device panes shader gap_ms
     set("active_window_geometry_0", aw, 16);
     set("central_area_0", ce, 16);
     set("mouse_pos_0", mo, 16);
+    const char *motion = getenv("CARDS_MOTION");
+    if (motion && !list) {
+        float age = .030f, pressed[] = {!strcmp(motion, "drag"), 0, 0, 0};
+        set("timestamp_fraction_0", &age, sizeof(age));
+        set("mouse_button_pressed_0", pressed, sizeof(pressed));
+    }
     set("viewport_size_pixels_0", sz, 8);
     glGenBuffers(1, &U);
     glBindBuffer(GL_UNIFORM_BUFFER, U);
@@ -194,6 +283,8 @@ int main(int c, char **v) { // device panes shader gap_ms
         else
             glUniform1i(L, -1);
     }
+    if (list)
+        return scenes(v[3], U);
     GLuint qy;
     glGenQueries(1, &qy);
     int gap = atoi(v[4]), N = gap ? 40 : 300;

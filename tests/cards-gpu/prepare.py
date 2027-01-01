@@ -1,6 +1,7 @@
 """Build offscreen inputs with the production atlas encoder and kitty's Slang compiler."""
 
 import io
+import os
 import sys
 from pathlib import Path
 
@@ -16,6 +17,10 @@ def shaders(root):
         Path(name + ".group").write_text(str(static))
         Path(name + ".vert").write_text(vert)
         Path(name + ".frag").write_text(frag)
+    # The floor: what a shader over the whole window costs that changes nothing.
+    Path("copy.vert").write_text(vert)
+    Path("copy.frag").write_text("#version 330\nuniform sampler2D backbuffer_0; in vec2 texcoord_0; out vec4 colour;\n"
+                                 "void main() { colour = texture(backbuffer_0, texcoord_0); }\n")
 
 
 def images(root):
@@ -43,7 +48,16 @@ def images(root):
         cr = cairo.Context(sf)
         cr.set_source_rgba(*paint.rgb(pal.bar))
         cr.paint()
-        data = cards.encode(sf, (scale, packing, panes, pal.bg, 1.0, w, None), pal, paint.Resources(), h, scale, {})
+        scene = (scale, packing, panes, pal.bg, 1.0, w, None)
+        tracks = ()
+        # gpu.c supplies a clock 30 ms into the transition.
+        mode = os.environ.get("CARDS_MOTION")
+        if count == 4 and mode == "focus":
+            tracks = (((), (0., .120, {2: 1.}, 1)), None, None)
+        if count == 4 and mode == "drag":
+            scene += (cards.ACTIONS, ("pane", 2, 2, "right"))
+            tracks = (None, ((), (0., .080, {(2, 1): 1.}, (2, 2))), None)
+        data = cards.encode(sf, scene, pal, paint.Resources(), h, scale, {}, tracks=tracks)
         image = Image.new("RGBA", (w, h), f"#{pal.bg:06x}")
         image.paste(Image.open(io.BytesIO(data)).convert("RGBA"), (0, 0))
         for y in range(80, h - 20, 24):

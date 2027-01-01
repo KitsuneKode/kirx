@@ -26,8 +26,8 @@ cleanup() {
 trap cleanup EXIT
 mkdir -p "$T/cfg" "$T/state" "$T/bin" "$T/run"
 chmod 700 "$T/state" "$T/run"
-# Let Xvfb choose a display atomically rather than racing another smoke rig.
-Xvfb -displayfd 3 -screen 0 1200x800x24 3>"$T/display" >"$T/x.log" 2>&1 &
+# tests/xvfb.sh picks an explicit free number, so a rig can never take the desktop's display.
+bash "$ROOT/tests/xvfb.sh" -screen 0 1200x800x24 3>"$T/display" >"$T/x.log" 2>&1 &
 XPID=$!
 for _ in $(seq 40); do [[ -s "$T/display" ]] && break; sleep 0.1; done
 [[ -s "$T/display" ]] || { echo "FAIL: private X display did not start"; exit 1; }

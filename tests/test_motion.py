@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 import kittymux_switches as switches
 import kittymux_motion as motion
+from kittymux_atlas import CardField as slot
 
 
 class Motion(unittest.TestCase):
@@ -181,7 +182,7 @@ class Motion(unittest.TestCase):
         hits = [SimpleNamespace(kind="tab", tab_id=i, y0=44+i%4*32, y1=76+i%4*32) for i in range(495, 501)]
         motion.encode(fields.__setitem__, (None, ((), track), None), panes, hits, 800, 1)
         self.assertLess(max(fields), 4*(32-4))
-        self.assertEqual((fields[109], fields[110]), (44, 76))
+        self.assertEqual((fields[slot.TARGET_TOP], fields[slot.TARGET_BOTTOM]), (44, 76))
         self.assertTrue(all(0 <= n < 4096 for n in fields.values()))
 
     def test_cancel_on_layout_and_keyboard_focus(self):
@@ -190,10 +191,27 @@ class Motion(unittest.TestCase):
         smooth = motion.retarget(None, 1, 2, 1, motion.FOCUS)
         tm = SimpleNamespace(_kirx_tracks={"focus": (shape, smooth)}, active_tab=SimpleNamespace(id=1))
         self.assertIsNotNone(motion.snapshot(tm, (None, None, panes, None))[0])
-        for changed in ([(w, b, not a) for w, b, a in panes], panes[::-1]):
+        self.assertIsNotNone(motion.snapshot(tm, (None, None, panes[::-1], None))[0])
+        for changed in ([(w, b, not a) for w, b, a in panes], panes[:-1]):
             tm._kirx_tracks = {"focus": (shape, smooth)}
             self.assertIsNone(motion.snapshot(tm, (None, None, changed, None))[0])
             self.assertIsNone(motion.snapshot(tm, (None, None, panes, None))[0])
+
+    def test_simultaneous_tracks_do_not_overwrite_each_other(self):
+        writes = {}
+        def put(i, value):
+            self.assertNotIn(i, writes)
+            writes[i] = value
+
+        panes = [(i,) for i in range(8)]
+        focus = motion.retarget(None, 1, 2, 5., motion.FOCUS)
+        preview = motion.retarget(None, (1, 3), (2, 4), 5., motion.PREVIEW)
+        tracks = ((), focus), ((), preview), (1, 5., ("land", 7), 0., "fg")
+        self.assertEqual(motion.encode(put, tracks, panes, (), 800, 1), 8)
+        self.assertNotIn(slot.PULSE_INK, writes)
+        self.assertNotIn(slot.MOTION_FLAGS, writes)
+        self.assertNotIn(slot.PILL_HEIGHT, writes)
+        self.assertEqual(writes[slot.FOCUS_WEIGHTS+1], 4095)
 
     def test_pulse_interruption(self):
         start = motion.intensity(.09, 0)

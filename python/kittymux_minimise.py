@@ -40,20 +40,64 @@ def unzoom(tab):
                 break
 
 
-def minimise(tab, w, kind):
+def is_reader(w):
+    """Identify transient input windows even before kitty raises them above their parent."""
+    if getattr(w, "_kirx_above", False) or getattr(w, "_kirx_find", False):
+        return True
+    # Kitty's ask handles confirmations and unfinished text fields. Match
+    # actual kittens only: never close an ordinary overlay running a program.
+    args = getattr(getattr(w, "child", None), "cmdline", ())
+    if not args or not getattr(w, "actions_on_close", ()):
+        return False
+    import os
+    if os.path.basename(args[0]) == "kitten":
+        return len(args) > 1 and args[1] == "ask"
+    return (len(args) > 4 and args[1] == "+runpy" and "kittens.runner" in args[2]
+            and os.path.basename(args[4]) in ("ask", "palette-kit.py", "pane-kit.py", "join-kit.py", "find-input.py"))
+
+
+def dismiss_before_minimise(boss, tab, group, base):
+    """Wait for kitty to remove the reader and relayout the real pane before moving it."""
+    import kittymux_modal as modal
+    for reader in tab:
+        if not is_reader(reader):
+            continue
+        # A text card may be hosted by the largest pane, away from its origin.
+        if reader not in group.windows and modal.origin_of(reader) != base.id:
+            continue
+        if getattr(reader, "_kirx_dismissing", False):
+            return True
+        reader._kirx_dismissing = True
+        reader._kirx_reopen = None
+
+        def removed(_reader):
+            if (boss.window_id_map.get(base.id) is base and base.tabref() is tab
+                    and tab.windows.group_for_window(base) is group):
+                import kittymux_float
+                kittymux_float.minimise(boss, base)
+
+        reader.actions_on_removal.append(removed)
+        boss.mark_window_for_close(reader)
+        return True
+    return False
+
+
+def minimise(tab, base, kind):
+    import kittymux_closeguard
     from kittymux_float import notice
 
     groups = visible(tab)
-    group = tab.windows.group_for_window(w)
+    group = tab.windows.group_for_window(base)
     if group not in groups or len(groups) < 2:
-        notice(w, "Keep one pane in this tab")
+        notice(base, "Keep one pane in this tab")
         return False
     other = next(g for g in groups if g is not group)
     layout = tab.current_layout
     # Never snapshot the zero-width siblings of a maximised split.
     unzoom(tab)
     before = layout.layout_state().get("pairs")
-    base = group.windows[0]
+    if kittymux_closeguard.asking(base.id):
+        kittymux_closeguard.clear()
     base._kirx_min = kind
     tab.windows._kirx_filtered = True
     if tab.windows.active_group is group:
@@ -183,6 +227,21 @@ def close_tab(original):
     return ask
 
 
+def close_others(original):
+    def close(tab):
+        if not getattr(tab.windows, "_kirx_filtered", False):
+            return original(tab)
+        # Stock kitty walks iter_tab_windows(), including hidden groups and
+        # their docks. Keep its exclusion of OS docks and spare parked groups.
+        keep = {w.id for g in tab.windows.groups if hidden(g)
+                for part in (g, *g.docks) for w in part.windows}
+        active = tab.active_window
+        for w in tuple(tab.windows.iter_tab_windows()):
+            if w is not active and w.id not in keep:
+                tab.remove_window(w)
+    return close
+
+
 def close_os(original):
     def ask(boss, os_window_id):
         tm = boss.os_window_map.get(os_window_id)
@@ -250,6 +309,7 @@ def install():
         (WindowList, "make_previous_group_active", previous),
         (Layout, "activate_nth_window", numbered), (Layout, "next_window", cycle),
         (Layout, "neighbors", layout),
+        (Tab, "close_other_windows_in_tab", close_others),
         (Tab, "active_window_changed", focus), (Window, "as_dict", listing),
         (Boss, "set_active_window", explicit_focus),
         (Boss, "close_tab_no_confirm", close_tab), (Boss, "confirm_os_window_close", close_os)))

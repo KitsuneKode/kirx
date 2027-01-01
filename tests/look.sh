@@ -202,7 +202,7 @@ PY
 python3 "$T/set.py" "$TREE" "$STATE" 0 preset || fail "preset"
 
 # the server picks a free display itself, so several of these can run side by side
-Xvfb -noreset -displayfd 3 -screen 0 "${KMX_SIZE:-1240x800}"x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+bash "$REPO/tests/xvfb.sh" -noreset -screen 0 "${KMX_SIZE:-1240x800}"x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
 for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep 0.1; done
 [ -s "$T/display" ] || fail "no display"
 DISP=:$(cat "$T/display")
@@ -229,6 +229,9 @@ if [[ "$1" == cards-* ]]; then
     # A default-sized startup grid can have just one visible cell row.
     printf 'initial_window_width %s\ninitial_window_height %s\n' "$SW" "$SH" >> "$CFG/kitty.conf"
   fi
+  if [[ -n ${KMX_PRESENT_LOG:-} ]]; then
+    printf 'repaint_delay %s\nsync_to_monitor no\n' "${KMX_REPAINT_MS:-5}" >> "$CFG/kitty.conf"
+  fi
   if [[ -n ${KMX_FOCUS_COLOR:-} ]]; then touch "$STATE/card-focus-color-on"; fi
   if [[ -n ${KMX_ABOVE:-} ]]; then
     # above.py checks the strict instant path. smoke_motion checks the fades.
@@ -254,7 +257,7 @@ if [[ -n ${KMX_LIFECYCLE:-} ]]; then
   path="$T/notifier:$PATH"
   notice=1
 fi
-env -i KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$path" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
+env -i KMX_PRESENT_LOG="${KMX_PRESENT_LOG:-}" KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$path" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
   KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY="$notice" KITTYMUX_PROFILE="${KMX_CPU:+1}" \
   KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \

@@ -44,7 +44,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // native title padding can otherwise put a second line in a neighbour.
     if (a.x > 0.0) {
         float3 tag = t.backbuffer.tex.Load(int3(4, int(d.viewport_size_pixels.y) - 1, 0)).rgb;
-        if (dot(round(tag * 15.0), float3(256, 16, 1)) == 2871) return color;
+        if (dot(round(tag * 15.0), float3(256, 16, 1)) == 2874) return color;
     }
     float2 c = clamp(p, lo + R, hi - R);
     float dist = length(p - c) - R;                                 // < 0 inside the rounded pane

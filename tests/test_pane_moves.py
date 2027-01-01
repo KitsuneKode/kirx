@@ -31,6 +31,15 @@ class Moves(unittest.TestCase):
             _, actions = cards.targets((0, 0, 270, 320), scale, True, 800, cards.FLOAT_ACTIONS)
             self.assertEqual(tuple(dict(actions)), ("back", "minimise", "zoom", "close"))
 
+    def test_sidebar_drop_never_uses_attention_ink(self):
+        from unittest.mock import Mock
+        from kittymux_panedrag import paint
+        pt = Mock(s=1)
+        pal = NS(text=1, muted=2, accent=3)
+        for dest in (("before", 0), ("before", 6), ("tab", 6)):
+            paint(pt, [NS(kind="tab", y0=50, y1=90, tab_id=6)], pal, 240, 400, dest)
+            self.assertEqual(pt.fill_rrect.call_args.args[5], pal.text)
+
     def test_preview_matches_visible_rows(self):
         from kittymux_panedrag import sidebar_target
         bands = [NS(kind="tab", y0=50, y1=90, tab_id=6), NS(kind="tab", y0=90, y1=130, tab_id=2)]
@@ -253,3 +262,81 @@ cleanup
         with patch.object(floats, "float_window", side_effect=detach) as move:
             self.assertEqual(panes.explicit_focus(activate)(boss, 4, switch_os_window_if_needed=True), 2)
             move.assert_called_once_with(boss, w)
+
+    def test_recognise_card_readers_without_closing_unrelated_programs(self):
+        import kittymux_minimise as panes
+        import kittymux_modal as modal
+
+        def reader(*cmd):
+            return NS(child=NS(cmdline=list(cmd)), actions_on_close=[object()])
+
+        for kind in modal.KINDS:
+            card = reader("kitty", "+runpy", "from kittens.runner import main; main()", "/cfg",
+                          "/cfg/palette-kit.py", "--page", kind)
+            self.assertTrue(panes.is_reader(card), kind)
+        for kind in ("yesno", "line"):
+            self.assertTrue(panes.is_reader(reader("/usr/bin/kitten", "ask", "--type", kind)))
+        for cmd in (("vim", "palette-kit.py"), ("sh", "-c", "kitten ask"), ("kitten", "icat")):
+            self.assertFalse(panes.is_reader(reader(*cmd)))
+
+    def test_minimise_waits_for_reader_removal_even_if_reader_is_first(self):
+        from unittest.mock import Mock, patch
+        import kittymux_minimise as panes
+        main = NS(id=1, os_window_id=1)
+        reader = NS(id=2, _kirx_above=True, actions_on_removal=[], os_window_id=1)
+        group = NS(windows=[reader, main])
+        class Tab(list):
+            windows = NS(groups=[group, NS(windows=[NS()])], group_for_window=lambda _: group)
+        tab = Tab(group.windows)
+        reader.tabref = main.tabref = lambda: tab
+        boss = NS(window_id_map={1: main, 2: reader}, os_window_map={}, mark_window_for_close=Mock())
+        with patch.dict(sys.modules, {"kitty.constants": NS(version=(0, 51, 1))}), \
+                patch.object(panes, "install", return_value=True), patch.object(panes, "minimise") as park:
+            self.assertTrue(floats.minimise(boss, reader))
+            boss.mark_window_for_close.assert_called_once_with(reader)
+            park.assert_not_called()
+            group.windows.remove(reader)
+            tab.remove(reader)
+            del boss.window_id_map[2]
+            reader.actions_on_removal[-1](reader)
+            park.assert_called_once_with(tab, main, "split")
+
+    def test_close_others_keeps_hidden_group_and_its_docks(self):
+        from unittest.mock import Mock
+        import kittymux_minimise as panes
+        active, other, overlay, dock = (NS(id=i) for i in range(4))
+        base = NS(id=4, _kirx_min="split")
+        group = NS(windows=[base, overlay], docks=[NS(windows=[dock])])
+        windows = NS(groups=[group], _kirx_filtered=True, iter_tab_windows=lambda: iter([active, other, base, overlay, dock]))
+        tab = NS(windows=windows, active_window=active, remove_window=Mock())
+        stock = Mock()
+        panes.close_others(stock)(tab)
+        stock.assert_not_called()
+        tab.remove_window.assert_called_once_with(other)
+        windows._kirx_filtered = False
+        panes.close_others(stock)(tab)
+        stock.assert_called_once_with(tab)
+
+    def test_maintenance_reveals_before_reload_or_removal_but_not_dry_run(self):
+        from unittest.mock import patch
+        from kirx_cli import upgrade, uninstall
+        calls = []
+        with patch.object(upgrade, "_sockets", return_value=["private"]), \
+                patch.object(upgrade, "_run", side_effect=lambda cmd, timeout: calls.append(cmd[4]) or (0, "revealed")), \
+                patch("kirx_cli.sockets._ls", return_value=[{"tabs": [{"windows": [{"kirx_minimised": "split"}]}]}]), \
+                patch("kirx_cli.doctor.doctor", return_value=0), patch("kirx_cli.hooks.hooks"), \
+                patch.object(uninstall, "plan_uninstall", return_value=dict(conf_lines=[], links=[], files=[], font=None)), \
+                patch.object(uninstall, "apply_uninstall", side_effect=lambda *_: calls.append("unlink")), \
+                patch("shutil.which", return_value=None), patch("time.sleep"), patch("builtins.print"):
+            self.assertEqual(uninstall.uninstall([]), 0)
+            self.assertEqual(calls, [])
+            self.assertEqual(upgrade.upgrade(["--no-install"]), 0)
+            self.assertEqual(calls, ["kitten", "load-config", "load-config"])
+            calls.clear()
+            self.assertEqual(uninstall.uninstall(["--yes"]), 0)
+            self.assertEqual(calls, ["kitten", "unlink"])
+            calls.clear()
+            with patch.object(upgrade, "_run", return_value=(0, "")):
+                self.assertEqual(upgrade.upgrade(["--no-install"]), 1)
+                self.assertEqual(uninstall.uninstall(["--yes"]), 1)
+            self.assertEqual(calls, [], "an old kitten ignored reveal but uninstall continued")

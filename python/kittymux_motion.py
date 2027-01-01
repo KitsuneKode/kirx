@@ -4,6 +4,7 @@ the start values. No callback runs at the end or on intermediate frames.
 from __future__ import annotations
 
 from functools import lru_cache
+from kittymux_atlas import CardField as slot
 import os
 import sys
 from types import SimpleNamespace
@@ -220,7 +221,7 @@ def agent(window, kind, origin, quiet):
 def snapshot(tm, scene):
     """The published signature changes once per action. Never include 'now'."""
     panes = scene[2]
-    shape = tuple((w, box) for w, box, *_ in panes)
+    shape = tuple((w, box) for w, box, *_ in sorted(panes, key=lambda p: p[1]))
     active = next((p[0] for p in panes if p[2]), None)
     tracks = getattr(tm, "_kirx_tracks", {})
     for kind, dest in (("focus", active), ("preview", zone(scene[-1]))):
@@ -258,17 +259,17 @@ def encode(field, motion, panes, bands, height, scale):
 
     focus, preview, light = motion
     if focus:
-        clock(59, focus[1][0])
+        clock(slot.FOCUS_CLOCK, focus[1][0])
         for i, (wid, *_) in enumerate(panes):
-            field(62+i, round(focus[1][2].get(wid, 0)*4095))
+            field(slot.FOCUS_WEIGHTS+i, round(focus[1][2].get(wid, 0)*4095))
     if preview:
-        clock(70, preview[1][0])
+        clock(slot.PREVIEW_CLOCK, preview[1][0])
         # Five possible drop zones per pane, two six-bit weights per texel.
         values = [round(preview[1][2].get((w, edge), 0)*63) for w, *_ in panes for edge in range(1, 6)]
         values.append(0)
         for i in range(0, len(values)-1, 2):
-            field(73+i//2, values[i] + 64*values[i+1])
-        offset = 100
+            field(slot.ZONE_WEIGHTS+i//2, values[i] + 64*values[i+1])
+        offset = slot.OLD_BANDS
         for key, weight in preview[1][2].items():
             if isinstance(key[0], str):
                 top, bottom = sidebar(key, bands, height, scale)
@@ -276,26 +277,26 @@ def encode(field, motion, panes, bands, height, scale):
                 field(offset+1, bottom)
                 field(offset+2, round(weight*4095))
                 offset += 3
-        for i in range(offset, 109, 3):
+        for i in range(offset, slot.TARGET_TOP, 3):
             field(i+2, 0)
         top, bottom = sidebar(preview[1][3], bands, height, scale)
-        field(109, top)
-        field(110, bottom)
+        field(slot.TARGET_TOP, top)
+        field(slot.TARGET_BOTTOM, bottom)
     if light:
         _, stamp, (kind, ident), strength, _ = light
-        field(99, round(strength*4095))
-        clock(93, stamp)
-        field(96, 0)
-        field(97, 0)
-        field(98, 0)
+        field(slot.PULSE_STRENGTH, round(strength*4095))
+        clock(slot.PULSE_CLOCK, stamp)
+        field(slot.PULSE_TOP, 0)
+        field(slot.PULSE_BOTTOM, 0)
         if kind == "land":
-            field(98, next((i for i, p in enumerate(panes, 1) if p[0] == ident), 0))
+            return next((i for i, p in enumerate(panes, 1) if p[0] == ident), 0)
         else:
             for band in bands:
                 if (band.kind, band.tab_id) == (kind, ident):
-                    field(96, band.y0)
-                    field(97, band.y1)
+                    field(slot.PULSE_TOP, band.y0)
+                    field(slot.PULSE_BOTTOM, band.y1)
                     break
+    return 0
 
 
 def prime(origin):

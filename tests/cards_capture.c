@@ -46,8 +46,20 @@ static void capture(void) {
 }
 
 static void present(Display *d, GLXDrawable win) {
-    capture();
+    const char *log = getenv("KMX_PRESENT_LOG");
+    if (!log || !*log)
+        capture();
     swap(d, win);
+    // A separate pass for cadence. Never block a timed swap on pixel readback.
+    if (log && *log && !access(getenv("CARDS_RECORD"), F_OK)) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        FILE *f = fopen(log, "a");
+        if (f) {
+            fprintf(f, "%.9f\n", ts.tv_sec + ts.tv_nsec * 1e-9);
+            fclose(f);
+        }
+    }
 }
 unsigned int la_version(unsigned int version) { return version; }
 unsigned int la_objopen(struct link_map *map, Lmid_t ns, uintptr_t *cookie) {

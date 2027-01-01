@@ -4,7 +4,7 @@ textures persist
 startgroup
     animation_start user:kirx-focus
     animation_stop 120 | tab-change
-    animation_step 8
+    animation_step 5
     viewport_size 0
     output_texture persist
     shaders kittymux-motion
@@ -12,7 +12,7 @@ endgroup
 startgroup
     animation_start user:kirx-preview
     animation_stop 80 | tab-change | user:kirx-drop-end
-    animation_step 8
+    animation_step 5
     viewport_size 0
     output_texture persist
     shaders kittymux-motion
@@ -20,7 +20,7 @@ endgroup
 startgroup
     animation_start user:kirx-row | user:kirx-land
     animation_stop 200 | tab-change
-    animation_step 8
+    animation_step 5
     viewport_size 0
     output_texture persist
     shaders kittymux-motion
@@ -42,7 +42,7 @@ endgroup
 startgroup
     animation_start user:kirx-open
     animation_stop 100 | user:kirx-cancel | tab-change
-    animation_step 8
+    animation_step 5
     animation_curve linear
     shaders kittymux-motion
 endgroup
