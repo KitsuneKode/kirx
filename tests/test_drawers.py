@@ -18,6 +18,36 @@ class DrawerTests(unittest.TestCase):
             self.assertEqual(palette.ACTIONS[item["action"]["id"]][2], ["float", "drawer", name])
         self.assertIsNone(palette.validate_action({"op": "run", "id": "drawer-sh"}))
 
+    def test_switching_edges_waits_for_the_card_to_close(self):
+        from unittest.mock import Mock, patch
+        import kittymux_drawer as drawer
+        import kittymux_float as floats
+        import kittymux_minimise as panes
+
+        class Tab(list):
+            pass
+
+        tab = Tab()
+        home = NS(id=1, os_window_id=1, tabref=lambda: object())
+        w = NS(id=2, os_window_id=2, tabref=lambda: tab, _kirx_edge="right",
+               _kirx_scope=drawer.scope(home), _kirx_drawer=(drawer.scope(home), None))
+        reader = NS(_kirx_above=True, actions_on_removal=[])
+        tab.extend([w, reader])
+        group = NS(windows=tab)
+        tab.windows = NS(group_for_window=lambda _: group)
+        boss = NS(window_id_map={1: home, 2: w}, mark_window_for_close=Mock())
+        with patch.dict(sys.modules, {"kitty.constants": NS(version=(0, 51, 1))}), \
+                patch.object(panes, "install", return_value=True), patch.object(floats, "_is_float_os", return_value=True), \
+                patch.object(drawer, "hide", return_value=True) as hide, patch.object(floats, "show", return_value=True) as show:
+            self.assertTrue(drawer.toggle(boss, home, "bottom"))
+            boss.mark_window_for_close.assert_called_once_with(reader)
+            show.assert_not_called()
+            tab.remove(reader)
+            reader.actions_on_removal[0](reader)
+            hide.assert_called_once_with(boss, w)
+            show.assert_called_once_with(boss, w.id)
+            self.assertEqual(w._kirx_edge, "bottom")
+
     def test_session_scope(self):
         import kittymux_drawer as drawer
         a, b = (NS(os_window_id=i, effective_session_name="") for i in range(2))

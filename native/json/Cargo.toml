@@ -1,0 +1,8 @@
+[package]
+name = "kirx-json"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = { workspace = true, features = ["preserve_order", "float_roundtrip"] }

@@ -253,10 +253,13 @@ def modal_plan(windows, origin_id: int | None, kind: str) -> dict:
     if origin is None:
         return {"action": "noop"}
     modals = existing_modals(windows)
-    same = [m for m in modals if m.get("kind") == kind]
+    by_id = {_window_id(w): w for w in windows}
+    moved = {m["id"] for m in modals if origin_of(by_id[m["id"]]) not in (0, origin)}
+    same = [m for m in modals if m["kind"] == kind and m["id"] not in moved]
     if same:
         return {"action": "toggle", "close": [m["id"] for m in same]}
-    host = largest_pane(windows, origin_id=origin) or origin
+    # Even the text fallback must not pull focus back to the previous pane.
+    host = origin if moved else largest_pane(windows, origin_id=origin) or origin
     return {"action": "open", "host": host, "origin": origin, "close": [m["id"] for m in modals]}
 
 

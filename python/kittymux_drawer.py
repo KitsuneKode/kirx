@@ -59,7 +59,14 @@ def toggle(boss, origin, kind):
             w._kirx_edge = kind
             return floats.show(boss, w.id)
         if floats._is_float_os(boss, w.os_window_id):
-            # Switching edges reuses the same PTY too.
+            # A reader makes minimise asynchronous. Retry the whole edge
+            # change after its removal or the late minimise hides the drawer.
+            if w._kirx_edge != kind:
+                tab = w.tabref()
+                group = tab.windows.group_for_window(w)
+                if group and kittymux_minimise.dismiss_before_minimise(
+                        boss, tab, group, w, lambda: toggle(boss, w, kind)):
+                    return True
             if not floats.minimise(boss, w):
                 return False
             if w._kirx_edge == kind:

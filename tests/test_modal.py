@@ -57,6 +57,11 @@ class OriginTests(unittest.TestCase):
 
 
 class ModalPlanTests(unittest.TestCase):
+    def test_same_page_requested_from_another_pane_reopens_there(self):
+        reader = win(3, is_overlay=True, cmdline=["kitten", "palette-kit.py", "--page", "palette", "--origin", "1"])
+        plan = M.modal_plan([win(1, columns=120), win(2), reader], 2, "palette")
+        self.assertEqual(plan, {"action": "open", "origin": 2, "host": 2, "close": [3]})
+
     def test_toggle_closes_the_same_kind(self):
         windows = [win(1), win(2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "palette"})]
         plan = M.modal_plan(windows, 1, "palette")
@@ -246,6 +251,12 @@ class MarkerTests(unittest.TestCase):
 
 
 class HandleResultTests(unittest.TestCase):
+    def test_choosing_current_tab_cannot_refocus_a_pane_after_the_next_card_opens(self):
+        mod = _load_palette()
+        boss = MagicMock(active_tab=types.SimpleNamespace(id=3))
+        mod.handle_result(["--origin", "55"], '{"op":"focus-tab","tab":3}', 99, boss)
+        boss.run_background_process.assert_not_called()
+
     def test_handle_result_passes_origin_to_act(self):
         mod = _load_palette()
         boss = MagicMock()
@@ -452,15 +463,21 @@ class ModalKitLaunchTests(unittest.TestCase):
         mod.handle_result(["modal-kit.py", "inbox"], "", 3, boss)
         boss.mark_window_for_close.assert_called_once_with(reader)
 
-    def test_a_shortcut_from_another_pane_brings_the_card_into_focus(self):
+    def test_a_shortcut_from_another_pane_replaces_the_reader_without_refocusing_it(self):
         mod = _load_modal_kit()
         other = Pane(1, 30, 10)
         boss, reader, tab = self._reader("palette", other)
         mod.handle_result(["modal-kit.py", "usage"], "", 3, boss)
         tab.set_active_window.assert_not_called()
+        mod._colors = lambda: "{}"
+        boss.listening_on = ""
         tab.active_window, reader._kirx_page = other, None
         mod.handle_result(["modal-kit.py", "usage"], "", 1, boss)
-        tab.set_active_window.assert_called_once_with(reader)
+        tab.set_active_window.assert_not_called()
+        reader.write_to_child.assert_called_once()
+        boss.mark_window_for_close.assert_called_once_with(reader)
+        self.assertEqual(boss.run_kitten_with_metadata.call_args.kwargs["args"][:4],
+                         ("--origin", "1", "--close-target", "1"))
 
     def test_the_text_card_keeps_your_pane_when_the_page_changes(self):
         mod = _load_modal_kit()
@@ -528,6 +545,19 @@ class DimmedTests(unittest.TestCase):
 
 
 class AboveTests(unittest.TestCase):
+    def test_removal_undoes_forced_visibility_if_a_second_overlay_still_covers_the_origin(self):
+        import kittymux_above as above
+        from unittest.mock import patch
+        window = types.SimpleNamespace(destroyed=False, is_visible_in_layout=False, os_window_id=2, tab_id=3, id=4)
+        layer = types.SimpleNamespace(origin=window, focus=MagicMock(), overlay=object())
+        update = MagicMock()
+        with patch.dict(sys.modules, {"kitty.fast_data_types": types.SimpleNamespace(update_window_visibility=update)}):
+            above.Layer.finish(layer)
+            update.assert_called_once_with(2, 3, 4, False)
+            window.is_visible_in_layout = True
+            above.Layer.finish(layer)
+            update.assert_called_once()
+
     def test_center_on_window_even_with_narrow_origin(self):
         import kittymux_above as above
         self.assertEqual(above.position(1240, 800, 330, 500), (455, 110))

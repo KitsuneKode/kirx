@@ -29,18 +29,18 @@ def paint(pt, hits, pal, width, height, target):
     limit = min([height - bar.BOTTOM] + [h.y0 / s for h in hits if h.kind in ("act", "down") and h.y0 / s > last])
     if last + 28 <= limit:
         if target == ("before", 0):
-            pt.fill_rrect(8, last + 2, width - 16, 26, 6, pal.accent, .20)
+            pt.fill_rrect(8, last + 2, width - 16, 26, 6, pal.text, .20)
         title, size = ("New tab", 10) if rail else ("+  New tab", 13)
         pt.text((width - pt.text_w(title, size)) / 2 if rail else 16, last + 15, title, size, pal.muted)
     elif target == ("before", 0):
-        pt.fill_rrect(8, last-2, width-16, 2, 1, pal.accent)
+        pt.fill_rrect(8, last-2, width-16, 2, 1, pal.text)
     for h in hits:
         if h.kind != "tab" or h.tab_id != target[1]:
             continue
         if target[0] == "before":
-            pt.fill_rrect(8, h.y0 / s, width-16, 2, 1, pal.accent)
+            pt.fill_rrect(8, h.y0 / s, width-16, 2, 1, pal.text)
         if target[0] == "tab":
-            pt.fill_rrect(8, h.y0 / s, width-16, (h.y1-h.y0)/s, 7, pal.accent, .22)
+            pt.fill_rrect(8, h.y0 / s, width-16, (h.y1-h.y0)/s, 7, pal.text, .22)
 
 
 def target(tm, source, x, y):

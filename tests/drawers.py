@@ -116,6 +116,73 @@ print("cold inside kitty ms", {name: round(ms, 1) for name, ms in marks.items()}
 c, = windows().keys() - before.keys()
 mapped = float_xid()
 child = windows()[c]["pid"]
+
+# A reader over a drawer must not strand the shell or leave an invisible
+# reader taking input. Keep a second kitty with overlapping IDs throughout.
+def break_drawer():
+    peer = root / "peer"
+    peer.mkdir(mode=0o700)
+    link = "unix:" + str(peer / "socket")
+    env = {k: os.environ[k] for k in ("PATH", "DISPLAY")}
+    env.update(HOME=str(root/"home"), XDG_RUNTIME_DIR=str(peer), KITTY_CACHE_DIRECTORY=str(peer/"cache"),
+               KITTY_CONFIG_DIRECTORY=str(root/"cfg"), KITTYMUX_SOCKET_DIRS=str(peer), KITTYMUX_STATE=str(peer/"state"),
+               REX_AUTOSTART="0", KITTYMUX_NOTIFY="0", LIBGL_ALWAYS_SOFTWARE="1", __GLX_VENDOR_LIBRARY_NAME="mesa",
+               SHELL="/bin/sh", LANG="C.UTF-8")
+    proc = subprocess.Popen(["kitty", "-c", "NONE", "-o", "linux_display_server=x11", "-o",
+                             "allow_remote_control=socket-only", "--listen-on", link, "sh", "-c", "read end"],
+                            cwd=peer, env=env)
+    try:
+        def remote(*args):
+            return run("kitty", "@", "--to", link, *args)
+
+        def ids():
+            return {str(w["id"]): w["pid"] for o in json.loads(remote("ls")) for t in o["tabs"] for w in t["windows"]}
+
+        wait("second socket", lambda: (peer/"socket").is_socket())
+        home, = ids()
+        remote("kitten", "--match", "id:"+home, kit, "drawer", "right")
+        wait("second drawer", lambda: len(ids()) == 2)
+        sibling, = ids().keys() - {home}
+        remote("kitten", "--match", "id:"+sibling, kit, "drawer", "right")
+        wait("second drawer still mapped", lambda: float_xid().splitlines() == [mapped])
+        original = ids()
+        x("windowraise", mapped, "windowfocus", mapped, "key", "ctrl+alt+v")
+        wait("card on drawer", lambda: len(windows()) == len(before)+2 and views()[1]["menu_ready"])
+        x("windowsize", mapped, 700, 460)
+        wait("drawer resize", lambda: views()[1]["size"] == [700, 460])
+        rc("load-config")
+        time.sleep(.5)
+        snap("drawer-reader", mapped)
+        drawer(a, "bottom")
+        wait("late minimise after edge change", lambda: len(views()) == 2 and not views()[1]["menu_ready"])
+        wait("bottom drawer not mapped", lambda: float_xid() == mapped)
+        drawer(a, "right")
+        wait("switch back", lambda: len(views()) == 2 and c in views()[1]["cards"])
+        wait("drawer lost its shell", lambda: len(windows()) == len(before)+1 and len(views()) == 2 and c in views()[1]["cards"])
+        assert windows()[c]["pid"] == child and not views()[1]["errors"]
+        state = root/"world/state"
+        save = dict(env, KITTYMUX_STATE=str(state), KITTYMUX_SOCKET_DIRS=str(root/"run"), KITTYMUX_TARGET=sock,
+                    XDG_RUNTIME_DIR=str(root/"run"))
+        subprocess.run([sys.executable, repo/"bin/kittymux", "sessions", "save", "drawer", "--all"],
+                       env=save, check=True, timeout=20, stdout=subprocess.DEVNULL)
+        text = (state/"sessions/drawer.kitty-session").read_text()
+        assert "new_os_window" in text and "kirx_drawer_hidden" not in text and "_kirx_parked" not in text
+        assert ids() == original, "other kitty changed during reload or save"
+        remote("send-text", "--match", "id:"+home, "exit\\r")
+        wait("home pane did not exit", lambda: home not in ids())
+        wait("orphan drawer still hidden", lambda: len(float_xid().splitlines()) == 2)
+        assert ids() == {sibling: original[sibling]} and windows()[c]["pid"] == child
+        print("ok  drawer reader, resize, reload, session save, last pane exit and second kitty", flush=True)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+break_drawer()
 minimise(c)
 wait("drawer still visible", hidden)
 g = main()

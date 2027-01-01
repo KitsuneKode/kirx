@@ -26,7 +26,7 @@ def position(width, height, w, h, pointer=None, *, top=None, margin=MENU_MARGIN)
 
 def menu_place(width, height, w, h, pointer, top, atlas, inset):
     """A menu may cover one of the two copies in the right margin.
-    Leave the left margin, metadata and bottom tile map clear."""
+    Leave the left margin and the metadata clear."""
     if pointer is None or pointer[0] >= atlas:
         return (*position(width, height, w, h, pointer, top=top), h)
     from kittymux_atlas import META
@@ -140,6 +140,12 @@ class Layer:
 
     def finish(self, *args):
         self.focus(self.overlay, False)
+        # paint() bypasses the layout flag. If another overlay still covers
+        # the origin, kitty sees no change and skips its own visibility write.
+        w = self.origin
+        if not w.destroyed and not w.is_visible_in_layout:
+            from kitty.fast_data_types import update_window_visibility
+            update_window_visibility(w.os_window_id, w.tab_id, w.id, False)
 
     def page_open(self, boss, overlay, data):
         """The reader shows the page a shortcut asked for: from here on its own marker says where it is."""

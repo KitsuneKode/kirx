@@ -208,6 +208,16 @@ class Cards(unittest.TestCase):
 class Scene(unittest.TestCase):
     """When the cards may take over the layout, with kitty faked."""
 
+    def setUp(self):
+        # Never read the switches of the person running the tests.
+        import tempfile
+        from unittest import mock
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        env = mock.patch.dict(os.environ, KITTYMUX_STATE=tmp.name, KITTYMUX_CARD_FOCUS_COLOR="0")
+        env.start()
+        self.addCleanup(env.stop)
+
     def run_scene(self, bar, drawn, pane, times=1, change=None, zoomed=False, sliver=False):
         from collections import namedtuple
         from types import SimpleNamespace as N

@@ -279,7 +279,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     mark_os_window_dirty(os_window_id)
     wakeup_main_loop()
     _S.last_ms = (time.perf_counter() - t0) * 1000
-    inset = max(scene[1].margin, scene[1].tile_rows) if scene else 0
+    inset = scene[1].margin if scene else 0
     _S.windows[os_window_id] = {"pills": tuple(pill_hits), "sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
                               "right": right, "shown": pic.shown, "total": pic.total}
     return True

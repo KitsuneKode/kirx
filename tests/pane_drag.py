@@ -79,8 +79,21 @@ pointer("mousemove", 10, height-120)
 bare = snap("bare")
 drag()
 preview = snap("half")
-assert preview.getpixel((r-20, y)) != bare.getpixel((r-20, y))
+# Checking the rim alone misses shaders that skip the interior of a pane.
+for xx in (r-20, (l+3*r)//4):
+    assert preview.getpixel((xx, y)) != bare.getpixel((xx, y)), "missing split preview inside terminal cells"
+# The brightest part of the rim must be neutral on both fixture themes.
+rim = [preview.getpixel((r-dx, y)) for dx in range(2, 14)]
+strongest = max(rim, key=lambda rgb: sum(abs(a-b) for a,b in zip(rgb, bare.getpixel((r-20, y)))))
+assert max(strongest) - min(strongest) < 32, f"attention colour in the drop rim: {strongest}"
 assert preview.getpixel((l+20, y)) == bare.getpixel((l+20, y))
+# Keep the button held. A focused destination takes a different shader
+# path. Pin that case without changing focus (which would cancel the drag).
+rc("kitten", Path(__file__).with_name("probe_card_geometry.py"), "preview-active")
+time.sleep(.35)
+active = snap("active-drop")
+sl, _, sr, _ = base["cards"][source][0]
+assert active.getpixel(((sl+sr)//2, y)) != bare.getpixel(((sl+sr)//2, y)), "missing focused preview"
 if not os.environ.get("SMOKE_DRAG_CONTROL"):
     pointer("mousemove", width-5, height-5)
 pointer("mouseup", 1)

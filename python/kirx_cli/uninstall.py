@@ -115,6 +115,9 @@ def uninstall(argv: list[str]) -> int:
     if not yes:
         print("\nrerun with --yes to do it" + (" (and --purge also deletes the state dir)" if not purge else ""))
         return 0
+    from .upgrade import reveal_parked
+    if not reveal_parked():
+        return 1
     apply_uninstall(plan, CFG, time.strftime("%Y%m%d-%H%M%S"))
     from .hooks import hooks
     hooks(["--remove"])

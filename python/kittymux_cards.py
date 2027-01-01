@@ -13,7 +13,9 @@ import kittymux_minimise
 import kittymux_pills as pills
 
 ROOT = Path(__file__).resolve().parents[1]
-LIB = ROOT / "native/cards-encode/target/release/libcards_encode.so"
+LIB = ROOT / "native/target/release/libcards_encode.so"
+if not LIB.is_file():  # Pre-workspace install.
+    LIB = ROOT / "native/cards-encode/target/release/libcards_encode.so"
 PIPE = str(ROOT / "assets/shaders/kittymux-pxbar-cards.pipeline")
 ACTIONS = ("right", "down", "float", "minimise", "zoom", "close")
 FLOAT_ACTIONS = ("back", "minimise", "zoom", "close")
@@ -66,7 +68,7 @@ def encoder():
         return None
     fn.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_size_t, ct.c_void_p, ct.c_size_t]
     fn.restype = ct.c_size_t
-    # The tile map is stored as colours: a build that rounds them (not PNG colour type 6) blanks panes.
+    # The row map is stored as colours: a build that rounds them (not PNG colour type 6) blanks panes.
     out = ct.create_string_buffer(256)
     return fn if 26 <= fn(b"\xff" * 4, 1, 1, out, 256) <= 256 and out.raw[25] == 6 else None
 
@@ -629,6 +631,7 @@ def encode(side, scene, pal, resources, height, bar_scale, hits, pill_hits=None)
     actions, drop = scene[7:9] or (ACTIONS, None)
     items = scene[9] if len(scene) > 9 else ()
     span = 26 * len(actions) + 10
+    panes = sorted(panes, key=lambda p: p[1])        # the row map counts them from the left
     width, h = side.get_width(), round(36 * scale)
     strip, title = packing.strip, packing.title
     titles = cairo.ImageSurface(cairo.FORMAT_A8, title, max(1, len(panes)) * strip)
@@ -637,10 +640,22 @@ def encode(side, scene, pal, resources, height, bar_scale, hits, pill_hits=None)
     buttons = cairo.ImageSurface(cairo.FORMAT_A8, packing.buttons, strip)
     glyphs(cairo.Context(buttons), scale, -((h - strip) // 2), pal.muted, actions)
 
+    # CARD_FORMAT marks this layout of the picture (kittymux-panefocus.slang looks for it too): change it with the layout, so that a
+    # shader never reads a picture from before an upgrade.
     # Keep field indices in sync with kittymux-cards.slang. Field 5 retains
     # the focus index even on headers that cannot fit all the buttons.
-    fields = [2871, len(panes), packing.margin, h, width, 0, round(opacity * 4095), packing.tile_rows]
-    paths = []
+    slot = atlas.CardField
+    fields = [0] * slot.CONTROL_MASK
+    fields[slot.FORMAT_TAG] = atlas.CARD_FORMAT
+    fields[slot.PILL_HEIGHT] = pills.reserve(scale) if items else 0
+    fields[slot.PANE_COUNT] = len(panes)
+    fields[slot.INK_MARGIN] = packing.margin
+    fields[slot.HEADER_HEIGHT] = h
+    fields[slot.BAR_WIDTH] = width
+    fields[slot.PANE_OPACITY] = round(opacity * 4095)
+    fields[slot.TITLE_WIDTH] = title
+    fields[slot.STRIP_HEIGHT] = strip
+    fields[slot.BUTTON_WIDTH] = packing.buttons
     enabled = preview = 0
     for i, (wid, rect, active, name, path, mark) in enumerate(panes):
         drag, controls = targets(rect, scale, active, pt.text_w(name, 13), actions)
@@ -650,8 +665,9 @@ def encode(side, scene, pal, resources, height, bar_scale, hits, pill_hits=None)
             preview = (i + 1) * 8 + drop[2]
         hits[wid] = (rect, drag, controls)
         if active:
-            fields[5] = i + 1 if controls else 16 + i + 1
-        fields.extend(rect)
+            fields[slot.FOCUSED_PANE] = i + 1 if controls else 16 + i + 1
+        start = slot.PANE_RECTS + 4 * i
+        fields[start:start + 4] = rect
         y = (i * strip + h / 2 - (h - strip) // 2) / scale
         room = min((title - 4) / scale, (drag[2] - drag[0]) / scale - 6)
         ink.save()
@@ -665,10 +681,8 @@ def encode(side, scene, pal, resources, height, bar_scale, hits, pill_hits=None)
                 transition = round((36 + n) * scale)
                 _faded(pt, 39 + n, y, path, 13, pal.muted, room - 39 - n)
         ink.restore()
-        paths.append(transition)
+        fields[slot.PATH_STARTS + i] = transition
 
-    fields += [0] * (40 - len(fields)) + [title, strip, packing.buttons] + paths
-    fields += [0] * (51 - len(fields)) + [enabled]
     cr = cairo.Context(side)
 
     def pixel(index):
@@ -682,14 +696,23 @@ def encode(side, scene, pal, resources, height, bar_scale, hits, pill_hits=None)
 
     for i, v in enumerate(fields):
         field(i, v)
-    for i, color in enumerate((*pane_lines(bg, pal.fg, accent, opacity), pal.text, pal.muted, pal.accent)):
+    active, inactive = pane_lines(bg, pal.fg, accent, opacity)
+    for i, color in ((slot.ACTIVE_LINE, active), (slot.INACTIVE_LINE, inactive),
+                     (slot.TITLE_INK, pal.text), (slot.MUTED_INK, pal.muted)):
         cr.set_source_rgba(*rgb(color))
-        pixel(56 + i)
-    field(57, span)
-    field(58, preview)
-    field(59, pills.reserve(scale) if items else 0)
+        pixel(4 + i)
+    field(slot.CONTROL_MASK, enabled)
+    field(slot.BUTTON_SPAN, span)
+    field(slot.DROP_TARGET, preview)
     atlas.store_masks(side, packing, titles, buttons)
-    atlas.store_tiles(side, packing, viewport, panes)
+    lost = atlas.store_rows(side, viewport, [p[1] for p in panes], h)
+    if lost and "slow" not in _held:
+        # Right pixels, but every pane is tried for each of them: 18 ms a frame instead of 5 on a laptop (`kirx doctor` shows it).
+        import kittymux_diag
+        import kittymux_layout
+        _held["slow"] = True
+        kittymux_diag.log_failure(kittymux_layout.state_dir(), "cards", f"{lost} of {height} rows of a {viewport} px window with "
+                                  f"{len(panes)} panes have no quick lookup, so the graphics chip works harder there")
     if items:
         side = pills.paint(side, viewport, scale, items, pal, resources, pill_hits if pill_hits is not None else [], opacity)
         width = viewport
