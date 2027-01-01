@@ -5,21 +5,28 @@
 #   KMX_TREE=/other/checkout draws another tree (before/after); KMX_SIZE=2000x1400 KMX_DPI=192 draws at twice the size; KMX_CPU=10 also prints the idle CPU, memory and redraw time
 #   KMX_OPACITY=0.85 draws the cards-* scenes on glass (shown over black); KMX_POINTER="150 195" rests the pointer there for the picture
 # HOME, state, cache, sockets and the Rex endpoint are all private: nothing of yours can appear in a picture. Invented names only.
+#   KMX_SCREEN=hyprland draws the same pictures on a hidden Hyprland with the graphics chip (tests/screen.sh); KMX_DPI is its scale there
 # Needs Xvfb, xdotool, kitty, git, ImageMagick (`import`); else SKIP.
 set -u
+. "$(dirname "${BASH_SOURCE[0]}")/screen.sh"
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SW=${KMX_SIZE:-1240x800}; SH=${SW#*x} SW=${SW%x*}
 TREE=${KMX_TREE:-$REPO}; THEME=${1:-dark}; OUT=${2:-look}; shift $(($# < 2 ? $# : 2))
 SCENES=${*:-"eight eight-26 eight-38 by-activity rail one empty two four palette palette-typed activity request usage settings keys themes goto palette-cells"}
-for dep in Xvfb xdotool kitty git import python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
+for dep in kitty git python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
+if [ "$SCREEN" = hyprland ] && [ -n "${KMX_TOGGLE:-}${KMX_ABOVE:-}${KMX_CARDS_CHECK:-}${KMX_CARD_CLICKS:-}" ]; then
+  echo "SKIP: this check reads X11: each GLX swap, or X's own windows"; exit 0
+fi
+screen_start "${SW}x$SH" "$(python3 -c "print(round(${KMX_DPI:-96}/96,4))")" "$OUT"
+DISP=$SCREEN_DISPLAY
 T=$(mktemp -d "${TMPDIR:-/tmp}/kl.XXXXXX"); CFG=$T/cfg SOCK="" STATE=$T/world/state W=$T/home/code
-XPID="" KPID="" GPID=""
+KPID="" GPID=""
 # shellcheck disable=SC2329  # EXIT trap
 cleanup() {
   local status=$?
   if [ -n "${OTHERS+x}" ] && [ "$(other_panes)" != "$OTHERS" ]; then echo "FAIL: another kitty changed"; [ "$status" != 0 ] || status=1; fi
-  for p in $KPID $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null
+  for p in $KPID $GPID; do kill "$p" 2>/dev/null; done; screen_stop; wait 2>/dev/null
   if [ -n "${KEEP:-}" ]; then echo "kept $T"; else rm -rf "$T"; fi
   exit "$status"
 }
@@ -128,6 +135,7 @@ A
 chmod +x "$T/agent"
 A() { printf 'new_tab\ncd %s\nlaunch %s/agent %s\n' "$W/$1" "$T" "$2"; }
 P() { printf 'launch --location=%s %s/agent %s\n' "$1" "$T" "$2"; }
+echo "PS1='$ '" > "$T/rc"
 session() {   # the one window a group of scenes needs
   printf 'os_window_class kl-look\n'
   case $1 in
@@ -155,6 +163,15 @@ session() {   # the one window a group of scenes needs
     A web   "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"
     printf 'new_tab\ncd %s\nlaunch sh\nfocus_tab 0\n' "$W/web" ;;
   empty) printf 'new_tab\ncd %s\nlaunch sh\n' "$W/web" ;;
+  desk-*)      # quiet: nothing in it draws by itself, so every picture after an input comes from that input
+    printf 'new_tab\nlayout grid\ncd %s\nlaunch bash --rcfile %s/rc -i\n' "$W/web" "$T"
+    for ((i=1; i<${1#desk-}; i++)); do printf 'launch %s/agent %s\n' "$T" "$(sed -n "${i}p" <<< "claude idle 'Review changes' 'Nothing to fix'
+codex idle 'Write tests' 'All pass'
+gemini idle 'Build docs' 'Build passed'")"; done
+    printf 'focus_matching_window id:1\n'
+    A api "codex idle 'Fix the flaky sync test' 'All 214 tests pass'"
+    A site "claude idle 'Tidy the changelog' 'Wrote 3 entries'"
+    printf 'focus_tab 0\n' ;;
   cards-*)
     printf 'new_tab\nlayout grid\ncd %s\n' "$W/web"
     local count=${1#cards-}
@@ -201,29 +218,21 @@ else:
 PY
 python3 "$T/set.py" "$TREE" "$STATE" 0 preset || fail "preset"
 
-# the server picks a free display itself, so several of these can run side by side
-bash "$REPO/tests/xvfb.sh" -noreset -screen 0 "${KMX_SIZE:-1240x800}"x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
-for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep 0.1; done
-[ -s "$T/display" ] || fail "no display"
-DISP=:$(cat "$T/display")
-if [ -n "${KMX_OPACITY:-}" ]; then   # kitty is opaque on a screen without a compositor, and a glass picture would not be one
+if [ -n "${KMX_OPACITY:-}" ] && [ "$SCREEN" = x11 ]; then   # kitty is opaque on a screen without a compositor, and a glass picture would not be one
   DISPLAY=$DISP python3 "$REPO/tests/hold_compositor.py" >"$T/held" 2>&1 & GPID=$!
   for _ in $(seq 40); do grep -q held "$T/held" && break; sleep 0.1; done
   grep -q held "$T/held" || fail "no transparency on this display"
-fi
-if [ -n "${KMX_DPI:-}" ]; then   # a picture at the wrong scale must not pass for one at this scale
-  command -v xprop >/dev/null 2>&1 || fail "KMX_DPI needs xprop"
-  DISPLAY=$DISP xprop -root -f RESOURCE_MANAGER 8s -set RESOURCE_MANAGER "Xft.dpi:	$KMX_DPI" || fail "could not set the DPI"
-  DISPLAY=$DISP xprop -root RESOURCE_MANAGER | grep -q "Xft.dpi:.*$KMX_DPI" || fail "the display did not take the DPI"
 fi
 cp "$CFG/kitty.conf" "$T/kitty.base"
 boot() {
 session "$1" > "$T/session"
 cp "$T/kitty.base" "$CFG/kitty.conf"      # a card scene adds options: the next scene starts clean
 local cards=""
-if [[ "$1" == cards-* ]]; then
+if [[ "$1" == desk-* ]]; then printf 'input_delay 0\nrepaint_delay 2\nfont_size %s\n' "${KMX_FONT:-10.5}" >> "$CFG/kitty.conf"; fi
+if [[ "$1" == cards-* || "$1" == desk-* ]]; then
   cards=1
-  touch "$STATE/cards-on"
+  if [ "${KMX_CARDS:-}" = off ]; then rm -f "$STATE/cards-on"; else touch "$STATE/cards-on"; fi
+  if [ "${KMX_CARDS:-}" = none ]; then touch "$STATE/pxbar-off"; else rm -f "$STATE/pxbar-off"; fi      # no shader at all
   if [[ -n ${KMX_RAIL_PAIR:-} ]]; then
     # Let the eight-pane fixture print both lines before the resize probe.
     # A default-sized startup grid can have just one visible cell row.
@@ -244,17 +253,21 @@ if [[ -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || ( "$1" == cards-4 && -n "${KMX_
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/cards_capture.c" -o "$T/frames.so" || fail compiler
   audit=$T/frames.so
 fi
-env -i KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
+local -a feel=()
+if [ -n "${KMX_FEEL:-}" ]; then
+  gcc -Wall -O2 -shared -fPIC "$REPO/tests/hypr/frames.c" -o "$T/frames.so" || fail compiler
+  audit=$T/frames.so feel=(KMX_KITTY_FRAMES="$T/kitty.frames" KMX_SLOW_MS="${KMX_SLOW_MS:-}")
+fi
+env -i "${feel[@]}" KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color "${SCREEN_ENV[@]}" LP_NUM_THREADS="${KMX_THREADS:-2}" \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
   KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_PROFILE="${KMX_CPU:+1}" \
   KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \
-  kitty -o linux_display_server=x11 --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
+  kitty "${SCREEN_KITTY[@]}" --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 SOCK=unix:$T/run/mykitty-$KPID
 for _ in $(seq 200); do [ -S "${SOCK#unix:}" ] && break; sleep 0.1; done
 [ -S "${SOCK#unix:}" ] || fail "kitty never opened its socket"
 }
 stop() { kill "$KPID" 2>/dev/null; wait "$KPID" 2>/dev/null; KPID=""; }
-X() { DISPLAY=$DISP xdotool "$@"; }
 K() { kitty @ --to "$SOCK" "$@"; }
 win() { X search --class kl-look 2>/dev/null | head -1; }
 place() {   # full screen, resized twice so kitty lays everything out, then let the agents report
@@ -270,7 +283,7 @@ pane() { K ls | python3 -c 'import sys,json
 print([w["id"] for o in json.load(sys.stdin) for t in o["tabs"] if t["is_active"] for w in t["windows"] if w["is_active"]][0])'; }
 shot() {   # the pixels around the pointer's resting place, so a redraw elsewhere is not taken for its highlight
   local -a at; local x y; read -ra at <<< "$KMX_POINTER"; x=$((at[0] > 40 ? at[0] - 40 : 0)); y=$((at[1] > 16 ? at[1] - 16 : 0))
-  DISPLAY=$DISP import -window root -crop "80x32+$x+$y" rgb:- | sha256sum
+  screen_shot rgb:- "80x32+$x+$y" | sha256sum
 }
 still() {   # still [OTHER]: the hash of those pixels once two pictures in a row agree (and differ from OTHER); nothing after 6 s
   local now last=
@@ -284,7 +297,10 @@ hover() {   # rest the pointer and wait until its highlight is on screen
   local x y; read -r x y <<< "$KMX_POINTER"; X mousemove "$x" "$y"
   still "$rest" >/dev/null || { echo "FAIL: nothing changed under the pointer at $KMX_POINTER" >&2; exit 1; }
 }
-snap() { local target=root; [[ "$1" == *-narrow ]] && target=$(win); hover; DISPLAY=$DISP import -window "$target" "$OUT/$THEME-$1.png" && echo "  $THEME-$1.png"; }
+snap() {   # a narrowed window is pictured without the empty screen beside it
+  local piece=""; [[ "$1" == *-narrow ]] && piece=$(X getwindowgeometry "$(win)" | sed -n 's/.*Geometry: \(.*\)/\1+0+0/p')
+  hover; screen_shot "$OUT/$THEME-$1.png" "$piece" && echo "  $THEME-$1.png"
+}
 page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, picture it, close it
   K kitten --match "id:$(pane)" "$TREE/python/modal-kit.py" "$2" >/dev/null 2>&1
   for _ in $(seq 40); do K ls | grep -q kittymux_modal && break; sleep 0.1; done; sleep "${LOOK_WAIT:-1.8}"; [ -n "${3:-}" ] && { X type --delay 40 "$3"; sleep 0.6; }
@@ -311,7 +327,7 @@ resized() {   # resized W H: size the window, then wait until kitty has laid out
   X windowsize "$(win)" "$1" "$2"
   for _ in $(seq 60); do
     [ -n "$laid" ] || [ "$(K ls | grep -E '"(columns|lines)"' | sha256sum)" = "$was" ] || laid=yes
-    now=$(DISPLAY=$DISP import -window root rgb:- | sha256sum)
+    now=$(screen_shot rgb:- | sha256sum)
     [ -n "$laid" ] && [ "$now" = "$last" ] && X getwindowgeometry "$(win)" | grep -q "Geometry: $1x$2\$" && return
     last=$now; sleep 0.15
   done
@@ -363,7 +379,7 @@ PY
   resized "$SW" "$SH"
   [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
 }
-group() { case $1 in projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
+group() { case $1 in projects|one|empty|two|four|cards-*|desk-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
 OTHERS=$(other_panes)   # cleanup compares it, whether the run passed or not
 for s in $SCENES; do
@@ -390,6 +406,8 @@ for s in $SCENES; do
       if [ -n "${KMX_CARDS_CHECK:-}" ]; then
         bash "$REPO/tests/cards-check" "$DISP" "$SOCK" "$OUT" "$s" "$REPO" "$(win)" "$STATE" "$KPID" "$CFG" || fail "$s check"
       fi ;;
+    desk-*) cols 30; sleep 1
+      DISPLAY=$DISP python3 "$REPO/tests/screen_ui.py" "${KMX_FEEL:-tour}" "$SOCK" "$OUT" "$T" "$THEME" "$SCREEN" "$SCREEN_HOME/screen.sh" || fail "$s" ;;
     projects) projects ;;
     empty)
       if [[ -n ${KMX_REAL_APPS:-} ]]; then
