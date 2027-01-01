@@ -56,7 +56,7 @@ MEDIUM, SEMIBOLD, REGULAR = dp.Pango.Weight.MEDIUM, dp.Pango.Weight.SEMIBOLD, dp
 
 RAIL_MAX = 130      # logical px: narrower than this the bar is the rail
 NEEDS = ("waiting", "limited")
-SPOKEN = NEEDS + ("error",)      # states whose words show in the project order too
+SPOKEN = G.SPOKEN
 
 
 @dataclass(frozen=True)

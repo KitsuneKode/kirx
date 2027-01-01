@@ -17,6 +17,8 @@ import sys
 import time
 import types
 
+import kittymux_groups
+
 PLACEHOLDER = "/kittymux/pxbar"          # any non-empty path: kitty takes the PNG bytes, the path only says "an image"
 _S = sys.modules.setdefault("_kittymux_pxbar_rt", types.SimpleNamespace(windows={}, resources=None, last_ms=0.0, expanded=set()))
 if not hasattr(_S, "expanded"):
@@ -249,12 +251,13 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
             def encode(surface, opaque):
                 return cards.encode(surface, scene, pal, _resources(), fb_h, scale, card_hits)
     rail = right < RAIL_MAX * scale
+    groups = kittymux_groups.drawn(groups, activity=activity, rail=rail)
     rows = [r for g in groups for r in (g.rows or ((None,) if rail else ()))]
     active = next((r.tab_id for r in rows if r and r.active), 0)
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
     if view["active"] != active:                 # you moved to another tab: the view follows it again
         view.update(user=False, active=active)
-    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
+    sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
     w = _S.windows.get(os_window_id)
     if w is not None and w.get("sig") == sig:
         return False
@@ -272,7 +275,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         margin = min(MARGIN, max(0, shown - 1) // 2)          # a little context around the active tab, never past the ends
         view["start"] = max(0, i - margin) if i < pic.start else max(0, i - shown + 1 + min(margin, len(rows) - 1 - i))
     view["start"] = pic.start
-    sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
+    sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
     from kitty.fast_data_types import get_boss, mark_os_window_dirty, wakeup_main_loop
     hook_exit(get_boss())
     get_boss().set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=pic.png)

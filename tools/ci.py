@@ -27,6 +27,7 @@ PR = {
     "cards_ink": 20,     # contrast of dimmed panes, light and dark (cards)
     "fuzz": 60,          # seeded random use: pile-ups, leftovers, memory (above)
     "above": 50,         # bad intermediate swaps, reader and reload (palette)
+    "cost": 45,          # pictures and publishes per action, by count (cards)
     "tabnav": 3,         # keyboard order follows grouped rows (panes)
     "native": 16,        # native divider pixels, cursor and fallback (resize)
     "panes": 27,         # numbers, zoom, equalize, scroll keys (pane_ux)
@@ -76,7 +77,7 @@ FULL = {
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "ports"}
-NEWEST = {"card_clicks", "above", "fuzz", "cards", "cards_ink", "toggle", "agents"}
+NEWEST = {"card_clicks", "above", "fuzz", "cost", "cards", "cards_ink", "toggle", "agents"}
 SINCE_492 = {"panetitle", "native", "demo", "openref", "extras"}
 
 
@@ -96,7 +97,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"card_clicks", "cards", "cards_ink", "toggle", "above", "fuzz"})}
+             "cargo": bool(set(names) & {"card_clicks", "cards", "cards_ink", "toggle", "above", "fuzz", "cost"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 

@@ -3,6 +3,7 @@ import struct
 import sys
 import unittest
 from unittest.mock import patch
+from dataclasses import replace
 import zlib
 from pathlib import Path
 
@@ -124,6 +125,35 @@ class BarImageTest(unittest.TestCase):
         again = B.render(session(), pal(), width=268, height=400)
         self.assertEqual(again.png, self.out.png)
 
+
+
+@unittest.skipIf(B is None, "cairo/pango/rsvg not installed")
+class DrawnTest(unittest.TestCase):
+    """kittymux_groups.drawn leaves out what a picture does not show, so a change there draws nothing new. Every order and
+    width must look the same with and without it."""
+    def rows(self, **over):
+        states = ("working", "waiting", "limited", "error", "done", "idle", "", "unread")
+        return [G.Row(**{**dict(tab_id=i, title=f"Task {i}", project="web", state=s, active=i == 1, mark="claude", tint=0xD97757,
+                                meta="Reading part 1", meta_tone="working", age="5m", path="src", muted=i == 9), **over})
+                for i, s in enumerate(states + ("waiting",), 1)]
+
+    def test_the_picture_is_the_same_without_what_it_does_not_show(self):
+        for activity in (False, True):
+            groups = (G.by_activity if activity else G.group)(self.rows())
+            for width in (300, 90):
+                with self.subTest(activity=activity, width=width):
+                    full, less = (B.render(g, pal(), width, 900, activity=activity)
+                                  for g in (groups, G.drawn(groups, activity=activity, rail=width < B.RAIL_MAX)))
+                    self.assertEqual(full, less)
+
+    def test_a_step_or_an_age_is_news_only_where_it_shows(self):
+        before, step = self.rows(), self.rows(age="6m")
+        step[0] = replace(step[0], meta="Reading part 2")
+        for kw, same in (({}, True), (dict(rail=True), True), (dict(activity=True, rail=True), True), (dict(activity=True), False)):
+            with self.subTest(**kw):
+                self.assertEqual(G.drawn(G.group(before), **kw) == G.drawn(G.group(step), **kw), same)
+        asked = [replace(r, meta="Which plan?") if r.state == "waiting" and not r.muted else r for r in before]
+        self.assertNotEqual(G.drawn(G.group(before)), G.drawn(G.group(asked)))       # a question is drawn in every full bar
 
 
 @unittest.skipIf(B is None, "cairo/pango/rsvg not installed")
