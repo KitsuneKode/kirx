@@ -86,6 +86,38 @@ def ask_tabs(boss, osw, ids, *, other=False, anchor=None):
     kittymux_ask.ask_close(boss, targets, anchor, batch="others" if other else "all")
 
 
+def live_pane(boss, osw, tid, wid):
+    pane = boss.window_id_map.get(wid)
+    tab = boss.tab_for_id(tid)
+    if pane and tab and pane.tabref() is tab and tab.os_window_id == osw:
+        return pane
+
+
+def close_pane(boss, osw, tid, wid, again="click ×"):
+    """Use the pane header's exact close path, including its busy-agent question."""
+    pane = live_pane(boss, osw, tid, wid)
+    if pane is not None:
+        kit = os.path.join(os.path.dirname(os.path.realpath(__file__)), "close-kit.py")
+        boss.run_kitten_with_metadata(kit, args=("window", again), window=pane)
+
+
+def row_pane(osw, tid, pointer):
+    import kittymux_pxbar as px
+    hit = px.band_at(osw, *pointer) if pointer else None
+    return getattr(hit, "pane", 0) if hit and hit.tab_id == tid else 0
+
+
+def run_menu(boss, action, args, origin):
+    """The external reader gets its target from the opening arguments, never a later hit test."""
+    from kittymux_modal import word_after
+    tid = int(action.get("tab") or 0)
+    wid = word_after(args, "--row-pane")
+    if wid and action.get("do") == "close":
+        close_pane(boss, int(word_after(args, "--row-window")), tid, int(wid), "right-click it and choose Close")
+        return
+    run(boss, str(action.get("do")), tid, target_window_id=origin)
+
+
 def split_pane(boss, window, *, auto: bool, down: bool = False) -> None:
     """Keep a persistent split in Rex, choosing the same pixel axis as kitty's --location=split."""
     if getattr(window, "user_vars", {}).get("kittymux_rex_block"):

@@ -31,7 +31,7 @@ class SidebarMenus(unittest.TestCase):
         tabs = [Tab(1, [1]), Tab(2, [2, 3]), Tab(3, [4]), Tab(4, [5])]
         tabs[-1].os_window_id = 2
         boss = Boss(tabs)
-        boss.confirm, boss.close_tab_no_confirm = Mock(), Mock()
+        boss.confirm, boss.close_tab_no_confirm, boss.notification_manager = Mock(), Mock(), Mock()
         boss.active_window = tabs[0][0]
         states = {"2": ("working", "codex"), "3": ("working", "claude"), "4": ("waiting", "claude")}
         with patch("kittymux_closeguard.window_states", return_value=states):
@@ -39,11 +39,13 @@ class SidebarMenus(unittest.TestCase):
             boss.confirm.assert_called_once()
             msg, answer = boss.confirm.call_args.args
             self.assertIn("2 tabs", msg)
-            self.assertIn("2 agents", msg)
+            self.assertEqual(msg.line, "1 agent needs you. 2 agents are working.")
             boss.close_tab_no_confirm.assert_not_called()
             tabs[1].append(tabs[0][0])
             answer(True)
             boss.close_tab_no_confirm.assert_called_once_with(tabs[2])
+            boss.notification_manager.notify_with_command.assert_called_once()
+            self.assertEqual(boss.notification_manager.create_notification_cmd().title, "Left 1 tab open. The layout changed.")
 
     def test_other_tabs_heading_and_label(self):
         tabs = [Tab(1, [1]), Tab(2, [2]), Tab(3, [3])]
@@ -82,3 +84,27 @@ class SidebarMenus(unittest.TestCase):
             self.assertLess(a.width, b.width)
             x, y, h = above.menu_place(800, 600, a.width, a.height, (799, 599), None, 0, 0, scale=scale)
             self.assertGreaterEqual(min(800-x-a.width, 600-y-h), round(8*scale))
+
+    def test_batch_names_needs_first_and_omits_zeroes(self):
+        for states, expected in ((["waiting"], "1 agent needs you."),
+                                 (["limited", "waiting", "working"], "2 agents need you. 1 agent is working."),
+                                 (["working", "working"], "2 agents are working."),
+                                 (["idle"], "Any unsaved work may be lost.")):
+            tab = Tab(2, range(1, len(states)+1))
+            boss = Boss([tab])
+            boss.active_window, boss.confirm = tab[0], Mock()
+            with patch("kittymux_closeguard.window_states", return_value={str(w.id): (s, "codex") for w, s in zip(tab, states)}):
+                actions.ask_tabs(boss, 1, [2], other=True)
+            self.assertEqual(boss.confirm.call_args.args[0].line, expected)
+
+    def test_changed_tab_is_spared_and_explained_once(self):
+        tabs = [Tab(1, [1]), Tab(2, [2])]
+        boss = Boss(tabs)
+        boss.active_window, boss.confirm, boss.close_tab_no_confirm = tabs[0][0], Mock(), Mock()
+        states = {"1": ("working", "codex"), "2": ("waiting", "claude")}
+        with patch("kittymux_closeguard.window_states", side_effect=[states, {"1": ("done", "codex")}, states]), \
+                patch("kittymux_ask._notice", create=True) as notice:
+            actions.ask_tabs(boss, 1, [1, 2], other=True)
+            boss.confirm.call_args.args[1](True)
+            boss.close_tab_no_confirm.assert_called_once_with(tabs[1])
+            notice.assert_called_once_with(boss, "Left 1 tab open. Codex just finished.")

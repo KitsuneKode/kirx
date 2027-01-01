@@ -704,6 +704,9 @@ def _tap_before(tm, x: float, y: float, button: int, action: int) -> bool:
     elif button == GLFW_MOUSE_BUTTON_LEFT and action == GLFW_RELEASE:
         _S.tap_drag = bool(get_tab_being_dragged()[1])
     elif button == GLFW_MOUSE_BUTTON_MIDDLE:
+        import kittymux_pxbar
+        if getattr(kittymux_pxbar.band_at(tm.os_window_id, x, y), "pane", 0):
+            return True  # never feed kitty a tab close for a pane row, even before the first verdict
         tid = tm.tab_bar.tab_id_at(int(x), int(y))
         if tid > 0 and _tab_has_agent(tm, tid):
             if action == GLFW_RELEASE and _S.tap_middle == tid:

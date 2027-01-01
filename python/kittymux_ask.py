@@ -7,7 +7,7 @@ ask_close(boss, tab_ids, anchor_rect=None) is the entry point for anything that 
   are. It may be a function that gives it, and then the card follows a resize. The card opens right below it, or above when there is no
   room. None: the tab's own row in the sidebar, full or compact; without a row on screen, over the pane.
 - `always` asks even when nothing is busy: for a gesture that is easy to make by accident.
-- `batch` names the number of working agents and always asks, even for one remaining tab.
+- `batch` counts agents that need you and those working and always asks, even for one remaining tab.
 - Call it from kitty's process, on the release of the button. Ids of tabs that are gone are ignored.
 
 kitty asks all its close questions through `Boss.confirm`: a tab, a pane, an OS window, quitting, from a key, the pointer or its own
@@ -221,6 +221,42 @@ def _one(boss, tab, again: str, always: bool, *, menu=False) -> None:
     kittymux_timers.add("kittymux_closeguard", "lapse", guard.CONFIRM_S + 0.05, False)
 
 
+def _batch_line(states):
+    needs = sum(state in ("waiting", "limited") for state, _ in states.values())
+    working = sum(state == "working" for state, _ in states.values())
+    parts = []
+    if needs:
+        parts.append("1 agent needs you." if needs == 1 else f"{needs} agents need you.")
+    if working:
+        parts.append("1 agent is working." if working == 1 else f"{working} agents are working.")
+    return " ".join(parts) or "Any unsaved work may be lost."
+
+
+def _notice(boss, text):
+    """A single passive notification for the batch, without an action or a focus request."""
+    try:
+        manager = boss.notification_manager
+        cmd = manager.create_notification_cmd()
+        cmd.title = text
+        cmd.actions = frozenset()
+        cmd.sound_name = "silent"
+        manager.notify_with_command(cmd, 0)
+    except Exception:
+        _log()
+
+
+def _change(before, after):
+    import kittymux_agents
+    state, agent = after or ("", "")
+    if agent and agent == (before or ("", ""))[1]:
+        who = kittymux_agents.product_label(agent)
+        if state == "done":
+            return f"{who} just finished."
+        if state in DOING:
+            return f"{who} {DOING[state]}."
+    return "The agent changed."
+
+
 def _many(boss, tabs, always: bool, batch="") -> None:
     def panes(tab):
         return [w for w in tab if getattr(w, "overlay_parent", None) is None]
@@ -230,17 +266,24 @@ def _many(boss, tabs, always: bool, batch="") -> None:
     planned = {t.id: (getattr(t, "os_window_id", None), tuple(w.id for w in panes(t))) for t in tabs}
 
     def close(ok=True, *_):
+        skipped = []
         for tab in tabs if ok else ():
             if boss.tab_for_id(tab.id) is not tab:
                 continue
             if batch:
                 current = panes(tab)
                 if (tab.os_window_id, tuple(w.id for w in current)) != planned[tab.id]:
-                    continue  # moved tab or different set of panes
+                    skipped.append("The layout changed.")
+                    continue
                 latest, _ = _busy_in(current, force=True)
-                if any(latest.get(str(w.id)) != states.get(str(w.id)) for w in current):
+                changed = next((str(w.id) for w in current if latest.get(str(w.id)) != states.get(str(w.id))), None)
+                if changed is not None:
+                    skipped.append(_change(states.get(changed), latest.get(changed)))
                     continue
             boss.close_tab_no_confirm(tab)
+        if skipped:
+            _notice(boss, f"Left 1 tab open. {skipped[0]}" if len(skipped) == 1 else
+                    f"Left {len(skipped)} tabs open. Their panes or agents changed.")
 
     if not batch and not always and not ids:
         from kitty.fast_data_types import get_options
@@ -260,8 +303,7 @@ def _many(boss, tabs, always: bool, batch="") -> None:
             title = f"Close {name}?" if name else "Close this tab?"
         elif batch == "others":
             title = f"Close {len(tabs)} other tabs?"
-        working = sum(state == "working" for state, _ in states.values())
-        line = f"{working} {'agent is' if working == 1 else 'agents are'} working."
+        line = _batch_line(states)
     else:
         line = reason(states, ids) if ids else words(describe(wins), "window", len(tabs))[1]
     boss.confirm(Ask(f"{title} {line}", title, line), close, window=boss.active_window, title=title, confirm_on_accept=not batch)

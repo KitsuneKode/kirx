@@ -21,6 +21,8 @@ PLACEHOLDER = "/kittymux/pxbar"          # any non-empty path: kitty takes the P
 _S = sys.modules.setdefault("_kittymux_pxbar_rt", types.SimpleNamespace(windows={}, resources=None, last_ms=0.0, expanded=set()))
 if not hasattr(_S, "expanded"):
     _S.expanded = set()
+if not hasattr(_S, "folds"):
+    _S.folds = {}                         # preferences survive picture resets on config reload
 if not hasattr(_S, "view"):
     _S.view = {}                          # os window id → {"start", "user", "active"}: where the picture is scrolled to; dropped by clear()
 
@@ -137,9 +139,23 @@ def picture_height(fb_h) -> int:
         return 1
 
 
+def folds(osw, order="activity"):
+    return _S.folds.setdefault(osw, {}).setdefault(order, set())
+
+
+def fold_project(osw, project, fold):
+    hidden = folds(osw, "project")
+    if fold:
+        hidden.add(project)
+        _S.expanded.discard(project)
+    else:
+        hidden.discard(project)
+        _S.expanded.add(project)
+
+
 def prune(live) -> None:
     """Forget OS windows that are gone (their picture and scroll): the state is keyed by something that keeps arriving."""
-    for table in (_S.windows, _S.view):
+    for table in (_S.windows, _S.view, _S.folds):
         for osw in [k for k in table if k not in live]:
             table.pop(osw, None)
 
@@ -249,12 +265,11 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
             def encode(surface, opaque):
                 return cards.encode(surface, scene, pal, _resources(), fb_h, scale, card_hits)
     rail = right < RAIL_MAX * scale
-    if not activity and not rail:
-        hidden = _S.view.get(os_window_id, {}).get("hidden", set())
+    if not activity:
+        hidden = folds(os_window_id, "project")
         if hidden:
-            from dataclasses import replace
             hidden.intersection_update(g.project for g in groups)
-            groups = [replace(g, rows=(), hidden=len(g.rows), members=tuple(r.tab_id for r in g.rows))
+            groups = [g.fold()
                       if g.project in hidden and g.rows and not g.heading else g for g in groups]
     rows = [r for g in groups for r in (g.rows or ((None,) if rail else ()))]
     active = next((r.tab_id for r in rows if r and r.active), 0)
@@ -449,19 +464,9 @@ def close_hit(os_window_id: int, x_px: float, y_px: float) -> int:
     return band.tab_id
 
 
-def fold_project(osw, project, fold):
-    hidden = _S.view[osw].setdefault("hidden", set())
-    if fold:
-        hidden.add(project)
-        _S.expanded.discard(project)
-    else:
-        hidden.discard(project)
-        _S.expanded.add(project)
-
-
 def toggle_group(project: str, osw=None) -> None:
     """Open a folded group, or fold it again (a click on its label). The next pass redraws."""
-    _S.view.get(osw, {}).get("hidden", set()).discard(project)
+    folds(osw, "project").discard(project)
     if project in _S.expanded:
         _S.expanded.discard(project)
     else:
@@ -474,7 +479,7 @@ def toggle_folds(os_window_id: int) -> bool:
     groups = drawn_groups(os_window_id) or ()
     folded = {g.project for g in groups if g.hidden}
     if folded:
-        _S.view.get(os_window_id, {}).get("hidden", set()).difference_update(folded)
+        folds(os_window_id, "project").difference_update(folded)
         _S.expanded |= folded
         return True
     mine = _S.expanded & {g.project for g in groups}          # only what THIS window's bar shows: another window keeps its own

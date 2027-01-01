@@ -74,6 +74,12 @@ run("kitty", "@", "--to", sock, "goto-layout", "splits")
 time.sleep(.6)
 start = state()
 row = start["tabs"][0]["row"]
+# An uncovered second row must replace or dismiss the first menu. Never run its actions.
+first = open_at(start["tabs"][-1]["row"], "Close", "first-target")
+x("mousemove", *row, "click", 3)
+until(lambda s: not s["menu"] or s["menu"].get("place") != first["place"], "first target still armed")
+if state()["menu"]:
+    escape()
 menu = open_at(row, "Close", "tab-menu")
 assert menu["labels"][0] == "Rename…" and menu["labels"][-2:] == ["Close other tabs", "Close"]
 x("key", "Up")
@@ -96,6 +102,9 @@ point = (50, start["headings"][0])
 project = open_at(point, "New tab here", "project-menu")
 pick(project, "Fold")
 until(lambda s: len(s["tabs"]) < len(start["tabs"]), "project stayed open")
+run("kitty", "@", "--to", sock, "load-config")
+time.sleep(.7)
+until(lambda s: s["headings"] and len(s["tabs"]) < len(start["tabs"]), "reload unfolded project")
 x("mousemove", *point, "click", 1)
 until(lambda s: len(s["tabs"]) == len(start["tabs"]), "project stayed folded")
 open_at((50, int(height) - 50), "Group by activity", "bar-bottom")

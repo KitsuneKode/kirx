@@ -386,6 +386,28 @@ def _dimmed(cr, offline: bool, y: float, w: float, h: float):
         cr.restore()
 
 
+def attention_dots(pt, counts, pal, x, y):
+    for count, ink in zip(counts, (pal.accent, pal.alert)):
+        if count:
+            pt.dot(x, y, 3, ink)
+            y += STEP
+
+
+def fold_counts(pt, group, pal, right, cy, *, compact=False):
+    """Show actual urgent counts, never a whole project's size in the request colour."""
+    counts = [(str(n), color) for n, color in ((group.needs, pal.accent), (group.failed, pal.alert)) if n]
+    if not counts:
+        counts = [(("+" if compact else "") + str(group.hidden), pal.faint)]
+    for i, (label, ink) in enumerate(reversed(counts)):
+        w = pt.text_w(label, T_META, family=UI, weight=SEMIBOLD, tnum=True)
+        x = right - (w / 2 if compact else w)
+        y = cy + (len(counts) - 1 - 2 * i) * LINE / 2 if compact else cy
+        pt.text(x, y, label, T_META, ink, family=UI, weight=SEMIBOLD, tnum=True)
+        if not compact:
+            right = x - STEP
+    return right
+
+
 def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
     cy, left, right = HEADER_H / 2, PAD + 7, width - PAD - 7
     _sidebar_icon(pt, left, cy, pal.muted)
@@ -393,8 +415,7 @@ def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
     if activity:
         _surface(pt, right - 14, cy - 14, 28, 28, pal.bar, alpha)
     _activity_icon(pt, right, cy, pal.text if activity else pal.muted)
-    if not activity and G.needs_you(groups):
-        pt.dot(right + 8, cy - 8, 3, pal.accent)
+    attention_dots(pt, G.attention(groups), pal, right + STEP, cy - STEP)
     _action(hits, "activity", right - 14, cy - 14, 28, 28, s)
     _search_icon(pt, right - 32, cy, pal.muted)
     _action(hits, "search", right - 46, cy - 14, 28, 28, s)
@@ -448,10 +469,8 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
         if y + LABEL_H + (tall[id(rows[0])] if rows else 0) > limit:
             break                             # never a label without its first row
         cy = y + LABEL_H - 12
-        tail = str(g.hidden) if g.hidden else ""
-        if tail:
-            pt.text(right - pt.text_w(tail, T_META, family=UI, tnum=True), cy, tail, T_META, pal.faint, family=UI, tnum=True)
-        _faded(pt, PAD, cy, g.heading or g.project, T_META, pal.faint if g.offline else pal.muted, right - PAD - (24 if tail else 0), weight=SEMIBOLD, family=UI)
+        room = (fold_counts(pt, g, pal, right, cy) if g.hidden else right) - PAD
+        _faded(pt, PAD, cy, g.heading or g.project, T_META, pal.faint if g.offline else pal.muted, room, weight=SEMIBOLD, family=UI)
         hits.append(Hit("group", int(round(y * s)), int(round((y + LABEL_H) * s)), project=g.project))
         y += LABEL_H
         for row in rows:

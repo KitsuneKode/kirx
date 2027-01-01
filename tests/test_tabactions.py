@@ -113,5 +113,24 @@ class CardOverItsOwnTabTest(unittest.TestCase):
                          [("combine", "launch --location=vsplit --cwd=current", 51), ("combine", "set_tab_title", 51)])
 
 
+class PaneMenuClose(unittest.TestCase):
+    def test_close_keeps_the_clicked_pane_even_with_a_different_tab_active(self):
+        from unittest.mock import Mock
+        tab = Tab(2, [3, 4])
+        boss = Boss([Tab(1, [1]), tab])
+        boss.run_kitten_with_metadata = Mock()
+        tab[1].tabref = lambda: tab
+        args = ["--row-pane", "4", "--row-window", "1"]
+        action = {"tab": 2, "do": "close"}
+        A.run_menu(boss, action, args, 1)
+        self.assertIs(boss.run_kitten_with_metadata.call_args.kwargs["window"], tab[1])
+        self.assertEqual(boss.run_kitten_with_metadata.call_args.kwargs["args"][0], "window")
+        tab.os_window_id = 2
+        A.run_menu(boss, action, args, 1)
+        del boss.window_id_map[4]
+        A.run_menu(boss, action, args, 1)
+        boss.run_kitten_with_metadata.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

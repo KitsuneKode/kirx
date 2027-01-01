@@ -59,13 +59,16 @@ def open_menu(boss, origin, tab_id: int, pointer):
         return None
     tm = boss.os_window_map[tab.os_window_id]
     others = tuple(t.id for t in tm if t is not tab)
-    pane = actions._pane(boss, tab)
+    wid = actions.row_pane(tm.os_window_id, tab_id, pointer)
+    pane = boss.window_id_map.get(wid) if wid else actions._pane(boss, tab)
 
     def choose(do, anchor):
         if boss.tab_for_id(tab_id) is not tab or tab.os_window_id != tm.os_window_id:
             return
         if do == "others":
             actions.ask_tabs(boss, tm.os_window_id, others, other=True, anchor=anchor)
+        elif do == "close" and wid:
+            actions.close_pane(boss, tm.os_window_id, tab_id, wid, "right-click it and choose Close")
         elif do == "close":
             import kittymux_ask
             import kittymux_pxbar as px
@@ -214,4 +217,4 @@ def target_at(tm, x, y):
     if band.kind == "group" and not px.by_activity():
         return "bar", band.project
     if band.kind == "tab":
-        return "tab", band.tab_id
+        return ("tab", band.tab_id, band.pane) if getattr(band, "pane", 0) else ("tab", band.tab_id)
