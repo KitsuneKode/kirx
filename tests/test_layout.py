@@ -9,6 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
+import kittymux_confread as config  # noqa: E402
 import kittymux_layout as L  # noqa: E402
 
 
@@ -594,7 +595,7 @@ class PxbarPaddingTests(unittest.TestCase):
 
     def test_a_globinclude_over_a_huge_tree_is_not_walked_and_the_padding_is_unknown(self):
         with tempfile.TemporaryDirectory() as cfg:
-            for i in range(L._MAX_GLOB_ENTRIES // 8 + 2):
+            for i in range(config.MAX_GLOB_ENTRIES // 8 + 2):
                 os.makedirs(os.path.join(cfg, "themes", f"d{i}", "a", "b", "c", "d", "e", "f", "g"))
             with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
                 f.write("window_padding_width 2\nglobinclude themes/**/*.conf\n")
@@ -602,7 +603,7 @@ class PxbarPaddingTests(unittest.TestCase):
 
     def test_a_very_deep_folder_chain_stops_at_the_depth_limit(self):
         with tempfile.TemporaryDirectory() as cfg:
-            deep = os.path.join(cfg, "themes", *(["d"] * (L._MAX_GLOB_DEPTH + 4)))
+            deep = os.path.join(cfg, "themes", *(["d"] * (config.MAX_GLOB_DEPTH + 4)))
             os.makedirs(deep)
             with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
                 f.write("window_padding_width 2\nglobinclude themes/**/*.conf\n")
@@ -620,13 +621,13 @@ class PxbarPaddingTests(unittest.TestCase):
     def test_a_pattern_with_too_many_segments_is_not_read(self):
         with tempfile.TemporaryDirectory() as cfg:
             with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
-                f.write("window_padding_width 2\nglobinclude " + "*/" * (L._MAX_GLOB_DEPTH + 2) + "*.conf\n")
+                f.write("window_padding_width 2\nglobinclude " + "*/" * (config.MAX_GLOB_DEPTH + 2) + "*.conf\n")
             self.assertEqual(L._read_conf_state(cfg), (None, False))
 
     def test_a_folder_full_of_other_files_is_not_read_past_the_budget(self):
         with tempfile.TemporaryDirectory() as cfg:
             os.makedirs(os.path.join(cfg, "themes"))
-            for i in range(L._MAX_GLOB_ENTRIES + 1):
+            for i in range(config.MAX_GLOB_ENTRIES + 1):
                 open(os.path.join(cfg, "themes", f"{i}.txt"), "w").close()
             with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
                 f.write("globinclude themes/*.conf\n")
@@ -644,7 +645,7 @@ class PxbarPaddingTests(unittest.TestCase):
     def test_a_globinclude_naming_too_many_files_is_not_read(self):
         with tempfile.TemporaryDirectory() as cfg:
             os.makedirs(os.path.join(cfg, "themes"))
-            for i in range(L._MAX_GLOB_MATCHES + 1):
+            for i in range(config.MAX_GLOB_MATCHES + 1):
                 open(os.path.join(cfg, "themes", f"{i}.conf"), "w").close()
             with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
                 f.write("globinclude themes/*.conf\n")
@@ -655,7 +656,7 @@ class PxbarPaddingTests(unittest.TestCase):
             with open(os.path.join(cfg, "kitty.conf"), "w", encoding="utf-8") as f:
                 f.write("window_padding_width 2\ninclude huge.conf\n")
             with open(os.path.join(cfg, "huge.conf"), "w", encoding="utf-8") as f:
-                f.write("# " + "x" * (L._MAX_CONF_BYTES + 10) + "\nwindow_padding_width 30\n")
+                f.write("# " + "x" * (config.MAX_CONF_BYTES + 10) + "\nwindow_padding_width 30\n")
             self.assertEqual(L._read_conf_state(cfg), (None, False))
             with mock.patch.dict(os.environ, {"KITTY_CONFIG_DIRECTORY": cfg}):
                 self.assertEqual(L.pxbar_padding_conf(), "")

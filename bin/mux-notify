@@ -2,12 +2,12 @@
 """mux-notify — one desktop notification for an agent window, with a "Jump" action.
 
 usage: mux-notify SOCKET WINDOW_ID KITTY_PID URGENCY CATEGORY ICON TITLE BODY [EVENT AGENT BRAND STATE SOURCE]
+       mux-notify --serve      (kittymux_scan starts this: one helper for all notices of a kitty, see python/kittymux_noticed.py)
 
 ICON is a PNG inside this checkout's assets/ directory, or a bare icon-theme name (default: kitty).
 Nothing else is accepted — the icon is never taken from agent output.
 
-Started detached by kittymux_scan when an agent you are not looking at needs you or finishes.
-It lives only as long as the notification (hard cap: 30 s), so it can never pile up. If the
+The first form shows one notice through notify-send and lives as long as it (hard cap: 30 s). If the
 notification daemon reports the "jump" action being invoked, it focuses that window — through
 kitty's remote control, then the compositor — so the notification takes you to the agent.
 Daemons without action support still show the notification; they just cannot jump.
@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import time
+from typing import NamedTuple
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "python"))
 import kittymux_wmfocus  # noqa: E402
@@ -58,20 +59,51 @@ def _hint(name: str, value: str, allowed: frozenset | None = None) -> str | None
     return f"string:x-kittymux-{name}:{value}"
 
 
-def notify(urgency: str, category: str, icon: str, title: str, body: str, with_action: bool,
-           where: tuple[str, str] | None = None, hints: list | None = None) -> str:
-    cmd = ["notify-send", "-a", "kittymux", "-i", safe_icon(icon), "-u", urgency, "-c", category,
-           "-t", str(EXPIRE_MS)]
-    if where:
-        cmd += ["-h", f"string:x-kittymux-pid:{where[0]}", "-h", f"string:x-kittymux-window:{where[1]}"]
-    for hint in hints or ():
-        if hint:
-            cmd += ["-h", hint]
+class Note(NamedTuple):
+    socket: str
+    window: str
+    pid: str
+    urgency: str
+    category: str
+    icon: str
+    title: str
+    body: str
+    event: str
+    hints: list
+
+
+def parse(argv: list[str]) -> Note | None:
+    """The checked arguments, or None: this process takes argv from anyone."""
+    if not 9 <= len(argv) <= 14:
+        return None
+    socket, window_id, kitty_pid, urgency, category, icon, title, body = argv[1:9]
+    event, agent, brand, state, source = (list(argv[9:]) + [""] * 5)[:5]
+    if not window_id.isdigit() or not kitty_pid.isdigit() or urgency not in ("low", "normal", "critical") \
+            or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", category) or (socket and not socket.startswith("unix:")):
+        return None
+    hints = [h for h in (
+        _hint("event", event),
+        _hint("agent", agent),
+        _hint("brand", brand),
+        _hint("state", state, _STATES),
+        _hint("source", source, _SOURCES),
+    ) if h]
+    return Note(socket, window_id, kitty_pid, urgency, category, icon, title, body, event if _HINT.fullmatch(event) else "", hints)
+
+
+def command(note: Note, with_action: bool, *extra: str) -> list[str]:
+    cmd = ["notify-send", "-a", "kittymux", "-i", safe_icon(note.icon), "-u", note.urgency, "-c", note.category, "-t", str(EXPIRE_MS),
+           "-h", f"string:x-kittymux-pid:{note.pid}", "-h", f"string:x-kittymux-window:{note.window}"]
+    for hint in note.hints:
+        cmd += ["-h", hint]
     if with_action:
         cmd += ["--wait", "--action=jump=Jump to it"]
-    cmd += ["--", title, body]        # `--`: text starting with "-" must not parse as an option
+    return cmd + [*extra, "--", note.title, note.body]        # `--`: text starting with "-" must not parse as an option
+
+
+def notify(note: Note, with_action: bool) -> str:
     try:
-        run = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT)
+        run = subprocess.run(command(note, with_action), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return run.stdout.strip() if run.returncode == 0 else "\0failed"
@@ -97,33 +129,24 @@ def jump(socket: str, window_id: str, kitty_pid: str) -> None:
         pass
 
 
+def follow(note: Note) -> None:
+    """Jump was clicked. Without an event there is nothing to acknowledge."""
+    (jump if note.event else focus)(note.socket, note.window, note.pid)
+
+
 def main(argv: list[str]) -> int:
-    if not 9 <= len(argv) <= 14 or not shutil.which("notify-send"):
+    if argv[1:] == ["--serve"]:
+        import kittymux_noticed
+        return kittymux_noticed.serve(sys.modules[__name__])
+    note = parse(argv)
+    if note is None or not shutil.which("notify-send"):
         return 2
-    socket, window_id, kitty_pid, urgency, category, icon, title, body = argv[1:9]
-    event, agent, brand, state, source = (list(argv[9:]) + ["", "", "", "", ""])[:5]
-    if not window_id.isdigit() or not kitty_pid.isdigit() or urgency not in ("low", "normal", "critical") \
-            or not re.fullmatch(r"[A-Za-z0-9._-]{1,40}", category) or (socket and not socket.startswith("unix:")):
-        return 2
-    hints = [h for h in (
-        _hint("event", event),
-        _hint("agent", agent),
-        _hint("brand", brand),
-        _hint("state", state, _STATES),
-        _hint("source", source, _SOURCES),
-    ) if h]
     started = time.monotonic()
-    answer = ""
-    if socket:
-        answer = notify(urgency, category, icon, title, body, with_action=True, where=(kitty_pid, window_id), hints=hints)
-    if not socket or (answer == "\0failed" and time.monotonic() - started < 2):
-        notify(urgency, category, icon, title, body, with_action=False, where=(kitty_pid, window_id), hints=hints)      # libnotify without --action
-        return 0
-    if answer == "jump":
-        if _HINT.fullmatch(event or ""):
-            jump(socket, window_id, kitty_pid)
-        else:
-            focus(socket, window_id, kitty_pid)
+    answer = notify(note, True) if note.socket else ""
+    if not note.socket or (answer == "\0failed" and time.monotonic() - started < 2):
+        notify(note, False)                                   # libnotify without --action
+    elif answer == "jump":
+        follow(note)
     return 0
 
 

@@ -9,9 +9,10 @@ start_kitty() {
     trap 'stop_kitty; rm -rf "$HOME"' EXIT
     export KITTYMUX_LEGACY_SOCKET_DIR="$HOME/run" KITTYMUX_REX_ENDPOINT="unix://$HOME/no-rex.sock"
     export SLANGC="$HOME/no-compiler" LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa
-    Xvfb -displayfd 3 -screen 0 1240x800x24 3>"$HOME/display" >"$HOME/x.log" 2>&1 & xpid=$!
+    bash tests/xvfb.sh -screen 0 1240x800x24 3>"$HOME/display" >"$HOME/x.log" 2>&1 & xpid=$!
     for _ in {1..100}; do [[ -s $HOME/display ]] && break; sleep .05; done
     DISPLAY=":$(cat "$HOME/display")"
+    [[ $DISPLAY =~ ^:[1-8][0-9]{3}$ ]] && kill -0 "$xpid" || return 1
     export DISPLAY
     kitty -o linux_display_server=x11 -o remember_window_size=no -o initial_window_width=1240 \
         -o initial_window_height=800 sleep 300 >"$HOME/kitty.log" 2>&1 & kpid=$!

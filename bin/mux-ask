@@ -100,6 +100,7 @@ while [ "$(date +%s)" -lt "$deadline" ]; do
                 printf '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}\n'
                 exit 0 ;;
             deny)
+                "$here/mux-status" working </dev/null >/dev/null 2>&1 || true
                 printf '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied from the desktop (kittymux)."}}}\n'
                 exit 0 ;;
         esac

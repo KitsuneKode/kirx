@@ -55,7 +55,7 @@ def main():
     parser.add_argument("--runs", type=int, default=200)
     parser.add_argument("--before", type=Path, help="optional directory containing original bin/ launchers and python/")
     args = parser.parse_args()
-    for name, abi in (("status", "status-2"), ("tabs", "tabs-1")):
+    for name, abi in (("status", "status-3"), ("tabs", "tabs-1")):
         exe = ROOT / "native/target/release" / f"kirx-{name}"
         if subprocess.check_output([exe, "--kirx-abi"]) != f"{abi}\n".encode():
             raise SystemExit(f"build {exe} first")

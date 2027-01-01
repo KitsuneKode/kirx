@@ -1,0 +1,3 @@
+### Changed
+
+- **Desktop notices clear themselves.** Each pane keeps one notice. It goes when you look at the pane, answer, or the agent works again or finishes, and never because a screen went quiet: a request stays up while the agent still asks. Muted and snoozed requests stay in the inbox without a false completion. Delayed private notices keep the title and message hidden. A notification service that is not running is started, and `kirx explain` says "sent" only after the service took the notice. One pane can no longer use up every pane’s notices. One helper serves all windows in the same kitty process. Python GObject is needed for clearing; without it `notify-send` still shows notices.

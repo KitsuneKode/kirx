@@ -31,6 +31,11 @@ def main(mode, *args):
             value = item.get("file_path") or item.get("notebook_path") or item.get("path")
         if all(isinstance(s, str) and s.isprintable() for s in (tool, value)):
             print(tool, value, sep="\n")
+    elif mode == "ending":
+        if data.get("hook_event_name") == "SubagentStop" or any(field(data, key) for key in ("agent_id", "parent_session_id")):
+            print("child")
+        elif field(data, "status", "stop_reason") in ("cancelled", "canceled", "interrupted", "aborted"):
+            print("cancelled")
     elif mode == "pid":
         print(data["pid"])
     else:
