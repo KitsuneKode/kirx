@@ -321,8 +321,11 @@ Every agent in every kitty: what needs you first with what it asks, then what is
 
 ```sh
 kirx activity             # the Activity page (ctrl+alt+g)
-kirx activity --json      # the data: {"windows": [{pid, w, agent, state, tab, cwd, session, asks, since}], "events": [{id, pid, w, severity, t}]}
+kirx activity --json      # the data: {"windows": [{pid, w, agent, state, tab, cwd, session, asks, since, resources}], "events": [{id, pid, w, severity, t}]}
+kirx activity --json --all-panes  # {"panes": [{pid, w, resources}]} including shells
 ```
+
+`pid` identifies kitty and `w` identifies its window. On Linux, `resources` reports `memory_bytes`, `cpu_percent` (100 means one CPU core) and `source` (`scope` or `tree`). A missing or changing process can leave `resources` null. [What the numbers cover](/docs/users/the-card#activity).
 
 Exit status is 2 for an unknown option, and 1 when it is not started inside a kitty with a socket.
 

@@ -8,6 +8,7 @@ What each check proves and when to run it. A failing rig is information about th
 Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and the "read before you change" table); this page is the reference for one area.
 
 - `python3 -m unittest discover -s tests` and `bash tests/test_mux_status.sh && bash tests/test_socket_lib.sh`.
+- `bash tests/smoke_resources.sh` runs the Activity CLI with private fake kitty listings and two real Linux processes. Main lacks readings. `tests/test_resources.py` covers cgroup counters, fallback, PID reuse and formatting.
 - `python3 -m unittest tests.test_usage_coordination` (isolated fake providers: cross-process scan sharing, live cooldowns, monotonic publication, opt-out, bounded lock waits and cached fallback on lock I/O failures).
 - `tests/test_source_size.py` limits Python, shell, Rust and Slang sources to 1,000 lines. Lower each exception as its file shrinks and remove it at 1,000. The CLI has tighter limits of 99 lines for the launcher, 800 per module and 150 per function. `tests/test_cli_startup.py` covers lazy imports, both installed links, read-only caching and exclusion from hot reload.
 - Real-kitty smoke tests (Xvfb, private config/socket, SKIP if tools are missing): `bash tests/smoke_state.sh`

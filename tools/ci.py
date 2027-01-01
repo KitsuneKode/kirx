@@ -15,6 +15,7 @@ ENDS = VERSIONS[0], VERSIONS[-1]
 PR = {
     "install": 12,       # clean install, reinstall and uninstall (upgrade)
     "state": 16,         # screen verdicts and spinner cadence (inbox)
+    "resources": 2,      # resource accounting for isolated pane processes (state)
     "scroll": 6,         # classify live output behind scrollback (state)
     "psp": 2,            # OSC relay and no-relay control (state)
     "resume": 23,        # agent-specific resume argv, pruning (exit_save)
