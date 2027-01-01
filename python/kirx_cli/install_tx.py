@@ -1,11 +1,13 @@
-"""A private undo log shared by checkout setup and release switching."""
+"""Serialize setup and removal. Publish only complete files and links."""
 import base64
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
-import signal
+import shutil
+import subprocess
+import sys
 import tempfile
 from contextlib import contextmanager
 
@@ -31,7 +33,10 @@ def atomic(path, data, mode=None):
         if isinstance(data, Path):
             new.symlink_to(data)
         else:
-            new.write_bytes(data)
+            with new.open("wb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
             new.chmod(mode if mode is not None else (path.stat().st_mode & 0o777 if path.is_file() else 0o600))
         new.replace(path)
 
@@ -39,13 +44,17 @@ def atomic(path, data, mode=None):
 def recover(journal):
     if not journal.exists():
         return
-    for name, before, after, content, mode in reversed(json.loads(journal.read_bytes())):
+    # Compatibility only. New installs never write an undo log.
+    entries = json.loads(journal.read_bytes() or b"[]")
+    if not isinstance(entries, list):
+        raise ValueError("invalid undo log")
+    for name, before, after, content, mode in reversed(entries):
         path = Path(name)
         now = fingerprint(path)
         if now == before:
             continue
         if now != after:
-            raise SystemExit(f"Interrupted setup. Save changes to {path} before recovery.")
+            raise SystemExit(f"Cannot recover {journal}. Save changes to {path} before recovery.")
         if before is None:
             path.unlink()
         elif before.startswith("link:"):
@@ -63,28 +72,17 @@ def writable(path):
         raise SystemExit(f"Cannot install. File is read-only: {path}")
 
 
-def apply(journal, targets, refresh):
-    undo = []
-    for path, value in targets.items():
-        before, after = fingerprint(path), identity(value)
-        if before == after:
-            continue
-        writable(path)
-        content, mode = None, None
-        if before and not path.is_symlink():
-            content = base64.b64encode(path.read_bytes()).decode()
-            mode = path.stat().st_mode & 0o777
-        undo.append((str(path), before, after, content, mode))
-    if not undo:
-        return
-    atomic(journal, json.dumps(undo).encode(), 0o600)
-    for name, before, *_ in undo:
-        path = Path(name)
-        if fingerprint(path) != before:
-            raise SystemExit(f"File changed during installation: {path}")
-        atomic(path, targets[path])
-        refresh(path)
-    journal.unlink()
+def write(path, data):
+    if fingerprint(path) != identity(data):
+        atomic(path, data)
+
+
+def refresh_fonts(folder):
+    if shutil.which("fc-cache"):
+        try:
+            subprocess.run(["fc-cache", "-f", folder], capture_output=True, check=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            print("Could not refresh fonts. Retry with fc-cache -f.", file=sys.stderr)
 
 
 @contextmanager
@@ -93,20 +91,8 @@ def transaction(data):
     with (data / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         journal = data / ".install-undo.json"
-
-        def stop(signum, frame):
-            raise SystemExit(128 + signum)
-
-        handlers = {sig: signal.signal(sig, stop) for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)}
         try:
             recover(journal)
-            try:
-                yield journal
-            except BaseException:
-                for sig in handlers:
-                    signal.signal(sig, signal.SIG_IGN)
-                recover(journal)
-                raise
-        finally:
-            for sig, handler in handlers.items():
-                signal.signal(sig, handler)
+        except (OSError, ValueError, TypeError, AttributeError) as exc:
+            raise SystemExit(f"Cannot recover {journal}. Check the file and permissions: {exc}") from None
+        yield

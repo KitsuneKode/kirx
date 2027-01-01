@@ -5,7 +5,7 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -L)
 # These paths also appear in unquoted kitty map and geninclude directives.
 for path in "$HOME" "${KITTY_CONFIG_DIRECTORY:-}" "${XDG_CONFIG_HOME:-}" "${XDG_DATA_HOME:-}" \
             "${XDG_BIN_HOME:-}" "${XDG_STATE_HOME:-}" "${KITTYMUX_STATE:-}" "$root"; do
-    if [[ -n $path && ! $path =~ ^/[[:alnum:]_./+-]*$ ]]; then
+    if [[ -n $path && ! $path =~ ^/[[:alnum:]_./+@-]*$ ]]; then
         echo 'Unsupported path. Use an absolute path without spaces or shell characters.' >&2
         exit 1
     fi

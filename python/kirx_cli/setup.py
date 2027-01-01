@@ -3,7 +3,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -12,7 +11,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from kirx_cli.common import CFG, STATE
-from kirx_cli.install_tx import apply, fingerprint, identity, transaction, writable
+from kirx_cli.install_tx import fingerprint, identity, refresh_fonts, transaction, writable, write
 
 BEGIN = b"# BEGIN kirX (managed)\n"
 END = b"# END kirX (managed)\n"
@@ -79,7 +78,7 @@ def configure(conf, root, leader, receipt, targets):
     receipt["block"] = block.decode()
 
 
-def install(root, leader_key, journal, source, links):
+def install(root, leader_key, source, links):
     home = Path.home()
     cfg, state = Path(CFG), Path(STATE)
     fonts = Path(os.getenv("XDG_DATA_HOME") or home / ".local/share") / "fonts"
@@ -89,14 +88,19 @@ def install(root, leader_key, journal, source, links):
     conf = cfg / "kitty.conf"
     if conf.is_symlink() and not conf.exists():
         raise SystemExit("kitty.conf points to a missing file. Repair the link first.")
-    writable(conf.resolve())
     record = cfg / RECEIPT
     receipt = json.loads(record.read_text()) if record.is_file() else {"files": {}}
-    if record.exists() and conf.is_file() and receipt["block"].encode() not in conf.read_bytes():
-        raise SystemExit("Managed kirX section changed. Restore it before upgrading.")
+    if record.exists() and conf.is_file():
+        text = conf.read_bytes()
+        if (BEGIN in text or END in text) and receipt["block"].encode() not in text and identity(text) != receipt.get("before"):
+            raise SystemExit("Managed kirX section changed. Restore it before upgrading.")
+    release = bool(links)
     owned = receipt["files"]
     targets = {}
-    for name in ["tab_bar.py", "window_title_bar.py", *sorted(p.name for p in (source / "python").glob("kittymux_*.py"))]:
+    names = ["tab_bar.py", "window_title_bar.py"]
+    if not release:
+        names.extend(sorted(p.name for p in (source / "python").glob("kittymux_*.py")))
+    for name in names:
         targets[cfg / name] = root / "python" / name
     for name in ("kirx", "kittymux", "kirx-mcp"):
         targets[bin_dir / name] = root / "bin" / name
@@ -124,38 +128,65 @@ def install(root, leader_key, journal, source, links):
         setting = re.search(rb"(?m)^\s*tab_bar_edge\s+(left|right|top|bottom)\b", user)
         targets[edge] = b"tab_bar_edge " + (setting[1] if setting else b"left") + b"\n"
     font = fonts / "kittymux-icons.ttf"
-    targets[font] = (source / "assets" / font.name).read_bytes()
+    old_font = fingerprint(font.resolve())
+    font_bytes = (source / "assets" / font.name).read_bytes()
+    targets[font] = font_bytes
+    generated = {}
+    if release:
+        # Kitty, its key sheet and open-actions all read the same fixed names.
+        for dest in (leader, actions, cfg / "kittymux-keys.conf"):
+            if dest in targets:
+                generated[source / dest.name] = targets[dest]
+                targets[dest] = root / dest.name
+        targets[font] = root / "assets" / font.name
+    backups = {}
     # Check every destination before changing any link. Recognize pre-receipt installs.
     for dest, value in list(targets.items()):
-        if not os.path.lexists(dest):
+        if not os.path.lexists(dest) or fingerprint(dest) == identity(value):
             continue
         if str(dest) in owned:
             if fingerprint(dest) != owned[str(dest)]:
                 raise SystemExit(f"Keep or move your changes in {dest} before upgrading.")
         elif dest == font and not dest.is_symlink() and dest.is_file():
-            if dest.read_bytes() != value:
-                targets[font.with_name(f"{font.name}.bak.{time.time_ns()}")] = dest.read_bytes()
+            if dest.read_bytes() != font_bytes:
+                backups[font.with_name(f"{font.name}.bak.{time.time_ns()}")] = dest.read_bytes()
         elif dest.is_symlink() and isinstance(value, Path) and Path(os.readlink(dest)).parts[-2:] == value.parts[-2:]:
             continue
-        elif not dest.is_symlink() and dest.is_file() and isinstance(value, bytes) and (
+        elif not dest.is_symlink() and dest.is_file() and (isinstance(value, bytes) or dest.suffix == ".conf") and (
                 dest.read_bytes() == value or dest.read_bytes().startswith(b"# kittymux")):
             continue
         else:
             raise SystemExit(f"Move {dest} aside first. kirX won't replace it.")
-    owned.update({str(dest): identity(value) for dest, value in targets.items() if ".bak." not in dest.name})
-    configure(conf, root, bool(leader_key), receipt, targets)
+    stale = []
+    for name, expected in list(owned.items()):
+        path = Path(name)
+        if path.parent == cfg and path.match("kittymux_*.py") and path not in targets:
+            if path.is_symlink() and fingerprint(path) == expected:
+                stale.append(path)
+            del owned[name]
+    owned.update({str(dest): identity(value) for dest, value in targets.items()})
+    config = {}
+    configure(conf, root, bool(leader_key), receipt, config)
+    if config:
+        receipt["before"] = fingerprint(conf.resolve())
     if not record.exists():
         import kittymux_switches as switches
         if switches.resolve("cards", str(state))[1] == "default":
             targets[state / switches.get("cards").on_file()] = b""
     targets[record] = json.dumps(receipt, sort_keys=True).encode()
-    targets.update(links)  # previous and current are the last two writes
-
-    def refresh(path):
-        if path == font and shutil.which("fc-cache"):
-            subprocess.run(["fc-cache", "-f", fonts], capture_output=True, check=True, timeout=30)
-
-    apply(journal, targets, refresh)
+    # Preflight before replacing anything. A retry recognizes every completed
+    # write by its contents. The managed section is the final installation step.
+    writes = {**generated, **backups, **links, **targets, **config}
+    for path, value in writes.items():
+        if fingerprint(path) != identity(value):
+            writable(path)
+    for path, value in writes.items():
+        if path == record:
+            for obsolete in stale:
+                obsolete.unlink(missing_ok=True)
+        write(path, value)
+    if old_font != identity(font_bytes):
+        refresh_fonts(fonts)
     if str(bin_dir) not in os.get_exec_path():
         print(f'Add export PATH="{bin_dir}:$PATH" to your shell profile.')
     print(f"Installed in {root}. Open a new kitty and run kirx doctor.")
@@ -165,7 +196,7 @@ if __name__ == "__main__":
     root = Path(sys.argv[1])
     data = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "kirx"
     try:
-        with transaction(data) as journal:
-            install(root, sys.argv[2], journal, root, {})
+        with transaction(data):
+            install(root, sys.argv[2], root, {})
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         raise SystemExit(f"kirX setup failed: {exc}") from None

@@ -264,7 +264,10 @@ def _check_install(r) -> None:
         if listen and not listen.group(1).startswith("/tmp/"):
             _doctor_legacy_scripts(r)
     import glob as _glob
-    for f in ["tab_bar.py"] + sorted(os.path.basename(g) for g in _glob.glob(os.path.join(HOME_DIR, "python", "kittymux_*.py"))):
+    required = ["tab_bar.py", "window_title_bar.py"]
+    if not os.path.isfile(os.path.join(HOME_DIR, "RELEASE")):
+        required.extend(sorted(os.path.basename(g) for g in _glob.glob(os.path.join(HOME_DIR, "python", "kittymux_*.py"))))
+    for f in required:
         p = os.path.join(CFG, f)
         (r.ok(f"{f} → linked") if os.path.exists(p) else r.fail(f"{f} missing from {CFG}", "run ./install.sh"))
     _doctor_live_checkout(r, CFG)

@@ -5,7 +5,7 @@ umask 077
 # These paths also appear in unquoted kitty map and geninclude directives.
 for path in "$HOME" "${KITTY_CONFIG_DIRECTORY:-}" "${XDG_CONFIG_HOME:-}" "${XDG_DATA_HOME:-}" \
             "${XDG_BIN_HOME:-}" "${XDG_STATE_HOME:-}" "${KITTYMUX_STATE:-}" ; do
-    if [[ -n $path && ! $path =~ ^/[[:alnum:]_./+-]*$ ]]; then
+    if [[ -n $path && ! $path =~ ^/[[:alnum:]_./+@-]*$ ]]; then
         echo 'Unsupported path. Use an absolute path without spaces or shell characters.' >&2
         exit 1
     fi
@@ -16,7 +16,15 @@ arch=$(uname -m)
 case "$arch" in x86_64|aarch64) ;; *) echo "Unsupported architecture $arch" >&2; exit 1 ;; esac
 [[ $(uname -s) == Linux ]] || exit 1
 mkdir -p "$data"
-stage=$(mktemp -d "$data/.install.XXXXXXXX")
+# A dead downloader cannot run its EXIT trap. Leave concurrent installs alone.
+for abandoned in "$data"/.install.*; do
+    [[ -d $abandoned && ! -L $abandoned && -O $abandoned && -f $abandoned/.kirx-download ]] || continue
+    if [[ ${abandoned##*/} =~ ^\.install\.([0-9]+)\.[[:alnum:]]{8}$ && ! -d /proc/${BASH_REMATCH[1]} ]]; then
+        rm -rf -- "$abandoned"
+    fi
+done
+stage=$(mktemp -d "$data/.install.$$.XXXXXXXX")
+touch "$stage/.kirx-download"
 trap 'rm -rf -- "$stage"' EXIT
 cd "$stage"
 file=kirx-linux-$arch.tar.gz
@@ -29,11 +37,15 @@ while read -r hash name; do
     fi
 done < SHA256SUMS
 sha256sum -c expected
-if command -v gh >/dev/null; then
+if ! command -v gh >/dev/null; then
+    echo "GitHub CLI unavailable. Checked the download checksum only." >&2
+elif ! gh attestation verify --help >/dev/null 2>&1; then
+    echo "This GitHub CLI lacks attestation support. Checked the download checksum only." >&2
+elif ! gh auth status --hostname github.com >/dev/null 2>&1; then
+    echo "GitHub CLI is not signed in to github.com. Checked the download checksum only." >&2
+else
     gh attestation verify "$file" --repo KitsuneKode/kirx \
         --signer-workflow KitsuneKode/kirx/.github/workflows/release.yml
-else
-    echo "GitHub CLI unavailable. Checked the download checksum only." >&2
 fi
 # Bootstrap runs before Python is installed. Accept only the release builder's
 # plain relative names, regular files and directories. Never extract a link.

@@ -86,29 +86,83 @@ class Recovery(unittest.TestCase):
                 finally:
                     target.chmod(original)
 
-    def test_late_failure_restores_every_destination(self):
-        self.call(ROOT / "install.sh")
-        before = self.snapshot()
+    def test_fc_cache_is_optional(self):
         self.stub("fc-cache", "exit 1")
-        self.assertNotEqual(self.switch(1, check=False).returncode, 0)
-        self.assertEqual(self.snapshot(), before)
-        self.assertTrue(all(p.exists() for p in self.cfg.glob("*.py")))
+        self.assertIn(b"fc-cache", self.switch(1).stderr)
+        self.assertTrue((self.bin / "kirx").exists())
+        self.assertIn(b"fc-cache", self.call(self.bin / "kirx", "uninstall", "--yes").stderr)
 
-    def test_interrupt(self):
+    def test_signal_during_font_refresh_leaves_complete_release(self):
         self.switch(0)
         for n, sig in enumerate(("INT", "HUP", "TERM", "KILL"), 1):
             with self.subTest(sig=sig):
-                before = self.snapshot()
                 self.stub("fc-cache", f'kill -{sig} -- -$(ps -o pgid= -p $$ | tr -d " ")')
-                p = self.switch(n, check=False)
-                self.assertNotEqual(p.returncode, 0)
+                self.assertNotEqual(self.switch(n, check=False).returncode, 0)
                 self.stub("fc-cache", "exit 0")
-                if sig != "KILL":
-                    self.assertEqual(before, self.snapshot())
-                self.assertEqual(os.readlink(self.data / "current"), f"v1.0.{n-1}")
-                self.call(sys.executable, ROOT / "packaging/switch.py", self.data, self.data / f"v1.0.{n}")
-                self.assertEqual(os.readlink(self.data / "previous"), f"v1.0.{n-1}")
                 self.assertEqual(self.font.read_text(), f"font {n}")
+                self.assertIn(f"# version {n}", (self.cfg / "kittymux-keys.conf").read_text())
+                self.call(sys.executable, ROOT / "packaging/switch.py", self.data, self.data / f"v1.0.{n}")
+                self.assertEqual((self.data / "previous").resolve(), self.data / f"v1.0.{n-1}")
+
+    def test_upgrade_only_switches_release(self):
+        self.switch(1)
+        before = self.snapshot()
+        stamp = self.conf.stat().st_mtime_ns
+        newer = self.tree(2)
+        (newer / "python/kittymux_new.py").write_text("# new")
+        self.call(sys.executable, ROOT / "packaging/switch.py", self.data, newer)
+        self.assertEqual(before, self.snapshot())
+        self.assertEqual(self.conf.stat().st_mtime_ns, stamp)
+        self.assertEqual(self.font.read_text(), "font 2")
+        self.assertIn("# version 2", (self.cfg / "kittymux-keys.conf").read_text())
+        self.assertEqual((self.data / "previous").resolve(), self.data / "v1.0.1")
+        self.call(self.bin / "kirx", "upgrade", "--rollback")
+        self.assertEqual(self.font.read_text(), "font 1")
+        self.assertIn("# version 1", (self.cfg / "kittymux-keys.conf").read_text())
+        self.assertFalse(any(p.is_symlink() and not p.exists() for p in self.cfg.iterdir()))
+
+    def test_empty_and_damaged_legacy_log(self):
+        journal = self.data / ".install-undo.json"
+        journal.touch()
+        self.switch(1)
+        self.assertFalse(journal.exists())
+        journal.write_bytes(b"partial")
+        p = self.switch(2, check=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn(bytes(journal), p.stderr)
+        self.assertNotIn(b"Traceback", p.stderr)
+        self.assertEqual(self.font.read_text(), "font 1")
+
+    def test_uninstall_recovers_legacy_upgrade_before_removing_files(self):
+        import base64
+        import hashlib
+        import json
+        self.switch(1)
+        edge = self.cfg / "include-tab-edge.conf"
+        before, after = edge.read_bytes(), b"interrupted change"
+        edge.write_bytes(after)
+        journal = self.data / ".install-undo.json"
+        journal.write_text(json.dumps([[str(edge), hashlib.sha256(before).hexdigest(),
+            hashlib.sha256(after).hexdigest(), base64.b64encode(before).decode(), 0o600]]))
+        self.call(self.bin / "kirx", "uninstall", "--yes")
+        self.assertFalse(edge.exists() or journal.exists())
+        self.switch(2)
+        self.assertEqual(edge.read_text(), "tab_bar_edge left\n")
+
+    def test_at_in_home(self):
+        home = self.home / "name@host"
+        self.call(ROOT / "install.sh", HOME=str(home))
+        self.assertTrue((home / ".config/kitty/kitty.conf").exists())
+
+    def test_uninstall_retry_with_remaining_receipt(self):
+        self.conf.parent.mkdir(parents=True)
+        self.conf.write_bytes(b"font_size 13")
+        self.switch(1)
+        self.conf.write_bytes(b"font_size 13")
+        self.call(self.bin / "kirx", "uninstall", "--yes")
+        self.assertFalse((self.cfg / ".kirx-install.json").exists())
+        self.assertEqual(self.conf.read_bytes(), b"font_size 13")
+        self.switch(2)
 
     def test_legacy_font(self):
         self.font.parent.mkdir()
@@ -137,6 +191,19 @@ class Recovery(unittest.TestCase):
             self.assertIn(str(self.data / "current"), text)
             self.assertNotIn("/v1.0.1/", text)
 
+    def test_clean_only_orphaned_downloads(self):
+        abandoned = self.data / ".install.99999999.abcdefgh"
+        active = self.data / f".install.{os.getpid()}.abcdefgh"
+        unrelated = self.data / ".install.99999999.untagged"
+        for path in (active, abandoned, unrelated):
+            path.mkdir()
+            if path != unrelated:
+                (path / ".kirx-download").touch()
+        self.stub("curl", "exit 1")
+        self.assertNotEqual(self.call(ROOT / "get-kirx.sh", check=False).returncode, 0)
+        self.assertFalse(abandoned.exists())
+        self.assertTrue(active.exists() and unrelated.exists())
+
     def test_unsafe_paths(self):
         for name in ("has space", "$NAME", "two\nlines"):
             for script in ("install.sh", "get-kirx.sh"):
@@ -163,7 +230,7 @@ class Recovery(unittest.TestCase):
         import hashlib
         archive = self.home / f"kirx-linux-{os.uname().machine}.tar.gz"
         self.stub("curl", 'cp "$HOME/${!#}" "${!#}"')
-        for case in ("parent", "absolute", "symlink", "hardlink", "attestation"):
+        for case in ("parent", "absolute", "symlink", "hardlink", "attestation", "old-gh", "logged-out"):
             with self.subTest(case=case):
                 (self.home / "ran").unlink(missing_ok=True)
                 with tarfile.open(archive, "w:gz") as tar:
@@ -171,7 +238,7 @@ class Recovery(unittest.TestCase):
                     item = tarfile.TarInfo("./packaging/deps.sh")
                     item.size = len(data)
                     tar.addfile(item, io.BytesIO(data))
-                    if case != "attestation":
+                    if case not in ("attestation", "old-gh", "logged-out"):
                         info = tarfile.TarInfo({"parent": "../escape", "absolute": "/escape"}.get(case, "./bad"))
                         if case.endswith("link"):
                             info.type = tarfile.SYMTYPE if case == "symlink" else tarfile.LNKTYPE
@@ -179,10 +246,20 @@ class Recovery(unittest.TestCase):
                         tar.addfile(info)
                 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
                 (self.home / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n")
-                if case == "attestation":
-                    self.stub("gh", 'touch "$HOME/verified"; exit 1')
+                self.stub("gh", f"""
+if [[ $1 == auth ]]; then [[ {case} != logged-out ]]; exit; fi
+if [[ $3 == --help ]]; then [[ {case} != old-gh ]]; exit; fi
+touch "$HOME/verified"
+[[ {case} != attestation ]]
+""")
+                (self.home / "verified").unlink(missing_ok=True)
                 result = self.call(ROOT / "get-kirx.sh", check=False)
                 self.assertNotEqual(result.returncode, 0)
+                if case in ("old-gh", "logged-out"):
+                    self.assertIn(b"checksum only", result.stderr)
+                    self.assertTrue((self.home / "ran").exists())
+                    self.assertFalse((self.home / "verified").exists())
+                    continue
                 self.assertFalse((self.home / "ran").exists())
                 if case == "attestation":
                     self.assertTrue((self.home / "verified").exists())

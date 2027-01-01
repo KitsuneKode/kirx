@@ -3,13 +3,12 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import sys
 import time
 
 from . import HOME_DIR
-from .install_tx import atomic, fingerprint
-from .setup import RECEIPT
+from .install_tx import atomic, fingerprint, refresh_fonts, transaction
+from .setup import BEGIN, END, RECEIPT
 from .common import BAD, CFG, OK, STATE, c
 
 
@@ -39,7 +38,7 @@ def plan_uninstall(cfg_dir: str, home_dir: str, font_dir: str, bin_dir: str | No
                 continue
             if (p.is_symlink() or p.is_file()) and fingerprint(p) == expected:
                 (links if p.is_symlink() else files).append(name)
-        return dict(files=files + [str(record)], links=links, font=None,
+        return dict(files=files, links=links, font=None,
                     conf_lines=receipt["block"].splitlines(), receipt=receipt)
     ours = {f"include {os.path.join(cfg_dir, n)}" for n in ("kittymux-keys.conf", "kittymux-leader.conf",
                                                             "include-tab-edge.conf")}
@@ -82,18 +81,21 @@ def apply_uninstall(plan: dict, cfg_dir: str, stamp: str) -> None:
         data = path.read_bytes()
         block = receipt["block"].encode()
         if block not in data:
-            raise SystemExit("Managed kirX section changed. Restore that section before uninstalling.")
-        shutil.copy2(conf, f"{conf}.bak.kittymux-uninstall-{time.time_ns()}")
-        if receipt.get("separator") and b"\n" + block in data:
-            block = b"\n" + block
-        kept = data.replace(block, b"", 1)
-        if receipt.get("legacy"):
-            legacy = {line.encode() for line in receipt["legacy"]}
-            kept = b"".join(line for line in kept.splitlines(keepends=True) if line.rstrip(b"\r\n") not in legacy)
-        if receipt.get("created") and not kept and not path.is_symlink():
-            path.unlink()
+            if BEGIN in data or END in data:
+                raise SystemExit("Managed kirX section changed. Restore that section before uninstalling.")
+            # An earlier invocation already removed the managed section.
         else:
-            atomic(path.resolve(), kept)
+            shutil.copy2(conf, f"{conf}.bak.kittymux-uninstall-{time.time_ns()}")
+            if receipt.get("separator") and b"\n" + block in data:
+                block = b"\n" + block
+            kept = data.replace(block, b"", 1)
+            if receipt.get("legacy"):
+                legacy = {line.encode() for line in receipt["legacy"]}
+                kept = b"".join(line for line in kept.splitlines(keepends=True) if line.rstrip(b"\r\n") not in legacy)
+            if receipt.get("created") and not kept and not path.is_symlink():
+                path.unlink()
+            else:
+                atomic(path.resolve(), kept)
     elif plan["conf_lines"] and os.path.isfile(conf):
         shutil.copy2(conf, f"{conf}.bak.kittymux-uninstall-{stamp}")
         with open(conf, encoding="utf-8") as f:
@@ -101,11 +103,10 @@ def apply_uninstall(plan: dict, cfg_dir: str, stamp: str) -> None:
         text = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).rstrip("\n") + "\n"
         with open(conf, "w", encoding="utf-8") as f:
             f.write(text)
-    for path in plan["links"] + plan["files"] + ([plan["font"]] if plan["font"] else []):
-        try:
-            os.unlink(path)
-        except OSError:
-            pass
+    # Keep the command available until the last possible step.
+    for path in plan["files"] + ([plan["font"]] if plan["font"] else []) + sorted(
+            plan["links"], key=lambda item: Path(item).name == "kirx"):
+        Path(path).unlink(missing_ok=True)
 
 
 def unsafe_purge_reason(path: str, home: str | None = None) -> str | None:
@@ -133,6 +134,17 @@ def uninstall(argv: list[str]) -> int:
     """Take kittymux back out of kitty: the include lines, symlinks, generated files, icon font and
     Claude hooks. Dry run unless --yes; the state dir (layouts, caches) only goes with --purge."""
     yes, purge = "--yes" in argv, "--purge" in argv
+    if not yes:
+        return _remove(yes, purge)
+    data = Path(os.getenv("XDG_DATA_HOME") or Path.home() / ".local/share") / "kirx"
+    try:
+        with transaction(data):
+            return _remove(yes, purge)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"kirX uninstall failed: {exc}") from None
+
+
+def _remove(yes, purge):
     font_dir = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "fonts")
     bin_dir = os.environ.get("XDG_BIN_HOME") or os.path.expanduser("~/.local/bin")
     plan = plan_uninstall(CFG, HOME_DIR, font_dir, bin_dir)
@@ -158,8 +170,9 @@ def uninstall(argv: list[str]) -> int:
             print(f"{BAD} not deleting the state dir: {why}", file=sys.stderr)
         else:
             shutil.rmtree(STATE, ignore_errors=True)
-    if shutil.which("fc-cache"):
-        subprocess.run(["fc-cache", "-f", font_dir], capture_output=True)
+    refresh_fonts(font_dir)
+    if "receipt" in plan:
+        (Path(CFG) / RECEIPT).unlink(missing_ok=True)
     print(f"\n{OK} removed. Running kitties keep their loaded config until reloaded (ctrl+shift+alt+r) or restarted;")
     print("  until then their tab bar keeps working. Your kitty.conf backup: kitty.conf.bak.kittymux-uninstall-*")
     return 0

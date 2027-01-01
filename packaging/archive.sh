@@ -14,7 +14,24 @@ cp -a assets/{icons,logos,notify,shaders,templates,*.json,*.ttf} "$stage/assets/
 cp "$shaders"/kittymux-pxbar{,-cards}.glsl.json "$stage/assets/shaders/"
 cp packaging/{switch.py,deps.sh} "$stage/packaging/"
 cp get-kirx.sh "$stage/"
-cp native/target/release/{kirx-status,kirx-tabs,kirx-rex-attach,libcards_encode.so} "$stage/native/target/release/"
+dest=$stage/native/target/release
+cp native/target/release/{kirx-rex-attach,libcards_encode.so} "$dest/"
+if [[ -f native/hooks/src/bin/kirx-read/main.rs ]]; then
+    for name in kirx-read kirx-status; do
+        helper=native/target/release/$name
+        cp "$helper" "$dest/$name"
+        "$helper" --kirx-abi "$PWD" > "$dest/$name.manifest"
+        test -s "$dest/$name.manifest"
+    done
+else
+    cp native/target/release/{kirx-status,kirx-tabs} "$dest/"
+    "$dest/kirx-status" --kirx-abi
+    "$dest/kirx-tabs" --kirx-abi
+fi
 sed -i "s/^VERSION = .*/VERSION = \"${version#v}\"/" "$stage/python/kirx_cli/__init__.py"
 printf '%s\n' "$version" > "$stage/RELEASE"
+for manifest in "$dest"/*.manifest; do
+    [[ -e $manifest ]] || continue
+    "${manifest%.manifest}" --kirx-abi "$stage" | cmp - "$manifest"
+done
 tar --exclude='__pycache__' --exclude='*.pyc' -C "$stage" -czf "$out/kirx-linux-$(uname -m).tar.gz" .

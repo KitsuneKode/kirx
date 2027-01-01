@@ -33,9 +33,9 @@ curl --proto '=https' --proto-redir '=https' -fsSL https://raw.githubusercontent
 
 Review the command before agreeing to install missing system packages. kirX checks the archive against SHA256SUMS and links the selected version under `~/.local/share/kirx/current`. On Ubuntu, Debian and Linux Mint with missing or outdated kitty, it also downloads the official kitty 0.51.1 bundle into that folder’s parent and links it in `~/.local/bin`. Start `~/.local/bin/kitty` directly or put `~/.local/bin` first on PATH and open a fresh shell to avoid a cached older kitty. The bundle’s private Python uses the text sidebar. A distro kitty with Cairo, Pango and Rsvg in its Python can draw the sidebar. The download includes native helpers and shaders for kitty 0.51.1.
 
-SHA256SUMS catches damaged downloads. Anyone able to replace both the archive and the checksum can make them agree. With GitHub CLI installed, setup also checks the archive’s [build attestation](https://cli.github.com/manual/gh_attestation_verify) against this repository and its release workflow. A failed check stops the install. Without GitHub CLI, setup prints a checksum-only notice.
+SHA256SUMS catches damaged downloads. Anyone able to replace both the archive and the checksum can make them agree. With a signed-in GitHub CLI that supports attestations, setup also checks the archive’s [build attestation](https://cli.github.com/manual/gh_attestation_verify) against this repository and its release workflow. A failed check stops the install. If GitHub CLI is missing, signed out or too old, setup warns that only the checksum was checked.
 
-Set `KITTY_CONFIG_DIRECTORY` if your kitty config lives elsewhere. Use absolute paths with letters, digits, dots, underscores, hyphens or plus signs. Kitty reads these paths in key bindings. Setup refuses spaces and shell substitutions.
+Set `KITTY_CONFIG_DIRECTORY` if your kitty config lives elsewhere. Use absolute paths with letters, digits, dots, underscores, hyphens, plus signs or `@`. Kitty reads these paths in key bindings. Setup refuses spaces and shell substitutions.
 
 For a checkout, use Git and optionally Cargo to build the native helpers.
 
@@ -57,7 +57,7 @@ The installer touches only the lines and links it creates. Running it again is s
 
 - Checks kitty and Python.
 - Backs up `kitty.conf` as `kitty.conf.bak.<time>` and appends `include` lines at the end, so kirX's files load after yours.
-- Links `tab_bar.py` and the `kittymux_*.py` helper modules into your kitty configuration directory.
+- Links `tab_bar.py` and `window_title_bar.py` into your kitty configuration directory. A checkout also links individual helper modules.
 - Renders `kittymux-keys.conf` from the template, with the install path filled in.
 - Links `kirx`, `kittymux` and `kirx-mcp` into `~/.local/bin`.
 - Creates the state directory (`~/.local/state/kittymux`, mode `0700`).
@@ -86,7 +86,7 @@ Scripts of your own that look for `/tmp/mykitty-<pid>` keep working: kirX links 
 
 ## Update
 
-For a download, run `kirx upgrade`. Switch back with `kirx upgrade --rollback`. Open a new kitty to use the selected version. Your running terminals keep their processes. Hooks installed from a download follow the selected release. If setup stops midway, rerun it to restore the last complete setup before retrying. A replaced legacy icon font has a timestamped backup beside it.
+For a download, run `kirx upgrade`. Switch back with `kirx upgrade --rollback`. Open a new kitty to use the selected version. Your running terminals keep their processes. Hooks installed from a download follow the selected release. Each version keeps its own generated keys, actions and icon font. Switching `current` selects them together. If setup stops midway, run it again to finish. A replaced legacy icon font has a timestamped backup beside it.
 
 For a checkout:
 
@@ -114,7 +114,7 @@ kirx uninstall --yes      # removes the include lines, links, generated files, i
 kirx uninstall --yes --purge   # also deletes the state directory (saved layouts and caches)
 ```
 
-`kitty.conf` is backed up first. `--purge` refuses a state directory that does not look like kirX's, so a mistyped path cannot delete your home directory. Downloaded versions and any separately installed kitty stay in place. Remove unused version folders once all windows using them are closed.
+`kitty.conf` is backed up first. `--purge` refuses a state directory that does not look like kirX's, so a mistyped path cannot delete your home directory. If removal stops midway, repeat it. If the command link is gone, use `~/.local/share/kirx/current/bin/kirx uninstall --yes` for a download. Downloaded versions and any separately installed kitty stay in place. Remove unused version folders once all windows using them are closed.
 
 ## Packaging
 

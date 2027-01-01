@@ -23,6 +23,7 @@ case $distro in
         mkdir -p "$HOME/.local/bin"
         cat > "$HOME/.local/bin/gh" <<'SH'
 #!/bin/bash
+if [[ $1 == auth || ${3:-} == --help ]]; then exit 0; fi
 [[ $1 == attestation && $2 == verify && $4 == --repo && $5 == KitsuneKode/kirx &&
     $6 == --signer-workflow && $7 == KitsuneKode/kirx/.github/workflows/release.yml ]] || exit 1
 touch "$HOME/verified"
@@ -55,7 +56,14 @@ echo "$distro first install $(((end-start)/1000000)) ms, added $(comm -13 "$HOME
 comm -13 "$HOME/before" "$HOME/after" | paste -sd ' ' -
 test "$(readlink "$data/current")" = v1.0.0
 test "$(kirx --version)" = 1.0.0
-test "$("$data/current/native/target/release/kirx-status" --kirx-abi)" = status-2
+helpers=$data/current/native/target/release
+if [[ -x $helpers/kirx-read ]]; then
+    for helper in "$helpers/kirx-read" "$helpers/kirx-status"; do
+        "$helper" --kirx-abi "$data/current" | cmp - "$helper.manifest"
+    done
+else
+    test "$("$helpers/kirx-status" --kirx-abi)" = status-2
+fi
 grep -q 'allow_remote_control socket-only' "$conf"
 load=$(kitty +runpy 'from kitty.config import load_config; import os; bad=[]; load_config(os.path.expanduser("~/.config/kitty/kitty.conf"), accumulate_bad_lines=bad); assert not bad, bad' 2>&1) || { echo "$load"; exit 1; }
 if [[ $load == *"unknown config key"* ]]; then echo "$load"; exit 1; fi

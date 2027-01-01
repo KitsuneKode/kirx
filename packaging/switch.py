@@ -26,9 +26,18 @@ def target(link):
 
 
 def main(data, source):
-    with transaction(data) as journal:
+    with transaction(data):
         current, previous = data / "current", data / "previous"
-        old, prior = target(current), target(previous)
+        old = target(current)
+        # The predecessor belongs to its release. A single rename of current
+        # selects both the program and its rollback target, even after SIGKILL.
+        via = Path("current/.previous")
+        if previous.is_symlink() and os.readlink(previous) == str(via):
+            prior = version(previous) if previous.exists() else None
+            if prior and previous.resolve() != data.resolve() / prior:
+                raise SystemExit("Invalid previous release link")
+        else:
+            prior = target(previous)
         if source == "--rollback":
             if not prior:
                 raise SystemExit("No previous release to restore.")
@@ -41,10 +50,11 @@ def main(data, source):
             elif (data / name).is_symlink() or version(data / name) != name:
                 raise SystemExit("Release directory already in use.")
         links = {}
-        if old and old != name:
-            links[previous] = Path(old)
+        if old and (old != name or prior):
+            links[data / name / ".previous"] = Path("..") / (old if old != name else prior)
+            links[previous] = via
         links[current] = Path(name)
-        install(current, "", journal, data / name, links)
+        install(current, "", data / name, links)
         print(f"kirX {name}")
 
 

@@ -55,8 +55,6 @@ jobs:
       - name: Build with Debian 12 (glibc 2.36)
         run: |
           cargo build --workspace --locked --release --manifest-path native/Cargo.toml
-          native/target/release/kirx-status --kirx-abi
-          native/target/release/kirx-tabs --kirx-abi
           bash packaging/archive.sh "$TAG" "$RUNNER_TEMP/out" glsl
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
