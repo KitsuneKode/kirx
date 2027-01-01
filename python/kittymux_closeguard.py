@@ -31,15 +31,20 @@ def window_states(windows) -> dict:
     """{window id (str): (fresh verdict, agent)} for kitty windows, from the scanner's runtime record (no kitty imports).
     One copy of this rule: close-kit's keys and the pixel bar's close cross both ask it."""
     import kittymux_agents
+    import kittymux_scan
     rt = sys.modules.get("_kittymux_scan_rt")
     hooks = (getattr(rt, "panes", (None, {}))[1] or {}) if rt is not None else {}
     verdicts = getattr(rt, "verdicts", {}) if rt is not None else {}
-    now = time.monotonic()
     out = {}
     for w in windows:
         key = str(w.id)
+        # An idle scan can be two seconds old when the first busy report
+        # arrives. Resolve before authorising an immediate close. Never
+        # discard a fresh busy verdict during a redraw or a failed probe.
+        if kittymux_agents.fresh_verdict(verdicts.get(key), time.monotonic()) not in BUSY:
+            kittymux_scan.poke(w)
         entry = kittymux_agents.merge_scan({key: hooks.get(key) or {}}, {key: verdicts.get(key) or {}}).get(key) or {}
-        out[key] = (kittymux_agents.fresh_verdict(entry, now), entry.get("agent") or "")
+        out[key] = (kittymux_agents.fresh_verdict(entry, time.monotonic()), entry.get("agent") or "")
     return out
 
 

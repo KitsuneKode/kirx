@@ -61,18 +61,32 @@ class CiRuns(unittest.TestCase):
     noticed. A rig CI skips is a rig nobody runs."""
 
     def test_every_smoke_rig_runs_in_ci(self):
-        # only lines that RUN a rig count: a commented-out step is not a rig CI runs (CodeRabbit on #56)
-        run = re.compile(r"^\s*(?:-\s*)?(?:run:\s*)?(?:[A-Z_][A-Z0-9_]*=\S*\s+)*bash\s+tests/(smoke_[a-z0-9_]+\.sh)\b")
-        ran = {m.group(1) for line in read(".github", "workflows", "ci.yml").splitlines()
-               if not line.lstrip().startswith("#") and (m := run.match(line))}
-        rigs = sorted(n for n in os.listdir(os.path.join(ROOT, "tests")) if n.startswith("smoke_") and n.endswith(".sh"))
-        missing = [n for n in rigs if n not in ran]
-        self.assertEqual(missing, [], "add these rigs to the smoke job in .github/workflows/ci.yml")
+        from tools import ci
+        rigs = {n[6:-3] for n in os.listdir(os.path.join(ROOT, "tests"))
+                if n.startswith("smoke_") and n.endswith(".sh")} | {"install"}
+        for full, expected in ((False, set(ci.PR)), (True, rigs)):
+            selected = {}
+            for job in ci.matrix(full):
+                v = job["kitty"]
+                names = ci.shards(v, full)[job["shard"]]
+                self.assertTrue(names)
+                self.assertEqual(job["agents"], "agents" in names)
+                selected.setdefault(v, []).extend(names)
+            self.assertEqual(set(selected), set(ci.VERSIONS if full else ci.ENDS))
+            for v, names in selected.items():
+                allowed = expected.copy()
+                if v != ci.VERSIONS[-1]:
+                    allowed -= ci.NEWEST
+                if v == ci.VERSIONS[0]:
+                    allowed -= ci.SINCE_492
+                self.assertCountEqual(names, allowed, v)
+        self.assertFalse(set(ci.PR) & set(ci.FULL))
+        self.assertIn("apps", ci.PR)
+        self.assertIn("agents", ci.FULL)
 
     def test_doctor_names_the_newest_kitty_ci_tests(self):
-        # doctor warns "newer than the tested 0.<minor>.x": the number must be the newest kitty the smoke job really builds
-        matrix = re.search(r"kitty:\s*\[([^\]]*)\]", read(".github", "workflows", "ci.yml")).group(1)
-        newest = max(int(v.split(".")[1]) for v in re.findall(r"0\.\d+\.\d+", matrix))
+        from tools import ci
+        newest = max(int(v.split(".")[1]) for v in ci.VERSIONS)
         tested = int(re.search(r"^TESTED_KITTY_MINOR\s*=\s*(\d+)", read("python", "kirx_cli", "doctor.py"), re.M).group(1))
         self.assertEqual(tested, newest, "kirx_cli/doctor.py TESTED_KITTY_MINOR must match the newest kitty in the CI matrix")
 

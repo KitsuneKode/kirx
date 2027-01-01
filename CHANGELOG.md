@@ -4,6 +4,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Sidebar icons.** Starting an agent now clears the cached shell icon. The sidebar also updates when a shell starts or leaves a recognised tool such as interactive Git, even if the title stays the same.
+- **Closing panes and moving through history.** Before closing a pane or tab, kirX checks for agents that started work between scans. A delayed focus event from an intermediate pane no longer clears Forward when you go Back across tabs.
+
 - **Faster CLI startup.** `kirx` and `kittymux` load commands on demand. Repeated calls can reuse Python’s bytecode cache even when the installation directory is read-only.
 
 - **Since you last looked.** The command palette starts with what your agents did while you looked elsewhere for five minutes or more: agents that need you (with their question), failed or out of quota, then finished runs (with their file and line summary when known). At most five rows appear, followed by **N more in Activity**. One agent appears once and is not repeated under **Needs you**; muted agents, closed panes and prompts the agent already moved past are left out. Once it has been on screen it does not repeat, while every event stays in **Activity**. Enter jumps to the pane and marks the event read; Tab opens its request. Built from existing inbox, agent and diff records in both the drawn and text cards.

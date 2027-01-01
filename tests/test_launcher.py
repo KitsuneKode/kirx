@@ -326,16 +326,10 @@ class LookTests(unittest.TestCase):
         t = L.rofi_theme(COLORS, self.MASCOT)
         self.assertEqual(t.count("{"), t.count("}"))
         self.assertIn(f'filename: "{self.MASCOT}"', t)
-        for v in COLORS.values():
-            self.assertIn(v, t)
+        import re
+        self.assertEqual(set(re.findall(r"#[0-9a-fA-F]{6}", t)), set(COLORS.values()))
         for old in ("str:", "imagebox"):                       # rofi 2.0 spells these `content:` and the Icon widget
             self.assertNotIn(old, t)
-
-    def test_no_colour_literal_of_our_own_is_in_the_theme_source(self):
-        import inspect
-        src = inspect.getsource(L.rofi_theme)
-        body = src[src.index('return f"""'):]
-        self.assertEqual(__import__("re").findall(r"#[0-9a-fA-F]{6}", body), [])        # every colour is a parameter: nothing hardcoded (the palette follows the kitty theme)
 
     def test_a_missing_or_malformed_colour_or_path_means_no_theme_so_the_users_own_stays(self):
         self.assertEqual(L.rofi_theme({k: v for k, v in COLORS.items() if k != "accent"}, self.MASCOT), "")

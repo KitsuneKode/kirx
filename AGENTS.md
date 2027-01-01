@@ -59,7 +59,7 @@ When a page and the code disagree, the code and this file win; fix the page.
 - Behaviour change: a test that failed before and passes now; docs and `CHANGELOG.md` updated in the same commit; the README key table if a key changed.
 - Visual change: before and after pictures read, both themes, the narrowest width.
 - No credential-shaped value anywhere (tests enforce it).
-- CI green, or the red step named and explained. A red `unit` hides the rigs behind it.
+- CI green, or the red step named and explained. Unit and display checks run independently. Read both results.
 
 ## Rules
 
