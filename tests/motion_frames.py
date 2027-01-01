@@ -103,6 +103,13 @@ def measure(name, act, duration=.54, box=None):
     time.sleep(.14)
     start = time.monotonic()
     act()
+    if name in ("keyboard-card", "menu", "search"):
+        # Keep recording through startup. On a busy software renderer the
+        # reader may still be loading at the first comparison deadline.
+        deadline = start + 8
+        while not geometry()["menu_ready"]:
+            assert time.monotonic() < deadline, name+" never opened"
+            time.sleep(.08)
     time.sleep(duration)
     end = time.monotonic()
     events = json.loads(rc("kitten", probe, "static"))
@@ -202,10 +209,14 @@ x("mousemove", sx, sy)
 time.sleep(.2)
 measure("search", lambda: x("click", 1), 1.2)
 x("key", "Escape")
+# Park over unadorned text. Kitty hiding the pointer on a toolbar
+# otherwise removes its hover during the independent static repaint.
+x("mousemove", l+40, y)
 time.sleep(.5)
 if baseline:
+    (out / f"{theme}-frames.json").write_text(json.dumps(report, indent=2))
     print("baseline", failures)
-    sys.exit()
+    sys.exit(bool(failures))
 
 base = geometry()
 left = base["left"]

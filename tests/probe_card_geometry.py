@@ -37,7 +37,7 @@ def handle_result(args, answer, wid, boss):
             dict(
                 cards=cards, active=tm.active_window.id, drop=getattr(tm, "_kirx_drop", None),
                 restored={row.restore: row.state for group in state.get("sig", ((),))[0]
-                          for row in group.rows if row.restore},
+                          for row in group.rows if getattr(row, "restore", None)},
                 text_hits=getattr(tm, "_kirx_text_hits", {}),
                 bar_top=getattr(getattr(tm.tab_bar, "window_geometry", None), "top", 0),
                 row_height=getattr(tm.tab_bar, "cell_height", 0),
