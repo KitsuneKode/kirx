@@ -39,9 +39,12 @@ while True:
     if state != previous:
         previous = state
         text = "esc to interrupt\r\n" if state == "busy" else ""
-        text += "❯ " if agent == "claude" else "› "
-        if state == "draft":
-            text += "unfinished"
+        if agent == "claude":
+            text += "❯\u00a0\r\n────────────\r\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+            text += "\033[2;3H" if state == "busy" else "\033[1;3H"
+        else:
+            style = "\033[2m" if state == "idle" else ""
+            text += "› " + style + "Ask Codex to do anything\033[0m\r\n\r\n  offline default · /work\033[1;3H"
         os.write(1, ("\033[?2004h\033[2J\033[H" + text).encode())
     if select.select([0], [], [], .03)[0]:
         with mode.with_suffix(".received").open("ab") as f:
@@ -105,13 +108,14 @@ key z
 key enter
 expect '[ ] z'
 key d
-expect '2/2'
+expect '2 selected'
+if grep -Fq '2/2' < <(pane); then exit 1; fi
 
 key c
 expect 'busy'
 key x
 expect 'empty'
-grep -Fq unfinished < <(rc get-text --match id:3)
+grep -Fq 'Ask Codex to do anything' < <(rc get-text --match id:3)
 [ ! -e "$T/first.received" ] && [ ! -e "$T/second.received" ] || exit 1
 printf 'idle' > "$T/first"
 sleep .2
@@ -122,6 +126,12 @@ printf '\033[200~- One\n- Two\033[201~\r' > "$T/expected"
 if [ "${BOARD_CONTROL:-0}" = 1 ]; then printf 'extra' >> "$T/expected"; fi
 cmp "$T/expected" "$T/first.received" || { echo "FAIL: paste bytes"; exit 1; }
 [ ! -e "$T/foreign.received" ] && [ ! -e "$T/second.received" ] || exit 1
+printf 'idle' > "$T/second"
+sleep .2
+key x
+expect 'Sent to Codex'
+sleep .15
+cmp "$T/expected" "$T/second.received"
 rc ls | python3 -c 'import json,sys
 tabs=json.load(sys.stdin)[0]["tabs"]
 assert len(tabs[0]["windows"])==2

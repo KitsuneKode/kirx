@@ -29,11 +29,11 @@ Use `kirx palette --help` for usage. Exit status is 2 for an unknown argument, a
 
 ## `kirx board ideas`
 
-Open a local checklist beside this pane. Focus stays where you were. Click the board or move into it with your pane keys. Rex is optional.
+Search for **Ideas** in the palette or run `kirx board ideas` to open a local checklist beside this pane. Focus stays where you were. Click the board or move into it with your pane keys. Rex is optional.
 
 - Press **a** to add or **e** to edit. Enter saves, Ctrl+U clears the field and Esc cancels. Use ↑ and ↓ to move, Space to tick, **K** and **J** to reorder and **d** to delete. Click a row to tick it. Esc closes the board.
 - **Send to** lists local Claude and Codex panes in this kitty and checkout. Press **r** to refresh. Use **c** for Claude or **x** for Codex. If several match, choose a pane with Tab or ← and → and press Enter. Clicking a button also sends.
-- Sending pastes all ticked lines together and submits them. Check the selection first. kirX checks the foreground process and live prompt immediately before writing. A busy agent, a draft, a scrolled screen or an unfamiliar prompt including visible placeholder text can block sending. If delivery is uncertain, check the agent before trying again. Sending leaves the list intact.
+- Sending pastes all ticked lines together and submits them. Check the selection first. kirX checks the foreground process and live prompt immediately before writing. A busy agent, a draft, a scrolled screen or an unfamiliar prompt can block sending. A recognised Codex hint counts as empty only when every character uses its dim style. Typing the same words still blocks sending. If delivery is uncertain, check the agent before trying again. Sending leaves the list intact.
 
 ```sh
 kirx board ideas add "Check the spacing" --json

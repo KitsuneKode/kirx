@@ -34,6 +34,7 @@ NEW_VISIBLE = 0                   # per-CLI spawn rows wait for a query; `+ New 
 
 # Words that find an action although its title does not have them: what it was called before, or is called elsewhere.
 ALSO = {
+    "ideas": "board checklist tasks",
     "newagent": "spawn worktree claude codex", "splitright": "vsplit pane", "float": "put it back",
     "activity": "view inbox panel notifications quick look", "goto": "directory cd", "usage": "limits", "settings": "features options",
     "keys": "shortcuts help", "themes": "change colours", "mute": "quiet popups bells", "unmute": "bring popups bells back",
@@ -52,6 +53,7 @@ ACTIONS = {
     "float": ("Float this pane", "", ["float", "toggle"]),
     "activity": ("Activity", "", ["modal", "activity"]),
     "settings": ("Settings", "", ["modal", "settings"]),
+    "ideas": ("Ideas", "", ["board", "ideas"]),
     "projects": ("Projects", "", ["modal", "projects"]),
     "goto": ("Go to folder", "", ["modal", "goto"]),
     "usage": ("Usage", "", ["modal", "usage"]),
@@ -86,7 +88,7 @@ ALWAYS = 5                        # New agent..., Split right, Float this pane, 
 
 ACTION_ICONS = {
     "newagent": "plus", "splitright": "split", "float": "float", "activity": "bell", "settings": "gear",
-    "projects": "folder", "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "find": "search",
+    "ideas": "plus", "projects": "folder", "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "find": "search",
     "join": "split",
     "mute": "bell", "unmute": "bell", "save": "folder", "newsession": "plus",
     "back": "arrow-left", "forward": "arrow-right", "reopenpane": "arrow-left",

@@ -166,21 +166,46 @@ def target(window, root):
         pass
 
 
-def refusal(agent, rows, x, y):
-    """Accept only a bare composer at the insertion point. A placeholder is ambiguous too."""
+def placeholder(agent, text, x, cell):
+    # Codex 0.180.0 uses SGR faint on the whole hint, including spaces.
+    # Text and cursor position alone also match Home on a draft of the same words.
+    if not cell or agent != "codex" or text != "Ask Codex to do anything":
+        return False
+    try:
+        return all(cell(col).dim for col in range(x, x + len(text)))
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return False
+
+
+def refusal(agent, rows, x, y, cell=None):
+    """Require both an empty insertion point and a known composer boundary."""
     if kittymux_state.classify_screen("\n".join(rows))[0]:
         return "Agent is busy or needs you"
     glyph = {"claude": "❯", "codex": "›"}.get(agent)
     if not glyph or not 0 <= y < len(rows):
         return "Cannot verify prompt"
     line = rows[y].rstrip(" ")
-    if line.lstrip(" ") != glyph or x != len(line) + 1:
+    # Claude Code 2.1.358 separates the glyph from the cursor with NBSP.
+    prefix = line[:x].lstrip(" ")
+    start = len(line) - len(line.lstrip(" ")) + 2
+    if x != start or prefix not in (glyph, glyph + " ", glyph + "\u00a0"):
         return "Need an empty agent prompt"
-    # A multiline draft may have the cursor back on its empty first line.
-    tail = [r.strip() for r in rows[y + 1:] if r.strip()]
-    if agent == "claude" and tail and re.fullmatch("[─━]{3,}", tail[0]):
+    if line[x:] and not placeholder(agent, line[x:], x, cell):
+        return "Need an empty agent prompt"
+    # A multiline draft can have the cursor back on its empty first line.
+    below = rows[y + 1:]
+    tail = [r.strip() for r in below if r.strip()]
+    if agent == "claude" and below and re.fullmatch("[─━]{3,}", below[0].strip()):
         tail.pop(0)
-    if tail and not (len(tail) == 1 and re.fullmatch(r"\? for shortcuts", tail[0])):
+        if len(tail) == 1 and re.fullmatch(
+                r"⏵⏵ (?:auto mode|accept edits) on \(shift\+tab to cycle\)(?: · ← for agents)?", tail[0]):
+            return ""
+    if agent == "codex" and below and not below[0].strip() and tail:
+        if tail[-1] == "← for agents · ? for shortcuts":
+            tail.pop()
+        if len(tail) == 1 and re.fullmatch(r"[\w.-]+ (?:default|minimal|low|medium|high|xhigh) · [~/].*", tail[0]):
+            return ""
+    if tail and tail != ["? for shortcuts"]:
         return "Cannot verify empty input"
     return ""
 
@@ -205,7 +230,9 @@ def deliver(window, root, dest, payload):
     if window.is_focused or not screen.in_bracketed_paste_mode or screen.scrolled_by:
         return "Cannot verify live prompt"
     rows = [str(screen.line(i)) for i in range(screen.lines)]
-    reason = refusal(dest.agent, rows, screen.cursor.x, screen.cursor.y)
+    x, y = screen.cursor.x, screen.cursor.y
+    cell = getattr(screen.line(y), "cursor_from", None) if 0 <= y < len(rows) else None
+    reason = refusal(dest.agent, rows, x, y, cell)
     if reason:
         return reason
     if target(window, root) != dest:
@@ -297,9 +324,8 @@ class Ideas:
 
     def view(self):
         items = self.snapshot.ideas
-        count = f"{sum(i.ticked for i in items)} selected"
-        if len(items) > 1:
-            count = f"{self.current+1}/{len(items)}   ·   " + count
+        selected = sum(i.ticked for i in items)
+        count = f"{selected} selected" if selected else ""
         rows = tuple(Row(i.text, " ", "done" if i.done else "tick" if i.ticked else "box") for i in items)
         buttons = tuple(Row(t.label(), AGENTS[t.agent][1] if sum(a.agent == t.agent for a in self.targets) == 1
                             else "", icon=t.agent) for t in self.targets)
@@ -393,6 +419,13 @@ def visible(rows, at, room):
     return enumerate(rows[start:start + room], start)
 
 
+def header(view, room):
+    if len(view.rows) <= room:
+        return view.count
+    position = f"{view.current + 1}/{len(view.rows)}"
+    return f"{view.count}   ·   {position}" if view.count else position
+
+
 def cells(view, cols, lines, width):
     """Cell fallback uses the same model, keys and action targets."""
     out, hits = [], []
@@ -407,9 +440,10 @@ def cells(view, cols, lines, width):
             label = label.rsplit(" ", 1)[0] + "…"
         out.append(label)
 
-    row(f"{view.title}  {view.count}  [a Add]", "a")
     n = max(1, min(len(view.buttons), lines // 3))
-    for i, item in visible(view.rows, view.current, max(1, lines - n - 4)):
+    room = max(1, lines - n - 3)
+    row(f"{view.title}  {header(view, room)}  [a Add]", "a")
+    for i, item in visible(view.rows, view.current, room):
         prefix = "› " if i == view.current and view.button < 0 else "  "
         box = {"done": "✓ Done", "tick": "[x]", "box": "[ ]"}.get(item.mark, "")
         row(f"{prefix}{box} {item.label}", item.key, i)
@@ -453,8 +487,12 @@ def draw(view, width, height, scale, pal):
         if selected:
             pt.stroke_rrect(x, y, wide, high, RADIUS, pal.muted, width=card.BORDER_W)
 
+    count = max(1, min(len(view.buttons), int((h - head - foot - LABEL - 2*step) / BUTTON), 4))
+    base = h - foot - count * BUTTON - INSET
+    bottom = base - LABEL - (EDIT if view.field else 0)
+    room = max(1, int((bottom - head - 2*INSET) / step))
     title_width = pt.text(PAD, head / 2, view.title, TITLE, pal.text, weight=bold)
-    _faded(pt, PAD + title_width + GAP, head / 2, view.count, META, pal.muted,
+    _faded(pt, PAD + title_width + GAP, head / 2, header(view, room), META, pal.muted,
            max(0, w - 2 * PAD - title_width - 2 * GAP - ADD_WIDTH))
     right = w - PAD - ADD_WIDTH
     button(right, (head-step)/2, ADD_WIDTH, step)
@@ -463,10 +501,6 @@ def draw(view, width, height, scale, pal):
     pt.text(w-PAD-2*GAP-3, head/2, "a", META, pal.muted)
     hit(right, (head-step)/2, ADD_WIDTH, step, "a")
     rule(head)
-    count = max(1, min(len(view.buttons), int((h - head - foot - LABEL - 2*step) / BUTTON), 4))
-    base = h - foot - count * BUTTON - INSET
-    bottom = base - LABEL - (EDIT if view.field else 0)
-    room = max(1, int((bottom - head - 2*INSET) / step))
     y = head + INSET
     for i, item in visible(view.rows, view.current, room):
         mid = y + step/2
@@ -533,6 +567,28 @@ def watch(path, mask):
     return None
 
 
+def roster(path, pid, board):
+    """A title, activity or another kitty changing cannot change the list of destinations."""
+    import kittymux_tabsnap
+    rows = []
+    visible = False
+    for os_window in kittymux_tabsnap._read(path):
+        if os_window.get("kitty_pid") != pid or not isinstance(os_window.get("tabs"), list):
+            continue
+        for tab in os_window["tabs"]:
+            if not isinstance(tab, dict) or not isinstance(tab.get("members"), list):
+                continue
+            for member in tab["members"]:
+                if not isinstance(member, dict):
+                    continue
+                wid, agent = member.get("window_id"), member.get("agent")
+                if wid == board and tab.get("active"):
+                    visible = True
+                if agent in ("claude", "codex"):
+                    rows.append((wid, agent, tab.get("cwd")))
+    return tuple(rows) if visible else None
+
+
 def run():
     import kittymux_layout
     from kirx_cli.sockets import _own_kitty_socket, _run
@@ -576,7 +632,7 @@ def mount(model, state, remote, win, request, send, picture=draw, text_view=cell
 
     class Pane(Handler):
         mouse_tracking = MouseTracking.buttons_only
-        pending = last = None
+        pending = last = discovery = previous = None
         hits = ()
         pixels = False
 
@@ -613,18 +669,32 @@ def mount(model, state, remote, win, request, send, picture=draw, text_view=cell
             self.asyncio_loop.remove_reader(self.tabs)
             os.close(self.tabs)
             self.tabs = None
-            self.agents()
+            # Leave the inode unwatched during the burst. Re-arm on the latest
+            # replacement before sampling, so continuous updates cannot starve us.
+            self.discovery = self.asyncio_loop.call_later(1, self.agents, False)
 
-        def agents(self):
+        def agents(self, force=True):
+            if self.discovery:
+                self.discovery.cancel()
+                self.discovery = None
+            tabs_path = Path(state, "tabs.json")
             if self.tabs is None:
-                self.tabs = watch(Path(state, "tabs.json"), 0x400 | 0x800)  # replaced or moved
+                self.tabs = watch(tabs_path, 0x400 | 0x800)  # replaced or moved
                 if self.tabs is not None:
                     self.asyncio_loop.add_reader(self.tabs, self.tabs_changed)
+            current = roster(tabs_path, os.getppid(), int(win))
+            if not force and (current is None or current == self.previous):
+                if current is None:
+                    self.previous = None
+                return
             try:
                 targets = tuple(Target(*t) for t in json.loads(request("targets")))
+                self.previous = current
             except ValueError:
+                self.previous = None
                 targets = ()
                 model.note = "Cannot read agent panes"
+                self.schedule()
             if targets != model.targets:
                 model.targets, model.button = targets, -1
                 self.schedule()
@@ -717,6 +787,8 @@ def mount(model, state, remote, win, request, send, picture=draw, text_view=cell
                 if fd is not None:
                     self.asyncio_loop.remove_reader(fd)
                     os.close(fd)
+            if self.discovery:
+                self.discovery.cancel()
             if self.pending:
                 self.pending.cancel()
 

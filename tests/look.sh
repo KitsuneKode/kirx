@@ -155,6 +155,12 @@ session() {   # the one window a group of scenes needs
     A web   "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"
     printf 'new_tab\ncd %s\nlaunch sh\nfocus_tab 0\n' "$W/web" ;;
   empty) printf 'new_tab\ncd %s\nlaunch sh\n' "$W/web" ;;
+  cards-ideas)
+    A web "claude working 'Polish the pricing page' 'Editing Pricing.svelte'"
+    A web "codex idle 'Check the checkout flow' ''"
+    A api "codex blocked 'Test the migration' 'Run the migration?' permission"
+    A site "gemini done 'Rebuild the docs' 'All checks passed'"
+    printf 'focus_tab 0\n' ;;
   cards-*)
     printf 'new_tab\nlayout grid\ncd %s\n' "$W/web"
     local count=${1#cards-}
@@ -370,6 +376,22 @@ for s in $SCENES; do
   g=$(group "$s")
   if [ "$g" != "$NOW" ]; then [ -n "$NOW" ] && stop; boot "$g"; place; NOW=$g; cols 30; sleep 2.5; [ -n "${KMX_CPU:-}" ] && idle "$g"; fi
   case $s in
+    cards-ideas)
+      (cd "$W/web" && export KITTYMUX_STATE="$STATE" && {
+        for idea in "Show annual savings on each plan" "Keep the trial link visible on mobile" "Test keyboard navigation" "Check the plan names in Japanese" "Review the empty state"; do
+          "$TREE/bin/kirx" board ideas add "$idea" || exit 1
+        done
+        "$TREE/bin/kirx" board ideas tick 1 && "$TREE/bin/kirx" board ideas tick 3 && "$TREE/bin/kirx" board ideas done 5
+      }) >/dev/null || fail "seed Ideas"
+      origin=$(pane)
+      K kitten --match "id:$origin" "$TREE/python/modal-kit.py" palette || fail palette
+      for _ in {1..60}; do K ls | grep -q kittymux_modal && break; sleep .1; done
+      sleep 1; X type --delay 50 Ideas; sleep .5; snap ideas-palette; X key Return
+      for _ in {1..80}; do K ls | grep -q kittymux_board && break; sleep .1; done
+      K ls | grep -q kittymux_board || fail "Ideas did not open"
+      sleep 1
+      [ "$(pane)" = "$origin" ] || fail "Ideas took focus"
+      snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry ;;
     cards-*) cols 30; snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry
       if [[ -n ${KMX_RAIL_PAIR:-} ]]; then
         cols rail; snap "$s-rail"

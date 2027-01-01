@@ -152,3 +152,60 @@ class IdeasTests(unittest.TestCase):
             find.side_effect = None
             B.deliver(window, "project", target, b"test")
             window.write_to_child.assert_called_once_with(b"test")
+
+    def test_header_uses_real_room_and_omits_zero(self):
+        model = B.Ideas(self.path, B.read(self.path))
+        header = lambda lines: B.cells(model.view(), 60, lines, len)[0].splitlines()[0]
+        self.assertNotIn("selected", header(9))
+        for i in range(5):
+            model.snapshot = B.change(self.path, "add", text=f"Task {i}")
+        self.assertNotIn("1/5", header(9))
+        for i in range(2):
+            model.snapshot = B.change(self.path, "tick", i)
+        self.assertIn("2 selected", header(9))
+        self.assertNotIn("1/5", header(9))
+        self.assertIn("1/5", header(8))
+
+    def test_palette_has_fixed_ideas_action(self):
+        import kittymux_palette as p
+        row = p.filter_items(p.actions(), "Ideas")[0]
+        self.assertEqual(p.validate_action(row["action"]), {"op": "run", "id": "ideas"})
+        self.assertEqual(p.ACTIONS["ideas"][2], ["board", "ideas"])
+
+    def test_title_churn_and_inactive_boards_do_not_trigger_discovery(self):
+        tabs = self.root / "tabs.json"
+        pane = dict(window_id=1, agent="claude")
+        tab = dict(active=True, cwd="/work", members=[pane, dict(window_id=2)])
+        def signature():
+            tabs.write_text(json.dumps(dict(windows=[dict(kitty_pid=42, tabs=[tab])])))
+            return B.roster(tabs, 42, 2)
+        before = signature()
+        self.assertIsNotNone(before)
+        for i in range(20):
+            pane.update(title=f"Edit {i}", state="working")
+            self.assertEqual(before, signature())
+        pane.update(agent="codex")
+        self.assertNotEqual(before, signature())
+        tab.update(active=False)
+        self.assertIsNone(signature())
+
+    def test_pinned_composers_and_typed_placeholder_lookalikes(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        # Captured shapes with synthetic project/model. Home in a draft leaves
+        # the same cursor position as the placeholder.
+        footer = "  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents"
+        claude = ["──────", "❯\u00a0", "──────", footer]
+        self.assertFalse(B.refusal("claude", claude, 2, 1))
+        self.assertTrue(B.refusal("claude", ["esc to interrupt", *claude], 2, 2))
+        self.assertTrue(B.refusal("claude", ["❯\u00a0draft", "──────", footer], 2, 0))
+        codex = ["› Ask Codex to do anything", "", "  offline default · /work", "  ← for agents · ? for shortcuts"]
+        dim = lambda n: SimpleNamespace(dim=True)
+        self.assertFalse(B.refusal("codex", codex, 2, 0, dim))
+        for cell in (None, lambda n: SimpleNamespace(dim=False), lambda n: SimpleNamespace(dim=n != 10),
+                     Mock(side_effect=IndexError)):
+            self.assertTrue(B.refusal("codex", codex, 2, 0, cell))
+        for unsafe in ("• Working (1s • esc to interrupt)", "You've hit your usage limit. Upgrade to Pro"):
+            self.assertTrue(B.refusal("codex", [unsafe, *codex], 2, 1, dim))
+        self.assertTrue(B.refusal("codex", ["› draft", *codex[1:]], 2, 0, dim))
+        self.assertTrue(B.refusal("codex", [codex[0], "unfinished", *codex[2:]], 2, 0, dim))
