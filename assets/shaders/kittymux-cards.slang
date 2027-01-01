@@ -129,7 +129,7 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
                 index = n * title * strip + row * int(field(t, size, 42, stride)) + int(140 * sc - right);
             float mask = coverage(t, size, width, margin, index, modal, box);
             bool muted = button || q.x >= field(t, size, 43 + i, stride);
-            ink.rgb = lerp(bg, sampleField(t, size, muted ? 55 : 54, stride), mask);
+            ink.rgb = lerp(bg, sampleField(t, size, muted ? 55 : (active ? 54 : 56), stride), mask);
         }
         if (button) {
             // Kitty supplies both the current pointer and the left press origin.
@@ -149,7 +149,8 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
             }
         }
     }
-    if (!active) ink.rgb = dimmed(bg, ink.rgb);
+    // Header colours already account for focus. Only dim terminal cells.
+    if (!active && q.y >= h) ink.rgb = dimmed(bg, ink.rgb);
     float radius = min(10 * sc, 0.5 * min(hi.x - lo.x, hi.y - lo.y));
     float dist = smooth_rect(p, lo, hi, radius);
     // Integral bounds and whole device pixels at both edges of the stroke.

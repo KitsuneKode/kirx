@@ -158,6 +158,7 @@ class Resources:
     """Bounded, window-owned Pango/SVG/tile caches. No context or timer survives the window."""
     def __init__(self, limit=256):
         self.limit = max(1, limit)
+        self.layout_context = None
         self.layouts, self.fonts, self.icons, self.tiles = OrderedDict(), OrderedDict(), OrderedDict(), OrderedDict()
 
     def get(self, cache, key, create, limit=None):
@@ -174,14 +175,19 @@ class Painter:
         self.cr, self.s, self.p = cr, scale, pal
         self.dark = th.luminance(pal.bg) < 0.4
         self.resources = resources or Resources()
+        # The same window paints into fresh image surfaces. Reuse Pango's
+        # layout and its measured box while the drawing context is equivalent.
+        target = cr.get_target()
+        context = (tuple(cr.get_matrix()), target.get_device_scale(), target.get_font_options(), cr.get_font_options())
+        if context != self.resources.layout_context:
+            self.resources.layouts.clear()
+            self.resources.layout_context = context
 
     # text ------------------------------------------------------------------------------------------------------------
-    def layout(self, text, size, weight=Pango.Weight.NORMAL, family=UI_FONT, width=None, tnum=False, track=0.0, mid=False):
+    def measured(self, text, size, weight=Pango.Weight.NORMAL, family=UI_FONT, width=None, tnum=False, track=0.0, mid=False):
         key = (text, size, weight, family, width, tnum, track, mid, self.s)
-        lo = self.resources.get(self.resources.layouts, key,
-                                lambda: self._layout(text, size, weight, family, width, tnum, track, mid))
-        PangoCairo.update_layout(self.cr, lo)
-        return lo
+        return self.resources.get(self.resources.layouts, key,
+                                  lambda: self._layout(text, size, weight, family, width, tnum, track, mid))
 
     def _layout(self, text, size, weight, family, width, tnum, track, mid=False):
         lo = PangoCairo.create_layout(self.cr)
@@ -202,19 +208,18 @@ class Painter:
         if width is not None:
             lo.set_width(int(max(1, width) * self.s * Pango.SCALE))
             lo.set_ellipsize(Pango.EllipsizeMode.MIDDLE if mid else Pango.EllipsizeMode.END)   # middle: a branch keeps its end
-        return lo
+        return lo, lo.get_pixel_extents()[1]
 
     def text(self, x, cy, text, size, color, alpha=1.0, **kw):
         """Draw text vertically centred on cy (logical px); returns its logical width."""
-        lo = self.layout(text, size, **kw)
-        _ink, logical = lo.get_pixel_extents()
+        lo, logical = self.measured(text, size, **kw)
         self.cr.set_source_rgba(*rgb(color, alpha))
         self.cr.move_to(x * self.s, cy * self.s - logical.height / 2)
         PangoCairo.show_layout(self.cr, lo)
         return logical.width / self.s
 
     def text_w(self, text, size, **kw):
-        _ink, logical = self.layout(text, size, **kw).get_pixel_extents()
+        _, logical = self.measured(text, size, **kw)
         return logical.width / self.s
 
     # surfaces --------------------------------------------------------------------------------------------------------

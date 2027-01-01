@@ -26,7 +26,8 @@ class RowInk(unittest.TestCase):
                 steps = [ink.active, ink.current, ink.other, ink.quiet, ink.detail]
                 self.assertTrue(all(ratio(a) > ratio(b) for a, b in zip(steps, steps[1:])))
                 self.assertGreaterEqual(ratio(ink.quiet), 4.5)
-                self.assertGreater(ratio(ink.machine), ratio(ink.project))
+                self.assertEqual(ink.machine, ink.detail)
+                self.assertLess(ratio(ink.machine), ratio(ink.project))
                 for color in (ink.detail, ink.project, ink.machine, ink.waiting, ink.failed, ink.finished,
                               ink.finished_other, ink.working, ink.working_other):
                     self.assertGreaterEqual(ratio(color), 3)
@@ -35,6 +36,15 @@ class RowInk(unittest.TestCase):
                 self.assertEqual(ink.title(active=True, current=True, muted=True), ink.quiet)
                 for state in ("waiting", "limited", "error"):
                     self.assertEqual(ink.mark(state, True), ink.mark(state, False))
+                    self.assertEqual(ink.title(active=False, current=False, state=state), ink.current)
+                    self.assertEqual(ink.title(active=False, current=False, state=state, muted=True), ink.quiet)
+
+    def test_machine_is_still_quieter_on_glass(self):
+        for bg, fg in ((0x0d1116, 0xdce0e5), (0xffffff, 0x1f2328)):
+            p = T.from_colors(dict(background=bg, foreground=fg))
+            ink = T.row_ink(p, bg, .72)
+            ground = T.blend(bg, 0 if bg == 0xffffff else 0xffffff, .72)
+            self.assertGreater(T.contrast(ink.project, ground), T.contrast(ink.machine, ground))
 
     def test_low_contrast_theme_and_muted_marks(self):
         for surface in (0, 0x777777, 0xffffff):
@@ -45,6 +55,69 @@ class RowInk(unittest.TestCase):
             for state in ("waiting", "limited", "working", "error", "unread", "done"):
                 self.assertIsNone(ink.mark(state, current=True, muted=True))
                 self.assertGreaterEqual(T.contrast(ink.mark(state, current=False), surface), 3)
+
+
+@unittest.skipUnless(paint, "needs cairo and Pango")
+class RowRendering(unittest.TestCase):
+    def test_titles_follow_location_except_when_they_need_you(self):
+        import kittymux_barpx as bar
+        import kittymux_groups as groups
+        from unittest.mock import patch
+
+        p = T.from_colors(dict(background=0x0d1116, foreground=0xdce0e5, color10=0x56d364))
+        ink = T.row_ink(p, p.bar)
+        projects = groups.group([groups.Row(1, "Active", "Web", active=True),
+                                 groups.Row(2, "Peer", "Web"), groups.Row(3, "Other", "Infra", state="done")])
+        remote = ("studio", "build")
+        projects.append(groups.Group("rex:studio:build", "", (
+            groups.Row(0, "Deploy", "Web", state="waiting", rex_session=remote),
+            groups.Row(0, "Fix", "Web", state="error", rex_session=remote),
+            groups.Row(0, "Logs", "Web", state="working", rex_session=remote),
+        ), heading="Builds · Studio", heading_detail=" · Studio"))
+        with patch.object(bar, "_faded", wraps=bar._faded) as draw, patch.object(paint.Painter, "dot") as dot:
+            bar.render(projects, p, 300, 530)
+        colors = {args[3]: args[5] for args, _ in draw.call_args_list}
+        self.assertEqual(colors["Active"], ink.active)
+        for name in ("Deploy", "Fix", "Peer"):
+            self.assertEqual(colors[name], ink.current)
+        for name in ("Other", "Logs"):
+            self.assertEqual(colors[name], ink.other)
+        self.assertEqual(colors["Builds"], colors["Web"])
+        self.assertEqual(colors[" · Studio"], ink.detail)
+        self.assertIn(ink.finished_other, [args[3] for args, _ in dot.call_args_list])
+        self.assertIn(ink.working_other, [args[3] for args, _ in dot.call_args_list])
+
+    def test_layout_metrics_follow_the_device_and_reuse_unchanged_text(self):
+        c = paint.cairo
+        pal = T.from_colors({})
+        res = paint.Resources()
+        def painter(scale):
+            surface = c.ImageSurface(c.FORMAT_ARGB32, 200, 60)
+            surface.set_device_scale(scale, scale)
+            return paint.Painter(c.Context(surface), 1, pal, res)
+        initial = painter(1).measured("Review", 13)
+        self.assertIs(initial, painter(1).measured("Review", 13))
+        self.assertIsNot(initial, painter(2).measured("Review", 13))
+
+    def test_menu_and_palette_titles_stay_at_full_strength(self):
+        import kittymux_cardpx as card
+        from unittest.mock import patch
+        p = T.from_colors(dict(background=0x0d1116, foreground=0xdce0e5))
+        items = [card.P._item("Tabs", name, "Web") for name in ("First", "Second")]
+        for menu in (False, True):
+            with patch.object(card.B, "_faded", wraps=card.B._faded) as draw:
+                card.render(items, "", 0, 0, p, 900, 600, 1, menu=menu, palette=True)
+            labels = [(a[3], a[5]) for a, _ in draw.call_args_list if a[3] in ("First", "Second")]
+            self.assertEqual(labels, [("First", p.text), ("Second", p.text)])
+
+    def test_text_pane_uses_same_title_and_path_roles(self):
+        import kittymux_panetitle as pane
+        p = T.from_colors(dict(background=0x0d1116, foreground=0xdce0e5, color10=0x56d364))
+        ink = T.row_ink(p, p.bg)
+        style = pane.colours(p.fg, p.bg, p, False, "done")
+        self.assertEqual(style["name"][0], ink.current)
+        self.assertEqual(style["where"][0], ink.detail)
+        self.assertEqual(style["state"][0], ink.finished)
 
 
 class Corners(unittest.TestCase):

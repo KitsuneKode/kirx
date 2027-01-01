@@ -2,8 +2,8 @@
 tab-bar cells (kittymux_pxbar). Pure: no kitty imports. Needs cairo, pango and rsvg (kittymux_paint).
 
 One visual system: an 8 px step, 18 px text lines, one radius, two text sizes, one accent. A row is its agent's or
-program's mark in one ink, its title, and at most one state mark: an accent dot (needs you), three dots (working), a plain
-dot (finished, not seen yet), a red cross (failed). Nothing else has colour, nothing has an outline.
+program's mark in one ink, its title, and at most one state mark: an accent dot (needs you), three dots (working), a green
+dot (finished, not seen yet), a red cross (failed). Tiles keep their own colours.
 
 Two orders of the same rows: by project, one line each, with room for a short question beside the title; and by
 activity (needs you, working, finished, the rest), where a row also says its project, its age and what it is doing.
@@ -181,21 +181,20 @@ def cross(pt: dp.Painter, cx, cy, color):
     _stroke(pt, color, 1.6, ((cx - 3, cy - 3), (cx + 3, cy + 3)), ((cx + 3, cy - 3), (cx - 3, cy + 3)))
 
 
-def state_mark(pt: dp.Painter, cx, cy, row: G.Row, p: th.Palette) -> bool:
-    """The one state mark, centred on (cx, cy); False when the row has none."""
-    if row.muted:
+def state_mark(pt: dp.Painter, cx, cy, row: G.Row, p: th.Palette, *, ink=None, current=True) -> bool:
+    """The one state mark. Callers with project context pass the row's actual surface ink."""
+    color = (ink or th.row_ink(p, p.bar)).mark(row.state, current, row.muted)
+    if color is None:
         return False
     if row.state in NEEDS:
-        pt.dot(cx, cy, 3.5, p.accent)
+        pt.dot(cx, cy, 3.5, color)
     elif row.state == "working":
         for i in (-1, 0, 1):
-            pt.dot(cx + i * 4, cy, 1.25, p.muted)
-    elif row.state in ("done", "unread"):
-        pt.dot(cx, cy, 2.5, p.text if row.state == "done" else p.muted)
+            pt.dot(cx + i * 4, cy, 1.25, color)
     elif row.state == "error":
-        cross(pt, cx, cy, p.alert)
+        cross(pt, cx, cy, color)
     else:
-        return False
+        pt.dot(cx, cy, 2.5, color)
     return True
 
 
@@ -220,8 +219,7 @@ def _activity_icon(pt: dp.Painter, cx, cy, color):
 def _faded(pt: dp.Painter, x, cy, text, size, color, room, **kw) -> float:
     """Text that runs out of room fades instead of ending in dots; returns the width it took."""
     s, cr = pt.s, pt.cr
-    lo = pt.layout(text, size, **kw)
-    _ink, logical = lo.get_pixel_extents()
+    lo, logical = pt.measured(text, size, **kw)
     if logical.width <= room * s + 0.5:                    # a room measured from this very text can round a hair short
         cr.set_source_rgba(*dp.rgb(color))
         cr.move_to(x * s, cy * s - logical.height / 2)
@@ -313,21 +311,22 @@ def _height(n: int) -> int:
 
 
 def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, alpha: float = 1.0) -> int:
-    lead = row.active or row.state in SPOKEN or row.state in ("working", "done", "unread")
-    ink = p.faint if row.muted else p.text if lead else p.muted
+    shades = pt.row_inks[row.active]
+    current = row.scope == pt.current_scope
+    ink = shades.title(active=row.active, current=current, state=row.state, muted=row.muted)
     cy = y + ROW_PAD + LINE / 2
     ring_bg, ring_a = row_fill(p.bar, pt.dark, alpha) if row.active else (p.bar, 1.0 if alpha >= 1.0 else 0.0)
     _, drawn_n = pt.tile_stack(PAD, cy - TILE / 2, row_tiles(row, cap), ring_bg, limit=cap, alpha=ring_a)
     text_x = title_x(drawn_n, cap)
     end = right
-    if state_mark(pt, right - 4, cy, row, p):
+    if state_mark(pt, right - 4, cy, row, p, ink=shades, current=current):
         end -= 16
     tail = ""
     if row.progress and row.progress[0] not in ("indeterminate", "error") and row.state in G.SETTLED:
         tail = f"{max(0, min(100, int(row.progress[1] or 0)))}%"
     if tail:
         w = pt.text_w(tail, T_META, family=UI, tnum=True)
-        pt.text(end - w, cy, tail, T_META, p.faint, family=UI, tnum=True)
+        pt.text(end - w, cy, tail, T_META, shades.detail, family=UI, tnum=True)
         end -= w + STEP
     room = max(10, end - text_x)
     tw = _faded(pt, text_x, cy, row.title or "Untitled", T_TITLE, ink, room, weight=MEDIUM if row.state in NEEDS and not row.muted else REGULAR, family=UI)
@@ -335,13 +334,13 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
     if not activity and row.meta and row.state in SPOKEN and not row.muted:
         beside = row.meta
     if beside and room - tw > 40:
-        pt.text(text_x + tw + STEP, cy, beside, T_META, p.faint, family=UI, width=room - tw - STEP, mid=True)
+        _faded(pt, text_x + tw + STEP, cy, beside, T_META, shades.detail, room - tw - STEP, family=UI)
     if _agent_row(row, activity):
         cy += LINE
         w = pt.text_w(row.age, T_META, family=UI, tnum=True) if row.age else 0
         if w:
-            pt.text(right - w, cy, row.age, T_META, p.faint, family=UI, tnum=True)
-        _faded(pt, text_x, cy, row.project, T_META, p.faint, right - text_x - (w + STEP if w else 0), family=UI)
+            pt.text(right - w, cy, row.age, T_META, shades.detail, family=UI, tnum=True)
+        _faded(pt, text_x, cy, row.project, T_META, shades.detail, right - text_x - (w + STEP if w else 0), family=UI)
     for text in words:
         cy += LINE
         _faded(pt, text_x, cy, text, T_META, p.muted, right - text_x, family=UI)
@@ -420,10 +419,15 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
         cr.paint()
     _scale_run(cr, pal.bar, H, scale)
     pt = dp.Painter(cr, scale, pal, resources)
+    # Resolve before paging. A scrolled-away active tab still determines affinity.
+    pt.current_scope = next((r.scope for g in groups for r in g.rows if r.active), None)
+    ground = pal.bg if alpha < 1 else pal.bar
+    plain = th.row_ink(pal, ground, alpha)
+    pt.row_inks = plain, th.row_ink(pal, surface_bg(ground, pt.dark), alpha)
     s, hits = scale, []
     if width < RAIL_MAX:
         st, shown, total = kittymux_rail.render(pt, groups, pal, width, height, hits, start, alpha, activity)
-        return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
+        return Picture((encode or picture_png)(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
     _header(pt, groups, pal, width, hits, s, activity, alpha)
     right = width - PAD
     cap = stack_cap(width)
@@ -451,7 +455,11 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
         tail = str(g.hidden) if g.hidden else ""
         if tail:
             pt.text(right - pt.text_w(tail, T_META, family=UI, tnum=True), cy, tail, T_META, pal.faint, family=UI, tnum=True)
-        _faded(pt, PAD, cy, g.heading or g.project, T_META, pal.faint if g.offline else pal.muted, right - PAD - (24 if tail else 0), weight=SEMIBOLD, family=UI)
+        room = right - PAD - (24 if tail else 0)
+        name = g.heading.removesuffix(g.heading_detail) or g.project
+        used = _faded(pt, PAD, cy, name, T_META, plain.project, room, weight=SEMIBOLD, family=UI)
+        if g.heading_detail and used < room:
+            _faded(pt, PAD + used, cy, g.heading_detail, T_META, plain.machine, room - used, family=UI)
         hits.append(Hit("group", int(round(y * s)), int(round((y + LABEL_H) * s)), project=g.project))
         y += LABEL_H
         for row in rows:
@@ -470,7 +478,13 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
             break
     if total - start - shown > 0:
         _more(pt, width / 2, height - BOTTOM - MORE_H, f"↓ {total - start - shown} more", pal, hits, "down", s)
-    return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, start, shown, total)
+    return Picture((encode or picture_png)(surf, alpha >= 1), tuple(hits), W, H, start, shown, total)
+
+
+def picture_png(surf, opaque: bool = False) -> bytes:
+    """Reuse the optional lossless cards encoder, including for translucent rims."""
+    from kittymux_cards import native_png
+    return native_png(surf) or _png(surf, opaque)
 
 
 def _png(surf, opaque: bool = False) -> bytes:

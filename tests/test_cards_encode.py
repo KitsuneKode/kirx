@@ -43,9 +43,26 @@ class EncodedPicture(unittest.TestCase):
                 png = cards.encode(side, scene, pal, dp.Resources(), height, 4 / 3, {})
                 image = dp.cairo.ImageSurface.create_from_png(io.BytesIO(png))
                 decoded = bytes(image.get_data())
+                ink = th.row_ink(pal, bg, opacity)
+                for index, color in enumerate((ink.active, ink.detail, ink.current), 58):
+                    self.assertEqual(int.from_bytes(decoded[4*index:4*index+3], "little"), color)
                 for y in range(height):
                     row = slice(y * width * 4, (y + 1) * width * 4)
                     self.assertEqual(decoded[row], self.original[row], f"row {y}")
+
+    def test_shared_picture_writer_preserves_translucent_rims_and_has_a_fallback(self):
+        surface = dp.cairo.ImageSurface(dp.cairo.FORMAT_ARGB32, 83, 63)
+        cr = dp.cairo.Context(surface)
+        dp.rrect(cr, 0, 0, 83, 63, 16)
+        cr.set_source_rgba(.3, .5, .7, .85)
+        cr.fill()
+        expected = bytes(surface.get_data())
+        native = cards.encoder()
+        for encoder in (native, None, lambda *args: 0):
+            with patch.object(cards, "encoder", return_value=encoder):
+                png = B.picture_png(surface)
+                image = dp.cairo.ImageSurface.create_from_png(io.BytesIO(png))
+                self.assertEqual(bytes(image.get_data()), expected)
 
     def test_narrow_active_pane_has_an_index_even_without_buttons(self):
         pal = th.from_colors({"background": 0x0D1116, "foreground": 0xDCE0E5})

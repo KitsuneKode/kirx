@@ -16,7 +16,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | --- | --- | --- |
 | Pane surface | A card for every pane, with a gap between cards | The active pane keeps its outline when a menu or card opens, including on narrow panes with no header buttons. With `cards` on (experimental, kitty 0.51.1), both left sidebar widths keep the same header height and gaps when the atlas fits. |
 | Rex pane content | Show the saved terminal, then live output, with no idle redraw | Native Linux client when built, Python fallback. Both keep the same pane and detach keys. |
-| Pane header | 36 px, drawn in the UI font: icon, program, then the folder, dimmed and fading out | One terminal row in the terminal's font. With `cards` on (experimental, kitty 0.51.1): built |
+| Pane header | 36 px, drawn in the UI font: icon, program, then the folder, dimmed and fading out | One terminal row in the terminal's font, or 36 px with experimental `cards` on kitty 0.51.1. The focused name uses active ink. Other panes in the tab use current-project ink. Paths use detail ink. |
 | Header buttons | Split right, split down, float, zoom, close, on the focused pane, with hover | None. With `cards` on (experimental, kitty 0.51.1): built |
 | Focus | The focused card is at full strength with a brighter border. The others are dimmed | At 128 DPI the focused card gets two device pixels of the theme’s foreground and the others get one quieter pixel. `card-focus-color` opts into the configured border colour. Dimming preserves at least 3:1 contrast for readable text and leaves fainter text unchanged. Inactive ink never gets stronger. |
 | Pane names | Program and folder; an agent shows its task; two panes of one tab never share a label | A plain shell is named after its project |
@@ -56,7 +56,8 @@ A size is a named constant in the module that draws it, never a number in a draw
 ## Colour and marks
 
 - Every colour is a token of the live kitty theme with a checked contrast (`kittymux_theme`). Nothing is a fixed palette. Icon tiles are the exception: a tile carries its program's colour (`assets/logos/`, provenance and brand guideline links in `assets/logos/sources.json`). Programs without a logo wear the neutral shell tile; pane headers keep plain monochrome marks.
-- The general text strengths are text, muted and faint. For project-aware rows, `kittymux_theme.row_ink` supplies active, current-project, other-project and quiet titles, machine and project headings, and details. Pass the row surface and opacity. The caller identifies the project and machine. Needs-you and failure marks retain full strength across projects. Only working and finished marks step down. These tokens are available to renderers while the individual views are being reviewed.
+- The full drawn sidebar resolves `kittymux_theme.row_ink` once for the background and once for the selected surface. The active title leads, followed by its project, other projects, then quieter headings and paths. A tab that needs you or failed always gets at least current-project strength unless muted. A machine name shares the path colour. The compact and top views can use the same helpers.
+- Requests and failures retain their colour everywhere. Working and finished marks step down outside the current project. A Rex viewer belongs to its machine and session even if a local project has the same name. In the palette and menus, names retain full ink. Shortcuts and details are quieter.
 - The accent means one thing: something needs you. Red means a failure. A tile's colour never says anything about state, and a tile never moves on hover, press, or state change.
 - A state can be read without colour, because each has its own shape:
 
@@ -64,7 +65,7 @@ A size is a named constant in the module that draws it, never a number in a draw
 | --- | --- | --- |
 | Needs you, or out of quota | accent dot | `●` |
 | Working | three small dots | `⋯` |
-| Finished, not looked at yet | plain dot, green on the rail | `•` |
+| Finished, not looked at yet | green dot in the drawn sidebar | `•` |
 | Failed | red cross | `✕` |
 | Idle | nothing | |
 
@@ -75,7 +76,7 @@ A size is a named constant in the module that draws it, never a number in a draw
 
 kitty shows a window's background picture through cells in the default background and through pane padding. The sidebar uses this now (`kittymux_pxbar`). With pane cards on, the shader draws across the window and the padding above each pane leaves room for its header.
 
-The compiled cards encoder writes the sidebar as a lossless RGBA PNG. Header coverage occupies the side margins so the tab list can reach the footer. The shader reads the geometry and tile map from the same picture. Its width is the sidebar width even when the panes fill a large window. The ordinary sidebar keeps its own PNG path.
+The compiled cards encoder writes the sidebar as a lossless RGBA PNG. Header coverage occupies the side margins so the tab list can reach the footer. The shader reads the geometry and tile map from the same picture. Its width is the sidebar width even when the panes fill a large window. The ordinary sidebar and palette use the same lossless encoder when installed and keep their existing PNG writers as fallbacks.
 
 **Quiet at rest.** A picture is made again only when what it shows, its colours or its size changed. Motion belongs to a shader, starts from something you did, is short, and ends. Nothing repaints the window while nothing happens.
 

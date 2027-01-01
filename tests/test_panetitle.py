@@ -25,7 +25,7 @@ def plain(s: str) -> str:
 
 BG = 0x2A2B3C
 MARKS = {"working": "⋯", "waiting": "●", "limited": "●", "error": "✕", "done": "•"}
-PAL = types.SimpleNamespace(alert=0xFF4444, waiting=0xE6C384)
+PAL = types.SimpleNamespace(alert=0xFF4444, waiting=0xE6C384, ok=0x56D364)
 
 
 def render(f, columns, *, active=True, name="kittymux", icon="G", state="", progress=None, **kw):
@@ -195,12 +195,12 @@ class ColourTests(unittest.TestCase):
                     for role, (rgb, _bold) in PT.colours(fg, bg, PAL, active, state).items():
                         self.assertGreaterEqual(T.contrast(rgb, bg), 4.5 if role == "state" else 3.0, (name, active, role, hex(rgb)))
 
-    def test_the_only_colour_is_the_mark_of_a_state_that_wants_you(self):
+    def test_only_the_mark_changes_with_state(self):
         calm = PT.colours(0xC0CAF5, BG, PAL, True, "working")
         for state in STATES:
             here = PT.colours(0xC0CAF5, BG, PAL, True, state)
             self.assertEqual({k: v for k, v in here.items() if k != "state"}, {k: v for k, v in calm.items() if k != "state"}, state)
-            self.assertEqual(here["state"] == calm["state"], state in ("idle", "working", "done"), state)
+            self.assertEqual(here["state"] == calm["state"], state in ("idle", "working"), state)
 
     def test_the_pane_you_are_in_is_bright_and_bold_and_the_others_recede(self):
         on, off = PT.colours(0xC0CAF5, BG, PAL, True, ""), PT.colours(0xC0CAF5, BG, PAL, False, "")

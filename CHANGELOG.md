@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- The full drawn sidebar highlights the active tab and keeps tabs in its project easy to spot. Requests and failures stay clear across projects and machines. Pane headers give the name more contrast than the folder, and a green dot marks finished work.
 - App tiles, selected rows, menus and pane outlines now curve more gradually into their straight edges. Small controls and badges keep their round corners.
 
 - **Menus keep up with the pointer.** Sweeping across Settings or any other card draws only the newest row, so Escape closes it at once instead of waiting behind old pictures. Escape also works while a card is still opening; before, that key was lost. An upgrade now replaces the pane-card encoder in kitty windows that are already open; before, a pane could turn blank with a cut header. An encoder that is too old turns pane cards off. The whole top of the narrow sidebar now opens it again, so a second click in the same place always lands.

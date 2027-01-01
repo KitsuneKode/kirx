@@ -509,7 +509,7 @@ def glyphs(cr, scale, y, color):
 
 def encode(side, scene, pal, resources, height, bar_scale, hits):
     from kittymux_paint import Painter, cairo, rgb
-    from kittymux_theme import pane_lines
+    from kittymux_theme import pane_lines, row_ink
     from kittymux_barpx import _faded, _mark
 
     scale, packing, panes, bg, opacity, viewport, accent = scene
@@ -557,15 +557,28 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     for i, v in enumerate(fields):
         cr.set_source_rgb(*(atlas._SRGB[((v >> shift) & 15) * 17] / 255 for shift in (8, 4, 0)))
         pixel(4 + i)
-    for i, color in enumerate((*pane_lines(bg, pal.fg, accent, opacity), pal.text, pal.muted)):
+    shades = row_ink(pal, bg, opacity)
+    for i, color in enumerate((*pane_lines(bg, pal.fg, accent, opacity), shades.active, shades.detail, shades.current)):
         cr.set_source_rgba(*rgb(color))
         pixel(56 + i)
     atlas.store_masks(side, packing, titles, buttons)
     atlas.store_tiles(side, packing, viewport, panes)
+    png = native_png(side)
+    if not png:
+        raise ValueError("cards PNG rejected")
+    return png
+
+
+def native_png(side):
+    """Encode tightly packed Cairo ARGB32, or let the caller use its fallback."""
+    if sys.byteorder != "little":
+        return None
+    fn = encoder()
+    width, height = side.get_width(), side.get_height()
+    if fn is None or side.get_stride() != width * 4 or not width or not height:
+        return None
     side.flush()
     buf = ct.create_string_buffer(min(32_000_000, 4 * width * height + height + 4096))
     src = ct.c_ubyte.from_buffer(side.get_data())
-    size = encoder()(ct.byref(src), width, height, buf, len(buf))
-    if not size:
-        raise ValueError("cards PNG rejected")
-    return buf[:size]
+    size = fn(ct.byref(src), width, height, buf, len(buf))
+    return buf[:size] if 0 < size <= len(buf) else None

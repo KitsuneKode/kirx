@@ -117,7 +117,6 @@ class RowInk:
     current: int
     other: int
     quiet: int
-    machine: int
     project: int
     detail: int
     waiting: int
@@ -127,10 +126,16 @@ class RowInk:
     working: int
     working_other: int
 
-    def title(self, *, active: bool, current: bool, muted: bool = False) -> int:
+    @property
+    def machine(self) -> int:
+        return self.detail
+
+    def title(self, *, active: bool, current: bool, state: str = "", muted: bool = False) -> int:
         if muted:
             return self.quiet
-        return self.active if active else self.current if current else self.other
+        if active:
+            return self.active
+        return self.current if current or state in ("waiting", "limited", "error") else self.other
 
     def mark(self, state: str, current: bool, muted: bool = False) -> int | None:
         if muted:
@@ -146,24 +151,28 @@ class RowInk:
         return None
 
 
-@lru_cache(maxsize=64)
-def row_ink(p: Palette, surface: int, opacity: float = 1.0) -> RowInk:
+def row_ink(p: Palette, surface: int, opacity: float = 1.0, *, fg: int | None = None) -> RowInk:
     """Use the row's own ground, including selection. Model glass against
     the opposite wallpaper extreme in sRGB, as in glass_ink. This is a
     bound for ordinary dark/light themes, not a compositor readback."""
+    return _row_ink(p.fg if fg is None else fg, surface, opacity, p.waiting, p.alert, p.ok)
+
+
+@lru_cache(maxsize=64)
+def _row_ink(fg, surface, opacity, waiting, alert, ok):
     if opacity < 1:
         backdrop = 0xFFFFFF if luminance(surface) < .4 else 0
         surface = blend(surface, backdrop, max(.7, opacity))
-    active = ensure_contrast(p.fg, surface, 4.5)
+    active = ensure_contrast(fg, surface, 4.5)
 
     def level(weight, floor=3.0):
         return tier(active, surface, weight, floor)
 
-    green = ensure_contrast(p.ok, surface)
+    green = ensure_contrast(ok, surface)
     return RowInk(
         active=active, current=level(.84, 4.5), other=level(.69, 4.5), quiet=level(.50, 4.5),
-        machine=level(.76, 4.5), project=level(.56), detail=level(.43),
-        waiting=ensure_contrast(p.waiting, surface), failed=ensure_contrast(p.alert, surface),
+        project=level(.56, 3.35), detail=level(.43),
+        waiting=ensure_contrast(waiting, surface), failed=ensure_contrast(alert, surface),
         finished=green, finished_other=tier(green, surface, .76, 3.0),
         working=level(.70), working_other=level(.52),
     )
