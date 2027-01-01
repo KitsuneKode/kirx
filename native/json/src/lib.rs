@@ -1,11 +1,14 @@
-//! Keep the scanner's object order. CLI output is Python json.dumps(indent=2).
+//! Keep the scanner's object order. Mirror Python json.dumps with ASCII escapes.
 pub use serde_json::{from_slice, json, Value};
 use std::fmt::Write;
 
-fn indent(out: &mut String, depth: usize) {
+fn indent(out: &mut String, depth: usize, spaces: usize) {
+    if spaces == 0 {
+        return;
+    }
     out.push('\n');
-    for _ in 0..depth {
-        out.push_str("  ");
+    for _ in 0..depth * spaces {
+        out.push(' ');
     }
 }
 
@@ -19,7 +22,7 @@ fn quoted(out: &mut String, s: &str) {
     }
 }
 
-fn render(out: &mut String, v: &Value, depth: usize) {
+fn render(out: &mut String, v: &Value, depth: usize, spaces: usize) {
     let (open, close, len) = match v {
         Value::Object(map) => ('{', '}', map.len()),
         Value::Array(items) => ('[', ']', items.len()),
@@ -49,14 +52,14 @@ fn render(out: &mut String, v: &Value, depth: usize) {
     out.push(open);
     let mut item = |i: usize, key: Option<&str>, value: &Value| {
         if i != 0 {
-            out.push(',');
+            out.push_str(if spaces == 0 { ", " } else { "," });
         }
-        indent(out, depth + 1);
+        indent(out, depth + 1, spaces);
         if let Some(key) = key {
             quoted(out, key);
             out.push_str(": ");
         }
-        render(out, value, depth + 1);
+        render(out, value, depth + 1, spaces);
     };
     if let Some(map) = v.as_object() {
         for (i, (key, value)) in map.iter().enumerate() {
@@ -68,14 +71,34 @@ fn render(out: &mut String, v: &Value, depth: usize) {
         }
     }
     if len != 0 {
-        indent(out, depth);
+        indent(out, depth, spaces);
     }
     out.push(close);
 }
 
-pub fn pretty(value: &Value) -> String {
+/// As in json.dumps, object order is the caller's choice.
+pub fn dumps(value: &Value, spaces: usize) -> String {
     let mut out = String::new();
-    render(&mut out, value, 0);
+    render(&mut out, value, 0, spaces);
     out.push('\n');
     out
+}
+
+pub fn pretty(value: &Value) -> String {
+    dumps(value, 2)
+}
+
+pub fn document(bytes: &[u8]) -> Option<Value> {
+    // Python preserves arbitrary-size integers and parses integer -0 as 0.
+    // serde_json may convert either to floats. Defer those uncommon documents.
+    if bytes
+        .split(|b| b.is_ascii_whitespace() || b"[]{}:,".contains(b))
+        .any(|token| {
+            token == b"-0"
+                || (token.len() >= 19 && token.iter().all(|b| b.is_ascii_digit() || *b == b'-'))
+        })
+    {
+        return None;
+    }
+    from_slice(bytes).ok()
 }

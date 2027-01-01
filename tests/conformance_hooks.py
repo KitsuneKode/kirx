@@ -6,9 +6,11 @@ import os
 from pathlib import Path
 import pty
 import shutil
+import socket
 import subprocess
 import tempfile
 import termios
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +31,7 @@ class Hooks(unittest.TestCase):
         self.root = root = Path(tmp.name)
         self.env = dict(HOME=tmp.name, PATH=f"{root}:{os.environ['PATH']}", KITTYMUX_STATE=tmp.name,
                         KITTYMUX_SOCKET_DIRS=tmp.name, REX_AUTOSTART="0", LC_ALL="C.UTF-8")
-        for name in ("status", "tabs"):
+        for name in ("status", "read"):
             binary = RELEASE / f"kirx-{name}"
             self.assertTrue(binary.is_file(), f"build {binary} first")
             self.assertEqual(subprocess.check_output([binary, "--kirx-abi"]), f"{name}-1\n".encode())
@@ -92,12 +94,151 @@ class Hooks(unittest.TestCase):
             path.chmod(0o600)
             self.compare(TABS, "tabs", "--json")
         # The native command itself must handle the normal case without falling back.
-        self.assertEqual(invoke(self.env, "native", RELEASE / "kirx-tabs"),
+        self.assertEqual(invoke(self.env, "native", RELEASE / "kirx-read", "tabs", "--json"),
                          invoke(self.env, "python", TABS, "tabs", "--json"))
         self.env.update(KITTYMUX_STATE="", XDG_STATE_HOME=str(self.root))
         (self.root / "kittymux").mkdir()
         path.rename(self.root / "kittymux/tabs.json")
         self.compare(TABS, "tabs", "--json")
+
+    def read(self, *args, fallback=False):
+        before = self.files()
+        start = time.time()
+        expected = invoke(self.env, "python", TABS, *args)
+        self.assertEqual(before, self.files())
+        actual = invoke(self.env, "native", TABS, *args)
+        direct = invoke(self.env, "native", RELEASE / "kirx-read", *args)
+
+        def normalize(result):
+            code, out, err = result
+            if args[0] == "inbox" and code == 0:
+                # Only this clock sample varies. Check its spelling and range.
+                updated = json.loads(out)["updated"]
+                self.assertTrue(round(start, 1) <= updated <= round(time.time(), 1))
+                stamp = f'\n "updated": {updated:.1f},'.encode()
+                self.assertIn(stamp, out)
+                out = out.replace(stamp, b"")
+            return code, out, err
+
+        if os.getenv("KIRX_READ_CONTROL") == "1":
+            actual = actual[0], actual[1] + b" ", actual[2]
+        self.assertEqual(normalize(actual), normalize(expected))
+        if fallback:
+            self.assertEqual(direct, (75, b"", b""))
+        else:
+            self.assertEqual(normalize(direct), normalize(expected))
+        self.assertEqual(before, self.files())
+        return actual
+
+    def test_target(self):
+        path = self.root / "tabs.json"
+        self.read("target", "missing")
+        path.write_bytes(b"{")
+        self.read("target", "missing", fallback=True)
+        pid = os.getpid()
+        kid = "kid:" + "ab" * 8
+        windows = [
+            dict(kitty_pid=2147483647, tabs=[dict(members=[dict(window_id=8, active=True, title="stale")])]),
+            dict(kitty_pid=pid, tabs=[dict(tab_id=3, title="tab", members=[
+                dict(window_id=1, kind="pane", title="cut", full_title="雪😀", active=True, kid=kid),
+                dict(window_id=2, kind="dock"), dict(window_id=3, kind="overlay"),
+                dict(window_id=4, title="same", kid="bad"), dict(window_id=5)])]),
+            dict(kitty_pid=str(os.getppid()), tabs=[dict(windows=[dict(window_id="1", title="same")])])]
+        path.write_text(json.dumps(dict(windows=windows)))
+        for query in ("  雪😀 ", kid, f"kitty:{pid}:1", "1", "01", "same", "tab", "cut", "stale", "2", "3", "", "help"):
+            with self.subTest(query=query):
+                self.read("target", query)
+        self.read("target")
+        self.read("target", "a", "b")
+        self.read("target", "don't\n", fallback=True)
+
+    def test_read_log(self):
+        log = self.root / "inbox.jsonl"
+        for cmd in ("inbox", "activity"):
+            self.read(cmd, "--json")
+        events = [dict(op="add", id=f"test-{i}", t=i // 2 + 0.1, pid=7, w=str(i), status="unread",
+                       agent="codex", title="雪😀", kind="question", severity="needs-you" if i == 0 else "info",
+                       sources=["hook"], body="Synthetic question?", nested={"z": True, "a": ["界"]}) for i in range(70)]
+        ops = [*events, dict(op="ack", ids=["test-2"], t=41, status="dismissed", auto=True),
+               dict(op="restore", ids=["test-2"]), dict(op="ack", pid=7, w=3, t=42),
+               dict(op="away_seen", t=43, ids=["test-5"]), dict(events[-1], id="fresh", t=36, sources=["screen"]),
+               dict(events[-1], id="compact", _folded=True), dict(op="unknown")]
+        log.write_text("\n".join(map(json.dumps, ops)))
+        (self.root / "inbox-snapshot.json").write_text("{}")
+        self.read("inbox", "--json")
+        self.read("inbox", "list", "--all", "--json", "--limit", "2")
+        self.read("inbox", "--limit", "bad", "--json", fallback=True)
+        result = self.read("activity", "--json")
+        self.assertNotIn(b"body", result[1])
+        with log.open("a") as f:
+            f.write('\n{"op":"clear","all":true}\n')
+        self.read("inbox", "--json")
+        self.read("activity", "--json")
+        limit = dict(events[0], kind="limit", reset_at=3700, t=40.0)
+        reports = [limit, dict(limit, id="earlier", w="2", t=12.0, sources=["agent"]),
+                   dict(limit, id="separate", reset_at=7200, w="3")]
+        log.write_text("\n".join(map(json.dumps, reports)))
+        self.read("inbox", "--json")
+        for extra in (b'{"op":', b'{"value":"\xff"}', json.dumps(dict(events[-1], id="new", t=39, prompt_fp="test")).encode()):
+            log.write_bytes(json.dumps(events[-1]).encode() + b"\n" + extra)
+            for cmd in ("inbox", "activity"):
+                self.read(cmd, "--json", fallback=True)
+
+    def test_activity_journal(self):
+        journal = self.root / "agent-sessions.json"
+        record = dict(agent="codex", last=time.time(), cwd=str(self.root), argv=["codex", "--token", "private-argument"])
+        journal.write_text(json.dumps({"records": {"sample": record}}))
+        self.assertNotIn(b"private-argument", self.read("activity", "--json")[1])
+        record["last"] = "invalid"
+        journal.write_text(json.dumps({"records": {"sample": record}}))
+        # The picker raises on this broken timestamp even with no live windows.
+        self.read("activity", "--json", fallback=True)
+
+    def test_activity_socket(self):
+        # Both kitties have pane 1. The stale focused scan entry is gone from ls.
+        pids = [os.getpid(), os.getppid()]
+        self.env["KITTY_LISTEN_ON"] = f"unix:{self.root}/mykitty-{pids[1]}"
+        self.env["KITTY_WINDOW_ID"] = "8"
+        for pid in pids:
+            (self.root / f"scan-{pid}.json").write_text(json.dumps({
+                "1": dict(agent="codex", state="waiting", reason="Continue?"),
+                "8": dict(agent="claude", state="working")}))
+        self.read("activity", "--json")  # missing sockets
+        servers = []
+        for pid in pids:
+            server = socket.socket(socket.AF_UNIX)
+            self.addCleanup(server.close)
+            server.bind(str(self.root / f"mykitty-{pid}"))
+            server.listen()
+            servers.append(server)
+        stub = self.root / "kitty"
+        stub.write_text("""#!/usr/bin/env python3
+import socket,sys
+with socket.socket(socket.AF_UNIX) as s:
+    s.settimeout(.04)
+    s.connect(sys.argv[3][5:])
+    try: s.recv(1)
+    except TimeoutError: pass
+""")
+        stub.chmod(0o700)
+        self.read("activity", "--json", fallback=True)
+        for server in servers:
+            server.setblocking(False)
+            for _ in range(2):  # one per launcher, none from the native probe
+                server.accept()[0].close()
+            with self.assertRaises(BlockingIOError):
+                server.accept()
+        data = [dict(is_focused=True, tabs=[dict(id=1, title="雪", windows=[dict(
+            id=1, title="雪", cwd="", foreground_processes=[dict(cmdline=["codex", "private-argument"])])])])]
+        stub.write_text("#!/bin/bash\nprintf '%s\\n' '" + json.dumps(data) + "'\n")
+        windows = json.loads(self.read("activity", "--json", fallback=True)[1])["windows"]
+        self.assertEqual([(w["pid"], w["w"]) for w in windows], [(p, 1) for p in reversed(pids)])
+        self.assertNotIn("private-argument", str(windows))
+        for pid in pids:
+            (self.root / f"scan-{pid}.json").write_text("{}")
+        self.read("activity", "--json")
+        (self.root / f"scan-{pids[0]}.json").write_text("{")
+        self.read("activity", "--json", fallback=True)
 
     def test_concurrent_delivery(self):
         # The hook writes no files. Capture the exact argv that kitty would receive, one per pane.
@@ -149,7 +290,7 @@ class Hooks(unittest.TestCase):
             (self.root / name).symlink_to(ROOT / name)
         release = self.root / "native/target/release"
         release.mkdir(parents=True)
-        for name, cmd in (("tabs", ["kirx", "tabs", "--json"]), ("status", ["mux-status", "--print", "working"])):
+        for name, cmd in (("read", ["kirx", "tabs", "--json"]), ("status", ["mux-status", "--print", "working"])):
             cmd[0] = bindir / cmd[0]
             expected = invoke(self.env, "python", *cmd)
             self.assertTrue(expected[1])

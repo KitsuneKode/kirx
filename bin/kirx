@@ -3,12 +3,15 @@
 here=$(readlink -f -- "$0") || exit 1
 dir=${here%/*}
 release=${dir%/*}/native/target/release
-if [[ $# == 2 && $1 == tabs && $2 == --json && ${KIRX_NATIVE_HOOKS:-} != python ]]; then
-    tabs=$release/kirx-tabs
-    if [[ -f $tabs && -x $tabs ]] &&
-        abi=$(timeout -k 0.1 0.3 "$tabs" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == tabs-1 ]]; then
-        "$tabs" && exit 0
-        # Unreadable JSON and unsupported input go back to Python before printing.
+reader=$release/kirx-read
+if [[ $1 == target || ( $1 == tabs && $2 == --json && $# == 2 ) ||
+      ( $1 == activity && $2 == --json ) || ( $1 == inbox && ( $2 == list || $2 == -* ) && " $* " == *" --json "* ) ]]; then
+    if [[ ${KIRX_NATIVE_HOOKS:-} != python && -f $reader && -x $reader ]] &&
+        abi=$(timeout -k 0.1 0.3 "$reader" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == read-1 ]]; then
+        "$reader" "$@"
+        rc=$?
+        # 75 means no output yet. Keep target's missing, usage and ambiguity exits.
+        (( rc <= 3 )) && exit "$rc"
     fi
 fi
 native=$release/kirx-rex-attach

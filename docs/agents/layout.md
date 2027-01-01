@@ -45,7 +45,8 @@ The target and the rules of the look are in [docs/design/PARITY.md](../design/PA
 One Cargo workspace in `native/` shares a lockfile, dependencies and a release directory. Keep the existing Rex WebSocket client and cards C ABI separate. Neither protocol belongs in an agent hook.
 - `kirx-kitty` owns caller-only socket selection and OSC framing. For a remote call, leave wire negotiation to `kitty @`. Hooks must never search for a focused kitty.
 - `kirx-state` owns state paths and private file I/O. `kirx-json` preserves field order and the Python CLI's JSON spelling.
-- `kirx-hooks` builds two short commands. Status sends variables in message-first order. Tabs filters the existing snapshot. Neither command publishes state. The scanner and watcher still own writes, permissions and redaction.
+- `kirx-hooks` builds `kirx-status` (message-first variables) and `kirx-read`. The reader shares `tabs.json` between tabs and target, and replays `inbox.jsonl` for inbox and activity. The widget snapshot is truncated and can lag. The scanner and watcher still own writes, permissions and redaction.
+- `native/hooks/src/bin/kirx-read/` returns 75 without output for Python fallback. This includes unsupported JSON or arguments, complex missing-name quoting, and merges involving bound prompts or competing message bodies. Activity checks for possible populated scans without connecting. Only `kittymux_pick.collect` lists live windows, resolves titles and handles stale panes. Never substitute a focused pane, cached agent list or journal argv.
 - Launchers check the helper interface before giving it input. Bump both sides when that contract changes. No runtime build, service or async executor.
 
 ## Everything else
