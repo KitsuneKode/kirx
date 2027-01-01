@@ -159,7 +159,8 @@ SHELL_PANE=$(rc launch --keep-focus --type=tab --cwd "$T/project" /bin/sh -i)
 printf idle > "$T/third"; rc send-text --match "id:$SHELL_PANE" "$T/claude $T/third\\r"; mode third idle
 rc close-window --match "id:$CLAUDE" ; key r; expect "Put in Claude's prompt"; expect "c "
 printf exit > "$T/third"; sleep .2; key c
-expect 'Claude is no longer in that pane. Nothing was pasted'
+# The second when the panel saw it go before the key. Lines of a pattern are alternatives.
+expect $'Claude is no longer in that pane. Nothing was pasted\nNo matching agent in this project'
 if grep -Fq '1) One' < <(rc get-text --match "id:$SHELL_PANE"); then fail 'a shell got the idea'; fi
 
 step 'the panel follows its file, and says what is wrong in words'
