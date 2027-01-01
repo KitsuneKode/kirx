@@ -1,8 +1,6 @@
 """The small Find field and grouped results. All sizes are logical pixels."""
 from typing import NamedTuple
 
-import cairo
-
 import kittymux_barpx as B
 import kittymux_cardpx as card
 import kittymux_find as F
@@ -45,8 +43,8 @@ def render(p, width, height, scale, query, scope, count, rows, strong, quiet, re
         x0, y0 = round((SHADOW + left - 2) * s), round((SHADOW + 4) * s)
         sw = round((SHADOW + right + 2) * s) - x0
         sh = round((HEIGHT - 8) * s)
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, sw, sh)
-    cr = cairo.Context(surface)
+    surface = dp.Surface(sw, sh)
+    cr = dp.Canvas(surface)
     base = T.raised(p)
     if edit_only or scope == 2:
         cr.set_source_rgba(*dp.rgb(base if edit_only else p.bg))

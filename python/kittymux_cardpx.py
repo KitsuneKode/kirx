@@ -6,8 +6,6 @@ from __future__ import annotations
 import math
 from typing import NamedTuple
 
-import cairo
-
 import kittymux_barpx as B
 import kittymux_logos as L
 import kittymux_paint as dp
@@ -246,7 +244,7 @@ def _action_icon(pt, name: str, cx: float, cy: float, color: int, row_bg: int) -
         cr.close_path()
         cr.set_source_rgba(*dp.rgb(color))
         cr.set_line_width(ICON_STROKE * s)
-        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        cr.set_line_join(dp.ROUND_JOIN)
         cr.stroke()
         pt.dot(cx, cy + hh, ICON_BELL_CLAP, color)
     elif name == "gear":
@@ -575,8 +573,8 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     body = used_h if visible else min(row_h, max_body)
     height = head_h + body + body_pad + foot
     W, H = max(1, int(round(width * s))), max(1, int(round(height * s)))
-    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
-    cr = cairo.Context(surf)
+    surf = dp.Surface(W, H)
+    cr = dp.Canvas(surf)
     pt = dp.Painter(cr, s, pal, resources)
     base = th.raised(pal)
     pt.fill_rrect(0, 0, width, height, RADIUS, base)
