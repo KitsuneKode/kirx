@@ -229,3 +229,24 @@ class Actions(unittest.TestCase):
         for prefix in ("--when-focus-on title:example shift+ctrl+f8", "ctrl+shift+f8>t"):
             (cfg / "kitty.conf").write_text(f"map {prefix} quit\n")
             self.cli("check", code=1)
+
+    def test_approval_uses_the_cards_measured_width(self):
+        import kittymux_question
+
+        class Card:
+            def __init__(self, page):
+                self.page = page
+
+            def _request_room(self):
+                return 23, 10
+
+        folder = self.home / "question-abcdefgh"
+        folder.mkdir()
+        command = '["/usr/bin/python3","hello.py"]'
+        lines = ["Runs as you. No sandbox.", command]
+        (folder / "request").write_text(json.dumps(dict(kind="approve", lines=lines)))
+        rows = kittymux_question.dialog(Card, self.home, folder.name)._list()
+        self.assertEqual(rows[0]["action"], {"choice": 0})
+        self.assertEqual(rows[-1]["action"], {"choice": 1})
+        self.assertNotIn(".", [r["title"] for r in rows])
+        self.assertEqual("".join(r["title"] for r in rows[-3:-1]), command)

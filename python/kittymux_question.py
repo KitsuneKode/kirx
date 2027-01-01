@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import textwrap
 import time
 
 import kittymux_custom
@@ -26,8 +27,8 @@ def dialog(base, state, ident):
             if kind == "approve":
                 # Scrolling through the entire command is possible even on a
                 # narrow card. Filtering must never hide part of the question.
-                width = max(6, min(32, self.screen_size.cols - 10))
-                lines = [s[i:i + width] for s in request["lines"] for i in range(0, len(s), width)]
+                width = max(1, self._request_room()[0])
+                lines = [part for s in request["lines"] for part in textwrap.wrap(s, width, break_on_hyphens=False)]
                 return [P._item("", "Cancel", action={"choice": 0})] + [
                     dict(P._item("", line), mono=True) for line in lines
                 ] + [P._item("", "Approve and run", action={"choice": 1})]
