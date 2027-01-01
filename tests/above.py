@@ -68,6 +68,33 @@ def snap(label):
     return Image.open(path).convert("RGB")
 
 
+def until(label, good, picture=None, *, wait=8):
+    """Look until `good` holds, with a deadline: a fixed delay is too short on a busy machine."""
+    deadline = time.monotonic() + wait
+    while True:
+        seen = snap(picture) if picture else None
+        if good(seen) if picture else good():
+            return seen
+        assert time.monotonic() < deadline, label
+        time.sleep(.1)
+
+
+def steady(name, box=None, unlike=None):
+    """The picture once two in a row agree inside `box` and differ there from `unlike`."""
+    last = None
+
+    def good(p):
+        nonlocal last
+        ok = last is not None and p.size == last.size and not differs(p, last, box) and (unlike is None or differs(p, unlike, box))
+        last = p
+        return ok
+    return until(f"{name}: no steady picture" + (" that differs from the one before" if unlike else ""), good, name)
+
+
+def differs(a, b, box=None):
+    return ImageChops.difference(a.crop(box), b.crop(box)).getbbox() if box else ImageChops.difference(a, b).getbbox()
+
+
 def capture():
     with frames.open("rb") as f:
         while header := f.read(16):
@@ -168,111 +195,102 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
 assert bad == 0, "a swap showed an intermediate or stale frame"
 assert not children() - initial, "a child remained after Esc"
 (root / "home/printing").touch()
+# The middle of the card, which is centred at 45% of the height.
+middle = (W//2-148, round(H*.45)-140, W//2+148, round(H*.45)+140)
 x("key", "ctrl+alt+v")
-time.sleep(1.2)
-opened = snap("live")
+opened = steady("live", middle, start)
 first = kitty("get-text", "--match", f"id:{origin}")
-time.sleep(.3)
-assert kitty("get-text", "--match", f"id:{origin}") != first
+until("the pane stopped printing", lambda: kitty("get-text", "--match", f"id:{origin}") != first)
 # Verify the picture and the printed line in the host, independently of its PTY.
 l, t = json.loads(kitty("kitten", Path(__file__).with_name("probe_card_geometry.py")))[0]["cells"][str(origin)][:2]
 region = (l, t, l+100, t+round(108*scale))
-assert ImageChops.difference(opened.crop(region), snap("printing").crop(region)).getbbox()
+until("new output did not reach the screen", lambda p: differs(p, opened, region), "printing")
 assert max(n for n, rgb in opened.crop(region).getcolors(20000) if rgb[2]-rgb[0] > 90) > 80
-kitty("load-config")
-time.sleep(.65)
-assert snap("reload").crop(strip).tobytes() == opened.crop(strip).tobytes()
+for n in range(int(os.environ.get("ABOVE_RELOADS", 2))):
+    at = time.monotonic()
+    kitty("load-config")
+    until("the card did not come back after a reload", lambda p: not differs(p, opened, middle), "reload")
+    time.sleep(.65)
+    assert not differs(snap("reload"), opened, middle), "the card changed again after a reload"
+    print(f"reload {n}: card unchanged {1000*(time.monotonic()-at-.65):.0f} ms after it")
 x("mousemove", W-20, H-20, "click", 1)
-time.sleep(.4)
-assert active() == origin, "outside click moved focus"
-x("mousemove", 100, round(92*scale), "click", 3)
-time.sleep(.7)
-menu = snap("menu")
-assert active() != origin, "right-click did not open the menu"
-x("mousemove", 160, round(166*scale))
-time.sleep(.3)
-hover = snap("hover")
+until("outside click moved focus", lambda: active() == origin and len(panes()) == len(grid))
 area = (110, round(100*scale), 230, round(226*scale))
-assert menu.crop(area).tobytes() != hover.crop(area).tobytes(), "menu did not hover"
+bare = steady("no-menu", area)
+x("mousemove", 100, round(92*scale), "click", 3)
+until("right-click did not open the menu", lambda: active() != origin)
+menu = steady("menu", area, bare)
+x("mousemove", 160, round(166*scale))
+hover = steady("hover", area, menu)
 x("mousedown", 1)
-time.sleep(.25)
-pressed = snap("pressed")
-assert pressed.crop(area).tobytes() != hover.crop(area).tobytes(), "missing pressed fill"
+pressed = steady("pressed", area, hover)
 x("mousemove", W-20, H-20, "mouseup", 1)
 time.sleep(.2)
 assert active() != origin, "sliding off picked the row"
 x("key", "Up")
-time.sleep(.25)
-assert snap("keyboard").crop(area).tobytes() != hover.crop(area).tobytes()
+until("the arrow key did not move the row", lambda p: differs(p, hover, area), "keyboard")
 x("mousemove", 160, round(114*scale), "click", 1)
-time.sleep(.6)
-assert active() == origin, "menu click did not return to the tab"
+until("menu click did not return to the tab", lambda: active() == origin and len(panes()) == len(grid))
 (root / "home/printing").unlink()
 x("mousemove", W-20, H-20)
 time.sleep(.35)
 # Switch pages using the actual shortcuts. The same top and reader survive.
 x("key", "ctrl+alt+v")
-time.sleep(1.3)
+until("the palette did not open", lambda: active() != origin)
 reader = active()
-box = ImageChops.difference(snap("reopened"), start).getbbox()
+first = steady("reopened", middle, start)
+box = ImageChops.difference(first, start).getbbox()
 x("key", "ctrl+alt+slash")
-time.sleep(.6)
+switched = steady("switched", middle, first)
 assert active() == reader != origin, "switched readers"
-assert ImageChops.difference(snap("switched"), start).getbbox()[1] == box[1], "page jump"
+assert ImageChops.difference(switched, start).getbbox()[1] == box[1], "page jump"
 x("windowsize", xid, W-140, H-70)
-time.sleep(.9)
-narrow = snap("narrow")
+until("the window did not resize", lambda p: p.size == (W-140, H-70), "narrow")
+time.sleep(.5)
+narrow = steady("narrow")
 assert active() == reader and narrow.size == (W-140, H-70)
 x("key", "Escape")
-time.sleep(.5)
-resize_box = ImageChops.difference(narrow, snap("narrow-closed")).getbbox()
+until("Esc did not return to the pane", lambda: active() == origin and len(panes()) == len(grid))
+resize_box = ImageChops.difference(narrow, steady("narrow-closed")).getbbox()
 assert resize_box and abs(resize_box[0]+resize_box[2]-narrow.width) <= 1, resize_box
-assert active() == origin
 x("windowsize", xid, W, H)
-time.sleep(.7)
+until("the window did not resize back", lambda p: p.size == (W, H), "wide")
+steady("wide")
 x("key", "--delay", 4, "ctrl+alt+v", "ctrl+alt+v", "ctrl+alt+v")
-time.sleep(1.4)
+until("rapid toggle lost the reader", lambda: len(panes()) == len(grid)+1 and active() != origin)
+steady("rapid", middle, start)
 assert len(panes()) == len(grid)+1 and active() != origin, "rapid toggle stacked or lost a reader"
-snap("rapid")
 x("key", "Escape")
-time.sleep(.5)
-assert active() == origin and len(panes()) == len(grid)
+until("Esc did not return to the pane", lambda: active() == origin and len(panes()) == len(grid))
 
 # A lower pane's native title padding can put a second focus line in
 # the pane above. Opening the reader must change only its own rectangle.
 if len(grid) == 4:
     last = grid[-1][0]
     kitty("focus-window", "--match", f"id:{last}")
-    time.sleep(.45)
-    baseline = snap("last-pane")
+    until("the last pane did not get focus", lambda: active() == last)
+    baseline = steady("last-pane")
     x("key", "ctrl+alt+v")
-    time.sleep(1.4)
-    bounds = ImageChops.difference(baseline, snap("last-pane-palette")).getbbox()
+    bounds = ImageChops.difference(baseline, steady("last-pane-palette", middle, baseline)).getbbox()
     assert bounds and abs(bounds[0] + bounds[2] - W) <= 1, bounds
     assert abs(bounds[1] + bounds[3] - .9 * H) <= 2, bounds
     x("key", "Escape")
-    time.sleep(.4)
-    assert active() == last and baseline.tobytes() == snap("last-pane-back").tobytes()
+    until("the lower pane did not come back unchanged", lambda p: active() == last and not differs(p, baseline), "last-pane-back")
     kitty("focus-window", "--match", f"id:{origin}")
-    time.sleep(.35)
+    until("the first pane did not get focus", lambda: active() == origin)
 
 # The three icon buttons are shader-only, no CPU hover or polling.
 bar_right = json.loads((out / f"{prefix}.json").read_text())[0]["cards"]["1"][0][0] - round(8 * scale)
 buttons = (round(23 * ui_scale), bar_right - round(55 * ui_scale), bar_right - round(23 * ui_scale))
 cy = round(22 * ui_scale)
 x("mousemove", W-20, H-20)
-time.sleep(.2)
-rest = snap("rest")
+rest = steady("rest")
 for n, cx in enumerate(buttons):
     x("mousemove", cx, cy)
-    time.sleep(.2)
-    over = snap(f"button-{n}")
     box = (cx-10, cy-10, cx+10, cy+10)
-    assert rest.crop(box).tobytes() != over.crop(box).tobytes(), ("missing button hover", n)
+    over = steady(f"button-{n}", box, rest)
     x("mousedown", 1)
-    time.sleep(.2)
-    down = snap(f"button-{n}-pressed")
-    assert over.crop(box).tobytes() != down.crop(box).tobytes(), ("missing button press", n)
+    steady(f"button-{n}-pressed", box, over)
     x("mousemove", 70, H-20, "mouseup", 1)
     time.sleep(.25)
     assert active() == origin, "sliding off opened a page"
