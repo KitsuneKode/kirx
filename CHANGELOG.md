@@ -4,8 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- With pane cards, click a pill at the bottom right to restore a minimised pane or float. The last line stays above the pills. You can still restore panes from the sidebar or palette.
-- Search the palette for **Toggle right drawer**, **Toggle bottom drawer** or **Toggle lazygit at repository root**. The two edges share one shell per session. Hide it and the program keeps running. Placement uses Hyprland when available.
+- With pane cards, click a pill at the bottom right to restore a minimised pane or float. The last line stays above the pills. The rail shows a dimmed app tile with a minus badge and a centred label. You can still restore panes from the sidebar or palette.
+- Search the palette for **Toggle right drawer**, **Toggle bottom drawer** or **Toggle lazygit at repository root**. The two edges share one shell per session. Hiding a standalone drawer keeps its window ready and its program running. Placement uses Hyprland when available.
 
 - Pane actions opened over an overlay target its own group. Minimised panes stay in the tab, can still notify you, and reappear on an inbox jump. Window and tab close prompts include them. The text sidebar can restore them too. Split previews now have a lighter fill.
 

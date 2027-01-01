@@ -23,7 +23,7 @@ def rc(*args):
 
 
 def views():
-    return json.loads(rc("kitten", repo/"tests/probe_card_geometry.py"))
+    return [v for v in json.loads(rc("kitten", repo/"tests/probe_card_geometry.py")) if not v["hidden_drawer"]]
 
 
 def main():
@@ -54,7 +54,7 @@ def center(rect):
 
 def minimise(wid):
     g = wait("card", lambda: next((v for v in views() if wid in v["cards"]), None))
-    window = xid if len(views()) == 1 else run("xdotool", "search", "--class", "kittymux-float").splitlines()[-1]
+    window = xid if len(views()) == 1 else run("xdotool", "search", "--onlyvisible", "--class", "kittymux-float").splitlines()[-1]
     x("windowfocus", window, "mousemove", "--window", window,
       *center(dict(g["cards"][wid][2])["minimise"]), "click", 1)
     wait("no pill", lambda: wid in main()["pills"])
@@ -76,6 +76,15 @@ def drawer(origin, which="right"):
     rc("kitten", "--match", "id:"+origin, kit, "drawer", which)
 
 
+def float_xid():
+    return run("xdotool", "search", "--onlyvisible", "--class", "kittymux-float")
+
+
+def hidden():
+    return subprocess.run(["xdotool", "search", "--onlyvisible", "--class", "kittymux-float"],
+                          stdout=subprocess.DEVNULL, timeout=2).returncode == 1
+
+
 def rss():
     return int(next(s.split()[1] for s in Path(f"/proc/{pid}/status").read_text().splitlines() if s.startswith("VmRSS:")))
 
@@ -95,28 +104,38 @@ rc("load-config")
 wait("pill missing after reload", lambda: b in main()["pills"])
 x("windowfocus", xid)
 before = windows()
+timing = repo/"tests/probe_drawer_timing.py"
 start = time.monotonic()
-drawer(a)
+rc("kitten", "--match", "id:"+a, timing, "open")
+returned = time.monotonic()
+wait("float missing", lambda: len(state := views()) == 2 and state[1]["cards"])
+print("cold command / observed card ms", round((returned-start)*1000),
+      round((time.monotonic()-start)*1000), flush=True)
+marks = json.loads(rc("kitten", timing, "read"))
+print("cold inside kitty ms", {name: round(ms, 1) for name, ms in marks.items()}, flush=True)
 c, = windows().keys() - before.keys()
-wait("float missing", lambda: len(views()) == 2 and c in views()[1]["cards"])
-print("open to observed card, ms", round((time.monotonic()-start)*1000), flush=True)
+mapped = float_xid()
 child = windows()[c]["pid"]
 minimise(c)
+wait("drawer still visible", hidden)
 g = main()
 assert g["pills"][b][2] < g["pills"][c][0]
 snap("pills")
 restore(c)
 wait("missing restored float", lambda: len(views()) == 2 and c in views()[1]["cards"])
-assert windows()[c]["pid"] == child
+assert windows()[c]["pid"] == child and float_xid() == mapped
 drawer(c)
 wait("drawer not parked", lambda: c in main()["pills"])
+rc("load-config")
+time.sleep(.45)
+wait("drawer lost on reload", lambda: c in main()["pills"] and hidden())
 x("windowfocus", xid, "key", "ctrl+alt+v")
 wait("palette", lambda: main()["menu_ready"])
 x("type", "--delay", 42, "bottom drawer")
 x("key", "Return")
 wait("shell replaced", lambda: len(views()) == 2 and windows()[c]["pid"] == child)
 drawer(c, "bottom")
-wait("drawer did not hide", lambda: c in main()["pills"])
+wait("drawer did not hide", lambda: c in main()["pills"] and hidden())
 print("ok  split, float, restore, reload and one shell for both edges", flush=True)
 
 # Two real raw PTYs. Place their OS windows on top of each other without a
@@ -141,7 +160,7 @@ wait("mouse clients", lambda: rear.exists() and front.exists())
 rc("kitten", "--match", "id:"+top, kit, "toggle")
 wait("mouse float", lambda: len(views()) == 2 and top in views()[1]["cards"])
 client_pid = windows()[top]["pid"]
-fw = run("xdotool", "search", "--class", "kittymux-float").splitlines()[-1]
+fw = run("xdotool", "search", "--onlyvisible", "--class", "kittymux-float").splitlines()[-1]
 x("windowmove", fw, 360, 110, "windowsize", fw, 620, 420, "windowraise", fw, "windowfocus", fw)
 time.sleep(.35)
 g = views()[1]
@@ -179,19 +198,34 @@ rc("close-window", "--match", "id:"+tool)
 wait("tool did not close", lambda: len(views()) == 1)
 print("ok  lazygit fixture launched at checkout root and resumed", flush=True)
 
-if os.environ.get("KMX_DRAWER_BENCH"):
-    rc("focus-window", "--match", "id:"+a)
-    time.sleep(.3)
-    before = rss()
-    times = [[], []]
-    for i in range(50):
-        for samples, origin in zip(times, (a, c)):
-            start = time.monotonic()
-            drawer(origin, "bottom")
+# Warm up the actual drawer, then sample at the same point (hidden) each
+# time. Do not collect Python garbage or trim the allocator for the gate.
+rc("focus-window", "--match", "id:"+a)
+times = [[], []]
+cycles = int(os.environ.get("KMX_DRAWER_BENCH", "50"))
+for i in range(-5, cycles):
+    for samples, origin in zip(times, (a, c)):
+        start = time.monotonic()
+        drawer(origin, "bottom")
+        if i >= 0:
             samples.append((time.monotonic()-start)*1000)
-        assert c in main()["pills"] and windows()[c]["pid"] == child
-        if i % 10 == 9:
-            print(i+1, "cycles, kitty RSS KiB", rss(), flush=True)
-    time.sleep(.3)
-    print("50 cycles, median command ms (restore, minimise)", [round(median(t), 1) for t in times],
-          "kitty RSS KiB", before, rss(), flush=True)
+    if i == -1 or i+1 in (50, 100, cycles):
+        wait("drawer not hidden", lambda: c in main()["pills"] and hidden())
+        assert windows()[c]["pid"] == child
+        time.sleep(.3)
+        current = rss()
+        if i == -1:
+            baseline = current
+        print(i+1, "cycles, kitty RSS KiB", current, flush=True)
+        assert current - baseline <= 16 * 1024, "drawer grew by more than 16 MiB"
+drawer(a, "bottom")
+assert float_xid() == mapped
+drawer(c, "bottom")
+wait("parked drawer", lambda: hidden() and c in main()["pills"])
+rc("focus-window", "--match", "id:"+c)
+wait("direct drawer focus", lambda: not hidden() and c not in main()["pills"])
+drawer(c, "bottom")
+rc("close-window", "--match", "id:"+c)
+wait("drawer left a dead pill", lambda: c not in main()["pills"] and c not in windows())
+print("median command ms (restore, minimise)", [round(median(t), 1) for t in times], flush=True)
+print("PASS: reused drawer, no input through the float, bounded memory")

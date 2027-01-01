@@ -42,9 +42,9 @@ def toggle(boss, origin, kind):
         return False
     session = scope(origin)
     tool = kind == "lazygit"
-    cwd = origin.get_cwd_of_child() or origin.child.cwd or ""
+    from kittymux_cards import foreground
     if tool:
-        cwd = getattr(origin, "_kirx_repo", None) or root(cwd)
+        cwd = getattr(origin, "_kirx_repo", None) or root(foreground(origin.child)[1])
         if not cwd:
             floats.notice(origin, "Open a Git checkout first")
             return False
@@ -52,12 +52,14 @@ def toggle(boss, origin, kind):
     for w in tuple(boss.window_id_map.values()):
         if getattr(w, "_kirx_drawer", None) != key or not w.tabref():
             continue
+        if getattr(w, "_kirx_parked", None):
+            w._kirx_edge = kind
+            return reveal(boss, w)
         if getattr(w, "_kirx_min", None):
             w._kirx_edge = kind
             return floats.show(boss, w.id)
         if floats._is_float_os(boss, w.os_window_id):
-            # Park the same group in its home tab. It now has a restore
-            # row and participates in the normal close confirmation.
+            # Switching edges reuses the same PTY too.
             if not floats.minimise(boss, w):
                 return False
             if w._kirx_edge == kind:
@@ -69,6 +71,8 @@ def toggle(boss, origin, kind):
         return floats.float_window(boss, w)
 
     home = floats._destination(boss, origin) if floats._is_float_os(boss, origin.os_window_id) else origin.tabref()
+    if not tool:
+        cwd = foreground(origin.child)[1]
     if not home or not os.path.isabs(cwd) or not os.path.isdir(cwd):
         floats.notice(origin, "Open a local folder first")
         return False
@@ -95,3 +99,98 @@ def toggle(boss, origin, kind):
     w._kirx_parent = plan.get("parent")
     floats.place_later(os.getpid(), plan, kind)
     return True
+
+
+def standalone(tm, w):
+    """Never hide a second program or an overlay along with the drawer."""
+    return len(tm) == 1 and list(next(iter(tm))) == [w]
+
+
+def parked(tab):
+    return tuple(getattr(tab, "_kirx_drawers", {}).values())
+
+
+def forget(w):
+    home = getattr(w, "_kirx_parked", None)
+    if home is not None:
+        w._kirx_parked = None
+        home._kirx_drawers.pop(w.id, None)
+        home.mark_tab_bar_dirty()
+
+
+def hide(boss, w):
+    """Keep the mapped-once OS window, its grid and its renderer together."""
+    import kittymux_float as floats
+    import time
+    if not getattr(w, "_kirx_drawer", None) or not hasattr(w, "actions_on_removal") or not install():
+        return False
+    from kitty.fast_data_types import toggle_os_window_visibility
+    home = floats._home_tab(boss, w)
+    if home is None or not standalone(boss.os_window_map[w.os_window_id], w):
+        return False
+    focused = getattr(boss, "active_window", None) is w
+    if not toggle_os_window_visibility(w.os_window_id, False):
+        return False
+    w._kirx_parked = home
+    w._kirx_min_order = time.monotonic_ns()
+    vars(home).setdefault("_kirx_drawers", {})[w.id] = w
+    if not getattr(w, "_kirx_cleanup", False):
+        w.actions_on_removal.append(forget)
+        w._kirx_cleanup = True
+    home.mark_tab_bar_dirty()
+    if focused and home.active_window:
+        boss.set_active_window(home.active_window, switch_os_window_if_needed=True)
+    return True
+
+
+def reveal(boss, w, focus=True):
+    from kitty.fast_data_types import toggle_os_window_visibility
+    import kittymux_float as floats
+    if not getattr(w, "_kirx_parked", None):
+        return False
+    plan = floats.prepare(os.getpid()) if focus else {}
+    if plan and not plan.get("parent"):
+        plan["parent"] = getattr(w, "_kirx_parent", None)
+    toggle_os_window_visibility(w.os_window_id, True)
+    forget(w)
+    if focus:
+        boss.set_active_window(w, switch_os_window_if_needed=True)
+        floats.place_later(os.getpid(), plan, w._kirx_edge)
+    return True
+
+
+def focus_window(original):
+    def activate(boss, window, *args, **kwargs):
+        w = boss.window_id_map.get(window) if isinstance(window, int) else window
+        if getattr(w, "_kirx_parked", None):
+            reveal(boss, w, focus=False)
+        return original(boss, window, *args, **kwargs)
+    return activate
+
+
+def destroy_tab(original):
+    def destroy(tab, *args, **kwargs):
+        if getattr(tab, "_kirx_drawers", None):
+            from kitty.fast_data_types import get_boss
+            boss = get_boss()
+            if boss and not boss.shutting_down and not boss.is_quitting:
+                # The last shell exited, without an explicit close request.
+                # Never leave the only way back in a vanished tab.
+                for w in parked(tab):
+                    reveal(boss, w, focus=False)
+        return original(tab, *args, **kwargs)
+    return destroy
+
+
+def install():
+    try:
+        from kitty.boss import Boss
+        from kitty.tabs import Tab
+        from kitty.fast_data_types import toggle_os_window_visibility
+        from kittymux_barsize import _hook
+        return (callable(toggle_os_window_visibility) and callable(getattr(Tab, "destroy", None))
+                and callable(getattr(Boss, "set_active_window", None))
+                and _hook(Tab, "destroy", destroy_tab)
+                and _hook(Boss, "set_active_window", focus_window))
+    except (ImportError, AttributeError):
+        return False

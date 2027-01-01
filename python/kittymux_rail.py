@@ -50,15 +50,11 @@ def item(pt, row, width, y, pal, alpha):
 
     cx = width / 2
     w = min(SURFACE, width - 2 * margin(width * pt.s, pt.s) / pt.s)
-    if row.restore:
-        pt.text(cx-6, y+18, "↗", 15, pal.muted)
-        bar.state_mark(pt, cx+10, y+13, row, pal)
-        bar._faded(pt, cx-w/2+4, y+37, row.title, LABEL, pal.muted, w-8)
-        return
     if row.active:
         bar._surface(pt, cx - w / 2, y, w, ROW, pal.bar, alpha)
     x, top = cx - TILE / 2, y + PAD
-    pt.tile(x, top, row.mark, TILE)
+    with bar._dimmed(pt.cr, bool(row.restore), top * pt.s, width * pt.s, TILE * pt.s):
+        pt.tile(x, top, row.mark, TILE)
     # Cut the badge out of the logo. SOURCE restores the same translucency
     # as the surrounding row instead of painting a second layer on glass.
     def cutout(bx, by, half):
@@ -68,7 +64,12 @@ def item(pt, row, width, y, pal, alpha):
         pt.fill_rrect(bx - half, by - BADGE, 2 * half, 2 * BADGE, BADGE, *fill)
         pt.cr.restore()
 
-    if row.stack:
+    if row.restore:
+        bx, by = x + TILE - 1, top + TILE - 2
+        cutout(bx, by, BADGE)
+        pt.dot(bx, by, BADGE - 1, pal.muted)
+        bar._stroke(pt, pal.bar, 1.5, ((bx - 2, by), (bx + 2, by)))
+    elif row.stack:
         n = str(1 + len(row.stack))
         tw = pt.text_w(n, COUNT, family=bar.UI, weight=bar.SEMIBOLD)
         bx, by = x, top + TILE - 2

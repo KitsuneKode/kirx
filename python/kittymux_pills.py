@@ -1,6 +1,7 @@
 """A tab's restore strip. The terminal grids end above it."""
 from __future__ import annotations
 
+from math import ceil
 import os
 
 HEIGHT = 34
@@ -37,7 +38,8 @@ def hit(items, x, y):
 
 
 def collect(tab, bounds, scale):
-    if not getattr(tab.windows, "_kirx_filtered", False):
+    from kittymux_drawer import parked
+    if not parked(tab) and not getattr(tab.windows, "_kirx_filtered", False):
         return ()
     # A native dock can own this edge. Never paint over its last rows.
     docks = getattr(tab.windows, "iter_dock_groups", None)
@@ -48,7 +50,7 @@ def collect(tab, bounds, scale):
     from kittymux_logos import logo_for_cmdlines
     from kittymux_place import clean
 
-    panes = sorted((w for w in tab if getattr(w, "_kirx_min", None)),
+    panes = sorted([w for w in tab if getattr(w, "_kirx_min", None)] + list(parked(tab)),
                    key=lambda w: getattr(w, "_kirx_min_order", 0))
     boxes = plan([w.id for w in panes], bounds, scale)
     if not boxes:
@@ -80,14 +82,14 @@ def paint(side, width, scale, items, pal, resources, boxes, opacity):
         cr.set_source_rgba(*rgb(pal.bar))
         cr.rectangle(side.get_width(), top, width - side.get_width(), reserve(scale))
         cr.fill()
-    # Measure once per published picture. Keep the state slot even on an
-    # idle pane so that status changes never shift a neighbour's target.
+    # Use the actual text and visible trailing mark in both themes.
     right = width - round(EDGE * scale)
     boxes.clear()
     for wid, rect, title, folder, logo, state in reversed(items):
         title_width, folder_width = pt.text_w(title, 13), pt.text_w(folder, 12)
-        natural = 69 + title_width + folder_width
-        left = right - min(rect[2] - rect[0], round(max(MIN_WIDTH, natural) * scale))
+        tail = 26 if state in ("waiting", "limited", "working", "done", "unread", "error") else 12
+        natural = 35 + title_width + (6 + folder_width if folder else 0) + tail
+        left = right - min(rect[2] - rect[0], ceil(natural * scale))
         rect = left, rect[1], right, rect[3]
         boxes.append((wid, rect))
         right = left - round(GAP * scale)
@@ -96,13 +98,14 @@ def paint(side, width, scale, items, pal, resources, boxes, opacity):
         pt.fill_rrect(l, t, r-l, b-t, (b-t)/2, pal.surface)
         pt.stroke_rrect(l+.5, t+.5, r-l-1, b-t-1, (b-t-1)/2, pal.line, width=1)
         pt.tile(l+8, cy-10, logo, 20)
-        end = r - (26 if state_mark(pt, r-14, cy, Row(0, "", "", state=state), pal) else 12)
+        state_mark(pt, r-14, cy, Row(0, "", "", state=state), pal)
+        end = r - tail
         x = l + 35
         room = end - x
-        clipped = title_width + 6 + folder_width > room
+        clipped = natural * scale > rect[2] - rect[0] + .5
         budget = room * .66 if clipped and folder and room > 83 else room
         n = _faded(pt, x, cy, title, 13, pal.text, budget)
-        if folder and room - n > 16:
+        if folder and room - n > 6:
             _faded(pt, x+n+6, cy, folder, 12, pal.faint, room-n-6)
     boxes.reverse()
     return surface
@@ -129,6 +132,6 @@ def mouse(tm, tab, items, wid, x, y, button, action):
             if tab and tab is tm.active_tab and press == ("pill", tab.id, target):
                 boss = get_boss()
                 w = boss.window_id_map.get(target)
-                if w and w.tabref() is tab and getattr(w, "_kirx_min", None):
+                if w and (getattr(w, "_kirx_parked", None) is tab or (w.tabref() is tab and getattr(w, "_kirx_min", None))):
                     kittymux_float.show(boss, target)
     return True

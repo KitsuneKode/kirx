@@ -8,6 +8,8 @@ from __future__ import annotations
 from copy import copy
 import time
 
+import kittymux_drawer as drawers
+
 
 def hidden(group):
     return bool(group.windows and getattr(group.windows[0], "_kirx_min", None))
@@ -15,6 +17,10 @@ def hidden(group):
 
 def visible(tab):
     return [g for g in tab.windows.groups if not hidden(g)]
+
+
+def has_parked(tab):
+    return bool(drawers.parked(tab) or getattr(getattr(tab, "windows", None), "_kirx_filtered", False))
 
 
 def count(tab):
@@ -105,12 +111,18 @@ def listing(original):
         if kind := getattr(w, "_kirx_min", None):
             # Runtime only. User vars become --var arguments in session files.
             result["kirx_minimised"] = kind
+        if getattr(w, "_kirx_parked", None):
+            result["kirx_drawer_hidden"] = True
         return result
     return as_dict
 
 
 def question(boss, tm, tabs, noun, answer):
-    ids = {w.id for tab in tabs for w in tab if getattr(w, "_kirx_min", None)}
+    def targets(scope):
+        return {w.id for tab in scope for w in tab if getattr(w, "_kirx_min", None)} | {
+            w.id for tab in scope for w in drawers.parked(tab)}
+
+    ids = targets(tabs)
     if not ids:
         return False
     if tm.confirm_close_window_id and tm.confirm_close_window_id in boss.window_id_map:
@@ -121,8 +133,13 @@ def question(boss, tm, tabs, noun, answer):
     def finish(ok, *_):
         tm.confirm_close_window_id = 0
         scope = list(tm) if noun == "window" else tabs
-        current = {w.id for tab in scope for w in tab if getattr(w, "_kirx_min", None)}
-        answer(ok and current == ids and members == {w.id for tab in scope for w in tab})
+        approved = ok and targets(scope) == ids and members == {w.id for tab in scope for w in tab}
+        if approved:
+            for tab in scope:
+                for w in drawers.parked(tab):
+                    drawers.forget(w)
+                    boss.mark_window_for_close(w)
+        answer(approved)
 
     label = "pane" if len(ids) == 1 else "panes"
     popup = boss.confirm(f"Close this {noun}, including {len(ids)} minimised {label}?", finish,
@@ -134,7 +151,7 @@ def question(boss, tm, tabs, noun, answer):
 def close_tab(original):
     def ask(boss, tab):
         tm = tab.tab_manager_ref()
-        if tm and any(getattr(w, "_kirx_min", None) for w in tab):
+        if tm and (drawers.parked(tab) or any(getattr(w, "_kirx_min", None) for w in tab)):
             if tm.active_tab is not tab:
                 tm.set_active_tab(tab)
             def answer(ok):
@@ -176,12 +193,12 @@ def text_rows(tm, tid, index, screen, start, stop, draw, paint):
     if index == 1 and paint:
         tm._kirx_text_hits = {}
     tab = tm.tab_for_id(tid)
-    if not tab or not getattr(tab.windows, "_kirx_filtered", False):
+    if not tab or not has_parked(tab):
         return start
     import kittymux_closeguard
     from kittymux_place import clean
 
-    panes = [w for w in tab if getattr(w, "_kirx_min", None)]
+    panes = [w for w in tab if getattr(w, "_kirx_min", None)] + list(drawers.parked(tab))
     states = kittymux_closeguard.window_states(panes)
     for w in panes:
         if start + 1 >= stop:

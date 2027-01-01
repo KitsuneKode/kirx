@@ -100,3 +100,57 @@ class DrawerTests(unittest.TestCase):
             button(1)
             button(0)
             show.assert_called_once_with(boss, 7)
+
+    def test_only_a_standalone_drawer_may_hide_its_os_window(self):
+        import kittymux_drawer as drawer
+        w = NS(_kirx_drawer=("web", None))
+        self.assertTrue(drawer.standalone([[w]], w))
+        self.assertFalse(drawer.standalone([[w, NS()]], w))
+        self.assertFalse(drawer.standalone([[w], [NS()]], w))
+        self.assertFalse(drawer.standalone([[NS()]], w))
+
+    def test_same_drawer_toggle_preserves_os_window_and_restores_from_home(self):
+        from unittest.mock import Mock, patch
+        import kittymux_drawer as drawer
+        import kittymux_float as floats
+        home = NS(id=2, os_window_id=1, mark_tab_bar_dirty=Mock())
+        w = NS(id=7, os_window_id=3, _kirx_drawer=("web", None), _kirx_edge="right",
+               actions_on_removal=[], user_vars={floats.HOME_VAR: "2"})
+        class Manager(list):
+            wm_class = floats.FLOAT_CLASS
+        boss = NS(os_window_map={1: NS(wm_class="main"), 3: Manager([[w]])}, tab_for_id=lambda _: home,
+                  set_active_window=Mock(), window_id_map={7:w})
+        fdt = NS(toggle_os_window_visibility=Mock(return_value=True))
+        with patch.dict(sys.modules, {"kitty.fast_data_types": fdt}), patch.object(drawer, "install", return_value=True), patch.object(floats, "prepare", return_value={}):
+            self.assertTrue(drawer.hide(boss, w))
+            fdt.toggle_os_window_visibility.assert_called_once_with(3, False)
+            self.assertEqual(drawer.parked(home), (w,))
+            self.assertTrue(drawer.reveal(boss, w))
+            fdt.toggle_os_window_visibility.assert_called_with(3, True)
+            self.assertFalse(drawer.parked(home))
+            self.assertEqual(w.os_window_id, 3)
+
+    def test_home_close_requires_the_same_hidden_drawer(self):
+        from unittest.mock import Mock
+        import kittymux_minimise as panes
+        class Tab(list):
+            mark_tab_bar_dirty = Mock()
+        home = Tab([NS(id=1)])
+        drawer = NS(id=5, _kirx_parked=home)
+        home._kirx_drawers = {drawer.id: drawer}
+        tm = NS(active_window=home[0], confirm_close_window_id=0)
+        boss = NS(confirm=Mock(return_value=NS(id=2)), window_id_map={}, mark_window_for_close=Mock())
+        answer = Mock()
+        self.assertTrue(panes.question(boss, tm, [home], "tab", answer))
+        finish = boss.confirm.call_args.args[1]
+        finish(False)
+        answer.assert_called_with(False)
+        home._kirx_drawers.clear()
+        finish(True)
+        answer.assert_called_with(False)
+        boss.mark_window_for_close.assert_not_called()
+        home._kirx_drawers[drawer.id] = drawer
+        finish(True)
+        answer.assert_called_with(True)
+        boss.mark_window_for_close.assert_called_once_with(drawer)
+        self.assertFalse(home._kirx_drawers)
