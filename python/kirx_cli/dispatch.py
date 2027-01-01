@@ -4,7 +4,7 @@
 
   kirx doctor      check your install; doctor --bundle [DIR] writes generated, private support facts
   kirx demo        try kirX in an isolated window (your config is never touched)
-  kirx hooks       print the Claude Code hook config;  --install merges it (backup first)
+  kirx hooks       print Claude Code hooks or select --codex or --devin for permission hooks. --install backs up and merges. --for KEY: the agent in one pane
   kirx layout      switch this kitty's bar on the fly:
                          layout mode [full|compact|hidden|cycle]   layout edge [left|right|bottom|top|cycle]
                          layout width [+N|-N|N]   layout preset NAME   layout pick   layout show
@@ -22,7 +22,7 @@
   kirx pin         keep a conversation at the top of `pick` and out of the age limits; also unpin | settle | unsettle (settled ones fold away; `pick --all` shows them):
                          pin [KEY | --window ID]      (alt+p / alt+s in the picker do the same on the selected row)
   kirx fanout      ONE task to several agents at once, each in its own git worktree + branch + tab (they cannot collide), then compare what each did:
-                         fanout "fix the login bug" claude,codex,devin [--name N] [--base REF]    fanout list | compare NAME | clean NAME [--yes] [--force]
+                         fanout "the task" claude,codex,devin [--name N] [--base REF]   (fanout - … < task.txt for anything secret)   fanout list | compare NAME | clean NAME [--yes] [--force]
   kirx changes     what the agent in a window changed since its run started: `7 files +142 −30` + the biggest files (never writes into your repo):
                          changes [--window ID] [--files] [--diff] [--json] [--all]     (also shown on a finished tab and in `pick`)
   kirx rex         optional persistence: attach to a running Rex terminal, manage port forwards, or drop/upload local files into a remote terminal:
@@ -54,7 +54,7 @@
   kirx find        Find text in this pane, tab or kitty (ctrl+shift+/)
   kirx goto        Go to Directory card (browse local or remote Rex folders, cd this pane): goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [PATH]]
   kirx join        move this tab's panes into another tab as splits: join [--to TAB_ID] [--side right|below|left|above|auto] [--pane]
-  kirx answer      answer an agent's prompt from outside its pane, only while that prompt is on screen: answer KEY allow|deny|text WORDS… [--expect Q] [--prompt-id ID]
+  kirx answer      answer an agent without opening its pane: answer KEY (what it waits for) | allow|deny --request-id ID | text WORDS (in its prompt; you press Enter)
   kirx keys        chords your own kitty config and kirX both define (kirX's wins: it loads later): keys [conflicts]
   kirx headers     when panes have a header: headers [always|splits|never|cycle|show]
   kirx screenshot  PNG of this kitty window (kitty's own renderer): screenshot [--tab|--window] [FILE]

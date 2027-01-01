@@ -153,7 +153,7 @@ def update(state, folder, *, remove=False, **changes):
     `away` may be a function of the tabs away right now: another kitty can change them while this one opens its own."""
     root = Path(state)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with os.fdopen(os.open(root / "projects.lock", os.O_WRONLY | os.O_CREAT, 0o600), "w") as lock:
+    with os.fdopen(os.open(root / "projects.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = load(root)
         entry = data.setdefault(folder, {})

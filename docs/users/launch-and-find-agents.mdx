@@ -134,7 +134,7 @@ Switch it off with `KITTYMUX_CHANGES=0` or `touch ~/.local/state/kittymux/change
 
 ```sh
 cd ~/code/api
-kirx fanout "fix the login redirect bug; keep the tests green" claude,codex,devin --name login
+kirx fanout "fix the login redirect" claude,codex,devin --name login
 kirx fanout compare login     # what each did, relative to the same base commit
 kirx fanout clean login --yes # tidy up. Keeps dirty or unmerged work unless you add --force
 ```
@@ -143,13 +143,21 @@ Each agent gets its own git worktree and branch (`<repo>/.worktrees/login-claude
 
 `compare` diffs each worktree against the base whether or not the agent committed, new untracked files included: `claude 7 files +142 −30 · codex 3 files +40 −2 · devin no changes`. It only reads, so your main checkout is never touched. `kirx fanout list` shows past fan-outs.
 
-How the prompt is given differs per CLI and is read from each CLI's own `--help`. Claude, Codex, Cursor, grok and droid take it as the last argument, Devin after `--`, opencode as `--prompt` and agy as `--prompt-interactive`. An agent with no verified form is refused, never guessed. Add yours in `~/.config/kittymux/prompt.json`.
+kirX puts the task in `.kirx/task.md` in each agent's own worktree. The file has mode 0600, the folder tells git to ignore it, and `fanout clean` removes it with the worktree. An agent may read its own folder, so it does not stop to ask, and the task is on no agent's command line. Each agent is pointed at the file in the way its documentation gives:
 
-The prompt is one argument that no shell sees, so quotes and `$()` are only text. It can be at most 8000 characters and cannot start with `-`.
+| Agent | How it gets the task |
+|---|---|
+| Claude Code | `@.kirx/task.md` in the first prompt, which [includes the file](https://code.claude.com/docs/en/common-workflows). [Reads in its own folder need no permission](https://code.claude.com/docs/en/permissions) |
+| Devin CLI | [`--prompt-file`](https://docs.devin.ai/cli/reference/commands), read by Devin itself |
+| Codex | A first prompt that names the file. [It reads files without approval](https://developers.openai.com/codex/agent-approvals-security) |
+| OpenCode | The same, with `--prompt`. [Reading is allowed by default](https://opencode.ai/docs/permissions/) |
+| Cursor and Grok | The same, as the [first prompt](https://docs.grok.com/build/cli/reference) |
+| Droid | The same, as the [first prompt](https://docs.factory.com/droid-cli/cli-reference) |
+| Antigravity (`agy`) | In its prompt. Press Enter in its tab to send. Its documentation does not say whether it reads files that git ignores |
 
-<Callout type="warn" title="Do not put secrets in a prompt">
-  A prompt on a command line is visible to other local users in `ps` for as long as the agent runs.
-</Callout>
+If the project already has a `.kirx` folder, kirX leaves it alone and puts the task in the agent's prompt instead. An agent with no known way is refused, never guessed. Add yours in `~/.config/kittymux/prompt.json`.
+
+The task is 1–8000 characters and cannot start with a dash. The words of the short form are on your own command line: other programs of yours can see them in `ps` for the seconds kirX needs to start the agents, and your shell keeps them in its history. For a task with anything secret in it, use stdin: `kirx fanout - claude,codex < task.txt`.
 
 fanout refuses to run outside a git repository, with an existing name, branch or path (it never reuses someone's work), or without a kitty to open the tabs in. It creates all the worktrees or none: a failure partway removes what it made.
 

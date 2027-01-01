@@ -157,7 +157,7 @@ def _panes() -> dict:
 
 
 # ── scanning ─────────────────────────────────────────────────────────────────
-_CTRL = {c: " " for c in list(range(0, 32)) + [127] + list(range(0x80, 0xA0))}
+_CTRL = {c: " " for c in list(range(0, 32)) + [127] + list(range(0x80, 0xA0)) + [0x61c, 0x200e, 0x200f] + list(range(0x202a, 0x202f)) + list(range(0x2066, 0x206a))}
 
 
 # ── decision log (kittymux explain) ──────────────────────────────────────────
@@ -438,6 +438,8 @@ def scan_window(window, now: float) -> bool:
         if adt and adt > float(view.get("ts_status") or 0):
             view["status"], view["ts_status"] = "done", adt    # the agent's own "finished" notification counts like its Stop hook
     new = st.resolve(view, agent, marker, now, focused)
+    import kittymux_reply
+    book.update(kittymux_reply.ids(window, agent, text, new))
     wall = _wall()
     reset_at = book.get("limit_reset")
     if marker == "limited":
@@ -661,7 +663,7 @@ def _agent_spec(window) -> dict | None:
     return {"window_id": wid, "agent": agent, "state": state, "title": getattr(window, "title", "") or "",
             "tab_title": tab_title, "cwd": cwd, "session": session, "account": _account(child, agent),
             "reason": "" if _private() else (verdict.get("reason") or ""),     # private mode: no screen text in agents.json/tabs.json either
-            "progress": _fraction(window), "limit_reset": verdict.get("reset_at")}
+            "progress": _fraction(window), "limit_reset": verdict.get("reset_at"), **{k: v for k, v in _RT.book.get(str(wid), {}).items() if k in ("reply_id", "menu_id")}}
 
 
 def _mutes() -> set:
@@ -692,12 +694,12 @@ def _publish_agents(boss, muted=None) -> None:
     try:
         _ensure_path()
         import kittymux_agentsnap
-        if muted is None:
-            muted = _mutes()
+        import kittymux_requests
+        kittymux_requests.presence(state_dir(), os.getpid(), boss.all_windows)
+        muted = _mutes() if muted is None else muted
         specs = []
         for window in list(getattr(boss, "all_windows", None) or []):
-            spec = _agent_spec(window)
-            if spec is not None:
+            if (spec := _agent_spec(window)) is not None:
                 spec["muted"] = str(spec.get("window_id")) in muted
                 specs.append(spec)
         sdir, rt = state_dir(), vars(_RT)
@@ -712,16 +714,11 @@ def _publish_agents(boss, muted=None) -> None:
             if sig is not None and (sig == rt.get("agents_idle_sig") or time.time() - st.st_mtime < kittymux_agentsnap.STALE_S):
                 need_agents = False
         if need_agents:
-            if specs:
-                kittymux_agentsnap.publish(sdir, os.getpid(), specs, time.time())
-                rt["agents_had_rows"] = True
-                rt["agents_idle_sig"] = None
-            else:
-                report = []
-                kittymux_agentsnap.publish(sdir, os.getpid(), specs, time.time(), report=report)
-                # A failed or contended publish must retry even if the old file is fresh.
-                rt["agents_had_rows"] = False if report else None
-                rt["agents_idle_sig"] = report[0][1] if report else None
+            report = None if specs else []
+            kittymux_agentsnap.publish(sdir, os.getpid(), specs, time.time(), report=report)
+            # A failed or contended publish must retry even if the old file is fresh.
+            rt["agents_had_rows"] = True if specs else False if report else None
+            rt["agents_idle_sig"] = report[0][1] if report else None
         _publish_tabs(boss, muted, {spec["window_id"]: spec for spec in specs})
     except Exception:
         _debug()
@@ -1038,6 +1035,11 @@ def _autosave_enabled() -> bool:
 
 def _quit_capture(boss, window, data) -> None:
     """Capture before teardown; the detached writer never needs the closing socket."""
+    if data.get("confirmed") and _journal_enabled():
+        try:
+            _journal_mod()[0].save(_journal_rt(), state_dir(), time.time(), wait=0.25)       # no later pass will retry it
+        except Exception:
+            _debug()                              # the windows are still saved below
     if not data.get("confirmed") or not _autosave_enabled() or os.environ.get("KITTYMUX_PANEL") == "1":
         return
     if getattr(_RT, "exit_captured", False) or not callable(getattr(boss, "serialize_state_as_session", None)):
@@ -1295,10 +1297,8 @@ def _journal_tick(boss, live, wall: float) -> None:
         if J.close_missing(rt["recs"], os.getpid(), running, wall) or gone:
             rt["dirty"] = True
         _journal_prune_memory(wall)
-        if rt["dirty"] and wall - rt["flushed"] >= JOURNAL_FLUSH_GAP:
-            rt["flushed"] = wall
-            if J.flush(state_dir(), rt["recs"], wall):
-                rt["dirty"] = False
+        if wall - rt["flushed"] >= JOURNAL_FLUSH_GAP:
+            J.save(rt, state_dir(), wall)
     except Exception:
         _debug()
 

@@ -27,6 +27,14 @@ def welcome(nonce=27):
 
 
 class WebSocketTests(unittest.TestCase):
+    def test_plain_tcp_is_local_only(self):
+        for addr in ("localhost:42", "tcp://127.1.2.3:42/", "http://127.0.0.1:42", "ws://[::1]:42", "/run/lab", "unix:///run/lab"):
+            rex.Endpoint.parse(addr)
+        for addr in ("lab:42", "tcp://192.0.2.1:42", "http://0.0.0.0:42", "ws://[2001:db8::1]:42",
+                     "[::ffff:192.0.2.1]:42", "localhost.example:42", "127.0.0.1.example:42"):
+            with self.subTest(addr=addr), self.assertRaisesRegex(ValueError, "SSH"):
+                rex.Endpoint.parse(addr)
+
     def test_upgrade_requires_accept_and_subprotocol(self):
         key = base64.b64encode(bytes(16)).decode()
         accept = base64.b64encode(hashlib.sha1(

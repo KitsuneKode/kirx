@@ -25,6 +25,13 @@ class SafeIconTests(unittest.TestCase):
     def setUpClass(cls):
         cls.m = load_helper()
 
+    def test_directional_controls_cannot_reverse_notifications_and_inbox_titles(self):
+        import kittymux_inbox
+        for control in ("\u202e", "\u2067", "\u200f", "\u061c"):
+            text = "make " + control + "clean"
+            for cleaned in (KS._plain(text, 60), kittymux_inbox.clean(text, 60), kittymux_inbox.clean_rows(text)):
+                self.assertNotIn(control, cleaned)
+
     def test_only_assets_pngs_and_plain_theme_names_pass(self):
         icon = os.path.join(ROOT, "assets", "notify", "claude.png")
         self.assertEqual(self.m.safe_icon(icon), os.path.realpath(icon))

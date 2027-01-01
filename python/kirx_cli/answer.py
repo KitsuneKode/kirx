@@ -1,120 +1,173 @@
 import json
+import os
+from pathlib import Path
 import re
-import subprocess
 import sys
-import time
+import tempfile
 
-import kittymux_inbox
 import kittymux_layout
-import kittymux_sockets
+import kittymux_reply
+import kittymux_requests
 
-from .common import OK
+from . import HOME_DIR, inbox
 from .sockets import _inbox_socket, _run
 
+USAGE = ("usage: kirx answer KEY                      what this pane's agent waits for, and what you can do from here\n"
+         "       kirx answer KEY allow|deny [--request-id ID] [--dry-run]\n"
+         "       kirx answer KEY text WORDS… [--reply-id ID]      (- reads the words from stdin)")
 
-def _run_input(cmd: list[str], data: bytes, timeout: float = 4.0) -> tuple[bool, int]:
-    """_run with bytes on stdin (kitty @ send-text --stdin: sent exactly, no escape processing). (started, status): started is False
-    only when it could not be started (nothing was sent); once it has started, any status, a signal's negative one or a timeout
-    (124) included, may follow bytes that were delivered."""
-    inherited = {}
+
+def _say(why: str, rc: int = 3) -> int:
+    print(f"kirx answer: {why}", file=sys.stderr)
+    return rc
+
+
+def put_in_prompt(key: str, agent: str, reply_id: str | None, text: str, stay: bool = False) -> str:
+    """Put words in that pane's empty prompt and show it (`stay`: do not). Never an Enter. '' when they are there, else why not (kittymux_reply.place).
+    The one way any part of kirX types words for an agent."""
+    return _in_pane(key, agent=agent, id=reply_id, text=text, stay=stay)
+
+
+def cancel_menu(key: str, agent: str, menu_id: str) -> str:
+    """Press Escape in that pane's menu while it shows the request `menu_id` names. '' when that was done, else why not (kittymux_reply.cancel)."""
+    return _in_pane(key, agent=agent, id=menu_id)
+
+
+def _in_pane(key: str, **ask) -> str:
+    """Run reply-kit.py in that pane's kitty, where the check and the keys are one step. What it types travels in a private file: a command line can be read by
+    anyone with `ps`."""
+    pid, wid = re.fullmatch(r"w(\d+)\.(\d+)", key).groups()
+    sock = _inbox_socket(pid)
+    if sock is None:
+        return "that kitty is no longer running (or has no control socket)"
+    fd, path = tempfile.mkstemp(dir=kittymux_layout.state_dir(), prefix=".reply-")
     try:
-        if "--to" in cmd and cmd.index("--to") + 1 < len(cmd):
-            fd = kittymux_sockets.socket_fd(cmd[cmd.index("--to") + 1])
-            if fd is not None:
-                inherited["pass_fds"] = (fd,)
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **inherited)
-    except Exception:
-        return False, 0
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({"window": int(wid), **ask}, f)
+        rc, out = _run(["kitty", "@", "--to", sock, "kitten", "--match", f"id:{wid}", os.path.join(HOME_DIR, "python", "reply-kit.py"), path], 6)
+    finally:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
     try:
-        proc.communicate(data, timeout=timeout)
-        return True, proc.returncode
-    except Exception:
-        proc.kill()
-        proc.wait()
-        return True, 124
+        got = json.loads(out) if rc == 0 else {}
+    except ValueError:
+        got = {}
+    return "" if got.get("ok") is True else str(got.get("why") or "that pane is gone")
+
+
+def reply(key: str, offer: dict, text: str, reply_id: str | None, dry: bool, stay: bool = False) -> int:
+    """Always the agent's prompt, never an Enter. With `reply_id` only while that conversation is still the one you saw; without one you typed the pane's key
+    yourself, and the words wait in front of you before anything is sent."""
+    who = kittymux_reply.name(offer["agent"])
+    if kittymux_reply.clean(text) is None:
+        return _say("not placed. " + kittymux_reply.BAD_TEXT[:1].upper() + kittymux_reply.BAD_TEXT[1:] + ".", 2)
+    if offer["request"]:
+        why = f"{who} waits for an allow or a deny"
+    elif reply_id and offer["reply"] != reply_id:
+        why = "the conversation moved on since you saw it"
+    elif not offer["reply"]:
+        why = f"{who} is not at its normal prompt" if offer["agent"] else "no agent there"
+    elif dry:
+        print(f"{who} is at its prompt. Nothing was typed.")
+        return 0
+    else:
+        why = put_in_prompt(key, offer["agent"], offer["reply"], text, stay)
+    pid, wid = key[1:].split(".")
+    shown = not dry and not stay and inbox.inbox_jump({"pid": pid, "w": wid}) == 0
+    if why:
+        return _say(f"nothing was typed: {why}." + (" Its pane is open." if shown else ""))
+    print(f"In {who}'s prompt. Press Enter to send.")
+    return 0
+
+
+def _show(key: str, offer: dict, as_json: bool) -> int:
+    req = offer["request"]
+    if as_json:
+        print(json.dumps({"key": key, "agent": offer["agent"], "state": offer["state"], "reply_id": offer["reply"], "menu_id": offer["menu"],
+                          "request": {k: req[k] for k in ("id", "agent", "tool", "what", "cwd", "until")} if req else None}))
+        return 0
+    if not offer["agent"]:
+        return _say(f"no agent {key}", 1)
+    if req:
+        print(f"{kittymux_reply.name(req['agent'])} asks to:\n  {req['what']}\n  in {req['cwd']}\nkirx answer {key} allow|deny --request-id {req['id']}")
+    elif offer["menu"]:
+        print(f"{kittymux_reply.name(offer['agent'])} asks on its screen: {offer['question']}\nkirx answer {key} deny --request-id {offer['menu']}   (Escape: it cancels)\n"
+              "Only its pane can allow it. kirx hooks --for " + key + " shows how to change that.")
+    elif offer["reply"]:
+        print(f"{kittymux_reply.name(offer['agent'])} is at its prompt.\nkirx answer {key} text WORDS… --reply-id {offer['reply']}")
+    else:
+        print("Nothing can be answered from here now. Open its pane.")
+    return 0
+
+
+def _confirm(key: str, decision: str, request_id: str, details: dict) -> bool:
+    """Someone at a terminal who named no request: show this one and ask. The answer goes to it and to no later one."""
+    print(f"{kittymux_reply.name(details['agent'])} asks to:\n  {details['what']}" + (f"\n  in {details['cwd']}" if details.get("cwd") else ""))
+    return input(f"{decision.capitalize()} this? [y/N] ").strip().lower() in ("y", "yes")
+
+
+def _unnamed(key: str, why: str, dry: bool) -> int:
+    """An answer that names no request is not sent; its pane opens instead."""
+    pid, wid = key[1:].split(".")
+    return _say(f"not sent. {why}" + (" Its pane is open." if not dry and inbox.inbox_jump({"pid": pid, "w": wid}) == 0 else ""))
+
+
+def _deny_menu(key: str, offer: dict, request_id: str | None, dry: bool) -> int:
+    """No hook holds this request: Deny is Escape in the menu that shows it, by its id. It can cancel and never approve."""
+    if request_id is None:
+        if not (sys.stdin.isatty() or dry):
+            return _unnamed(key, f"Name the request: --request-id {offer['menu']}.", dry)
+        if not dry and not _confirm(key, "deny", offer["menu"], {"agent": offer["agent"], "what": offer["question"]}):
+            return _say("not sent.")
+    elif request_id != offer["menu"]:
+        return _say("not sent. Another request is on screen now.")
+    who = kittymux_reply.name(offer["agent"])
+    why = "" if dry else cancel_menu(key, offer["agent"], offer["menu"])
+    if why:
+        return _say(f"not sent: {why}.")
+    print("Request is on screen. Nothing sent." if dry else f"Cancelled with Escape in {who}'s menu. {who} stops there.")
+    return 0
 
 
 def answer_cmd(argv: list[str]) -> int:
-    """`kirx answer KEY allow|deny [--expect QUESTION | --prompt-id ID]` or `kirx answer KEY text WORDS… [--expect QUESTION]` — answer an
-    agent's prompt from outside its pane (the rice notch's buttons). KEY is the agents.json row's `key` (w<kitty pid>.<window>).
-    The pane's screen is read again first; nothing is typed unless the same prompt is still there (kittymux_answer.plan). The Inbox
-    passes --prompt-id FINGERPRINT:COLUMNS, the fingerprint of the whole request its event was made for (kittymux_inbox.prompt_fp) and the
-    pane's width then (kittymux_answer.event_expect); a resized pane is refused.
-    Order: the width (`kitty @ ls`), then the screen (`get-text`), the check, and `send-text` straight after, so the screen read is the
-    last thing before the keys go. kitty's send-text takes no condition, so the check and the send are not one step: the keys reach
-    the window about 20 ms after kitty read the screen, up to about 45 ms, measured on the test rig (kitty 0.51.1, three runs: the
-    check 0.3 ms, send-text ~20 ms, the read itself up to ~22 ms); it can be longer under load. A second read before sending would not
-    shrink it (it costs the same as the first). Another request in
-    that gap would need the agent to dismiss this one and draw a new one within those milliseconds; it is one key, and agents show
-    one prompt at a time. The gap is narrowed, not closed. The reads must finish within kittymux_answer.READ_S, or nothing is typed;
-    "sending" goes to stdout just before the keys, so a caller that gives up can tell "maybe sent" from "nothing typed".
-    --dry-run checks the same and prints the keys instead of typing them.
-    Exit 0 sent, 4 sent but unconfirmed (send-text started, then failed or overran SEND_S), 3 refused (the reason on stderr),
-    1 that kitty or pane is gone (or send-text could not start: nothing typed), 2 usage."""
-    import kittymux_agentsnap
-    import kittymux_answer
-    dry = "--dry-run" in argv                     # check everything, print what would be typed, type nothing
-    argv = [a for a in argv if a != "--dry-run"]
-    expect = None
-    if "--expect" in argv:
-        i = argv.index("--expect")
-        if i + 1 >= len(argv):
-            print("kirx answer: --expect needs the question", file=sys.stderr)
-            return 2
-        expect, argv = argv[i + 1], argv[:i] + argv[i + 2:]
-    prompt_id = None                              # the Inbox: allow/deny only the prompt its event was made for
-    if "--prompt-id" in argv:
-        i = argv.index("--prompt-id")
-        if i + 1 >= len(argv):
-            print("kirx answer: --prompt-id needs the event's request pin (FINGERPRINT:COLUMNS)", file=sys.stderr)
-            return 2
-        prompt_id, argv = argv[i + 1], argv[:i] + argv[i + 2:]
-    m = re.fullmatch(r"w(\d+)\.(\d+)", argv[0]) if argv else None
-    if m is None or len(argv) < 2 or argv[1] not in ("allow", "deny", "text") or (argv[1] != "text" and len(argv) != 2):
-        print("usage: kirx answer KEY allow|deny [--expect Q | --prompt-id ID] [--dry-run]  |  kirx answer KEY text WORDS… [--expect Q] [--dry-run]", file=sys.stderr)
+    """Answer an agent from outside its pane. Allow and Deny go to the waiting permission hook, by its request ID; without one only Deny is left (Escape in the menu
+    that shows that request). Words go in the agent's prompt, unsent.
+    What is possible comes from kittymux_requests.offer, the same rule the card and MCP use."""
+    dry, as_json, stay = "--dry-run" in argv, "--json" in argv, "--stay" in argv      # --stay: the card asks, and opens the pane itself once it is closed
+    argv, ids = [a for a in argv if a not in ("--dry-run", "--json", "--stay")], {}
+    for flag in ("--request-id", "--reply-id", "--expect", "--prompt-id"):
+        if flag in argv:
+            i = argv.index(flag)
+            if i + 1 >= len(argv):
+                return _say(f"{flag} needs a value", 2)
+            ids[flag], argv = argv[i + 1], argv[:i] + argv[i + 2:]
+    if not argv or not re.fullmatch(kittymux_requests.PANE, argv[0]) or any(not re.fullmatch(kittymux_requests.ID, ids.get(f, "0" * 16)) for f in ("--request-id", "--reply-id")):
+        print(USAGE, file=sys.stderr)
         return 2
-    pid, wid, how = m.group(1), m.group(2), argv[1]
+    key, how, words = argv[0], argv[1] if len(argv) > 1 else "", argv[2:]
     sdir = kittymux_layout.state_dir()
-    try:
-        with open(kittymux_agentsnap.path_for(sdir), encoding="utf-8") as f:
-            rows = json.load(f).get("agents") or []
-    except (OSError, ValueError, AttributeError):
-        rows = []
-    row = next((r for r in rows if isinstance(r, dict) and r.get("key") == argv[0]), None)
-    if row is None:
-        print(f"kirx answer: no agent {argv[0]} in agents.json", file=sys.stderr)
-        return 1
-    sock = _inbox_socket(pid)
-    if sock is None:
-        print("kirx answer: that kitty is no longer running (or has no control socket)", file=sys.stderr)
-        return 1
-    deadline = time.monotonic() + kittymux_answer.READ_S   # both reads within this, or nothing is typed (the Inbox waits kittymux_answer.WAIT_S)
-    cols = None                                   # the pane's width now: a bound answer refuses a resized pane
-    if prompt_id is not None:                     # read before the screen: the screen read is the last thing before the keys
-        rc, listing = _run(["kitty", "@", "--to", sock, "ls"], max(0.1, deadline - time.monotonic()))   # found by id: no --match
-        cols = kittymux_answer.window_columns(listing, wid) if rc == 0 else None
-    rc, screen = _run(["kitty", "@", "--to", sock, "get-text", "--match", f"id:{wid}"], max(0.1, deadline - time.monotonic()))
-    if rc != 0:
-        print("kirx answer: that pane is gone", file=sys.stderr)
-        return 1
-    keys, why = kittymux_answer.plan(how, row, screen, expect=expect, text=" ".join(argv[2:]), prompt_id=prompt_id, cols=cols)
-    if keys is not None and time.monotonic() > deadline:
-        keys, why = None, "the pane took too long to read; nothing was typed"
-    if keys is None:
-        print(f"kirx answer: not sent: {why}", file=sys.stderr)
-        return 3
-    if dry:
-        print(f"would type {keys!r} into {argv[0]} ({how})")
-        return 0
-    print(f"sending {how} to {argv[0]}", flush=True)  # the keys may land from here on, even if the caller stops waiting
-    started, status = _run_input(["kitty", "@", "--to", sock, "send-text", "--match", f"id:{wid}", "--stdin"], keys.encode(),
-                                 kittymux_answer.SEND_S)
-    if not started:
-        print("kirx answer: kitty did not take the keys", file=sys.stderr)
-        return 1
-    if status != 0:                                # it started: the keys may be in, whatever it says, however it ends or hangs
-        print("kirx answer: sent, unconfirmed: check its pane", file=sys.stderr)
-        return 4
-    kittymux_inbox.ack(sdir, time.time(), window=wid, pid=pid)
-    print(f"{OK} answered {argv[0]}: {how}")
-    return 0
+    if how in ("allow", "deny") and not words:
+        rid, offer = ids.get("--request-id"), kittymux_requests.offer(sdir, key)
+        if how == "deny" and offer["menu"]:
+            return _deny_menu(key, offer, rid, dry)
+        if rid is None:
+            held = offer["request"]
+            if held is None or not (sys.stdin.isatty() or dry):
+                return _unnamed(key, f"Name the request: --request-id {held['id']}." if held else "No permission hook is waiting there.", dry)
+            rid = held["id"]
+        try:
+            sent = kittymux_requests.submit(Path(sdir) / "asks", key, how, rid, dry=dry, confirm=None if "--request-id" in ids or dry else _confirm)
+        except (OSError, ValueError, RecursionError, OverflowError):
+            return _say("not sent. Request changed, expired, already answered or unavailable.")
+        print("Request is pending. Nothing sent." if dry else "Sent to the permission hook." if sent else "Not sent.")
+        return 0 if sent else 3
+    offer = kittymux_requests.offer(sdir, key)
+    if how == "text" and words:
+        text = sys.stdin.read(kittymux_reply.TEXT_MAX + 2) if words == ["-"] else " ".join(words)
+        return reply(key, offer, text, ids.get("--reply-id"), dry, stay)
+    if not how:
+        return _show(key, offer, as_json)
+    print(USAGE, file=sys.stderr)
+    return 2

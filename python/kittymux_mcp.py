@@ -12,20 +12,19 @@ import select
 import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 
 import kittymux_agentsnap as snap
 import kittymux_answer as answer
+import kittymux_requests as requests
 import kittymux_inbox
 import kittymux_journal as journal
 import kittymux_layout as layout
 import kittymux_sockets as sockets
 
-CLI = Path(__file__).resolve().parents[1] / "bin/kirx"
 PANE = r"w([1-9][0-9]{0,9})\.([1-9][0-9]{0,9})"
-HEX = r"[0-9a-f]{16}"
+HEX = requests.ID
 STATES = ("waiting", "done", "error", "limited", "idle")
 MAX_INPUT = 65536
 MAX_FILE = 2 * 1024 * 1024
@@ -146,8 +145,12 @@ def unread(root):
         body = row.get("body")
         if isinstance(body, str):
             event["body"] = redact(body)[:kittymux_inbox.REQUEST_MAX]
-        if isinstance(body, str) and body.strip() and event["body"] == body and answer.can_allow_deny(row):
-            event["prompt_id"] = answer.event_expect(row)
+        got = requests.offer(root, event["key"]) if event["key"] else {"request": None, "menu": ""}
+        held = got["request"]
+        if held:                                        # what kirx_answer takes, and for what. Absent: only the pane can answer
+            event.update(request_id=held["id"], body=redact(held["what"]), decisions=["allow", "deny"])
+        elif got["menu"] and got["menu"] == row.get("prompt_fp"):
+            event.update(request_id=got["menu"], decisions=["deny"])
         yield event
 
 
@@ -219,61 +222,23 @@ def answer_enabled():
     return os.environ.get("KIRX_MCP_ALLOW_ANSWER") == "1"
 
 
-def hook_request(directory, key, request_id):
-    req = document(directory / (key + ".json"), version=2)
-    if (req.get("key") != key or req.get("id") != request_id
-            or not all(type(req.get(k)) in (float, int) and math.isfinite(req[k]) for k in ("at", "until"))
-            or not req["at"] <= time.time() < req["until"]):
-        raise Unavailable("Hook request expired or changed.")
-    return req
-
-
-def hook_reply(directory, key, decision, request_id):
-    req = hook_request(directory, key, request_id)
-    details = {k: req.get(k) for k in ("agent", "tool", "cwd", "what")}
-    if not answer.confirm_mcp_answer(key, decision, request_id, details):
-        raise Unavailable("Human confirmation required. No answer sent.")
-    with tempfile.NamedTemporaryFile(dir=directory) as tmp:
-        tmp.write(f"{decision} {request_id}\n".encode())
-        tmp.flush()
-        if hook_request(directory, key, request_id) != req:
-            raise Unavailable("Hook request changed.")
-        # Publish atomically without overwriting a decision from the desktop.
-        os.link(tmp.name, directory / (key + ".answer"))
-
-
-def menu_request(root, key, prompt_id):
-    row = next((r for r in agents(root) if r["key"] == key), None)
-    if row and row.get("state") == "waiting":
-        for event in unread(root):
-            if (event.get("key") == key and event.get("agent") == row.get("agent")
-                    and event.get("prompt_id") == prompt_id):
-                return event
-    raise Unavailable("No matching waiting permission prompt.")
-
-
-def decide(root, key, decision, request_id=None, prompt_id=None):
+def decide(root, key, decision, request_id):
     if not answer_enabled():
         raise Unavailable("MCP answers are disabled by default.")
-    if (request_id is None) == (prompt_id is None):
-        raise Unavailable("Supply exactly one request_id or prompt_id.")
-    if request_id is not None:
-        hook_reply(root / "asks", key, decision, request_id)
-    else:
-        event = menu_request(root, key, prompt_id)
-        details = {"agent": event["agent"], "request": event["body"]}
-        if not answer.confirm_mcp_answer(key, decision, prompt_id, details):
+    got = requests.offer(root, key)
+    if decision == "deny" and got["menu"] == request_id:         # no hook holds it: Escape in the menu that shows it (kittymux_reply.cancel)
+        if not answer.confirm_mcp_answer(key, "deny", request_id, {"agent": got["agent"], "asks": got["question"] or "a request on its screen", "sends": "Escape: it cancels"}):
             raise Unavailable("Human confirmation required. No answer sent.")
-        if menu_request(root, key, prompt_id) != event:
-            raise Unavailable("Permission prompt changed.")
-        cmd = [str(CLI), "answer", key, decision, "--prompt-id", prompt_id]
-        try:
-            result = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, timeout=answer.WAIT_S)
-        except subprocess.TimeoutExpired:
-            raise Unavailable("Delivery uncertain. Check the pane. Do not retry.") from None
-        if result.returncode:
-            raise Unavailable("Check the pane. Do not retry automatically.")
+        from kirx_cli.answer import cancel_menu
+        if why := cancel_menu(key, got["agent"], request_id):
+            raise Unavailable(f"No answer sent: {why}.")
+        return {"key": key, "decision": "deny", "submitted": True}
+    try:
+        confirmed = requests.submit(root / "asks", key, decision, request_id, confirm=answer.confirm_mcp_answer)
+    except (OSError, ValueError, RecursionError, OverflowError):
+        raise Unavailable("Request changed, expired, already answered or unavailable. No answer sent.") from None
+    if not confirmed:
+        raise Unavailable("Human confirmation required. No answer sent.")
     return {"key": key, "decision": decision, "submitted": True}
 
 
@@ -288,10 +253,9 @@ TOOLS = {
                         {"key": KEY, "states": {"type": "array", "items": {"type": "string", "enum": list(STATES)}},
                          "since": {"type": "number"}, "timeout": {"type": "number", "minimum": 0, "maximum": 30, "default": 10}},
                         ["key"]),
-    "kirx_answer": (decide, "Requires local human confirmation for every decision. Supply exactly one request_id or prompt_id. Never retry.",
+    "kirx_answer": (decide, "Requires local human confirmation for every decision. Supply the event's request_id and one of its decisions. Without a permission hook only deny is possible. Never retry.",
                     {"key": KEY, "decision": {"type": "string", "enum": ["allow", "deny"]},
-                     "request_id": {"type": "string", "pattern": "^" + HEX + "$"},
-                     "prompt_id": {"type": "string", "pattern": "^" + answer._ID_RE.pattern + "$"}}, ["key", "decision"]),
+                     "request_id": {"type": "string", "pattern": "^" + HEX + "$"}}, ["key", "decision", "request_id"]),
 }
 
 
@@ -314,6 +278,8 @@ def call(params, cancelled=None):
         message = "kirx_answer is disabled by default. Enabling it requires KIRX_MCP_ALLOW_ANSWER=1 and human confirmation for each decision."
         return {"isError": True, "structuredContent": {"code": "disabled_by_default", "message": message},
                 "content": [{"type": "text", "text": message}]}
+    if name == "kirx_answer" and "prompt_id" in args:
+        return {"isError": True, "content": [{"type": "text", "text": "No answer sent. Open the pane from the inbox to answer a screen prompt."}]}
     handler, _, properties, required = TOOLS[name]
     if args.keys() - properties.keys() or set(required) - args.keys():
         raise ValueError

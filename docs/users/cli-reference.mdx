@@ -55,10 +55,19 @@ kirx hooks                       # print the snippet
 kirx hooks --install             # merge it into ~/.claude/settings.json, after a backup
 kirx hooks --install --ask       # also the permission hook (opt-in, below)
 kirx hooks --remove              # remove exactly those entries, after a backup
+kirx hooks --devin --install     # Devin CLI exec requests, in ~/.config/devin/config.json (--devin --remove takes it out)
 kirx hooks --codex --install     # Codex: only the permission hook, in ~/.codex/hooks.json (--codex --remove takes it out)
 ```
 
-`--ask` installs a Claude permission hook. `--codex` installs the Codex equivalent. A desktop can offer Allow and Deny while it refreshes `asks/.answerer` and Hyprland confirms another window has focus. Without both signals the terminal shows the prompt immediately. See the [desktop attention protocol](/docs/developer/attention-protocol) for heartbeat, timeout and answer formats.
+`--ask` installs a Claude permission hook. `--codex` and `--devin` install theirs. With it you can allow and deny from [the card](/docs/users/notifications-and-inbox#answer-from-the-card) and `kirx answer` while you are in another pane. Claude Code uses a new hook at once. In Codex, start a new session and trust the hook in `/hooks`. Restart Devin. Installing again brings an older permission hook up to date. `--remove` gives the file back as it was before kirX, and removes a file kirX made.
+
+```sh
+kirx hooks --for "$key"            # the agent in one pane: which file would change, and whether it needs a restart
+kirx hooks --for "$key" --install  # add the hook there. The file is the one that agent uses (CLAUDE_CONFIG_DIR, CODEX_HOME)
+kirx hooks --for "$key" --no       # the card stops offering it for that file
+```
+
+`--json` prints the plan. A desktop shell can use the same hook: see the [attention protocol](/docs/developer/attention-protocol).
 
 
 `kirx hooks --opencode --install` adds a plugin to OpenCode (`~/.config/opencode/plugins/kittymux-agent-state.js`) so it reports its own state from its events: working, waiting with the permission or question it asked, and done. `--opencode --remove` takes it out again; a file of that name you wrote yourself is never touched.
@@ -136,7 +145,7 @@ kirx rex open work --tab -S unix:///path/to/rex.sock
 
 `attach` temporarily uses the current terminal. `open` creates a tagged Rex pane with session-aware actions. Run workspace commands from the viewing kitty, since the shell on Rex may have no access to its socket. Use a session name or ID to attach to its focused terminal, or pass a terminal block name or ID. If a name is ambiguous, use the full ID. `open` defaults to a new tab and uses the Kitty instance you ran it from. `--split` opens a pane in your current tab and works with Kitty's splits layout.
 
-By default the client uses `REX_SERVER` or `$XDG_RUNTIME_DIR/rex/server.sock` (or the older `$XDG_RUNTIME_DIR/rex` socket). Use `-S` to select a Unix socket or a TCP `host:port`. TCP carries terminal input and output over plain HTTP WebSockets. Use it on a trusted connection, such as a loopback port forwarded over SSH. Start or configure the server separately.
+By default the client uses `REX_SERVER` or `$XDG_RUNTIME_DIR/rex/server.sock` (or the older `$XDG_RUNTIME_DIR/rex` socket). Use `-S` to select a Unix socket, `localhost` or a numeric loopback address with a port. Both clients use plain WebSockets locally. For another machine, forward a loopback port over SSH or a verified TLS tunnel and give kirX the local end. Use `-S tunnel://127.0.0.1:8010` for a forwarded port so web links in that pane use Rex forwarding. This label only tells kirX the loopback port leads to another machine. You must set up and authenticate the tunnel separately. Direct remote TCP and direct TLS URLs are unsupported. Start or configure the server separately.
 
 Press Ctrl+backslash twice to detach. The pane and tab close keys leave running programs on Rex. If kirX can verify a local Rex shell is at its prompt with no jobs, it closes that shell with undo. Without prompt integration or when the server cannot answer, only the view closes. Use **End shell** in the palette and confirm to stop the program everywhere, or run `kirx rex close` from the viewing kitty. After a connection drop, the client tries to resume the same stream while Rex retains it, then opens a fresh stream if needed. If the terminal program exits, press any key to close the attachment.
 
@@ -181,11 +190,14 @@ kirx settle KEY
 Sends one task to several agents, each in its own git worktree, branch and tab.
 
 ```sh
-kirx fanout "fix the login bug" claude,codex,devin [--name N] [--base REF]
+kirx fanout "the task" claude,codex,devin [--name N] [--base REF]
+kirx fanout - claude,codex,devin < task.txt      # the task from stdin: for anything secret
 kirx fanout list
 kirx fanout compare NAME
 kirx fanout clean NAME [--yes] [--force]
 ```
+
+The task is in a private file in each worktree, never on an agent's command line. See [how each agent gets it](/docs/users/launch-and-find-agents#fan-one-task-out-to-several-agents).
 
 Cleanup previews the paths until you add `--yes`. It keeps dirty worktrees and checks for unmerged commits against the configured upstream or the original base and current checkout. Use `--force` only to discard that work. If ownership cannot be verified or deletion fails, the command returns nonzero and retains the record.
 
@@ -431,17 +443,22 @@ From a Rex pane, new tabs and splits use the folder reported by the shell. Witho
 
 ## `kirx answer`
 
-Answers an agent's prompt from outside its pane, for a shell's Allow and Deny buttons (the rice notch).
+Answer an agent without opening its pane. `key` is its row's `key` in `agents.json`, for example `w1234.7`.
 
 ```sh
-kirx answer w4035.19 allow --expect "Do you want to proceed?"
-kirx answer w4035.19 deny
-kirx answer w4035.19 text yes, update the docs too
+kirx answer "$key"                                  # what it waits for, and what you can do from here (--json for scripts)
+kirx answer "$key" allow --request-id "$id"         # or deny: decides that one request
+kirx answer "$key" text "now run the linter"        # puts the words in its prompt. You press Enter
+kirx answer "$key" text - --reply-id "$id" < reply  # words from stdin, only if the conversation has not moved on
 ```
 
-`KEY` is the row's `key` in `agents.json`. Before it types anything, kirX reads that pane's screen again: `allow` and `deny` need the agent's permission menu still on screen (and, with `--expect`, the same question; with `--prompt-id FINGERPRINT:COLUMNS`, the very request an Inbox event was made for, by a fingerprint of the whole request exactly as drawn (tool, command or path, question and options) and the pane's width, so a resized pane is refused: the panel's Inbox always passes it), and `text` needs the agent to be waiting on a question it asked at the end of its turn, with no menu on screen. `allow` and `deny` work for Claude Code (`1` / Esc) and Codex (Enter / Esc), the prompts captured from the real agents; other agents are refused, so you answer them in their pane. A typed answer is one plain line. It types into that one pane, never the focused one. `--dry-run` checks the same and prints what it would type, typing nothing.
+Allow and Deny go to the agent's waiting [permission hook](/docs/developer/attention-protocol#hook-requests-in-asks). Without `--request-id`, a terminal shows the request and asks you first. A request that was replaced, expired or already answered is refused.
 
-Exit status is 0 when it typed (or, with `--dry-run`, would have), 3 when it refused (the reason is on stderr: the prompt changed or is gone, the agent is not verified), 1 when that kitty or pane is gone, and 2 for an argument.
+Without the hook, `deny` works for Claude Code and Codex. Use the `menu_id` from `--json` as the request ID. kirX presses Escape in that menu while it still shows that request, and says so. Allow needs the hook.
+
+`text` works when Claude Code, Codex, Devin, Cursor or Antigravity waits at its normal prompt with nothing typed in it. It prints `In Claude's prompt. Press Enter to send.` and shows the pane. kirX never presses Enter.
+
+Exit 0 means the decision was submitted or the words are in the prompt. Exit 3 means nothing was sent or typed, and the pane opens where it can. Exit 1 means there is no such agent, and 2 is a usage error. `--dry-run` only checks.
 
 ## `kirx join`
 

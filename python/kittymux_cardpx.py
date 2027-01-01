@@ -519,9 +519,10 @@ def _card_x(pane_w: int, card_w: int, margin_px: int, window_w: int, pane_x: int
 
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
            resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0,
-           menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None) -> Card:
+           menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None, said: str = "") -> Card:
     """The card for a pane of `pane_w` x `pane_h` device px. `palette=True` draws the 330 px command palette with 28 px rows,
-    plain line action icons, right-hand project/key column, and hairline footer; other pages keep WIDTH (520 px) and ROW_H (32 px)."""
+    plain line action icons, right-hand project/key column, and hairline footer; other pages keep WIDTH (520 px) and ROW_H (32 px).
+    `said` is what your Enter just did: it has the foot to itself."""
     s = scale
     palette = palette or menu
     head_h = PALETTE_HEAD_H if palette else HEAD_H
@@ -643,10 +644,11 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         _draw_palette_footer(pt, width, height, pal, keys, back)
     else:
         cy = height - foot / 2
+        keys = "" if said else keys
         kw = pt.text_w(keys, B.T_META, family=B.UI) if keys else 0
         if keys:
             pt.text(right - kw, cy, keys, B.T_META, pal.faint, family=B.UI)
-        help_ = shown[index].get("help") if 0 <= index < len(shown) else ""
+        help_ = said or (shown[index].get("help") if 0 <= index < len(shown) else "")
         if help_:
             B._faded(pt, left, cy, help_, B.T_META, pal.muted, max(MIN_TITLE_ROOM, right - left - kw - 2 * B.STEP), family=B.UI)
     x_px = _card_x(pane_w, W, int(round(MARGIN * s)), window_w, pane_x)

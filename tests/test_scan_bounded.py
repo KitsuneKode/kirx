@@ -228,6 +228,16 @@ class BoundedStateTests(ScanBase):
         self.assertIn("claude:pinned-old", rt["recs"])                       # pinned means keep, in memory too
         self.assertIn(f"claude:{J.RECORD_MAX + 49}", rt["recs"])             # the newest survive
 
+    def test_quitting_writes_what_the_last_pass_did_not(self):
+        J, _ = KS._journal_mod()
+        rt, now = KS._journal_rt(), KS.time.time()
+        rt["recs"]["claude:a"] = {"agent": "claude", "last": now, "open": True}
+        rt["dirty"], rt["flushed"] = True, now                               # a write is not due for another JOURNAL_FLUSH_GAP
+        KS._quit_capture(self.k.boss, None, {"confirmed": False})
+        self.assertEqual(J.load(self.state), {})
+        KS._quit_capture(self.k.boss, None, {"confirmed": True})
+        self.assertIn("claude:a", J.load(self.state))
+
     def test_journal_keys_do_not_grow_when_journal_switch_is_off(self):
         with mock.patch.object(KS, "_journal_enabled", return_value=False), \
                 mock.patch.object(KS, "_notify", return_value="sent"):
