@@ -259,7 +259,7 @@ def _many(boss, tabs, always: bool, batch="") -> None:
     mode = rule.mode()
     states, ids = rule.check(wins, mode)
     # The close rule omits quiet agents. Still protect their identity and verdict while a question is open.
-    agents = guard.window_states(wins).copy() if batch else {}
+    agent_snapshot = guard.window_states(wins).copy() if batch else {}
     planned = {t.id: (getattr(t, "os_window_id", None), tuple(w.id for w in panes(t))) for t in tabs}
 
     # Always supplies a "nothing" reason only when the entire group is quiet.
@@ -281,7 +281,7 @@ def _many(boss, tabs, always: bool, batch="") -> None:
                 latest, _ = rule.check(current, mode)
                 now = guard.window_states(current)
                 changed = next((key for key in (str(w.id) for w in current)
-                                if risk(latest, key) != risk(states, key) or now.get(key) != agents.get(key)), None)
+                                if risk(latest, key) != risk(states, key) or now.get(key) != agent_snapshot.get(key)), None)
                 if changed is not None:
                     skipped.append(_change(states.get(changed), latest.get(changed)))
                     continue
