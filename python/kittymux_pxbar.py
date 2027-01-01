@@ -466,7 +466,8 @@ def close_hit(os_window_id: int, x_px: float, y_px: float) -> int:
 
 def toggle_group(project: str, osw=None) -> None:
     """Open a folded group, or fold it again (a click on its label). The next pass redraws."""
-    folds(osw, "project").discard(project)
+    if osw is not None:
+        folds(osw, "project").discard(project)
     if project in _S.expanded:
         _S.expanded.discard(project)
     else:
