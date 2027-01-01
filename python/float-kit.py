@@ -43,6 +43,11 @@ def handle_result(args, answer, target_window_id, boss):
         _paths()
         return _reveal(boss)
     what = args[1] if len(args) > 1 else ""
+    if what == "drawer" and len(args) == 3:
+        _paths()
+        import kittymux_drawer
+        kittymux_drawer.toggle(boss, boss.window_id_map.get(target_window_id), args[2])
+        return
     if what not in ("toggle", "new", "minimize", "show"):
         return
     _paths()

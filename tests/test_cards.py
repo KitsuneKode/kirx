@@ -218,7 +218,7 @@ class Scene(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def run_scene(self, bar, drawn, pane, times=1, change=None, zoomed=False):
+    def run_scene(self, bar, drawn, pane, times=1, change=None, zoomed=False, sliver=False):
         from collections import namedtuple
         from types import SimpleNamespace as N
         from unittest import mock
@@ -228,7 +228,12 @@ class Scene(unittest.TestCase):
         w = N(id=1, geometry=None, child=None, title="", effective_padding=lambda side: 8)
         group = N(id=1, windows=[w])
         tab = N(id=1, _kirx_small=False, relayouts=0, width=pane)
-        tab.windows = N(iter_visible_groups=lambda: [group], active_group=group)
+        groups = [group]
+        if sliver:
+            tiny = N(id=2, geometry=Geometry(1790, 0, 1800, 1000, 1, 50, Spaces(), Spaces()),
+                     effective_padding=w.effective_padding)
+            groups.append(N(id=2, windows=[tiny]))
+        tab.windows = N(iter_visible_groups=lambda: groups, active_group=group)
         tab.current_layout = N(layout_state=lambda: {"maximized": zoomed})
         bounds = N(left=bar, top=0, right=1800, bottom=1000)
 
@@ -238,8 +243,9 @@ class Scene(unittest.TestCase):
             setup = getattr(tab, "_kirx_cards", None)
             tab._kirx_small = False
             if setup:
-                new = C.reshape(g, setup[0], setup[1], (8, 8, 8, 8), setup[2])
-                tab._kirx_small = new is None
+                new = C.reshape(g, setup[0], setup[1], (8, 8, 8, 8), setup[2], setup[3])
+                w._kirx_header = bool(new)
+                tab._kirx_small = sliver or new is None
                 g = new or g
             w.geometry = g
 
@@ -263,6 +269,14 @@ class Scene(unittest.TestCase):
                     tab.relayouts = 0
                 out.append(C.scene(tm, bar, 1000, drawn))
         return out, tab
+
+    def test_zoom_with_a_pill_reserves_space_only_for_rendered_cards(self):
+        from unittest.mock import patch
+        with patch.object(C.pills, "collect", return_value=((3, ()),)):
+            (scene,), _ = self.run_scene(240, 1, 1550, zoomed=True, sliver=True)
+        self.assertIsNotNone(scene)
+        self.assertEqual([pane[0] for pane in scene[2]], [1])
+        self.assertLess(scene[2][0][1][3], 1000 - C.pills.reserve(1))
 
     def test_rail_keeps_the_same_vertical_geometry(self):
         for width in (60, 72, 168, 240):

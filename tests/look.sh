@@ -245,6 +245,16 @@ if [[ -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || ( "$1" == cards-4 && -n "${KMX_
   audit=$T/frames.so
 fi
 local notice=0 path=$PATH
+if [[ -n ${KMX_DRAWERS:-} ]]; then
+  mkdir -p "$T/tools"
+  cat > "$T/tools/lazygit" <<'TOOL'
+#!/bin/sh
+pwd > "$HOME/tool-root"
+exec sleep 600
+TOOL
+  chmod +x "$T/tools/lazygit" || fail tool
+  path="$T/tools:$PATH"
+fi
 if [[ -n ${KMX_LIFECYCLE:-} ]]; then
   mkdir -p "$T/notifier"
   printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$HOME/notices"' 'echo 1' > "$T/notifier/notify-send"
@@ -391,6 +401,9 @@ for s in $SCENES; do
       fi
       if [[ -n ${KMX_ABOVE:-} ]]; then
         DISPLAY=$DISP python3 "$KMX_ABOVE" "$SOCK" "$OUT" "$THEME" "$T" "$s" "$(win)" "$KPID" || fail "floating card"
+      fi
+      if [[ -n ${KMX_DRAWERS:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/drawers.py" "$SOCK" "$OUT" "$THEME" "$T" "$(win)" "$KPID" || fail drawers
       fi
       if [[ -n ${KMX_LIFECYCLE:-} ]]; then
         DISPLAY=$DISP python3 "$REPO/tests/pane_lifecycle.py" "$SOCK" "$OUT" "$THEME" "$T" "$(win)" "$KPID" || fail "pane lifecycle"

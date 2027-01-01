@@ -6,6 +6,9 @@ normal focus action (including inbox jump) brings the group back into view.
 from __future__ import annotations
 
 from copy import copy
+import time
+
+import kittymux_drawer as drawers
 
 
 def hidden(group):
@@ -14,6 +17,10 @@ def hidden(group):
 
 def visible(tab):
     return [g for g in tab.windows.groups if not hidden(g)]
+
+
+def has_parked(tab):
+    return bool(drawers.parked(tab) or getattr(getattr(tab, "windows", None), "_kirx_filtered", False))
 
 
 def count(tab):
@@ -54,7 +61,7 @@ def is_reader(w):
             and os.path.basename(args[4]) in ("ask", "palette-kit.py", "pane-kit.py", "join-kit.py", "find-input.py"))
 
 
-def dismiss_before_minimise(boss, tab, group, base):
+def dismiss_before_minimise(boss, tab, group, base, retry=None):
     """Wait for kitty to remove the reader and relayout the real pane before moving it."""
     import kittymux_modal as modal
     for reader in tab:
@@ -71,8 +78,11 @@ def dismiss_before_minimise(boss, tab, group, base):
         def removed(_reader):
             if (boss.window_id_map.get(base.id) is base and base.tabref() is tab
                     and tab.windows.group_for_window(base) is group):
-                import kittymux_float
-                kittymux_float.minimise(boss, base)
+                if retry:
+                    retry()
+                else:
+                    import kittymux_float
+                    kittymux_float.minimise(boss, base)
 
         reader.actions_on_removal.append(removed)
         boss.mark_window_for_close(reader)
@@ -97,6 +107,7 @@ def minimise(tab, base, kind):
     if kittymux_closeguard.asking(base.id):
         kittymux_closeguard.clear()
     base._kirx_min = kind
+    base._kirx_min_order = time.monotonic_ns()
     tab.windows._kirx_filtered = True
     if tab.windows.active_group is group:
         tab.windows.set_active_group(other.id)
@@ -162,6 +173,8 @@ def explicit_focus(original):
     Finish kitty's focus dispatch before moving a group between windows."""
     def set_active_window(boss, window, *args, **kwargs):
         w = boss.window_id_map.get(window) if isinstance(window, int) else window
+        if getattr(w, "_kirx_parked", None):
+            drawers.reveal(boss, w, focus=False)
         floating = getattr(w, "_kirx_min", None) == "float"
         result = original(boss, window, *args, **kwargs)
         if floating and result is not None and not w._kirx_min:
@@ -178,12 +191,18 @@ def listing(original):
         if kind := getattr(w, "_kirx_min", None):
             # Runtime only. User vars become --var arguments in session files.
             result["kirx_minimised"] = kind
+        if getattr(w, "_kirx_parked", None):
+            result["kirx_drawer_hidden"] = True
         return result
     return as_dict
 
 
 def question(boss, tm, tabs, noun, answer):
-    ids = {w.id for tab in tabs for w in tab if getattr(w, "_kirx_min", None)}
+    def targets(scope):
+        return {w.id for tab in scope for w in tab if getattr(w, "_kirx_min", None)} | {
+            w.id for tab in scope for w in drawers.parked(tab)}
+
+    ids = targets(tabs)
     if not ids:
         return False
     if tm.confirm_close_window_id and tm.confirm_close_window_id in boss.window_id_map:
@@ -194,8 +213,13 @@ def question(boss, tm, tabs, noun, answer):
     def finish(ok, *_):
         tm.confirm_close_window_id = 0
         scope = list(tm) if noun == "window" else tabs
-        current = {w.id for tab in scope for w in tab if getattr(w, "_kirx_min", None)}
-        answer(ok and current == ids and members == {w.id for tab in scope for w in tab})
+        approved = ok and targets(scope) == ids and members == {w.id for tab in scope for w in tab}
+        if approved:
+            for tab in scope:
+                for w in drawers.parked(tab):
+                    drawers.forget(w)
+                    boss.mark_window_for_close(w)
+        answer(approved)
 
     label = "pane" if len(ids) == 1 else "panes"
     popup = boss.confirm(f"Close this {noun}, including {len(ids)} minimised {label}?", finish,
@@ -209,7 +233,9 @@ def close_tab(original):
         tm = tab.tab_manager_ref()
         # Kitty marks the whole tab immediately before calling this method
         # from its own positive confirmation callback.
-        if tm and any(getattr(w, "_kirx_min", None) for w in tab) and not all(w.close_confirmed for w in tab):
+        # An independent drawer isn't included in kitty's own count.
+        if tm and (drawers.parked(tab) or (any(getattr(w, "_kirx_min", None) for w in tab)
+                                           and not all(w.close_confirmed for w in tab))):
             if tm.active_tab is not tab:
                 tm.set_active_tab(tab)
             def answer(ok):
@@ -316,12 +342,12 @@ def text_rows(tm, tid, index, screen, start, stop, draw, paint):
     if index == 1 and paint:
         tm._kirx_text_hits = {}
     tab = tm.tab_for_id(tid)
-    if not tab or not getattr(tab.windows, "_kirx_filtered", False):
+    if not tab or not has_parked(tab):
         return start
     import kittymux_closeguard
     from kittymux_place import clean
 
-    panes = [w for w in tab if getattr(w, "_kirx_min", None)]
+    panes = [w for w in tab if getattr(w, "_kirx_min", None)] + list(drawers.parked(tab))
     states = kittymux_closeguard.window_states(panes)
     panes.sort(key=lambda w: states[str(w.id)][0] not in ("waiting", "limited"))
     for w in panes:

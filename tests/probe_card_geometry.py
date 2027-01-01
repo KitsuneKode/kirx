@@ -43,6 +43,8 @@ def handle_result(args, answer, wid, boss):
         cells = {g.windows[0].id: list(g.geometry[:4]) for g in tm.active_tab.windows.iter_visible_groups()}
         data.append(
             dict(
+                pills=dict(state.get("pills", ())),
+                hidden_drawer=bool(getattr(tm.active_window, "_kirx_parked", None)),
                 cards=cards, active=tm.active_window.id, drop=getattr(tm, "_kirx_drop", None),
                 restored={row.restore: row.state for group in state.get("sig", ((),))[0]
                           for row in group.rows if row.restore},

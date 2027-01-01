@@ -814,7 +814,7 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
         hdr_rows = min(hdr_rows, 1)                          # what an agent asks comes before a roomy header
     said = said if hdr_rows + 2 <= room else ""
     tm = get_boss().os_window_map.get(draw_data.os_window_id)
-    parked = bool(tm and getattr(getattr(tm.tab_for_id(tab.tab_id), "windows", None), "_kirx_filtered", False))
+    parked = bool(tm and kittymux_minimise.has_parked(tm.tab_for_id(tab.tab_id)))
     label = label if hdr_rows + 1 + bool(said) + 1 + parked <= room else ""
     top = y0 + hdr_rows + bool(label)                        # the title's line
     last = top + bool(said)

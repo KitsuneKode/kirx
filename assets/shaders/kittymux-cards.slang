@@ -181,6 +181,9 @@ float4 paintCards(float4 color, KittyTextures t, KittyCustomShaderData d) {
             return ground(t, size);
         return sidebar(color);
     }
+    // The row map never marks the strip as cells. Keep the painted pills
+    // before paneAt would turn the empty area below the grid into ground.
+    if (p.y >= size.y - field(t, size, PILL_HEIGHT)) return color;
     // The fields take a second row only in the narrowest rail.
     int stride = room.x * size.x > 80 ? 4096 : max(1, int(field(t, size, BAR_WIDTH)) - 4);
     float h = field(t, size, HEADER_HEIGHT);

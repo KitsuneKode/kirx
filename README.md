@@ -66,7 +66,9 @@ Pick the one that fits. kirX is for people who want kitty's renderer and an agen
 
 Use `ctrl+alt+shift+equal` to move a pane into its own floating OS window and back. `ctrl+alt+shift+minus` restores minimised panes on kitty 0.51.1. With none minimised, it hides floating panes. Placement depends on the window manager.
 
-With [pane cards](docs/users/customization.mdx) enabled on kitty 0.51.1, hover over a header or right-click it for pane controls. **Put back** returns a float to its split. **Minimise** keeps one pane running under its tab in the drawn or text sidebar. Click that row to bring it back. Double-click a header to maximise or restore. While dragging a card, press Escape or release outside the window to cancel.
+With [pane cards](docs/users/customization.mdx) enabled on kitty 0.51.1, hover over a header or right-click it for pane controls. **Put back** returns a float to its split. **Minimise** keeps one pane running under its tab in the drawn or text sidebar. Click that row or the pill at the bottom right to bring it back. Double-click a header to maximise or restore. While dragging a card, press Escape or release outside the window to cancel.
+
+Search the palette for **drawer** to toggle a shell on the right or at the bottom, or **lazygit** to open the current checkout. Both use floating OS windows. See [drawers](docs/users/tabs-and-panes.mdx#drawers).
 
 Ordinary tabs run under kitty. Saving a session restores the layout and can resume conversations after kitty closes. For processes that stay alive, start a workspace on a running local Rex server with `kirx rex workspace --new`. Use `kirx rex detach` to close the view and `kirx rex restore` to return to the last Rex pane while the server is still running. Use `kirx rex running` or search **Still running** in the palette to find Rex panes without a view in this kitty. Press Enter to open one. Persistent launches (`kirx rex mode on`) and startup restore (`kirx settings on rex-autoreattach`) are separate opt-ins.
 

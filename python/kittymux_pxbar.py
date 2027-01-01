@@ -241,13 +241,13 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         tm = get_boss().os_window_map.get(os_window_id)
     except (ImportError, AttributeError):
         tm = None
-    scene, card_hits, encode = None, {}, None
+    scene, card_hits, encode, pill_hits = None, {}, None, []
     if tm and ("kittymux-pxbar-cards.pipeline" in str(get_options().custom_shaders) or getattr(tm, "_kirx_owner", None)):
         import kittymux_cards as cards
         scene = cards.scene(tm, right, fb_h, scale)
         if scene:
             def encode(surface, opaque):
-                return cards.encode(surface, scene, pal, _resources(), fb_h, scale, card_hits)
+                return cards.encode(surface, scene, pal, _resources(), fb_h, scale, card_hits, pill_hits)
     rail = right < RAIL_MAX * scale
     rows = [r for g in groups for r in (g.rows or ((None,) if rail else ()))]
     active = next((r.tab_id for r in rows if r and r.active), 0)
@@ -280,7 +280,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     wakeup_main_loop()
     _S.last_ms = (time.perf_counter() - t0) * 1000
     inset = scene[1].margin if scene else 0
-    _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
+    _S.windows[os_window_id] = {"pills": tuple(pill_hits), "sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
                               "right": right, "shown": pic.shown, "total": pic.total}
     return True
 

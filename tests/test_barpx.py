@@ -232,6 +232,36 @@ class ControlsTest(unittest.TestCase):
         following = B.render(groups, pal(), 64, 360, start=1)
         self.assertEqual(next(h.tab_id for h in following.hits if h.kind == "tab"), 1)
 
+    def test_minimised_rail_uses_the_program_and_centres_whole_words(self):
+        from kittymux_paint import Painter
+        with patch.object(B, "_faded", wraps=B._faded) as draw, patch.object(Painter, "tile") as tile:
+            rows = [G.Row(1, "Write tests", "web", mark="openai", restore=2),
+                    G.Row(1, "sh", "web", restore=3)]
+            B.render(G.group(rows), pal(), 72, 510)
+        self.assertEqual([c.args[2] for c in tile.call_args_list], ["openai", ""])
+        self.assertEqual([c.args[3] for c in draw.call_args_list], ["Write", "sh"])
+        for call in draw.call_args_list:
+            self.assertAlmostEqual(call.args[1] + call.args[6] / 2, 36)
+
+    def test_pill_measures_title_before_fading_and_drops_unused_badge(self):
+        import kittymux_paint as paint
+        import kittymux_pills as pills
+        for scale in (1, 4/3):
+            for bg, fg in [(0xffffff, 0x1f2328), (0x0d1116, 0xdce0e5)]:
+                theme = th.from_colors(dict(background=bg, foreground=fg))
+                side = paint.cairo.ImageSurface(paint.cairo.FORMAT_ARGB32, 72, 600)
+                boxes = []
+                rows = [(1, (0, 0, 300, 34), "Write tests", "web", "openai", "working"),
+                        (2, (0, 0, 300, 34), "sh", "web", "", "idle")]
+                with patch.object(B, "_faded", wraps=B._faded) as draw:
+                    pills.paint(side, 800, scale, rows, theme, paint.Resources(), boxes, 1)
+                short = boxes[-1][1]
+                self.assertLess((short[2] - short[0]) / scale, 100)
+                titles = {c.args[3]: c for c in draw.call_args_list}
+                for title in ("Write tests", "sh", "web"):
+                    pt, _, _, _, size, _, room = titles[title].args
+                    self.assertGreaterEqual(room, pt.text_w(title, size))
+
     def test_rail_uses_whole_words_before_fading(self):
         from unittest.mock import patch
         with patch.object(B, "_faded", wraps=B._faded) as draw:

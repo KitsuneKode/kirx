@@ -10,6 +10,7 @@ from pathlib import Path
 
 import kittymux_atlas as atlas
 import kittymux_minimise
+import kittymux_pills as pills
 
 ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "native/target/release/libcards_encode.so"
@@ -95,8 +96,12 @@ def outer_box(g):
     return g.left - s.left, g.top - s.top, g.right + s.right, g.bottom + s.bottom
 
 
-def reshape(g, bounds, scale, pad, cell):
+def reshape(g, bounds, scale, pad, cell, strip=0):
     outer = outer_box(g)
+    # Only the bottom row gives up space for the strip. Kitty resizes
+    # its PTYs to these cell counts, including full-screen applications.
+    if strip and outer[3] == bounds[3] + strip:
+        outer = (*outer[:3], bounds[3])
     l, t, r, b = card(outer, bounds, scale)
     # The existing pixel bar imposes 8 pt. Preserve padding above that floor.
     x = l + (round(10 * scale) if pad[0] <= round(32 * scale / 3) else pad[0])
@@ -189,7 +194,13 @@ def title_mouse(original):
             return  # A button can never start a native pane drag.
 
         events = tm.recent_title_bar_mouse_events
-        cards = px._S.windows.get(tm.os_window_id, {}).get("cards", {})
+        state = px._S.windows.get(tm.os_window_id, {})
+        boxes = state.get("pills", ())
+        if (boxes or press) and pills.mouse(tm, tab, boxes, wid, x, y, button, action):
+            return
+        cards = state.get("cards", {})
+        if boxes and not press and wid in cards and y >= cards[wid][1][3] and not get_window_being_dragged()[0]:
+            return  # Extra title area beside the cells is never a drag handle.
         target = hit(cards[wid], x, y) if wid in cards else None
         if button == -1 and not press:
             import kittymux_panedrag
@@ -281,9 +292,10 @@ def install():
                 tab = w.tabref()
                 setup = getattr(tab, "_kirx_cards", None)
                 if setup:
-                    bounds, scale, cell = setup
+                    bounds, scale, cell = setup[:3]
+                    strip = setup[3] if len(setup) > 3 else 0
                     pad = tuple(w.effective_padding(side) for side in ("left", "top", "right", "bottom"))
-                    new = reshape(g, bounds, scale, pad, cell)
+                    new = reshape(g, bounds, scale, pad, cell, strip)
                     if new:
                         g = new
                         rect = card(outer_box(g), bounds, scale)
@@ -306,7 +318,14 @@ def install():
                         continue
                     if not getattr(win, "_kirx_title", None):
                         win._kirx_title = WindowTitleBarScreen(*cell)
-                    set_window_title_bar_render_data(win.os_window_id, win.tab_id, win.id, win._kirx_title.screen, *header)
+                    area = header
+                    if strip and outer_box(g)[3] == bounds[3]:
+                        # C checks this window's terminal first. Extend its
+                        # blank title screen down through the reserved strip.
+                        # Stay within this column, clear of all other grids.
+                        left, _, right, _ = outer_box(g)
+                        area = left, header[1], right, bounds[3] + strip
+                    set_window_title_bar_render_data(win.os_window_id, win.tab_id, win.id, win._kirx_title.screen, *area)
             return result
 
         return apply
@@ -463,7 +482,10 @@ def scene(tm, width, height, drawn):
         if packing is None:
             reset(tm)
             return None
-        setup = bounds, scale, (cw, ch)
+        items = pills.collect(tab, bounds, scale)
+        strip = pills.reserve(scale) if items else 0
+        bounds = (*bounds[:3], vh - strip)
+        setup = bounds, scale, (cw, ch), strip
         if getattr(tm, "_kirx_owner", None) is None and getattr(tm, "_kirx_rejected", None) == shape(tab, setup):
             return None                     # it did not fit and nothing changed: do not resize the panes to find out again
         if getattr(tm, "_kirx_owner", None) is not tab or getattr(tab, "_kirx_cards", None) != setup:
@@ -483,6 +505,12 @@ def scene(tm, width, height, drawn):
                 reset(tm)
                 tm._kirx_rejected = shape(tab, setup)
                 return None
+        if strip and any(outer_box(g.windows[0].geometry)[3] > bounds[3] for g in groups):
+            # A layout that did not yield the strip gets ordinary panes.
+            # The sidebar and palette remain available without hiding text.
+            reset(tm)
+            tm._kirx_rejected = shape(tab, setup)
+            return None
         tm._kirx_rejected = None
         panes = []
         floating = getattr(tm, "wm_class", "") == "kittymux-float"
@@ -532,7 +560,7 @@ def scene(tm, width, height, drawn):
                 border = opts.bell_border_color
             if border is not None:
                 accent = int(border)
-        return scale, packing, disambiguate(panes), int(opts.background), opts.background_opacity, vw, accent, actions, getattr(tm, "_kirx_drop", None)
+        return scale, packing, disambiguate(panes), int(opts.background), opts.background_opacity, vw, accent, actions, getattr(tm, "_kirx_drop", None), items
     finally:
         tm._kirx_busy = False
 
@@ -594,13 +622,14 @@ def glyphs(cr, scale, y, color, actions):
     cr.restore()
 
 
-def encode(side, scene, pal, resources, height, bar_scale, hits):
+def encode(side, scene, pal, resources, height, bar_scale, hits, pill_hits=None):
     from kittymux_paint import Painter, cairo, rgb
     from kittymux_theme import pane_lines
     from kittymux_barpx import _faded, _mark
 
     scale, packing, panes, bg, opacity, viewport, accent = scene[:7]
-    actions, drop = scene[7:] or (ACTIONS, None)
+    actions, drop = scene[7:9] or (ACTIONS, None)
+    items = scene[9] if len(scene) > 9 else ()
     span = 26 * len(actions) + 10
     panes = sorted(panes, key=lambda p: p[1])        # the row map counts them from the left
     width, h = side.get_width(), round(36 * scale)
@@ -618,6 +647,7 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     slot = atlas.CardField
     fields = [0] * slot.CONTROL_MASK
     fields[slot.FORMAT_TAG] = atlas.CARD_FORMAT
+    fields[slot.PILL_HEIGHT] = pills.reserve(scale) if items else 0
     fields[slot.PANE_COUNT] = len(panes)
     fields[slot.INK_MARGIN] = packing.margin
     fields[slot.HEADER_HEIGHT] = h
@@ -683,6 +713,9 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         _held["slow"] = True
         kittymux_diag.log_failure(kittymux_layout.state_dir(), "cards", f"{lost} of {height} rows of a {viewport} px window with "
                                   f"{len(panes)} panes have no quick lookup, so the graphics chip works harder there")
+    if items:
+        side = pills.paint(side, viewport, scale, items, pal, resources, pill_hits if pill_hits is not None else [], opacity)
+        width = viewport
     side.flush()
     buf = ct.create_string_buffer(min(32_000_000, 4 * width * height + height + 4096))
     src = ct.c_ubyte.from_buffer(side.get_data())

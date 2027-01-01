@@ -69,7 +69,7 @@ def floats_from_ls(data) -> list:
                 uv = w.get("user_vars") if isinstance(w.get("user_vars"), dict) else {}
                 home = str(tab.get("id") if parked else uv.get(HOME_VAR) or "")
                 out.append({"os": ow.get("id"), "window": w["id"], "title": str(w.get("title") or ""), "cwd": str(w.get("cwd") or ""),
-                            "minimized": parked or str(uv.get(MIN_VAR) or "") in ("1", "split"), "home": int(home) if home.isdigit() else None})
+                            "minimized": parked or bool(w.get("kirx_drawer_hidden")) or str(uv.get(MIN_VAR) or "") in ("1", "split"), "home": int(home) if home.isdigit() else None})
     return out
 
 
@@ -120,7 +120,7 @@ def prepare(pid: int) -> dict:
     return {"parent": _rect(parent) if parent.get("pid") == pid and parent.get("class") != FLOAT_CLASS else None, "known": known}
 
 
-def place_later(pid: int, plan: dict) -> None:
+def place_later(pid: int, plan: dict, edge=None) -> None:
     """In a thread (kitty's loop never waits on hyprctl): find the float's new OS window and put it over the middle of the kitty window."""
     if not plan or not plan.get("parent"):
         return
@@ -130,7 +130,9 @@ def place_later(pid: int, plan: dict) -> None:
         while time.monotonic() < end:
             fresh = [c for c in _clients() if c.get("class") == FLOAT_CLASS and c.get("pid") == pid and c.get("address") not in plan["known"]]
             if fresh:
-                for cmd in place_lua(str(fresh[-1].get("address") or ""), placement(plan["parent"])):
+                from kittymux_drawer import place
+                rect = place(plan["parent"], edge) if edge else placement(plan["parent"])
+                for cmd in place_lua(str(fresh[-1].get("address") or ""), rect):
                     _hypr("dispatch", cmd)
                 return
             time.sleep(0.05)
@@ -249,12 +251,16 @@ def float_window(boss, window) -> bool:
     layout = tab.current_layout
     pairs = layout.layout_state().get("pairs")
     plan = prepare(os.getpid())
+    if plan:
+        # During an edge change the previous float may still be the
+        # compositor's active client. Retain the original parent rectangle.
+        window._kirx_parent = plan["parent"] = plan.get("parent") or getattr(window, "_kirx_parent", None)
     osw = boss.add_os_window(wclass=FLOAT_CLASS)
     window.set_user_var(HOME_VAR, str(tab.id))
     boss._move_window_to(window, target_tab_id="new", target_os_window_id=osw)
     if pairs and group and tab.windows.groups:
         window._kirx_split = group.id, pairs, layout.layout_state().get("pairs")
-    place_later(os.getpid(), plan)
+    place_later(os.getpid(), plan, getattr(window, "_kirx_edge", None))
     return True
 
 
@@ -275,6 +281,9 @@ def minimise(boss, w):
         return True
     floating = _is_float_os(boss, w.os_window_id)
     if floating:
+        import kittymux_drawer
+        if kittymux_drawer.hide(boss, w):
+            return True
         if not _destination(boss, w) or not put_back(boss, w):
             return False
     return kittymux_minimise.minimise(w.tabref(), w, "float" if floating else "split")
@@ -286,12 +295,15 @@ def hidden_panes(boss):
 
 def with_minimised(boss, tm, rows):
     """Preserve tab order in activity, project and attached-session views."""
-    if not rows or not any(getattr(tab.windows, "_kirx_filtered", False) for tab in tm):
+    import kittymux_drawer
+    if not rows or not any(kittymux_drawer.parked(tab) or getattr(tab.windows, "_kirx_filtered", False) for tab in tm):
         return rows
     from dataclasses import replace
     import kittymux_closeguard as guard
+    import kittymux_logos as logos
+    from kittymux_cards import foreground
     from kittymux_place import clean
-    children = {}
+    children = {tab.id: list(kittymux_drawer.parked(tab)) for tab in tm if kittymux_drawer.parked(tab)}
     for w in hidden_panes(boss):
         tab = w.tabref()
         if tab and tab.os_window_id == tm.os_window_id:
@@ -303,7 +315,9 @@ def with_minimised(boss, tm, rows):
         panes = []
         for w in children.get(row.tab_id, ()):
             state, agent = guard.window_states([w])[str(w.id)]
-            panes.append(replace(row, title=clean(w.title or agent or "Pane"), active=False, state=state,
+            cmd = foreground(w.child)[0] if getattr(w, "child", None) else ()
+            mark = logos.logo_for_cmdlines([cmd]) or logos.key_for_agent(agent)
+            panes.append(replace(row, mark=mark, title=clean(w.title or agent or "Pane"), active=False, state=state,
                                  meta="", stack=(), path="", muted=False, progress=None, restore=w.id))
         out.append(replace(row, minimised=tuple(panes)) if panes else row)
     return out
@@ -336,7 +350,7 @@ def minimize_toggle(boss) -> str:
     """Hide every float (they keep running), or, when all are hidden, bring them all back. Returns what it did."""
     from kitty.constants import version
     if tuple(version)[:3] == (0, 51, 1):
-        parked = list(hidden_panes(boss))
+        parked = list(hidden_panes(boss)) + [w for _, w in float_windows(boss) if getattr(w, "_kirx_parked", None)]
         if parked:
             for w in parked:
                 show(boss, w.id)
@@ -372,6 +386,9 @@ def show(boss, window_id: int, *, focus=True) -> bool:
     from kitty.fast_data_types import toggle_os_window_visibility
     w = boss.window_id_map.get(window_id)
     tab = w.tabref() if w is not None else None
+    if getattr(w, "_kirx_parked", None):
+        import kittymux_drawer
+        return kittymux_drawer.reveal(boss, w, focus)
     if tab and (kind := getattr(w, "_kirx_min", None)):
         group = tab.windows.group_for_window(w)
         if not group:

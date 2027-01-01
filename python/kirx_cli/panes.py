@@ -23,8 +23,9 @@ def focus_cmd(argv: list[str]) -> int:
 def float_cmd(argv: list[str]) -> int:
     """`kirx float toggle|new|minimize|show WINDOW_ID` — floating panes in the kitty this runs inside (see kittymux_float)."""
     ok = (len(argv) == 1 and argv[0] in ("toggle", "new", "minimize")) or (len(argv) == 2 and argv[0] == "show" and argv[1].isdigit())
-    if not ok:
-        print("usage: kirx float toggle|new|minimize|show WINDOW_ID", file=sys.stderr)
+    from kittymux_drawer import KINDS
+    if not ok and not (len(argv) == 2 and argv[0] == "drawer" and argv[1] in KINDS):
+        print("usage: kirx float toggle|new|minimize|show WINDOW_ID|drawer right|bottom|lazygit", file=sys.stderr)
         return 2
     sock = _own_kitty_socket()
     if sock is None:

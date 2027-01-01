@@ -84,3 +84,13 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 
 - **Find keeps existing markers intact.** In kitty 0.51.1, `Window.current_marker_spec` drops the flags of an insensitive marker. `scroll_to_mark` steps by marked line and `Screen.set_marker` walks all history. Find counts matches in a row index and installs peer markers only after a typing pause. A transient overlay's `apply_options` handles the first reload even when the custom bar module is still cached.
 - **A running kitty keeps the first copy of a shared library.** The loader matches by path, so `importlib.reload` plus `CDLL(same path)` returns the OLD code after an upgrade. `kittymux_cards.encoder` loads through an open descriptor and checks what the library produces.
+
+### Why a terminal cannot use the palette layer
+
+In stock kitty 0.51.1, `Window.set_geometry` resized an ordinary front PTY to 28 × 9 over a 60 × 20 rear PTY in a private Xvfb test. The front text and cursor appeared and typing reached the front. Both clients used mouse modes 1000 and 1006. A click on the front produced SGR press and release at column 15, row 7 **in the rear client**. Wheel up also reached the rear. A Shift drag selected no front text. Even with `redirect_mouse_handling(True)` swallowing button input, wheel down reached the rear. Resizing the OS window restored the split. Zoom, tab switch and config reload retained layout geometry.
+
+The renderer walks visible windows forwards (`kitty/child-monitor.c:1147–1157`). Mouse lookup walks the same array forwards and stops on the first hit (`kitty/mouse.c:1152–1168`). Reordering reverses both. The palette can forward a subset of button events to its own reader, but `scroll_event` looks up a window directly (`mouse.c:1978–1998`). A normal terminal needs native selection, tracking, scrollback and grabbing to agree on the topmost window. Keep OS floats until kitty provides that routing.
+
+### Float texture lifetime
+
+In kitty 0.51.1, `child-monitor.c:1505–1511` destroys the GLFW window before removing the OS window from state. By the time `state.c:620` frees the background, that context is gone. In software GL, creating and closing a 640 × 400 card float 200 times left 200 textures of that size. The terminal image count remained zero. Release a published float picture in `Boss.mark_os_window_for_close` on an imperative close, while kitty can still select its GL context. A cancelled close keeps its picture. Standalone drawers keep the same OS window for their whole lifetime.
