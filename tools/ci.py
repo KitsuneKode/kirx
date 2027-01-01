@@ -14,6 +14,7 @@ ENDS = VERSIONS[0], VERSIONS[-1]
 # The last column says what the related rig in parentheses doesn't cover.
 PR = {
     "install": 12,       # clean install, reinstall and uninstall (upgrade)
+    "start": 12,         # built shaders are on at once, the compiler is not run (timers)
     "state": 16,         # screen verdicts and spinner cadence (inbox)
     "scroll": 6,         # classify live output behind scrollback (state)
     "psp": 2,            # OSC relay and no-relay control (state)

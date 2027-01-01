@@ -3,17 +3,42 @@
 from __future__ import annotations
 
 import functools
+import importlib
 import math
 import os
 import sys
+import types
 from collections import OrderedDict
 
-import gi
-gi.require_version("Pango", "1.0")
-gi.require_version("PangoCairo", "1.0")
-gi.require_version("Rsvg", "2.0")
+
+def _load_pango():
+    """gi looks up two names in asyncio while it loads, for programs with an event loop. Loading asyncio for them is 30 ms of
+    every new window and every card, so gi gets a stand-in with those names; anything else it asks for is the real module's."""
+    def real(name):
+        if name.startswith("__"):                # the import system looking at the stand-in
+            raise AttributeError(name)
+        if sys.modules.get("asyncio") is stand_in:
+            del sys.modules["asyncio"]
+        return getattr(importlib.import_module("asyncio"), name)
+
+    stand_in = types.ModuleType("asyncio")
+    stand_in.__getattr__ = real
+    stand_in.InvalidStateError = type("InvalidStateError", (Exception,), {})
+    stand_in._get_running_loop = lambda: None
+    sys.modules.setdefault("asyncio", stand_in)
+    try:
+        import gi
+        for name, version in (("Pango", "1.0"), ("PangoCairo", "1.0"), ("Rsvg", "2.0")):
+            gi.require_version(name, version)
+        from gi.repository import Pango, PangoCairo, Rsvg
+    finally:
+        if sys.modules.get("asyncio") is stand_in:
+            del sys.modules["asyncio"]
+    return Pango, PangoCairo, Rsvg
+
+
+Pango, PangoCairo, Rsvg = _load_pango()
 import cairo  # noqa: E402
-from gi.repository import Pango, PangoCairo, Rsvg  # noqa: E402
 
 import kittymux_logos as logos  # noqa: E402
 import kittymux_theme as th  # noqa: E402
