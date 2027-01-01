@@ -76,13 +76,19 @@ def viewport(window):
 
 
 def usable(boss) -> bool:
-    """Whether a picture may float over the panes here: this kitty, the drawn look on, and nobody else holding the pointer."""
+    """Whether a picture may float over the panes now: cards are drawn here, and nobody else holds the pointer."""
+    try:
+        return drawn() and not boss.current_visual_select and boss.mouse_handler in (None, boss.visual_window_select_mouse_handler)
+    except AttributeError:
+        return False
+
+
+def drawn() -> bool:
+    """Whether this kitty draws its cards as pictures at all."""
     try:
         from kitty.constants import version
         import kittymux_switches as switches
-        if (tuple(version)[:3] != (0, 51, 1) or os.environ.get("KITTYMUX_NO_PIXELS") == "1"
-                or not switches.enabled("pxbar") or boss.current_visual_select
-                or boss.mouse_handler not in (None, boss.visual_window_select_mouse_handler)):
+        if tuple(version)[:3] != (0, 51, 1) or os.environ.get("KITTYMUX_NO_PIXELS") == "1" or not switches.enabled("pxbar"):
             return False
         import kittymux_cardpx  # noqa: F401
     except (ImportError, ValueError, AttributeError):

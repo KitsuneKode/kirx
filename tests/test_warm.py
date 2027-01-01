@@ -3,6 +3,7 @@ import array
 import json
 import os
 import select
+import shutil
 import signal
 import socket
 import subprocess
@@ -30,19 +31,21 @@ count = []
 def card(args):
     count.append(1)
     print(json.dumps(dict(pid=os.getpid(), sid=os.getsid(0), ppid=os.getppid(), tty=os.isatty(0), front=os.tcgetpgrp(0) == os.getpgrp(), args=args, count=len(count),
-                          env=dict(os.environ), cwd=os.getcwd(), fds=sorted(os.listdir("/proc/self/fd")), ls=card.remote_control(["ls"]).stdout)))
+                          env=dict(os.environ), cwd=os.getcwd(), fds=sorted(os.listdir("/proc/self/fd")), files=[os.readlink("/proc/self/fd/" + f) for f in os.listdir("/proc/self/fd") if os.path.lexists("/proc/self/fd/" + f)], ls=card.remote_control(["ls"]).stdout)))
     input()
 card.remote_control = lambda cmd, **how: types.SimpleNamespace(stdout="asked kitty")
 runner.main = lambda: runner.import_kitten_main_module(0, 0)["start"](sys.argv[1:])
 import kittymux_warm as W
 W.IDLE_S = {idle}
+{more}
 W._load = lambda config, kit: {{"start": card, "end": None}}
 W.serve()
 """
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Linux only, as the product")
-class Parent(unittest.TestCase):
+class Program(unittest.TestCase):
+    """A real parent, and a kitty that asks it."""
     idle = 60
 
     def setUp(self):
@@ -50,22 +53,30 @@ class Parent(unittest.TestCase):
         self.conn, self.parent = self.start()
         self.assertEqual(self.conn.recv(1), W.READY)
 
-    def start(self):
+    def start(self, more="", python=None):
         ours, theirs = socket.socketpair()
         ours.settimeout(10)
         with theirs:
-            parent = subprocess.Popen([sys.executable, "-c", PARENT.format(python=os.path.join(ROOT, "python"), idle=self.idle), "/cfg", "kit.py", self.name[1:]],
+            parent = subprocess.Popen([sys.executable, "-c", PARENT.format(python=python or os.path.join(ROOT, "python"), idle=self.idle, more=more), "/cfg", "kit.py", self.name[1:]],
                                       stdin=theirs, stdout=subprocess.DEVNULL, start_new_session=True)
         self.addCleanup(lambda: (ours.close(), parent.poll() is None and parent.kill(), parent.wait(10)))
         return ours, parent
 
-    def ask(self, conn=None, words=None, send=True):
-        """(pid, kitty's end of its terminal), as kittymux_warm.fork and send do."""
+    def connect(self):
+        """Another kitty."""
+        other = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(other.close)
+        other.settimeout(10)
+        other.connect(self.name)
+        return other
+
+    def ask(self, conn=None, words=None, send=True, remote=None):
+        """(pid, kitty's end of its terminal), as kittymux_warm.fork and send do. Without `send` the pipe's end to write to stays open for `tell`."""
         conn = conn or self.conn
         master, slave = os.openpty()
         self.addCleanup(lambda: self.close(master))
         r, w = os.pipe()
-        socket.send_fds(conn, [W.ASK], [slave, r])
+        socket.send_fds(conn, [W.ASK], [slave, r, *([remote.fileno()] if remote else [])])
         os.close(slave)
         os.close(r)
         pid = int.from_bytes(conn.recv(4), "little")
@@ -95,6 +106,9 @@ class Parent(unittest.TestCase):
             time.sleep(.01)
         return not os.path.exists(f"/proc/{pid}")
 
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux only, as the product")
+class Parent(Program):
     def test_every_opening_is_the_same_as_the_first(self):
         for n in range(4):
             pid, master = self.ask(words={"ls": "[1]"} if n == 2 else None)
@@ -107,6 +121,82 @@ class Parent(unittest.TestCase):
             self.assertEqual(len(card["fds"]), 4, "0, 1, 2 and the listing itself: a kept socket would keep the parent or another kitty waiting")
             os.write(master, b"\n")
             self.assertTrue(self.gone(pid), "the card stayed")
+
+    def test_two_kitties_at_once_never_mix(self):
+        """Different socket, folder, environment, page and listing, asked for in the same moment, the words handed over in the other order."""
+        kitties = []
+        for n, conn in enumerate((self.conn, self.connect())):
+            if n:
+                self.assertEqual(conn.recv(1), W.READY)
+            near, far = socket.socketpair()
+            self.addCleanup(near.close)
+            self.addCleanup(far.close)
+            kitties.append((conn, near, os.readlink(f"/proc/self/fd/{far.fileno()}"), far))
+        for round_ in range(3):
+            tells, cards = [], []
+            for n, (conn, _near, _link, far) in enumerate(kitties):
+                master, slave = os.openpty()
+                self.addCleanup(self.close, master)
+                r, w = os.pipe()
+                socket.send_fds(conn, [W.ASK], [slave, r, far.fileno()])
+                os.close(slave)
+                os.close(r)
+                tells.append(w)
+                cards.append((n, conn, master))
+            pids = [int.from_bytes(conn.recv(4), "little") for _n, conn, _m in cards]
+            for n in (1, 0):
+                with open(tells[n], "w") as f:
+                    json.dump({"ls": f"[{n}]", "argv": ["/cfg", "kit.py", f"--{n}"], "cwd": ("/", "/usr")[n], "env": {"MINE": str(n), f"ONLY_{n}": "x" * 24}}, f)
+            for n, _conn, master in cards:
+                card = self.said(master)
+                env = {k: v for k, v in card["env"].items() if k != "LC_CTYPE"}
+                fd = env.pop("KITTY_LISTEN_ON")
+                self.assertEqual(env, {"MINE": str(n), f"ONLY_{n}": "x" * 24})
+                self.assertEqual((card["pid"], card["args"][2:], card["cwd"], card["ls"], card["count"]), (pids[n], [f"--{n}"], ("/", "/usr")[n], f"[{n}]", 1))
+                sockets = [f for f in card["files"] if f.startswith("socket:")]
+                self.assertEqual(sockets, [kitties[n][2]], "its own kitty's socket, and no other")
+                self.assertRegex(fd, r"^fd:\d+$")
+                self.assertEqual(len({f for f in card["files"] if "/pts/" in f}), 1, "the other card's terminal")
+            for _n, _conn, master in cards:
+                os.write(master, b"\n")
+            self.assertTrue(all(self.gone(p) for p in pids))
+
+    def test_the_parent_holds_nothing_of_a_card(self):
+        def files():
+            return sorted(os.readlink(f"/proc/{self.parent.pid}/fd/{f}") for f in os.listdir(f"/proc/{self.parent.pid}/fd"))
+        secret = "only-this-card-" + "x" * 24
+        before = files()
+        for _ in range(3):
+            self.said(self.ask(words={"env": {"SECRET": secret}})[1])
+        self.assertEqual(files(), before, "a terminal, a pipe or a socket of a card stayed with the parent, and the next card would get it")
+        card = self.said(self.ask()[1])
+        self.assertNotIn(secret, json.dumps(card))
+
+    def test_another_user_gets_nothing(self):
+        self.conn.close()
+        self.parent.wait(5)
+        conn, parent = self.start(more="os.getuid = lambda me=os.getuid(): me + 1")       # to this parent, everybody who knocks is somebody else
+        self.assertEqual(conn.recv(1), W.READY)
+        stranger = self.connect()
+        self.assertEqual(stranger.recv(1), b"", "it was let in")
+        with open(os.devnull) as null, self.assertRaises(OSError):
+            for _ in range(20):
+                socket.send_fds(stranger, [W.ASK], [null.fileno(), null.fileno()])
+                time.sleep(.01)
+        with open(f"/proc/{parent.pid}/task/{parent.pid}/children") as f:
+            self.assertEqual(f.read(), "", "a card for a stranger")
+        self.said(self.ask(conn)[1])
+        with patch.object(W.os, "getuid", lambda me=os.getuid(): me + 1):
+            self.assertFalse(W.mine(conn), "kitty would talk to somebody else's program")
+
+    def test_a_parent_whose_code_changed_while_it_loaded_never_answers(self):
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copy(os.path.join(ROOT, "python", "kittymux_warm.py"), d)
+            self.name += "-changed"
+            change = f"W._load = lambda config, kit: open({os.path.join(d, 'new.py')!r}, 'w').close()"
+            conn, parent = self.start(python=d, more=f"early = True\n{change}\nW.serve()\nsys.exit()")
+            self.assertEqual(conn.recv(1), b"")
+            self.assertEqual(parent.wait(10), 0)
 
     def test_closing_the_overlay_ends_the_card_and_only_it(self):
         (one, first), (two, second) = self.ask(), self.ask()
@@ -186,6 +276,19 @@ class Leaving(Parent):
         self.assertIsNone(second.poll())
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"), "Linux only, as the product")
+class Upgrade(Program):
+    def test_after_an_upgrade_the_old_parent_leaves(self):
+        """kitty's side and a real parent: the code changes, the next card does not use it, and it ends."""
+        rt = types.SimpleNamespace(conn=self.conn, name="old", ready=True, timer=None, code=None)
+        self.conn.setblocking(False)
+        with patch.object(W, "_RT", rt), patch.object(W, "name", lambda: "old"):
+            self.assertTrue(W.ready())
+            with patch.object(W, "name", lambda: "new"):
+                self.assertFalse(W.ready())
+        self.assertEqual(self.parent.wait(5), 0)
+
+
 class Kitty(unittest.TestCase):
     """kitty's side: when it may use the parent, and that it never waits for one."""
 
@@ -245,6 +348,16 @@ class Kitty(unittest.TestCase):
         self.assertLess(time.monotonic() - began, .05)
         self.assertIsNone(self.rt.conn, "no other one would be started")
 
+    def test_an_open_card_does_not_keep_the_next_parent_from_starting(self):
+        """It is started behind the first card after the last one left, and that card stays open as long as somebody reads it."""
+        import kittymux_above as A
+        boss = types.SimpleNamespace(current_visual_select=None, mouse_handler=lambda ev: None, visual_window_select_mouse_handler=None)
+        with patch.object(A, "drawn", lambda: True), patch.dict(os.environ, {"KITTYMUX_PANEL": ""}):
+            self.assertFalse(A.usable(boss), "the card holds the pointer")
+            self.assertEqual(W.wanted(), sys.platform.startswith("linux"))
+        with patch.object(A, "drawn", lambda: False):
+            self.assertFalse(W.wanted() or A.usable(boss))
+
     def test_the_name_says_what_was_loaded(self):
         kitty = types.ModuleType("kitty.constants")
         kitty.config_dir, kitty.kitty_exe, kitty.version = "/cfg", lambda: "/usr/bin/kitty", (0, 51, 1)
@@ -258,7 +371,9 @@ class Kitty(unittest.TestCase):
             self.assertNotEqual(one, named(HOME="/home/me", KITTYMUX_STATE="/elsewhere"))
             with open(os.path.join(d, "new.py"), "w") as f:
                 f.write("x")
-            self.assertNotEqual(one, named(HOME="/home/me", DISPLAY=":1"))
+            self.assertNotEqual(one, named(HOME="/home/me", DISPLAY=":1"), "an upgrade would meet the old code")
+            with patch.object(W, "_env", lambda: {"HOME": "/home/me", "KITTY_LISTEN_ON": "unix:/a", "KITTY_PID": "7", "MY_TOKEN": "x" * 24}):
+                self.assertEqual(W.shared(), {"HOME": "/home/me"}, "the parent was given something its name does not tell")
             self.assertLess(len(one), 108, "longer than a socket's name may be")
 
 
