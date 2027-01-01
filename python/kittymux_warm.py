@@ -5,8 +5,9 @@ the overlay's terminal and it forks: a copy that is that card, and ends with it.
 as the first, and nothing is left over from the card before. (A second copy waiting with its fonts loaded was measured too: 10 MB more, and no
 quicker on screen.)
 
-Kitties with the same code, settings folder and language share one parent: its socket's name says what it loaded (`name`). An upgrade makes
-another name, so a card never meets old code. Without one ready, the card starts the ordinary way. kitty waits for one answer, the copy's pid,
+Kitties with the same code, settings folder and language share one parent: its socket's name says what it loaded (`name`), and it is given
+nothing else (`shared`). Theme, size, folder, socket and environment are asked for or handed over card by card, after the fork: the parent
+never sees them. An upgrade makes another name, so a card never meets old code. Both ends check that the other is the same user (`mine`). Without one ready, the card starts the ordinary way. kitty waits for one answer, the copy's pid,
 for at most ANSWER_S.
 
 The parent ends with the last kitty that holds a connection, and by itself IDLE_S after the last card: cards come in bursts, and somebody who
@@ -30,7 +31,7 @@ ANSWER_S = .1
 AFTER_START = 2.0                # seconds after the sidebar's first load: the window comes first
 AFTER_CARD = 0.6                 # and after a card that had to start the ordinary way: it draws first
 ENV = ("KITTYMUX_", "KIRX_", "KITTY_CONFIG_DIRECTORY", "KITTY_CACHE_DIRECTORY", "REX_", "XDG_CONFIG_", "XDG_DATA_", "XDG_STATE_", "XDG_CACHE_", "XDG_RUNTIME_DIR",
-       "HOME", "LANG", "LC_", "FONTCONFIG_", "PYTHON")       # what a module may have read while it was loaded
+       "HOME", "SHELL", "LANG", "LC_", "FONTCONFIG_", "PYTHON", "PYGI_", "GI_", "LD_LIBRARY_PATH")       # what a module may read while it is loaded
 MODULES = ("kittymux_cardpx", "kittymux_above", "kittymux_tabsnap", "kittymux_pick", "kittymux_sockets", "kittymux_ports", "kittymux_away")
 _RT = sys.modules.setdefault("_kittymux_warm_rt", types.SimpleNamespace(conn=None, name="", ready=False, timer=None, code=None))
 
@@ -46,8 +47,12 @@ def name() -> str:
     """The parent's address: everything that must be equal for two kitties to share one."""
     import hashlib
     from kitty.constants import config_dir, kitty_exe, version
-    env = sorted((k, v) for k, v in _env().items() if k.startswith(ENV))
-    return f"\0kirx-cards-{os.getuid()}-" + hashlib.sha256(repr((HERE, stamp(), config_dir, kitty_exe(), tuple(version), env)).encode()).hexdigest()[:40]
+    return f"\0kirx-cards-{os.getuid()}-" + hashlib.sha256(repr((HERE, stamp(), config_dir, kitty_exe(), tuple(version), sorted(shared().items()))).encode()).hexdigest()[:40]
+
+
+def shared() -> dict:
+    """The parent's whole environment: nothing of one kitty reaches another's card that is not the same in both, for all of it is in the name."""
+    return {k: v for k, v in _env().items() if k.startswith(ENV)}
 
 
 def _env() -> dict:
@@ -56,9 +61,9 @@ def _env() -> dict:
 
 
 def wanted() -> bool:
-    from kittymux_above import usable
-    from kitty.fast_data_types import get_boss
-    return sys.platform.startswith("linux") and os.environ.get("KITTYMUX_PANEL") != "1" and usable(get_boss())
+    """Also while a card is open: that is when the next parent is started."""
+    from kittymux_above import drawn
+    return sys.platform.startswith("linux") and os.environ.get("KITTYMUX_PANEL") != "1" and drawn()
 
 
 def keep(delay: float = AFTER_START) -> None:
@@ -97,7 +102,7 @@ def _spawn(address: str):
     code = f"import sys; sys.path.insert(0, {HERE!r}); import kittymux_warm; kittymux_warm.serve()"
     with theirs:
         kittymux_scan.track_child(subprocess.Popen([kitty_exe(), "+runpy", code, config_dir, KIT, address[1:]], stdin=theirs, stdout=subprocess.DEVNULL,
-                                                   start_new_session=True, cwd="/", env={**_env(), "PYTHONWARNINGS": "ignore", "KITTY_CONFIG_DIRECTORY": config_dir}))
+                                                   start_new_session=True, cwd="/", env={**shared(), "PYTHONWARNINGS": "ignore", "KITTY_CONFIG_DIRECTORY": config_dir}))
     return ours
 
 
