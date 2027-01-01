@@ -228,6 +228,13 @@ def stack(tab, lead, read):
     return logos.stack(others)
 
 
+def _laid_out(os_window_id, fb_h) -> bool:
+    """Has kitty laid the panes out for the window's present height? It learns the size first. Cards drawn in between have no panes
+    to go with: they were taken down, and kitty's own title lines showed for a moment."""
+    from kitty.fast_data_types import viewport_for_window
+    return viewport_for_window(os_window_id)[3] == int(fb_h)
+
+
 def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     """Render and show the picture when what it shows changed. Returns True when it swapped."""
     try:
@@ -248,6 +255,8 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         tm = get_boss().os_window_map.get(os_window_id)
     except (ImportError, AttributeError):
         tm = None
+    if getattr(tm, "_kirx_owner", None) and os_window_id in _S.windows and not _laid_out(os_window_id, m[1]):
+        return False                          # halfway through a resize: the layout that follows draws the bar again
     scene, card_hits, encode = None, {}, None
     if tm and ("kittymux-pxbar-cards.pipeline" in str(get_options().custom_shaders) or getattr(tm, "_kirx_owner", None)):
         import kittymux_cards as cards
