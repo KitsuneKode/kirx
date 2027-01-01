@@ -94,6 +94,23 @@ class ModelTests(unittest.TestCase):
 
 class ClientTests(unittest.TestCase):
     @patch("kittymux_rex.subprocess.run")
+    def test_discovery_and_manual_forward_never_dial_plain_remote_rex(self, run):
+        from kirx_cli.rex_files import forward
+        from contextlib import redirect_stderr
+        import io
+        for address in ("http://192.0.2.2:8010", "workbox:8010", "http://localhost.example:8010"):
+            self.assertFalse(R._allowed_address(address))
+            with patch.dict("os.environ", {"REX_SERVER": address}), patch("shutil.which", return_value="/fake/rex"):
+                for args in ([], ["-S", address]):
+                    err = io.StringIO()
+                    with redirect_stderr(err):
+                        self.assertEqual(forward(["forward", "new", "5173", *args]), 1)
+                    self.assertIn("SSH", err.getvalue())
+            run.assert_not_called()
+        self.assertTrue(R._allowed_address("https://remote.example:443"))
+        self.assertTrue(R._allowed_address("http://127.0.0.1:8010"))
+
+    @patch("kittymux_rex.subprocess.run")
     def test_read_commands_use_explicit_endpoint_and_cannot_autostart(self, run):
         run.return_value = subprocess.CompletedProcess([], 0, "{}", "")
         client = R.Client("/fake/rex", "unix:///tmp/synthetic-rex.sock")

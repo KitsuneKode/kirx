@@ -26,6 +26,8 @@ def link(url):
 
 
 def remote(ep):
+    if ep.tunnel:  # local end of a user-provided SSH or TLS tunnel
+        return True
     host = ep.host.rstrip(".").lower()
     if ep.path or host in ("", "localhost", socket.gethostname().lower()):
         return False

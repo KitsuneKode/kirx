@@ -4,6 +4,7 @@ import argparse
 import base64
 import codecs
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -109,6 +110,18 @@ class Endpoint:
     path: str = ""
     host: str = ""
     port: int = 0
+    tunnel: bool = False
+
+    def __post_init__(self):
+        if self.path or self.host == "localhost":
+            return
+        try:
+            addr = ipaddress.ip_address(self.host)
+            if "%" not in self.host and (getattr(addr, "ipv4_mapped", None) or addr).is_loopback:
+                return
+        except ValueError:
+            pass
+        raise ValueError("For remote Rex, use an SSH or TLS tunnel to a loopback port.")
 
     @classmethod
     def parse(cls, endpoint):
@@ -117,14 +130,21 @@ class Endpoint:
         if endpoint.startswith("/"):
             return cls(path=endpoint)
         url = urlsplit(endpoint if "://" in endpoint else "tcp://" + endpoint)
-        if (url.scheme not in ("tcp", "http", "ws") or not url.hostname or not url.port
+        if (url.scheme not in ("tcp", "http", "ws", "tunnel") or not url.hostname or not url.port
                 or url.username is not None or url.path not in ("", "/") or url.query or url.fragment
                 or not url.netloc.isascii() or any(c.isspace() for c in url.netloc)):
             raise ValueError("use a Unix socket path or a TCP host:port")
-        return cls(host=url.hostname, port=url.port)
+        host = "127.0.0.1" if url.hostname == "127.1" else url.hostname
+        return cls(host=host, port=url.port, tunnel=url.scheme == "tunnel")
 
     def connect(self):
         if not self.path:
+            # Connect to numeric addresses only, even with a broken localhost mapping.
+            if self.host == "localhost":
+                try:
+                    return socket.create_connection(("::1", self.port), HANDSHAKE_TIMEOUT)
+                except OSError:
+                    return socket.create_connection(("127.0.0.1", self.port), HANDSHAKE_TIMEOUT)
             return socket.create_connection((self.host, self.port), HANDSHAKE_TIMEOUT)
         sock = socket.socket(socket.AF_UNIX)
         try:
@@ -886,7 +906,7 @@ def default_socket() -> str:
 def parse_args(argv):
     command_name = "kirx" if os.path.basename(sys.argv[0]) == "kirx" else "kittymux"
     parser = argparse.ArgumentParser(prog=f"{command_name} rex")
-    server_help = "Rex Unix socket or TCP host:port (default: REX_SERVER or the local Rex socket)"
+    server_help = "Rex Unix socket or loopback host:port (default: REX_SERVER or the local Rex socket)"
     parser.add_argument("-S", "--server", help=server_help)
     commands = parser.add_subparsers(dest="action", required=True)
     for name in ("attach", "open"):

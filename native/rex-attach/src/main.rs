@@ -395,7 +395,7 @@ fn attach(endpoint: Endpoint, query: String) -> Result<()> {
 }
 fn main() {
     let (endpoint,query)=args().unwrap_or_else(|_|{
-        eprintln!("usage: kirx rex attach SESSION_OR_BLOCK [-S SERVER]\nUse a Unix socket path or a TCP host:port.");
+        eprintln!("usage: kirx rex attach SESSION_OR_BLOCK [-S SERVER]\nUse a Unix socket path or a loopback host:port.");
         std::process::exit(2)
     });
     let message = match attach(endpoint, query) {
