@@ -28,7 +28,7 @@ class Page(NamedTuple):
 PAGES = {
     "palette": Page("", "Search tabs, agents and actions", ""),
     "activity": Page("Activity", "Search", "Enter goes there", "No agent is running."),
-    "request": Page("Request", "", "", "This request is gone."),
+    "request": Page("", "", "", "This request is gone."),
     "usage": Page("Usage", "Search", "", "No usage data yet."),
     "settings": Page("Settings", "Search", "Enter switches it"),
     "keys": Page("Keys", "Search", ""),
@@ -106,7 +106,9 @@ def request(ev: dict, width: int = 56, room: int = 99) -> list:
     """One agent's whole request, then what you can do about it. Opening its pane is first: an answer is never one key away, and
     none is offered when the request does not fit `room` rows, so you never allow what you could not see."""
     lines = kittymux_answer.request_lines(str(ev.get("body") or ev.get("title") or ""), width, P.wide)
-    out = [dict(P._item("", ""), title=(kittymux_answer.CONTINUED if more else "") + line, mono=True) for more, line in lines]      # as drawn: not one space changes
+    out = [dict(P._item("", ""), title=line, mono=True, continued=more) for more, line in lines]
+    if out:
+        out[0]["request_header"] = (ev.get("agent") or "", ev.get("tab") or "", ev.get("project") or "")
     go = {"op": "jump", "pid": int(ev.get("pid") or 0), "w": str(ev.get("w") or ""), "ack": str(ev.get("id") or "")}
     out.append(P._item("Answer", "Go to its pane", "", action=go))
     if kittymux_answer.can_allow_deny(ev) and len(out) + 2 <= room:

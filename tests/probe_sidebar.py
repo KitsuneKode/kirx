@@ -12,6 +12,9 @@ def handle_result(args, answer, wid, boss):
     import kittymux_pxbar as px
     osw = boss.active_tab.os_window_id
     bar = px._S.windows.get(osw, {})
-    return json.dumps(dict(width=bar.get("right"), hits=[vars(h) for h in bar.get("hits", ())],
+    layer = getattr(boss.mouse_handler, "__self__", None)
+    page = boss.active_window.user_vars.get("kittymux_modal_kind")
+    selected = page == "request" and bool(boss.primary_selection.data) and boss.primary_selection.get_text().startswith("Run the migration")
+    return json.dumps(dict(place=getattr(layer, "place", None), scale=bar.get("sig", [1]*5)[4], selected=selected, width=bar.get("right"), hits=[vars(h) for h in bar.get("hits", ())],
                            groups=[g.project for g in px.drawn_groups(osw) or ()],
-                           active=boss.active_window.id, page=boss.active_window.user_vars.get("kittymux_modal_kind")))
+                           active=boss.active_window.id, page=page))

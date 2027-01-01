@@ -1246,7 +1246,7 @@ class InboxIntegrationTests(ScanBase):
         self.assertNotIn("prompt_jump", ev)
         cell, _actions = self.request_page(ev)
         start = next(i for i, line in enumerate(cell) if 'rm -rf' in line)
-        pieces = [cell[start]] + [line[1:] for line in cell[start + 1:] if line.startswith(kittymux_answer.CONTINUED)]
+        pieces = cell[start:next(i for i, line in enumerate(cell) if line == "Do you want to proceed?")]
         self.assertEqual("".join(pieces).rstrip(), '  rm -rf "' + "x" * 40 + 'buildcache"')   # the card's wraps add nothing
 
     def test_a_permission_the_scanner_has_no_words_for_goes_unbound(self):

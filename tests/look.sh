@@ -18,7 +18,7 @@ XPID="" KPID="" GPID=""
 # shellcheck disable=SC2329  # EXIT trap
 cleanup() {
   local status=$?
-  if [ -n "${OTHERS+x}" ] && [ "$(other_panes)" != "$OTHERS" ]; then echo "FAIL: another kitty changed"; [ "$status" != 0 ] || status=1; fi
+  if [ -n "${OTHERS+x}" ] && ! other_panes "$OTHERS"; then echo "FAIL: another kitty changed"; [ "$status" != 0 ] || status=1; fi
   for p in $KPID $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null
   if [ -n "${KEEP:-}" ]; then echo "kept $T"; else rm -rf "$T"; fi
   exit "$status"
@@ -307,12 +307,7 @@ idle() {   # CPU over KMX_CPU seconds with nothing happening (kitty stops its cu
   if [ -n "${KMX_HOOK:-}" ]; then "$KMX_HOOK" "$KPID" "$T"; fi      # a profiler of your own: gets kitty's pid and the rig's folder
 }
 other_panes() {
-  for sock in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do
-    if [ -S "$sock" ] && [ ! "$sock" -ef "${SOCK#unix:}" ]; then
-      kitty @ --to "unix:$sock" ls 2>/dev/null | python3 -c 'import json,sys
-print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' 2>/dev/null || true
-    fi
-  done
+  python3 "$REPO/tests/kitty_tripwire.py" "$SOCK" "$@"
 }
 resized() {   # resized W H: size the window, then wait until kitty has laid out every pane again and two pictures agree
   local was now last="" laid=""
@@ -328,7 +323,7 @@ resized() {   # resized W H: size the window, then wait until kitty has laid out
 }
 projects() {
   local before
-  before=$(other_panes)
+  before=$(other_panes) || fail "other kitty snapshot"
   # Use the same fake agents as the palette. Never open a saved command from the picture fixture.
   PYTHONPATH="$TREE/python" python3 - "$STATE" "$W" <<'PY' || fail "projects fixture"
 import sys, time
@@ -370,11 +365,11 @@ PY
   page project-narrow projects web Return
   page project-long-narrow projects "" "Down Down Down Down Return"
   resized "$SW" "$SH"
-  [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
+  other_panes "$before" || fail "another kitty changed"
 }
 group() { case $1 in projects|one|empty|two|four|cards-*|agents-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
-OTHERS=$(other_panes)   # cleanup compares it, whether the run passed or not
+OTHERS=$(other_panes) || fail "other kitty snapshot"   # cleanup compares it, whether the run passed or not
 for s in $SCENES; do
   g=$(group "$s")
   if [ "$g" != "$NOW" ]; then [ -n "$NOW" ] && stop; boot "$g"; place; NOW=$g; cols 30; sleep 2.5; [ -n "${KMX_CPU:-}" ] && idle "$g"; fi
@@ -420,10 +415,10 @@ print("sidebar", d["width"], "px")' || fail "activity geometry"
     projects) projects ;;
     empty)
       if [[ -n ${KMX_REAL_APPS:-} ]]; then
-        before=$(other_panes)
+        before=$(other_panes) || fail "other kitty snapshot"
         DISPLAY=$DISP python3 "$REPO/tests/real_apps.py" "$SOCK" "$(win)" "$T" "$KMX_REAL_APPS"
         status=$?
-        [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
+        other_panes "$before" || fail "another kitty changed"
         [ "$status" = 0 ] || fail "real apps"
       else
         cols 30; snap "$s"

@@ -40,6 +40,15 @@ click("tab", 2)
 until(lambda d: d["page"] == "request", "waiting split did not open its request")
 time.sleep(.3)
 run("import", "-window", "root", Path(folder) / f"{theme}-pane-request.png")
+until(lambda d: d.get("place"), "no visible request")
+card = state()
+left, top = card["place"]
+scale = card["scale"]
+run("xdotool", "mousemove", left + round(18*scale), top + round(57*scale), "sleep", ".15", "mousedown", 1, "sleep", ".15",
+    "mousemove", left + round(230*scale), top + round(76*scale), "sleep", ".15", "mouseup", 1)
+time.sleep(.3)
+run("import", "-window", "root", Path(folder) / f"{theme}-request-selected.png")
+until(lambda d: d["selected"], "the visible request text could not be selected")
 run("xdotool", "key", "Escape")
 until(lambda d: not d["page"], "Escape left the request open")
 click("tab", 1)

@@ -53,6 +53,7 @@ import kittymux_keymap  # noqa: E402
 import kittymux_pages as PG  # noqa: E402
 import kittymux_palette as P  # noqa: E402
 import kittymux_redraw  # noqa: E402
+import kittymux_request  # noqa: E402
 import kittymux_rex as R  # noqa: E402
 import kittymux_switches as SW  # noqa: E402
 import kittymux_theme as T  # noqa: E402
@@ -389,6 +390,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
             self._read("palette", read_palette)
 
     def _open(self, page: str, arg=None, *, restore=None) -> None:
+        if page == "request":
+            arg = kittymux_request.open_request(arg, _STATE_DIR)
         self.page, self.arg, self.asking, self.moved, self.scroll = page, arg, "", False, 0
         self.hot = self.pressed = None
         # The previous picture stays up during a read. Its click targets
@@ -491,7 +494,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
             import kittymux_projectcard as projects
             return projects.items(self)
         if page == "request":
-            self.room = self._request_room()
+            self.request_drag = None
+            self.room = kittymux_request.room(self)
             return PG.request(self.arg, *self.room)
         if page == "settings":
             return PG.settings(_STATE_DIR, asking=self.asking)
@@ -548,6 +552,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
         from kittymux_cardpx import MARGIN
         if self.fixed_top is None:
             self.fixed_top = position(*self.viewport[:2], card.width, card.height, margin=round(scale * MARGIN))[1]
+            if self.page == "request":
+                self.room = kittymux_request.room(self)  # the first drag repaint must not mistake this anchor for a resize
         data = b85encode(json.dumps([card.width, card.height, self.fixed_top]).encode())
         self.write(b"\x1bP@kitty-kitten-result|" + data + b"\x1b\\")
 
@@ -579,7 +585,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self._cancel_wait()
         self.stale = False
         self._measure()
-        if self.page == "request" and self.room and self.room != self._request_room():
+        if self.page == "request" and self.room and self.room != kittymux_request.room(self):
             self._relist(self.shown[self.cur.index]["action"] if self.cur.index < len(self.shown) else None)      # moved to another display: check again what fits
         page = PG.PAGES[self.page]
         if self.page == "forwards":
@@ -654,6 +660,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
         ink = lambda c, low=4.5: kit.ink(c, p.bar, low)                                 # noqa: E731
         query, lead = self.cur.query, [U.S("  ", None, p.bar)] + ([U.S(page.title + "  ", ink(p.text), p.bar, bold=True)] if page.title else [])
         field = [U.S(query + "▏", ink(p.text), p.bar)] if query else [U.S("▏", ink(p.text), p.bar), U.S(page.hint, ink(p.faint, 3.0), p.bar)]
+        if self.page == "request":
+            field = [U.S(self._title(page) + "  ", ink(p.text), p.bar, bold=True), U.S(self.arg.get("project", ""), ink(p.muted), p.bar)]
         if self.page == "project" and not query:
             lead.append(U.S(self._title(page) + "  ", ink(p.text), p.bar, bold=True))
             field = [U.S(self.data["projects"][self.arg].subtitle, ink(p.muted), p.bar)]
@@ -677,16 +685,6 @@ class Palette(kittymux_redraw.Redraws, Handler):
         at(y0 + 3 + room, kit.spread([U.S("  " + foot_left, ink(p.muted), p.bar)], [U.S(foot_right + "  ", ink(p.faint, 3.0), p.bar)], width, p.bar))
         self.scroll, self.rect = v.scroll, (x0, y0, width, height)
         self.hits, self.clear = [(2 + y, 3 + y, i) for y, i in v.hits], ()
-
-    def _request_room(self) -> tuple:
-        """(characters a request's line may take, rows the card has for it)."""
-        if self.px:
-            import kittymux_cardpx as CP
-            s = self._scale()
-            w, h = self._pixel_room(s)
-            return CP.mono_columns(w / s), CP.list_room(h / s, None if self.fixed_top is None else self.fixed_top / s)
-        _x, _y, width, height = M.palette_rect(self.screen_size.cols, self.screen_size.rows, 999)
-        return width - 4, height - M.PALETTE_CHROME_ROWS - 2
 
     def _say(self, text: str) -> None:
         self.note = text
@@ -871,6 +869,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
         return None
 
     def on_mouse_event(self, ev) -> None:
+        if self.page == "request" and self.px and kittymux_request.select(self, ev):
+            return
         if not self.viewport:
             return super().on_mouse_event(ev)
         if ev.type.name == "MOVE":

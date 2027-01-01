@@ -88,5 +88,5 @@ def pane_request(pid, wid, entry, events, private):
             if (ev.get("pid") == pid and ev.get("w") == wid and ev.get("kind") in kinds
                     and ev.get("agent") == entry.get("agent") and ev.get("status") == "unread"):
                 return ev
-    return {"pid": pid, "w": wid, "title": "Open the pane to see the latest message.",
+    return {"pid": pid, "w": wid, "agent": entry.get("agent", ""), "title": "Open the pane to see the latest message.",
             "body": "" if private else kittymux_agents.resolve_msg(entry, state)}
