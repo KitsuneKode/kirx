@@ -1,5 +1,8 @@
 """Programs still running after their pane was closed: detached on purpose, so kirX did not end them (kittymux_ending). The list is a small
-file in the state folder; who is gone drops out when it is read. `kirx left` and the palette show it and can end one for good."""
+file in the state folder; who is gone drops out when it is read. `kirx left` and the palette show it and can end one for good.
+
+Still running, the card's page, is the one place for everything without a window: these, what is kept in Rex here (kittymux_kept), and
+the other terminals of the Rex server."""
 from __future__ import annotations
 
 import json
@@ -94,15 +97,35 @@ def items(sdir: str) -> list:
     return out
 
 
+def kept_items() -> list:
+    """What runs in Rex without a window: Enter opens it where it was, Delete ends it."""
+    import kittymux_ask
+    import kittymux_kept as K
+    import kittymux_palette as palette
+    out = []
+    for v in sorted(K.alone(), key=K.idle):
+        place = K.cwd(v)
+        it = palette._item("Kept running", kittymux_ask.program(K.command(v)), "at its prompt" if K.idle(v) else "running",
+                           right=palette.middle(os.path.basename(place.rstrip("/")) or "/", 18),
+                           action={"op": "rex-block", "session_id": v["session"], "window_id": "", "block_id": v["block"]})
+        it.update(words=f"{place} rex kept shell agent", help=palette.middle(place, 40), stop={"op": "kept-end", "pid": v["pid"], "start": v["start"]})
+        out.append(it)
+    return out
+
+
 def page(sdir: str, listing, origin: str) -> list:
-    """Still running: what closed panes left here, then the Rex panes that are open nowhere. `listing()` is `kitty @ ls`."""
+    """Still running: what has no window here, kept in Rex, left behind by closed panes, or on the server for another reason.
+    `listing()` is `kitty @ ls`."""
+    import kittymux_kept as K
     import kittymux_palette as palette
     import kittymux_rexclient as RC
-    left = items(sdir)
+    left = kept_items() + items(sdir)
     try:
         data = listing()
         if data:
-            return left + palette.running_items(RC.running(RC.running_server(data, origin), data))
+            mine = {v["id"] for v in K.views()}
+            rows = RC.running(RC.running_server(data, origin), data)
+            return left + palette.running_items([r for r in rows if r["block_id"].rsplit(":", 1)[-1] not in mine])
     except (OSError, ValueError, KeyError, RC.RA.ProtocolError):
         pass
-    return left or [palette._item("Still running", "Could not read the server. Check kirx rex status.")]
+    return left if left or K.lacking() else [palette._item("Still running", "Could not read the server. Check kirx rex status.")]

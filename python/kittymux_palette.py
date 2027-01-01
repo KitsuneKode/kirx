@@ -80,7 +80,7 @@ ACTIONS = {
     "rex-undo-close": ("Undo a closed pane (Rex)", "", ["rex", "undo-close"]),
     "rex-restore": ("Restore workspaces (Rex)", "", ["rex", "restore"]),
     "rex-detach": ("Detach this pane, keep it running (Rex)", "", ["rex", "detach"]),
-    "rex-persist": ("Persistent mode on or off (Rex)", "", ["rex", "mode", "toggle"]),
+    "rex-persist": ("Keep tabs running on or off", "", ["rex", "mode", "toggle"]),
     "rex-autoreattach": ("Reattach on start on or off (Rex)", "", ["settings", "toggle", "rex-autoreattach"]),
 }
 ALWAYS = {"newagent", "splitright", "float", "activity", "settings"}
@@ -567,6 +567,9 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         return None
     op = obj.get("op")
     num = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40          # noqa: E731
+    if in_kitty and op == "kept-end":
+        pid, start = obj.get("pid"), obj.get("start")
+        return {"op": op, "pid": pid, "start": start} if type(pid) is int and type(start) is int and pid > 1 else None
     if in_kitty and op in ("port", "port-stop", "port-local"):
         n, wid = obj.get("port"), obj.get("window")
         if type(n) is not int or not 1 <= n <= 65535:

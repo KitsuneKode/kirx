@@ -812,7 +812,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
             self._go_folder(G.join_child(self.arg, ".."))
         elif self.page == "goto" and self.data.get("goto") and (k == "LEFT" or k == "BACKSPACE" and not self.cur.query and not self.back):
             self._go_folder(G.join_child(self.data["goto"][0].path, ".."))
-        elif k == "DELETE" and self.page == "forwards" and row.get("stop"):
+        elif k == "DELETE" and row.get("stop"):
             self.result = json.dumps(row["stop"])
             self.quit_loop()
         elif k == "DELETE" and self.page == "activity":
@@ -974,9 +974,8 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
     if not action:
         return
     origin = M.origin_window_id(args, target_window_id)
-    if action.get("op") in ("port", "port-stop", "port-local"):
-        import kittymux_ports
-        kittymux_ports.act(boss, action)
+    if (owner := {"port": "kittymux_ports", "kept": "kittymux_kept"}.get(str(action.get("op")).split("-")[0])):
+        __import__(owner).act(boss, action)
         return
     if action.get("op") == "rex-end":
         from kittymux_rexclient import VAR_BLOCK, VAR_SERVER, VAR_SESSION

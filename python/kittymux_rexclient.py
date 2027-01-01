@@ -23,6 +23,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from kittymux_files import read_json
+import kittymux_kept
 import kittymux_layout
 import kittymux_rex
 import kittymux_rexattach as RA
@@ -740,7 +741,7 @@ def running(server: str, ls_data: list, *, for_projects: bool = False) -> list[d
     try:
         for session in ctrl.call("session.list", {}).get("sessions") or []:
             sid = session["session_id"]
-            visible = _local_kitty_rex_map(ls_data, server, sid)
+            visible = {*_local_kitty_rex_map(ls_data, server, sid), *("block:" + b for b in kittymux_kept.shown())}
             ctrl.call("session.attach", {"session_id": sid})
             for block in ctrl.call("session.list_blocks", {"session_id": sid}).get("blocks") or []:
                 bid = block["block_id"]
@@ -875,32 +876,30 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
                          pane_title: str = "Rex", anchor_kitty_id: int | None = None,
                          bias: int = 50, agent: str = "", restoring: bool = False) -> int | None:
     """Launch one kitty tab/split/float attached to a Rex terminal block with Rex metadata user_vars."""
-    cmd = ["launch"]
+    cmd, kept = ["launch"], kittymux_kept.of_block(block_id)
     if restoring:
         cmd.append("--keep-focus")
     if agent:
         cmd += ["--var", f"{VAR_AGENT}={agent}"]
     if location == "tab":
-        cmd += ["--type=tab", f"--tab-title={tab_title}"]
+        cmd += ["--type=tab", *([] if kept else [f"--tab-title={tab_title}"])]
     elif location == "float":
         cmd += ["--type=os-window", "--os-window-class=kittymux-float", f"--title={pane_title}"]
     else:
         cmd += ["--type=window", f"--location={location}", f"--bias={bias}"]
         if anchor_kitty_id is not None:
             cmd += ["--match", f"window_id:{anchor_kitty_id}", "--next-to", f"id:{anchor_kitty_id}"]
-    cmd += [
-        f"--title={pane_title}",
-        "--var", f"{VAR_SESSION}={session_id}",
-        "--var", f"{VAR_WINDOW}={window_id}",
-        "--var", f"{VAR_BLOCK}={block_id}",
-        "--var", f"{VAR_SERVER}={server}",
-        "--", str(Path(bin_path).with_name("kirx")), "rex", "attach", "-S", server, "--", block_id,
-    ]
+    if kept is not None:                          # one of ours comes back as the ordinary pane it was
+        cmd += [f"--env={kittymux_kept.WAS}={kittymux_kept.was(kept)}", f"--cwd={kittymux_kept.cwd(kept)}"]
+    else:
+        cmd += [f"--title={pane_title}", "--var", f"{VAR_SESSION}={session_id}", "--var", f"{VAR_WINDOW}={window_id}",
+                "--var", f"{VAR_BLOCK}={block_id}", "--var", f"{VAR_SERVER}={server}",
+                "--", str(Path(bin_path).with_name("kirx")), "rex", "attach", "-S", server, "--", block_id]
     rc, out = _kitty_rc(sock, *cmd, timeout=8.0)
     _TLS.last_launch_timed_out = bool(getattr(_TLS, "last_rc_timed_out", False))
     if rc != 0 or not out.isdecimal():
         return None
-    if not restoring:
+    if not restoring and kept is None:
         remember_pane(server, session_id, window_id, block_id)
     return int(out)
 
