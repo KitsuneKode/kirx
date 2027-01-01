@@ -124,7 +124,7 @@ def settings(sdir: str | None = None, env=None, asking: str = "") -> list:
         for sw in switches:
             on, where, what = SW.resolve(sw.id, sdir, env)
             it = P._item(group, sw.label, f"set by {what}" if where == "env" else "", action={"op": "toggle", "id": sw.id})
-            it.update(toggle=on, help=(f"{sw.consequence} Enter again turns it on." if asking == sw.id else sw.help))
+            it.update(**({"right": SW.label(sw.id, SW.choice(sw.id, sdir, env)[0])} if sw.choices else {"toggle": on}), help=(f"{sw.consequence} Enter again turns it on." if asking == sw.id else sw.help))
             out.append(it)
     return out
 
@@ -156,10 +156,26 @@ def tab(got: dict) -> list:
     """The slow and fast tab menus share the same choices and keys."""
     if not got:
         return []
-    return menu_items(got["title"], got["id"], [
-        [("Rename…", "rename"), ("Split right", "split"), ("Split down", "down"),
-         got.get("detach") and ("Open in its own window", "detach")],
-        [got.get("unread") and ("Mark as read", "read"), ("Unmute" if got["muted"] else "Mute", "mute"),
-         got.get("folder") and ("Copy folder path", "copy")],
-        [got.get("others") and ("Close other tabs", "others"), ("Close", "close")],
-    ])
+    return sidebar_menu(got)
+
+
+def sidebar_menu(got: dict, *, pane=False) -> list:
+    """One place for tab and pane groups. Restore and user actions belong before the close group."""
+    if pane:
+        floating = got["floating"]
+        groups = [
+            [("Split right", "split"), ("Split down", "down"),
+             got["float"] and ("Return to layout" if floating else "Float", "float"),
+             got["zoom"] and ("Maximise", "zoom"), floating and ("Minimise", "minimise")],
+            [got["folder"] and ("Copy folder path", "copy")],
+        ]
+        closing = [("Close pane", "close-pane")]
+    else:
+        groups = [
+            [("Rename…", "rename"), ("Split right", "split"), ("Split down", "down"),
+             got.get("detach") and ("Open in its own window", "detach")],
+            [got.get("unread") and ("Mark as read", "read"), ("Unmute" if got["muted"] else "Mute", "mute"),
+             got.get("folder") and ("Copy folder path", "copy")],
+        ]
+        closing = [got.get("others") and ("Close other tabs", "others"), ("Close", "close")]
+    return menu_items(got["title"], got["id"], [*groups, closing])

@@ -19,11 +19,20 @@ class Drawn(NamedTuple):
     hits: tuple
 
 
-def rows(boss, tab) -> list:
+def rows(boss, tab, *, pane=None) -> list:
+    """Compose tab and pane menus here. Add new groups before the destructive actions."""
     import kittymux_layout
     import kittymux_pages
     import kittymux_quiet
     import kittymux_scan
+    if pane is not None:
+        import kittymux_float
+        tm = boss.os_window_map[tab.os_window_id]
+        floating = getattr(tm, "wm_class", "") == kittymux_float.FLOAT_CLASS
+        several = len(actions._live_windows(boss, tab)) > 1
+        return kittymux_pages.sidebar_menu(dict(id=tab.id, title="Pane", floating=floating, folder=actions.folder(pane),
+                                                float=floating or several or len(tm) > 1,
+                                                zoom=several and tab.current_layout.name == "splits"), pane=True)
     muted = kittymux_quiet.load_mutes(kittymux_layout.state_dir(), os.getpid())
     panes = [str(w.id) for w in tab if getattr(w, "overlay_parent", None) is None]
     rt = kittymux_scan._RT
@@ -93,16 +102,7 @@ def open_pane(boss, tm, pane, pointer):
     tab = tm.active_tab
     if not pane or pane.tabref() is not tab:
         return
-    floating = getattr(tm, "wm_class", "") == kittymux_float.FLOAT_CLASS
-    several = len(actions._live_windows(boss, tab)) > 1
-    items = menu_items("Pane", tab.id, [
-        [("Split right", "split"), ("Split down", "down"),
-         (floating or several or len(tm) > 1) and ("Return to layout" if floating else "Float", "float"),
-         several and tab.current_layout.name == "splits" and ("Maximise", "zoom"),
-         floating and ("Minimise", "minimise")],
-        [actions.folder(pane) and ("Copy folder path", "copy")],
-        [("Close pane", "close-pane")],
-    ])
+    items = rows(boss, tab, pane=pane)
 
     def choose(do, anchor):
         if tm.active_tab is not tab or boss.window_id_map.get(pane.id) is not pane or pane.tabref() is not tab:

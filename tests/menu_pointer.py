@@ -37,9 +37,10 @@ def snap(name):
     run("import", "-window", "root", Path(folder) / f"{theme}-{name}.png")
 
 
-def open_at(point, label, name):
+def open_at(point, label, name, replacing=None):
     x("mousemove", *point, "click", 3)
-    info = until(lambda s: label in s["menu"].get("labels", ()), label)
+    info = until(lambda s: label in s["menu"].get("labels", ())
+                 and (not replacing or s["menu"]["place"] != replacing["place"]), name)
     menu = info["menu"]
     left, top = menu["place"]
     width, high = menu["size"][:2]
@@ -74,13 +75,9 @@ run("kitty", "@", "--to", sock, "goto-layout", "splits")
 time.sleep(.6)
 start = state()
 row = start["tabs"][0]["row"]
-# An uncovered second row must replace or dismiss the first menu. Never run its actions.
+# Open the lower menu first so the upper row is uncovered. Close below must ask about the upper tab.
 first = open_at(start["tabs"][-1]["row"], "Close", "first-target")
-x("mousemove", *row, "click", 3)
-until(lambda s: not s["menu"] or s["menu"].get("place") != first["place"], "first target still armed")
-if state()["menu"]:
-    escape()
-menu = open_at(row, "Close", "tab-menu")
+menu = open_at(row, "Close", "tab-menu", replacing=first)
 assert menu["labels"][0] == "Rename…" and menu["labels"][-2:] == ["Close other tabs", "Close"]
 x("key", "Up")
 until(lambda s: s["menu"].get("index") == len(menu["labels"]) - 1, "Up did not wrap")

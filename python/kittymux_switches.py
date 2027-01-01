@@ -19,6 +19,7 @@ GROUPS = ("Sidebar and tabs", "Notifications", "Safety and recovery", "Opt-in")
 
 _GENERIC_OFF = frozenset({"0", "off", "false", "no"})
 _GENERIC_ON = frozenset({"1", "on", "true", "yes"})
+OFF_CHOICES = ("never", "off")     # the choice that is the plain switch turned off: same file, same environment values
 
 
 @dataclass(frozen=True)
@@ -37,6 +38,7 @@ class Switch:
     env_on: frozenset = _GENERIC_ON
     flag_off: str = ""             # file in the state directory that switches it off
     flag_on: str = ""              # file that switches it on
+    choices: tuple[tuple[str, str], ...] = ()      # (value, label) of a setting with more than on and off; the first is the default. See `choice`
 
     def env_names(self) -> tuple[str, ...]:
         return self.env or ("KITTYMUX_" + self.id.upper().replace("-", "_"),)
@@ -46,6 +48,10 @@ class Switch:
 
     def on_file(self) -> str:
         return self.flag_on or f"{self.id}-on"
+
+    def file_for(self, value: str) -> str:
+        """The flag file that says `value` of a setting with choices; "" for the default."""
+        return "" if value == self.choices[0][0] else self.off_file() if value in OFF_CHOICES else f"{self.id}-{value}"
 
 
 def _legacy_off(var: str, flag: str) -> dict:
@@ -81,7 +87,8 @@ CATALOG: tuple[Switch, ...] = (
     # ── Safety and recovery ────────────────────────────────────────────────────────────────────────────────────────────
     Switch("autosave", "Safety and recovery", "Autosave sessions", "Save the layout and its agents now and then, so a crash can be restored.", True,
            **_legacy_off("KITTYMUX_AUTOSAVE", "autosave-off")),
-    Switch("closeguard", "Safety and recovery", "Confirm closing a busy agent", "Closing a working or waiting local agent asks on its tab row first.", True),
+    Switch("closeguard", "Safety and recovery", "Ask before closing", "Automatic asks when a program runs, or something finished that you have not seen.", True,
+           choices=(("auto", "Automatic"), ("always", "Always"), ("never", "Never"))),
     Switch("journal", "Safety and recovery", "Session journal", "Remember every agent session: what it ran, how long, in which folder.", True,
            **_legacy_off("KITTYMUX_JOURNAL", "journal-off")),
     Switch("changes", "Safety and recovery", "Track what an agent changed", "Take a snapshot at a run's start and end (never written into your repo).", True,
@@ -127,6 +134,9 @@ def resolve(name: str, sdir: str | None = None, env=None) -> tuple[bool, str, st
     """(on, where, what): `where` is 'env', 'flag' or 'default'; `what` names the variable or the file that decided it ('' for the default)."""
     sw = get(name)
     env = os.environ if env is None else env
+    if sw.choices:
+        value, where, what = choice(name, sdir, env)
+        return value not in OFF_CHOICES, where, what
     for var in sw.env_names():
         raw = env.get(var, "").strip().lower()
         if raw in sw.env_off:
@@ -139,6 +149,63 @@ def resolve(name: str, sdir: str | None = None, env=None) -> tuple[bool, str, st
     if os.path.exists(os.path.join(sdir, sw.on_file())):
         return True, "flag", sw.on_file()
     return sw.default, "default", ""
+
+
+def choice(name: str, sdir: str | None = None, env=None) -> tuple[str, str, str]:
+    """(value, where, what) of a setting with `choices`, decided as `resolve` does. On and off still mean something: off is its
+    "never" or "off", on is the default."""
+    sw = get(name)
+    env = os.environ if env is None else env
+    values = [v for v, _label in sw.choices]
+    off = next(v for v in values if v in OFF_CHOICES)
+    for var in sw.env_names():
+        raw = env.get(var, "").strip().lower()
+        value = raw if raw in values else off if raw in sw.env_off else values[0] if raw in sw.env_on else ""
+        if value:
+            return value, "env", var
+    sdir = sdir or state_dir(env)
+    for value in sorted(values[1:], key=lambda v: v != off):
+        if os.path.exists(os.path.join(sdir, sw.file_for(value))):
+            return value, "flag", sw.file_for(value)
+    if os.path.exists(os.path.join(sdir, sw.on_file())):
+        return values[0], "flag", sw.on_file()
+    return values[0], "default", ""
+
+
+def label(name: str, value: str) -> str:
+    return dict(get(name).choices)[value]
+
+
+def set_choice(sdir: str, name: str, value: str) -> None:
+    """Persist one of the setting's choices as at most one flag file."""
+    sw = get(name)
+    if value not in dict(sw.choices):
+        raise ValueError(f"{name} is one of: {', '.join(v for v, _label in sw.choices)}" if sw.choices else f"{name} is on or off")
+    os.makedirs(sdir, mode=0o700, exist_ok=True)
+    _clear(sdir, sw)
+    if sw.file_for(value):
+        open(os.path.join(sdir, sw.file_for(value)), "a").close()
+
+
+def next_choice(name: str, sdir: str | None = None, env=None) -> str:
+    values = [v for v, _label in get(name).choices]
+    return values[(values.index(choice(name, sdir, env)[0]) + 1) % len(values)]
+
+
+def step(name: str, on: bool) -> tuple[str, ...]:
+    """What `kirx settings` is told when the row is picked: the other way, or the next choice."""
+    return ("next", name) if get(name).choices else ("off" if on else "on", name, "--yes")
+
+
+def _clear(sdir: str, sw: Switch) -> bool:
+    gone = False
+    for fname in {sw.off_file(), sw.on_file(), *(sw.file_for(v) for v, _label in sw.choices[1:])}:
+        try:
+            os.unlink(os.path.join(sdir, fname))
+            gone = True
+        except FileNotFoundError:
+            pass
+    return gone
 
 
 def enabled(name: str, sdir: str | None = None, env=None) -> bool:
@@ -154,11 +221,9 @@ def set_switch(sdir: str, name: str, on: bool) -> None:
     """Persist the choice as at most one flag file: none when it equals the default. Raises OSError when the state directory cannot be written."""
     sw = get(name)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
-    for fname in (sw.off_file(), sw.on_file()):
-        try:
-            os.unlink(os.path.join(sdir, fname))
-        except FileNotFoundError:
-            pass
+    if on and sw.choices and resolve(name, sdir, {})[0]:
+        return                                   # on already, one way or another
+    _clear(sdir, sw)
     if on != sw.default:
         open(os.path.join(sdir, sw.on_file() if on else sw.off_file()), "a").close()
 
@@ -167,13 +232,8 @@ def reset(sdir: str, names) -> list[str]:
     """Back to the default for each of `names` (the flag files go; an environment variable is not ours to touch). Returns the ids whose file was removed."""
     changed = []
     for name in names:
-        sw = get(name)
-        for fname in (sw.off_file(), sw.on_file()):
-            try:
-                os.unlink(os.path.join(sdir, fname))
-                changed.append(name)
-            except FileNotFoundError:
-                pass
+        if _clear(sdir, get(name)):
+            changed.append(name)
     return changed
 
 

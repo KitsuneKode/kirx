@@ -135,12 +135,17 @@ class Busy(unittest.TestCase):
         return shows, shown.call_args.args, done
 
     def test_it_says_why(self):
-        for state, line in (("working", "Claude Code is working."), ("waiting", "Claude Code needs you."), ("limited", "Claude Code hit a limit.")):
-            shows, args, _done = self.ask({"2": (state, "claude")}, [2])
+        for state, line in (("working", "Claude Code is working."), ("waiting", "Claude Code needs you."), ("limited", "Claude Code hit a limit."),
+                            ("finished", "Claude Code finished, and you have not looked.")):
+            shows, args, _done = self.ask({"2": (state, "Claude Code")}, [2])
             self.assertEqual(args[6], "no")
             self.assertEqual((shows, *args[2:4], *args[-2:]), (True, "Close this tab?", line, "ctrl+shift+q", 7))
-        _s, args, _d = self.ask({"1": ("working", "codex"), "2": ("waiting", "claude")}, [1, 2])
-        self.assertEqual(args[3], "Codex is working, and 1 more.")
+        for states, line in (({"1": ("working", "Codex"), "2": ("waiting", "Claude Code")}, "Codex is working, and 1 more."),
+                             ({"1": ("running", "nvim"), "2": ("running", "ssh")}, "nvim and ssh are still running."),
+                             ({"1": ("running", "nvim"), "2": ("ended", "make")}, "nvim is still running, and 1 more."),
+                             ({"1": ("nothing", "")}, "Nothing is running."), ({"1": ("nothing", ""), "2": ("nothing", "")}, "2 panes, nothing running.")):
+            _s, args, _d = self.ask(states, [int(k) for k in states])
+            self.assertEqual(args[3], line)
 
     def test_only_a_yes_closes_and_without_a_card_the_row_asks(self):
         _shows, args, done = self.ask({"2": ("working", "claude")}, [2])
@@ -160,10 +165,12 @@ class AskClose(unittest.TestCase):
         self.boss.close_tab_no_confirm = lambda tab: self.boss.answers.append(("closed", tab.id))
         self.boss.close_windows_with_confirmation_msg = lambda wins, active: ("", 1)
         self.boss.confirm = lambda msg, callback, *args, **kw: Q.wrap_confirm(Boss.confirm)(self.boss, msg, callback, *args, **kw)
-        options = types.SimpleNamespace(get_options=lambda: types.SimpleNamespace(confirm_os_window_close=(-1, False)))
+        self.limit, self.mode = (-1, False), "auto"
+        options = types.SimpleNamespace(get_options=lambda: types.SimpleNamespace(confirm_os_window_close=self.limit))
         self.enterContext(patch.dict(sys.modules, {"kitty": types.ModuleType("kitty"), "kitty.fast_data_types": options}))
         self.enterContext(patch("kittymux_cards.foreground", lambda child: (child, "")))
-        self.enterContext(patch.object(Q, "_busy_in", lambda wins: (self.busy, [int(k) for k in self.busy])))
+        self.enterContext(patch("kittymux_closerule.mode", lambda: self.mode))
+        self.enterContext(patch("kittymux_closerule.check", lambda wins, mode: (self.busy, [int(k) for k in self.busy])))
         self.enterContext(patch.object(Q, "question", self.question))
 
     def question(self, boss, origin, title, line, yes, answer, chosen, again="", tab=0, whole=False):
@@ -171,14 +178,19 @@ class AskClose(unittest.TestCase):
         self.answer = answer
         return "card"
 
-    def test_a_plain_tab_is_kittys_to_ask_about(self):
-        Q.ask_close(self.boss, [7, 404], (1, 2, 3, 4))
-        self.assertEqual((self.boss.answers, self.shown), ([("kitty", 7)], []))
+    def test_a_quiet_tab_closes_and_kitty_asks_only_by_a_rule_somebody_set(self):
+        for mode, limit, who in (("auto", (-1, False), "closed"), ("auto", (0, False), "closed"), ("auto", (2, False), "kitty"),
+                                 ("auto", (3, False), "closed"), ("auto", (-1, True), "kitty"), ("never", (-1, False), "kitty")):
+            with self.subTest(mode=mode, limit=limit):
+                self.mode, self.limit, self.boss.answers = mode, limit, []
+                Q.ask_close(self.boss, [7, 404], (1, 2, 3, 4))
+                self.assertEqual((self.boss.answers, self.shown), ([(who, 7)], []))
+        self.boss.answers = []
         Q.ask_close(self.boss, [404])
-        self.assertEqual(len(self.boss.answers), 1)
+        self.assertEqual(self.boss.answers, [])
 
     def test_a_busy_agent_asks_at_what_was_clicked_and_closes_on_a_yes(self):
-        self.busy = {"2": ("working", "claude")}
+        self.busy = {"2": ("working", "Claude Code")}
         Q.ask_close(self.boss, [7], (1, 2, 3, 4))
         self.assertEqual(self.shown, [("Close this tab?", "Claude Code is working.", 7, ("row", (1, 2, 3, 4)))])
         self.answer(False)
@@ -196,7 +208,7 @@ class AskClose(unittest.TestCase):
         other = Tab([Win(3, ["/bin/vite"])])
         other.id = 8
         self.boss.tab_for_id = {7: self.boss.tab, 8: other}.get
-        self.busy = {"2": ("working", "claude"), "3": ("waiting", "codex")}
+        self.busy = {"2": ("working", "Claude Code"), "3": ("waiting", "Codex")}
         Q.ask_close(self.boss, [7, 8], lambda: (1, 2, 3, 4))
         self.assertEqual(self.shown, [("Close 2 tabs?", "Claude Code is working, and 1 more.", 0, ("row", (1, 2, 3, 4)))])
         self.answer(None)
@@ -231,7 +243,7 @@ class Place(unittest.TestCase):
             self.assertIsNone(Q._RT.where)
 
 
-K = types.SimpleNamespace(GLFW_MOD_SHIFT=1, GLFW_MOD_ALT=2, GLFW_MOD_CONTROL=4, GLFW_MOD_SUPER=8, GLFW_FKEY_ENTER=57345, GLFW_FKEY_KP_ENTER=57414,
+K = types.SimpleNamespace(GLFW_REPEAT=2, GLFW_MOD_SHIFT=1, GLFW_MOD_ALT=2, GLFW_MOD_CONTROL=4, GLFW_MOD_SUPER=8, GLFW_FKEY_ENTER=57345, GLFW_FKEY_KP_ENTER=57414,
                           GLFW_FKEY_ESCAPE=57344, GLFW_FKEY_LEFT=57350, GLFW_FKEY_RIGHT=57351, GLFW_FKEY_UP=57352, GLFW_FKEY_DOWN=57353, GLFW_FKEY_TAB=57346,
                           GLFW_MOUSE_BUTTON_LEFT=0, GLFW_MOUSE_BUTTON_RIGHT=1, GLFW_PRESS=1, GLFW_RELEASE=0, is_modifier_key=lambda k: k == 57441,
                           update_window_visibility=lambda *_: None, redirect_mouse_handling=lambda on: None)
@@ -297,6 +309,11 @@ class Card(unittest.TestCase):
         self.assertEqual(self.answers, [])
         self.press(card, ord("q"), 5)
         self.assertEqual(self.answers, [True])
+
+    def test_a_held_key_answers_nothing(self):
+        for key in (K.GLFW_FKEY_ENTER, K.GLFW_FKEY_ESCAPE, ord(" "), ord("y")):           # the Enter that chose Close in the menu, still down
+            self.press(self.card(), key, action=K.GLFW_REPEAT)
+        self.assertEqual(self.answers, [])
 
     def test_arrows_move_the_default_and_other_keys_do_nothing(self):
         card = self.card("no")

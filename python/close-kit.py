@@ -1,4 +1,5 @@
-# kittymux close guard: kitty's close keys, but a busy agent (Working or Needs you) asks first, on one line in its own pane title bar.
+# kittymux close guard: kitty's close keys, but what is still running or not yet seen asks first (kittymux_closerule): the small card, or
+# one line in its own pane title bar. A held key counts once (kittymux_held).
 #   map ctrl+shift+w kitten close-kit.py window ctrl+shift+w          (kitty's close_window)
 #   map ctrl+alt+q   kitten close-kit.py window ctrl+alt+q confirm    (close_window_with_confirmation: kitty's dialog for a running program stays)
 #   map ctrl+shift+q kitten close-kit.py tab ctrl+shift+q             (close_tab)
@@ -25,6 +26,15 @@ def _paths() -> None:
 def _states(windows) -> dict:
     import kittymux_closeguard
     return kittymux_closeguard.window_states(windows, closing=True)
+
+
+def _held() -> bool:
+    try:
+        _paths()
+        import kittymux_held
+        return kittymux_held.held()
+    except Exception:
+        return False
 
 
 def _can_ask_inline(boss, ids) -> bool:
@@ -154,24 +164,22 @@ def handle_result(args, answer, target_window_id, boss):
     chord = args[2] if len(args) > 2 else ("ctrl+shift+q" if what == "tab" else "ctrl+shift+w")
     confirm = "confirm" in args[3:]
     window = boss.window_id_map.get(target_window_id) or boss.active_window
-    if window is None:
+    if window is None or _held():
         return
     tab = window.tabref()
     try:
         _paths()
-        import kittymux_agents
         import kittymux_closeguard as guard
-        import kittymux_switches
-        if not kittymux_switches.enabled("closeguard"):
+        import kittymux_closerule as rule
+        mode = rule.mode()
+        if mode == "never":
             _close(boss, what, window, tab, confirm)
             return
         wins = list(tab) if (what == "tab" and tab is not None) else [window]
-        wins = [w for w in wins if not _is_rex_pane(w)]
-        states = _states(wins)
-        busy = guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in wins])
+        states, busy = rule.check(wins, mode)
         target = tab.id if (what == "tab" and tab is not None) else window.id
         if guard.decide(what, target, busy) == "close":
-            _close(boss, what, window, tab, confirm, answered=bool(busy))
+            _close(boss, what, window, tab, confirm, answered=bool(busy) or what == "tab" and mode == "auto" and not rule.kittys_word(len(wins)))
             return
         import kittymux_ask
         if kittymux_ask.busy(boss, list(tab) if what == "tab" and tab is not None else [window], window, tab.id if what == "tab" and tab is not None else 0, states, busy, chord,
@@ -179,8 +187,8 @@ def handle_result(args, answer, target_window_id, boss):
             guard.clear()
             return
         first = str(busy[0])
-        state, agent = states[first]
-        line = guard.question(kittymux_agents.product_label(agent) if agent else "", state, chord, what, len(busy) - 1)
+        state, who = states[first]
+        line = guard.question(who, state, chord, what, len(busy) - 1)
         if not _can_ask_inline(boss, busy):
             guard.clear()                        # no title bar to ask on: kitty's own confirmation is the honest fallback (kittymux_ask)
             from kittymux_ask import Ask

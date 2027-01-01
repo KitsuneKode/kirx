@@ -13,6 +13,7 @@ from kittymux_above import Layer, usable, viewport
 
 STAND_IN = ("sleep", "86400")       # holds the overlay open; nobody leaves a question for a day
 OUTSIDE = "outside"
+MOVES = ("up", "down", "left", "right", "tab", "back", "ctrl+n", "ctrl+p")      # the keys that may repeat
 
 
 def picture(png: bytes, cols: int, rows: int, placement: int) -> bytes:
@@ -164,10 +165,12 @@ class Small(Layer):
             del keys["dispatch_possible_special_key"]
 
     def press(self, ev) -> bool:
-        from kitty.fast_data_types import is_modifier_key
+        from kitty.fast_data_types import GLFW_REPEAT, is_modifier_key
         if not is_modifier_key(ev.key):
             try:
-                self.key(key_name(ev))
+                name = key_name(ev)
+                if ev.action != GLFW_REPEAT or name in MOVES:      # a held key answers nothing: it may be the Enter that opened this card
+                    self.key(name)
             except Exception:
                 _log()
                 self.close()                  # never keep the keyboard behind a bug

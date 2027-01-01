@@ -248,7 +248,7 @@ map --when-focus-on 'cmdline:palette-kit.py and var:kittymux_modal_kind=keys' ct
 map ctrl+alt+shift+slash  show_last_command_output
 # ctrl+alt+q — close pane, keep Rex work running
 map ctrl+alt+q            kitten @KITTYMUX_HOME@/python/close-kit.py window ctrl+alt+q confirm
-# Close keys keep Rex work running. Only a busy local agent asks first. `kittymux settings off closeguard` stops asking
+# Close keys keep Rex work running. What is still running or unseen asks first. `kirx settings set closeguard never` stops asking
 # ctrl+shift+w — close pane, keep Rex work running
 map ctrl+shift+w          kitten @KITTYMUX_HOME@/python/close-kit.py window ctrl+shift+w
 # ctrl+shift+q — close tab, keep Rex work running

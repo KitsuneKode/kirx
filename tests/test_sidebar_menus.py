@@ -12,6 +12,10 @@ from tests.test_tabactions import Boss, Tab
 
 
 class SidebarMenus(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("kittymux_closerule.mode", return_value="auto"))
+        self.enterContext(patch("kittymux_scan._panes", return_value={}))
+
     def test_real_shortcuts_sections_and_conditional_rows(self):
         items = pages.tab(dict(id=3, title="Tab", muted=True, unread=True, folder=True, others=True, detach=True))
         self.assertEqual([r["title"] for r in items],
@@ -52,7 +56,7 @@ class SidebarMenus(unittest.TestCase):
         boss = Boss(tabs)
         boss.confirm = Mock()
         boss.active_window = tabs[0][0]
-        with patch("kittymux_closeguard.window_states", return_value={}):
+        with patch("kittymux_closerule.check", return_value=({"2": ("running", "nvim")}, [2])):
             actions.ask_tabs(boss, 1, [2, 3], other=True)
         self.assertEqual(boss.confirm.call_args.args[0].title, "Close 2 other tabs?")
 
@@ -112,11 +116,12 @@ class SidebarMenus(unittest.TestCase):
         for states, expected in ((["waiting"], "1 agent needs you."),
                                  (["limited", "waiting", "working"], "2 agents need you. 1 agent is working."),
                                  (["working", "working"], "2 agents are working."),
-                                 (["idle"], "Any unsaved work may be lost.")):
+                                 (["done"], "Codex finished, and you have not looked.")):
             tab = Tab(2, range(1, len(states)+1))
             boss = Boss([tab])
             boss.active_window, boss.confirm = tab[0], Mock()
-            with patch("kittymux_closeguard.window_states", return_value={str(w.id): (s, "codex") for w, s in zip(tab, states)}):
+            with patch("kittymux_scan._RT.unread", {"1"}, create=True), \
+                    patch("kittymux_closeguard.window_states", return_value={str(w.id): (s, "codex") for w, s in zip(tab, states)}):
                 actions.ask_tabs(boss, 1, [2], other=True)
             self.assertEqual(boss.confirm.call_args.args[0].line, expected)
 
@@ -125,7 +130,8 @@ class SidebarMenus(unittest.TestCase):
         boss = Boss(tabs)
         boss.active_window, boss.confirm, boss.close_tab_no_confirm = tabs[0][0], Mock(), Mock()
         states = {"1": ("working", "codex"), "2": ("waiting", "claude")}
-        with patch("kittymux_closeguard.window_states", side_effect=[states, {"1": ("done", "codex")}, states]), \
+        with patch("kittymux_scan._RT.unread", {"1"}, create=True), \
+                patch("kittymux_closeguard.window_states", side_effect=[states, {"1": ("done", "codex")}, states]), \
                 patch("kittymux_ask._notice", create=True) as notice:
             actions.ask_tabs(boss, 1, [1, 2], other=True)
             boss.confirm.call_args.args[1](True)
@@ -137,3 +143,27 @@ class SidebarMenus(unittest.TestCase):
         with patch.object(px._S, "expanded", set()), patch.object(px._S, "folds", {}):
             px.toggle_group("web")
             self.assertNotIn(None, px._S.folds)
+
+    def test_each_menu_close_honours_automatic_always_and_never(self):
+        import kittymux_ask as ask
+        import types
+        opts = types.SimpleNamespace(get_options=lambda: types.SimpleNamespace(confirm_os_window_close=(0, False)))
+        for mode in ("auto", "always", "never"):
+            for batch in ("", "others", "all"):
+                with self.subTest(mode=mode, batch=batch), patch("kittymux_closerule.mode", return_value=mode), \
+                        patch("kittymux_closeguard.window_states", return_value={}), \
+                        patch("kittymux_cards.foreground", return_value=(["zsh"], "")), \
+                        patch.dict(sys.modules, {"kitty.fast_data_types": opts}), patch.object(ask, "question", return_value=True) as question:
+                    tab = Tab(3, [1])
+                    tab[0].child, tab[0].at_prompt = [], False
+                    boss = Boss([tab])
+                    boss.close_tab, boss.close_tab_no_confirm, boss.confirm = Mock(), Mock(), Mock()
+                    boss.active_window = tab[0]
+                    boss.close_windows_with_confirmation_msg = lambda *args: ("", 0)
+                    ask.ask_close(boss, [3], menu=True, batch=batch)
+                    if mode == "always":
+                        self.assertTrue(question.called or boss.confirm.called)
+                        boss.close_tab_no_confirm.assert_not_called()
+                    else:
+                        self.assertFalse(question.called or boss.confirm.called)
+                        self.assertTrue(boss.close_tab.called or boss.close_tab_no_confirm.called)
