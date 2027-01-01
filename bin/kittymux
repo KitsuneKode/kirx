@@ -97,9 +97,10 @@ import kittymux_journal  # noqa: E402
 import kittymux_keymap  # noqa: E402
 import kittymux_launcher  # noqa: E402
 import kittymux_ledger  # noqa: E402
-import kittymux_meters  # noqa: E402
 import kittymux_modal  # noqa: E402
 import kittymux_palette  # noqa: E402
+import kittymux_pick  # noqa: E402
+import kittymux_sockets  # noqa: E402
 import kittymux_quickterm  # noqa: E402
 import kittymux_remote  # noqa: E402
 import kittymux_rex  # noqa: E402
@@ -168,7 +169,6 @@ def _run(cmd: list[str], timeout: float = 3.0) -> tuple[int, str]:
     try:
         inherited = {}
         if "--to" in cmd and cmd.index("--to") + 1 < len(cmd):
-            import kittymux_sockets
             fd = kittymux_sockets.socket_fd(cmd[cmd.index("--to") + 1])
             if fd is not None:
                 inherited["pass_fds"] = (fd,)
@@ -205,14 +205,7 @@ def _kitty_version() -> tuple[int, int, int] | None:
 
 
 def _socket_dirs() -> list[str]:
-    override = os.environ.get("KITTYMUX_SOCKET_DIRS")             # ':'-separated: confine discovery (tests, or a setup that keeps its sockets elsewhere)
-    if override:
-        return [d for d in override.split(":") if d and os.path.isdir(d)]
-    dirs = ["/tmp"]
-    rt = os.environ.get("XDG_RUNTIME_DIR")
-    if rt and os.path.isdir(rt):
-        dirs.insert(0, rt)                     # the private place first
-    return dirs
+    return kittymux_sockets.directories()
 
 
 def live_checkout(cfg: str) -> str | None:
@@ -291,18 +284,7 @@ def _doctor_legacy_scripts(r) -> None:
 
 
 def _sockets() -> list[str]:
-    """Kitty sockets we may trust: real sockets owned by us, in /tmp or $XDG_RUNTIME_DIR."""
-    import glob
-    import kittymux_sockets
-    # a kitty that exited can leave its socket file behind: it is not a kitty (doctor warned about it, upgrade tried to reload it)
-    socks = [s for d in _socket_dirs() for s in glob.glob(os.path.join(d, "mykitty-*"))
-             if _owned_socket(s) and kittymux_sockets.pid_alive(os.path.basename(s))]
-    env = os.environ.get("KITTY_LISTEN_ON", "")
-    ok_env = [env] if env.startswith("unix:") and _owned_socket(env[5:]) else []
-    every = list(dict.fromkeys(ok_env + [f"unix:{s}" for s in socks]))
-    by_path = {e: e[5:] for e in every}                                       # a socket and its /tmp compatibility link are ONE kitty: list it once
-    kept = kittymux_sockets.dedupe(list(by_path.values()))
-    return [e for e in every if by_path[e] in kept]
+    return kittymux_sockets.discover(_socket_dirs())
 
 
 def _fc_families() -> set:
@@ -373,7 +355,7 @@ def _universal(bind: dict) -> bool:
 
 # A kittymux chord the window manager may take, and a chord for the same job that reaches kitty anyway (kitty's own
 # default, or a second kittymux key). doctor names it beside the conflict, so a taken key is not a dead job.
-TWINS = {"ctrl+alt+e": "ctrl+shift+f7 (kitty's own: number the panes)", "ctrl+alt+shift+w": "ctrl+shift+q (close the tab)"}
+TWINS = {"ctrl+alt+e": "ctrl+shift+f7 (kitty's own: number the panes)"}
 
 
 def twin_hints(conflicts) -> list[str]:
@@ -931,19 +913,12 @@ def demo(argv: list[str]) -> int:
 
 # ── layout ───────────────────────────────────────────────────────────────────
 def _owned_socket(path: str) -> bool:
-    """A kitty socket we may trust: a real socket owned by us (anyone can create files
-    in /tmp — never send window contents to a socket someone else planted)."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return False
-    return stat.S_ISSOCK(st.st_mode) and st.st_uid == os.getuid()
+    return kittymux_sockets.is_owned_socket(path)
 
 
 def _own_kitty_socket() -> str | None:
     """The kitty this process was started FROM (kitty spawns key-bound commands, so its pid names the socket even when the environment is stale; then the environment hints),
     or None when we were not started inside a kitty at all (a window-manager bind, a plain terminal)."""
-    import kittymux_sockets
     return kittymux_sockets.own(_socket_dirs(), _owned_socket)
 
 
@@ -959,7 +934,6 @@ def _target_socket() -> str | None:
     """The kitty instance this command was launched from.
 
     Order matters: an explicit KITTYMUX_TARGET; then the kitty we were started from; finally the newest socket we own."""
-    import kittymux_sockets
     sock, how = kittymux_sockets.target_how(_own_kitty_socket, _socket_dirs(), _owned_socket)
     if how == "newest":
         _note_guess(sock, "the newest one")
@@ -978,8 +952,7 @@ def _note_guess(sock: str | None, which: str) -> None:
 
 
 def _socket_pid(sock: str) -> int | None:
-    tail = sock.rsplit("-", 1)[-1]
-    return int(tail) if tail.isdigit() else None
+    return kittymux_sockets.socket_pid(sock)
 
 
 def _notify(msg: str) -> None:
@@ -1090,7 +1063,6 @@ def _run_input(cmd: list[str], data: bytes, timeout: float = 4.0) -> tuple[bool,
     inherited = {}
     try:
         if "--to" in cmd and cmd.index("--to") + 1 < len(cmd):
-            import kittymux_sockets
             fd = kittymux_sockets.socket_fd(cmd[cmd.index("--to") + 1])
             if fd is not None:
                 inherited["pass_fds"] = (fd,)
@@ -1920,26 +1892,6 @@ def sessions(argv: list[str]) -> int:
 
 
 # ── launcher: spawn agents, jump to anything, reopen what was closed ─────────
-def _risk_table() -> dict:
-    user = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kittymux", "risk.json")
-    return kittymux_launcher.load_risk(os.path.join(HOME_DIR, "assets", "agent-risk.json"), user)
-
-
-def _headroom_hints(installed: list) -> dict:
-    """{agent: '5h 99% used'} from the usage cache the panel and the overlay keep (never a network call; a cache older than 12 h says nothing)."""
-    try:
-        path = os.path.join(kittymux_layout.state_dir(), "agent-usage.json")
-        if os.stat(path).st_size > 2 * 1024 * 1024:
-            return {}
-        with open(path) as f:
-            data = json.load(f)
-        if not isinstance(data, dict) or time.time() - float(data.get("ts") or 0) > 12 * 3600:
-            return {}
-        return kittymux_meters.hints_for(data.get("providers"), installed)
-    except (OSError, ValueError, TypeError):
-        return {}
-
-
 _LS_MEMO: dict = {}
 
 
@@ -2001,7 +1953,7 @@ def _wm_run(argv, **kw):
 
 
 def _installed_agents() -> list[str]:
-    return [a for a in kittymux_launcher.SPAWN_ORDER if shutil.which(a)]
+    return kittymux_pick.installed_agents()
 
 
 def _launch(sock: str, args: list[str]) -> bool:
@@ -2128,27 +2080,8 @@ def spawn(argv: list[str]) -> int:
     return 1 if failed else 0
 
 
-def _settle_after() -> float:
-    """Days before an untouched closed conversation counts as settled: $KITTYMUX_SETTLE_DAYS (1–365), default 3."""
-    try:
-        days = float(os.environ.get("KITTYMUX_SETTLE_DAYS", ""))
-        if 1 <= days <= 365:
-            return days * 86400
-    except ValueError:
-        pass
-    return kittymux_journal.SETTLE_AFTER_S
-
-
 def _reopenable(now: float, since: float = kittymux_journal.MAX_AGE_S) -> list[dict]:
-    """Journal entries that were agent sessions, are not running and can be restarted (a command and an existing directory), newest first — each with its `lifecycle`
-    (pinned | recent | settled). A pinned one is never aged out, so `since` defaults to the journal's own limit."""
-    after = _settle_after()
-    out = []
-    for e in kittymux_journal.recoverable(kittymux_journal.entries(kittymux_journal.load(kittymux_layout.state_dir()), now, since)):
-        if os.path.isdir(e.get("cwd", "")):
-            e["lifecycle"] = kittymux_journal.lifecycle(e, now, after)
-            out.append(e)
-    return out
+    return kittymux_pick.reopenable(kittymux_journal.load(kittymux_layout.state_dir()), now, since)
 
 
 def reopen_entry(e: dict, sock: str) -> bool:
@@ -2186,50 +2119,11 @@ def reopen(argv: list[str]) -> int:
 
 
 def _focus_cwd(sock: str | None) -> str:
-    """Working directory of the focused window of that kitty (what `--cwd=current` will use), else ''."""
-    for osw in (_ls(sock) or []) if sock else []:
-        if osw.get("is_focused"):
-            for tab in osw.get("tabs", []):
-                if tab.get("is_active"):
-                    for w in tab.get("windows", []):
-                        if w.get("is_active") or w.get("is_focused"):
-                            return w.get("cwd", "")
-    return ""
+    return kittymux_pick.focus_cwd(_ls(sock) if sock else [])
 
 
 def _pick_data(now: float) -> tuple[list, list, list, list]:
-    """(unread events, live agent windows across every kitty, closed conversations, installed agents)."""
-    sdir = kittymux_layout.state_dir()
-    events = [e for e in kittymux_inbox.load(sdir) if e.get("status") == "unread"]
-    records = kittymux_journal.load(sdir)
-    windows = []
-    for sock in _sockets():
-        pid = _socket_pid(sock)
-        data = _ls(sock) or []
-        changed = kittymux_changes.load(sdir, pid)
-        try:
-            with open(os.path.join(sdir, f"scan-{pid}.json"), encoding="utf-8") as f:
-                verdicts = json.load(f)
-        except (OSError, ValueError):
-            verdicts = {}
-        names = {t["id"]: t["title"] for t in kittymux_palette.tabs_from_ls(data, {}, 0, 0)} if verdicts else {}
-        for osw in data:
-            for tab in osw.get("tabs", []):
-                for w in tab.get("windows", []):
-                    name = names.get(tab.get("id")) or str(w.get("title") or "")
-                    v = verdicts.get(str(w.get("id"))) or {}
-                    if not v.get("agent"):
-                        continue
-                    fg = [p.get("cmdline") or [] for p in w.get("foreground_processes", [])]
-                    argv = next((c for c in fg if kittymux_agents.agent_in(c) == v["agent"]), fg[0] if fg else [])
-                    jkey = kittymux_journal.key_for_window(records, pid, w["id"])
-                    delta = kittymux_changes.format_summary(((changed.get(str(w["id"])) or {}).get("summary")))
-                    windows.append({"pid": pid, "w": w["id"], "agent": v["agent"], "state": v.get("state", ""), "tab": name, "cwd": w.get("cwd", ""), "argv": argv,
-                                    "session": str(w.get("session_name") or ""),
-                                    "asks": str(v.get("reason") or "") if v.get("state") in ("waiting", "limited", "error") else "",
-                                    "since": now - max(0.0, time.monotonic() - v["ts_state"]) if isinstance(v.get("ts_state"), (int, float)) else 0,
-                                    "jkey": jkey, "pinned": bool(jkey and records[jkey].get("pinned")), "changes": delta})
-    return events, windows, _reopenable(now), _installed_agents()
+    return kittymux_pick.collect(kittymux_layout.state_dir(), now, _sockets(), _ls)
 
 
 def _choose_menu(pref: str) -> str | None:
@@ -2328,11 +2222,7 @@ def pick(argv: list[str]) -> int:
     menu = None
     for _round in range(12):                     # ack / pin / settle / "show settled" refresh the list and ask again; anything else leaves
         now = time.time()
-        events, windows, closed, installed = _pick_data(now)
-        rows = kittymux_launcher.build_rows(events, windows, closed, installed, now, home=os.path.expanduser("~"), cwd=_focus_cwd(focused), risk=_risk_table(),
-                                            include_settled=include_settled, headroom=_headroom_hints(installed))
-        rows.append({"kind": "utility", "agent": "", "tone": "", "action": {"op": "usage"},
-                     "text": "≋  Usage   provider quotas · resets · local activity"})
+        rows = kittymux_pick.rows(kittymux_layout.state_dir(), HOME_DIR, now, _pick_data(now), _focus_cwd(focused), include_settled)
         if "--json" in argv:
             print(json.dumps(rows, indent=1))
             return 0
@@ -3390,7 +3280,6 @@ def mute_cmd(argv: list[str], on: bool) -> int:
     data = _ls(sock, fresh=True) or []
     pid = _socket_pid(sock)
     if pid is None:                                  # a socket not named mykitty-<pid> (a rig, a custom listen_on): the owner of its windows
-        import kittymux_sockets
         pid = kittymux_sockets.target_pid(data) or None
     if pid is None:
         return _no_socket(verb)

@@ -1,4 +1,4 @@
-"""Tests for the 'While you were away' palette group (python/kittymux_away.py)."""
+"""Tests for the 'Since you last looked' palette group (python/kittymux_away.py)."""
 import kmx_tmp  # noqa: F401
 import json
 import os
@@ -278,10 +278,13 @@ class StoreAndSeenTests(unittest.TestCase):
             tabs = [_tab(10, 1, "Migration tests", "api", "waiting", "codex"),
                     _tab(11, 2, "Redesign pricing", "web", "done", "claude")]
 
-            # First open: shows both events and marks them away_seen
+            # First open: shows both events. The card marks them once they are drawn.
             first = AW.for_palette(sdir, tabs, PID, NOW)
             self.assertEqual([it["title"] for it in first.items], ["Migration tests", "Redesign pricing"])
             self.assertEqual(first.items[1]["detail"], "3 files +42 −7")
+
+            self.assertFalse(any("away_seen_t" in e for e in I.load(sdir)))     # reading marks nothing
+            I.mark_away_seen(sdir, NOW, ids=first.seen_ids)
 
             # Events STAY unread in inbox and in Activity!
             stored = I.load(sdir)
@@ -367,7 +370,7 @@ class RenderAndFilterTests(unittest.TestCase):
                 for line in v.lines:
                     self.assertEqual(U.line_cells(line, len), cols)
             text = "\n".join("".join(s.text for s in line) for line in P.view(items, "", 0, 0, 72, 20, k, gap=True).lines)
-            self.assertIn("While you were away", text)
+            self.assertIn("Since you last looked", text)
             self.assertIn("Migration tests", text)
             self.assertIn("Waiting", text)
             self.assertIn("Failed", text)

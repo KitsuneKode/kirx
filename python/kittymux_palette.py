@@ -28,7 +28,7 @@ import kittymux_rex as R
 import kittymux_theme as T
 import kittymux_ui as U
 
-GROUPS = ("While you were away", "Needs you", "Inbox", "Tabs", "Ports", "Floating", "Sessions", "Reopen", "New agent", "Actions")
+GROUPS = ("Since you last looked", "Needs you", "Inbox", "Tabs", "Ports", "Floating", "Sessions", "Reopen", "New agent", "Actions")
 TITLE_MAX = 160
 NEW_VISIBLE = 0                   # per-CLI spawn rows wait for a query; `+ New agent...` is the first Action
 
@@ -113,7 +113,7 @@ def _match_action_id(action: str) -> str:
         if "minimize" in tokens:
             return "minfloats"
     if "modal-kit.py" in action:
-        for page in ("activity", "usage", "keys", "settings", "themes", "goto", "forwards"):
+        for page in ("projects", "activity", "usage", "keys", "settings", "themes", "goto", "forwards"):
             if page in tokens:
                 return page
     if "find-kit.py" in action:

@@ -1,4 +1,4 @@
-"""While you were away — a short command-palette group built strictly from data kirX already records.
+"""Since you last looked — a short command-palette group built strictly from data kirX already records.
 
 Sources (all local, no new scanner, timer, daemon or network call):
   - `inbox.jsonl` (kittymux_inbox): unread events (permission, question, error, limit, done) and user ack / away-seen times
@@ -6,7 +6,7 @@ Sources (all local, no new scanner, timer, daemon or network call):
   - `tabs.json` (kittymux_tabsnap) + current kitty tabs: open panes so closed panes are never offered as broken jumps
   - `changes-<pid>.json` (kittymux_changes): cached diff summary ("3 files +42 −7") for finished runs
 
-How "away" is decided:
+When it appears (it never claims you were away: nothing recorded can prove that):
   kitty does not persist focus or keystroke timestamps to disk. Rather than adding a background tracker or guessing from
   silence alone, this module looks at the inbox's own timeline:
     1. `last_seen` is the newest non-automatic user acknowledgement (`ack_t` where not `ack_auto`) or previous
@@ -18,7 +18,7 @@ How "away" is decided:
     3. The group appears ONLY when at least one candidate exists, the oldest candidate has waited at least `AWAY_MIN_S`
        (5 minutes), and `last_seen` (if any) is also at least `AWAY_MIN_S` old. Silence alone never shows the group.
 
-Opening the palette marks the candidate events with `away_seen` in `inbox.jsonl` so the group does not repeat on the next
+Once the group is on screen the card marks the candidate events with `away_seen` in `inbox.jsonl` so the group does not repeat on the next
 open, while leaving their `status` unread so every event and bound request stays in Activity. Acting on a row jumps to its
 pane and acknowledges it with the inbox's own rule. Pure: no kitty imports.
 """
@@ -40,7 +40,7 @@ import kittymux_quiet as Q
 import kittymux_switches as SW
 import kittymux_tabsnap as TS
 
-GROUP = "While you were away"
+GROUP = "Since you last looked"
 MAX_ROWS = 5
 AWAY_MIN_S = 300.0
 KINDS = ("permission", "question", "error", "limit", "done")
@@ -245,7 +245,7 @@ def _title_for(ev: dict, live_agent: dict | None, live_tab: dict | None, agent: 
 
 def build(events, *, agents=(), changes: dict | None = None, tabs=(), live_windows=None, muted=(),
           now: float = 0.0, private: bool = False, alive=None, away_min_s: float = AWAY_MIN_S) -> AwaySummary:
-    """Pure builder for the 'While you were away' palette group. Never touches files or kitty."""
+    """Pure builder for the 'Since you last looked' palette group. Never touches files or kitty."""
     if not isinstance(events, list) or not events:
         return AwaySummary([], [], set())
     last_seen = last_seen_time(events, now)
@@ -375,7 +375,7 @@ def _live_windows_for(state_dir: str, tabs: list, own_pid: int) -> dict[int, set
 
 
 def for_palette(state_dir: str, tabs: list, own_pid: int, now: float) -> AwaySummary:
-    """Read local kirX state, build the away summary, and mark its events away_seen (leaving them unread in Activity)."""
+    """Read local kirX state and build the summary. The card marks `seen_ids` once it is on screen, never before."""
     try:
         events = I.load(state_dir)
     except Exception:
@@ -405,6 +405,4 @@ def for_palette(state_dir: str, tabs: list, own_pid: int, now: float) -> AwaySum
     private = SW.enabled("notify-private", state_dir)
     summary = build(events, agents=agents or (), changes=changes, tabs=tabs, live_windows=live_windows,
                     muted=muted, now=now, private=private, alive=AS._alive)
-    if summary.seen_ids:
-        I.mark_away_seen(state_dir, now, ids=summary.seen_ids, wait=False)
     return summary

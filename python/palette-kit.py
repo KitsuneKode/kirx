@@ -54,7 +54,6 @@ import kittymux_pages as PG  # noqa: E402
 import kittymux_palette as P  # noqa: E402
 import kittymux_rex as R  # noqa: E402
 import kittymux_switches as SW  # noqa: E402
-import kittymux_tabsnap as TS  # noqa: E402
 import kittymux_theme as T  # noqa: E402
 import kittymux_ui as U  # noqa: E402
 
@@ -64,6 +63,7 @@ _STALE_AFTER = 15.0
 ACTIVITY_REFRESH_S = 2.0          # the page follows the agents while it is open
 USAGE_FRESH_S = 60.0
 USAGE_WAIT_S = 45.0
+OTHERS_S = 1.5                    # all other kitties together: the palette stays hidden until they answer, so a stuck one may not hold it
 NOTE_S = 4.0
 READY_S = 1.0                     # a page that is still reading after this shows what it has: a slow list must not look like a dead key
 SINGLE_PANE_SLACK = 72            # max padding difference (device px) between a single-pane host and central area
@@ -81,8 +81,8 @@ def _cells(s: str) -> int:
     return max(0, wcswidth(s))
 
 
-def _rc(*args: str) -> str:
-    p = main.remote_control(list(args), capture_output=True, text=True)
+def _rc(*args: str, timeout: float | None = None) -> str:
+    p = main.remote_control(list(args), capture_output=True, text=True, timeout=timeout)
     return p.stdout if p.returncode == 0 else ""
 
 
@@ -123,6 +123,7 @@ def _read_font_size(cfg_dir: str) -> float | None:
 def _window_placement(pane_w: int) -> tuple[int, int, float | None]:
     """(os_window_w, host_pane_x, display_scale) from tabs.json when the host pane fills the central area.
     In a split tab, tabs.json does not carry per-pane offsets, so (0, 0, display_scale) falls back to centring in the host pane."""
+    import kittymux_tabsnap as TS
     doc = TS._load(TS.path_for(_STATE_DIR))
     if not isinstance(doc, dict):
         return 0, 0, None
@@ -153,19 +154,56 @@ def _window_placement(pane_w: int) -> tuple[int, int, float | None]:
 
 
 # ── what each page reads (off the UI thread) ──────────────────────────────────
-def read_tabs() -> tuple:
-    data = _json(_rc("ls"), list)
+def read_rows(data: list) -> list:
+    """Share the picker's inputs and row builder. Only other kitties need another ls."""
+    import kittymux_pick as pick
+    import kittymux_sockets as sockets
+    now = time.time()
+    deadline = time.monotonic() + OTHERS_S
+
+    def listing(sock):
+        if sockets.socket_pid(sock) == os.getppid():
+            return data
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return []
+        try:
+            result = subprocess.run(["kitty", "@", "--to", sock, "ls"], capture_output=True, text=True,
+                                    stdin=subprocess.DEVNULL, timeout=remaining)
+            return _json(result.stdout, list) if result.returncode == 0 else []
+        except (OSError, subprocess.SubprocessError):
+            return []
+
+    sources = sockets.discover(sockets.directories())
+    inputs = pick.collect(_STATE_DIR, now, sources, listing)
+    return pick.rows(_STATE_DIR, _ROOT, now, inputs, pick.focus_cwd(data))
+
+
+def read_palette() -> tuple:
+    # Search has no partial frame on a timer. A failed listing must still
+    # finish the read so the other actions remain reachable.
+    try:
+        data = _json(_rc("ls", timeout=6), list)
+    except (OSError, subprocess.SubprocessError):
+        data = []
     panes = kittymux_agents.load_panes(os.path.join(_STATE_DIR, f"panes-{os.getppid()}.json"))
-    import kittymux_rexclient as RC
     import kittymux_ports
-    ctx = RC.current_pane_rex_context(data, _origin())
-    attached = bool(ctx["session_id"] and ctx["block_id"])
-    return (P.tabs_from_ls(data, panes, _origin(), time.monotonic(), _STALE_AFTER, os.getppid()), P.sessions_from_ls(data, _origin()),
-            kittymux_float.floats_from_ls(data), attached, kittymux_ports.detected(data))
-
-
-def read_rows() -> list:
-    return _json(_cli("pick", "--json")[1], list)
+    origin = _origin()
+    # Loading the Rex attach client is unnecessary for a local shell.
+    pane = next((w for o in data for t in o.get("tabs", []) for w in t.get("windows", []) if w.get("id") == origin), {})
+    variables = pane.get("user_vars") or {}
+    attached = bool(variables.get("kittymux_rex_session") and variables.get("kittymux_rex_block"))
+    try:
+        rows = read_rows(data)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        rows = []  # a broken picker cache must not disable tabs and actions
+    tabs = P.tabs_from_ls(data, panes, origin, time.monotonic(), _STALE_AFTER, os.getppid())
+    import kittymux_away
+    try:
+        away = kittymux_away.for_palette(_STATE_DIR, tabs, os.getppid(), time.time())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        away = None  # a broken inbox must not hide the palette
+    return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_ports.detected(data), rows, away)
 
 
 def read_activity() -> tuple:
@@ -308,7 +346,7 @@ class Palette(Handler):
         self.font_pt: float | None = None
         self.place: tuple = (0, 0, None)     # _window_placement, read once per drawing: everything in one card uses the same scale
         self.room: tuple = ()                # what the request on screen was wrapped and checked for
-        self.away = None                     # "While you were away" snapshot for this palette opening
+        self.told = False                    # "Since you last looked" has been on screen and is marked as seen
 
     # ── reading ───────────────────────────────────────────────────────────────
     def _bg(self, fn, apply) -> None:
@@ -329,7 +367,11 @@ class Palette(Handler):
         self._bg(fn, got)
 
     def initialize(self) -> None:
+        # The remote read overlaps Cairo/Pango loading. Its callback runs
+        # on the event loop only after initialize() finishes.
         colors = _json(M.word_after(_RT.args, "--colors"), dict) or T.parse_kitty_colors(_rc("get-colors", "--configured"))
+        if self.page == "palette":
+            self._start_palette()
         self.pal = T.from_colors(colors)
         self.px = _pixels(self.screen_size)
         self.key_map = P.action_keys(_CONFIG_DIR, fallback_tpl=str(_ROOT / "kittymux-keys.conf.tpl"))
@@ -339,6 +381,11 @@ class Palette(Handler):
             self.pal = dataclasses.replace(self.pal, bar=T.raised(self.pal))
             self.kit = U.Kit(self.pal, cells=_cells)
         self._open(self.page, self.arg)
+
+    def _start_palette(self) -> None:
+        if self.rex_feed is None:
+            self.rex_feed = R.Feed(self._rex_moved)
+            self._read("palette", read_palette)
 
     def _open(self, page: str, arg=None, *, restore=None) -> None:
         self.page, self.arg, self.asking, self.moved, self.scroll = page, arg, "", False, 0
@@ -351,10 +398,8 @@ class Palette(Handler):
             self.cur.query, self.cur.index = restore
         self.write(M.marker(page))
         self._await_rows()
-        if page == "palette" and "tabs" not in self.data:
-            self._read("tabs", read_tabs)
-            self._read("rows", read_rows)
-            self.rex_feed = R.Feed(self._rex_moved)
+        if page == "palette":
+            self._start_palette()
         elif page in ("projects", "project", "folders"):
             import kittymux_projectcard as projects
             projects.read(self, _rc, _origin(), _STATE_DIR)
@@ -379,7 +424,7 @@ class Palette(Handler):
 
     def _await_rows(self) -> None:
         self._cancel_wait()
-        if not self.viewport:
+        if not self.viewport or self.page == "palette":
             return
 
         def show():
@@ -436,12 +481,11 @@ class Palette(Handler):
     def _list(self) -> list:
         page, got = self.page, self.data.get(self.page)
         if page == "palette":
-            tabs, sessions, floats, attached, ports = self.data.get("tabs") or ([], None, [], False, [])
-            if self.away is None and "tabs" in self.data:
-                import kittymux_away
-                self.away = kittymux_away.for_palette(_STATE_DIR, tabs, os.getppid(), time.time())
-            return P.build(tabs, self.data.get("rows") or [], sessions, self.rex_feed.hosts() if self.rex_feed else (),
-                           floats=floats, key_map=self.key_map, attached=attached, ports=ports, away=self.away)
+            if got is None:
+                return []
+            tabs, sessions, floats, attached, ports, rows, away = got
+            return P.build(tabs, rows, sessions, self.rex_feed.hosts() if self.rex_feed else (),
+                           floats=floats, key_map=self.key_map, attached=attached, ports=ports, away=away)
         if page in ("projects", "project", "folders"):
             import kittymux_projectcard as projects
             return projects.items(self)
@@ -527,12 +571,10 @@ class Palette(Handler):
     def draw_screen(self) -> None:
         # Keep the live panes (or the previous page) until this page has its
         # rows. A temporary "Reading" card would also anchor the list too low.
-        if self.ready_timer is not None and not self.note:
-            if self.page == "palette":
-                if "tabs" not in self.data or "rows" not in self.data:
-                    return
-            elif self.page not in ("settings", "request") and self.page not in self.data:
-                return
+        if self.page == "palette" and "palette" not in self.data:
+            return
+        if self.ready_timer is not None and not self.note and self.page not in ("settings", "request") and self.page not in self.data:
+            return
         self._cancel_wait()
         self.stale = False
         self._measure()
@@ -553,6 +595,15 @@ class Palette(Handler):
         else:
             self._draw_cells(page, keys, note)
         self.flush()
+        if self.page == "palette" and not self.told:
+            self._tell()
+
+    def _tell(self) -> None:
+        """The news is on screen now: note that, so the next palette does not open with it again."""
+        self.told = True
+        away = self.data["palette"][-1]
+        if away is not None and away.seen_ids:
+            self._bg(lambda: kittymux_inbox.mark_away_seen(_STATE_DIR, time.time(), ids=away.seen_ids), lambda _done: None)
 
     def _title(self, page) -> str:
         if self.page == "project":

@@ -431,7 +431,7 @@ def ack(state_dir: str, now: float, *, ids: list | None = None, window: str | in
 
 
 def mark_away_seen(state_dir: str, now: float, *, ids: list, wait: bool = False) -> bool:
-    """Record that the "While you were away" palette summary showed these events, using the inbox's own locked log.
+    """Record that the "Since you last looked" palette summary showed these events, using the inbox's own locked log.
     Their `status` stays unread so they remain in Activity and their bound requests remain answerable."""
     clean_ids = [str(i) for i in (ids or ()) if isinstance(i, str) and i]
     if not clean_ids:

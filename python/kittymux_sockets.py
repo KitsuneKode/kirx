@@ -6,6 +6,35 @@ import socket
 import stat
 
 
+def directories() -> list[str]:
+    override = os.environ.get("KITTYMUX_SOCKET_DIRS")             # ':'-separated: confine discovery (tests, or a setup that keeps its sockets elsewhere)
+    if override:
+        return [d for d in override.split(":") if d and os.path.isdir(d)]
+    dirs = ["/tmp"]
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    if rt and os.path.isdir(rt):
+        dirs.insert(0, rt)                     # the private place first
+    return dirs
+
+
+def discover(directories) -> list[str]:
+    """Kitty sockets we may trust: real sockets owned by us, in /tmp or $XDG_RUNTIME_DIR."""
+    # a kitty that exited can leave its socket file behind: it is not a kitty (doctor warned about it, upgrade tried to reload it)
+    socks = [s for d in directories for s in glob.glob(os.path.join(d, "mykitty-*"))
+             if is_owned_socket(s) and pid_alive(os.path.basename(s))]
+    env = os.environ.get("KITTY_LISTEN_ON", "")
+    ok_env = [env] if env.startswith("unix:") and is_owned_socket(env[5:]) else []
+    every = list(dict.fromkeys(ok_env + [f"unix:{s}" for s in socks]))
+    by_path = {e: e[5:] for e in every}                                       # a socket and its /tmp compatibility link are ONE kitty: list it once
+    kept = dedupe(list(by_path.values()))
+    return [e for e in every if by_path[e] in kept]
+
+
+def socket_pid(sock: str) -> int | None:
+    tail = sock.rsplit("-", 1)[-1]
+    return int(tail) if tail.isdigit() else None
+
+
 def socket_fd(target):
     """Only an open, owned, connected Unix socket can be an inherited handle."""
     if not isinstance(target, str) or not target.startswith('fd:') or not target[3:].isdecimal():
