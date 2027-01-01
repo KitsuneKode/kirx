@@ -3,7 +3,7 @@
 # four panes, and every page of the palette. Look at them; that is what this is for.
 #   bash tests/look.sh dark|light OUT_DIR [SCENE...]      no scene = all of them (about 40 s)
 #   KMX_TREE=/other/checkout draws another tree (before/after); KMX_SIZE=2000x1400 KMX_DPI=192 draws at twice the size; KMX_CPU=10 also prints the idle CPU, memory and redraw time
-#   KMX_OPACITY=0.85 draws the cards-* scenes on glass (shown over black); KMX_POINTER="150 195" rests the pointer there for the picture
+#   KMX_OPACITY=0.85 draws the scenes on glass (shown over black); KMX_POINTER="150 195" rests the pointer there for the picture
 # HOME, state, cache, sockets and the Rex endpoint are all private: nothing of yours can appear in a picture. Invented names only.
 # Needs Xvfb, xdotool, kitty, git, ImageMagick (`import`); else SKIP.
 set -u
@@ -194,6 +194,8 @@ import kittymux_layout as L, kittymux_switches as S
 state, pid, cols = sys.argv[2], int(sys.argv[3]), sys.argv[4]
 if cols == "preset":
     S.apply_preset(state, "kirx")      # an older tree drew nothing by default; this one always looks like this
+elif cols in ("top", "bottom"):
+    L.save(state, pid, L.Layout(cols, "full"))
 elif cols == "rail":
     L.save(state, pid, L.Layout("left", "compact", 22))
 else:
@@ -235,10 +237,10 @@ if [[ "$1" == cards-* ]]; then
     echo "map f6 kitten $TREE/python/modal-kit.py settings" >> "$CFG/kitty.conf"
   fi
   echo "enabled_layouts grid,stack,splits" >> "$CFG/kitty.conf"
-  echo "background_opacity ${KMX_OPACITY:-1}" >> "$CFG/kitty.conf"
 else
   rm -f "$STATE/cards-on"
 fi
+echo "background_opacity ${KMX_OPACITY:-1}" >> "$CFG/kitty.conf"
 local audit=""
 if [[ -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || ( "$1" == cards-4 && -n "${KMX_CARDS_CHECK:-}" ) ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/cards_capture.c" -o "$T/frames.so" || fail compiler
@@ -390,6 +392,24 @@ for s in $SCENES; do
       if [ -n "${KMX_CARDS_CHECK:-}" ]; then
         bash "$REPO/tests/cards-check" "$DISP" "$SOCK" "$OUT" "$s" "$REPO" "$(win)" "$STATE" "$KPID" "$CFG" || fail "$s check"
       fi ;;
+    top|bottom)
+      cols "$s"; snap "$s"
+      if [[ -n ${KMX_TOP_BENCH:-} ]]; then
+        sleep 3
+        t0=$(awk '{print $14+$15}' "/proc/$KPID/stat")
+        sleep "$KMX_TOP_BENCH"
+        t1=$(awk '{print $14+$15}' "/proc/$KPID/stat")
+        echo "$s idle CPU $(python3 -c "print(round(($t1-$t0)*100/$(getconf CLK_TCK)/$KMX_TOP_BENCH,2))") %"
+        K kitten "$REPO/tests/probe_topbar.py" bench || fail "update time"
+      fi
+      resized "$((480 * ${KMX_DPI:-96} / 96))" "$SH"
+      snap "$s-narrow"
+      if [[ -n ${KMX_TOP_TEXT:-} ]]; then
+        [[ $(K kitten "$REPO/tests/probe_topbar.py") == null ]] || fail "expected text tabs"
+      elif [[ -n ${KMX_TOP_CHECK:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/check_topbar.py" "$SOCK" "$OUT" "$s" || fail "$s pointer"
+      fi
+      resized "$SW" "$SH" ;;
     projects) projects ;;
     empty)
       if [[ -n ${KMX_REAL_APPS:-} ]]; then

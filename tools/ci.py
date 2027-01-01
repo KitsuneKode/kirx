@@ -22,6 +22,7 @@ PR = {
     "spawn": 21,         # real spawn chords, picker, mute (panes)
     "inbox": 13,         # OSC 99 delivery, focus acknowledgement (state)
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
+    "topbar": 26,        # horizontal hover, paging and drag on both supported releases
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
     "toggle": 15,        # one visible change per sidebar click, steady text (above)
     "cards_ink": 20,     # contrast of dimmed panes, light and dark (cards)
@@ -96,7 +97,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"card_clicks", "cards", "cards_ink", "toggle", "above", "fuzz"})}
+             "cargo": bool(set(names) & {"card_clicks", "cards", "cards_ink", "toggle", "above", "fuzz", "topbar"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 

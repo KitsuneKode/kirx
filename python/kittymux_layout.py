@@ -952,6 +952,20 @@ def hold_shaders(conf: str) -> str:
     return "".join(line for line in lines if not line.startswith("custom_shaders "))
 
 
+def horizontal_conf(layout, version, sdir, slangc, gated):
+    if version not in ((0, 49, 1), (0, 51, 1)) or not slangc or not _pxbar_on(sdir):
+        return gated
+    text = _read_conf_state()[0]
+    edge = layout.edge if layout else conf_value(text, "tab_bar_edge")
+    if edge not in ("top", "bottom") or (layout and layout.mode == "hidden"):
+        return gated
+    try:
+        top = _import_here("kittymux_topbar")
+        return top.config(gated, conf_value(text, "font_size"), _switches().enabled("hide-single-tab", sdir))
+    except (ImportError, OSError, ValueError, AttributeError):
+        return gated
+
+
 def main() -> int:
     """geninclude entry point: print this instance's layout as kitty config. Must
     return (never sys.exit): it runs in kitty's process."""
@@ -962,7 +976,8 @@ def main() -> int:
     if layout is not None:                     # nothing saved → print nothing, change nothing
         sys.stdout.write(render_conf(layout))
     sys.stdout.write(theme_conf(sdir))         # chosen theme override (only when saved via `kittymux theme`)
-    gated = gated_conf(kitty_version(), sdir, have_slangc())
+    version, slangc = kitty_version(), have_slangc()
+    gated = horizontal_conf(layout, version, sdir, slangc, gated_conf(version, sdir, slangc))
     if "kittymux-pxbar-cards.pipeline" in gated and layout and layout.edge == "left" and layout.mode != "hidden":
         sys.stdout.write("tab_bar_min_tabs 1\n")
     sys.stdout.write(hold_shaders(gated))

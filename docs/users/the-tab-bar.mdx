@@ -52,7 +52,21 @@ Press `ctrl+alt+shift+b`, or click the list button in the header. The same tabs 
 
 ## Drawn or in text
 
-The sidebar is a picture. It needs cairo, Pango and librsvg for the Python that kitty runs. Without them, with `kirx settings off pxbar`, or on another edge of the window, the same rows are drawn in text. kitty keeps tabs in their own order there, so a project's name can appear more than once.
+The sidebar is a picture. It needs cairo, Pango and librsvg for the Python that kitty runs. Without them, with `kirx settings off pxbar`, or on the right edge, the same rows are drawn in text. kitty keeps tabs in their own order there, so a project's name can appear more than once.
+
+## Put tabs across the window
+
+Run `kirx layout preset top` or `kirx layout preset bottom`. The left button puts the tabs back in the sidebar. Beside it is the active project. The three buttons on the right open search, show Activity and start a tab.
+
+The drawn strip needs kitty 0.49.1 or 0.51.1, the same graphics libraries as the sidebar, slangc and the optional encoder from `./install.sh --cards`. Keep `pxbar` on. Pane cards can stay off. Other versions and installations without the encoder keep the text strip.
+
+- Each tab shows its app. Badges use the sidebar marks, with a green dot for finished. Titles fade as space runs out. At the smallest width only the tile and its badge fit.
+- Use the arrows to page through more tabs. These versions of kitty send no wheel events over the bar. Selecting a tab brings it into view.
+- Double-click a tab to rename it. Right-click for its menu. Middle-click or use the cross on the active or hovered tab to close it. A busy agent asks first.
+- Drag a tab to reorder it. Drop a pane by its title onto the middle of a tab to move it there.
+- The strip stays visible with one tab. Run `kirx settings on hide-single-tab` to hide it, or `kirx settings off hide-single-tab` to bring it back.
+
+On 0.51.1 the Activity card opens beside its button. On 0.49.1 it opens in the largest pane.
 
 ## Wide, slim or hidden
 

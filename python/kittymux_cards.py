@@ -204,9 +204,18 @@ def title_mouse(original):
 def padding(original):
     def update(w):
         header = getattr(w, "_kirx_header", None)
+        from kitty.fast_data_types import get_options, set_window_padding
         if not header:
+            if getattr(w, "show_title_bar", False) and getattr(w.geometry, "ynum", 0) > 1:
+                import kittymux_topbar as top
+                opts = get_options()
+                if top.PIPE in opts.custom_shaders:
+                    # The cells start below (or above) a native title. Its
+                    # entire height must receive the start of a pane drag.
+                    pads = [w.effective_padding(e) if e != opts.window_title_bar else 0
+                            for e in ("left", "top", "right", "bottom")]
+                    return set_window_padding(w.os_window_id, w.tab_id, w.id, *pads)
             return original(w)
-        from kitty.fast_data_types import set_window_padding
 
         # mouse.c checks terminal padding BEFORE the title rectangle. Leave
         # the cells and every other edge alone, even on a padding update.
@@ -562,7 +571,13 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         pixel(56 + i)
     atlas.store_masks(side, packing, titles, buttons)
     atlas.store_tiles(side, packing, viewport, panes)
+    return png(side)
+
+
+def png(side):
+    """Lossless BGRA to RGBA, shared by the pane atlas and horizontal tabs."""
     side.flush()
+    width, height = side.get_width(), side.get_height()
     buf = ct.create_string_buffer(min(32_000_000, 4 * width * height + height + 4096))
     src = ct.c_ubyte.from_buffer(side.get_data())
     size = encoder()(ct.byref(src), width, height, buf, len(buf))
