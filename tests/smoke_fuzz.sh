@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ $(kitty --version) == *"kitty 0.51.1"* ]] || { echo 'SKIP: requires kitty 0.51.1'; exit 0; }
-for dep in Xvfb xdotool git import compare python3 gcc cargo slangc; do
+for dep in Xvfb xdotool xprop git import compare python3 gcc cargo slangc; do
     command -v "$dep" >/dev/null || { echo "SKIP: $dep not installed"; exit 0; }
 done
 cargo build --locked --release --manifest-path native/cards-encode/Cargo.toml
