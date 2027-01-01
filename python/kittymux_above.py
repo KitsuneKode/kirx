@@ -24,6 +24,18 @@ def position(width, height, w, h, pointer=None, *, top=None, margin=MENU_MARGIN)
     return max(0, (width - w) // 2), clamp(top, height - h)
 
 
+def menu_place(width, height, w, h, pointer, top, atlas, bar_height):
+    """(left, top, height) of the card. With pane cards the bottom of the sidebar, below `bar_height`, holds the shader's
+    source strips, and a menu over them shows up in every pane header. One too tall to stay above them opens beside the
+    sidebar; only a window with no room for that cuts it short."""
+    if pointer is None or pointer[0] >= atlas:
+        return (*position(width, height, w, h, pointer, top=top), h)
+    if h > bar_height and width - w - MENU_MARGIN >= atlas:
+        return (*position(width, height, w, h, (atlas, pointer[1])), h)
+    h = min(h, bar_height)
+    return (*position(width, min(height, bar_height), w, h, pointer), h)
+
+
 def mouse_code(left, button, action, point, last, origin=(0, 0)):
     """Forward device pixels unchanged to kittens.tui.loop's SGR decoder."""
     if button == -1 and point != last:
@@ -80,6 +92,7 @@ class Layer:
         overlay.add_kitten_result_processor(self.frame)
         overlay.actions_on_focus_change.append(self.focus)
         overlay.actions_on_removal.append(self.finish)
+        overlay.watchers.on_set_user_var.append(self.page_open)
 
         def geometry(original):
             def apply(g):
@@ -113,6 +126,12 @@ class Layer:
 
     def finish(self, *args):
         self.focus(self.overlay, False)
+
+    def page_open(self, boss, overlay, data):
+        """The reader shows the page a shortcut asked for: from here on its own marker says where it is."""
+        from kittymux_modal import MODAL_KIND_VAR
+        if data.get("key") == MODAL_KIND_VAR and data.get("value") == getattr(overlay, "_kirx_page", None):
+            overlay._kirx_page = None
 
     def mouse(self, ev):
         from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT
@@ -149,14 +168,11 @@ class Layer:
         if self.size:
             width, height, _, atlas = view
             cw, ch = min(width, self.size[0]), min(height, self.size[1])
-            # With pane cards the bottom of the sidebar holds the shader's
-            # source strips. Actual tab hits are always above this boundary.
+            bar = height
             if self.pointer and self.pointer[0] < atlas:
                 import kittymux_pxbar as px
-                state = px._S.windows.get(a.os_window_id, {})
-                if state.get("cards"):
-                    height = max(ch, state.get("bar_height", height))
-            left, top = position(width, height, cw, ch, self.pointer, top=self.size[2])
+                bar = px._S.windows.get(a.os_window_id, {}).get("bar_height", height)
+            left, top, ch = menu_place(width, height, cw, ch, self.pointer, self.size[2], atlas, bar)
             self.place = (left, top)
             # These spaces only reach the shaders. Pane cards already have
             # the active pane in the atlas. The ordinary outline needs its

@@ -263,6 +263,26 @@ assert len(panes()) == len(grid)+1 and active() != origin, "rapid toggle stacked
 x("key", "Escape")
 until("Esc did not return to the pane", lambda: active() == origin and len(panes()) == len(grid))
 
+# The same page asked for twice, faster than the reader can answer, is a toggle.
+x("key", "ctrl+alt+v")
+until("the palette did not open", lambda: active() != origin)
+steady("before-twice", middle, start)
+x("key", "--delay", 4, "ctrl+alt+slash", "ctrl+alt+slash")
+until("the same page twice did not close the card", lambda: active() == origin and len(panes()) == len(grid))
+
+# A page shortcut pressed in another pane brings the open card back into focus.
+if len(grid) > 1:
+    x("key", "ctrl+alt+v")
+    until("the palette did not open", lambda: active() != origin)
+    reader, other = active(), next(w for w, _c, _l in grid if w != origin)
+    steady("before-away", middle, start)
+    kitty("focus-window", "--match", f"id:{other}")
+    until("the other pane did not get focus", lambda: active() == other)
+    x("key", "ctrl+alt+slash")
+    until("the card did not get focus back", lambda: active() == reader)
+    x("key", "Escape")
+    until("Esc did not return to the pane", lambda: active() == origin and len(panes()) == len(grid))
+
 # A lower pane's native title padding can put a second focus line in
 # the pane above. Opening the reader must change only its own rectangle.
 if len(grid) == 4:

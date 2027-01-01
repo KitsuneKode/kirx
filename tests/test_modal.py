@@ -323,7 +323,7 @@ class ModalKitLaunchTests(unittest.TestCase):
         overlay = Pane(3, 20, 10, overlay_parent=origin, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "palette"})
         overlay._kirx_above = True
         overlay.write_to_child = MagicMock()
-        overlay.tab = [Pane(1, 30, 10), origin, overlay]
+        overlay.tab = type("Tab", (list,), {"active_window": overlay})([Pane(1, 30, 10), origin, overlay])
         boss = MagicMock()
         boss.window_id_map = {w.id: w for w in overlay.tab}
         mod.handle_result(["modal-kit.py", "keys"], "", 3, boss)
@@ -358,6 +358,72 @@ class ModalKitLaunchTests(unittest.TestCase):
         boss.run_kitten_with_metadata.assert_called_once()
         self.assertIs(boss.run_kitten_with_metadata.call_args.kwargs["window"], pane)
         self.assertEqual(boss.run_kitten_with_metadata.call_args.kwargs["args"], ("palette",))
+
+    def _reader(self, kind, *others):
+        """A floating card of `kind` over pane 2, the boss holding it, and its tab."""
+        pane = Pane(2, 30, 10)
+        reader = Pane(3, 30, 10, overlay_parent=pane, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: kind})
+        reader._kirx_above, reader.actions_on_removal, reader.write_to_child = True, [], MagicMock()
+
+        class Tab(list):
+            active_window = reader
+            set_active_window = MagicMock()
+
+        tab = Tab([*others, pane, reader])
+        for w in tab:
+            w.tab = tab
+        boss = MagicMock()
+        boss.window_id_map = {w.id: w for w in tab}
+        return boss, reader, tab
+
+    def test_the_same_page_twice_closes_it_even_before_the_reader_answers(self):
+        mod = _load_modal_kit()
+        boss, reader, _tab = self._reader("palette")
+        mod.handle_result(["modal-kit.py", "usage"], "", 3, boss)
+        reader.write_to_child.assert_called_once()
+        mod.handle_result(["modal-kit.py", "usage"], "", 3, boss)  # the marker still says palette
+        reader.write_to_child.assert_called_once()
+        boss.mark_window_for_close.assert_called_once_with(reader)
+
+    def test_going_back_before_the_reader_answers_asks_for_the_first_page_again(self):
+        mod = _load_modal_kit()
+        boss, reader, _tab = self._reader("palette")
+        for page in ("usage", "palette"):
+            mod.handle_result(["modal-kit.py", page], "", 3, boss)
+        self.assertIn('"palette"', reader.write_to_child.call_args.args[0])
+        boss.mark_window_for_close.assert_not_called()
+
+    def test_the_inbox_shortcut_closes_the_activity_page(self):
+        mod = _load_modal_kit()
+        boss, reader, _tab = self._reader("activity")
+        mod.handle_result(["modal-kit.py", "inbox"], "", 3, boss)
+        boss.mark_window_for_close.assert_called_once_with(reader)
+
+    def test_a_shortcut_from_another_pane_brings_the_card_into_focus(self):
+        mod = _load_modal_kit()
+        other = Pane(1, 30, 10)
+        boss, reader, tab = self._reader("palette", other)
+        mod.handle_result(["modal-kit.py", "usage"], "", 3, boss)
+        tab.set_active_window.assert_not_called()
+        tab.active_window, reader._kirx_page = other, None
+        mod.handle_result(["modal-kit.py", "usage"], "", 1, boss)
+        tab.set_active_window.assert_called_once_with(reader)
+
+    def test_the_text_card_keeps_your_pane_when_the_page_changes(self):
+        mod = _load_modal_kit()
+        mod._colors = lambda: "{}"
+        first, big, yours = Pane(1, 20, 10), Pane(2, 80, 40), Pane(4, 20, 10)
+        card = Pane(3, 80, 40, overlay_parent=big, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "palette"})
+        card.child = types.SimpleNamespace(cmdline=["kitty", "+runpy", "palette-kit.py", "--origin", "4", "--colors", "{}"])
+        tab = [first, big, yours, card]
+        for w in tab:
+            w.tab = tab
+        boss = MagicMock()
+        boss.listening_on = ""
+        boss.window_id_map = {w.id: w for w in tab}
+        mod.handle_result(["modal-kit.py", "usage"], "", 3, boss)
+        boss.mark_window_for_close.assert_called_once_with(card)
+        self.assertEqual(boss.run_kitten_with_metadata.call_args.kwargs["args"][:2], ("--origin", "4"))
 
     def test_the_same_usage_modal_toggles_closed(self):
         mod = _load_modal_kit()
@@ -480,6 +546,46 @@ class AboveTests(unittest.TestCase):
         mouse("PRESS", 37)
         mouse("RELEASE", 38)
         ui.on_click.assert_called_once()
+
+    def test_a_menu_never_covers_the_strips_below_the_sidebar(self):
+        import kittymux_above as above
+        place = lambda h, pointer, width=1240: above.menu_place(width, 600, 208, h, pointer, None, 250, 500)  # noqa: E731
+        self.assertEqual(place(156, (70, 480)), (70, 336, 156))    # clamped above them
+        left, top, h = place(550, (70, 90))
+        self.assertTrue(left >= 250 and h == 550 and top + h <= 600)     # too tall: beside the sidebar, whole
+        _left, top, h = place(550, (70, 90), width=300)
+        self.assertLessEqual(top + h, 500)                          # no room beside it: cut short
+        self.assertEqual(place(550, (400, 20)), (400, 20, 550))    # opened over a pane
+
+    def test_the_reader_answering_ends_the_wait_for_that_page_only(self):
+        import kittymux_above as above
+        reader = types.SimpleNamespace(_kirx_page="usage")
+        for value, left in (("palette", "usage"), ("usage", None)):
+            above.Layer.page_open(None, None, reader, {"key": M.MODAL_KIND_VAR, "value": value})
+            self.assertEqual(reader._kirx_page, left)
+
+    def test_enter_waits_until_the_new_list_is_on_screen(self):
+        mod = _load_palette()
+        ui = mod.Palette("palette")
+        ui.shown, ui.quit_loop = [{"action": {"op": "kitty", "id": "newagent"}}], MagicMock()
+        enter = types.SimpleNamespace(type="press", key="ENTER", mods=0, text="")
+        ui.ready_timer = MagicMock()
+        ui.on_key_event(enter)
+        ui.quit_loop.assert_not_called()
+        ui.ready_timer = None
+        ui.on_key_event(enter)
+        ui.quit_loop.assert_called_once()
+
+    def test_releasing_on_a_row_that_does_nothing_takes_the_pressed_look_off(self):
+        mod = _load_palette()
+        ui = mod.Palette("usage")
+        ui.viewport, ui.px, ui.rect, ui.hits = [800, 640, 1, 0], True, (0, 0, 208, 156), ((8, 36, 0),)
+        ui.shown = [{"action": None}]
+        seen = []
+        ui.draw_screen = lambda: seen.append(ui.pressed)
+        for kind in ("PRESS", "RELEASE"):
+            ui.on_mouse_event(types.SimpleNamespace(type=types.SimpleNamespace(name=kind), buttons=1, pixel_x=60, pixel_y=20))
+        self.assertEqual(seen, [0, None])
 
     def test_only_a_new_position_can_steer_the_pick(self):
         import kittymux_above as above

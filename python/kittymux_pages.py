@@ -12,6 +12,7 @@ import kittymux_meters as M
 import kittymux_palette as P
 import kittymux_place
 import kittymux_switches as SW
+from kittymux_modal import ALIAS  # noqa: F401 (the card reads it here)
 
 PERIOD = {"5h": "5 hours", "day": "Today", "today": "Today", "wk": "Week", "week": "Week", "mo": "Month", "cap": "Limit"}
 STALE_S = 3600.0
@@ -41,7 +42,6 @@ PAGES = {
     "tab": Page("", "Search", "", "This tab is gone."),
     "session": Page("Rex session", "Search", "Enter opens it"),
 }
-ALIAS = {"inbox": "activity"}      # what waits for you is one page
 
 
 def span(seconds) -> str:

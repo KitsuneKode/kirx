@@ -17,6 +17,7 @@ def marker(kind: str) -> str:
 
 PAGES = ("palette", "activity", "inbox", "usage", "settings", "keys", "themes", "goto", "forwards", "running", "projects")      # what may be opened from outside
 KINDS = PAGES + ("request", "session", "tab", "project", "folders")
+ALIAS = {"inbox": "activity"}      # what waits for you is one page
 _HINT = "palette-kit.py"
 
 
@@ -109,6 +110,12 @@ def modal_kind_of(window) -> str | None:
         return "unknown"
     page = word_after(text.split(), "--page")
     return page if page in KINDS else "palette"
+
+
+def origin_of(window) -> int:
+    """The pane an open card acts on: the `--origin` it was started with, else 0."""
+    word = word_after(_cmdline(window).split(), "--origin")
+    return int(word) if word.isdigit() else 0
 
 
 def pane_area(window) -> int:

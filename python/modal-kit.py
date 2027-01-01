@@ -59,22 +59,34 @@ def handle_result(args, answer, target_window_id, boss):
     tab = origin.tabref() if origin is not None else None
     if tab is None:
         return
+    if origin.overlay_parent is not None and M.modal_kind_of(origin) in M.KINDS:
+        # The card of a text window covers the largest pane, not always yours.
+        # It was told whose card it is, and its replacement keeps that pane.
+        origin = boss.window_id_map.get(M.origin_of(origin)) or origin
     # Keep the same reader, origin and search anchor across page chords.
     # A pointer menu owns a different placement and cannot host a page.
+    plan = None
     for window in tab:
         if getattr(window, "_kirx_above", False):
-            current = M.modal_kind_of(window)
+            # A page just asked for counts as open before the reader says so.
+            current = getattr(window, "_kirx_page", None) or M.modal_kind_of(window)
+            page = M.ALIAS.get(kind, kind)
             if hasattr(window, "_kirx_reopen"):
                 # Removal is asynchronous. An additional key before it
                 # completes toggles the pending page, never the dying child.
                 window._kirx_reopen = None if window._kirx_reopen == kind else kind
                 return
-            if current != "tab" and current != kind and extra == ("--page", kind):
+            if current != "tab" and current != page and extra == ("--page", kind):
+                window._kirx_page = page
+                if tab.active_window is not window:            # you moved to another pane with the card still open
+                    tab.set_active_window(window)
                 window.write_to_child("\x1bP@kitty-cmd" + json.dumps({"page": kind}) + "\x1b\\")
                 return
             origin = window.overlay_parent or origin
+            if current == page and extra == ("--page", kind):
+                plan = {"action": "toggle", "close": [window.id]}
             break
-    plan = M.modal_plan(list(tab), origin.id, kind)
+    plan = plan or M.modal_plan(list(tab), origin.id, kind)
     for wid in plan.get("close") or []:
         window = boss.window_id_map.get(int(wid))
         if window is not None:

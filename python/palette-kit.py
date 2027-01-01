@@ -296,7 +296,7 @@ class Palette(Handler):
         self.hot = self.pressed = None
         self.placement = 0
         self.fixed_top = None
-        self.ready_timer = None
+        self.ready_timer, self.stale = None, False
         self.back: list = []                 # the pages under this one: (page, arg, query, index)
         self.data: dict = {}                 # what each page has read
         self.cur, self.items, self.shown = P.Cursor(), [], []
@@ -530,6 +530,7 @@ class Palette(Handler):
             elif self.page not in ("settings", "request") and self.page not in self.data:
                 return
         self._cancel_wait()
+        self.stale = False
         self._measure()
         if self.page == "request" and self.room and self.room != self._request_room():
             self._relist(self.shown[self.cur.index]["action"] if self.cur.index < len(self.shown) else None)      # moved to another display: check again what fits
@@ -652,8 +653,8 @@ class Palette(Handler):
 
     def _choose(self, index: int | None = None) -> None:
         i = self.cur.index if index is None else index
-        if not (0 <= i < len(self.shown) and self.shown[i].get("action")):
-            return
+        if self.ready_timer is not None or not (0 <= i < len(self.shown) and self.shown[i].get("action")):
+            return                                             # a list nobody has seen yet cannot be picked from
         self.cur.index, action = i, self.shown[i]["action"]
         if action.get("op") == "toggle":
             self._switch(action["id"])
@@ -745,7 +746,7 @@ class Palette(Handler):
             return
         k, mods = (key_event.key or "").upper(), key_event.mods or 0
         ctrl, shift = bool(mods & 4), bool(mods & 1)
-        row = self.shown[self.cur.index] if self.cur.index < len(self.shown) else {}
+        row = self.shown[self.cur.index] if self.ready_timer is None and self.cur.index < len(self.shown) else {}
         if k == "ESCAPE" or (ctrl and k == "C"):
             self.quit_loop()
         elif k == "ENTER":
@@ -831,7 +832,10 @@ class Palette(Handler):
             else:
                 pressed, self.pressed = self.pressed, None
                 if pressed is not None and pressed == target:
+                    self.stale = target != "outside"
                     self.on_click(ev)
+                    if self.stale and not self.result:     # nothing happened: take the pressed look off again
+                        self.draw_screen()
                 elif pressed is not None:
                     self.draw_screen()
 
