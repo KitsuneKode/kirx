@@ -141,7 +141,7 @@ def _read_config(cfg_dir: str, conf: str | None = None, *, ours: bool = False) -
             return
         left -= len(text.encode("utf-8", "replace"))
         left = max(0, left)
-        lines = text.splitlines()
+        lines = re.sub(r"\r?\n[ \t]*\\", "", text).splitlines()       # a line that starts with a backslash continues the one before
         mine: list[str] = []
         out.append((base, mine))
         for line in lines:
@@ -238,7 +238,9 @@ def respect_user_shortcuts(template: str, cfg_dir: str) -> str:
                 return chord_key(rest.split()[0].lower().replace("kitty_mod", mod)).partition(">")[0]
         return ""
 
-    taken = _OPTIONAL.intersection(map(first_key, lines)) if whole else _OPTIONAL
+    # What a program or the environment adds cannot be read here, so it may hold any of them.
+    unseen = not whole or any(line.split(None, 1)[:1] in (["envinclude"], ["geninclude"]) for line in lines)
+    taken = _OPTIONAL if unseen else _OPTIONAL.intersection(map(first_key, lines))
     return "".join(line for line in template.splitlines(keepends=True) if first_key(line) not in taken)
 
 

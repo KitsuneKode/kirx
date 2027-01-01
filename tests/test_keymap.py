@@ -64,6 +64,16 @@ class UserFilesTests(unittest.TestCase):
             Path(d, "kitty.conf").write_text("include kittymux-keys.conf\nmap --mode custom ctrl+shift+p next_window\n")
             self.assertEqual(K.respect_user_shortcuts(template, d), template)
 
+    def test_optional_shortcuts_yield_to_split_lines_and_to_config_nobody_can_read_here(self):
+        from pathlib import Path
+        ours = "map ctrl+shift+f kitten find-kit.py\n"
+        with tempfile.TemporaryDirectory() as d:
+            for conf, kept in (("map\n  \\ kitty_mod+f show_scrollback\n", ""), ("envinclude PERSONAL_KEYS\n", ""),
+                               ("geninclude keys.py\n", ""), ("map ctrl+shift+u next_tab\n", ours)):
+                with self.subTest(conf):
+                    Path(d, "kitty.conf").write_text(conf)
+                    self.assertEqual(K.respect_user_shortcuts(ours, d), kept)
+
     def test_personal_kittymux_overrides_are_not_generated_files(self):
         from pathlib import Path
         with tempfile.TemporaryDirectory() as d:
