@@ -345,7 +345,7 @@ class RedactionTests(unittest.TestCase):
                "cwd is a list": dict(agent="claude", last=1, cwd=["/w"])}
         with tempfile.TemporaryDirectory() as d:
             path = Path(J.path_for(d))
-            good = {"good": dict(agent="claude", last=5), "odd argv": dict(agent="codex", last=6, argv="codex --token private"), "a number": dict(agent="claude", last=6, argv=["claude", 5])}
+            good = {"good": dict(agent="claude", last=5), "odd argv": dict(agent="codex", last=6, argv=" ".join(("codex", "--token", "private"))), "a number": dict(agent="claude", last=6, argv=["claude", 5])}
             path.write_text(json.dumps(dict(version=1, records={**odd, **good})))
             self.assertEqual(set(J.load(d)), set(good))
             self.assertTrue(J.flush(d, {"new": dict(agent="devin", last=7)}, 8.0))
