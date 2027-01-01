@@ -103,11 +103,9 @@ class Rig:
         got = self.settled(5)                                    # four as they were, and a shell where the program outside Rex was
         new = [t for t in got if t not in kept]
         assert len(got) == len(was) and [[n for n, _p in t] for t in new] == [["home"]], f"after a crash {got}, before {was}"
-        for i, w in k.panes().items():
-            if self.pid(w) == new[0][0][1]:
-                assert "5000" not in str(w["foreground_processes"]), "a program ran again that nobody started"
-                k.rc("close-tab", "--match", f"window_id:{i}")
-        self.settled(4)
+        extra = new[0][0][1]
+        assert not any("5000" in str(w["foreground_processes"]) for w in k.panes().values()), "a program ran again that nobody started"
+        kept, pids = got, pids + [extra]
         by = {self.pid(w): i for i, w in k.panes().items()}
         busy = next(i for p, i in by.items() if b"7777" in b"".join(open(c, "rb").read() for c in glob.glob(f"/proc/{p}/cmdline")) or "marker-42" in k.text(i))
         until(lambda: f"title {k.panes()[busy]['title']}", lambda: "sleep 7777" in k.panes()[busy]["title"])
@@ -118,17 +116,17 @@ class Rig:
         pid = self.pid(k.panes()[n])
         k.rc("close-tab", "--match", f"window_id:{n}")
         until("a closed tab runs on", lambda: not alive(pid))
-        until("its terminal is still in Rex", lambda: len(lab.blocks()) == 4)
+        until("its terminal is still in Rex", lambda: len(lab.blocks()) == 5)
         self.ok("closing a tab ends what ran in it")
 
         k.rc("action", "close_os_window", ok=False)
         k.proc.wait(10)
         assert all(map(alive, pids)), "closing the window ended a program"
         left = subprocess.run([str(ROOT / "bin/kirx"), "left"], env=k.env, capture_output=True, text=True).stdout
-        assert left.count("  kept") == 4 and "sleep" in left and "Claude Code" in left, left
+        assert left.count("  kept") == 5 and "sleep" in left and "Claude Code" in left, left
         k = self.start()
-        got = self.settled(4)
-        assert [t for t in got if any(p for _n, p in t)] == kept, f"after closing {got}, before {kept}"
+        got = self.settled(5)
+        assert got == kept, f"after closing {got}, before {kept}"
         self.ok("window closed: everything runs on, kirx left lists it, and the next kitty shows it")
 
         lab.stop_server()
@@ -137,7 +135,7 @@ class Rig:
         for i in k.panes():
             until(lambda: f"pane {i} does not say so: {k.text(i)!r}", lambda: ENDED in k.text(i).replace("\n", " "))
         assert sorted(n for t in self.shape() for n, _p in t) == sorted(n for t in kept for n, _p in t), self.shape()
-        until(lambda: f"Rex kept empty shells: {lab.blocks()}", lambda: len(lab.blocks()) == 4)
+        until(lambda: f"Rex kept empty shells: {lab.blocks()}", lambda: len(lab.blocks()) == 5)
         self.ok("Rex restarted: each pane says what ended and has a new shell in its folder, and nothing is left behind")
 
         lab.stop_server(signal.SIGKILL)

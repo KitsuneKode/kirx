@@ -66,10 +66,10 @@ _LINE = re.compile(rf"{K.WAS}=([0-9A-Za-z-]+):")
 
 
 def without(text: str, gone) -> str:
-    """The layout without the panes whose terminal `gone(id)`: closed on purpose since it was saved."""
+    """The layout without the panes whose terminal `gone(id)`: closed on purpose since it was saved. A pane that names none has the id ""."""
     out = []
     for tab in tabs(text):
-        kept = [line for line in tab if not (line.startswith("launch") and (m := _LINE.search(line)) and gone(m[1]))]
+        kept = [line for line in tab if not (line.startswith("launch") and gone(m[1] if (m := _LINE.search(line)) else ""))]
         if len(kept) != len(tab) and not any(line.startswith("launch") for line in kept):
             kept = [line for line in kept if line.startswith(("new_os_window", "os_window_"))]       # a tab without a pane would open a shell
         out += kept
@@ -81,6 +81,8 @@ def inert(text: str) -> str:
     once more because kitty did. A shell opens in the same folder. An agent asks first (resume-prompt), and a kept terminal goes on."""
     out = []
     for line in text.splitlines():
+        if line.startswith("#"):
+            continue
         if line.startswith("launch"):
             words = shlex.split(line)
             for i, word in enumerate(words):
@@ -110,7 +112,7 @@ def session(sdir: str, env=None) -> str:
     here = {v["id"] for v in left}
     saved = {os.path.join(sdir, "sessions", f"autosave-{v['kitty']}.kitty-session") for v in left}
     text = _read(newest(saved))
-    text = without(text, lambda block: block not in here) if text else ""
+    text = without(text, lambda block: block and block not in here) if text else ""
     for v in left:
         if v["id"] not in text and v["alive"]:                # opened after the last save
             text += "new_tab\nlaunch " + shlex.join(["--cwd=" + K.cwd(v), f"--env={K.WAS}={K.was(v)}", *K.agent(v)]) + "\n"
@@ -143,7 +145,9 @@ def conf(sdir: str, env=None) -> str:
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as f:
         f.write(text)
-    # Until its own first save this is this kitty's layout too: closed in its first seconds, it must come back the same.
+    # Until its own first save this is this kitty's layout too: closed in its first seconds, it must come back the same. What names no
+    # terminal yet gets one as it opens, and its own view file says so.
+    text = without(text, lambda block: not block)
     import kittymux_sessionfile
     threading.Thread(target=kittymux_sessionfile.publish, args=(os.path.join(sdir, "sessions"), os.getpid(), time.time_ns(), text), daemon=True).start()
     return f"startup_session {path}\n"

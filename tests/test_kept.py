@@ -378,7 +378,8 @@ class Reopen(Folder):
             if own.exists():
                 break
             time.sleep(.01)
-        self.assertEqual(own.read_text().split("\n", 1)[1], opened)
+        saved = own.read_text().split("\n", 1)[1]
+        self.assertEqual((saved, "new_tab plain" in opened), (opened.partition("new_tab plain")[0], True))
 
     def test_who_starts_kitty_for_something_gets_that(self):
         for argv, plain in ((["kitty"], True), (["kitty", "-o", "a=b", "--start-as=maximized"], True), (["kitty", "nvim"], False), (["kitty", "-d", "/x"], False),
