@@ -102,7 +102,7 @@ struct Client {
     welcome: Option<Welcome>,
     stream: output::Stream,
     /// It stands in for an ordinary tab: it ends without a word when its program does, and takes no key for itself.
-    kept: bool,
+    kept: Option<keep::View>,
 }
 
 impl Client {
@@ -119,7 +119,7 @@ impl Client {
             data: None,
             welcome: None,
             stream: Default::default(),
-            kept: false,
+            kept: None,
         })
     }
     fn fresh(&mut self, hold: Option<&mut Hold>) -> Result<Option<Value>> {
@@ -140,6 +140,21 @@ impl Client {
         let mut hello = vec![1];
         hello.extend(raw);
         let process = self.terminal("com.superlogical.terminal.process", json!({}))?;
+        if let Some(view) = &mut self.kept {
+            if !view.shows(&process, &mut self.out)? {
+                return Err(Error::Gone);
+            }
+        }
+        if self.kept.is_some() {
+            // The picture has no title in it, and the program will not send it again.
+            let title = self.terminal("com.superlogical.terminal.title", json!({}));
+            let title = title
+                .as_ref()
+                .map_or("", |t| t["title"].as_str().unwrap_or(""));
+            if !title.is_empty() && !title.contains(char::is_control) {
+                self.out.write(format!("\x1b]2;{title}\x1b\\").as_bytes())?;
+            }
+        }
         let screen = self.terminal(
             "com.superlogical.terminal.format",
             json!({"format":"vt","extra_cursor":true,"extra_modes":true,
@@ -193,7 +208,11 @@ impl Client {
     fn recover(&mut self, mut fresh: bool) -> Result<Option<Value>> {
         self.out.disconnected()?;
         self.data = None;
-        let deadline = Instant::now() + self.welcome.as_ref().unwrap().keep;
+        let since = Instant::now();
+        let deadline = since + self.welcome.as_ref().unwrap().keep;
+        if let Some(view) = &mut self.kept {
+            view.look();
+        }
         let mut hold = Hold::new(&self.endpoint, self.keys.paste);
         let result = loop {
             let resume = !fresh && !hold.shown && Instant::now() < deadline;
@@ -214,6 +233,12 @@ impl Client {
                 }
                 Err(err) => err,
             };
+            // Its program ended with the server. One that only restarts is back in a moment, and says so itself.
+            let back = !matches!(err, Error::Io(_) | Error::Closed(_));
+            let over = |v: &keep::View| !v.alive() && (back || since.elapsed().as_secs() >= 3);
+            if self.kept.as_ref().is_some_and(over) {
+                break Err(Error::Gone);
+            }
             let io = matches!(err, Error::Io(_) | Error::Closed(_));
             if fresh || self.data.is_some() || !io {
                 self.control = None;
@@ -320,14 +345,14 @@ impl Client {
 
     fn run(&mut self, query: &str) -> Result<()> {
         match self.follow(query) {
-            Err(Error::Gone) => self.wait_key("This session has ended."),
+            Err(Error::Gone) if self.kept.is_none() => self.wait_key("This session has ended."),
             result => result,
         }
     }
     fn follow(&mut self, query: &str) -> Result<()> {
-        self.connect(if self.kept { None } else { Some(query) }, None)?;
+        self.connect(Some(query).filter(|_| self.kept.is_none()), None)?;
         let mut exit = self.fresh(None)?;
-        if self.kept {
+        if self.kept.is_some() {
             self.out.write(input::COLORS.as_bytes())?;
         }
         let mut answer = None; // the line must carry something by then
@@ -339,7 +364,16 @@ impl Client {
                     break;
                 }
                 Ok(None) => (),
-                Err(Error::Closed(1000 | 4000)) if self.kept => return Ok(()),
+                Err(Error::Closed(1000 | 4000)) if self.kept.is_some() => {
+                    // Closed on purpose, when the server is still there to say so.
+                    let asked = self.terminal("com.superlogical.terminal.process", json!({}));
+                    if matches!(asked, Err(Error::Declined(..))) {
+                        return Ok(());
+                    }
+                    self.control = None;
+                    exit = self.recover(true)?;
+                    continue;
+                }
                 Err(Error::Closed(1000 | 4000)) => {
                     return self.wait_key("Rex terminal block closed.")
                 }
@@ -409,7 +443,7 @@ impl Client {
                 Err(e) => return Err(e),
             }
         }
-        if self.kept {
+        if self.kept.is_some() {
             return Ok(());
         }
         let detail = exit
@@ -492,16 +526,22 @@ fn args() -> Result<(Endpoint, String)> {
 
 fn attach(endpoint: Endpoint, query: String) -> Result<()> {
     let mut client = Client::new(endpoint)?;
-    let kept = env::var(keep::KEPT).ok().filter(|s| !s.is_empty());
-    client.kept = kept.is_some();
-    client.keys.plain = client.kept;
-    if let Some(session) = kept {
-        client.target = json!({"session_id":session,"block_id":query});
-        keep::viewed_here(&query);
-    }
     let result = client.run(&query);
     client.close();
     result
+}
+/// The same for a kept terminal. Its view comes back, to say what it was.
+fn show(endpoint: Endpoint, view: keep::View) -> (Option<keep::View>, Result<()>) {
+    let mut client = match Client::new(endpoint) {
+        Ok(client) => client,
+        Err(err) => return (Some(view), Err(err)),
+    };
+    client.keys.plain = true;
+    client.target = view.target();
+    client.kept = Some(view);
+    let result = client.run("");
+    client.close();
+    (client.kept.take(), result)
 }
 fn main() {
     let mut given = env::args_os().skip(1);

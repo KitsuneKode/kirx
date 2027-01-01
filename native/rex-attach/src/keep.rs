@@ -16,9 +16,10 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     io::{Read, Write},
+    os::fd::AsRawFd,
     os::unix::{
         ffi::{OsStrExt, OsStringExt},
-        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+        fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt},
         process::CommandExt,
     },
     path::{Path, PathBuf},
@@ -27,11 +28,13 @@ use std::{
 };
 
 /// The session every kept tab goes to. A full one gets a second with the same name.
-pub const SESSION: &str = "kirX";
-/// Set for the viewer: the session its block is in. Also how the viewer knows it stands in for an ordinary tab.
-pub const KEPT: &str = "KIRX_KEPT";
+const SESSION: &str = "kirX";
+/// One line for the person, printed by the new terminal before its shell.
+const NOTE: &str = "KIRX_NOTE";
 /// Everything up to the new terminal. A server on this computer needs about 10 ms.
 const PATIENCE: Duration = Duration::from_millis(400);
+/// For a server that is itself only starting, as after a login: it takes connections before it answers them.
+const STARTING: Duration = Duration::from_secs(3);
 /// After a failure nobody waits again for this long. `kirx` clears it when the server answers.
 const REST: Duration = Duration::from_secs(60);
 /// What Rex sets for its own terminals and a program should still see.
@@ -46,38 +49,53 @@ const REX: [&str; 5] = [
 #[derive(Default)]
 struct Keep {
     server: Option<String>,
-    block: Option<String>,
-    beside: Option<String>,
-    down: bool,
-    agent: String,
-    label: String,
+    was: Option<Was>,
+    /// The command is the person's shell.
+    shell: bool,
     command: Vec<OsString>,
+}
+/// The terminal a pane showed before: its id, and its first program, which tells whether it is still the same one.
+struct Was {
+    block: String,
+    pid: u32,
+    start: u64,
+}
+impl Was {
+    fn parse(s: &str) -> Option<Self> {
+        let mut parts = s.split(':');
+        let was = Was {
+            block: parts.next().filter(|b| plain_id(b))?.into(),
+            pid: parts.next()?.parse().ok()?,
+            start: parts.next()?.parse().ok()?,
+        };
+        parts.next().is_none().then_some(was)
+    }
+}
+fn plain_id(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 fn options(args: impl Iterator<Item = OsString>) -> Option<Keep> {
     let mut args = args;
     let mut keep = Keep::default();
     while let Some(arg) = args.next() {
-        let mut value = || args.next()?.into_string().ok();
         match arg.to_str()? {
             "--" => {
                 keep.command = args.collect();
                 break;
             }
-            "-S" => keep.server = Some(value()?),
-            "--block" => keep.block = Some(value()?),
-            "--beside" => keep.beside = Some(value()?),
-            "--down" => keep.down = true,
-            "--agent" => keep.agent = value()?,
-            "--label" => keep.label = value()?,
+            "-S" => keep.server = Some(args.next()?.into_string().ok()?),
+            "--shell" => keep.shell = true,
+            "--was" => keep.was = Some(Was::parse(args.next()?.to_str()?)?),
             _ => return None,
         }
     }
+    keep.shell |= keep.command.is_empty();
     Some(keep)
 }
 
 /// A private folder of this account in memory, or nothing.
-pub fn runtime_dir(name: &str) -> Option<PathBuf> {
+fn runtime_dir(name: &str) -> Option<PathBuf> {
     let base = PathBuf::from(env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty())?);
     let dir = base.join("kirx").join(name);
     fs::DirBuilder::new()
@@ -91,7 +109,7 @@ pub fn runtime_dir(name: &str) -> Option<PathBuf> {
         .then_some(dir)
 }
 
-pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -101,7 +119,7 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// The folder, the command and this tab's environment, each ended by a zero byte.
-fn hand_over(command: &[OsString]) -> Option<PathBuf> {
+fn hand_over(command: &[OsString], note: &str) -> Option<PathBuf> {
     let mut body = Vec::new();
     let mut put = |parts: &[&OsStr]| {
         for part in parts {
@@ -116,6 +134,9 @@ fn hand_over(command: &[OsString]) -> Option<PathBuf> {
     }
     for (name, value) in env::vars_os() {
         put(&[&name, OsStr::new("="), &value]);
+    }
+    if !note.is_empty() {
+        put(&[OsStr::new(NOTE), OsStr::new("="), OsStr::new(note)]);
     }
     let mut raw = [0; 12];
     fs::File::open("/dev/urandom")
@@ -142,15 +163,19 @@ fn program(command: &[OsString]) -> Command {
     program
 }
 
+fn say(note: &str) {
+    println!("\x1b[2m{note}\x1b[22m");
+}
+
 /// Run the command here, as an ordinary tab does.
 pub fn ordinary(command: &[OsString]) -> ! {
     let mut run = program(command);
-    let error = run.env_remove(KEPT).exec();
+    let error = run.exec();
     if command.is_empty() {
         let shell = env::var_os("SHELL")
             .filter(|s| !s.is_empty())
             .unwrap_or("/bin/sh".into());
-        let _ = Command::new(shell).env_remove(KEPT).exec();
+        let _ = Command::new(shell).exec();
     }
     eprintln!("kirx: {}: {error}", run.get_program().to_string_lossy());
     std::process::exit(127)
@@ -180,7 +205,9 @@ pub fn shell(path: Option<OsString>) -> ! {
     run.env_clear();
     for pair in parts {
         let bytes = pair.as_bytes();
-        if let Some(i) = memchr::memchr(b'=', bytes).filter(|&i| i > 0) {
+        if let Some(note) = bytes.strip_prefix(b"KIRX_NOTE=") {
+            say(&String::from_utf8_lossy(note));
+        } else if let Some(i) = memchr::memchr(b'=', bytes).filter(|&i| i > 0) {
             run.env(
                 OsStr::from_bytes(&bytes[..i]),
                 OsStr::from_bytes(&bytes[i + 1..]),
@@ -193,33 +220,134 @@ pub fn shell(path: Option<OsString>) -> ! {
             None => run.env_remove(name),
         };
     }
-    run.env_remove(KEPT).env("PWD", &cwd);
+    run.env("PWD", &cwd);
     let error = run.exec();
     eprintln!("kirx: {}: {error}", run.get_program().to_string_lossy());
     ordinary(&[])
 }
 
-/// Programs in a kept terminal know the kitty they were started in. This says which pane shows them now.
-pub fn viewed_here(block: &str) {
-    let names = [
-        "KITTY_WINDOW_ID",
-        "KITTY_PID",
-        "KITTY_LISTEN_ON",
-        "KITTY_PUBLIC_KEY",
-    ];
-    let lines: String = names
-        .iter()
-        .filter_map(|n| Some(format!("{n}={}\n", env::var(n).ok()?)))
-        .collect();
-    let id = block.rsplit(':').next().unwrap_or_default();
-    if let Some(dir) = runtime_dir("views").filter(|_| !id.is_empty() && !id.contains('/')) {
-        let (path, new) = (
-            dir.join(id),
-            dir.join(format!(".{id}.{}", std::process::id())),
-        );
-        if write_private(&new, lines.as_bytes()).is_ok() {
-            let _ = fs::rename(new, path);
+/// When a process started: with its number, one process and never another.
+fn started(pid: u32) -> Option<u64> {
+    let stat = fs::read(format!("/proc/{pid}/stat")).ok()?;
+    let tail = &stat[memchr::memrchr(b')', &stat)? + 2..];
+    let mut fields = std::str::from_utf8(tail).ok()?.split(' ');
+    let dead = matches!(fields.next()?, "Z" | "X");
+    fields.nth(18)?.parse().ok().filter(|_| !dead)
+}
+
+/// Did a Rex of this account start in the last ten seconds?
+fn starting() -> bool {
+    let uptime = fs::read_to_string("/proc/uptime").unwrap_or_default();
+    let Some(now) = uptime.split('.').next().and_then(|s| s.parse::<u64>().ok()) else {
+        return false;
+    };
+    // SAFETY: both calls only read a number.
+    let (me, ticks) = unsafe { (libc::getuid(), libc::sysconf(libc::_SC_CLK_TCK) as u64) };
+    fs::read_dir("/proc").into_iter().flatten().any(|entry| {
+        let pid = entry
+            .ok()
+            .and_then(|e| e.file_name().to_str()?.parse().ok());
+        pid.is_some_and(|pid: u32| {
+            fs::read(format!("/proc/{pid}/comm")).is_ok_and(|c| c == b"rex\n")
+                && fs::metadata(format!("/proc/{pid}")).is_ok_and(|m| m.uid() == me)
+                && started(pid).is_some_and(|t| now.saturating_sub(t / ticks) < 10)
+        })
+    })
+}
+
+/// The file `views/<block>`: who shows a kept terminal, and what runs in it. The viewer holds a lock on it as long as it
+/// lives, however it ends, so an unlocked file is a terminal that runs without a window. kittymux_kept.py reads it.
+pub struct View {
+    file: fs::File,
+    path: PathBuf,
+    server: String,
+    session: String,
+    block: String,
+    pid: u32,
+    start: u64,
+    cwd: Option<PathBuf>,
+}
+impl View {
+    /// The file when nobody else shows this block.
+    fn take(block: &str, new: bool) -> Option<(fs::File, PathBuf)> {
+        let id = block.rsplit(':').next().filter(|b| plain_id(b))?;
+        let path = runtime_dir("views")?.join(id);
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(new)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
+            .ok()?;
+        // A record lock, because others can ask for it without taking it for a moment (kittymux_kept.py does).
+        let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+        lock.l_type = libc::F_WRLCK as _;
+        lock.l_whence = libc::SEEK_SET as _;
+        // SAFETY: the descriptor is ours and open, and the structure is complete: the whole file.
+        (unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &lock) } == 0)
+            .then_some((file, path))
+    }
+    fn new(made: &Made, server: &str) -> Option<Self> {
+        let (file, path) = Self::take(&made.block, true)?;
+        Some(View {
+            file,
+            path,
+            server: server.into(),
+            session: made.session.clone(),
+            block: made.block.clone(),
+            pid: 0,
+            start: 0,
+            cwd: None,
+        })
+    }
+    /// The terminal's first program, each time a picture of it arrives. False when it is not the one we showed before.
+    pub fn shows(&mut self, process: &Value, out: &mut crate::output::Output) -> Result<bool> {
+        let pid = process["child"]["pid"].as_u64().unwrap_or(0) as u32;
+        if self.pid != 0 && pid != self.pid && !self.alive() {
+            return Ok(false);
         }
+        self.pid = pid;
+        self.start = started(pid).unwrap_or(0);
+        let mut text = format!(
+            "BLOCK={}\nSESSION={}\nSERVER={}\nPID={pid}\nSTART={}\nVIEWER={}\n",
+            self.block,
+            self.session,
+            self.server,
+            self.start,
+            std::process::id()
+        );
+        // Programs in the terminal know the kitty they were started in. This says which pane shows them now.
+        for name in [
+            "KITTY_WINDOW_ID",
+            "KITTY_PID",
+            "KITTY_LISTEN_ON",
+            "KITTY_PUBLIC_KEY",
+        ] {
+            if let Ok(value) = env::var(name) {
+                text.push_str(&format!("{name}={value}\n"));
+            }
+        }
+        let wrote = self.file.write_all_at(text.as_bytes(), 0);
+        if wrote
+            .and_then(|_| self.file.set_len(text.len() as u64))
+            .is_err()
+        {
+            self.pid = 0;
+        }
+        let id = self.block.rsplit(':').next().unwrap_or_default();
+        let value = format!("{id}:{pid}:{}", self.start);
+        out.write(kirx_kitty::user_var("kittymux_kept", value.as_bytes()).as_bytes())?;
+        Ok(true)
+    }
+    pub fn alive(&self) -> bool {
+        self.pid != 0 && started(self.pid) == Some(self.start)
+    }
+    /// Where the program is, as long as it can be asked.
+    pub fn look(&mut self) {
+        let cwd = fs::read_link(format!("/proc/{}/cwd", self.pid)).ok();
+        self.cwd = cwd.filter(|_| self.alive()).or(self.cwd.take());
     }
 }
 
@@ -230,7 +358,6 @@ fn resting(endpoint: &str) -> Option<PathBuf> {
 
 struct Made {
     session: String,
-    window: String,
     block: String,
 }
 fn text(value: &Value) -> Result<String> {
@@ -250,59 +377,52 @@ impl Server {
             }
         }
     }
-    /// The window a block is in, when the block is alive.
-    fn find(&mut self, block: &str) -> Result<Option<Made>> {
-        let list = self.call("session.list", json!({}))?;
-        for session in rows(&list["sessions"]) {
-            let view = self.call(
-                "session.attach",
-                json!({"session_id":session["session_id"]}),
-            )?;
-            for window in rows(&view["view"]["windows"]) {
-                let mut blocks = rows(&window["layers"])
-                    .iter()
-                    .flat_map(|l| rows(&l["blocks"]));
-                if blocks.any(|b| b["creator_name"] == TERM && matches(b, "block_id", block)) {
-                    return Ok(Some(Made {
-                        session: text(&session["session_id"])?,
-                        window: text(&window["window_id"])?,
-                        block: block.into(),
-                    }));
-                }
-            }
+    /// The same terminal again, if it still runs and nobody shows it.
+    fn again(&mut self, was: &Was) -> Option<(Made, View)> {
+        let (file, path) = View::take(&was.block, false)?;
+        let text = fs::read_to_string(&path).ok()?;
+        let line = |name: &str| {
+            let value = text
+                .lines()
+                .find_map(|l| l.strip_prefix(name)?.strip_prefix('='));
+            value.map(str::to_owned)
+        };
+        let made = Made {
+            session: line("SESSION")?,
+            block: line("BLOCK")?,
+        };
+        if started(was.pid) != Some(was.start) {
+            let _ = fs::remove_file(&path);
+            // Rex brings its terminals back after a restart, each with a new shell. This pane gets its own.
+            let _ = self.call("session.attach", json!({"session_id":made.session}));
+            let _ = self.call(
+                "block.close",
+                json!({"session_id":made.session,"block_id":made.block}),
+            );
+            return None;
         }
-        Ok(None)
+        let view = self
+            .call("session.attach", json!({"session_id":made.session}))
+            .ok()?;
+        rows(&view["view"]["windows"])
+            .iter()
+            .flat_map(|w| rows(&w["layers"]))
+            .flat_map(|l| rows(&l["blocks"]))
+            .find(|b| b["creator_name"] == TERM && matches(b, "block_id", &made.block))?;
+        let view = View {
+            file,
+            path,
+            server: line("SERVER")?,
+            session: made.session.clone(),
+            block: made.block.clone(),
+            pid: was.pid,
+            start: was.start,
+            cwd: None,
+        };
+        Some((made, view))
     }
     /// A new terminal. `key` makes the same request safe to send twice.
-    fn terminal(&mut self, keep: &Keep, layout: &Value, key: &str) -> Result<Made> {
-        let anchor = match &keep.beside {
-            Some(block) => self.find(block)?,
-            None => None,
-        };
-        if let Some(Made {
-            session,
-            window,
-            block,
-        }) = anchor
-        {
-            let direction = if keep.down { "vertical" } else { "horizontal" };
-            let made = self.call(
-                "session.new_split",
-                json!({"session_id":session,"anchor_id":block,"side":"after","layout":layout,
-                    "direction":direction,"idempotency_key":key}),
-            );
-            match made {
-                Ok(made) => {
-                    return Ok(Made {
-                        session,
-                        window,
-                        block: text(&made["block_ids"][0])?,
-                    })
-                }
-                Err(Error::Declined(..)) => (), // it is full: a window of its own looks the same here
-                Err(err) => return Err(err),
-            }
-        }
+    fn terminal(&mut self, layout: &Value, label: &str, key: &str) -> Result<Made> {
         let list = self.call("session.list", json!({}))?;
         let sessions = rows(&list["sessions"]);
         let ours = sessions.iter().filter(|s| s["label"] == SESSION);
@@ -326,14 +446,13 @@ impl Server {
                     self.call(
                         "session.new_window",
                         json!({"session_id":id,"layout":layout,"focus":true,
-                        "window_label":keep.label,"idempotency_key":key}),
+                        "window_label":label,"idempotency_key":key}),
                     )
                 });
             match made {
                 Ok(made) => {
                     return Ok(Made {
                         session: text(&id)?,
-                        window: text(&made["window_id"])?,
                         block: text(&made["block_ids"][0])?,
                     })
                 }
@@ -346,108 +465,146 @@ impl Server {
 }
 
 /// The terminal to show. An error means the command has not been started and never will be.
-fn make(keep: &Keep, endpoint: &Endpoint, cli: &str) -> Result<Made> {
+fn make(keep: &Keep, endpoint: &Endpoint, server: &str, cli: &str, note: &str) -> Result<View> {
     HURRY.set(Some(Instant::now() + PATIENCE));
     let open = || Control::open(endpoint, None, &Value::Null).map(|(control, _)| Server(control));
-    let mut server = open()?;
-    if let Some(block) = &keep.block {
-        if let Some(made) = server.find(block)? {
-            return Ok(made);
+    let mut rex = match open() {
+        Err(Error::Io(_) | Error::Closed(_)) if starting() => {
+            HURRY.set(Some(Instant::now() + STARTING));
+            open()?
+        }
+        rex => rex?,
+    };
+    let mut note = note;
+    if let Some(was) = &keep.was {
+        if let Some((_, view)) = rex.again(was) {
+            rex.0.ws.close();
+            return Ok(view);
+        }
+        if keep.shell {
+            note = ENDED;
         }
     }
-    let start = hand_over(&keep.command).ok_or(Error::Protocol("no private runtime folder"))?;
+    let start =
+        hand_over(&keep.command, note).ok_or(Error::Protocol("no private runtime folder"))?;
     let exe = env::current_exe()?;
+    let cwd = env::current_dir()?;
     let mut options = json!({
         "shell": "none",
         "command": [exe.to_string_lossy(), cli, "rex", "shell", start.to_string_lossy()],
-        "cwd": env::current_dir()?.to_string_lossy(),
-        "env": {"KIRX_TAB": "1"},
+        "cwd": cwd.to_string_lossy(),
         "exit": {"on_completion": true, "quick_exit_threshold_ms": 0},
     });
     if let Ok(size) = crate::tty::size() {
-        options["size"] = size.json();
+        if size.columns > 0 && size.rows > 0 {
+            options["size"] = size.json();
+        }
     }
     let layout = json!({"block":{"flavor":"com.superlogical.terminal.shell","options":options}});
+    let label = cwd.file_name().unwrap_or(OsStr::new("/")).to_string_lossy();
+    let label: String = label.chars().take(60).collect();
     let key = start.to_string_lossy();
     let key = key.rsplit('/').next().unwrap_or_default();
-    let mut made = server.terminal(keep, &layout, key);
+    let mut made = rex.terminal(&layout, &label, key);
     // Only the new terminal and we remove this file. Who finds it gone knows that the command runs there.
     if made.is_err() && fs::remove_file(&start).is_err() {
         HURRY.set(None);
-        made = open().and_then(|mut server| server.terminal(keep, &layout, key));
+        made = open().and_then(|mut rex| rex.terminal(&layout, &label, key));
         if made.is_err() {
-            eprintln!(
-                "Rex started this and then stopped answering. Look for it under Still running."
-            );
+            say("Rex started this and then stopped answering. Look for it under Still running.");
             ordinary(&[]);
         }
     }
-    server.0.ws.close();
-    made
+    rex.0.ws.close();
+    // It runs: a pane that cannot write its file is still that pane.
+    let made = made?;
+    View::new(&made, server).ok_or_else(|| {
+        say("Rex started this, but kirX could not show it. Look for it under Still running.");
+        ordinary(&[])
+    })
 }
+
+const ENDED: &str = "Rex or the computer restarted. What ran here has ended.";
 
 /// `cli` is the path of bin/kittymux, which everything that reads a command line expects to see.
 pub fn keep(cli: String, args: impl Iterator<Item = OsString>) -> ! {
     let Some(mut keep) = options(args) else {
-        eprintln!("usage: kirx rex keep [-S SERVER] [--block ID] [--beside ID [--down]] [--agent NAME] [--label TEXT] [-- COMMAND…]");
+        eprintln!(
+            "usage: kirx rex keep [-S SERVER] [--was BLOCK:PID:START] [--shell] [-- COMMAND…]"
+        );
         std::process::exit(2)
     };
-    if keep.label.is_empty() {
-        let cwd = env::current_dir().unwrap_or_default();
-        keep.label = cwd
-            .file_name()
-            .unwrap_or(OsStr::new("/"))
-            .to_string_lossy()
-            .chars()
-            .take(60)
-            .collect();
-    }
     let server = keep.server.clone().unwrap_or_else(default_socket);
     let rest = resting(&server);
     let recent = rest
         .as_ref()
         .and_then(|p| fs::metadata(p).ok()?.modified().ok()?.elapsed().ok());
-    let endpoint = match Endpoint::parse(&server) {
-        Ok(e @ Endpoint::Unix(_)) if recent.is_none_or(|t| t > REST) => e,
-        _ => ordinary(&keep.command),
+    let endpoint = || match Endpoint::parse(&server) {
+        Ok(e @ Endpoint::Unix(_)) => Some(e),
+        _ => None,
     };
-    let made = match make(&keep, &endpoint, &cli) {
-        Ok(made) => made,
-        Err(err) => {
-            if let Some(rest) = rest {
-                let _ = fs::remove_file(&rest);
-                let _ = write_private(&rest, format!("{err:?}").as_bytes());
+    let Some(mut to) = endpoint().filter(|_| recent.is_none_or(|t| t > REST)) else {
+        ordinary(&keep.command)
+    };
+    let mut note = "";
+    loop {
+        let view = match make(&keep, &to, &server, &cli, note) {
+            Ok(view) => view,
+            Err(err) => {
+                if let Some(rest) = rest {
+                    let _ = fs::remove_file(&rest);
+                    let _ = write_private(&rest, format!("{err:?}").as_bytes());
+                }
+                if !note.is_empty() {
+                    say(note);
+                }
+                ordinary(&keep.command)
             }
-            ordinary(&keep.command)
+        };
+        HURRY.set(None);
+        let path = view.path.clone();
+        let (view, result) = crate::show(to, view);
+        let (Some(view), Err(Error::Gone)) = (view, &result) else {
+            if result.is_ok() {
+                let _ = fs::remove_file(path);
+            }
+            std::process::exit(0)
+        };
+        // The server went away and took the program with it. The pane stays what it was: a shell, in the same folder.
+        note = ENDED;
+        let cwd = view.cwd.clone();
+        keep.was = Some(view.was()); // a server that is back has an empty one in its place: `again` closes it
+        if !keep.shell {
+            keep.command.clear();
         }
-    };
-    let mut told = String::new();
-    for (name, value) in [
-        ("kittymux_rex_session", made.session.as_str()),
-        ("kittymux_rex_window", &made.window),
-        ("kittymux_rex_server", &server),
-        ("kittymux_rex_agent", &keep.agent),
-        ("kittymux_rex_kept", "1"),
-        ("kittymux_rex_block", &made.block),
-    ] {
-        told.push_str(&kirx_kitty::user_var(name, value.as_bytes()));
+        if let Some(cwd) = cwd {
+            let _ = env::set_current_dir(cwd);
+        }
+        to = endpoint().unwrap();
     }
-    let _ = std::io::stdout().write_all(told.as_bytes());
-    let _ = std::io::stdout().flush();
-    // The viewer's own command line says what it shows, as with every other Rex pane.
-    let exe =
-        env::current_exe().unwrap_or_else(|_| env::args_os().next().unwrap_or_default().into());
-    let _ = Command::new(exe)
-        .args([
-            cli.as_str(),
-            "rex",
-            "attach",
-            "-S",
-            &server,
-            "--",
-            &made.block,
-        ])
-        .env(KEPT, &made.session)
-        .exec();
-    ordinary(&keep.command)
+}
+
+/// What a view says of itself.
+impl View {
+    pub fn target(&self) -> Value {
+        json!({"session_id":self.session,"block_id":self.block})
+    }
+    fn was(self) -> Was {
+        Was {
+            block: self.block,
+            pid: self.pid,
+            start: self.start,
+        }
+    }
+}
+
+#[test]
+fn only_a_terminal_we_wrote_down() {
+    let was = Was::parse("0a1b2c3d-0000-4000-8000-000000000001:12:345").unwrap();
+    assert_eq!((was.pid, was.start), (12, 345));
+    for bad in ["", "a:1", "a:b:1", "../x:1:2", "a:1:2:3", ":1:2"] {
+        assert!(Was::parse(bad).is_none(), "{bad}");
+    }
+    let me = std::process::id();
+    assert!(started(me).is_some() && started(u32::MAX).is_none());
 }
