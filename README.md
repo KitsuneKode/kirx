@@ -435,18 +435,20 @@ A new kitty starts the way you last left one (and with your own kitty.conf if yo
 | | |
 |---|---|
 | `ctrl+alt+b` | show or hide the sidebar |
-| `ctrl+alt+\` | full sidebar → labelled rail → hidden → back |
+| `ctrl+alt+\` | full sidebar → compact rail → hidden → back |
 | the button at the top left | switch between the full sidebar and rail without reloading the config |
 | `ctrl+alt+shift+e` | move the bar: left → bottom → top → right (vertical sidebar or horizontal bar, top included) |
 | `ctrl+alt+shift+l` | pick a preset: sidebar, rail, right-sidebar, bottom, top, zen |
 | `ctrl+alt+shift+[` / `]` · drag the edge | narrower / wider sidebar |
 | `kirx layout …` | the same from a shell: `mode`, `edge top`, `width 30`, `preset rail`, `show` |
 
+**Compact rail.** On Linux with kitty 0.51.1 the drawn rail aims for 48 logical pixels, rounded to your font’s cells. A corner badge shows what needs you, what failed or what finished. Three dots mean working. Hover to see the full title, project, app, latest message and panes. With shaders on, the badge becomes a close button. Middle-click also closes a tab through the same busy-agent check.
+
 **Drag to resize.** Pull the sidebar's right edge. In a tab with splits the pointer turns into kitty's own resize arrow there; in a
 single-pane tab kitty has no border to hit-test, so the cursor stays kitty's hand. The pointer is captured for the drag, so it works even
 outside the bar; release saves the width for this kitty.
 
-- never narrower than 16 columns (a drag from the 9-column rail promotes it to the full sidebar);
+- never narrower than 16 columns (a drag from the rail promotes it to the full sidebar);
 - never wider than a third of the window — kitty's own cap for vertical bars — or 60 columns;
 - a drag that goes silent for 2.5 s is abandoned, so the mouse can never stay captured.
 

@@ -24,7 +24,7 @@ from dataclasses import asdict, dataclass
 EDGES = ("left", "right", "bottom", "top")
 MODES = ("full", "compact", "hidden")
 WIDTH_MIN, WIDTH_MAX, WIDTH_STEP = 8, 60, 2      # tab_title_max_length; bar cols = value + 8
-COMPACT_WIDTH = 1                                # → a 9-column rail
+COMPACT_WIDTH = 1                                # compact sentinel, fit_rail sets native padding
 DEFAULT_WIDTH = 20                               # → 28 columns (kitty's own default)
 
 
@@ -48,7 +48,7 @@ BUILTIN = Layout("left", "full", DEFAULT_WIDTH)
 
 PRESETS: dict[str, tuple[Layout, str]] = {
     "sidebar":       (Layout("left", "full"),                "vertical list: title, branch, status"),
-    "rail":          (Layout("left", "compact"),             "slim rail — tile, short title, status"),
+    "rail":          (Layout("left", "compact"),             "slim rail — app, pane count, status"),
     "right-sidebar": (Layout("right", "full"),               "the sidebar on the right edge"),
     "bottom":        (Layout("bottom", "full"),              "classic horizontal bar at the bottom"),
     "top":           (Layout("top", "full"),                 "horizontal bar at the top"),

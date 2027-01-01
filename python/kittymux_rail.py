@@ -4,11 +4,10 @@ import cairo
 
 from kittymux_atlas import FOOTER, margin
 
-TILE = 28
-PAD = 7
-LABEL = 10
-ROW = 56
-SURFACE = 56
+TILE = 26
+ROW = 40
+PAD = (ROW - TILE) // 2
+SURFACE = 38
 SEPARATOR = 12
 BUTTON = 28
 STEP = 32
@@ -24,7 +23,7 @@ def controls(pt, width, height, pal, hits, activity, needs, alpha):
     half = BUTTON / 2
     footer = height - FOOTER
     buttons = [("collapse", bar.HEADER_H / 2, bar._sidebar_icon)]
-    # Keep a tab on screen even between both paging lines. kittymux-pxbar.slang repeats this height (256).
+    # Keep a tab on screen even between both paging lines. kittymux-pxbar.slang repeats this height (240).
     if footer >= bar.HEADER_H + 2 * bar.MORE_H + ROW:
         buttons += [("search", footer + bar.HEADER_H / 2, bar._search_icon),
                     ("activity", height - bar.HEADER_H / 2 - STEP, bar._activity_icon),
@@ -73,19 +72,12 @@ def item(pt, row, width, y, pal, alpha):
         cutout(bx, by, max(BADGE, tw / 2 + 2))
         pt.text(bx - tw / 2, by, n, COUNT, pal.text, family=bar.UI, weight=bar.SEMIBOLD)
     if not row.muted and row.state in (*bar.SPOKEN, "done", "working", "unread"):
-        bx, by = x + TILE, top + 2
+        bx, by = x + TILE - 1, top + 2
         cutout(bx, by, bar.STEP if row.state == "working" else BADGE)
         if row.state == "done":
-            pt.dot(bx, by, 3, pal.ok)
+            pt.dot(bx, by, 3.5, pal.ok)
         else:
             bar.state_mark(pt, bx, by, row, pal)
-    title = " ".join(row.title.split()) or row.project or "Untitled"
-    room = max(1, w - bar.STEP)
-    if pt.text_w(title, LABEL, family=bar.UI) > room:
-        title = title.split(maxsplit=1)[0]
-    room = min(room, pt.text_w(title, LABEL, family=bar.UI))
-    ink = pal.faint if row.muted else pal.text if row.active else pal.muted
-    bar._faded(pt, cx - room / 2, y + ROW - 12, title, LABEL, ink, room, family=bar.UI)
 
 
 def render(pt, groups, pal, width, height, hits, start, alpha, activity):

@@ -4,14 +4,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Compact sidebar.** The drawn rail on Linux with kitty 0.51.1 targets 48 logical pixels. Each 40 px row shows an app tile, pane count and state. Hover for details without leaving the keyboard. Click the corner cross or middle-click to close through the usual busy-agent check.
+
 - **Menus keep up with the pointer.** Sweeping across Settings or any other card draws only the newest row, so Escape closes it at once instead of waiting behind old pictures. Escape also works while a card is still opening; before, that key was lost. An upgrade now replaces the pane-card encoder in kitty windows that are already open; before, a pane could turn blank with a cut header. An encoder that is too old turns pane cards off. The whole top of the narrow sidebar now opens it again, so a second click in the same place always lands.
 
 - **Five new shortcuts.** Open the palette with `ctrl+shift+p`, Find with `ctrl+shift+f` and Settings with `ctrl+,`. Press again to close. Start a session here with `ctrl+shift+n` or split the focused pane along its longer side with `ctrl+shift+d`. Existing kirX keys still work. Install and upgrade skip any of these five keys already mapped in your kitty config.
-- Pane cards now leave the full sidebar height available for tabs. The rail keeps a whole first word when a title needs shortening. The focused pane has a stronger outline. Inactive panes keep faint text at its original contrast and dim stronger text to no less than 3:1. Turn on `card-focus-color` to use kitty’s active border colour for focus.
+- Pane cards now leave the full sidebar height available for tabs. The focused pane has a stronger outline. Inactive panes keep faint text at its original contrast and dim stronger text to no less than 3:1. Turn on `card-focus-color` to use kitty’s active border colour for focus.
 
 - **Sharper sidebar and app tiles.** Pane cards keep the full colour and opacity of text and icon edges, including on translucent backgrounds. Dark marks such as Codex leave more room between strokes. Rebuild the optional encoder with `./install.sh --cards` to get the lossless picture.
 
-- **Sidebar and rail.** The top button switches widths without a config reload. The drawn rail adds short titles, pane counts, project dividers and buttons for search, activity and a new tab. Moving between panes keeps the same tile. Attention messages no longer move the next project row.
+- **Sidebar and rail.** The top button switches widths without a config reload. The drawn rail adds pane counts, project dividers and buttons for search, activity and a new tab. Moving between panes keeps the same tile. Attention messages no longer move the next project row.
 - **Pane cards.** The rail keeps the same headers and text height as the full sidebar when space allows. Both widths keep the sidebar visible with one tab. Theme-based outlines separate unfocused panes more clearly, including on glass.
 - **Sidebar icons.** Starting an agent now clears the cached shell icon. The sidebar also updates when a shell starts or leaves a recognised tool such as interactive Git, even if the title stays the same.
 - **Closing panes and moving through history.** Before closing a pane or tab, kirX checks for agents that started work between scans. A delayed focus event from an intermediate pane no longer clears Forward when you go Back across tabs.

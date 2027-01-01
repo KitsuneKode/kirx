@@ -3,7 +3,7 @@
 // image through blank tab-bar cells. Column 0 of the picture is a row map: every tab row's pixels there share one marker
 // colour (alternating per row), the bar's own colour everywhere else. This shader paints column 0 back to its neighbour,
 // and gives the row under the pointer a rounded highlight with a close cross at its end (over a cover that hides the age);
-// on the rail the highlight follows the active row and there is no cross. The terminal is a rounded card of its own
+// on the rail the cross replaces the corner badge. The terminal is a rounded card of its own
 // colour on the sidebar's: two tones, no outline and no shadow.
 // A press darkens the band a little. Static: kitty redraws it when the pointer moves, not while it is still.
 import kitty_custom_shader_types;
@@ -85,7 +85,7 @@ float4 card(float4 color, KittyTextures t, KittyCustomShaderData d, float2 span)
 public float4
 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // The floating reader tags its render rectangle, never a pane's padding.
-    bool modal = d.active_window_padding.x > 1 || all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
+    bool modal = (d.active_window_padding.x > 1 && d.active_window_padding.x < 2) || all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
                          - float4(1, 4, 3, 2)) < 0.1);
 
     if (HAS_CARDS) {
@@ -110,7 +110,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float2 mouse = float2(m.x, 1.0 - m.y) * logical;
     float width = span.y * logical.x;
     bool compact = width < RAIL_MAX;
-    bool footer = compact && logical.y >= 256 && mouse.y >= logical.y - 108;
+    bool footer = compact && logical.y >= 240 && mouse.y >= logical.y - 108;
     if (mouse.y < 2.0 * HEADER_CY || footer) {
         float cx = compact ? width * 0.5 : (mouse.x < 37 ? 23 : width - (mouse.x < width - 39 ? 55 : 23));
         float2 center = float2(cx, HEADER_CY);
@@ -153,7 +153,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     if (rail) {
         float mid = span.y / px.x * 0.5;
         float gutter = min(floor(8 * sc), max(floor(4 * sc), floor(mid - 21 * sc)));
-        float halfWidth = min(28.0 * sc, mid - gutter);
+        float halfWidth = min(19.0 * sc, mid - gutter);
         x0 = mid - halfWidth; x1 = mid + halfWidth;
     }
     float2 q = float2(max(max(x0 + r0 - p.x, p.x - (x1 - r0)), 0.0), max(max(y0 + r0 - p.y, p.y - (y1 - r0)), 0.0));
@@ -173,9 +173,18 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float2 thalf = float2(TILE_HALF * sc, TILE_HALF * sc);
     if (rail) {
         float mid = span.y / px.x * 0.5;
-        float sd = rrect_sd(p, float2(mid, y1 - 21 * sc), float2(14 * sc), 7.7 * sc);
+        float sd = rrect_sd(p, float2(mid, y1 - 20 * sc), float2(13 * sc), 7.15 * sc);
         tile_cov = 1.0 - smoothstep(-0.5, 0.5, sd);
-        return float4(lerp(hi, color.rgb, tile_cov), color.a);     // the rail: no cross over the tile
+        hi = lerp(hi, color.rgb, tile_cov);
+        float2 badge = float2(mid + 12 * sc, y1 - 9 * sc);
+        float2 rel = (p - badge) / sc;
+        float start = min(width - 20, width * 0.5 + 2);
+        bool hot = mouse.x >= start && mouse.x < start + 20 && mouse.y < logical.y - y1 / sc + 20;
+        float disk = 1 - smoothstep(7.6, 8.4, length(rel));
+        float arm = 1 - smoothstep(2.1, 2.9, max(abs(rel.x), abs(rel.y)));
+        float mark = arm * (1 - smoothstep(0.45, 1.65, abs(abs(rel.x) - abs(rel.y))));
+        float3 face = dec(lerp(eb, veil, hot ? 0.32 : 0.21));
+        return float4(lerp(hi, lerp(face, veil, mark), disk), lerp(color.a, 1.0, disk));
     }
     float dg = abs(to_srgb(key.g) - to_srgb(bar.g)) * 255.0;
     int stack_n = clamp(int(round(dg / 6.0)), 1, 5);

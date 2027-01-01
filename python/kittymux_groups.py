@@ -34,6 +34,9 @@ class Row:
     muted: bool = False
     stack: tuple = ()              # the marks of the other agents in this tab's splits, most important first
     rex_session: tuple[str, str] | None = None
+    speaker: str = ""
+    message: str = ""
+    since: float = 0
     unnamed: bool = False          # a Rex viewer whose title is only a placeholder: the Rex window's own name is better
 
 

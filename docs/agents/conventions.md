@@ -33,7 +33,7 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 - Tab clicks (kitty 0.49.2 `TabManager.handle_tab_bar_mouse`): a left PRESS only arms a drag; the tab is activated on the left RELEASE and only if `MouseEvents.is_click` holds — press+release within
   `click_interval`, **< 5 px apart**, same tab — while a drag needs `drag_threshold` (we set 14 so a wobbly click is not a drag). Movement of 5–14 px was therefore neither: the click silently did nothing
   (real mice/touchpads wobble this much, more on a scaled display; scripted clicks never do). `kittymux_barsize._tap_before/_tap_after` record the press and, when kitty did not act, activate the tab under a rule
-  that matches the drag threshold (≤ max(5, drag_threshold) px, ≤ 1.5 s, same tab, no drag started). A middle-click on a tab running an agent is swallowed (kitty closes tabs on middle-click, and only asks if
+  that matches the drag threshold (≤ max(5, drag_threshold) px, ≤ 1.5 s, same tab, no drag started). Outside the drawn rail a middle-click on a tab running an agent is swallowed (kitty closes tabs on middle-click, and only asks if
   `confirm_os_window_close` says so). Smoke tests MUST click with wobble (`tests/smoke_click.sh`): a perfect click hides this whole class of bug.
 - Bar drag-resize (`kittymux_barsize`): per mouse event `apply_width(final=False)` re-lays-out the bar and ONLY the visible tab; the release (or the watchdog /
   an error, via `_end_capture(finalize=True)`) applies `final=True` once for every tab. Events inside the pacing window are NOT dropped: `next_apply` arms one
@@ -81,3 +81,6 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 
 - **Find keeps existing markers intact.** In kitty 0.51.1, `Window.current_marker_spec` drops the flags of an insensitive marker. `scroll_to_mark` steps by marked line and `Screen.set_marker` walks all history. Find counts matches in a row index and installs peer markers only after a typing pause. A transient overlay's `apply_options` handles the first reload even when the custom bar module is still cached.
 - **A running kitty keeps the first copy of a shared library.** The loader matches by path, so `importlib.reload` plus `CDLL(same path)` returns the OLD code after an upgrade. `kittymux_cards.encoder` loads through an open descriptor and checks what the library produces.
+
+- On kitty 0.51.1 the native viewport caches eight decoration cells for custom tab bars. For compact layout only, `fit_rail` converts the needed padding through kitty’s separator style, then restores the custom style on the Python options object. Check both the viewport and the picture after a font change.
+- The Linux compact preview observes the existing GLFW callbacks on kitty 0.51.1 because kitty discards bar motion before Python. Forward each event exactly once. A preview has a render rectangle but no PTY or keyboard handler. Keep callback references alive across reloads and remove the layer before input or layout.

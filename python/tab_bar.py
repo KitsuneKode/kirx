@@ -941,7 +941,7 @@ def _px_row(tab, pal, rail=False) -> "kittymux_groups.Row":
     return kittymux_groups.Row(
         tab_id=tab.tab_id, title=title, project=project, branch=facts.branch if facts else "",
         state=state, active=bool(tab.is_active), mark=mark, tint=tint, meta=meta, meta_tone=tone,
-        age=age, path=path,
+        age=age, path=path, **(kittymux_pxbar.details(entry, msg) if rail else {}),
         progress=_tab_progress(tab), stack=stack, unnamed=kittymux_bartext.unnamed_viewer(raw, foreground),
         muted=str(entry.get("wid", "")) in _px_mutes())
 

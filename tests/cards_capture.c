@@ -15,6 +15,16 @@ static typeof(glXSwapBuffers) *swap;
 static void capture(void) {
     if (!lookup || access(getenv("CARDS_RECORD"), F_OK))
         return;
+    if (getenv("KMX_RAIL_BENCH") && *getenv("KMX_RAIL_BENCH")) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        FILE *log = fopen(getenv("CARDS_FRAMES_OUT"), "a");
+        if (log) {
+            fprintf(log, "%.9f\n", ts.tv_sec + ts.tv_nsec * 1e-9);
+            fclose(log);
+        }
+        return;
+    }
     typeof(glGetIntegerv) *get = (typeof(get))lookup((const GLubyte *)"glGetIntegerv");
     typeof(glReadPixels) *read_pixels = (typeof(read_pixels))lookup((const GLubyte *)"glReadPixels");
     GLint v[4];

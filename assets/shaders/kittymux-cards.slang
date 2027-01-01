@@ -58,6 +58,11 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     float2 size = float2(d.viewport_size_pixels);
     float2 p = float2(t.pos.x, 1.0 - t.pos.y) * size;
 
+    // A passive Preview preserves the real active window and its focus.
+    if (d.active_window_padding.x >= 2.0) {
+        float4 peek = round((d.active_window_padding - float4(2, 0, 0, 0)) * size.xyxy);
+        if (all(p >= peek.xy) && all(p < peek.zw)) return color;
+    }
     if (field(t, size, 0) != 2871) return sidebar(color);
     float4 gap = t.backbuffer.tex.Load(int3(1, int(size.y) - 5, 0));
     gap.rgb /= max(0.001, gap.a);

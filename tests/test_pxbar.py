@@ -391,12 +391,16 @@ class HiddenBarTest(unittest.TestCase):
 
 
 class RailCrossTest(unittest.TestCase):
-    def test_the_rail_has_no_close_target(self):
+    def test_only_the_top_corner_closes_on_the_rail(self):
         from unittest.mock import patch
         saved = dict(PX._S.windows)
         try:
             PX._S.windows[8] = {"sig": ((), None, 60, 900, 1.0, ""), "right": 60, "hits": (Hit("tab", 64, 98, 11, ""),)}
             with patch.object(PX, "cross_shown", return_value=True):
+                self.assertEqual(PX.close_hit(8, 50, 70), 11)
+                self.assertEqual(PX.close_hit(8, 30, 80), 0)
+                self.assertEqual(PX.close_hit(8, 48, 86), 0)
+            with patch.object(PX, "cross_shown", return_value=False):
                 self.assertEqual(PX.close_hit(8, 50, 70), 0)
         finally:
             PX._S.windows.clear(); PX._S.windows.update(saved)
