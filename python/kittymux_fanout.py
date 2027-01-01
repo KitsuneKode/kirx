@@ -19,11 +19,13 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$")
 KEEP = 50
 
 
-def _git(args: list[str], cwd: str, timeout: float = 60.0) -> tuple[int, str, str]:
+def _git(args: list[str], cwd: str, timeout: float = 60.0, data: bytes | None = None) -> tuple[int, str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "LC_ALL": "C"})
     try:
-        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args],
+                           cwd=cwd, env=env, stdin=subprocess.DEVNULL if data is None else None, input=data,
+                           capture_output=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError) as e:
         return 1, "", str(e)
     out = os.fsdecode(r.stdout) if "-z" in args else r.stdout.decode("utf-8", "replace").strip()
@@ -114,15 +116,21 @@ def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str 
     return made, None
 
 
+def registrations(repo):
+    rc, listing, err = _git(["worktree", "list", "--porcelain", "-z"], repo)
+    if rc:
+        raise ValueError(err or "cannot verify worktree registration")
+    return [row.split("\0") for row in listing.split("\0\0") if row]
+
+
 def registered_tip(repo, branch, path):
     """Check Git's own registration in both directions before inspecting the checkout."""
     if os.path.realpath(path) != path or not valid_branch(branch, repo):
         raise ValueError("Cannot verify checkout path and branch")
     ref = f"refs/heads/{branch}"
-    rc, listing, err = _git(["worktree", "list", "--porcelain", "-z"], repo)
-    if rc:
-        raise ValueError(err or "cannot verify worktree registration")
-    entries = [row.split("\0") for row in listing.split("\0\0")]
+    entries = registrations(repo)
+    if any("branch " + ref in row and row[0] != "worktree " + path for row in entries):
+        raise ValueError(f"Branch {branch} is checked out elsewhere")
     if any(row[0].startswith("worktree " + path + "/") for row in entries):
         raise ValueError("A nested worktree is registered here")
     entry = next((row for row in entries[1:] if row[0] == "worktree " + path), None)

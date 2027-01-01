@@ -44,13 +44,14 @@ Run `kirx worktree files` to see suggested ignored paths. Nothing is selected by
 
 Files come from the main checkout. Copies keep their modes and share disk blocks where the filesystem supports reflinks. Both checkouts must ignore the paths. Relative links inside a selected directory, such as tools in `node_modules/.bin`, stay inside its copy. kirX rejects absolute, broken or escaping links, special files and nested repositories when you select them. If a selected file goes missing later, kirX names it and copies the remaining files.
 
-If copying fails, kirX tries to undo its own work. After an interruption, try `kirx worktree finish BRANCH` to copy missing files into the unfinished checkout. This finishes the files without launching an agent. If the inputs changed, review them first. Creating a worktree from inside a submodule is unsupported.
+For a large copy, the overlay and command line show elapsed time after one second. If setup stops, run `kirx worktree finish BRANCH`. It can restart an empty checkout and fill in missing files. It checks the result against the original file list and contents before marking it ready. It leaves existing files in place and starts no agent. If a file is incomplete or edited, save it elsewhere before retrying. If Git created a branch without registering a checkout, removal clears the empty folder and keeps the branch for inspection. Use a main checkout with a `.git` folder.
 
-From another tab in the same kitty, preview cleanup with `kirx worktree remove BRANCH`. The preview groups ignored files by top folder and leaves out unchanged copies. Close extra splits first. Add `--yes` to remove the checkout, its branch and its agent pane. The branch must still point to the starting commit or have been merged.
+From another tab in the same kitty, preview cleanup with `kirx worktree remove BRANCH`. Add `--yes` to print the list again and remove the checkout and its branch. Close extra splits first. kirX asks before closing a busy agent, then checks the files again. If a process still has the folder or a file open, close it and retry. After an interruption, repeat the removal command. It finds the checkout even if Git has already moved it aside.
 
-- Unchanged copies and ignored output in top-level `node_modules`, `target`, `.venv`, `__pycache__` and `dist` can be deleted with the worktree.
-- Other ignored files, including edited copies, stop removal. Save what you need first. Only add `--yes --discard-ignored` if you want to delete those files too.
-- Neither option removes a dirty checkout, a nested repository, a read-only directory or a checkout with `skip-worktree` or `assume-unchanged` flags. kirX moves the checkout aside and checks it again before deletion.
+- The preview groups ignored files by top folder and leaves out unchanged copies. **Will be deleted** means the folder has a matching project file beside it. Examples include `target` beside `Cargo.toml`, `dist` or `node_modules` beside `package.json`, and `.venv` beside `pyproject.toml` or `requirements.txt`. Check these folders for anything you want to keep.
+- **Blocks removal** includes edited copies and unfamiliar ignored files. Save what you need first. Add `--yes --discard-ignored` only if you want those files deleted too.
+- A different branch, remote branch or tag must contain the tip, even if the branch never changed. kirX keeps a branch checked out elsewhere. Dirty checkouts, nested repositories, read-only folders and hidden index changes also stop removal.
+- If a record is corrupt, inspect `git worktree list` and `git branch` first. Move the named record aside. Manage any surviving checkout with Git before reusing its name.
 
 [See the commands](/docs/users/cli-reference#kirx-worktree).
 

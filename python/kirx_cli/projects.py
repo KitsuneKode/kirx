@@ -1,13 +1,17 @@
 """Execute validated Projects choices in the originating kitty."""
 import codecs
+from contextlib import contextmanager
 import json
 import os
 import shutil
 import sys
 import termios
+import threading
+import time
 import tty
 
 import kittymux_agents as agents
+import kittymux_closeguard as guard
 import kittymux_fanout as fanout
 import kittymux_forks as forks
 import kittymux_launcher as launcher
@@ -20,7 +24,7 @@ import kittymux_worktrees as trees
 
 from . import CLI_PATH
 from .common import STATE
-from .sockets import _ls, _no_socket, _own_kitty_socket, _run
+from .sockets import _ls, _no_socket, _own_kitty_socket, _run, _socket_pid
 
 
 def _ask(label):
@@ -108,41 +112,95 @@ def _repo(cwd):
     return repo
 
 
-def _remove(sock, repo, branch, yes, discard=False):
-    item = trees.lookup(STATE, repo, branch)
+@contextmanager
+def _progress(label):
+    # The CLI and prompt overlay are separate processes. Never wait in kitty.
+    done = threading.Event()
+
+    def report():
+        elapsed = 0
+        while not done.wait(1):
+            elapsed += 1
+            if elapsed == 1 or elapsed % 5 == 0:
+                print(f"{label}… {elapsed}s", file=sys.stderr, flush=True)
+
+    worker = threading.Thread(target=report, daemon=True)
+    worker.start()
+    try:
+        yield
+    finally:
+        done.set()
+        worker.join()
+
+
+def _owner(sock, item):
     data = _ls(sock, fresh=True)
     if not data:
         raise ValueError("Cannot check the worktree tab")
-    owners = []
+    owner = None
+    path = trees.location(item)
     for ctx in workflows.contexts(data):
         win = ctx.window
         cwd = os.path.realpath(win.get("cwd") or "/")
-        inside = cwd == item["path"] or cwd.startswith(item["path"] + "/")
+        inside = cwd == path or cwd.startswith(path + "/")
         tagged = (win.get("user_vars") or {}).get("kirx_worktree") == item["token"]
         if inside or tagged:
-            if not (inside and tagged and len(ctx.tab["windows"]) == 1 and len(owners) == 0):
-                raise ValueError("Check the worktree panes before removing it")
-            owners.append(ctx)
+            if not (inside and tagged and len(ctx.tab["windows"]) == 1 and owner is None):
+                raise ValueError(f"Check the panes using {path} before removing it")
+            owner = ctx
+    return owner
+
+
+def _close(sock, item, owner):
+    current = _owner(sock, item)
+    if not current:
+        return True
+    if not owner or (owner.window_id, owner.window["pid"]) != (current.window_id, current.window["pid"]):
+        raise ValueError("Worktree tab changed. Review it again")
+    panes = agents.load_panes(os.path.join(STATE, f"panes-{_socket_pid(sock)}.json"))
+    status = agents.resolve_status(panes.get(str(owner.window_id)), True, time.monotonic())
+    hook = (current.window.get("user_vars") or {}).get("kittymux_status")
+    if hook in guard.BUSY:
+        status = hook
+    if status in guard.BUSY:
+        if _ask(f"Agent is {status}. Type close to stop it or Esc to cancel › ") != "close":
+            return False
+        latest = _owner(sock, item)
+        if not latest or (latest.window_id, latest.window["pid"]) != (owner.window_id, owner.window["pid"]):
+            raise ValueError("Worktree tab changed. Review it again")
+    match = f'id:{owner.window_id} and pid:{owner.window["pid"]} and var:kirx_worktree={item["token"]}'
+    if _run(["kitty", "@", "--to", sock, "close-window", "--match", match], 5)[0]:
+        raise ValueError("Could not close the worktree tab")
+    deadline = time.monotonic() + 3
+    while _owner(sock, item):
+        if time.monotonic() >= deadline:
+            raise ValueError("The agent is still running. Close its tab first")
+        time.sleep(.05)
+    return True
+
+
+def _remove(sock, repo, branch, yes, discard=False):
+    item = trees.lookup(STATE, repo, branch)
+    owner = _owner(sock, item)
+    path = trees.location(item)
     if item.get("preparing"):
         print(trees._unfinished(branch))
     count, names = trees.ignored(item)
-    print(f'Remove {item["path"]} and branch {branch}')
+    if item.get("moved") and not os.path.lexists(path):
+        print(f"Worktree already removed. Finish cleanup of branch {branch}")
+    else:
+        print(f"Remove {path} and branch {branch}")
     print(f"Ignored files beyond unchanged copies: {count}")
     for name in names:
         print("  " + name)
-    if owners:
+    if owner:
         print("Close its agent tab")
+    sys.stdout.flush()
     if not yes:
         print("Repeat with --yes to remove it if clean and merged")
         return 0
-    trees.remove(repo, item, discard=discard)
-    for owner in owners:
-        # Close only the original pane, even if another split appeared during cleanup.
-        match = f'id:{owner.window_id} and pid:{owner.window["pid"]} and var:kirx_worktree={item["token"]}'
-        if _run(["kitty", "@", "--to", sock, "close-window", "--match", match], 5)[0]:
-            raise ValueError("Worktree removed. Check its tab")
-    trees.forget(STATE, repo, branch)
-    return 0
+    result = trees.remove(repo, item, discard=discard, close=lambda: _close(sock, item, owner))
+    return 1 if result is False else 0
 
 
 def _worktree(argv):
@@ -177,7 +235,8 @@ def _worktree(argv):
 
 def _execute(argv, choice):
     if argv[:1] == ["worktree"]:
-        return _worktree(argv[1:])
+        with _progress("Checking worktree" if argv[1:2] == ["remove"] else "Preparing worktree"):
+            return _worktree(argv[1:])
     sock = _own_kitty_socket()
     if not sock:
         return _no_socket("projects")
@@ -219,7 +278,8 @@ def _execute(argv, choice):
         ref = fanout._git(["symbolic-ref", "-q", "HEAD"], cwd)[1] or fanout.resolve_base(cwd, None)
         if not ref:
             raise ValueError("Cannot identify the current branch")
-        item = trees.create(STATE, repo, branch, fork.agent, ref)
+        with _progress("Preparing worktree"):
+            item = trees.create(STATE, repo, branch, fork.agent, ref)
     return _launch(sock, ctx, fork.agent, fork.args, item)
 
 

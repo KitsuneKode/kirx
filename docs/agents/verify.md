@@ -59,6 +59,7 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
   unnamed-session attention jumps) and
   `bash tests/test_install.sh` (fresh-$HOME install → reinstall → config valid → uninstall; needs only kitty).
   They need modules as real copies in ONE config dir — a rig that mixes repo and config dirs hides real bugs.
+- Start a test screen with `bash tests/xvfb.sh -screen 0 WxHx24 3>FILE` (it writes the display number to FILE). Never run `Xvfb -displayfd` without a number: it picks `:0` and replaces the socket of Hyprland's Xwayland, so new X11 programs stop opening on the real desktop. `tests/test_rig_display.py` guards it.
 - Kitten UI can be screenshotted offscreen: Xvfb + `env -u WAYLAND_DISPLAY __GLX_VENDOR_LIBRARY_NAME=mesa
   LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=:99 kitty -o linux_display_server=x11 …`, then `xdotool windowsize` (forces a
   first redraw) and `import -window root out.png`.

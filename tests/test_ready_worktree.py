@@ -219,6 +219,9 @@ class Ready(GitCase):
         trees.remove(self.repo, item, discard=True)
 
     def test_rebuildable_folder_is_disposable(self):
+        (self.root / "Cargo.toml").touch()
+        sh(GIT + ["add", "Cargo.toml"], self.repo)
+        sh(GIT + ["commit", "-qm", "project"], self.repo)
         item = trees.create(self.state, self.repo, "build", "codex")
         out = Path(item["path"], "target")
         out.mkdir()
@@ -336,3 +339,245 @@ class Ready(GitCase):
             patterns.write("*cachefile\n")
         Path(item["path"], " cachefile").touch()
         self.assertTrue(trees.ignored(item)[1][0].startswith(" cachefile"))
+
+    def test_base_is_no_longer_reachable(self):
+        sh(GIT + ["switch", "-qc", "feature"], self.repo)
+        sh(GIT + ["commit", "--allow-empty", "-qm", "unique"], self.repo)
+        item = trees.create(self.state, self.repo, "last", "codex")
+        sh(GIT + ["switch", "main"], self.repo)
+        sh(GIT + ["branch", "-D", "feature"], self.repo)
+        with self.assertRaisesRegex(ValueError, "kept branch last"):
+            trees.remove(self.repo, item)
+        self.assertEqual(trees.fanout.resolve_base(self.repo, "last"), item["base"])
+        sh(GIT + ["tag", "saved", "last"], self.repo)
+        trees.remove(self.repo, item)
+
+    def test_ref_in_second_checkout_and_branch_config(self):
+        item = trees.create(self.state, self.repo, "also", "codex")
+        other = str(self.root.parent / "other")
+        sh(GIT + ["worktree", "add", "-qf", other, "also"], self.repo)
+        with self.assertRaisesRegex(ValueError, "elsewhere"):
+            trees.remove(self.repo, item)
+        sh(GIT + ["worktree", "remove", other], self.repo)
+        sh(GIT + ["config", "branch.also.remote", "origin"], self.repo)
+        trees.remove(self.repo, item)
+        self.assertEqual(trees.fanout._git(["config", "branch.also.remote"], self.repo)[0], 1)
+
+    def test_prefix_conflict_cleans_its_reservation(self):
+        sh(GIT + ["branch", "fix"], self.repo)
+        with self.assertRaisesRegex(ValueError, "refs/heads/fix"):
+            trees.create(self.state, self.repo, "fix/login", "codex")
+        self.assertFalse((self.root / ".worktrees/fix-login").exists())
+        self.assertFalse(trees._record(self.state, self.repo, "fix/login").exists())
+        sh(GIT + ["branch", "-D", "fix"], self.repo)
+        trees.create(self.state, self.repo, "fix/login", "codex")
+
+    def test_kill_before_add_and_partial_checkout(self):
+        real = trees.fanout._git
+        (self.root / "another").touch()
+        sh(GIT + ["add", "another"], self.repo)
+        sh(GIT + ["commit", "-qm", "two files"], self.repo)
+        for branch in ("empty", "partial", "mine"):
+            def stop(args, cwd, *rest):
+                if args[:2] == ["worktree", "add"]:
+                    if branch != "empty":
+                        path = str(self.root / ".worktrees" / branch)
+                        sh(GIT + ["worktree", "add", "--no-checkout", "-b", branch, path], self.repo)
+                        sh(GIT + ["worktree", "lock", "--reason", "initializing", path], self.repo)
+                        (self.root / ".git/worktrees" / branch / "index.lock").touch()
+                        Path(path, "another").touch()
+                        if branch == "mine":
+                            Path(path, "a.txt").write_text("my work")
+                    raise SystemExit
+                return real(args, cwd, *rest)
+
+            with patch.object(trees.fanout, "_git", side_effect=stop), self.assertRaises(SystemExit):
+                trees.create(self.state, self.repo, branch, "codex")
+            item = trees.lookup(self.state, self.repo, branch)
+            if branch == "mine":
+                with self.assertRaises(ValueError):
+                    trees.finish(self.state, self.repo, item)
+                self.assertEqual(Path(item["path"], "a.txt").read_text(), "my work")
+            else:
+                trees.finish(self.state, self.repo, item)
+                self.assertEqual(Path(item["path"], "a.txt").read_text(), "one\ntwo\n")
+                trees.remove(self.repo, item)
+
+    def test_removal_restarts_after_each_git_step(self):
+        real = trees.fanout._git
+        for step in ("move", "remove", "update-ref"):
+            item = trees.create(self.state, self.repo, step, "codex")
+
+            def stop(args, cwd, *rest):
+                result = real(args, cwd, *rest)
+                if args[:2] == ["worktree", step] or args[0] == step:
+                    raise SystemExit
+                return result
+
+            with patch.object(trees.fanout, "_git", side_effect=stop), self.assertRaises(SystemExit):
+                trees.remove(self.repo, item)
+            item = trees.lookup(self.state, self.repo, step)
+            trees.ignored(item)
+            trees.remove(self.repo, item)
+            self.assertIsNone(trees.fanout.resolve_base(self.repo, step))
+            self.assertFalse(trees._record(self.state, self.repo, step).exists())
+
+    def test_failed_restore_names_and_remembers_real_path(self):
+        item = trees.create(self.state, self.repo, "stuck", "codex")
+        real = trees.fanout._git
+
+        def fail(args, cwd, *rest):
+            if args[:2] == ["worktree", "remove"] or args[:2] == ["worktree", "move"] and args[-1] == item["path"]:
+                return 1, "", "failed"
+            return real(args, cwd, *rest)
+
+        with patch.object(trees.fanout, "_git", side_effect=fail), self.assertRaisesRegex(ValueError, ".removing-"):
+            trees.remove(self.repo, item)
+        trees.remove(self.repo, trees.lookup(self.state, self.repo, "stuck"))
+
+    def test_finish_checks_every_file_even_in_build_folders(self):
+        with (self.root / ".git/info/exclude").open("a") as patterns:
+            patterns.write("node_modules/\n")
+        src = self.root / "node_modules"
+        src.mkdir()
+        (src / "lib").write_text("complete")
+        trees.configure(self.state, self.repo, ["node_modules"])
+        with patch.object(trees, "_copy", side_effect=SystemExit), self.assertRaises(SystemExit):
+            trees.create(self.state, self.repo, "short", "codex")
+        item = trees.lookup(self.state, self.repo, "short")
+
+        def truncate(repo, tree, name, **kw):
+            Path(tree, name).mkdir()
+            Path(tree, name, "lib").write_text("co")
+
+        with patch.object(trees, "_copy", side_effect=truncate), self.assertRaises(ValueError):
+            trees.finish(self.state, self.repo, item)
+        with self.assertRaises(ValueError):
+            trees.finish(self.state, self.repo, item)
+        self.assertTrue(trees.lookup(self.state, self.repo, "short")["preparing"])
+
+    def test_ignored_outputs_need_evidence_and_a_label(self):
+        with (self.root / ".git/info/exclude").open("a") as patterns:
+            patterns.write("dist/\n.venv\n")
+        item = trees.create(self.state, self.repo, "warn", "codex")
+        path = Path(item["path"])
+        (path / ".venv").touch()
+        for name in ("dist", "target"):
+            (path / name).mkdir()
+            (path / name / "work").touch()
+        self.assertEqual(sum("blocks removal" in row for row in trees.ignored(item)[1]), 3)
+        with self.assertRaises(ValueError):
+            trees.remove(self.repo, item)
+        (path / "package.json").touch()
+        self.assertIn("will be deleted", next(row for row in trees.ignored(item)[1] if row.startswith("dist")))
+
+    def test_open_directory_or_working_directory_blocks_removal(self):
+        import subprocess
+        item = trees.create(self.state, self.repo, "held", "codex")
+        fd = os.open(item["path"], os.O_RDONLY)
+        try:
+            with self.assertRaisesRegex(ValueError, "process"):
+                trees.remove(self.repo, item, discard=True)
+        finally:
+            os.close(fd)
+        with subprocess.Popen(["sleep", "30"], cwd=item["path"]) as child:
+            try:
+                with self.assertRaisesRegex(ValueError, "sleep"):
+                    trees.remove(self.repo, item)
+            finally:
+                child.terminate()
+        trees.remove(self.repo, item)
+
+    def test_corrupt_record_and_concurrent_create(self):
+        record = trees._record(self.state, self.repo, "trial")
+        record.parent.mkdir(parents=True)
+        record.write_text("{")
+        with self.assertRaisesRegex(ValueError, "corrupt.*move"):
+            trees.create(self.state, self.repo, "trial", "codex")
+        record.unlink()
+        real = trees.fanout.create
+
+        def overlap(*args, **kw):
+            with self.assertRaisesRegex(ValueError, "in progress"):
+                trees.create(self.state, self.repo, "trial", "codex")
+            return real(*args, **kw)
+
+        with patch.object(trees.fanout, "create", side_effect=overlap):
+            trees.create(self.state, self.repo, "trial", "codex")
+
+    def test_separate_git_dir_explained(self):
+        separate = str(self.root.parent / "separate")
+        sh(GIT + ["clone", "--separate-git-dir", str(self.root.parent / "metadata"), self.repo, separate], self.t)
+        with self.assertRaisesRegex(ValueError, "separate Git directory") as err:
+            trees.create(self.state, separate, "trial", "codex")
+        self.assertNotIn("submodule", str(err.exception))
+
+    def test_unchanged_copy_is_not_rehashed_between_checks(self):
+        trees.configure(self.state, self.repo, [".env"])
+        item = trees.create(self.state, self.repo, "fast", "codex")
+        trees.ignored(item)
+        with patch.object(trees.hashlib, "sha256", wraps=trees.hashlib.sha256) as digest:
+            trees.remove(self.repo, item)
+        self.assertFalse(any(call.args == (str(self.env.stat().st_mode).encode(),) for call in digest.call_args_list))
+
+    def test_busy_tab_asks_and_closes_before_final_check(self):
+        from kirx_cli import projects
+        item = trees.create(self.state, self.repo, "busy", "codex")
+        win = dict(id=2, pid=3, cwd=item["path"], user_vars=dict(kirx_worktree=item["token"]))
+        data = [dict(id=1, tabs=[dict(id=1, windows=[win])])]
+        def close(*args):
+            self.assertTrue(Path(item["path"]).exists())
+            Path(item["path"], ".env").write_text("late")
+            data[0]["tabs"].clear()
+            return 0, ""
+        with (patch.object(projects, "STATE", self.state), patch.object(projects, "_ls", return_value=data),
+              patch.object(projects.agents, "load_panes", return_value={"2": {"status": "working"}}),
+              patch.object(projects, "_run", side_effect=close) as run, patch.object(projects, "_ask", return_value="") as ask):
+            self.assertNotEqual(projects._remove("mock-1", self.repo, "busy", True), 0)
+            ask.assert_called_once()
+            run.assert_not_called()
+            ask.return_value = "close"
+            with self.assertRaises(ValueError):
+                projects._remove("mock-1", self.repo, "busy", True, True)
+            self.assertEqual(Path(item["path"], ".env").read_text(), "late")
+
+    def test_slow_operation_reports_progress(self):
+        import io
+        import time
+        from kirx_cli import projects
+        with patch.object(sys, "stderr", new_callable=io.StringIO) as stream:
+            with projects._progress("Copying"):
+                time.sleep(1.15)
+            self.assertIn("Copying", stream.getvalue())
+
+    def test_branch_only_after_interrupted_add_is_preserved(self):
+        real = trees.fanout._git
+
+        def stop(args, cwd, *rest):
+            if args[:2] == ["worktree", "add"]:
+                sh(GIT + ["branch", "orphan"], cwd)
+                raise SystemExit
+            return real(args, cwd, *rest)
+
+        with patch.object(trees.fanout, "_git", side_effect=stop), self.assertRaises(SystemExit):
+            trees.create(self.state, self.repo, "orphan", "codex")
+        item = trees.lookup(self.state, self.repo, "orphan")
+        with self.assertRaisesRegex(ValueError, "kept branch orphan"):
+            trees.remove(self.repo, item)
+        self.assertEqual(trees.fanout.resolve_base(self.repo, "orphan"), self.base)
+        self.assertFalse(trees._record(self.state, self.repo, "orphan").exists())
+        self.assertFalse(Path(item["path"]).exists())
+
+    def test_anchor_disappearing_during_ref_transaction_keeps_tip(self):
+        item = trees.create(self.state, self.repo, "only", "codex")
+        real = trees.fanout._git
+
+        def race(args, cwd, *rest):
+            if args[0] == "update-ref":
+                sh(GIT + ["switch", "--detach"], cwd)
+                sh(GIT + ["branch", "-D", "main"], cwd)
+            return real(args, cwd, *rest)
+
+        with patch.object(trees.fanout, "_git", side_effect=race), self.assertRaisesRegex(ValueError, "kept branch"):
+            trees.remove(self.repo, item)
+        self.assertEqual(trees.fanout.resolve_base(self.repo, "only"), self.base)
