@@ -176,6 +176,27 @@ class WithRex(Keep):
         s = self.keep("--was", "0a1b2c3d-0000-4000-8000-000000000001:12:34", "--shell", "--", "/bin/bash", "--norc")
         self.assertIn(b"What ran here has ended.", s.read(b"ended."))
 
+    def test_a_slow_rex_never_makes_a_second_copy_of_what_runs(self):
+        p = self.keep("--shell", "--", "/bin/bash", "--norc")
+        p.read(b"$ ")
+        (ident, v), = self.views().items()
+        os.kill(p.pid, signal.SIGKILL)
+        os.waitpid(p.pid, 0)
+        was = ("--was", f"{ident}:{v['PID']}:{v['START']}")
+        os.killpg(self.lab.server.pid, signal.SIGSTOP)
+        new, old, second = self.keep("--shell", "--", "/bin/sh"), self.keep(*was, "--shell", "--", "/bin/bash", "--norc"), None
+        try:
+            new.read(b"$ ", 5)
+            self.assertLess(time.monotonic() - new.t, 4)               # a new tab does not wait long, even for a server this young
+            second = self.keep("--shell", "--", "/bin/sh")
+            second.read(b"$ ", 3)
+            self.assertLess(time.monotonic() - second.t, .6)           # nor does the next one at all
+            time.sleep(1)
+        finally:
+            os.killpg(self.lab.server.pid, signal.SIGCONT)
+        old.read(b"$ ", 8)                                              # but what runs is waited for
+        self.assertEqual((list(self.views()), self.views()[ident]["VIEWER"]), ([ident], str(old.pid)))
+
     def test_rex_restarts_and_the_pane_says_so(self):
         where = self.lab.home / "home/one"
         where.mkdir()

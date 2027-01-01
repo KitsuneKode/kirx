@@ -32,8 +32,10 @@ use std::{
 const SESSION: &str = "kirX";
 /// One line for the person, printed by the new terminal before its shell.
 const NOTE: &str = "KIRX_NOTE";
-/// Everything up to the new terminal. A server on this computer needs about 10 ms.
-const PATIENCE: Duration = Duration::from_millis(400);
+/// Everything up to the new terminal. A server on this computer needs about 10 ms, and a busy computer a few hundred.
+const PATIENCE: Duration = Duration::from_millis(800);
+/// The same for a program that already runs there: nothing that opens instead is as good.
+const FAITH: Duration = Duration::from_secs(8);
 /// For a server that is itself only starting, as after a login: it takes connections before it answers them.
 const STARTING: Duration = Duration::from_secs(3);
 /// After a failure nobody waits again for this long. `kirx` clears it when the server answers.
@@ -70,6 +72,9 @@ impl Was {
             start: parts.next()?.parse().ok()?,
         };
         parts.next().is_none().then_some(was)
+    }
+    fn alive(&self) -> bool {
+        started(self.pid) == Some(self.start)
     }
 }
 fn plain_id(s: &str) -> bool {
@@ -415,7 +420,7 @@ impl Server {
             session: line("SESSION")?,
             block: line("BLOCK")?,
         };
-        if started(was.pid) != Some(was.start) {
+        if !was.alive() {
             let _ = fs::remove_file(&path);
             *note = ENDED;
             // Rex brings its terminals back after a restart, each with a new shell. This pane gets its own.
@@ -491,7 +496,8 @@ impl Server {
 
 /// The terminal to show. An error means the command has not been started and never will be.
 fn make(keep: &Keep, endpoint: &Endpoint, server: &str, cli: &str, note: &str) -> Result<View> {
-    HURRY.set(Some(Instant::now() + PATIENCE));
+    let runs = keep.was.as_ref().is_some_and(Was::alive);
+    HURRY.set(Some(Instant::now() + if runs { FAITH } else { PATIENCE }));
     let open = || Control::open(endpoint, None, &Value::Null).map(|(control, _)| Server(control));
     let mut rex = match open() {
         Err(Error::Io(_) | Error::Closed(_)) if starting(endpoint) => {
@@ -551,6 +557,7 @@ fn make(keep: &Keep, endpoint: &Endpoint, server: &str, cli: &str, note: &str) -
 }
 
 const ENDED: &str = "Rex restarted. What ran here has ended.";
+const RUNS: &str = "Rex does not answer. What ran here goes on, and is listed under Still running.";
 const OVER: &str = "What ran here has ended.";
 
 /// `cli` is the path of bin/kittymux, which everything that reads a command line expects to see.
@@ -570,7 +577,9 @@ pub fn keep(cli: String, args: impl Iterator<Item = OsString>) -> ! {
         Ok(e @ Endpoint::Unix(_)) => Some(e),
         _ => None,
     };
-    let Some(mut to) = endpoint().filter(|_| recent.is_none_or(|t| t > REST)) else {
+    let runs = keep.was.as_ref().is_some_and(Was::alive);
+    let rested = recent.is_none_or(|t| t > REST);
+    let Some(mut to) = endpoint().filter(|_| rested || runs) else {
         ordinary(&keep.command)
     };
     let mut note = "";
@@ -581,6 +590,10 @@ pub fn keep(cli: String, args: impl Iterator<Item = OsString>) -> ! {
                 if let Some(rest) = rest {
                     let _ = fs::remove_file(&rest);
                     let _ = write_private(&rest, format!("{err:?}").as_bytes());
+                }
+                if keep.was.as_ref().is_some_and(Was::alive) {
+                    say(RUNS);
+                    ordinary(&[]) // never the command: it would be there twice
                 }
                 if !note.is_empty() {
                     say(note);
