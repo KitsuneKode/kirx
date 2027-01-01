@@ -20,6 +20,14 @@ cleanup() {
   local status=$?
   if [ -n "${OTHERS+x}" ] && [ "$(other_panes)" != "$OTHERS" ]; then echo "FAIL: another kitty changed"; [ "$status" != 0 ] || status=1; fi
   for p in $KPID $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null
+  # What kitty started may outlive it for a moment and still write into $T (bytecode, state): wait for those, then stop a stuck one.
+  for n in $(seq 50); do
+    local left; left=$(grep -lzsF "PYTHONPYCACHEPREFIX=$T/" /proc/[0-9]*/environ | cut -d/ -f3)
+    [ -n "$left" ] || break
+    # shellcheck disable=SC2086  # a list of pids
+    [ "$n" -lt 50 ] || kill -9 $left 2>/dev/null
+    sleep 0.1
+  done
   if [ -n "${KEEP:-}" ]; then echo "kept $T"; else rm -rf "$T"; fi
   exit "$status"
 }

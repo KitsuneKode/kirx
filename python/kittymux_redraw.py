@@ -1,4 +1,23 @@
 """What a card owes an impatient hand: one drawing per picture kitty has taken, and no lost Escape. No kitty imports."""
+import os
+import termios
+
+
+def mute_echo() -> None:
+    """Stop the card's own terminal from printing what it is sent. Call it before the loop, which puts back the mode it found. Until
+    kitty takes the window away, a key going up or a pointer move would otherwise show as "^[[" in the card's clear corner."""
+    try:
+        fd = os.open(os.ctermid(), os.O_RDWR | os.O_NOCTTY | os.O_CLOEXEC)
+    except OSError:
+        return
+    try:
+        mode = termios.tcgetattr(fd)
+        mode[3] &= ~termios.ECHO
+        termios.tcsetattr(fd, termios.TCSANOW, mode)
+    except termios.error:
+        pass
+    finally:
+        os.close(fd)
 
 
 class Redraws:

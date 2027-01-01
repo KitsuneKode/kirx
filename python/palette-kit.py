@@ -377,7 +377,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.px = _pixels(self.screen_size)
         self.key_map = P.action_keys(_CONFIG_DIR, fallback_tpl=str(_ROOT / "kittymux-keys.conf.tpl"))
         self.font_pt = _read_font_size(_CONFIG_DIR)
-        self.write(set_cursor_visible(False) + "\x1b[H" + _BEHIND)
+        self.write(set_cursor_visible(False) + "\x1b[H" + (_BEHIND or "\x1b[J"))      # J: keys pressed before the reader ran were printed
         if not self.px:
             self.pal = dataclasses.replace(self.pal, bar=T.raised(self.pal))
             self.kit = U.Kit(self.pal, cells=_cells)
@@ -961,9 +961,9 @@ def main(args: list[str]) -> str:
     atexit.register(_leave)
     ui = Palette(page if page in PG.PAGES and (arg or page not in ("request", "session", "tab")) else "palette", arg)
     if ui.viewport:
-        # Loop saves the private modes on entry and restores them before
-        # kitty removes the reader. A restored block cursor flashes through
-        # the PNG's transparent top-left corner for one swap.
+        # Loop restores the tty and the private modes before kitty removes the reader.
+        # Echoed input or a block cursor would show through the PNG's clear top-left corner.
+        kittymux_redraw.mute_echo()
         sys.stdout.write(set_cursor_visible(False))
         sys.stdout.flush()
     Loop().loop(ui)
