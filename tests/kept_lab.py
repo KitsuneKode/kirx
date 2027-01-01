@@ -38,7 +38,7 @@ class Lab:
             (self.home / d).mkdir(mode=0o700)
         (self.home / "bin").mkdir()
         fake = self.home / "bin/claude"
-        fake.write_text("#!/bin/sh\nprintf '> \\n'\nexec sleep 100000\n")
+        fake.write_text("#!/bin/bash\nprintf '> \\n'\nexec -a claude sleep 100000\n")
         fake.chmod(0o755)
         rc = 'PS1="ready> "\nHISTFILE=\n'
         (self.home / "home/.bashrc").write_text(rc)

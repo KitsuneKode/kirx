@@ -214,6 +214,55 @@ class Ending(Folder):
         self.assertEqual(boss.run_background_process.call_args.args[0][1:], ["left", "end", str(pid)])
 
 
+class Closing(Folder):
+    """A pane that shows a kept program: closing it ends the program, its window or kitty going away does not."""
+    def setUp(self):
+        super().setUp()
+        import kittymux_ending
+        self.E = kittymux_ending
+        self.pid = self.start("sleep", "60").pid
+        self.path = self.view(ONE, self.pid)
+        child = types.SimpleNamespace(pid=os.getpid(), argv=["sleep", "60"], cwd="/x", current_cwd="/x", cmdline=["sleep", "60"], _kirx_kept=K.read(str(self.path)))
+        self.window = types.SimpleNamespace(id=5, child=child, user_vars={})
+        mock.patch.object(self.E, "_RT", types.SimpleNamespace(panes={}, since=0.0, timer=None)).start()
+        mock.patch.dict(sys.modules, {"kittymux_timers": mock.Mock()}).start()
+        self.hangup = mock.patch.object(P, "send").start()
+        self.viewing = mock.patch.object(K, "_viewing", return_value=True).start()
+
+    def test_a_pane_whose_viewer_became_a_shell_is_an_ordinary_one(self):
+        self.assertIsNotNone(K.of(self.window))
+        self.assertEqual(K.front(self.window.child), P.read(self.pid).fg)
+        self.viewing.return_value = False
+        self.assertIsNone(K.of(self.window))
+
+    def test_its_window_or_kitty_goes(self):
+        self.E.closing([self.window], kept_goes_on=True)
+        self.assertEqual((self.hangup.mock_calls, self.E._RT.panes, self.path.exists()), ([], {}, True))
+
+    def test_the_pane_or_its_tab_is_closed(self):
+        self.E.closing([self.window])
+        self.assertEqual([(c.args[0].pid, c.args[1]) for c in self.hangup.mock_calls], [(self.pid, signal.SIGHUP), (self.pid, signal.SIGCONT)])
+        self.assertEqual((list(self.E._RT.panes), self.path.exists()), ([5], False))          # the next kitty does not open it again
+        self.E.closing([self.window], kept_goes_on=True)                                       # kitty says both, one after the other
+        self.assertEqual(self.hangup.call_count, 2)
+
+    def test_the_question_knows_the_difference(self):
+        import kittymux_ask as Q
+        for whole, said in ((False, "It will be lost."), (True, "It keeps running.")):
+            with mock.patch.object(Q, "resumable", return_value=False):
+                self.window.child.foreground_processes = [{"pid": self.pid, "cmdline": ["sleep", "60"]}]
+                self.window.at_prompt = False
+                self.assertEqual(Q.words(Q.describe([self.window], whole=whole), "kitty")[1].split("\n")[-1], said)
+
+    def test_the_layout_names_the_terminal_and_what_runs_there(self):
+        line = ["launch", f"--var={K.VAR}=x", "--cwd=/x"]
+        self.window.creation_spec = None
+        got = K._as_launch_command(lambda w: list(line))(self.window)
+        self.assertEqual(got, ["launch", f"--env={K.WAS}={ONE}:{self.pid}:{P.read(self.pid).start}", "--cwd=/x", "sleep", "60"])
+        self.window.child._kirx_kept = None
+        self.assertEqual(K._as_launch_command(lambda w: list(line))(self.window), line)
+
+
 class Plan(Folder):
     SHELL = ["/bin/zsh"]
 

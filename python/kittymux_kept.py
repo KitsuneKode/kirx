@@ -404,6 +404,8 @@ def of(window) -> dict | None:
     """What a pane keeps: its view, or None for an ordinary pane."""
     child = getattr(window, "child", None)
     view = getattr(child, "_kirx_kept", None)
+    if view is not None and not _viewing(child):
+        return None                                                          # Rex went away, and an ordinary shell took the pane over
     if view is None and getattr(child, "_kirx_keeps", False):                # it has not said so yet
         view = next((v for v in views() if v["viewer"] == child.pid), None)
     return view
@@ -418,6 +420,13 @@ def any_here() -> bool:
         return False
 
 
+def _viewing(child) -> bool:
+    """Is the pane's own process still the viewer? Without Rex it becomes the shell or the agent itself."""
+    import kittymux_procs as P
+    p = P.read(child.pid) if getattr(child, "pid", None) else None
+    return p is not None and p.name == os.path.basename(CLIENT)[:15]
+
+
 def _program(child):
     """The first program of a kept pane as it is now, or None: an ordinary pane, or one that is only opening."""
     view = getattr(child, "_kirx_kept", None)
@@ -429,9 +438,11 @@ def _program(child):
 
 
 def front(child) -> int:
-    """The process group in the foreground of a pane, as `os.tcgetpgrp`: in Rex for a kept pane."""
+    """The process group in the foreground of a pane, as `os.tcgetpgrp`: in Rex for a kept pane, -1 while that has none to show."""
     p = _program(child)
-    return p.fg if p is not None else os.tcgetpgrp(child.child_fd)
+    if p is not None:
+        return p.fg
+    return -1 if getattr(child, "_kirx_keeps", False) and _viewing(child) else os.tcgetpgrp(child.child_fd)
 
 
 def root(child) -> int | None:
@@ -499,9 +510,9 @@ def Kept():
             return self._asked(K.cwd_of_process) or None
 
         def _asked(self, what):
-            p = _program(self)                      # None: only opening, and the viewer is not the answer
+            pid = root(self) if _program(self) is not None or not _viewing(self) else None      # None: only opening, and the viewer is not the answer
             try:
-                return what(p.pid) if p is not None else None
+                return what(pid) if pid else None
             except Exception:
                 return None
 

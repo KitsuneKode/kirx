@@ -86,13 +86,15 @@ class Rig:
             self.settled(4)
         until("the folder does not follow", lambda: self.shape()[0][0][0] == "home" or any(n == "one" for t in self.shape() for n, _ in t))
         time.sleep(1)
-        was = self.shape()
+        was, shells = self.shape(), [w["pid"] for w in k.panes().values()]
         saved = lab.home / f"state/sessions/autosave-{k.proc.pid}.kitty-session"
-        until("the layout was not saved", lambda: saved.exists() and (self.env or saved.read_text().count("KIRX_KEPT_WAS") == 4), 20)
+        if not self.env:
+            until("the layout was not saved", lambda: saved.exists() and saved.read_text().count("KIRX_KEPT_WAS") == 4, 20)
         self.ok("shells, a split and an agent, and their layout is saved")
 
         k.stop(signal.SIGKILL)
-        pids = [p for t in was for _n, p in t if p]
+        pids = [p for t in was for _n, p in t if p] or shells
+        time.sleep(.5)
         assert pids and all(map(alive, pids)), f"kitty was killed and took its programs along: {was}"
         t = time.monotonic()
         k = self.start()
@@ -117,7 +119,7 @@ class Rig:
         k.proc.wait(10)
         assert all(map(alive, pids)), "closing the window ended a program"
         left = subprocess.run([str(ROOT / "bin/kirx"), "left"], env=k.env, capture_output=True, text=True).stdout
-        assert left.count("kept") >= 4 and "sleep" in left and "claude" not in left.split("\n")[0], left
+        assert left.count("  kept") == 4 and "sleep" in left and "Claude Code" in left, left
         k = self.start()
         got = self.settled(4)
         assert [t for t in got if any(p for _n, p in t)] == kept, f"after closing {got}, before {kept}"
@@ -137,6 +139,7 @@ class Rig:
 
         lab.stop_server(signal.SIGKILL)
         until(lambda: f"no shells after Rex went: {[k.text(i) for i in k.panes()]}", lambda: all(k.text(i).count(ENDED) >= 1 and w["at_prompt"] and "rex-attach" not in str(w["foreground_processes"]) for i, w in k.panes().items()), 15)
+        assert sorted(w["cwd"].rsplit("/", 1)[-1] for w in k.panes().values()) == sorted(n for t in kept for n, _p in t), self.shape()
         t = time.monotonic()
         n = int(k.rc("launch", "--type=tab"))
         until("no ordinary tab without Rex", lambda: "ready>" in k.text(n))

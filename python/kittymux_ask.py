@@ -114,7 +114,7 @@ def words(panes, noun: str = "tab", tabs: int = 1) -> tuple[str, str]:
         title = "Quit kitty?"
     lines = after(panes)
     if stops:
-        lines.insert(0, f"{_names(stops)} {'is' if len(stops) == 1 else 'are'} still running" + (f" in {tabs} tabs." if tabs > 1 else "."))
+        lines.insert(0, f"{_names(stops)} {'is' if len(stops) == 1 else 'are'} still running" + (f" in {tabs} tabs." if tabs > 1 and len(stops) > 1 else "."))
     return title, "\n".join(lines) or ("Nothing else is running." if len(panes) == 1 else f"{len(panes)} panes, nothing running.")
 
 

@@ -39,7 +39,7 @@ class Words(unittest.TestCase):
                 ([("nvim", "run"), ("vite", "run")], "tab", 1, ("Close this tab?", "nvim and vite are still running.\nThey will be lost.")),
                 ([("nvim", "run"), ("vite", "run"), ("vite", "run"), ("top", "run")], "tab", 1, ("Close this tab?", "nvim, vite and 2 more are still running.\nThey will be lost.")),
                 ([("node", "run"), ("node", "run")], "tab", 1, ("Close this tab?", "node and 1 more are still running.\nThey will be lost.")),
-                ([("nvim", "run"), ("zsh", "prompt")], "window", 2, ("Close this window?", "nvim is still running in 2 tabs.\nIt will be lost.")),
+                ([("nvim", "run"), ("zsh", "prompt")], "window", 2, ("Close this window?", "nvim is still running.\nIt will be lost.")),
                 ([("nvim", "run")], "kitty", 1, ("Quit kitty?", "nvim is still running.\nIt will be lost.")),
                 ([("zsh", "prompt"), ("zsh", "shell")], "tab", 1, ("Close this tab?", "2 panes, nothing running.")),
                 ([("this pane", "rex")], "tab", 1, ("Close this pane?", "It keeps running.")),
