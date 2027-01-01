@@ -229,10 +229,10 @@ def listing(boss) -> str | None:
 
 
 def send(overlay, fd: int, ls: str | None = None) -> None:
-    """The words a card starts with: its arguments, folder and environment."""
+    """The words a card starts with: its kitty, arguments, folder and environment."""
     from kitty.fast_data_types import thread_write
     child = overlay.child
-    words = {"ls": ls, "argv": child.argv[child.argv.index("+runpy") + 2:], "cwd": child.cwd, "env": child.final_env}
+    words = {"ls": ls, "kitty": os.getpid(), "argv": child.argv[child.argv.index("+runpy") + 2:], "cwd": child.cwd, "env": child.final_env}
     thread_write(fd, json.dumps(words).encode())
 
 
@@ -361,6 +361,7 @@ def _card(start, tty: int, words_fd: int, remote: int = -1) -> None:
     sys.stdout = sys.__stdout__ = open(1, "w", closefd=False)
     sys.stderr = sys.__stderr__ = open(2, "w", closefd=False)
     sys.argv[1:] = words["argv"]
+    os.getppid = lambda: words["kitty"]          # a card finds its kitty's files (agent states, mutes) by its parent's number
     if words["ls"]:
         _answered(start["start"], words["ls"])
     runner.import_kitten_main_module = lambda *_: start

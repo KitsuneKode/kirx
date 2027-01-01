@@ -82,7 +82,7 @@ class Program(unittest.TestCase):
         pid = int.from_bytes(conn.recv(4), "little")
         if send:
             with open(w, "w") as f:
-                json.dump({"ls": None, "argv": ["/cfg", "kit.py", "--page", "usage"], "cwd": "/", "env": {"ONLY": "this"}, **(words or {})}, f)
+                json.dump({"ls": None, "kitty": 4242, "argv": ["/cfg", "kit.py", "--page", "usage"], "cwd": "/", "env": {"ONLY": "this"}, **(words or {})}, f)
         else:
             os.close(w)
         return pid, master
@@ -113,7 +113,8 @@ class Parent(Program):
         for n in range(4):
             pid, master = self.ask(words={"ls": "[1]"} if n == 2 else None)
             card = self.said(master)
-            self.assertEqual((card["pid"], card["sid"], card["ppid"], card["tty"], card["front"]), (pid, pid, self.parent.pid, True, True))
+            self.assertEqual((card["pid"], card["sid"], card["ppid"], card["tty"], card["front"]), (pid, pid, 4242, True, True),
+                             "the files of its kitty are named after its parent's number")
             self.assertEqual(card["count"], 1, "something was left from the card before")
             self.assertEqual((card["args"], card["cwd"]), (["/cfg", "kit.py", "--page", "usage"], "/"))
             self.assertEqual({k: v for k, v in card["env"].items() if k != "LC_CTYPE"}, {"ONLY": "this"}, "the parent's environment came along")
@@ -146,13 +147,13 @@ class Parent(Program):
             pids = [int.from_bytes(conn.recv(4), "little") for _n, conn, _m in cards]
             for n in (1, 0):
                 with open(tells[n], "w") as f:
-                    json.dump({"ls": f"[{n}]", "argv": ["/cfg", "kit.py", f"--{n}"], "cwd": ("/", "/usr")[n], "env": {"MINE": str(n), f"ONLY_{n}": "x" * 24}}, f)
+                    json.dump({"ls": f"[{n}]", "kitty": 70 + n, "argv": ["/cfg", "kit.py", f"--{n}"], "cwd": ("/", "/usr")[n], "env": {"MINE": str(n), f"ONLY_{n}": "x" * 24}}, f)
             for n, _conn, master in cards:
                 card = self.said(master)
                 env = {k: v for k, v in card["env"].items() if k != "LC_CTYPE"}
                 fd = env.pop("KITTY_LISTEN_ON")
                 self.assertEqual(env, {"MINE": str(n), f"ONLY_{n}": "x" * 24})
-                self.assertEqual((card["pid"], card["args"][2:], card["cwd"], card["ls"], card["count"]), (pids[n], [f"--{n}"], ("/", "/usr")[n], f"[{n}]", 1))
+                self.assertEqual((card["pid"], card["ppid"], card["args"][2:], card["cwd"], card["ls"], card["count"]), (pids[n], 70 + n, [f"--{n}"], ("/", "/usr")[n], f"[{n}]", 1))
                 sockets = [f for f in card["files"] if f.startswith("socket:")]
                 self.assertEqual(sockets, [kitties[n][2]], "its own kitty's socket, and no other")
                 self.assertRegex(fd, r"^fd:\d+$")
