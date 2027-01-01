@@ -1364,8 +1364,7 @@ def _announce(window, kind: str, agent: str, source: str, detail: str, *, confid
     permission request read off the screen for this moment and `prompt_cols` the pane's width: the event keeps the fingerprint and the
     width, which an inline Allow / Deny must match."""
     try:
-        agents = _mods()[0]
-        inbox = _inbox()
+        agents, inbox = _mods()[0], _inbox()
         wid = str(window.id)
         tab = agents.strip_agent_prefix(agents.strip_title_prefix(window.title or ""), agent) or agent
         focused = getattr(window, "is_focused", False)       # now: a busy inbox can save this much later
@@ -1392,18 +1391,19 @@ def _announce_saved(window, ev, result, prior, detail, worked, origin, focused):
     try:
         wid, agent, kind, confidence, tag = ev["w"], ev["agent"], ev["kind"], ev["confidence"], ev.get("tag")
         is_new, canonical = result
-        if is_new:
-            unread, here = vars(_RT).setdefault("unread", set()), vars(_RT).setdefault("unread_here", set())
-            if focused and getattr(window, "is_focused", False) and (wid not in unread or wid in here):
-                here.add(wid)
-            else:
-                here.discard(wid)
-            unread.add(wid)
         if not is_new:
             same = prior is not None and prior.get("tag") == "psp" and (prior.get("body") or "") == (ev.get("body") or "")
             if kind == "error" and tag == "psp" and not same:
                 return _notify(window, "error", detail, agent, canonical.get("id") or "", origin)
             return "merged into an earlier report of the same thing: no second popup"
+        unread, here = vars(_RT).setdefault("unread", set()), vars(_RT).setdefault("unread_here", set())
+        if focused and getattr(window, "is_focused", False) and (wid not in unread or wid in here):
+            here.add(wid)
+        else:
+            here.discard(wid)
+        unread.add(wid)
+        import kittymux_motion
+        kittymux_motion.agent(window, kind, origin, _quiet_reason)
         told = (canonical.get("id") or "", origin)
         if kind in ("permission", "question"):
             return _notify(window, "waiting", detail, agent, *told)

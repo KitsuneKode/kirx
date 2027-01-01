@@ -126,6 +126,10 @@ int main(int c, char **v) { // device panes shader gap_ms
     if (!ok)
         return puts("link"), 3;
     glUseProgram(P);
+    snprintf(f, sizeof(f), "%s.group", v[3]);
+    char *group = rd(f, NULL);
+    glUniform1i(glGetUniformLocation(P, "group_0"), atoi(group));
+    free(group);
     long length;
     unsigned char *src = (void *)rd(file, &length), *fl = malloc(W * H * 4);
     if (!fl || length != W * H * 4)

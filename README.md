@@ -248,7 +248,9 @@ Choose **Settings** in the palette or run `kirx settings`. The ones that change 
 | `pkgprompt` | the same for `pacman`/`paru`/`yay`/`apt`/`dnf` waiting for a yes or a no | on |
 | `socketlink` | a link at `/tmp/mykitty-<pid>` to kitty's real control socket, so scripts written for `listen_on unix:/tmp/mykitty` still find it | on |
 
-A setting from an older kirX that no longer exists (`hue`, `density`, `motion`, …) still answers, with one line that says why.
+With pane cards enabled, **Snappy motion** fades mouse focus and highlights destinations. Use `kirx settings off motion` to turn it off. [Motion and reduced motion](docs/users/customization.mdx#pane-cards).
+
+A setting from an older kirX that no longer exists (`hue`, `density`, …) still answers, with one line that says why.
 
 ```bash
 kirx settings                 # what is on, and where each setting comes from

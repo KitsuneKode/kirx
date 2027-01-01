@@ -32,7 +32,7 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Find | Small field over the pane, count, Pane / Tab / All and highlights | Ctrl+Shift+/ opens a rounded pixel field or a text row over a styled snapshot. Click Pane, Tab or All to switch. Tab uses the first marker colour. All groups clickable lines under tab names with coloured app tiles. The current match uses high-contrast ink. |
 | Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette under This computer or a remote name. Empty sessions appear in search only. The drawn sidebar lists windows once under each session and dims offline groups |
 | Floating pane | Keep the pane controls and minimise under its tab | A separate OS window. With cards it has no sidebar and four buttons for Put back, Minimise, Maximise or Restore and Close. A minimised pane has a restore row with its current state, including in the text sidebar when a line fits. Waiting panes come first there and their tab keeps its attention mark. Drop previews use the theme accent at 5.3% inside the outline. |
-| Motion | Borders and focus fade; a new card fades in | None |
+| Motion | Focus and openings fade. Show where a pane lands | With pane cards on, pointer focus fades in 120 ms and a pointer-opened menu or Search in 100 ms. Pane previews crossfade over 80 ms. A destination or hidden agent row lights once over 200 ms. Reduced motion omits opening and landing. Off is instant. |
 | Tabs at the top | A second layout, after the sidebar is right | One text line per tab |
 
 ## Sizes

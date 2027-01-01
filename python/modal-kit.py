@@ -122,7 +122,7 @@ def handle_result(args, answer, target_window_id, boss):
     kit, words = os.path.join(here, "palette-kit.py"), ("--origin", str(plan["origin"]), "--close-target", str(close_id), "--colors", _colors(), *extra)
     import kittymux_above
     pane = boss.window_id_map.get(plan["origin"])
-    if pane and kittymux_above.launch(boss, pane, kit, words, pointer):
+    if pane and kittymux_above.launch(boss, pane, kit, words, pointer, mouse="--mouse" in args or pointer is not None):
         return
     sock = getattr(boss, "listening_on", "") or ""
     if not sock:

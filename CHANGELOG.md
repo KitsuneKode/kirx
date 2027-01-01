@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 ## [Unreleased]
 
 - Restoring a minimised pane or jumping to it from the inbox clears split maximisation first. Pane shortcuts skip minimised groups. A waiting agent still marks its tab when there is no room for a restore row. Closing a pane from an overlay dismisses the overlay, and closing a tab asks only once when kitty already requires confirmation.
+- Closing a split or changing focus now replaces the previous pane’s cached program icon and folder on the first sidebar draw.
+- Choosing the current tab in Search closes the card without a second focus request that could interrupt the next card.
+- **Snappy motion.** With pane cards on, mouse focus, Search, menus and pane drop previews fade. A brief highlight marks a landing, a minimised or restored pane, or a hidden agent that needs you or finishes. Reduced motion skips opening and landing. Turn the effects off with `kirx settings off motion`.
 
 - Pane actions opened over an overlay target its own group. Minimised panes stay in the tab, can still notify you, and reappear on an inbox jump. Window and tab close prompts include them. The text sidebar can restore them too. Split previews now have a lighter fill.
 

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import kittymux_atlas as atlas
 import kittymux_minimise
+import kittymux_motion as motion
 
 ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "native/cards-encode/target/release/libcards_encode.so"
@@ -234,6 +235,8 @@ def title_mouse(original):
                     if target == "header":
                         activate(tab, get_boss().window_id_map.get(wid), "zoom")
                 return
+        if action == GLFW_PRESS:
+            motion.focus(tm, wid)
         return original(tm, wid, x, y, button, mods, action)
 
     return handle
@@ -266,6 +269,9 @@ def install():
     from kitty.shaders.slang import load_shader_programs
     from kittymux_barsize import _hook
 
+    from kitty.boss import Boss
+    motion.portal()
+    _hook(Boss, "switch_focus_to_in_active_tab", motion.mouse)
     import kittymux_panedrag
     import kittymux_floatbar
     kittymux_panedrag.install()
@@ -592,7 +598,7 @@ def glyphs(cr, scale, y, color, actions):
     cr.restore()
 
 
-def encode(side, scene, pal, resources, height, bar_scale, hits):
+def encode(side, scene, pal, resources, height, bar_scale, hits, tracks=(), bands=()):
     from kittymux_paint import Painter, cairo, rgb
     from kittymux_theme import pane_lines
     from kittymux_barpx import _faded, _mark
@@ -658,6 +664,10 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         pixel(56 + i)
     field(57, span)
     field(58, preview)
+    flags = sum(1 << i for i, track in enumerate(tracks) if track)
+    field(111, flags | (8 if drop else 0))
+    if flags:
+        motion.encode(field, tracks, panes, bands, height, bar_scale)
     atlas.store_masks(side, packing, titles, buttons)
     atlas.store_tiles(side, packing, viewport, panes)
     side.flush()

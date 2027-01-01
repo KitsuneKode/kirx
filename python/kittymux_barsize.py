@@ -406,6 +406,8 @@ def _px_action(tm, name: str) -> None:
         action = mapped_action(chord, _key_template(os.path.join(home, "kittymux-keys.conf.tpl")), home)
         window = tm.active_tab.active_window if tm.active_tab is not None else None
         if action:
+            if name == "search":
+                action += " --mouse"
             get_boss().combine(action, window_for_dispatch=window)
     except Exception:
         import traceback
@@ -462,7 +464,7 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
                 host, sid = band.rex_session
                 root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
                 kit = os.path.join(root, "python", "modal-kit.py")
-                get_boss().run_kitten_with_metadata(kit, args=("palette", "--rex-detail", host, sid), window=window)
+                get_boss().run_kitten_with_metadata(kit, args=("palette", "--mouse", "--rex-detail", host, sid), window=window)
         elif kind == "group":
             band = PX.band_at(osw, x, y)
             if band is not None and band.kind == "group" and band.project == what:

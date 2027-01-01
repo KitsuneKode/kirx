@@ -55,6 +55,20 @@ def load_tab_bar():
 
 
 class BarDumpTests(unittest.TestCase):
+    def test_close_split_replaces_cached_program_before_the_next_frame(self):
+        bar, boss = load_tab_bar()
+        child = types.SimpleNamespace(current_cwd="/work", foreground_processes=[{"cmdline": ["sh"]}])
+        tab = types.SimpleNamespace(active_window=types.SimpleNamespace(id=2, child=child))
+        boss.tab_for_id = lambda _: tab
+        with patch.object(bar.time, "monotonic", return_value=10):
+            self.assertEqual(bar._active_window_info(1)[1], [["sh"]])
+            child = types.SimpleNamespace(current_cwd="/web", foreground_processes=[{"cmdline": ["python3"]}])
+            pane = types.SimpleNamespace(id=1, child=child)
+            tab.active_window = pane
+            self.assertEqual(bar._active_window_info(1)[:2], ("/web", [["python3"]]))
+            tab.active_window = types.SimpleNamespace(id=3, overlay_parent=pane)
+            self.assertEqual(bar._active_window_info(1)[:2], ("/web", [["python3"]]))
+
     def test_reader_keeps_complete_snapshot_across_redraw(self):
         bar, _ = load_tab_bar()
         with tempfile.TemporaryDirectory() as state, patch.dict(os.environ, KITTYMUX_STATE=state):

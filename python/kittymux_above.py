@@ -6,6 +6,8 @@ reader's C render rectangle changes. Its PTY and every pane keep their grids.
 import json
 import os
 
+import kittymux_motion as motion
+
 
 OPTICAL_CENTER = 0.45
 MENU_MARGIN = 8
@@ -75,7 +77,7 @@ def viewport(window):
     return (*viewport_for_window(osw)[2:4], pt_to_px(72, osw) / 96, atlas, inset)
 
 
-def launch(boss, origin, kit, words, pointer):
+def launch(boss, origin, kit, words, pointer, *, mouse=False):
     try:
         from kitty.constants import version
         import kittymux_switches as switches
@@ -91,7 +93,9 @@ def launch(boss, origin, kit, words, pointer):
     overlay = boss.run_kitten_with_metadata(kit, window=origin, input_data=b"",
                                             args=(*words, "--above", json.dumps(view)))
     if overlay:
-        Layer(boss, origin, overlay, view, pointer)
+        layer = Layer(boss, origin, overlay, view, pointer)
+        if mouse and view[3]:
+            layer.opening = motion.prime(origin)
     return True
 
 
@@ -100,6 +104,7 @@ class Layer:
         from kittymux_barsize import _hook
         self.boss, self.origin, self.overlay = boss, origin, overlay
         self.view, self.pointer, self.last = view, pointer, pointer
+        self.opening = None
         self.size = self.place = None
         overlay._kirx_above = True
         overlay.set_title(origin.title)
@@ -135,10 +140,17 @@ class Layer:
             boss.mouse_handler = self.mouse
             redirect_mouse_handling(True)
         elif not focused and boss.mouse_handler == self.mouse:
+            self.stop_opening()
             redirect_mouse_handling(False)
             boss.mouse_handler = self.previous
 
+    def stop_opening(self):
+        if self.opening:
+            motion.finish(self.opening)
+            self.opening = None
+
     def finish(self, *args):
+        self.stop_opening()
         self.focus(self.overlay, False)
 
     def page_open(self, boss, overlay, data):
@@ -160,8 +172,14 @@ class Layer:
     def frame(self, overlay, data):
         if isinstance(data, list) and len(data) == 3 and all(type(i) is int and i >= 0 for i in data) and min(data[:2]) > 0:
             overlay.kitten_result = None  # geometry is never an action
+            first = self.size is None
             self.size = data
             self.paint()
+            if self.opening:
+                if first and self.place:
+                    motion.opened(self.opening)
+                else:
+                    self.stop_opening()  # typing and page changes are immediate
 
     def paint(self):
         from kitty.fast_data_types import (set_window_padding, set_window_render_data,
@@ -176,6 +194,7 @@ class Layer:
         update_window_visibility(w.os_window_id, w.tab_id, w.id, True)
         view = viewport(a)
         if self.view != view:
+            self.stop_opening()
             self.view = view
             a.write_to_child("\x1bP@kitty-cmd" + json.dumps({"viewport": view}) + "\x1b\\")
         update_window_visibility(*ids, bool(self.size))

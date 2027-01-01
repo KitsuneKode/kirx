@@ -4,6 +4,8 @@ or synthetic tab is needed for a move inside this window.
 """
 from __future__ import annotations
 
+import kittymux_motion as motion
+
 
 def sidebar_target(hits, y):
     tabs = [h for h in hits if h.kind == "tab"]
@@ -18,6 +20,13 @@ def sidebar_target(hits, y):
     return "before", 0
 
 
+def new_tab_area(hits, height, s):
+    import kittymux_barpx as bar
+    last = max((h.y1 for h in hits if h.kind not in ("act", "down")), default=0) / s
+    limit = min([height - bar.BOTTOM] + [h.y0 / s for h in hits if h.kind in ("act", "down") and h.y0 / s > last])
+    return last, limit
+
+
 def paint(pt, hits, pal, width, height, target):
     """Use free space after the final row. Never reserve another row during a drag."""
     if not target:
@@ -25,8 +34,7 @@ def paint(pt, hits, pal, width, height, target):
     import kittymux_barpx as bar
     s = pt.s
     rail = width < bar.RAIL_MAX
-    last = max((h.y1 for h in hits if h.kind not in ("act", "down")), default=0) / s
-    limit = min([height - bar.BOTTOM] + [h.y0 / s for h in hits if h.kind in ("act", "down") and h.y0 / s > last])
+    last, limit = new_tab_area(hits, height, s)
     if last + 28 <= limit:
         if target == ("before", 0):
             pt.fill_rrect(8, last + 2, width - 16, 26, 6, pal.accent, .20)
@@ -77,6 +85,7 @@ class Drag:
 
     def preview(self, dest):
         if getattr(self.tm, "_kirx_drop", None) != dest:
+            motion.preview(self.tm, dest)
             self.tm._kirx_drop = dest
             self.tm.mark_tab_bar_dirty()
 
@@ -121,6 +130,7 @@ class Drag:
                         tm.active_tab.swap_windows(w, other)
                     else:
                         boss._insert_window_in_direction(w, other, dest[3])
+                    motion.pulse(tm, ("land", w.id), "land")
             else:
                 self.cancel()
         except Exception:

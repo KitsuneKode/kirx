@@ -231,6 +231,8 @@ if [[ "$1" == cards-* ]]; then
   fi
   if [[ -n ${KMX_FOCUS_COLOR:-} ]]; then touch "$STATE/card-focus-color-on"; fi
   if [[ -n ${KMX_ABOVE:-} ]]; then
+    # above.py checks the strict instant path. smoke_motion checks the fades.
+    if [[ ${KMX_ABOVE##*/} == above.py ]]; then touch "$STATE/motion-off"; fi
     # Private binding for Settings, normally opened from the palette or CLI.
     echo "map f6 kitten $TREE/python/modal-kit.py settings" >> "$CFG/kitty.conf"
   fi

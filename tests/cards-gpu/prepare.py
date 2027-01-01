@@ -11,6 +11,9 @@ def shaders(root):
     for name in ("kittymux-pxbar", "kittymux-pxbar-cards"):
         pipeline = slang.parse_pipeline(str(root / "assets/shaders" / (name + ".pipeline")))
         vert, frag, _ = slang.build_custom_shader_pipeline_glsl(pipeline, cache_dir=str(Path.cwd() / "cache"))
+        # Time the same full-screen group kitty runs when no event is active.
+        static, = (i for i, group in enumerate(pipeline["groups"]) if not group["animation_start"])
+        Path(name + ".group").write_text(str(static))
         Path(name + ".vert").write_text(vert)
         Path(name + ".frag").write_text(frag)
 

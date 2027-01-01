@@ -239,7 +239,7 @@ def _compact_session_name(session_name: str) -> str:
 
 # draw_tab runs twice per tab per redraw (kitty measures, then draws) and the
 # foreground-process read is not free — cache it briefly.
-_AWI_CACHE: dict[int, tuple[float, tuple[str, list[list[str]], str], bool]] = {}
+_AWI_CACHE: dict[int, tuple[float, tuple[str, list[list[str]], str], bool, int | None]] = {}
 _AWI_TTL = 0.25
 kittymux_scan._RT.drop_foreground = _AWI_CACHE.pop
 
@@ -292,15 +292,15 @@ def _title_of(tab) -> str:
 
 def _active_window_info(tab_id: int) -> tuple[str, list[list[str]], str]:
     now = time.monotonic()
-    hit = _AWI_CACHE.get(tab_id)
-    if hit is not None and now - hit[0] < (_SLOW_TTL if hit[2] else _AWI_TTL):
-        return hit[1]
     result: tuple[str, list[list[str]], str] = ("", [], "")
-    slow = False
+    slow, wid = False, None
     try:
         tab = get_boss().tab_for_id(tab_id)
         window = _base_window(tab.active_window) if tab else None
         if window:
+            wid, hit = window.id, _AWI_CACHE.get(tab_id)
+            if hit and hit[3] == wid and now - hit[0] < (_SLOW_TTL if hit[2] else _AWI_TTL):
+                return hit[1]
             cwd = window.child.current_cwd or window.child.cwd or ""
             last_cmd = getattr(window, "last_cmd_cmdline", "") or ""
             try:
@@ -320,7 +320,7 @@ def _active_window_info(tab_id: int) -> tuple[str, list[list[str]], str]:
     if len(_AWI_CACHE) > 64:
         for k in [k for k, v in _AWI_CACHE.items() if now - v[0] > 10.0]:
             del _AWI_CACHE[k]
-    _AWI_CACHE[tab_id] = (now, result, slow)
+    _AWI_CACHE[tab_id] = (now, result, slow, wid)
     return result
 
 

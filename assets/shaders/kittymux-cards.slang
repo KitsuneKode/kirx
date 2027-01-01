@@ -49,6 +49,41 @@ float3 dimmed(float3 bg, float3 ink) {
         return lerp(ink, soft, (limit - source) / (result - source));
     return soft;
 }
+float elapsed(KittyTextures t, KittyCustomShaderData d, float2 size, int stride, int key) {
+    int start = int(field(t, size, key, stride)) * 4096 + int(field(t, size, key+1, stride));
+    int seconds = int(d.timestamp_seconds) - start;
+    if (seconds > 1 || seconds < 0) return 1;
+    return max(0.0, float(seconds) + d.timestamp_fraction - field(t, size, key+2, stride) / 4096.0);
+}
+float remaining(float age, float duration) {
+    float u = saturate(1 - age / duration);
+    return u*u*u;
+}
+float pulse(float age, float initial) {
+    return (1 - (1-initial) * remaining(age, .045)) * remaining(max(0.0, age - .045), .155);
+}
+float band(float2 p, float width, float margin, float top, float bottom) {
+    if (p.y < top || p.y >= bottom) return 0;
+    float radius = min(7.0, (bottom-top)*.5);
+    float2 q = abs(p - float2(width, top + bottom)*.5) - float2(width*.5-max(8.0, margin), (bottom-top)*.5) + radius;
+    return 1 - smoothstep(radius-.5, radius+.5, length(max(q, 0.0)));
+}
+float target(KittyTextures t, float2 size, int stride, float2 p, int width, int margin, int key) {
+    float top = field(t, size, key, stride), bottom = field(t, size, key+1, stride);
+    return band(p, width, margin, top, bottom) * (bottom-top < 8 ? 1.0 : .22);
+}
+float highlight(float2 p, float2 lo, float2 hi, float radius, float sc, int edge) {
+    float2 mid = round((lo + hi) * 0.5);
+    if (edge == 1) hi.x = mid.x;
+    if (edge == 2) lo.x = mid.x;
+    if (edge == 3) hi.y = mid.y;
+    if (edge == 4) lo.y = mid.y;
+    float2 halfSize = (hi - lo) * 0.5;
+    float rad = min(radius, min(halfSize.x, halfSize.y));
+    float2 delta = abs(p - (lo + hi) * 0.5) - halfSize + rad + 3 * sc;
+    float outline = length(max(delta, 0.0)) + min(max(delta.x, delta.y), 0.0) - rad;
+    return (1 - smoothstep(-0.5, 0.5, outline)) * (0.053 + 0.757 * smoothstep(-2 * sc, -sc, outline));
+}
 public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // The floating reader tags its render rectangle, never a pane's padding.
     bool modal = all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
@@ -65,10 +100,29 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     int stride = max(1, width - 4);
     int margin = int(field(t, size, 2));
     int tiles = int(field(t, size, 7));
+    int flags = int(field(t, size, 111, stride));
     if (p.x < d.central_area.x * size.x) {
         if (p.y < 4 || p.y >= size.y - tiles || (p.x >= 2 && p.x < margin) || p.x >= width - margin)
             return gap;
-        return sidebar(color);
+        if (flags == 0) return sidebar(color);
+        float top = field(t, size, 96, stride), bottom = field(t, size, 97, stride);
+        float glow = 0;
+        if ((flags & 4) != 0 && p.y >= top && p.y < bottom) {
+            float amount = pulse(elapsed(t, d, size, stride, 93), field(t, size, 99, stride)/4095);
+            glow = band(p, width, margin, top, bottom) * amount * .15;
+        }
+        if ((flags & 2) != 0) {
+            float old = remaining(elapsed(t, d, size, stride, 70), .080);
+            glow += (1-old) * target(t, size, stride, p, width, margin, 109);
+            if (old > 0) {
+                for (int j = 100; j < 109; j += 3)
+                    glow += old * field(t, size, j+2, stride) / 4095 * target(t, size, stride, p, width, margin, j);
+            }
+        }
+        if (glow > 0) color.rgb = lerp(color.rgb, sampleField(t, size, 56, stride), saturate(glow));
+        // While dragging, the row is a drop target. Do not paint a close
+        // cross and its opaque cover over the highlight. Keep column 0 masked.
+        return (flags & 8) != 0 && p.x >= 1 ? color : sidebar(color);
     }
     float h = field(t, size, 3);
     float sc = h / 36.0;
@@ -142,29 +196,34 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
             }
         }
     }
-    if (!active) ink.rgb = dimmed(bg, ink.rgb);
+    float amount = active ? 1.0 : 0.0;
+    float fade = (flags & 1) != 0 ? remaining(elapsed(t, d, size, stride, 59), .120) : 0;
+    if (fade > 0) amount = lerp(amount, field(t, size, 62+i, stride) / 4095.0, fade);
+    if (amount < 1) ink.rgb = lerp(dimmed(bg, ink.rgb), ink.rgb, amount);
     float radius = min(10 * sc, 0.5 * min(hi.x - lo.x, hi.y - lo.y));
     float dist = length(p - clamp(p, lo + radius, hi - radius)) - radius;
     // Integral bounds and whole device pixels at both edges of the stroke.
-    float stroke = max(1.0, round(sc * (active ? 1.5 : 0.75)));
     int preview = int(field(t, size, 58, stride));
-    if ((preview >> 3) == i + 1) {
-        int edge = preview & 7;
-        float2 low = lo, high = hi;
-        float2 mid = round((lo + hi) * 0.5);
-        if (edge == 1) high.x = mid.x;
-        if (edge == 2) low.x = mid.x;
-        if (edge == 3) high.y = mid.y;
-        if (edge == 4) low.y = mid.y;
-        float2 halfSize = (high - low) * 0.5;
-        float rad = min(radius, min(halfSize.x, halfSize.y));
-        float2 delta = abs(p - (low + high) * 0.5) - halfSize + rad + 3 * sc;
-        float outline = length(max(delta, 0.0)) + min(max(delta.x, delta.y), 0.0) - rad;
-        float weight = (1 - smoothstep(-0.5, 0.5, outline)) * (0.053 + 0.757 * smoothstep(-2 * sc, -sc, outline));
-        ink.rgb = lerp(ink.rgb, sampleField(t, size, 56, stride), weight);
+    float prior = (flags & 2) != 0 ? remaining(elapsed(t, d, size, stride, 70), .080) : 0;
+    float weight = 0;
+    if ((preview >> 3) == i + 1)
+        weight = (1-prior) * highlight(p, lo, hi, radius, sc, preview & 7);
+    if (prior > 0) {
+        for (int edge = 1; edge <= 5; ++edge) {
+            int j = i*5 + edge-1;
+            int packed = int(field(t, size, 73+j/2, stride));
+            float old = float((packed >> (6*(j%2))) & 63) / 63;
+            if (old > 0) weight += prior * old * highlight(p, lo, hi, radius, sc, edge);
+        }
     }
-    if (dist < -stroke - 0.5) return ink;
-    float3 line = sampleField(t, size, active ? 52 : 53, stride);
-    ink.rgb = lerp(ink.rgb, line, smoothstep(-stroke - 0.5, 0.5 - stroke, dist));
+    if ((flags & 4) != 0 && int(field(t, size, 98, stride)) == i+1)
+        weight += remaining(elapsed(t, d, size, stride, 93), .200) * .85 * highlight(p, lo, hi, radius, sc, 5);
+    if (weight > 0) ink.rgb = lerp(ink.rgb, sampleField(t, size, 56, stride), weight);
+    float thick = max(1.0, round(sc * 1.5));
+    float thin = max(1.0, round(sc * .75));
+    if (dist < -thick - 0.5) return ink;
+    float3 quiet = lerp(ink.rgb, sampleField(t, size, 53, stride), smoothstep(-thin-.5, .5-thin, dist));
+    float3 bright = lerp(ink.rgb, sampleField(t, size, 52, stride), smoothstep(-thick-.5, .5-thick, dist));
+    ink.rgb = lerp(quiet, bright, amount);
     return lerp(ink, gap, smoothstep(-0.5, 0.5, dist));
 }

@@ -352,7 +352,7 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(drawn, [tm])
         self.assertEqual(len(ran), 2)
         self.assertTrue(ran[1].endswith("/bin/mux-newtab.sh --next"))
-        self.assertTrue(ran[0].startswith("kitten ") and ran[0].endswith("python/modal-kit.py palette"))
+        self.assertTrue(ran[0].startswith("kitten ") and ran[0].endswith("python/modal-kit.py palette --mouse"))
         self.assertNotIn("@KITTYMUX_HOME@", " ".join(ran))
 
     def test_every_control_names_a_chord_the_template_maps(self):

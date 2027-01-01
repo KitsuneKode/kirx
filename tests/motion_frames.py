@@ -1,0 +1,241 @@
+"""Every swap, in order. Reuse look.sh's isolated socket and GLX audit shim."""
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import time
+
+if sys.argv[1:] == ["writer"]:
+    print("\033[?25l", end="", flush=True)
+    time.sleep(240)
+    sys.exit()
+
+from PIL import Image, ImageChops
+
+sock, folder, theme, root, scene, xid, pid = sys.argv[1:]
+out = Path(folder)
+frames = Path(os.environ["KMX_ABOVE_FRAMES"])
+record = out / "record-frames"
+probe = Path(__file__).with_name("motion_probe.py")
+baseline = os.environ.get("KMX_BASELINE")
+
+
+def run(*args):
+    return subprocess.check_output(list(map(str, args)), text=True).strip()
+
+
+def rc(*args):
+    return run("kitty", "@", "--to", sock, *args)
+
+
+def geometry():
+    return json.loads(rc("kitten", probe.with_name("probe_card_geometry.py")))[0]
+
+
+def x(*args):
+    run("xdotool", *args)
+
+
+def capture():
+    with frames.open("rb") as f:
+        while header := f.read(16):
+            stamp, h, w = struct.unpack("dii", header)
+            yield stamp, Image.frombytes("RGBA", (w, h), f.read(w*h*4), "raw", "RGBA", 0, -1)
+
+
+def strip(name, shots, box=None):
+    images = [im.crop(box) if box else im.copy() for _, im in shots]
+    for im in images:
+        im.thumbnail((300, 190))
+    w, h = images[0].size
+    n = min(5, len(images))
+    result = Image.new("RGB", (n*(w+2), ((len(images)+n-1)//n)*(h+2)))
+    for i, im in enumerate(images):
+        result.paste(im, ((i%n)*(w+2), (i//n)*(h+2)))
+    result.save(out / f"{theme}-{name}.png")
+
+
+def idle():
+    frames.write_bytes(b"")
+    record.touch()
+    time.sleep(2)
+    record.unlink()
+    count = sum(1 for _ in capture())
+    print("idle swaps / 2s", count, flush=True)
+    if count:
+        failures.append("idle")
+
+
+def soak():
+    """Five batches of real focus reversals after a warm-up. Count accepted
+    focus events, not attempted clicks, and measure private pages at rest."""
+    base = geometry()
+    points = [((l+r)//2, (t+b)//2) for wid, ((l, t, r, b), *_) in base["cards"].items()]
+    x("mousemove", *points[0], "click", 1)
+    time.sleep(.25)
+    count = int(rc("kitten", probe, "count"))
+    samples = []
+    for batch in range(6):
+        sequence = []
+        for i in range(100):
+            sequence.extend(("mousemove", *points[1-i%2], "mousedown", 1, "mouseup", 1, "sleep", ".036"))
+        x(*sequence)
+        time.sleep(.4)
+        seen = int(rc("kitten", probe, "count")) - count
+        assert seen == 100*(batch+1), seen
+        pages = Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines()
+        # File-backed pages change from private to shared when a second
+        # process uses the same libraries. Track heap growth independently.
+        counters = {line.split(":")[0]: int(line.split()[1]) for line in pages if line.startswith(
+            ("Private_Clean:", "Private_Dirty:", "Anonymous:", "Rss:"))}
+        samples.append(counters["Anonymous"])
+        print("warmup +", batch*100, "KiB", counters, flush=True)
+    assert max(samples) - min(samples) < 4096, samples
+    idle()
+
+
+def measure(name, act, duration=.54, box=None):
+    frames.write_bytes(b"")
+    record.touch()
+    rc("kitten", probe, *(("arm",) if not baseline else ()))
+    time.sleep(.14)
+    start = time.monotonic()
+    act()
+    time.sleep(duration)
+    end = time.monotonic()
+    events = json.loads(rc("kitten", probe, "static"))
+    time.sleep(.2)
+    record.unlink()
+    shots = list(capture())
+    assert shots[0][0] < start and shots[-1][0] > end, name
+    static = shots[-1][1]
+    if shots[-2][1].tobytes() != static.tobytes():
+        failures.append(name+" did not settle")
+    distinct = []
+    for stamp, im in shots:
+        if not distinct or ImageChops.difference(im, distinct[-1][1]).getbbox(alpha_only=False):
+            distinct.append((stamp, im))
+    # Classify every swap, including repetitions of the previous picture.
+    # The two deliberately requested repaints bracket the actual action.
+    before = shots[0][1].tobytes()
+    final = static.tobytes()
+    rows = []
+    for stamp, im in shots:
+        if start <= stamp < end:
+            pixels = im.tobytes()
+            state = "final" if pixels == final else "old" if pixels == before else "intermediate"
+            rows.append((round((stamp-start)*1000), state))
+    marks = [(kind, round((stamp-start)*1000)) for kind, stamp in events]
+    report[name] = dict(swaps=rows, events=marks)
+    if name in ("key", "tab", "toggle", "close", "close-tab", "dismiss", "keyboard-card"):
+        if any(tag != "cancel" for tag, _ in events) or len(distinct) != 2:
+            failures.append(name+" unexpected animation or stale frame")
+    if name == "focus" and os.environ.get("SMOKE_MOTION_CONTROL"):
+        distinct = [distinct[0], distinct[-1]]
+    if name in ("focus", "drag", "retarget", "sidebar", "land", "minimise", "restore", "agent", "menu", "search") and not baseline:
+        # Count actual visual states in the affected region. The firing of
+        # a shader event alone says nothing about the pixels it produced.
+        if not events:
+            failures.append(name+" missing shader event")
+        if name == "focus":
+            # The outline and solid text marker should both increase in
+            # contrast on the right, and lose it on the left.
+            for px, py in ((l, y), (base["cells"][dest][0]+3, base["cells"][dest][1]+3),
+                           (base["cards"][source][0][2]-1, y)):
+                levels = [im.getpixel((px, py))[0] for _, im in distinct]
+                if len(set(levels)) < 3 or levels != sorted(levels, reverse=levels[-1] < levels[0]):
+                    failures.append(f"focus {px, py} jumped {levels}")
+        seen = {im.crop(box).tobytes() for _, im in distinct}
+        if len(seen) < 3:
+            failures.append(name+" missing middle frame")
+    print(name, "swaps", len(rows), marks, "changes (ms)", [round((t-start)*1000) for t, _ in distinct[1:]], flush=True)
+    strip(name, distinct, box)
+    if box:
+        strip(name+"-full", distinct)
+    if failures and os.environ.get("SMOKE_MOTION_CONTROL"):
+        raise AssertionError(failures)
+    return distinct
+
+
+failures = []
+report = {}
+rc("goto-layout", "splits")
+time.sleep(.55)
+base = geometry()
+assert len(base["cards"]) == 2 and not base["errors"], base
+source, dest = sorted(base["cards"], key=lambda key: base["cards"][key][0][0])
+l, t, r, b = base["cards"][dest][0]
+y = (t+b)//2
+x("mousemove", l+40, y)
+time.sleep(.4)
+idle()
+measure("focus", lambda: x("mousedown", 1, "mouseup", 1), box=(l-36, t, l+120, t+92))
+measure("key", lambda: x("key", "ctrl+alt+1"))
+measure("tab", lambda: x("key", "alt+2"))
+x("key", "alt+1")
+time.sleep(.45)
+measure("new", lambda: rc("launch", "--cwd", str(Path(root)/"home/code/api"), "--type=tab", "sh", "-c", "printf 'New tab'; exec sleep 120"))
+measure("close-tab", lambda: rc("close-tab"))
+split = measure("split", lambda: rc("launch", "--location=vsplit", "sh", "-c", "printf 'New pane'; exec sleep 120"))
+closed = measure("close", lambda: rc("close-window"))
+# A transient shell may require kitty's slow process fallback. Its cached
+# icon must be gone in the very first picture of the surviving pane.
+tab = next(h for h in base["bands"] if h[0] == "tab")
+tile = (16, tab[2]+6, 36, tab[2]+26)
+if not baseline:
+    assert split[0][1].crop(tile).tobytes() == closed[-1][1].crop(tile).tobytes(), "stale program after close"
+del split, closed
+measure("toggle", lambda: x("key", "ctrl+alt+backslash"))
+x("mousemove", 36, 22, "click", 1)
+time.sleep(.45)
+x("mousemove", 100, 92)
+time.sleep(.3)
+measure("menu", lambda: x("click", 3), 1.1)
+measure("dismiss", lambda: x("key", "Escape"))
+measure("keyboard-card", lambda: x("key", "ctrl+alt+v"), 1.1)
+x("key", "Escape")
+time.sleep(.5)
+sx, sy = rc("kitten", probe, "search").split()
+x("mousemove", sx, sy)
+time.sleep(.2)
+measure("search", lambda: x("click", 1), 1.2)
+x("key", "Escape")
+time.sleep(.5)
+if baseline:
+    print("baseline", failures)
+    sys.exit()
+
+base = geometry()
+left = base["left"]
+source, dest = sorted(base["cards"], key=lambda key: base["cards"][key][0][0])
+l, t, r, b = base["cards"][dest][0]
+y = (t+b)//2
+band = next(h for h in base["bands"] if h[0] == "tab" and h[1] != 1)
+measure("agent", lambda: rc("kitten", probe, "agent"), box=(0, band[2], left, band[3]))
+buttons = dict(base["cards"][dest][2])
+a, c, d, e = buttons["minimise"]
+x("mousemove", (a+d)//2, (c+e)//2)
+time.sleep(.2)
+measure("minimise", lambda: x("click", 1), box=(0, 44, left, 220))
+rest = next(h for h in geometry()["bands"] if h[0] == "restore")
+x("mousemove", 55, (rest[2]+rest[3])//2)
+time.sleep(.2)
+measure("restore", lambda: x("click", 1), box=(0, 44, left, 220))
+base = geometry()
+a, c, d, e = base["cards"][source][1]
+sx, sy = (a+d)//2, (c+e)//2
+x("mousemove", sx, sy, "mousedown", 1, "mousemove", sx+35, sy)
+time.sleep(.33)
+measure("drag", lambda: x("mousemove", r-25, y), box=(l, y-32, r, y+32))
+measure("retarget", lambda: x("mousemove", l+25, y), box=(l, y-32, r, y+32))
+measure("sidebar", lambda: x("mousemove", 34, (band[2]+band[3])//2), box=(0, band[2], left, band[3]))
+x("mousemove", r-25, y)
+time.sleep(.24)
+measure("land", lambda: x("mouseup", 1), box=(l, y-32, r, y+32))
+idle()
+(out / f"{theme}-frames.json").write_text(json.dumps(report, indent=2))
+if os.environ.get("MOTION_SOAK"):
+    soak()
+assert not failures, failures

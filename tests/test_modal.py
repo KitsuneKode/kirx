@@ -246,6 +246,13 @@ class MarkerTests(unittest.TestCase):
 
 
 class HandleResultTests(unittest.TestCase):
+    def test_selecting_current_tab_cannot_steal_focus_from_next_reader(self):
+        mod = _load_palette()
+        boss = MagicMock()
+        boss.active_tab.id = 3
+        mod.handle_result(["--origin", "55"], '{"op":"focus-tab","tab":3}', 99, boss)
+        boss.run_background_process.assert_not_called()
+
     def test_handle_result_passes_origin_to_act(self):
         mod = _load_palette()
         boss = MagicMock()

@@ -970,9 +970,9 @@ def main(args: list[str]) -> str:
 
 @result_handler(type_of_input="screen-ansi")
 def handle_result(args: list[str], answer: str, target_window_id: int, boss: BossType) -> None:
-    """Dispatch using the original pane and the close target captured before opening the card."""
+    """Re-focusing the current tab asynchronously can steal focus from the next reader."""
     action = _json(answer, dict) if answer else {}
-    if not action:
+    if not action or (action.get("op") == "focus-tab" and action.get("tab") == getattr(boss.active_tab, "id", None)):
         return
     origin = M.origin_window_id(args, target_window_id)
     close_target = int(M.word_after(args, "--close-target") or 0)
