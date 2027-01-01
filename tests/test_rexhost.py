@@ -12,6 +12,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
+import kittymux_palette as P  # noqa: E402
 import kittymux_rex as R  # noqa: E402
 import kittymux_rexclient as RC  # noqa: E402
 import kittymux_rexhost as H  # noqa: E402
@@ -20,7 +21,7 @@ from kirx_cli import actions, rex, rex_context, rex_files, rex_panes, rex_worksp
 SESSION = "session:0a1b2c3d-0000-4000-8000-000000000001"
 STUDIO = "host:0a1b2c3d-0000-4000-8000-000000000002"
 LOCAL = "unix:///synthetic/local.sock"
-CONTEXT = {"session_id": SESSION, "window_id": "window:w", "block_id": "block:b", "server": "192.0.2.2:80"}
+CONTEXT = {"session_id": SESSION, "window_id": "window:w", "block_id": "block:b", "server": "http://127.0.0.1:8010"}
 
 
 class Address(unittest.TestCase):
@@ -37,19 +38,37 @@ class Address(unittest.TestCase):
         return str(err.exception)
 
     def test_the_named_machine_or_nothing(self):
-        self.client("unix:///gone", "192.0.2.2:80", answering=("192.0.2.2:80",))
-        self.assertEqual(H.address(STUDIO), "192.0.2.2:80")
+        self.client("unix:///gone", "http://127.0.0.1:8010", answering=("http://127.0.0.1:8010",))
+        self.assertEqual(H.address(STUDIO), "http://127.0.0.1:8010")
         self.assertEqual(H.address("local"), LOCAL)
         self.assertIn("not in your Rex hosts", self.refusal(STUDIO[:-1] + "3"))
         self.assertIn("which machine", self.refusal("studio"))
 
     def test_a_silent_or_unsupported_machine_is_refused_by_name(self):
-        self.client("192.0.2.2:80")
+        self.client("http://127.0.0.1:8010")
         self.assertEqual(self.refusal(), "studio is not answering.")
         self.client("https://studio.example.test")
         self.assertIn("cannot open sessions on studio", self.refusal())
         self.client()
         self.assertIn("not in your Rex hosts", self.refusal())
+
+    def test_a_machine_saved_with_a_plain_address_is_never_dialled_and_says_what_to_do(self):
+        says = "studio is saved with a plain address. Add it to Rex as ssh://HOST."
+        for plain in ("http://192.0.2.2:8010", "192.0.2.2:8010", "tcp://studio.example:8010"):
+            client = R.Client("rex", LOCAL)
+            saved = {"hosts": [{"id": STUDIO, "label": "studio", "endpoints": [plain]}]}
+            with mock.patch.object(R.Client, "json", return_value=saved), mock.patch.object(R.Client, "discover", return_value=client), \
+                 mock.patch.object(R, "_local_available", return_value=True), mock.patch.object(R.subprocess, "run") as run, \
+                 mock.patch.object(R.subprocess, "Popen") as popen:
+                self.assertEqual(client.hosts(), [(STUDIO, "studio", ())])
+                self.assertEqual(self.refusal(), says)
+                self.assertIsNone(client.for_host(STUDIO))
+                follower = R.Follower(client, STUDIO, "studio", lambda: None, ())
+                follower.thread.join(5)
+                row, = P.from_rex((follower.host,))
+                self.assertEqual((row["title"], row["detail"], row.get("action") or {}), ("Not connected", says, {}))
+                run.assert_not_called()
+                popen.assert_not_called()
 
 
 class Actions(unittest.TestCase):
@@ -58,11 +77,11 @@ class Actions(unittest.TestCase):
             return actions.act_cmd([json.dumps(action)])
 
     def test_a_remote_session_opens_on_its_own_machine(self):
-        with mock.patch.object(H, "address", return_value="192.0.2.2:80") as address, \
+        with mock.patch.object(H, "address", return_value="http://127.0.0.1:8010") as address, \
              mock.patch.object(rex, "rex_cmd", return_value=0) as cmd:
             self.assertEqual(self.act(op="rex-workspace", host=STUDIO, id=SESSION), 0)
         address.assert_called_once_with(STUDIO)
-        cmd.assert_called_once_with(["workspace", SESSION, "-S", "192.0.2.2:80"], start_empty=False)
+        cmd.assert_called_once_with(["workspace", SESSION, "-S", "http://127.0.0.1:8010"], start_empty=False)
 
     def test_an_unknown_machine_opens_nothing_and_says_so(self):
         with mock.patch.object(H, "address", side_effect=H.Unavailable("studio is not answering.")), \
@@ -93,7 +112,7 @@ class Panes(unittest.TestCase):
         for argv, method in ((("rename", "web"), "session.set_window_label"), (("close",), "block.close"), (("zoom",), "session.zoom_block")):
             with self.subTest(argv[0]):
                 code, connect, calls = self.pane(*argv)
-                self.assertEqual((code, connect.call_args.args), (0, ("192.0.2.2:80",)))
+                self.assertEqual((code, connect.call_args.args), (0, ("http://127.0.0.1:8010",)))
                 self.assertIn(method, [c[0] for c in calls])
                 self.assertEqual(calls[-1][1]["session_id"], SESSION)
 
@@ -148,8 +167,8 @@ class ForwardNew(unittest.TestCase):
              mock.patch.dict(os.environ, KITTYMUX_REX_ENDPOINT=LOCAL):
             self.assertEqual(self.command("8080:5173"), ["rex", "--autostart=false", "-S", LOCAL, "forward", "new",
                                                          "-L", "127.0.0.1:8080:127.0.0.1:5173"])
-            self.assertEqual(self.command("R:9000:3000", "-S", "192.0.2.2:80", "--session", "calm-otter")[2:],
-                             ["-S", "192.0.2.2:80", "forward", "new", "--session", "calm-otter", "-R", "127.0.0.1:9000:127.0.0.1:3000"])
+            self.assertEqual(self.command("R:9000:3000", "-S", "http://127.0.0.1:8010", "--session", "calm-otter")[2:],
+                             ["-S", "http://127.0.0.1:8010", "forward", "new", "--session", "calm-otter", "-R", "127.0.0.1:9000:127.0.0.1:3000"])
 
     @unittest.skipUnless(shutil.which("rex"), "rex is not installed")
     def test_the_real_parser_takes_it(self):

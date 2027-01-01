@@ -69,7 +69,12 @@ def forward(argv: list[str]) -> int:
         if not rex_bin:
             print("kirx rex forward new: rex binary not found on PATH", file=sys.stderr)
             return 1
-        cmd = [rex_bin, "--autostart=false", "-S", server or kittymux_rexhost.default_address(), "forward", "new"]
+        try:
+            at = kittymux_rex.cli_endpoint(server or kittymux_rexhost.default_address())
+        except ValueError as err:
+            print(f"kirx rex forward new: {err}", file=sys.stderr)
+            return 1
+        cmd = [rex_bin, "--autostart=false", "-S", at, "forward", "new"]
         if session_name:
             cmd += ["--session", session_name]
         flag = "-R" if parsed.flavor == "listen" else "-L"

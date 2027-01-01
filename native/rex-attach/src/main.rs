@@ -18,6 +18,9 @@ use std::{
 use wire::{Endpoint, Ws, CONTROL, DATA};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+/// A server on TCP is asked after this long a silence, and has this long to answer.
+const QUIET: Duration = Duration::from_secs(20);
+const ANSWER: Duration = Duration::from_secs(10);
 #[derive(Debug, Copy, Clone)]
 enum Error {
     Io(io::ErrorKind),
@@ -281,6 +284,8 @@ impl Client {
         self.connect(Some(query), None)?;
         let mut exit = self.fresh(None)?;
         let mut answer = None; // the line must carry something by then
+        let tunnel = matches!(self.endpoint, Endpoint::Tcp(..));
+        let mut ask = Instant::now() + QUIET; // when a server at the end of a tunnel is asked whether it is still there
         while exit.is_none() {
             // Drain read-ahead on both connections BEFORE sleeping indefinitely.
             match self.output() {
@@ -313,16 +318,20 @@ impl Client {
                     self.data.as_ref().unwrap().fd(),
                     self.out.tty.clock(),
                 ];
-                let first = [self.keys.deadline(), answer].into_iter().flatten().min();
+                let due = answer.or_else(|| tunnel.then_some(ask));
+                let first = [self.keys.deadline(), due].into_iter().flatten().min();
                 let [input, ctrl, data, clock, resize] = self.out.tty.ready(fds, first)?;
                 if ctrl || data {
                     answer = None;
+                    ask = Instant::now() + QUIET;
                 }
                 if clock {
                     self.out.tty.read_clock();
-                    // A line that died in the sleep looks alive until it is used.
+                }
+                // A line that died, in the sleep or behind a tunnel, looks alive until it is used.
+                if clock || tunnel && answer.is_none() && ask <= Instant::now() {
                     self.control.as_mut().unwrap().ws.send(9, b"")?;
-                    answer = Some(Instant::now() + TIMEOUT);
+                    answer = Some(Instant::now() + if clock { TIMEOUT } else { ANSWER });
                 }
                 if answer.is_some_and(|t| t <= Instant::now()) {
                     return Err(Error::Io(io::ErrorKind::TimedOut));
@@ -456,7 +465,7 @@ fn attach(endpoint: Endpoint, query: String) -> Result<()> {
 }
 fn main() {
     let (endpoint,query)=args().unwrap_or_else(|_|{
-        eprintln!("usage: kirx rex attach SESSION_OR_BLOCK [-S SERVER]\nUse a Unix socket path or a TCP host:port.");
+        eprintln!("usage: kirx rex attach SESSION_OR_BLOCK [-S SERVER]\nUse a Unix socket path or a loopback host:port.");
         std::process::exit(2)
     });
     let message = match attach(endpoint, query) {

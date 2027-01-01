@@ -21,11 +21,13 @@ def address(host: str) -> str:
     if not rex._local_available(client.endpoint):
         raise Unavailable("The Rex server that lists your machines is not running.")
     label, addresses = next(((name, found) for hid, name, found in client.hosts() if hid == host), ("", ()))
-    if not addresses:
+    if not label:
         raise Unavailable("That machine is not in your Rex hosts any more.")
+    if not addresses:
+        raise Unavailable(rex.only_plain(label))
     usable = [a for a in addresses if _can_open(a)]
     if not usable:
-        raise Unavailable(f"kirX cannot open sessions on {label} yet. It connects to a Unix socket or to host:port.")
+        raise Unavailable(f"kirX cannot open sessions on {label} yet. It connects to a Unix socket or to a port on this computer.")
     for endpoint in usable:
         server = rex.Client(client.binary, endpoint, local=False)
         if server.can_read() and server.status():

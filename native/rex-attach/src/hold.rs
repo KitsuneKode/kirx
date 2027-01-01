@@ -40,7 +40,6 @@ fn reason(err: &Error) -> (&'static str, &'static str) {
         Error::Io(io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
             ("refused", "The Rex server is not running.")
         }
-        Error::Io(io::ErrorKind::NetworkUnreachable) => ("lost", "No network."),
         Error::Io(_) | Error::Closed(_) => ("lost", LOST),
         _ => ("refused", "The server did not accept kirX."),
     }
