@@ -167,25 +167,24 @@ def main():
             k.rc("send-text", "--match", f"id:{wid}", "q")
         time.sleep(.5)
 
-        many, memory, idle = 6, {}, {}
+        many, memory, idle = 10, {}, {}
         programs = lambda: tree(k.proc.pid) + tree(lab.server.pid)
         weigh = lambda: sum(map(pss, set(programs())))
-        for turn in range(4):
-            how = ("plain", "kept")[turn % 2]
+        for turn, how in enumerate(("plain", "plain", "kept")):  # the first round is kitty's own growth, and counts for nobody
             time.sleep(1)
             before = weigh()
             wids = [launch(how) for _ in range(many)]
-            time.sleep(4)
-            memory.setdefault(how, []).append(round((weigh() - before) / many, 1))
+            time.sleep(13 if turn else 1)                        # the layout is saved once, and then nothing more may happen
+            memory[how] = round((weigh() - before) / many, 1)
             pids = programs()
             a = {p: ticks([p]) for p in pids}
-            time.sleep(6)
-            idle.setdefault(how, []).append(round(sum(max(0, ticks([p]) - a[p]) for p in pids) / 6 * 100, 2))
+            time.sleep(8 if turn else 0)
+            idle[how] = round(sum(max(0, ticks([p]) - a[p]) for p in pids) / 8 * 100, 2)
             if "-v" in sys.argv:
                 print(how, {Path(f"/proc/{p}/comm").read_text().strip() + str(p): round(ticks([p]) - a[p], 2) for p in pids if ticks([p]) - a[p] > .005})
             for wid in wids:
                 k.rc("close-window", "--match", f"id:{wid}")
-        out["mb_per_tab"], out["idle_cpu_percent_6_tabs"] = memory, idle
+        out["mb_per_tab"], out["idle_cpu_percent_10_tabs"] = memory, idle
         print(json.dumps(out, indent=1))
     finally:
         lab.close()
