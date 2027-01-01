@@ -110,7 +110,7 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 - `bash tests/bench_feel.sh [OUT] [165|200] [1|4]` (under `flock -o /tmp/kirx-rigs.lock`) times what a hand feels: input to the first changed picture and to the one that changes most (a card first only makes the cursor hollow), and the cost of each kitty frame, for typing, tab switch, split, menu, search card, sidebar toggle and a pointer sweep. Budgets are 6.0 ms a frame at 165 Hz and 5.0 ms at 200 Hz. Two controls follow, typing only: kitty with no shader at all must be cheaper, and kitty held 20 ms a frame must go over budget. A tool, not a check: it needs the chip.
   - In the latency: the compositor taking the event, kitty reading and drawing, the chip, Hyprland's own picture (gaps, rounding, blur, shadow) and the wait for the refresh. Not in it: a real keyboard and USB, scan-out, the panel, and NVIDIA's chip.
   - Two differences from the real session: Hyprland offers no explicit sync here (it does so only with a DRM backend), and its compositing shares the one chip with kitty. On a laptop whose desktop runs on the other chip, kitty runs there too.
-  - A frame counts as changed when any pixel of a 4-pixel grid differs. At rest there must be no pictures at all.
+  - A frame counts as changed when any of every fourth pixel differs (shifted by one in each row). At rest there must be no pictures at all.
 
 Rigs that cannot move as they are:
 
