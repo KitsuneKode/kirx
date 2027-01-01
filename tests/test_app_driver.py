@@ -102,7 +102,7 @@ class Driver(unittest.TestCase):
 
     def test_retain_intermittent_failure(self):
         steps = [["press", "up"]]
-        with patch.object(fuzz, "trial", return_value=([], None)), patch.object(fuzz, "save"):
+        with patch.object(fuzz, "trial", return_value=([], None)), patch.object(fuzz.reduce, "save"):
             fault = fuzz.record(dict(seed=9, size=[50, 10]), Path("."), ("exit", 17), steps)
         self.assertFalse(fault["confirmed"])
         self.assertEqual(fault["steps"], steps)
@@ -116,7 +116,7 @@ class Driver(unittest.TestCase):
         self.assertEqual(checks.inspect(term, "abcde\nf", False), ("overflow", 5))
         with patch.object(runtime, "launch") as launch, patch.object(fuzz, "frame", return_value=(("a", "a", False), None)):
             launch.return_value.__enter__.return_value = term
-            _, _, issue = fuzz.play(dict(size=[5, 3]), [["press", k] for k in "abcde"])
+            _, _, issue = fuzz.play(dict(size=[5, 3]), [["press", k] for k in ("a", "enter", "tab", "down", "escape")])
         self.assertEqual(issue, ("no visible response", 5))
 
     def test_noise_resize_and_marker(self):
@@ -216,3 +216,82 @@ class Driver(unittest.TestCase):
     def test_nested_marker_and_separate_footer(self):
         html = '<div>│ ○ ✓ First\n│  ▌  ○ ✓ Second\n\n\n<div style="background-color: red;">Help</div></div>'
         self.assertEqual(screen.focus(html), [2])
+
+    def test_forbid_applies_to_probes_and_generated_input(self):
+        import itertools
+        steps = list(itertools.islice(fuzz.actions(3, ["escape", "shift+/", "/", "q"]), 500))
+        self.assertFalse(any(s[0] != "size" and s[1] in ("?", "/", "q", "escape") for s in steps))
+
+    def test_exit_classification(self):
+        from unittest.mock import Mock
+        term = Mock()
+        term.exit.return_value = {"exit_code": 0}
+        term.modes.return_value = ("primary", set())
+        self.assertEqual(checks.inspect(term, "", False), ("quit", 0))
+        term.modes.return_value = ("alternate", {1000})
+        self.assertEqual(checks.inspect(term, "", False)[0], "terminal not restored")
+        self.assertEqual(checks.inspect(term, "Traceback", False)[0], "trace or invalid value")
+        term.exit.return_value = {"signal": "killed"}
+        self.assertEqual(checks.inspect(term, "", False)[0], "signal")
+
+    def test_shrink_long(self):
+        calls = []
+        def fails(seq):
+            calls.append(len(seq))
+            return 18 in seq and 195 in seq
+        self.assertEqual(fuzz.shrink(list(range(200)), fails), [18, 195])
+        self.assertLess(len(calls), 90)
+        self.assertIn(100, calls[:3])
+
+    def test_input_race_preserves_last_accepted_step(self):
+        from unittest.mock import Mock
+        from kittymux_rexattach import ProtocolError
+        term = Mock()
+        term.act.side_effect = [None, ProtocolError("declined")]
+        term.exit.side_effect = [None, {"exit_code": 17}]
+        frame = ("screen", "text", False)
+        with patch.object(runtime, "launch") as launch, patch.object(fuzz, "frame", side_effect=[
+                (frame, None), (frame, None), (frame, ("exit", 17))]):
+            launch.return_value.__enter__.return_value = term
+            used, _, problem = fuzz.play({}, [["press", "a"], ["press", "b"]])
+        self.assertEqual(used, [["press", "a"]])
+        self.assertEqual(problem, ("exit", 17))
+
+    def test_rejection_on_live_app_is_not_an_exit(self):
+        from unittest.mock import Mock
+        from kittymux_rexattach import ProtocolError
+        term = Mock()
+        term.act.side_effect = ProtocolError("declined")
+        term.exit.return_value = None
+        with patch("time.sleep"), self.assertRaises(ProtocolError):
+            fuzz.send(term, ["press", "invalid"])
+
+    def test_shrink_stops_at_deadline(self):
+        self.assertEqual(fuzz.shrink([1, 2], lambda _: self.fail("over budget"), deadline=0), [1, 2])
+
+    def test_fuzz_restarts_after_clean_quit_and_keeps_crash(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            config = dict(op="fuzz", seed=3, duration=5, out=root, size=[80, 24])
+            with patch.object(fuzz, "play", side_effect=[
+                    ([["press", "q"]], None, ("quit", 0)),
+                    ([["press", "a"]], None, ("exit", 17)),
+                    ([], None, None)]), patch.object(fuzz, "trial", return_value=([], None)):
+                result = fuzz.run(config)
+            self.assertEqual((result["starts"], result["quits"], result["actions"]), (3, 1, 2))
+            self.assertEqual(set(result["faults"]), {"exit"})
+            self.assertEqual(fuzz.read_trace(result["faults"]["exit"]["file"])[1], [["press", "a"]])
+
+    def test_question_mark_is_a_real_shifted_key(self):
+        term = object.__new__(runtime.Terminal)
+        with patch.object(term, "call") as send:
+            term.act(["press", "?", "tab"])
+        send.assert_called_once_with("input", parts=[{"key": "shift+/"}, {"key": "tab"}])
+
+    def test_art_is_not_an_overlapping_label(self):
+        wide = "▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n▀▀▀▀ ▀▀▀▀ ▀▀▀▀▀▀"
+        self.assertIsNone(checks.overlap(wide, "▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀"))
+
+    def test_duration_is_not_a_stale_cell(self):
+        self.assertIsNone(fuzz.differences("done in 35ms", "done in 104ms"))
+        self.assertEqual(fuzz.differences("done in 35ms stale", "done in 104ms"), ("redraw mismatch", [1]))

@@ -1,5 +1,6 @@
 """Headless rig target. Slash then Tab crashes, shrinking leaves old cells."""
 import os
+import select
 import signal
 import sys
 import tty
@@ -26,6 +27,12 @@ draw()
 last = b""
 while True:
     key = os.read(0, 1)
+    # Arrow keys start with ESC. Only a lone Escape requests a quit.
+    quit_key = key in (b"q", b"\x03") or (key == b"\033" and not select.select([0], [], [], .01)[0])
+    if quit_key and faults.intersection({"clean", "dirty"}):
+        if "clean" in faults:
+            os.write(1, b"\033[?1000l\033[?1006l\033[?2004l\033[?1049l")
+        os._exit(0)
     if "crash" in faults and last == b"/" and key == b"\t":
         os._exit(17)
     last = key

@@ -71,11 +71,19 @@ kirx app replay results/app-11-exit.json --ro tests -- python3 app_fixture.py cr
 kirx app replay results/app-11-exit.json --ro tests -- python3 app_fixture.py
 ```
 
-The first two commands should exit 1. The last uses the fixed control and should exit 0. Failed checks, timeouts, differences and app exits also return 1. Invalid requests and setup errors return 2.
+The first two commands should exit 1. The last uses the fixed control and should exit 0. Failed checks, timeouts, differences and faults return 1. Invalid requests and setup errors return 2.
 
-Fuzz and replay each launch a fresh program. The replay stores the starting size and input actions. Supply the program again and review the actions before running it. The seed chooses short input sequences alongside filter, resize and keyboard checks. For a slow app, add `--ready TEXT` to both commands to wait up to 10 seconds at startup. The time budget controls when new trials start. Confirmation and shrinking can take longer. The driver tries shorter subsequences in order of length. Timing and animation can change the result. An unconfirmed fault keeps the original trace and still fails the test.
+Fuzz keeps one program running across actions. A clean quit increments `quits` and starts another session. Nonzero exits, signals, stack traces and leaving the alternate screen or mouse reporting on are faults. A crash between inputs keeps the actions Rex accepted.
 
-The checks flag exits, stack traces, invalid values, likely overlapping labels, soft wraps in full-screen apps and five distinct keys with no visible response. After resizing, the driver also starts a fresh copy at the final size and repeats the inputs without resizes. For key-only sequences in full-screen apps it requests a redraw by growing one column and returning to the same size. A difference suggests stale cells. Clipped text is unavailable to Rex. Intentional wrapping, ignored keys, changing data and layouts that depend on the starting size can give false alarms. Inspect the replay.
+```sh
+kirx app fuzz --seed 3 --for 60s --forbid q --forbid escape --ready Start -- CMD
+```
+
+Repeat `--forbid KEY` to exclude keys. The run starts with a filter and resize probe, then uses the seed to choose inputs. A slow app can wait up to ten seconds for `--ready TEXT` at startup. Use the same option when replaying. Review saved actions and supply the program again. The replay contains no launch command.
+
+The time budget covers exploration. The driver also checks a stable resize by starting a clean copy at the target size and repeating the input without resizes. It saves the original trace before trying to shorten it. It removes large chunks first, then single steps, with a ten-second budget per finding. It keeps the shortest reproducer it found. An unconfirmed fault keeps the original trace and still fails the test.
+
+Screen checks flag invalid values, likely overlapping labels, soft wraps, redraw differences and a lack of visible response across multiple keys. After five ignored keys the driver can restore a small viewport or try navigation, dismissal and confirmation. Intentional wrapping, ignored keys, animation and layouts that depend on the starting size can give false alarms. Inspect the replay. Rex cannot recover clipped text.
 
 ## Keep tests isolated
 

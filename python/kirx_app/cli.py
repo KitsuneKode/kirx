@@ -84,6 +84,7 @@ def parse(argv):
         if op in ("snapshot", "shot", "compare", "replay"):
             sub.add_argument("file")
         if op == "fuzz":
+            sub.add_argument("--forbid", metavar="KEY", action="append", default=[], help="skip a key (repeatable)")
             sub.add_argument("--seed", type=int, default=1)
             sub.add_argument("--for", dest="duration", default="60s")
             sub.add_argument("--out", default=".")

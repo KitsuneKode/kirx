@@ -161,7 +161,8 @@ class Terminal:
             self.call("resize", columns=args[0], rows=args[1])
             self.size = args
         elif op == "press":
-            self.call("input", parts=[dict(key=k) for k in args])
+            # Rex expects a binding name for shifted punctuation.
+            self.call("input", parts=[dict(key="shift+/" if k == "?" else k) for k in args])
         elif op in ("type", "paste"):
             self.call("input", parts=[{"text" if op == "type" else "paste": args[0]}])
         else:

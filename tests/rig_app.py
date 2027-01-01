@@ -41,6 +41,14 @@ with tempfile.TemporaryDirectory() as root:
         run("replay", fault["file"], *TARGET, "stale", "crash", code=1)
         run("replay", fault["file"], *TARGET)
     assert not run("fuzz", "--seed", "11", "--for", "12s", "--out", root, *TARGET)["faults"]
+    guarded = run("fuzz", "--seed", "11", "--for", "3s", "--out", root, "--forbid", "tab",
+                  "--forbid", "escape", "--forbid", "q", *TARGET, "clean", "crash")
+    assert guarded["starts"] == 1 and guarded["quits"] == 0 and guarded["actions"] > 6, guarded
+    for key in ("q", "escape", "ctrl+c"):
+        replay = Path(root) / "quit.json"
+        replay.write_text(json.dumps(dict(version=1, size="80x24", steps=[["press", key]])))
+        assert run("replay", replay, *TARGET, "clean")["quits"] == 1
+        assert run("replay", replay, *TARGET, "dirty", code=1)["faults"][0][0] == "terminal not restored"
     try:
         result = run("open", "--size", "50x10", *TARGET)
         assert result["focus"] == [1] and result["mouse"] and result["screen"] == "alternate"
@@ -85,6 +93,8 @@ with tempfile.TemporaryDirectory() as root:
         run("close")
         run("open", "--", "cat")
         run("click", "1", "1", code=2)
+        run("press", "?")
+        run("check", "?")
         run("type", "海")
         run("check", "海")
         run("close")
