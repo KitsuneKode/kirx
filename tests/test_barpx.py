@@ -209,6 +209,11 @@ class ControlsTest(unittest.TestCase):
         out = B.render(session(), pal(), width=90, height=480)
         acts = self.acts(out)
         self.assertEqual(set(acts), {"collapse", "search", "activity", "new"})
+        top = acts.pop("collapse")
+        self.assertEqual((top.x0, top.x1, top.y0, top.y1), (0, 90, 0, B.HEADER_H))
+        wide = self.acts(B.render(session(), pal(), width=268, height=480))["collapse"]
+        self.assertGreaterEqual(wide.x0, top.x0)                  # a second click in the same place hits it again
+        self.assertLessEqual(wide.x1, top.x1)
         for h in acts.values():
             self.assertEqual((h.x0 + h.x1, h.x1 - h.x0, h.y1 - h.y0), (90, 28, 28))
         self.assertGreater(acts["search"].y0, 360)
