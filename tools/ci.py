@@ -78,7 +78,7 @@ FULL = {
 }
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "ports"}
 NEWEST = {"card_clicks", "above", "fuzz", "cards", "cards_ink", "toggle", "agents"}
-SINCE_492 = {"panetitle", "native", "demo", "openref", "extras"}
+SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
 
 def shards(version, full):
