@@ -65,8 +65,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq python3-fonttools python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-pango-1.0 gir1.2-rsvg-2.0
-          # The picture tests skip without the encoder, and a skip reads as a pass.
-          cargo build --locked --release --manifest-path native/Cargo.toml -p cards-encode
+          # The picture and status tests skip without these helpers, and a skip reads as a pass. The cache can hold older ones.
+          cargo build --locked --release --manifest-path native/Cargo.toml -p cards-encode -p kirx-hooks
           /usr/bin/python3 tools/ci.py unit ${{ matrix.check }}
 
   plan:
