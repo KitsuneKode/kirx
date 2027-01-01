@@ -54,7 +54,10 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     bool modal = all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
                          - float4(1, 4, 3, 2)) < 0.1);
     float4 box = d.active_window_geometry;
-    if (modal && all(t.pos >= box.xy) && all(t.pos < box.xy + box.zw)) return color;
+    // The active render rectangle contains only terminal cells (reshape
+    // keeps the header, outline and padding outside it), or the floating
+    // reader. Neither is dimmed. Avoid the atlas walk on every pointer move.
+    if (all(t.pos >= box.xy) && all(t.pos < box.xy + box.zw)) return color;
     float2 size = float2(d.viewport_size_pixels);
     float2 p = float2(t.pos.x, 1.0 - t.pos.y) * size;
 
