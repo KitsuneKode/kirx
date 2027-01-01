@@ -450,6 +450,13 @@ def _item(pt, it, y, width, p, base, query, picked, pressed) -> None:
     family = dp.MONO_FONT if it.get("mono") else B.UI
     room = max(MIN_TITLE_ROOM, right - left)
     tw = pt.text_w(it["title"], B.T_TITLE, family=family)
+    if it.get("load"):
+        # A pane's memory and CPU: quiet, and only in room that neither the title nor what the agent asks needs.
+        w = pt.text_w(it["load"], T_PAGE_HINT, family=B.UI, tnum=True)
+        words = tw + (B.STEP + pt.text_w(it["detail"], B.T_META, family=B.UI) if it["detail"] and it["group"] == "Needs you" else 0)
+        if words + 2 * B.STEP + w <= room:
+            pt.text(right - w, cy, it["load"], T_PAGE_HINT, p.faint, family=B.UI, tnum=True)
+            room -= w + 2 * B.STEP
     if query and tw <= room:
         x = left
         for piece, hit in P.match_spans(it["title"], query):

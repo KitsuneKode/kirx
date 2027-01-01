@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,13 +35,17 @@ while time.monotonic() < end:
                 assert heavy.stdout.readline() == b"ready\n"
                 windows = [{"id": 1, "pid": heavy.pid}, {"id": 2, "pid": light.pid}]
                 (home / "listing").write_text(json.dumps([{"id": 1, "tabs": [{"id": 1, "windows": windows}]}]))
-                data = subprocess.check_output([ROOT / "bin/kirx", "activity", "--json"], env=env, timeout=6)
-                rows = json.loads(data)["windows"]
+
+                def refresh():
+                    return json.loads(subprocess.check_output([ROOT / "bin/kirx", "activity", "--json"], env=env, timeout=6))["windows"]
+                assert all(w["resources"]["cpu_percent"] is None for w in refresh()), "one reading cannot know CPU"
+                time.sleep(1.1)
+                rows = refresh()
                 assert len(rows) == 2 and all(w.get("resources") for w in rows), "activity lacks pane resources"
                 a, b = [row["resources"] for row in rows]
                 assert a["source"] == b["source"] == "tree"
                 assert a["memory_bytes"] > b["memory_bytes"] + 24 * 1024**2
-                assert a["cpu_percent"] > b["cpu_percent"]
+                assert a["cpu_percent"] > 20 and b["cpu_percent"] < 1
                 print("PASS two private panes: distinct memory and CPU, no kitty contacted")
             finally:
                 heavy.terminate()

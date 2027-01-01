@@ -207,14 +207,8 @@ def read_palette() -> tuple:
     return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_ports.detected(data), rows, away)
 
 
-def read_activity() -> tuple:
-    data = _json(_cli("activity", "--json")[1], dict)
-    alive = {e.get("id") for e in data.get("events") or [] if isinstance(e, dict)}
-    try:                                     # the inbox's own records: the CLI's line leaves out what an answer is bound to
-        events = [e for e in kittymux_inbox.load(_STATE_DIR) if e.get("id") in alive]
-    except Exception:
-        events = []
-    return data.get("windows") or [], events
+def read_activity(last=None) -> tuple:
+    return A.read(lambda: _json(_cli("activity", "--json")[1], dict), _STATE_DIR, os.getppid(), _origin(), last)
 
 
 def read_usage() -> dict:
@@ -439,7 +433,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         def again():
             if self.page == "activity":
                 self.asyncio_loop.call_later(ACTIVITY_REFRESH_S, lambda: self.alive and self.page == "activity" and self._follow())
-        self._read("activity", read_activity, again)
+        self._read("activity", lambda: read_activity(self.data.get("activity")), again)
 
     def _collect_usage(self) -> None:
         """Ask the collector for fresh numbers when the last ones are old, and show them when it is done."""

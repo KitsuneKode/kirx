@@ -144,7 +144,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 | `ctrl+alt+z` / `alt+shift+=` | zoom pane (fills the whole tab on both axes; press again to restore; on stack it already does) / equalize |
 | `ctrl+alt+i` (×2) | cwd pill → detail card (copy path/branch) |
 | `ctrl+alt+u` | usage: how much of each plan is used and when it resets |
-| `ctrl+alt+g` | **activity**: every agent in every kitty, what needs you first, with what it asks. On Linux, memory and CPU per agent. For all panes use `kirx activity --json --all-panes`. `⏎` goes there, `tab` reads the whole request |
+| `ctrl+alt+g` | **activity**: every agent in every kitty, what needs you first, with what it asks. On Linux, memory and CPU per agent, where there is room. For all panes use `kirx activity --json --all-panes`. `⏎` goes there, `tab` reads the whole request |
 | `ctrl+alt+y` | jump to the next agent waiting on you (round-robin, longest-waiting first) |
 | `ctrl+alt+shift+g` | new agent in its own git worktree + tab |
 | `ctrl+alt+b` · `ctrl+alt+shift+b` | show or hide the sidebar · order it by project or by activity |

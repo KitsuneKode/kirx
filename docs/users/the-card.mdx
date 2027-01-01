@@ -60,9 +60,11 @@ The **request** shows what the agent wants to do, in full. **Allow** and **Deny*
 
 The sidebar has the same view: the list button in its header, or `ctrl+alt+shift+b`, sorts your tabs by what needs you.
 
-On Linux, the right side shows memory and CPU for each live agent. A reading of 100% means one full core. Several threads can use more. CPU is a short sample, so a brief burst can fall between readings. Only Activity and explicit JSON requests take samples.
+On Linux, the right side shows memory and CPU for each live agent, where there is room: what an agent asks always comes first. A reading of 100% means one full core. Several threads can use more. CPU is the work since the previous refresh, about two seconds earlier, and appears from the second refresh on. Under 1% the row shows memory alone. Only Activity and explicit JSON requests take samples, and the page stops while another tab is in front.
 
-When available, the reading covers the pane’s systemd scope, including cached files. Shared pages count where Linux charges them. Children that escaped the scope are outside the reading. Otherwise kirX follows the process tree and adds resident memory. This can count shared pages more than once and misses children that have been reparented. Tree CPU counts processes present at both ends of the sample. For a remote session you see the local client’s cost.
+When available, the reading covers the pane’s systemd scope. Files it read once and no longer uses are left out, because Linux drops them first. Shared pages count where Linux charges them. Children that escaped the scope are outside the reading. Otherwise kirX follows the process tree and adds resident memory. This can count shared pages more than once and misses children that have been reparented. CPU includes commands that finished since the last refresh.
+
+A pane attached to tmux, screen, zellij or Rex shows no numbers: its programs belong to a server, so the pane’s own would be tiny and wrong. Over SSH you see the local client’s cost.
 
 `kirx activity --json` prints the page for a script or a desktop widget. Use `kirx activity --json --all-panes` for readings from ordinary panes too.
 

@@ -181,20 +181,21 @@ def activity_cmd(argv: list[str]) -> int:
         for osw in data:
             for tab in osw.get("tabs", []):
                 for w in tab.get("windows", []):
-                    panes[pid, w["id"]] = w.get("pid")
+                    client = any(resources.attached(p.get("cmdline")) for p in w.get("foreground_processes") or ())
+                    panes[pid, w["id"]] = None if client else w.get("pid")
         return data
 
-    sockets = _sockets()
+    sockets, state_dir = _sockets(), kittymux_layout.state_dir()
     if "--all-panes" in argv:
         for sock in sockets:
             listing(sock)
-        readings = resources.sample(panes)
+        readings = resources.sample(panes, state_dir)
         print(json.dumps({"panes": [{"pid": pid, "w": w, "resources": readings.get((pid, w))} for pid, w in panes]}))
         return 0
 
-    events, windows, _, _ = kittymux_pick.collect(kittymux_layout.state_dir(), now, sockets, listing)
+    events, windows, _, _ = kittymux_pick.collect(state_dir, now, sockets, listing)
     agents = {(w["pid"], w["w"]) for w in windows}
-    readings = resources.sample({key: panes.get(key) for key in agents})
+    readings = resources.sample({key: panes.get(key) for key in agents}, state_dir)
     for w in windows:
         w["resources"] = readings.get((w["pid"], w["w"]))
     keep = ("id", "pid", "w", "severity", "t")

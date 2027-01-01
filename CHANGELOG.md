@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- Activity shows memory and CPU for each live agent on Linux. Use `kirx activity --json --all-panes` to include ordinary panes. Sampling stops when you leave Activity.
+- **Activity shows what each agent costs on Linux.** Memory and CPU stand quietly at the right of the row, and give way to the question when there is no room for both. Memory leaves out files that were read once and can be dropped. CPU covers the time since the previous refresh, including commands that already finished, and stays hidden under 1%. A pane attached to tmux, screen, zellij or Rex shows nothing, because its programs run elsewhere. Sampling stops when you leave Activity or bring another tab to the front. Use `kirx activity --json --all-panes` to include ordinary panes.
 
 - **Faster agent hooks and tab lists.** When Cargo is available, the installer builds optional Rust helpers for `mux-status` and `kirx tabs --json`. The shell and Python commands remain available. A stalled hook now times out even when the terminal or remote control stops responding.
 

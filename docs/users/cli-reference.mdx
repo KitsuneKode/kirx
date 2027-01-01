@@ -327,7 +327,7 @@ kirx activity --json      # the data: {"windows": [{pid, w, agent, state, tab, c
 kirx activity --json --all-panes  # {"panes": [{pid, w, resources}]} including shells
 ```
 
-`pid` identifies kitty and `w` identifies its window. On Linux, `resources` reports `memory_bytes`, `cpu_percent` (100 means one CPU core) and `source` (`scope` or `tree`). A missing or changing process can leave `resources` null. [What the numbers cover](/docs/users/the-card#activity).
+`pid` identifies kitty and `w` identifies its window. On Linux, `resources` reports `memory_bytes`, `cpu_percent` (100 means one CPU core) and `source` (`scope` or `tree`). `cpu_percent` covers the time since the previous request and is null on the first one, or when the last was over a minute ago. A missing process, or a pane attached to tmux, screen, zellij or Rex, leaves `resources` null. [What the numbers cover](/docs/users/the-card#activity).
 
 Exit status is 2 for an unknown option, and 1 when it is not started inside a kitty with a socket.
 

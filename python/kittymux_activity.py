@@ -1,4 +1,4 @@
-"""The Activity page (pure): every agent in every kitty as palette items: what needs you, what is working, what finished, the rest.
+"""The Activity page: every agent in every kitty as palette items (`items` is pure): what needs you, what is working, what finished, the rest.
 
 Input is what `kirx activity --json` prints: the live agent windows across every kitty ({pid, w, agent, state, tab, cwd, session, asks, since, resources}), and the
 inbox's unread events ({id, pid, w, severity, t, tab, agent, body}). An event binds an answer to what an agent asks and says that a
@@ -15,6 +15,22 @@ STATES = {s for _g, states in GROUPS for s in states}
 TONE = {"waiting": "warm", "limited": "warm", "error": "hot", "working": "work", "done": "calm"}
 
 
+def read(ask, state_dir: str, kitty_pid: int, window: int, last=None) -> tuple:
+    """(windows, events) for the card in `window`. `ask` runs `kirx activity --json`. While the card's tab is not in front the page keeps what it
+    had, and nothing is listed or sampled."""
+    import kittymux_inbox
+    import kittymux_tabsnap
+    if last is not None and not kittymux_tabsnap.in_front(state_dir, kitty_pid, window):
+        return last
+    data = ask()
+    alive = {e.get("id") for e in data.get("events") or [] if isinstance(e, dict)}
+    try:                                     # the inbox's own records: the CLI's line leaves out what an answer is bound to
+        events = [e for e in kittymux_inbox.load(state_dir) if e.get("id") in alive]
+    except Exception:
+        events = []
+    return data.get("windows") or [], events
+
+
 def _age(seconds: float) -> str:
     s = max(0, int(seconds))
     return "" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h" if s < 86400 else f"{s // 86400}d"
@@ -24,9 +40,10 @@ def _num(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40
 
 
-def _item(rank: int, state: str, title: str, detail: str, agent: str, since, now: float, action: dict, ev, usage='') -> tuple:
-    right = "  ".join(filter(None, (_age(now - since) if since else "", usage)))
-    it = P._item(GROUPS[rank][0], title, detail, (kittymux_agents.state_glyph(state) or "·", TONE.get(state, "muted")), agent, right, action)
+def _item(rank: int, state: str, title: str, detail: str, agent: str, since, now: float, action: dict, ev, load: str = "") -> tuple:
+    it = P._item(GROUPS[rank][0], title, detail, (kittymux_agents.state_glyph(state) or "·", TONE.get(state, "muted")), agent, _age(now - since) if since else "", action)
+    if load:
+        it["load"] = load                                     # drawn only where it takes nothing from what the row says
     if ev is not None:
         it["event"] = ev
         if rank == 0:
