@@ -44,7 +44,8 @@ if os.environ.get("KMX_USAGE_CPU"):
 # The orange Claude tile marks the first provider row. On the control
 # tree click in the first group anyway and check that no fold occurred.
 left = max(48, before.width//2 - 240*int(os.environ.get("KMX_DPI", 96))//96)
-points = [(x, y) for y in range(before.height//2) for x in range(left, before.width*3//4)
+# The narrow sidebar also has a Claude tile in the first eighth of the screen.
+points = [(x, y) for y in range(before.height//8, before.height//2) for x in range(left, before.width*3//4)
           for r, g, b in [before.getpixel((x, y))] if r > 185 and r > g + 60 and g > b + 12]
 if points:
     x, y = min(points, key=lambda p: p[1])
