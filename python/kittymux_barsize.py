@@ -395,6 +395,14 @@ def _px_action(tm, name: str) -> None:
         kittymux_pxbar.toggle_order()
         kittymux_scan.refresh_bar(tm)
         return
+    if name == "read-done":
+        import kittymux_pxbar as px
+        import kittymux_scan
+        groups = px.drawn_groups(tm.os_window_id) or ()
+        import kittymux_read
+        kittymux_read.mark_read([r.pane for g in groups if g.project == "Done" for r in g.rows if r.pane], done_only=True)
+        kittymux_scan.refresh_bar(tm)
+        return
     chord = PX_CONTROL_KEYS.get(name)
     if not chord:
         return
@@ -411,63 +419,8 @@ def _px_action(tm, name: str) -> None:
 
 
 def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
-    """The pixel tab bar's own targets (kittymux_pxbar): a press then a release on the same close cross closes that tab
-    (busy agents ask first); a click on a folded group's label opens it. True when the event was ours."""
-    import kittymux_pxbar as PX
-    from kitty.fast_data_types import GLFW_PRESS, GLFW_RELEASE, get_boss
-    osw = tm.os_window_id
-    if not PX.active(osw):
-        return False
-    if action == GLFW_PRESS:
-        if _in_divider(tm, x):                     # the resize grab zone overlaps the row ends: the divider comes first
-            return False
-        tid = PX.close_hit(osw, x, y)
-        band = PX.band_at(osw, x, y)
-        if tid:
-            _S.px_down = ("close", tid)
-            return True
-        if band is not None and band.kind == "rex-session":
-            _S.px_down = ("rex-session", (osw, band.rex_session))
-            return True
-        if band is not None and band.kind == "group":
-            _S.px_down = ("group", band.project)
-            return True
-        if band is not None and band.kind in ("up", "down"):
-            _S.px_down = ("page", band.kind)
-            return True
-        if band is not None and band.kind == "act":
-            _S.px_down = ("act", band.project)
-            return True
-        return False
-    if action == GLFW_RELEASE and getattr(_S, "px_down", None):
-        kind, what = _S.px_down
-        _S.px_down = None
-        if kind == "close" and PX.close_hit(osw, x, y) == what:
-            PX.close_tab(get_boss(), what)
-        elif kind == "rex-session":
-            band = PX.band_at(osw, x, y)
-            window = tm.active_tab.active_window if tm.active_tab is not None else None
-            if band is not None and band.kind == kind and (osw, band.rex_session) == what and window is not None:
-                host, sid = band.rex_session
-                root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-                kit = os.path.join(root, "python", "modal-kit.py")
-                get_boss().run_kitten_with_metadata(kit, args=("palette", "--rex-detail", host, sid), window=window)
-        elif kind == "group":
-            band = PX.band_at(osw, x, y)
-            if band is not None and band.kind == "group" and band.project == what:
-                PX.toggle_group(what)
-                tm.mark_tab_bar_dirty()
-        elif kind == "page":
-            band = PX.band_at(osw, x, y)
-            if band is not None and band.kind == what:
-                PX.page(osw, -1 if what == "up" else 1)
-                tm.mark_tab_bar_dirty()
-        elif kind == "act":
-            band = PX.band_at(osw, x, y)
-            if band is not None and band.kind == "act" and band.project == what:     # released on the same control
-                _px_action(tm, what)
-        return True
-    return False
+    import kittymux_sidebar
+    return kittymux_sidebar.click(tm, x, y, action)
 
 
 def _handle(tm, x: float, y: float, button: int, action: int) -> bool:
@@ -481,6 +434,9 @@ def _handle(tm, x: float, y: float, button: int, action: int) -> bool:
         tm._kirx_press = None
         set_window_being_dragged()
         return True
+    if tm.tab_bar.is_vertical and button in (GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT):
+        import kittymux_pxbar
+        kittymux_pxbar.pointer(tm.os_window_id, action == GLFW_PRESS)
     if button == GLFW_MOUSE_BUTTON_RIGHT and tm.tab_bar.is_vertical:
         if action == GLFW_PRESS:
             tid = tm.tab_bar.tab_id_at(int(x), int(y))

@@ -1,0 +1,49 @@
+"""Exercise visible targets with X events in look.sh's private display."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+
+def run(*args):
+    return subprocess.check_output(list(map(str, args)), text=True)
+
+
+def state():
+    return json.loads(run("kitty", "@", "--to", sock, "kitten", Path(__file__).with_name("probe_sidebar.py")))
+
+
+def until(check, why):
+    deadline = time.monotonic() + 5
+    while not check(state()):
+        assert time.monotonic() < deadline, why
+        time.sleep(.05)
+
+
+def click(kind, target):
+    h = next(h for h in state()["hits"] if h["kind"] == kind and (h.get("pane") or h["project"]) == target)
+    run("xdotool", "mousemove", (h["x0"] + h["x1"]) // 2 or 54, (h["y0"] + h["y1"]) // 2, "click", 1)
+
+
+def has(data, pane):
+    return any(h.get("pane") == pane for h in data["hits"])
+
+
+sock, folder, theme = sys.argv[1:]
+original = sum(h["kind"] == "tab" for h in state()["hits"])
+click("group", "Needs you")
+until(lambda d: sum(h["kind"] == "tab" for h in d["hits"]) < original, "waiting pane did not fold")
+click("group", "Needs you")
+until(lambda d: has(d, 2), "waiting pane did not unfold")
+click("tab", 2)
+until(lambda d: d["page"] == "request", "waiting split did not open its request")
+time.sleep(.3)
+run("import", "-window", "root", Path(folder) / f"{theme}-pane-request.png")
+run("xdotool", "key", "Escape")
+until(lambda d: not d["page"], "Escape left the request open")
+click("tab", 1)
+until(lambda d: d["active"] == 1, "wrong sibling pane")
+click("act", "read-done")
+until(lambda d: "Done" not in d["groups"] and d["active"] == 1, "Done persisted or stole focus")
+print("ok  fold, unfold, split request, Escape, sibling focus and read Done")

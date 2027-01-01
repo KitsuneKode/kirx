@@ -222,8 +222,7 @@ says what runs there and wears the same mark. Jumping to a tab that needs you la
 
 ### Where is this tab?
 
-The sidebar groups local tabs by project. The drawn sidebar lists Rex windows under their session name. A window open here appears once. Only remote sessions show a machine name. `ctrl+alt+shift+b` orders the same rows by
-activity instead: what needs you, then working, finished and the rest.
+The sidebar groups local tabs by project. The drawn sidebar lists Rex windows under their session name. A window open here appears once. Only remote sessions show a machine name. `ctrl+alt+shift+b` switches the full drawn sidebar to one row per agent. Click a heading to fold Needs you, Failed, Working, Done or Other tabs. Click a question or failure for its request card. Mark all as read clears Done in this window.
 
 Drawn as plain text (no cairo, a bar at the top or bottom, or `kirx settings off pxbar`) a row has a second line that says where it is:
 `project[:worktree]/inner  branch`. In a narrow bar the branch goes first, then the path; a long name is cut in the middle, never dropped.

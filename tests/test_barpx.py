@@ -412,3 +412,25 @@ class PngTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(B is None, "needs the pixel renderer")
+class ActivityRows(unittest.TestCase):
+    def test_messages_and_hits_belong_to_individual_panes(self):
+        from dataclasses import replace
+        rows = [G.Row(1, "長い名前", "web", state="waiting", meta="Can I run the tests? " * 8, pane=4),
+                G.Row(1, "work", "web", state="working", meta="Reading", pane=5),
+                G.Row(2, "done", "web", state="done", pane=6)]
+        cache = {}
+        def draw():
+            return B.render(G.by_activity(rows), pal(), width=200, height=560, activity=True, row_cache=cache)
+        first = draw()
+        self.assertEqual([h.pane for h in first.hits if h.kind == "tab"], [4, 5, 6])
+        self.assertEqual([h.project for h in first.hits if h.kind == "act"][-1], "read-done")
+        rows[1] = replace(rows[1], meta="Writing")
+        with patch.object(B, "_draw_row", wraps=B._draw_row) as paint:
+            second = draw()
+            self.assertEqual(paint.call_count, 1)
+        self.assertEqual(first.hits, second.hits)
+        self.assertNotEqual(first.png, second.png)
+        self.assertEqual(second.png, B.render(G.by_activity(rows), pal(), width=200, height=560, activity=True).png)

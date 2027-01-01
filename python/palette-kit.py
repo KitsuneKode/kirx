@@ -951,13 +951,13 @@ def main(args: list[str]) -> str:
     _RT.args = list(args)
     page = M.word_after(args, "--page")
     page = PG.ALIAS.get(page, page)
-    arg = None
+    arg = M.word_after(args, "--tab") if page == "tab" else None
     if "--rex-detail" in args:
         i = args.index("--rex-detail")
         arg = tuple((args[i + 1:i + 3] + ["", ""])[:2])
         page = "session" if arg[0] == "unavailable" or (R.valid_host_id(arg[0]) and R.valid_session_id(arg[1])) else "palette"
-    if page == "tab":
-        arg = M.word_after(args, "--tab")
+    elif page == "request":
+        arg = A.read_request(_STATE_DIR, M.word_after(args, "--request-pane"))
     atexit.register(_leave)
     ui = Palette(page if page in PG.PAGES and (arg or page not in ("request", "session", "tab")) else "palette", arg)
     if ui.viewport:

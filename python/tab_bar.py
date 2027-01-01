@@ -57,6 +57,7 @@ import kittymux_bartext  # noqa: E402
 import kittymux_theme  # noqa: E402
 import kittymux_groups  # noqa: E402
 import kittymux_pxbar  # noqa: E402
+import kittymux_sidebar as sidebar  # noqa: E402
 import kittymux_switches  # noqa: E402
 
 # kitty re-runs this file on every config reload, but Python keeps imported modules
@@ -898,20 +899,29 @@ def _pxbar_on() -> bool:
 _agent_label = kittymux_bartext.agent_label
 
 
-def _px_row(tab, pal, rail=False) -> "kittymux_groups.Row":
-    lead = _rail_lead(tab.tab_id) if rail else None
+def _px_row(tab, pal, rail=False, *, pane=None, selected=False) -> "kittymux_groups.Row":
+    lead = _rail_lead(tab.tab_id) if rail else pane
     if lead is None:
         cwd, foreground, _last_cmd = _active_window_info(tab.tab_id)
         raw = _title_of(tab)
     else:
         cwd = lead.child.current_cwd or lead.child.cwd or ""
         foreground = kittymux_pxbar.commands(lead, _leader_cmdlines)
-        raw = lead.tabref().name or lead.title
+        raw = lead.title if pane and len(lead.tabref().windows) > 1 else lead.tabref().name or lead.title
     info = _agent_from_fg(foreground)
-    state = _tab_state(tab)
-    entry = _tab_verdict(tab.tab_id)[1] or {}
-    age = kittymux_agents.state_age(state, entry.get("ts_state"), time.monotonic(),
-                                    reset_at=entry.get("reset_at"), wall=time.time())
+    if pane:
+        entry = _panes_state().get(str(pane.id), {})
+        now = time.monotonic()
+        state = kittymux_agents.resolve_status(entry, True, now)
+        since = entry.get("ts_state")
+        age = (kittymux_agents.compact_age(now - since) or "now") if since and entry.get("state") == state else ""
+        if not info and entry.get("agent") in kittymux_agents.AGENTS:
+            info = (*kittymux_agents.AGENTS[entry["agent"]], entry["agent"])
+    else:
+        state = _tab_state(tab)
+        entry = _tab_verdict(tab.tab_id)[1] or {}
+        age = kittymux_agents.state_age(state, entry.get("ts_state"), time.monotonic(),
+                                        reset_at=entry.get("reset_at"), wall=time.time())
     facts = _facts(cwd) if cwd else None
     title, project, path = kittymux_bartext.tab_name(raw, cwd, foreground, info[2] if info else None,
                                                     facts, _features().get("titles", True), _cells)
@@ -934,26 +944,28 @@ def _px_row(tab, pal, rail=False) -> "kittymux_groups.Row":
     elif state == "working":
         doing = kittymux_place.clean(entry.get("activity") or "")      # what it is doing (plan 016 §2), else the state word
         meta, tone = doing, "working"
-    elif state == "done":
+    elif state == "done" and not pane:
         summary = _changes_summary(str(entry.get("wid", "")))
         meta, tone = (summary, "diff") if summary and summary != "no changes" else ("", "")
-    stack = _px_stack(tab.tab_id, lead)
+    if pane and not ask and _private_activity():
+        meta, tone = "", ""
+    stack = () if pane else _px_stack(tab.tab_id, lead)
     return kittymux_groups.Row(
         tab_id=tab.tab_id, title=title, project=project, branch=facts.branch if facts else "",
-        state=state, active=bool(tab.is_active), mark=mark, tint=tint, meta=meta, meta_tone=tone,
+        state=state, active=bool(tab.is_active and (not pane or selected)), mark=mark, tint=tint, meta=meta, meta_tone=tone,
         age=age, path=path,
-        progress=_tab_progress(tab), stack=stack, unnamed=kittymux_bartext.unnamed_viewer(raw, foreground),
-        muted=str(entry.get("wid", "")) in _px_mutes())
+        pane=pane.id if pane else 0, progress=None if pane else _tab_progress(tab), stack=stack, unnamed=kittymux_bartext.unnamed_viewer(raw, foreground),
+        muted=str(pane.id if pane else entry.get("wid", "")) in _px_mutes())
+
+
+@_per_pass
+def _private_activity():
+    return kittymux_switches.enabled("notify-private")
 
 
 @_per_pass
 def _px_mutes() -> frozenset:
-    """The muted windows of this kitty (`kittymux mute`), read once per pass: a muted agent stays listed, never needs you."""
-    try:
-        import kittymux_quiet
-        return frozenset(kittymux_quiet.load_mutes(kittymux_features.state_dir(), os.getpid()))
-    except Exception:
-        return frozenset()
+    return sidebar.mutes(kittymux_features.state_dir())
 
 
 def _rail_lead(tab_id):
@@ -966,26 +978,6 @@ def _px_stack(tab_id, lead):
         return kittymux_pxbar.stack(t, lead or _base_window(t.active_window), _leader_cmdlines)
     except Exception:
         return ()
-
-
-def _attached_rows(rows, hosts):
-    """A viewer in this OS window takes the place of its Rex row, never another server's."""
-    import kittymux_rexclient as client
-    servers = {client._norm_socket(h.endpoint): h.id for h in hosts if h.endpoint}
-    attached = {}
-    for row in rows:
-        tab = get_boss().tab_for_id(row.tab_id)
-        if tab is None:
-            continue
-        for window in tab:
-            uv = getattr(window, "user_vars", None) or {}
-            if not uv.get(client.VAR_BLOCK):
-                continue
-            server = uv.get(client.VAR_SERVER)
-            host = servers.get(client._norm_socket(server)) if server else "local"
-            if host and uv.get(client.VAR_WINDOW):
-                attached.setdefault((host, uv.get(client.VAR_SESSION), uv[client.VAR_WINDOW]), row)
-    return attached
 
 
 def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
@@ -1004,11 +996,15 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
                     kittymux_pxbar.clear(osw)
             else:
                 rail = getattr(tm, "tab_bar", None) is not None and kittymux_pxbar.is_rail(osw)
-                rows = [_px_row(t, pal, rail) for t in tm.tab_bar_data] if tm is not None else []
                 activity = kittymux_pxbar.by_activity()
+                tabs = tm.tab_bar_data if tm is not None else ()
+                rows = ([r for t in tabs for r in sidebar.activity_rows(t, pal, get_boss(), _panes_state(), _base_window,
+                                                                         _leader_cmdlines, _px_row)] if activity and not rail
+                        else [_px_row(t, pal, rail) for t in tabs])
                 hosts = kittymux_pxbar.rex_hosts()
-                attached = _attached_rows(rows, hosts) if hosts else {}
-                groups = kittymux_groups.sidebar(rows, hosts, attached, expanded=kittymux_pxbar.expanded(), activity=activity)
+                attached = sidebar.attached_rows(get_boss(), rows, hosts) if hosts else {}
+                groups = kittymux_groups.sidebar(rows, hosts, attached, expanded=kittymux_pxbar.expanded(), activity=activity,
+                                                 folded=kittymux_pxbar.folds(osw) if not rail else ())
                 if not activity:
                     kittymux_pxbar.prune_expanded(g.project for g in groups)
                 kittymux_pxbar.publish(osw, groups, pal, activity)

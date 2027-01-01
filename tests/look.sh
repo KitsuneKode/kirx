@@ -34,7 +34,7 @@ cat > "$STATE/agent-usage.json" <<C
  {"name": "devin", "rows": [{"label": "today", "text": "5 sess · 37.6M tok", "tok": 37600000, "sess": 5}]}]}
 C
 cp "$TREE/assets/kittymux-icons.ttf" "$T/data/fonts/"
-if [[ " $SCENES " == *" projects "* ]] && command -v fc-match >/dev/null; then
+if [[ " $SCENES " == *" projects "* || "$SCENES" == *agents-* ]] && command -v fc-match >/dev/null; then
   cjk=$(fc-match -f '%{file}' ':lang=ja')
   [ -f "$cjk" ] && ln -s "$cjk" "$T/data/fonts/"
 fi
@@ -131,6 +131,15 @@ P() { printf 'launch --location=%s %s/agent %s\n' "$1" "$T" "$2"; }
 session() {   # the one window a group of scenes needs
   printf 'os_window_class kl-look\n'
   case $1 in
+  agents-1|agents-8|agents-30)
+    A web "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"
+    P vsplit "codex blocked 'データ移行の確認' 'Run the migration against the staging copy before we switch the new region?' permission"
+    if [[ $1 != agents-1 ]]; then
+      A api "claude error 'Upgrade the bundler' 'npm registry timed out'"
+      A web "codex done 'Fix the flaky sync test' 'All tests pass'"
+      for ((i=4; i<=${1#agents-}; i++)); do A infra "gemini idle 'Δοκιμή $i with a very long title for a narrow window' ''"; done
+    fi
+    printf 'focus_tab 0\n' ;;
   projects)
     A web "claude working 'Split subagents for stats' 'Fixing the median'"
     P vsplit "codex idle 'Check the totals' ''"
@@ -221,7 +230,7 @@ boot() {
 session "$1" > "$T/session"
 cp "$T/kitty.base" "$CFG/kitty.conf"      # a card scene adds options: the next scene starts clean
 local cards=""
-if [[ "$1" == cards-* ]]; then
+if [[ "$1" == cards-* || "$1" == agents-* ]]; then
   cards=1
   touch "$STATE/cards-on"
   if [[ -n ${KMX_RAIL_PAIR:-} ]]; then
@@ -363,7 +372,7 @@ PY
   resized "$SW" "$SH"
   [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
 }
-group() { case $1 in projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
+group() { case $1 in projects|one|empty|two|four|cards-*|agents-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
 OTHERS=$(other_panes)   # cleanup compares it, whether the run passed or not
 for s in $SCENES; do
@@ -390,6 +399,24 @@ for s in $SCENES; do
       if [ -n "${KMX_CARDS_CHECK:-}" ]; then
         bash "$REPO/tests/cards-check" "$DISP" "$SOCK" "$OUT" "$s" "$REPO" "$(win)" "$STATE" "$KPID" "$CFG" || fail "$s check"
       fi ;;
+    agents-*)
+      : > "$STATE/bar-activity"
+      K load-config
+      sleep 1
+      widths="25 30 41"
+      if [[ ${KMX_DPI:-96} == 128 ]]; then widths="19 23 30"; fi
+      for width in $widths; do
+        cols "$width"
+        K kitten "$REPO/tests/probe_sidebar.py" | python3 -c 'import json,sys
+d=json.load(sys.stdin)
+assert d["width"] and "Needs you" in d["groups"], "activity sidebar missing (build the cards encoder for one tab)"
+print("sidebar", d["width"], "px")' || fail "activity geometry"
+        snap "$s-$width"
+      done
+      if [[ $s == agents-8 ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/sidebar_pointer.py" "$SOCK" "$OUT" "$THEME" || fail "activity pointer events"
+      fi
+      rm "$STATE/bar-activity" ;;
     projects) projects ;;
     empty)
       if [[ -n ${KMX_REAL_APPS:-} ]]; then

@@ -97,3 +97,15 @@ class StepTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ActivityTest(unittest.TestCase):
+    def test_one_tab_can_have_both_a_failure_and_a_quiet_pane(self):
+        rows = [row(1, "a", pane=i, state=s) for i, s in enumerate(("idle", "done", "error", "waiting", "working"), 1)]
+        groups = G.sidebar(rows, (), {}, activity=True)
+        self.assertEqual([(g.project, g.rows[0].pane) for g in groups],
+                         [("Needs you", 4), ("Failed", 3), ("Working", 5), ("Done", 2), ("Other tabs", 1)])
+        self.assertIsNone(G.step(groups, 1, 1))
+        folded = G.sidebar(rows, (), {}, activity=True, folded={"Done"})
+        self.assertEqual((folded[3].hidden, folded[3].rows), (1, ()))
+        self.assertEqual(G.sidebar(rows, (), {}, activity=True)[3].rows[0].pane, 2)

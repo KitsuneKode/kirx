@@ -8,7 +8,7 @@ non-empty path (None clears it) and needs `mark_os_window_dirty` + `wakeup_main_
 1.5 to 3.5 ms and happens only when what the picture shows changed.
 
 State lives in sys.modules["_kittymux_pxbar_rt"]: a config reload re-runs this module, and the picture's hit bands and
-signature must survive it. No timers.
+signature and a pending reorder must survive it.
 """
 from __future__ import annotations
 
@@ -221,6 +221,60 @@ def stack(tab, lead, read):
     return logos.stack(others)
 
 
+REST_S = 0.45
+
+
+def folds(osw):
+    return _S.view.get(osw, {}).get("folds", set())
+
+
+def toggle_section(osw, project):
+    view = _S.view[osw]
+    view.setdefault("folds", set()).symmetric_difference_update({project})
+    view.update(immediate=True, user=True)
+
+
+def pointer(osw, pressed):
+    view = _S.view.get(osw)
+    if view is not None:
+        view["rest"] = time.monotonic() + (1.5 if pressed else REST_S)
+
+
+def _settle(timer):
+    from kitty.fast_data_types import get_boss
+    import kittymux_scan
+    for osw, view in tuple(_S.view.items()):
+        if view.get("pending") == timer:
+            view.pop("pending")
+            tm = get_boss().os_window_map.get(osw)
+            if tm:
+                kittymux_scan.refresh_bar(tm)
+
+
+def _defer(view, old, groups):
+    """Stock kitty sends no sidebar motion. Allow a short rest for a change of order, extended by clicks."""
+    if not old or view.pop("immediate", False):
+        view.pop("order", None)
+        return False
+    def order(seq):
+        return tuple((g.project, tuple((r.tab_id, getattr(r, "pane", 0)) for r in g.rows)) for g in seq)
+    target = order(groups)
+    if target == order(old):
+        view.pop("order", None)
+        return False
+    now = time.monotonic()
+    if target != view.get("order"):
+        view.update(order=target, deadline=now + REST_S)
+    wait = max(view["deadline"], view.get("rest", 0)) - now
+    if wait <= 0:
+        view.pop("order", None)
+        return False
+    if not view.get("pending"):
+        import kittymux_timers
+        view["pending"] = kittymux_timers.add(__name__, "_settle", wait, False)
+    return bool(view.get("pending"))
+
+
 def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     """Render and show the picture when what it shows changed. Returns True when it swapped."""
     try:
@@ -250,8 +304,17 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
                 return cards.encode(surface, scene, pal, _resources(), fb_h, scale, card_hits)
     rail = right < RAIL_MAX * scale
     rows = [r for g in groups for r in (g.rows or ((None,) if rail else ()))]
-    active = next((r.tab_id for r in rows if r and r.active), 0)
+    active = next(((r.tab_id, r.pane) for r in rows if r and r.active), None)
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
+    prior = _S.windows.get(os_window_id, {}).get("sig")
+    if activity and not rail and prior and len(prior) >= 10 and prior[8] and prior[1:5] == (pal, right, fb_h, scale):
+        if _defer(view, prior[0], groups):
+            # Headers may already need a new atlas. Keep only the sidebar in its old order.
+            groups = prior[0]
+            rows = [r for g in groups for r in g.rows]
+            active = view["active"]
+    else:
+        view.pop("cache", None)
     if view["active"] != active:                 # you moved to another tab: the view follows it again
         view.update(user=False, active=active)
     sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
@@ -264,8 +327,9 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
         pic = bp.render(groups, pal, width=right / scale, height=fb_h / scale,
                         scale=scale, **({"encode": encode} if encode else {}),
+                        **({"row_cache": view.setdefault("cache", {})} if activity and not rail else {}),
                         resources=_resources(), start=view["start"], alpha=alpha, activity=activity)
-        i = next((k for k, r in enumerate(rows) if r and r.tab_id == active), None)
+        i = next((k for k, r in enumerate(rows) if r and r.active), None)
         if view["user"] or i is None or pic.start <= i < pic.start + max(1, pic.shown):
             break
         shown = max(1, pic.shown)
