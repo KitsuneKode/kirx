@@ -303,7 +303,21 @@ class UsageMotion(unittest.TestCase):
         self.assertIsNone(usage.frame())
         card.asyncio_loop.call_later.assert_not_called()
 
-    def test_pointer_animates_only_the_visible_meter_bands(self):
+    def test_pointer_reveals_the_final_bars_without_an_intermediate_frame(self):
+        from unittest.mock import MagicMock
+        import kittymux_usagecard as reader
+        card = MagicMock(px=True)
+        usage = reader.Usage(card, "", HERE)
+        usage.opened = set()
+        usage.reset(True)
+        self.assertIsNone(usage.frame())
+        usage.fold("claude", True)
+        self.assertEqual(usage.opened, {"claude"})
+        self.assertIsNone(usage.frame())
+        card._rebuild.assert_called_once()
+        card.asyncio_loop.call_later.assert_not_called()
+
+    def test_only_a_changed_value_uses_a_small_frame_patch(self):
         from unittest.mock import MagicMock, patch
         import kittymux_usagecard as reader
         try:
@@ -315,7 +329,9 @@ class UsageMotion(unittest.TestCase):
         usage = reader.Usage(card, "", HERE)
         usage.opened = set()
         with patch.dict(reader.os.environ, REDUCE_MOTION="0"), patch.object(reader.time, "monotonic", return_value=10) as clock:
-            usage.fold("claude", True)
+            usage.reset(True)
+            card.items[2]["previous"] = "23% left"
+            usage.animate()
             motion = usage.frame()
             self.assertIsNotNone(motion)
             pal = T.from_colors({})
@@ -325,7 +341,7 @@ class UsageMotion(unittest.TestCase):
             self.assertNotEqual(first.png, final.png)
             usage.presented()
             card.asyncio_loop.call_later.assert_called_once()
-            self.assertEqual(len(motion.bands), 4)
+            self.assertEqual(len(motion.bands), 1)
             clock.return_value += .025
             usage.next_frame()
             self.assertTrue(usage.patch())

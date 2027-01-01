@@ -20,7 +20,7 @@ TICK, STEP, TALL, MARK, EXTRA = 2, 4, 12, 2, 3
 CHEV, CHEV_W, CHEV_PAD = 4, 1.5, 20
 TITLE_Y, SUB_Y, LARGE, SMALL = 27, 48, 15, 12
 TOP_Y, BAR_Y, BOTTOM_Y = 11, 31, 50
-FILL, STAGGER, ROLL = .420, .035, .220
+ROLL = .220
 ROLL_HEIGHT = 20
 DIM, TRACK = .05, .15
 
@@ -42,9 +42,8 @@ def tip_at(row, x, y, width, scale):
 
 
 class Animation:
-    """One final-size card, followed by edits to its visible meters or changed digits."""
-    def __init__(self, provider):
-        self.provider = provider  # "" for the page, None for a sample update
+    """Only changed readings roll, confined to the existing value rectangles."""
+    def __init__(self):
         self.bands = []
 
     def add(self, pt, bg, left, top, width, height, paint):
@@ -54,27 +53,22 @@ class Animation:
         surface = cairo.ImageSurface(cairo.FORMAT_RGB24, w, h)
         surface.set_device_offset(-x, -y)
         brush = dp.Painter(cairo.Context(surface), s, pt.p, pt.resources)
-        duration = ROLL if self.provider is None else FILL
-        delay = 0 if self.provider is None else min(len(self.bands)*STAGGER, FILL/2)
 
         def band(elapsed):
-            progress = ease((elapsed-delay) / duration)
+            progress = ease(elapsed / ROLL)
             brush.cr.set_source_rgba(*dp.rgb(bg))
             brush.cr.paint()
             paint(brush, progress)
             return x, y, B._png(surface)
 
-        self.bands.append((delay, delay+duration, band))
+        self.bands.append(band)
         paint(pt, 0)
 
     def patches(self, elapsed):
-        active = []
-        for start, end, draw in self.bands:
-            if elapsed >= start:
-                yield draw(elapsed)
-            if elapsed < end:
-                active.append((start, end, draw))
-        self.bands = active
+        for draw in self.bands:
+            yield draw(elapsed)
+        if elapsed >= ROLL:
+            self.bands.clear()
 
 
 def _ink(p, tone, bg, text=False):
@@ -84,7 +78,7 @@ def _ink(p, tone, bg, text=False):
     return th.ensure_contrast(raw or p.text, bg, 4.5 if text else 3)
 
 
-def _ticks(pt, x, cy, w, h, row, p, bg, fill):
+def _ticks(pt, x, cy, w, h, row, p, bg):
     cr, s = pt.cr, pt.s
     n = int(w / STEP)
     if n <= 0:
@@ -97,7 +91,7 @@ def _ticks(pt, x, cy, w, h, row, p, bg, fill):
     cr.set_source_rgba(*dp.rgb(p.text, TRACK))
     cr.paint()
     cr.set_source_rgba(*dp.rgb(_ink(p, row["tone"], bg)))
-    cr.rectangle(0, 0, w*s*row["meter"]/100 * fill, h*s)
+    cr.rectangle(0, 0, w*s*row["meter"]/100, h*s)
     cr.fill()
     cr.restore()
     if row["marker"] is not None and h == TALL:
@@ -148,15 +142,6 @@ def draw(pt, row, y, width, p, base, picked, pressed, motion, tip):
             bottom += RADIUS
         pt.fill_rrect(PAD, top, width-2*PAD, bottom-top, RADIUS, bg)
 
-    def meter(x, cy, w, h, limit):
-        def paint(brush, progress):
-            _ticks(brush, x, cy, w, h, limit, p, bg, progress)
-
-        if motion and motion.provider is not None and (not motion.provider or row.get("provider") == motion.provider) and limit["meter"]:
-            motion.add(pt, bg, x, cy-h/2, w, h, paint)
-        else:
-            paint(pt, 1)
-
     if provider:
         cy = y + HEADER/2
         pt.tile(left, cy-TILE/2, L.key_for_agent(row["agent"]), size=TILE)
@@ -178,7 +163,7 @@ def draw(pt, row, y, width, p, base, picked, pressed, motion, tip):
                 step = min(MINI_H + MINI_GAP, (HEADER-GAP)/len(minis))
                 for i, m in enumerate(minis):
                     if m:
-                        meter(right, cy+(i-(len(minis)-1)/2)*step, MINI, min(MINI_H, step*.7), m)
+                        _ticks(pt, right, cy+(i-(len(minis)-1)/2)*step, MINI, min(MINI_H, step*.7), m, p, bg)
             right -= GAP
         name = row["title"]
         detail = row["detail"]
@@ -200,7 +185,7 @@ def draw(pt, row, y, width, p, base, picked, pressed, motion, tip):
             B._faded(pt, left, y+TOP_Y, tip, SMALL, p.muted, right-left-min(half, VALUE)-GAP, family=B.UI, tnum=True)
         else:
             B._faded(pt, left, y+TOP_Y, row["title"], B.T_TITLE, p.text, half, family=B.UI)
-        if motion and motion.provider is None and row.get("previous"):
+        if motion and row.get("previous"):
             def roll(brush, progress):
                 dy = ROLL_HEIGHT * progress
                 _right(brush, right, y+TOP_Y-dy, row["previous"], p.text, room=half)
@@ -209,7 +194,7 @@ def draw(pt, row, y, width, p, base, picked, pressed, motion, tip):
             motion.add(pt, bg, right-half, y+TOP_Y-ROLL_HEIGHT/2, half, ROLL_HEIGHT, roll)
         else:
             _right(pt, right, y+TOP_Y, row["right"], p.text, room=half)
-        meter(left, y+BAR_Y, right-left, TALL, row)
+        _ticks(pt, left, y+BAR_Y, right-left, TALL, row, p, bg)
         detail, forecast = row["detail"], row["forecast"]
         if pt.text_w(forecast, SMALL, family=B.UI, tnum=True) > half:
             forecast = forecast.replace("at average pace", "at avg. pace")

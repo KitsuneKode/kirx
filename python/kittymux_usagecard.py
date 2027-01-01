@@ -18,7 +18,7 @@ class Usage:
     def __init__(self, card, state, root):
         self.card, self.state, self.root = card, state, root
         self.opened = self.motion = self.tick = None
-        self.pointer = self.opening = self.slow = False
+        self.pointer = self.slow = False
         self.tip = None
         self.pending = False
 
@@ -28,7 +28,7 @@ class Usage:
 
     def reset(self, pointer):
         self.stop()
-        self.pointer = self.opening = pointer
+        self.pointer = pointer
         self.slow = False
         self.tip = None
 
@@ -62,14 +62,10 @@ class Usage:
             self.card.redraw()
 
     def fold(self, name, pointer):
-        closing = name in self.opened
         self.opened.symmetric_difference_update({name})
         self.card.moved = True
         self.pointer = pointer
-        if closing:
-            self.stop()
-        else:
-            self.animate(name)
+        self.stop()
         self.card._rebuild()
 
     def stop(self):
@@ -78,7 +74,7 @@ class Usage:
         self.motion = self.tick = None
         self.pending = False
 
-    def animate(self, name=""):
+    def animate(self):
         self.stop()
         if not self.card.px or not self.pointer or self.slow or os.environ.get("REDUCE_MOTION", "").lower() in ("1", "true", "on", "yes"):
             return
@@ -87,13 +83,10 @@ class Usage:
             if not SW.enabled("motion", self.state) or kittymux_motion.reduced():
                 return
         from kittymux_usagepx import Animation
-        self.motion = Animation(name)
+        self.motion = Animation()
 
     def frame(self):
-        if self.opening and self.card.items:
-            self.opening = False
-            self.animate()
-        elif self.motion and self.motion.bands:
+        if self.motion and self.motion.bands:
             # A new layout or user action supersedes any outstanding animation.
             self.stop()
         return self.motion
@@ -122,7 +115,7 @@ class Usage:
         self.slow = now - self.last_frame > MAX_FRAME_GAP
         self.last_frame = now
         # Edit the root frame of the existing transient image in device pixels.
-        # The placement, bounds and hit bands never move during the fill.
+        # The placement, bounds and hit bands never move during a number change.
         parts = []
         for x, y, png in self.motion.patches(float("inf") if self.slow else now-self.started):
             parts.extend(image_chunks(png, f"a=f,i=1,r=1,N=1,f=100,X=1,x={x},y={y},q=2", "a=f,q=2"))
@@ -157,7 +150,7 @@ class Usage:
                     self.stop()
                     previous = self.card.items
                     self.card._relist(self.card.shown[self.card.cur.index]["action"] if self.card.cur.index < len(self.card.shown) else None)
-                    if not self.motion and PG.changed_values(previous, self.card.items):
-                        self.animate(None)
+                    if PG.changed_values(previous, self.card.items):
+                        self.animate()
                     self.card.draw_screen()
             self.card._bg(collect, got)
