@@ -16,9 +16,15 @@ class Atlas(NamedTuple):
     buttons: int
 
 
+def margin_limit(width):
+    """The header ink at each side is never wider than this, at any scale: between the two the shader draws the sidebar without a read.
+    The same sum is `marginLimit` in kittymux-cards.slang."""
+    return max(40, width * 4 / 29)
+
+
 def margin(width, drawn):
     # Avoid the tile and its badges even when the font is very narrow.
-    return min(int(8 * drawn), max(int(4 * drawn), int((width - 42 * drawn) / 2)))
+    return min(int(8 * drawn), int(margin_limit(width)), max(int(4 * drawn), int((width - 42 * drawn) / 2)))
 
 
 def plan(width, height, viewport, scale, drawn, count, cell_width=None):

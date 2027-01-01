@@ -3,6 +3,8 @@ import kitty_custom_shader_types;
 
 // How far from a cut or the window's edge every pixel is only text: kittymux_atlas.clear_of.
 float clearOf(float2 size) { return max(24, size.y / 52); }
+// The header ink beside the sidebar's rows is never wider than this: kittymux_atlas.margin_limit.
+float marginLimit(float sidebar) { return max(40, sidebar * 4 / 29); }
 // Inside the same group only: negative alpha requests the normal sidebar
 // shader (including its single-card fallback). Restored before output.
 float4 sidebar(float4 color) { return float4(color.rgb, -color.a - 1); }
@@ -129,8 +131,9 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
                 !reader(d) && hasCards(t, size))
                 return float4(dimmed(d.background.rgb, color.rgb), color.a);
         }
-    } else if (rim.x < -40 && p.x > 40 && p.y > 4) {
-        return sidebar(color);
+    } else {
+        float ink = marginLimit(room.x * size.x);
+        if (rim.x < -ink && p.x > ink && p.y > 4) return sidebar(color);
     }
     if (!hasCards(t, size)) return sidebar(color);
     if (own) return color;

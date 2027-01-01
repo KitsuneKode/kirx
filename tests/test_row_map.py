@@ -145,6 +145,24 @@ class RowMapTests(unittest.TestCase):
         self.assertIn("return max(24, size.y / 52);", shader)
         self.assertEqual((atlas.META, atlas.clear_of(1040), atlas.clear_of(2080)), (4, 24, 40))
 
+    def test_the_shortcut_between_the_header_ink_never_reaches_it(self):
+        """The shader draws the middle of the sidebar without reading how wide the ink is. At scale 4 with large text it is 48 px,
+        and a shortcut that began at 40 showed it as stripes."""
+        self.assertEqual(atlas.margin(1000, 6), 48)
+        for width in range(32, 2401, 3):
+            for eighths in range(4, 121):
+                drawn = eighths / 8
+                ink, free = atlas.margin(width, drawn), max(int(4 * drawn), int((width - 42 * drawn) / 2))
+                self.assertLessEqual(ink, atlas.margin_limit(width), (width, drawn))
+                if drawn <= 10:                            # no size anyone has loses ink to the limit
+                    self.assertEqual(ink, min(int(8 * drawn), free), (width, drawn))
+
+    def test_the_shader_and_python_use_the_same_limit(self):
+        shader = (ROOT / "assets/shaders/kittymux-cards.slang").read_text()
+        self.assertIn("float marginLimit(float sidebar) { return max(40, sidebar * 4 / 29); }", shader)
+        self.assertIn("rim.x < -ink && p.x > ink", shader)
+        self.assertEqual([atlas.margin_limit(w) for w in (99, 290, 1160)], [40, 40, 160])
+
 
 if __name__ == "__main__":
     unittest.main()

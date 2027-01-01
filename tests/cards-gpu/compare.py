@@ -1,12 +1,14 @@
 """Do two checkouts draw the same pixels? compare.py REFERENCE CHANGED GPU DEVICE [OUT]
 
-Both draw the same windows with their own picture and their own shader, on a real GPU and off screen: dark, light and glass; one to eight
-panes in several layouts; the full sidebar and the rail; scale 1 and 1.33; and what the pointer and the focus do. Prints the scenes that
-differ. Run by hand (probe_cards_gpu.sh builds GPU). OUT keeps the first pair that differs as raw RGBA."""
+Both draw the same windows with their own picture and their own shader, on a real GPU and off screen: dark, light and glass; one to nine
+panes, in grids and in uneven splits; the full sidebar and the rail; scale 1 to 4; and what the pointer and the focus do. Prints the scenes
+that differ. Run by hand (probe_cards_gpu.sh builds GPU). OUT keeps the first pair that differs as raw RGBA.
+CARDS_COMPARE_CONTROL=1 changes one pixel of one window in CHANGED: that run must name the scene and fail."""
 from concurrent.futures import ThreadPoolExecutor
 import io
 import os
 from pathlib import Path
+import random
 import subprocess
 import sys
 import tempfile
@@ -19,7 +21,34 @@ LAYOUTS = {"1": [(0, 0, 1, 1)], "2": [(0, 0, .5, 1), (.5, 0, 1, 1)], "L": [(0, 0
            "8": [(x / 4, y / 2, x / 4 + .25, y / 2 + .5) for y in range(2) for x in range(4)],
            "8-columns": [(x / 8, 0, x / 8 + .125, 1) for x in range(8)],
            "9": [(x / 3, y / 3, x / 3 + 1 / 3, y / 3 + 1 / 3) for y in range(3) for x in range(3)]}       # too many: no cards
-SIZES = {"1": (1, 1920, 1080, 260, 82), "1.33": (4 / 3, 2560, 1440, 340, 99), "short": (1, 1000, 200, 200, 82)}
+
+
+def split(box, n, rng):
+    if n == 1:
+        return [box]
+    first, at = rng.randint(1, n - 1), rng.uniform(.3, .7)
+    x0, y0, x1, y1 = box
+    if rng.random() < .5:
+        x = x0 + (x1 - x0) * at
+        a, b = (x0, y0, x, y1), (x, y0, x1, y1)
+    else:
+        y = y0 + (y1 - y0) * at
+        a, b = (x0, y0, x1, y), (x0, y, x1, y1)
+    return split(a, first, rng) + split(b, n - first, rng)
+
+
+def uneven(seed=20270102):
+    """One to eight panes split at random places, the focused one anywhere. The same for both checkouts."""
+    rng = random.Random(seed)
+    layouts = {f"uneven-{n}": split((0, 0, 1, 1), n, rng) for n in range(1, 9)}
+    for parts in layouts.values():
+        rng.shuffle(parts)
+    return layouts
+
+
+# The window's scale, the sidebar's own, the window, the full sidebar, the rail, the layouts. At "4" the header ink takes 48 px a side.
+SIZES = {"1": (1, 1, 1920, 1080, 260, 82, LAYOUTS), "1.33": (4 / 3, 4 / 3, 2560, 1440, 340, 99, LAYOUTS), "short": (1, 1, 1000, 200, 200, 82, LAYOUTS),
+         "1.25": (1.25, 1.25, 1501, 907, 251, 91, uneven()), "4": (4, 6, 3840, 2160, 1000, 440, {k: LAYOUTS[k] for k in ("1", "4")})}
 
 
 def build(tree, out, theme, size):
@@ -46,18 +75,18 @@ def build(tree, out, theme, size):
         rgb = np.array([lin[colour >> n & 255] for n in (16, 8, 0)])
         return (*stored(rgb, alpha), round(255 * alpha))
 
-    scale, w, h, full, rail = SIZES[size]
+    scale, drawn, w, h, full, rail, layouts = SIZES[size]
     for side in (full, rail):
-        for layout, parts in LAYOUTS.items():
+        for layout, parts in layouts.items():
             name = f"{theme} scale-{size} bar-{side} panes-{layout}"
-            packing = atlas.plan(side, h, w, scale, scale, len(parts))
+            packing = atlas.plan(side, h, w, scale, drawn, len(parts))
             cells = [tuple(round(side + (w - side) * v) if i % 2 == 0 else round(h * v) for i, v in enumerate(p)) for p in parts]
             rects = [cards.card(c, (side, 0, w, h), scale) for c in cells]
             panes = [(i + 1, r, i == 0, "Claude Code", "~/code/web", "claude") for i, r in enumerate(rects)]
             scene = scale, packing, panes, bg, opacity, w, None
             rows = [groups.Row(i, f"Task {i}", "web" if i < 4 else "api", active=i == 1, mark="codex") for i in range(1, 9)]
-            pic = bar.render(groups.group(rows), pal, side / scale, h / scale, scale=scale, alpha=opacity,
-                             encode=packing and (lambda s, _: cards.encode(s, scene, pal, paint.Resources(), h, scale, {})))
+            pic = bar.render(groups.group(rows), pal, side / drawn, h / drawn, scale=drawn, alpha=opacity,
+                             encode=packing and (lambda s, _: cards.encode(s, scene, pal, paint.Resources(), h, drawn, {})))
             px = np.empty((h, w, 4), np.uint8)
             px[:] = flat(bg, opacity)
             image = np.asarray(Image.open(io.BytesIO(pic.png)).convert("RGBA"))
@@ -118,6 +147,11 @@ def shaders(tree, out):
     subprocess.run(["kitty", "+runpy", code, str(Path(__file__).resolve().parent), str(tree)], cwd=out, env=env, check=True)
 
 
+def gpu_env(**more):
+    """gpu.c times or saves when these are set, and prints no hashes then."""
+    return {**{k: v for k, v in os.environ.items() if k not in ("CARDS_GPU_TIME", "CARDS_GPU_OUT")}, **more}
+
+
 def differing(tmp, theme, size, reference, changed, gpu, device, keep):
     work = []
     for which, tree in (("a", reference), ("b", changed)):
@@ -129,7 +163,14 @@ def differing(tmp, theme, size, reference, changed, gpu, device, keep):
     for out, job in work:
         if job.wait():
             sys.exit(f"{theme}: no pictures from {out.name}")
-        done = subprocess.run([gpu, device, "scenes", "list", "kittymux-pxbar-cards"], cwd=out, capture_output=True, text=True)
+        if out.name == "b" and os.environ.get("CARDS_COMPARE_CONTROL"):
+            with open(out / "0.raw", "r+b") as f:            # one pixel of text in the focused pane of the first window
+                w, h, full = SIZES[size][2:5]
+                f.seek(4 * (h // 2 * w + (full + w) // 2))
+                old = f.read(4)
+                f.seek(-4, 1)
+                f.write(bytes((old[0] ^ 0x80, *old[1:])))
+        done = subprocess.run([gpu, device, "scenes", "list", "kittymux-pxbar-cards"], cwd=out, capture_output=True, text=True, env=gpu_env())
         if done.returncode:
             sys.exit(f"{done.stdout[-500:]} {done.stderr} {done.returncode}")
         hashes.append(done.stdout.splitlines())
@@ -149,7 +190,7 @@ def differing(tmp, theme, size, reference, changed, gpu, device, keep):
                     (out / "one").write_text("\n".join([head, *body]) + "\n")
                     print(f"  {head.split()[0]}x{head.split()[1]} kept in {Path(keep) / theme / size / side}")
             subprocess.run([gpu, device, "scenes", "one", "kittymux-pxbar-cards"], cwd=out, capture_output=True, check=True,
-                           env={**os.environ, "CARDS_GPU_OUT": str(Path(keep) / theme / size / side)})
+                           env=gpu_env(CARDS_GPU_OUT=str(Path(keep) / theme / size / side)))
     return len(differ)
 
 
