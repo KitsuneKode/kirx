@@ -170,6 +170,7 @@ class IdeasTests(unittest.TestCase):
         import kittymux_palette as p
         row = p.filter_items(p.actions(), "Ideas")[0]
         self.assertEqual(p.validate_action(row["action"]), {"op": "run", "id": "ideas"})
+        self.assertEqual(row["icon"], "list")
         self.assertEqual(p.ACTIONS["ideas"][2], ["board", "ideas"])
 
     def test_title_churn_and_inactive_boards_do_not_trigger_discovery(self):

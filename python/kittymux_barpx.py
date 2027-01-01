@@ -170,6 +170,11 @@ def _stroke(pt: dp.Painter, color, width, *lines) -> None:
 
 def _mark(pt: dp.Painter, x, cy, name: str, color, side=MARK) -> None:
     """A program's own mark in one ink; a chevron and an underscore for a shell."""
+    if name == "list":
+        for y in (cy - STEP / 2, cy, cy + STEP / 2):
+            pt.dot(x + 3, y, 1.1, color)
+            _stroke(pt, color, 1.4, ((x + 6, y), (x + 14, y)))
+        return
     if name and pt.icon(name, x + 1, cy - side / 2 + 1, side - 2, color):
         return
     k = side / 16

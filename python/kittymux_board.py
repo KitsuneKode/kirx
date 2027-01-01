@@ -258,9 +258,10 @@ def command(argv):
             parser.error("open Ideas from a kirX pane")
         start = ("import sys,os;sys.path.insert(0,sys.argv[1]);from kittymux_board import run;"
                  "run();sys.stdout.flush();os._exit(0)")
+        label = kittymux_place.clean(os.path.basename(project(os.getcwd()))) or "/"
         rc, _ = _run(["kitty", "@", "--to", sock, "launch", "--match", "window_id:" + win, "--next-to", "id:" + win, "--location=vsplit",
                       "--keep-focus", "--cwd", os.getcwd(), "--title", "Ideas", "--env", "KITTYMUX_STATE=" + STATE,
-                      "kitty", "+runpy", start, str(Path(__file__).parent), "ideas"])
+                      "--var", "kittymux_ideas_project=" + label, "kitty", "+runpy", start, str(Path(__file__).parent), "ideas"])
         if rc:
             print("Could not open Ideas beside this pane", file=sys.stderr)
         return rc

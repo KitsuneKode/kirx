@@ -88,7 +88,7 @@ ALWAYS = 5                        # New agent..., Split right, Float this pane, 
 
 ACTION_ICONS = {
     "newagent": "plus", "splitright": "split", "float": "float", "activity": "bell", "settings": "gear",
-    "ideas": "plus", "projects": "folder", "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "find": "search",
+    "ideas": "list", "projects": "folder", "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "find": "search",
     "join": "split",
     "mute": "bell", "unmute": "bell", "save": "folder", "newsession": "plus",
     "back": "arrow-left", "forward": "arrow-right", "reopenpane": "arrow-left",
