@@ -55,7 +55,7 @@ echo "$distro first install $(((end-start)/1000000)) ms, added $(comm -13 "$HOME
 comm -13 "$HOME/before" "$HOME/after" | paste -sd ' ' -
 test "$(readlink "$data/current")" = v1.0.0
 test "$(kirx --version)" = 1.0.0
-test "$("$data/current/native/target/release/kirx-status" --kirx-abi)" = status-1
+test "$("$data/current/native/target/release/kirx-status" --kirx-abi)" = status-2
 grep -q 'allow_remote_control socket-only' "$conf"
 load=$(kitty +runpy 'from kitty.config import load_config; import os; bad=[]; load_config(os.path.expanduser("~/.config/kitty/kitty.conf"), accumulate_bad_lines=bad); assert not bad, bad' 2>&1) || { echo "$load"; exit 1; }
 if [[ $load == *"unknown config key"* ]]; then echo "$load"; exit 1; fi

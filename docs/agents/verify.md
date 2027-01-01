@@ -74,6 +74,8 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 
 ## Also
 
+- The status hook reports ABI `status-2`. An older binary in a restored Cargo cache drops JSON messages with a BOM or trailing text. The launcher must fall back to Python for `status-1`. `tests/conformance_hooks.py` checks both dispatch and the decoded field.
+
 - `bash tests/probe_release.sh local` serves two builds over loopback HTTPS and checks install twice, upgrade, rollback, uninstall, a corrupted checksum, a short transfer and an unwritable destination. Use `live` to keep two panes in a private Xvfb kitty through upgrade, reload and rollback with the shader compiler disabled. `tests/release_live.bash` checks both card maps and the loaded encoder. Omit `local` for fresh Arch, Ubuntu 24.04 and Fedora containers. Use `ubuntu-old` for a preinstalled apt kitty. The fixture uses OpenSSL and a test certificate, exercises a downgrade redirect and stubs gh for unsigned local builds. `tests/test_install_recovery.py` checks refused migrations, signal recovery and unsafe archives. Build the release workspace first. The rig uses `tests/release_server.py` and `tests/release_client.bash`, reports archive bytes, wall time and package changes after bootstrap tools and repository indexes, and removes only images it pulled. The draft workflow builds on Debian 12 with glibc 2.36. Run by hand against an existing version tag or push a version tag.
 
 

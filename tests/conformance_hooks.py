@@ -29,10 +29,10 @@ class Hooks(unittest.TestCase):
         self.root = root = Path(tmp.name)
         self.env = dict(HOME=tmp.name, PATH=f"{root}:{os.environ['PATH']}", KITTYMUX_STATE=tmp.name,
                         KITTYMUX_SOCKET_DIRS=tmp.name, REX_AUTOSTART="0", LC_ALL="C.UTF-8")
-        for name in ("status", "tabs"):
+        for name, abi in (("status", "status-2"), ("tabs", "tabs-1")):
             binary = RELEASE / f"kirx-{name}"
             self.assertTrue(binary.is_file(), f"build {binary} first")
-            self.assertEqual(subprocess.check_output([binary, "--kirx-abi"]), f"{name}-1\n".encode())
+            self.assertEqual(subprocess.check_output([binary, "--kirx-abi"]), f"{abi}\n".encode())
 
     def files(self):
         return {f.name: (f.stat().st_mode, f.read_bytes()) for f in self.root.iterdir() if f.is_file()}
@@ -57,6 +57,8 @@ class Hooks(unittest.TestCase):
             self.compare(STATUS, "--print", "done", data=json.dumps({"last_assistant_message": msg}).encode())
         for data in (b"{}", b"oops", b'{"message":"first\\nsecond"}', b'{"message":false,"last-assistant-message":"yes"}'):
             self.compare(STATUS, "--print", "waiting", data=data)
+        for data in (b'\xef\xbb\xbf{"message":"ready"}', b'{"message":"ready"} trailing'):
+            self.assertIn(b"cmVhZHk=", self.compare(STATUS, "--print", "waiting", data=data)[1])
         self.assertEqual(self.compare(STATUS, "working"), (0, b"", b""))
         self.env.update(KITTY_LISTEN_ON=f"unix:{self.root}/missing", KITTY_WINDOW_ID="7")
         self.assertEqual(self.compare(STATUS, "done"), (0, b"", b""))
@@ -155,10 +157,11 @@ class Hooks(unittest.TestCase):
             self.assertTrue(expected[1])
             self.assertEqual(invoke(self.env, "native", *cmd), expected)
             stub = release / f"kirx-{name}"
-            for abi in ("old", f"{name}-1"):
+            current = "status-2" if name == "status" else "tabs-1"
+            for abi in ("old", "status-1", current):
                 stub.write_text(f'#!/bin/bash\nif [[ $1 == --kirx-abi ]]; then echo {abi}; else echo ran; fi\n')
                 stub.chmod(0o700)
-                self.assertEqual(invoke(self.env, "native", *cmd), expected if abi == "old" else (0, b"ran\n", b""))
+                self.assertEqual(invoke(self.env, "native", *cmd), expected if abi != current else (0, b"ran\n", b""))
                 self.assertEqual(invoke(self.env, "python", *cmd), expected)
 
     def test_deadlines(self):
