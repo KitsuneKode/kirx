@@ -25,6 +25,10 @@ def probe():
     return data["windows"][str(data["os_window_id"])]
 
 
+def profile(action):
+    return kitty("kitten", str(Path(__file__).with_name("probe_rail_sweep.py")), action)
+
+
 def cpu():
     return sum(map(int, Path(f"/proc/{pid}/stat").read_text().split()[13:15])) / os.sysconf("SC_CLK_TCK")
 
@@ -36,11 +40,15 @@ def bench():
     start, tick = time.monotonic(), cpu()
     time.sleep(10)
     print("idle CPU %", round(100 * (cpu() - tick) / (time.monotonic() - start), 2), flush=True)
+    assert profile("start").strip() == b"armed"
     record.touch()
     start, tick = time.monotonic(), cpu()
     pointer(*[v for i in range(300) for v in ("mousemove", 18, 60 + (i * 9) % 300, "sleep", ".016")])
     elapsed, used = time.monotonic() - start, cpu() - tick
     record.unlink()
+    calls = json.loads(profile("stop"))
+    print("calls and thread CPU ms", {k: (n, round(ns / 1e6, 3)) for k, (n, ns) in calls.items()})
+    (out / "sweep.json").write_text(json.dumps(calls))
     stamps = list(map(float, frames.read_text().splitlines()))
     gaps = [(b - a) * 1000 for a, b in zip(stamps, stamps[1:])]
     print("sweep CPU %", round(used * 100 / elapsed, 2), "swaps", len(stamps),
@@ -108,10 +116,19 @@ def changed():
     return ImageChops.difference(base.crop(box), screen().crop(box)).getbbox()
 
 
+def changed_rail(row):
+    # Kitty composites the whole window. Only the hovered row may differ
+    # from its resting pixels, even after switching to another tab.
+    bar = (0, 0, width, base.height)
+    diff = ImageChops.difference(screen().crop(bar), base.crop(bar)).getbbox()
+    assert diff and diff[1] >= row[1] and diff[3] <= row[2], (diff, row)
+
+
 pointer("mousemove", x, y)
 time.sleep(.14)
 assert not changed(), "opened before dwell"
 until("no preview on the second row", changed)
+changed_rail(second)
 screen().save(out / f"{theme}-peek.png")
 assert 47 <= width / scale <= 56, (width, scale)
 assert all(37 <= (r[2] - r[1]) / scale <= 41 for r in rows())
@@ -120,6 +137,7 @@ assert geometry()["cells"] == original["cells"]
 assert probe()["ms"] == state["ms"], "hover published the bar again"
 pointer("mousemove", x, center(first))
 until("new dwell on adjacent row", lambda: (diff := changed()) and diff[1] < y - 25 * scale, .33)
+changed_rail(first)
 screen().save(out / f"{theme}-stack.png")
 pointer("key", "Shift_L")
 until("key did not dismiss", lambda: not changed())

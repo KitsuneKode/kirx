@@ -40,7 +40,7 @@ float rrect_sd(float2 p, float2 center, float2 half_sz, float rad) {
 
 float2 bar_span(KittyCustomShaderData d) {
     float4 a = d.central_area;
-    if (a.x >= 0.02) return float2(0.0, a.x);       // left edge only: the picture is anchored top-left
+    if (a.x > 0.0) return float2(0.0, a.x);       // left edge only: the picture is anchored top-left
     return float2(-1.0, -1.0);
 }
 
@@ -49,11 +49,11 @@ float2 bar_span(KittyCustomShaderData d) {
 // preventing oversized fallback frames or hover leftovers.
 float scale_of(KittyTextures t, float2 px, float mx) {
     float3 bar = t.backbuffer.Sample(float2(mx, 1.0 - 2.0 * px.y)).rgb;
-    float3 run = t.backbuffer.Sample(float2(mx, 2.5 * px.y)).rgb;
+    float3 run = t.backbuffer.tex.Load(int3(0, 2, 0)).rgb;
     if (far(run, bar) < EPS * 0.5) return 0.0;
     float n = 0.0;
     for (int k = 0; k < 48; k++) {
-        if (far(t.backbuffer.Sample(float2(mx, (2.5 + float(k)) * px.y)).rgb, run) > EPS) break;
+        if (any(t.backbuffer.tex.Load(int3(0, 2 + k, 0)).rgb != run)) break;
         n += 1.0;
     }
     if (n < 4.0 || n >= 44.0) return 0.0;
@@ -104,8 +104,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float mx = px.x * 0.5;
     float sc = scale_of(t, px, mx);
     if (sc <= 0.0) return color;
-    // Same hit boxes as _header and kittymux_rail.controls. The bar receives no
-    // motion events in Python. All feedback uses the current shader input.
+    // Same hit boxes as _header and kittymux_rail.controls. No preview texture is needed.
     float2 logical = float2(d.viewport_size_pixels) / sc;
     float2 mouse = float2(m.x, 1.0 - m.y) * logical;
     float width = span.y * logical.x;
@@ -131,21 +130,27 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         float3 highlighted = dec(saturate(surface + (enc(color.rgb) - enc(ground)) * 1.45));
         return float4(lerp(color.rgb, highlighted, 1.0 - smoothstep(-0.5, 0.5, edge)), color.a);
     }
-    float reach = REACH * sc;
+    // Compact bands are 40 units high (allow a device pixel for rounding).
+    // Compare the lossless column directly, before looking for its edges.
+    // Alternating markers can only repeat beyond the neighbouring band.
+    float reach = compact ? 40 * sc + 1 : REACH * sc;
     if (m.y < (4.0 + RUN * sc) * px.y) return color;                               // the scale run, not a row
     if (abs(t.pos.y - m.y) / px.y > reach) return color;
-    float3 key = t.backbuffer.Sample(float2(mx, m.y)).rgb;
+    int height = int(d.viewport_size_pixels.y);
+    int row = clamp(height - 1 - int(mouse.y * sc), 0, height - 1);
+    float3 key = t.backbuffer.tex.Load(int3(0, row, 0)).rgb;
+    if (compact && any(t.backbuffer.tex.Load(int3(0, int(t.pos.y * height), 0)).rgb != key)) return color;
     float3 bar = t.backbuffer.Sample(float2(mx, 1.0 - 2.0 * px.y)).rgb;             // the header's top edge: plain bar
     if (far(key, bar) < EPS * 0.5) return color;                                    // a header, a label or a gap
-    float up = 0.0, down = 0.0;
+    int up = 0, down = 0;
     for (int k = 1; k <= int(reach); k++) {
-        if (up == 0.0 && far(t.backbuffer.Sample(float2(mx, m.y + k * px.y)).rgb, key) > EPS) up = k;
-        if (down == 0.0 && far(t.backbuffer.Sample(float2(mx, m.y - k * px.y)).rgb, key) > EPS) down = k;
-        if (up != 0.0 && down != 0.0) break;
+        if (up == 0 && (row + k >= height || any(t.backbuffer.tex.Load(int3(0, row + k, 0)).rgb != key))) up = k;
+        if (down == 0 && (row < k || any(t.backbuffer.tex.Load(int3(0, row - k, 0)).rgb != key))) down = k;
+        if (up != 0 && down != 0) break;
     }
-    if (up == 0.0 || down == 0.0) return color;
-    float top = m.y + (up - 1.0) * px.y, bot = m.y - (down - 1.0) * px.y;
-    if (t.pos.y > top + px.y * 0.5 || t.pos.y < bot - px.y * 0.5) return color;
+    if (up == 0 || down == 0) return color;
+    float top = float(row + up) * px.y, bot = float(row - down + 1) * px.y;
+    if (t.pos.y >= top || t.pos.y < bot) return color;
     float2 p = t.pos / px;
     bool rail = compact;
     float r0 = R * sc;
