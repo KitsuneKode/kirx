@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 # Build once against the same system Python and graphics libraries as the display jobs.
 set -euo pipefail
+# kitty compiles its shaders with slangc, both when it is built and when it loads kirX's own shader.
+slang() {
+    mkdir -p "$RUNNER_TEMP/slang"
+    curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/shader-slang/slang/releases/download/v2026.18.2/slang-2026.18.2-linux-x86_64-glibc-2.27.tar.gz -o "$RUNNER_TEMP/slang/slang.tar.gz"
+    tar -xf "$RUNNER_TEMP/slang/slang.tar.gz" -C "$RUNNER_TEMP/slang"
+    "$RUNNER_TEMP/slang/bin/slangc" -version
+    echo "$RUNNER_TEMP/slang/bin" >> "$GITHUB_PATH"
+}
 case "$1" in
   deps)
     sudo apt-get update -qq
@@ -21,6 +29,7 @@ case "$1" in
     tar -xf "$RUNNER_TEMP/kitty-src/symbols.tar.xz" -C "$RUNNER_TEMP/kitty-src/kitty-$KITTY_VERSION/fonts" SymbolsNerdFontMono-Regular.ttf
     curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/simd-everywhere/simde/archive/refs/tags/v0.8.2.tar.gz -o "$RUNNER_TEMP/kitty-src/simde.tar.gz"
     tar -xf "$RUNNER_TEMP/kitty-src/simde.tar.gz" -C "$RUNNER_TEMP/kitty-src"
+    slang      # on PATH from the next step, which builds
     ;;
   build)
     cd "$RUNNER_TEMP/kitty-src/kitty-$KITTY_VERSION"
@@ -30,11 +39,7 @@ case "$1" in
     tar --zstd --exclude=./build --exclude=./__pycache__ -cf "$RUNNER_TEMP/kitty.tar.zst" .
     ;;
   use)
-    mkdir -p "$RUNNER_TEMP/slang"
-    curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/shader-slang/slang/releases/download/v2026.18.2/slang-2026.18.2-linux-x86_64-glibc-2.27.tar.gz -o "$RUNNER_TEMP/slang/slang.tar.gz"
-    tar -xf "$RUNNER_TEMP/slang/slang.tar.gz" -C "$RUNNER_TEMP/slang"
-    "$RUNNER_TEMP/slang/bin/slangc" -version
-    echo "$RUNNER_TEMP/slang/bin" >> "$GITHUB_PATH"
+    slang
     mkdir -p "$RUNNER_TEMP/kitty"
     tar -xf "$RUNNER_TEMP/kitty.tar.zst" -C "$RUNNER_TEMP/kitty"
     launcher="$RUNNER_TEMP/kitty/kitty/launcher"

@@ -148,3 +148,12 @@ jobs:
           KITTY_VERSION: ${{ matrix.kitty }}
           SHARD: ${{ matrix.shard }}
         run: python3 tools/ci.py display "$KITTY_VERSION" "$GITHUB_EVENT_NAME" "$SHARD"
+      # Every scene is made-up, so its pictures are safe to publish. They show what a pixel check saw.
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: pictures-${{ matrix.kitty }}-${{ matrix.shard }}
+          path: /tmp/tmp.*/*.png
+          retention-days: 3
+          overwrite: true
+          if-no-files-found: ignore
