@@ -50,6 +50,7 @@ include $TREE/kittymux.conf
 watcher $TREE/python/pane-state.py
 tab_bar_min_tabs 1
 geninclude $TREE/python/kittymux_layout.py
+font_size ${BOARD_FONT:-11}
 initial_window_width 1200
 initial_window_height 720
 CONF
@@ -115,8 +116,8 @@ board & A=$!; board & B=$!; wait "$A" "$B"
 expect 'No agent is open in this project'
 CLAUDE=$(agent claude first project 'Review the checkout flow'); CODEX=$(agent codex second project 'Fix tests')
 agent claude foreign other Elsewhere >/dev/null
-expect "Put in Claude's prompt c Review the checkout flow"     # narrow: the key stays by the action, the title goes under it
-expect "Put in Codex's prompt x Fix tests"
+# The title is beside the action or under it, by the font's width. Unit tests pin both; BOARD_FONT=7 gives the wide one.
+for words in "Put in Claude's prompt" 'Review the checkout flow' "Put in Codex's prompt" 'Fix tests'; do expect "$words"; done
 if grep -Fq Elsewhere < <(pane); then fail 'an agent of another project is listed'; fi
 
 step 'one press, one paste, no Enter, and you are there'

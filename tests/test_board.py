@@ -396,6 +396,8 @@ class IdeasTests(unittest.TestCase):
         claude = next(i for i, row in enumerate(rows) if "Claude" in row)
         self.assertRegex(rows[claude], r"Put in Claude's prompt +c$")
         self.assertRegex(rows[claude + 1], r"^    Polish the .*…$")
+        wide = B.cells(model.view(), 67, 20, len)[0]
+        self.assertRegex(wide, r"  Put in Claude's prompt  Polish the pricing page before Friday +c\r\n")
         self.assertEqual(" ".join(" ".join(rows[-2:]).split()), " ".join(B.HELP.split()))
 
     def test_long_right_to_left_text_fades_at_its_end(self):
