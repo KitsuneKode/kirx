@@ -22,19 +22,23 @@ ink = reference.getpixel((text, scan))[0]
 bg = reference.getpixel((text - 2, scan))[0]
 assert abs(ink - bg) > 50, "reverse-video marker missing"
 sign = 1 if ink > bg else -1
+# Kitty can swap the previous grid into a wider viewport while dragging.
+# Its right pane can then begin left of the new viewport midpoint. Look
+# after the first pane's marker for the full two-cell solid run instead.
+marker_width = 2 * state["cell"][0]
+start = min(g[0] for g in state["cells"].values()) + marker_width
 rows = []
 with (root / "resize.frames").open("rb") as f:
     while raw := f.read(4):
         (width,) = struct.unpack("i", raw)
         im = Image.frombytes("RGBA", (width, 80), f.read(width * 80 * 4)).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-        xs = [
-            x for x in range(width // 2, width - 5)
-            if all(sign * (im.getpixel((x + i, scan))[0] - bg) > abs(ink - bg) / 2 for i in range(6))
-        ]
-        if not xs:
+        pixels = im.load()
+        x = next((x for x in range(start, width - marker_width + 1)
+                  if sign * (pixels[x, scan][0] - bg) > abs(ink - bg) / 2
+                  and all(pixels[x+i, scan] == pixels[x, scan] for i in range(1, marker_width))), None)
+        if x is None:
             rows.append((width, -1, -1))
             continue
-        x = xs[0]
         line = max(range(x - inset - 4, x - inset + 5), key=lambda i: sign * im.getpixel((i, scan))[0])
         rows.append((width, x, line))
 print("resize swaps (width, text, border)", rows)
