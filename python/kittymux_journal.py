@@ -98,8 +98,28 @@ def path_for(state_dir: str) -> str:
     return os.path.join(state_dir, "agent-sessions.json")
 
 
+def _usable(record) -> bool:
+    return isinstance(record, dict) and bool(record.get("agent"))
+
+
+def _mask(record) -> bool:
+    """Mask the stored command in place. True when that changed the record. A command that is not a list of words cannot be masked or run, so only it goes."""
+    if not isinstance(record, dict) or record.get("argv") is None:
+        return False
+    argv = record["argv"]
+    safe = redact_argv(argv) if isinstance(argv, list) else None
+    if safe == argv:
+        return False
+    if safe is None:
+        del record["argv"]
+    else:
+        record["argv"] = safe
+    return True
+
+
 def _read(state_dir: str) -> tuple[dict, bool]:
-    """Only absence means empty. Never overwrite unreadable data during a merge."""
+    """(the document, whether it needs a rewrite). Only absence means empty: unreadable data raises, so a merge never replaces it. One odd record is kept as it is
+    and hides nothing else."""
     try:
         fd = os.open(path_for(state_dir), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
@@ -111,19 +131,8 @@ def _read(state_dir: str) -> tuple[dict, bool]:
         data = json.load(f)
     if not isinstance(data, dict) or data.get("version", 1) != 1 or not isinstance(data.get("records"), dict):
         raise ValueError("unsupported journal")
-    dirty = stat.S_IMODE(mode) != 0o600
-    for record in data["records"].values():
-        if not isinstance(record, dict) or not record.get("agent"):
-            raise ValueError("invalid journal record")
-        argv = record.get("argv")
-        if argv is not None:
-            if not isinstance(argv, list) or not all(isinstance(t, str) for t in argv):
-                raise ValueError("invalid journal command")
-            safe = redact_argv(argv)
-            if safe != argv:
-                record["argv"] = safe
-                dirty = True
-    return data, dirty
+    masked = [_mask(record) for record in data["records"].values()]
+    return data, any(masked) or stat.S_IMODE(mode) != 0o600
 
 
 def load(state_dir: str) -> dict:
@@ -132,50 +141,75 @@ def load(state_dir: str) -> dict:
     except (OSError, ValueError, RecursionError):
         return {}
     if dirty:
-        # A concurrent writer may have added records since our first read. Migrate
-        # the current document under its lock, without running retention or pruning.
+        # Another writer may have added records since that read: migrate what is there NOW, under the lock, without retention or pruning.
         try:
             lock = _lock(state_dir, 0)
             if lock is not None:
                 try:
                     data, dirty = _read(state_dir)
                     if dirty:
-                        _write(state_dir, data)
+                        _write(state_dir, data, sync=True)
                 finally:
                     os.close(lock)
         except (OSError, ValueError, RecursionError):
             pass  # still return masked data, retry migration on the next access
-    return data["records"]
+    return {k: r for k, r in data["records"].items() if _usable(r)}
 
 
 def _lock(state_dir: str, wait: float):
     """An exclusive lock on the journal (a file descriptor to pass to os.close), or None if it stayed busy for `wait` seconds. Never blocks longer: the scanner calls this from kitty's
-    main thread."""
+    main thread. Every release since the first journal takes this same lock, so an older kirX still running excludes us and we exclude it."""
     import fcntl
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
-    fd = os.open(os.path.join(state_dir, "agent-sessions.lock"), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    path = os.path.join(state_dir, "agent-sessions.lock")
     deadline = time.monotonic() + wait
     while True:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return fd
-        except BlockingIOError:
-            if wait <= 0 or time.monotonic() >= deadline:
-                os.close(fd)
-                return None
-            time.sleep(0.01)
+            # The file may have been removed or replaced between open and flock: a lock on a file that has no name excludes nobody.
+            held, named = os.fstat(fd), os.stat(path, follow_symlinks=False)
+            if (held.st_dev, held.st_ino) == (named.st_dev, named.st_ino):
+                return fd
+        except (BlockingIOError, FileNotFoundError):
+            pass
+        except BaseException:
+            os.close(fd)
+            raise
+        os.close(fd)
+        if wait <= 0 or time.monotonic() >= deadline:
+            return None
+        time.sleep(0.01)
 
 
-def _write(state_dir: str, data: dict) -> None:
-    # Also cover in-memory records held by a kitty across a config reload.
+def _sweep(state_dir: str) -> None:
+    """Drop what a killed writer left. Only the lock holder makes these files, so under the lock every one is dead (an older release's could hold an unmasked command)."""
+    for name in os.listdir(state_dir):
+        if name.startswith(".agent-sessions-") or re.fullmatch(r"agent-sessions\.json\.\d+\.tmp", name):
+            try:
+                os.unlink(os.path.join(state_dir, name))
+            except OSError:
+                pass
+
+
+def _write(state_dir: str, data: dict, sync: bool = False) -> None:
+    """Replace the file, under the lock. The old file stays until the new one has been read back and is exactly what was meant; `sync` also puts it on the disk first
+    (a migration: rare, and the old words are gone for good after it)."""
     for record in data["records"].values():
-        if isinstance(record.get("argv"), list):
-            record["argv"] = redact_argv(record["argv"])
+        _mask(record)                                    # records a kitty still holds in memory from before a reload
+    raw = json.dumps(data, separators=(",", ":")).encode("utf-8")
+    _sweep(state_dir)
     fd, tmp = tempfile.mkstemp(dir=state_dir, prefix=".agent-sessions-")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w+b") as f:
             os.fchmod(fd, 0o600)
-            json.dump(data, f, separators=(",", ":"))
+            f.write(raw)
+            f.flush()
+            if sync:
+                os.fsync(fd)
+            f.seek(0)
+            if f.read() != raw:
+                raise OSError("the new journal does not read back")
         os.replace(tmp, path_for(state_dir))
     finally:
         try:
@@ -192,8 +226,9 @@ def flush(state_dir: str, mine: dict, now: float, wait: float = 0.0) -> bool:
         if lock is None:
             return False
         try:
-            data, _ = _read(state_dir)
-            merged = data["records"]
+            data, dirty = _read(state_dir)
+            merged = {k: r for k, r in data["records"].items() if _usable(r)}
+            odd = {k: r for k, r in data["records"].items() if not _usable(r)}      # not ours to judge: kept, never merged or pruned
             for key, rec in mine.items():
                 other = merged.get(key)
                 if other is None or rec.get("last", 0) >= other.get("last", 0):
@@ -207,12 +242,20 @@ def flush(state_dir: str, mine: dict, now: float, wait: float = 0.0) -> bool:
                         if f in newer_flags:
                             merged[key][f] = newer_flags[f]
             prune(merged, now)
-            _write(state_dir, data)
+            data["records"] = {**odd, **merged}
+            _write(state_dir, data, sync=dirty)
             return True
         finally:
             os.close(lock)
     except Exception:
         return False
+
+
+def save(scanner: dict, state_dir: str, now: float, wait: float = 0.0) -> None:
+    """Write a scanner's records (`recs`) when something changed (`dirty`). A refused write stays dirty, so a later pass tries again."""
+    if scanner["dirty"]:
+        scanner["flushed"] = now
+        scanner["dirty"] = not flush(state_dir, scanner["recs"], now, wait)
 
 
 def set_flag(state_dir: str, key: str, field: str, value: bool, now: float | None = None, wait: float = 1.0) -> bool:
@@ -226,15 +269,15 @@ def set_flag(state_dir: str, key: str, field: str, value: bool, now: float | Non
         if lock is None:
             return False
         try:
-            data, _ = _read(state_dir)
+            data, dirty = _read(state_dir)
             records = data["records"]
-            if key not in records:
+            if not _usable(records.get(key)):
                 return False
             records[key][field] = bool(value)
             if field == "pinned" and value:
                 records[key]["settled"] = False                      # pinning brings a settled conversation back
             records[key]["flags_ts"] = now
-            _write(state_dir, data)
+            _write(state_dir, data, sync=dirty)
             return True
         finally:
             os.close(lock)

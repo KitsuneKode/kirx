@@ -4,7 +4,7 @@ import re
 import sys
 import time
 
-import kittymux_ask
+import kittymux_requests
 import kittymux_layout
 import kittymux_files
 
@@ -20,11 +20,11 @@ def answer_cmd(argv: list[str]) -> int:
     argv = [a for a in argv if a != "--dry-run"]
     if "--request-id" in argv:
         if (len(argv) != 4 or argv[2] != "--request-id" or argv[1] not in ("allow", "deny")
-                or not re.fullmatch(kittymux_ask.PANE, argv[0]) or not re.fullmatch(kittymux_ask.ID, argv[3])):
+                or not re.fullmatch(kittymux_requests.PANE, argv[0]) or not re.fullmatch(kittymux_requests.ID, argv[3])):
             print("usage: kirx answer KEY allow|deny --request-id ID [--dry-run]", file=sys.stderr)
             return 2
         try:
-            kittymux_ask.submit(Path(kittymux_layout.state_dir()) / "asks", argv[0], argv[1], argv[3], dry=dry)
+            kittymux_requests.submit(Path(kittymux_layout.state_dir()) / "asks", argv[0], argv[1], argv[3], dry=dry)
         except (OSError, ValueError, RecursionError, OverflowError):
             print("kirx answer: not sent. Request changed, expired, already answered or unavailable.", file=sys.stderr)
             return 3

@@ -105,13 +105,31 @@ def _w(args):
     for i in range(20):
         r = {}
         J.observe(r, obs(sid=f"{base:08x}-0000-4000-8000-{i:012x}", kitty_pid=base, wid=i), 1000.0 + i)
-        for _ in range(200):                                 # flush gives up immediately on a busy lock and says False; the scanner keeps its record dirty and retries on the next tick
-            if J.flush(d, r, 1000.0 + i):
-                break
+        while not J.flush(d, r, 1000.0 + i):                 # a busy lock says False at once; the scanner keeps its record and tries again, for as long as it takes
             time.sleep(0.01)
 
 
+def _stalled(args):
+    d, base = args
+    if base == 1:
+        real, calls = os.replace, []
+        def replace(*a, **k):
+            calls.append(1)
+            if len(calls) == 5:
+                time.sleep(3)                                 # a slow disk, or a busy machine, while this writer holds the lock
+            return real(*a, **k)
+        os.replace = replace
+    _w(args)
+
+
 class ConcurrencyTests(unittest.TestCase):
+    def test_a_writer_that_stalls_with_the_lock_costs_time_but_no_record(self):
+        """78 of 80 (2027-01): the writers here used to give up after 200 tries, about 2 s, and dropped what flush() had refused. flush() itself had lost nothing."""
+        d = tempfile.mkdtemp()
+        with multiprocessing.get_context("fork").Pool(4) as pool:
+            pool.map(_stalled, [(d, k) for k in range(1, 5)])
+        self.assertEqual(len(J.load(d)), 80)
+
     def test_several_processes_share_one_journal_without_losing_records(self):
         d = tempfile.mkdtemp()
         with multiprocessing.get_context("fork").Pool(4) as pool:
@@ -259,6 +277,48 @@ class RedactionTests(unittest.TestCase):
             before = target.read_bytes()
             self.assertTrue(J.flush(d, {}, 1))
             self.assertEqual(target.read_bytes(), before)
+
+
+    def test_one_odd_record_hides_nothing_and_survives(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(J.path_for(d))
+            path.write_text(json.dumps(dict(version=1, records={"good": dict(agent="claude", last=5), "odd": "text", "no agent": {"last": 1}, "odd argv": dict(agent="codex", last=6, argv="codex --token private")})))
+            self.assertEqual(set(J.load(d)), {"good", "odd argv"})
+            self.assertTrue(J.flush(d, {"new": dict(agent="devin", last=7)}, 8.0))
+            self.assertEqual(set(J.load(d)), {"good", "odd argv", "new"})
+            self.assertEqual(set(json.loads(path.read_text())["records"]), {"good", "odd", "no agent", "odd argv", "new"})
+            self.assertNotIn("private", path.read_text())
+
+    def test_the_old_file_stays_when_the_new_one_does_not_read_back(self):
+        with tempfile.TemporaryDirectory() as d:
+            J.flush(d, {"a": dict(agent="claude", last=1)}, 2.0)
+            before = Path(J.path_for(d)).read_bytes()
+            real = os.fdopen
+            class Short:                                         # a disk that says yes and keeps half
+                def __init__(self, f): self.f = f
+                def __enter__(self): return self
+                def __exit__(self, *a): self.f.close()
+                def write(self, raw): return self.f.write(raw[:len(raw) // 2])
+                def __getattr__(self, name): return getattr(self.f, name)
+            with patch.object(os, "fdopen", lambda fd, mode="r", **k: Short(real(fd, mode, **k)) if mode == "w+b" else real(fd, mode, **k)):
+                self.assertFalse(J.flush(d, {"b": dict(agent="claude", last=3)}, 4.0))
+            self.assertEqual(Path(J.path_for(d)).read_bytes(), before)
+
+    def test_a_lock_on_a_file_that_was_replaced_is_not_a_lock(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as d:
+            name, real, swapped = Path(d, "agent-sessions.lock"), fcntl.flock, []
+            def flock(fd, how):
+                if not swapped:                                  # between our open and our flock another file takes the name
+                    swapped.append(1)
+                    name.unlink()
+                    name.touch()
+                return real(fd, how)
+            with patch.object(fcntl, "flock", flock):
+                fd = J._lock(d, 1.0)
+            self.assertEqual(os.fstat(fd).st_ino, name.stat().st_ino)
+            self.assertIsNone(J._lock(d, 0))
+            os.close(fd)
 
 
 class ReadBackTests(unittest.TestCase):

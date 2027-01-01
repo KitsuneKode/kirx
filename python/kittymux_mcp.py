@@ -17,14 +17,14 @@ import time
 
 import kittymux_agentsnap as snap
 import kittymux_answer as answer
-import kittymux_ask as ask
+import kittymux_requests as requests
 import kittymux_inbox
 import kittymux_journal as journal
 import kittymux_layout as layout
 import kittymux_sockets as sockets
 
 PANE = r"w([1-9][0-9]{0,9})\.([1-9][0-9]{0,9})"
-HEX = ask.ID
+HEX = requests.ID
 STATES = ("waiting", "done", "error", "limited", "idle")
 MAX_INPUT = 65536
 MAX_FILE = 2 * 1024 * 1024
@@ -220,7 +220,7 @@ def decide(root, key, decision, request_id):
     if not answer_enabled():
         raise Unavailable("MCP answers are disabled by default.")
     try:
-        confirmed = ask.submit(root / "asks", key, decision, request_id, confirm=answer.confirm_mcp_answer)
+        confirmed = requests.submit(root / "asks", key, decision, request_id, confirm=answer.confirm_mcp_answer)
     except (OSError, ValueError, RecursionError, OverflowError):
         raise Unavailable("Request changed, expired, already answered or unavailable. No answer sent.") from None
     if not confirmed:

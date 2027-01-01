@@ -568,7 +568,7 @@ class MuxAskTests(unittest.TestCase):
             os.makedirs(bindir)
             shutil.copy(self.BIN, os.path.join(bindir, "mux-ask"))
             os.mkdir(os.path.join(root, "python"))
-            shutil.copy(os.path.join(os.path.dirname(self.BIN), "../python/kittymux_ask.py"), os.path.join(root, "python"))
+            shutil.copy(os.path.join(os.path.dirname(self.BIN), "../python/kittymux_requests.py"), os.path.join(root, "python"))
             calls = os.path.join(root, "mux-status.calls")
             for name, body in (("mux-status", f'printf "%s\\n" "$*" >> {shlex.quote(calls)}\n'),
                                ("hyprctl", f'printf \'{{"pid": %s}}\\n\' "$(cat {shlex.quote(os.path.join(root, "focused"))} 2>/dev/null || echo 0)"\n')):

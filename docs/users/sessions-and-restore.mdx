@@ -130,12 +130,12 @@ Then run `kirx sessions check`. It confirms the flags exist in the installed CLI
 
 ## The journal
 
-The scanner keeps `agent-sessions.json`: one record per agent session, with the agent, session id when exposed, directory, tab title, the command with its flags, first and last seen, last state, runs finished, time spent working and whether it is open. The scanner attempts updates on state changes and once a minute while an agent runs. A busy lock or failed write can leave a gap. Running status uses the last recorded open state and whether the owning kitty process still exists. The shared journal is private (mode `0600`). The limit of 300 records and 90 days applies to unpinned records.
+The scanner keeps `agent-sessions.json`: one record per agent session, with the agent, session id when exposed, directory, tab title, the command with its flags, first and last seen, last state, runs finished, time spent working and whether it is open. The scanner attempts updates on state changes and once a minute while an agent runs. When another kirX is writing or the disk refuses, the change stays in memory and is written on a later pass or when you quit. Only a crash in that moment can leave a gap. Running status uses the last recorded open state and whether the owning kitty process still exists. The shared journal is private (mode `0600`). The limit of 300 records and 90 days applies to unpinned records.
 
 Switch it off with `KITTYMUX_JOURNAL=0` or `touch ~/.local/state/kittymux/journal-off`. Switch autosave off with `KITTYMUX_AUTOSAVE=0` or `touch ~/.local/state/kittymux/autosave-off`.
 
 <Callout type="warn" title="Do not pass secrets as flags">
-  The journal masks sensitive flag values and common credential formats before writing. Reading an older journal rewrites it atomically with mode 0600. A busy lock or a failed write leaves the original for a later retry. Recovery drops masked arguments, so configure authentication in your agent. Other arguments, titles and paths can still contain private text. Saved kitty session files can include the original command.
+  The journal masks sensitive flag values and common credential formats before writing. Reading an older journal rewrites it with mode 0600. The old file stays until the new one has been checked. A busy lock or a failed write leaves it as it was for a later retry. Recovery drops masked arguments, so configure authentication in your agent. Other arguments, titles and paths can still contain private text. Saved kitty session files can include the original command.
 </Callout>
 
 ## Files

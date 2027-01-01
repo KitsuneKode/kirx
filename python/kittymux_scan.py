@@ -1046,6 +1046,8 @@ def _autosave_enabled() -> bool:
 
 def _quit_capture(boss, window, data) -> None:
     """Capture before teardown; the detached writer never needs the closing socket."""
+    if data.get("confirmed") and _journal_enabled():
+        _journal_mod()[0].save(_journal_rt(), state_dir(), time.time(), wait=0.25)       # no later pass will retry it
     if not data.get("confirmed") or not _autosave_enabled() or os.environ.get("KITTYMUX_PANEL") == "1":
         return
     if getattr(_RT, "exit_captured", False) or not callable(getattr(boss, "serialize_state_as_session", None)):
@@ -1303,10 +1305,8 @@ def _journal_tick(boss, live, wall: float) -> None:
         if J.close_missing(rt["recs"], os.getpid(), running, wall) or gone:
             rt["dirty"] = True
         _journal_prune_memory(wall)
-        if rt["dirty"] and wall - rt["flushed"] >= JOURNAL_FLUSH_GAP:
-            rt["flushed"] = wall
-            if J.flush(state_dir(), rt["recs"], wall):
-                rt["dirty"] = False
+        if wall - rt["flushed"] >= JOURNAL_FLUSH_GAP:
+            J.save(rt, state_dir(), wall)
     except Exception:
         _debug()
 
