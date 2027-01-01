@@ -6,7 +6,7 @@ rust-version = "1.82"
 publish = false
 
 [lib]
-crate-type = ["cdylib"]
+crate-type = ["cdylib", "rlib"]   # the painter carries it too
 
 [dependencies]
 fdeflate = "=0.3.7"
