@@ -177,26 +177,31 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         tile_cov = 1.0 - smoothstep(-0.5, 0.5, sd);
         return float4(lerp(hi, color.rgb, tile_cov), color.a);     // the rail: no cross over the tile
     }
-    float dg = abs(to_srgb(key.g) - to_srgb(bar.g)) * 255.0;
-    int stack_n = clamp(int(round(dg / 6.0)), 1, 5);
     float cy = max(y1 - 16.0 * sc, (y0 + y1) * 0.5);               // y grows UP: max is the top line (the tile and end mark slot)
-    for (int k = 0; k < 5; k++) {
-        if (k >= stack_n) break;
-        float2 tc = float2((PAD + float(k) * STACK_STEP + TILE_HALF) * sc, cy);
-        float sd = rrect_sd(p, tc, thalf, rt);
-        if (sd <= 0.5) {
-            tile_cov = 1.0 - smoothstep(-0.5, 0.5, sd);
-            break;
+    // Five tiles stop at x=64. The Close cover starts at x=90 even
+    // on the narrowest full bar. Finish one without carrying the other.
+    if (p.x < 70 * sc) {
+        float dg = abs(to_srgb(key.g) - to_srgb(bar.g)) * 255.0;
+        int stack_n = clamp(int(round(dg / 6.0)), 1, 5);
+        for (int k = 0; k < 5; k++) {
+            if (k >= stack_n) break;
+            float2 tc = float2((PAD + float(k) * STACK_STEP + TILE_HALF) * sc, cy);
+            float sd = rrect_sd(p, tc, thalf, rt);
+            if (sd <= 0.5) {
+                tile_cov = 1.0 - smoothstep(-0.5, 0.5, sd);
+                break;
+            }
+            if (k < stack_n - 1 && sd <= STACK_RING * sc + 0.5) {
+                tile_cov = 0.0;                                         // inside the front tile's gap ring: show hover/press row bg
+                break;
+            }
         }
-        if (k < stack_n - 1 && sd <= STACK_RING * sc + 0.5) {
-            tile_cov = 0.0;                                         // inside the front tile's gap ring: show hover/press row bg
-            break;
-        }
+        hi = lerp(hi, color.rgb, tile_cov);
+        return float4(hi, color.a);
     }
-    hi = lerp(hi, color.rgb, tile_cov);
     // A clipped title owns only the text slot. Keep its state visible
     // until the pointer reaches the existing 34 px Close hit area.
-    if (abs(to_srgb(key.b) - to_srgb(bar.b)) * 255 > 3 && mouse.x < width - 34)
+    if (abs(key.b - bar.b) > 0.0005 && mouse.x < width - 34)
         return float4(hi, color.a);
     // the close cross, in the top line of the row (a two-line row keeps its second line); every size in logical px × sc
     float cx = x1 - (PAD - INSET + 4.0) * sc;

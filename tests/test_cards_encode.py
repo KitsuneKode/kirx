@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 try:
-    from kittymux_atlas import CARD_FORMAT, CardField, plan
+    from kittymux_atlas import CARD_FORMAT, MOTION_STRIDE, CardField, plan
     import kittymux_barpx as B
     import kittymux_cards as cards
     import kittymux_groups as G
@@ -29,9 +29,14 @@ class CardFields(unittest.TestCase):
             self.assertEqual(declared[field.name], str(field.value))
         self.assertEqual(CardField.PANE_RECTS + 4 * 8, CardField.TITLE_WIDTH)
         self.assertEqual(CardField.PATH_STARTS + 8, CardField.CONTROL_MASK)
-        self.assertEqual(CardField.ZONE_WEIGHTS + 20, CardField.PULSE_CLOCK)
+        self.assertEqual(CardField.DROP_BOUNDS + 4, CardField.DROP_START)
         self.assertEqual(CardField.OLD_BANDS + 9, CardField.TARGET_TOP)
-        self.assertLess(max(CardField), 4 * (32 - 4))
+        self.assertEqual(declared["MOTION_STRIDE"], str(MOTION_STRIDE))
+        for width in range(32, 121):
+            occupied = {divmod(i, width-4 if i < CardField.FOCUS_CLOCK else MOTION_STRIDE)
+                        for i in range(CardField.MOTION_FLAGS + 1)}
+            self.assertEqual(len(occupied), CardField.MOTION_FLAGS + 1)
+            self.assertLess(max(occupied)[0], 4)
         tag = tuple(CARD_FORMAT >> shift & 15 for shift in (8, 4, 0))
         self.assertIn(f"float3{tag}", source)
         self.assertIn(str(CARD_FORMAT), (shaders/"kittymux-panefocus.slang").read_text())

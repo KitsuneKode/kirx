@@ -1,4 +1,10 @@
 textures persist
+# Draw the cards first so later groups can keep the completed frame.
+startgroup
+    animation_step 0
+    var bool HAS_CARDS = true
+    shaders kittymux-cards kittymux-pxbar
+endgroup
 # Kitty's redraw clocks. The visible pass reads the same monotonic clock
 # as Python so each interruption can start at the current colour.
 startgroup
@@ -25,19 +31,13 @@ startgroup
     output_texture persist
     shaders kittymux-motion
 endgroup
-# Keep a fully composed background only while a pointer reader starts.
+# Keep the composed background only while a pointer reader starts.
 startgroup
     animation_start user:kirx-prime
     animation_stop 1500 | user:kirx-open | user:kirx-cancel | tab-change
     animation_step 0
     output_texture persist
-    var bool HAS_CARDS = true
-    shaders kittymux-cards kittymux-pxbar
-endgroup
-startgroup
-    animation_step 0
-    var bool HAS_CARDS = true
-    shaders kittymux-cards kittymux-pxbar
+    shaders kittymux-motion
 endgroup
 startgroup
     animation_start user:kirx-open

@@ -456,7 +456,9 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
             import kittymux_float
             band = PX.band_at(osw, x, y)
             if band and band.kind == kind and (osw, band.tab_id) == what:
-                kittymux_float.show(get_boss(), band.tab_id)
+                if kittymux_float.show(get_boss(), band.tab_id) and tm.active_tab:
+                    import kittymux_motion
+                    kittymux_motion.pulse(tm, ("tab", tm.active_tab.id))
         elif kind == "rex-session":
             band = PX.band_at(osw, x, y)
             window = tm.active_tab.active_window if tm.active_tab is not None else None

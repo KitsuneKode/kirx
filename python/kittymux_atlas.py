@@ -9,6 +9,7 @@ STRIP = 22          # logical pixels of ink in a 36 px header
 TITLE = 240
 BUTTONS = 140
 CARD_FORMAT = 2874
+MOTION_STRIDE = 28
 
 
 @unique
@@ -40,7 +41,8 @@ class CardField(IntEnum):
     FOCUS_CLOCK = 59
     FOCUS_WEIGHTS = 62
     PREVIEW_CLOCK = 70
-    ZONE_WEIGHTS = 73
+    DROP_BOUNDS = 73
+    DROP_START = 77
     PULSE_CLOCK = 93
     PULSE_TOP = 96
     PULSE_BOTTOM = 97

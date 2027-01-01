@@ -224,7 +224,7 @@ def snapshot(tm, scene):
     shape = tuple((w, box) for w, box, *_ in sorted(panes, key=lambda p: p[1]))
     active = next((p[0] for p in panes if p[2]), None)
     tracks = getattr(tm, "_kirx_tracks", {})
-    for kind, dest in (("focus", active), ("preview", zone(scene[-1]))):
+    for kind, dest in (("focus", active), ("preview", zone(scene[8] if len(scene) > 8 else None))):
         if kind in tracks:
             prior, track = tracks[kind]
             if prior != shape or track[3] != dest:
@@ -249,6 +249,25 @@ def sidebar(zone, hits, height, scale):
     return 0, 0
 
 
+def encode_drop(field, preview, panes):
+    """Resolve the destination once instead of looking up a pane for every pixel."""
+    if not preview:
+        field(slot.DROP_BOUNDS + 2, 0)  # no positive x can be inside
+        return
+    l, t, r, b = panes[(preview >> 3) - 1][1]
+    edge = preview & 7
+    if edge == 1:
+        r = round((l+r)/2)
+    elif edge == 2:
+        l = round((l+r)/2)
+    elif edge == 3:
+        b = round((t+b)/2)
+    elif edge == 4:
+        t = round((t+b)/2)
+    for i, v in enumerate((l, t, r, b)):
+        field(slot.DROP_BOUNDS + i, v)
+
+
 def encode(field, motion, panes, bands, height, scale):
     """Three 12-bit fields give the same clock as KittyCustomShaderData,
     without losing fractional resolution in a long-lived kitty."""
@@ -264,11 +283,8 @@ def encode(field, motion, panes, bands, height, scale):
             field(slot.FOCUS_WEIGHTS+i, round(focus[1][2].get(wid, 0)*4095))
     if preview:
         clock(slot.PREVIEW_CLOCK, preview[1][0])
-        # Five possible drop zones per pane, two six-bit weights per texel.
-        values = [round(preview[1][2].get((w, edge), 0)*63) for w, *_ in panes for edge in range(1, 6)]
-        values.append(0)
-        for i in range(0, len(values)-1, 2):
-            field(slot.ZONE_WEIGHTS+i//2, values[i] + 64*values[i+1])
+        # If the pointer doubles back, resume the destination's current lift.
+        field(slot.DROP_START, round(preview[1][2].get(preview[1][3], 0)*4095))
         offset = slot.OLD_BANDS
         for key, weight in preview[1][2].items():
             if isinstance(key[0], str):

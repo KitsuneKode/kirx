@@ -148,7 +148,8 @@ def activate(tab, w, action):
         boss.combine(f"launch --location={where} --cwd=current", window_for_dispatch=w)
     elif action == "minimise":
         import kittymux_float
-        kittymux_float.minimise(boss, w)
+        if kittymux_float.minimise(boss, w) and getattr(w, "_kirx_min", None):
+            motion.pulse(w.tabref().tab_manager_ref(), ("restore", w.id))
     elif action in ("zoom", "restore"):
         from kitty.fast_data_types import toggle_maximized
         if getattr(tab.tab_manager_ref(), "wm_class", "") == "kittymux-float" or kittymux_minimise.count(tab) == 1:
@@ -662,7 +663,7 @@ def encode(side, scene, pal, resources, height, bar_scale, hits, tracks=(), band
     cr = cairo.Context(side)
 
     def pixel(index):
-        row, x = divmod(index - 4, width - 4)
+        row, x = divmod(index - 4, atlas.MOTION_STRIDE if index - 4 >= slot.FOCUS_CLOCK else width - 4)
         cr.rectangle(4 + x, row, 1, 1)
         cr.fill()
 
@@ -689,6 +690,7 @@ def encode(side, scene, pal, resources, height, bar_scale, hits, tracks=(), band
             if tone != "fg":
                 flags |= 16
         flags |= motion.encode(field, tracks, panes, bands, height, bar_scale) << 5
+    motion.encode_drop(field, preview, panes)
     field(slot.MOTION_FLAGS, flags | (8 if drop else 0))
     atlas.store_masks(side, packing, titles, buttons)
     lost = atlas.store_rows(side, viewport, [p[1] for p in panes], h)

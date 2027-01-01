@@ -34,6 +34,17 @@ class Motion(unittest.TestCase):
         self.assertEqual(motion.sample(c, 10.19), {1: 1})
         self.assertIsNone(motion.retarget(c, 1, 1, 11, .120))
 
+    def test_non_pointer_restore_does_not_start_a_pulse(self):
+        import kittymux_minimise as minimise
+        base = SimpleNamespace(_kirx_min="split")
+        group = SimpleNamespace(windows=[base])
+        tab = SimpleNamespace(id=1, windows=SimpleNamespace(active_main_group=group),
+                              current_layout=None, _kirx_cards=True, tab_manager_ref=Mock(), relayout=Mock())
+        with patch.object(minimise, "unzoom"), patch.object(motion, "pulse") as pulse:
+            minimise.focus(Mock())(tab)
+            self.assertIsNone(base._kirx_min)
+            pulse.assert_not_called()
+
     def test_no_replay_after_keyboard_change(self):
         a = motion.retarget(None, 1, 2, 10, .120)
         b = motion.retarget(a, 3, 1, 10.04, .120)
@@ -196,6 +207,14 @@ class Motion(unittest.TestCase):
             tm._kirx_tracks = {"focus": (shape, smooth)}
             self.assertIsNone(motion.snapshot(tm, (None, None, changed, None))[0])
             self.assertIsNone(motion.snapshot(tm, (None, None, panes, None))[0])
+
+    def test_split_and_swap_bounds(self):
+        panes = [(12, (8, 10, 600, 400)), (11, (604, 10, 1010, 400))]
+        for edge, expected in enumerate(((604,10,807,400), (807,10,1010,400), (604,10,1010,205),
+                                         (604,205,1010,400), (604,10,1010,400)), 1):
+            fields = {}
+            motion.encode_drop(fields.__setitem__, 16 + edge, panes)
+            self.assertEqual(tuple(fields[slot.DROP_BOUNDS + i] for i in range(4)), expected)
 
     def test_simultaneous_tracks_do_not_overwrite_each_other(self):
         writes = {}

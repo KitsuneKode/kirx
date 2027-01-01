@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from copy import copy
 
-import kittymux_motion as motion
-
 
 def hidden(group):
     return bool(group.windows and getattr(group.windows[0], "_kirx_min", None))
@@ -104,8 +102,6 @@ def minimise(tab, base, kind):
         tab.windows.set_active_group(other.id)
     tab.relayout()
     base._kirx_saved = (before, layout.layout_state().get("pairs"))
-    if getattr(tab, "_kirx_cards", None):
-        motion.pulse(tab.tab_manager_ref(), ("restore", base.id))
     tab.mark_tab_bar_dirty()
     return True
 
@@ -158,8 +154,6 @@ def focus(original):
                 ly.pairs_root = tree
         original(tab)
         tab.relayout()
-        if getattr(tab, "_kirx_cards", None):
-            motion.pulse(tab.tab_manager_ref(), ("tab", tab.id))
     return changed
 
 
