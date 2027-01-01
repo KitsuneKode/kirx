@@ -166,19 +166,22 @@ key Return
 wait_for counts 1 2 1
 wait_for has "Stand-in fork $sid"
 cmp "$repo/.env" "$repo/.worktrees/trial/.env"
-preview=$(cd "$repo" && cli worktree remove trial)
-grep -Fq "Ignored files beyond unchanged copies: 0" <<<"$preview"
-grep -Fq "Repeat with --yes" <<<"$preview"
-[ -f "$repo/.worktrees/trial/.env" ] || fail "preview removed a worktree"
 printf 'new value\n' >>"$repo/.worktrees/trial/.env"
-if (cd "$repo" && cli worktree remove trial --yes); then fail "removed edited ignored file"; fi
+if (cd "$repo" && cli worktree put-away trial </dev/null 2>"$T/asked"); then fail "closed an agent without asking"; fi
+grep -Fq "Close its tab too? Add --yes to agree" "$T/asked" || fail "no question about the tab: $(cat "$T/asked")"
 wait_for counts 1 2 1
-(cd "$repo" && cli worktree remove trial --yes --discard-ignored)
+(cd "$repo" && cli worktree put-away trial --yes)
 wait_for counts 1 2
+trashed="$HOME_TEST/.local/share/Trash"
+[ ! -e "$repo/.worktrees/trial" ] && grep -q new "$trashed/files/trial/.env" || fail "the folder is not in the private Trash"
+grep -Fxq "Path=$repo/.worktrees/trial" "$trashed/info/trial.trashinfo" || fail "a file manager could not restore it"
+(cd "$repo" && cli projects restore trial)
+grep -q new "$repo/.worktrees/trial/.env" && [ ! -e "$trashed/files/trial" ] || fail "restore lost the edit"
+git -C "$repo/.worktrees/trial" status --porcelain || fail "git does not work after the restore"
 K close-tab --match "window_id:$source_id"
 wait_for counts 1
 [ "$(others)" = "$before" ] || fail "another kitty changed"
-echo "PASS: exact fork in a split and a prepared worktree, preview and close only its tab"
+echo "PASS: exact fork in a split and a prepared worktree, asks, closes only its tab, Trash and back"
 open_projects() {
     K focus-window --match "id:$LOCAL"
     "${private[@]}" KITTY_LISTEN_ON="$SOCK" KITTY_WINDOW_ID="$LOCAL" "$ROOT/bin/kirx" projects

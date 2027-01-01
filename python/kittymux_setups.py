@@ -58,7 +58,7 @@ def _decode(raw):
             argv.extend(args)
         return plan
     except (ValueError, TypeError, AttributeError, KeyError, IndexError, RecursionError) as e:
-        raise ValueError("Invalid setup. Check the panes, commands and prompts") from e
+        raise ValueError("This setup is not valid. Each pane needs a folder that exists in full, one program without options and, for an agent, a one-line prompt. Fix the file, or save the tab again under another name") from e
 
 
 @dataclass
@@ -87,7 +87,7 @@ class Review:
 
 def _review(state, name, raw):
     if len(raw) > projects.MAX_BYTES:
-        raise ValueError("Setup file too large")
+        raise ValueError(f"This setup is over {projects.MAX_BYTES // 1024} KB. Shorten it, or save the tab again under another name")
     plan = _decode(raw)
     stamp = hashlib.sha256(raw + b"\0" + json.dumps(plan).encode()).hexdigest().encode()
     return Review(plan, Path(state, "approved-setup-" + name), stamp)
@@ -98,10 +98,10 @@ def read(state, name):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
-        raise ValueError(f"No setup named {name}") from None
+        raise ValueError(f"No setup is called {name}. Save this tab as one with: kirx setup --save {name}") from None
     with os.fdopen(fd, "rb") as f:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            raise ValueError("Expected a setup file")
+            raise ValueError(f"{path} is not a file. Move it aside and save the setup again")
         return _review(state, name, f.read(projects.MAX_BYTES + 1))
 
 

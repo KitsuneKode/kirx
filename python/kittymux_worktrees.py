@@ -1,193 +1,45 @@
-"""One agent per branch, with a private opt-in list of ignored project files."""
-from collections import defaultdict
-from contextlib import contextmanager
+"""One agent per branch in its own checkout. Make one, put it away in the desktop's Trash, bring it back.
+
+Nothing here deletes a checkout or a branch. Putting away is one rename (kittymux_trash), so every file moves along, also one written
+while it happens. What a rename cannot keep is git's side: `git gc` and `git worktree prune` see a checkout without a folder. `_hold` says how
+that is kept, `_release` undoes it. Every step can be repeated, so a kill at any moment leaves something the next command understands."""
+from contextlib import contextmanager, suppress
 import fcntl
 import hashlib
-import json
+from itertools import count
 import os
 from pathlib import Path
 import re
 import secrets
+import shlex
 import stat
-import subprocess
-import sys
 import tempfile
+from types import SimpleNamespace
 
+import kittymux_copies as copies
 import kittymux_fanout as fanout
 import kittymux_files as files
+import kittymux_trash as trash
+
+LOCK = "Put away by kirX. "
+KEPT = "refs/kirx/put-away/"
+QUIET = SimpleNamespace(label="", say=lambda text: None)
 
 
-MAX_RECORD = 32 * 1024 * 1024
-
-
-def _record(state, repo, branch=""):
-    key = hashlib.sha256(os.fsencode(repo) + b"\0" + branch.encode()).hexdigest()
-    return Path(state, "worktrees", key + ".json")
-
-
-def _write(path, data):
-    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as tmp:
-        try:
-            tmp.write(json.dumps(data, separators=(",", ":")))
-            if tmp.tell() > MAX_RECORD:
-                raise ValueError("Too many files to record safely. Choose fewer paths")
-            tmp.flush()
-            os.replace(tmp.name, path)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
-
-
-def _checked(repo, name, *, source=True, directory=False, missing_ok=False):
-    if (not isinstance(name, str) or not name or len(name) > 1024 or not name.isprintable()
-            or any(p in ("", ".", "..", ".git", ".worktrees") for p in name.split("/"))):
-        raise ValueError("Choose a relative path inside the repository")
-    path = Path(repo, name)
-    if os.path.realpath(path) != str(path) or path.is_symlink():
-        raise ValueError(f"Linked path: {name!r}")
-    if source:
-        try:
-            path.lstat()
-        except FileNotFoundError:
-            if missing_ok:
-                return None
-            raise ValueError(f"Missing file: {name!r}") from None
-    elif os.path.lexists(path):
-        raise ValueError(f"Already present: {name!r}")
-    # A directory ignored today can contain files added to the index earlier.
-    rc, tracked, _ = fanout._git(["--literal-pathspecs", "ls-files", "-z", "--", name], repo)
-    if rc or tracked or fanout._git(["check-ignore", "-q", "--", name + ("/" if directory or path.is_dir() else "")], repo)[0]:
-        raise ValueError(f"Choose an ignored, untracked path: {name!r}")
-    return path
-
-
-def suggestions(repo):
-    names = []
-    for name in (".env", ".env.local", "node_modules", ".venv"):
-        try:
-            _check_tree(_checked(repo, name))
-            names.append(name)
-        except (OSError, ValueError):
-            pass
-    return names
-
-
-def configure(state, repo, names):
-    if not isinstance(names, list) or len(names) > 64:
-        raise ValueError("Choose up to 64 paths")
-    for name in names:
-        _check_tree(_checked(repo, name))
-    _write(_record(state, repo), dict(paths=list(dict.fromkeys(names))))
-
-
-def selection(state, repo):
-    path = _record(state, repo)
-    if not path.exists():
-        return []
-    data = files.read_json(path, {}, limit=512*1024)
-    paths = data.get("paths")
-    if not isinstance(paths, list) or len(paths) > 64:
-        raise ValueError("Check your worktree copy list")
-    present = []
-    for name in paths:
-        if _checked(repo, name, missing_ok=True) is None:
-            print(f"Skipping missing worktree file {name!r}", file=sys.stderr)
-        else:
-            present.append(name)
-    return present
-
-
-def _check_tree(root, copies=None, prefix=""):
-    """Only preserve links whose targets move together with this directory."""
-    def visit(path, name, mode):
-        if stat.S_ISDIR(mode):
-            with os.scandir(path) as children:
-                for child in children:
-                    if child.name in (".git", ".worktrees"):
-                        raise ValueError(f"Cannot copy nested repository {child.path!r}")
-                    if child.is_file(follow_symlinks=False) and copies is None:
-                        continue
-                    visit(child.path, name + "/" + child.name, child.stat(follow_symlinks=False).st_mode)
-            return
-        if stat.S_ISLNK(mode):
-            path = Path(path)
-            target = path.readlink()
-            try:
-                resolved = path.resolve(strict=True)
-            except (OSError, RuntimeError) as e:
-                raise ValueError(f"Broken link {str(path)!r}") from e
-            depth = len(path.parent.relative_to(root).parts)
-            for part in target.parts:
-                depth += -1 if part == ".." else 1
-                if depth < 0:
-                    break
-            if depth < 0 or target.is_absolute() or not resolved.is_relative_to(root):
-                raise ValueError(f"Link would leave the copied folder: {str(path)!r}")
-        elif not stat.S_ISREG(mode):
-            raise ValueError(f"Cannot copy special file {str(path)!r}")
-        if copies is not None:
-            copies[name] = _digest(path, mode)
-    visit(root, prefix, root.lstat().st_mode)
-
-
-def _copy(repo, tree, name, *, resume=False):
-    src = _checked(repo, name)
-    dst = Path(tree, name)
-    if resume and dst.exists():  # Finish can fill gaps but must never follow a link or replace a file.
-        _checked(tree, name)
-        _check_tree(dst)
-        if any(p.is_symlink() and not (src / p.relative_to(dst)).is_symlink() for p in dst.rglob("*")):
-            raise ValueError(f"Unexpected link inside {name!r}")
-    else:
-        _checked(tree, name, source=False, directory=src.is_dir())
-    _check_tree(src)
-    dst.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    subprocess.run(["cp", "--reflink=auto", "--preserve=mode", "-R", "-P", "-T", "-n", "--", src, dst],
-                   check=True, stderr=subprocess.PIPE)
-    _check_tree(dst)
-
-
-def check_branch(branch):
-    if (not isinstance(branch, str) or not branch.isprintable() or not branch or branch.startswith("-")
-            or branch.startswith("@{-") or not fanout.valid_branch(branch, "/")):
-        raise ValueError("Choose a valid Git branch name")
-
-
-def _registration(path):
-    try:
-        info = Path(path, ".git").lstat()
-    except FileNotFoundError:
-        raise ValueError("Cannot find the worktree registration") from None
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError("Cannot verify the worktree registration")
-    return [info.st_dev, info.st_ino, info.st_mtime_ns]
-
-
-def _digest(path, mode):
-    if stat.S_ISLNK(mode):
-        return "link:" + hashlib.sha256(os.fsencode(os.readlink(path))).hexdigest()
-    if not stat.S_ISREG(mode):
-        raise ValueError(f"Unexpected file {str(path)!r}")
-    digest = hashlib.sha256(str(mode).encode())
-    with open(path, "rb") as stream:
-        for chunk in iter(lambda: stream.read(128 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def _manifest(repo, paths):
-    copies = {}
-    for name in paths:
-        _check_tree(_checked(repo, name), copies, name)
-    return copies
-
-
-class _Worktree(dict):
-    """Only the JSON fields survive a restart. Never trust a record to name its own state file."""
+# ── records ───────────────────────────────────────────────────────────────────
+class Tree(dict):
+    """What kirX remembers about one checkout. `places` lists where a rename may have left it: whichever holds the same inode is right."""
     def __init__(self, record, data):
         super().__init__(data)
         self.record = record
-        self.verified = {}
+
+    def save(self, **changes):
+        self.update(changes)
+        files.write_json(self.record, self)
+
+
+def _record(state, repo, name):
+    return Path(state, "worktrees", hashlib.sha256(os.fsencode(repo) + b"\0" + os.fsencode(name)).hexdigest() + ".json")
 
 
 @contextmanager
@@ -197,376 +49,459 @@ def _exclusive(record):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise ValueError("A worktree operation is already in progress. Try again shortly") from None
+            raise ValueError("Another kirX command is working on this worktree. Wait for it to finish and try again") from None
         yield
 
 
-def _unfinished(branch):
-    return f"Worktree {branch} is unfinished. Use kirx worktree finish {branch} or kirx worktree remove {branch}"
-
-
-def create(state, repo, branch, agent, base_ref="HEAD"):
-    check_branch(branch)
-    record = _record(state, repo, branch)
-    with _exclusive(record):
-        return _create(state, repo, branch, agent, base_ref, record)
-
-
-def _create(state, repo, branch, agent, base_ref, record):
-    if fanout._git(["rev-parse", "--show-superproject-working-tree"], repo)[1]:
-        raise ValueError("Cannot create worktrees inside a submodule")
-    if not Path(repo, ".git").is_dir():
-        raise ValueError("Use a main checkout with a .git folder. Bare repositories and a separate Git directory are unsupported")
-    if record.exists():
-        old = lookup(state, repo, branch)
-        if old.get("moved"):
-            raise ValueError(_pending(old))
-        if old.get("preparing"):
-            raise ValueError(_unfinished(branch))
-    base = fanout.resolve_base(repo, base_ref)
-    if not base:
-        raise ValueError("Cannot find the base commit")
-    paths = selection(state, repo)
-    copies = _manifest(repo, paths)
-    item = None
-
-    def prepare(plan):
-        nonlocal item
-        path = Path(plan["path"])
-        try:
-            path.mkdir(parents=True)
-        except FileExistsError:
-            raise ValueError(f"{path} already exists. Choose another branch") from None
-        item = _Worktree(record, plan)
-        item.update(token=secrets.token_hex(16), paths=paths, base=base, preparing=True,
-                    directory=path.stat().st_ino, copies=copies)
-        try:
-            _write(record, item)
-        except BaseException:
-            path.rmdir()
-            raise
-
-    try:
-        _, error = fanout.create(repo, branch, base, [agent], base_ref=base_ref, single=True, before_add=prepare)
-    except KeyboardInterrupt:
-        raise ValueError(_unfinished(branch)) from None
-    if error:
-        if item and not _cancel_empty(repo, item):
-            raise ValueError(f"{error}. {_unfinished(branch)}")
-        raise ValueError(error.replace("pick another --name", "choose another branch"))
-    try:
-        item["registration"] = _registration(item["path"])
-        _write(record, item)
-        return _complete(item, repo)
-    except (KeyboardInterrupt, OSError, ValueError, subprocess.SubprocessError, RecursionError) as e:
-        why = "Copy interrupted" if isinstance(e, KeyboardInterrupt) else f"Worktree preparation failed: {e}"
-        try:
-            _remove(repo, item, rollback=base)
-        except (ValueError, OSError) as kept:
-            raise ValueError(f"{why}. Cleanup kept branch {branch} for inspection: {kept}") from e
-        raise ValueError(f"{why}. Worktree and branch {branch} removed") from e
-
-
-def _cancel_empty(repo, item):
-    path = Path(item["path"])
-    if any(row[0] == "worktree " + str(path) for row in fanout.registrations(repo)):
-        return False
-    branch = item["branch"]
-    rc, _, err = fanout._git(["rev-parse", "--verify", "-q", "refs/heads/" + branch], repo)
-    if rc not in (0, 1):
-        raise ValueError(err or "Cannot check the branch")
-    if os.path.lexists(path):
-        if path.lstat().st_ino != item["directory"] or path.is_symlink() or any(path.iterdir()):
-            return False
-        path.rmdir()
-    item.record.unlink(missing_ok=True)
-    if rc == 0:
-        raise ValueError(f"No registered checkout. Cleaned the empty reservation and kept branch {branch}")
-    return True
-
-
-def _complete(item, repo, **options):
-    for name in item["paths"]:
-        _copy(repo, item["path"], name, **options)
-    if options.get("resume") and _manifest(item["path"], item["paths"]) != item["copies"]:
-        raise ValueError("Copied files differ from the manifest. Save any edits and retry finish")
-    item["preparing"] = False
-    _write(item.record, item)
-    return item
-
-
-def _git(cwd, *args):
-    rc, out, err = fanout._git(list(args), cwd)
-    if rc:
-        raise ValueError(err or "Git could not complete the operation")
-    return out
-
-
-def _resume_checkout(repo, item):
-    """A killed add leaves Git's initializing lock and may leave no index."""
-    path, branch, base = item["path"], item["branch"], item["base"]
-    entry = next((r for r in fanout.registrations(repo) if r[0] == "worktree " + path), None)
-    if not entry:
-        if any(Path(path).iterdir()):
-            raise ValueError(f"Files appeared in {path}. Move them to safety before retrying")
-        _git(repo, "worktree", "add", "-q", "-b", branch, path, base)
-    if fanout.registered_tip(repo, branch, path) != base:
-        raise ValueError("The unfinished branch has changed")
-    if entry and "locked initializing" in entry:
-        _idle(path)
-        admin = Path(_git(path, "rev-parse", "--absolute-git-dir"))
-        if not (admin / "index").exists():
-            lock = admin / "index.lock"
-            if lock.exists() and lock.lstat().st_size == 0:
-                lock.unlink()
-            _git(path, "read-tree", "HEAD")
-        # Feed only missing names, never --force. Git may otherwise replace
-        # a linked parent while writing a missing descendant.
-        missing = _git(path, "ls-files", "--deleted", "-z")
-        for name in filter(None, missing.split("\0")):
-            parent = os.path.dirname(os.path.join(path, name))
-            if os.path.realpath(parent) != parent:
-                raise ValueError(f"Linked folder in {path}")
-        if missing:
-            rc, _, err = fanout._git(["checkout-index", "--stdin", "-z"], path, 60, os.fsencode(missing))
-            if rc:
-                raise ValueError(err or f"Could not restore missing files at {path}")
-        _git(repo, "worktree", "unlock", path)
-    item["registration"] = _registration(path)
-    _write(item.record, item)
-
-
-def finish(state, repo, item):
-    with _exclusive(item.record):
-        if item.get("moved"):
-            raise ValueError(_pending(item))
-        _verify(item)
-        if not item.get("preparing"):
-            raise ValueError("No unchanged, unfinished checkout to finish")
-        if not item.get("registration"):
-            _resume_checkout(repo, item)
-        if fanout.registered_tip(repo, item["branch"], item["path"]) != item["base"]:
-            raise ValueError("The unfinished branch has changed")
-        fanout.check_contents(item["path"])
-        if _manifest(repo, item["paths"]) != item["copies"] or _inventory(item)[1]:
-            raise ValueError("Copy inputs or checkout files changed. Review them before removing the worktree")
-        return _complete(item, repo, resume=True)
-
-
-def lookup(state, repo, branch):
-    check_branch(branch)
-    record = _record(state, repo, branch)
+def _load(record):
     if not record.exists():
-        raise ValueError("No matching kirX worktree here")
-    item = files.read_json(record, {}, limit=MAX_RECORD)
-    expected = os.path.join(repo, ".worktrees", branch.replace("/", "-"))
-    moved = item.get("moved")
-    if (item.get("branch") != branch or item.get("path") != expected or not isinstance(item.get("agent"), str)
-            or not isinstance(item.get("base_ref"), str) or not re.fullmatch("[0-9a-f]{32}", str(item.get("token")))
-            or not re.fullmatch("[0-9a-f]{40}", str(item.get("base")))
-            or not isinstance(item.get("paths"), list) or not isinstance(item.get("copies"), dict)
-            or not all(isinstance(name, str) for name in item["paths"])
-            or not isinstance(item.get("directory"), int) or type(item.get("preparing")) is not bool
-            or (("registration" in item or not item["preparing"]) and
-                (not isinstance(item.get("registration"), list) or len(item["registration"]) != 3
-                 or not all(type(n) is int for n in item["registration"])))
-            or ("moved" in item and (not re.fullmatch(re.escape(os.path.dirname(expected)) + r"/\.removing-[0-9a-f]{24}", str(moved))
-                                     or not re.fullmatch("[0-9a-f]{40}", str(item.get("tip")))))):
-        raise ValueError(f"Worktree record corrupt. Check git worktree list, then move {record} aside and retry")
-    return _Worktree(record, item)
+        return None
+    item = files.read_json(record, {})
+    if not (all(isinstance(item.get(k), str) for k in ("name", "repo", "path", "agent", "token", "base")) and isinstance(item.get("places"), list)
+            and all(isinstance(p, str) for p in item["places"])):
+        raise ValueError(f"kirX cannot read its record of this worktree. Move {record} aside, then give the folder's full path instead of its name")
+    return Tree(record, item)
 
 
-def location(item):
-    moved = item.get("moved")
-    return moved if moved and os.path.lexists(moved) else item["path"]
-
-
-def _pending(item):
-    path = location(item)
-    where = f"Removal pending at {path}" if os.path.lexists(path) else "Worktree already removed"
-    return f"{where}. Retry kirx worktree remove {item['branch']}"
-
-
-def _verify(item):
-    path = location(item)
-    if not os.path.lexists(path):
-        if item.get("moved"):
-            return
-        raise ValueError(f"Worktree missing at {path}. Check branch {item['branch']} before retrying")
-    if os.path.realpath(path) != path or item["directory"] != os.stat(path).st_ino:
-        raise ValueError(f"The worktree has been replaced at {path}")
-    if item.get("preparing") and not item.get("registration"):
-        return
-    # A move rewrites the .git pointer in place. Check its inode and Git's
-    # two-way registration while a move is pending, otherwise also its mtime.
-    count = 2 if item.get("moved") else 3
-    if item.get("registration", [])[:count] != _registration(path)[:count]:
-        raise ValueError(f"The worktree has been replaced at {path}")
-
-
-def _rebuildable(path, top):
-    markers = {
-        "node_modules": ("package.json",), "dist": ("package.json",),
-        "target": ("Cargo.toml",), ".venv": ("pyproject.toml", "requirements.txt"),
-        "__pycache__": ("pyproject.toml", "requirements.txt", "setup.py"),
-    }
-    return (top in markers and not (path / top).is_symlink() and (path / top).is_dir()
-            and any((path / name).is_file() and not (path / name).is_symlink() for name in markers[top]))
-
-
-def _fingerprint(path):
-    info = path.lstat()
-    if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
-        raise ValueError(f"Unexpected file {str(path)!r}")
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode
-
-
-def _inventory(item):
-    path = Path(location(item))
-    listing = _git(str(path), "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
-    groups, protected, outputs = defaultdict(list), {}, {}
-    for name in filter(None, listing.split("\0")):
-        top = name.partition("/")[0]
-        file = path / name
-        stamp = _fingerprint(file)
-        if name in item["copies"]:
-            # Reuse a content check only within this invocation, including across
-            # the rename. ctime catches same-size edits with a restored mtime.
-            if item.verified.get(name) == stamp:
-                continue
-            if _digest(file, stamp[-1]) == item["copies"][name]:
-                item.verified[name] = stamp
-                continue
-        if top not in outputs:
-            outputs[top] = _rebuildable(path, top)
-        blocked = item["preparing"] or name in item["copies"] or not outputs[top]
-        if blocked:
-            protected[name] = stamp
-        groups[top, blocked].append(name)
-    return groups, protected
-
-
-def ignored(item):
-    _verify(item)
-    path = location(item)
-    if not os.path.lexists(path) or (item.get("preparing") and not os.path.lexists(os.path.join(path, ".git"))):
-        return 0, []
-    groups, _ = _inventory(item)
-    rows = []
-    for (top, blocked), names in groups.items():
-        label = top if names == [top] else f"{top}/ ({len(names)})"
-        rows.append(ascii(label)[1:-1] + (" [blocks removal]" if blocked else " [will be deleted]"))
-    return sum(map(len, groups.values())), rows
-
-
-def _idle(path):
-    """A rename doesn't dislodge cwd, open directories or writable files."""
-    for pid in os.listdir("/proc"):
-        if not pid.isdecimal():
-            continue
-        proc = "/proc/" + pid
+def records(state, repo):
+    """Every checkout of this project that kirX knows, readable records only."""
+    found = []
+    for path in Path(state, "worktrees").glob("*.json"):
         try:
-            if os.stat(proc).st_uid != os.getuid():
-                continue
-            for link in ["cwd", *("fd/" + fd for fd in os.listdir(proc + "/fd"))]:
-                try:
-                    target = os.readlink(proc + "/" + link)
-                except OSError:
-                    continue
-                if target == path or target.startswith(path + "/"):
-                    name = files.read_text(proc + "/comm", 256) or "unknown"
-                    raise ValueError(f"Close process {ascii(name.strip())} (PID {pid}) using {path} before removal")
+            item = _load(path)
+        except ValueError:
+            continue
+        if item["repo"] == repo:
+            found.append(item)
+    return sorted(found, key=lambda item: item["name"])
+
+
+def main_checkout(cwd):
+    repo = fanout.main_repo(cwd)
+    if not repo or not Path(repo, ".git").is_dir():
+        raise ValueError("Go to the main checkout of a Git project first. Bare repositories, submodules and a separate Git directory are not supported")
+    return repo
+
+
+def _checkouts(common):
+    """{folder: admin directory} for every linked checkout git has on record, whether or not the folder is there."""
+    found = {}
+    for link in Path(common, "worktrees").glob("*/gitdir"):
+        try:
+            folder = os.fsdecode(link.read_bytes()).rstrip("\n")
         except OSError:
             continue
+        found[os.path.dirname(os.path.normpath(link.parent / folder))] = link.parent
+    return found
 
 
-def _check(repo, item, discard):
-    _verify(item)
-    path = location(item)
-    tip = fanout.registered_tip(repo, item["branch"], path)
-    if not tip:
-        raise ValueError(f"Missing worktree at {path}")
-    fanout.check_contents(path)
-    _, protected = _inventory(item)
-    if protected and not discard:
-        examples = ", ".join(ascii(n) for n in list(protected)[:5])
-        raise ValueError(f"Keeping {examples}. Add --discard-ignored to --yes only after review")
-    return tip, protected
-
-
-def _anchor(repo, branch, tip):
-    ref = "refs/heads/" + branch
-    listing = _git(repo, "for-each-ref", "--contains", tip, "--format=%(refname) %(objectname) %(symref)",
-                   "refs/heads", "refs/remotes", "refs/tags")
-    for row in listing.splitlines():
-        fields = row.split()
-        if len(fields) == 2 and fields[0] != ref:
-            return fields
-    raise ValueError(f"Unmerged commits: kept branch {branch}. Merge it or save its tip on another branch or tag")
-
-
-def _drop_branch(repo, item):
-    branch, tip = item["branch"], item["tip"]
-    ref = "refs/heads/" + branch
-    for row in fanout.registrations(repo):
-        if "branch " + ref in row or row[0] in ("worktree " + item["path"], "worktree " + item["moved"]):
-            raise ValueError(f"Kept branch {branch}. Check {row[0]}")
-    rc, current, err = fanout._git(["rev-parse", "--verify", "-q", ref], repo)
-    if rc != 1:
-        if rc or current != tip:
-            raise ValueError(err or f"Worktree removed, kept branch {branch}. Check its commits")
-        # Lock the surviving ref in the same transaction as the compare-and-delete.
-        other, oid = _anchor(repo, branch, tip)
-        transaction = os.fsencode(f"verify {other}\0{oid}\0delete {ref}\0{tip}\0")
-        if fanout._git(["update-ref", "--no-deref", "--stdin", "-z"], repo, 60, transaction)[0]:
-            raise ValueError(f"Worktree removed, kept branch {branch}. Check its commits")
-    if fanout._git(["config", "--local", "--get-regexp", r"^branch\." + re.escape(branch) + r"\.[^.]+$"], repo)[0] == 0:
-        _git(repo, "config", "--local", "--remove-section", "branch." + branch)
-    item.record.unlink(missing_ok=True)
-
-
-def remove(repo, item, *, discard=False, close=None):
-    with _exclusive(item.record):
-        return _remove(repo, item, discard=discard, close=close)
-
-
-def _remove(repo, item, *, rollback=None, discard=False, close=None):
-    branch, path = item["branch"], item["path"]
-    check_branch(branch)
-    if path != os.path.join(repo, ".worktrees", branch.replace("/", "-")):
-        raise ValueError("Unexpected worktree path")
-    if item.get("moved") and not os.path.lexists(location(item)):
-        return _drop_branch(repo, item)
-    if item.get("preparing") and not item.get("registration"):
-        if _cancel_empty(repo, item):
-            return
-        _verify(item)
-        _resume_checkout(repo, item)
-    tip, approved = _check(repo, item, discard)
-    if tip != (rollback or item.get("tip", tip)):
-        raise ValueError(f"Branch {branch} changed during cleanup")
-    _anchor(repo, branch, tip)
-    if close and not close():
-        return False
-    _idle(location(item))
-    if not item.get("moved"):
-        item.update(moved=os.path.join(repo, ".worktrees", ".removing-" + secrets.token_hex(12)), tip=tip)
-        _write(item.record, item)
-    moved = item["moved"]
-    if location(item) == path:
-        _verify(item)
-        _git(repo, "worktree", "move", path, moved)
+def _admin(tree):
+    """The git record a checkout points at, or None for a repository, a submodule or a broken link."""
     try:
-        if _check(repo, item, discard) != (tip, approved):
-            raise ValueError("Checkout changed during removal")
-        _idle(moved)
-        _git(repo, "worktree", "remove", moved)
-    except (ValueError, OSError) as e:
-        if not os.path.lexists(moved) or os.path.lexists(path) or fanout._git(["worktree", "move", moved, path], repo)[0]:
-            raise ValueError(f"Retry removal. Inspect {moved}. {e}") from e
-        item.pop("moved")
-        item.pop("tip")
-        item["registration"] = _registration(path)
-        _write(item.record, item)
-        raise ValueError(f"Restored {path}. {str(e).replace(moved, path)}") from e
-    _drop_branch(repo, item)
+        text = os.fsdecode(Path(tree, ".git").read_bytes())
+    except OSError:
+        return None
+    admin = Path(os.path.normpath(os.path.join(tree, text.removeprefix("gitdir:").strip())))
+    return admin if text.startswith("gitdir:") and (admin / "gitdir").is_file() else None
+
+
+def _common(admin):
+    """The repository an admin directory belongs to. A half-made one may not say so yet."""
+    return os.path.normpath(os.path.join(admin, (files.read_text(admin / "commondir", 4096) or "../..").strip()))
+
+
+def where(item):
+    """The folder is wherever its inode is: in place, in the Trash, or where `git worktree move` took it."""
+    for path in [*item["places"], *_checkouts(item["repo"] + "/.git")]:
+        try:
+            info = os.lstat(path)
+        except OSError:
+            continue
+        # Nothing was ever moved: the folder with the name is the one, also after a backup gave it a new inode.
+        if stat.S_ISDIR(info.st_mode) and (info.st_ino == item.get("ino") or path == item["path"] and not item.get("trash")):
+            return path
+    there = item.get("trash")       # Moved to a new disk, Trash and all, every inode changed. The note still tells.
+    return there if there and os.path.isdir(there) and trash.about(there, item["path"]) else None
+
+
+def trashed(item):
+    return bool(item.get("trash")) and where(item) == item["trash"]
+
+
+def _say(command, item):
+    return f"kirx worktree {command} {shlex.quote(item['name'])}"
+
+
+def unfinished(item):
+    return f"{item['name']} is unfinished. Continue with: {_say('finish', item)}. Or put it in the Trash with: {_say('put-away', item)}"
+
+
+def find(state, repo, name):
+    """A name kirX gave, or the exact path of any other checkout of this repository."""
+    if not os.path.isabs(name):
+        item = _load(_record(state, repo, name))
+        if item:
+            return item
+        raise ValueError(f"kirX made no worktree called {ascii(name)} here. For another one give its full path, as shown by: git worktree list")
+    path = os.path.normpath(name)
+    for item in records(state, repo):
+        if path == item["name"] or path in item["places"] or path == where(item):
+            return item
+    if path == repo:
+        raise ValueError("This is the main checkout, which stays. Pick another path from: git worktree list")
+    if os.path.realpath(path) != path or path not in _checkouts(repo + "/.git"):
+        raise ValueError(f"{path} is not a worktree of this repository. Pick a path from: git worktree list")
+    return Tree(_record(state, repo, path), dict(name=path, repo=repo, path=path, agent="", token="", base="", places=[path]))
+
+
+@contextmanager
+def _held(state, repo, name):
+    """The record, read again once no other command is working on it."""
+    with _exclusive(find(state, repo, name).record):
+        yield find(state, repo, name)
+
+
+# ── putting away ──────────────────────────────────────────────────────────────
+def survey(tree):
+    """Bytes on disk, and (git's record, folder) of other checkouts inside this one."""
+    size, nested, todo = 0, [], [tree]
+    while todo:
+        folder = todo.pop()
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            continue       # Unreadable to us. It moves along all the same.
+        for entry in entries:
+            try:
+                size += entry.stat(follow_symlinks=False).st_blocks * 512
+                if entry.is_dir(follow_symlinks=False):
+                    todo.append(entry.path)
+                elif entry.name == ".git" and folder != tree and (admin := _admin(folder)):
+                    nested.append((admin, folder))
+            except OSError:
+                continue
+    return size, nested
+
+
+def _many(n, one):
+    return f"{n} {one}{'' if n == 1 else 's'}"
+
+
+def summary(item):
+    """One line to read before it goes. It informs. Nothing depends on it being right."""
+    tree = where(item)
+    if not tree:
+        raise ValueError(_missing(item))
+    rc, out, _ = fanout._git(["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"], tree)
+    parts = ["changes unknown" if rc else _many(len(out.splitlines()), "uncommitted file")]
+    rc, remotes, _ = fanout._git(["remote"], tree)
+    if not rc and not remotes:
+        parts.append("no remote to push to")
+    else:
+        rc, ahead, _ = fanout._git(["rev-list", "--count", "HEAD", "--not", "--remotes"], tree)
+        parts.append("commits unknown" if rc else _many(int(ahead), "commit") + " not pushed")
+    return f"Put away {item['name']}: {', '.join(parts)}, {copies.human(survey(tree)[0])}. It goes to the Trash"
+
+
+def _missing(item):
+    if item.get("preparing") and not item.get("trash"):
+        return f"{item['name']} has no folder yet. Make it with: {_say('finish', item)}"
+    if item.get("trash"):
+        return (f"{item['name']} is no longer in the Trash. Its branch and git's record are still here. "
+                f"To drop the record: git worktree unlock {shlex.quote(item['path'])}, then git worktree prune. To open the branch again: git worktree add")
+    return f"{item['path']} is gone. If you moved it, run git worktree repair in its new place and try again"
+
+
+def _ids(admin, common):
+    """Every object id this checkout's own record mentions: reflog, private refs, a stopped rebase, merge, pick or am."""
+    text = []
+    for folder, dirs, names in os.walk(admin):
+        if folder == str(admin) and "modules" in dirs:
+            dirs.remove("modules")      # Submodules are repositories with refs of their own.
+        for name in names:
+            if name != "index":
+                try:
+                    text.append(Path(folder, name).read_bytes())
+                except OSError:
+                    continue
+    if Path(common, "reftable").is_dir():
+        for args in (["for-each-ref", "--format=%(objectname)", "refs/worktree", "refs/bisect", "refs/rewritten"], ["log", "-g", "--format=%H", "HEAD"]):
+            text.append(fanout._git([f"--git-dir={admin}", *args], "/")[1].encode())
+    text.append(fanout._git([f"--git-dir={admin}", "rev-parse", "-q", "--verify", "HEAD"], "/")[1].encode())
+    return set(re.findall(rb"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])", b"\n".join(text)))
+
+
+def _only_here(admin, common, ids):
+    """Split ids into what exists, and drop commits that a later one (or HEAD) already holds."""
+    rc, out, err = fanout._git([f"--git-dir={common}", "cat-file", "--batch-check=%(objectname) %(objecttype)"], "/", 60, b"\n".join(ids) + b"\n")
+    if rc:
+        raise ValueError(f"Git could not read its objects ({err}). Nothing was moved. Run git fsck, then try again")
+    kinds = dict(row.split() for row in out.splitlines() if not row.endswith("missing"))
+    commits = [oid for oid, kind in kinds.items() if kind == "commit"]
+    rc, out, _ = fanout._git([f"--git-dir={admin}", "rev-list", "--parents", "--stdin"], "/", 60, "\n".join([*commits, "^HEAD"]).encode() + b"\n")
+    if not rc:
+        rows = [row.split() for row in out.splitlines()]
+        held = {parent for row in rows for parent in row[1:]}
+        commits = [row[0] for row in rows if row[0] not in held and row[0] in kinds]
+    return commits + [oid for oid, kind in kinds.items() if kind != "commit"]
+
+
+def _refs(common, rows):
+    return fanout._git([f"--git-dir={common}", "update-ref", "--stdin"], "/", 60, "".join(row + "\n" for row in rows).encode())
+
+
+def _hold(admin, back):
+    """Keep what only this checkout knows while its folder is away.
+
+    Two things would lose it. `git worktree prune`, which gc runs, drops the record of a missing folder after three months: a lock stops that for
+    good. And gc from another checkout ignores this one's refs/worktree, while reflogs expire after 30 to 90 days: a shared ref for each
+    commit that nothing else holds stops that."""
+    common = _common(admin)
+    ids = _ids(admin, common)
+    head = fanout._git([f"--git-dir={admin}", "rev-parse", "-q", "--verify", "HEAD"], "/")[1]
+    keep = {*_only_here(admin, common, ids), *([head] if head else [])} if ids else ()
+    rc, _, err = _refs(common, (f"update {KEPT}{admin.name}/{oid} {oid}" for oid in keep))
+    if rc:
+        if os.statvfs(common).f_bavail < 64:
+            raise ValueError("The disk is full, so nothing was moved. Free some space and try again")
+        raise ValueError(f"Git could not note this worktree's commits ({err}). Nothing was moved. Fix that and try again")
+    with tempfile.NamedTemporaryFile(dir=admin, prefix="kirx-", mode="w") as tmp:
+        tmp.write(f"{LOCK}Bring it back with: {back}\n")
+        tmp.flush()
+        try:
+            os.link(tmp.name, admin / "locked")     # Whole or not at all. A lock somebody else set stays theirs.
+        except FileExistsError:
+            pass
+
+
+def _release(admin, tree):
+    """Back in place: git's record follows the folder, then the lock and the spare refs go."""
+    common = _common(admin)
+    fanout._git([f"--git-dir={common}", "worktree", "repair", tree], "/")
+    prefix = KEPT + admin.name + "/"
+    _, out, _ = fanout._git([f"--git-dir={common}", "for-each-ref", "--format=%(objectname)", prefix], "/")
+    if out:
+        # A commit the reflog forgot meanwhile keeps its ref, or the next gc would drop it. ORIG_HEAD and the like do not count for gc.
+        rc, alone, _ = fanout._git([f"--git-dir={admin}", "rev-list", "--stdin", "--not", f"--exclude={KEPT}*", "--all", "--reflog", "HEAD"], "/", 60,
+                                   out.encode() + b"\n")
+        if not rc:
+            _refs(common, (f"delete {prefix}{oid} {oid}" for oid in set(out.split()) - set(alone.split())))
+    if (files.read_text(admin / "locked", 4096) or "").startswith(LOCK):
+        (admin / "locked").unlink()
+
+
+def _submodules(admin, old, new):
+    """A submodule's repository names its folder. Point it at the new one when the checkout came back under another name."""
+    for folder, dirs, names in os.walk(admin / "modules"):
+        if "HEAD" in names and "config" in names:
+            dirs[:] = [d for d in dirs if d == "modules"]
+            config = os.path.join(folder, "config")
+            _, value, _ = fanout._git(["config", "-f", config, "core.worktree"], "/")
+            target = os.path.normpath(os.path.join(folder, value))
+            if value and target.startswith(old + "/"):
+                fanout._git(["config", "-f", config, "core.worktree", os.path.relpath(new + target[len(old):], folder)], "/")
+
+
+def _inside(tree):
+    return sorted(m for m in trash.mounts() if m == tree or m.startswith(tree + "/"))
+
+
+def _refuse_mounts(tree):
+    if found := _inside(tree):
+        raise ValueError(f"{found[0]} is mounted from somewhere else, and would go along. Unmount it with: umount {shlex.quote(found[0])}. Then try again")
+
+
+def _members(item, tree):
+    """Git's records that belong to this folder: its own, and those of checkouts nested inside."""
+    own = _admin(tree) or _checkouts(item["repo"] + "/.git").get(tree)
+    return ([(own, tree)] if own else []) + survey(tree)[1]
+
+
+def _settle(item, tree):
+    """Finish whatever a restore, a kill or the file manager left: the folder is in place, so git's record should be too."""
+    old, common = item["path"], item["repo"] + "/.git"
+    admin = _admin(tree)
+    others = {_admin(path) for path in _checkouts(common) if path != tree}
+    if admin in others:
+        note = f"Another worktree took over its git record, so do not run git in {tree}. Your files are all there. Copy them to a new worktree"
+    elif not admin and not item.get("preparing"):
+        note = f"Git dropped its record, so git does not work in {tree}. Your files and branch are all there. Copy them to a new worktree"
+    else:
+        note = ""
+        for one, folder in _members(item, tree):
+            _release(one, folder)
+        if admin and tree != old:
+            _submodules(admin, old, tree)
+    trash.forget(item["trash"], item["path"])
+    item.pop("trash")
+    item.save(path=tree, places=[tree])
+    return note
+
+
+def put_away(state, repo, name):
+    """Returns the record once the whole folder is in the Trash. Raises with nothing moved."""
+    with _held(state, repo, name) as item:
+        tree = where(item)
+        if trashed(item):
+            raise ValueError(f"{item['name']} is already in the Trash. Bring it back with: {_say('restore', item)}")
+        if not tree:
+            raise ValueError(_missing(item))
+        _refuse_mounts(tree)
+        if item.get("trash"):
+            _settle(item, tree)
+        back, ino, held = f"{_say('restore', item)} (in {shlex.quote(repo)})", os.lstat(tree).st_ino, _members(item, tree)
+        try:
+            for admin, _ in held:
+                _hold(admin, back)
+            there = trash.send(tree, lambda there: item.save(path=tree, places=[tree, there], trash=there, ino=ino))
+        except (OSError, ValueError) as e:
+            for admin, folder in held:
+                _release(admin, folder)
+            if item.pop("trash", None):
+                with suppress(OSError):
+                    item.save(places=[tree])
+            if isinstance(e, OSError):
+                raise ValueError(f"Nothing was moved ({e.strerror}). Check {tree} and try again") from e
+            raise
+        if _inside(there):          # Mounted in the moment between the check and the move. Emptying the Trash would reach into it.
+            trash.rename_new(there, tree)
+            _settle(item, tree)
+            _refuse_mounts(tree)
+        for path, admin in _checkouts(repo + "/.git").items():      # Added in that same moment.
+            if path.startswith(tree + "/"):
+                _hold(admin, back)
+        return item
+
+
+def restore(state, repo, name):
+    """Returns (folder, a note or ""). Back to its place, or beside it when something else is there now."""
+    with _held(state, repo, name) as item:
+        tree = where(item)
+        if not tree:
+            raise ValueError(_missing(item))
+        if not item.get("trash"):
+            raise ValueError(f"{item['name']} is not in the Trash. It is at {tree}")
+        if tree == item["trash"]:
+            taken = _checkouts(repo + "/.git")
+            for n in count(1):
+                back = item["path"] + (f"-{n}" if n > 1 else "")
+                if os.path.lexists(back) or n > 1 and back in taken:
+                    continue
+                item.save(places=[item["path"], tree, back])
+                try:
+                    os.makedirs(os.path.dirname(back), exist_ok=True)
+                    trash.rename_new(tree, back)
+                except FileExistsError:
+                    continue
+                except OSError as e:
+                    raise ValueError(f"It is still in the Trash ({e.strerror}). Check {os.path.dirname(back)} and try again") from e
+                tree = back
+                break
+        return tree, _settle(item, tree)
+
+
+# ── making one ────────────────────────────────────────────────────────────────
+def check_branch(branch):
+    if not branch.isprintable() or branch.startswith(("-", "@{-")) or not branch or not fanout.valid_branch(branch, "/"):
+        raise ValueError(f"{branch!r} cannot be a branch name. Use letters, digits, dash and slash, such as fix/login")
+
+
+def _branch_exists(repo, branch):
+    return not fanout._git(["show-ref", "--verify", "--quiet", "refs/heads/" + branch], repo)[0]
+
+
+def create(state, repo, branch, agent, base_ref="HEAD", report=QUIET):
+    check_branch(branch)
+    record, path = _record(state, repo, branch), os.path.join(repo, ".worktrees", branch.replace("/", "-"))
+    with _exclusive(record):
+        if old := _load(record):
+            if trashed(old):
+                raise ValueError(f"{branch} is in the Trash. Bring it back with: {_say('restore', old)}. Or choose another name")
+            if old.get("preparing"):
+                raise ValueError(unfinished(old))
+            if place := where(old):
+                raise ValueError(f"{branch} already exists at {place}. Choose another name")
+        if os.path.realpath(os.path.dirname(path)) != os.path.dirname(path):
+            raise ValueError(f"{os.path.dirname(path)} is a link. Put a real folder there and try again")
+        if os.path.lexists(path) and (os.path.islink(path) or not os.path.isdir(path) or os.listdir(path)):
+            raise ValueError(f"{path} already exists. Choose another name, or move that folder away")
+        if _branch_exists(repo, branch):
+            raise ValueError(f"Branch {branch} already exists. Choose another name, or open it with: git worktree add {shlex.quote(path)} {shlex.quote(branch)}")
+        if path in _checkouts(repo + "/.git"):
+            raise ValueError(f"Git still has a record of a worktree at {path}. Choose another name. To see it: git worktree list")
+        base = fanout.resolve_base(repo, base_ref)
+        if not base:
+            raise ValueError(f"{base_ref!r} is not a commit here. Pick one from: git branch --all")
+        copies.plan(state, repo, path, SimpleNamespace(say=lambda text: None))
+        item = Tree(record, dict(name=branch, repo=repo, path=path, agent=agent, token=secrets.token_hex(16), base=base, preparing=True, places=[path]))
+        fanout._exclude_worktrees(repo)
+        item.save()
+        return _build(state, item, report, fresh=True)
+
+
+def finish(state, repo, name, report=QUIET):
+    with _held(state, repo, name) as item:
+        if trashed(item):
+            raise ValueError(f"{item['name']} is in the Trash. Bring it back first with: {_say('restore', item)}")
+        if item.get("trash") and where(item):
+            _settle(item, where(item))
+        if item.get("preparing"):
+            _build(state, item, report)
+        elif not where(item):
+            raise ValueError(_missing(item))
+        return item
+
+
+def _build(state, item, report, fresh=False):
+    """Checkout, then copies. Each half notices what an earlier try already did."""
+    repo, tree = item["repo"], item["path"]
+    try:
+        _checkout(item, report, fresh)
+        copies.copy(repo, tree, copies.plan(state, repo, tree, report), report)
+        item.save(preparing=False)
+        return item
+    except KeyboardInterrupt:
+        raise ValueError(f"Stopped. {unfinished(item)}") from None
+    except (OSError, ValueError, RecursionError) as e:
+        if not item.record.exists():
+            raise
+        raise ValueError(f"{getattr(e, 'strerror', None) or e}. {unfinished(item)}") from e
+
+
+def _checkout(item, report, fresh):
+    repo, tree, branch = item["repo"], item["path"], item["name"]
+    common = repo + "/.git"
+    if item.get("half"):
+        trash.forget(item["half"], tree)        # A kill between the note and the move.
+    admin = _checkouts(common).get(tree)
+    if admin and _admin(tree) == admin and (admin / "index").exists() and not fanout._git(["rev-parse", "-q", "--verify", "HEAD"], tree)[0]:
+        # Git writes the index after the last file, so this checkout is whole. Only its own lock may be left.
+        if (files.read_text(admin / "locked", 64) or "").strip() == "initializing":
+            fanout._git(["worktree", "unlock", tree], repo)
+        item.save(ino=os.lstat(tree).st_ino)
+        return
+    if admin and (ids := _ids(admin, common)):
+        known = _only_here(admin, common, ids)
+        if known and fanout._git([f"--git-dir={common}", "rev-list", "-1", *known, "--not", item["base"], "--branches", "--tags", "--remotes"], "/")[1]:
+            raise ValueError("Somebody already committed in this unfinished worktree, so kirX does not start it over")
+    if os.path.lexists(tree) and (os.path.islink(tree) or not os.path.isdir(tree) or os.listdir(tree)):
+        # Half a checkout. Which files git wrote and which a person did cannot be told apart, so all of it goes to the Trash.
+        _refuse_mounts(tree)
+        trash.send(tree, lambda there: item.save(half=there))
+        report.say("The half-made folder is in the Trash. Starting over")
+    os.makedirs(tree, exist_ok=True)
+    item.save(ino=os.lstat(tree).st_ino)
+    add = [tree, branch] if _branch_exists(repo, branch) else ["-b", branch, tree, item["base"]]
+    # Twice --force: git then replaces its own record of the half-made checkout, which was checked above.
+    rc, _, err = fanout._git(["worktree", "add", "-q", *(["-f", "-f"] if admin else []), *add], repo, 1800)
+    if rc:
+        why = next((row for row in err.splitlines() if row.startswith(("fatal:", "error:"))), "Git took too long" if "timed out" in err else "Git stopped early")
+        if ".lock'" in why:
+            why += " If no git command is running, delete that .lock file"
+        if not fresh or _branch_exists(repo, branch) or os.path.isdir(tree) and os.listdir(tree):
+            raise ValueError(why)
+        if os.path.isdir(tree):
+            os.rmdir(tree)
+        item.record.unlink()
+        raise ValueError(f"{why}. Nothing was made. Fix that, or choose another branch name")
+    item.save(ino=os.lstat(tree).st_ino)

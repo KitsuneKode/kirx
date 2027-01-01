@@ -6,8 +6,8 @@
 #
 # The herd workflow: one branch per agent so parallel agents never trip over each
 # other's working tree. Worktrees live in <repo>/.worktrees/<branch> (added to the repo's
-# local .git/info/exclude, never to your tracked .gitignore). Remove one later with
-#   git worktree remove .worktrees/<branch>
+# local .git/info/exclude, never to your tracked .gitignore). Put one away later with
+#   kirx worktree put-away <branch>        (to the Trash; restore brings it back)
 #
 # Options:
 #   --agent NAME    claude|codex|cursor-agent|gemini|opencode|amp|devin|agy|aider|crush|grok
@@ -96,7 +96,7 @@ mkdir -p "$(dirname "$exclude")"
 grep -qxF '/.worktrees/' "$exclude" 2>/dev/null || printf '/.worktrees/\n' >> "$exclude"
 
 if git -C "$main_repo" show-ref --verify --quiet "refs/heads/$branch"; then
-    git -C "$main_repo" worktree add "$wt" "$branch" >/dev/null 2>&1 || die "git worktree add failed for existing branch $branch"
+    git -C "$main_repo" worktree add "$wt" "$branch" >/dev/null 2>&1 || die "git worktree add failed for existing branch $branch (if you put it away: kirx worktree restore $branch)"
 else
     git -C "$main_repo" worktree add -b "$branch" "$wt" "$base" >/dev/null 2>&1 || die "git worktree add failed (base: $base)"
 fi

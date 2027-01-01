@@ -38,19 +38,21 @@ kirx setup morning
 
 ## `kirx worktree`
 
-From a Git project, check the [copy list](/docs/users/launch-and-find-agents#prepare-a-worktree), replace it with the paths you choose or clear it with `--none`. Start a new branch from the main checkout’s HEAD or give a base as the last argument.
+One branch and folder per agent, in `.worktrees/` of your project. Run these anywhere in the project. See [Prepare a worktree](/docs/users/launch-and-find-agents#prepare-a-worktree).
 
 ```sh
-kirx worktree files
-kirx worktree files .env.local
-kirx worktree new fix-login codex
-kirx worktree remove fix-login
-kirx worktree remove fix-login --yes
+kirx worktree files                     # show the ignored files that are copied, and suggestions
+kirx worktree files .env.local cache    # choose them (--none clears the list)
+kirx worktree new fix-login codex       # new branch from HEAD, or add a base as the last word
+kirx worktree finish fix-login          # continue after an interruption
+kirx worktree put-away fix-login        # move the folder to the Trash
+kirx worktree restore fix-login         # bring it back
+kirx worktree restore                   # list what is in the Trash
 ```
 
-For an unfinished checkout, use `kirx worktree finish fix-login` to fill gaps and verify the copy. Preview or resume removal with `kirx worktree remove fix-login`.
+`put-away` prints one line first: uncommitted files, commits not pushed and the size. If kirX opened a tab for the agent, it asks before closing it. `--yes` agrees to that for an idle agent. A busy agent is always asked about.
 
-Removal prints the branch, folder, agent tab and ignored files grouped by folder. With `--yes`, the list prints before cleanup starts. Unchanged copies and rebuildable output go with the checkout. Other ignored files require the extra `--discard-ignored` flag. Back them up before confirming. Close extra panes and any processes using the checkout. kirX asks before closing a busy agent. Dirty work stays in place. Another branch, remote branch or tag must contain the tip.
+To put away a worktree that kirX did not make, give its full path from `git worktree list`. `kirx projects put-away` and `kirx projects restore` do the same as the commands here.
 
 ## `kirx projects`
 

@@ -23,13 +23,11 @@ def _git(args: list[str], cwd: str, timeout: float = 60.0, data: bytes | None = 
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "LC_ALL": "C"})
     try:
-        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args],
-                           cwd=cwd, env=env, stdin=subprocess.DEVNULL if data is None else None, input=data,
-                           capture_output=True, timeout=timeout)
+        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args], cwd=cwd, env=env,
+                           capture_output=True, timeout=timeout, **({"stdin": subprocess.DEVNULL} if data is None else {"input": data}))
     except (OSError, subprocess.SubprocessError) as e:
         return 1, "", str(e)
-    out = os.fsdecode(r.stdout) if "-z" in args else r.stdout.decode("utf-8", "replace").strip()
-    return r.returncode, out, r.stderr.decode("utf-8", "replace").strip()
+    return r.returncode, r.stdout.decode("utf-8", "replace").strip(), r.stderr.decode("utf-8", "replace").strip()
 
 
 def main_repo(cwd: str) -> str | None:
@@ -49,7 +47,7 @@ def resolve_base(repo: str, ref: str | None) -> str | None:
     if not ref or ref.startswith("-") or any(c in ref for c in "\0\n"):
         return None
     rc, out, _ = _git(["rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], repo)
-    return out if rc == 0 and re.fullmatch(r"[0-9a-f]{40}", out) else None
+    return out if rc == 0 and re.fullmatch(r"[0-9a-f]{40,64}", out) else None
 
 
 def valid_branch(name: str, repo: str) -> bool:
@@ -79,21 +77,16 @@ def _exclude_worktrees(repo: str) -> None:
         pass
 
 
-def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str = "HEAD", single: bool = False, before_add=None) -> tuple[list[dict], str | None]:
+def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str = "HEAD") -> tuple[list[dict], str | None]:
     """Make the worktrees. All or nothing: returns (made, None) or ([], why) after removing whatever it had made. Refuses an existing path or branch (never reuses someone's work)."""
-    if os.path.realpath(os.path.join(repo, ".worktrees")) != os.path.join(repo, ".worktrees"):
-        return [], "unsafe worktree directory"
-    if single:
-        items = [dict(agent=agents[0], branch=name, path=os.path.join(repo, ".worktrees", name.replace("/", "-")))]
-    else:
-        items = plan(repo, name, agents)
+    items = plan(repo, name, agents)
     # Remember the named base even if the main checkout switches branches before cleanup.
     rc, target, err = _git(["rev-parse", "--symbolic-full-name", "--verify", "--end-of-options", base_ref.strip()], repo)
     if rc:
         return [], err or "cannot verify fanout base"
     for it in items:
         it["base_ref"] = target if target.startswith("refs/") else base
-        if os.path.lexists(it["path"]):
+        if os.path.exists(it["path"]):
             return [], f"{it['path']} already exists (pick another --name)"
         rc, _, err = _git(["rev-parse", "--verify", "-q", f"refs/heads/{it['branch']}"], repo)
         if rc not in (0, 1):
@@ -105,8 +98,6 @@ def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str 
     _exclude_worktrees(repo)
     made: list[dict] = []
     for it in items:
-        if before_add:
-            before_add(it)
         rc, _out, err = _git(["worktree", "add", "-q", "-b", it["branch"], it["path"], base], repo)
         if rc != 0:
             kept = [note for note in remove(repo, made, name=name) if note.startswith("kept")]
@@ -116,70 +107,29 @@ def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str 
     return made, None
 
 
-def registrations(repo):
+def _remove_one(repo: str, item: dict, force: bool, name: str | None) -> str | None:
+    branch, path, agent = item["branch"], item["path"], item["agent"]
+    expected = os.path.join(repo, ".worktrees", branch)
+    if (not branch.endswith("-" + agent) or (name and branch != f"{name}-{agent}")
+            or "/" in branch or path != expected or os.path.realpath(path) != expected
+            or not valid_branch(branch, repo)):
+        return "worktree path or branch does not match the fanout"
+    ref = f"refs/heads/{branch}"
     rc, listing, err = _git(["worktree", "list", "--porcelain", "-z"], repo)
     if rc:
-        raise ValueError(err or "cannot verify worktree registration")
-    return [row.split("\0") for row in listing.split("\0\0") if row]
-
-
-def registered_tip(repo, branch, path):
-    """Check Git's own registration in both directions before inspecting the checkout."""
-    if os.path.realpath(path) != path or not valid_branch(branch, repo):
-        raise ValueError("Cannot verify checkout path and branch")
-    ref = f"refs/heads/{branch}"
-    entries = registrations(repo)
-    if any("branch " + ref in row and row[0] != "worktree " + path for row in entries):
-        raise ValueError(f"Branch {branch} is checked out elsewhere")
-    if any(row[0].startswith("worktree " + path + "/") for row in entries):
-        raise ValueError("A nested worktree is registered here")
+        return err or "cannot verify worktree registration"
+    entries = [row.split("\0") for row in listing.split("\0\0")]
     entry = next((row for row in entries[1:] if row[0] == "worktree " + path), None)
     rc, tip, err = _git(["rev-parse", "--verify", "-q", ref], repo)
     if rc == 1 and not entry and not os.path.lexists(path):
         return None  # a previously completed item in a partial cleanup
     if rc or not entry or "branch " + ref not in entry or "HEAD " + tip not in entry:
-        raise ValueError(err or "cannot verify registered worktree and branch ownership")
+        return err or "cannot verify registered worktree and branch ownership"
     # An old registration can outlive the checkout. Never remove a replacement directory.
     rc, identity, err = _git(["rev-parse", "--show-toplevel", "--path-format=absolute", "--git-common-dir",
                               "--symbolic-full-name", "HEAD"], path)
     if rc or identity.splitlines() != [path, os.path.join(repo, ".git"), ref]:
-        raise ValueError(err or "worktree checkout no longer matches its registration")
-    return tip
-
-
-def check_contents(path):
-    """Git can report clean while ignoring an entire checkout or hiding indexed changes."""
-    def fail(error):
-        raise ValueError("Cannot inspect the whole worktree") from error
-
-    for root, dirs, names in os.walk(path, onerror=fail):
-        if not os.access(root, os.R_OK | os.W_OK | os.X_OK) or not os.stat(root).st_mode & 0o222:
-            raise ValueError(f"Directory is not writable: {os.path.relpath(root, path)!r}")
-        if root != path and (".git" in dirs or ".git" in names or
-                             ("HEAD" in names and ("objects" in dirs or "commondir" in names))):
-            raise ValueError(f"Found a nested repository in {os.path.relpath(root, path)!r}")
-    rc, flags, _ = _git(["ls-files", "-v", "-z"], path)
-    if rc or any(row and (row[0] == "S" or row[0].islower()) for row in flags.split("\0")):
-        raise ValueError("Check the index for skip-worktree or assume-unchanged files")
-    rc, dirty, _ = _git(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], path)
-    if rc or dirty:
-        raise ValueError("uncommitted changes")
-
-
-def _remove_one(repo: str, item: dict, force: bool, name: str | None) -> str | None:
-    branch, path, agent = item["branch"], item["path"], item["agent"]
-    if ("/" in branch or not branch.endswith("-" + agent) or (name and branch != f"{name}-{agent}")
-            or path != os.path.join(repo, ".worktrees", branch)):
-        return "worktree path or branch does not match the fanout"
-    try:
-        tip = registered_tip(repo, branch, path)
-        if not tip:
-            return None
-        if not force:
-            check_contents(path)
-    except ValueError as error:
-        return str(error)
-    ref = f"refs/heads/{branch}"
+        return err or "worktree checkout no longer matches its registration"
     if not force:
         # Match git branch -d's merge target before removing even a clean worktree.
         rc, upstream, err = _git(["for-each-ref", "--format=%(upstream)", ref], repo)
