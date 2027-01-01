@@ -59,6 +59,7 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
   unnamed-session attention jumps) and
   `bash tests/test_install.sh` (fresh-$HOME install → reinstall → config valid → uninstall; needs only kitty).
   They need modules as real copies in ONE config dir — a rig that mixes repo and config dirs hides real bugs.
+- Start a test screen with `bash tests/xvfb.sh -screen 0 WxHx24 3>FILE` (it writes the display number to FILE). Never run `Xvfb -displayfd` without a number: it picks `:0` and replaces the socket of Hyprland's Xwayland, so new X11 programs stop opening on the real desktop. `tests/test_rig_display.py` guards it.
 - Kitten UI can be screenshotted offscreen: Xvfb + `env -u WAYLAND_DISPLAY __GLX_VENDOR_LIBRARY_NAME=mesa
   LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=:99 kitty -o linux_display_server=x11 …`, then `xdotool windowsize` (forces a
   first redraw) and `import -window root out.png`.
@@ -74,6 +75,7 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 
 ## Also
 
+- Run `cargo test --locked --manifest-path native/Cargo.toml`, then `cargo build --locked --release --manifest-path native/Cargo.toml -p kirx-hooks`, `cargo build --locked --release --manifest-path native/Cargo.toml -p kirx-state --example write_fixture` and `python3 tests/conformance_hooks.py`. The latter compares the shell and Python paths with release helpers, including 20 simultaneous fake remote-control deliveries and 20 processes replacing one fixture. Its dispatch control requires a matching helper to run and rejects a stale one. `python3 tests/bench_hooks.py` times 200 calls per path with five warmups, alternating order, and reports maximum RSS from ten separate GNU time runs. Use `--before DIR` for the unmodified checkout. `python3 tests/bench_python.py` samples other command launches and warm synthetic rendering, search and scanner workloads.
 - Build with `cargo build --locked --release --manifest-path native/rex-attach/Cargo.toml`. Run `python3 tests/conformance_rexattach.py` and the three Rex smoke rigs below with `KIRX_REX_ATTACH=python` and again with `KIRX_REX_ATTACH=native`. The PTY peer checks recorded synthetic streams, recovery, ownership, input, status, port reports, declined calls, safe VT boundaries and output under backpressure. The rigs check the running child against `/proc`. A native run without a binary must fail. Run `cargo test --release --locked --manifest-path native/rex-attach/Cargo.toml fuzz_frames -- --ignored --nocapture` for a minute of mutated WebSocket frames.
 - `KIRX_REX_ATTACH=python python3 tests/bench_rexattach.py` and the same with `native` measure CLI launch through first VT content, one key through a scripted local echo, 100 MB through a PTY, Linux PSS and idle voluntary context switches per second. The numbers exclude Kitty rendering and network latency.
 - `bash tests/smoke_exit_save.sh` (a confirmed quit saves a layout changed less than the periodic settle time ago),
