@@ -106,7 +106,7 @@ def card(name, key):
 def menu():
     x("mousemove", 100, pick.randint(90, 150), "click", 3)
     if until(lambda: panes() > HOME, 3) is not None:              # a right click beside the rows opens nothing
-        sweep(30, (60, 60, 330, 320))
+        sweep(pick.choice((0, 5, 15, 30)), (60, 60, 330, 320))         # few moves: Escape while the menu is still starting
         escape("menu")
 
 

@@ -9,13 +9,21 @@ class Redraws:
     _marked, _due = False, None
 
     def __enter__(self):
-        super().__enter__()
-        self.asyncio_loop.call_later(.02, self._early_escape)
+        """Escape pressed while the card was still starting is a bare ESC. The loop holds it, as the start of a longer key, and
+        drops it when a pointer move follows. Kitty's own events never put two ESC in a row."""
+        loop = self._tui_loop
+        parse = loop.parse_input_from_terminal
 
-    def _early_escape(self) -> None:
-        """Escape pressed while the card was still starting is a bare ESC: the loop keeps it, as the start of a longer key."""
-        if (getattr(self._tui_loop, "read_buf", "") or "x").strip("\x1b") == "":
-            self.quit_loop()
+        def read(data, in_bracketed_paste):
+            if "\x1b\x1b" in data and not in_bracketed_paste:
+                self.quit_loop()
+            held = parse(data, in_bracketed_paste)
+            if held == "\x1b":                                     # or half of an event that is still on its way: look again
+                self.asyncio_loop.call_later(.02, lambda: loop.read_buf == held and self.quit_loop())
+            return held
+
+        loop.parse_input_from_terminal = read
+        super().__enter__()
 
     def redraw(self) -> None:
         self._marked = True
