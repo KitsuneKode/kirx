@@ -79,8 +79,8 @@ class Live(unittest.TestCase):
         for pid in self.roots:
             os.waitpid(pid, 0)
 
-    def open(self, script):
-        """(pane's snapshot, {word printed: pid}). The script says `say NAME PID`."""
+    def open(self, script, sleeping=()):
+        """(pane's snapshot, {word printed: pid}). The script says `say NAME PID`. `sleeping`: the names that are `sleep` by then."""
         out = os.path.join(self.dir, f"out{len(self.started)}")
         pid, fd = os.forkpty()
         if pid == 0:
@@ -92,6 +92,10 @@ class Live(unittest.TestCase):
             self.assertLess(time.monotonic(), end, "the pane never started")
             time.sleep(.01)
         time.sleep(.1)
+        words = dict(line.split() for line in Path(out).read_text().splitlines() if " " in line)
+        while any((p := P.read(int(words[n]))) is None or p.name != "sleep" for n in sleeping):      # nohup turns the hangup off on its way there
+            self.assertLess(time.monotonic(), end, "the programs never started")
+            time.sleep(.01)
         names = dict(line.split() for line in Path(out).read_text().splitlines() if " " in line)
         names = {k: int(v) for k, v in names.items()}
         for q in [pid, *names.values()]:
@@ -144,7 +148,7 @@ class Live(unittest.TestCase):
     def test_what_was_detached_survives_and_is_listed(self):
         snap, names = self.open("""setsid sleep 600 & say setsid $!
             nohup sleep 600 > /dev/null 2>&1 < /dev/null & say nohup $!
-            set -m; sleep 600 & say job $!; disown; set +m""")
+            set -m; sleep 600 & say job $!; disown; set +m""", ("setsid", "nohup", "job"))
         self.close((snap, self.fd))
         self.assertEqual(self.gone(*names.values()), [False] * 3)
         self.assertEqual({p.pid for p, _where in self.spared}, set(names.values()))
