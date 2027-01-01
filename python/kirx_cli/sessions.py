@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 import kittymux_cliargs
@@ -468,9 +469,14 @@ def sessions_recover(argv: list[str]) -> int:
     sdir = _sessions_dir()
     os.makedirs(sdir, mode=0o700, exist_ok=True)
     path = os.path.join(sdir, name + ".kitty-session")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\nfocus_tab 0\n")
+    fd, tmp = tempfile.mkstemp(dir=sdir, prefix=".recover-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\nfocus_tab 0\n")
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
     print(f"{OK} {path}")
     for e in shown:
         print(f"    {e['agent']:<13} {(e.get('cwd') or '').replace(os.path.expanduser('~'), '~')}  (last active {kittymux_journal.human_span(now - e.get('last', now))} ago)")

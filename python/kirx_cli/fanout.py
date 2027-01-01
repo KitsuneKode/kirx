@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import sys
@@ -21,10 +22,10 @@ def _prompt_forms() -> dict:
 
 
 def fanout(argv: list[str]) -> int:
-    """`kirx fanout "PROMPT" claude,codex,devin [--name N] [--base REF] [--cwd DIR]` — the same task to several agents at once, each in its OWN git worktree and branch
+    """`kirx fanout - claude,codex,devin [--name N] [--base REF] [--cwd DIR]` — the same task to several agents at once, each in its OWN git worktree and branch
     (`<repo>/.worktrees/<name>-<agent>`, from one base commit), one tab each, so they cannot step on each other. Then `fanout compare NAME` to see what each did.
     Also: `fanout list` · `fanout compare NAME` · `fanout clean NAME [--yes] [--force]`."""
-    usage = "usage: kirx fanout \"PROMPT\" AGENT[,AGENT…] [--name N] [--base REF] [--cwd DIR]   |   fanout list | compare NAME | clean NAME [--yes] [--force]"
+    usage = "usage: kirx fanout - AGENT[,AGENT…] [--name N] [--base REF] [--cwd DIR]   |   fanout list | compare NAME | clean NAME [--yes] [--force]"
     opts, pos, it = {}, [], iter(argv)
     for a in it:
         if a in ("--name", "--base", "--cwd"):
@@ -68,7 +69,11 @@ def fanout(argv: list[str]) -> int:
     if len(pos) != 2:
         print(usage, file=sys.stderr)
         return 2
-    prompt, agent_arg = pos
+    if pos[0] != "-":
+        print("kirx fanout: read the task from stdin with kirx fanout - AGENTS < task.txt", file=sys.stderr)
+        return 2
+    agent_arg = pos[1]
+    prompt = sys.stdin.read(kittymux_launcher.PROMPT_MAX + 2).removesuffix("\n")
     forms = _prompt_forms()
     agents, seen = [], set()
     for n in agent_arg.split(","):
@@ -86,7 +91,7 @@ def fanout(argv: list[str]) -> int:
         if a not in forms:
             print(f"{BAD} kirx fanout: no verified way to give {a} a first prompt (add it to ~/.config/kittymux/prompt.json)", file=sys.stderr)
             return 1
-    if kittymux_launcher.validate_prompt(prompt) is None:
+    if len(prompt) > kittymux_launcher.PROMPT_MAX or kittymux_launcher.validate_prompt(prompt) is None:
         print(f"{BAD} kirx fanout: the prompt must be 1–{kittymux_launcher.PROMPT_MAX} characters and not start with '-'", file=sys.stderr)
         return 2
     prompt = kittymux_launcher.validate_prompt(prompt)
@@ -110,12 +115,17 @@ def fanout(argv: list[str]) -> int:
     if err:
         print(f"{BAD} kirx fanout: {err}", file=sys.stderr)
         return 1
-    kittymux_fanout.save(sdir, name, repo, base, prompt, items)
+    try:
+        task = kittymux_fanout.save(sdir, name, repo, base, prompt, items)
+    except OSError:
+        print("kirx fanout: could not save the private task. The worktrees are still present.", file=sys.stderr)
+        return 1
+    instruction = "Read and carry out my task in the local file " + json.dumps(task)
     relay = os.path.join(HOME_DIR, "bin", "mux-pty") if kittymux_switches.enabled("relay", kittymux_layout.state_dir()) else None
     failed = 0
     for it_ in items:
         exe = shutil.which(it_["agent"])
-        extra = kittymux_launcher.prompt_args(forms, it_["agent"], prompt)
+        extra = kittymux_launcher.prompt_args(forms, it_["agent"], instruction)
         make = lambda scratch, it_=it_, exe=exe, extra=extra, relay=relay: kittymux_launcher.launch_args(      # noqa: E731
             it_["agent"], exe, "tab", it_["path"], None, scratch, extra, f"{it_['agent']} · {name}", relay=relay)
         if _launch_tab_before_scratch(sock, make):

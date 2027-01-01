@@ -135,9 +135,7 @@ The scanner keeps `agent-sessions.json`: one record per agent session, with the 
 Switch it off with `KITTYMUX_JOURNAL=0` or `touch ~/.local/state/kittymux/journal-off`. Switch autosave off with `KITTYMUX_AUTOSAVE=0` or `touch ~/.local/state/kittymux/autosave-off`.
 
 <Callout type="warn" title="Do not pass secrets as flags">
-  The journal records a command with its flags, exactly as `/proc` already shows it to your other
-  processes. Use the agent's own configuration or the environment for secrets. Printed output from
-  `sessions list` and `sessions history --json` redacts secret-looking flag values.
+  The journal masks sensitive flag values and common credential formats before writing. Reading an older journal rewrites it atomically with mode 0600. A busy lock or a failed write leaves the original for a later retry. Recovery drops masked arguments, so configure authentication in your agent. Other arguments, titles and paths can still contain private text. Saved kitty session files can include the original command.
 </Callout>
 
 ## Files

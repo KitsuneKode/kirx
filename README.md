@@ -172,6 +172,10 @@ On Hyprland's scrolling layout the `ctrl+alt+` layer is WM-owned — kirX
 uses `ctrl+alt+g` (not `+a`), `shift+alt+arrows`, `ctrl+alt+0`, `ctrl+alt+q` so
 nothing gets silently swallowed.
 
+## Give several agents one task
+
+To start the same task in separate worktrees, run `kirx fanout - claude,codex --name fix < task.txt`. Agents receive a reference to a private task file and may ask before reading it. See [fanout](docs/launcher.md).
+
 ## Attach a Rex terminal
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.

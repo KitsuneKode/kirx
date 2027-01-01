@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 
 import kittymux_changes as C
@@ -172,35 +173,62 @@ def _path(state_dir: str) -> str:
 
 def load(state_dir: str) -> dict:
     try:
-        with open(_path(state_dir), encoding="utf-8") as f:
+        fd = os.open(_path(state_dir), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         return {}
     return {k: v for k, v in data.items() if NAME_RE.match(str(k)) and isinstance(v, dict) and isinstance(v.get("agents"), list)} if isinstance(data, dict) else {}
 
 
-def save(state_dir: str, name: str, repo: str, base: str, prompt: str, items: list[dict], now: float | None = None) -> None:
-    data = load(state_dir)
-    data[name] = {"repo": repo, "base": base, "created": now if now is not None else time.time(), "prompt": prompt[:200], "agents": items}
-    for k in sorted(data, key=lambda k: data[k].get("created", 0), reverse=True)[KEEP:]:
-        del data[k]
+def _store(state_dir, data):
+    fd, tmp = tempfile.mkstemp(dir=state_dir, prefix=".fanouts-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, separators=(",", ":"))
+        os.replace(tmp, _path(state_dir))
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def _discard_task(state_dir, record):
+    filename = record.get("task")
+    if isinstance(filename, str) and re.fullmatch(r"fanout-[a-z0-9_]{8}\.txt", filename):
+        try:
+            os.unlink(os.path.join(state_dir, filename))
+        except FileNotFoundError:
+            pass
+
+
+def save(state_dir: str, name: str, repo: str, base: str, prompt: str, items: list[dict], now: float | None = None) -> str:
+    """Give interactive clients a file reference. Neither kitty nor the agent gets the task text in argv."""
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
-    tmp = f"{_path(state_dir)}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, separators=(",", ":"))
-    os.replace(tmp, _path(state_dir))
+    data = load(state_dir)
+    expired = [data[name]] if name in data else []
+    fd, task = tempfile.mkstemp(dir=state_dir, prefix="fanout-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(prompt)
+        data[name] = {"repo": repo, "base": base, "created": now if now is not None else time.time(),
+                      "task": os.path.basename(task), "agents": items}
+        for k in sorted(data, key=lambda k: data[k].get("created", 0), reverse=True)[KEEP:]:
+            expired.append(data.pop(k))
+        _store(state_dir, data)
+    except BaseException:
+        os.unlink(task)
+        raise
+    for record in expired:
+        _discard_task(state_dir, record)
+    return task
 
 
 def forget(state_dir: str, name: str) -> None:
     data = load(state_dir)
-    if data.pop(name, None) is not None:
-        os.makedirs(state_dir, mode=0o700, exist_ok=True)
-        tmp = f"{_path(state_dir)}.{os.getpid()}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, separators=(",", ":"))
-        os.replace(tmp, _path(state_dir))
+    record = data.pop(name, None)
+    if record is not None:
+        _store(state_dir, data)
+        _discard_task(state_dir, record)
 
 
 def compare(state_dir: str, rec: dict) -> list[dict]:

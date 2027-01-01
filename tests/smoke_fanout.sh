@@ -11,9 +11,10 @@ XPID="" KPID=""
 cleanup() { [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; exit 1; }
-for n in $(seq 171 199); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
-Xvfb "$DISP" -screen 0 1200x800x24 >/dev/null 2>&1 & XPID=$!
-sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
+bash "$HOME_DIR/tests/xvfb.sh" -screen 0 1200x800x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+for _ in {1..100}; do [ -s "$T/display" ] && break; sleep .05; done
+DISP=:$(cat "$T/display")
+[[ $DISP =~ ^:[1-9][0-9]{3}$ ]] || fail "no high test display"
 G="git -c user.email=t@t -c user.name=t -c commit.gpgsign=false"
 ( cd "$REPO" && git init -q -b main && git config gc.auto 0 && printf 'one\n' > a.txt && git add . && $G commit -qm init )
 for a in claude devin opencode; do
@@ -40,7 +41,7 @@ OTHERS_BEFORE=$(others)
 ntabs() { kitty @ --to "$SOCK" ls | python3 -c 'import sys,json;print(len(json.load(sys.stdin)[0]["tabs"]))'; }
 before=$(ntabs)
 PROMPT='refactor the parser; keep `tests` green'
-KMX fanout "$PROMPT" claude,devin,opencode --name t1 --cwd "$REPO" >"$T/out" 2>&1 || { cat "$T/out"; fail "fanout failed"; }
+KMX fanout - claude,devin,opencode <<< "$PROMPT" --name t1 --cwd "$REPO" >"$T/out" 2>&1 || { cat "$T/out"; fail "fanout failed"; }
 for _ in $(seq 40); do [ "$(ls "$T/ran" | wc -l)" -ge 3 ] && break; sleep 0.25; done
 [ "$(ls "$T/ran" | wc -l)" = 3 ] || { cat "$T/out"; ls "$T/ran"; fail "three agents did not start"; }
 [ "$(ntabs)" = $((before + 3)) ] || fail "expected three new tabs"
@@ -50,10 +51,14 @@ raise SystemExit(0 if t[-1].startswith("!scratch") and "claude · t1" in t and "
 for a in claude devin opencode; do
   f=$(ls "$T"/ran/$a.*); cwd=$(sed -n 1p "$f"); args=$(sed -n 2p "$f")
   [ "$cwd" = "$REPO/.worktrees/t1-$a" ] || fail "$a did not start in its own worktree (started in $cwd)"
+  [[ "$args" != *"$PROMPT"* ]] || fail "the task appeared in the process arguments"
+  task=$(python3 -c 'import sys,json; print(json.loads(sys.argv[1].split("file ",1)[1]))' "$args")
+  [ "$(cat "$task")" = "$PROMPT" ] && [ "$(stat -c %a "$task")" = 600 ] || fail "missing or non-private task"
+  ref="Read and carry out my task in the local file \"$task\""
   case $a in
-    claude)   want="$PROMPT" ;;
-    devin)    want="--"$'\x1f'"$PROMPT" ;;
-    opencode) want="--prompt"$'\x1f'"$PROMPT" ;;
+    claude)   want="$ref" ;;
+    devin)    want="--"$'\x1f'"$ref" ;;
+    opencode) want="--prompt"$'\x1f'"$ref" ;;
   esac
   [ "$args" = "$want" ] || fail "$a got the wrong arguments: [$args] (wanted [$want])"
 done
@@ -72,7 +77,7 @@ KMX fanout clean t1 | grep -q "dry run" || fail "clean without --yes must be a d
 KMX fanout clean t1 --yes | grep -q "kept claude" || fail "clean removed a worktree with uncommitted work"
 [ -d "$REPO/.worktrees/t1-claude" ] && [ -d "$REPO/.worktrees/t1-devin" ] && [ ! -d "$REPO/.worktrees/t1-opencode" ] || fail "clean must keep dirty and unmerged worktrees"
 KMX fanout clean t1 --yes --force >/dev/null && [ ! -d "$REPO/.worktrees/t1-claude" ] || fail "clean --force did not remove the rest"
-KMX fanout "p" claude --name t2 --base nosuchref --cwd "$REPO" >/dev/null 2>&1; [ $? = 1 ] || fail "a bad --base must be refused"
+KMX fanout - claude <<< "p" --name t2 --base nosuchref --cwd "$REPO" >/dev/null 2>&1; [ $? = 1 ] || fail "a bad --base must be refused"
 echo "  ok   compare sees uncommitted and committed work; clean is a dry run, keeps dirty and unmerged worktrees, --force removes them"
 [ "$(others)" = "$OTHERS_BEFORE" ] || fail "this rig changed the windows of ANOTHER kitty on this machine"
 echo "  ok   no other kitty on this machine was touched"

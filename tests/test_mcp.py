@@ -282,6 +282,10 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(self.call("read_pane", key=KEY, max_lines=3)["text"],
                              "[REDACTED]\n[REDACTED]\nfinished")
 
+    def test_short_gitlab_token_is_hidden(self):
+        secret = "glpat-" + "x" * 20
+        self.assertNotIn(secret, mcp.redact("log " + secret))
+
     def test_wait_state_and_since(self):
         self.assertFalse(self.call("wait_state", key=KEY, states=["waiting"])["timed_out"])
         self.assertFalse(self.call("wait_state", key=KEY, since=41)["timed_out"])

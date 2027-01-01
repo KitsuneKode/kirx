@@ -1,5 +1,7 @@
 import kmx_tmp  # noqa: F401  (temp dirs made here are removed at exit)
 import json
+from pathlib import Path
+from unittest.mock import patch
 import time
 import multiprocessing
 import os
@@ -196,12 +198,67 @@ class RedactionTests(unittest.TestCase):
         self.assertEqual(r(["x", "--password"]), ["x", "--password"])                 # a flag at the end has no value to hide
         self.assertEqual(r([5, None]), ["5", "None"])                                  # never raises on odd input
 
-    def test_the_stored_journal_keeps_the_real_command_so_recovery_works(self):
-        d = tempfile.mkdtemp()
-        recs = {}
-        J.observe(recs, obs(argv=["x", "--api-key", "abc123"]), 1.0)
-        J.flush(d, recs, 1.0)
-        self.assertEqual(J.load(d)[f"claude:{SID}"]["argv"], ["x", "--api-key", "abc123"])
+    def test_redaction_precedes_observation_and_every_write(self):
+        with tempfile.TemporaryDirectory() as d:
+            secret = "glpat-" + "x" * 20
+            raw = ["claude", "--model", "opus", "--token", "private", "--url=" + secret]
+            recs = {}
+            J.observe(recs, obs(argv=raw), 1.0)
+            key = f"claude:{SID}"
+            self.assertEqual(recs[key]["argv"], ["claude", "--model", "opus", "--token", "<redacted>", "<redacted>"])
+            recs[key]["argv"] = raw  # stale scanner from before reload
+            self.assertTrue(J.flush(d, recs, 1.0))
+            stored = Path(J.path_for(d)).read_text()
+            self.assertNotIn(secret, stored)
+            self.assertNotIn("private", stored)
+            self.assertIn("private", raw)
+
+    def test_migration_is_atomic_lossless_private_and_retries_after_contention(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(J.path_for(d))
+            records = {str(i): obs(argv=["claude", "--token=private"], last=i, pinned=i == 0)
+                       for i in range(J.RECORD_MAX + 1)}
+            original = json.dumps(dict(version=1, records=records, extra="keep"))
+            path.write_text(original)
+            path.chmod(0o644)
+            fd = J._lock(d, 0)
+            try:
+                self.assertNotIn("private", str(J.load(d)))
+                self.assertEqual(path.read_text(), original)
+            finally:
+                os.close(fd)
+            with patch.object(os, "replace", side_effect=OSError):
+                self.assertEqual(len(J.load(d)), len(records))
+                self.assertEqual(path.read_text(), original)
+            self.assertEqual(len(J.load(d)), len(records))
+            doc = json.loads(path.read_text())
+            self.assertEqual(doc["extra"], "keep")
+            self.assertEqual(set(doc["records"]), set(records))
+            self.assertTrue(doc["records"]["0"]["pinned"])
+            self.assertNotIn("private", str(doc))
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            with patch.object(os, "replace") as replace:
+                J.load(d)
+                replace.assert_not_called()
+
+    def test_writes_never_replace_unreadable_journals_or_follow_links(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(J.path_for(d))
+            path.write_text("{")
+            self.assertFalse(J.flush(d, {}, 1))
+            self.assertEqual(path.read_text(), "{")
+            path.unlink()
+            target = Path(d, "other")
+            target.write_text(json.dumps(dict(records={"old": obs()})))
+            path.symlink_to(target)
+            self.assertEqual(J.load(d), {})
+            self.assertFalse(J.flush(d, {}, 1))
+            self.assertTrue(path.is_symlink())
+            path.unlink()
+            Path(str(path) + f".{os.getpid()}.tmp").symlink_to(target)
+            before = target.read_bytes()
+            self.assertTrue(J.flush(d, {}, 1))
+            self.assertEqual(target.read_bytes(), before)
 
 
 class ReadBackTests(unittest.TestCase):

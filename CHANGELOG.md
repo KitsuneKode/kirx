@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- The journal masks sensitive flags and common credential formats before writing. Opening an older journal updates it in place. Recovery drops masked arguments. Fanout now reads your task from stdin with `kirx fanout - AGENTS < task.txt`. Agents receive a private file reference, so the task stays out of process listings.
+
 - Rex attachments now refuse remote plaintext connections in both clients. Use a Unix socket or the local end of an SSH or TLS tunnel. Mark a forwarded loopback port with `tunnel://` to keep remote web links working.
 
 - **Faster agent hooks and tab lists.** When Cargo is available, the installer builds optional Rust helpers for `mux-status` and `kirx tabs --json`. The shell and Python commands remain available. A stalled hook now times out even when the terminal or remote control stops responding.

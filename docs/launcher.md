@@ -90,7 +90,7 @@ It also shows on a **finished tab** in the bar (`✓` state, the summary leads t
 
 ```sh
 cd ~/code/api
-kirx fanout "fix the login redirect bug; keep the tests green" claude,codex,devin --name login
+kirx fanout - claude,codex,devin --name login < task.txt
 kirx fanout compare login     # what each did, relative to the same base commit
 kirx fanout clean login --yes # tidy up (keeps a worktree with uncommitted work unless --force)
 ```
@@ -100,8 +100,7 @@ given, so they cannot overwrite each other and you can compare real results. `co
 and reads only: your main checkout is never touched. `fanout list` shows past fan-outs.
 
 How the prompt is given is **per CLI and read from each one's own `--help`** (`assets/agent-prompt.json`): claude / codex / cursor-agent / grok / droid take it as the last argument, devin after `--`, opencode as `--prompt`, agy as `--prompt-interactive`.
-An agent with no verified form is refused, never guessed; add yours in `~/.config/kittymux/prompt.json`. The prompt is one argument (no shell ever sees it, so quotes and `$()` are just text), at most 8000 characters, and cannot start with `-`.
-Note that a prompt on a command line is visible to other local users in `ps` for as long as the agent runs — don't put secrets in it.
+An agent with no verified form is refused, never guessed; add yours in `~/.config/kittymux/prompt.json`. Give kirX the task on stdin (1–8000 characters, no leading dash or NUL). The old positional prompt is refused. Only an instruction to read a file appears in the launch arguments. The task stays in a 0600 file in kirX state until successful cleanup or eviction from the last 50 fan-outs. The path is visible to local processes. An agent may need permission to read outside its worktree. Check that each agent read the task before relying on the result.
 
 It refuses to run outside a git repository, with an existing name/branch/path (it never reuses someone's work), or without a kitty to open the tabs in; it creates all the worktrees or none (a failure part-way removes what it made).
 

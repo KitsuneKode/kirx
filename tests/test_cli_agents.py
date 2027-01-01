@@ -338,10 +338,20 @@ class SessionsCliTests(unittest.TestCase):
         recs2[f"claude:{sid}"]["argv"] = ["/usr/bin/claude", "--api-key", filler]
         J.flush(self.tmp.name, recs2, now)
         self.assertNotIn(filler, self.run_cli(self.m.sessions_history, ["--json"])[1])             # pasted output carries no secret
+        from pathlib import Path
+        Path(self.sdir).mkdir(exist_ok=True)
+        victim = Path(self.tmp.name, "untouched")
+        victim.write_text("original")
+        Path(self.sdir, "recovered.kitty-session").symlink_to(victim)
         with mock.patch.object(self.m, "agent_enabled", lambda n, a, *k: True):
             rc, out, _ = self.run_cli(self.m.sessions_recover, ["--since", "1h"])
         self.assertEqual(rc, 0)
         text = open(os.path.join(self.sdir, "recovered.kitty-session")).read()
+        self.assertEqual(victim.read_text(), "original")
+        self.assertNotIn(filler, text)
+        self.assertNotIn("<redacted>", text)
+        self.assertNotIn("--api-key", text)
+        self.assertIn(sid, text)
         self.assertIn("new_tab api work", text)
         self.assertIn("resume-prompt", text)
         self.assertNotIn("/gone/dir", text)                                          # a directory that no longer exists is not recovered
@@ -506,13 +516,23 @@ class FanoutCliTests(unittest.TestCase):
         self.env.stop()
         self.tmp.cleanup()
 
-    def run_cli(self, *argv):
+    def invoke(self, *argv):
         import io
         from contextlib import redirect_stderr, redirect_stdout
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
             rc = self.m.fanout(list(argv))
         return rc, out.getvalue(), err.getvalue()
+
+    def run_cli(self, *argv):
+        if len(argv) >= 2 and argv[0] not in ("list", "clean", "compare") and not argv[0].startswith("-"):
+            with mock.patch.object(sys, "stdin", io.StringIO(argv[0])):
+                return self.invoke("-", *argv[1:])
+        return self.invoke(*argv)
+
+    def test_prompt_must_come_from_stdin(self):
+        self.assertEqual(self.invoke("private", "claude", "--cwd", self.repo)[0], 2)
+        self.assertFalse(self.launched)
 
     def test_one_tab_per_agent_in_its_own_worktree_with_the_prompt_in_each_clis_own_form(self):
         rc, out, err = self.run_cli("fix the login bug", "claude,devin,opencode", "--name", "fix", "--cwd", self.repo)
@@ -521,9 +541,11 @@ class FanoutCliTests(unittest.TestCase):
         by_title = {a[a.index("--tab-title") + 1]: a for a in self.launched}
         self.assertEqual(sorted(by_title), ["claude · fix", "devin · fix", "opencode · fix"])
         tail = lambda a: a[a.index("--") + 1:]                                  # noqa: E731
-        self.assertEqual(tail(by_title["claude · fix"])[1:], ["fix the login bug"])
-        self.assertEqual(tail(by_title["devin · fix"])[1:], ["--", "fix the login bug"])
-        self.assertEqual(tail(by_title["opencode · fix"])[1:], ["--prompt", "fix the login bug"])
+        self.assertNotIn("fix the login bug", str(self.launched))
+        task = tail(by_title["claude · fix"])[-1]
+        self.assertEqual(tail(by_title["claude · fix"])[1:], [task])
+        self.assertEqual(tail(by_title["devin · fix"])[1:], ["--", task])
+        self.assertEqual(tail(by_title["opencode · fix"])[1:], ["--prompt", task])
         for title, a in by_title.items():
             path = next(x[len("--cwd="):] for x in a if x.startswith("--cwd="))
             self.assertTrue(os.path.isdir(path) and path.endswith(f".worktrees/fix-{title.split(' ')[0]}"), path)
@@ -543,11 +565,17 @@ class FanoutCliTests(unittest.TestCase):
         self.assertEqual(a[i + 1:i + 3], [relay, "--"])
         self.assertTrue(a[i + 3].endswith("/claude"), a)
 
-    def test_a_hostile_prompt_reaches_the_agent_as_one_argument(self):
+    def test_a_hostile_prompt_stays_in_a_private_file_until_clean(self):
         evil = 'x"; touch /tmp/pwned; `id` $(id)'
         self.assertEqual(self.run_cli(evil, "claude", "--name", "h", "--cwd", self.repo)[0], 0)
         a = self.launched[0]
-        self.assertEqual(a[a.index("--") + 2:], [evil])
+        self.assertNotIn(evil, str(a))
+        task = json.loads(a[-1].split("file ", 1)[1])
+        self.assertEqual(stat_mode(task), 0o600)
+        with open(task) as f:
+            self.assertEqual(f.read(), evil)
+        self.assertEqual(self.run_cli("clean", "h", "--yes")[0], 0)
+        self.assertFalse(os.path.exists(task))
         self.assertFalse(os.path.exists("/tmp/pwned"))
 
     def test_refusals_change_nothing(self):

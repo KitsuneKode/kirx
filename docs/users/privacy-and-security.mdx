@@ -19,7 +19,7 @@ Anything it shows or stores that came from a terminal is treated as untrusted te
 | Who is working                          | `agents.json`                           | One file for every running kitty. State, titles, directory and a jump action. Mode `0600`, rewritten only when a visible field changed. |
 | Tabs                                    | `tabs.json`                             | One file for every running kitty. The bar's title, place, state and a jump action for every tab. Mode `0600`, rewritten only when a visible field changed. |
 | Decision log                            | `decisions-<pid>.jsonl`                 | Reason codes and window ids, never screen text.                                         |
-| Agent journal                           | `agent-sessions.json`                   | Directory, tab title, command with its flags, session id, counts. Bounded to 300 records and 90 days. |
+| Agent journal                           | `agent-sessions.json`                   | Directory, tab title, command with sensitive values masked, session id, counts. Bounded to 300 records and 90 days. |
 | Saved sessions                          | `sessions/*.kitty-session`              | Directories, commands, titles and session ids. No conversation content.                 |
 | What an agent changed                   | `changes-<pid>.json`, `changes-objects/` | A private object store. Your repository is never written to.                           |
 | Screenshots                             | `~/Pictures/kittymux-<time>.png`        | Mode `0600`, because they can show anything that was on screen.                         |
@@ -39,8 +39,8 @@ To reduce what notifications and the inbox hold, turn on private mode with `touc
 | Window variables to quiet        | A program snoozes its own "needs you" popup.                       | A snooze lives in a private file, never a window variable, and ends are capped at 30 days.                           |
 | Agent output to what we run      | An agent causing a command to run.                                 | kirX never executes text from a pane. Resume commands are rebuilt as arguments from validated pieces, never through a shell. |
 | Session files                    | An edited file running something unexpected.                       | A restored agent asks first, and its record is validated. Anything else opens a shell.                               |
-| Output that leaves the machine   | A pasted `sessions list --json` leaking a token passed as a flag.  | Secret-looking flag values are redacted from printed output. The private journal keeps the real command so recovery works. |
-| Fan-out prompts                  | A prompt becoming a shell command or an option.                    | One argument, never through a shell. Refused if it starts with `-`, contains NUL or is over 8000 characters.         |
+| Output that leaves the machine   | A pasted `sessions list --json` leaking a token passed as a flag.  | The journal and printed output mask sensitive flags and common credential formats. Recovery omits masked arguments. |
+| Fan-out prompts                  | A prompt becoming a shell command or an option.                    | Read from stdin into a private file. Only its reference appears in the launch command. Refused if it starts with `-`, contains NUL or is over 8000 characters.         |
 | Running git in your repositories | A hostile repository's config, hooks or filters run in the background. | A detached, low-priority helper with the file-system monitor, external diff and textconv off, no terminal and `safe.directory` honoured. |
 | Destructive commands             | `uninstall --purge` deleting a mistyped state directory.           | Refused unless the directory is recognisably kirX's. It never follows a symlink.                                 |
 

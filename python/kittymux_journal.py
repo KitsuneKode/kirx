@@ -2,7 +2,7 @@
 imports; unit-tested).
 
 One record per agent session (`claude:<uuid>`; `agent:w<kitty pid>.<window>` while no session id is exposed): which agent, where (cwd), what the tab was called, the
-command it was started with (flags and all), when it was first/last seen, its last state, how many runs it finished and how long it spent working. It is updated
+command it was started with (sensitive values masked), when it was first/last seen, its last state, how many runs it finished and how long it spent working. It is updated
 by the scanner on state changes and at most once a minute otherwise — not per tick — and stored in `agent-sessions.json` (0600), bounded to RECORD_MAX records /
 MAX_AGE_S, merged under a lock so several kitty processes can share it. `kittymux sessions history` reads it; `kittymux sessions recover` rebuilds a session from it
 after a crash; the resume prompt uses it to say when a conversation was last active.
@@ -13,6 +13,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
+import tempfile
 import time
 
 RECORD_MAX = 300
@@ -55,6 +57,8 @@ def observe(records: dict, obs: dict, now: float) -> bool:
         changed = True
     for field in ("cwd", "tab", "argv", "mode", "sid"):
         value = obs.get(field)
+        if field == "argv" and value:
+            value = redact_argv(value)
         if value and rec.get(field) != value:
             rec[field] = value
             changed = True
@@ -94,14 +98,54 @@ def path_for(state_dir: str) -> str:
     return os.path.join(state_dir, "agent-sessions.json")
 
 
+def _read(state_dir: str) -> tuple[dict, bool]:
+    """Only absence means empty. Never overwrite unreadable data during a merge."""
+    try:
+        fd = os.open(path_for(state_dir), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {"version": 1, "records": {}}, False
+    with os.fdopen(fd, encoding="utf-8") as f:
+        mode = os.fstat(fd).st_mode
+        if not stat.S_ISREG(mode):
+            raise ValueError("invalid journal file")
+        data = json.load(f)
+    if not isinstance(data, dict) or data.get("version", 1) != 1 or not isinstance(data.get("records"), dict):
+        raise ValueError("unsupported journal")
+    dirty = stat.S_IMODE(mode) != 0o600
+    for record in data["records"].values():
+        if not isinstance(record, dict) or not record.get("agent"):
+            raise ValueError("invalid journal record")
+        argv = record.get("argv")
+        if argv is not None:
+            if not isinstance(argv, list) or not all(isinstance(t, str) for t in argv):
+                raise ValueError("invalid journal command")
+            safe = redact_argv(argv)
+            if safe != argv:
+                record["argv"] = safe
+                dirty = True
+    return data, dirty
+
+
 def load(state_dir: str) -> dict:
     try:
-        with open(path_for(state_dir), encoding="utf-8") as f:
-            data = json.load(f)
-        recs = data.get("records", {})
-        return {k: v for k, v in recs.items() if isinstance(v, dict) and v.get("agent")} if isinstance(recs, dict) else {}
-    except (OSError, ValueError, AttributeError):
+        data, dirty = _read(state_dir)
+    except (OSError, ValueError, RecursionError):
         return {}
+    if dirty:
+        # A concurrent writer may have added records since our first read. Migrate
+        # the current document under its lock, without running retention or pruning.
+        try:
+            lock = _lock(state_dir, 0)
+            if lock is not None:
+                try:
+                    data, dirty = _read(state_dir)
+                    if dirty:
+                        _write(state_dir, data)
+                finally:
+                    os.close(lock)
+        except (OSError, ValueError, RecursionError):
+            pass  # still return masked data, retry migration on the next access
+    return data["records"]
 
 
 def _lock(state_dir: str, wait: float):
@@ -109,7 +153,7 @@ def _lock(state_dir: str, wait: float):
     main thread."""
     import fcntl
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
-    fd = os.open(os.path.join(state_dir, "agent-sessions.lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+    fd = os.open(os.path.join(state_dir, "agent-sessions.lock"), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     deadline = time.monotonic() + wait
     while True:
         try:
@@ -122,13 +166,22 @@ def _lock(state_dir: str, wait: float):
             time.sleep(0.01)
 
 
-def _write(state_dir: str, records: dict) -> None:
-    path = path_for(state_dir)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump({"version": 1, "records": records}, f, separators=(",", ":"))
-    os.replace(tmp, path)
+def _write(state_dir: str, data: dict) -> None:
+    # Also cover in-memory records held by a kitty across a config reload.
+    for record in data["records"].values():
+        if isinstance(record.get("argv"), list):
+            record["argv"] = redact_argv(record["argv"])
+    fd, tmp = tempfile.mkstemp(dir=state_dir, prefix=".agent-sessions-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(fd, 0o600)
+            json.dump(data, f, separators=(",", ":"))
+        os.replace(tmp, path_for(state_dir))
+    finally:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
 
 
 def flush(state_dir: str, mine: dict, now: float, wait: float = 0.0) -> bool:
@@ -139,7 +192,8 @@ def flush(state_dir: str, mine: dict, now: float, wait: float = 0.0) -> bool:
         if lock is None:
             return False
         try:
-            merged = load(state_dir)
+            data, _ = _read(state_dir)
+            merged = data["records"]
             for key, rec in mine.items():
                 other = merged.get(key)
                 if other is None or rec.get("last", 0) >= other.get("last", 0):
@@ -153,7 +207,7 @@ def flush(state_dir: str, mine: dict, now: float, wait: float = 0.0) -> bool:
                         if f in newer_flags:
                             merged[key][f] = newer_flags[f]
             prune(merged, now)
-            _write(state_dir, merged)
+            _write(state_dir, data)
             return True
         finally:
             os.close(lock)
@@ -172,14 +226,15 @@ def set_flag(state_dir: str, key: str, field: str, value: bool, now: float | Non
         if lock is None:
             return False
         try:
-            records = load(state_dir)
+            data, _ = _read(state_dir)
+            records = data["records"]
             if key not in records:
                 return False
             records[key][field] = bool(value)
             if field == "pinned" and value:
                 records[key]["settled"] = False                      # pinning brings a settled conversation back
             records[key]["flags_ts"] = now
-            _write(state_dir, records)
+            _write(state_dir, data)
             return True
         finally:
             os.close(lock)
@@ -250,12 +305,12 @@ def insights(recs: list[dict]) -> dict:
 
 
 _SECRET_FLAG = ("token", "key", "secret", "password", "passwd", "auth", "credential", "bearer")
-_SECRET_VALUE = re.compile(r"(?:sk|pk|rk|sbp|ghp|gho|ghu|ghs|github_pat|xox[abprs]|AKIA|AIza|ya29|eyJ)[A-Za-z0-9_\-.]{12,}|[A-Za-z0-9+/_-]{40,}={0,2}")
+_SECRET_VALUE = re.compile(r"(?:glpat-|sk|pk|rk|sbp|ghp|gho|ghu|ghs|github_pat|xox[abprs]|AKIA|AIza|ya29|eyJ)[A-Za-z0-9_\-.]{12,}|[A-Za-z0-9+/_-]{40,}={0,2}")
 
 
 def redact_argv(argv: list) -> list:
     """A command line safe to print or paste: the value of a secret-looking flag (`--api-key X`, `--token=X`) and anything shaped like a credential become `<redacted>`.
-    The stored journal keeps the real command (0600, like a session file) so recovery can restart it; this is for output that leaves the machine."""
+    Used both before storage and before printing."""
     out, hide_next = [], False
     for tok in argv:
         tok = str(tok)
@@ -271,7 +326,7 @@ def redact_argv(argv: list) -> list:
                 out.append(tok)
                 hide_next = True
             continue
-        out.append("<redacted>" if _SECRET_VALUE.fullmatch(tok) else tok)
+        out.append("<redacted>" if _SECRET_VALUE.fullmatch(tok) or (not tok.startswith("/") and _SECRET_VALUE.search(tok)) or re.search(r"://[^/\s]+@", tok) else tok)
     return out
 
 
@@ -288,4 +343,20 @@ def human_span(seconds: float) -> str:
 
 def recoverable(recs: list[dict]) -> list[dict]:
     """Entries that were open work and are no longer running: what a crash or a closed kitty left behind. Needs a command to restart."""
-    return [e for e in recs if not e["running"] and e.get("argv") and e.get("cwd")]
+    result = []
+    for e in recs:
+        if e["running"] or not e.get("cwd") or not isinstance(e.get("argv"), list):
+            continue
+        # Drop a masked flag together with its operand. Never execute a placeholder.
+        argv = []
+        for token in redact_argv(e["argv"]):
+            if token == "<redacted>":
+                if argv and argv[-1].startswith("-") and "=" not in argv[-1]:
+                    argv.pop()
+                elif not argv:
+                    break
+            elif "<redacted>" not in token:
+                argv.append(token)
+        if argv:
+            result.append(dict(e, argv=argv))
+    return result
