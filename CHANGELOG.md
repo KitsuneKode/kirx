@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- **Menus keep up with the pointer.** Sweeping across Settings or any other card draws only the newest row, so Escape closes it at once instead of waiting behind old pictures. An upgrade now replaces the pane-card encoder in kitty windows that are already open; before, a pane could turn blank with a cut header. An encoder that is too old turns pane cards off.
+- **Menus keep up with the pointer.** Sweeping across Settings or any other card draws only the newest row, so Escape closes it at once instead of waiting behind old pictures. Escape also works while a card is still opening; before, that key was lost. An upgrade now replaces the pane-card encoder in kitty windows that are already open; before, a pane could turn blank with a cut header. An encoder that is too old turns pane cards off. The whole top of the narrow sidebar now opens it again, so a second click in the same place always lands.
 
 - Pane cards now leave the full sidebar height available for tabs. The rail keeps a whole first word when a title needs shortening. The focused pane has a stronger outline. Inactive panes keep faint text at its original contrast and dim stronger text to no less than 3:1. Turn on `card-focus-color` to use kitty’s active border colour for focus.
 

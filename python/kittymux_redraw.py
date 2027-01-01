@@ -1,4 +1,4 @@
-"""Draw a card at most once per picture kitty has taken. No kitty imports."""
+"""What a card owes an impatient hand: one drawing per picture kitty has taken, and no lost Escape. No kitty imports."""
 
 
 class Redraws:
@@ -7,6 +7,15 @@ class Redraws:
     never waits behind old pictures."""
 
     _marked, _due = False, None
+
+    def __enter__(self):
+        super().__enter__()
+        self.asyncio_loop.call_later(.02, self._early_escape)
+
+    def _early_escape(self) -> None:
+        """Escape pressed while the card was still starting is a bare ESC: the loop keeps it, as the start of a longer key."""
+        if (getattr(self._tui_loop, "read_buf", "") or "x").strip("\x1b") == "":
+            self.quit_loop()
 
     def redraw(self) -> None:
         self._marked = True
