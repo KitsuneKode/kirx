@@ -201,6 +201,10 @@ x("mousemove", 100, 92)
 time.sleep(.3)
 measure("menu", lambda: x("click", 3), 1.1)
 measure("dismiss", lambda: x("key", "Escape"))
+# Keep the keyboard baseline clear of the menu row. Hiding the pointer
+# over its close button is a distinct sidebar change before the card opens.
+x("mousemove", l+40, y)
+time.sleep(.3)
 measure("keyboard-card", lambda: x("key", "ctrl+alt+v"), 1.1)
 x("key", "Escape")
 time.sleep(.5)
