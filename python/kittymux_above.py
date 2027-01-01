@@ -26,7 +26,7 @@ def position(width, height, w, h, pointer=None, *, top=None, margin=MENU_MARGIN)
 
 def menu_place(width, height, w, h, pointer, top, atlas, inset):
     """A menu may cover one of the two copies in the right margin.
-    Leave the left margin, metadata and bottom tile map clear."""
+    Leave the left margin and the metadata clear."""
     if pointer is None or pointer[0] >= atlas:
         return (*position(width, height, w, h, pointer, top=top), h)
     from kittymux_atlas import META
