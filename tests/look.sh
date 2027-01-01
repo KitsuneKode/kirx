@@ -244,9 +244,17 @@ if [[ -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || ( "$1" == cards-4 && -n "${KMX_
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/cards_capture.c" -o "$T/frames.so" || fail compiler
   audit=$T/frames.so
 fi
-env -i KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
+local notice=0 path=$PATH
+if [[ -n ${KMX_LIFECYCLE:-} ]]; then
+  mkdir -p "$T/notifier"
+  printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$HOME/notices"' 'echo 1' > "$T/notifier/notify-send"
+  chmod +x "$T/notifier/notify-send" || fail notifier
+  path="$T/notifier:$PATH"
+  notice=1
+fi
+env -i KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$path" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
-  KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_PROFILE="${KMX_CPU:+1}" \
+  KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY="$notice" KITTYMUX_PROFILE="${KMX_CPU:+1}" \
   KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \
   kitty -o linux_display_server=x11 --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 SOCK=unix:$T/run/mykitty-$KPID
@@ -383,6 +391,9 @@ for s in $SCENES; do
       fi
       if [[ -n ${KMX_ABOVE:-} ]]; then
         DISPLAY=$DISP python3 "$KMX_ABOVE" "$SOCK" "$OUT" "$THEME" "$T" "$s" "$(win)" "$KPID" || fail "floating card"
+      fi
+      if [[ -n ${KMX_LIFECYCLE:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/pane_lifecycle.py" "$SOCK" "$OUT" "$THEME" "$T" "$(win)" "$KPID" || fail "pane lifecycle"
       fi
       if [[ -n ${KMX_CARD_CLICKS:-} ]]; then
         DISPLAY=$DISP python3 "$REPO/tests/card_clicks.py" "$SOCK" "$OUT" "$THEME" "$T" || fail "card pointer events"

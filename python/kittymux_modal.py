@@ -150,7 +150,7 @@ def pane_area(window) -> int:
 
 def _eligible_panes(windows):
     for w in windows or []:
-        if is_dock(w) or is_overlay(w):
+        if is_dock(w) or is_overlay(w) or (w.get("kirx_minimised") if isinstance(w, dict) else getattr(w, "_kirx_min", None)):
             continue
         wid = _window_id(w)
         if wid is not None:
@@ -206,19 +206,23 @@ def origin_window_id(args, fallback_target_id: int) -> int:
 
 
 def origin_pane_id(windows, focused_id: int | None) -> int | None:
-    """The user's pane: `focused_id` when it is a real pane, else the first focused eligible pane."""
+    """Resolve only within the supplied group. A stale explicit id is never a focus guess."""
+    eligible = {wid for wid, _, _ in _eligible_panes(windows)}
+    by_id = {_window_id(w): w for w in windows or ()}
+    if focused_id is None:
+        return next((wid for wid in eligible if getattr(by_id[wid], "is_active", False)
+                     or isinstance(by_id[wid], dict) and by_id[wid].get("is_focused")), None)
     try:
-        want = int(focused_id) if focused_id is not None else None
+        wid = int(focused_id)
     except (TypeError, ValueError):
-        want = None
-    eligible = {wid: w for wid, w, _ in _eligible_panes(windows)}
-    if want is not None and want in eligible:
-        return want
-    for w in windows or []:
-        if _window_id(w) in eligible and (isinstance(w, dict) and w.get("is_focused") or getattr(w, "is_active", False)):
-            return _window_id(w)
-    if eligible:
-        return next(iter(eligible))
+        return None
+    visited = set()
+    while wid in by_id and wid not in visited:
+        if wid in eligible:
+            return wid
+        visited.add(wid)
+        w = by_id[wid]
+        wid = w.get("overlay_parent") if isinstance(w, dict) else _window_id(getattr(w, "overlay_parent", None))
     return None
 
 

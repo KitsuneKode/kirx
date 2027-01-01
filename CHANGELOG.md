@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- Pane actions opened over an overlay target its own group. Minimised panes stay in the tab, can still notify you, and reappear on an inbox jump. Window and tab close prompts include them. The text sidebar can restore them too. Split previews now have a lighter fill.
+
 - **Pane controls.** Hover over an unfocused card to reach its buttons. Double-click the header to maximise or restore. A float has its own Put back button and no second sidebar. Minimise one pane and click its row under the tab to restore it. The row keeps the agent’s attention mark. Tab shortcuts stay with the visible window.
 - **Dragging pane cards.** A rounded preview shows the split or swap. The sidebar marks the destination and offers New tab without shifting the list. Escape and drops outside the window cancel. Dropping files onto a header or terminal inserts quoted paths.
 

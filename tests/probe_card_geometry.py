@@ -38,6 +38,11 @@ def handle_result(args, answer, wid, boss):
                 cards=cards, active=tm.active_window.id, drop=getattr(tm, "_kirx_drop", None),
                 restored={row.restore: row.state for group in state.get("sig", ((),))[0]
                           for row in group.rows if row.restore},
+                text_hits=getattr(tm, "_kirx_text_hits", {}),
+                bar_top=getattr(getattr(tm.tab_bar, "window_geometry", None), "top", 0),
+                row_height=getattr(tm.tab_bar, "cell_height", 0),
+                internal_focus={w.id: w.is_focused for w in tm.active_tab},
+                menu_ready=bool(getattr(getattr(boss.mouse_handler, "__self__", None), "place", None)),
                 notice=getattr(tm.active_window, "_kirx_notice", ""),
                 bands=[(h.kind, h.tab_id, h.y0, h.y1) for h in state.get("hits", ())],
                 left=viewport_for_window(osw)[0].left,

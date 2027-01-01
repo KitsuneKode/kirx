@@ -53,7 +53,7 @@ class OriginTests(unittest.TestCase):
 
     def test_origin_pane_skips_overlays_and_docks(self):
         windows = [win(1, is_focused=True), win(2, user_vars={M.MODAL_VAR: "1"}, is_focused=False)]
-        self.assertEqual(M.origin_pane_id(windows, 2), 1)
+        self.assertIsNone(M.origin_pane_id(windows, 2))
 
 
 class ModalPlanTests(unittest.TestCase):
@@ -71,7 +71,7 @@ class ModalPlanTests(unittest.TestCase):
         self.assertEqual(plan["origin"], 1)
 
     def test_usage_toggle_closes_usage_overlay(self):
-        windows = [win(1), win(2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "usage"})]
+        windows = [win(1), win(2, overlay_parent=1, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "usage"})]
         plan = M.modal_plan(windows, 1, "usage")
         self.assertEqual(plan["action"], "toggle")
         self.assertEqual(plan["close"], [2])
@@ -80,8 +80,8 @@ class ModalPlanTests(unittest.TestCase):
         w = win(3, user_vars={M.MODAL_VAR: "1"}, cmdline=["kitten", "/x/palette-kit.py", "--origin", "1", "--page", "usage"])
         self.assertEqual(M.modal_kind_of(w), "usage")
 
-    def test_explicit_overlay_origin_falls_back_to_eligible_pane(self):
-        windows = [win(1, is_focused=False), win(2, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "usage"})]
+    def test_explicit_overlay_origin_uses_its_parent(self):
+        windows = [win(1, is_focused=False), win(2, overlay_parent=1, user_vars={M.MODAL_VAR: "1", M.MODAL_KIND_VAR: "usage"})]
         plan = M.modal_plan(windows, 2, "palette")
         self.assertEqual(plan["action"], "open")
         self.assertEqual(plan["origin"], 1)

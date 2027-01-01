@@ -45,12 +45,13 @@ class Moves(unittest.TestCase):
         import kittymux_closeguard as guard
 
         home = NS(id=3, os_window_id=1)
-        child = NS(id=9, title="pending", user_vars={floats.HOME_VAR: "3", floats.MIN_VAR: "split"})
-        tm = NS(os_window_id=1, wm_class="kitty")
-        class Hidden(list):
-            wm_class = floats.FLOAT_CLASS
-
-        boss = NS(os_window_map={1: tm, 2: Hidden([[child]])}, tab_for_id=lambda tid: home if tid == home.id else None)
+        child = NS(id=9, title="pending")
+        home.windows = NS(_kirx_filtered=True)
+        child._kirx_min, child.tabref = "split", lambda: home
+        class Manager(list):
+            os_window_id = 1
+        tm = Manager([home])
+        boss = NS(window_id_map={9: child}, os_window_map={1: tm})
         rows = [groups.Row(i, "Shell", "web") for i in range(1, 10)]
         with patch.object(guard, "window_states", return_value={"9": ("waiting", "claude")}):
             result = floats.with_minimised(boss, tm, rows)
@@ -93,43 +94,65 @@ class Moves(unittest.TestCase):
             self.assertFalse(drag.keys(original)(boss, key))
             original.assert_called_once_with(boss, key)
 
-    def test_declining_or_stale_close_does_not_touch_the_tab(self):
+    def test_overlay_belongs_to_its_real_base_or_action_is_refused(self):
+        import kittymux_modal as modal
+        victim = NS(id=1, is_active=False)
+        base = NS(id=2, is_active=False)
+        overlay = NS(id=3, overlay_parent=base, is_active=True)
+        self.assertEqual(modal.origin_pane_id([victim, base, overlay], 3), 2)
+        self.assertIsNone(modal.origin_pane_id([victim, overlay], 3))
+        self.assertIsNone(modal.origin_pane_id([victim], 99))
+
+    def test_action_with_vanished_target_never_uses_another_pane(self):
+        import kittymux_tabactions as actions
+        from tests.test_tabactions import Boss, Tab
+        boss = Boss([Tab(4, [7])])
+        for key in actions.PANE:
+            self.assertFalse(actions.run(boss, key, 4, target_window_id=8))
+        self.assertFalse(boss.calls)
+
+    def test_minimised_panes_are_discoverable_in_the_original_tab(self):
+        data = [{"id": 1, "wm_class": "kitty", "tabs": [{"id": 2, "windows": [
+            {"id": 3, "title": "visible"}, {"id": 4, "title": "hidden", "kirx_minimised": "split"}
+        ]}]}]
+        row, = floats.floats_from_ls(data)
+        self.assertEqual((row["window"], row["home"], row["minimized"]), (4, 2, True))
+
+    def test_window_close_requires_the_same_members_to_still_be_present(self):
         from unittest.mock import Mock
-        import kittymux_floatbar as bar
+        import kittymux_minimise as panes
 
-        class Hidden(list):
-            wm_class = floats.FLOAT_CLASS
+        main = NS(id=1)
+        child = NS(id=2, _kirx_min="split")
+        tm = NS(active_window=main, confirm_close_window_id=0)
+        tab = [main, child]
+        boss = NS(confirm=Mock(return_value=NS(id=3)), window_id_map={})
+        answer = Mock()
+        self.assertTrue(panes.question(boss, tm, [tab], "tab", answer))
+        callback = boss.confirm.call_args.args[1]
+        callback(False)
+        answer.assert_called_with(False)
+        tab.append(NS(id=4))
+        callback(True)
+        answer.assert_called_with(False)
+        tab.pop()
+        callback(True)
+        answer.assert_called_with(True)
 
-        tab = NS(id=3, os_window_id=1, active_window=NS(), tab_manager_ref=lambda: None)
-        child = NS(user_vars={floats.HOME_VAR: "3", floats.MIN_VAR: "split"})
-        boss = NS(os_window_map={1: NS(wm_class="kitty"), 2: Hidden([[child]])},
-                  tab_for_id=Mock(return_value=tab), confirm=Mock())
-        close = Mock()
-        bar.close(close)(boss, tab)
-        close.assert_not_called()
-        answer = boss.confirm.call_args.args[1]
-        answer(False)
-        close.assert_not_called()
-        boss.tab_for_id.return_value = None
-        answer(True)
-        close.assert_not_called()
-        boss.tab_for_id.return_value = tab
-        answer(True)
-        close.assert_called_once_with(boss, tab)
+    def test_layout_view_does_not_change_group_ownership_or_history(self):
+        from unittest.mock import Mock
+        import kittymux_minimise as panes
 
-    def test_parked_native_focus_only_redirects_to_a_live_parent(self):
-        from unittest.mock import patch
-        import kittymux_floatbar as bar
+        child = NS(_kirx_min="split", set_visible_in_layout=Mock())
+        class Group(NS):
+            def __iter__(self):
+                return iter(self.windows)
 
-        managers = {1: NS(), 2: NS(_kirx_parked_for=1), 3: NS()}
-        fdt = NS(get_boss=lambda: NS(os_window_map=managers))
-        with patch.dict(sys.modules, {"kitty.fast_data_types": fdt}):
-            parked = bar.visible_focus(lambda: 2)
-            self.assertEqual(parked(), 1)
-            self.assertEqual(bar.visible_focus(lambda: 3)(), 3)
-            self.assertEqual(bar.visible_focus(lambda: 0)(), 0)
-            managers[2]._kirx_parked_for = None
-            self.assertEqual(parked(), 2)
-            managers[2]._kirx_parked_for = 1
-            del managers[1]
-            self.assertEqual(parked(), 2)
+        left, right = Group(windows=[child], docks=[]), Group(windows=[NS()])
+        windows = NS(groups=[left, right], active_main_group=right, _active_group_idx=1, _kirx_filtered=True)
+        layout = panes.filtered(windows)
+        self.assertEqual(layout.groups, [right])
+        self.assertEqual(layout._active_group_idx, 0)
+        self.assertEqual(windows.groups, [left, right])
+        self.assertEqual(windows._active_group_idx, 1)
+        child.set_visible_in_layout.assert_called_once_with(False)

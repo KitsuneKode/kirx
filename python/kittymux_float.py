@@ -57,16 +57,19 @@ def floats_from_ls(data) -> list:
     """The floats in `kitty @ ls` output: [{os, window, title, cwd, minimized, home}] (the palette lists them)."""
     out = []
     for ow in data if isinstance(data, list) else []:
-        if not isinstance(ow, dict) or ow.get("wm_class") != FLOAT_CLASS:
+        if not isinstance(ow, dict):
             continue
         for tab in ow.get("tabs", []) or []:
             for w in tab.get("windows", []) or []:
                 if not isinstance(w, dict) or not isinstance(w.get("id"), int):
                     continue
+                parked = w.get("kirx_minimised") in ("float", "split")
+                if not parked and ow.get("wm_class") != FLOAT_CLASS:
+                    continue
                 uv = w.get("user_vars") if isinstance(w.get("user_vars"), dict) else {}
-                home = str(uv.get(HOME_VAR) or "")
+                home = str(tab.get("id") if parked else uv.get(HOME_VAR) or "")
                 out.append({"os": ow.get("id"), "window": w["id"], "title": str(w.get("title") or ""), "cwd": str(w.get("cwd") or ""),
-                            "minimized": str(uv.get(MIN_VAR) or "") in ("1", "split"), "home": int(home) if home.isdigit() else None})
+                            "minimized": parked or str(uv.get(MIN_VAR) or "") in ("1", "split"), "home": int(home) if home.isdigit() else None})
     return out
 
 
@@ -230,80 +233,58 @@ def put_back(boss, w):
     return True
 
 
-def float_window(boss, window, *, hidden=False) -> bool:
+def float_window(boss, window) -> bool:
     """Move the original group, including any attached docks, without starting another child."""
     if window is None or window.tabref() is None:
         return False
     tab = window.tabref()
     if _is_float_os(boss, tab.os_window_id):
         return put_back(boss, window)
-    if len(tab.windows.groups) < 2 and (hidden or len(boss.os_window_map.get(tab.os_window_id, [])) < 2):
-        notice(window, "Keep one pane in this tab" if hidden else "Open another pane or tab first")
+    if len(tab.windows.groups) < 2 and len(boss.os_window_map.get(tab.os_window_id, [])) < 2:
+        notice(window, "Open another pane or tab first")
         return False
     window._kirx_main = tab.os_window_id
     window._kirx_neighbour = neighbour(tab, window)
     group = tab.windows.group_for_window(window)
     layout = tab.current_layout
     pairs = layout.layout_state().get("pairs")
-    plan = {} if hidden else prepare(os.getpid())
-    osw = boss.add_os_window(wclass=FLOAT_CLASS, **({"window_state": "hidden"} if hidden else {}))
-    if hidden:
-        import kittymux_floatbar
-        kittymux_floatbar.park(boss.os_window_map[osw], tab.os_window_id)
+    plan = prepare(os.getpid())
+    osw = boss.add_os_window(wclass=FLOAT_CLASS)
     window.set_user_var(HOME_VAR, str(tab.id))
-    window.set_user_var(MIN_VAR, "split" if hidden else None)
     boss._move_window_to(window, target_tab_id="new", target_os_window_id=osw)
     if pairs and group and tab.windows.groups:
         window._kirx_split = group.id, pairs, layout.layout_state().get("pairs")
-    if hidden:
-        if tab.active_window:
-            boss.set_active_window(tab.active_window, switch_os_window_if_needed=True)
-        tab.mark_tab_bar_dirty()
-    else:
-        place_later(os.getpid(), plan)
+    place_later(os.getpid(), plan)
     return True
 
 
 def minimise(boss, w):
     from kitty.constants import version
-    from kitty.fast_data_types import toggle_os_window_visibility
-    if tuple(version)[:3] != (0, 51, 1):
+    import kittymux_minimise
+    if tuple(version)[:3] != (0, 51, 1) or not kittymux_minimise.install():
         notice(w, "Minimising one pane requires kitty 0.51.1")
         return False
-    import kittymux_floatbar
-    kittymux_floatbar.install()
-    if not _is_float_os(boss, w.os_window_id):
-        return float_window(boss, w, hidden=True)
-    home = _destination(boss, w)
-    if not home or len(boss.os_window_map[w.os_window_id]) != 1 or w.tabref().windows.num_groups != 1:
-        notice(w, "Minimise a single float with a home tab")
-        return False
-    w.set_user_var(HOME_VAR, str(home.id))
-    w.set_user_var(MIN_VAR, "1")
-    toggle_os_window_visibility(w.os_window_id, False)
-    home.mark_tab_bar_dirty()
-    return True
+    floating = _is_float_os(boss, w.os_window_id)
+    if floating:
+        if not _destination(boss, w) or not put_back(boss, w):
+            return False
+    return kittymux_minimise.minimise(w.tabref(), w, "float" if floating else "split")
 
 
 def hidden_panes(boss):
-    for osw, tm in boss.os_window_map.items():
-        if getattr(tm, "wm_class", "") == FLOAT_CLASS:
-            for tab in tm:
-                for w in tab:
-                    if w.user_vars.get(MIN_VAR) in ("1", "split"):
-                        yield w
+    return (w for w in boss.window_id_map.values() if getattr(w, "_kirx_min", None))
 
 
 def with_minimised(boss, tm, rows):
     """Preserve tab order in activity, project and attached-session views."""
-    if len(boss.os_window_map) == 1:
+    if not rows or not any(getattr(tab.windows, "_kirx_filtered", False) for tab in tm):
         return rows
     from dataclasses import replace
     import kittymux_closeguard as guard
     from kittymux_place import clean
     children = {}
     for w in hidden_panes(boss):
-        tab = _destination(boss, w)
+        tab = w.tabref()
         if tab and tab.os_window_id == tm.os_window_id:
             children.setdefault(tab.id, []).append(w)
     if not children:
@@ -344,7 +325,20 @@ def float_windows(boss) -> list:
 
 def minimize_toggle(boss) -> str:
     """Hide every float (they keep running), or, when all are hidden, bring them all back. Returns what it did."""
-    floats = [(o, w) for o, w in float_windows(boss) if w.user_vars.get(MIN_VAR) != "split"]
+    from kitty.constants import version
+    if tuple(version)[:3] == (0, 51, 1):
+        parked = list(hidden_panes(boss))
+        if parked:
+            for w in parked:
+                show(boss, w.id)
+            return "restored"
+        visible = [tm.active_window for tm in boss.os_window_map.values()
+                   if tm.wm_class == FLOAT_CLASS and tm.active_window and not tm.active_window.user_vars.get(MIN_VAR)]
+        if visible:
+            for window in visible:
+                minimise(boss, window)
+            return "minimized"
+    floats = float_windows(boss)
     if not floats:
         return "none"
     shown = [(osw, w) for osw, w in floats if str(w.user_vars.get(MIN_VAR) or "") != "1"]
@@ -369,6 +363,14 @@ def show(boss, window_id: int, *, focus=True) -> bool:
     from kitty.fast_data_types import toggle_os_window_visibility
     w = boss.window_id_map.get(window_id)
     tab = w.tabref() if w is not None else None
+    if tab and (kind := getattr(w, "_kirx_min", None)):
+        group = tab.windows.group_for_window(w)
+        if not group:
+            return False
+        boss.set_active_window(group.windows[-1], switch_os_window_if_needed=True)
+        if kind == "float":
+            return float_window(boss, w)
+        return True
     if tab is None or not _is_float_os(boss, tab.os_window_id):
         return False
     if w.user_vars.get(MIN_VAR) == "split":

@@ -160,7 +160,7 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
         float rad = min(radius, min(halfSize.x, halfSize.y));
         float2 delta = abs(p - (low + high) * 0.5) - halfSize + rad + 3 * sc;
         float outline = length(max(delta, 0.0)) + min(max(delta.x, delta.y), 0.0) - rad;
-        float weight = (1 - smoothstep(-0.5, 0.5, outline)) * (0.16 + 0.65 * smoothstep(-2 * sc, -sc, outline));
+        float weight = (1 - smoothstep(-0.5, 0.5, outline)) * (0.053 + 0.757 * smoothstep(-2 * sc, -sc, outline));
         ink.rgb = lerp(ink.rgb, sampleField(t, size, 56, stride), weight);
     }
     if (dist < -stroke - 0.5) return ink;

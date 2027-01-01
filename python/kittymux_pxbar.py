@@ -186,7 +186,7 @@ def commands(window, read):
 
 
 def _panes(tab):
-    return [w for w in tab if getattr(w, "overlay_parent", None) is None]
+    return [w for w in tab if getattr(w, "overlay_parent", None) is None and not getattr(w, "_kirx_min", None)]
 
 
 def rail_lead(tab, read):
@@ -487,7 +487,7 @@ def close_tab(boss, tab_id: int, again: str = "click ×") -> None:
         if not kittymux_switches.enabled("closeguard"):
             boss.close_tab(tab)
             return
-        wins = list(tab)
+        wins = [w for w in tab if not getattr(w, "_kirx_min", None)]
         states = guard.window_states(wins, closing=True)
         busy = guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in wins])
         if guard.decide("tab", tab.id, busy) == "close":

@@ -55,14 +55,23 @@ def handle_result(args, answer, target_window_id, boss):
         if validate_action({"op": "rex-session", "host": host, "id": sid}) is None:
             return
         extra = ("--rex-detail", host, sid)
-    origin = boss.window_id_map.get(target_window_id) or boss.active_window
+    origin = boss.window_id_map.get(target_window_id) if target_window_id else boss.active_window
     tab = origin.tabref() if origin is not None else None
     if tab is None:
         return
     if origin.overlay_parent is not None and M.modal_kind_of(origin) in M.KINDS:
         # The card of a text window covers the largest pane, not always yours.
         # It was told whose card it is, and its replacement keeps that pane.
-        origin = boss.window_id_map.get(M.origin_of(origin)) or origin
+        if oid := M.origin_of(origin):
+            origin = boss.window_id_map.get(oid)
+            if origin is None or origin.tabref() is not tab:
+                return
+    if kind == "tab":
+        target = boss.tab_for_id(int(args[-1]))
+        if not target or not target.active_window:
+            return
+        pane_id = M.origin_pane_id(list(target), target.active_window.id)
+        extra += ("--pane-target", str(pane_id or 0))
     # Keep the same reader, origin and search anchor across page chords.
     # A pointer menu owns a different placement and cannot host a page.
     plan = None

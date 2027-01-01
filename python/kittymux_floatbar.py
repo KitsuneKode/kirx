@@ -36,13 +36,6 @@ def frame(timer):
         tm._kirx_frame = None
         if not tm.active_tab or not tm.active_window:
             return
-        if tm.active_window.user_vars.get(floats.MIN_VAR):
-            # The scanner dirties the hidden manager on a verdict change.
-            # Only its home has visible pixels to update.
-            home = floats._home_tab(boss, tm.active_window)
-            if home:
-                home.mark_tab_bar_dirty()
-            return
         width, height = viewport_for_window(osw)[2:4]
         scene = cards.scene(tm, width, height, 1)
         pal = kittymux_divider.theme(kittymux_barsize._S)
@@ -63,71 +56,7 @@ def frame(timer):
         return
 
 
-def close(original):
-    def ask(boss, tab):
-        hidden = [w for w in floats.hidden_panes(boss) if floats._home_tab(boss, w) is tab]
-        if not hidden:
-            return original(boss, tab)
-
-        def answer(ok, *_):
-            if ok and boss.tab_for_id(tab.id) is tab:
-                original(boss, tab)
-
-        manager = tab.tab_manager_ref()
-        if manager and manager.active_tab is not tab:
-            manager.set_active_tab(tab)
-        boss.confirm("Close tab and show its minimised panes as floats?", answer, window=tab.active_window,
-                     title="Close tab?", confirm_on_accept=False)
-    return ask
-
-
-def removed(original):
-    def remove(tm, tab):
-        from kitty.fast_data_types import get_boss, toggle_os_window_visibility
-        boss = get_boss()
-        hidden = [w for w in floats.hidden_panes(boss) if floats._home_tab(boss, w) is tab]
-        original(tm, tab)
-        # Also handles a last shell exiting on its own. A hidden window must
-        # never outlive its only way back into the UI.
-        if not boss.shutting_down:
-            for w in hidden:
-                boss.os_window_map[w.os_window_id]._kirx_parked_for = None
-                w.set_user_var(floats.MIN_VAR, None)
-                toggle_os_window_visibility(w.os_window_id, True)
-    return remove
-
-
 def install():
-    from kitty.boss import Boss
     from kitty.tabs import TabManager
     from kittymux_barsize import _hook
     _hook(TabManager, "mark_tab_bar_dirty", dirty)
-    _hook(TabManager, "remove", removed)
-    _hook(Boss, "close_tab_no_confirm", close)
-
-
-def visible_focus(original):
-    """Kitty 0.51.1 marks even WINDOW_HIDDEN as focused at creation.
-    Focusing the already-focused native window generates no FocusIn event.
-    Resolve only our own parking windows to their still-live source. Never
-    redirect an explicitly addressed operation or another visible window.
-    """
-    from kitty.fast_data_types import get_boss
-
-    def focused():
-        osw = original()
-        managers = get_boss().os_window_map
-        parent = getattr(managers.get(osw), "_kirx_parked_for", None)
-        return parent if parent in managers else osw
-    return focused
-
-
-def park(tm, parent):
-    # These modules import the two native getters by value. The boss
-    # dispatches keys, tabs publishes ls, and window matches focus selectors.
-    from kitty import boss, tabs, window
-    from kittymux_barsize import _hook
-    for module in (boss, tabs, window):
-        for getter in ("current_focused_os_window_id", "last_focused_os_window_id"):
-            _hook(module, getter, visible_focus)
-    tm._kirx_parked_for = parent

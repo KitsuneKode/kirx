@@ -995,7 +995,7 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         return
     if action.get("op") == "tab":                            # a right-click's action: done here, in kitty, on that very tab
         import kittymux_tabactions
-        kittymux_tabactions.run(boss, str(action.get("do")), int(action.get("tab") or 0), target_window_id=origin)
+        kittymux_tabactions.run(boss, str(action.get("do")), int(action.get("tab") or 0), target_window_id=int(M.word_after(args, "--pane-target") or origin))
         return
     if action.get("op") == "kitty":
         valid = P.validate_action(action)

@@ -46,6 +46,7 @@ import kittymux_features  # noqa: E402
 import kittymux_git  # noqa: E402
 import kittymux_launcher  # noqa: E402
 import kittymux_layout  # noqa: E402
+import kittymux_minimise  # noqa: E402
 import kittymux_logos  # noqa: E402
 import kittymux_panetitle  # noqa: E402
 import kittymux_place  # noqa: E402
@@ -59,11 +60,8 @@ import kittymux_groups  # noqa: E402
 import kittymux_pxbar  # noqa: E402
 import kittymux_switches  # noqa: E402
 
-# kitty re-runs this file on every config reload, but Python keeps imported modules
-# for the life of the process — so after an upgrade a running kitty would keep serving
-# the OLD helpers to the NEW tab bar (AttributeError on any name added since). Reload
-# EVERY kittymux module the process has imported, dependencies first (kittymux_reload):
-# a hand-kept list missed the helpers that are only imported on first use.
+# A reload must refresh even the helpers imported lazily on first use.
+# Kitty retains watcher modules across config loads.
 try:
     kittymux_reload.reload_all()
 except Exception:
@@ -403,7 +401,7 @@ def _tab_verdict(tab_id: int) -> tuple[str, dict | None]:
             return "", None
         has_agent = _agent_from_fg(_active_window_info(tab_id)[1]) is not None
         panes = _panes_state()
-        state, wid = kittymux_agents.tab_verdict(panes, [w.id for w in tab.windows], window.id,
+        state, wid = kittymux_agents.tab_verdict(panes, [w.id for w in tab.windows if not getattr(w, "_kirx_min", None)], window.id,
                                                  has_agent, time.monotonic(), _STALE_AFTER)
         return state, panes.get(wid)
     except Exception:
@@ -802,8 +800,6 @@ def _heading(index: int, project: str, prev_tab) -> str:
 
 
 def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
-    """One tab of the sidebar in text cells: the drawn sidebar's row (_px_row) in kitty's own font. A heading where the project
-    changes, the mark, the title and at most one state mark; a second line only when something needs you or failed."""
     cols, y0 = screen.columns, screen.cursor.y
     native = _native_edge(draw_data.os_window_id)
     sep_cols = 1 if native else SEP_COLS      # native divider: only a blank spacer column is left; the cell divider takes two
@@ -817,7 +813,9 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
     if said and hdr_rows + bool(label) + 2 > room:
         hdr_rows = min(hdr_rows, 1)                          # what an agent asks comes before a roomy header
     said = said if hdr_rows + 2 <= room else ""
-    label = label if hdr_rows + 1 + bool(said) + 1 <= room else ""
+    tm = get_boss().os_window_map.get(draw_data.os_window_id)
+    parked = bool(tm and getattr(getattr(tm.tab_for_id(tab.tab_id), "windows", None), "_kirx_filtered", False))
+    label = label if hdr_rows + 1 + bool(said) + 1 + parked <= room else ""
     top = y0 + hdr_rows + bool(label)                        # the title's line
     last = top + bool(said)
 
@@ -875,7 +873,11 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
     if extra_data.next_tab is not None and not extra_data.for_layout and last + 1 < screen.lines:
         _sep_column(screen, last + 1, 1, bar, pal, native)
 
-    # Leave the cursor on the last used row (kitty measures height from it), and never leak our colours into its later draws.
+    def restore_line(title, status):
+        screen.cursor.bg = bar
+        prefix = "! " if status in kittymux_agents.NEEDS_YOU else "↳ "
+        _put(screen, 1, _fit(prefix + title, cols - sep_cols - 2), _rgb(_state_color(status, pal) or pal.muted))
+    last = kittymux_minimise.text_rows(tm, tab.tab_id, index, screen, last, min(screen.lines, y0 + draw_data.max_tab_title_lines), restore_line, not extra_data.for_layout)
     screen.cursor.y = last
     screen.cursor.bg = bar
     screen.cursor.fg = 0
@@ -883,8 +885,6 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
 
 
 # ── the pixel tab bar (the pxbar switch, plan 015) ───────────────────────────
-# The bar is a picture (kittymux_barpx) kitty shows as the OS window's background image; these cells stay blank in the
-# default background so it shows through. Every row comes from the same helpers the cell bar uses.
 
 
 @_per_pass

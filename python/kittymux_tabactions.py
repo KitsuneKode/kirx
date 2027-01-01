@@ -72,6 +72,10 @@ def run(boss, action: str, tab_id: int, state_dir: str | None = None, kitty_pid:
     tab = boss.tab_for_id(tab_id) if action in ACTIONS else None
     if tab is None:
         return False
+    if action in PANE:
+        selected = boss.window_id_map.get(target_window_id)
+        if selected is None or selected not in tab:
+            return False
     if action == "close":
         import kittymux_pxbar
         kittymux_pxbar.close_tab(boss, tab_id, again="right-click it and choose Close")
@@ -94,7 +98,7 @@ def run(boss, action: str, tab_id: int, state_dir: str | None = None, kitty_pid:
         tm.set_active_tab(tab)
     else:
         boss.set_active_tab(tab)          # the user asked for this tab: it is where the prompt or the new pane appears
-    window = _pane(boss, tab, target_window_id)
+    window = selected if action in PANE else _pane(boss, tab, target_window_id)
     if window is None:
         return False
     if action in PANE:

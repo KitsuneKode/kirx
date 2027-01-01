@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import kittymux_atlas as atlas
+import kittymux_minimise
 
 ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "native/cards-encode/target/release/libcards_encode.so"
@@ -122,8 +123,14 @@ def activate(tab, w, action):
     from kitty.fast_data_types import get_boss
 
     boss = get_boss()
-    if w is None or tab.active_window is not w:
+    if w is None or tab is None:
         return
+    if tab.active_window is not w:
+        if action not in ("close", "minimise", "float", "zoom") or not hasattr(tab, "windows"):
+            return
+        group = tab.windows.active_group
+        if not group or group.windows[0] is not w:
+            return
     if action in ("right", "down"):
         where = "vsplit" if action == "right" else "hsplit"
         boss.combine(f"launch --location={where} --cwd=current", window_for_dispatch=w)
@@ -132,7 +139,7 @@ def activate(tab, w, action):
         kittymux_float.minimise(boss, w)
     elif action in ("zoom", "restore"):
         from kitty.fast_data_types import toggle_maximized
-        if getattr(tab.tab_manager_ref(), "wm_class", "") == "kittymux-float" or tab.windows.num_groups == 1:
+        if getattr(tab.tab_manager_ref(), "wm_class", "") == "kittymux-float" or kittymux_minimise.count(tab) == 1:
             tab._kirx_maximized = toggle_maximized(tab.os_window_id)
             tab.mark_tab_bar_dirty()
             return
@@ -469,7 +476,7 @@ def scene(tm, width, height, drawn):
         panes = []
         floating = getattr(tm, "wm_class", "") == "kittymux-float"
         layout = getattr(tab, "current_layout", None)
-        hidden = max(0, getattr(tab.windows, "num_groups", 1) - 1)
+        hidden = max(0, kittymux_minimise.count(tab) - 1)
         zoom = getattr(tab, "_kirx_maximized", False) if floating or not hidden else (
             layout.name == "stack" or bool(layout.layout_state().get("maximized")))
         actions = FLOAT_ACTIONS if floating else ACTIONS

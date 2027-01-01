@@ -417,7 +417,8 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
     from kitty.fast_data_types import GLFW_PRESS, GLFW_RELEASE, get_boss
     osw = tm.os_window_id
     if not PX.active(osw):
-        return False
+        import kittymux_minimise
+        return kittymux_minimise.text_click(tm, y, action)
     if action == GLFW_PRESS:
         if _in_divider(tm, x):                     # the resize grab zone overlaps the row ends: the divider comes first
             return False

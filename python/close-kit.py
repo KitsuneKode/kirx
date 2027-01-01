@@ -150,7 +150,7 @@ def handle_result(args, answer, target_window_id, boss):
     what = args[1] if len(args) > 1 and args[1] in ("window", "tab") else "window"
     chord = args[2] if len(args) > 2 else ("ctrl+shift+q" if what == "tab" else "ctrl+shift+w")
     confirm = "confirm" in args[3:]
-    window = boss.window_id_map.get(target_window_id) or boss.active_window
+    window = boss.window_id_map.get(target_window_id) if target_window_id else boss.active_window
     if window is None:
         return
     tab = window.tabref()
@@ -163,7 +163,7 @@ def handle_result(args, answer, target_window_id, boss):
             _close(boss, what, window, tab, confirm)
             return
         wins = list(tab) if (what == "tab" and tab is not None) else [window]
-        wins = [w for w in wins if not _is_rex_pane(w)]
+        wins = [w for w in wins if not _is_rex_pane(w) and not (what == "tab" and getattr(w, "_kirx_min", None))]
         states = _states(wins)
         busy = guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in wins])
         target = tab.id if (what == "tab" and tab is not None) else window.id
