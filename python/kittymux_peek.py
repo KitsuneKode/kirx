@@ -179,7 +179,7 @@ def show(state):
         return
     groups, pal, _, _, scale = picture["sig"][:5]
     if foot:
-        line = next((x for h, x in zip([h for h in picture["hits"] if h.kind == "foot"], picture["foot"]) if h == state.row), None)
+        line = next((x for h, x in zip([h for h in picture["hits"] if h.kind == "foot"], picture["foot"][::-1]) if h == state.row), None)
         if line:
             png, width, height = words(line, pal, scale, px._resources())
             central, _, vw, vh, cw, ch = viewport_for_window(osw)

@@ -51,6 +51,33 @@ def count(word):
     return sum(line.startswith(word) for line in log.read_text().splitlines()) if log.exists() else 0
 
 
+def lid_check():
+    """The warning at the foot, the card it opens, and the hold that card asks for. The stand-in logind would sleep."""
+    line, = until("no warning about the lid", foot)
+    assert line[4] == "lid" and not count("took"), (line, log.exists())
+    screen("-lid")
+    pointer("mousemove", bar()["right"] // 2, (line[1] + line[2]) // 2)
+    time.sleep(.6)
+    pointer("click", 1)
+    until("no lid check", lambda: b"kittymux_modal" in kitty("ls"))
+    time.sleep(1.5)
+    screen("-lid-check")
+    subprocess.run(["xdotool", "key", "Next", "Next", "Return"], check=True)          # to the last row
+    until("the lid check stayed", lambda: b"kittymux_modal" not in kitty("ls"))
+    until("the lid is not held", lambda: count("took") == 1)
+    assert "--what=idle:handle-lid-switch" in log.read_text()
+    until("the line does not say so", lambda: [h[4] for h in foot()] == ["let-go"])
+    pointer("mousemove", 600, 400)
+    time.sleep(.6)
+    screen("-lid-held")
+    os.kill(int(pid), signal.SIGKILL)
+    until("the hold outlived a killed kitty", lambda: count("gone") == 1)
+
+
+if os.environ.get("KMX_LID"):
+    lid_check()
+    print("  ok  ", name, "lid line, lid check, hold, kill -9")
+    sys.exit()
 line, = until("no line at the foot", foot)
 assert count("took") == 1 and count("gone") == 0, log.read_text()
 assert "--what=idle" in log.read_text()

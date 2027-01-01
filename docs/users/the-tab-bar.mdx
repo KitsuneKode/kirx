@@ -54,11 +54,21 @@ While an agent on this computer works, a line at the foot of the sidebar says so
 
 Click **Awake until 2 finish** to let the computer sleep now. It stays that way until every agent has stopped once. On the compact sidebar the line is one icon. Point at it to read the words, on Linux with kitty 0.51.1.
 
-An agent that waits for you, has finished or runs on another computer does not keep this one awake. Closing the lid still puts a laptop to sleep.
+An agent that waits for you, has finished or runs on another computer does not keep this one awake. Closing the lid still puts a laptop to sleep: see below.
 
 **Your screen may lock later.** kirX uses the system's own way to hold off sleep. Some desktops wait with the screen lock too while it is held. Lock the screen yourself when you leave.
 
 The text sidebar shows the same words, without the click. A tab bar at the top or bottom has no room for the line, so the setting works there without showing it.
+
+## Before you close the lid
+
+Nothing can ask you as the lid closes: the laptop sleeps at once. So while an agent here works, a line at the foot of the sidebar says **2 stop if the lid closes**. It shows only when closing the lid would really put this computer to sleep. With an outside display, a dock or a lid setting that keeps the computer on, there is no line. A computer without a lid never shows it.
+
+Click the line for the lid check. You can also search **Lid check** in the palette or run `kirx lid`. Its title is the whole answer. Below it are the agents and programs that stop, and what runs on another computer. Enter on an agent goes to it.
+
+**Stay on with the lid closed** holds the lid as well, until these agents finish and only while the laptop is plugged in. It is never remembered for the next run. Give the laptop air: it keeps working while it is closed.
+
+If your desktop handles the lid itself, as KDE Plasma does, kirX cannot know what it will do. It then shows no line, and the lid check says what stops if the computer sleeps. kirX also does not check yet whether a program on another computer keeps running after you disconnect.
 
 ## Use the mouse
 

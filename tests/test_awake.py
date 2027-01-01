@@ -14,6 +14,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
 import kittymux_awake as A  # noqa: E402
 import kittymux_hold as H  # noqa: E402
+import kittymux_lid as L  # noqa: E402
 import kittymux_pxbar as PX  # noqa: E402
 import kittymux_rexclient as RC  # noqa: E402
 import kittymux_scan as S  # noqa: E402
@@ -33,7 +34,8 @@ class Fake(unittest.TestCase):
         self.log = self.dir / "log"
         self.enterContext(mock.patch.dict(os.environ, {
             "PATH": f"{self.dir}/bin:/usr/bin:/bin", "FAKE_LOG": str(self.log), "KITTYMUX_STATE": str(self.dir / "state"),
-            "KITTYMUX_POWER_SUPPLY": str(self.dir / "power"), "KITTYMUX_AWAKE": "1"}))
+            "KITTYMUX_POWER_SUPPLY": str(self.dir / "power"), "KITTYMUX_AWAKE": "1",
+            "KITTYMUX_INPUT": str(self.dir / "no-lid")}))
         self.install(GRANTS)
         self.power("1")
         self.forget()
@@ -42,6 +44,7 @@ class Fake(unittest.TestCase):
     def forget(self):
         H.release()
         H._RT.failed = 0.0
+        L._RT.lid = None
         vars(A._RT).update(since=None, off=False, power=(0.0, False), lines=())
 
     def install(self, script):
@@ -200,7 +203,7 @@ class Deciding(Fake):
         self.power("0")
         self.scan(boss, 106.0 + A.POWER_EVERY_S)
         self.assertIsNone(H._RT.proc)
-        self.assertEqual(A.lines(), (A.Line("laptop", "On battery, may sleep"),))
+        self.assertEqual(A.lines(), (A.Line("battery", "On battery, may sleep"),))
 
     def test_a_computer_that_refuses_never_reads_awake(self):
         self.install(REFUSES)

@@ -237,7 +237,12 @@ def _laptop_icon(pt: dp.Painter, cx, cy, color):
     _stroke(pt, color, 1.3, ((cx - 7, cy + 5), (cx + 7, cy + 5)))
 
 
-FOOT_ICONS = {"cup": _cup_icon, "laptop": _laptop_icon}
+def _battery_icon(pt: dp.Painter, cx, cy, color):
+    pt.stroke_rrect(cx - 7, cy - 4, 12, 8, 2, color, 1.0, 1.3)
+    _stroke(pt, color, 1.3, ((cx + 7, cy - 1.5), (cx + 7, cy + 1.5)), ((cx - 4, cy - 1.5), (cx - 4, cy + 1.5)))
+
+
+FOOT_ICONS = {"cup": _cup_icon, "laptop": _laptop_icon, "battery": _battery_icon}
 
 
 def foot_band(pt, pal, hits, i: int, line, y: float, h: float) -> None:
@@ -258,7 +263,7 @@ def _foot(pt, pal, hits, foot, width, bottom) -> float:
         cy, right = y + FOOT_H / 2, width - PAD
         foot_band(pt, pal, hits, i, line, y, FOOT_H)
         FOOT_ICONS[line.icon](pt, PAD + TILE / 2, cy, pal.muted)
-        if line.action:
+        if line.action == "let-go":          # the cross takes the hold away; the other line opens the lid check
             _stroke(pt, pal.muted, 1.3, ((right - 7, cy - 3), (right - 1, cy + 3)), ((right - 1, cy - 3), (right - 7, cy + 3)))
         _faded(pt, title_x(1, stack_cap(width)), cy, line.text, T_META, pal.muted, right - title_x(1, stack_cap(width)) - 16, family=UI)
     return top - FOOT_GAP

@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Lid check.** On a laptop that would go to sleep, a line at the foot of the sidebar says **2 stop if the lid closes** while agents work. Click it, search **Lid check** or run `kirx lid` to see what stops. **Stay on with the lid closed** keeps the laptop working until these agents finish, while it is plugged in. With an outside display or on a computer without a lid there is no line.
+
 - **Stay awake while agents work.** Turn on `awake` in Settings and this computer does not go to sleep by itself while an agent on it is working. Only on mains power, and only until a few seconds after the last agent stops. A line at the foot of the sidebar says **Awake until 2 finish**. Click it to let the computer sleep. On the compact sidebar it is one icon, with the words on hover. kirX asks the system for this while it runs and changes no setting. Closing the lid still puts a laptop to sleep.
 
 - **Menus keep up with the pointer.** Sweeping across Settings or any other card draws only the newest row, so Escape closes it at once instead of waiting behind old pictures. Escape also works while a card is still opening; before, that key was lost. An upgrade now replaces the pane-card encoder in kitty windows that are already open; before, a pane could turn blank with a cut header. An encoder that is too old turns pane cards off. The whole top of the narrow sidebar now opens it again, so a second click in the same place always lands.

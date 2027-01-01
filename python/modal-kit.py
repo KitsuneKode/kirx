@@ -1,6 +1,6 @@
 # Opens the card (palette-kit.py) on one page, above this tab, remembering the pane you were in. The same key again closes it;
 # another page's key replaces it. A no-UI kitten: it runs inside kitty.
-#   kitten modal-kit.py [palette|activity|usage|settings|keys|themes|goto|forwards|tab ID] [--rex-detail HOST ID]
+#   kitten modal-kit.py [palette|activity|usage|settings|keys|themes|goto|forwards|lid|tab ID] [--rex-detail HOST ID]
 import json
 import os
 import subprocess
@@ -39,6 +39,10 @@ def handle_result(args, answer, target_window_id, boss):
     if "--listeners" in args:                                  # the card asks what this kitty forwards; nothing opens
         import kittymux_ports
         return json.dumps(kittymux_ports.snapshot(boss))
+    if "--lid" in args:                                        # the lid check asks what only this kitty knows
+        import time
+        import kittymux_lid
+        return json.dumps(kittymux_lid.look(boss, time.monotonic()))
     kind = next((a for a in reversed(args) if a in M.PAGES), "palette")
     extra = ("--page", kind)
     pointer = None

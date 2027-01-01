@@ -157,7 +157,7 @@ def shown_title(raw, cwd, foreground, agent, facts, enabled, limit, cells, last_
     return kittymux_titles.shorten(clean or title, limit, cells)
 
 
-FOOT_GLYPH = {"cup": "\uf0f4", "laptop": "\uf109"}
+FOOT_GLYPH = {"cup": "\uf0f4", "laptop": "\uf109", "battery": "\uf243"}
 
 
 def draw_foot(screen, last, x, cols, bg, fg, fit) -> None:

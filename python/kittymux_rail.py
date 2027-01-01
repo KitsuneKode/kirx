@@ -28,7 +28,7 @@ def controls(pt, width, height, pal, hits, activity, needs, alpha, foot=()):
         buttons += [("search", footer + bar.HEADER_H / 2, bar._search_icon),
                     ("activity", height - bar.HEADER_H / 2 - STEP, bar._activity_icon),
                     ("new", height - bar.HEADER_H / 2, None)]
-        for i, line in enumerate(foot):         # one icon above the toolbar; its words show on hover (kittymux_peek)
+        for i, line in reversed([*enumerate(foot)]):         # one icon above the toolbar; its words show on hover (kittymux_peek)
             if footer - ROW - bar.FOOT_GAP < bar.HEADER_H + 2 * bar.MORE_H + ROW:
                 break
             footer -= ROW

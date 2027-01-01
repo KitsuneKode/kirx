@@ -227,6 +227,15 @@ class FootTest(unittest.TestCase):
                     self.assertEqual(green, 0)
             self.assertLess(B.MAP_STEP * B.STACK_MAX, 33)
 
+    def test_two_lines_keep_their_order_and_the_hover_words_find_theirs(self):
+        from kittymux_awake import Line
+        lid = Line("laptop", "2 stop if the lid closes", "lid")
+        for width in (240, 160, 48):
+            hits = [h for h in self.draw(width, foot=(self.cup, lid)).hits if h.kind == "foot"]
+            self.assertEqual([h.project for h in sorted(hits, key=lambda h: h.y0)], [self.cup.action, "lid"])
+            if width == 48:                                             # kittymux_peek.show pairs them like this
+                self.assertEqual([h.project for h in hits], [x.action for x in (self.cup, lid)[::-1]])
+
     def test_without_a_line_the_picture_is_what_it_was(self):
         self.assertEqual(self.draw(240).png, self.draw(240, foot=()).png)
 

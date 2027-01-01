@@ -295,6 +295,18 @@ kirx target kitty:4035:11
 
 Opens the Activity page in this kitty. It used to open a panel on the screen edge, so an old key or script still does something useful. From another app, use [`kirx pick --menu rofi`](/docs/users/launch-and-find-agents#find-an-agent-with-pick).
 
+## `kirx lid`
+
+What stops if you close the lid, and what runs on another computer. Inside kitty it opens [the lid check](/docs/users/the-tab-bar#before-you-close-the-lid).
+
+```sh
+kirx lid
+kirx lid --print    # the rows as text
+kirx lid --json
+```
+
+Outside kitty it prints the text. It then knows the agents but not other programs or links to other computers.
+
 ## `kirx usage`
 
 How much of each limit is used and when it comes back. Inside kitty it opens the [Usage page](/docs/users/the-card#usage); outside kitty it prints the same rows. Live network quotas remain opt-in.
