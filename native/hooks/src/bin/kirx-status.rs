@@ -3,7 +3,7 @@ use std::{
     io::{self, IsTerminal, Read, Write},
     os::unix::ffi::OsStringExt,
     process::{Command, ExitCode, Stdio},
-    sync::mpsc,
+    sync::{mpsc, Arc, Mutex},
     thread,
     time::Duration,
 };
@@ -15,15 +15,28 @@ fn stdin_payload() -> Vec<u8> {
     if io::stdin().is_terminal() {
         return Vec::new();
     }
-    // Closing the process also closes a reader left waiting for EOF.
-    let (tx, rx) = mpsc::channel();
+    // Closing the process also closes a reader left waiting for EOF. Keep what
+    // arrived before the deadline: an agent may leave the pipe open.
+    let data = Arc::new(Mutex::new(Vec::new()));
+    let (tx, rx) = mpsc::channel::<()>();
+    let shared = data.clone();
     thread::spawn(move || {
-        let mut data = Vec::new();
-        let _ = io::stdin().take(1_000_000).read_to_end(&mut data);
-        let _ = tx.send(data);
+        let _done = tx;
+        let mut input = io::stdin().take(1_000_000);
+        let mut chunk = [0; 65536];
+        loop {
+            match input.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => shared.lock().unwrap().extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(_) => break,
+            }
+        }
     });
-    rx.recv_timeout(Duration::from_millis(400))
-        .unwrap_or_default()
+    // Nothing is ever sent: this returns when the reader ends, or at the deadline.
+    let _ = rx.recv_timeout(Duration::from_millis(400));
+    let received = std::mem::take(&mut *data.lock().unwrap());
+    received
 }
 
 fn field(doc: &Value, names: [&str; 2]) -> String {

@@ -43,6 +43,46 @@ class UserFilesTests(unittest.TestCase):
         write("kittymux-keys.conf", "map ctrl+alt+shift+f toggle_window_title_bars\n")
         write("include-tab-edge.conf", "map ctrl+alt+shift+e nonsense\n")
 
+    def test_optional_shortcuts_yield_to_user_maps_including_prefixes_and_toggles(self):
+        from pathlib import Path
+        import kittymux_palette as P
+        template = (Path(__file__).resolve().parents[1] / "kittymux-keys.conf.tpl").read_text()
+        with tempfile.TemporaryDirectory() as d:
+            self.make(d)
+            Path(d, "theme.conf").write_text("map shift+control+p>n kitten hints\nmap ctrl+, no_op\n"
+                                            "map --when-focus-on title:editor ctrl+shift+d next_window\n"
+                                            "map --new-mode custom ctrl+shift+n\n")
+            rendered = K.respect_user_shortcuts(template, d)
+            for key in ("ctrl+shift+p", "ctrl+shift+f", "ctrl+shift+n", "ctrl+shift+d", "ctrl+comma"):
+                self.assertFalse(any(key in line.split() for line in rendered.splitlines() if line.startswith("map ")), key)
+            self.assertIn("map ctrl+shift+slash kitten", rendered)
+            Path(d, "kittymux-keys.conf").write_text(rendered)
+            hints = P.action_keys(d)
+            self.assertEqual(hints["find"], "ctrl+shift+slash")
+            self.assertNotIn("newsession", hints)
+            self.assertNotIn("settings", hints)
+            Path(d, "kitty.conf").write_text("include kittymux-keys.conf\nmap --mode custom ctrl+shift+p next_window\n")
+            self.assertEqual(K.respect_user_shortcuts(template, d), template)
+
+    def test_optional_shortcuts_yield_to_split_lines_and_to_config_nobody_can_read_here(self):
+        from pathlib import Path
+        ours = "map ctrl+shift+f kitten find-kit.py\n"
+        with tempfile.TemporaryDirectory() as d:
+            for conf, kept in (("map\n  \\ kitty_mod+f show_scrollback\n", ""), ("envinclude PERSONAL_KEYS\n", ""),
+                               ("geninclude keys.py\n", ""), ("geninclude /x/kirx/python/kittymux_layout.py\n", ours), ("map ctrl+shift+u next_tab\n", ours)):
+                with self.subTest(conf):
+                    Path(d, "kitty.conf").write_text(conf)
+                    self.assertEqual(K.respect_user_shortcuts(ours, d), kept)
+
+    def test_personal_kittymux_overrides_are_not_generated_files(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as d:
+            Path(d, "kitty.conf").write_text("globinclude kittymux-*.conf\n")
+            Path(d, "kittymux-keys.conf").write_text("map ctrl+shift+p next_tab\n")
+            Path(d, "kittymux-personal.conf").write_text("map kitty_mod+f show_scrollback\n")
+            palette = "map ctrl+shift+p kitten modal-kit.py palette\n"
+            self.assertEqual(K.respect_user_shortcuts(palette + "map ctrl+shift+f kitten find-kit.py\n", d), palette)
+
     def test_it_follows_your_includes_and_skips_what_kittymux_wrote(self):
         with tempfile.TemporaryDirectory() as d:
             self.make(d)

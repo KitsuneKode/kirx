@@ -11,6 +11,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from kirx_cli.common import CFG, STATE
+from kittymux_keymap import respect_user_shortcuts
 from kirx_cli.install_tx import fingerprint, identity, refresh_fonts, transaction, writable, write
 
 BEGIN = b"# BEGIN kirX (managed)\n"
@@ -128,6 +129,7 @@ def install(root, leader_key, source, links, publish=None):
             def cover(m):
                 return (f"# off with leader mode (leader then {m[1]}): " if leader_key else "") + m[2]
             raw = re.sub(r"^# kittymux:leader-covers (\S+)\n(map[ \t].*)", cover, raw, flags=re.M)
+            raw = respect_user_shortcuts(raw, str(cfg))
         return raw.replace("@KITTYMUX_LEADER@", leader_key).encode()
 
     targets[keys] = rendered(source, keys)
