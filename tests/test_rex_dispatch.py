@@ -17,7 +17,7 @@ class Dispatch(unittest.TestCase):
             (base / "bin/kittymux").write_text("import sys\nprint(*sys.argv[1:])\n")
             link = base / "linked"
             link.symlink_to(launch)
-            client = base / "native/rex-attach/target/release/kirx-rex-attach"
+            client = base / "native/target/release/kirx-rex-attach"
             client.parent.mkdir(parents=True)
             for mode in ("missing", "unexecutable", "broken", "forced"):
                 if mode == "unexecutable":
