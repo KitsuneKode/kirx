@@ -202,7 +202,7 @@ PY
 python3 "$T/set.py" "$TREE" "$STATE" 0 preset || fail "preset"
 
 # the server picks a free display itself, so several of these can run side by side
-Xvfb -noreset -displayfd 3 -screen 0 "${KMX_SIZE:-1240x800}"x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+bash "$REPO/tests/xvfb.sh" -noreset -screen 0 "${KMX_SIZE:-1240x800}"x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
 for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep 0.1; done
 [ -s "$T/display" ] || fail "no display"
 DISP=:$(cat "$T/display")
