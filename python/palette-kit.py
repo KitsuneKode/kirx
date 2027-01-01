@@ -188,6 +188,7 @@ def read_palette() -> tuple:
     except (OSError, subprocess.SubprocessError):
         data = []
     panes = kittymux_agents.load_panes(os.path.join(_STATE_DIR, f"panes-{os.getppid()}.json"))
+    import kittymux_left
     import kittymux_ports
     origin = _origin()
     # Loading the Rex attach client is unnecessary for a local shell.
@@ -204,7 +205,7 @@ def read_palette() -> tuple:
         away = kittymux_away.for_palette(_STATE_DIR, tabs, os.getppid(), time.time(), data)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         away = None  # a broken inbox must not hide the palette
-    return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_ports.detected(data), rows, away)
+    return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_ports.detected(data) + kittymux_left.items(_STATE_DIR), rows, away)
 
 
 def read_activity() -> tuple:
@@ -252,14 +253,8 @@ def read_forwards() -> tuple:
 
 
 def read_running() -> list:
-    import kittymux_rexclient as RC
-    try:
-        data = _json(_rc("ls"), list)
-        if data:
-            return P.running_items(RC.running(RC.running_server(data, str(_origin())), data))
-    except (OSError, ValueError, KeyError, RC.RA.ProtocolError):
-        pass
-    return [P._item("Still running", "Could not read the server. Check kirx rex status.")]
+    import kittymux_left
+    return kittymux_left.page(_STATE_DIR, lambda: _json(_rc("ls"), list), str(_origin()))
 
 
 READ = {"running": read_running, "themes": read_themes, "keys": read_keys, "goto": read_goto, "forwards": read_forwards}
@@ -740,7 +735,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
                 self._rebuild()
                 if code:
                     self._say("Could not change it")
-            self._bg(lambda: _cli("settings", "off" if on else "on", ident, "--yes")[0], done)
+            self._bg(lambda: _cli("settings", *SW.step(ident, on))[0], done)
 
     def _answer(self, how: str) -> None:
         ev = self.arg
@@ -984,17 +979,17 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         kittymux_ports.act(boss, action)
         return
     if action.get("op") == "rex-end":
-        import kittymux_rexclient as RC
-        window = boss.window_id_map.get(origin)
-        keys = (RC.VAR_SESSION, RC.VAR_BLOCK, RC.VAR_SERVER)
+        from kittymux_rexclient import VAR_BLOCK, VAR_SERVER, VAR_SESSION
+        window, keys = boss.window_id_map.get(origin), (VAR_SESSION, VAR_BLOCK, VAR_SERVER)
         target = tuple(window.user_vars.get(k) for k in keys) if window else ()
         if target and all(target[:2]):
             def end(ok, *_):
                 if ok and boss.window_id_map.get(origin) is window and tuple(window.user_vars.get(k) for k in keys) == target:
                     boss.run_background_process([str(_ROOT / "bin" / "kittymux"), "rex", "close"],
                                                 env={"KITTY_WINDOW_ID": str(origin)})
-            boss.confirm("End shell everywhere? This stops the program for every viewer.", end,
-                         window=window, title="End shell", confirm_on_accept=False)
+            from kittymux_ask import Ask
+            title, line = "End shell everywhere?", "This stops its program for every viewer."
+            boss.confirm(Ask(f"{title} {line}", title, line, "End"), end, window=window, title="End shell", confirm_on_accept=False)
         return
     if action.get("op") == "tab":                            # a right-click's action: done here, in kitty, on that very tab
         import kittymux_tabactions

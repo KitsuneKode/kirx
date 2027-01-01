@@ -16,7 +16,8 @@ def marker(kind: str) -> str:
 
 
 PAGES = ("palette", "activity", "inbox", "usage", "settings", "keys", "themes", "goto", "forwards", "running", "projects")      # what may be opened from outside
-KINDS = PAGES + ("request", "session", "tab", "project", "folders")
+KINDS = PAGES + ("request", "session", "tab", "project", "folders", "ask")
+SMALL = ("tab", "ask")             # cards with a place and keys of their own: another page replaces them, never moves into them
 ALIAS = {"inbox": "activity"}      # what waits for you is one page
 _HINT = "palette-kit.py"
 

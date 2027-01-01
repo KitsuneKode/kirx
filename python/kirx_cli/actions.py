@@ -138,6 +138,10 @@ def act_cmd(argv: list[str]) -> int:
     if op == "goto-cd":                                  # cd the origin pane from the Go to Directory card
         from .goto import goto_cmd
         return goto_cmd(["--cd", a["path"]])
+    if op == "left-end":                                 # a program a closed pane left running
+        import kittymux_left
+        import kittymux_switches
+        return 0 if kittymux_left.finish(kittymux_switches.state_dir(), a["pid"], a["start"]) else 1
     if op == "rex-forward-close":                        # close an active Rex port forward from the Port Forwards card
         import kittymux_rexattach
         client = kittymux_rex.Client.discover()

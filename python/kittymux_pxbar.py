@@ -474,30 +474,20 @@ def prune_expanded(live_projects) -> None:
     _S.expanded &= set(live_projects)
 
 
+def row_box(os_window_id: int, tab_id: int):
+    """A tab's row in window pixels, or None when it is not on screen."""
+    w = _S.windows.get(os_window_id)
+    row = next((h for h in w["hits"] if h.kind == "tab" and h.tab_id == tab_id), None) if w else None
+    return row and (row.x0, row.y0, row.x1 or w["right"], row.y1)
+
+
+def rail(os_window_id: int) -> bool:
+    """Is the compact bar drawn here?"""
+    w = _S.windows.get(os_window_id)
+    return bool(w and w["right"] / (w["sig"][4] if w.get("sig") else 1.0) < RAIL_MAX)
+
+
 def close_tab(boss, tab_id: int, again: str = "click ×") -> None:
-    """The close cross: closes the tab, except that a tab with a busy agent asks on its row first and a second click inside
-    the guard's window closes it (kittymux_closeguard, the same rule as the close keys; no dialog)."""
-    tab = boss.tab_for_id(tab_id)
-    if tab is None:
-        return
-    try:
-        import kittymux_agents
-        import kittymux_closeguard as guard
-        import kittymux_switches
-        if not kittymux_switches.enabled("closeguard"):
-            boss.close_tab(tab)
-            return
-        wins = list(tab)
-        states = guard.window_states(wins, closing=True)
-        busy = guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in wins])
-        if guard.decide("tab", tab.id, busy) == "close":
-            (boss.close_tab_no_confirm if busy else boss.close_tab)(tab)
-            return
-        state, agent = states[str(busy[0])]
-        guard.set_text(guard.question(kittymux_agents.product_label(agent) if agent else "", state, again, "tab", len(busy) - 1),
-                       guard.short("click ×"))
-        guard.refresh(boss, busy)
-        import kittymux_timers
-        kittymux_timers.add("kittymux_closeguard", "lapse", guard.CONFIRM_S + 0.05, False)
-    except Exception:
-        boss.close_tab(tab)                      # never trap a close behind a bug
+    """The close cross, and the menu's Close: kittymux_ask.ask_close at the tab's row."""
+    import kittymux_ask
+    kittymux_ask.ask_close(boss, [tab_id], again=again)

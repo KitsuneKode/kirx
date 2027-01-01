@@ -44,6 +44,7 @@ _DEFAULTS = dict(
     pal_key=None,           # cache of the theme palette the native divider is coloured from
     pal=None,
     tap=None,               # the left press on a tab awaiting its release: (tab id, x, y, monotonic time) — see _tap_before
+    tap_middle=0,           # the tab under a middle press whose program is an agent: its release asks
     tap_drag=False,         # a tab drag had already started when the release arrived
 )
 _S = sys.modules.setdefault("_kittymux_barsize_rt", types.SimpleNamespace(**_DEFAULTS))
@@ -701,9 +702,9 @@ def _tab_has_agent(tm, tab_id: int) -> bool:
 
 def _tap_before(tm, x: float, y: float, button: int, action: int) -> bool:
     """Called before kitty's own tab-bar mouse handler. Records the left press / whether a drag already started. Returns True when the event
-    must be swallowed: a middle-click on a tab running an agent (kitty closes the tab on a middle-click, with no confirmation, and a touchpad
-    two-finger tap or a stray wheel-click is enough to lose a running agent; `ctrl+alt+q` closes a pane with confirmation)."""
-    from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_MIDDLE, GLFW_PRESS, GLFW_RELEASE, get_tab_being_dragged
+    must be swallowed: a middle-click on a tab running an agent. kitty closes the tab on a middle-click, with no confirmation, and a touchpad
+    two-finger tap or a stray wheel-click is enough to lose a running agent, so an agent's tab always asks."""
+    from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_MIDDLE, GLFW_PRESS, GLFW_RELEASE, get_boss, get_tab_being_dragged
     if button == GLFW_MOUSE_BUTTON_LEFT and action == GLFW_PRESS:
         tid = tm.tab_bar.tab_id_at(int(x), int(y))
         _S.tap = (tid, x, y, time.monotonic()) if tid > 0 else None
@@ -713,6 +714,10 @@ def _tap_before(tm, x: float, y: float, button: int, action: int) -> bool:
     elif button == GLFW_MOUSE_BUTTON_MIDDLE:
         tid = tm.tab_bar.tab_id_at(int(x), int(y))
         if tid > 0 and _tab_has_agent(tm, tid):
+            if action == GLFW_RELEASE and _S.tap_middle == tid:
+                import kittymux_ask
+                kittymux_ask.ask_close(get_boss(), [tid], always=True)
+            _S.tap_middle = tid if action == GLFW_PRESS else 0
             return True
     return False
 
@@ -958,7 +963,9 @@ def _make_handle_tab_bar_mouse(original):
         except Exception:
             import traceback
             _debug(traceback.format_exc())                  # never break kitty's own handling
-        result = original(self, x, y, button, modifiers, action)
+        import kittymux_ask                     # kitty closes a tab on a middle click: its question belongs to the row under the pointer
+        with kittymux_ask.near("row", lambda: button == 2 and kittymux_ask.row_at(self.os_window_id, x, y)):
+            result = original(self, x, y, button, modifiers, action)
         try:
             _tap_after(self, x, y, button, action)
         except Exception:
@@ -975,6 +982,13 @@ def install() -> bool:
     _install_native_edge()
     _install_pxbar_visibility()
     _install_pxbar_ellipsis()
+    try:
+        import kittymux_ask
+        import kittymux_warm
+        kittymux_ask.install()
+        kittymux_warm.keep()
+    except Exception:
+        _debug_exc()
     try:
         from kitty.tabs import TabManager
         _S.installed = _hook(TabManager, "handle_tab_bar_mouse", _make_handle_tab_bar_mouse)

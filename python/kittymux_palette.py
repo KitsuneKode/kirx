@@ -28,7 +28,7 @@ import kittymux_rex as R
 import kittymux_theme as T
 import kittymux_ui as U
 
-GROUPS = ("Since you last looked", "Needs you", "Inbox", "Tabs", "Ports", "Floating", "Sessions", "Reopen", "New agent", "Actions")
+GROUPS = ("Since you last looked", "Needs you", "Inbox", "Tabs", "Ports", "Left running", "Floating", "Sessions", "Reopen", "New agent", "Actions")
 TITLE_MAX = 160
 NEW_VISIBLE = 0                   # per-CLI spawn rows wait for a query; `+ New agent...` is the first Action
 
@@ -613,6 +613,8 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         clean = _text(obj["name"], 80)
         if clean and clean == obj["name"].strip():
             return {"op": op, "name": clean}
+    if op == "left-end" and num(obj.get("pid")) and obj["pid"] > 1 and num(obj.get("start")):
+        return {"op": op, "pid": obj["pid"], "start": obj["start"]}
     if op == "theme-reset":
         return {"op": op}
     if op == "goto-cd" and isinstance(obj.get("path"), str):
