@@ -131,9 +131,10 @@ class SidebarMenus(unittest.TestCase):
         boss.active_window, boss.confirm, boss.close_tab_no_confirm = tabs[0][0], Mock(), Mock()
         states = {"1": ("working", "codex"), "2": ("waiting", "claude")}
         with patch("kittymux_scan._RT.unread", {"1"}, create=True), \
-                patch("kittymux_closeguard.window_states", side_effect=[states, {"1": ("done", "codex")}, states]), \
+                patch("kittymux_closeguard.window_states", return_value=states), \
                 patch("kittymux_ask._notice", create=True) as notice:
             actions.ask_tabs(boss, 1, [1, 2], other=True)
+            states["1"] = ("done", "codex")
             boss.confirm.call_args.args[1](True)
             boss.close_tab_no_confirm.assert_called_once_with(tabs[1])
             notice.assert_called_once_with(boss, "Left 1 tab open. Codex just finished.")
@@ -167,3 +168,16 @@ class SidebarMenus(unittest.TestCase):
                     else:
                         self.assertFalse(question.called or boss.confirm.called)
                         self.assertTrue(boss.close_tab.called or boss.close_tab_no_confirm.called)
+
+    def test_even_a_quiet_agent_replaced_while_a_batch_asks_is_spared(self):
+        tabs = [Tab(1, [1]), Tab(2, [2])]
+        boss = Boss(tabs)
+        boss.active_window, boss.confirm, boss.close_tab_no_confirm = tabs[0][0], Mock(), Mock()
+        states = {"1": ("idle", "codex"), "2": ("working", "claude")}
+        with patch("kittymux_scan._RT.unread", set(), create=True), \
+                patch("kittymux_closeguard.window_states", return_value=states), patch("kittymux_ask._notice") as notice:
+            actions.ask_tabs(boss, 1, [1, 2], other=True)
+            states["1"] = ("idle", "claude")
+            boss.confirm.call_args.args[1](True)
+            boss.close_tab_no_confirm.assert_called_once_with(tabs[1])
+            notice.assert_called_once_with(boss, "Left 1 tab open. What was running changed.")

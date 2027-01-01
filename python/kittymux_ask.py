@@ -250,6 +250,7 @@ def _change(before, after):
 
 def _many(boss, tabs, always: bool, batch="") -> None:
     import kittymux_closerule as rule
+    import kittymux_closeguard as guard
 
     def panes(tab):
         return [w for w in tab if getattr(w, "overlay_parent", None) is None]
@@ -257,12 +258,14 @@ def _many(boss, tabs, always: bool, batch="") -> None:
     wins = [w for t in tabs for w in panes(t)]
     mode = rule.mode()
     states, ids = rule.check(wins, mode)
+    # The close rule omits quiet agents. Still protect their identity and verdict while a question is open.
+    agents = guard.window_states(wins).copy() if batch else {}
     planned = {t.id: (getattr(t, "os_window_id", None), tuple(w.id for w in panes(t))) for t in tabs}
 
     # Always supplies a "nothing" reason only when the entire group is quiet.
     # It must not make one quiet tab in a mixed batch appear to have changed.
     def risk(values, wid):
-        found = values.get(str(wid))
+        found = values.get(wid)
         return None if found and found[0] == "nothing" else found
 
     def close(ok=True, *_):
@@ -276,7 +279,9 @@ def _many(boss, tabs, always: bool, batch="") -> None:
                     skipped.append("The layout changed.")
                     continue
                 latest, _ = rule.check(current, mode)
-                changed = next((str(w.id) for w in current if risk(latest, w.id) != risk(states, w.id)), None)
+                now = guard.window_states(current)
+                changed = next((key for key in (str(w.id) for w in current)
+                                if risk(latest, key) != risk(states, key) or now.get(key) != agents.get(key)), None)
                 if changed is not None:
                     skipped.append(_change(states.get(changed), latest.get(changed)))
                     continue
