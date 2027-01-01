@@ -233,6 +233,11 @@ def on_focus(boss, window, data) -> None:
     try:
         if not data.get("focused") or _chrome(window):
             return
+        # Kitty defers watcher callbacks. Switching tabs can briefly focus
+        # the tab's old pane first. By delivery it has already lost focus,
+        # even if the event loop took longer than DWELL_S to get here.
+        if not getattr(window, "is_focused", True):
+            return
         history().visit(window.id, time.monotonic())
         uv = getattr(window, "user_vars", None) or {}
         if uv.get("kittymux_rex_block"):

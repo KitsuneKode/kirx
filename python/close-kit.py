@@ -24,7 +24,7 @@ def _paths() -> None:
 
 def _states(windows) -> dict:
     import kittymux_closeguard
-    return kittymux_closeguard.window_states(windows)
+    return kittymux_closeguard.window_states(windows, closing=True)
 
 
 def _can_ask_inline(boss, ids) -> bool:

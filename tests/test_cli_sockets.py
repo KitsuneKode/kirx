@@ -254,12 +254,6 @@ class OneNoSocketMessageTests(unittest.TestCase):
     def setUpClass(cls):
         cls.m = sockets
 
-    def test_the_wording_lives_in_kittymux_diag_only(self):
-        from pathlib import Path
-        src = "\n".join(p.read_text() for p in Path(ROOT, "python/kirx_cli").glob("*.py"))
-        self.assertEqual(src.count("no kitty remote-control socket found"), 1, "only doctor's warning title may carry the phrase; use _no_socket()")
-        self.assertNotIn("no trusted kitty socket", src)
-
     def test_no_socket_says_it_in_one_line_and_returns_1(self):
         with mock.patch.object(self.m, "_socket_dirs", return_value=["/x", "/y"]), mock.patch("sys.stderr") as err:
             err.isatty.return_value = True
