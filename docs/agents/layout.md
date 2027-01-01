@@ -42,6 +42,14 @@ The target and the rules of the look are in [docs/design/PARITY.md](../design/PA
 - `python/kittymux_place.py` (pure): where a pane is: `facts` (project, worktree, inner path, branch), `layout` (what fits), and `clean`, which every piece of text from a program or a folder name goes through before it is drawn (kitty's own title sanitiser lets ESC through).
 - `python/kittymux_bartext.py`, `kittymux_agents.py`, `kittymux_progress.py` (pure): text helpers of the text bar, the marks and names of agents, OSC 9;4 progress.
 
+## Native commands
+
+One Cargo workspace in `native/` shares a lockfile, dependencies and a release directory. Keep the existing Rex WebSocket client and cards C ABI separate. Neither protocol belongs in an agent hook.
+- `kirx-kitty` owns caller-only socket selection and OSC framing. For a remote call, leave wire negotiation to `kitty @`. Hooks must never search for a focused kitty.
+- `kirx-state` owns state paths and private file I/O. `kirx-json` preserves field order and the Python CLI's JSON spelling.
+- `kirx-hooks` builds two short commands. Status sends variables in message-first order. Tabs filters the existing snapshot. Neither command publishes state. The scanner and watcher still own writes, permissions and redaction.
+- Launchers check the helper interface before giving it input. Bump both sides when that contract changes. No runtime build, service or async executor.
+
 ## Everything else
 
 - `bin/kirx` dispatches Rex attach before Python starts. `native/rex-attach/` owns the optional Linux client. Its argv keeps the CLI path after the executable for the scanner and restore. `python/kittymux_rexattach.py` is the fallback and still supplies the Python control API. Both use revision 30.
