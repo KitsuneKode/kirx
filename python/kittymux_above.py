@@ -140,6 +140,12 @@ class Layer:
 
     def finish(self, *args):
         self.focus(self.overlay, False)
+        # paint() bypasses the layout flag. If another overlay still covers
+        # the origin, kitty sees no change and skips its own visibility write.
+        w = self.origin
+        if not w.destroyed and not w.is_visible_in_layout:
+            from kitty.fast_data_types import update_window_visibility
+            update_window_visibility(w.os_window_id, w.tab_id, w.id, False)
 
     def page_open(self, boss, overlay, data):
         """The reader shows the page a shortcut asked for: from here on its own marker says where it is."""

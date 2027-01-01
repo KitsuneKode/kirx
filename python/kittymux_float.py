@@ -264,6 +264,15 @@ def minimise(boss, w):
     if tuple(version)[:3] != (0, 51, 1) or not kittymux_minimise.install():
         notice(w, "Minimising one pane requires kitty 0.51.1")
         return False
+    tab = w.tabref()
+    group = tab.windows.group_for_window(w) if tab else None
+    if not group:
+        return False
+    w = next((part for part in group.windows if not kittymux_minimise.is_reader(part)), None)
+    if w is None or kittymux_minimise.hidden(group):
+        return False
+    if kittymux_minimise.dismiss_before_minimise(boss, tab, group, w):
+        return True
     floating = _is_float_os(boss, w.os_window_id)
     if floating:
         if not _destination(boss, w) or not put_back(boss, w):

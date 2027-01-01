@@ -14,6 +14,9 @@ def handle_result(args, answer, wid, boss):
     from kitty.fast_data_types import viewport_for_window
     from kitty.shaders.slang import load_shader_programs
 
+    if args[1:2] == ["minimise"]:
+        import kittymux_float
+        return kittymux_float.minimise(boss, boss.window_id_map[int(args[2])])
     if args[1:] == ["fail-shader"]:
         from kitty.fast_data_types import get_options
 
