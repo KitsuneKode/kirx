@@ -31,6 +31,20 @@ def geometry():
     return json.loads(kitty("kitten", Path(__file__).with_name("probe_card_geometry.py")))[0]
 
 
+def until(label, check):
+    deadline = time.monotonic() + 6
+    while not check():
+        assert time.monotonic() < deadline, label
+        time.sleep(.06)
+
+
+def question(wid):
+    result = json.loads(kitty("kitten", Path(__file__).with_name("probe_card_geometry.py"), "close-state"))
+    assert str(wid) in result, "working agent closed without asking"
+    asking, text = result[str(wid)]
+    return asking and "working" in text and str(wid) in geometry()["cards"]
+
+
 def point(wid, name="header"):
     _, drag, buttons = geometry()["cards"][str(wid)]
     l, t, r, b = drag if name == "header" else dict(buttons)[name]
@@ -107,13 +121,26 @@ click(three, count=2)
 assert geometry()["cells"] == cells, "double-click did not restore"
 print("ok  focus, zoom and double-click restore")
 click(three, "close")
-assert set(geometry()["cards"]) == {str(one), str(two)}
-click(one)
-click(one, "close")
-assert str(one) in geometry()["cards"], "working agent closed without asking"
-click(one, "close")
-assert list(geometry()["cards"]) == [str(two)], "confirmed close failed"
-print("ok  close and busy-agent confirmation")
+until("ordinary close", lambda: set(geometry()["cards"]) == {str(one), str(two)})
+for attempt in range(int(os.environ.get("CARD_CLOSE_REPEATS", "1"))):
+    if attempt:
+        one = int(kitty("launch", "--location=vsplit", Path(tmp) / "agent",
+                        "claude", "working", "Review changes", "Running checks"))
+        until("agent header missing", lambda: str(one) in geometry()["cards"])
+    click(one)
+    until("agent did not gain focus", lambda: active() == one)
+    # Check the fixture independently of the scanner. The product must
+    # also ask if an OSC working report just arrived between two scans.
+    def working():
+        w = next(w for t in state()[0]["tabs"] for w in t["windows"] if w["id"] == one)
+        return any(r.get("state") == "working" for r in w["program_status"])
+
+    until("fixture did not report working", working)
+    click(one, "close")
+    until("no busy-agent question", lambda: question(one))
+    click(one, "close")
+    until("confirmed close failed", lambda: list(geometry()["cards"]) == [str(two)])
+    print("ok  close and busy-agent confirmation", flush=True)
 
 # A real raw pty with SGR mouse tracking. A click in the last header pixel
 # used to be clamped into row one. Compare an ordinary text click byte for byte.

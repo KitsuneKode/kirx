@@ -363,7 +363,17 @@ for s in $SCENES; do
         bash "$REPO/tests/cards-check" "$DISP" "$SOCK" "$OUT" "$s" "$REPO" "$(win)" "$STATE" "$KPID" "$CFG" || fail "$s check"
       fi ;;
     projects) projects ;;
-    eight|one|empty|two|four) cols 30; snap "$s" ;;
+    empty)
+      if [[ -n ${KMX_REAL_APPS:-} ]]; then
+        before=$(other_panes)
+        DISPLAY=$DISP python3 "$REPO/tests/real_apps.py" "$SOCK" "$(win)" "$T" "$KMX_REAL_APPS"
+        status=$?
+        [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
+        [ "$status" = 0 ] || fail "real apps"
+      else
+        cols 30; snap "$s"
+      fi ;;
+    eight|one|two|four) cols 30; snap "$s" ;;
     eight-26) cols 26; snap "$s" ;;
     eight-38) cols 38; snap "$s" ;;
     by-activity) : > "$STATE/bar-activity"; cols 30; K load-config; sleep 0.8; snap "$s"; rm "$STATE/bar-activity" ;;

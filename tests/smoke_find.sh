@@ -66,7 +66,8 @@ if mode == "editor":
     print("  \033[32m✓\033[m  8 tests passed")
 else:
     for i in range(10000):
-        print("  " + ("stats archive" if i == 300 else "completed task") + f"   {i:05}")
+        label = "stats archive" if i == 300 else "completed task"
+        print("  " + ("checkpoint" if 320 <= i < 323 else label) + f"   {i:05}")
     print("\033[2J\033[H\n  \033[1mClaude Code\033[m   \033[90m~/code/metrics\033[m\n")
     print("  \033[38;2;220;132;84m❯\033[m  Review the stats tests.\n")
     print("  \033[32m●\033[m \033[1mRead\033[m(\033[4msrc/stats.py\033[m)")
@@ -90,6 +91,8 @@ while data := os.read(0, 1024):
     Path("mouse-" + mode).write_text(str(mouse))
     for _ in range(data.count(b"\x01")):
         Path("read-" + mode).touch()
+    if b"\x03" in data:
+        print("\033[999;1H\r\ncheckpoint", end="", flush=True)
     for _ in range(data.count(b"\x02")):
         print("\033[999;1H\r\nlate one\r\nlate two\r\nlate three", end="", flush=True)
 PY
@@ -114,8 +117,7 @@ X() { DISPLAY=$DISP xdotool "$@"; }
 K() { X key --clearmodifiers "$@"; }
 for _ in $(seq 100); do [ "$(rc kitten "$HOME_DIR/tests/settled.py" 2>/dev/null)" = yes ] && break; sleep 0.2; done
 W=$(X search --onlyvisible --class kmx-find | head -1)
-X windowsize "$W" "$wide" "$height"; X windowfocus "$W"; sleep 1
-touch "$T/root/ready"
+X windowsize "$W" "$wide" "$height"; X windowfocus "$W"
 screen() { rc get-text --match cmdline:find-input 2>/dev/null; }
 state() { rc kitten "$HOME_DIR/tests/probe_find.py" "$1"; }
 seen() {
@@ -179,11 +181,27 @@ closed() {
     [ "$(state 2)" = "0 ${1:-0} 0" ] || fail "peer marks changed"
     [ "$(state 1)" = "0 0 1" ] || fail "origin scroll or focus changed"
 }
-rc focus-window --match id:1; sleep 0.3
-echo "  ok   display ready"
+# A page is frozen when Find opens. Wait for actual geometry before
+# releasing the writers, then for the last line AND the scrollback.
+wide_ready() {
+    local left top right cw ch
+    read -r left top right cw ch < <(state geometry) || return 1
+    (( right > wide / 2 && right - left >= 40 * cw ))
+}
+fixture_ready() { [[ "$(state fixture)" == "1+3 0+1 1+3" ]]; }
+until_true wide_ready || fail "wide layout never reached the pane"
+touch "$T/root/ready"
+rc focus-window --match id:1
+until_true fixture_ready || fail "incomplete PTY fixture: archive+screen counts $(state fixture)"
+echo "  ok   display and all three PTYs ready"
 mode=drawn
 [ "${KITTYMUX_NO_PIXELS:-0}" != 1 ] || mode=cells
-sleep 1
+for ((i=1; i<${FIND_REPEATS:-1}; i++)); do
+    K ctrl+shift+slash; seen "0 empty"
+    X type --delay 20 stats; seen "1 of 4"
+    K Escape; closed
+    echo "  ok   repeated first search $i"
+done
 K ctrl+d ctrl+f ctrl+n ctrl+p
 until_true test -e "$T/root/received-claude" || fail "plain Ctrl keys did not reach the program"
 K ctrl+shift+f; seen "0 empty"
@@ -239,7 +257,18 @@ rc scroll-window --match id:1 end
 K ctrl+shift+slash; seen "0 empty"; X type --delay 30 archive; seen "1 of 1"
 rc send-text --match id:1 '\x02'; clicks >/dev/null || fail "the program did not print"
 K Escape; closed
-echo "  ok   new output while Find is open"
+# The same query over a deliberate three-then-four delivery. An open
+# snapshot must stay put. Reopening must see everything already in kitty.
+K ctrl+shift+slash; seen "0 empty"
+rc send-text --match id:1 '\x03'
+has_checkpoint() { rc get-text --match id:1 | grep -q checkpoint; }
+until_true has_checkpoint || fail "late checkpoint never reached the screen"
+X type --delay 20 checkpoint; seen "1 of 3"
+K Escape; closed
+K ctrl+shift+slash; seen "0 empty"
+X type --delay 20 checkpoint; seen "1 of 4"
+K Escape; closed
+echo "  ok   new output stays out of the open snapshot and appears on reopen"
 rc create-marker --match id:2 itext 2 PASSED || fail "user marker"
 [ "$(state 2)" = "0 6 0" ] || fail "control: no user marker"
 K ctrl+shift+slash; seen "0 empty"; X type --delay 30 stats; K Tab; seen "1 of 5"; sleep 0.3

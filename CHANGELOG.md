@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 ## [Unreleased]
 
 - **Five new shortcuts.** Open the palette with `ctrl+shift+p`, Find with `ctrl+shift+f` and Settings with `ctrl+,`. Press again to close. Start a session here with `ctrl+shift+n` or split the focused pane along its longer side with `ctrl+shift+d`. Existing kirX keys still work. Install and upgrade skip any of these five keys already mapped in your kitty config.
+- **Sidebar icons.** Starting an agent now clears the cached shell icon. The sidebar also updates when a shell starts or leaves a recognised tool such as interactive Git, even if the title stays the same.
+- **Closing panes and moving through history.** Before closing a pane or tab, kirX checks for agents that started work between scans. A delayed focus event from an intermediate pane no longer clears Forward when you go Back across tabs.
 
 - **Faster CLI startup.** `kirx` and `kittymux` load commands on demand. Repeated calls can reuse Python’s bytecode cache even when the installation directory is read-only.
 

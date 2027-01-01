@@ -153,6 +153,23 @@ class KittySideTest(unittest.TestCase):
         F.on_focus(None, FakeWindow(2), {"focused": False})
         self.assertEqual(F.history().ids, [1])
 
+    def test_late_focus_callback_cannot_erase_forward_history(self):
+        h = F.history()
+        for wid in (1, 2, 3, 1):
+            h.visit(wid)
+        h.step(-1, ALL, 10)
+        h.visit(3, 10)
+        h.step(-1, ALL, 11)
+        # The tab first showed 1, then focused 2. Kitty defers both
+        # callbacks and the dwell interval has passed by delivery.
+        transient = FakeWindow(1)
+        transient.is_focused = False
+        from unittest.mock import patch
+        with patch.object(F.time, "monotonic", return_value=12):
+            F.on_focus(None, transient, {"focused": True})
+            F.on_focus(None, FakeWindow(2), {"focused": True})
+        self.assertEqual(h.step(1, ALL), 3)
+
     def test_step_focuses_through_the_boss(self):
         wins = {1: FakeWindow(1), 2: FakeWindow(2)}
         moved = []

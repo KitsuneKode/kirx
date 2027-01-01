@@ -5,53 +5,35 @@ on:
     - cron: "17 3 * * 1"      # Mondays, 03:17 UTC
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   soak:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      KITTY_VERSION: "0.49.2"
+      REX_AUTOSTART: "0"
     steps:
-      - uses: actions/checkout@v4
-      - name: system deps
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb xdotool imagemagick libxfixes3 bc jq fzf fontconfig dbus \
-            python3-gi python3-gi-cairo python3-cairo python3-pil gir1.2-pango-1.0 gir1.2-rsvg-2.0 \
-            build-essential pkg-config python3-dev libpng-dev liblcms2-dev libharfbuzz-dev libfontconfig-dev libssl-dev libxxhash-dev libcairo2-dev \
-            libdbus-1-dev libxcursor-dev libxrandr-dev libxi-dev libxinerama-dev libgl1-mesa-dev libxkbcommon-x11-dev libx11-xcb-dev \
-            libgl1-mesa-dri libglx-mesa0 libegl1 libxkbcommon-x11-0 libxcb-xkb1 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 \
-            libxcb-image0 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-xinerama0 libxcursor1 libxi6 libxrandr2
-      # Bundled Kitty cannot import the runner's Python extension modules.
-      # Build the exact release against system Python so graphics really run.
-      - name: kitty 0.49.2 source
-        run: |
-          mkdir -p "$RUNNER_TEMP/kitty-src"
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors "https://github.com/kovidgoyal/kitty/releases/download/v0.49.2/kitty-0.49.2.tar.xz" -o "$RUNNER_TEMP/kitty-src/kitty.tar.xz"
-          tar -xf "$RUNNER_TEMP/kitty-src/kitty.tar.xz" -C "$RUNNER_TEMP/kitty-src"
-          # A required upstream build input; never depend on host user fonts.
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/ryanoasis/nerd-fonts/releases/download/v3.4.0/NerdFontsSymbolsOnly.tar.xz -o "$RUNNER_TEMP/kitty-src/symbols.tar.xz"
-          mkdir -p "$RUNNER_TEMP/kitty-src/kitty-0.49.2/fonts"
-          tar -xf "$RUNNER_TEMP/kitty-src/symbols.tar.xz" -C "$RUNNER_TEMP/kitty-src/kitty-0.49.2/fonts" SymbolsNerdFontMono-Regular.ttf
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/simd-everywhere/simde/archive/refs/tags/v0.8.2.tar.gz -o "$RUNNER_TEMP/kitty-src/simde.tar.gz"
-          tar -xf "$RUNNER_TEMP/kitty-src/simde.tar.gz" -C "$RUNNER_TEMP/kitty-src"
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: bash tools/ci-kitty.sh deps
+      - id: image
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
-          go-version-file: ${{ runner.temp }}/kitty-src/kitty-0.49.2/go.mod
+          path: ${{ runner.temp }}/kitty.tar.zst
+          key: kitty-${{ env.KITTY_VERSION }}-ubuntu24-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ hashFiles('tools/ci-kitty.sh') }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: bash tools/ci-kitty.sh source
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: ${{ runner.temp }}/kitty-src/kitty-${{ env.KITTY_VERSION }}/go.mod
           cache: false
-      - name: Slang shader compiler
-        run: |
-          mkdir -p "$RUNNER_TEMP/slang"
-          curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors https://github.com/shader-slang/slang/releases/download/v2026.18.2/slang-2026.18.2-linux-x86_64-glibc-2.27.tar.gz -o "$RUNNER_TEMP/slang/slang.tar.gz"
-          tar -xf "$RUNNER_TEMP/slang/slang.tar.gz" -C "$RUNNER_TEMP/slang"
-          "$RUNNER_TEMP/slang/bin/slangc" -version
-          echo "$RUNNER_TEMP/slang/bin" >> "$GITHUB_PATH"
-      - name: build kitty 0.49.2 with renderer-compatible Python
-        working-directory: ${{ runner.temp }}/kitty-src/kitty-0.49.2
-        env:
-          CFLAGS: -I${{ runner.temp }}/kitty-src/simde-0.8.2
-        run: |
-          /usr/bin/python3 setup.py build --ignore-compiler-warnings
-          ./kitty/launcher/kitty --version
-          ./kitty/launcher/kitty +runpy 'import cairo, gi; gi.require_version("PangoCairo", "1.0"); gi.require_version("Rsvg", "2.0"); from gi.repository import PangoCairo, Rsvg'
-          echo "$PWD/kitty/launcher" >> "$GITHUB_PATH"
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: bash tools/ci-kitty.sh build
+      - run: bash tools/ci-kitty.sh use
       - name: soak (40 cycles of windows opening, asking, hitting limits and closing)
-        run: bash tests/soak_kitty.sh 40
+        run: flock /tmp/kirx-rigs.lock bash tests/soak_kitty.sh 40

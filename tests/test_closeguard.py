@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
@@ -11,6 +12,52 @@ import kittymux_closeguard as G  # noqa: E402
 class GuardTests(unittest.TestCase):
     def setUp(self):
         G.clear()
+
+    def test_busy_report_between_scans_still_asks(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        import time
+        import kittymux_scan as scan
+        import kittymux_psp as psp
+        w = SimpleNamespace(id=73, as_text=lambda: "", is_focused=True, user_vars={},
+                            program_status=SimpleNamespace(as_list=lambda: [{"state": "working", "app": "claude"}]))
+        idle = {"state": "idle", "agent": "claude", "ts_scan": time.monotonic()}
+        with (patch.object(scan, "agent_of", return_value="claude"),
+              patch.object(scan, "_panes", return_value={}), patch.object(psp, "_SEEN", {}),
+              patch.object(scan._RT, "book", {}),
+              patch.object(scan._RT, "verdicts", {"73": idle}),
+              patch.object(scan, "_journal_note"), patch.object(scan, "_checkpoint"),
+              patch.object(scan, "_record"), patch.object(scan, "_flush")):
+            self.assertEqual(G.window_states([w], closing=True)["73"], ("working", "claude"))
+
+    def test_new_probe_cannot_clear_a_fresh_busy_verdict(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        import time
+        import kittymux_scan as scan
+        busy = {"state": "working", "agent": "claude", "ts_scan": time.monotonic()}
+        with (patch.object(scan, "agent_of", return_value=None),
+              patch.object(scan._RT, "verdicts", {"73": busy})):
+            self.assertEqual(G.window_states([SimpleNamespace(id=73)], closing=True)["73"], ("working", "claude"))
+
+    def test_drawing_the_bar_never_scans_a_pane(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        import kittymux_scan as scan
+        sys.path.insert(0, str(Path(__file__).resolve().parent))       # under discover and -m alike
+        from test_tab_bar_header import load_tab_bar
+        tab_bar, _ = load_tab_bar()
+        wins = [SimpleNamespace(id=i, overlay_parent=None) for i in (71, 72)]
+
+        class Tab(list):
+            active_window = wins[0]
+        boss = SimpleNamespace(tab_for_id=lambda _id: Tab(wins))
+        with (patch.object(tab_bar, "get_boss", return_value=boss), patch.object(tab_bar, "_base_window", lambda w: w),
+              patch.object(tab_bar, "_pane_logo", return_value=("", "claude")), patch.object(scan, "poke") as poke):
+            tab_bar._px_stack(1, "")
+            self.assertEqual(poke.call_count, 0)
+            G.window_states(wins, closing=True)
+            self.assertEqual(poke.call_count, 2)
 
     def test_nothing_busy_closes_at_once(self):
         self.assertEqual(G.busy_windows({"1": "idle", "2": "done", "3": ""}, [1, 2, 3]), [])
