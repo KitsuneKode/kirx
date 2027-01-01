@@ -53,7 +53,7 @@ geninclude $TREE/python/kittymux_layout.py
 initial_window_width 1200
 initial_window_height 720
 CONF
-# What a rig needs from inside kitty: the next scan saves the session, or (the control) a focus callback on every pane.
+# What a rig needs from inside kitty: the next scan saves the session, or (the control) a focus callback on every agent's pane.
 cat > "$T/inside.py" <<'PY'
 from kittens.tui.handler import result_handler
 def main(args): return ""
@@ -64,7 +64,8 @@ def handle_result(args, answer, wid, boss):
         vars(kittymux_scan._RT)["autosave"]["last"] = 0
     else:
         for w in boss.all_windows:
-            w.actions_on_focus_change.append(lambda *a: None)
+            if w.child.argv[0].endswith(("/claude", "/codex")):
+                w.actions_on_focus_change.append(lambda *a: None)
 PY
 kitty -o linux_display_server=x11 /usr/bin/sleep 300 >"$T/log" 2>&1 & KPID=$!
 export KITTY_LISTEN_ON=unix:$T/run/mykitty-$KPID KITTY_WINDOW_ID=1
