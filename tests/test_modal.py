@@ -642,7 +642,7 @@ class AboveTests(unittest.TestCase):
     def test_the_palette_waits_for_the_whole_list_even_on_a_slow_read(self):
         from unittest.mock import patch
         mod = _load_palette()
-        for view in ([], [800, 640, 1, 0]):
+        for view in ([], [800, 640, 1, 0, 0]):
             ui = mod.Palette("palette")
             ui.viewport, ui.px = view, True
             ui.asyncio_loop, ui.write, ui._bg = MagicMock(), MagicMock(), MagicMock()
@@ -661,7 +661,7 @@ class AboveTests(unittest.TestCase):
     def test_a_slow_list_shows_the_card_after_a_moment_instead_of_nothing(self):
         mod = _load_palette()
         ui = mod.Palette("keys")
-        ui.viewport, ui.fixed_top = [800, 640, 1, 0], None
+        ui.viewport, ui.fixed_top = [800, 640, 1, 0, 0], None
         ui.asyncio_loop, ui.pal, ui.px = MagicMock(), None, True
         ui._measure, ui._draw_px, ui.flush = MagicMock(), MagicMock(), MagicMock()
         ui._await_rows()
@@ -679,7 +679,7 @@ class AboveTests(unittest.TestCase):
     def test_page_change_retires_old_row_targets_before_results_arrive(self):
         mod = _load_palette()
         ui = mod.Palette("keys")
-        ui.viewport, ui.px = [800, 640, 1, 0], True
+        ui.viewport, ui.px = [800, 640, 1, 0, 0], True
         ui.rect, ui.hits, ui.clear = (0, 0, 330, 400), ((80, 108, 2),), (280, 320)
         ui.asyncio_loop, ui.write, ui._read, ui._measure = (MagicMock() for _ in range(4))
         ui._open("keys")
@@ -690,7 +690,7 @@ class AboveTests(unittest.TestCase):
     def test_ready_page_does_not_wake_up_to_redraw_the_same_image(self):
         mod = _load_palette()
         ui = mod.Palette("keys")
-        ui.viewport, ui.px = [800, 640, 1, 0], True
+        ui.viewport, ui.px = [800, 640, 1, 0, 0], True
         ui.asyncio_loop, ui._measure, ui._draw_px, ui.flush = (MagicMock() for _ in range(4))
         ui._await_rows()
         timer = ui.asyncio_loop.call_later.return_value
@@ -703,7 +703,7 @@ class AboveTests(unittest.TestCase):
     def test_press_drag_off_then_release_does_not_choose(self):
         mod = _load_palette()
         ui = mod.Palette("tab")
-        ui.viewport = [800, 640, 1, 0]
+        ui.viewport = [800, 640, 1, 0, 0]
         ui.px, ui.rect, ui.hits = True, (0, 0, 208, 156), ((8, 36, 0), (36, 64, 1))
         ui.shown = [{"action": {"op": "focus-tab", "tab": i}} for i in (1, 2)]
         ui.draw_screen = MagicMock()
@@ -718,15 +718,30 @@ class AboveTests(unittest.TestCase):
         mouse("RELEASE", 38)
         ui.on_click.assert_called_once()
 
-    def test_a_menu_never_covers_the_strips_below_the_sidebar(self):
+    def test_menu_leaves_the_left_mask_and_one_right_copy_clear(self):
         import kittymux_above as above
-        place = lambda h, pointer, width=1240: above.menu_place(width, 600, 208, h, pointer, None, 250, 500)  # noqa: E731
-        self.assertEqual(place(156, (70, 480)), (70, 336, 156))    # clamped above them
+        place = lambda h, pointer, width=1240: above.menu_place(width, 600, 208, h, pointer, None, 250, 12)
+        self.assertEqual(place(156, (70, 480)), (70, 432, 156))
+        self.assertEqual(place(156, (1, 30)), (12, 30, 156))
+        self.assertEqual(place(156, (100, 92)), (100, 92, 156))
         left, top, h = place(550, (70, 90))
-        self.assertTrue(left >= 250 and h == 550 and top + h <= 600)     # too tall: beside the sidebar, whole
-        _left, top, h = place(550, (70, 90), width=300)
-        self.assertLessEqual(top + h, 500)                          # no room beside it: cut short
-        self.assertEqual(place(550, (400, 20)), (400, 20, 550))    # opened over a pane
+        self.assertTrue(left >= 250 and h == 550 and top + h <= 600)
+        self.assertLessEqual(place(550, (70, 90), width=300)[2], 298)
+        self.assertEqual(place(550, (400, 20)), (400, 20, 550))
+
+    def test_a_narrow_window_narrows_the_menu_to_keep_the_mask_clear(self):
+        import kittymux_above as above
+        import kittymux_cardpx as cards
+        mod = _load_palette()
+        ui = mod.Palette("tab")
+        for window, inset in ((160, 8), (180, 12), (1240, 12)):
+            ui.viewport = [window, 600, 1, 72, inset]
+            room, _ = ui._pixel_room(1)
+            w = int(min(cards.MENU_WIDTH, max(cards.MIN_CARD_W, room - 2 * cards.MARGIN), room))
+            left = above.menu_place(window, 600, w, 156, (40, 100), None, 72, inset)[0]
+            self.assertGreaterEqual(left, inset, window)
+            self.assertLessEqual(left + w, window)
+        self.assertEqual(w, cards.MENU_WIDTH)
 
     def test_the_reader_answering_ends_the_wait_for_that_page_only(self):
         import kittymux_above as above
@@ -750,7 +765,7 @@ class AboveTests(unittest.TestCase):
     def test_releasing_on_a_row_that_does_nothing_takes_the_pressed_look_off(self):
         mod = _load_palette()
         ui = mod.Palette("usage")
-        ui.viewport, ui.px, ui.rect, ui.hits = [800, 640, 1, 0], True, (0, 0, 208, 156), ((8, 36, 0),)
+        ui.viewport, ui.px, ui.rect, ui.hits = [800, 640, 1, 0, 0], True, (0, 0, 208, 156), ((8, 36, 0),)
         ui.shown = [{"action": None}]
         seen = []
         ui.draw_screen = lambda: seen.append(ui.pressed)

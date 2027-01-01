@@ -225,7 +225,7 @@ map ctrl+alt+b           kitten @KITTYMUX_HOME@/python/barview-kit.py show
 map ctrl+alt+shift+b     kitten @KITTYMUX_HOME@/python/barview-kit.py order
 # ctrl+alt+backslash — sidebar: wide, slim or hidden
 # kittymux:leader-covers t
-map ctrl+alt+backslash   launch --type=background @KITTYMUX_HOME@/bin/kittymux layout mode cycle
+map ctrl+alt+backslash   kitten @KITTYMUX_HOME@/python/barview-kit.py cycle
 # ctrl+alt+shift+bracketleft — narrower sidebar
 # kittymux:leader-covers [
 map ctrl+alt+shift+bracketleft  launch --type=background @KITTYMUX_HOME@/bin/kittymux layout width -2

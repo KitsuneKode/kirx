@@ -26,8 +26,17 @@ for wid,(rect,drag,buttons) in cards.items():
     assert x2<=r and y2<=b
     if __import__("os").getenv("SMOKE_CARDS_CONTROL"): l+=6
     probe=t+int(42*sc)
+    if 1.3 < sc < 1.4:
+        # At 128 DPI only the focused pane has buttons in this fixture.
+        border = im.getpixel((l,probe))
+        assert (im.getpixel((l+1,probe)) == border) == bool(buttons), ("stroke width",rect)
+        assert im.getpixel((l+2,probe)) != border, ("stroke over 2px",rect)
     assert im.getpixel((l,probe))!=im.getpixel((l+3,probe)), ("border",rect)
-    assert im.getpixel((l-2,probe))!=im.getpixel((l+3,probe)), ("gap",rect)
+    gap = im.getpixel((l-2,probe))
+    assert gap == im.getpixel((l-2,2)) and gap != im.getpixel((l,probe)), ("gap",rect)
+    # On glass both the field and the pane show the same transparent base.
+    if float(__import__("os").getenv("KMX_OPACITY", "1")) >= 1:
+        assert gap != im.getpixel((l+3,probe)), ("opaque gap",rect)
     assert len(im.crop((l+5,t+5,r-5,drag[3]-5)).getcolors(65536))>5, ("header",rect)
 assert sum(len(v[2]) for v in cards.values())==5
 print(base,count,"panes",m["ms"],"ms")
@@ -48,7 +57,7 @@ layout.save(state,int(pid),layout.Layout("right" if mode=="right" else "left",
     {"rail":"compact","hidden":"hidden"}.get(mode,"full"),22))
 PYTHON
         k load-config
-        if [[ $mode == full ]]; then check full 2; else check "$mode" 0; fi
+        if [[ $mode == full || $mode == rail ]]; then check "$mode" 2; else check "$mode" 0; fi
     done
     echo 'window_padding_width 45 20 20 20' >> "$cfg/kitty.conf"
     k load-config

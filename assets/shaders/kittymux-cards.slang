@@ -4,12 +4,50 @@ import kitty_custom_shader_types;
 // Inside the same group only: negative alpha requests the normal sidebar
 // shader (including its single-card fallback). Restored before output.
 float4 sidebar(float4 color) { return float4(color.rgb, -color.a - 1); }
-float field(KittyTextures t, float2 size, int i) {
-    float3 c = t.backbuffer.tex.Load(int3(i + 4, int(size.y) - 1, 0)).rgb;
+// Keep columns 0..3 free for the row map and material samples.
+float3 sampleField(KittyTextures t, float2 size, int i, int stride) {
+    return t.backbuffer.tex.Load(int3(4 + i % stride, int(size.y) - 1 - i / stride, 0)).rgb;
+}
+float field(KittyTextures t, float2 size, int i, int stride = 4096) {
+    float3 c = sampleField(t, size, i, stride);
     return dot(round(c * 15.0), float3(256, 16, 1));
 }
+// Each header is an A8 coverage mask. Read down R, G, B in turn,
+// first in the left margin, then the right. No filtered texture reads.
+float coverage(KittyTextures t, float2 size, int width, int margin, int sampleIndex, bool modal, float4 box) {
+    int halfHeight = (int(size.y) - 4) / 2;
+    int run = sampleIndex / halfHeight;
+    int block = run / 3;
+    int x = 2 + block / 2;
+    int y = int(size.y) - 5 - sampleIndex % halfHeight;
+    if (x >= margin) {
+        x = width - margin + block - 2 * (margin - 2);
+        float2 pos = (float2(x, y) + 0.5) / size;
+        if (modal && all(pos >= box.xy) && all(pos < box.xy + box.zw)) y -= halfHeight;
+    } else if (block % 2 == 1) {
+        y -= halfHeight;
+    }
+    return t.backbuffer.tex.Load(int3(x, y, 0))[run % 3];
+}
 float3 dimmed(float3 bg, float3 ink) {
-    return pow(lerp(pow(max(bg, 0.0), float3(1.0 / 2.2)), pow(max(ink, 0.0), float3(1.0 / 2.2)), 0.70), float3(2.2));
+    if (all(abs(bg - ink) < 0.0001)) return ink;
+    float3 weights = float3(0.2126, 0.7152, 0.0722);
+    float ground = dot(bg, weights) + 0.05;
+    float source = dot(ink, weights) + 0.05;
+    // Faint text and antialiased edges keep their original colour. Leave
+    // headroom above 3:1 for 8-bit rounding when dimming stronger ink.
+    if (max(ground, source) <= 3.15 * min(ground, source)) return ink;
+
+    float3 soft = pow(lerp(pow(max(bg, 0.0), float3(1.0 / 2.2)), pow(max(ink, 0.0), float3(1.0 / 2.2)), 0.70), float3(2.2));
+    float result = dot(soft, weights) + 0.05;
+    // Interpolate in linear light only as far as the luminance bound.
+    // For dissimilar hues the gamma-space mix can even increase contrast.
+    bool bright = source > ground;
+    if (bright ? result >= source : result <= source) return ink;
+    float limit = bright ? 3.15 * ground : ground / 3.15;
+    if (bright ? result < limit : result > limit)
+        return lerp(ink, soft, (limit - source) / (result - source));
+    return soft;
 }
 public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // The floating reader tags its render rectangle, never a pane's padding.
@@ -20,47 +58,41 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     float2 size = float2(d.viewport_size_pixels);
     float2 p = float2(t.pos.x, 1.0 - t.pos.y) * size;
 
-    // Fixed 16 px bottom offset, independent of pane count and header scale.
-    uint2 uv = uint2(t.pos * size) >> 3;
-    float3 data = t.backbuffer.tex.Load(int3(uv.x, uv.y + 16, 0)).rgb;
-    // Interior tiles need only one fetch. Skip gamma conversion for flat fill.
-    // Both margins must be non-negative: the map fits the sidebar and
-    // this pixel belongs to the terminal. A single comparison avoids branching twice.
-    float margin = min(d.central_area.x - 0.125, t.pos.x - d.central_area.x);
-    if (margin >= 0 && data.g - data.b > 0.99 && abs(data.r - 0.6333) < 0.05) {
-        if (data.r < 0.63 || all(abs(d.background.rgb - color.rgb) < 0.0001)) return color;
-
-        return float4(dimmed(d.background.rgb, color.rgb), color.a);
-    }
-
     if (field(t, size, 0) != 2871) return sidebar(color);
-    float4 gap = t.backbuffer.tex.Load(int3(3, int(size.y) - 4, 0));
+    float4 gap = t.backbuffer.tex.Load(int3(1, int(size.y) - 5, 0));
     gap.rgb /= max(0.001, gap.a);
-    float start = field(t, size, 2);
+    int width = int(field(t, size, 4));
+    int stride = max(1, width - 4);
+    int margin = int(field(t, size, 2));
+    int tiles = int(field(t, size, 7));
     if (p.x < d.central_area.x * size.x) {
-        if (p.y < 1 || p.y >= start) return gap;
+        if (p.y < 4 || p.y >= size.y - tiles || (p.x >= 2 && p.x < margin) || p.x >= width - margin)
+            return gap;
         return sidebar(color);
     }
-    int tile = int(round(data.r * 15.0));
-
     float h = field(t, size, 3);
     float sc = h / 36.0;
-    float width = field(t, size, 4);
-    float n = field(t, size, 1);
-    int i = tile - 1;
-    // Very narrow bars have no room for tiles. Only those scan rectangles.
-    if (field(t, size, 7) == 0) {
+    int n = int(field(t, size, 1));
+    int i = -1;
+    if (tiles > 0) {
+        // The bottom inset holds only complete 32 px tiles. Partial
+        // tiles and narrow rails use the exact same rectangle test.
+        int pitch = max(1, width - 2 * margin);
+        int index = (int(p.y) >> 5) * ((int(size.x) + 31) >> 5) + (int(p.x) >> 5);
+        i = int(round(t.backbuffer.tex.Load(int3(margin + index % pitch, index / pitch, 0)).r * 15)) - 1;
+    }
+    if (i < 0) {
         for (i = 0; i < min(8, int(n)); ++i) {
             int j = 8 + 4 * i;
-            if (all(p >= float2(field(t, size, j), field(t, size, j + 1))) &&
-                all(p < float2(field(t, size, j + 2), field(t, size, j + 3))))
+            if (all(p >= float2(field(t, size, j, stride), field(t, size, j + 1, stride))) &&
+                all(p < float2(field(t, size, j + 2, stride), field(t, size, j + 3, stride))))
                 break;
         }
     }
     if (i < 0 || i >= int(n)) return gap;
     int k = 8 + 4 * i;
-    float2 lo = float2(field(t, size, k), field(t, size, k + 1));
-    float2 hi = float2(field(t, size, k + 2), field(t, size, k + 3));
+    float2 lo = float2(field(t, size, k, stride), field(t, size, k + 1, stride));
+    float2 hi = float2(field(t, size, k + 2, stride), field(t, size, k + 3, stride));
     if (any(p < lo) || any(p >= hi)) return gap;
     float2 a = d.active_window_geometry.xy + d.active_window_geometry.zw * 0.5;
     float2 center = float2(a.x, 1.0 - a.y) * size;
@@ -73,9 +105,19 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     float right = hi.x - p.x;
     if (q.y < h) {
         ink = float4(bg, field(t, size, 6) / 4095.0);
-        if (q.x < width - 2) ink.rgb = t.backbuffer.tex.Load(int3(int(q.x), int(size.y - start - h * i - q.y), 0)).rgb;
-        if (active && focused == i + 1 && right < 140 * sc) {
-            ink.rgb = t.backbuffer.tex.Load(int3(int(140 * sc - right), int(size.y - start - h * n - q.y), 0)).rgb;
+        int title = int(field(t, size, 40, stride));
+        int strip = int(field(t, size, 41, stride));
+        int row = int(q.y) - (int(h) - strip) / 2;
+        bool button = active && focused == i + 1 && right < 140 * sc;
+        if (row >= 0 && row < strip && (button || q.x < title)) {
+            int index = (i * strip + row) * title + int(q.x);
+            if (button)
+                index = n * title * strip + row * int(field(t, size, 42, stride)) + int(140 * sc - right);
+            float mask = coverage(t, size, width, margin, index, modal, box);
+            bool muted = button || q.x >= field(t, size, 43 + i, stride);
+            ink.rgb = lerp(bg, sampleField(t, size, muted ? 55 : 54, stride), mask);
+        }
+        if (button) {
             // Kitty supplies both the current pointer and the left press origin.
             // No hover callbacks, animation, atlas updates or extra frames.
             float2 m = float2(d.mouse_pos.x, 1 - d.mouse_pos.y) * size;
@@ -96,7 +138,10 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     if (!active) ink.rgb = dimmed(bg, ink.rgb);
     float radius = min(10 * sc, 0.5 * min(hi.x - lo.x, hi.y - lo.y));
     float dist = length(p - clamp(p, lo + radius, hi - radius)) - radius;
-    float3 line = t.backbuffer.tex.Load(int3(active ? 66 : 67, int(size.y) - 1, 0)).rgb;
-    ink.rgb = lerp(ink.rgb, line, smoothstep(-sc - 0.5, 0.5 - sc, dist));
+    // Integral bounds and whole device pixels at both edges of the stroke.
+    float stroke = max(1.0, round(sc * (active ? 1.5 : 0.75)));
+    if (dist < -stroke - 0.5) return ink;
+    float3 line = sampleField(t, size, active ? 52 : 53, stride);
+    ink.rgb = lerp(ink.rgb, line, smoothstep(-stroke - 0.5, 0.5 - stroke, dist));
     return lerp(ink, gap, smoothstep(-0.5, 0.5, dist));
 }

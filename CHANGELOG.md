@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 ## [Unreleased]
 
 - **Five new shortcuts.** Open the palette with `ctrl+shift+p`, Find with `ctrl+shift+f` and Settings with `ctrl+,`. Press again to close. Start a session here with `ctrl+shift+n` or split the focused pane along its longer side with `ctrl+shift+d`. Existing kirX keys still work. Install and upgrade skip any of these five keys already mapped in your kitty config.
+- Pane cards now leave the full sidebar height available for tabs. The rail keeps a whole first word when a title needs shortening. The focused pane has a stronger outline. Inactive panes keep faint text at its original contrast and dim stronger text to no less than 3:1. Turn on `card-focus-color` to use kitty’s active border colour for focus.
+
+- **Sharper sidebar and app tiles.** Pane cards keep the full colour and opacity of text and icon edges, including on translucent backgrounds. Dark marks such as Codex leave more room between strokes. Rebuild the optional encoder with `./install.sh --cards` to get the lossless picture.
+
+- **Sidebar and rail.** The top button switches widths without a config reload. The drawn rail adds short titles, pane counts, project dividers and buttons for search, activity and a new tab. Moving between panes keeps the same tile. Attention messages no longer move the next project row.
+- **Pane cards.** The rail keeps the same headers and text height as the full sidebar when space allows. Both widths keep the sidebar visible with one tab. Theme-based outlines separate unfocused panes more clearly, including on glass.
 - **Sidebar icons.** Starting an agent now clears the cached shell icon. The sidebar also updates when a shell starts or leaves a recognised tool such as interactive Git, even if the title stays the same.
 - **Closing panes and moving through history.** Before closing a pane or tab, kirX checks for agents that started work between scans. A delayed focus event from an intermediate pane no longer clears Forward when you go Back across tabs.
 
@@ -22,7 +28,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 - **Coloured app logos and the new kirX mark.** The drawn sidebar, the palette and the activity card show each agent's or program's real logo on its own colour. In a tab with several panes the focused pane's logo is in front, and the others are plain sheets in their app's colour. A logo never changes or moves with an agent's state. Notifications and the mascot pictures use the new kirX mark. Pane headers, the text sidebar and the icon font look as before.
 
 ### Pane cards (experimental)
-- Added experimental pane cards for the full left pixel sidebar on kitty 0.51.1. Build with `./install.sh --cards`, enable with `kirx settings on cards` and reload. Off by default. Click a header to focus, double-click to zoom or drag to move the pane. The focused header has buttons to split right, split down, float, zoom and close. Closing a busy agent still asks first. Headers use agent task titles where available and number repeated names. Pane outlines follow the live theme.
+- Added experimental pane cards for the left pixel sidebar on kitty 0.51.1. Build with `./install.sh --cards`, enable with `kirx settings on cards` and reload. Off by default. Click a header to focus, double-click to zoom or drag to move the pane. The focused header has buttons to split right, split down, float, zoom and close. Closing a busy agent still asks first. Headers use agent task titles where available and number repeated names. Pane outlines follow the live theme.
 
 ### Projects
 

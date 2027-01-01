@@ -2,7 +2,6 @@
 import os
 import sys
 import unittest
-from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
@@ -43,18 +42,15 @@ class GuardTests(unittest.TestCase):
     def test_drawing_the_bar_never_scans_a_pane(self):
         from unittest.mock import patch
         from types import SimpleNamespace
+        import kittymux_pxbar
         import kittymux_scan as scan
-        sys.path.insert(0, str(Path(__file__).resolve().parent))       # under discover and -m alike
-        from test_tab_bar_header import load_tab_bar
-        tab_bar, _ = load_tab_bar()
         wins = [SimpleNamespace(id=i, overlay_parent=None) for i in (71, 72)]
 
-        class Tab(list):
-            active_window = wins[0]
-        boss = SimpleNamespace(tab_for_id=lambda _id: Tab(wins))
-        with (patch.object(tab_bar, "get_boss", return_value=boss), patch.object(tab_bar, "_base_window", lambda w: w),
-              patch.object(tab_bar, "_pane_logo", return_value=("", "claude")), patch.object(scan, "poke") as poke):
-            tab_bar._px_stack(1, "")
+        def read(_window):
+            return [["claude"]]
+        with patch.object(scan, "poke") as poke:
+            self.assertEqual(len(kittymux_pxbar.stack(wins, wins[0], read)), 1)
+            self.assertIs(kittymux_pxbar.rail_lead(wins, read), wins[0])
             self.assertEqual(poke.call_count, 0)
             G.window_states(wins, closing=True)
             self.assertEqual(poke.call_count, 2)
