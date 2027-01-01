@@ -41,7 +41,7 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 - **Quiet panes.** A soft outline around the pane you are in, a header with its name and place when a tab is split, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
 - **Projects.** Run `kirx projects` to find tabs and earlier conversations by folder. Save a tab for **Start**. **Put away** leaves a project running when every pane is on local Rex.
 - **Sessions with names.** `kirx sessions start` or New session in the palette gives a fresh name like `quiet-harbor`. Switching hides a session while this kitty runs. Saving records its layout and can offer to resume agent conversations.
-- **Usage and settings.** How much of each plan is used and when it resets, and every switch in one list. Real local numbers or "unavailable", never made up; live quotas are opt-in.
+- **Usage and settings.** How much of each plan is left and when it resets, and every switch in one list. Real local numbers or "unavailable", never made up; live quotas are opt-in.
 - **Notifications that never steal focus.** A desktop notification when an agent you are not looking at starts waiting, an inbox of every question and finished run, and `ctrl+alt+y` to jump to whoever has waited longest.
 - **The agents you run.** Claude Code, Codex, Devin, Gemini, Cursor, OpenCode, Amp, Antigravity and Factory Droid with no setup; grok, qwen, kimi, goose and others through hooks or their window title.
 - **Local by default.** Live quotas and persistent Rex workspaces are opt-in. See the [feature status table](docs/users/what-you-can-do.mdx#status-at-a-glance) for beta and planned work.
@@ -398,8 +398,9 @@ theme's `active_border_color`).
 
 ## Agent usage collectors
 
-`ctrl+alt+u` lists each plan with how much is used and when it resets; `kirx usage --print` prints the same as text. A recent rice T3 cache
-supplies separate accounts without another provider connection.
+`ctrl+alt+u` shows how much is left and whether it will last until reset. Click a provider or press Enter to see separate accounts and limits.
+`kirx usage --print` prints them all. [Name local accounts](docs/users/customization.mdx#usage) by their config folders.
+A recent rice T3 cache can also supply separate accounts without another provider connection.
 
 `python/collectors/*.py` — one file per provider, auto-discovered:
 

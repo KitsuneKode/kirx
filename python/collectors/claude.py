@@ -15,8 +15,8 @@ from _common import (HOME, LiveError, curl_json, fmt_ago, fmt_tokens, fmt_wait,
                      iso_ts, live_failure, live_fresh, live_success, local_day, safe_mtime)
 
 
-def collect() -> dict:
-    root = HOME / ".claude" / "projects"
+def collect(folder=None) -> dict:
+    root = (folder or HOME / ".claude") / "projects"
     if not root.is_dir():
         return {"name": "claude", "rows": [], "note": "not installed"}
     now = time.time()

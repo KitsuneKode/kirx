@@ -3,7 +3,7 @@
 set -eu
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 for dep in Xvfb xdotool kitty python3; do command -v "$dep" >/dev/null || { echo "SKIP: $dep missing"; exit 0; }; done
-RUN=$(mktemp -d /tmp/kmx-paneux.XXXXXX)
+RUN=$(mktemp -d "${TMPDIR:-/tmp}"/kmx-paneux.XXXXXX)
 CFG=$RUN/cfg STATE=$RUN/state SOCK=unix:$RUN/sock
 mkdir -p "$CFG" "$STATE" "$RUN/home"
 KPID="" XPID=""
@@ -71,8 +71,10 @@ RC ls | python3 -c 'import json,sys;assert sum(len(t["windows"]) for o in json.l
 # Usage is a page of the card. An old-format cache (no numeric sidecars) still reads: Codex at 100 %, its reset as a countdown.
 card() { RC get-text --match cmdline:palette-kit --extent screen 2>/dev/null || true; }
 X key ctrl+alt+u
-for _ in $(seq 40); do card > "$RUN/usage.txt"; if grep -q '100%' "$RUN/usage.txt"; then break; fi; sleep .25; done
-grep -q '100%' "$RUN/usage.txt" && grep -q '42m' "$RUN/usage.txt" || { echo 'FAIL: the usage page:'; cat "$RUN/usage.txt"; exit 1; }
+for _ in $(seq 40); do card > "$RUN/usage.txt"; if grep -q '0% left' "$RUN/usage.txt"; then break; fi; sleep .25; done
+if ! grep -q '0% left' "$RUN/usage.txt" || ! grep -q '42m' "$RUN/usage.txt"; then
+    echo 'FAIL: the usage page:'; cat "$RUN/usage.txt"; exit 1
+fi
 X key Escape
 for _ in $(seq 24); do [ -n "$(card)" ] || break; sleep .25; done
 RC ls | python3 -c 'import json,sys;assert sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"])==3'

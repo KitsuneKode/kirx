@@ -107,6 +107,7 @@ class Palette:
     card_hi: int = 0    # a hovered / selected card
     track: int = 0      # the empty part of a gauge or toggle
     on_accent: int = 0  # text on a filled accent (an active tab, a primary button)
+    warning: int = 0
     ok: int = 0         # finished / success green from the live theme (color10 / color2)
 
 
@@ -199,6 +200,7 @@ def from_colors(c: dict[str, int]) -> Palette:
         alert=ansi(9, fg),
         info=tier(fg, bg, 0.62, MUTED_MIN),
         border=ensure_contrast(c.get("inactive_border_color", blend(fg, bg, 0.24)), bg, 1.5),
+        warning=ansi(11, c.get("color3", fg)),
         ok=ansi(10, c.get("color2", fg)),
         **_surfaces(fg, bg, ensure_contrast(accent, bg, 3.0)),
     )

@@ -406,6 +406,17 @@ for s in $SCENES; do
     eight-38) cols 38; snap "$s" ;;
     by-activity) : > "$STATE/bar-activity"; cols 30; K load-config; sleep 0.8; snap "$s"; rm "$STATE/bar-activity" ;;
     rail) cols rail; snap "$s" ;;
+    usage-pointer)
+      python3 - "$REPO/tests/fixtures/usage-page.json" "$STATE/agent-usage.json" <<'PYFIX'
+import json, sys, time
+from pathlib import Path
+src, dst = map(Path, sys.argv[1:])
+dst.write_text(json.dumps(dict(json.loads(src.read_text()), ts=time.time())))
+PYFIX
+      K kitten --match "id:$(pane)" "$TREE/python/modal-kit.py" usage || fail "usage launch"
+      sleep 2
+      DISPLAY=$DISP python3 "$REPO/tests/usage_pointer.py" "$OUT" "$THEME" "$KPID" "$SOCK" || fail "usage pointer"
+      X key Escape ;;
     palette-typed) cols 30; page "$s" palette "pane" ;;
     request) cols 30; page "$s" activity "" Tab ;;
     eight-cells) cols 30; : > "$STATE/pxbar-off"; K load-config; sleep 1; snap "$s"; rm "$STATE/pxbar-off"; K load-config; sleep 1 ;;

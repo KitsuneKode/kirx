@@ -18,7 +18,7 @@ import subprocess
 import sys
 import threading
 import time
-from base64 import b85encode, standard_b64encode
+from base64 import b85encode
 from pathlib import Path
 
 from kittens.tui.handler import Handler, kitten_ui, result_handler
@@ -45,7 +45,6 @@ if "--above" not in sys.argv and "--origin" in sys.argv and sys.stdin is not Non
 import kittymux_activity as A  # noqa: E402
 import kittymux_agents  # noqa: E402
 import kittymux_answer  # noqa: E402
-import kittymux_files  # noqa: E402
 import kittymux_float  # noqa: E402
 import kittymux_goto as G  # noqa: E402
 import kittymux_inbox  # noqa: E402
@@ -56,14 +55,13 @@ import kittymux_redraw  # noqa: E402
 import kittymux_rex as R  # noqa: E402
 import kittymux_switches as SW  # noqa: E402
 import kittymux_theme as T  # noqa: E402
+from kittymux_usagecard import Usage  # noqa: E402
 import kittymux_ui as U  # noqa: E402
 
 _STATE_DIR = SW.state_dir()
 _ROOT = Path(os.path.realpath(M.__file__)).parent.parent      # a kitten is exec'd, so anchor on a module that was imported
 _STALE_AFTER = 15.0
 ACTIVITY_REFRESH_S = 2.0          # the page follows the agents while it is open
-USAGE_FRESH_S = 60.0
-USAGE_WAIT_S = 45.0
 OTHERS_S = 1.5                    # all other kitties together: the palette stays hidden until they answer, so a stuck one may not hold it
 NOTE_S = 4.0
 READY_S = 1.0                     # a page that is still reading after this shows what it has: a slow list must not look like a dead key
@@ -217,11 +215,6 @@ def read_activity() -> tuple:
     return data.get("windows") or [], events
 
 
-def read_usage() -> dict:
-    import kittymux_usagebridge
-    return kittymux_usagebridge.shared(_STATE_DIR, kittymux_files.read_json(os.path.join(_STATE_DIR, "agent-usage.json"), {}))
-
-
 def read_themes() -> tuple:
     import kittymux_themes
     return kittymux_themes.discover(), kittymux_themes.current_name(_STATE_DIR)
@@ -347,6 +340,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.font_pt: float | None = None
         self.place: tuple = (0, 0, None)     # _window_placement, read once per drawing: everything in one card uses the same scale
         self.room: tuple = ()                # what the request on screen was wrapped and checked for
+        self.usage = Usage(self, _STATE_DIR, _ROOT)
         self.told = False                    # "Since you last looked" has been on screen and is marked as seen
 
     # ── reading ───────────────────────────────────────────────────────────────
@@ -388,7 +382,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
             self.rex_feed = R.Feed(self._rex_moved)
             self._read("palette", read_palette)
 
-    def _open(self, page: str, arg=None, *, restore=None) -> None:
+    def _open(self, page: str, arg=None, *, restore=None, pointer=False) -> None:
+        self.usage.reset(pointer and page == "usage")
         self.page, self.arg, self.asking, self.moved, self.scroll = page, arg, "", False, 0
         self.hot = self.pressed = None
         # The previous picture stays up during a read. Its click targets
@@ -407,7 +402,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         elif page == "activity":
             self._follow()
         elif page == "usage":
-            self._read("usage", read_usage, self._collect_usage)
+            self._read("usage", self.usage.read, self.usage.collect)
         elif page in READ:
             if page != "keys" or "keys" not in self.data:
                 self._read(page, READ[page])
@@ -441,28 +436,6 @@ class Palette(kittymux_redraw.Redraws, Handler):
                 self.asyncio_loop.call_later(ACTIVITY_REFRESH_S, lambda: self.alive and self.page == "activity" and self._follow())
         self._read("activity", read_activity, again)
 
-    def _collect_usage(self) -> None:
-        """Ask the collector for fresh numbers when the last ones are old, and show them when it is done."""
-        try:
-            old = time.time() - os.stat(os.path.join(_STATE_DIR, "agent-usage.json")).st_mtime > USAGE_FRESH_S
-        except OSError:
-            old = True
-        if old and not self.busy:
-            self.busy = True
-
-            def collect():
-                try:
-                    subprocess.run(["python3", str(_ROOT / "python/kittymux_usagecollect.py"), "--collect-only"], timeout=USAGE_WAIT_S, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=dict(os.environ, KITTYMUX_HOME=str(_ROOT)))
-                except (OSError, subprocess.SubprocessError):
-                    pass
-                return read_usage()
-
-            def got(data):
-                self.data["usage"], self.busy = data, False
-                self._rebuild()
-            self._bg(collect, got)
-
     def _rex_moved(self) -> None:
         try:
             self.asyncio_loop.call_soon_threadsafe(lambda: self.alive and self._rebuild())
@@ -471,6 +444,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
 
     def finalize(self) -> None:
         self.alive = False
+        self.usage.stop()
         self._cancel_wait()
         if self.rex_feed is not None:
             self.rex_feed.close()
@@ -500,7 +474,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if page == "activity":
             return A.items(*got, time.time())
         if page == "usage":
-            return PG.usage(got)
+            return self.usage.items(got)
         if page == "keys":
             return PG.keys(got)
         if page == "tab":
@@ -551,23 +525,6 @@ class Palette(kittymux_redraw.Redraws, Handler):
         data = b85encode(json.dumps([card.width, card.height, self.fixed_top]).encode())
         self.write(b"\x1bP@kitty-kitten-result|" + data + b"\x1b\\")
 
-    def _image(self, png: bytes, col: int, row: int, x: int, y: int) -> None:
-        data = standard_b64encode(png).decode()
-        chunks = [data[i:i + 4096] for i in range(0, len(data), 4096)]
-        previous = self.placement
-        self.placement = 1 if previous != 1 else 2
-        fit = ""
-        if self.viewport:
-            col = row = x = y = 0
-            fit = f",c={self.screen_size.cols},r={self.screen_size.rows}"
-        out = [set_cursor_position(col, row)]
-        for n, chunk in enumerate(chunks):
-            head = f"a=T,N=1,f=100,q=2,C=1,i=1,p={self.placement},z=1,X={x},Y={y}{fit}" if n == 0 else "q=2"
-            out.append(f"\x1b_G{head},m={int(n < len(chunks) - 1)};{chunk}\x1b\\")
-        if previous:
-            out.append(f"\x1b_Ga=d,d=i,i=1,p={previous},q=2;\x1b\\")
-        self.write("".join(out))
-
     @Handler.atomic_update
     def draw_screen(self) -> None:
         # Keep the live panes (or the previous page) until this page has its
@@ -577,6 +534,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if self.ready_timer is not None and not self.note and self.page not in ("settings", "request") and self.page not in self.data:
             return
         self._cancel_wait()
+        if self.page == "usage" and self.usage.patch():
+            return
         self.stale = False
         self._measure()
         if self.page == "request" and self.room and self.room != self._request_room():
@@ -629,17 +588,20 @@ class Palette(kittymux_redraw.Redraws, Handler):
         project = self.data["projects"][self.arg] if self.page == "project" else None
         scale = self._scale()
         pane_w, pane_h = self._pixel_room(scale)
+        motion = self.usage.frame() if self.page == "usage" else None
         card = CP.render(self.items, self.cur.query, self.cur.index, self.scroll, self.pal, pane_w, pane_h, scale,
                          title=self._title(page), placeholder="" if menu else page.hint, menu=menu, fixed_top=None if menu else self.fixed_top,
-                         keys=keys, note=note, resources=self.res, hot=self.hot,
+                         keys=keys, note=note, resources=self.res, hot=self.hot, usage_motion=motion, usage_tip=self.usage.tip,
                          pressed=self.pressed if self.hot == self.pressed else None,
                          subtitle=project.subtitle if project else "", back=bool(project),
                          palette=is_palette, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
         self.scroll, self.hits, self.clear, self.rect = card.scroll, card.hits, card.clear, (card.x, card.y, card.width, card.height)
-        self._image(card.png, card.x // cw, card.y // ch, card.x % cw, card.y % ch)
+        self._image(card.png, card.x // cw, card.y // ch, card.x % cw, card.y % ch, set_cursor_position)
         if self.viewport:
             self.rect = (0, 0, card.width, card.height)
             self._bounds(card, scale)
+        if motion:
+            self.usage.presented()
 
     def _ansi(self, line) -> str:
         return "".join(styled(s.text, fg=_C(s.fg) if s.fg is not None else None, bg=_C(s.bg) if s.bg is not None else None, bold=s.bold, dim=s.dim) for s in line)
@@ -659,13 +621,18 @@ class Palette(kittymux_redraw.Redraws, Handler):
             field = [U.S(self.data["projects"][self.arg].subtitle, ink(p.muted), p.bar)]
         at(y0, kit.fit_line(lead + field, width, p.bar))
         at(y0 + 1, kit.blank(width, p.bar))
+        if self.page == "usage" and self.items and not query:
+            for y, text in enumerate(self.items[0]["headline"]):
+                at(y0 + y, kit.fit_line([U.S("  " + text, ink(p.muted if y else p.text), p.bar, bold=not y)], width, p.bar))
         v = P.view(self.items, query, self.cur.index, self.scroll, width, room, kit, gap=True)
         lines = v.lines if v.count else [kit.fit_line([U.S("  " + note, ink(p.muted), p.bar)], width, p.bar)] + v.lines[1:]
         for n, line in enumerate(lines):
             at(y0 + 2 + n, line)
         help_ = self.shown[self.cur.index].get("help") or "" if self.cur.index < len(self.shown) else ""
         at(y0 + 2 + room, kit.blank(width, p.bar))
-        if self.page in ("projects", "project") and not keys:
+        if self.page == "usage" and self.items:
+            foot_left, foot_right = self.items[0]["footer"], ""
+        elif self.page in ("projects", "project") and not keys:
             foot_left = PALETTE_FOOT_LEFT
             foot_right = PROJECT_FOOT_RIGHT if self.page == "project" else PALETTE_FOOT_RIGHT
         elif self.page == "palette" and not keys and not help_:
@@ -694,9 +661,9 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.draw_screen()
 
     # ── doing ─────────────────────────────────────────────────────────────────
-    def _push(self, page: str, arg=None) -> None:
+    def _push(self, page: str, arg=None, *, pointer=False) -> None:
         self.back.append((self.page, self.arg, self.cur.query, self.cur.index))
-        self._open(page, arg)
+        self._open(page, arg, pointer=pointer)
 
     def _pop(self) -> None:
         if self.back:
@@ -708,12 +675,14 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if self.ready_timer is not None or not (0 <= i < len(self.shown) and self.shown[i].get("action")):
             return                                             # a list nobody has seen yet cannot be picked from
         self.cur.index, action = i, self.shown[i]["action"]
-        if action.get("op") == "toggle":
+        if action.get("op") == "usage-fold":
+            self.usage.fold(action["id"], index is not None)
+        elif action.get("op") == "toggle":
             self._switch(action["id"])
         elif action.get("op") == "answer":
             self._answer(action["how"])
         elif P.page_of(action):
-            self._push(P.page_of(action))
+            self._push(P.page_of(action), pointer=index is not None)
         elif action.get("op") == "show-project":
             self._push("project", action["path"])
         elif action.get("op") == "browse-project":
@@ -779,6 +748,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
 
     # ── events ────────────────────────────────────────────────────────────────
     def _typed(self) -> None:
+        self.usage.stop()
         self.hot = self.pressed = None
         self.moved, self.scroll, self.asking = False, 0, ""
         self._rebuild()
@@ -843,6 +813,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.hot = self.pressed = None
         self.moved = True
         self.cur.move(delta)
+        if self.page == "usage":
+            self._relist()
         self._unask()
         self.redraw()
 
@@ -898,7 +870,9 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.last_pointer, old = point, self.hot
         if self.viewport:
             self.hot = self._target(mouse_event)
-        i = self._at(mouse_event)[1]
+        point, i = self._at(mouse_event)
+        if self.page == "usage":
+            self.usage.hover(point, i)
         if i >= 0 and i != self.cur.index and (self.shown[i]["action"] or self.page != "request"):
             self.moved, self.cur.index = True, i
             self._unask()

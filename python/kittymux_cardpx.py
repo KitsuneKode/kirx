@@ -519,7 +519,7 @@ def _card_x(pane_w: int, card_w: int, margin_px: int, window_w: int, pane_x: int
 
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
            resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0,
-           menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None) -> Card:
+           menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None, usage_motion=None, usage_tip=None) -> Card:
     """The card for a pane of `pane_w` x `pane_h` device px. `palette=True` draws the 330 px command palette with 28 px rows,
     plain line action icons, right-hand project/key column, and hairline footer; other pages keep WIDTH (520 px) and ROW_H (32 px)."""
     s = scale
@@ -541,12 +541,20 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         flat = [(k, v) for k, v in flat if k == "item"]
         head_h, body_pad, target_w = MENU_PAD, 0, MENU_WIDTH
     heights = _heights(flat, shown, label_h, row_h, palette)
+    usage = bool(items and items[0].get("usage"))
+    if usage:
+        import kittymux_usagepx as usagepx
+        target_w, head_h, pad = usagepx.WIDTH, usagepx.HEAD, usagepx.PAD
+        heights = [usagepx.height(row) for row in shown]
+        title, placeholder = "", ""
     max_w = max(MIN_CARD_W, pane_w / s - 2 * MARGIN)
     width = min(target_w, max_w, max(1.0, pane_w / s))
     top = max(MARGIN, round(pane_h / s / TOP_FRAC)) if fixed_top is None else fixed_top / s
     foot = PALETTE_FOOT_H if palette else (FOOT_H if keys or any(it.get("help") for it in items) else B.INSET)
     if menu:
         foot = MENU_PAD
+    if usage:
+        foot = usagepx.FOOT
     total_h = sum(heights)
     max_body = min(total_h or row_h, _rows_room(pane_h / s, foot, head_h, row_h, body_pad, top))
     pos = next((n for n, (k, v) in enumerate(flat) if k == "item" and v == index), 0)
@@ -586,6 +594,8 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
                     RADIUS - BORDER_HALF, border_color, border_alpha, width=BORDER_W)
     left, right, cy = pad, width - pad, head_h / 2
     x, clear = left, ()
+    if usage and not query:
+        usagepx.headline(pt, width, pal, items[0]["headline"])
     if query or placeholder:
         B._search_icon(pt, left + SEARCH_ICON_OX, cy, pal.muted)
         x += search_adv
@@ -618,13 +628,22 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     cr.rectangle(0, head_h * s, W, body * s)
     cr.clip()
     for kind, v, h in visible:
+        if h <= 0:
+            continue
         if kind == "header":
             weight = B.REGULAR if palette else B.SEMIBOLD
             pt.text(left, y + label_h - label_bottom, v, B.T_META, pal.muted, family=B.UI, weight=weight, width=max(MIN_TITLE_ROOM, right - left))
         elif kind == "note":
             B._faded(pt, left, y + row_h / 2, v, B.T_META, pal.muted, right - left, family=B.UI)
         elif kind == "item":
-            if palette:
+            if usage:
+                cr.save()
+                cr.rectangle(0, y*s, W, h*s)
+                cr.clip()
+                tip = usage_tip[1] if usage_tip and usage_tip[0] == v else None
+                usagepx.draw(pt, shown[v], y, width, pal, base, v == index, v == pressed, usage_motion, tip)
+                cr.restore()
+            elif palette:
                 _palette_item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, h=h)
             else:
                 _item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed)
@@ -637,7 +656,9 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         max_off = max(1.0, total_h - body)
         thumb_y = head_h + (body - thumb_h) * min(1.0, off_h / max_off)
         pt.fill_rrect(width - SCROLLBAR_INSET - SCROLLBAR_W, thumb_y, SCROLLBAR_W, thumb_h, SCROLLBAR_W / 2, *pt.veil(SCROLLBAR_ALPHA))
-    if menu:
+    if usage:
+        usagepx.footer(pt, width, height, pal, items[0]["footer"])
+    elif menu:
         pass  # No footer or search field in the tab menu.
     elif palette:
         _draw_palette_footer(pt, width, height, pal, keys, back)

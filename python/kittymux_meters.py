@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 
 import kittymux_place
 
@@ -32,7 +33,10 @@ def num(v) -> float | None:
     """A finite number or None (bools are not numbers here)."""
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
-    f = float(v)
+    try:
+        f = float(v)
+    except OverflowError:
+        return None
     return f if math.isfinite(f) else None
 
 
@@ -227,3 +231,65 @@ def hints_for(providers, agents) -> dict:
         if h:
             out[agent] = h
     return out
+
+
+MIN_USED = 3
+MIN_WINDOW_SHARE = .05
+MIN_OBSERVED_S = 600
+MAX_SAMPLE_AGE = 900
+
+
+def pace(used, remaining, window, sample_age=0):
+    """Tone, fraction of time left, seconds to exhaustion at the observed rate.
+    A reset and a duration together identify the start. No elapsed time means no rate.
+    """
+    used, remaining, window, age = map(num, (used, remaining, window, sample_age))
+    if used is None or used < 0:
+        return "muted", None, None
+    used = min(100, used)
+    if not remaining or not window or age is None or not 0 <= age <= MAX_SAMPLE_AGE or remaining <= 0 or remaining + age >= window:
+        return ("hot" if used == 100 else "muted"), None, None
+    marker = remaining / window
+    if used == 100:
+        return "hot", marker, None
+    # Only time before the observation contributed to the measured rate.
+    # Reading the cache later cannot extend a forecast's deadline.
+    observed = window - remaining - age
+    if used < MIN_USED or observed < max(MIN_OBSERVED_S, window * MIN_WINDOW_SHARE):
+        return "muted", None, None
+    if (100 - used) * window >= 100 * (remaining + age):
+        return "calm", marker, None
+    end = observed * (100 - used) / used - age
+    if end <= 0:
+        return "muted", None, None  # only a new observation can confirm exhaustion
+    return ("hot" if end <= 1800 else "warm"), marker, end
+
+
+def display_name(value, limit=48):
+    """Check the entire input before truncating. A clipped address still identifies someone."""
+    if not isinstance(value, str):
+        return ""
+    value = "".join(c for c in value if unicodedata.category(c) != "Cs" and
+                    c not in "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+    normalized = unicodedata.normalize("NFKC", value)
+    return "" if "@" in normalized or "%40" in normalized else _clean(value, limit)
+
+
+def accounts(provider):
+    """Local default plus configured folders, or the shared cache's own list, never its flattened rows."""
+    source = provider.get("accounts")
+    if not isinstance(source, list):
+        extra = provider.get("extra_accounts")
+        source = [provider] + (extra if isinstance(extra, list) else [])
+    for i, account in enumerate(source[:32]):
+        if not isinstance(account, dict) or summary(account)["status"] == "missing":
+            continue
+        plan = display_name(account.get("plan") or account.get("note"), 24)
+        if not account.get("plan"):
+            plan = plan_of({"note": plan})
+        rows = account.get("rows")
+        if not plan and isinstance(rows, list):
+            plan = next((display_name(r.get("plan"), 24) for r in rows[:MAX_ROWS]
+                         if isinstance(r, dict) and r.get("plan")), "")
+        label = display_name(account.get("label"))
+        yield account, label or plan or f"Account {i+1}", plan

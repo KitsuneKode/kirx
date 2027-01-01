@@ -120,7 +120,7 @@ features:
   - id: usage-hud
     label: Usage
     status: shipped
-    description: How much of each limit is used and when it comes back, from local files; live quotas are opt-in.
+    description: Remaining quota and reset times by account, from local files. Live quotas are opt-in.
   - id: file-refs
     label: Clickable file references
     status: shipped

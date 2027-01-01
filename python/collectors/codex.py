@@ -58,8 +58,8 @@ def _num(v) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf") else None
 
 
-def collect() -> dict:
-    sessions = HOME / ".codex" / "sessions"
+def collect(folder=None) -> dict:
+    sessions = (folder or HOME / ".codex") / "sessions"
     if not sessions.is_dir():
         return {"name": "codex", "rows": [], "note": "not installed"}
     stamped = []
@@ -94,10 +94,14 @@ def collect() -> dict:
             rows.append({"label": label, "text": "window reset · no newer sample", "state": "closed"})
             continue
         row = {"label": label, "pct": w["used_percent"], "reset": f"resets {fmt_wait(resets_at)}" if resets_at else "", "window_s": window_s}
+        if not minutes or not 0 < minutes <= 60 * 24 * 31:
+            row["inferred_window"] = True
         if resets_at is not None:
             row["rem_s"] = max(0.0, resets_at - now)
         rows.append(row)
     out = {"name": "codex", "rows": rows, "note": snap.get("plan_type") or ""}
     if sample_ts is not None:
         out["sample_ts"] = sample_ts                          # when Codex last reported these numbers (the view says how old they are)
+    else:
+        out["sample_ts"] = None
     return out

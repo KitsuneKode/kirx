@@ -40,19 +40,21 @@ def adapt(document, *, now=None):
         for i, account in enumerate(raw_accounts[:16] if isinstance(raw_accounts, list) else []):
             if not isinstance(account, dict):
                 continue
-            label = clean(account.get('name')) or f'Account {i + 1}'
+            plan = M.display_name(account.get('plan'), 40)
+            label = M.display_name(account.get('name'))
+            display = label or plan or f'Account {i + 1}'
             sample = M.num(account.get('checkedAt'))
             windows = account.get('windows')
             account_rows = []
             for window in windows[:32] if isinstance(windows, list) else []:
                 if not isinstance(window, dict):
                     continue
-                window_label = clean(window.get('label') or window.get('kind') or 'Quota', 40)
+                window_label = M.display_name(window.get('label') or window.get('kind'), 40) or 'Quota'
                 used, reset, duration = (M.num(window.get(k)) for k in ('used', 'resetsAt', 'durationMins'))
                 row = {'label': window_label}
                 if reset and reset / 1000 <= now:
                     row['text'] = 'reset passed · awaiting a new sample'
-                elif used is None:
+                elif used is None or used < 0:
                     row['text'] = 'quota unknown'
                 else:
                     row['pct'] = max(0.0, min(100.0, used))
@@ -61,16 +63,18 @@ def adapt(document, *, now=None):
                     if duration and duration > 0:
                         row['window_s'] = duration * 60
                 account_rows.append(row)
-                rows.append(dict(row, label=f'{label} · {window_label}'))
+                rows.append(dict(row, label=f'{display} · {window_label}'))
             if account_rows:
-                accounts.append({'label': label, 'rows': account_rows, 'plan': clean(account.get('plan'), 40)})
-                if sample and sample > 0 and sample / 1000 <= now + 300:
-                    samples.append(sample / 1000)
+                checked = sample / 1000 if sample and sample > 0 and sample / 1000 <= now + 300 else None
+                accounts.append({'label': label, 'rows': account_rows, 'plan': plan,
+                                 'sample_ts': checked, 'collected_at': now})
+                if checked:
+                    samples.append(checked)
         if accounts:
             providers.append({'name': name, 'rows': rows, 'accounts': accounts,
                               'sample_ts': min(samples) if len(samples) == len(accounts) else None,
                               'sample_age_unknown': len(samples) != len(accounts),
-                              'note': 'T3 Code cache shared by rice · ' + clean(raw.get('label') or name)})
+                              'note': 'T3 Code cache shared by rice · ' + (M.display_name(raw.get('label')) or name)})
     return {'ts': cached / 1000, 'source': 't3-cached', 'providers': providers} if providers else None
 
 
@@ -83,8 +87,13 @@ def shared(state_dir, local, *, now=None):
             return local
         result = adapt(json.loads(data), now=now)
         if result:
-            names = {p['name'] for p in result['providers']}
             existing = local.get('providers') if isinstance(local, dict) else None
+            # Explicit local folders take precedence. The bridge has no folder IDs,
+            # so combining both sources could count the same account twice.
+            configured = {p.get('name') for p in existing[:32] if isinstance(p, dict)
+                          and (p.get('label') or p.get('extra_accounts'))} if isinstance(existing, list) else set()
+            result['providers'] = [p for p in result['providers'] if p['name'] not in configured]
+            names = {p['name'] for p in result['providers']}
             result['providers'] += [dict(p, cache_ts=local.get('ts')) for p in existing[:32]
                                     if isinstance(p, dict) and p.get('name') not in names] if isinstance(existing, list) else []
             if isinstance(local, dict) and isinstance(local.get('live'), dict):

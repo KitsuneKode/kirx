@@ -15,6 +15,7 @@ COLLECTORS = MUX_HOME / "python" / "collectors"
 sys.path.insert(0, str(COLLECTORS))  # collectors import _common from here
 
 import _common as C  # noqa: E402
+import kittymux_meters as M  # noqa: E402
 
 # Preferred display order; unknown collectors sort alphabetically after.
 _ORDER = ["codex", "claude", "cursor", "devin"]
@@ -99,13 +100,57 @@ def _fetch_live_owned(fn, cached: dict) -> dict:
         return C.live_failure(cached, f"collector error ({type(e).__name__})")
 
 
+def _folders(name):
+    """Additional offline accounts only. Keep default live ownership and cooldowns intact."""
+    variable = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}.get(name)
+    if not variable:
+        return {}
+    default = (C.HOME / ("." + name)).resolve()
+    folders = {default: ""}
+    entries = _read_object(C.STATE_DIR / "usage-accounts.json").get(name)
+    entries = entries[:16] if isinstance(entries, list) else []
+    if not os.environ.get("KITTYMUX_USAGE_HOME"):
+        entries = [{"dir": os.environ.get(variable)}] + entries
+    for entry in entries:
+        raw = entry.get("dir") if isinstance(entry, dict) else None
+        if not isinstance(raw, str) or not raw:
+            continue
+        try:
+            path = C.HOME / raw[2:] if raw.startswith("~/") else Path(raw)
+            if not path.is_absolute():
+                continue
+            path = path.resolve()
+            if os.environ.get("KITTYMUX_USAGE_HOME") and not path.is_relative_to(C.HOME.resolve()):
+                continue
+        except (ValueError, RuntimeError, OSError):
+            continue
+        folders[path] = M.display_name(entry.get("label"))
+    return folders
+
+
+def _local_accounts(mod, started):
+    name = mod.__name__.rsplit(".", 1)[-1]
+    result = _collect_local(name, mod.collect, started)
+    folders = iter(_folders(name).items())
+    _, label = next(folders, (None, ""))
+    if label:
+        result["label"] = label
+    for folder, label in folders:
+        try:
+            account = _collect_local(f"{name}:{folder}", lambda: mod.collect(folder), started)
+        except Exception:
+            account = {"name": name, "rows": [], "note": "collector error"}
+        result.setdefault("extra_accounts", []).append(dict(account, label=label))
+    return result
+
+
 def collect() -> dict:
     started = time.time()
     providers = []
     mods = load_collectors()
     for mod in mods:
         try:
-            providers.append(_collect_local(mod.__name__.rsplit(".", 1)[-1], mod.collect, started))
+            providers.append(_local_accounts(mod, started))
         except Exception:
             providers.append({"name": mod.__name__, "rows": [],
                               "note": "collector error"})

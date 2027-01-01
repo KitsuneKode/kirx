@@ -100,9 +100,23 @@ These need kitty 0.49.2 or later, and are never written to an older kitty's conf
 
 ## Usage
 
-Press `ctrl+alt+u` for local numbers per provider. Each provider is one file in `python/collectors/`, found automatically. Codex reads its rollout rate-limit snapshots, Claude shows a reconstructed five-hour window and weekly burn, Cursor shows its plan and share of AI lines, and Devin shows session and token activity. Real local numbers or "unavailable", never made-up ones. The page opens at once and each provider fills in as it finishes.
+Press `ctrl+alt+u` for local numbers per provider. Each provider is one file in `python/collectors/`, found automatically. Codex reads its rollout rate-limit snapshots, Claude shows a reconstructed five-hour window and weekly burn, Cursor shows its plan and share of AI lines, and Devin shows session and token activity. Real local numbers or "unavailable", never made-up ones. The page shows cached numbers while the local scan runs.
 
-The local five-hour Claude row is elapsed time, not quota consumed. Devin's local activity is the cumulative total for sessions modified today.
+To name accounts, save a file called `usage-accounts.json` in your kirX state folder (normally `~/.local/state/kittymux`). For example, to label your usual Claude folder and add a second one, use the following JSON.
+
+```json
+{
+  "claude": [
+    {"dir": "~/.claude", "label": "Personal"},
+    {"dir": "~/.claude-work", "label": "Work"}
+  ],
+  "codex": [{"dir": "~/.codex", "label": "Work"}]
+}
+```
+
+kirX also checks `CLAUDE_CONFIG_DIR` and `CODEX_HOME` when set in the collector’s environment. It reads each distinct folder once per scan. Extra folders use local files only. The page uses a label, then a plan, then an account number. It hides email addresses. Configured folders take precedence over the optional shared rice cache for that provider. These choices affect the display only.
+
+Claude’s local five-hour clock measures elapsed time. Devin's local activity is the cumulative total for sessions modified today.
 
 With `KITTYMUX_USAGE_LIVE=1`, collectors that offer a live call also fetch real quotas, cached for at least five minutes: Claude through its OAuth usage endpoint, Cursor through its dashboard service and Devin through its seat management service. The network is strictly opt-in, and everything works offline. A failed request backs off for five minutes while the previous rows stay visible with a stale note. Credentials are sent through curl's standard input, never its arguments.
 

@@ -758,9 +758,11 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
         limit = AWAY_DETAIL_MAX if it.get("away_state") else DETAIL_MAX
         left.append(U.S("  " + middle(it["detail"], limit), kit.ink(p.faint, bg, 3.0), bg))
     right = [U.S("●", int(h[1:], 16), bg) for h in list(it.get("swatches") or ())[:4] if isinstance(h, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", h)]
-    if it.get("meter") is not None:
+    if it.get("forecast") and cols >= 76:
+        left.append(U.S("  " + it["forecast"], kit.ink(p.muted, bg), bg))
+    if it.get("meter") is not None and (not it.get("usage") or cols >= 46):
         n = max(0, min(METER, round(it["meter"] * METER / 100)))
-        tone = {"hot": p.alert, "warm": p.accent}.get(it.get("tone"), p.text)
+        tone = {"hot": p.alert, "warm": p.warning, "calm": p.ok}.get(it.get("tone"), p.text)
         right += [U.S("━" * n, tone, bg), U.S("━" * (METER - n) + " ", T.blend(p.text, bg, 0.2), bg)]
     if it.get("toggle") is not None:
         right.append(U.S("on" if it["toggle"] else "off", kit.ink(p.text if it["toggle"] else p.faint, bg, 3.0), bg))
@@ -776,7 +778,7 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
     tail = right + [U.S("  ", None, bg)]
     rw = U.line_cells(tail, kit.cells)
     # A tab's project, an away status and an action's key stay; elsewhere the right column goes first (a running pane's state is on the left).
-    if (project or it.get("icon") or it.get("away_state")) and right and cols - rw >= 16 and U.line_cells(left, kit.cells) + rw + 1 > cols:
+    if (project or it.get("icon") or it.get("away_state") or it.get("usage")) and right and cols - rw >= (6 if it.get("usage") else 16) and U.line_cells(left, kit.cells) + rw + 1 > cols:
         left = kit.fit_line(left, cols - rw - 2, bg)
     return kit.spread(left, tail, cols, bg)
 
