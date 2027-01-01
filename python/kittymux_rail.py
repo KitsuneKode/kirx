@@ -16,7 +16,7 @@ BADGE = 6
 COUNT = 9
 
 
-def controls(pt, width, height, pal, hits, activity, needs, alpha):
+def controls(pt, width, height, pal, hits, activity, needs, alpha, foot=()):
     import kittymux_barpx as bar
 
     cx = width / 2
@@ -28,6 +28,13 @@ def controls(pt, width, height, pal, hits, activity, needs, alpha):
         buttons += [("search", footer + bar.HEADER_H / 2, bar._search_icon),
                     ("activity", height - bar.HEADER_H / 2 - STEP, bar._activity_icon),
                     ("new", height - bar.HEADER_H / 2, None)]
+        for i, line in enumerate(foot):         # one icon above the toolbar; its words show on hover (kittymux_peek)
+            if footer - ROW - bar.FOOT_GAP < bar.HEADER_H + 2 * bar.MORE_H + ROW:
+                break
+            footer -= ROW
+            bar.foot_band(pt, pal, hits, i, line, footer, ROW)
+            bar.FOOT_ICONS[line.icon](pt, cx, footer + ROW / 2, pal.muted)
+        footer -= bar.FOOT_GAP if foot else 0
     else:
         footer = height - bar.BOTTOM
     for name, cy, icon in buttons:
@@ -80,11 +87,11 @@ def item(pt, row, width, y, pal, alpha):
             bar.state_mark(pt, bx, by, row, pal)
 
 
-def render(pt, groups, pal, width, height, hits, start, alpha, activity):
+def render(pt, groups, pal, width, height, hits, start, alpha, activity, foot=()):
     import kittymux_barpx as bar
 
     cx, cr, s = width / 2, pt.cr, pt.s
-    bottom = controls(pt, width, height, pal, hits, activity, bar.G.needs_you(groups), alpha)
+    bottom = controls(pt, width, height, pal, hits, activity, bar.G.needs_you(groups), alpha, foot)
     entries = [(g, r) for g in groups for r in (g.rows or (None,))]
     total = len(entries)
     start = max(0, min(start, max(0, total - 1)))

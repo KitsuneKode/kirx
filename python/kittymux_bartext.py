@@ -157,6 +157,22 @@ def shown_title(raw, cwd, foreground, agent, facts, enabled, limit, cells, last_
     return kittymux_titles.shorten(clean or title, limit, cells)
 
 
+FOOT_GLYPH = {"cup": "\uf0f4", "laptop": "\uf109"}
+
+
+def draw_foot(screen, last, x, cols, bg, fg, fit) -> None:
+    """The lines at the foot of the drawn sidebar (kittymux_awake), in cells: the glyph alone when the bar is narrow. They give
+    way to the tabs, and have no click: the switch is in Settings."""
+    import kittymux_awake
+    lines = kittymux_awake.lines()
+    if last + 1 + len(lines) >= screen.lines:
+        return
+    for y, line in enumerate(lines, screen.lines - len(lines)):
+        screen.cursor.x, screen.cursor.y, screen.cursor.bg, screen.cursor.fg, screen.cursor.bold = x, y, bg, fg, False
+        words = fit(line.text, cols - x - 3) if x > 1 else ""
+        screen.draw(f"{FOOT_GLYPH[line.icon]} {words}".rstrip())
+
+
 def unnamed_viewer(raw, foreground) -> bool:
     """A pane that shows a Rex block, titled with nothing but Rex's generated window label."""
     import kittymux_rex

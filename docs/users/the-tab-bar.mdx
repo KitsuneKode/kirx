@@ -40,6 +40,26 @@ Press `ctrl+alt+shift+b`, or click the list button in the header. The same tabs 
 
 `ctrl+alt+y` goes to the next agent that needs you without looking at all.
 
+## Stay awake while agents work
+
+A computer that goes to sleep by itself stops every agent on it. Turn on **Stay awake while agents work** in Settings, or run `kirx settings on awake`. It is off until you do.
+
+While an agent on this computer works, a line at the foot of the sidebar says so:
+
+| Line | Meaning |
+| --- | --- |
+| Awake until 2 finish | The computer does not go to sleep by itself. When the last agent stops, it may again. |
+| On battery, sleeps as usual | kirX only keeps the computer awake on mains power. |
+| Cannot stay awake here | The system refused, or it has no systemd. |
+
+Click **Awake until 2 finish** to let the computer sleep now. It stays that way until every agent has stopped once. On the compact sidebar the line is one icon. Point at it to read the words, on Linux with kitty 0.51.1.
+
+An agent that waits for you, has finished or runs on another computer does not keep this one awake. Closing the lid still puts a laptop to sleep.
+
+**Your screen may lock later.** kirX uses the system's own way to hold off sleep. Some desktops wait with the screen lock too while it is held. Lock the screen yourself when you leave.
+
+The text sidebar shows the same words, without the click. A tab bar at the top or bottom has no room for the line, so the setting works there without showing it.
+
 ## Use the mouse
 
 | To | Do this |

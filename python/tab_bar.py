@@ -874,6 +874,8 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
     _sep_column(screen, top, last - top + 1, bar if row.active and not compact else row_bg, pal, native)
     if extra_data.next_tab is not None and not extra_data.for_layout and last + 1 < screen.lines:
         _sep_column(screen, last + 1, 1, bar, pal, native)
+    if extra_data.next_tab is None and not extra_data.for_layout:
+        kittymux_bartext.draw_foot(screen, last, 1 if compact else 2, cols - sep_cols, bar, _rgb(pal.muted), _fit)
 
     # Leave the cursor on the last used row (kitty measures height from it), and never leak our colours into its later draws.
     screen.cursor.y = last
@@ -1018,9 +1020,7 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
             kittymux_pxbar.clear(osw)
     if _MEMO.get(("px_failed", osw)):
         return _draw_vertical(draw_data, screen, tab, index, extra_data, pal)
-    screen.cursor.bg = 0                                  # the default background: the picture shows through
-    screen.cursor.fg = 0
-    screen.cursor.x = 0
+    screen.cursor.x = screen.cursor.fg = screen.cursor.bg = 0         # the default background: the picture shows through
     screen.draw(" " * screen.columns)
     return screen.cursor.x
 

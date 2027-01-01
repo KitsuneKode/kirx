@@ -903,7 +903,7 @@ def scan_all(timer_id=None) -> None:
                         bars[id(tm)] = tm
             except Exception:
                 _debug()
-        for table in (vars(_RT).get("prompt", {}),):
+        for table in (vars(_RT).get("prompt", {}), _RT.notified, vars(_RT).get("alerted", {})):
             for wid in [k for k in table if k not in live]:
                 table.pop(wid, None)
         if seen := vars(_RT).get("prompt_seen"):
@@ -923,14 +923,10 @@ def scan_all(timer_id=None) -> None:
             _prune_mutes(live, muted=muted)
         _maybe_autosave(now, live)
         _journal_tick(boss, live, time.time())
-        for table in (_RT.notified, vars(_RT).get("alerted", {})):
-            for wid in [k for k in table if k not in live]:
-                table.pop(wid, None)
+        import kittymux_awake
+        bars.update(kittymux_awake.tick(boss, _RT.verdicts, now))
         import kittymux_pxbar
-        for osw in kittymux_pxbar.changed_rex_windows():
-            tm = boss.os_window_map.get(osw)
-            if tm is not None:
-                bars[id(tm)] = tm
+        bars.update({id(tm): tm for osw in kittymux_pxbar.changed_rex_windows() if (tm := boss.os_window_map.get(osw)) is not None})
         _flush(now, force=bool(bars), dirty=dirty)            # first: the bar reads its verdicts from this file (merge_scan)
         for tm in bars.values():
             try:
@@ -1821,7 +1817,7 @@ def restart() -> None:
 
 
 def stop() -> None:
-    """Remove the scan timer (tests, shutdown)."""
+    """Remove the scan timer (tests, shutdown), and with it what only a scan can let go of."""
     try:
         from kitty.fast_data_types import remove_timer
         if _RT.scan_timer is not None:
@@ -1830,3 +1826,5 @@ def stop() -> None:
         pass
     _RT.scan_timer = None
     _RT.interval = 0.0
+    if "kittymux_hold" in sys.modules:
+        sys.modules["kittymux_hold"].release()

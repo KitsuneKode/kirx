@@ -435,8 +435,8 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
         if band is not None and band.kind in ("up", "down"):
             _S.px_down = ("page", band.kind)
             return True
-        if band is not None and band.kind == "act":
-            _S.px_down = ("act", band.project)
+        if band is not None and band.kind in ("act", "foot"):
+            _S.px_down = (band.kind, band.project)
             return True
         return False
     if action == GLFW_RELEASE and getattr(_S, "px_down", None):
@@ -462,6 +462,11 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
             if band is not None and band.kind == what:
                 PX.page(osw, -1 if what == "up" else 1)
                 tm.mark_tab_bar_dirty()
+        elif kind == "foot":
+            band = PX.band_at(osw, x, y)
+            if band is not None and (band.kind, band.project) == (kind, what):
+                import kittymux_awake
+                kittymux_awake.press(get_boss(), what)
         elif kind == "act":
             band = PX.band_at(osw, x, y)
             if band is not None and band.kind == "act" and band.project == what:     # released on the same control
