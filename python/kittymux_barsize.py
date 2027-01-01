@@ -635,11 +635,17 @@ def make_on_tab_drop_move(original):
     return on_tab_drop_move
 
 
+def make_drop_spans(original):
+    def _drop_spans(self, x, y):
+        import kittymux_pxbar as px
+        return px.drop_spans(self, y, *original(self, x, y))
+    return _drop_spans
+
+
 def _install_tab_drag() -> None:
     if native_insert_drag():
         try:
             from kitty.tab_bar import TabBar
-            from kittymux_pxbar import make_drop_spans
             if hasattr(TabBar, "_drop_spans"):
                 _hook(TabBar, "_drop_spans", make_drop_spans)
         except Exception:

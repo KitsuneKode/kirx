@@ -76,8 +76,7 @@ class Pointer(unittest.TestCase):
 
     def test_drop_spans_are_absolute_even_on_a_fresh_tab_bar(self):
         bar = NS(is_vertical=True, os_window_id=1, window_geometry=NS(top=9))
-        drop = px.make_drop_spans(lambda *args: (0, []))
-        self.assertEqual(drop(bar, 10, 95), (95, [(1, 0, 80), (2, 80, 160)]))
+        self.assertEqual(px.drop_spans(bar, 95, 0, []), (95, [(1, 0, 80), (2, 80, 160)]))
 
     def test_middle_click_and_cross_share_the_guard_and_release_identity(self):
         with patch.object(px, "close_tab") as close, patch.object(px, "cross_shown", return_value=True):

@@ -395,32 +395,29 @@ def drawn_groups(os_window_id: int):
     return list(sig[0]) if sig else None
 
 
-def make_drop_spans(original):
-    """Kitty's native insertion and pane-drop tests use the same coordinate
-    system. Supply absolute pixels for the rail, cell spans elsewhere."""
-    def _drop_spans(self, x, y):
-        import kittymux_layout as layout
-        coordinate, spans = original(self, x, y)
-        try:
-            if not getattr(self, "is_vertical", False):
-                return coordinate, spans
-            osw = getattr(self, "os_window_id", None)
-            if drawn_rail(osw):
-                return y, [(h.tab_id, h.y0, h.y1) for h in _S.windows[osw]["hits"] if h.kind == "tab"]
-            if spans:
-                # The first cell extent includes the header. Do not count it
-                # toward the insertion midpoint of the first tab.
-                g = self.window_geometry
-                compact = (g.right - g.left) / self.cell_width <= layout.COMPACT_MAX_COLS
-                lines = int((g.bottom - g.top) // self.cell_height)
-                hdr_px = layout.header_rows(lines, self.max_tab_title_lines, compact) * self.cell_height
-                tid, start, end = spans[0]
-                if end - start > hdr_px and start == 0:
-                    spans = [(tid, start + hdr_px, end)] + list(spans[1:])
-        except (AttributeError, TypeError, ValueError):
-            pass
-        return coordinate, spans
-    return _drop_spans
+def drop_spans(bar, y, coordinate, spans):
+    """Absolute row bands for a drawn rail. Elsewhere trim the first cell
+    span so the header cannot shift the insertion boundary."""
+    import kittymux_layout as layout
+    try:
+        if not getattr(bar, "is_vertical", False):
+            return coordinate, spans
+        osw = getattr(bar, "os_window_id", None)
+        if drawn_rail(osw):
+            return y, [(h.tab_id, h.y0, h.y1) for h in _S.windows[osw]["hits"] if h.kind == "tab"]
+        if spans:
+            # The first cell extent includes the header. Do not count it
+            # toward the insertion midpoint of the first tab.
+            g = bar.window_geometry
+            compact = (g.right - g.left) / bar.cell_width <= layout.COMPACT_MAX_COLS
+            lines = int((g.bottom - g.top) // bar.cell_height)
+            hdr_px = layout.header_rows(lines, bar.max_tab_title_lines, compact) * bar.cell_height
+            tid, start, end = spans[0]
+            if end - start > hdr_px and start == 0:
+                spans = [(tid, start + hdr_px, end)] + list(spans[1:])
+    except (AttributeError, TypeError, ValueError):
+        pass
+    return coordinate, spans
 
 
 def details(entry, message):
