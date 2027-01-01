@@ -1,5 +1,5 @@
 """The sidebar as a picture (docs/design/PARITY.md). kitty shows it as the OS window's background image through blank
-tab-bar cells (kittymux_pxbar). Pure: no kitty imports. Needs cairo, pango and rsvg (kittymux_paint).
+tab-bar cells (kittymux_pxbar). Pure: no kitty imports. Needs a painter (kittymux_paint).
 
 One visual system: an 8 px step, 18 px text lines, one radius, two text sizes, one accent. A row is its agent's or
 program's mark in one ink, its title, and at most one state mark: an accent dot (needs you), three dots (working), a plain
@@ -19,8 +19,6 @@ import struct
 import sys
 import zlib
 from dataclasses import dataclass
-
-import cairo
 
 import kittymux_paint as dp
 import kittymux_groups as G
@@ -52,7 +50,7 @@ MAP_STEP = 6        # the row map's marker colours: the bar's red channel +6 and
 GLASS_VEIL = 0.25   # the active row's own alpha on glass: enough to land on its colour, thin enough to keep the wallpaper
 SCALE_RUN = 8       # column 0's last pixels: a run of round(8 × scale) device px in the scale marker, so the shader knows the scale
 BOTTOM = 12         # logical px kept clear at the bottom for the scale run
-MEDIUM, SEMIBOLD, REGULAR = dp.Pango.Weight.MEDIUM, dp.Pango.Weight.SEMIBOLD, dp.Pango.Weight.NORMAL
+MEDIUM, SEMIBOLD, REGULAR = dp.MEDIUM, dp.SEMIBOLD, dp.REGULAR
 
 RAIL_MAX = 130      # logical px: narrower than this the bar is the rail
 NEEDS = ("waiting", "limited")
@@ -163,8 +161,8 @@ def _stroke(pt: dp.Painter, color, width, *lines) -> None:
             cr.line_to(px * s, py * s)
     cr.set_source_rgba(*dp.rgb(color))
     cr.set_line_width(width * s)
-    cr.set_line_cap(cairo.LINE_CAP_ROUND)
-    cr.set_line_join(cairo.LINE_JOIN_ROUND)
+    cr.set_line_cap(dp.ROUND_CAP)
+    cr.set_line_join(dp.ROUND_JOIN)
     cr.stroke()
 
 
@@ -221,21 +219,14 @@ def _faded(pt: dp.Painter, x, cy, text, size, color, room, **kw) -> float:
     """Text that runs out of room fades instead of ending in dots; returns the width it took."""
     s, cr = pt.s, pt.cr
     lo = pt.layout(text, size, **kw)
-    _ink, logical = lo.get_pixel_extents()
-    if logical.width <= room * s + 0.5:                    # a room measured from this very text can round a hair short
-        cr.set_source_rgba(*dp.rgb(color))
-        cr.move_to(x * s, cy * s - logical.height / 2)
-        dp.PangoCairo.show_layout(cr, lo)
-        return logical.width / s
-    grad = cairo.LinearGradient((x + max(0, room - FADE)) * s, 0, (x + room) * s, 0)
-    grad.add_color_stop_rgba(0, *dp.rgb(color))
-    grad.add_color_stop_rgba(1, *dp.rgb(color, 0.0))
+    w, h = pt.size(lo)
+    if w <= room * s + 0.5:                                # a room measured from this very text can round a hair short
+        pt.show(lo, x * s, cy * s - h / 2, color)
+        return w / s
     cr.save()
     cr.rectangle(x * s, (cy - LINE) * s, room * s, 2 * LINE * s)
     cr.clip()
-    cr.set_source(grad)
-    cr.move_to(x * s, cy * s - logical.height / 2)
-    dp.PangoCairo.show_layout(cr, lo)
+    pt.show(lo, x * s, cy * s - h / 2, color, fade=((x + max(0, room - FADE)) * s, (x + room) * s))
     cr.restore()
     return room
 
@@ -355,7 +346,7 @@ def _surface(pt, x, y, w, h, bg: int | None = None, alpha: float = 1.0) -> None:
         h = bottom - y
         pt.cr.save()
         if alpha < 1.0:
-            pt.cr.set_operator(cairo.OPERATOR_SOURCE)        # as the stack's gap ring: one alpha for the whole row on glass
+            pt.cr.set_operator(dp.SOURCE)        # as the stack's gap ring: one alpha for the whole row on glass
         pt.fill_rrect(x, y, w, h, ACTIVE_R, *row_fill(bg, pt.dark, alpha))
         pt.cr.restore()
     elif pt.dark:
@@ -407,8 +398,8 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     are scrolled off the top when the tabs don't all fit (kittymux_pxbar keeps the active one in view). `activity`: the
     groups are kittymux_groups.by_activity's."""
     W, H = int(round(width * scale)), int(round(height * scale))
-    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
-    cr = cairo.Context(surf)
+    surf = dp.Surface(W, H)
+    cr = dp.Canvas(surf)
     # Kitty composites the picture over the already translucent terminal.
     # On glass only the ink, selection and opaque shader map belong in it.
     cr.set_source_rgb(*_rgb(pal.bar))

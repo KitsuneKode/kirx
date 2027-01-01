@@ -1,7 +1,6 @@
 """The compact pixel bar. Share the full sidebar's hit bands, icons and state shapes."""
 
-import cairo
-
+import kittymux_paint as dp
 from kittymux_atlas import FOOTER, margin
 
 TILE = 28
@@ -62,7 +61,7 @@ def item(pt, row, width, y, pal, alpha):
     def cutout(bx, by, half):
         fill = bar.row_fill(pal.bar, pt.dark, alpha) if row.active else (pal.bar, float(alpha >= 1))
         pt.cr.save()
-        pt.cr.set_operator(cairo.OPERATOR_SOURCE)
+        pt.cr.set_operator(dp.SOURCE)
         pt.fill_rrect(bx - half, by - BADGE, 2 * half, 2 * BADGE, BADGE, *fill)
         pt.cr.restore()
 
