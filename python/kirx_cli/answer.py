@@ -108,11 +108,17 @@ def _confirm(key: str, decision: str, request_id: str, details: dict) -> bool:
     return input(f"{decision.capitalize()} this? [y/N] ").strip().lower() in ("y", "yes")
 
 
+def _unnamed(key: str, why: str, dry: bool) -> int:
+    """An answer that names no request is not sent; its pane opens instead."""
+    pid, wid = key[1:].split(".")
+    return _say(f"not sent. {why}" + (" Its pane is open." if not dry and inbox.inbox_jump({"pid": pid, "w": wid}) == 0 else ""))
+
+
 def _deny_menu(key: str, offer: dict, request_id: str | None, dry: bool) -> int:
     """No hook holds this request: Deny is Escape in the menu that shows it, by its id. It can cancel and never approve."""
     if request_id is None:
         if not (sys.stdin.isatty() or dry):
-            return _say(f"not sent. Name the request: --request-id {offer['menu']}.")
+            return _unnamed(key, f"Name the request: --request-id {offer['menu']}.", dry)
         if not dry and not _confirm(key, "deny", offer["menu"], {"agent": offer["agent"], "what": offer["question"]}):
             return _say("not sent.")
     elif request_id != offer["menu"]:
@@ -149,9 +155,7 @@ def answer_cmd(argv: list[str]) -> int:
         if rid is None:
             held = offer["request"]
             if held is None or not (sys.stdin.isatty() or dry):
-                pid, wid = key[1:].split(".")
-                shown = not dry and inbox.inbox_jump({"pid": pid, "w": wid}) == 0
-                return _say("not sent. " + (f"Name the request: --request-id {held['id']}." if held else "No permission hook is waiting there.") + (" Its pane is open." if shown else ""))
+                return _unnamed(key, f"Name the request: --request-id {held['id']}." if held else "No permission hook is waiting there.", dry)
             rid = held["id"]
         try:
             sent = kittymux_requests.submit(Path(sdir) / "asks", key, how, rid, dry=dry, confirm=None if "--request-id" in ids or dry else _confirm)

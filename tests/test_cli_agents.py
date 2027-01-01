@@ -680,11 +680,11 @@ class AnswerOrderTests(unittest.TestCase):
         def kitten(cmd, timeout=3.0):
             asked.append(json.loads(Path(cmd[-1]).read_text()))
             return 0, json.dumps({"ok": True, "why": ""})
-        for argv, rc, says in ((["deny"], 3, "--request-id " + "c" * 16), (["deny", "--request-id", "d" * 16], 3, "Another request"), (["allow", "--request-id", "c" * 16], 3, "not sent"),
+        for argv, rc, says in ((["deny"], 3, "--request-id " + "c" * 16 + ". Its pane is open."), (["deny", "--request-id", "d" * 16], 3, "Another request"), (["allow", "--request-id", "c" * 16], 3, "not sent"),
                                (["deny", "--request-id", "c" * 16, "--dry-run"], 0, "Nothing sent"), (["deny", "--request-id", "c" * 16], 0, "Cancelled with Escape")):
             said = io.StringIO()
             with mock.patch.object(self.K, "_inbox_socket", return_value="unix:/nonexistent"), mock.patch.object(self.K, "_run", side_effect=kitten), \
-                 mock.patch.object(sys, "stdin", io.StringIO("")), redirect_stdout(said), redirect_stderr(said):
+                 mock.patch.object(inbox, "inbox_jump", return_value=0), mock.patch.object(sys, "stdin", io.StringIO("")), redirect_stdout(said), redirect_stderr(said):
                 self.assertEqual(self.K.answer_cmd(["w4242.7", *argv]), rc, argv)
             self.assertIn(says, said.getvalue())
         self.assertEqual(asked, [{"window": 7, "agent": "claude", "id": "c" * 16}])
