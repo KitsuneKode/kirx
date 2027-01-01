@@ -191,7 +191,7 @@ def existing_modals(windows) -> list[dict]:
     of some other kitten (kind "unknown"), is never in this list, because the plan closes what it returns."""
     out = []
     for w in windows or []:
-        if not is_overlay(w):
+        if not is_overlay(w) or getattr(getattr(w, "_kirx_small", None), "over", False):       # answered: kitty removes it in a moment
             continue
         kind = modal_kind_of(w)
         if kind not in KINDS:

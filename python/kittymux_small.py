@@ -180,7 +180,7 @@ class Small(Layer):
         return old != target
 
     def mouse(self, ev):
-        from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, GLFW_RELEASE
+        from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT, GLFW_PRESS, GLFW_RELEASE
         if not self.place or not self.size or self.over:
             return
         try:
@@ -199,6 +199,10 @@ class Small(Layer):
                     self.close() if target == OUTSIDE else self.choose(target)
                 elif was is not None:
                     self.draw()
+            elif ev.button == GLFW_MOUSE_BUTTON_RIGHT and ev.action == GLFW_PRESS and target == OUTSIDE and self.kind == "tab":
+                self.close()                  # a menu is about one row: the next row's press puts it away. A question takes no right click
+                if ev.in_tab_bar:             # and goes on to the sidebar, which opens that row's menu on the release
+                    self.boss.handle_tab_bar_mouse(self.overlay.os_window_id, ev.x, ev.y, ev.button, ev.modifiers, ev.action)
         except Exception:
             _log()
             self.close()
