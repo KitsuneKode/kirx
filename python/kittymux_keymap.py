@@ -19,7 +19,7 @@ _MOD_NAME = dict(_MODS)
 _KEY_WORDS = {"slash": "/", "comma": ",", "period": ".", "semicolon": ";", "backslash": "\\", "bracketleft": "[", "bracketright": "]",
               "grave_accent": "`", "equal": "=", "minus": "-"}
 _MOUSE_BUTTON = {"left": "left-click", "right": "right-click", "middle": "middle-click"}
-_MANAGED = {"kittymux.conf", "kittymux-keys.conf", "kittymux-leader.conf", "include-tab-edge.conf", "include-tab-bar.conf"}
+_MANAGED = {"kirx-actions.conf", "kittymux.conf", "kittymux-keys.conf", "kittymux-leader.conf", "include-tab-edge.conf", "include-tab-bar.conf"}
 CONFIG_BYTES = 1024 * 1024                                             # a whole kitty config, includes and all: far above any real one
 CONFIG_FILES = 256
 _MAP_OPTION = re.compile(r"""--([a-z-]+)(?:=|\s+)("[^"]*"|'[^']*'|\S+)\s+""")
@@ -256,6 +256,20 @@ def user_map_sources(cfg_dir: str, conf: str | None = None) -> dict[str, tuple[s
             if not cond:
                 src[chord_key(key)] = (name, action)
     return src
+
+
+def reserved_chords(cfg_dir: str, templates) -> set[str] | None:
+    """Include conditional maps and sequence prefixes when adding optional keys."""
+    segments, whole = _read_config(cfg_dir)
+    if not whole:
+        return None
+    lines = [line for _, group in segments for line in group]
+    for path in templates:
+        text = kittymux_files.read_text(path, CONFIG_BYTES)
+        if text is None:
+            return None
+        lines.extend(text.splitlines())
+    return {chord_key(key).partition(">")[0] for key, _, _, _ in _parse(lines, _kitty_mod(lines))}
 
 
 def user_kitty_maps(cfg_dir: str, conf: str | None = None) -> list[tuple[str, str]]:

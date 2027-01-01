@@ -398,6 +398,9 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
         right -= STATE_ADV
     room = max(MIN_TITLE_ROOM, right - left)
     tw = pt.text_w(it["title"], B.T_TITLE, family=B.UI)
+    if it.get("disabled"):
+        B._faded(pt, left, cy, it["title"], B.T_TITLE, p.faint, room, family=B.UI)
+        return
     if query and tw <= room:
         x = left
         for piece, hit in P.match_spans(it["title"], query):
@@ -450,6 +453,9 @@ def _item(pt, it, y, width, p, base, query, picked, pressed) -> None:
     family = dp.MONO_FONT if it.get("mono") else B.UI
     room = max(MIN_TITLE_ROOM, right - left)
     tw = pt.text_w(it["title"], B.T_TITLE, family=family)
+    if it.get("disabled"):
+        B._faded(pt, left, cy, it["title"], B.T_TITLE, p.faint, room, family=family)
+        return
     if query and tw <= room:
         x = left
         for piece, hit in P.match_spans(it["title"], query):

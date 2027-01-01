@@ -29,6 +29,10 @@ features:
     label: Command palette
     status: shipped
     description: Start with kirx palette or ctrl+alt+shift+space to find tabs, agents, sessions, actions and Settings.
+  - id: actions
+    label: Custom actions
+    status: beta
+    description: Run approved programs from search, a tab menu or an optional shortcut. Scripts can ask for text or a choice in a kitty pane.
   - id: activity
     label: Activity
     status: shipped

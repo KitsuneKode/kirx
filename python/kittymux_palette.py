@@ -576,6 +576,11 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         if num(wid) and wid > 0:
             return {"op": op, "window": wid, "port": n}
         return None
+    if op == "custom":
+        import kittymux_custom
+        if kittymux_custom.valid_name(obj.get("name")) and num(obj.get("tab")):
+            return {"op": op, "name": obj["name"], "tab": obj["tab"]}
+        return None
     if op == "project":
         import kittymux_projectcard
         return kittymux_projectcard.validate(obj)
@@ -752,7 +757,7 @@ def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> li
     bg = T.blend(p.text, p.bar, 0.14) if selected else p.bar
     left = [U.S("  ", None, bg)] + _mark(kit, it, bg)
     for piece, hit in match_spans(it["title"], query):
-        left.append(U.S(piece, kit.ink(p.text if hit or not query else p.muted, bg), bg, bold=hit))
+        left.append(U.S(piece, kit.ink(p.faint if it.get("disabled") else p.text if hit or not query else p.muted, bg), bg, bold=hit))
     project = it.get("project") if it["group"] in ("Needs you", "Tabs") else ""
     if it["detail"] and it["detail"] != project:
         limit = AWAY_DETAIL_MAX if it.get("away_state") else DETAIL_MAX

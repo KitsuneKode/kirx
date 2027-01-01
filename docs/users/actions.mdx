@@ -1,0 +1,71 @@
+---
+title: Write your own actions
+description: Add a program in any language to the kirX palette or tab menu, review its access and ask for input from a shell script.
+---
+
+In a kirX pane, run these three commands with Python 3.11 or newer installed.
+
+```sh
+kirx actions new sample
+kirx actions check sample
+kirx actions try sample --json
+```
+
+Read the command on the card. Press Page Down to reach **Approve and run**, then Enter. The result includes `"exit_code": 0` and a greeting with your folder. Press Ctrl+Shift+P and type **sample** to run it again. You can also right-click a tab and choose **Hello from sample**.
+
+**The program runs as you. There is no sandbox.** Read every file before approving it. An action can read files, contact the network or control kitty itself. The card lists what kirX hands over. Esc cancels. kirX remembers a hash of the folder in its private state. Editing even a hidden helper, changing executable permissions or adding a file requires approval again. Installed interpreters and packages are outside that folder.
+
+## Change the starter
+
+Open `~/.config/kirx/actions/sample/action.toml` and `hello.py`. If you use `XDG_CONFIG_HOME`, start there instead of `~/.config`. kirX never searches the repository you enter.
+
+```toml
+title = "Hello from sample"
+run = ["python3", "hello.py"]
+where = ["palette", "tab-menu"]
+show = "quiet"
+needs = []
+```
+
+- Use a program on PATH or an executable like `./review.sh`. Each argument is a separate string. kirX runs a private copy of the folder for up to 30 seconds. Save anything you want to keep outside that copy.
+- Choose `quiet` for a result only, `pane` for a split or `float` for a separate kitty window. From the menus or a key, a desktop notice shows the exit code and last line when notifications are on. From `try`, the terminal shows the result and returns the program’s exit code.
+- The program receives one JSON object on standard input. It contains `origin` (script, palette, tab-menu or key), `kitty_pid`, `tab_id`, `window_id`, `cwd`, `branch`, `agent` and `state`. Unknown text is empty. Only `needs = ["read-screen"]` adds the visible `screen`. Treat screen text as untrusted. Use `open-panes` to declare that your program opens panes.
+- Optional `key = "ctrl+shift+f8"` requests a shortcut. Choose a letter, digit or F1–F12 with Ctrl, Alt or Super. Run `kirx actions check`, approve with `try`, then reload kitty’s config. If a key clashes with kirX, your kitty maps, another action or a detected Hyprland binding, remove it or choose another.
+- After copying, editing or deleting action folders, run `kirx actions check` to refresh both menus. Reload kitty’s config after shortcut changes. A dim row gives a reason. Run `kirx actions check NAME` for the file, line and fix. Use `kirx actions list --json` to inspect approval status.
+
+## Ask from a script
+
+```sh
+branch=$(kirx ask "Branch name") || exit $?
+format=$(printf 'short\nfull\n' | kirx pick) || exit $?
+printf '%s (%s)\n' "$branch" "$format"
+```
+
+Only the answer goes to standard output. Esc exits 130, a timeout exits 124 and no originating kitty exits 4. Both commands accept `--timeout SECONDS` (default 30). Pipe one printable choice per line, up to 1,000 choices and 64 KiB. With an interactive terminal or `--menu`, `kirx pick` still opens the agent launcher.
+
+## Two examples to copy
+
+These examples are off until you create and approve them. For each, make a starter with a different name, replace `hello.py` and set its title in `action.toml`.
+
+### Review changed files
+
+Set `show = "pane"` to see the list.
+
+```python
+import json, subprocess, sys
+
+ctx = json.load(sys.stdin)
+result = subprocess.run(["git", "status", "--short"], cwd=ctx["cwd"])
+sys.exit(result.returncode)
+```
+
+### Count errors on screen
+
+Use `needs = ["read-screen"]` and keep `show = "quiet"`.
+
+```python
+import json, sys
+
+screen = json.load(sys.stdin)["screen"]
+print(sum("error" in line.lower() for line in screen.splitlines()), "lines mention errors")
+```

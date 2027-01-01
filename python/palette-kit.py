@@ -1,14 +1,5 @@
-# kirX's one card (ctrl+alt+shift+space): search what needs you, tabs, agents and actions, and its pages: activity, one request, usage, settings,
-# keys, themes, folders, port forwards.
-#
-#   kitten palette-kit.py [--page KIND] [--origin WINDOW] [--colors JSON]      (modal-kit.py starts it)
-#
-# Type to search · ↑ ↓ choose · Enter or a click does it · Backspace in an empty field goes back · Esc closes at once.
-#
-# This kitten only CHOOSES. What leaves the card is one action, handed to `kirx act` once the overlay is gone (handle_result), which validates it
-# again and does it. The two things done with the card open, a setting and an answer to an agent, run the same CLI a shell would. What a page lists
-# is pure and tested (kittymux_palette, kittymux_pages, kittymux_activity, …); kittymux_cardpx draws it as a picture, kittymux_palette.view as text.
-
+# Search, page navigation and script questions share one card. modal-kit.py supplies the origin and colours.
+# A chosen action goes to kirx act after the overlay closes. A script answer goes only to its waiting caller.
 import atexit
 import dataclasses
 import json
@@ -45,6 +36,7 @@ if "--above" not in sys.argv and "--origin" in sys.argv and sys.stdin is not Non
 import kittymux_activity as A  # noqa: E402
 import kittymux_agents  # noqa: E402
 import kittymux_answer  # noqa: E402
+import kittymux_custom  # noqa: E402
 import kittymux_files  # noqa: E402
 import kittymux_float  # noqa: E402
 import kittymux_goto as G  # noqa: E402
@@ -486,7 +478,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
                 return []
             tabs, sessions, floats, attached, ports, rows, away = got
             return P.build(tabs, rows, sessions, self.rex_feed.hosts() if self.rex_feed else (),
-                           floats=floats, key_map=self.key_map, attached=attached, ports=ports, away=away)
+                           floats=floats, key_map=self.key_map, attached=attached, ports=ports, away=away) + kittymux_custom.search(self, _STATE_DIR)
         if page in ("projects", "project", "folders"):
             import kittymux_projectcard as projects
             return projects.items(self)
@@ -504,7 +496,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if page == "keys":
             return PG.keys(got)
         if page == "tab":
-            return PG.tab(got)
+            return PG.tab(got) + (kittymux_custom.items(_STATE_DIR, got["id"]) if got else [])
         if page == "themes":
             import kittymux_themes
             return kittymux_themes.items(got[0], active=got[1], polarity=self.polarity)
@@ -959,6 +951,13 @@ def main(args: list[str]) -> str:
     if page == "tab":
         arg = M.word_after(args, "--tab")
     atexit.register(_leave)
+    if "--dialog" in args:
+        import kittymux_question
+        ui = kittymux_question.dialog(Palette, _STATE_DIR, M.word_after(args, "--dialog"))
+        Loop().loop(ui)
+        ui.finish()
+        _RT.left = True
+        return ""
     ui = Palette(page if page in PG.PAGES and (arg or page not in ("request", "session", "tab")) else "palette", arg)
     if ui.viewport:
         # Loop saves the private modes on entry and restores them before

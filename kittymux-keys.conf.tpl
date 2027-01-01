@@ -312,3 +312,6 @@ map --when-focus-on 'cmdline:palette-kit.py and var:kittymux_modal_kind=projects
 map ctrl+shift+alt+r     combine : load_config_file : launch --type=background notify-send -i kitty -t 2000 "Kitty" "Config reloaded"
 # shift+enter — new line in an agent or shell prompt
 map shift+enter          send_text normal,application \x1b[13;2u
+
+# Optional, checked user shortcuts. No bindings until an action is approved.
+globinclude kirx-actions.conf

@@ -27,6 +27,21 @@ kirx palette
 
 Use `kirx palette --help` for usage. Exit status is 2 for an unknown argument, and 1 when it is not started inside a kitty with a socket or when no pane is focused. `kirx act JSON` is what the palette runs after you choose. It is not meant to be typed: it refuses anything that is not one of the palette's own actions.
 
+## `kirx actions`
+
+[Write your own actions](/docs/users/actions) in any language. Each runs as you, without a sandbox, after approval inside kitty. All four commands accept `--json`.
+
+```sh
+kirx actions new sample
+kirx actions list
+kirx actions check [NAME]
+kirx actions try sample --json
+```
+
+## `kirx ask`
+
+Run `kirx ask "Branch name" [--timeout SECONDS]` to read one answer inside kitty. Pipe lines to `kirx pick` for a choice. Both print the answer and exit 0, or exit 130 on cancellation, 124 on timeout and 4 without a usable kitty.
+
 ## `kirx projects`
 
 Inside kitty, open [Projects](/docs/users/sessions-and-restore#projects) to see open and saved folders. Choose a tab to go there, a conversation to resume it or **Start** to open a saved layout. **Open a folder** starts a shell in a new tab.

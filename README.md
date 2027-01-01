@@ -126,6 +126,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 | `ctrl+alt+h j k l` | pane nav (`shift+alt+arrows`) · `ctrl+alt+o` last pane |
 | `ctrl+alt+1..9` · `ctrl+alt+0` | focus pane **N** of this tab straight away (the digit `ctrl+alt+e` draws on each pane) · `ctrl+alt+0` = the last pane |
 | `ctrl+,` | open Settings, press again to close |
+| Optional action key | No default. Declare `key` in the action manifest, check for clashes, approve and reload the config. |
 | `ctrl+shift+p`, `ctrl+alt+shift+space` or `ctrl+alt+v` | **palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent and a few actions, on a card over your panes. `⏎` or a click does it, one `esc` (or a click beside it) closes it, Ctrl+U clears the text. A different page shortcut switches pages. The same shortcut closes the page. Search **Projects** to open a folder, find a tab or resume a conversation. Backspace with an empty search goes back. Search **Still running** for Rex panes without a view here or **End shell** to stop the current Rex program everywhere. With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty. Type an empty session’s name and press Enter to start its first local shell (`kirx palette` from a shell) |
 | `ctrl+alt+shift+j` | **join**: move this tab's panes into another tab as splits, keeping their shape — you pick the tab in a list (its keys are in its footer; `kirx join` from a shell) |
 | `ctrl+alt+shift+semicolon` | pane controls: `h/j/k/l` swap neighbours · `r` rotate · `s` swap split sides · `e` equalize · `a` choose a pane; Escape cancels |
@@ -186,6 +187,12 @@ Workspace and restore commands report opened, reused and failed panes. A partial
 If the server is on another machine, open a localhost web link as usual. kirX uses `rex forward open` to listen on this computer's loopback interface until the pane or connection closes. A `localhost` link keeps its hostname when the IPv6 port is free. Slow or failed opens use a quiet desktop notice. Search **localhost** for ports Rex has reported, or type a port in **Port forwards**. Use `kirx settings off rex-links` to leave clicks to kitty.
 
 See the [Rex CLI reference](docs/users/cli-reference.mdx#kirx-rex).
+
+## Your own actions
+
+In kitty, run `kirx actions new sample`, `kirx actions check sample` and `kirx actions try sample --json`. Read the command and choose **Approve and run**. Search for **sample** in the palette or right-click a tab. Edit the program and manifest under `~/.config/kirx/actions/sample`. Any language works. Actions run as you, without a sandbox. Changes need fresh approval.
+
+From a script, `kirx ask "Branch name"` reads text and `printf 'short\nfull\n' | kirx pick` reads a choice. See [the guide and examples](docs/users/actions.mdx).
 
 ## Spawn, pick, reopen, mute
 
