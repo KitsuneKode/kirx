@@ -349,7 +349,7 @@ class Reopen(Folder):
         pid = self.start("sleep", "61", cwd=self.dir).pid
         self.view(new, pid, kitty=self.kitty)
         tail = R.session(str(self.dir)).split("new_tab")[-1]
-        self.assertEqual(tail, f"\nlaunch --cwd={self.dir} --env={K.WAS}={new}:{pid}:{P.read(pid).start} sleep 61\n")
+        self.assertEqual(tail, f"\nlaunch --cwd={self.dir} --env={K.WAS}={new}:{pid}:{P.read(pid).start}\n")
 
     def test_what_another_server_has_is_not_opened_here(self):
         self.view(ONE, self.start("sleep", "60").pid, kitty=self.kitty, SERVER="unix:///elsewhere")
@@ -367,7 +367,7 @@ class Reopen(Folder):
     def test_after_a_reboot_the_last_layout_comes_back_if_it_was_kept(self):
         import shutil
         shutil.rmtree(self.dir / "kirx")
-        self.assertEqual(R.session(str(self.dir)), LAYOUT.replace("launch nvim", "launch"))
+        self.assertEqual(R.session(str(self.dir)), LAYOUT.replace("launch nvim", "launch").replace(" claude", ""))
         self.saved.write_text("new_tab\nlaunch nvim\n")
         self.assertEqual(R.session(str(self.dir)), "")
 

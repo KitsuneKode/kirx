@@ -78,7 +78,8 @@ def without(text: str, gone) -> str:
 
 def inert(text: str) -> str:
     """The layout without what would run again by itself. Nobody asked for that: a build or a `git push` that was going on must not start
-    once more because kitty did. A shell opens in the same folder. An agent asks first (resume-prompt), and a kept terminal goes on."""
+    once more because kitty did, nor `claude -p`. A shell opens in the same folder. An agent asks first (resume-prompt), and what still runs
+    in Rex is shown whatever its line says."""
     out = []
     for line in text.splitlines():
         if line.startswith("#"):
@@ -91,7 +92,7 @@ def inert(text: str) -> str:
                     note.pop("cmd_at_shell_startup", None)
                     words[i] = kittymux_resume.UNSERIALIZE + json.dumps(note)
             start = kittymux_resume._command_start(words)
-            if "resume-prompt" not in words[start:start + 4] and not _LINE.search(line):
+            if "resume-prompt" not in words[start:start + 4]:
                 del words[start:]
             line = shlex.join(words)
         out.append(line)
