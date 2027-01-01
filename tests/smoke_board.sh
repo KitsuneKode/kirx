@@ -62,7 +62,8 @@ def main(args): return ""
 def handle_result(args, answer, wid, boss):
     if args[1] == "autosave":
         import kittymux_scan
-        vars(kittymux_scan._RT)["autosave"]["last"] = 0
+        # A period ago, not 0: the clock starts at boot, and a CI machine is minutes old.
+        vars(kittymux_scan._RT)["autosave"]["last"] -= kittymux_scan.AUTOSAVE_PERIOD
     else:
         for w in boss.all_windows:
             if w.child.argv[0].endswith(("/claude", "/codex")):
@@ -178,7 +179,7 @@ CLAUDE=$(agent claude first project 'Review the checkout flow'); key r; expect '
 back; key c; active "$CLAUDE" 'the last paste'; back
 if [ "${BOARD_CONTROL:-0}" = 1 ]; then rc kitten "$T/inside.py" trap; fi
 saved() { # FILE HOW
-    for _ in {1..60}; do [ ! -s "$1" ] || break; sleep .15; done
+    for _ in {1..200}; do [ ! -s "$1" ] || break; sleep .15; done
     [ -s "$1" ] || fail "$2 saved nothing"
     python3 - "$1" "$T" "$2" <<'PY'
 import sys

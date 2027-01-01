@@ -117,5 +117,6 @@ Run the PR tier locally with `KITTY_0_49_1=/path/to/old/kitty/launcher KITTY_0_5
 
 - The runner's **shellcheck is 0.9.0**, your machine's is newer: 0.9 reads `BG=#eff1f5;` as a comment. Quote hex colours (`BG='#eff1f5'`). To reproduce: `pip install shellcheck-py==0.9.0.6`.
 - A rig must not assume **pid 1 is dead**, that `/tmp` is empty, or that a window manager exists: on a runner pid 1 is a live init.
+- **The monotonic clock starts at boot**, and a runner is minutes old. To make a timer due, move its last time back by one period. Setting it to 0 works only on a machine that has been up longer than the period. To reproduce with a clock at 200 s: `o=$(($(cut -d. -f1 /proc/uptime) - 200)); unshare -U --map-current-user -T --monotonic=-$o --boottime=-$o bash tests/smoke_board.sh`.
 - Display jobs depend only on the plan and kitty builds. A failed unit test leaves the display results visible. The build caches the release by version, image, architecture and build script, then passes a tar archive to its shards.
 - Register each new rig in `tools/ci.py` and here. The manifest includes per-rig timing, coverage and overlap. `tests/test_agents_doc.py` checks the generated jobs against all smoke scripts. An unexpected skip fails the shard. `smoke_pxbar` reads hidden-bar pixels with PIL because ImageMagick 6 has no `magick`.
