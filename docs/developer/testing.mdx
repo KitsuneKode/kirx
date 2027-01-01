@@ -13,7 +13,7 @@ bash tests/test_mux_status.sh && bash tests/test_socket_lib.sh
 git diff --check
 ```
 
-Also run `bash -n` and `shellcheck -S error` on changed shell files, and `python3 -m py_compile` on changed Python. Continuous integration must call each shell test explicitly: passing a script as an argument to another script does not run it.
+Also run `bash -n` and `shellcheck -S error` on changed shell files, and `python3 -m py_compile` on changed Python. The pull request checks run independently. Use `python3 tools/ci.py pr` with both endpoint builds installed as described in `docs/agents/verify.md`. The full matrix runs on main and nightly.
 
 ## The real-kitty rigs
 
@@ -21,6 +21,8 @@ Each rig starts its own kitty, usually in a virtual display (Xvfb) with a privat
 
 | Rig                         | What it proves                                                                                                         |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `smoke_apps.sh`             | Neovim, htop, less, fzf and interactive Git staging in a private terminal. |
+| `smoke_agents.sh`           | Claude Code and Codex through the first logged-out screen, including the sidebar and close key. |
 | `test_install.sh`           | A fresh home installs, reinstalls, validates, passes doctor and uninstalls.                                            |
 | `smoke_state.sh`            | States come from screens, and a click on the empty row between tabs.                                                   |
 | `smoke_reload.sh`           | A kitty upgraded under itself draws cleanly after two reloads. `SMOKE_KEEP_STALE=1` must fail.                         |

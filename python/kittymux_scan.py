@@ -246,6 +246,7 @@ def agent_of(window):
         return None
     with open(f"/proc/{pgrp}/cmdline", "rb") as f:
         args = [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+    window._kirx_tool = agents.tool_in([args])  # A job like git add -p need not set a title or change agent state.
     if "attach" in args and "rex" in args:
         import kittymux_psp
         uv = getattr(window, "user_vars", None) or {}
@@ -379,14 +380,18 @@ def _retire_gone(now: float) -> None:
 
 
 def scan_window(window, now: float) -> bool:
-    """Re-resolve one window. True if its verdict changed (so its tab bar needs a redraw)."""
+    """Re-resolve one window. True when its verdict or foreground tool needs a redraw."""
     agents, st = _mods()
     try:
+        previous_tool = getattr(window, "_kirx_tool", None)
         agent = agent_of(window)
     except Exception:
         return False                               # we could not tell (the tty went away mid-read): keep the last verdict
     wid = str(window.id)
     prev = _RT.verdicts.get(wid) or {}
+    tool_changed = previous_tool != getattr(window, "_kirx_tool", None)
+    if (tool_changed or agent != prev.get("agent")) and (drop := getattr(_RT, "drop_foreground", None)):
+        drop(getattr(window, "tab_id", None), None)  # A focus callback can beat the periodic scan and cache the shell.
     if agent is None:
         try:
             import kittymux_psp
@@ -400,7 +405,7 @@ def scan_window(window, now: float) -> bool:
                 _settle_prompts(wid, "the agent exited")
             return True
         _RT.verdicts.pop(wid, None)
-        return False
+        return tool_changed
 
     marker, line, text = "", "", ""
     if agent in st.SCREEN_AGENTS:
@@ -878,7 +883,8 @@ def scan_all(timer_id=None) -> None:
             live.add(str(w.id))
             try:
                 changed = scan_window(w, now)
-                if not (_RT.verdicts.get(str(w.id)) or {}).get("state"):
+                state = (_RT.verdicts.get(str(w.id)) or {}).get("state")
+                if not state:
                     scan_prompt(w, now)
                 dirty = dirty or changed
                 if changed:
@@ -889,28 +895,23 @@ def scan_all(timer_id=None) -> None:
                             update(is_active=bool(tab and tab.active_window is w))
                     except Exception:
                         pass
-                state = (_RT.verdicts.get(str(w.id)) or {}).get("state")
                 if state:
                     n_agents += 1
                     busy = busy or state == "working"
                 if changed or (age_due and state in ("waiting", "limited", "done")):
-                    tm = _tab_manager(w)
-                    if tm is not None:
+                    if (tm := _tab_manager(w)) is not None:
                         bars[id(tm)] = tm
             except Exception:
                 _debug()
         for table in (vars(_RT).get("prompt", {}),):
             for wid in [k for k in table if k not in live]:
                 table.pop(wid, None)
-        seen = vars(_RT).get("prompt_seen")
-        if seen:
+        if seen := vars(_RT).get("prompt_seen"):
             seen &= live
-        unread = vars(_RT).get("unread")
-        if unread:
-            unread &= live                  # a window that reported and then closed unseen: its id must not outlive it
-        here = vars(_RT).get("unread_here")
-        if here:
-            here &= live
+        for key in ("unread", "unread_here"):
+            unread = vars(_RT).get(key)
+            if unread:
+                unread &= live              # the id must not outlive the window
         for wid in [k for k in _RT.verdicts if k not in live]:      # closed windows
             _RT.verdicts.pop(wid, None)
             _RT.book.pop(wid, None)
@@ -958,8 +959,7 @@ def _prune_mutes(live, muted=None) -> None:
 
 
 def poke(window) -> None:
-    """Something changed in this window right now (a hook fired): resolve it immediately
-    instead of waiting for the next tick."""
+    """Resolve focus and hook changes immediately, before the next scan tick."""
     try:
         now = time.monotonic()
         if scan_window(window, now):

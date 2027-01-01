@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 ## [Unreleased]
 
 - **Faster agent hooks and tab lists.** When Cargo is available, the installer builds optional Rust helpers for `mux-status` and `kirx tabs --json`. The shell and Python commands remain available. A stalled hook now times out even when the terminal or remote control stops responding.
+- **Sidebar icons.** Starting an agent now clears the cached shell icon. The sidebar also updates when a shell starts or leaves a recognised tool such as interactive Git, even if the title stays the same.
+- **Closing panes and moving through history.** Before closing a pane or tab, kirX checks for agents that started work between scans. A delayed focus event from an intermediate pane no longer clears Forward when you go Back across tabs.
 
 - **Faster CLI startup.** `kirx` and `kittymux` load commands on demand. Repeated calls can reuse Python’s bytecode cache even when the installation directory is read-only.
 

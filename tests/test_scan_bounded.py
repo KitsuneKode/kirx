@@ -11,6 +11,35 @@ import kittymux_scan as KS  # noqa: E402
 from test_scan import FakeWindow, ScanBase  # noqa: E402
 
 
+class ForegroundTests(ScanBase):
+    def test_new_agent_drops_only_its_tabs_cached_shell_before_drawing(self):
+        w = FakeWindow(1, "claude", "")
+        w.tab_id = 9
+        self.add(w)
+        cache = {8: "git", 9: "sh"}
+        seen = []
+        with (mock.patch.object(KS._RT, "drop_foreground", cache.pop, create=True),
+              mock.patch.object(KS, "_tab_manager", return_value=object()),
+              mock.patch.object(KS, "refresh_bar", lambda tm: seen.append(cache.copy()))):
+            KS.poke(w)  # a focus callback can see the new agent before the periodic scan
+            KS.scan_all()
+        self.assertEqual(seen, [{8: "git"}])
+
+    def test_shell_tool_redraws_on_entry_and_exit_only(self):
+        w = FakeWindow(1, None, "")
+        w.child.child_fd = 8
+        self.add(w)
+        self.agent.stop()  # exercise the same foreground read as an actual tty
+        with (mock.patch.object(KS.os, "tcgetpgrp", return_value=42),
+              mock.patch.object(KS, "scan_prompt"), mock.patch.object(KS, "_tab_manager", return_value=object()),
+              mock.patch.object(KS, "refresh_bar") as redraw):
+            for name, total in (("bash", 0), ("git", 1), ("git", 1), ("bash", 2)):
+                with mock.patch.object(KS, "open", mock.mock_open(read_data=name.encode()+b"\0"), create=True):
+                    KS.scan_all()
+                self.assertEqual(redraw.call_count, total)
+                self.assertFalse(KS._RT.verdicts)
+
+
 class BoundedStateTests(ScanBase):
     """The scanner lives as long as kitty. Windows come and go all day; nothing it keeps may grow with the number of windows it has EVER seen."""
 

@@ -206,13 +206,30 @@ l, t = json.loads(kitty("kitten", Path(__file__).with_name("probe_card_geometry.
 region = (l, t, l+100, t+round(108*scale))
 until("new output did not reach the screen", lambda p: differs(p, opened, region), "printing")
 assert max(n for n, rgb in opened.crop(region).getcolors(20000) if rgb[2]-rgb[0] > 90) > 80
-for n in range(int(os.environ.get("ABOVE_RELOADS", 2))):
+def reload_card():
+    # load-config can return while X still shows the *previous* frame.
+    # Require a new live digit, then the unchanged card pixels throughout
+    # the original observation interval, all within the same deadline.
+    before = snap("pre-reload")
     at = time.monotonic()
     kitty("load-config")
-    until("the card did not come back after a reload", lambda p: not differs(p, opened, middle), "reload")
-    time.sleep(.65)
+    restored = None
+
+    def repainted(p):
+        nonlocal restored
+        if differs(p, opened, middle):
+            restored = None
+        elif restored is None and differs(p, before, region):
+            restored = time.monotonic()
+        return restored is not None and time.monotonic() - restored >= .65
+
+    until("the card did not settle after reload", repainted, "reload")
     assert not differs(snap("reload"), opened, middle), "the card changed again after a reload"
-    print(f"reload {n}: card unchanged {1000*(time.monotonic()-at-.65):.0f} ms after it")
+    return 1000*(restored-at)
+
+
+for n in range(int(os.environ.get("ABOVE_RELOADS", 2))):
+    print(f"reload {n}: card unchanged {reload_card():.0f} ms after it")
 x("mousemove", W-20, H-20, "click", 1)
 until("outside click moved focus", lambda: active() == origin and len(panes()) == len(grid))
 area = (110, round(100*scale), 230, round(226*scale))
@@ -233,7 +250,11 @@ x("mousemove", 160, round(114*scale), "click", 1)
 until("menu click did not return to the tab", lambda: active() == origin and len(panes()) == len(grid))
 (root / "home/printing").unlink()
 x("mousemove", W-20, H-20)
-time.sleep(.35)
+# "Go to it" runs kirx act focus-tab in a background child. The menu
+# can be gone before that command returns focus, stealing it from the
+# very next reader. Wait for the action to exit and the menu to clear.
+until("tab action did not finish", lambda: not children() - initial and active() == origin)
+until("menu or live counter remained", lambda p: not differs(p, start, area), "after-menu")
 # Switch pages using the actual shortcuts. The same top and reader survive.
 x("key", "ctrl+alt+v")
 until("the palette did not open", lambda: active() != origin)

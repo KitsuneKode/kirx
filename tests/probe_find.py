@@ -8,6 +8,24 @@ def main(args):
 
 @result_handler(no_ui=True)
 def handle_result(args, answer, target_window_id, boss):
+    if args[1] == "fixture":
+        # Inspect the actual PTYs independently of Page/search. Written to
+        # the PTY does not imply consumed by kitty. A resize during the
+        # 10k-line burst can also wrap the archive out of scrollback.
+        counts = []
+        for wid in (1, 2, 3):
+            s = boss.window_id_map[wid].screen
+            visible = "\n".join(str(s.line(y)) for y in range(s.lines))
+            if wid == 2:
+                complete = not s.is_main_linebuf() and "8 tests passed" in visible
+            else:
+                complete = s.is_main_linebuf() and "Review notes" in visible
+            if not complete:
+                return f"waiting for pane {wid}"
+            archive = sum("stats archive" in str(s.historybuf.line(i))
+                          for i in range(s.historybuf.count)) if wid != 2 else 0
+            counts.append(f"{archive}+{visible.lower().count('stats')}")
+        return " ".join(counts)
     if args[1] == "geometry":
         from kitty.fast_data_types import cell_size_for_window
         win = boss.window_id_map[1]

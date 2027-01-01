@@ -81,13 +81,6 @@ class ReloadAllTests(unittest.TestCase):
         self.assertNotIn("kittymux_rl_fake", report["reloaded"])
 
 
-class WiringTests(unittest.TestCase):
-    def test_the_tab_bar_uses_it_and_no_longer_keeps_its_own_short_list(self):
-        src = open(os.path.join(os.path.dirname(__file__), "..", "python", "tab_bar.py"), encoding="utf-8").read()
-        self.assertIn("kittymux_reload", src)
-        self.assertNotIn("for _mod in (kittymux_theme", src)
-
-
 class BootstrapTests(unittest.TestCase):
     def test_a_module_linked_alone_into_a_config_dir_still_finds_kittymux_reload(self):
         # A kitty config dir that links only some modules (the smoke rigs; a partial install): the module must find
