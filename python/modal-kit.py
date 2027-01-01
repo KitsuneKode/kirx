@@ -59,6 +59,9 @@ def handle_result(args, answer, target_window_id, boss):
     tab = origin.tabref() if origin is not None else None
     if tab is None:
         return
+    if getattr(origin, "_kirx_find", False) and origin.overlay_parent is not None:
+        M.replace_reader(boss, origin, origin.overlay_parent, os.path.join(here, "modal-kit.py"), tuple(args[1:]))
+        return
     if origin.overlay_parent is not None and M.modal_kind_of(origin) in M.KINDS:
         # The card of a text window covers the largest pane, not always yours.
         # It was told whose card it is, and its replacement keeps that pane.

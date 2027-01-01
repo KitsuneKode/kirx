@@ -70,6 +70,18 @@ CHORD=ctrl+alt+shift+space
 base=$(nwin)
 [ "$(active)" = main ] || fail "setup: the rig should start on the 'main' tab (active: $(active))"
 
+# The new page shortcuts share the reader with each other and the original chords.
+K ctrl+shift+p; wait_open || fail "Ctrl+Shift+P did not open the palette"
+K ctrl+shift+p; wait_closed || fail "Ctrl+Shift+P did not toggle the palette"
+K ctrl+comma; wait_text "Settings" || fail "Ctrl+, did not open Settings"
+K ctrl+shift+p; wait_open || fail "could not switch from Settings to the palette"
+[ "$(nwin)" = $((base + 1)) ] || fail "a second card stacked over Settings"
+K ctrl+comma; wait_gone "Search tabs" && wait_text "Settings" || fail "could not switch back to Settings"
+[ "$(nwin)" = $((base + 1)) ] || fail "a second card stacked over the palette"
+K ctrl+comma; wait_closed || fail "Ctrl+, did not toggle Settings"
+[ "$(nwin)" = "$base" ] || fail "a card stayed open"
+echo "  ok   Ctrl+Shift+P and Ctrl+, switch and close one card"
+
 # a needs-you event about the api tab's window, written with the real inbox module (pid = this kitty, so a jump can find it)
 API_WIN=$(win_of_tab api); [ -n "$API_WIN" ] || fail "setup: no api tab"
 KPID_REAL=$(python3 -c 'import re,sys;print(re.search(r"mykitty-(\d+)", sys.argv[1]).group(1))' "$SOCK")
