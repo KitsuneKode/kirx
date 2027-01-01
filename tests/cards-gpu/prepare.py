@@ -26,7 +26,6 @@ def images(root):
     import kittymux_atlas as atlas
     import kittymux_theme as theme
     import kittymux_paint as paint
-    from kittymux_paint import cairo
 
     w, h, side, scale = 2560, 1600, 320, 4 / 3
     pal = theme.from_colors(dict(background=0x0D1117, foreground=0xE6EDF3, color4=0x4C9DF3))
@@ -40,8 +39,8 @@ def images(root):
             rect = cards.card((x, y, x + dx, y + dy), bounds, scale)
             panes.append((i + 1, rect, i == 0, "Claude Code", "~/code/web", "claude"))
         packing = atlas.plan(side, h, w, scale, scale, count)
-        sf = cairo.ImageSurface(cairo.FORMAT_ARGB32, side, h)
-        cr = cairo.Context(sf)
+        sf = paint.Surface(side, h)
+        cr = paint.Canvas(sf)
         cr.set_source_rgba(*paint.rgb(pal.bar))
         cr.paint()
         data = cards.encode(sf, (scale, packing, panes, pal.bg, 1.0, w, None), pal, paint.Resources(), h, scale, {})
