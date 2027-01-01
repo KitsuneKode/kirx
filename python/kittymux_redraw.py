@@ -15,7 +15,7 @@ class Redraws:
         parse = loop.parse_input_from_terminal
 
         def read(data, in_bracketed_paste):
-            if "\x1b\x1b" in data and not in_bracketed_paste:
+            if "\x1b\x1b" in data.partition("\x1b[200~")[0] and not in_bracketed_paste:    # a paste may hold any bytes
                 self.quit_loop()
             held = parse(data, in_bracketed_paste)
             if held == "\x1b":                                     # or half of an event that is still on its way: look again

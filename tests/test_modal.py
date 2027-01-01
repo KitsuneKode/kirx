@@ -741,7 +741,7 @@ class AboveTests(unittest.TestCase):
         mod = _load_palette()
         move = "\x1b[<35;10;50M"
         for data, held, later, closes in (("\x1b", "\x1b", "\x1b", True), ("\x1b\x1b", "\x1b\x1b", "", True), ("\x1b" + move, "", "", True),
-                                          (move, "", "", False), (move + "\x1b", "\x1b", "\x1b[<35", False), ("\x1b[", "\x1b[", "\x1b[", False)):
+                                          (move, "", "", False), ("\x1b[200~a\x1b\x1bb\x1b[201~", "", "", False), (move + "\x1b", "\x1b", "\x1b[<35", False), ("\x1b[", "\x1b[", "\x1b[", False)):
             with self.subTest(data), unittest.mock.patch.object(mod.Handler, "__enter__", lambda ui: None, create=True):
                 ui = mod.Palette("palette")
                 ui.asyncio_loop, ui.quit_loop = MagicMock(), MagicMock()
