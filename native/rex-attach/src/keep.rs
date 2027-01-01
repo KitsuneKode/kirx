@@ -395,7 +395,12 @@ impl Server {
         }
     }
     /// The same terminal again, if it still runs and nobody shows it.
-    fn again(&mut self, was: &Was) -> Option<(Made, View)> {
+    /// Otherwise `note` is what to say about it.
+    fn again(&mut self, was: &Was, note: &mut &str) -> Option<View> {
+        let known = runtime_dir("views")?.join(&was.block).exists();
+        if !known {
+            *note = OVER; // closed on purpose, or the computer started again since
+        }
         let (mut file, path) = View::take(&was.block, false)?;
         // Through this one descriptor: closing any other one of the same file would give up the lock.
         let mut text = String::new();
@@ -412,6 +417,7 @@ impl Server {
         };
         if started(was.pid) != Some(was.start) {
             let _ = fs::remove_file(&path);
+            *note = ENDED;
             // Rex brings its terminals back after a restart, each with a new shell. This pane gets its own.
             let _ = self.call("session.attach", json!({"session_id":made.session}));
             let _ = self.call(
@@ -438,7 +444,7 @@ impl Server {
             start: was.start,
             cwd: None,
         };
-        Some((made, view))
+        Some(view)
     }
     /// A new terminal. `key` makes the same request safe to send twice.
     fn terminal(&mut self, layout: &Value, label: &str, key: &str) -> Result<Made> {
@@ -496,12 +502,13 @@ fn make(keep: &Keep, endpoint: &Endpoint, server: &str, cli: &str, note: &str) -
     };
     let mut note = note;
     if let Some(was) = &keep.was {
-        if let Some((_, view)) = rex.again(was) {
+        let mut over = "";
+        if let Some(view) = rex.again(was, &mut over) {
             rex.0.ws.close();
             return Ok(view);
         }
-        if keep.shell {
-            note = ENDED;
+        if keep.shell && note.is_empty() {
+            note = over; // an agent's own prompt says it
         }
     }
     let start =
@@ -543,7 +550,8 @@ fn make(keep: &Keep, endpoint: &Endpoint, server: &str, cli: &str, note: &str) -
     })
 }
 
-const ENDED: &str = "Rex or the computer restarted. What ran here has ended.";
+const ENDED: &str = "Rex restarted. What ran here has ended.";
+const OVER: &str = "What ran here has ended.";
 
 /// `cli` is the path of bin/kittymux, which everything that reads a command line expects to see.
 pub fn keep(cli: String, args: impl Iterator<Item = OsString>) -> ! {

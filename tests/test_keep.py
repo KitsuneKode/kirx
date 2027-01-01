@@ -172,6 +172,9 @@ class WithRex(Keep):
         r = self.keep("--was", f"{ident}:{v['PID']}:{v['START']}", "--shell", "--", "/bin/bash", "--norc")      # somebody shows it already
         r.read(b"$ ")
         self.assertEqual((len(self.views()), self.views()[ident]["PID"]), (2, v["PID"]), r.out)
+        self.assertNotIn(b"ended", r.out)                     # nothing did: it is in the other pane
+        s = self.keep("--was", "0a1b2c3d-0000-4000-8000-000000000001:12:34", "--shell", "--", "/bin/bash", "--norc")
+        self.assertIn(b"What ran here has ended.", s.read(b"ended."))
 
     def test_rex_restarts_and_the_pane_says_so(self):
         where = self.lab.home / "home/one"
