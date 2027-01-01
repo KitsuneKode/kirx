@@ -2,7 +2,6 @@ import os
 import shutil
 import subprocess
 
-import kittymux_launcher
 import kittymux_resume
 
 from . import HOME_DIR
@@ -30,7 +29,3 @@ def probe_agent(name: str, d: dict, which=shutil.which, run=subprocess.run) -> t
 
 def prompt_wrapper() -> list[str]:
     return [os.path.join(HOME_DIR, "bin", "kittymux"), "resume-prompt"]
-
-
-def _installed_agents() -> list[str]:
-    return [a for a in kittymux_launcher.SPAWN_ORDER if shutil.which(a)]

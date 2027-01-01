@@ -642,7 +642,7 @@ class EmptyWorkspaceTests(unittest.TestCase):
             ctrl = mock.Mock()
             ctrl.call.return_value = {"view": view}
             with mock.patch.object(rex_workspace, "_own_kitty_socket", return_value="fake"), \
-                 mock.patch.object(actions, "_installed_agents", return_value=[]), \
+                 mock.patch.object(actions.kittymux_pick, "installed_agents", return_value=[]), \
                  mock.patch.object(RC, "connect_client", return_value=(ctrl, "fake")), \
                  mock.patch.object(RC, "resolve_or_create_session", return_value=(sid, dict(view, windows=windows) if windows is not None else {"session_id": sid, "revision": 0})), \
                  mock.patch.object(RC, "create_window") as create, \

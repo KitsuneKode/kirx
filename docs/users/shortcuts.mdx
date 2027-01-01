@@ -23,7 +23,8 @@ Press `ctrl+alt+/` at any time to open the keymap overlay. It reads your generat
 | `ctrl+tab` and `ctrl+shift+tab`         | Next and previous tab in the order the bar draws them; folded groups are skipped.   |
 | `alt+1` to `9`, and `alt+0`             | Jump to tab N within the session; `alt+0` is the last tab (not the scratch tab).    |
 | `` ctrl+alt+` ``                        | Flip to the previously active tab.                                                  |
-| `ctrl+alt+shift+←` `→` `↑` `↓`          | Move the tab. Arrows follow the bar: `←` `→` on a horizontal bar, `↑` `↓` on a vertical one. Both always work. |
+| `ctrl+shift+comma` and `ctrl+shift+period` | Move the tab earlier or later. |
+| `ctrl+alt+shift+p` | Open Projects on the card. Press again to close. |
 | `ctrl+alt+shift+s`                      | Save the session now.                                                               |
 
 ## Panes
@@ -40,7 +41,7 @@ Press `ctrl+alt+/` at any time to open the keymap overlay. It reads your generat
 | `ctrl+alt+z` and `alt+shift+=`          | Zoom the focused pane so it fills the tab (both axes; an axis already maximized stays that way, press again to restore), and equalize. On the stack layout the pane already fills the tab, so zoom does nothing. |
 | `alt+shift+h` `j` `k` `l`               | Resize a pane, about 3 columns a press.                                             |
 | `ctrl+alt+q`                            | Close the pane. It asks about local programs. Rex jobs keep running.                                    |
-| `ctrl+shift+w`, `ctrl+shift+q` or `ctrl+alt+shift+w` | Close the pane or tab. Rex jobs keep running. A verified idle Rex shell closes with undo. If a local agent is working or needs you, its row in the tab bar asks first ("Close? Press again") and the same key within 4 s closes. `kirx settings off closeguard` stops asking. |
+| `ctrl+shift+w` and `ctrl+shift+q` | Close the pane or tab. Rex jobs keep running. A verified idle Rex shell closes with undo. If a local agent is working or needs you, its row in the tab bar asks first ("Close? Press again") and the same key within 4 s closes. `kirx settings off closeguard` stops asking. |
 | `ctrl+alt+d`                            | Turn the pane into its own tab.                                                     |
 | `ctrl+alt+shift+d`                      | Send the pane to a tab you choose.                                                  |
 | `ctrl+alt+shift+space`                  | Command palette: find a tab, an agent that needs you, a conversation to reopen, a new agent or an action. See [the command palette](/docs/users/launch-and-find-agents#the-command-palette). |
@@ -115,7 +116,7 @@ With leader mode installed, the direct chords it covers are left out of your key
 | `\`, `-`, `z`, `=`, `x`, `d` | Split right, split down, zoom (fills the tab; already full on stack), equalize, close pane, pane to tab. |
 | `space`                      | Cycle layout: splits, then stack.                                           |
 | `c` `n` `p` `1`…`9` `r` `X` | New, next, previous and Nth tab, rename, close tab.                 |
-| `s`, `P`                | Kitty Home, project picker.                                             |
+| `s`, `P`                | Kitty Home, Projects page.                                             |
 | `a` `w` `g` `;`         | Agent picker, next waiting agent, new worktree agent, send prompt.      |
 | `b` `B` `u` `i` `e`     | Show or hide the sidebar, its order, usage, location pill, its edge.    |
 | `f`, `,` `.`            | Open every folded project (again: fold them back), page the tab list up, down. |

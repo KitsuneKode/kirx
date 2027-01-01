@@ -53,7 +53,7 @@ def _universal(bind: dict) -> bool:
 
 # A kittymux chord the window manager may take, and a chord for the same job that reaches kitty anyway (kitty's own
 # default, or a second kittymux key). doctor names it beside the conflict, so a taken key is not a dead job.
-TWINS = {"ctrl+alt+e": "ctrl+shift+f7 (kitty's own: number the panes)", "ctrl+alt+shift+w": "ctrl+shift+q (close the tab)"}
+TWINS = {"ctrl+alt+e": "ctrl+shift+f7 (kitty's own: number the panes)"}
 
 
 def twin_hints(conflicts) -> list[str]:

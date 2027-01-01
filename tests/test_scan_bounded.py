@@ -77,12 +77,38 @@ class BoundedStateTests(ScanBase):
                 w = FakeWindow(i, "codex", "› Ask Codex\n")
                 self.add(w)
                 KS.scan_all()
+                w.is_focused = i == 8                                # one of them had the focus: it is in `unread_here` too
                 KS._announce(w, "question", "codex", "screen", f"q{i}")
+            self.assertEqual(vars(KS._RT).get("unread_here"), {"8"})
             self.assertEqual(len(vars(KS._RT).get("unread", ())), 8, "the test must really populate the set, or it asserts about nothing")
             self.k.boss.all_windows[:] = []
             self.k.boss.window_id_map.clear()
             KS.scan_all()
         self.assertEqual(vars(KS._RT).get("unread", set()), set())
+        self.assertEqual(vars(KS._RT).get("unread_here", set()), set())
+
+    def test_two_reports_in_the_focused_pane_are_still_not_a_look(self):
+        w = FakeWindow(1, "codex", "› Ask Codex\n")
+        self.add(w)
+        w.is_focused = True
+        with mock.patch.object(KS, "_notify", return_value="sent"):
+            KS._announce(w, "error", "codex", "screen", "failed")
+            KS._announce(w, "done", "codex", "screen", "")
+        self.assertTrue(KS._born_here("1"))
+
+    def test_focus_is_read_when_the_news_arrives_not_when_a_busy_inbox_lets_go(self):
+        for before, after in ((False, True), (True, False)):         # either way the user went somewhere in between
+            with self.subTest(before=before):
+                w = FakeWindow(1, "codex", "› Ask Codex\n")
+                self.add(w)
+                w.is_focused = before
+                with mock.patch.object(KS, "_notify", return_value="sent"):
+                    with mock.patch.object(KS._inbox(), "add", return_value=None):
+                        KS._announce(w, "question", "codex", "screen", f"q{before}")
+                    w.is_focused = after
+                    KS._drain_inbox()
+                self.assertIn("1", vars(KS._RT)["unread"])
+                self.assertFalse(KS._born_here("1"))
 
     def test_journal_records_in_memory_stop_at_the_files_limits(self):
         J, _ = KS._journal_mod()

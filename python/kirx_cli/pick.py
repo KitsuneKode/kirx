@@ -9,73 +9,16 @@ import kittymux_inbox
 import kittymux_journal
 import kittymux_launcher
 import kittymux_layout
+import kittymux_pick
 
 from . import HOME_DIR
-from .agents import _installed_agents
 from .common import OK
 from .history import _reopenable, reopen_entry
 from .sockets import _focus_cwd, _focus_wm, _focused_socket, _ls, _run, _socket_pid, _sockets
 
 
-def _risk_table() -> dict:
-    user = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kittymux", "risk.json")
-    return kittymux_launcher.load_risk(os.path.join(HOME_DIR, "assets", "agent-risk.json"), user)
-
-
-def _headroom_hints(installed: list) -> dict:
-    """{agent: '5h 99% used'} from the usage cache the panel and the overlay keep (never a network call; a cache older than 12 h says nothing)."""
-    try:
-        path = os.path.join(kittymux_layout.state_dir(), "agent-usage.json")
-        if os.stat(path).st_size > 2 * 1024 * 1024:
-            return {}
-        with open(path) as f:
-            data = json.load(f)
-        if not isinstance(data, dict) or time.time() - float(data.get("ts") or 0) > 12 * 3600:
-            return {}
-        import kittymux_meters
-        return kittymux_meters.hints_for(data.get("providers"), installed)
-    except (OSError, ValueError, TypeError):
-        return {}
-
-
 def _pick_data(now: float) -> tuple[list, list, list, list]:
-    """(unread events, live agent windows across every kitty, closed conversations, installed agents)."""
-    sdir = kittymux_layout.state_dir()
-    events = [e for e in kittymux_inbox.load(sdir) if e.get("status") == "unread"]
-    records = kittymux_journal.load(sdir)
-    windows = []
-    for sock in _sockets():
-        pid = _socket_pid(sock)
-        data = _ls(sock) or []
-        import kittymux_agents
-        import kittymux_changes
-        changed = kittymux_changes.load(sdir, pid)
-        try:
-            with open(os.path.join(sdir, f"scan-{pid}.json"), encoding="utf-8") as f:
-                verdicts = json.load(f)
-        except (OSError, ValueError):
-            verdicts = {}
-        names = {}
-        if verdicts:
-            import kittymux_palette
-            names = {t["id"]: t["title"] for t in kittymux_palette.tabs_from_ls(data, {}, 0, 0)}
-        for osw in data:
-            for tab in osw.get("tabs", []):
-                for w in tab.get("windows", []):
-                    name = names.get(tab.get("id")) or str(w.get("title") or "")
-                    v = verdicts.get(str(w.get("id"))) or {}
-                    if not v.get("agent"):
-                        continue
-                    fg = [p.get("cmdline") or [] for p in w.get("foreground_processes", [])]
-                    argv = next((c for c in fg if kittymux_agents.agent_in(c) == v["agent"]), fg[0] if fg else [])
-                    jkey = kittymux_journal.key_for_window(records, pid, w["id"])
-                    delta = kittymux_changes.format_summary(((changed.get(str(w["id"])) or {}).get("summary")))
-                    windows.append({"pid": pid, "w": w["id"], "agent": v["agent"], "state": v.get("state", ""), "tab": name, "cwd": w.get("cwd", ""), "argv": argv,
-                                    "session": str(w.get("session_name") or ""),
-                                    "asks": str(v.get("reason") or "") if v.get("state") in ("waiting", "limited", "error") else "",
-                                    "since": now - max(0.0, time.monotonic() - v["ts_state"]) if isinstance(v.get("ts_state"), (int, float)) else 0,
-                                    "jkey": jkey, "pinned": bool(jkey and records[jkey].get("pinned")), "changes": delta})
-    return events, windows, _reopenable(now), _installed_agents()
+    return kittymux_pick.collect(kittymux_layout.state_dir(), now, _sockets(), _ls)
 
 
 def _choose_menu(pref: str) -> str | None:
@@ -178,11 +121,7 @@ def pick(argv: list[str]) -> int:
     menu = None
     for _round in range(12):                     # ack / pin / settle / "show settled" refresh the list and ask again; anything else leaves
         now = time.time()
-        events, windows, closed, installed = _pick_data(now)
-        rows = kittymux_launcher.build_rows(events, windows, closed, installed, now, home=os.path.expanduser("~"), cwd=_focus_cwd(focused), risk=_risk_table(),
-                                            include_settled=include_settled, headroom=_headroom_hints(installed))
-        rows.append({"kind": "utility", "agent": "", "tone": "", "action": {"op": "usage"},
-                     "text": "≋  Usage   provider quotas · resets · local activity"})
+        rows = kittymux_pick.rows(kittymux_layout.state_dir(), HOME_DIR, now, _pick_data(now), _focus_cwd(focused), include_settled)
         if "--json" in argv:
             print(json.dumps(rows, indent=1))
             return 0

@@ -7,12 +7,12 @@ import time
 import kittymux_inbox
 import kittymux_layout
 import kittymux_palette
+import kittymux_pick
 import kittymux_remote
 import kittymux_rex
 import kittymux_rexclient
 
 from . import CLI_PATH, HOME_DIR
-from .agents import _installed_agents
 from .modal import _modal_launch, _tab_windows_for, modal_cmd
 from .sockets import _focus_wm, _focused_socket, _ls, _no_socket, _own_kitty_socket, _run, _socket_pid
 
@@ -45,7 +45,7 @@ def act_cmd(argv: list[str]) -> int:
     except ValueError:
         print("kirx act: not JSON", file=sys.stderr)
         return 2
-    a = kittymux_palette.validate_action(obj, known_agents=tuple(_installed_agents()))
+    a = kittymux_palette.validate_action(obj, known_agents=tuple(kittymux_pick.installed_agents()))
     if a is None:
         print("kirx act: not an action the palette can run", file=sys.stderr)
         return 2

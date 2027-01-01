@@ -5,6 +5,7 @@ import time
 import kittymux_journal
 import kittymux_launcher
 import kittymux_layout
+import kittymux_pick
 import kittymux_resume
 
 from .agents import _resume_agents, prompt_wrapper
@@ -12,27 +13,8 @@ from .common import BAD, OK
 from .sockets import _focused_socket, _launch_tab_before_scratch, _no_socket, _socket_pid, _target_socket
 
 
-def _settle_after() -> float:
-    """Days before an untouched closed conversation counts as settled: $KITTYMUX_SETTLE_DAYS (1–365), default 3."""
-    try:
-        days = float(os.environ.get("KITTYMUX_SETTLE_DAYS", ""))
-        if 1 <= days <= 365:
-            return days * 86400
-    except ValueError:
-        pass
-    return kittymux_journal.SETTLE_AFTER_S
-
-
 def _reopenable(now: float, since: float = kittymux_journal.MAX_AGE_S) -> list[dict]:
-    """Journal entries that were agent sessions, are not running and can be restarted (a command and an existing directory), newest first — each with its `lifecycle`
-    (pinned | recent | settled). A pinned one is never aged out, so `since` defaults to the journal's own limit."""
-    after = _settle_after()
-    out = []
-    for e in kittymux_journal.recoverable(kittymux_journal.entries(kittymux_journal.load(kittymux_layout.state_dir()), now, since)):
-        if os.path.isdir(e.get("cwd", "")):
-            e["lifecycle"] = kittymux_journal.lifecycle(e, now, after)
-            out.append(e)
-    return out
+    return kittymux_pick.reopenable(kittymux_journal.load(kittymux_layout.state_dir()), now, since)
 
 
 def reopen_entry(e: dict, sock: str) -> bool:

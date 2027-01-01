@@ -453,7 +453,7 @@ class LifecycleCliTests(unittest.TestCase):
             self.assertEqual(sorted(e["lifecycle"] for e in self.m._reopenable(self.now)), ["recent", "recent"])
         for bad in ("0", "-3", "9999", "soon", ""):
             with mock.patch.dict(os.environ, {"KITTYMUX_SETTLE_DAYS": bad}):
-                self.assertEqual(self.m._settle_after(), self.J.SETTLE_AFTER_S, bad)
+                self.assertEqual(self.m.kittymux_pick._settle_after(), self.J.SETTLE_AFTER_S, bad)
 
     def test_unknown_options_ambiguity_and_missing_records_are_refused_and_change_nothing(self):
         before = self.J.load(self.tmp.name)

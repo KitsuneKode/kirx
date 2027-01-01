@@ -6,6 +6,7 @@ import time
 
 import kittymux_inbox
 import kittymux_layout
+import kittymux_sockets
 
 from .common import OK
 from .sockets import _inbox_socket, _run
@@ -18,7 +19,6 @@ def _run_input(cmd: list[str], data: bytes, timeout: float = 4.0) -> tuple[bool,
     inherited = {}
     try:
         if "--to" in cmd and cmd.index("--to") + 1 < len(cmd):
-            import kittymux_sockets
             fd = kittymux_sockets.socket_fd(cmd[cmd.index("--to") + 1])
             if fd is not None:
                 inherited["pass_fds"] = (fd,)

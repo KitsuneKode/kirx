@@ -7,6 +7,7 @@ import kittymux_inbox
 import kittymux_journal
 import kittymux_layout
 import kittymux_quiet
+import kittymux_sockets
 import kittymux_switches
 
 from .common import OK
@@ -141,7 +142,6 @@ def mute_cmd(argv: list[str], on: bool) -> int:
     data = _ls(sock, fresh=True) or []
     pid = _socket_pid(sock)
     if pid is None:                                  # a socket not named mykitty-<pid> (a rig, a custom listen_on): the owner of its windows
-        import kittymux_sockets
         pid = kittymux_sockets.target_pid(data) or None
     if pid is None:
         return _no_socket(verb)

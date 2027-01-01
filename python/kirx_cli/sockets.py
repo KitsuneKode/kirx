@@ -1,15 +1,16 @@
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import time
 
 import kittymux_diag
 import kittymux_layout
+import kittymux_sockets
 import kittymux_switches
 import kittymux_wmfocus
+from kittymux_sockets import directories as _socket_dirs, is_owned_socket as _owned_socket, socket_pid as _socket_pid
 
 from .common import STATE
 
@@ -18,7 +19,6 @@ def _run(cmd: list[str], timeout: float = 3.0) -> tuple[int, str]:
     try:
         inherited = {}
         if "--to" in cmd and cmd.index("--to") + 1 < len(cmd):
-            import kittymux_sockets
             fd = kittymux_sockets.socket_fd(cmd[cmd.index("--to") + 1])
             if fd is not None:
                 inherited["pass_fds"] = (fd,)
@@ -28,46 +28,13 @@ def _run(cmd: list[str], timeout: float = 3.0) -> tuple[int, str]:
         return 1, ""
 
 
-def _socket_dirs() -> list[str]:
-    override = os.environ.get("KITTYMUX_SOCKET_DIRS")             # ':'-separated: confine discovery (tests, or a setup that keeps its sockets elsewhere)
-    if override:
-        return [d for d in override.split(":") if d and os.path.isdir(d)]
-    dirs = ["/tmp"]
-    rt = os.environ.get("XDG_RUNTIME_DIR")
-    if rt and os.path.isdir(rt):
-        dirs.insert(0, rt)                     # the private place first
-    return dirs
-
-
 def _sockets() -> list[str]:
-    """Kitty sockets we may trust: real sockets owned by us, in /tmp or $XDG_RUNTIME_DIR."""
-    import glob
-    import kittymux_sockets
-    # a kitty that exited can leave its socket file behind: it is not a kitty (doctor warned about it, upgrade tried to reload it)
-    socks = [s for d in _socket_dirs() for s in glob.glob(os.path.join(d, "mykitty-*"))
-             if _owned_socket(s) and kittymux_sockets.pid_alive(os.path.basename(s))]
-    env = os.environ.get("KITTY_LISTEN_ON", "")
-    ok_env = [env] if env.startswith("unix:") and _owned_socket(env[5:]) else []
-    every = list(dict.fromkeys(ok_env + [f"unix:{s}" for s in socks]))
-    by_path = {e: e[5:] for e in every}                                       # a socket and its /tmp compatibility link are ONE kitty: list it once
-    kept = kittymux_sockets.dedupe(list(by_path.values()))
-    return [e for e in every if by_path[e] in kept]
-
-
-def _owned_socket(path: str) -> bool:
-    """A kitty socket we may trust: a real socket owned by us (anyone can create files
-    in /tmp — never send window contents to a socket someone else planted)."""
-    try:
-        st = os.stat(path)
-    except OSError:
-        return False
-    return stat.S_ISSOCK(st.st_mode) and st.st_uid == os.getuid()
+    return kittymux_sockets.discover(_socket_dirs())
 
 
 def _own_kitty_socket() -> str | None:
     """The kitty this process was started FROM (kitty spawns key-bound commands, so its pid names the socket even when the environment is stale; then the environment hints),
     or None when we were not started inside a kitty at all (a window-manager bind, a plain terminal)."""
-    import kittymux_sockets
     return kittymux_sockets.own(_socket_dirs(), _owned_socket)
 
 
@@ -83,7 +50,6 @@ def _target_socket() -> str | None:
     """The kitty instance this command was launched from.
 
     Order matters: an explicit KITTYMUX_TARGET; then the kitty we were started from; finally the newest socket we own."""
-    import kittymux_sockets
     sock, how = kittymux_sockets.target_how(_own_kitty_socket, _socket_dirs(), _owned_socket)
     if how == "newest":
         _note_guess(sock, "the newest one")
@@ -99,11 +65,6 @@ def _note_guess(sock: str | None, which: str) -> None:
             print(f"kirX: acting on {'kitty ' + str(pid) if pid else 'a kitty'} ({which}: this command was not started inside a kitty)", file=sys.stderr)
     except Exception:
         pass
-
-
-def _socket_pid(sock: str) -> int | None:
-    tail = sock.rsplit("-", 1)[-1]
-    return int(tail) if tail.isdigit() else None
 
 
 def _notify(msg: str) -> None:
@@ -185,15 +146,8 @@ def _launch_tab_before_scratch(sock: str, make) -> bool:
 
 
 def _focus_cwd(sock: str | None) -> str:
-    """Working directory of the focused window of that kitty (what `--cwd=current` will use), else ''."""
-    for osw in (_ls(sock) or []) if sock else []:
-        if osw.get("is_focused"):
-            for tab in osw.get("tabs", []):
-                if tab.get("is_active"):
-                    for w in tab.get("windows", []):
-                        if w.get("is_active") or w.get("is_focused"):
-                            return w.get("cwd", "")
-    return ""
+    import kittymux_pick
+    return kittymux_pick.focus_cwd(_ls(sock) if sock else [])
 
 
 def _inbox_socket(pid) -> str | None:

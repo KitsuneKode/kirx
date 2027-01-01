@@ -180,6 +180,28 @@ class PaletteEscapeTests(unittest.TestCase):
         palette.quit_loop.assert_called_once()
 
 
+class OtherKittiesTests(unittest.TestCase):
+    def test_stuck_kitties_share_one_short_wait(self):
+        import subprocess
+        from unittest.mock import patch
+        import kittymux_pick as pick
+        import kittymux_sockets as sockets
+        pk, clock, waits = _load_palette(), [100.0], []
+
+        def stuck(*_a, timeout, **_k):
+            waits.append(timeout)
+            clock[0] += timeout
+            raise subprocess.TimeoutExpired("kitty", timeout)
+
+        socks = [f"unix:/run/mykitty-{n}" for n in (900001, 900002, 900003)]
+        with patch.object(pk.time, "monotonic", lambda: clock[0]), patch.object(pk.subprocess, "run", stuck), \
+                patch.object(sockets, "discover", return_value=socks), patch.object(pick, "rows", lambda _s, _r, _n, inputs, _c: inputs), \
+                patch.object(pick, "collect", lambda _s, _n, sources, listing: [listing(x) for x in sources]):
+            self.assertEqual(pk.read_rows([]), [[], [], []])
+        self.assertEqual(waits, [pk.OTHERS_S])
+        self.assertLessEqual(pk.OTHERS_S, 2)
+
+
 class MarkerTests(unittest.TestCase):
     def test_the_overlay_marks_itself_with_two_user_variables(self):
         self.assertEqual(M.marker("usage"), "\x1b]1337;SetUserVar=kittymux_modal=MQ==\x07\x1b]1337;SetUserVar=kittymux_modal_kind=dXNhZ2U=\x07")
@@ -486,11 +508,129 @@ class AboveTests(unittest.TestCase):
         self.assertEqual(above.position(1240, 800, 330, 750, margin=22), (455, 22))
         self.assertEqual(above.position(1240, 800, 330, 100, (1239, 799)), (902, 692))
 
-    def test_a_slow_list_shows_the_card_after_a_moment_instead_of_nothing(self):
+    def test_one_local_listing_and_no_picker_process_match_pick_json(self):
+        import json
+        import subprocess
+        import tempfile
+        import time
+        from pathlib import Path
+        from unittest.mock import patch
+        import kittymux_inbox as inbox
+        import kittymux_journal as journal
+        mod = _load_palette()
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {
+                "HOME": d, "KITTYMUX_STATE": d, "KITTYMUX_SOCKET_DIRS": d, "KITTY_LISTEN_ON": "",
+                "KITTYMUX_TARGET": "", "XDG_CONFIG_HOME": d, "PATH": d}):
+            Path(d, "claude").touch(mode=0o700)
+            now = time.time()
+            for i, kind in enumerate(("done", "question", "permission")):
+                inbox.add(d, inbox.make_event(kind, "claude", i+1, "hook", now - 150 - 180*i, pid=42,
+                                              body="private text", private=True))
+            records = {}
+            for i in range(2):
+                journal.observe(records, dict(agent="claude", cwd=d, argv=["claude", "private argument"],
+                                              tab="Topic", kitty_pid=2**22 + 7, wid=i+1), now - 630 - i)
+            journal.flush(d, records, now)
+            expected = json.loads(subprocess.check_output([sys.executable, mod._ROOT / "bin/kittymux", "pick", "--json"]))
+            self.assertEqual([r["kind"] for r in expected], ["event"]*3 + ["closed", "new", "new", "utility"])
+            self.assertEqual([str(r["action"]["w"]) for r in expected[:3]], ["3", "2", "1"])
+            self.assertNotIn("private", json.dumps(expected))
+            with patch.object(mod, "_STATE_DIR", d), patch.object(mod, "_rc", return_value="[]") as rc, patch.object(mod, "_cli") as cli:
+                *_, rows, _away = mod.read_palette()
+            rc.assert_called_once_with("ls", timeout=6)
+            cli.assert_not_called()
+            self.assertEqual(rows, expected)
+
+    def test_failed_local_listing_cannot_leave_the_palette_hidden(self):
+        import subprocess
+        from unittest.mock import patch
+        mod = _load_palette()
+        with patch.object(mod, "_rc", side_effect=subprocess.TimeoutExpired("ls", 6)), patch.object(mod, "read_rows", return_value=[]) as rows:
+            self.assertEqual(mod.read_palette()[:6], ([], [], [], False, [], []))
+            rows.assert_called_once_with([])
+
+    def test_news_counts_as_seen_only_once_it_is_on_screen(self):
+        from unittest.mock import patch
+        import kittymux_away as away
         mod = _load_palette()
         ui = mod.Palette("palette")
+        ui.px, ui._measure, ui._draw_px, ui.flush = True, MagicMock(), MagicMock(), MagicMock()
+        ui._bg = lambda fn, apply: apply(fn())
+        with patch.object(mod.kittymux_inbox, "mark_away_seen") as mark:
+            ui.draw_screen()                                      # still reading: nothing is drawn
+            mark.assert_not_called()
+            news = mod.P._item(away.GROUP, "Finished run", "", ("", "text"), "", "", {"op": "jump", "pid": 1, "w": "1"})
+            ui.data["palette"] = ([], [], [], False, [], [], away.AwaySummary([news], ["e1"], set()))
+            ui.cur.query = "zzzznoresult"                         # typed while the list was being read: the news is filtered out
+            ui._relist()
+            ui.draw_screen()
+            mark.assert_not_called()
+            ui.cur.query = ""
+            ui._relist()
+            ui.draw_screen()
+            ui.draw_screen()
+        mark.assert_called_once()
+        self.assertEqual(mark.call_args.kwargs["ids"], ["e1"])
+
+    def test_a_broken_inbox_cannot_hide_the_palette(self):
+        from unittest.mock import patch
+        import kittymux_away as away
+        mod = _load_palette()
+        with patch.object(mod, "_rc", return_value="[]"), patch.object(mod, "read_rows", return_value=[]), \
+                patch.object(away, "for_palette", side_effect=ValueError):
+            self.assertIsNone(mod.read_palette()[-1])
+
+    def test_each_kitty_supplies_only_its_own_agent_details(self):
+        import json
+        import tempfile
+        import time
+        from pathlib import Path
+        from unittest.mock import patch
+        import kittymux_inbox as inbox
+        import kittymux_sockets as sockets
+        mod = _load_palette()
+
+        def listing(title):
+            pane = dict(id=7, title=title, foreground_processes=[dict(cmdline=["claude", "private argument"])])
+            return [dict(id=1, tabs=[dict(id=1, title=title, windows=[pane])])]
+
+        with tempfile.TemporaryDirectory() as d, patch.object(mod, "_STATE_DIR", d):
+            for pid in (42, 43):
+                Path(d, f"scan-{pid}.json").write_text(json.dumps({"7": {"agent": "claude", "state": "waiting"}}))
+                inbox.add(d, inbox.make_event("question", "claude", 7, "hook", time.time()-pid, pid=pid))
+            sources = ["unix:/sample/mykitty-42", "unix:/sample/mykitty-43"]
+            with patch.object(sockets, "discover", return_value=sources), patch.object(os, "getppid", return_value=42), \
+                    patch.object(mod.subprocess, "run", return_value=types.SimpleNamespace(returncode=0, stdout=json.dumps(listing("Remote task")))) as run:
+                rows = mod.read_rows(listing("Local task"))
+            run.assert_called_once()
+            self.assertEqual(run.call_args.args[0], ["kitty", "@", "--to", sources[1], "ls"])
+            self.assertIn("Remote task", rows[0]["text"])
+            self.assertIn("Local task", rows[1]["text"])
+            self.assertNotIn("private argument", json.dumps(rows))
+
+    def test_the_palette_waits_for_the_whole_list_even_on_a_slow_read(self):
+        from unittest.mock import patch
+        mod = _load_palette()
+        for view in ([], [800, 640, 1, 0]):
+            ui = mod.Palette("palette")
+            ui.viewport, ui.px = view, True
+            ui.asyncio_loop, ui.write, ui._bg = MagicMock(), MagicMock(), MagicMock()
+            ui._measure = MagicMock()
+            ui._draw_px, ui.flush = MagicMock(), MagicMock()
+            with patch.object(mod.R, "Feed"):
+                ui._open("palette")
+            if ui.asyncio_loop.call_later.called:
+                ui.asyncio_loop.call_later.call_args.args[1]()
+            ui._draw_px.assert_not_called()
+            self.assertFalse(ui.shown)
+            ui._bg.assert_called_once()
+            ui._bg.call_args.args[1](([], [], [], False, [], [], None))
+            ui._draw_px.assert_called_once()
+
+    def test_a_slow_list_shows_the_card_after_a_moment_instead_of_nothing(self):
+        mod = _load_palette()
+        ui = mod.Palette("keys")
         ui.viewport, ui.fixed_top = [800, 640, 1, 0], None
-        ui.data = {"tabs": ([], None, [], False)}                 # `kirx pick` has not answered
         ui.asyncio_loop, ui.pal, ui.px = MagicMock(), None, True
         ui._measure, ui._draw_px, ui.flush = MagicMock(), MagicMock(), MagicMock()
         ui._await_rows()

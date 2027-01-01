@@ -55,6 +55,7 @@ SAFE_RT = {
     ("kittymux_scan.py", "_kittymux_scan_rt.prompt_seen"): "intersected with live windows every scan_all tick",
     ("kittymux_scan.py", "_kittymux_scan_rt.rings"): "intersected with live windows every _sync_rings tick",
     ("kittymux_scan.py", "_kittymux_scan_rt.unread"): "intersected with live windows every scan_all tick",
+    ("kittymux_scan.py", "_kittymux_scan_rt.unread_here"): "intersected with live windows every scan_all tick, beside unread",
     ("kittymux_scan.py", "_kittymux_scan_rt.verdicts"): "one entry per live agent window; pruned every scan_all tick",
     ("kittymux_timers.py", "_kittymux_timers_rt.stable"): "fixed set of (module, func) timer pairs pinned for process lifetime",
     ("palette-kit.py", "_kittymux_palette_rt.args"): "short-lived overlay kitten; holds one invocation's argv",
