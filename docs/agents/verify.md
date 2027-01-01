@@ -1,5 +1,6 @@
 # Verification: every test and rig
 
+- `KMX_MENUS=1 bash tests/look.sh dark OUT cards-2` uses the built cards encoder, private socket and real X events. It checks tab, pane, project and empty-space menus, arrow wrap, letter jumps, focus, folding and both close questions. The old menu fails the first label check. Repeat with light and at 128 DPI. `BENCH_ROUTES="menu menu-close" bash tests/profile_open.sh OUT` measures visible frames.
 - `bash tests/look.sh dark|light OUT SCENES…` — pictures of the whole workspace in a private kitty: `eight`, `eight-26`, `eight-38`, `rail`, `one`, `empty`, `two`, `four`, `by-activity`, every page of the card (`palette`, `activity`, `usage`, `settings`, `keys`, `themes`), and `eight-cells` / `palette-cells` for the text twins. `KMX_TREE=/other/checkout` draws another tree, `KMX_CPU=10` prints the cost at rest and the redraw time (compare two trees side by side, not two machines). Read the PNGs.
   Check every sidebar change on glass as well: `KMX_OPACITY=0.85 KMX_DPI=128 KMX_POINTER="150 121" bash tests/look.sh dark OUT cards-2`. Without a compositor kitty is opaque, so `hold_compositor.py` holds that selection. Nothing is blended: the picture shows the window over black.
 

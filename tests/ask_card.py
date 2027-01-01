@@ -129,7 +129,10 @@ cross = lambda: next(t["cross"] for t in B["spots"]()["tabs"] if t["id"] == tab)
 def by_menu():
     x, y = middle()
     move(x, y), time.sleep(.2), click(3), time.sleep(.5)
-    move(x + 60 * scale, y + 134 * scale), time.sleep(.2), click()
+    menu = B["spots"]()["menu"]
+    x, y = menu["place"]
+    _, top, _, bottom, _ = menu["hits"][-1]
+    move(x + 60 * scale, y + (top + bottom) / 2), time.sleep(.2), click()
 
 
 def card():

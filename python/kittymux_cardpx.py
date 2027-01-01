@@ -18,7 +18,8 @@ import kittymux_theme as th
 # Card layout (logical px, scaled by ui_scale)
 WIDTH = 520                      # other pages: Activity, Usage, Settings, Keys, Themes, Goto, Request
 PALETTE_WIDTH = 330              # palette page (docs/design/PARITY.md)
-MENU_WIDTH = 208
+MENU_WIDTH = 252
+MENU_DIVIDER = 9
 MENU_PAD = 8
 MIN_CARD_W = 160
 MARGIN = 2 * B.STEP              # between the card and the pane's edges, at least
@@ -403,7 +404,7 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
         for piece, hit in P.match_spans(it["title"], query):
             x += pt.text(x, cy, piece, B.T_TITLE, p.text if hit else p.muted, family=B.UI)
     else:
-        B._faded(pt, left, cy, it["title"], B.T_TITLE, p.text, room, family=B.UI)
+        B._faded(pt, left, cy, it["title"], B.T_TITLE, p.alert if it.get("danger") else p.text, room, family=B.UI)
 
 
 def _item(pt, it, y, width, p, base, query, picked, pressed) -> None:
@@ -550,6 +551,8 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         flat = [(k, v) for k, v in flat if k == "item"]
         head_h, body_pad, target_w = MENU_PAD, 0, MENU_WIDTH
     heights = _heights(flat, shown, label_h, row_h, palette)
+    if menu:
+        heights = [h + (MENU_DIVIDER if shown[i].get("divider") else 0) for h, (_, i) in zip(heights, flat)]
     max_w = max(MIN_CARD_W, pane_w / s - 2 * MARGIN)
     width = min(target_w, max_w, max(1.0, pane_w / s))
     top = max(MARGIN, round(pane_h / s / TOP_FRAC)) if fixed_top is None else fixed_top / s
@@ -628,6 +631,11 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         elif kind == "note":
             B._faded(pt, left, y + row_h / 2, v, B.T_META, pal.muted, right - left, family=B.UI)
         elif kind == "item":
+            if menu and shown[v].get("divider"):
+                mid = y + MENU_DIVIDER / 2
+                B._stroke(pt, pal.line, BORDER_W, ((left, mid), (right, mid)))
+                y += MENU_DIVIDER
+                h -= MENU_DIVIDER
             if palette:
                 _palette_item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, h=h)
             else:

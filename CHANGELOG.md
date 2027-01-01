@@ -4,6 +4,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
+- **Right-click where you work.** Tabs, projects, empty sidebar space and pane card headers have their own menus. Type a letter to jump to an action. Closing other tabs or a whole project asks once and counts the agents still working.
+
 - **Closing asks in a small card.** The question says what would close and why it asks ("Claude Code is working."), with Cancel and Close. It opens under the tab's row, in the full and the compact sidebar, or under the pane's close button. Closing a pane with a shortcut asks over that pane. Everything else stays visible. In the compact sidebar, **Close** on a working agent used to do nothing you could see. A middle click on an agent's tab now asks; before, it was ignored. Enter, `y` or the shortcut again closes; `n`, Escape or a click outside keeps it. Holding the shortcut down no longer answers the question. kitty's own close questions look the same. Before, a question covered the whole pane or sat in the tab's row for four seconds. Needs kitty 0.51.1 and the drawn sidebar; otherwise the row or kitty asks as before.
 - **Cards and menus open faster.** The close question and the right-click menu are drawn in kitty itself. The palette, Settings and the other pages start from a program that waits with its fonts loaded. It uses about 30 MB for each kitty and no CPU at rest. In our test window the palette and Settings now open in about 55 ms instead of 205 to 210, the menu in 45 ms instead of 209 and the question in about 40 ms instead of 53 to 87.
 

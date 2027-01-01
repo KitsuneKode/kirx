@@ -134,8 +134,10 @@ def opener(route):
             if route == "menu-close":
                 P_.click(3)
                 time.sleep(1.1)
-                x, y = tab["row"]
-                P_.move(x + 60 * at["scale"], y + (8 + 28 * 4 + 14) * at["scale"])        # the menu's last row
+                menu = spots()["menu"]
+                x, y = menu["place"]
+                _, top, _, bottom, _ = menu["hits"][-1]
+                P_.move(x + 60 * at["scale"], y + (top + bottom) / 2)
                 time.sleep(.25)
             return P_.click({"middle": 2, "menu": 3}.get(route, 1))
         return point

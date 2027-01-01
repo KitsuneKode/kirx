@@ -1,0 +1,103 @@
+"""X events on look.sh's isolated display. Read geometry from the actual menu, never a guessed row height."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+from PIL import Image, ImageChops
+
+sock, folder, theme, height = sys.argv[1:]
+
+
+def run(*args):
+    return subprocess.check_output(list(map(str, args)), text=True)
+
+
+def state():
+    return json.loads(run("kitty", "@", "--to", sock, "kitten", Path(__file__).with_name("probe_open.py")))
+
+
+def until(check, label):
+    deadline = time.monotonic() + 5
+    while True:
+        info = state()
+        if check(info):
+            return info
+        assert time.monotonic() < deadline, (label, info["menu"])
+        time.sleep(.08)
+
+
+def x(*args):
+    run("xdotool", *args)
+
+
+def snap(name):
+    time.sleep(.25)
+    run("import", "-window", "root", Path(folder) / f"{theme}-{name}.png")
+
+
+def open_at(point, label, name):
+    x("mousemove", *point, "click", 3)
+    info = until(lambda s: label in s["menu"].get("labels", ()), label)
+    menu = info["menu"]
+    left, top = menu["place"]
+    width, high = menu["size"][:2]
+    box = (left + 10, top + 10, left + width - 10, top + high - 10)
+    bare = Image.open(Path(folder) / f"{theme}-cards-2.png").convert("RGB").crop(box)
+
+    def painted(data):
+        snap(name)
+        now = Image.open(Path(folder) / f"{theme}-{name}.png").convert("RGB").crop(box)
+        diff = ImageChops.difference(bare, now)
+        return data["menu"] and sum(diff.convert("L").histogram()[5:]) > width * high * .12
+
+    until(painted, f"{label} has no visible menu")
+    return menu
+
+
+def pick(menu, label):
+    i = menu["labels"].index(label)
+    x0, y0, x1, y1, _ = next(hit for hit in menu["hits"] if hit[-1] == i)
+    left, top = menu["place"]
+    x("mousemove", left + (x0+x1)//2, top + (y0+y1)//2, "click", 1)
+
+
+def escape():
+    x("key", "Escape")
+    until(lambda s: not s["menu"] and s["active"] == start["active"], "Escape changed focus")
+
+
+run("kitty", "@", "--to", sock, "goto-layout", "splits")
+time.sleep(.6)
+start = state()
+row = start["tabs"][0]["row"]
+menu = open_at(row, "Close", "tab-menu")
+assert menu["labels"][0] == "Rename…" and menu["labels"][-2:] == ["Close other tabs", "Close"]
+x("key", "Up")
+until(lambda s: s["menu"].get("index") == len(menu["labels"]) - 1, "Up did not wrap")
+x("key", "Down", "s", "s")
+until(lambda s: s["menu"].get("index") == 2, "letters did not cycle through splits")
+pick(menu, "Close")
+until(lambda s: "working" in str(s["menu"].get("said")), "no working question")
+snap("close-question")
+escape()
+other = open_at(start["tabs"][-1]["row"], "Close other tabs", "other-menu")
+pick(other, "Close other tabs")
+until(lambda s: "2 agents" in str(s["menu"].get("said")), "incorrect count of working agents")
+snap("batch-question")
+escape()
+point = (50, start["headings"][0])
+project = open_at(point, "New tab here", "project-menu")
+pick(project, "Fold")
+until(lambda s: len(s["tabs"]) < len(start["tabs"]), "project stayed open")
+x("mousemove", *point, "click", 1)
+until(lambda s: len(s["tabs"]) == len(start["tabs"]), "project stayed folded")
+open_at((50, int(height) - 50), "Activity order", "bar-menu")
+escape()
+_, drag, _ = next(iter(start["cards"].values()))
+menu = open_at(((drag[0]+drag[2])//2, (drag[1]+drag[3])//2), "Close pane", "pane-menu")
+assert "Maximise" in menu["labels"]
+escape()
+assert [t["id"] for t in state()["tabs"]] == [t["id"] for t in start["tabs"]]
+print("ok  menu targets, keys, questions, cancellation, fold and focus")

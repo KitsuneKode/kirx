@@ -134,10 +134,32 @@ def keys(sections) -> list:
     return [P._item(P._text(head, 40), desc[:1].upper() + desc[1:], "", right=chord) for head, rows in sections for chord, desc in rows]
 
 
+def menu_items(title, tab_id, sections):
+    """Dividers belong to the first item of a section, so the keyboard never lands on one."""
+    import kittymux_tabactions
+    keys = kittymux_tabactions.shortcuts()
+    result = []
+    for section in sections:
+        first = True
+        for item in section:
+            if not item:
+                continue
+            label, action = item
+            row = P._item(title, label, "", right=keys.get(action, ""), action={"op": "tab", "do": action, "tab": tab_id})
+            row.update(divider=bool(result) and first, danger=action in ("close", "others", "all", "close-pane"))
+            result.append(row)
+            first = False
+    return result
+
+
 def tab(got: dict) -> list:
-    """What you can do with one tab: `{id, title, muted}`."""
+    """The slow and fast tab menus share the same choices and keys."""
     if not got:
         return []
-    act = lambda title, do: P._item(got["title"], title, "", action={"op": "tab", "do": do, "tab": got["id"]})          # noqa: E731
-    return [P._item(got["title"], "Go to it", "", action={"op": "focus-tab", "tab": got["id"]}), act("Rename", "rename"), act("Split right", "split"),
-            act("Unmute" if got["muted"] else "Mute", "mute"), act("Close", "close")]
+    return menu_items(got["title"], got["id"], [
+        [("Rename…", "rename"), ("Split right", "split"), ("Split down", "down"),
+         got.get("detach") and ("Open in its own window", "detach")],
+        [got.get("unread") and ("Mark as read", "read"), ("Unmute" if got["muted"] else "Mute", "mute"),
+         got.get("folder") and ("Copy folder path", "copy")],
+        [got.get("others") and ("Close other tabs", "others"), ("Close", "close")],
+    ])

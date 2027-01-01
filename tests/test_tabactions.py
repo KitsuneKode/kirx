@@ -45,7 +45,7 @@ class TabActionsTest(unittest.TestCase):
     """The right-click card's actions (2026-11-20: on the rail a right-click only peeked; mouse users had no rename, split,
     mute or close)."""
 
-    def test_only_the_four_actions_do_anything(self):
+    def test_unknown_actions_do_nothing(self):
         boss = Boss([Tab(3, [30])])
         self.assertFalse(A.run(boss, "explode", 3))
         self.assertEqual(boss.calls, [])
@@ -65,9 +65,9 @@ class TabActionsTest(unittest.TestCase):
 
     def test_close_uses_the_close_cross_rule(self):
         boss = Boss([Tab(4, [40])])
-        with patch("kittymux_pxbar.close_tab") as close:
+        with patch("kittymux_ask.ask_close") as close:
             self.assertTrue(A.run(boss, "close", 4))
-        close.assert_called_once_with(boss, 4, again="right-click it and choose Close")
+        close.assert_called_once_with(boss, [4], again="right-click it and choose Close", menu=True)
 
     def test_mute_mutes_the_whole_tab_then_unmutes_it(self):
         boss = Boss([Tab(3, [30, 31])])

@@ -45,6 +45,7 @@ class Group:
     hidden: int = 0                # rows folded away (the header says how many)
     heading: str = ""             # Rex session name, separate from its stable fold key
     offline: bool = False
+    members: tuple = ()            # stable tab IDs for a folded project
 
 
 def settled(r: Row) -> bool:
@@ -78,7 +79,7 @@ def group(rows, *, collapse_after: int = COLLAPSE_AFTER, expanded: frozenset = f
 def _fold(key, branch, rows, expanded, limit=COLLAPSE_AFTER, **labels):
     fold = (len(rows) > limit and key not in expanded
             and all(settled(r) and not r.active and not reporting(r) for r in rows))
-    return Group(key, branch, () if fold else tuple(rows), len(rows) if fold else 0, **labels)
+    return Group(key, branch, () if fold else tuple(rows), len(rows) if fold else 0, members=tuple(r.tab_id for r in rows) if fold else (), **labels)
 
 
 ACTIVITY = (("Needs you", ("waiting", "limited", "error")), ("Working", ("working",)), ("Finished", ("done", "unread")))

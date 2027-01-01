@@ -249,6 +249,13 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
             def encode(surface, opaque):
                 return cards.encode(surface, scene, pal, _resources(), fb_h, scale, card_hits)
     rail = right < RAIL_MAX * scale
+    if not activity and not rail:
+        hidden = _S.view.get(os_window_id, {}).get("hidden", set())
+        if hidden:
+            from dataclasses import replace
+            hidden.intersection_update(g.project for g in groups)
+            groups = [replace(g, rows=(), hidden=len(g.rows), members=tuple(r.tab_id for r in g.rows))
+                      if g.project in hidden and g.rows and not g.heading else g for g in groups]
     rows = [r for g in groups for r in (g.rows or ((None,) if rail else ()))]
     active = next((r.tab_id for r in rows if r and r.active), 0)
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
@@ -442,8 +449,19 @@ def close_hit(os_window_id: int, x_px: float, y_px: float) -> int:
     return band.tab_id
 
 
-def toggle_group(project: str) -> None:
+def fold_project(osw, project, fold):
+    hidden = _S.view[osw].setdefault("hidden", set())
+    if fold:
+        hidden.add(project)
+        _S.expanded.discard(project)
+    else:
+        hidden.discard(project)
+        _S.expanded.add(project)
+
+
+def toggle_group(project: str, osw=None) -> None:
     """Open a folded group, or fold it again (a click on its label). The next pass redraws."""
+    _S.view.get(osw, {}).get("hidden", set()).discard(project)
     if project in _S.expanded:
         _S.expanded.discard(project)
     else:
@@ -456,6 +474,7 @@ def toggle_folds(os_window_id: int) -> bool:
     groups = drawn_groups(os_window_id) or ()
     folded = {g.project for g in groups if g.hidden}
     if folded:
+        _S.view.get(os_window_id, {}).get("hidden", set()).difference_update(folded)
         _S.expanded |= folded
         return True
     mine = _S.expanded & {g.project for g in groups}          # only what THIS window's bar shows: another window keeps its own

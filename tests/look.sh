@@ -384,6 +384,9 @@ for s in $SCENES; do
       if [[ -n ${KMX_ABOVE:-} ]]; then
         DISPLAY=$DISP python3 "$KMX_ABOVE" "$SOCK" "$OUT" "$THEME" "$T" "$s" "$(win)" "$KPID" || fail "floating card"
       fi
+      if [[ -n ${KMX_MENUS:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/menu_pointer.py" "$SOCK" "$OUT" "$THEME" "$SH" || fail "context menus"
+      fi
       if [[ -n ${KMX_CARD_CLICKS:-} ]]; then
         DISPLAY=$DISP python3 "$REPO/tests/card_clicks.py" "$SOCK" "$OUT" "$THEME" "$T" || fail "card pointer events"
       fi

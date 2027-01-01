@@ -7,6 +7,7 @@ ask_close(boss, tab_ids, anchor_rect=None) is the entry point for anything that 
   are. It may be a function that gives it, and then the card follows a resize. The card opens right below it, or above when there is no
   room. None: the tab's own row in the sidebar, full or compact; without a row on screen, over the pane.
 - `always` asks even when nothing is busy: for a gesture that is easy to make by accident.
+- `batch` names the number of working agents and always asks, even for one remaining tab.
 - Call it from kitty's process, on the release of the button. Ids of tabs that are gone are ignored.
 
 kitty asks all its close questions through `Boss.confirm`: a tab, a pane, an OS window, quitting, from a key, the pointer or its own
@@ -161,34 +162,41 @@ def busy(boss, windows, active, tab: int, states: dict, ids, again: str, then) -
     return question(boss, boss.active_window, title, reason(states, ids), "Close", lambda ok: then() if ok else None, "yes", again, tab) is not None
 
 
-def ask_close(boss, tab_ids, anchor_rect=None, again: str = "click ×", always: bool = False) -> None:
+def ask_close(boss, tab_ids, anchor_rect=None, again: str = "click ×", always: bool = False, *, batch: bool = False, menu: bool = False) -> None:
     """See the top of this file. `again` is only for the one-line question in the row, where the card cannot show."""
     tabs = [t for t in (boss.tab_for_id(int(i)) for i in tab_ids) if t is not None]
     if not tabs:
         return
     with near("row", anchor_rect if callable(anchor_rect) else lambda: anchor_rect):
         try:
-            _one(boss, tabs[0], again, always) if len(tabs) == 1 else _many(boss, tabs, always)
+            if batch or len(tabs) > 1:
+                _many(boss, tabs, always, batch)
+            elif menu:
+                _one(boss, tabs[0], again, always, menu=True)
+            else:
+                _one(boss, tabs[0], again, always)
         except Exception:
             _log()
+            if batch or menu:
+                return  # A failed menu confirmation must never approve a close.
             for tab in tabs:
                 boss.close_tab(tab)                      # never trap a close behind a bug
 
 
-def _busy_in(windows):
+def _busy_in(windows, force=False):
     """(states, ids of the busy ones), or ({}, []) with the close guard off."""
     import kittymux_closeguard as guard
     import kittymux_switches
-    if not kittymux_switches.enabled("closeguard"):
+    if not force and not kittymux_switches.enabled("closeguard"):
         return {}, []
     states = guard.window_states(windows, closing=True)
     return states, guard.busy_windows({k: v[0] for k, v in states.items()}, [w.id for w in windows])
 
 
-def _one(boss, tab, again: str, always: bool) -> None:
+def _one(boss, tab, again: str, always: bool, *, menu=False) -> None:
     import kittymux_closeguard as guard
     wins = list(tab)
-    states, ids = _busy_in(wins)
+    states, ids = _busy_in(wins, force=True) if menu else _busy_in(wins)
     if always and not ids:
         title, line = words(describe(wins, tab.active_window))
         boss.confirm(Ask(f"{title} {line}", title, line, tab=tab.id), lambda ok, *_: boss.close_tab_no_confirm(tab) if ok else None, window=boss.active_window, title=title)
@@ -213,23 +221,41 @@ def _one(boss, tab, again: str, always: bool) -> None:
     kittymux_timers.add("kittymux_closeguard", "lapse", guard.CONFIRM_S + 0.05, False)
 
 
-def _many(boss, tabs, always: bool) -> None:
-    from kitty.fast_data_types import get_options
-    wins = [w for t in tabs for w in t]
-    states, ids = _busy_in(wins)
-    _msg, running = boss.close_windows_with_confirmation_msg(wins, boss.active_window)
-    limit = get_options().confirm_os_window_close[0]
+def _many(boss, tabs, always: bool, batch=False) -> None:
+    def panes(tab):
+        return [w for w in tab if getattr(w, "overlay_parent", None) is None]
+
+    wins = [w for t in tabs for w in panes(t)]
+    states, ids = _busy_in(wins, force=True) if batch else _busy_in(wins)
+    planned = {t.id: (getattr(t, "os_window_id", None), tuple(w.id for w in panes(t))) for t in tabs}
 
     def close(ok=True, *_):
         for tab in tabs if ok else ():
-            if boss.tab_for_id(tab.id) is tab:
-                boss.close_tab_no_confirm(tab)
-    if not always and not ids and not (limit and (running if limit < 0 else len(wins)) >= abs(limit)):
-        close()
-        return
-    title = f"Close {len(tabs)} tabs?"
-    line = reason(states, ids) if ids else words(describe(wins), "window", len(tabs))[1]
-    boss.confirm(Ask(f"{title} {line}", title, line), close, window=boss.active_window, title=title)
+            if boss.tab_for_id(tab.id) is not tab:
+                continue
+            if batch:
+                current = panes(tab)
+                if (tab.os_window_id, tuple(w.id for w in current)) != planned[tab.id]:
+                    continue  # moved tab or different set of panes
+                latest, _ = _busy_in(current, force=True)
+                if any(latest.get(str(w.id)) != states.get(str(w.id)) for w in current):
+                    continue
+            boss.close_tab_no_confirm(tab)
+
+    if not batch and not always and not ids:
+        from kitty.fast_data_types import get_options
+        _msg, running = boss.close_windows_with_confirmation_msg(wins, boss.active_window)
+        limit = get_options().confirm_os_window_close[0]
+        if not limit or (running if limit < 0 else len(wins)) < abs(limit):
+            close()
+            return
+    title = f"Close {len(tabs)} {'tab' if len(tabs) == 1 else 'tabs'}?"
+    if batch:
+        working = sum(state == "working" for state, _ in states.values())
+        line = f"{working} {'agent is' if working == 1 else 'agents are'} working."
+    else:
+        line = reason(states, ids) if ids else words(describe(wins), "window", len(tabs))[1]
+    boss.confirm(Ask(f"{title} {line}", title, line), close, window=boss.active_window, title=title, confirm_on_accept=not batch)
 
 
 def _row(boss, tab_id: int):
