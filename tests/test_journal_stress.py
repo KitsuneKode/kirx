@@ -87,7 +87,8 @@ class StressTests(unittest.TestCase):
             self.assertEqual(accepted - kept, set())
             state = Path(d, "state")
             self.assertTrue(J.flush(str(state), {}, 2000.0))
-            self.assertEqual(sorted(p.name for p in state.iterdir()), ["agent-sessions.json", "agent-sessions.lock"])      # nothing a killed writer left
+            left = {p.name for p in state.iterdir()} - ({os.path.basename(J.copy_path(""))} if "old_python" in kw else set())      # the file before masking, kept a day
+            self.assertEqual(left, {"agent-sessions.json", "agent-sessions.lock"})      # nothing a killed writer left
             self.assertNotIn("filler", (state / "agent-sessions.json").read_text())
             return hit
 

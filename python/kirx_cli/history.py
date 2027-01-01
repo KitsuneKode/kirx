@@ -17,15 +17,25 @@ def _reopenable(now: float, since: float = kittymux_journal.MAX_AGE_S) -> list[d
     return kittymux_pick.reopenable(kittymux_journal.load(kittymux_layout.state_dir()), now, since)
 
 
-def reopen_entry(e: dict, sock: str) -> bool:
+def start_again(e: dict) -> list | None:
+    """What a tab runs to bring a recorded conversation back: the resume prompt. A command that may have lost a limit with a hidden secret is not run: its tab says so
+    and opens a shell. None when this agent has no safe way to resume."""
+    if e.get("blocked"):
+        return prompt_wrapper() + ["--note", kittymux_journal.start_note(e)]
     agents = _resume_agents()
     hit = kittymux_resume.agent_of(agents, e["argv"])
     mode = "exact" if e.get("sid") else "latest"
     new = hit and kittymux_resume.resume_argv(agents[hit[0]], e["argv"], e.get("sid") or None, mode, hit[1])
-    if not new:
+    return prompt_wrapper() + ["--info", kittymux_resume.prompt_info(hit[0], mode, e.get("sid"), e["argv"], new)] if new else None
+
+
+def reopen_entry(e: dict, sock: str) -> bool:
+    wrapper = start_again(e)
+    if not wrapper:
         print(f"{BAD} kirx reopen: no safe way to reopen {e.get('agent')} (see `kirx sessions check`)", file=sys.stderr)
         return False
-    wrapper = prompt_wrapper() + ["--info", kittymux_resume.prompt_info(hit[0], mode, e.get("sid"), e["argv"], new)]
+    if e.get("blocked"):
+        print(f"kirx reopen: {kittymux_journal.start_note(e)}", file=sys.stderr)
     title = kittymux_launcher.clean_text(e.get("tab") or e["agent"], 40) or e["agent"]
     def make(scratch):
         a = ["--type=tab"] + (["--match", "title:^!scratch and state:focused_os_window", "--location=before"] if scratch else [])
@@ -47,7 +57,7 @@ def reopen(argv: list[str]) -> int:
         return _no_socket("reopen")
     if not reopen_entry(target, sock):
         return 1
-    print(f"{OK} reopened {target['agent']} in {target['cwd'].replace(os.path.expanduser('~'), '~')}")
+    print(f"{OK} " + (f"opened a shell for {target['agent']}" if target.get("blocked") else f"reopened {target['agent']}") + f" in {target['cwd'].replace(os.path.expanduser('~'), '~')}")
     return 0
 
 

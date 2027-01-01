@@ -10,6 +10,7 @@ import time
 import kittymux_agents
 import kittymux_diag
 import kittymux_features
+import kittymux_journal
 import kittymux_launcher
 import kittymux_layout
 import kittymux_rexclient
@@ -351,6 +352,8 @@ def _check_hooks(r) -> None:
 
 def _check_resume(r) -> None:
     print("\nagent resume (sessions come back with their conversation)")
+    for line in kittymux_journal.health(kittymux_layout.state_dir()):
+        r.warning(line, "see /docs/users/sessions-and-restore (The journal)")
     resume_defs = _resume_agents()
     for name in sorted(resume_defs):
         if not shutil.which(name) and not any(shutil.which(a) for a in resume_defs[name].get("names", [])):

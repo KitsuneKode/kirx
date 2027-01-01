@@ -101,12 +101,16 @@ class FileTests(unittest.TestCase):
 
 
 def _w(args):
+    """The keys flush() accepted. Only those are its promise: what it refused is still the writer's."""
     d, base = args
+    accepted = []
     for i in range(20):
         r = {}
         J.observe(r, obs(sid=f"{base:08x}-0000-4000-8000-{i:012x}", kitty_pid=base, wid=i), 1000.0 + i)
         while not J.flush(d, r, 1000.0 + i):                 # a busy lock says False at once; the scanner keeps its record and tries again, for as long as it takes
             time.sleep(0.01)
+        accepted += r
+    return accepted
 
 
 def _stalled(args):
@@ -119,7 +123,7 @@ def _stalled(args):
                 time.sleep(3)                                 # a slow disk, or a busy machine, while this writer holds the lock
             return real(*a, **k)
         os.replace = replace
-    _w(args)
+    return _w(args)
 
 
 class ConcurrencyTests(unittest.TestCase):
@@ -127,14 +131,14 @@ class ConcurrencyTests(unittest.TestCase):
         """78 of 80 (2027-01): the writers here used to give up after 200 tries, about 2 s, and dropped what flush() had refused. flush() itself had lost nothing."""
         d = tempfile.mkdtemp()
         with multiprocessing.get_context("fork").Pool(4) as pool:
-            pool.map(_stalled, [(d, k) for k in range(1, 5)])
-        self.assertEqual(len(J.load(d)), 80)
+            accepted = {k for keys in pool.map(_stalled, [(d, k) for k in range(1, 5)]) for k in keys}
+        self.assertEqual((len(accepted), accepted - set(J.load(d))), (80, set()))
 
     def test_several_processes_share_one_journal_without_losing_records(self):
         d = tempfile.mkdtemp()
         with multiprocessing.get_context("fork").Pool(4) as pool:
-            pool.map(_w, [(d, k) for k in range(1, 5)])
-        self.assertEqual(len(J.load(d)), 80)
+            accepted = {k for keys in pool.map(_w, [(d, k) for k in range(1, 5)]) for k in keys}
+        self.assertEqual((len(accepted), accepted - set(J.load(d))), (80, set()))
         with open(J.path_for(d)) as f:
             json.load(f)
 
@@ -223,7 +227,7 @@ class RedactionTests(unittest.TestCase):
             recs = {}
             J.observe(recs, obs(argv=raw), 1.0)
             key = f"claude:{SID}"
-            self.assertEqual(recs[key]["argv"], ["claude", "--model", "opus", "--token", "<redacted>", "<redacted>"])
+            self.assertEqual(recs[key]["argv"], ["claude", "--model", "opus", "--token", "<redacted>", "--url=<redacted>"])
             recs[key]["argv"] = raw  # stale scanner from before reload
             self.assertTrue(J.flush(d, recs, 1.0))
             stored = Path(J.path_for(d)).read_text()
@@ -231,11 +235,10 @@ class RedactionTests(unittest.TestCase):
             self.assertNotIn("private", stored)
             self.assertIn("private", raw)
 
-    def test_migration_is_atomic_lossless_private_and_retries_after_contention(self):
+    def test_migration_is_lossless_private_retries_and_keeps_the_old_file_for_a_day(self):
         with tempfile.TemporaryDirectory() as d:
-            path = Path(J.path_for(d))
-            records = {str(i): obs(argv=["claude", "--token=private"], last=i, pinned=i == 0)
-                       for i in range(J.RECORD_MAX + 1)}
+            path, copy = Path(J.path_for(d)), Path(J.copy_path(d))
+            records = {f"claude:{i}": dict(obs(argv=["claude", "--token=private"], sid=str(i)), last=i, pinned=i == 0) for i in range(J.RECORD_MAX + 1)}
             original = json.dumps(dict(version=1, records=records, extra="keep"))
             path.write_text(original)
             path.chmod(0o644)
@@ -252,42 +255,104 @@ class RedactionTests(unittest.TestCase):
             doc = json.loads(path.read_text())
             self.assertEqual(doc["extra"], "keep")
             self.assertEqual(set(doc["records"]), set(records))
-            self.assertTrue(doc["records"]["0"]["pinned"])
+            self.assertTrue(doc["records"]["claude:0"]["pinned"])
             self.assertNotIn("private", str(doc))
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             with patch.object(os, "replace") as replace:
                 J.load(d)
                 replace.assert_not_called()
+            self.assertEqual((copy.read_text(), copy.stat().st_mode & 0o777), (original, 0o600))       # the way back
+            now = time.time()
+            self.assertTrue(J.flush(d, {}, 301.0))
+            self.assertTrue(copy.exists())
+            os.utime(copy, (now - J.COPY_KEEP_S - 1,) * 2)
+            short = json.loads(path.read_text())
+            lost = short["records"].pop("claude:200")
+            path.write_text(json.dumps(short))
+            self.assertTrue(J.flush(d, {}, 302.0))
+            self.assertTrue(copy.exists())                                                             # a conversation of it is missing: it stays
+            short["records"]["claude:200"] = lost
+            path.write_text(json.dumps(short))
+            J._drop_copy(d, short, now)
+            self.assertFalse(copy.exists())
 
-    def test_writes_never_replace_unreadable_journals_or_follow_links(self):
+    def test_the_old_file_is_kept_without_room_for_a_second_one_and_without_second_names(self):
+        original = json.dumps(dict(version=1, records={"claude:1": dict(obs(argv=["claude", "--token=private"]), last=1)}))
+        for blocked in ("no room", "no links"):
+            with self.subTest(blocked), tempfile.TemporaryDirectory() as d:
+                Path(J.path_for(d)).write_text(original)
+                written, real = [], J._replace
+
+                def replace(path, raw, sync):
+                    written.append(os.path.basename(path))
+                    real(path, raw, sync)
+                with patch.object(J, "_replace", replace), patch.object(os, "link", side_effect=OSError) if blocked == "no links" else patch.object(J, "MASKED", J.MASKED):
+                    self.assertTrue(J.flush(d, {}, 2.0))
+                self.assertEqual(written, (["agent-sessions.before-masking.json"] if blocked == "no links" else []) + ["agent-sessions.json"])
+                self.assertEqual(Path(J.copy_path(d)).read_text(), original)
+                self.assertLess(time.time() - os.stat(J.copy_path(d)).st_mtime, 60)
+                self.assertNotIn("private", Path(J.path_for(d)).read_text())
+
+    def test_a_file_that_needs_no_masking_leaves_no_copy(self):
         with tempfile.TemporaryDirectory() as d:
-            path = Path(J.path_for(d))
-            path.write_text("{")
-            self.assertFalse(J.flush(d, {}, 1))
-            self.assertEqual(path.read_text(), "{")
-            path.unlink()
-            target = Path(d, "other")
-            target.write_text(json.dumps(dict(records={"old": obs()})))
+            Path(J.path_for(d)).write_text(json.dumps(dict(version=1, records={"a": dict(agent="claude", last=1, argv=["claude", "--model", "opus"])})))
+            self.assertEqual(set(J.load(d)), {"a"})
+            self.assertFalse(Path(J.copy_path(d)).exists())
+
+    def test_a_file_that_holds_no_journal_is_moved_aside_reported_and_recording_goes_on(self):
+        for raw in (b"", b'{"version":1,"records":{"a', b"[]", b'{"records":[]}', b"\xff\xfe", b"[" * 100000):
+            with self.subTest(raw=raw[:30]), tempfile.TemporaryDirectory() as d:
+                path = Path(J.path_for(d))
+                path.write_bytes(raw)
+                self.assertEqual(J.load(d), {})
+                self.assertEqual(len(J.health(d)), 1)
+                self.assertTrue(J.flush(d, {"new": dict(agent="claude", last=7)}, 8.0))
+                self.assertEqual(set(J.load(d)), {"new"})
+                aside, = J._aside(d)
+                self.assertEqual((Path(aside).read_bytes(), os.stat(aside).st_mode & 0o777), (raw, 0o600))
+                self.assertIn(aside, J.health(d)[0])
+                for i in range(5):                                                                 # bounded: the newest three
+                    path.write_bytes(b"%d" % i)
+                    self.assertTrue(J.flush(d, {}, 8.0))
+                self.assertEqual([Path(p).read_bytes() for p in J._aside(d)], [b"2", b"3", b"4"])
+
+    def test_an_error_of_the_disk_is_not_a_damaged_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            J.flush(d, {"a": dict(agent="claude", last=1)}, 2.0)
+            with patch.object(J, "_bytes", side_effect=PermissionError(13, "Permission denied")):
+                self.assertFalse(J.flush(d, {}, 3.0))
+                self.assertIn("Permission denied", J.health(d)[0])
+            self.assertEqual((set(J.load(d)), J._aside(d), J.health(d)), ({"a"}, [], []))
+
+    def test_a_linked_journal_works_and_stays_a_link(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as elsewhere:
+            path, target = Path(J.path_for(d)), Path(elsewhere, "history.json")
+            target.write_text(json.dumps(dict(records={"old": dict(agent="claude", last=5)})))
             path.symlink_to(target)
-            self.assertEqual(J.load(d), {})
-            self.assertFalse(J.flush(d, {}, 1))
+            self.assertEqual(set(J.load(d)), {"old"})
+            self.assertTrue(J.flush(d, {"new": dict(agent="claude", last=7)}, 8))
             self.assertTrue(path.is_symlink())
-            path.unlink()
-            Path(str(path) + f".{os.getpid()}.tmp").symlink_to(target)
-            before = target.read_bytes()
-            self.assertTrue(J.flush(d, {}, 1))
-            self.assertEqual(target.read_bytes(), before)
+            self.assertEqual(set(json.loads(target.read_text())["records"]), {"old", "new"})
+            self.assertEqual(os.listdir(elsewhere), ["history.json"])
+            other = Path(elsewhere, "untouched")
+            other.write_text("x")
+            Path(str(path) + f".{os.getpid()}.tmp").symlink_to(other)                              # a link where a temporary file goes is not followed
+            self.assertTrue(J.flush(d, {}, 9))
+            self.assertEqual(other.read_text(), "x")
 
-
-    def test_one_odd_record_hides_nothing_and_survives(self):
+    def test_damaged_records_hide_nothing_stop_nothing_and_survive(self):
+        odd = {"odd": "text", "no agent": {"last": 1}, "last is text": dict(agent="claude", last="soon"), "last is null": dict(agent="claude", last=None),
+               "cwd is a list": dict(agent="claude", last=1, cwd=["/w"])}
         with tempfile.TemporaryDirectory() as d:
             path = Path(J.path_for(d))
-            path.write_text(json.dumps(dict(version=1, records={"good": dict(agent="claude", last=5), "odd": "text", "no agent": {"last": 1}, "odd argv": dict(agent="codex", last=6, argv="codex --token private")})))
-            self.assertEqual(set(J.load(d)), {"good", "odd argv"})
+            good = {"good": dict(agent="claude", last=5), "odd argv": dict(agent="codex", last=6, argv="codex --token private"), "a number": dict(agent="claude", last=6, argv=["claude", 5])}
+            path.write_text(json.dumps(dict(version=1, records={**odd, **good})))
+            self.assertEqual(set(J.load(d)), set(good))
             self.assertTrue(J.flush(d, {"new": dict(agent="devin", last=7)}, 8.0))
-            self.assertEqual(set(J.load(d)), {"good", "odd argv", "new"})
-            self.assertEqual(set(json.loads(path.read_text())["records"]), {"good", "odd", "no agent", "odd argv", "new"})
+            self.assertEqual(set(J.load(d)), {*good, "new"})
+            self.assertEqual({k: v for k, v in json.loads(path.read_text())["records"].items() if k in odd}, odd)
             self.assertNotIn("private", path.read_text())
+            self.assertIn("5 damaged records are kept", J.health(d)[0])
 
     def test_the_old_file_stays_when_the_new_one_does_not_read_back(self):
         with tempfile.TemporaryDirectory() as d:

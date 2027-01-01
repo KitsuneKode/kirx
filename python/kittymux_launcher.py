@@ -214,6 +214,8 @@ def build_rows(events: list[dict], windows: list[dict], closed: list[dict], inst
         bits = [f"closed {_age(now - float(c.get('last', now)))} ago"]
         if c.get("turns"):
             bits.append(f"{c['turns']} runs")
+        if c.get("blocked"):
+            bits.append(f"opens a shell: {clean_text(c['blocked'], 24)} held a secret")
         rows.append({"kind": "closed", "agent": c.get("agent", ""), "tone": "", "jkey": c.get("key"), "pinned": life == "pinned", "settled": life == "settled",
                      "action": {"op": "reopen", "key": c.get("key")},
                      "text": f"{'★' if life == 'pinned' else '↺'}  {clean_text(c.get('agent', 'agent'), 24)}  {clean_text(c.get('tab') or '', 60)}   {_short(c.get('cwd', ''), home)}   {' · '.join(bits)}"

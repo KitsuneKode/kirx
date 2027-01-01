@@ -17,6 +17,8 @@ import stat
 import tempfile
 import time
 
+import kittymux_mask
+
 RECORD_MAX = 300
 MAX_AGE_S = 90 * 86400
 HEARTBEAT_S = 60.0
@@ -58,7 +60,7 @@ def observe(records: dict, obs: dict, now: float) -> bool:
     for field in ("cwd", "tab", "argv", "mode", "sid"):
         value = obs.get(field)
         if field == "argv" and value:
-            value = redact_argv(value)
+            value = kittymux_mask.command(value)
         if value and rec.get(field) != value:
             rec[field] = value
             changed = True
@@ -98,62 +100,126 @@ def path_for(state_dir: str) -> str:
     return os.path.join(state_dir, "agent-sessions.json")
 
 
+NUMBERS = ("first", "last", "turns", "work_s", "work_since", "flags_ts")
+MASKED = 1                            # the rule (kittymux_mask) the stored commands went through. An older kirX drops this mark when it writes, and so asks for another pass
+COPY_KEEP_S = 86400.0
+ASIDE_KEEP = 3
+
+
 def _usable(record) -> bool:
-    return isinstance(record, dict) and bool(record.get("agent"))
+    """A record everything here can read. Any other stays in the file, untouched and unseen."""
+    return (isinstance(record, dict) and isinstance(record.get("agent"), str) and bool(record["agent"])
+            and all(isinstance(record.get(f, 0), (int, float)) for f in NUMBERS)
+            and all(isinstance(record.get(f) or "", str) for f in ("sid", "cwd", "tab", "state")))
 
 
-def _mask(record) -> bool:
-    """Mask the stored command in place. True when that changed the record. A command that is not a list of words cannot be masked or run, so only it goes."""
-    if not isinstance(record, dict) or record.get("argv") is None:
-        return False
-    argv = record["argv"]
-    safe = redact_argv(argv) if isinstance(argv, list) else None
-    if safe == argv:
-        return False
-    if safe is None:
-        del record["argv"]
-    else:
-        record["argv"] = safe
-    return True
+def copy_path(state_dir: str) -> str:
+    """The journal as it was before its commands were masked, kept for a day."""
+    return os.path.join(state_dir, "agent-sessions.before-masking.json")
 
 
-def _read(state_dir: str) -> tuple[dict, bool]:
-    """(the document, whether it needs a rewrite). Only absence means empty: unreadable data raises, so a merge never replaces it. One odd record is kept as it is
-    and hides nothing else."""
+class Unreadable(ValueError):
+    """The file is there and holds no journal (empty, cut off, something else)."""
+
+
+def _bytes(state_dir: str) -> tuple[bytes, int] | None:
+    """(the file, its mode), None when there is none. It may be a link (a state folder kept elsewhere); what it points at must be the user's own regular file."""
     try:
-        fd = os.open(path_for(state_dir), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(path_for(state_dir), os.O_RDONLY | os.O_NONBLOCK)
     except FileNotFoundError:
-        return {"version": 1, "records": {}}, False
-    with os.fdopen(fd, encoding="utf-8") as f:
-        mode = os.fstat(fd).st_mode
-        if not stat.S_ISREG(mode):
-            raise ValueError("invalid journal file")
-        data = json.load(f)
-    if not isinstance(data, dict) or data.get("version", 1) != 1 or not isinstance(data.get("records"), dict):
-        raise ValueError("unsupported journal")
-    masked = [_mask(record) for record in data["records"].values()]
-    return data, any(masked) or stat.S_IMODE(mode) != 0o600
+        return None
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid():
+            raise OSError("the journal is not a file of this user")
+        return f.read(), stat.S_IMODE(st.st_mode)
+
+
+def _parse(raw: bytes) -> dict:
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError) as e:
+        raise Unreadable(str(e)) from None
+    if not isinstance(data, dict) or not isinstance(data.get("records"), dict):
+        raise Unreadable("no records")
+    return data
+
+
+def _read(state_dir: str) -> tuple[dict, bool, bytes]:
+    """(the document with every command masked, whether it needs a rewrite, the old file when a rewrite would lose words of it)."""
+    found = _bytes(state_dir)
+    if found is None:
+        return {"version": 1, "records": {}, "masked": MASKED}, False, b""
+    raw, mode = found
+    data = _parse(raw)
+    if data.get("masked") == MASKED:
+        return data, mode != 0o600, b""
+    changed = [kittymux_mask.record(rec) for rec in data["records"].values()]
+    data["masked"] = MASKED
+    return data, True, raw if any(changed) else b""
 
 
 def load(state_dir: str) -> dict:
     try:
-        data, dirty = _read(state_dir)
-    except (OSError, ValueError, RecursionError):
+        data, dirty, _ = _read(state_dir)
+    except (OSError, ValueError):
         return {}
     if dirty:
-        # Another writer may have added records since that read: migrate what is there NOW, under the lock, without retention or pruning.
+        # Another writer may have added records since that read: rewrite what is there NOW, under the lock, without retention or pruning.
         try:
             lock = _lock(state_dir, 0)
             if lock is not None:
                 try:
-                    data, dirty = _read(state_dir)
+                    data, dirty, old = _read(state_dir)
                     if dirty:
-                        _write(state_dir, data, sync=True)
+                        _write(state_dir, data, old)
                 finally:
                     os.close(lock)
-        except (OSError, ValueError, RecursionError):
-            pass  # still return masked data, retry migration on the next access
+        except (OSError, ValueError):
+            pass  # still return masked data, retry on the next access
     return {k: r for k, r in data["records"].items() if _usable(r)}
+
+
+def _for_writing(state_dir: str, now: float) -> tuple[dict, bytes]:
+    """The document to merge into, under the lock. A file that holds no journal is moved aside, never overwritten, and a new one starts. An error of the disk or of
+    permissions is not that: it raises, and the next write tries again."""
+    try:
+        data, _, old = _read(state_dir)
+        return data, old
+    except Unreadable:
+        real = os.path.realpath(path_for(state_dir))
+        aside = os.path.join(os.path.dirname(real), f"agent-sessions.unreadable-{time.strftime('%Y%m%d-%H%M%S', time.localtime(now))}")
+        while os.path.lexists(aside + ".json"):
+            aside += "x"
+        os.replace(real, aside + ".json")
+        os.chmod(aside + ".json", 0o600)
+        for path in _aside(state_dir)[:-ASIDE_KEEP]:
+            os.unlink(path)
+        return {"version": 1, "records": {}, "masked": MASKED}, b""
+
+
+def _aside(state_dir: str) -> list[str]:
+    """Files that were moved aside, oldest first."""
+    import glob
+    return sorted(glob.glob(glob.escape(os.path.dirname(os.path.realpath(path_for(state_dir)))) + "/agent-sessions.unreadable-*.json"), key=lambda p: (os.stat(p).st_mtime_ns, p))
+
+
+def health(state_dir: str) -> list[str]:
+    """What is wrong with the journal, for `kirx doctor`: one sentence each."""
+    out = []
+    try:
+        found = _bytes(state_dir)
+        odd = [k for k, r in _parse(found[0])["records"].items() if not _usable(r)] if found else []
+        if odd:
+            out.append(f"{len(odd)} damaged record{'s are' if len(odd) > 1 else ' is'} kept in the session history but not shown")
+    except OSError as e:
+        out.append(f"the session history cannot be read and nothing is recorded ({e.strerror or e}): {path_for(state_dir)}")
+    except ValueError:
+        out.append("the session history is damaged: the next recorded session moves it aside and starts a new one")
+    for path in _aside(state_dir):
+        size = os.stat(path).st_size
+        out.append(f"a damaged session history was moved aside ({'it is empty' if not size else f'{size} bytes'}): {path}   delete it when you do not need it")
+    return out
 
 
 def _lock(state_dir: str, wait: float):
@@ -182,24 +248,19 @@ def _lock(state_dir: str, wait: float):
         time.sleep(0.01)
 
 
-def _sweep(state_dir: str) -> None:
+def _sweep(folder: str) -> None:
     """Drop what a killed writer left. Only the lock holder makes these files, so under the lock every one is dead (an older release's could hold an unmasked command)."""
-    for name in os.listdir(state_dir):
+    for name in os.listdir(folder):
         if name.startswith(".agent-sessions-") or re.fullmatch(r"agent-sessions\.json\.\d+\.tmp", name):
             try:
-                os.unlink(os.path.join(state_dir, name))
+                os.unlink(os.path.join(folder, name))
             except OSError:
                 pass
 
 
-def _write(state_dir: str, data: dict, sync: bool = False) -> None:
-    """Replace the file, under the lock. The old file stays until the new one has been read back and is exactly what was meant; `sync` also puts it on the disk first
-    (a migration: rare, and the old words are gone for good after it)."""
-    for record in data["records"].values():
-        _mask(record)                                    # records a kitty still holds in memory from before a reload
-    raw = json.dumps(data, separators=(",", ":")).encode("utf-8")
-    _sweep(state_dir)
-    fd, tmp = tempfile.mkstemp(dir=state_dir, prefix=".agent-sessions-")
+def _replace(path: str, raw: bytes, sync: bool) -> None:
+    """Put `raw` at `path`, private. What was there stays until the new file has been read back and is exactly what was meant."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".agent-sessions-")
     try:
         with os.fdopen(fd, "w+b") as f:
             os.fchmod(fd, 0o600)
@@ -209,13 +270,42 @@ def _write(state_dir: str, data: dict, sync: bool = False) -> None:
                 os.fsync(fd)
             f.seek(0)
             if f.read() != raw:
-                raise OSError("the new journal does not read back")
-        os.replace(tmp, path_for(state_dir))
+                raise OSError("the new file does not read back")
+        os.replace(tmp, path)
     finally:
         try:
             os.unlink(tmp)
         except FileNotFoundError:
             pass
+
+
+def _write(state_dir: str, data: dict, old: bytes = b"") -> None:
+    """Replace the file, under the lock. `old` is the file before its commands were masked: it is kept beside the new one, on the disk before anything is replaced."""
+    path = os.path.realpath(path_for(state_dir))             # a linked journal stays a link
+    _sweep(os.path.dirname(path))
+    if old and not os.path.lexists(copy_path(state_dir)):
+        try:
+            os.link(path, copy_path(state_dir))              # the old file itself under a second name: it needs no room on a full disk, and no journal is ever edited in place
+            os.utime(copy_path(state_dir))                   # its day starts now
+            os.chmod(copy_path(state_dir), 0o600)
+        except OSError:                                      # a linked journal on another disk, or a file system without second names
+            _replace(copy_path(state_dir), old, True)
+    _replace(path, json.dumps(data, separators=(",", ":")).encode("utf-8"), bool(old))
+
+
+def _drop_copy(state_dir: str, data: dict, now: float) -> None:
+    """Remove the unmasked copy a day later, once the file as read back from the disk still has every conversation of it that is not past the limits."""
+    path = copy_path(state_dir)
+    try:
+        if now - os.stat(path, follow_symlinks=False).st_mtime < COPY_KEEP_S:
+            return
+        with open(path, "rb") as f:
+            kept = {k: r for k, r in _parse(f.read())["records"].items() if _usable(r)}
+    except (OSError, ValueError):
+        return
+    floor = min((r.get("last", 0) for r in data["records"].values() if _usable(r) and not r.get("pinned")), default=now)
+    if all(k in data["records"] or r.get("last", 0) <= floor or not r.get("sid") for k, r in kept.items()):
+        os.unlink(path)
 
 
 def flush(state_dir: str, mine: dict, now: float, wait: float = 0.0) -> bool:
@@ -226,11 +316,15 @@ def flush(state_dir: str, mine: dict, now: float, wait: float = 0.0) -> bool:
         if lock is None:
             return False
         try:
-            data, dirty = _read(state_dir)
+            data, old = _for_writing(state_dir, now)
+            _drop_copy(state_dir, data, now)
             merged = {k: r for k, r in data["records"].items() if _usable(r)}
             odd = {k: r for k, r in data["records"].items() if not _usable(r)}      # not ours to judge: kept, never merged or pruned
             for key, rec in mine.items():
                 other = merged.get(key)
+                if other is None or rec.get("argv") != other.get("argv"):
+                    rec = dict(rec)
+                    kittymux_mask.record(rec)                    # one a kitty still holds from before a reload
                 if other is None or rec.get("last", 0) >= other.get("last", 0):
                     merged[key] = dict(rec)
                     newer_flags = other if other is not None and other.get("flags_ts", 0) > rec.get("flags_ts", 0) else None
@@ -243,7 +337,7 @@ def flush(state_dir: str, mine: dict, now: float, wait: float = 0.0) -> bool:
                             merged[key][f] = newer_flags[f]
             prune(merged, now)
             data["records"] = {**odd, **merged}
-            _write(state_dir, data, sync=dirty)
+            _write(state_dir, data, old)
             return True
         finally:
             os.close(lock)
@@ -269,7 +363,7 @@ def set_flag(state_dir: str, key: str, field: str, value: bool, now: float | Non
         if lock is None:
             return False
         try:
-            data, dirty = _read(state_dir)
+            data, _, old = _read(state_dir)
             records = data["records"]
             if not _usable(records.get(key)):
                 return False
@@ -277,7 +371,7 @@ def set_flag(state_dir: str, key: str, field: str, value: bool, now: float | Non
             if field == "pinned" and value:
                 records[key]["settled"] = False                      # pinning brings a settled conversation back
             records[key]["flags_ts"] = now
-            _write(state_dir, data, sync=dirty)
+            _write(state_dir, data, old)
             return True
         finally:
             os.close(lock)
@@ -353,7 +447,7 @@ _SECRET_VALUE = re.compile(r"(?:glpat-|sk|pk|rk|sbp|ghp|gho|ghu|ghs|github_pat|x
 
 def redact_argv(argv: list) -> list:
     """A command line safe to print or paste: the value of a secret-looking flag (`--api-key X`, `--token=X`) and anything shaped like a credential become `<redacted>`.
-    Used both before storage and before printing."""
+    It guesses widely, because nothing is lost by it. What is stored goes through kittymux_mask, which does not guess."""
     out, hide_next = [], False
     for tok in argv:
         tok = str(tok)
@@ -385,21 +479,22 @@ def human_span(seconds: float) -> str:
 
 
 def recoverable(recs: list[dict]) -> list[dict]:
-    """Entries that were open work and are no longer running: what a crash or a closed kitty left behind. Needs a command to restart."""
-    result = []
+    """Entries that were open work and are no longer running: what a crash or a closed kitty left behind. Needs a command to restart. `argv` is that command without what
+    was masked, `left_out` names it, and `blocked` is the option that keeps it from being started (it held a secret and may also be a limit)."""
+    out = []
     for e in recs:
-        if e["running"] or not e.get("cwd") or not isinstance(e.get("argv"), list):
+        argv = e.get("argv")
+        if e["running"] or not e.get("cwd") or not isinstance(argv, list) or not argv:
             continue
-        # Drop a masked flag together with its operand. Never execute a placeholder.
-        argv = []
-        for token in redact_argv(e["argv"]):
-            if token == "<redacted>":
-                if argv and argv[-1].startswith("-") and "=" not in argv[-1]:
-                    argv.pop()
-                elif not argv:
-                    break
-            elif "<redacted>" not in token:
-                argv.append(token)
+        argv, left_out, blocked = kittymux_mask.startable([str(a) for a in argv])
         if argv:
-            result.append(dict(e, argv=argv))
-    return result
+            out.append(dict(e, argv=argv, left_out=left_out, blocked=blocked))
+    return out
+
+
+def start_note(entry: dict) -> str:
+    """What to tell the person about a command that is started again without some of its words, or is not started. "" when it is whole."""
+    if entry.get("blocked"):
+        return f"{entry['blocked']} held a secret that kirX does not keep, and it may also be a limit. Start {entry['agent']} yourself with it" + (
+            f" and resume {entry['sid']}." if entry.get("sid") else ".")
+    return f"started without {', '.join(entry['left_out'])}: it held a secret that kirX does not keep" if entry.get("left_out") else ""

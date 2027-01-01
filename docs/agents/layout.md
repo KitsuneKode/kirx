@@ -62,7 +62,7 @@ One Cargo workspace in `native/` shares a lockfile, dependencies and a release d
 - `python/kittymux_ledger.py` (pure) — how long agents waited on you, from an event's `t0` to its `ack_t`, at most `CAP_S` per wait: `kittymux inbox ledger`. It says how fast you got to an agent, never how long the answer took.
 - `python/kittymux_inbox.py` (pure) — typed events and their one store; `python/kittymux_quiet.py` — mute and snooze.
 - `python/kittymux_psp.py` — OSC 7501: kitty's own records where it has them, the relay's otherwise.
-- `python/kittymux_journal.py`, `kittymux_resume.py`, `kittymux_sessionfile.py` — the record of agent sessions, saving them so they come back with their conversation, and publishing a complete autosave atomically.
+- `python/kittymux_journal.py`, `kittymux_resume.py`, `kittymux_sessionfile.py` — the record of agent sessions, saving them so they come back with their conversation, and publishing a complete autosave atomically. `python/kittymux_mask.py` (pure) says what is hidden in a command before it is stored, and what that leaves of it to start again.
 - `python/kittymux_target.py` — names one pane and stops when a name matches two. `python/kittymux_workflows.py` — validated contexts for the shell key entry points. `python/kittymux_names.py` — session names.
 - `python/kittymux_bounded.py`, `kittymux_files.py`, `kittymux_cliargs.py`, `kittymux_git.py` (pure) — a table and a log with a size cap, bounded JSON reads, option values, branch and worktree without starting git.
 - `python/kittymux_diag.py`, `kittymux_diagnostics.py` — what a command says when it cannot reach a kitty; allowlisted support facts.

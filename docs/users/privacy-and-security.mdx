@@ -19,9 +19,13 @@ Anything it shows or stores that came from a terminal is treated as untrusted te
 | Who is working                          | `agents.json`                           | One file for every running kitty. State, titles, directory and a jump action. Mode `0600`, rewritten only when a visible field changed. |
 | Tabs                                    | `tabs.json`                             | One file for every running kitty. The bar's title, place, state and a jump action for every tab. Mode `0600`, rewritten only when a visible field changed. |
 | Decision log                            | `decisions-<pid>.jsonl`                 | Reason codes and window ids, never screen text.                                         |
-| Agent journal                           | `agent-sessions.json`                   | Directory, tab title, command with sensitive values masked, session id, counts. Bounded to 300 records and 90 days. |
-| Fanout tasks | `fanout-*.txt` | One private task file per fanout. Successful cleanup or eviction removes it. Agents can share its contents with their provider. |
-| Blocking permission hooks | `asks/<key>.json` | A short tool request, directory, expiry and one-use ID for the desktop answerer. This opt-in file can hold commands even in notification private mode. |
+| Agent journal                           | `agent-sessions.json`                   | Directory, tab title, command with secret values masked, session id, counts. Bounded to 300 records and 90 days. |
+| An older journal, before masking        | `agent-sessions.before-masking.json`    | Made once, when kirX first cleans an older journal. Mode `0600`. It can hold what the new one masks, so it goes at the first write after a day. |
+| A journal kirX could not read           | `agent-sessions.unreadable-<time>.json` | Mode `0600`. The newest three are kept. `kirx doctor` names them. |
+| Fanout tasks | `.kirx/task.md` in each agent's worktree | Mode `0600`, in a folder git ignores. `fanout clean` removes it with the worktree. Agents can share its contents with their provider. |
+| Blocking permission hooks | `asks/<key>.json` | A short tool request, directory, expiry and one-use ID. This opt-in file can hold commands even in notification private mode. Beside it, `.looking-<pid>` holds the number of the window you look at. |
+| A reply on its way to a prompt | `.reply-*` | The words, in a private file that is removed as it is read. |
+| Your no to the permission hook | `answers-declined.json` | Paths of settings files the card no longer offers to change. |
 | Saved sessions                          | `sessions/*.kitty-session`              | Directories, commands, titles and session ids. No conversation content.                 |
 | What an agent changed                   | `changes-<pid>.json`, `changes-objects/` | A private object store. Your repository is never written to.                           |
 | Screenshots                             | `~/Pictures/kittymux-<time>.png`        | Mode `0600`, because they can show anything that was on screen.                         |
@@ -41,8 +45,8 @@ To reduce what notifications and the inbox hold, turn on private mode with `touc
 | Window variables to quiet        | A program snoozes its own "needs you" popup.                       | A snooze lives in a private file, never a window variable, and ends are capped at 30 days.                           |
 | Agent output to what we run      | An agent causing a command to run.                                 | kirX never executes text from a pane. Resume commands are rebuilt as arguments from validated pieces, never through a shell. |
 | Session files                    | An edited file running something unexpected.                       | A restored agent asks first, and its record is validated. Anything else opens a shell.                               |
-| Output that leaves the machine   | A pasted `sessions list --json` leaking a token passed as a flag.  | The journal and printed output mask sensitive flags and common credential formats. Recovery omits masked arguments. |
-| Fan-out prompts                  | A prompt becoming a shell command or an option.                    | Read from stdin into a private file. Only its reference appears in the launch command. Refused if it starts with `-`, contains NUL or is over 8000 characters.         |
+| Output that leaves the machine   | A pasted `sessions list --json` leaking a token passed as a flag.  | The journal masks the values of secret options and known credential formats. Printed output masks anything that looks like one. A restart leaves masked options out and says so. |
+| Fan-out prompts                  | A prompt becoming a shell command or an option.                    | Kept in a private file in the agent's own worktree. Only the file's name appears in the launch command. Refused if it starts with `-`, contains NUL or is over 8000 characters.         |
 | Running git in your repositories | A hostile repository's config, hooks or filters run in the background. | A detached, low-priority helper with the file-system monitor, external diff and textconv off, no terminal and `safe.directory` honoured. |
 | Destructive commands             | `uninstall --purge` deleting a mistyped state directory.           | Refused unless the directory is recognisably kirX's. It never follows a symlink.                                 |
 
