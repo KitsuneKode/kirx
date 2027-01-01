@@ -129,7 +129,7 @@ def hide(boss, w):
     """Keep the mapped-once OS window, its grid and its renderer together."""
     import kittymux_float as floats
     import time
-    if not getattr(w, "_kirx_drawer", None) or not hasattr(w, "actions_on_removal") or not install():
+    if not getattr(w, "_kirx_drawer", None) or not install():
         return False
     from kitty.fast_data_types import toggle_os_window_visibility
     home = floats._home_tab(boss, w)
@@ -141,9 +141,6 @@ def hide(boss, w):
     w._kirx_parked = home
     w._kirx_min_order = time.monotonic_ns()
     vars(home).setdefault("_kirx_drawers", {})[w.id] = w
-    if not getattr(w, "_kirx_cleanup", False):
-        w.actions_on_removal.append(forget)
-        w._kirx_cleanup = True
     home.mark_tab_bar_dirty()
     if focused and home.active_window:
         boss.set_active_window(home.active_window, switch_os_window_if_needed=True)
@@ -153,7 +150,8 @@ def hide(boss, w):
 def reveal(boss, w, focus=True):
     from kitty.fast_data_types import toggle_os_window_visibility
     import kittymux_float as floats
-    if not getattr(w, "_kirx_parked", None):
+    # An empty home tab is false when its last shell exits.
+    if getattr(w, "_kirx_parked", None) is None:
         return False
     plan = floats.prepare(os.getpid()) if focus else {}
     if plan and not plan.get("parent"):
@@ -164,6 +162,17 @@ def reveal(boss, w, focus=True):
         boss.set_active_window(w, switch_os_window_if_needed=True)
         floats.place_later(os.getpid(), plan, w._kirx_edge)
     return True
+
+
+def destroy_window(original):
+    # Window.as_launch_command excludes any pane with actions_on_removal,
+    # even a visible shell that was hidden and restored an hour ago.
+    def destroy(w, *args, **kwargs):
+        try:
+            forget(w)
+        finally:
+            original(w, *args, **kwargs)
+    return destroy
 
 
 def destroy_tab(original):
@@ -184,10 +193,11 @@ def install():
     try:
         from kitty.boss import Boss
         from kitty.tabs import Tab
+        from kitty.window import Window
         from kitty.fast_data_types import toggle_os_window_visibility
         from kittymux_barsize import _hook
         return (callable(toggle_os_window_visibility) and callable(getattr(Tab, "destroy", None))
                 and callable(getattr(Boss, "set_active_window", None))
-                and _hook(Tab, "destroy", destroy_tab))
+                and _hook(Tab, "destroy", destroy_tab) and _hook(Window, "destroy", destroy_window))
     except (ImportError, AttributeError):
         return False

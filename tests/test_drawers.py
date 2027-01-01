@@ -155,10 +155,33 @@ class DrawerTests(unittest.TestCase):
             self.assertTrue(drawer.hide(boss, w))
             fdt.toggle_os_window_visibility.assert_called_once_with(3, False)
             self.assertEqual(drawer.parked(home), (w,))
+            # Kitty skips windows with removal actions during session save.
+            self.assertEqual(w.actions_on_removal, [])
             self.assertTrue(drawer.reveal(boss, w))
             fdt.toggle_os_window_visibility.assert_called_with(3, True)
             self.assertFalse(drawer.parked(home))
             self.assertEqual(w.os_window_id, 3)
+            self.assertTrue(drawer.hide(boss, w))
+            destroy = Mock()
+            drawer.destroy_window(destroy)(w)
+            destroy.assert_called_once_with(w)
+            self.assertFalse(drawer.parked(home))
+
+    def test_last_shell_exit_reveals_the_parked_drawer_without_focus(self):
+        from unittest.mock import Mock, patch
+        import kittymux_drawer as drawer
+        class EmptyTab(list):
+            mark_tab_bar_dirty = Mock()
+        home = EmptyTab()
+        w = NS(id=7, os_window_id=3, _kirx_parked=home)
+        home._kirx_drawers = {7: w}
+        boss = NS(shutting_down=False, is_quitting=False, set_active_window=Mock())
+        fdt = NS(get_boss=lambda: boss, toggle_os_window_visibility=Mock())
+        with patch.dict(sys.modules, {"kitty.fast_data_types": fdt}):
+            drawer.destroy_tab(Mock())(home)
+        fdt.toggle_os_window_visibility.assert_called_once_with(3, True)
+        boss.set_active_window.assert_not_called()
+        self.assertFalse(drawer.parked(home))
 
     def test_home_close_requires_the_same_hidden_drawer(self):
         from unittest.mock import Mock

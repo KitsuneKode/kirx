@@ -4,7 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/). Versions follow [SemVer
 
 ## [Unreleased]
 
-- Switching drawer edges with a card open keeps the same shell visible after the card closes.
+- Switching drawer edges with a card open keeps the same shell visible after the card closes. A drawer you hid and reopened is included when you save all windows. A hidden drawer reappears if its last home pane exits.
 
 - Closing a floating card now releases its picture before the window disappears. Repeatedly putting a float back used to leave a copy of the picture in memory.
 
