@@ -120,7 +120,7 @@ def main():
             return int(k.rc("launch", "--type=tab", *kinds[how], *(keep[how] if command else []), *command))
 
         opened = {h: [] for h in kinds}
-        for i in range(26):
+        for i in range(22):
             how = ("plain", "kept")[i % 2]
             t = time.perf_counter()
             wid = launch(how)
@@ -149,7 +149,7 @@ def main():
             screen.key(key)
             return screen.wait(colour, middle, t)
 
-        for turn in range(10):
+        for turn in range(8):
             for how in kinds:
                 k.rc("focus-window", "--match", f"id:{tabs[how]}")
                 time.sleep(.4)

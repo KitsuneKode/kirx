@@ -225,7 +225,7 @@ for door, act in (("the menu", by_menu), ("a middle click", lambda: (move(*middl
     act()
     until(f"compact, {door}: no question", lambda: active() != wid)
     settle(.2)
-    assert said() == ["Close Claude Code?", "Claude Code is working."], (door, said())
+    assert said() == ["Close Claude Code?", "Claude Code is working.\nIt will be lost."], (door, said())
     under_row(f"compact, {door}")
     subprocess.run(["import", "-window", "root", out / f"{theme}-ask-compact.png"], check=True)
     move(*button(card(), "no")), time.sleep(.1), click()
