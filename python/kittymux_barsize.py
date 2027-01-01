@@ -434,18 +434,17 @@ def _handle(tm, x: float, y: float, button: int, action: int) -> bool:
         tm._kirx_press = None
         set_window_being_dragged()
         return True
-    if tm.tab_bar.is_vertical and button in (GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT):
-        import kittymux_pxbar
-        kittymux_pxbar.pointer(tm.os_window_id, action == GLFW_PRESS)
     if button == GLFW_MOUSE_BUTTON_RIGHT and tm.tab_bar.is_vertical:
+        import kittymux_pxbar
+        tid = tm.tab_bar.tab_id_at(int(x), int(y))
+        band = kittymux_pxbar.band_at(tm.os_window_id, x, y)
+        target = (tm.os_window_id, tid, getattr(band, "pane", 0))
         if action == GLFW_PRESS:
-            tid = tm.tab_bar.tab_id_at(int(x), int(y))
-            if tid > 0:
-                _S.peek_down = tid
-                return True
-        elif action == GLFW_RELEASE and _S.peek_down:
-            tid, _S.peek_down = _S.peek_down, 0
-            if tm.tab_bar.tab_id_at(int(x), int(y)) == tid:      # released on the same tab
+            _S.peek_down = target if tid > 0 else None
+            return bool(_S.peek_down)
+        if action == GLFW_RELEASE and _S.peek_down:
+            down, _S.peek_down = _S.peek_down, None
+            if down == target:
                 _open_tab_menu(tm, tid, x, y)
             return True
     if button == GLFW_MOUSE_BUTTON_LEFT and _S.drag is None and tm.tab_bar.is_vertical and _pxbar_click(tm, x, y, action):
@@ -667,6 +666,9 @@ def _tap_before(tm, x: float, y: float, button: int, action: int) -> bool:
     elif button == GLFW_MOUSE_BUTTON_LEFT and action == GLFW_RELEASE:
         _S.tap_drag = bool(get_tab_being_dragged()[1])
     elif button == GLFW_MOUSE_BUTTON_MIDDLE:
+        import kittymux_pxbar
+        if getattr(kittymux_pxbar.band_at(tm.os_window_id, x, y), "pane", 0):
+            return True  # never feed kitty a tab close for a pane row, even before the first verdict
         tid = tm.tab_bar.tab_id_at(int(x), int(y))
         if tid > 0 and _tab_has_agent(tm, tid):
             return True

@@ -47,6 +47,15 @@ class Group:
     hidden: int = 0                # rows folded away (the header says how many)
     heading: str = ""             # Rex session name, separate from its stable fold key
     offline: bool = False
+    members: tuple = ()            # stable tab IDs for a folded project
+    needs: int = 0
+    failed: int = 0
+
+    def fold(self):
+        """Retain only identity and counts. Folded rows cannot receive clicks or keyboard focus."""
+        needs, failed = attention((self,))
+        return replace(self, rows=(), hidden=len(self.rows), members=tuple(r.tab_id for r in self.rows),
+                       needs=needs, failed=failed)
 
 
 def settled(r: Row) -> bool:
@@ -80,7 +89,8 @@ def group(rows, *, collapse_after: int = COLLAPSE_AFTER, expanded: frozenset = f
 def _fold(key, branch, rows, expanded, limit=COLLAPSE_AFTER, **labels):
     fold = (len(rows) > limit and key not in expanded
             and all(settled(r) and not r.active and not reporting(r) for r in rows))
-    return Group(key, branch, () if fold else tuple(rows), len(rows) if fold else 0, **labels)
+    group = Group(key, branch, tuple(rows), **labels)
+    return group.fold() if fold else group
 
 
 ACTIVITY = (("Needs you", ("waiting", "limited")), ("Failed", ("error",)), ("Working", ("working",)), ("Done", ("done",)))
@@ -94,7 +104,7 @@ def by_activity(rows, folded=frozenset()) -> list[Group]:
     for row in rows:
         name = next((name for name, states in ACTIVITY if row.state in states and not row.muted), REST)
         sections[name].append(row)
-    return [Group(name, "", (), len(rs)) if name in folded else Group(name, "", tuple(rs))
+    return [Group(name, "", tuple(rs)).fold() if name in folded else Group(name, "", tuple(rs))
             for name, rs in sections.items() if rs]
 
 
@@ -162,5 +172,18 @@ def step(groups, active_tab_id: int, direction: int):
     return ids[(ids.index(active_tab_id) + (1 if direction > 0 else -1)) % len(ids)]
 
 
+def attention(groups) -> tuple[int, int]:
+    """Local requests and failures, whether or not their rows are currently visible."""
+    needs = failed = 0
+    for group in groups:
+        needs += group.needs
+        failed += group.failed
+        for row in group.rows:
+            if not row.muted and not row.rex_session:
+                needs += row.state in ("waiting", "limited")
+                failed += row.state == "error"
+    return needs, failed
+
+
 def needs_you(groups) -> int:
-    return sum(1 for g in groups for r in g.rows if r.state == "waiting" and not r.muted and not r.rex_session)
+    return attention(groups)[0]

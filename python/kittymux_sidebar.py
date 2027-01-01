@@ -48,24 +48,26 @@ def attached_rows(boss, rows, hosts):
 
 
 def click(tm, x, y, action):
-    """The pixel tab bar's own targets (kittymux_pxbar): a press then a release on the same close cross closes that tab
-    (busy agents ask first); a click on a folded group's label opens it. True when the event was ours."""
+    """Consume controls and pane releases. Let kitty see the press that arms a tab drag."""
     import kittymux_barsize as BS
+    import kittymux_tabactions as actions
     from kitty.fast_data_types import GLFW_PRESS, GLFW_RELEASE, get_boss
     osw = tm.os_window_id
+    if action == GLFW_PRESS:
+        BS._S.px_down = None
     if not kittymux_pxbar.active(osw):
         return False
     if action == GLFW_PRESS:
         if BS._in_divider(tm, x):                     # the resize grab zone overlaps the row ends: the divider comes first
             return False
-        tid = kittymux_pxbar.close_hit(osw, x, y)
+        target = kittymux_pxbar.close_hit(osw, x, y)
         band = kittymux_pxbar.band_at(osw, x, y)
-        if tid:
-            BS._S.px_down = ("close", tid)
+        if target:
+            BS._S.px_down = ("close", target)
             return True
         if band is not None and getattr(band, "pane", 0):
-            BS._S.px_down = ("pane", (osw, band.tab_id, band.pane))
-            return True
+            BS._S.px_down = ("pane", (osw, band.tab_id, band.pane, band.request))
+            return False
         if band is not None and band.kind == "rex-session":
             BS._S.px_down = ("rex-session", (osw, band.rex_session))
             return True
@@ -83,21 +85,30 @@ def click(tm, x, y, action):
         kind, what = BS._S.px_down
         BS._S.px_down = None
         if kind == "close" and kittymux_pxbar.close_hit(osw, x, y) == what:
-            kittymux_pxbar.close_tab(get_boss(), what)
+            _, tid, wid = what
+            if wid:
+                actions.close_pane(get_boss(), osw, tid, wid)
+            else:
+                kittymux_pxbar.close_tab(get_boss(), tid)
         elif kind == "pane":
+            from kitty.fast_data_types import get_tab_being_dragged, set_tab_being_dragged
+            BS._S.tap = None
+            if get_tab_being_dragged()[1]:
+                return False  # kitty owns the drop
+            set_tab_being_dragged()
             band = kittymux_pxbar.band_at(osw, x, y)
-            if band and (osw, band.tab_id, band.pane) == what:
+            if (band and band.kind == "tab" and (osw, band.tab_id, band.pane, band.request) == what
+                    and not kittymux_pxbar.close_hit(osw, x, y)):
                 boss = get_boss()
-                pane = boss.window_id_map.get(band.pane)
-                tab = boss.tab_for_id(band.tab_id)
-                if pane and tab and pane.tabref() is tab and tab.os_window_id == osw:
-                    if band.request:
-                        kit = os.path.join(os.path.dirname(os.path.realpath(__file__)), "modal-kit.py")
-                        boss.run_kitten_with_metadata(kit, args=("activity", "--request-pane", str(pane.id)),
-                                                      window=tm.active_tab.active_window)
-                    else:
-                        tm.set_active_tab(tab)
-                        tab.set_active_window(pane)
+                pane = actions.live_pane(boss, osw, band.tab_id, band.pane)
+                if pane and band.request:
+                    kit = os.path.join(os.path.dirname(os.path.realpath(__file__)), "modal-kit.py")
+                    boss.run_kitten_with_metadata(kit, args=("activity", "--request-pane", str(pane.id)),
+                                                  window=tm.active_tab.active_window)
+                elif pane:
+                    tab = pane.tabref()
+                    tm.set_active_tab(tab)
+                    tab.set_active_window(pane)
         elif kind == "rex-session":
             band = kittymux_pxbar.band_at(osw, x, y)
             window = tm.active_tab.active_window if tm.active_tab is not None else None

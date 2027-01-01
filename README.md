@@ -455,6 +455,8 @@ agent is busy). With the drawn sidebar on kitty 0.51.1 the menu opens at the poi
 the centre of the whole window. The panes keep drawing behind them. Esc or a click outside returns to the original pane.
 Set `KITTYMUX_DEBUG=1` to log drag errors to `barsize-debug.log`.
 
+In activity order, Close and the cross on an agent row close only its pane. Drag the row to move the tab. Folded requests and failures keep their coloured counts across config reloads.
+
 ### Reordering tabs, and moving splits ↔ tabs
 
 Kitty has native drag and drop; kirX makes it work in the vertical bar:

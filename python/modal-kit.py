@@ -112,6 +112,11 @@ def handle_result(args, answer, target_window_id, boss):
     kit, words = os.path.join(here, "palette-kit.py"), ("--origin", str(plan["origin"]), "--colors", _colors(), *extra)
     import kittymux_above
     pane = boss.window_id_map.get(plan["origin"])
+    if kind == "tab" and pointer and pane:
+        import kittymux_tabactions
+        wid = kittymux_tabactions.row_pane(pane.os_window_id, int(extra[-1]), pointer)
+        if wid:
+            words += ("--row-pane", str(wid), "--row-window", str(pane.os_window_id))
     if pane and kittymux_above.launch(boss, pane, kit, words, pointer):
         return
     sock = getattr(boss, "listening_on", "") or ""

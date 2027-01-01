@@ -17,7 +17,7 @@ BADGE = 6
 COUNT = 9
 
 
-def controls(pt, width, height, pal, hits, activity, needs, alpha):
+def controls(pt, width, height, pal, hits, activity, counts, alpha):
     import kittymux_barpx as bar
 
     cx = width / 2
@@ -39,8 +39,8 @@ def controls(pt, width, height, pal, hits, activity, needs, alpha):
             icon(pt, cx, cy, pal.text if on else pal.muted)
         else:
             bar._stroke(pt, pal.muted, 1.4, ((cx - PLUS, cy), (cx + PLUS, cy)), ((cx, cy - PLUS), (cx, cy + PLUS)))
-        if name == "activity" and needs:
-            pt.dot(cx + bar.STEP, cy - bar.STEP, 3, pal.accent)
+        if name == "collapse":
+            bar.attention_dots(pt, counts, pal, cx + bar.STEP, cy - bar.STEP)
         if name == "collapse":      # all of the header: the icon is elsewhere on the wide bar, and a second click there must still land
             bar._action(hits, name, 0, 0, width, bar.HEADER_H, pt.s)
         else:
@@ -92,7 +92,7 @@ def render(pt, groups, pal, width, height, hits, start, alpha, activity):
     import kittymux_barpx as bar
 
     cx, cr, s = width / 2, pt.cr, pt.s
-    bottom = controls(pt, width, height, pal, hits, activity, bar.G.needs_you(groups), alpha)
+    bottom = controls(pt, width, height, pal, hits, activity, bar.G.attention(groups), alpha)
     entries = [(g, r) for g in groups for r in (g.rows or (None,))]
     total = len(entries)
     start = max(0, min(start, max(0, total - 1)))
@@ -112,8 +112,7 @@ def render(pt, groups, pal, width, height, hits, start, alpha, activity):
             y += gap
         lo, hi = round(y * s), round((y + ROW) * s)
         if row is None:
-            label = f"+{group.hidden}"
-            pt.text(cx - pt.text_w(label, bar.T_META) / 2, y + ROW / 2, label, bar.T_META, pal.faint)
+            bar.fold_counts(pt, group, pal, cx, y + ROW / 2, compact=True)
             hits.append(bar.Hit("group", lo, hi, project=group.project))
         else:
             with bar._dimmed(cr, group.offline, lo, width * s, hi - lo):

@@ -72,8 +72,8 @@ class CloseCrossTest(unittest.TestCase):
         PX._S.windows.update(self._saved)
 
     def test_the_cross_is_the_row_end_in_its_first_line(self):
-        self.assertEqual(PX.close_hit(7, 290, 70), 11)
-        self.assertEqual(PX.close_hit(7, 270, 95), 11)
+        self.assertEqual(PX.close_hit(7, 290, 70), (7, 11, 0))
+        self.assertEqual(PX.close_hit(7, 270, 95), (7, 11, 0))
 
     def test_the_title_and_the_second_line_are_not_the_cross(self):
         self.assertEqual(PX.close_hit(7, 120, 70), 0)

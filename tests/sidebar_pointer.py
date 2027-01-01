@@ -34,6 +34,9 @@ sock, folder, theme = sys.argv[1:]
 original = sum(h["kind"] == "tab" for h in state()["hits"])
 click("group", "Needs you")
 until(lambda d: sum(h["kind"] == "tab" for h in d["hits"]) < original, "waiting pane did not fold")
+run("kitty", "@", "--to", sock, "load-config")
+time.sleep(.6)
+until(lambda d: "Needs you" in d["groups"] and not has(d, 2), "reload unfolded the section")
 click("group", "Needs you")
 until(lambda d: has(d, 2), "waiting pane did not unfold")
 click("tab", 2)
@@ -69,3 +72,28 @@ run("import", "-window", "root", Path(folder) / f"{theme}-read-hover.png")
 click("act", "read-done")
 until(lambda d: "Done" not in d["groups"] and d["active"] == 1, "Done persisted or stole focus")
 print("ok  fold, unfold, split request, Escape, sibling focus and read Done")
+
+# A middle click never offers the whole tab to kitty. The cross must use the header's pane guard.
+row = next(h for h in state()["hits"] if h.get("pane") == 1)
+run("xdotool", "mousemove", 55, row["y0"] + 12, "click", 2)
+time.sleep(.25)
+assert has(state(), 1) and has(state(), 2) and not state()["page"]
+cross = round(card["width"] - 17 * scale), round(row["y0"] + 15 * scale)
+run("xdotool", "mousemove", *cross, "click", 1)
+time.sleep(.3)
+assert has(state(), 1) and has(state(), 2), "working cross skipped the question"
+if state()["page"] == "ask":
+    run("xdotool", "key", "y")
+else:
+    run("xdotool", "click", 1)
+until(lambda d: not has(d, 1) and has(d, 2), "close took a sibling or left the chosen pane")
+row = next(h for h in state()["hits"] if h.get("pane") == 2)
+run("xdotool", "mousemove", 55, row["y0"] + 12, "mousedown", 1)
+try:
+    for i in range(1, 11):
+        run("xdotool", "mousemove", 55 + i * 3, row["y0"] + 12 + i * 8)
+        time.sleep(.03)
+    assert state()["drag"] == [row["tab_id"], True], "no native tab drag on the agent row"
+finally:
+    run("xdotool", "mouseup", 1)
+print("ok  reload, middle click, guarded pane close, native tab drag")

@@ -382,14 +382,14 @@ def _panes_state() -> dict:
 
 
 @_per_pass
-def _close_ask(tab_id: int) -> str:
+def _close_ask(tab_id: int, pane=None) -> str:
     """The close guard's short question for this tab, when one of its panes is asking; '' otherwise (and always when the guard never ran)."""
     guard = sys.modules.get("kittymux_closeguard")
     if guard is None:
         return ""
     try:
         tab = get_boss().tab_for_id(tab_id)
-        return guard.short_for([w.id for w in tab.windows]) if tab is not None else ""
+        return guard.short_for([pane.id] if pane else [w.id for w in tab.windows]) if tab is not None else ""
     except Exception:
         return ""
 
@@ -930,7 +930,7 @@ def _px_row(tab, pal, rail=False, *, pane=None, selected=False) -> "kittymux_gro
     else:
         mark = kittymux_logos.logo_for_cmdlines(foreground)
         tint = kittymux_agents.TOOL_TINTS.get(mark)
-    ask = kittymux_place.clean(_close_ask(tab.tab_id) or "")          # the close guard asking on this row comes first
+    ask = kittymux_place.clean(_close_ask(tab.tab_id, pane) or "")          # the close guard asking on this row comes first
     msg = ask or kittymux_place.clean(kittymux_agents.resolve_msg(entry or None, state) or "")
     meta, tone = "", ""
     if state == "waiting":
@@ -999,12 +999,12 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
                 activity = kittymux_pxbar.by_activity()
                 tabs = tm.tab_bar_data if tm is not None else ()
                 rows = ([r for t in tabs for r in sidebar.activity_rows(t, pal, get_boss(), _panes_state(), _base_window,
-                                                                         _leader_cmdlines, _px_row)] if activity and not rail
+                                                                         _leader_cmdlines, _px_row)] if activity
                         else [_px_row(t, pal, rail) for t in tabs])
                 hosts = kittymux_pxbar.rex_hosts()
                 attached = sidebar.attached_rows(get_boss(), rows, hosts) if hosts else {}
                 groups = kittymux_groups.sidebar(rows, hosts, attached, expanded=kittymux_pxbar.expanded(), activity=activity,
-                                                 folded=kittymux_pxbar.folds(osw) if not rail else ())
+                                                 folded=kittymux_pxbar.folds(osw) if activity else ())
                 if not activity:
                     kittymux_pxbar.prune_expanded(g.project for g in groups)
                 kittymux_pxbar.publish(osw, groups, pal, activity)

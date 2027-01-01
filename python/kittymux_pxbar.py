@@ -21,6 +21,8 @@ PLACEHOLDER = "/kittymux/pxbar"          # any non-empty path: kitty takes the P
 _S = sys.modules.setdefault("_kittymux_pxbar_rt", types.SimpleNamespace(windows={}, resources=None, last_ms=0.0, expanded=set()))
 if not hasattr(_S, "expanded"):
     _S.expanded = set()
+if not hasattr(_S, "folds"):
+    _S.folds = {}                         # preferences survive picture resets on config reload
 if not hasattr(_S, "view"):
     _S.view = {}                          # os window id → {"start", "user", "active"}: where the picture is scrolled to; dropped by clear()
 
@@ -137,9 +139,23 @@ def picture_height(fb_h) -> int:
         return 1
 
 
+def folds(osw, order="activity"):
+    return _S.folds.setdefault(osw, {}).setdefault(order, set())
+
+
+def fold_project(osw, project, fold):
+    hidden = folds(osw, "project")
+    if fold:
+        hidden.add(project)
+        _S.expanded.discard(project)
+    else:
+        hidden.discard(project)
+        _S.expanded.add(project)
+
+
 def prune(live) -> None:
     """Forget OS windows that are gone (their picture and scroll): the state is keyed by something that keeps arriving."""
-    for table in (_S.windows, _S.view):
+    for table in (_S.windows, _S.view, _S.folds):
         for osw in [k for k in table if k not in live]:
             table.pop(osw, None)
 
@@ -224,20 +240,10 @@ def stack(tab, lead, read):
 REST_S = 0.45
 
 
-def folds(osw):
-    return _S.view.get(osw, {}).get("folds", set())
-
-
 def toggle_section(osw, project):
     view = _S.view[osw]
-    view.setdefault("folds", set()).symmetric_difference_update({project})
+    folds(osw).symmetric_difference_update({project})
     view.update(immediate=True, user=True)
-
-
-def pointer(osw, pressed):
-    view = _S.view.get(osw)
-    if view is not None:
-        view["rest"] = time.monotonic() + (1.5 if pressed else REST_S)
 
 
 def _settle(timer):
@@ -252,22 +258,23 @@ def _settle(timer):
 
 
 def _defer(view, old, groups):
-    """Stock kitty sends no sidebar motion. Allow a short rest for a change of order, extended by clicks."""
-    if not old or view.pop("immediate", False):
-        view.pop("order", None)
-        return False
-    def order(seq):
-        return tuple((g.project, tuple((r.tab_id, getattr(r, "pane", 0)) for r in g.rows)) for g in seq)
-    target = order(groups)
-    if target == order(old):
-        view.pop("order", None)
+    """Coalesce only background reorders. A later change never moves the first deadline."""
+    def snapshot(seq):
+        order = tuple((g.project, g.members, tuple((r.tab_id, r.pane) for r in g.rows)) for g in seq)
+        active = next(((r.tab_id, r.pane) for g in seq for r in g.rows if r.active), None)
+        urgent = tuple(group for group in order if group[0] in ("Needs you", "Failed"))
+        return order, active, urgent
+
+    before, focus, urgent = snapshot(old)
+    after, selected, requests = snapshot(groups)
+    if (view.pop("immediate", False) or not old or before == after or focus != selected or urgent != requests
+            or not {key for _, _, rows in before for key in rows}.issubset(key for _, _, rows in after for key in rows)):
+        view.pop("deadline", None)
         return False
     now = time.monotonic()
-    if target != view.get("order"):
-        view.update(order=target, deadline=now + REST_S)
-    wait = max(view["deadline"], view.get("rest", 0)) - now
+    wait = view.setdefault("deadline", now + REST_S) - now
     if wait <= 0:
-        view.pop("order", None)
+        view.pop("deadline", None)
         return False
     if not view.get("pending"):
         import kittymux_timers
@@ -315,6 +322,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
             active = view["active"]
     else:
         view.pop("cache", None)
+        view.pop("deadline", None)
     if view["active"] != active:                 # you moved to another tab: the view follows it again
         view.update(user=False, active=active)
     sig = (tuple(groups), pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene)
@@ -490,8 +498,8 @@ def cross_shown(opts=None) -> bool:
         return False
 
 
-def close_hit(os_window_id: int, x_px: float, y_px: float) -> int:
-    """The tab whose close cross is under a window-pixel point, else 0 (also when the cross is not drawn)."""
+def close_hit(os_window_id: int, x_px: float, y_px: float):
+    """The window, tab and pane whose close cross is under a window-pixel point, else 0 (also when the cross is not drawn)."""
     if not cross_shown():
         return 0
     w = _S.windows.get(os_window_id)
@@ -503,7 +511,7 @@ def close_hit(os_window_id: int, x_px: float, y_px: float) -> int:
         return 0                                  # the rail: a click on a tile activates it, never closes it
     if x_px < w["right"] - CLOSE_W * scale or y_px >= band.y0 + TITLE_LINE * scale:
         return 0
-    return band.tab_id
+    return os_window_id, band.tab_id, getattr(band, "pane", 0)
 
 
 def toggle_group(project: str) -> None:
