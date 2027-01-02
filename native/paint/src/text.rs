@@ -17,7 +17,6 @@ pub struct Style<'a> {
     pub width: Option<f32>, // cut with an ellipsis past this
     pub middle: bool,       // in the middle: a branch keeps its end
     pub tabular: bool,
-    pub track: f32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -230,13 +229,6 @@ fn shape(fonts: &mut Fonts, text: &str, style: &Style) -> Result<Shaped> {
     if style.tabular {
         features.push(everywhere(b"tnum", 1));
     }
-    if style.track != 0.0 {
-        features.extend([
-            everywhere(b"liga", 0),
-            everywhere(b"clig", 0),
-            everywhere(b"dlig", 0),
-        ]);
-    }
     for run in runs {
         let base = fonts.first(run.list);
         let face = run.face.unwrap_or(base);
@@ -300,17 +292,6 @@ fn shape(fonts: &mut Fonts, text: &str, style: &Style) -> Result<Shaped> {
         (line.ascent, line.descent) = (line.ascent.max(above), line.descent.max(below));
         line.runs.push((run.level, inked));
     }
-    if style.track != 0.0 {
-        // Between letters, so not after the last one.
-        let mut ends: Vec<&mut Inked> = vec![];
-        for (_, glyphs) in &mut line.runs {
-            for g in glyphs.chunk_by_mut(|a, b| a.cluster == b.cluster) {
-                ends.extend(g.last_mut());
-            }
-        }
-        ends.pop();
-        ends.into_iter().for_each(|g| g.advance += style.track);
-    }
     line.width = line.runs.iter().flat_map(|r| &r.1).map(|g| g.advance).sum();
     Ok(line)
 }
@@ -364,10 +345,7 @@ fn cut(fonts: &mut Fonts, text: &str, whole: Shaped, style: &Style, room: f32) -
 }
 
 pub fn line(fonts: &mut Fonts, text: &str, style: &Style) -> Result<Line> {
-    if !(1.0..=512.0).contains(&style.size)
-        || !style.track.is_finite()
-        || style.width.is_some_and(|w| !w.is_finite())
-    {
+    if !(1.0..=512.0).contains(&style.size) || style.width.is_some_and(|w| !w.is_finite()) {
         return Err(Error("text of a size that cannot be drawn"));
     }
     let clean: String = text

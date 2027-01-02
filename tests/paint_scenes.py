@@ -195,14 +195,14 @@ def ideas_narrow(theme, scale):
 
 class Ink:
     """The header strips as the cards mode draws them: coverage, one byte a pixel."""
-    def __init__(self, scale, n=0):
+    def __init__(self, scale, n=0, resources=None):
         import kittymux_barpx as B
         import kittymux_cards
         import kittymux_paint as dp
         pal, strip = palette("dark"), round(22 * scale)
         surf = dp.Coverage(4 * (round(240 * scale) // 4), len(SCRIPTS) * strip)
         cr = dp.Canvas(surf)
-        pt = dp.Painter(cr, scale, pal)
+        pt = dp.Painter(cr, scale, pal, resources)
         for i, name in enumerate(SCRIPTS):
             cr.save()
             cr.rectangle(0, i * strip, surf.get_width(), strip)

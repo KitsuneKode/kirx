@@ -370,6 +370,25 @@ page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, p
   [ -n "${4:-}" ] && { local -a keys; read -ra keys <<< "$4"; X key "${keys[@]}"; sleep 0.8; }
   snap "$1"; X key Escape; for _ in $(seq 30); do K ls | grep -q kittymux_modal || break; sleep 0.1; done;
 }
+look() { DISPLAY=$DISP import -window root rgb:- | sha256sum; }
+quiet() {   # the look of the window once two in a row agree
+  local now last=""
+  for _ in {1..60}; do now=$(look); [ "$now" = "$last" ] && { echo "$now"; return; }; last=$now; sleep 0.1; done
+  return 1
+}
+opened() {   # opened BEFORE WHAT: wait until a card is there, the window no longer looks like BEFORE and two looks agree
+  local now last=""
+  for _ in {1..100}; do
+    if K ls | grep -q kittymux_modal; then now=$(look); [ "$now" != "$1" ] && [ "$now" = "$last" ] && return; last=$now; fi
+    sleep 0.1
+  done
+  fail "$2 never came"
+}
+left() {   # left WHAT: Escape, and wait until the card is gone
+  X key Escape
+  for _ in {1..60}; do K ls | grep -q kittymux_modal || return 0; sleep 0.1; done
+  fail "$1 stayed"
+}
 card() {   # card RIGHT X Y: the pointer to a row of the rail, then wait until what is right of the bar has changed and two pictures in a row agree
   local now last="" rest; rest=$(DISPLAY=$DISP import -window root -crop "320x$SH+$1+0" rgb:- | sha256sum); X mousemove "$2" "$3"
   for _ in $(seq 60); do
@@ -583,8 +602,11 @@ PYTHON
       fi ;;
     rail) cols rail; snap "$s" ;;
     palette-typed) cols 30; page "$s" palette "pane" ;;
-    menu) cols 30; X mousemove $((110 * ${KMX_DPI:-96} / 96)) $((210 * ${KMX_DPI:-96} / 96)) click 3; sleep "${LOOK_WAIT:-1.8}"; snap "$s"; X key Escape; sleep 0.6 ;;
-    close) : > "$STATE/bar-activity"; cols 30; K load-config; sleep 0.8; X key ctrl+shift+q; sleep "${LOOK_WAIT:-1.8}"; snap "$s"; rm "$STATE/bar-activity"; K load-config; sleep 3 ;;     # a busy agent's tab asks on its row; the question lapses
+    menu) cols 30; X mousemove $((110 * ${KMX_DPI:-96} / 96)) $((210 * ${KMX_DPI:-96} / 96))
+      before=$(quiet) || fail "the window never came to rest"; X click 3; opened "$before" "the menu"; snap "$s"; left "the menu" ;;
+    close) : > "$STATE/bar-activity"; cols 30; K load-config; sleep 0.8      # a busy agent's tab asks on its row
+      before=$(quiet) || fail "the window never came to rest"; X key ctrl+shift+q; opened "$before" "the question"; snap "$s"; left "the question"
+      rm "$STATE/bar-activity"; K load-config; sleep 0.8 ;;
     request) cols 30; page "$s" activity "" Tab ;;
     eight-cells) cols 30; : > "$STATE/pxbar-off"; K load-config; sleep 1; snap "$s"; rm "$STATE/pxbar-off"; K load-config; sleep 1 ;;
     *-cells) cols 30; : > "$STATE/pxbar-off"; page "$s" "${s%-cells}"; rm "$STATE/pxbar-off" ;;
@@ -594,5 +616,7 @@ done
 [ -s "$STATE/tab_bar-error.log" ] && { echo "the bar raised:"; tail -15 "$STATE/tab_bar-error.log"; }
 kill -0 "$KPID" 2>/dev/null || fail "kitty died"
 # a run asked to use the native painter must not have passed with Cairo's (plain and own draw no picture at all)
-[[ ${KITTYMUX_PAINTER:-} != rust || ${KMX_KEYS:-} == plain || ${KMX_KEYS:-} == own ]] || grep -q libkirx_paint "/proc/$KPID/maps" || fail "kitty did not draw with the native painter"
+[[ ${KITTYMUX_PAINTER:-} != rust || ${KMX_KEYS:-} == plain || ${KMX_KEYS:-} == own ]] || {
+  K kitten "$REPO/tests/probe_painter.py" "$T/painter.json" && python3 -c 'import json, sys; sys.exit(json.load(open(sys.argv[1]))["painter"] != "rust")' "$T/painter.json"
+} || fail "kitty did not draw with the native painter"
 exit 0

@@ -12,7 +12,7 @@ import kittymux_logos
 import kittymux_sharedlib
 
 NAME = "rust"
-ABI = 2                  # native/paint/src/lib.rs: change both with any change to the interface
+ABI = 3                  # native/paint/src/lib.rs: change both with any change to the interface
 LIB = kittymux_sharedlib.LIB
 OVER, SOURCE = 0.0, 1.0
 BUTT, ROUND_CAP = 0, 1
@@ -24,6 +24,16 @@ class PaintError(RuntimeError):
 
 
 Error = PaintError
+
+
+def _floats(*values) -> bytes:
+    return struct.pack(f"{len(values)}f", *values)
+
+
+def _why(lib) -> str:
+    why = ct.create_string_buffer(400)
+    n = lib.kp_error(why, len(why))
+    return why.raw[:n].decode(errors="replace") or "the picture could not be drawn"
 
 
 def _open() -> ct.CDLL:
@@ -50,6 +60,11 @@ def _open() -> ct.CDLL:
         ):
             fn = getattr(lib, name)
             fn.restype, fn.argtypes = out, args
+        # The fonts it will need anyway: better now than half-way, and before a reload gives up the library that draws.
+        line = lib.kp_line(b"A", 1, b"sans-serif", 10, _floats(13.0, 400, -1.0, 0, 0), (ct.c_float * 2)())
+        if not line:
+            raise ImportError(f"{LIB} found no fonts: {_why(lib)}")
+        lib.kp_line_free(line)
         return lib
     except (OSError, AttributeError) as e:
         raise ImportError(f"{LIB} cannot be loaded: {e}") from None
@@ -60,14 +75,8 @@ _lib = _open()
 
 def _ok(done):
     if not done:
-        why = ct.create_string_buffer(400)
-        n = _lib.kp_error(why, len(why))
-        raise PaintError(why.raw[:n].decode(errors="replace") or "the picture could not be drawn")
+        raise PaintError(_why(_lib))
     return done
-
-
-def _floats(*values) -> bytes:
-    return struct.pack(f"{len(values)}f", *values)
 
 
 class _Owned:
@@ -309,10 +318,10 @@ class _Line(_Owned):
         self.ptr, self.size = ptr, (w, h)
 
 
-def line(cr, text: str, px: float, weight: int, family: str, width: float | None, tnum: bool, track: float, mid: bool) -> _Line:
-    """One line of text, set: `px`, `width` and `track` in device pixels. Longer than `width` it ends in "…", or has it in the middle."""
+def line(cr, text: str, px: float, weight: int, family: str, width: float | None, tnum: bool, mid: bool) -> _Line:
+    """One line of text, set: `px` and `width` in device pixels. Longer than `width` it ends in "…", or has it in the middle."""
     data, names, out = text.encode(errors="replace"), family.encode(), (ct.c_float * 2)()
-    style = _floats(px, weight, -1.0 if width is None else max(0.0, width), mid, tnum, track)
+    style = _floats(px, weight, -1.0 if width is None else max(0.0, width), mid, tnum)
     ptr = _ok(_lib.kp_line(data, len(data), names, len(names), style, out))
     return _Line(ptr, round(out[0]), round(out[1]))
 
@@ -327,7 +336,8 @@ def show(cr: Canvas, lo: _Line, x: float, y: float, rgba, fade: tuple[float, flo
     if type(lo) is not _Line:
         raise PaintError("text set by another painter")
     cr.set_source_rgba(*rgba)
-    _ok(_lib.kp_text(cr._c, lo.ptr, cr._ox + x, cr._oy + y, cr._ink(fade or (0.0, 0.0)), cr._clip, cr._clip_n))
+    ink = cr._ink((cr._ox + fade[0], cr._ox + fade[1]) if fade else (0.0, 0.0))
+    _ok(_lib.kp_text(cr._c, lo.ptr, cr._ox + x, cr._oy + y, ink, cr._clip, cr._clip_n))
     cr.new_path()
 
 
@@ -359,9 +369,3 @@ def mark_cover(handle: _Mark, x, y, w, h, side: int) -> bytes:
     out = ct.create_string_buffer(side * side)
     _ok(_lib.kp_mark_cover(handle.ptr, _floats(x, y, w, h), side, out))
     return out.raw
-
-
-try:
-    line(None, "A", 13.0, 400, "sans-serif", None, False, 0.0, False)        # the fonts it will need anyway: better now than half-way
-except PaintError as e:
-    raise ImportError(f"{LIB} found no fonts: {e}") from None

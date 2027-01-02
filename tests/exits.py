@@ -191,7 +191,7 @@ def card(way: str) -> str:
 def painter(way: str) -> str:
     code = DRAW.format(colors=COLORS, end=ENDS[way])
     run = subprocess.run(["kitty", "+runpy", f"import sys; sys.argv = ['x', {os.path.join(TREE, 'python')!r}]\n{code}"],
-                         env=env(), capture_output=True, text=True)
+                         env=env(KITTYMUX_PAINTER="cairo"), capture_output=True, text=True)       # what DRAW draws on
     return ended(run.returncode)
 
 

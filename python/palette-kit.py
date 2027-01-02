@@ -544,8 +544,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self._cancel_wait()
         self.stale = False
         self._measure()
-        if self.page in AC.PAGES and self.room and self.room != self._request_room():
-            self._relist(self.shown[self.cur.index]["action"] if self.cur.index < len(self.shown) else None)      # moved to another display: check again what fits
+        self._fit_request()                                         # moved to another display: check again what fits
         page = PG.PAGES[self.page]
         if self.page == "forwards":
             row = self.shown[self.cur.index] if self.cur.index < len(self.shown) else {}
@@ -557,11 +556,24 @@ class Palette(kittymux_redraw.Redraws, Handler):
         note = f"Nothing matches “{self.cur.query}”." if self.cur.query else page.empty if ready else "Reading…"
         if self.px and self._draw_px(page, keys, note) is False:      # the painter could not
             self.px = False
+            self._fit_request()
         if not self.px:
+            if self.viewport:
+                self._stop_floating()
             self._draw_cells(page, keys, note)
         self.flush()
         if self.page == "palette" and not self.told and not self.cur.query:      # a search hides news it does not match
             self._tell()
+
+    def _fit_request(self) -> None:
+        """Wrap a request again when the room for its lines is not what it was wrapped for."""
+        if self.page in AC.PAGES and self.room and self.room != self._request_room():
+            self._relist(self.shown[self.cur.index]["action"] if self.cur.index < len(self.shown) else None)
+
+    def _stop_floating(self) -> None:
+        """Kitty shows a floating card where its picture says. There is none, so this is an ordinary overlay from here on (kittymux_above.Layer.text)."""
+        self.viewport = None
+        self.write("\x1bP@kitty-kitten-result|" + b85encode(b'"text"').decode() + "\x1b\\")
 
     def _tell(self) -> None:
         """The news is on screen now: note that, so the next palette does not open with it again."""
