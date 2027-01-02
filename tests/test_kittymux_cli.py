@@ -510,6 +510,27 @@ class HooksTests(unittest.TestCase):
                     if ".bak-" in name:
                         os.unlink(os.path.join(self.home, name))
 
+    def test_the_newest_of_several_writes_in_a_row_wins_and_none_is_dropped_unseen(self):
+        """The agent replaces its file before every one of our swaps, `n` times: whatever `n`, what it wrote last is what ours is added to."""
+        path, swap = self.home + "/settings.json", agentfile._exchange
+        for n in range(1, 7):
+            with open(path, "w") as f:
+                f.write('{"n": 0}')
+            left = list(range(1, n + 1))
+
+            def between(a, b):
+                if left:
+                    with open(path + ".agent", "w") as f:
+                        json.dump({"n": left.pop(0)}, f)
+                    os.replace(path + ".agent", path)
+                return swap(a, b)
+            with mock.patch.object(agentfile, "_exchange", between):
+                agentfile.edit(path, lambda s: self.m.merge_hooks(s, status=False, ask=True))
+            with open(path) as f:
+                now = json.load(f)
+            self.assertEqual((now["n"], "hooks" in now, left), (n, True, []))
+            self.assertEqual([x for x in os.listdir(self.home) if x.startswith(".settings-")], [])
+
     def test_where_files_cannot_be_swapped_the_lines_to_add_are_shown(self):
         import contextlib
         path = self.home + "/settings.json"
@@ -566,7 +587,7 @@ class HooksTests(unittest.TestCase):
                 self.assertEqual(f.read(), "{}")
             os.chmod(lock, 0o700)
 
-    def pane(self, *argv, config="", agent="claude"):
+    def pane(self, *argv, config="", agent="claude", before=()):
         """`kirx hooks --for w<pid>.7 …` with an agent in that pane whose own environment names its config folder."""
         import io
         from contextlib import redirect_stderr, redirect_stdout
@@ -580,7 +601,7 @@ class HooksTests(unittest.TestCase):
             time.sleep(0.01)
         with open(self.home + "/state/agents.json", "w") as f:
             json.dump({"agents": [{"key": "w4242.7", "agent": agent, "state": "waiting", "published_at": time.time()}]}, f)
-        listing = [{"tabs": [{"windows": [{"id": 7, "foreground_processes": [{"pid": child.pid}]}]}]}]
+        listing = [{"tabs": [{"windows": [{"id": 7, "foreground_processes": [*before, {"pid": child.pid, "cmdline": [agent]}]}]}]}]
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(sockets, "_inbox_socket", return_value="unix:/nonexistent"), mock.patch.object(sockets, "_ls", return_value=listing), \
              redirect_stdout(out), redirect_stderr(err):
@@ -608,6 +629,20 @@ class HooksTests(unittest.TestCase):
             self.assertEqual(f.read(), '{"theme": "dark"}')
         self.assertTrue(os.path.isdir(self.home + "/state/asks"))           # so the sidebar starts saying which pane you look at
         self.assertFalse(os.path.exists(self.home + "/.claude"))            # not the default account
+
+    def test_the_file_comes_from_the_agents_own_process_not_from_a_shell_around_it(self):
+        config = self.home + "/work-claude"
+        shell = {"pid": os.getpid(), "cmdline": ["sh", "-c", "run it"]}
+        self.assertEqual(json.loads(self.pane("--json", config=config, before=[shell])[1])["path"], config + "/settings.json")
+        unreadable = {"pid": 2 ** 22 + 7, "cmdline": ["claude"]}                     # the agent ended: nobody else's environment stands in for it
+        self.assertEqual(self.pane("--json", config=config, before=[unreadable])[0], 1)
+
+    def test_a_missing_value_is_a_usage_error_and_nothing_is_looked_up(self):
+        for argv in (["--for"], ["--for", "--install"], ["--for", "w4242.7", "--install", "--seen"], ["--for", "w4242.7", "--install", "--seen", "new"],
+                     ["--for", "w4242.7", "--seen", "new", "--install"]):
+            with mock.patch.object(self.m, "_pane_plan", side_effect=AssertionError(argv)), redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(dispatch.main(["hooks", *argv]), 2, argv)
+            self.assertIn("needs a value", err.getvalue())
 
     def test_a_no_is_remembered_per_file_until_you_turn_it_on(self):
         self.assertEqual(self.pane("--no")[0], 0)

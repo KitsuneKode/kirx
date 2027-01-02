@@ -177,7 +177,8 @@ def ask_plan(agent: str, path: str) -> dict:
 
 
 def _pane_plan(key: str) -> dict | None:
-    """ask_plan for the agent in one pane, with the config folder that very process uses. None: no agent there that has such a hook."""
+    """ask_plan for the agent in one pane, with the config folder that very process uses. None: no agent there that has such a hook, or its process cannot be read."""
+    import kittymux_agents
     import kittymux_requests
     from .sockets import _inbox_socket, _ls
     if not re.fullmatch(kittymux_requests.PANE, key):
@@ -188,14 +189,13 @@ def _pane_plan(key: str) -> dict | None:
     if agent not in ASK_FILES or sock is None:
         return None
     window = next((w for o in _ls(sock) or [] for t in o["tabs"] for w in t["windows"] if str(w["id"]) == wid), {})
-    for process in window.get("foreground_processes") or []:
-        try:
-            with open(f"/proc/{process['pid']}/environ", "rb") as f:
-                env = dict(item.split("=", 1) for item in f.read().decode(errors="replace").split("\0") if "=" in item)
-        except (OSError, KeyError):
-            continue
-        return ask_plan(agent, ask_path(agent, env, env.get("HOME", "")))
-    return None
+    try:                                                  # a shell around it may have another environment
+        process = next(p for p in window.get("foreground_processes") or [] if kittymux_agents.agent_in(p.get("cmdline") or [], window.get("user_vars")) == agent)
+        with open(f"/proc/{process['pid']}/environ", "rb") as f:
+            env = dict(item.split("=", 1) for item in f.read().decode(errors="replace").split("\0") if "=" in item)
+    except (OSError, KeyError, StopIteration):
+        return None
+    return ask_plan(agent, ask_path(agent, env, env.get("HOME", "")))
 
 
 def _install_ask(agent: str, path: str, seen: tuple | None = None) -> tuple[str, list[str]]:
@@ -213,8 +213,13 @@ def _ask_on(path: str) -> None:
 def hooks_for(argv: list[str]) -> int:
     """`kirx hooks --for KEY [--install | --no] [--json]`: answers from outside for the agent in one pane. Without --install nothing is changed.
     `--seen WAS FILE`: only while that is still the file, with those bytes (the card's yes). Else 4, and the plan as it is now. 5: you have to add its `lines`."""
-    as_json = "--json" in argv
-    key = argv[argv.index("--for") + 1] if argv.index("--for") + 1 < len(argv) else ""
+    as_json, key, seen = "--json" in argv, "", None
+    it = iter(argv)
+    for a in it:
+        if a == "--for":
+            key = kittymux_cliargs.take(it, a)
+        elif a == "--seen":
+            seen = (kittymux_cliargs.take(it, a), kittymux_cliargs.take(it, a))[::-1]
     plan = _pane_plan(key)
     if plan is None:
         print("kirx hooks: no agent in that pane with a permission hook kirX knows (Claude Code, Codex, Devin)", file=sys.stderr)
@@ -226,7 +231,6 @@ def hooks_for(argv: list[str]) -> int:
         if plan["state"] == "blocked":
             print(f"kirx hooks: {plan['path']} was not changed: {plan['why']}", file=sys.stderr)
             return 1
-        seen = tuple(argv[argv.index("--seen") + 1:][:2][::-1]) if "--seen" in argv else None
         if seen is not None and seen != (plan["file"], plan["was"]):
             print(json.dumps(plan))
             return 4

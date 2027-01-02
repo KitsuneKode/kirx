@@ -8,11 +8,13 @@ import tempfile
 def open_state(path):
     """Only open regular files. A symlink or FIFO in the state directory is not a snapshot."""
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    stream = os.fdopen(fd, "rb")
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
-        stream.close()
-        raise OSError("Expected a regular state file")
-    return stream
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("Expected a regular state file")
+        return os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
 
 
 def read_json(path, default=None, limit=2 * 1024 * 1024, root=dict):

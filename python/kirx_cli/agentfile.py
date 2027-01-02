@@ -68,10 +68,13 @@ def _put(tmp: str, path: str, raw: bytes | None, ours: bytes) -> bool:
         raise ByHand
     if not os.path.islink(tmp) and _read(tmp) == raw:
         return True
-    _exchange(tmp, path)
-    if _read(tmp) != ours:                            # and once more in between: the newest wins
+    put, theirs = ours, _read(tmp)
+    while True:                                       # theirs goes back. What comes out must be what we put there: if not, they wrote once more, and that goes back
         _exchange(tmp, path)
-    return False
+        out = _read(tmp)
+        if out in (put, theirs):
+            return False
+        put, theirs = theirs, out
 
 
 def _take(tmp: str, path: str, raw: bytes | None) -> bool:
