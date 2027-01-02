@@ -117,6 +117,11 @@ def refresh(boss, ids) -> None:
                 tm.mark_tab_bar_dirty()
         except Exception:
             pass
+    try:
+        from kitty.fast_data_types import wakeup_main_loop
+        wakeup_main_loop()                       # kitty 0.49 paints a bar marked from a timer only at its next event: an idle kitty kept the question
+    except Exception:
+        pass
 
 
 def lapse(timer_id=None) -> None:
