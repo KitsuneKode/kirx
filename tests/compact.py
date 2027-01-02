@@ -153,6 +153,35 @@ for offset, action in enumerate((("click", 4), ("mousemove", width + 80, y))):
 assert active() == focused and tabs() == before
 print("PASS: dwell, immediate switch, no focus, motion, key and wheel dismissal", flush=True)
 
+
+def report(tab, state, message, kind=""):
+    """An agent's own report (OSC 7501), written to its terminal as the agent would."""
+    import base64
+    pane = next(w for t in json.loads(kitty("ls"))[0]["tabs"] if t["id"] == tab for w in t["windows"])
+    said = base64.b64encode(message.encode()).decode().rstrip("=")
+    name = os.path.basename(pane["foreground_processes"][0]["cmdline"][0])
+    with open(f"/proc/{pane['pid']}/fd/1", "w") as tty:
+        tty.write(f"\033]7501;state={state}:app={name}{kind and ':kind=' + kind}:msg={said}\033\\")
+
+
+# The card stays over another tab's news, and follows its own tab's.
+pointer("mousemove", x, y)
+until("preview did not return", changed)
+time.sleep(.2)
+card, drawn = screen().crop(box), probe()["ms"]
+report(rest[0][3], "error", "Tests failed")
+start, gone = time.monotonic(), 0
+while probe()["ms"] == drawn or time.monotonic() - start < 2:
+    assert time.monotonic() - start < 8, "the other tab's report never reached the bar"
+    gone += not changed()
+assert not gone and not ImageChops.difference(card, screen().crop(box)).getbbox(), f"another tab's news closed or changed the card ({gone})"
+report(second[3], "blocked", "Delete the old region too?", "permission")
+until("the card kept its tab's old words", lambda: changed() and ImageChops.difference(card, screen().crop(box)).getbbox(), 8)
+screen().save(out / f"{theme}-peek-new.png")
+pointer("mousemove", width + 80, y)
+until("preview did not close", lambda: not changed())
+print("PASS: the card stays over another tab's news and follows its own", flush=True)
+
 # A gap opens the sidebar's own menu, never kitty's empty-space action.
 pointer("mousemove", x, (first[2] + second[1]) // 2, "click", 3)
 until("no sidebar menu over the gap", lambda: "Compact" in menu().get("labels", ()))
@@ -199,12 +228,25 @@ until("Cancel lost a pane", lambda: not menu() and tabs() == before)
 print("PASS: question and cancel", flush=True)
 # The row under the pointer lights up and shows its cross at every window width. At 2 of 5 light ones it did not, and a click still closed.
 window = subprocess.check_output(["xdotool", "getwindowfocus"], text=True).strip()
+# And a program in a split hears of each width once: the cards fitted its pane to the window's old edge first, then again.
+sizes = out / "sizes"
+kitty("launch", "--location=vsplit", "--keep-focus", sys.executable, "-c", """import os, signal, sys
+def say(*_):
+    with open(sys.argv[1], "a") as f: print(*os.get_terminal_size(), file=f)
+signal.signal(signal.SIGWINCH, say)
+say()
+while True: signal.pause()""", str(sizes))
+until("the split never started", sizes.exists)
+time.sleep(.5)
 for wide in (1000, 1074, 1111, 1148, 1222):
+    heard = len(sizes.read_text().splitlines())
     pointer("windowsize", window, wide, base.height, "mousemove", width + 300, y, "sleep", ".3")
     row = rows()[0]
     corner = (*[round(v - 6 * scale) for v in cross(row)], *[round(v + 6 * scale) for v in cross(row)])
     rest = screen().crop(corner)
     pointer("mousemove", x, center(row))
     until(f"no cross under the pointer, {wide} px", lambda: ImageChops.difference(rest, screen().crop(corner)).getbbox(), 2)
-print("PASS: the cross shows at every window width", flush=True)
+    heard = sizes.read_text().splitlines()[heard:]
+    assert len(heard) == 1, f"{wide} px: a program in a split was resized {len(heard)} times: {heard}"
+print("PASS: the cross shows at every window width, and each width resizes a program once", flush=True)
 (out / "compact.ok").touch()

@@ -65,6 +65,25 @@ class Pointer(unittest.TestCase):
         peek.ready(7)
         self.show.assert_called_once_with(self.state)
 
+    def test_a_new_picture_closes_a_card_only_when_its_own_row_moved(self):
+        picture, moved = px._S.windows[1], NS(kind="tab", tab_id=1, y0=80, y1=160)
+        for label, change, shows, closes in (
+            ("another tab changed", dict(rows={1: "a", 2: "new"}), 0, 0),
+            ("its own text changed", dict(rows={1: "b"}), 1, 0),
+            ("its row moved", dict(hits=[moved]), 0, 1),
+            ("its tab is gone", dict(hits=picture["hits"][1:]), 0, 1),
+            ("another theme or size", dict(sig=((), "light", 96, 360, 2)), 0, 1),
+        ):
+            with self.subTest(label):
+                px._S.windows[1] = dict(picture, rows={1: "a", 2: "a"})
+                self.state.layer, self.state.row, self.state.timer = layer, _, _ = Mock(), 1, None
+                self.state.place, self.state.text = peek.place(self.state), "a"
+                self.arm.reset_mock(side_effect=True)
+                px._S.windows[1].update(change)
+                peek.settle(self.state)
+                self.assertEqual((self.arm.call_count, layer.finish.call_count), (shows, closes))
+                self.assertEqual(bool(self.state.row), not closes)
+
     def test_fast_sweep_over_20_rows_leaves_at_most_one_preview_and_all_dismissals_clear_it(self):
         rows = [NS(kind="tab", tab_id=i + 1, y0=40 * i, y1=40 * (i + 1)) for i in range(20)]
         self.state.ratio = (1, 1)
@@ -234,6 +253,29 @@ class RailVisualContract(unittest.TestCase):
                     for x in range(len(silhouettes[a][0]))
                 )
                 self.assertGreaterEqual(diff, 10, f"{a} and {b} look the same without colour (diff={diff} px)")
+
+    def test_failed_is_a_stroke_over_a_dot_on_whole_pixels(self):
+        try:
+            import cairo
+            import kittymux_barpx as B
+            import kittymux_paint as paint
+            from test_barpx import pal
+        except (ImportError, ValueError):
+            self.skipTest("cairo/pango/rsvg not installed")
+        p = pal()
+        for scale in (1.0, 1.33, 4 / 3, 1.375, 2.0):
+            for cx in (20, 20.4):
+                im = cairo.ImageSurface(cairo.FORMAT_A8, 60, 60)
+                B.alert(paint.Painter(cairo.Context(im), scale, p, None), cx, 12, p.alert)
+                im.flush()
+                rows = [bytes(im.get_data())[y * im.get_stride():][:60] for y in range(60)]
+                lit = [[x for x, v in enumerate(r) if v] for r in rows]
+                wide = round(2 * scale)
+                runs = "".join("x" if r else " " for r in lit).split()
+                with self.subTest(scale=scale, cx=cx):
+                    self.assertEqual([len(r) for r in runs], [round(5 * scale), wide])
+                    self.assertEqual({len(r) for r in lit if r}, {wide})              # no soft column beside it
+                    self.assertTrue(any(set(r) <= {0, 255} and any(r) for r in rows))
 
     def test_icons_centred_to_the_pixel_at_scales_1_133_and_2(self):
         try:

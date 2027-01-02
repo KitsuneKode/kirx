@@ -300,6 +300,9 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     w = _S.windows.get(os_window_id)
     if w is not None and w.get("sig") == sig:
         w["rows"] = raw_rows
+        peek = sys.modules.get("kittymux_peek")
+        if peek and os_window_id in peek._RT.windows:
+            peek.settle(peek._RT.windows[os_window_id])
         return False
     import kittymux_barpx as bp
     t0 = time.perf_counter()

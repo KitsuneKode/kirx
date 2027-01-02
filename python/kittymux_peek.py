@@ -72,7 +72,7 @@ def observe(osw, enabled):
     for attr, default in (("pressed", 0), ("focused", True), ("warm_until", 0.0)):
         if not hasattr(state, attr):
             setattr(state, attr, default)
-    dismiss(state)
+    settle(state)
     if not state.enabled:
         state.pressed = 0
     size = get_os_window_size(osw)
@@ -80,6 +80,23 @@ def observe(osw, enabled):
     import kittymux_pxbar as px
     state.width = px._S.windows[osw]["right"]
     state.enabled = True
+
+
+def place(state):
+    """Where the pointer's row is drawn, and everything else that decides how its card looks."""
+    import kittymux_pxbar as px
+    picture = px._S.windows.get(state.osw) or {"hits": (), "sig": ()}
+    return next((h for h in picture["hits"] if h.tab_id == state.row), None), picture["sig"][1:5]
+
+
+def settle(state):
+    """The bar changed. The card stays while its own row does, and is drawn again only for its own tab."""
+    import kittymux_pxbar as px
+    if not state.row or place(state) != getattr(state, "place", None):
+        dismiss(state)
+    elif state.layer is not None and state.timer is None and px.row(state.osw, state.row) != state.text:
+        import kittymux_timers
+        state.timer = kittymux_timers.add(__name__, "ready", SWITCH_DELAY, False)       # not from inside a draw
 
 
 def install():
@@ -156,6 +173,7 @@ def event(state, kind, values):
     dismiss(state, keep_warm=bool(tid and warm))
     if tid:
         state.row = tid
+        state.place = place(state)
         if warm:
             state.warm_until = now + WARM_S
         import kittymux_timers
@@ -200,7 +218,7 @@ def show(state):
     if not origin or origin.overlay_parent is not None or getattr(origin, "_kirx_above", False):
         return
     _, pal, _, _, scale = picture["sig"][:5]
-    row = px.row(osw, state.row)
+    row = state.text = px.row(osw, state.row)
     band = next((h for h in picture["hits"] if h.tab_id == state.row), None)
     if not row or not band:
         return
