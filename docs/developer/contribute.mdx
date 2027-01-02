@@ -21,7 +21,7 @@ python3 -m unittest discover -s tests && bash tests/test_mux_status.sh && bash t
 - One concern per pull request, with a plain-language, conventional-style title such as `fix(bar): …` or `feat(sessions): …`.
 - Add tests for the behaviour you changed. For anything a person can feel, such as clicks, drags and keys, use the real-kitty rigs with real events. A perfect scripted click hides whole bug classes.
 - Run `python3 -m py_compile` on touched Python, `bash -n` and `shellcheck -S error` on touched shell, and `git diff --check`.
-- Update the page a user would read, in the README or `docs/`. Add one line under *Unreleased* in `CHANGELOG.md`, not a paragraph.
+- Update the page a user would read, in the README or `docs/`. For a user-visible change, [add a change note](#add-a-change-note).
 - Never claim more than you verified. A mocked provider response or a run in a virtual display is not live-provider or compositor verification. Say which you did.
 - Run the rigs your change touches. `SKIP` is not a pass.
 
@@ -31,6 +31,18 @@ python3 -m unittest discover -s tests && bash tests/test_mux_status.sh && bash t
   tool output, `ps`, `env` or logs into a file. `tests/test_no_secrets.py` and the continuous
   integration job enforce it.
 </Callout>
+
+## Add a change note
+
+Add one file to `changes/` for each change a user can see, named after the change. Do not add entries to `CHANGELOG.md`: branches that edit the same lines clash with each other.
+
+```markdown title="changes/faster-find.md"
+### Fixed
+
+- **Find keeps its place.** Opening Find twice no longer scrolls back to the top.
+```
+
+The heading is `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed` or `Security`. Check the file with `python3 tools/change_notes.py check`. If your branch already added lines to `CHANGELOG.md`, run `python3 tools/change_notes.py convert --base origin/main`, then check the headings it guessed.
 
 ## Add an agent
 
