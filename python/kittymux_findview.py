@@ -17,6 +17,7 @@ import kittymux_logos as logos
 import kittymux_switches as switches
 import kittymux_barsize
 import kittymux_find as F
+import kittymux_kept
 import kittymux_theme as T
 import kittymux_timers
 from kittymux_place import clean, clean_line
@@ -67,7 +68,7 @@ def app_mark(win):
     # foreground leader, once per visible group in the snapshot.
     try:
         from kitty.child import cmdline_of_pid
-        argv = cmdline_of_pid(os.tcgetpgrp(win.child.child_fd))
+        argv = cmdline_of_pid(kittymux_kept.front(win.child))
         name = agents.agent_in(argv, win.user_vars)
         return logos.key_for_agent(name) if name else logos.key_for_tool(agents.tool_in([argv]))
     except (OSError, TypeError, ValueError, ImportError):

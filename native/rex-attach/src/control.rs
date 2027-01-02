@@ -1,7 +1,7 @@
 use crate::{
-    tty,
+    deadline, keep, tty,
     wire::{Endpoint, Ws, CONTROL},
-    Client, Error, Result, Revision, TIMEOUT,
+    Client, Error, Result, Revision,
 };
 use serde_json::{json, Value};
 use std::{collections::HashMap, time::Instant};
@@ -32,7 +32,7 @@ fn told(reason: &[u8]) -> Error {
 
 const TERM: &str = "com.superlogical.terminal";
 const WRITE: &str = "com.superlogical.terminal.write";
-fn rows(v: &Value) -> &[Value] {
+pub fn rows(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
 fn matches(row: &Value, key: &str, query: &str) -> bool {
@@ -78,18 +78,13 @@ fn parse((op, body): (u8, Vec<u8>)) -> Result<Value> {
 }
 
 impl Client {
-    pub fn connect(&mut self, query: Option<&str>, ws: Option<Ws>) -> Result<()> {
+    /// A control connection in a revision both sides speak. To a far machine the `first` request travels with the hello.
+    pub fn greet(&mut self, ws: Option<Ws>, first: (&str, &Value)) -> Result<()> {
         let mut hello = json!({"type":"hello","api_revision":API.end(),"api_min_revision":API.start(),"client":{"kind":"cli","name":"kirx"}});
         if !self.token.is_null() {
             hello["reconnect_token"] = self.token.clone();
         }
         let hello = hello.to_string();
-        let first = if self.target.is_null() {
-            ("session.list", json!({}))
-        } else {
-            let session = json!({"session_id":self.target["session_id"]});
-            ("session.attach", session)
-        };
         let far = matches!(self.endpoint, Endpoint::Link(..));
         let (ws, said) = match ws {
             Some(ws) => (ws, false),
@@ -136,11 +131,22 @@ impl Client {
         self.token = msg["client"]["reconnect_token"].clone();
         ctrl.id = msg["client"]["id"].clone();
         self.control = Some(ctrl);
+        Ok(())
+    }
+    pub fn connect(&mut self, query: Option<&str>, ws: Option<Ws>) -> Result<()> {
+        let first = if self.target.is_null() {
+            ("session.list", json!({}))
+        } else {
+            let session = json!({"session_id":self.target["session_id"]});
+            ("session.attach", session)
+        };
+        self.greet(ws, (first.0, &first.1))?;
         if let Some(query) = query.filter(|_| self.target.is_null()) {
             let (sid, bid) = self.resolve(query)?;
             if !sid.is_string() || !bid.is_string() {
                 return Err(Error::Protocol("invalid terminal target"));
             }
+            self._claim = keep::claim(bid.as_str().unwrap())?;
             self.target = json!({"session_id":sid,"block_id":bid});
         } else {
             self.call(first.0, first.1)?;
@@ -149,7 +155,7 @@ impl Client {
             self.ask_ahead()?;
         }
         self.own("request")?;
-        self.size = (0, 0);
+        self.size = Default::default();
         self.resize()?;
         self.out.clear();
         self.read_ports()?;
@@ -175,11 +181,10 @@ impl Client {
             payload["args"] = args;
             payload
         };
-        let (columns, rows) = self.out.tty.size()?;
+        let size = tty::size()?;
         let mut all = vec![("session.own_block", self.own_request("request"))];
-        if columns != 0 && rows != 0 {
-            let size = json!({"columns":columns,"rows":rows});
-            all.push(("com.superlogical.terminal.resize", with(size)));
+        if size.columns != 0 && size.rows != 0 {
+            all.push(("com.superlogical.terminal.resize", with(size.json())));
         }
         all.push(("com.superlogical.terminal.ports", with(json!({}))));
         all.push(("com.superlogical.terminal.program_status", with(json!({}))));
@@ -277,7 +282,7 @@ impl Client {
                 id
             }
         };
-        let deadline = Instant::now() + TIMEOUT;
+        let deadline = deadline();
         loop {
             let ctrl = self.control.as_mut().unwrap();
             let taken = ctrl.answers.remove(&id);
@@ -360,13 +365,10 @@ impl Client {
         self.call(name, payload)
     }
     pub fn resize(&mut self) -> Result<()> {
-        let (columns, rows) = self.out.tty.size()?;
-        if columns != 0 && rows != 0 && (columns, rows) != self.size {
-            self.terminal(
-                "com.superlogical.terminal.resize",
-                json!({"columns":columns,"rows":rows}),
-            )?;
-            self.size = (columns, rows);
+        let size = tty::size()?;
+        if size.columns != 0 && size.rows != 0 && size != self.size {
+            self.terminal("com.superlogical.terminal.resize", size.json())?;
+            self.size = size;
         }
         Ok(())
     }

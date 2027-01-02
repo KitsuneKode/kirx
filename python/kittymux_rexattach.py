@@ -16,6 +16,7 @@ import tty
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+import kittymux_kept
 import kittymux_psp as psp
 import kittymux_ports as ports
 import kittymux_rexapi as rexapi
@@ -634,8 +635,8 @@ class Attachment:
         self.control_token = self.control.token
         try:
             if self.target is None:
-                sid, bid = resolve_block(self.control, query)
-                self.target = {"session_id": sid, "block_id": bid}
+                self.target = dict(zip(("session_id", "block_id"), resolve_block(self.control, query)))
+                self.claim = kittymux_kept.hold(self.target["block_id"])
             else:
                 self.control.call("session.attach", session)
             self.control.on_event = self.status_event

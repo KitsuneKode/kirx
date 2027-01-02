@@ -113,6 +113,8 @@ if [[ -z "${TMUX:-}" ]] && { : >/dev/tty; } 2>/dev/null; then
     printf '%s' "$payload" >/dev/tty 2>/dev/null && exit 0
 fi
 
+# shellcheck source=kept.sh
+[[ -z "${REX_BLOCK:-}" ]] || source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/kept.sh"
 if [[ -n "${KITTY_LISTEN_ON:-}" && -n "${KITTY_WINDOW_ID:-}" ]]; then
     kitty @ --to "$KITTY_LISTEN_ON" set-user-vars \
         --match "id:${KITTY_WINDOW_ID}" "kittymux_msg=${msg}" "kittymux_status=${state}" >/dev/null 2>&1 || true

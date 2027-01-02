@@ -104,7 +104,7 @@ class Case(GitCase):
             found.update(((where.name, name), rest) for name, *rest in map(str.split, out.splitlines()))
         return found
 
-    def command(self, *args, windows=(), closed=(), seen=None, answer="", tty=True, cwd=None, closing=lambda: None, ended=lambda *_: True):
+    def command(self, *args, windows=(), closed=(), seen=None, answer="", tty=True, cwd=None, closing=lambda: None, ended=lambda *_: True, unseen=tuple):
         """Every call into the feature goes through here, and none may delete anything of a person's. Returns (code, text, programs, questions)."""
         global SEEN
         out, ran = io.StringIO(), []
@@ -122,7 +122,7 @@ class Case(GitCase):
             load = patch.object(projects.agents, "load_panes", return_value=seen)
             load.start()
             self.addCleanup(load.stop)
-        with (patch.object(projects, "STATE", self.state), patch.object(projects, "_own_kitty_socket", return_value="mock-1"), patch.object(projects, "_ls", return_value=data),
+        with (patch.object(projects.kept, "alone", side_effect=lambda: list(unseen())), patch.object(projects, "STATE", self.state), patch.object(projects, "_own_kitty_socket", return_value="mock-1"), patch.object(projects, "_ls", return_value=data),
               patch.object(projects, "_ended", side_effect=ended, create=True),
               patch.object(projects, "_run", side_effect=run), patch.object(projects.undo, "panes", return_value=closed),
               patch.object(projects.undo, "end", side_effect=lambda _sock, *pane: self.ended.append(pane) or True),

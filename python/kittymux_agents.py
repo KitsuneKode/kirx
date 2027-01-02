@@ -132,9 +132,10 @@ def command_argv(argv: Iterable[str]) -> tuple[list[str], int]:
     return args, 0
 
 
-def agent_in(cmdline_args: Iterable[str], user_vars=None, status=None) -> str | None:
+def agent_in(cmdline_args: Iterable[str], user_vars=None, status=None, strict=False) -> str | None:
     """The known agent CLI this command line runs, else None. Ordinary agent names match any
-    argument's basename (lowercased); the short common ones in _STRICT only where a command goes."""
+    argument's basename (lowercased); the short common ones in _STRICT, and with `strict` all of
+    them, only where a command goes: `nvim claude` edits a file."""
     args, _shift = command_argv(cmdline_args)
     if "rex" in args and "attach" in args:
         i = args.index("rex")
@@ -155,7 +156,7 @@ def agent_in(cmdline_args: Iterable[str], user_vars=None, status=None) -> str | 
         name = os.path.basename(arg).lower()
         if name not in AGENTS:
             continue
-        if name in _STRICT and not (i == 0 or (i == 1 and os.path.basename(args[0]).lower() in _RUNTIMES)):
+        if (strict or name in _STRICT) and not (i == 0 or (i == 1 and os.path.basename(args[0]).lower() in _RUNTIMES)):
             continue
         return name
     return None

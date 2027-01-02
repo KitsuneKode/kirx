@@ -587,11 +587,14 @@ class PowerUxTests(unittest.TestCase):
             else:
                 rt["rex_autoreattached"] = old_flag
 
-    def test_rex_switches_default_off_and_toggleable(self):
+    def test_tabs_are_kept_once_somebody_said_yes(self):
         import kittymux_switches as S
         with tempfile.TemporaryDirectory() as d:
-            self.assertFalse(S.enabled("rex-persist", d, env={}))
-            self.assertFalse(S.enabled("rex-autoreattach", d, env={}))
+            self.assertEqual((S.enabled("rex-persist", d, env={}), S.unanswered("rex-persist", d, {})), (False, True))
+            self.assertFalse(S.enabled("rex-autoreattach", d, env={}) or S.unanswered("rex-autoreattach", d, {}))
+            self.assertFalse(S.unanswered("rex-persist", d, env={"KITTYMUX_REX_PERSIST": "0"}))
+            S.set_switch(d, "rex-persist", False)
+            self.assertFalse(S.enabled("rex-persist", d, env={}) or S.unanswered("rex-persist", d, {}))
             S.set_switch(d, "rex-persist", True)
             S.set_switch(d, "rex-autoreattach", True)
             self.assertTrue(S.enabled("rex-persist", d, env={}))

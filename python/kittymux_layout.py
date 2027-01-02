@@ -817,6 +817,17 @@ def hold_shaders(conf: str, sdir: str) -> str:
     return "".join(line for line in lines if not line.startswith("custom_shaders "))
 
 
+def reopen_conf(sdir: str) -> str:
+    """While kitty starts: the tabs the last one left running (kittymux_reopen)."""
+    try:
+        from kitty.fast_data_types import get_boss
+        return _import_here("kittymux_reopen").conf(sdir) if get_boss() is None else ""
+    except Exception as err:                                   # never the price of a kitty that does not start
+        if not isinstance(err, ImportError):
+            sys.stderr.write(f"kirx reopen: {err!r}\n")
+        return ""
+
+
 def _shaders_ready(names, sdir: str) -> bool:
     try:
         return _import_here("kittymux_start").ready(names, sdir)
@@ -841,6 +852,7 @@ def main() -> int:
         sys.stdout.write("tab_bar_min_tabs 1\n")
     sys.stdout.write(hold_shaders(gated, sdir))
     sys.stdout.write(attention_conf(sdir, hypr_focus_on_activate()))
+    sys.stdout.write(reopen_conf(sdir))
     return 0
 
 

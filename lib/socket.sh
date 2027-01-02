@@ -7,6 +7,9 @@
 # predictable /tmp file names (flags, logs) are a symlink-attack surface: those live in a
 # private (0700) runtime directory instead.
 
+# shellcheck source=kept.sh
+[[ -z "${REX_BLOCK:-}" ]] || source "$(dirname -- "${BASH_SOURCE[0]}")/kept.sh"
+
 # Private per-user directory for flags/logs. Prefers $XDG_RUNTIME_DIR (tmpfs, 0700).
 mux_runtime_dir() {
     local base="${XDG_RUNTIME_DIR:-}" d

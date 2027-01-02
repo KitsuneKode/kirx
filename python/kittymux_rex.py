@@ -18,6 +18,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import unquote
 
+import kittymux_kept
 import kittymux_logos
 import kittymux_rexssh as rexssh
 
@@ -110,12 +111,18 @@ class Host:
 class Model:
     """One endpoint. The view owns topology and events own activity between snapshots."""
 
-    def __init__(self, endpoint: str):
-        self.endpoint = endpoint
+    def __init__(self, endpoint: str, kept: str = ""):
+        self.endpoint, self.kept = endpoint, kept            # `kept`: the session kitty's own tabs are in. They have their rows already.
+        self.skip: set[str] = set()
         self.views: dict[str, dict] = {}
         self.blocks: dict[tuple[str, str, str], dict] = {}
         self.programs: dict[tuple[str, str, str], dict] = {}
         self.labels: dict[str, str] = {}
+
+    def is_kept(self, session: str, label) -> bool:
+        if self.kept and label == self.kept:
+            self.skip.add(session)
+        return session in self.skip
 
     def remove(self, session: str) -> None:
         self.views.pop(session, None)
@@ -174,6 +181,8 @@ class Model:
         session = _dict(data.get("session")) if kind == "session_created" else data
         sid = session.get("session_id")
         if not valid_session_id(sid):
+            return None
+        if self.is_kept(sid, session.get("label") if kind == "session_created" else None):
             return None
         if kind == "session_created":
             self.labels[sid] = _text(session.get("label")) or "Session"
@@ -607,7 +616,7 @@ class Follower:
             socket_info = _default_local_socket_sig()
             if socket_info and socket_info[0] != "remote":
                 endpoint = socket_info[0]
-        model = Model(endpoint)
+        model = Model(endpoint, kittymux_kept.SESSION if self.host_id == "local" else "")
         with proc, selectors.DefaultSelector() as poll:
             try:
                 poll.register(proc.stdout, selectors.EVENT_READ)
@@ -654,7 +663,7 @@ class Follower:
             if self.stop.is_set():
                 return False
             sid = entry.get("session_id")
-            if valid_session_id(sid):
+            if valid_session_id(sid) and not model.is_kept(sid, entry.get("label")):
                 model.labels[sid] = _text(entry.get("label")) or "Session"
                 client.view_into(model, sid, self.stop)
         self._publish(Host(self.host_id, self.label, model.sessions(), model.endpoint))

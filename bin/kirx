@@ -16,7 +16,7 @@ fi
 native=$release/kirx-rex-attach
 if [[ $1 == rex && ${KIRX_REX_ATTACH:-} != python && -x $native && -f $native ]]; then
     case "$2" in
-        attach) action=attach ;;
+        attach|keep) action=attach ;;
         -S|--server) action=$4 ;;
         -S?*|--server=*) action=$3 ;;
         *) action= ;;
@@ -30,11 +30,18 @@ if [[ $1 == rex && ${KIRX_REX_ATTACH:-} != python && -x $native && -f $native ]]
     if [[ $action == attach ]]; then
         # execfail lets an unavailable loader fall back, without retrying a running client.
         shopt -s execfail
-        # A client left from an earlier build may still take a remote address without encryption, or not know ssh://: it has to say which rules it follows.
-        if abi=$(timeout -k 0.1 0.3 "$native" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == rex-attach-3 ]]; then
+        # A client left from an earlier build may still take a remote address without encryption, or not know ssh:// or kept tabs: it has to say which rules it follows.
+        if abi=$(timeout -k 0.1 0.3 "$native" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == rex-attach-4 ]]; then
             exec "$native" "$dir/kittymux" "$@"
         fi
     fi
+fi
+if [[ $1 == rex && $2 == keep ]]; then
+    # Without the native client nothing keeps a tab: run what it was for, here.
+    while (( $# )) && [[ $1 != -- ]]; do shift; done
+    shift
+    (( $# )) || set -- kitten run-shell --inject-self-onto-path=never
+    exec "$@"
 fi
 export KIRX_CLI_NAME=kirx
 exec "$(command -v python3)" "$dir/kittymux" "$@"

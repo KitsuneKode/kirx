@@ -16,6 +16,7 @@ import kittymux_agents as agents
 import kittymux_copies as copies
 import kittymux_fanout as fanout
 import kittymux_forks as forks
+import kittymux_kept as kept
 import kittymux_launcher as launcher
 import kittymux_modal as modal
 import kittymux_projectcard as card
@@ -30,6 +31,7 @@ from .common import STATE
 from .sockets import _ls, _no_socket, _own_kitty_socket, _run
 
 CLOSED = " you just closed"           # a tab or pane that `kirx undo` can still bring back: its programs run on, out of sight
+KEPT = " without a window"            # kept in Rex, and no pane shows it (`kirx left`)
 _SHELLS = {"bash", "zsh", "fish", "sh", "dash", "ksh", "nu"}
 
 
@@ -152,7 +154,7 @@ def _running(sock, tree, *folders):
     if not data or closed is None:
         raise ValueError("kirX cannot ask kitty which tabs are open. Try again in a moment")
     found, token = {}, tree.said.get("token")
-    for win in (*(ctx.window for ctx in workflows.contexts(data)), *closed):
+    for win in (*(ctx.window for ctx in workflows.contexts(data)), *closed, *map(_unseen, kept.alone())):
         said, procs = win.get("user_vars") or {}, sorted(win.get("foreground_processes") or [{}], key=lambda p: p.get("pid") or 0)
         places = [os.path.realpath(p["cwd"]) + "/" for p in (win, *procs) if p.get("cwd")]
         here = token and said.get("kirx_worktree") == token or any(p.startswith(f + "/") for p in places for f in folders)
@@ -161,19 +163,25 @@ def _running(sock, tree, *folders):
         for pid in busy if here else ():
             agent = agents.agent_in(argvs[pid], said)
             what = agents.product_label(agent) if agent else next(iter(agents.program_names(argvs[pid])), "A program")
-            where = f' in a {win["closed"]}{CLOSED}' if win.get("closed") else f' in pane {win["id"]}'
+            where = f' in a {win["closed"]}{CLOSED}' if win.get("closed") else KEPT if "kept" in win else f' in pane {win["id"]}'
             found[win["id"], win["pid"], pid, *argvs[pid]] = launcher.clean_text(what, 80) + where
     return found
+
+
+def _unseen(view):
+    """What is kept in Rex without a pane, as kitty describes a pane."""
+    front = {"pid": kept._group(view), "cmdline": kept.command(view), "cwd": kept.cwd(view)}
+    return {"id": KEPT, "pid": view["pid"], "kept": view, "cwd": os.path.realpath(f"/proc/{view['pid']}/cwd"), "foreground_processes": [front]}
 
 
 def _stop(look, yes, asked):
     """What a person said yes to: all that runs there. Asks again while something new is there."""
     while (now := look()).keys() - asked:
         who = f"{', '.join(now.values())} {'is' if len(now) == 1 else 'are'} running there. "
-        hidden = all(words.endswith(CLOSED) for words in now.values())
+        hidden, unseen = (all(words.endswith(end) for words in now.values()) for end in (CLOSED, KEPT))
         if yes or not sys.stdin.isatty():
-            raise ValueError(who + ("Wait until the time to undo is over" if hidden else "Close it yourself") + ", or answer in a terminal without --yes")
-        if _ask(who + ("Stop it now? Undo cannot bring it back then." if hidden else "Stop it and close the pane?") + " Type y or yes, or Esc to leave it running › ").strip().lower() not in ("y", "yes"):
+            raise ValueError(who + ("Wait until the time to undo is over" if hidden else "End it with kirx left" if unseen else "Close it yourself") + ", or answer in a terminal without --yes")
+        if _ask(who + ("Stop it now? Undo cannot bring it back then." if hidden else "End it now? It will be lost." if unseen else "Stop it and close the pane?") + " Type y or yes, or Esc to leave it running › ").strip().lower() not in ("y", "yes"):
             print("Left as it is")
             raise KeyboardInterrupt         # As Esc does.
         asked = now
@@ -209,6 +217,8 @@ def _close(sock, look, asked):
     left, programs = [], []
     try:
         for win, pid in dict.fromkeys(key[:2] for key in asked):
+            view = next((v for v in kept.alone() if v["pid"] == pid), None) if win == KEPT else None
+            seen = kept.now(view) if view else ""
             now = {key: words for key, words in look().items() if key[:2] == (win, pid)}
             if now.keys() - asked:
                 left += now.values()
@@ -216,7 +226,9 @@ def _close(sock, look, asked):
             for key in now:
                 with suppress(ProcessLookupError, TypeError):       # Ended just now, or kitty could not say which it is.
                     programs.append(os.pidfd_open(key[2]))
-            if now and _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{win} and pid:{pid}"], 5)[0] and not undo.end(sock, win, pid):
+            if win == KEPT:
+                left += now.values() if now and not (view and kept.finish(view, seen)) else ()
+            elif now and _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{win} and pid:{pid}"], 5)[0] and not undo.end(sock, win, pid):
                 left += now.values()
         ended = _ended(programs)
         if left:

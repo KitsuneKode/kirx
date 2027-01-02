@@ -11,6 +11,7 @@ import time
 from typing import NamedTuple
 
 import kittymux_git
+import kittymux_kept
 
 AGENTS = {"claude": ("Claude", "c"), "codex": ("Codex", "x")}
 
@@ -43,7 +44,7 @@ def target(window, root):
     if getattr(window, "_kirx_closed", False):
         return None             # you closed it: it only runs on out of sight until the undo time is over (kittymux_undo)
     try:
-        pid = os.tcgetpgrp(window.child.child_fd)
+        pid = kittymux_kept.front(window.child)
         proc = Path("/proc", str(pid))
         started = (proc / "stat").read_text(errors="replace").rpartition(")")[2].split()[19]
         agent = program(os.fsdecode((proc / "cmdline").read_bytes()).split("\0"))

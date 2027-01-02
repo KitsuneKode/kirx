@@ -432,6 +432,18 @@ class Kitty(unittest.TestCase):
         with patch.object(A, "drawn", lambda: False):
             self.assertFalse(W.wanted() or A.usable(boss))
 
+    def test_what_a_card_chose_may_ask_before_kitty_has_removed_the_card(self):
+        import kittymux_above as A
+        card = A.Layer.__new__(A.Layer)
+        boss = types.SimpleNamespace(current_visual_select=None, mouse_handler=card.mouse, visual_window_select_mouse_handler=None, window_id_map={5: 1})
+        card.boss, card.overlay, card.previous = boss, types.SimpleNamespace(id=5), None
+        let_go = patch.dict(sys.modules, {"kitty": types.ModuleType("kitty"), "kitty.fast_data_types": types.SimpleNamespace(redirect_mouse_handling=lambda on: None)})
+        with patch.object(A, "drawn", lambda: True), let_go:
+            self.assertFalse(A.usable(boss), "an open card keeps the pointer")
+            boss.window_id_map.clear()                      # its program is over
+            self.assertTrue(A.usable(boss))
+            self.assertIsNone(boss.mouse_handler)
+
     def test_no_insecure_fallback_for_a_missing_or_shared_runtime(self):
         self.assertFalse(W.address("", "test"))
         with tempfile.TemporaryDirectory() as d:

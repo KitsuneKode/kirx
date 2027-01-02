@@ -46,7 +46,7 @@ class Dispatch(unittest.TestCase):
             shutil.copy(Path(__file__).resolve().parents[1] / "bin/kirx", launch)
             (base / "bin/kittymux").write_text("print('python')\n")
             client.parent.mkdir(parents=True)
-            for version, runs in (("rex-attach-3", "native"), ("rex-attach-2", "python"), ("", "python")):
+            for version, runs in (("rex-attach-4", "native"), ("rex-attach-3", "python"), ("", "python")):
                 client.write_text(f"#!/bin/sh\n[ \"$1\" = --kirx-abi ] && {{ echo {version}; exit; }}\necho native\n")
                 client.chmod(0o700)
                 out = subprocess.check_output([launch, "rex", "attach", "calm-otter"], env=dict(os.environ, KIRX_REX_ATTACH=""), text=True)

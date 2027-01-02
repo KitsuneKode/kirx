@@ -451,6 +451,7 @@ def install() -> None:
     from kitty.boss import Boss
     from kitty.tabs import Tab
     from kittymux_barsize import _hook
+    _write(kept())                               # one that crashed may have had our number
     _hook(Tab, "take_over_from", _take_over)
     _hook(Boss, "close_tab_no_confirm", _tab)
     for name in ("close_window", "close_window_with_confirmation", "handle_close_window_confirmation", "confirm_tab_close", "handle_close_tab_confirmation"):
@@ -486,12 +487,28 @@ def _write(rows) -> None:
         off = time.time() - time.monotonic()
         os.makedirs(sdir, mode=0o700, exist_ok=True)
         with os.fdopen(os.open(name + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
-            json.dump({"v": 1, "closed": [{"id": e.number, "what": e.what, "name": e.name, "agent": e.agent, "closed": e.closed, "until": e.until + off} for e in rows]}, f)
+            json.dump({"v": 1, "closed": [{"id": e.number, "what": e.what, "name": e.name, "agent": e.agent, "closed": e.closed, "until": e.until + off,
+                                               "panes": _panes(e.windows)} for e in rows]}, f)
         os.replace(name + ".new", name)
     except FileNotFoundError:
         pass
     except OSError:
         _log()
+
+
+def _panes(windows) -> list[str]:
+    """Their numbers, and the terminals of those kept in Rex: after a crash the next kitty does not open them again (`shut`)."""
+    import kittymux_kept
+    return [str(w.id) for w in windows] + [v["id"] for w in windows if (v := kittymux_kept.of(w))]
+
+
+def shut(sdir: str, pid) -> set[str]:
+    """`_panes` of everything a person had closed in the kitty `pid` when it died."""
+    try:
+        with open(path(sdir, pid), encoding="utf-8") as f:
+            return {name for r in json.load(f)["closed"] for name in r["panes"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
 
 
 def load(sdir: str, pid: int) -> list[dict]:

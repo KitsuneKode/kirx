@@ -170,6 +170,31 @@ class Faults(Case):
         self.assertRegex(asked[0], "make in pane 6, Codex in a tab you just closed are running there. Stop it and close the pane")
         self.assertFalse(tree.exists())
 
+    def test_a_program_kept_without_a_window_is_asked_about_and_ended(self):
+        """It has no pane, so kitty does not know it, and it would have gone on in the Trash."""
+        import kittymux_procs as procs
+        tree = self.make()
+        shutil.copy(shutil.which("sleep"), Path(self.t, "codex"))
+        child = subprocess.Popen([Path(self.t, "codex"), "300"], cwd=tree, start_new_session=True)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        view = dict(id="0a1b2c3d-0000-4000-8000-000000000001", pid=child.pid, start=procs.read(child.pid).start)
+        unseen = lambda: [view] if child.poll() is None else []
+        code, out, _, asked = self.command("put-away", "lake", "--yes", unseen=unseen)
+        self.assertEqual((code, asked), (1, []), out)
+        self.assertRegex(out, "Codex without a window is running there. End it with kirx left")
+        code, out, _, asked = self.command("put-away", "lake", unseen=unseen, answer="no")
+        self.assertEqual((code, len(asked), child.poll(), tree.exists()), (1, 1, None, True), out)
+        self.assertRegex(asked[0], "End it now. It will be lost")
+        with patch.object(projects.kept, "now", side_effect=["before", "after"]):       # another program is in front by the time it would end
+            code, out, *_ = self.command("put-away", "lake", unseen=unseen, answer="yes")
+        self.assertEqual((code, child.poll()), (1, None), out)
+        self.assertRegex(out, "Codex without a window may still run")
+        self.assertEqual(self.back(), tree)
+        code, out, ran, asked = self.command("put-away", "lake", unseen=unseen, answer="yes")
+        self.assertEqual((code, len(asked), ran, tree.exists()), (0, 1, [], False), out)
+        self.assertIsNotNone(child.wait(5))
+
     def test_a_yes_is_for_what_runs_there_at_that_moment(self):
         tree, real = self.make(), trees.put_away
         codex, shell, late = self.pane(tree, "codex"), self.pane(tree, "-zsh", pid=7), []

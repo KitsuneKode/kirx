@@ -129,7 +129,7 @@ def mode(argv: list[str]) -> int:
     cur, cur_where, cur_what = kittymux_switches.resolve("rex-persist", sdir)
     if arg == "status":
         st = kittymux_rexclient.local_status()
-        print(f"rex-persist: {'on' if cur else 'off'} (local rex-server: {st['state']})")
+        print(f"Keep tabs running: {'on' if cur else 'off'} (local Rex server: {st['state']})")
         if cur_where == "env":
             print(f"{WARN} {cur_what} is set in this shell's environment and wins over this setting", file=sys.stderr)
         return 0
@@ -141,7 +141,7 @@ def mode(argv: list[str]) -> int:
         return 1
     now, where, what = kittymux_switches.resolve("rex-persist", sdir)
     st = kittymux_rexclient.local_status()
-    print(f"rex-persist: {'on' if now else 'off'} (local rex-server: {st['state']})")
+    print(f"Keep tabs running: {'on' if now else 'off'} (local Rex server: {st['state']})")
     if where == "env":
         print(f"{WARN} {what} is set in this shell's environment and wins over this setting", file=sys.stderr)
     return 0

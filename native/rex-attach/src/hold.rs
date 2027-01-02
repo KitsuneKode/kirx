@@ -2,11 +2,12 @@
 //! Keys typed meanwhile are refused in plain sight, never kept for later. kittymux_rexhold.py says the same words.
 use crate::{
     input,
+    keep::PATIENCE,
     link::{self, Found},
     output::Output,
     tty,
     wire::{Endpoint, Ws},
-    Error, Result, Revision,
+    Error, Result, Revision, TIMEOUT,
 };
 use regex_lite::Regex;
 use std::{
@@ -28,6 +29,7 @@ const PAUSES: [u64; 9] = [250, 500, 1000, 2000, 4000, 8000, 15000, 30000, 60000]
 const LOCAL: usize = 7; // a socket on this computer costs nothing to try: every 15 s
 const SLOW: usize = 8; // a server that answers and says no is not asked every second
 const LOST: &str = "Connection lost.";
+const CONNECTING: &str = "Connecting…";
 const ENTER: &[u8] = b"\x1b[?2026l\x1b[>0u\x1b[?25;6;7;1004l\x1b[r\x1b[?1000;1006;2004h";
 const LEAVE: &[u8] = b"\r\x1b[0m\x1b[2K\x1b[<u\x1b[?1000;1006;2004l\x1b[?7;25h";
 
@@ -46,6 +48,10 @@ fn reason(err: &Error) -> (String, String) {
         Error::Io(io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound) => {
             ("refused", "The Rex server is not running.")
         }
+        Error::Io(
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded | io::ErrorKind::FileTooLarge,
+        ) => ("lost", "The runtime folder is full."),
+        Error::Closed(1013) => ("lost", CONNECTING), // in the middle of a character: no picture yet
         Error::Io(_) | Error::Closed(_) => ("lost", LOST),
         Error::Revision(Revision::Newer) => ("refused", "Rex there is newer. Update kirX."),
         Error::Revision(Revision::Older) => ("refused", "Rex there is too old. Update it."),
@@ -55,7 +61,8 @@ fn reason(err: &Error) -> (String, String) {
     (state.into(), why.into())
 }
 
-/// The line for this width, and the columns of its actions. Plain ASCII, so a letter is a column.
+/// The line for this width, and the columns of its actions. Every letter is one column wide.
+#[allow(clippy::too_many_arguments)]
 fn notice(
     why: &str,
     step: &str,
@@ -119,7 +126,8 @@ fn notice(
         }
         let row = actions(size);
         let width = row.iter().map(word).sum::<usize>() + gap * (row.len() - 1);
-        if text.len() + width + 4 > cols && !text.is_empty() {
+        let long = text.chars().count();
+        if long + width + 4 > cols && !text.is_empty() {
             continue;
         }
         if cols <= width {
@@ -131,15 +139,17 @@ fn notice(
         } else {
             format!(" {text}")
         };
-        line.push_str(&" ".repeat(col - 1 - line.len()));
+        line.push_str(&" ".repeat(col - 1 - line.chars().count()));
         let mut spots = Vec::new();
         for (i, a) in row.iter().enumerate() {
             if i > 0 {
                 line.push_str(&" ".repeat(gap));
             }
-            line.push_str(a.1);
-            if !a.2.is_empty() {
-                line.push_str(&format!(" \x1b[2m{}\x1b[22m", a.2));
+            if a.2.is_empty() {
+                line.push_str(a.1);
+            } else {
+                // Not dim: on a light theme nobody could read that.
+                line.push_str(&format!("\x1b[1m{}\x1b[22m {}", a.1, a.2));
             }
             spots.push((col, col + word(a) - 1, a.0));
             col += word(a) + gap;
@@ -166,6 +176,9 @@ pub struct Hold {
     /// The person has answered since the last try began.
     met: bool,
     tries: usize,
+    /// Was there anything to lose, or does the pane only open?
+    opens: bool,
+    patience: Duration,
     at: Option<Instant>,
     tried: Instant,
     net: Option<File>,
@@ -176,7 +189,7 @@ pub struct Hold {
 }
 
 impl Hold {
-    pub fn new(endpoint: &Endpoint, doubt: bool) -> Self {
+    pub fn new(endpoint: &Endpoint, doubt: bool, painted: bool) -> Self {
         let now = Instant::now();
         let local = matches!(endpoint, Endpoint::Unix(_));
         Self {
@@ -188,7 +201,7 @@ impl Hold {
             changed: false,
             local,
             state: "lost".into(),
-            why: LOST.into(),
+            why: if painted { LOST } else { CONNECTING }.into(),
             link: match endpoint {
                 Endpoint::Link(address, _) => Some(address.clone()),
                 _ => None,
@@ -196,6 +209,8 @@ impl Hold {
             person: None,
             met: false,
             tries: 0,
+            opens: !painted,
+            patience: PATIENCE,
             at: Some(now),
             tried: now,
             net: if local { None } else { tty::network_events() },
@@ -222,13 +237,13 @@ impl Hold {
     }
 
     fn draw(&mut self, out: &mut Output, resized: bool) -> Result<()> {
-        let (cols, rows) = out.tty.size()?;
+        let size = tty::size()?;
         let (line, spots) = notice(
             &self.why,
             &self.step(),
             self.typed,
             self.paused || self.person.is_some(),
-            cols as usize,
+            size.columns as usize,
             match &self.person {
                 Some(found) if !found.act.is_empty() => &found.act,
                 _ => "Retry now",
@@ -240,7 +255,7 @@ impl Hold {
         if resized || self.line.as_ref() != Some(&line) {
             // kitty kept the cursor on our line, wherever the new size put it.
             let place = if resized {
-                format!("\r\x1b[J\x1b[{rows};1H")
+                format!("\r\x1b[J\x1b[{};1H", size.rows)
             } else {
                 String::new()
             };
@@ -254,7 +269,8 @@ impl Hold {
         if !self.shown {
             self.shown = true;
             self.line = None;
-            let (cols, rows) = out.tty.size()?;
+            let size = tty::size()?;
+            let (cols, rows) = (size.columns, size.rows);
             out.finish()?;
             out.write(
                 format!(
@@ -284,14 +300,11 @@ impl Hold {
     pub fn drain(&mut self, out: &mut Output) -> Result<()> {
         // Typed at a dead screen: it must not reach the live one.
         let mut buf = [0; 4096];
-        loop {
-            match out.tty.ready([-1; 3], Some(Instant::now()))? {
-                [true, ..] => match tty::read_keys(&mut buf) {
-                    0 => return Err(Error::Detach),
-                    n => self.keys(out, &buf[..n])?,
-                },
-                _ => break,
-            };
+        while out.tty.ready([-1; 3], Some(Instant::now()))?[0] {
+            match tty::read_keys(&mut buf) {
+                0 => return Err(Error::Detach),
+                n => self.keys(out, &buf[..n])?,
+            }
             if self.paused {
                 return Err(Error::Io(io::ErrorKind::Interrupted));
             }
@@ -312,7 +325,7 @@ impl Hold {
         let (data, tail) = data.split_at(part.find(&data).map_or(data.len(), |m| m.start()));
         self.mouse = tail.into();
         let mouse = MOUSE.get_or_init(|| Regex::new(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])").unwrap());
-        let row = out.tty.size()?.1 as usize;
+        let row = tty::size()?.rows as usize;
         for c in mouse.captures_iter(data) {
             let n = |i: usize| c[i].parse::<usize>().ok();
             let (Some(0), Some(x), Some(y), "M") = (n(1), n(2), n(3), &c[4]) else {
@@ -474,9 +487,27 @@ impl Hold {
         result
     }
 
+    /// How long this try may take: the line comes soon, and a slow server gets more each time.
+    pub fn patience(&mut self) -> Duration {
+        let now = self.patience;
+        self.patience = now.saturating_mul(2).min(TIMEOUT);
+        now
+    }
+
     /// Say why, and wait for the next try.
     pub fn failed(&mut self, out: &mut Output, err: &Error) -> Result<()> {
+        self.plan(err, Instant::now());
+        if self.shown {
+            self.show(out)?;
+        }
+        self.wait(out, None, None)
+    }
+    /// When to try again. A pane may wait here for months: nothing may grow without an end.
+    fn plan(&mut self, err: &Error, now: Instant) {
         (self.state, self.why) = reason(err);
+        if self.opens && self.why == LOST {
+            self.why = CONNECTING.into();
+        }
         self.person = match err {
             Error::Link(found) if found.waits() => Some(found.clone()),
             _ => None,
@@ -485,7 +516,8 @@ impl Hold {
         if !matches!(err, Error::Io(_) | Error::Closed(_) | Error::Link(_)) {
             self.tries = self.tries.max(SLOW);
         }
-        self.tries = self.tries.min(match (self.changed, self.local) {
+        let soon = self.changed || matches!(err, Error::Closed(1013));
+        self.tries = self.tries.min(match (soon, self.local) {
             (true, _) => 3,
             (_, true) => LOCAL,
             _ => PAUSES.len(),
@@ -495,17 +527,36 @@ impl Hold {
         }
         self.asked = false;
         self.changed = false;
-        self.tried = Instant::now();
+        self.tried = now;
         if !self.paused {
             // A tenth either way, so that many panes do not knock together.
             let pause = PAUSES[self.tries - 1];
             let part = self.tried.duration_since(self.since).subsec_nanos() as u64 % 200;
             self.at = Some(self.tried + Duration::from_micros(pause * (900 + part)));
         }
-        if self.shown {
-            self.show(out)?;
+    }
+}
+
+#[test]
+fn it_tries_for_years() {
+    let server = Endpoint::Unix("/nowhere".into());
+    for err in [
+        Error::Closed(1013),
+        Error::Io(io::ErrorKind::TimedOut),
+        Error::Gone,
+    ] {
+        let mut hold = Hold::new(&server, false, false);
+        let mut now = hold.since;
+        for _ in 0..1_000_000 {
+            let patience = hold.patience();
+            assert!(patience >= PATIENCE && patience <= TIMEOUT);
+            now += patience;
+            hold.plan(&err, now);
+            let wait = hold.at.unwrap() - now;
+            assert!(wait >= Duration::from_millis(200) && wait < Duration::from_secs(70));
+            now += wait;
         }
-        self.wait(out, None, None)
+        assert!(now - hold.since > Duration::from_secs(50 * 86400));
     }
 }
 
@@ -524,7 +575,7 @@ fn the_line_fits_every_width() {
                     doubt,
                     false,
                 );
-                let plain = line.replace("\x1b[2m", "").replace("\x1b[22m", "");
+                let plain = line.replace("\x1b[1m", "").replace("\x1b[22m", "");
                 assert!(plain.len() < cols || plain.is_empty(), "{cols}: {plain}");
                 for (a, b, action) in &spots {
                     let word = &plain[a - 1..*b];

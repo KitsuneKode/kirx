@@ -110,10 +110,10 @@ def family(pids, most: int = ALL) -> dict[int, Proc]:
     return out
 
 
-def snapshot(root: int, kitty: int) -> dict | None:
-    """What a pane is made of, just before it is closed. None when its program is gone already."""
+def snapshot(root: int, kitty: int, start: int | None = None) -> dict | None:
+    """What a pane is made of, just before it is closed. None when its program is gone already, also when another one has its number (`start`)."""
     first = read(root)
-    if first is None:
+    if first is None or start not in (None, first.start):
         return None
     scope = scope_of(root, kitty)
     found = {**family([*in_scope(scope, FIRST), root], FIRST), root: first}        # it may end while the others are read, and they belong to it
@@ -187,12 +187,22 @@ class Pane:
             self.ends[q.pid] = ends
         return self.ends[p.pid]
 
+    def jobs(self) -> list[Proc]:
+        """One process of each job in the background, stopped ones too: not what is in front, the shells that lead to it, or what was detached."""
+        front = {up.pgrp for p in self.known.values() if p.pgrp in self.groups for up in self._line(p)}
+        out: dict[int, Proc] = {}
+        for p in sorted(self.known.values(), key=lambda p: (p.pid != p.pgrp, p.pid)):
+            if p.pgrp not in front and p.state not in "ZX" and not self._let_go(p):
+                out.setdefault(p.pgrp, p)
+        return sorted(out.values(), key=lambda p: (p.start, p.pid))
+
     def look(self, everywhere: bool) -> tuple[list[Proc], list[Proc]]:
         """(still to end, still there and spared). `everywhere` also walks the whole process table for the session."""
         pids = {*in_scope(self.scope), *self.known}
-        first = read(self.root)
-        if everywhere and (first is None or first.start == self.start):        # another leader with that number means the session is over
-            pids.update(in_session(self.root))
+        session = in_session(self.root) if everywhere else ()
+        first = read(self.root)                                 # after the walk: another leader with that number means the session is over
+        if first is None or first.start == self.start:
+            pids.update(session)
         now = family(p for p in pids if self._same(p))
         for pid, p in now.items():
             if pid not in self.known:

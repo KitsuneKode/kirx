@@ -28,7 +28,7 @@ import kittymux_rex as R
 import kittymux_theme as T
 import kittymux_ui as U
 
-GROUPS = ("Since you last looked", "Needs you", "Inbox", "Tabs", "Just closed", "Ports", "Left running", "Floating", "Sessions", "Reopen", "New agent", "Actions")
+GROUPS = ("Since you last looked", "Needs you", "Inbox", "Tabs", "Just closed", "Keep tabs running when kitty closes?", "Ports", "Left running", "Floating", "Sessions", "Reopen", "New agent", "Actions")
 TITLE_MAX = 160
 NEW_VISIBLE = 0                   # per-CLI spawn rows wait for a query; `+ New agent...` is the first Action
 
@@ -82,7 +82,7 @@ ACTIONS = {
     "rex-undo-close": ("Undo a closed pane (Rex)", "", ["rex", "undo-close"]),
     "rex-restore": ("Restore workspaces (Rex)", "", ["rex", "restore"]),
     "rex-detach": ("Detach this pane, keep it running (Rex)", "", ["rex", "detach"]),
-    "rex-persist": ("Persistent mode on or off (Rex)", "", ["rex", "mode", "toggle"]),
+    "rex-persist": ("Keep tabs running on or off", "", ["rex", "mode", "toggle"]),
     "rex-autoreattach": ("Reattach on start on or off (Rex)", "", ["settings", "toggle", "rex-autoreattach"]),
 }
 ALWAYS = {"newagent", "splitright", "float", "activity", "settings"}
@@ -284,8 +284,8 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
             item["section"] = section
             out.append(item)
         if host.far:                                     # nobody has signed in to it, or it was let go
-            why = host.far.removeprefix(host.label + " ")            # the heading names it, and the row is short
-            out.append(dict(_item("Sessions", "Connect", why, action={"op": "rex-connect", "host": host.id}), section=section))
+            why = host.far.removeprefix(host.label + " ").removeprefix("is ").rstrip(".")            # the heading names it, and the row is short
+            out.append(dict(_item("Sessions", "Connect", why[:1].upper() + why[1:], action={"op": "rex-connect", "host": host.id}), section=section))
         elif not host.sessions:
             item = _item("Sessions", "Add it to Rex as ssh://HOST") if host.why else _item("Sessions", "No sessions")
             item["section"] = section
@@ -574,6 +574,11 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         return None
     op = obj.get("op")
     num = lambda v: isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 2 ** 40          # noqa: E731
+    if in_kitty and op in ("kept-on", "kept-off"):
+        return {"op": op}
+    if in_kitty and op == "kept-end":
+        pid, start, block = obj.get("pid"), obj.get("start"), obj.get("block")
+        return {"op": op, "pid": pid, "start": start, "block": block} if type(pid) is int and type(start) is int and pid > 1 and type(block) is str else None
     if in_kitty and op in ("port", "port-stop", "port-local"):
         n, wid = obj.get("port"), obj.get("window")
         if type(n) is not int or not 1 <= n <= 65535:

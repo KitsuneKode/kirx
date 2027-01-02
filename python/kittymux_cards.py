@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import kittymux_atlas as atlas
+import kittymux_kept
 import kittymux_sharedlib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -365,7 +366,7 @@ def foreground(child):
     """Like the sidebar, read only the pty leader. Child.foreground_cmdline
     and foreground_cwd each enumerate the whole process table on Linux."""
     try:
-        pid = os.tcgetpgrp(child.child_fd)
+        pid = kittymux_kept.front(child)
         if pid > 0:
             with open(f"/proc/{pid}/cmdline", "rb") as f:
                 cmd = [arg.decode("utf-8", "replace") for arg in f.read(8192).split(b"\0") if arg]

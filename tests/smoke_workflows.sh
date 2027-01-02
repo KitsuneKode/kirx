@@ -9,8 +9,9 @@ done
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-workflows.XXXXXX")
 XPID="" APID="" BPID=""
 cleanup() {
+    # Each is waited for: a kitty writes its state as it ends, and the folder must hold still to be removed.
     for pid in "$APID" "$BPID" "$XPID"; do
-        [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
+        [[ -n "$pid" ]] && kill "$pid" 2>/dev/null && wait "$pid" 2>/dev/null || true
     done
     rm -rf "$T"
 }
