@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as root:
         assert run("replay", replay, *TARGET, "clean")["quits"] == 1
         assert run("replay", replay, *TARGET, "dirty", code=1)["faults"][0][0] == "terminal not restored"
     try:
-        run("open", *TARGET[:-1], "app_picture.py")
+        run("open", *TARGET, "picture")
         assert run("see").get("pictures") == 1, "Rex picture went unreported"
         assert run("see")["placements"] == [[5, 3, 5, 1]]
         image = Path(root) / "picture.png"
@@ -134,7 +134,7 @@ with tempfile.TemporaryDirectory() as root:
             for i, argv in enumerate((["open", "--", "cat"], ["type", "sample"], ["check", "sample"],
                                       ["snapshot", "screen"], ["compare", "screen"], ["shot", "a.png"],
                                       ["compare", "a.png"], ["close"],
-                                      ["open", "--", "python3", "app_picture.py"], ["see"], ["close"])):
+                                      ["open", "--", "python3", "app_fixture.py", "picture"], ["see"], ["close"])):
                 msg = dict(jsonrpc="2.0", id=i, method="tools/call",
                            params=dict(name="kirx_app", arguments=dict(argv=argv)))
                 print(json.dumps(msg), file=mcp.stdin, flush=True)

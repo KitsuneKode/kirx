@@ -82,6 +82,7 @@ One Cargo workspace in `native/` shares a lockfile, dependencies and a release d
 - `tests/look.sh` — pictures of every scene in a private kitty, dark or light, this checkout or another, and with `KMX_CPU` the cost at rest. `tests/settled.py` tells it when the shaders are on.
 - `bin/kirx-mcp` starts `python/kittymux_mcp.py`. It owns stdio framing, bounded snapshot views and pane redaction. Waits use a bounded worker pool. Answers require opt-in and a fresh Zenity confirmation in `kittymux_answer.confirm_mcp_answer`. Hook replies use the request ID. Screen decisions are refused.
 - `python/kittymux_skill.py` owns the CLI guide, profile selection, exact-content migration and the live tabs reader.
+- In `kitty @ ls` a background tab can mark its active pane `is_focused`. Check both tab and pane activity. For a background close, include `and not state:focused` in the kitty match to recheck at dispatch.
 - `python/kittymux_panes.py` scopes targets to the invoking kitty, tags companions with their opener and checks sends. `bin/mux-run` reports exit status directly to waiting clients over a Linux abstract socket (a pane variable elsewhere) and holds the screen. The CLI shares bounded reads and waits with MCP. `bin/mux-context` reads only pane IDs and tab numbers for SessionStart.
 - `kittymux.conf` — main config (included from the user's kitty.conf)
 - `kittymux-keys.conf.tpl` — keybind template; `install.sh` renders
