@@ -1,0 +1,3 @@
+### Added
+
+- **Ideas.** Choose **Ideas** in the palette or run `kirx board ideas` to keep a Markdown checklist beside your work. **Put in Claude's prompt** (or Codex's) pastes the highlighted idea, or the ticked ones as one numbered line, and takes you to that pane. kirX never presses Enter: read it, then send it yourself. If the agent is asking you something, kirX pastes nothing and offers to take you there. It pastes only when it sees that agent's own prompt. Press `u` to undo a deletion. The panel follows theme changes, and keeps your draft and the highlighted idea when something else changes the file. Use `list`, `add`, `tick` and `done` with `--json` from a script.

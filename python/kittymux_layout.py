@@ -937,19 +937,29 @@ def kitty_pid() -> int:
     return os.getpid()
 
 
-def hold_shaders(conf: str) -> str:
-    """While kitty starts, its shaders wait until the window is open (kittymux_start.py): the names are left where that module
-    finds them. On a reload, and outside kitty, the config is printed as it is."""
+def hold_shaders(conf: str, sdir: str) -> str:
+    """While kitty starts, shaders that still have to be built wait until the window is open (kittymux_start.py): the names are
+    left where that module finds them. Built ones, a reload, and a reader outside kitty: the config is printed as it is."""
     try:
         from kitty.fast_data_types import get_boss
     except ImportError:
         return conf
-    rt = sys.modules.setdefault("_kittymux_start_rt", types.SimpleNamespace(shaders=(), helper=None, timer=None, pictures=False))
+    rt = sys.modules.setdefault("_kittymux_start_rt", types.SimpleNamespace(shaders=(), helper=None, timer=None))
     if get_boss() is not None and not rt.shaders:
         return conf
     lines = conf.splitlines(keepends=True)
-    rt.shaders = tuple(name for line in lines if line.startswith("custom_shaders ") for name in line.split()[1:])
+    names = tuple(name for line in lines if line.startswith("custom_shaders ") for name in line.split()[1:])
+    if get_boss() is None and names and _shaders_ready(names, sdir):
+        return conf
+    rt.shaders = names
     return "".join(line for line in lines if not line.startswith("custom_shaders "))
+
+
+def _shaders_ready(names, sdir: str) -> bool:
+    try:
+        return _import_here("kittymux_start").ready(names, sdir)
+    except Exception:
+        return False
 
 
 def main() -> int:
@@ -965,7 +975,7 @@ def main() -> int:
     gated = gated_conf(kitty_version(), sdir, have_slangc())
     if "kittymux-pxbar-cards.pipeline" in gated and layout and layout.edge == "left" and layout.mode != "hidden":
         sys.stdout.write("tab_bar_min_tabs 1\n")
-    sys.stdout.write(hold_shaders(gated))
+    sys.stdout.write(hold_shaders(gated, sdir))
     sys.stdout.write(attention_conf(sdir, hypr_focus_on_activate()))
     return 0
 

@@ -28,6 +28,11 @@ test('the changelog splits into releases, groups and items, joining wrapped line
   expect(out[0].groups.map((g) => [g.name, g.items])).toEqual([['Added', ['**One.** first continued', 'Two']], ['Fixed', ['Three']]])
 })
 
+test('entries above the first group heading are shown, not dropped', () => {
+  const out = parseChangelog('## [Unreleased]\n\n- One\n  more\n\n### Fixed\n- Two\n\n## [1.0.0]\n- Three\n')
+  expect(out.map((r) => r.groups)).toEqual([[{ name: 'Latest', items: ['One more'] }, { name: 'Fixed', items: ['Two'] }], [{ name: 'Latest', items: ['Three'] }]])
+})
+
 test('a file with no releases is an error, not an empty page', () => {
   expect(() => parseChangelog('# Changelog\n\njust prose\n')).toThrow(/no "## " release/)
 })

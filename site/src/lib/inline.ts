@@ -49,7 +49,9 @@ export function parseChangelog(md: string): Release[] {
     } else if (releases.length && (m = /^### (.+)$/.exec(line))) {
       group = { name: m[1].trim(), items: [] }
       releases[releases.length - 1].groups.push(group)
-    } else if (group && (m = /^- (.*)$/.exec(line))) {
+    } else if (releases.length && (m = /^- (.*)$/.exec(line))) {
+      // The newest entries have stood above the first "### " heading: they get one here instead of vanishing from the page.
+      if (!group) releases[releases.length - 1].groups.push((group = { name: 'Latest', items: [] }))
       group.items.push(m[1])
     } else if (group && group.items.length && /^\s{2,}\S/.test(line)) {
       group.items[group.items.length - 1] += ' ' + line.trim()
