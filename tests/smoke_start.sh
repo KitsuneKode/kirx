@@ -36,7 +36,7 @@ EOF
 # Pane cards wait for a hook that a warm start can be too early for, so they are on where kitty can draw them (0.51.1).
 CARDS=""
 if [[ $(kitty --version) == *"kitty 0.51.1"* ]] && command -v cargo >/dev/null; then
-    cargo build -q --locked --release --manifest-path "$R/native/Cargo.toml" -p cards-encode || { echo "FAIL: the card encoder does not build"; exit 1; }
+    cargo build -q --locked --release --manifest-path "$R/native/Cargo.toml" -p kirx-paint || { echo "FAIL: the card encoder does not build"; exit 1; }
     CARDS=1; touch "$T/state/cards-on"
 fi
 echo '{"edge":"left","mode":"full","width":26}' > "$T/state/layout-default.json"

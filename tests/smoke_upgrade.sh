@@ -32,6 +32,7 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; grep -E "tab_bar|Traceback|Error" "$T/kitty.log" 2>/dev/null | sed 's/^/  | /' | tail -8; exit 1; }
 
+LIB=native/target/release/libkirx_paint.so          # what draws the sidebar where Python has no cairo
 # the old release, laid out like an install: the config dir links each module into the checkout
 git -C "$HOME_DIR" archive "$OLD_REV" bin/kittymux python assets kittymux.conf | tar -x -C "$TREE"
 ln -s "$TREE/bin/kittymux" "$T/kittymux"
@@ -41,6 +42,7 @@ else
   mkdir "$T/new/bin"
   cp "$HOME_DIR/bin/kittymux" "$T/new/bin/"
   cp -a "$HOME_DIR/python" "$HOME_DIR/assets" "$HOME_DIR/kittymux.conf" "$T/new/"
+  if [ -f "$HOME_DIR/$LIB" ]; then mkdir -p "$T/new/${LIB%/*}"; cp "$HOME_DIR/$LIB" "$T/new/$LIB"; fi
 fi
 for f in "$TREE"/python/tab_bar.py "$TREE"/python/kittymux_*.py; do ln -s "$f" "$CFG/$(basename "$f")"; done
 printf 'allow_remote_control socket-only\ninclude %s/kittymux.conf\nwatcher %s/python/pane-state.py\ntab_bar_edge left\ntab_bar_min_tabs 1\ngeninclude %s/python/kittymux_layout.py\n' \
@@ -99,8 +101,8 @@ fi
 
 # Clicks after the upgrade: with the pixel bar on, a click on a row activates the tab DRAWN there. (2026-11-12: the hooks
 # into kitty were kept from the first load, so the old release's hit test answered with its text cells: wrong tab.)
-PXDEPS=1; python3 -c "import cairo, gi; gi.require_version('Pango', '1.0'); gi.require_version('Rsvg', '2.0')" 2>/dev/null || PXDEPS=0
-[ $PXDEPS = 0 ] && echo "  skip the pixel-bar click after the upgrade: cairo/pango/rsvg not installed (as smoke_pxbar)"
+PXDEPS=1; PYTHONPATH=$TREE/python KITTYMUX_STATE=$STATE python3 -c "import kittymux_paint" 2>/dev/null || PXDEPS=0
+[ $PXDEPS = 0 ] && echo "  skip the pixel-bar click after the upgrade: no painter (as smoke_pxbar)"
 if [ $PXDEPS = 1 ] && [ -e "$TREE/python/kittymux_pxbar.py" ] && [ -e "$HOME_DIR/tests/probe_pxbar.py" ]; then
   : > "$STATE/pxbar-on"
   kitty @ --to "$SOCK" load-config >/dev/null 2>&1 || fail "load-config with pxbar on failed"; sleep 1; redraw

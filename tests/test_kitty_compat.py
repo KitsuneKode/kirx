@@ -327,8 +327,8 @@ class KittyCompatTests(unittest.TestCase):
             os.makedirs(cfg)
             with open(os.path.join(cfg, "kitty.conf"), "w") as f:
                 f.write("include kittymux.conf\ninclude kittymux-keys.conf\ngeninclude kittymux_layout.py\nallow_remote_control socket-only\nlisten_on unix:/run/mykitty\n")
-            probe_bad = {"compat": False, "detail": "kitty.boss.Boss._change_font_size changed", "paint": True, "encoder": True, "shader": True}
-            probe_ok = {"compat": True, "detail": "", "paint": True, "encoder": True, "shader": True}
+            probe_bad = {"compat": False, "detail": "kitty.boss.Boss._change_font_size changed", "paint": "cairo", "why": "", "encoder": True, "shader": True}
+            probe_ok = {"compat": True, "detail": "", "paint": "cairo", "why": "", "encoder": True, "shader": True}
             with (mock.patch.object(doctor, "CFG", cfg),
                   mock.patch.object(doctor, "STATE", d),
                   mock.patch.object(doctor, "_kitty_version", return_value=(0, 52, 0)),

@@ -15,6 +15,7 @@ import kittymux_launcher
 import kittymux_layout
 import kittymux_reply
 import kittymux_rexclient
+import kittymux_switches
 import kittymux_theme
 
 from . import HOME_DIR, VERSION
@@ -196,7 +197,8 @@ def doctor_cmd(argv: list[str]) -> int:
 
 
 def _probe_kitty() -> dict:
-    """Ask kitty's own Python about compatibility, Cairo/Pango/Rsvg, the native encoder and shaders in one call."""
+    """Ask kitty's own Python, in one call, for what its parts allow: compatibility, what draws the pictures ("" for text) and what is wrong with
+    the first choice, the native encoder and shaders. A packaged kitty may bring its own Python."""
     code = """
 import json, sys
 sys.path.insert(0, sys.argv[1])
@@ -204,10 +206,12 @@ import kittymux_kitty as compat
 ok, detail = compat.check()
 out = {"compat": ok, "detail": detail}
 try:
-    import kittymux_paint, kittymux_layout as layout, kittymux_cards as cards
-    out.update(paint=True, encoder=cards.available(), shader=layout.shader_support())
-except Exception:
-    pass
+    import kittymux_paint as paint
+    out.update(paint=paint.PAINTER, why=paint.WHY)
+    import kittymux_layout as layout, kittymux_cards as cards
+    out.update(encoder=cards.available(), shader=layout.shader_support())
+except Exception as e:
+    out.setdefault("why", str(e))
 print(json.dumps(out))
 """
     rc, out = _run(["kitty", "+runpy", code, os.path.join(HOME_DIR, "python")], 2.5)
@@ -218,11 +222,6 @@ print(json.dumps(out))
         return data if isinstance(data, dict) else {}
     except (ValueError, IndexError):
         return {}
-
-
-def _can_draw() -> bool:
-    """Whether the Python kitty runs can draw the pictures: asked in kitty itself, since a packaged kitty may bring its own."""
-    return bool(_probe_kitty().get("paint"))
 
 
 def _check_requirements(r) -> None:
@@ -249,10 +248,14 @@ def _check_requirements(r) -> None:
     if probe.get("compat") is False:
         detail = probe.get("detail") or "this kitty's internals changed"
         r.warning(f"floating cards, menus, rail padding and hover previews fell back: {detail}")
-    if probe.get("paint"):
-        r.ok("pictures: cairo, Pango and librsvg (optional)")
+    painter, why = probe.get("paint", ""), probe.get("why", "kitty's Python did not answer")
+    wanted = kittymux_switches.painter(kittymux_layout.state_dir())[0]
+    if painter and why and wanted == "rust":
+        r.warning(f"pictures are drawn with Cairo, not with kirX's painter: {why}", "build it again with ./install.sh --painter, or run `kirx settings painter auto`")
+    elif painter:
+        r.ok({"rust": "pictures: kirX's painter", "cairo": "pictures: cairo, Pango and librsvg"}[painter] + " (optional)")
     else:
-        r.warning("kitty's Python has no cairo, Pango or librsvg", "the sidebar and the card are drawn in text; install python-cairo, python-gobject, pango and librsvg for pictures")
+        r.warning(f"no pictures, the sidebar and the card are text: {why}", "build kirX's painter with ./install.sh --painter (needs Rust), or install python-cairo, python-gobject, pango and librsvg")
 
 
 def _check_install(r) -> None:
@@ -543,6 +546,8 @@ def quick_check() -> int:
         detail = probe.get("detail") or "this kitty's internals changed"
         print(f"Floating cards, menus, rail padding and hover previews fell back — {detail}.")
     layout = kittymux_layout.base_layout(STATE, 0, CFG)
+    if probe.get("paint"):
+        print(f"Painter: {probe['paint']}")
     reason = ""
     if layout.edge != "left" or layout.mode == "hidden":
         reason = "choose the left sidebar"
@@ -551,7 +556,7 @@ def quick_check() -> int:
     elif ver < (0, 51, 1):
         reason = "needs kitty 0.51.1 or newer"
     elif not probe.get("paint"):
-        reason = "text sidebar, kitty's Python needs Cairo, Pango and Rsvg"
+        reason = "text sidebar, run kirx doctor --full for the painter error"
     elif not probe.get("encoder"):
         reason = "native encoder unavailable"
     elif not probe.get("shader"):

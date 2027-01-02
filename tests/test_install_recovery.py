@@ -54,6 +54,9 @@ class Recovery(unittest.TestCase):
         (root / "assets/kittymux-icons.ttf").write_bytes(f"font {n}".encode())
         with (root / "kittymux-keys.conf.tpl").open("a") as f:
             f.write(f"\n# version {n}\n")
+        lib = root / "native/target/release/libkirx_paint.so"
+        lib.parent.mkdir(parents=True)
+        lib.write_bytes(b"fresh")
         (root / "RELEASE").write_text(f"v1.0.{n}")
         return root
 
@@ -123,7 +126,13 @@ class Recovery(unittest.TestCase):
         binary.write_bytes(b"damaged")
         (current / "python/tab_bar.py").unlink()
         (current / "bin/unexpected").touch()
-        self.switch(1)
+        lib = current / "native/target/release/libkirx_paint.so"
+        lib.write_bytes(b"old")
+        with lib.open("rb") as mapped:
+            self.switch(1)
+            self.assertNotEqual(os.fstat(mapped.fileno()).st_ino, lib.stat().st_ino)
+            self.assertEqual(mapped.read(), b"old")
+            self.assertEqual(lib.read_bytes(), b"fresh")
         self.assertEqual(binary.read_bytes(), (ROOT / "bin/kirx").read_bytes())
         self.assertTrue((self.cfg / "tab_bar.py").exists())
         self.assertFalse((current / "bin/unexpected").exists())

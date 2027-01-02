@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["cards-encode", "rex-attach", "hooks", "kitty", "state", "json"]
+members = ["cards-encode", "rex-attach", "hooks", "kitty", "state", "json", "paint"]
 
 [workspace.package]
 edition = "2021"

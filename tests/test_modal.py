@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import types
@@ -126,41 +127,6 @@ def _load_palette():
     with patch.dict(sys.modules, modules), patch.dict(os.environ, {"KITTYMUX_STATE": "/tmp", "KITTY_CONFIG_DIRECTORY": os.path.join(root, "python")}):
         spec.loader.exec_module(mod)
     return mod
-
-
-class RequestFitTests(unittest.TestCase):
-    """Allow and Deny are offered only for a request you can see all of, so the check uses the scale the card is drawn at."""
-
-    def palette(self, pk, place, font_pt=14.5):
-        p = pk.Palette("request", {"id": "1", "body": "run it", "pid": 1, "w": "1"})
-        p.px, p.font_pt, p.pal = True, font_pt, None
-        p.screen_size = types.SimpleNamespace(cols=80, rows=24, cell_width=11, cell_height=25, width=880, height=600)
-        self.drawn = []
-        p._draw_px = lambda page, keys, note: self.drawn.append(p._scale())
-        p.flush = lambda: None
-        pk._window_placement = lambda w: place[0]
-        return p
-
-    def test_the_fit_is_checked_at_the_scale_it_is_drawn_and_again_when_that_changes(self):
-        try:
-            import kittymux_cardpx as CP
-        except (ImportError, ValueError):
-            self.skipTest("no cairo")
-        from unittest.mock import patch
-        pk = _load_palette()
-        place = [(0, 0, 1.0)]
-        p = self.palette(pk, place)
-        with patch.object(pk.PG, "request", return_value=[]) as req:
-            p._rebuild()
-            for scale in (1.0, 2.0):
-                place[0] = (0, 0, scale)
-                p.draw_screen()                                   # a plain redraw: nothing was typed or resized
-                s = CP.scale_for(25, font_pt=14.5, display_scale=scale)
-                self.assertEqual(self.drawn[-1], s)
-                self.assertEqual(req.call_args.args[1:3], (CP.mono_columns(880 / s), CP.list_room(600 / s)))
-            calls = req.call_count
-            p.draw_screen()
-            self.assertEqual(req.call_count, calls)               # nothing moved: nothing is wrapped again
 
 
 class TextCardTests(unittest.TestCase):

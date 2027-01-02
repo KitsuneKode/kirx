@@ -1,4 +1,4 @@
-"""Synthetic next-port survey. Run with a release build of cards-encode and Cairo."""
+"""Synthetic next-port survey. Run with a release build of kirx-paint and Cairo."""
 import os
 from pathlib import Path
 from statistics import median
