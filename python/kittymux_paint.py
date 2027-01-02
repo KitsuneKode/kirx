@@ -164,12 +164,10 @@ class Resources:
     """Bounded, window-owned text/SVG/tile caches. No context or timer survives the window."""
     def __init__(self, limit=256):
         self.limit = max(1, limit)
-        self.header = None
         self.layouts, self.icons, self.tiles = OrderedDict(), OrderedDict(), OrderedDict()
         _RT.resources.add(self)
 
     def clear(self) -> None:
-        self.header = None
         for cache in (self.layouts, self.icons, self.tiles):
             cache.clear()
 

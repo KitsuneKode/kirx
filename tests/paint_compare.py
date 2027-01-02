@@ -103,6 +103,7 @@ def draw(mode: str) -> dict:
     elif mode == "unmarked":
         dp.Painter.dot = lambda *args, **kw: None
     import kittymux_barpx
+    import kittymux_cardpx
     raw = []
 
     def keep(surf, opaque=False):
@@ -110,6 +111,7 @@ def draw(mode: str) -> dict:
         raw.append((surf.get_width(), surf.get_height(), 4, bytes(surf.get_data())))
         return b""
     kittymux_barpx._png = keep
+    kittymux_cardpx.small_png = keep
     out = {"painter": dp.PAINTER}
     controls = mode in CONTROLS
     for name, scene in scenes.SCENES.items():

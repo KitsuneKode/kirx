@@ -559,58 +559,41 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     panes = sorted(panes, key=lambda p: p[1])        # the row map counts them from the left
     width, h = side.get_width(), round(36 * scale)
     strip, title = packing.strip, packing.title
-    cr = Canvas(side)
-    pt = Painter(cr, scale, pal, resources)
+    titles = Coverage(title, max(1, len(panes)) * strip)
+    ink = Canvas(titles)
+    pt = Painter(ink, scale, pal, resources)
+    buttons = Coverage(packing.buttons, strip)
+    glyphs(Canvas(buttons), scale, -((h - strip) // 2), pal.muted)
 
     # 2872 marks this layout of the picture: change it with the layout, so that a
     # shader never reads a picture from before an upgrade.
     # Keep field indices in sync with kittymux-cards.slang. Field 5 retains
     # the focus index even on headers that cannot fit all five buttons.
     fields = [2872, len(panes), packing.margin, h, width, 0, round(opacity * 4095), 0]
-    labels = []
+    paths = []
     for i, (wid, rect, active, name, path, mark) in enumerate(panes):
-        name_width = pt.text_w(name, 13)
-        drag, controls = targets(rect, scale, active, name_width)
+        drag, controls = targets(rect, scale, active, pt.text_w(name, 13))
         hits[wid] = (rect, drag, controls)
         if active:
             fields[5] = i + 1 if controls else 16 + i + 1
         fields.extend(rect)
+        y = (i * strip + h / 2 - (h - strip) // 2) / scale
         room = min((title - 4) / scale, (drag[2] - drag[0]) / scale - 6)
-        # Only room that actually changes the fade or path break matters for the mask.
-        full = name_width + max(55, 39 + pt.text_w(path, 13))
-        labels.append((name, path, mark, min(room, full)))
-
-    key = scale, packing, labels, pal.text, pal.muted
-    if resources and resources.header and resources.header[0] == key:
-        _, titles, buttons, paths = resources.header
-    else:
-        if resources:
-            resources.header = None
-        titles = Coverage(title, max(1, len(panes)) * strip)
-        ink = Canvas(titles)
-        pt = Painter(ink, scale, pal, resources)
-        buttons = Coverage(packing.buttons, strip)
-        glyphs(Canvas(buttons), scale, -((h - strip) // 2), pal.muted)
-        paths = []
-        for i, (name, path, mark, room) in enumerate(labels):
-            y = (i * strip + h / 2 - (h - strip) // 2) / scale
-            ink.save()
-            ink.rectangle(0, i * strip, title, strip)
-            ink.clip()
-            _mark(pt, 9, y, mark, pal.text, side=16)
-            transition = title
-            if room > 32:
-                n = _faded(pt, 32, y, name, 13, pal.text, room - 32)
-                if room > n + 54:
-                    transition = round((36 + n) * scale)
-                    _faded(pt, 39 + n, y, path, 13, pal.muted, room - 39 - n)
-            ink.restore()
-            paths.append(transition)
-
-        if resources and (title * len(panes) + packing.buttons) * strip <= 64 << 10:
-            resources.header = key, titles, buttons, paths
+        ink.save()
+        ink.rectangle(0, i * strip, title, strip)
+        ink.clip()
+        _mark(pt, 9, y, mark, pal.text, side=16)
+        transition = title
+        if room > 32:
+            n = _faded(pt, 32, y, name, 13, pal.text, room - 32)
+            if room > n + 54:
+                transition = round((36 + n) * scale)
+                _faded(pt, 39 + n, y, path, 13, pal.muted, room - 39 - n)
+        ink.restore()
+        paths.append(transition)
 
     fields += [0] * (40 - len(fields)) + [title, strip, packing.buttons] + paths
+    cr = Canvas(side)
 
     def pixel(index):
         row, x = divmod(index - 4, width - 4)
