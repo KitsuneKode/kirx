@@ -13,13 +13,13 @@ from .common import OK, c
 from .sockets import _inbox_socket, _wm_run
 
 
-_GLYPH = {"needs-you": "!", "warn": "⊘", "info": "·"}
+_GLYPH = {"needs-you": "●", "warn": "⊘", "info": "·"}
 
 
 def format_event(ev: dict, now: float, width: int = 110) -> str:
-    """One inbox line: `! 12:03  claude  permission   <tab>  <what it said>  [agent+screen]`."""
+    """One inbox line: `● 12:03  claude  permission   <tab>  <what it said>  [agent+screen]`."""
     clock = time.strftime("%H:%M", time.localtime(float(ev.get("t", 0))))
-    mark = _GLYPH.get(ev.get("severity", "info"), "·") if ev.get("status") == "unread" else " "
+    mark = ("!" if ev.get("kind") == "error" else _GLYPH.get(ev.get("severity", "info"), "·")) if ev.get("status") == "unread" else " "
     extra = ""
     if ev.get("kind") == "limit" and ev.get("reset_at"):
         left = max(0, int(ev["reset_at"] - now))

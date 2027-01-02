@@ -69,7 +69,7 @@ A size is a named constant in the module that draws it, never a number in a draw
 | Needs you, or out of quota | accent dot | `●` |
 | Working | three small dots | `⋯` |
 | Finished, not looked at yet | plain dot, green check on the rail | `•` |
-| Failed | red cross | `✕` |
+| Failed | red exclamation mark; a cross only ever means close | `!` |
 | Idle | nothing | |
 
 - Words are plain and short: "Needs you", "Working", "Finished".

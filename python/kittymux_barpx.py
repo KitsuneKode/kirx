@@ -3,7 +3,7 @@ tab-bar cells (kittymux_pxbar). Pure: no kitty imports. Needs cairo, pango and r
 
 One visual system: an 8 px step, 18 px text lines, one radius, two text sizes, one accent. A row is its agent's or
 program's mark in one ink, its title, and at most one state mark: an accent dot (needs you), three dots (working), a plain
-dot (finished, not seen yet), a red cross (failed). Nothing else has colour, nothing has an outline.
+dot (finished, not seen yet), a red exclamation mark (failed). Nothing else has colour, nothing has an outline.
 
 Two orders of the same rows: by project, one line each, with room for a short question beside the title; and by
 activity (needs you, working, finished, the rest), where a row also says its project, its age and what it is doing.
@@ -188,6 +188,15 @@ def cross(pt: dp.Painter, cx, cy, color):
     _stroke(pt, color, 1.6, ((cx - 3, cy - 3), (cx + 3, cy + 3)), ((cx + 3, cy - 3), (cx - 3, cy + 3)))
 
 
+def alert(pt: dp.Painter, cx, cy, color):
+    """Failed: a rounded stroke over a dot, all on whole device pixels. A cross only ever means close."""
+    s = pt.s
+    w, stem, gap = round(2 * s), round(5 * s), round(1.6 * s)
+    x, y = round(cx * s - w / 2) / s, round(cy * s - (stem + gap + w) / 2) / s
+    for top, h in ((0, stem), (stem + gap, w)):
+        pt.fill_rrect(x, y + top / s, w / s, h / s, (w / 2 if w > 2 else .5) / s, color)        # two pixels wide: rounder than this is only paler
+
+
 def state_mark(pt: dp.Painter, cx, cy, row: G.Row, p: th.Palette) -> bool:
     """The one state mark, centred on (cx, cy); False when the row has none."""
     if row.muted:
@@ -200,7 +209,7 @@ def state_mark(pt: dp.Painter, cx, cy, row: G.Row, p: th.Palette) -> bool:
     elif row.state in ("done", "unread"):
         pt.dot(cx, cy, 2.5, p.text if row.state == "done" else p.muted)
     elif row.state == "error":
-        cross(pt, cx, cy, p.alert)
+        alert(pt, cx, cy, p.alert)
     else:
         return False
     return True

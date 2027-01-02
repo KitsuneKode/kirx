@@ -322,7 +322,7 @@ def _row_bg(base, dark, picked, pressed):
 
 def _away_mark(pt, cx: float, cy: float, state: str, color: int) -> None:
     if state == "error":
-        B.cross(pt, cx, cy, color)
+        B.alert(pt, cx, cy, color)
     elif state == "done":
         pt.dot(cx, cy, AWAY_DONE_DOT_R, color)
     else:
@@ -416,7 +416,7 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
             B._faded(pt, right - mw, cy, meta, B.T_META, p.muted, mw, family=B.UI, tnum=True)
             right -= mw + PALETTE_RIGHT_GAP
     if it.get("state") == "error":
-        B.cross(pt, right - STATE_OX, cy, p.alert)          # beside the project: a failed tab reads without its colour
+        B.alert(pt, right - STATE_OX, cy, p.alert)          # beside the project: a failed tab reads without its colour
         right -= STATE_ADV
     room = max(MIN_TITLE_ROOM, right - left)
     tw = pt.text_w(it["title"], B.T_TITLE, family=B.UI)
@@ -467,7 +467,7 @@ def _item(pt, it, y, width, p, base, query, picked, pressed) -> None:
         if state == "waiting":
             pt.dot(right - STATE_OX, cy, STATE_DOT_R, p.accent)
         else:
-            B.cross(pt, right - STATE_OX, cy, p.alert)
+            B.alert(pt, right - STATE_OX, cy, p.alert)
         right -= STATE_ADV
     family = dp.MONO_FONT if it.get("mono") else B.UI
     room = max(MIN_TITLE_ROOM, right - left)

@@ -225,7 +225,7 @@ def _right_label(kind: str, age_s: float) -> tuple[str, str, str]:
     if kind == "limit":
         return "Limit", "●", "warm"
     if kind == "error":
-        return "Failed", "✕", "hot"
+        return "Failed", "!", "hot"
     age = kittymux_agents.compact_age(age_s)
     return (f"Done · {age}" if age else "Done"), "•", "ok"
 

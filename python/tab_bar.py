@@ -745,7 +745,7 @@ def _state_counts(tab: TabBarData) -> dict[str, int]:
 
 
 def _attention_parts(counts: dict[str, int], pal) -> list[tuple[str, int, bool]]:
-    """What the header counts, with the glyph and colour its tabs carry: `● 2` needs you, `✕ 1` failed — (text, rgb, bold).
+    """What the header counts, with the glyph and colour its tabs carry: `● 2` needs you, `! 1` failed — (text, rgb, bold).
     Finished agents are not counted: their rows say it."""
     parts = []
     for state in ("waiting", "limited", "error"):

@@ -24,7 +24,7 @@ def plain(s: str) -> str:
 
 
 BG = 0x2A2B3C
-MARKS = {"working": "⋯", "waiting": "●", "limited": "●", "error": "✕", "done": "•"}
+MARKS = {"working": "⋯", "waiting": "●", "limited": "●", "error": "!", "done": "•"}
 PAL = types.SimpleNamespace(alert=0xFF4444, waiting=0xE6C384)
 
 

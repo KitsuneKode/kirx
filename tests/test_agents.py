@@ -180,7 +180,7 @@ class StateGlyphTests(unittest.TestCase):
         self.assertEqual(A.state_glyph("working"), "⋯")
         self.assertEqual(A.state_glyph("waiting"), "●")
         self.assertEqual(A.state_glyph("done"), "•")
-        self.assertEqual(A.state_glyph("error"), "✕")
+        self.assertEqual(A.state_glyph("error"), "!")
         self.assertEqual(A.state_glyph("unread"), "•")
         self.assertEqual(A.state_glyph(""), "")
         self.assertEqual(A.state_glyph("idle"), "")
