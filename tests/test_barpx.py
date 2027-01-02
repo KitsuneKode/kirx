@@ -134,7 +134,7 @@ class DrawnTest(unittest.TestCase):
     def rows(self, **over):
         states = ("working", "waiting", "limited", "error", "done", "idle", "", "unread")
         return [G.Row(**{**dict(tab_id=i, title=f"Task {i}", project="web", state=s, active=i == 1, mark="claude", tint=0xD97757,
-                                meta="Reading part 1", meta_tone="working", age="5m", path="src", muted=i == 9), **over})
+                                meta="Reading part 1", meta_tone="working", age="5m", path="src", progress=(1, 40), muted=i == 9), **over})
                 for i, s in enumerate(states + ("waiting",), 1)]
 
     def test_the_picture_is_the_same_without_what_it_does_not_show(self):
@@ -152,6 +152,9 @@ class DrawnTest(unittest.TestCase):
         for kw, same in (({}, True), (dict(rail=True), True), (dict(activity=True, rail=True), True), (dict(activity=True), False)):
             with self.subTest(**kw):
                 self.assertEqual(G.drawn(G.group(before), **kw) == G.drawn(G.group(step), **kw), same)
+        count = [replace(r, title=f"{r.title} 7%", path="lib", progress=(1, 7)) for r in before]
+        for kw in ({}, dict(activity=True), dict(rail=True), dict(activity=True, rail=True)):       # the compact bar has no room for them
+            self.assertEqual(G.drawn(G.group(before), **kw) == G.drawn(G.group(count), **kw), "rail" in kw, kw)
         asked = [replace(r, meta="Which plan?") if r.state == "waiting" and not r.muted else r for r in before]
         self.assertNotEqual(G.drawn(G.group(before)), G.drawn(G.group(asked)))       # a question is drawn in every full bar
 
@@ -269,23 +272,14 @@ class ControlsTest(unittest.TestCase):
         following = B.render(groups, pal(), 64, 360, start=1)
         self.assertEqual(next(h.tab_id for h in following.hits if h.kind == "tab"), 1)
 
-    def test_rail_uses_whole_words_before_fading(self):
-        from unittest.mock import patch
-        with patch.object(B, "_faded", wraps=B._faded) as draw:
-            rows = [G.Row(i, title, "web", mark="codex") for i, title in
-                    enumerate(("Review changes", "Fix lint", "Internationalization test"), 1)]
-            B.render(G.group(rows), pal(), 72, 510)
-        self.assertEqual([call.args[3] for call in draw.call_args_list],
-                         ["Review", "Fix lint", "Internationalization"])
-
-    def test_rail_titles_stay_on_one_line_and_blank_ones_name_the_project(self):
-        from unittest.mock import patch
-        with patch.object(B, "_faded", wraps=B._faded) as draw:
-            B.render(G.group([G.Row(1, "a\nb", "web"), G.Row(2, "   ", "web")]), pal(), 72, 510)
-        self.assertEqual([call.args[3] for call in draw.call_args_list], ["a b", "web"])
+    def test_rail_title_changes_leave_pixels_unchanged(self):
+        def render(title):
+            return B.render(G.group([G.Row(1, title, "web")]), pal(), 48, 510).png
+        self.assertEqual(render("Review changes"), render("Fix lint"))
 
     def test_the_rail_uses_its_width(self):
-        self.assertIn(rail.TILE, range(28, 31))
+        self.assertEqual(rail.TILE, 26)
+        self.assertIn(rail.ROW, range(38, 41))
         out = B.render(session(), pal(), width=90, height=480)
         tabs = [hb for hb in out.hits if hb.kind == "tab"]
         self.assertTrue(all(hb.y1 - hb.y0 == rail.ROW for hb in tabs))
@@ -346,7 +340,7 @@ class RailTest(unittest.TestCase):
         x0, y0, x1, y1 = self.box(out, 1)
         fill = px[(y0 + y1) // 2][x0 + 3][:3]
         ink = [x for y in range(y0 + 2, y1 - 2) for x in range(x0 + 2, x1 - 2) if sum(abs(a - b) for a, b in zip(px[y][x][:3], fill)) > 60]
-        self.assertGreaterEqual(max(ink) - min(ink), 12)
+        self.assertGreaterEqual(max(ink) - min(ink), round(.42 * rail.TILE))
 
     def test_the_rail_uses_the_desktop_face_first(self):
         self.assertTrue(B.UI.startswith("SF Pro Text,"))

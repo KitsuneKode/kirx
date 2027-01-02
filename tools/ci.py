@@ -25,6 +25,7 @@ PR = {
     "notices": 10,       # private notification bus, replacement and withdrawal (inbox)
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
+    "compact": 20,       # narrow rail dwell, dismissal, drop and close (toggle)
     "toggle": 15,        # one visible change per sidebar click, steady text (above)
     "ask": 67,           # the close question from every door, keys and clicks (closeguard)
     "menus": 50,         # row, project, pane and sidebar targets, close and undo (ask)
@@ -89,7 +90,7 @@ FULL = {
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "ports"}
-NEWEST = {"close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "cards", "cards_ink", "toggle", "agents", "rest"}
+NEWEST = {"compact", "close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "cards", "cards_ink", "toggle", "agents", "rest"}
 SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
 
@@ -109,7 +110,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"close_actions", "card_clicks", "cards", "cards_ink", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "start", "rest"})}
+             "cargo": bool(set(names) & {"compact", "close_actions", "card_clicks", "cards", "cards_ink", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "start", "rest"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 

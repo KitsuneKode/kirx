@@ -33,16 +33,21 @@ def plan(width, height, viewport, scale, drawn, count, cell_width=None):
     strip = round(STRIP * scale)
     buttons = 4 * ceil(BUTTONS * round(36 * scale) / 36 / 4)
 
-    def room(w):
+    def room(w, s):
         # Leave columns 0 and 1 for the hover map, a clean background
         # sample and the row map. Three independent coverage bytes fit in one opaque pixel.
-        samples = (3 * margin(w, drawn) - 4) * ((height - META) // 2) * 3
+        samples = (3 * margin(w, s) - 4) * ((height - META) // 2) * 3
         return (samples // strip - buttons) // count
 
     # Cairo A8 rows must have a multiple-of-four pitch. Shorten titles
     # before giving up cards. Both modes must have room for at least a mark.
-    title = 4 * (min(round(TITLE * scale), room(width)) // 4)
-    if min(title, room(9 * cell_width) if cell_width else title) < 32 * scale:
+    title = 4 * (min(round(TITLE * scale), room(width, drawn)) // 4)
+    if cell_width:
+        from kittymux_barwidth import rail_cells
+        rail_width = rail_cells(cell_width, scale) * cell_width
+        if 4 * (room(rail_width, round(scale * 8) / 8) // 4) < 32 * scale:
+            return None
+    if title < 32 * scale:
         return None
     return Atlas(margin(width, drawn), strip, title, buttons)
 

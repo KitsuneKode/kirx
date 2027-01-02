@@ -179,8 +179,8 @@ class StateGlyphTests(unittest.TestCase):
     def test_one_still_mark_per_state(self):
         self.assertEqual(A.state_glyph("working"), "⋯")
         self.assertEqual(A.state_glyph("waiting"), "●")
-        self.assertEqual(A.state_glyph("done"), "•")
-        self.assertEqual(A.state_glyph("error"), "✕")
+        self.assertEqual(A.state_glyph("done"), "✓")
+        self.assertEqual(A.state_glyph("error"), "!")
         self.assertEqual(A.state_glyph("unread"), "•")
         self.assertEqual(A.state_glyph(""), "")
         self.assertEqual(A.state_glyph("idle"), "")

@@ -317,7 +317,7 @@ _STYLED = {"opencode": "OpenCode", "kiro-cli": "Kiro CLI", "kiro": "Kiro"}      
 
 
 # The same four marks the drawn sidebar uses, for wherever only text can be drawn. They stand still: nothing in the bar moves by itself.
-STATE_GLYPH = {"waiting": "●", "limited": "●", "error": "✕", "working": "⋯", "done": "•", "unread": "•"}
+STATE_GLYPH = {"waiting": "●", "limited": "●", "error": "!", "working": "⋯", "done": "✓", "unread": "•"}
 
 
 def state_glyph(state: str) -> str:

@@ -21,7 +21,7 @@ announcing; items marked ☐ are not done.
 - [ ] Verify screen markers against live Gemini / Cursor / OpenCode / Amp / Antigravity sessions
 - [ ] Test on a second compositor (sway or niri) and on X11 with a real WM
 - [ ] Decide the story for macOS (needs a non-`/proc` foreground-process read)
-- [ ] 60-second screen recording: spinner, `!` with the question, ⊘ limit, drag a split into a tab
+- [ ] 60-second screen recording: working dots, the blue dot with the question, ⊘ limit, drag a split into a tab
 
 ## Do not claim
 - "Works everywhere" — see `compatibility.md`.

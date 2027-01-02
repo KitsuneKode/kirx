@@ -139,6 +139,17 @@ class RewrapTests(unittest.TestCase):
         self.load().install()
         self.assertIs(self.TabBar.tab_id_at, opaque)              # never wrap a wrapper: two layers would run twice
 
+    def test_no_two_modules_wrap_the_same_kitty_method(self):
+        """`_hook` keeps the first wrapper of a load and says nothing: the second one's code would never run."""
+        import re
+        found = {}
+        for path in sorted(PYTHON.glob("*.py")):
+            text = path.read_text(encoding="utf-8")
+            for owner, attr in re.findall(r'_hook\((\w+), "(\w+)"', text):
+                found.setdefault((owner, attr), []).append(path.name)
+        self.assertGreater(len(found), 20)
+        self.assertEqual({k: v for k, v in found.items() if len(v) > 1}, {})
+
 
 if __name__ == "__main__":
     unittest.main()

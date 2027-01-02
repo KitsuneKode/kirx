@@ -11,9 +11,9 @@ Every tab with an agent in it shows exactly one state. The sidebar, the Activity
 | --- | --- | --- |
 | Dot in the accent colour | **waiting** | It is asking you something: a permission prompt or a question. The question is shown under its name. |
 | Dot in the accent colour | **limited** | A usage limit or quota is exhausted. The row says when it lifts. |
-| Red cross | **error** | The agent reported an error. A hook error clears when you look or work resumes. A program status report stays until the agent updates it. |
+| Red exclamation mark | **error** | The agent reported an error. A hook error clears when you look or work resumes. A program status report stays until the agent updates it. |
 | Three small dots | **working** | The agent is busy. |
-| Plain dot | **done** | It finished while you were looking elsewhere. It clears the moment you focus it. |
+| Green tick | **done** | It finished while you were looking elsewhere. It clears the moment you focus it. |
 | Faint dot | unread | Output arrived in a tab that has no agent. |
 | Nothing | idle | An agent is running and not doing anything. |
 
@@ -31,7 +31,7 @@ Claude, Codex, Devin, Gemini, Cursor, OpenCode, Amp, Antigravity and Factory `dr
 
 ### Status the agent reports itself (OSC 7501)
 
-Claude Code, Pi and Crush report what they are doing with the Program Status Protocol (OSC 7501): working, blocked on a permission or a question, done, error. kitty 0.50 reads it itself, and kirX takes the report from kitty for every agent in every window, however it was started. On kitty 0.49, which drops it, kirX can run agents it starts behind a small relay, `mux-pty`, that passes every byte through unchanged and hands the report to the scanner. A reported status is the strongest evidence there is: "blocked" shows as waiting with the agent's own question, "done" counts as the agent's word, and "error" is its own state (`✕`, the alert colour) with the message kept. A quiet screen does not turn that error into a finished run, and a screen that still looks busy does not hide it. A permission prompt or a usage limit still comes first. The screen markers above remain the fallback for agents that don't report.
+Claude Code, Pi and Crush report what they are doing with the Program Status Protocol (OSC 7501): working, blocked on a permission or a question, done, error. kitty 0.50 reads it itself, and kirX takes the report from kitty for every agent in every window, however it was started. On kitty 0.49, which drops it, kirX can run agents it starts behind a small relay, `mux-pty`, that passes every byte through unchanged and hands the report to the scanner. A reported status is the strongest evidence there is: "blocked" shows as waiting with the agent's own question, "done" counts as the agent's word, and "error" is its own state (`!`, the alert colour) with the message kept. A quiet screen does not turn that error into a finished run, and a screen that still looks busy does not hide it. A permission prompt or a usage limit still comes first. The screen markers above remain the fallback for agents that don't report.
 
 It is off by default. Turn it on with `kirx settings` (the **Agent status relay** switch, in Opt-in); agents you spawn or fan out after that run behind the relay. Agents you start by hand can use it too: `mux-pty -- claude`.
 

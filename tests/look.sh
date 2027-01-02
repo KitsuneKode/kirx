@@ -145,6 +145,22 @@ P() { printf 'launch --location=%s %s/agent %s\n' "$1" "$T" "$2"; }
 session() {   # the one window a group of scenes needs
   printf 'os_window_class kl-look\n'
   case $1 in
+  rail-1|rail-8|rail-30)
+    A web "claude working 'Review pricing' 'Checking the pricing copy'"
+    P vsplit "bash idle 'Run checks' ''"
+    if [[ $1 != rail-1 ]]; then
+      A api "codex blocked 'Roll out the new region' 'Run kubectl apply?' permission"
+      A api "sh idle 'Shell' ''"
+      A api "unknown-app idle 'Preview' ''"
+      A site "claude done 'Fix sync' 'All tests pass'"
+      A site "codex error 'Upgrade the bundler' 'Build failed'"
+      A infra "claude working 'Review imports' 'Reading files'"
+      A infra "bash idle 'Shell' ''"
+      if [[ $1 == rail-30 ]]; then
+        for i in {9..30}; do A infra "codex working 'Build $i' 'Compiling'"; done
+      fi
+    fi
+    printf 'focus_tab 0\n' ;;
   projects)
     A web "claude working 'Split subagents for stats' 'Fixing the median'"
     P vsplit "codex idle 'Check the totals' ''"
@@ -247,7 +263,7 @@ boot() {
 session "$1" > "$T/session"
 cp "$T/kitty.base" "$CFG/kitty.conf"      # a card scene adds options: the next scene starts clean
 local cards=""
-if [[ "$1" == cards-* ]]; then
+if [[ "$1" == cards-* || "$1" == rail-* ]]; then
   cards=1
   touch "$STATE/cards-on"
   if [[ -n ${KMX_RAIL_PAIR:-} ]]; then
@@ -268,7 +284,7 @@ else
   rm -f "$STATE/cards-on"
 fi
 local audit=""
-if [[ -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || -n ${KMX_SHIFT:-} || ( "$1" == cards-4 && -n "${KMX_CARDS_CHECK:-}" ) ]]; then
+if [[ -n ${KMX_RAIL_BENCH:-} || -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || -n ${KMX_SHIFT:-} || ( "$1" == cards-4 && -n "${KMX_CARDS_CHECK:-}" ) ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/cards_capture.c" -o "$T/frames.so" || fail compiler
   audit=$T/frames.so
 fi
@@ -276,7 +292,7 @@ if [[ -n ${KMX_COST:-} ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/gl_count.c" -o "$T/gl.so" || fail compiler
   audit=$T/gl.so
 fi
-env -i KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" KMX_SHIFT="${KMX_SHIFT:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
+env -i KMX_RAIL_BENCH="${KMX_RAIL_BENCH:-}" KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" KMX_SHIFT="${KMX_SHIFT:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
   KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_READY_S="${KMX_ABOVE:+30}" KITTYMUX_PROFILE="${KMX_CPU:+1}" \
   KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \
@@ -434,7 +450,7 @@ PY
   resized "$SW" "$SH"
   [ "$(other_panes)" = "$before" ] || fail "another kitty changed"
 }
-group() { case $1 in projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
+group() { case $1 in rail-*|projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
 # shellcheck source=tests/others.sh
 source "$REPO/tests/others.sh"
@@ -526,6 +542,22 @@ PYBOARD
     eight-26) cols 26; snap "$s" ;;
     eight-38) cols 38; snap "$s" ;;
     by-activity) : > "$STATE/bar-activity"; cols 30; K load-config; sleep 0.8; snap "$s"; rm "$STATE/bar-activity" ;;
+    rail-*) cols rail; snap "$s"
+      if [[ -n ${KMX_RAIL_PICTURES:-} ]]; then
+        K kitten "$REPO/tests/probe_pxbar.py" "$OUT/$THEME-$s.json" || fail "rail geometry"
+        read -r x y < <(python3 - "$OUT/$THEME-$s.json" <<'PYTHON'
+import json, sys
+state = next(iter(json.load(open(sys.argv[1]))["windows"].values()))
+tabs = [h for h in state["hits"] if h[0] == "tab"]
+row = tabs[min(1, len(tabs) - 1)]
+print(state["right"] // 2, (row[1] + row[2]) // 2)
+PYTHON
+        )
+        X mousemove "$x" "$y"; sleep .7; snap "$s-peek"
+      fi
+      if [[ -n ${KMX_RAIL_CHECK:-}${KMX_RAIL_BENCH:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/compact.py" "$SOCK" "$OUT" "$THEME" "$KPID" || fail "compact rail"
+      fi ;;
     rail) cols rail; snap "$s" ;;
     palette-typed) cols 30; page "$s" palette "pane" ;;
     request) cols 30; page "$s" activity "" Tab ;;

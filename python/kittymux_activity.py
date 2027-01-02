@@ -11,7 +11,7 @@ import kittymux_palette as P
 
 GROUPS = (("Needs you", ("waiting", "limited", "error")), ("Working", ("working",)), ("Finished", ("done",)), ("Idle", ("idle", "")))
 STATES = {s for _g, states in GROUPS for s in states}
-TONE = {"waiting": "warm", "limited": "warm", "error": "hot", "working": "work", "done": "calm"}
+TONE = {"waiting": "warm", "limited": "warm", "error": "hot", "working": "work", "done": "ok"}
 
 
 def _age(seconds: float) -> str:

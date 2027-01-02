@@ -113,6 +113,11 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     float4 box = d.active_window_geometry, room = d.central_area;
     float2 size = float2(d.viewport_size_pixels);
     float2 p = float2(t.pos.x, 1.0 - t.pos.y) * size;
+    // A passive Preview preserves the real active window and its focus.
+    if (d.active_window_padding.x >= 2.0) {
+        float4 peek = round((d.active_window_padding - float4(2, 0, 0, 0)) * size.xyxy);
+        if (all(p >= peek.xy) && all(p < peek.zw)) return color;
+    }
     // Most of a window is settled here, in no read or one: the focused pane's cells, and the ground of the others, are not changed,
     // whether this picture has cards or not. Reads and arithmetic are what a laptop's GPU has least of, at 165 frames a second.
     float2 rim = min(t.pos - room.xy, room.xy + room.zw - t.pos) * size;

@@ -26,7 +26,7 @@ New installs select the left sidebar and request cards. Kitty keeps regular head
 | Icons | Coloured rounded tile per program, our own artwork | Built in the drawn sidebar and palette/activity card (`assets/logos/`, `kittymux_logos.py`, single-colour SVG marks sampled at twice the device resolution and mixed in linear light, cached per size and theme; shell tile fallback, refreshed when the foreground tool changes, even without a title change; pane headers keep monochrome marks; text sidebar and icon font unchanged) |
 | Sidebar rows | A full pill, under session headings | A soft fill with radius 10 under project or Rex session names. A tab sits under the project of its first agent, or its first pane, even when focus moves. Project rows keep their height when attention changes. At both widths, folded headings count requests and failures, each number behind the mark of its state, so the two differ by shape and not by colour alone. The same marks sit clear of the header icon. One title column for one or two tiles. The drawn sidebar shares the panes’ background opacity, including with cards on. Header buttons have a soft hover and a stronger press with shaders on |
 | Sidebar with one tab | Can stay open | Stays open in both left layouts with the cards pipeline. Otherwise follows kitty’s tab threshold. |
-| Compact sidebar | Keep panes identifiable and actions reachable | Nine cells wide. A 28 px tile, a 10 px title and a pane count. If the full title does not fit, show the first word and fade only if that word is too long. The first agent in pane order leads even when focus moves. Project dividers, corner badges and a bottom toolbar for search, activity and a new tab. |
+| Compact sidebar | Keep panes identifiable and actions reachable | 48 logical px rounded to cells on kitty 0.51.1, with a 56 px ceiling when two cells fit. Rows are 40 px with a 26 px tile, pane count, project dividers and one corner badge. Hover replaces the badge with a cross and opens a passive detail card after 350 ms on Linux. Middle-click uses the same close action. The first agent in pane order leads. Search, activity and new tab sit at the bottom. |
 | Palette | 330 px wide, rows of 28, a footer with key hints, centred on the window | 330 px wide, rows of 28 (44 px two-line rows for "Since you last looked"), radius 16, scaled by `ui_scale`, plain line action icons with live keymap shortcuts, hairline footer, centred on the window at 45% height with a fixed top on kitty 0.51.1 with the pixel bar. Projects, its folder picker and Port forwards use the same card. Other pages use up to 520 px. Cards narrow to keep the pane header source strips clear. Search waits for tabs and picker rows together. Other pages keep the previous page visible for up to a second while loading. Its rows stop accepting clicks immediately. Other versions and text mode use the largest pane |
 | Tab menu | At the pointer, with keyboard and mouse | On kitty 0.51.1 with the drawn sidebar, menus at the pointer fit the longest label and key, with a 160 px minimum and an 8 px gap from window edges. They group 28 px rows with shortcuts and put destructive actions last in red. A tick marks Group by activity and Compact when on. Tab rows, project headings, empty space and pane card headers have separate menus. Kept inside the window with a second copy of the header ink wherever a menu can cover it |
 | Port forwards | Open a localhost link in the remote pane | Both Rex viewers open remote web links through a loopback listener. Slow and failed opens use a quiet desktop notice with the port. Reported ports follow the folder in the header and appear in the palette. Port forwards uses the 330 px card with Enter to open and Delete to stop. |
@@ -44,7 +44,7 @@ New installs select the left sidebar and request cards. Kitty keeps regular head
 
 ## Sizes
 
-Logical pixels. They follow the font size and the screen's scale (`kittymux_pxbar.ui_scale`). The values come from the measurements of Rex 1.0.0 in `docs/mac-parity.md` of the MIT project rex-gnome; we have not measured the Mac app ourselves.
+Logical pixels. They follow the font size and the screen's scale (`kittymux_pxbar.ui_scale`). The compact rail follows the kirX mock and scales with the display. The other values come from the measurements of Rex 1.0.0 in `docs/mac-parity.md` of the MIT project rex-gnome; we have not measured the Mac app ourselves.
 
 | Token | Value | Token | Value |
 | --- | --- | --- | --- |
@@ -62,15 +62,16 @@ A size is a named constant in the module that draws it, never a number in a draw
 
 - Every colour is a token of the live kitty theme with a checked contrast (`kittymux_theme`). Nothing is a fixed palette. Icon tiles are the exception: a tile carries its program's colour (`assets/logos/`, provenance and brand guideline links in `assets/logos/sources.json`). Programs without a logo wear the neutral shell tile; pane headers keep plain monochrome marks.
 - Text has three strengths: text, muted, faint.
-- The accent means one thing: something needs you. Red means a failure. A tile's colour never says anything about state, and a tile never moves on hover, press, or state change.
+- The accent means one thing: something needs you. Red means a failure, green that something finished. A tile's colour never says anything about state, and a tile never moves on hover, press, or state change.
 - A state can be read without colour, because each has its own shape:
 
 | State | Mark | In text |
 | --- | --- | --- |
 | Needs you, or out of quota | accent dot | `●` |
 | Working | three small dots | `⋯` |
-| Finished, not looked at yet | plain dot, green on the rail | `•` |
-| Failed | red cross | `✕` |
+| Finished, not looked at yet | green tick | `✓` |
+| New output, no agent | small grey dot, a ring on the rail | `•` |
+| Failed | red exclamation mark; a cross only ever means close | `!` |
 | Idle | nothing | |
 
 - Words are plain and short: "Needs you", "Working", "Finished".

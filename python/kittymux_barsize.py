@@ -411,9 +411,9 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
     if not PX.active(osw):
         return False
     if action == GLFW_PRESS:
-        if _in_divider(tm, x):                     # the resize grab zone overlaps the row ends: the divider comes first
-            return False
         tid = PX.close_hit(osw, x, y)
+        if _in_divider(tm, x) and not (tid and PX.rail(osw)):
+            return False
         band = PX.band_at(osw, x, y)
         if tid:
             _S.px_down = ("close", tid)
@@ -638,23 +638,9 @@ def make_on_tab_drop_move(original):
 
 
 def make_drop_spans(original):
-    """kitty >= 0.49.2 `TabBar._drop_spans` for a vertical bar: the first tab's extent includes the header, so its
-    insertion midpoint sat in the header and dropping at the top of the list landed AFTER the first tab. Count only
-    its content rows."""
     def _drop_spans(self, x, y):
-        coordinate, spans = original(self, x, y)
-        try:
-            if getattr(self, "is_vertical", False) and spans:
-                g = self.window_geometry
-                compact = (g.right - g.left) / self.cell_width <= L.COMPACT_MAX_COLS
-                hdr_px = L.header_rows(int((g.bottom - g.top) // self.cell_height), self.max_tab_title_lines, compact) * self.cell_height
-                tid, start, end = spans[0]
-                if end - start > hdr_px and start == 0:
-                    spans = [(tid, start + hdr_px, end)] + list(spans[1:])
-        except Exception:
-            pass
-        return coordinate, spans
-    _drop_spans._kittymux_wrapped = True                          # type: ignore[attr-defined]
+        import kittymux_pxbar as px
+        return px.drop_spans(self, y, *original(self, x, y))
     return _drop_spans
 
 
@@ -930,9 +916,13 @@ def _install_pxbar_ellipsis() -> None:
 
 
 def _install_pxbar_visibility() -> None:
-    """Wrap TabManager.layout_tab_bar: kitty calls it whenever the bar appears or disappears."""
     def make(original):
         def wrapped(self, *args, **kwargs):
+            try:
+                from kittymux_barwidth import fit_rail
+                fit_rail(self)
+            except Exception:
+                _debug_exc()
             result = original(self, *args, **kwargs)
             try:
                 pxbar_after_layout(self)
