@@ -1,6 +1,8 @@
 """What is hidden in a stored command: real secrets, and nothing a conversation needs to start again with the same limits."""
+import json
 import os
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
@@ -56,8 +58,8 @@ class MaskTests(unittest.TestCase):
                 (["claude", "--github-token=" + FILL], ["claude", "--github-token=<redacted>"]),
                 (["claude", "--password", "-starts-with-a-dash"], ["claude", "--password", "<redacted>"]),
                 (["codex", "-c", "model_providers.x.api_key=" + FILL], ["codex", "-c", "model_providers.x.api_key=<redacted>"]),
-                (["claude", "--settings", '{"env": {"SOME_AUTH_TOKEN": "%s"}}' % FILL], ["claude", "--settings", '{"env": {"SOME_AUTH_TOKEN": <redacted>}}']),
-                (["claude", "--settings", '{"apiKey":"%s"}' % FILL], ["claude", "--settings", '{"apiKey":<redacted>}']),
+                (["claude", "--settings", '{"env": {"SOME_AUTH_TOKEN": "%s"}}' % FILL], ["claude", "--settings", '{"env": {"SOME_AUTH_TOKEN": "<redacted>"}}']),
+                (["claude", "--settings", '{"apiKey":"%s"}' % FILL], ["claude", "--settings", '{"apiKey": "<redacted>"}']),
                 (["claude", "--url=https://user:" + FILL + "@h/x"], ["claude", "--url=https://<redacted>@h/x"]),
                 (["claude", "--header", "Authorization: Bearer " + FILL], ["claude", "--header", "Authorization: <redacted>"])):
             with self.subTest(stored=stored):
@@ -66,6 +68,38 @@ class MaskTests(unittest.TestCase):
         for shape in ("sk-" + "proj-" + FILL, "sk-" + "y" * 30, "sbp_" + FILL, "ghp_" + FILL, "github_pat_" + FILL, "glpat-" + FILL, "AKIA" + "A" * 16,
                       "xoxb-" + FILL, "eyJ" + "a" * 20 + "." + "b" * 12 + "." + "c" * 8):
             self.assertEqual(M.command(["claude", f"use {shape} please"]), ["claude", "use <redacted> please"])
+
+    def test_secrets_are_found_by_reading_what_holds_them(self):
+        """Spaces in a config, an address inside an address, cookies, a command of several lines, JSON inside JSON."""
+        two, api, tok, pw = FILL + " " + FILL, "api_" + "key", "tok" + "en", "pass" + "word"
+        for argv, stored in (
+                (["codex", "-c", f'model_providers.x.{api} = "{two}"'], ["codex", "-c", "model_providers.x.api_key = <redacted>"]),
+                (["codex", "-c", f'x = {{ name = "x", {api} = "{FILL}" }}'], ["codex", "-c", 'x = { name = "x", api_key = <redacted> }']),
+                (["claude", f"--url=https://h.invalid/?a=1&access_{tok}={FILL}&b=2"], ["claude", "--url=https://h.invalid/?a=1&access_token=<redacted>&b=2"]),
+                (["claude", f"--url=https://h.invalid/?n=https%3A%2F%2Fo.invalid%2F%3F{tok}%3D{FILL}&b=2"], ["claude", "--url=https://h.invalid/?n=<redacted>&b=2"]),
+                (["claude", f"--url=https://h.invalid/?n=https%3A%2F%2Fo.invalid%2F%3Fu%3Dhttps%253A%252F%252Fq.invalid%252F%253F{tok}%253D{FILL}"], ["claude", "--url=https://h.invalid/?n=<redacted>"]),
+                (["claude", "-H", f"Cookie: a={FILL}; b={FILL}"], ["claude", "-H", "Cookie: <redacted>"]),
+                (["claude", f"do curl -H 'X-Auth-{tok}: {FILL}' -b 'a={two}' https://h.invalid"], ["claude", "do curl -H 'X-Auth-token: <redacted>' -b <redacted> https://h.invalid"]),
+                (["claude", f"run x \\\n  --{tok} \\\n  {FILL} \\\n  --fast"], ["claude", "run x \\\n  --token \\\n  <redacted> \\\n  --fast"]),
+                (["claude", f"set -e\nexport A_{tok.upper()}='{FILL}\n{FILL}'\nmake"], ["claude", "set -e\nexport A_TOKEN=<redacted>\nmake"]),
+                (["claude", "--settings", json.dumps({"env": json.dumps({pw: f'a"{two}'})})], ["claude", "--settings", json.dumps({"env": json.dumps({pw: "<redacted>"})})]),
+                (["claude", f'run x --data "{{\\"{pw}\\": \\"{two}\\"}}" y'], ["claude", 'run x --data "{\\"password\\": <redacted>}" y']),
+                (["claude", f'run A_{tok.upper()}="{two}'], ["claude", "run A_TOKEN=<redacted>"]),
+                (["claude", "use -----BEGIN RSA PRIVATE " + f"KEY-----\n{FILL}\n{FILL}"], ["claude", "use <redacted>"])):
+            with self.subTest(stored=stored):
+                self.assertEqual(M.command(argv), stored)
+                self.assertEqual(M.command(stored), stored)
+
+    def test_what_only_looks_like_it_is_kept(self):
+        for argv in (["claude", "see https://h.invalid:8080/@scope/pkg?page=2&next=%2Fdocs%3Fpage%3D3#top"], ["claude", "bearer authentication explained"], ["codex", "-c", 'model = "gpt"'],
+                     ["claude", "--settings", '{"env": {"A": "b"},"n":1}'], ["claude", "note: a well-known thing: yes"], ["claude", "run ssh -b 10.0.0.1 h"]):
+            self.assertEqual(M.command(argv), argv)
+
+    def test_a_very_long_word_does_not_hold_kitty_up(self):
+        started = time.monotonic()
+        for text in ("a" * 100000, "--a " * 25000, "://a:" * 20000, "a" + " " * 100000, "\\" * 100000, '"' * 100000):
+            M.text(text)
+        self.assertLess(time.monotonic() - started, 2)
 
     def test_names_of_secrets(self):
         for name in ("--api-key", "--token", "--access-token", "GITHUB_TOKEN", "apiKey", "a.b.client_secret", "--bearer", "--db-password"):

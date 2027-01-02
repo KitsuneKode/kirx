@@ -73,7 +73,7 @@ def read(card, state_dir) -> None:
             if card.page == "request":
                 card._rebuild()
 
-    card._bg(lambda: requests.offer(state_dir, key) if key else {"agent": "", "request": None, "menu": "", "reply": "", "state": "", "question": ""}, got)
+    card._bg(lambda: requests.offer(state_dir, key) if key else {"agent": "", "request": None, "menu": "", "menu_fp": "", "reply": "", "state": "", "question": ""}, got)
 
 
 def _request_id(offer):
@@ -109,14 +109,16 @@ def choose(card, action, state_dir) -> bool:
             return True
         card.busy = True
 
-        def done(sent):
+        def done(why):
             card.busy = False
-            if sent:
+            if not why:
                 who = kittymux_reply.name(offer["agent"])
                 _leave(card, f"Cancelled with Escape in {who}'s menu." if offer.get("menu") else
                        f"{'Allowed' if action['how'] == 'allow' else 'Denied'}. Sent to {who}'s permission hook.")
+            elif offer.get("menu"):                # it cannot be told whether that menu is still the one you read: look at it
+                _jump(card, key)
             else:
-                card._say("Not sent. The request changed or ended.")
+                card._say(why)
         card._bg(lambda: _submit(card, state_dir, key, action, offer), done)
     elif op == "hook":
         if card.busy or time.monotonic() - card.data.get("opened", 0.0) < SETTLE_S:      # an Enter held down is not a yes to a page just opened
@@ -125,30 +127,46 @@ def choose(card, action, state_dir) -> bool:
 
         def changed(result):
             card.busy = False
-            code, _out, err = result
+            code, out, err = result
+            if code == 4:                         # another file, or other words in it, than this page named: ask again
+                got["plan"], card.data["opened"] = json.loads(out), time.monotonic()
+                card._rebuild()
+                card._say("The file changed meanwhile. Read this again.")
+                return
             if code:
                 card._say((err.strip().removeprefix("kirx hooks: ") or "Could not change the file")[:160])
                 return
             card.data.pop("request", None)
             _leave(card, got["plan"]["starts"] if action["do"] == "--install" else "Not added. The card will not ask again.")
-        card._bg(lambda: _cli(card, "hooks", "--for", key, action["do"], "--json"), changed)
+        seen = ("--seen", action["was"], action["file"]) if action["do"] == "--install" else ()
+        card._bg(lambda: _cli(card, "hooks", "--for", key, action["do"], "--json", *seen), changed)
     else:
         return False
     return True
 
 
-def _submit(card, state_dir, key, action, offer) -> bool:
+def _submit(card, state_dir, key, action, offer) -> str:
+    """'' when it was sent, else why not."""
     ev = card.arg
     try:
         if offer.get("menu"):
-            sent = _cli(card, "answer", key, action["how"], "--request-id", action["id"])[0] == 0
-        else:
-            sent = requests.submit(Path(state_dir) / "asks", key, action["how"], action["id"])
+            if _cli(card, "answer", key, action["how"], "--request-id", action["id"], "--stay")[0]:
+                return "Not sent."
+        else:                                     # the whole record the rows were drawn from, not one read since
+            requests.submit(Path(state_dir) / "asks", key, action["how"], action["request"])
+    except requests.Refused as e:
+        return f"Not sent: {e}"
     except (OSError, ValueError, RecursionError, OverflowError):
-        return False
-    if sent and ev.get("id"):
+        return "Not sent. The request changed or ended."
+    if ev.get("id"):
         kittymux_inbox.ack(state_dir, time.time(), ids=[str(ev["id"])], wait=False)
-    return sent
+    return ""
+
+
+def _jump(card, key, ack=None) -> None:
+    pid, wid = key[1:].split(".")
+    card.result = json.dumps({"op": "jump", "pid": int(pid), "w": wid, **({"ack": ack} if ack else {})})
+    card.quit_loop()
 
 
 def _leave(card, note) -> None:
@@ -172,9 +190,7 @@ def send(card) -> None:
         if code:
             card._say(err.strip().removeprefix("kirx answer: ")[:160] or "Nothing was typed")
             return
-        pid, wid = key[1:].split(".")
-        card.result = json.dumps({"op": "jump", "pid": int(pid), "w": wid, **({"ack": ev["id"]} if ev.get("id") else {})})
-        card.quit_loop()
+        _jump(card, key, ev.get("id"))
     card._bg(lambda: _cli(card, "answer", key, "text", "-", "--reply-id", got["offer"]["reply"] or "0" * 16, "--stay", text=text), placed)
 
 

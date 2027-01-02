@@ -15,15 +15,16 @@ import kmx_tmp  # noqa: F401
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "python"))
 import kittymux_answercard as AC  # noqa: E402
 import kittymux_pages as PG  # noqa: E402
+import kittymux_requests as Q  # noqa: E402
 
 EV = {"id": "e1", "pid": 4242, "w": "7", "agent": "claude", "tab": "web", "kind": "permission", "status": "unread", "body": "Allow Bash?"}
 HELD = {"id": "b" * 16, "agent": "claude", "tool": "Bash", "what": "Run: make deploy", "cwd": "/work/web", "until": 0}
 PLAN = {"agent": "claude", "path": "/h/.claude/settings.json", "file": "/h/.claude/settings.json", "exists": True, "starts": "Claude uses it at once. No restart.",
-        "state": "off", "why": "", "declined": False}
+        "state": "off", "why": "", "declined": False, "was": "5" * 64}
 
 
 def offer(**more):
-    return {"agent": "claude", "request": None, "menu": "", "reply": "", "state": "waiting", "question": "", **more}
+    return {"agent": "claude", "request": None, "menu": "", "menu_fp": "", "reply": "", "state": "waiting", "question": "", **more}
 
 
 def picks(items):
@@ -34,17 +35,17 @@ class PageTests(unittest.TestCase):
     def test_a_held_request_is_shown_whole_with_its_folder_then_go_allow_deny(self):
         items = PG.request(EV, 56, 99, offer(request=HELD))
         self.assertEqual([it["title"] for it in items], ["Run: make deploy", "in /work/web", "Go to its pane", "Allow", "Deny"])
-        self.assertEqual(items[3]["action"], {"op": "answer", "how": "allow", "id": "b" * 16})
+        self.assertEqual(items[3]["action"], {"op": "answer", "how": "allow", "request": HELD})
 
     def test_a_request_that_does_not_fit_has_no_allow(self):
         self.assertEqual(picks(PG.request(EV, 56, 4, offer(request=HELD))), ["Go to its pane"])
 
     def test_a_screen_event_has_deny_only_while_its_very_request_is_on_screen_and_never_allow(self):
         ev = {**EV, "prompt_fp": "c" * 16, "prompt_cols": 80}
-        for change, more, rows in (({}, {"menu": "c" * 16}, ["Go to its pane", "Deny"]), ({}, {"menu": "d" * 16}, ["Go to its pane"]), ({}, {}, ["Go to its pane"]),
-                                   ({"prompt_changed": True}, {"menu": "c" * 16}, ["Go to its pane"]), ({"body": ""}, {"menu": "c" * 16}, ["Go to its pane"])):
+        for change, more, rows in (({}, {"menu": "9" * 16, "menu_fp": "c" * 16}, ["Go to its pane", "Deny"]), ({}, {"menu": "9" * 16, "menu_fp": "d" * 16}, ["Go to its pane"]), ({}, {}, ["Go to its pane"]),
+                                   ({"prompt_changed": True}, {"menu": "9" * 16, "menu_fp": "c" * 16}, ["Go to its pane"]), ({"body": ""}, {"menu": "9" * 16, "menu_fp": "c" * 16}, ["Go to its pane"])):
             self.assertEqual(picks(PG.request({**ev, **change}, 56, 99, offer(**more))), rows)
-        items = PG.request(ev, 56, 99, offer(menu="c" * 16), PLAN)
+        items = PG.request(ev, 56, 99, offer(menu="9" * 16, menu_fp="c" * 16), PLAN)
         self.assertEqual(picks(items), ["Go to its pane", "Deny", "Allow and deny from here"])
         self.assertIn("Escape", items[2]["help"])
 
@@ -120,22 +121,34 @@ class ChooseTests(unittest.TestCase):
         self.state = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.state, True)
         os.mkdir(self.state + "/asks", 0o700)
-        self.hold("b" * 16)
+        for p in (mock.patch.object(Q.time, "time", lambda: 1e9 + 1), mock.patch.object(Q, "nobody", lambda: self.why)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.why = ""
+        self.held = self.hold("b" * 16)
 
-    def hold(self, rid):
-        req = dict(version=2, id=rid, key="w4242.7", agent="claude", tool="Bash", what="Run: make", cwd="/work", at=time.time() - 1, until=time.time() + 500, hook_pid=os.getpid())
+    def hold(self, rid, **more):
+        req = dict(version=Q.VERSION, id=rid, secret="ab" * 32, key="w4242.7", agent="claude", tool="Bash", what="Run: make", cwd="/work", at=1e9, until=1e9 + 500, hook_pid=os.getpid())
+        req.update(more)
         Path(self.state, "asks/w4242.7.json").write_text(json.dumps(req))
+        return req
 
-    def test_allow_goes_to_the_request_on_the_card_and_to_no_later_one(self):
-        card, pick = Card(), {"op": "answer", "how": "allow", "id": "b" * 16}
-        card.data["request"] = {"offer": offer(request=HELD), "since": 0.0}
-        self.hold("c" * 16)                                              # replaced between the draw and the key
-        AC.choose(card, pick, self.state)
-        self.assertEqual(card.said, ["Not sent. The request changed or ended."])
-        self.assertFalse(os.path.exists(self.state + "/asks/w4242.7.answer"))
+    def test_allow_goes_to_the_very_words_on_the_card_and_to_nothing_else(self):
+        card, answer = Card(), Path(self.state, "asks/w4242.7.answer")
+        card.data["request"] = {"offer": offer(request=self.held), "since": 0.0}
+        pick = next(it["action"] for it in PG.request(EV, 56, 99, offer(request=self.held)) if it["title"] == "Allow")
+        for other in ({"rid": "c" * 16}, {"what": "Run: rm -rf /srv"}, {"cwd": "/srv"}, {"tool": "Edit"}, {"agent": "codex"}, {"until": 1e9 + 400}, {"secret": "cd" * 32}):
+            self.hold(**{"rid": "b" * 16, **other})                      # the record changed between the draw and the key, under the same id too
+            AC.choose(card, pick, self.state)
+            self.assertEqual(card.said.pop(), "Not sent. The request changed or ended.", other)
+            self.assertFalse(answer.exists())
         self.hold("b" * 16)
+        self.why = "an agent started this"
         AC.choose(card, pick, self.state)
-        self.assertEqual(Path(self.state, "asks/w4242.7.answer").read_text(), "allow " + "b" * 16 + "\n")
+        self.assertEqual((card.said.pop(), answer.exists()), ("Not sent: an agent started this", False))
+        self.why = ""
+        AC.choose(card, pick, self.state)
+        self.assertEqual(answer.read_bytes(), Q.seal(self.held, "allow"))
         self.assertEqual(card.said[-1], "Allowed. Sent to Claude's permission hook.")
 
     def test_the_hook_is_offered_for_a_request_that_appears_while_the_page_is_open(self):
@@ -158,17 +171,33 @@ class ChooseTests(unittest.TestCase):
     def test_a_request_that_only_just_appeared_takes_no_answer(self):
         card = Card()
         card.data["request"] = {"offer": offer(request=HELD), "since": time.monotonic()}
-        self.assertTrue(AC.choose(card, {"op": "answer", "how": "allow", "id": "b" * 16}, self.state))
+        self.assertTrue(AC.choose(card, {"op": "answer", "how": "allow", "request": self.held}, self.state))
         self.assertFalse(os.path.exists(self.state + "/asks/w4242.7.answer"))
 
     def test_deny_without_a_hook_names_the_request_on_the_card(self):
         card, calls = Card(), []
         os.unlink(self.state + "/asks/w4242.7.json")
         card.data["request"] = {"offer": offer(menu="c" * 16), "since": 0.0}
-        for code, said in ((3, "Not sent. The request changed or ended."), (0, "Cancelled with Escape in Claude's menu.")):
+        for code in (0, 3):
             with mock.patch.object(AC, "_cli", lambda _card, *args, **kw: (calls.append(args), (code, "", ""))[1]):
                 AC.choose(card, {"op": "answer", "how": "deny", "id": "c" * 16}, self.state)
-            self.assertEqual((calls[-1], card.said[-1]), (("answer", "w4242.7", "deny", "--request-id", "c" * 16), said))
+            self.assertEqual((calls[-1], card.said), (("answer", "w4242.7", "deny", "--request-id", "c" * 16, "--stay"), ["Cancelled with Escape in Claude's menu."]))
+        self.assertEqual((json.loads(card.result)["op"], card.went[-1]), ("jump", "closed"))      # not sure it is the same menu: its pane opens, and nothing else is said
+
+    def test_a_settings_file_that_changed_is_shown_again_before_it_is_touched(self):
+        card, calls, now = Card("answers"), [], {**PLAN, "file": "/h/other.json", "was": "6" * 64}
+        card.data["request"], card.data["opened"], card._rebuild = {"offer": offer(), "plan": PLAN}, -9.0, lambda: None
+        answers = [(4, json.dumps(now), ""), (0, "{}", "")]
+        add = lambda: next(it["action"] for it in AC.items(card) if it["title"] == "Add the hook")          # noqa: E731
+        with mock.patch.object(AC, "_cli", lambda _card, *args, **kw: (calls.append(args), answers.pop(0))[1]):
+            AC.choose(card, add(), self.state)
+            self.assertEqual((card.went, card.data["request"]["plan"]), ([], now))
+            self.assertIn("/h/other.json", "".join(it["title"] for it in AC.items(card)))
+            AC.choose(card, add(), self.state)
+            self.assertEqual(len(calls), 1)                              # the page is new: the key that is still down is not a yes to it
+            card.data["opened"] -= 5
+            AC.choose(card, add(), self.state)
+        self.assertEqual([c[-3:] for c in calls], [("--seen", "5" * 64, PLAN["file"]), ("--seen", "6" * 64, "/h/other.json")])
 
     def test_the_hook_is_added_only_by_its_own_row(self):
         card, calls = Card(), []
@@ -177,11 +206,11 @@ class ChooseTests(unittest.TestCase):
             AC.choose(card, {"op": "answers"}, self.state)
             self.assertEqual((calls, card.went), ([], ["answers"]))
             card.page = "answers"
-            AC.choose(card, {"op": "hook", "do": "--install"}, self.state)
+            AC.choose(card, {"op": "hook", "do": "--install", "file": "/f", "was": "5"}, self.state)
             self.assertEqual(calls, [])                                  # an Enter held down is not a yes
             card.data["opened"] -= 5
-            AC.choose(card, {"op": "hook", "do": "--install"}, self.state)
-        self.assertEqual(calls, [("hooks", "--for", "w4242.7", "--install", "--json")])
+            AC.choose(card, {"op": "hook", "do": "--install", "file": "/f", "was": "5"}, self.state)
+        self.assertEqual(calls, [("hooks", "--for", "w4242.7", "--install", "--json", "--seen", "5", "/f")])
         self.assertEqual(card.said, [PLAN["starts"]])
 
     def test_a_reply_goes_by_stdin_and_closes_onto_the_pane_or_stays_with_the_reason(self):

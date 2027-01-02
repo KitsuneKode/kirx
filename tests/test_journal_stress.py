@@ -33,7 +33,7 @@ def slow(*a, **k):                                        # the moment a write i
     return real(*a, **k)
 os.replace = slow
 if lock == "broken":
-    J._lock = lambda *a: os.open(os.devnull, os.O_RDONLY)
+    J._lock = lambda *a: []
 done = len(open(ack).read().split()) if os.path.exists(ack) else 0
 out = open(ack, "a")
 while done < todo:

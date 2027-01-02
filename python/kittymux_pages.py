@@ -126,10 +126,10 @@ def request(ev: dict, width: int = 56, room: int = 99, offer: dict | None = None
     first = _row("Go to its pane", {k: v for k, v in go.items() if v}, kittymux_answer.jump_only_reason(ev))
     out.append(first)
     if held and len(out) + 2 <= room:
-        out += [_row(how.capitalize(), {"op": "answer", "how": how, "id": held["id"]}, f"Goes to {who}'s permission hook") for how in ("allow", "deny")]
+        out += [_row(how.capitalize(), {"op": "answer", "how": how, "request": held}, f"Goes to {who}'s permission hook") for how in ("allow", "deny")]
     elif held:
         first["help"] = "This request is too long for the card: open its pane to answer"
-    if offer.get("menu") and offer["menu"] == ev.get("prompt_fp") and kittymux_answer.event_expect(ev) and ev.get("body") and len(out) < room:
+    if offer.get("menu") and offer.get("menu_fp") == ev.get("prompt_fp") and kittymux_answer.event_expect(ev) and ev.get("body") and len(out) < room:
         out.append(_row("Deny", {"op": "answer", "how": "deny", "id": offer["menu"]}, f"Presses Escape in {who}'s menu. That cancels, and never allows"))
     if plan and plan.get("state") == "off" and not plan.get("declined"):
         first["help"] = f"{who} has no permission hook, so only its pane can allow"
@@ -150,7 +150,7 @@ def answers(plan: dict, width: int = 56) -> list:
                  + ("A backup is kept beside it.\n" if plan["exists"] else "The file is new.\n") + plan["starts"], width)
     for it in out:
         it["mono"] = False
-    return out + [_row("Add the hook", {"op": "hook", "do": "--install"}, f"While you are in another pane, {who} waits for your answer here"),
+    return out + [_row("Add the hook", {"op": "hook", "do": "--install", "file": plan["file"], "was": plan["was"]}, f"While you are in another pane, {who} waits for your answer here"),
                   _row("Not now", {"op": "hook", "do": "--no"}, "The card will not offer it again")]
 
 

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -673,7 +674,7 @@ class AnswerOrderTests(unittest.TestCase):
 
     def test_deny_without_a_hook_names_the_request_on_screen_and_sends_nothing_else(self):
         from pathlib import Path
-        row = {"key": "w4242.7", "agent": "claude", "state": "waiting", "menu_id": "c" * 16, "question": "Do you want to proceed?", "published_at": time.time()}
+        row = {"key": "w4242.7", "agent": "claude", "state": "waiting", "menu_id": "c" * 16, "menu_fp": "e" * 16, "question": "Do you want to proceed?", "published_at": time.time()}
         Path(self.state, "agents.json").write_text(json.dumps({"agents": [row]}))
         asked = []
 
@@ -715,31 +716,134 @@ class AnswerOrderTests(unittest.TestCase):
             self.assertEqual(seen, {})
             self.assertIn("moved on", err.getvalue())
 
-    def test_same_pane_reused_and_two_successive_requests(self):
+    KEY = "w4242.7"
+
+    def hold(self, rid, **more):
+        import kittymux_requests as Q
         from pathlib import Path
         asks = Path(self.state, "asks")
-        asks.mkdir(mode=0o700)
-        key = "w4242.7"
-        reply = asks / (key + ".answer")
-        def publish(rid):
-            doc = dict(version=2, key=key, agent="codex", tool="Bash", what="Run: make", cwd="/work",
-                       at=time.time()-1, until=time.time()+30, id=rid, hook_pid=os.getpid())
-            (asks / (key + ".json")).write_text(json.dumps(doc))
+        asks.mkdir(mode=0o700, exist_ok=True)
+        req = dict(version=Q.VERSION, key=self.KEY, agent="codex", tool="Bash", what="Run: make", cwd="/work", secret="ab" * 32, at=time.time() - 1, until=time.time() + 30, id=rid,
+                   hook_pid=os.getpid(), **more)
+        (asks / (self.KEY + ".json")).write_text(json.dumps(req))
+        return req, asks / (self.KEY + ".answer")
 
-        def submit(rid):
-            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                return self.K.answer_cmd([key, "allow", "--request-id", rid])
+    def submit(self, how, *rid, why="", yes=True, piped=()):
+        import kittymux_requests as Q
+        said = io.StringIO()
+        with mock.patch.object(Q, "nobody", return_value=why), mock.patch.object(self.K.os, "isatty", lambda fd: fd not in piped), mock.patch.object(self.K, "_confirm", return_value=yes) as asked, redirect_stdout(said), redirect_stderr(said):
+            rc = self.K.answer_cmd([self.KEY, how, *(("--request-id", *rid) if rid else ())])
+        return rc, said.getvalue(), asked.call_count
 
+    def test_same_pane_reused_and_two_successive_requests(self):
+        import kittymux_requests as Q
         first, second = "a" * 16, "b" * 16
-        publish(first)
-        self.assertEqual(submit(first), 0)
-        self.assertEqual(submit(first), 3)
+        _, reply = self.hold(first)
+        self.assertEqual(self.submit("allow", first)[0], 0)
+        self.assertEqual(self.submit("allow", first)[0], 3)
         reply.unlink()
-        publish(second)
-        self.assertEqual(submit(first), 3)
+        now, _ = self.hold(second)
+        self.assertEqual(self.submit("allow", first)[0], 3)
         self.assertFalse(reply.exists())
-        self.assertEqual(submit(second), 0)
-        self.assertEqual(reply.read_text().strip(), "allow " + second)
+        self.assertEqual(self.submit("allow", second)[0], 0)
+        self.assertEqual(reply.read_bytes(), Q.seal(now, "allow"))
+
+    def test_allow_always_asks_a_person_and_deny_by_its_id_does_not(self):
+        _, reply = self.hold("a" * 16)
+        for why, yes, says, asked in (("an agent started this", True, "not sent: an agent started this.", 0), ("", False, "not sent.", 1)):
+            rc, said, n = self.submit("allow", "a" * 16, why=why, yes=yes)
+            self.assertEqual((rc, n, reply.exists()), (3, asked, False))
+            self.assertIn(says, said)
+        for fd in (0, 1):                                    # a tool of an agent nobody listed has that pane's terminal, and pipes
+            self.assertEqual((self.submit("allow", "a" * 16, piped=(fd,))[::2], reply.exists()), ((3, 0), False))
+        self.assertEqual(self.submit("deny", "a" * 16, why="an agent started this"), (0, "Sent to the permission hook.\n", 0))
+
+    def test_no_single_command_allows_without_a_person(self):
+        """The real program: with no terminal, in a session of its own, and in a terminal it was given together with a typed yes (`script` does that)."""
+        import pty
+        _, reply = self.hold("a" * 16)
+        cmd = [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "kirx"), "answer", self.KEY, "allow", "--request-id", "a" * 16]
+        env = {**os.environ, "KITTYMUX_SOCKET_DIRS": self.state}
+        for own in (False, True):
+            r = subprocess.run(cmd, input="y\n", env=env, capture_output=True, text=True, start_new_session=own, timeout=10)
+            self.assertEqual((r.returncode, reply.exists()), (3, False), r)
+            self.assertIn("not sent: ", r.stderr)
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve(cmd[0], cmd, env)
+        os.write(fd, b"y\n")
+        said = b""
+        try:
+            while chunk := os.read(fd, 4096):
+                said += chunk
+        except OSError:
+            pass
+        os.close(fd)
+        self.assertEqual((os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), reply.exists()), (3, False), said)
+        self.assertIn(b"not sent: ", said)
+
+    def test_the_question_takes_only_what_is_typed_after_it(self):
+        import pty
+        code = ("import sys, time; sys.path.insert(0, sys.argv[1]); from kirx_cli import answer; time.sleep(.3)\n"
+                "print('yes' if answer._confirm('k', 'allow', 'i', {'agent': 'claude', 'what': 'Run: make'}) else 'no')")
+        for late, says in ((b"y\n", b"yes"), (b"\n", b"no"), (b"\x04", b"no")):
+            pid, fd = pty.fork()
+            if pid == 0:
+                os.execv(sys.executable, [sys.executable, "-c", code, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python")])
+            os.write(fd, b"y\n")                                                # typed ahead: not an answer to a question nobody had read
+            said = b""
+            try:
+                while b"[y/N] " not in said:
+                    said += os.read(fd, 4096)
+                time.sleep(.2)
+                os.write(fd, late)
+                while chunk := os.read(fd, 4096):
+                    said += chunk
+            except OSError:
+                pass
+            os.close(fd)
+            os.waitpid(pid, 0)
+            self.assertIn(says, said.rpartition(b"[y/N] ")[2])
+            if late != b"y\n":
+                self.assertNotIn(b"yes", said.rpartition(b"[y/N] ")[2])
+
+
+class NobodyTests(unittest.TestCase):
+    """Who runs this program (kittymux_requests.nobody), from a made-up /proc."""
+
+    def setUp(self):
+        self.proc = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.proc, True)
+
+    def tree(self, *rows, front=None):
+        """From kirx up: (command line, its terminal, its program)."""
+        import kittymux_requests as Q
+        pids = [os.getpid(), *range(10 ** 7, 10 ** 7 + len(rows) - 1), 1]
+        for (cmd, tty, exe), pid, parent in zip(rows, pids, pids[1:]):
+            os.makedirs(f"{self.proc}/{pid}", exist_ok=True)
+            with open(f"{self.proc}/{pid}/cmdline", "w") as f:
+                f.write(cmd.replace(" ", "\0") + "\0")
+            with open(f"{self.proc}/{pid}/stat", "w") as f:
+                f.write(f"{pid} (a) b) S {parent} 5 5 {tty} {os.getpgrp() if front is None else front} 0")
+            if os.path.lexists(f"{self.proc}/{pid}/exe"):
+                os.unlink(f"{self.proc}/{pid}/exe")
+            os.symlink(exe, f"{self.proc}/{pid}/exe")
+        with mock.patch.object(Q, "PROC", self.proc):
+            return Q.nobody()
+
+    def test_only_a_person_at_a_panes_own_terminal(self):
+        ME, SH, KITTY = ("python3 kittymux answer w1.2 allow", 5, "/usr/bin/python3"), ("zsh", 5, "/usr/bin/zsh"), ("kitty", 0, "/usr/bin/kitty")
+        for rows in ((ME, SH, KITTY), (ME, KITTY), (ME, SH, ("bash", 5, "/bin/bash"), KITTY), (ME, ("kitty +kitten palette-kit.py", 5, "/usr/bin/kitty"), KITTY),
+                     (ME, SH, KITTY, ("claude", 9, "/usr/bin/claude")), (ME, SH, ("kitty", 7, "/usr/bin/kitty (deleted)"))):
+            self.assertEqual(self.tree(*rows), "", rows)
+        for agent in ("claude", "node /usr/bin/codex", "devin", "mux-pty -- claude"):
+            for rows in ((ME, SH, (agent, 5, "/usr/bin/node"), SH, KITTY), (ME, ("sh", 0, "/bin/sh"), (agent, 5, "/x"), KITTY)):
+                self.assertIn("an agent started this", self.tree(*rows), rows)
+        none = (ME[0], 0, ME[2])
+        for rows in ((none, SH, KITTY), (ME, ("sh", 5, "/bin/sh")), (ME, ("sh", 5, "/bin/sh"), ("script", 6, "/usr/bin/script"), ("sh", 6, "/bin/sh"), KITTY),
+                     (ME, ("sshd", 0, "/usr/bin/sshd")), (ME, ("kitty +runpy x", 5, "/usr/bin/kitty"), ("sh", 0, "/bin/sh"))):
+            self.assertIn("only you can allow", self.tree(*rows), rows)
+        self.assertIn("only you can allow", self.tree(ME, SH, KITTY, front=4))                 # in the background
 
 
 class RestoreSpawnTests(unittest.TestCase):

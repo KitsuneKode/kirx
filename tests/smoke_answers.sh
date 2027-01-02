@@ -3,7 +3,7 @@
 # a reply lands in its prompt and is not sent; a menu takes no allow and no words, and one Escape for a deny that names its request; the card adds the
 # permission hook after one yes, with a backup; then the card and
 # `kirx answer` decide exactly the request they show, and looking at the pane hands the question back to the agent. Ends with a control that must be
-# seen (an Enter that does send) and a tripwire on every other kitty.
+# seen (an Enter that does send, a typed yes that does allow) and a tripwire on every other kitty.
 #   bash tests/smoke_answers.sh                          expect: PASS (about 40 s)
 #   KMX_SHOT=DIR KMX_THEME=dark|light KMX_SIZE=1240x800  also draws the card as pictures into DIR (and checks the same things, by effect)
 # Private HOME, settings, state and socket; its own screen (tests/xvfb.sh). Needs Xvfb, xdotool, kitty, python3 (pictures: ImageMagick); else SKIP.
@@ -70,7 +70,7 @@ looking() { K ls | python3 -c "import json,sys; sys.exit(0 if any(t['is_active']
 offers() { kirx answer "$KEY" --json | python3 -c "import json,sys; d=json.load(sys.stdin); sys.exit(0 if d['$1'] else 1)"; }
 idle() { [ "$(field state)" != waiting ]; }
 field() { kirx answer "$KEY" --json | python3 -c "import json,sys; d=json.load(sys.stdin); print(d['$1'] if '$1' != 'request' else d['request']['id'])"; }
-unread() { kirx inbox --json | python3 -c "import json,sys; sys.exit(0 if any(e.get('prompt_fp')=='$1' and e['status']=='unread' for e in json.load(sys.stdin)['events']) else 1)"; }
+unread() { kirx inbox --json | python3 -c "import json,sys; sys.exit(0 if any('$1' in e.get('body','') and e['status']=='unread' for e in json.load(sys.stdin)['events']) else 1)"; }
 pick() { open_ || fail "the card is gone before Enter: $*"; X key Return; }          # an Enter must never reach the agent because the card had closed
 see() { [ -n "$SHOT" ] && { sleep "${2:-1.3}"; return 0; }; until_ 40 in_card "$1" || fail "the card does not show: $1"; }
 snap() { [ -z "$SHOT" ] || { mkdir -p "$SHOT"; DISPLAY=$DISP import -window "$W" "$SHOT/$THEME-${SIZE%x*}-$1.png"; }; }
@@ -109,10 +109,13 @@ kirx answer "$KEY" deny --request-id "$menu" >/dev/null; [ "$(grep -c '"key"' "$
 echo "  ok   a menu takes no allow and no words, and one Escape for a deny that names its request"
 away; until_ 60 idle || fail "the agent is not back at its prompt after the Escape"      # past the grace for a repaint, so the next menu is a new request
 echo "ask rm -rf dist" >> "$T/fake/do"; until_ 60 logged '["menu", "rm -rf dist"]' || fail "no second menu"; until_ 40 offers menu_id || fail "no deny is offered at the second menu"
-until_ 40 unread "$(field menu_id)" || fail "the inbox has no unread event for the second menu: $(kirx inbox --json | tail -c 900)"
+until_ 40 unread "rm -rf dist" || fail "the inbox has no unread event for the second menu: $(kirx inbox --json | tail -c 900)"
 [ "$(sha256sum < "$H/.claude/settings.json")" = "$BEFORE" ] || fail "the settings changed before the yes"
 about; see "rm -rf dist"; see "Deny"; see "Allow and deny from here" 3; snap request-no-hook; X key Down Down; pick "allow and deny from here"; see "$H/.claude/settings.json"; see "Add the hook"; snap hook
 [ "$(sha256sum < "$H/.claude/settings.json")" = "$BEFORE" ] || fail "the settings changed before the yes"
+printf '{"theme": "light"}' > "$H/.claude/settings.json"; BEFORE=$(sha256sum < "$H/.claude/settings.json")          # the agent writes it while you read
+sleep .8; pick "add the hook to a file that changed"; see "The file changed meanwhile" .9; snap hook-again
+[ "$(sha256sum < "$H/.claude/settings.json")" = "$BEFORE" ] || fail "a yes for other words changed the settings"
 sleep .8; pick "add the hook"
 until_ 60 grep -q "mux-ask claude" "$H/.claude/settings.json" || fail "the yes did not add the hook"
 see "No restart"; snap hook-added
@@ -137,6 +140,24 @@ out=$(kirx answer "$KEY" allow --request-id "$first"); [ $? = 3 ] || fail "the f
 kirx answer "$KEY" deny --request-id "$(field request)" | grep -q "Sent to the permission hook" || fail "deny was not sent"
 until_ 40 logged '["decision", "deny"]' || fail "the deny did not reach the agent"
 echo "  ok   the card allows and kirx denies the exact request; an older id decides nothing"
+# 4. an Allow is a person's: not a file with the right name, not a command without a terminal, not one an agent started; your typed yes in a pane is
+printf '#!/bin/sh\n"$@"\n:\n' > "$T/bin/codex"; chmod +x "$T/bin/codex"
+decisions() { grep -c '"decision"' "$T/fake/log"; }
+typed() { K send-text --match title:^sh$ "$1" >/dev/null; K send-key --match title:^sh$ enter >/dev/null; }
+notes() { K get-text --match title:^sh$ 2>/dev/null; }
+in_notes() { notes | grep -qF -- "$1"; }
+echo "ask make check" >> "$T/fake/do"; until_ 60 offers request || fail "the request for the typed yes was not held"
+had=$(decisions); id=$(field request); printf 'allow %s\n' "$id" > "$STATE/asks/$KEY.answer"
+until_ 20 test ! -e "$STATE/asks/$KEY.answer" || fail "the hook left a file it did not ask for"
+out=$(kirx answer "$KEY" allow --request-id "$id"); [ $? = 3 ] && [[ $out == *"only you can allow"* ]] || fail "an allow without a terminal was not refused ($out)"
+typed "codex '$HOME_DIR/bin/kirx' answer $KEY allow"; until_ 40 in_notes "an agent started this" || fail "an allow an agent started was not refused: $(notes | tail -5)"
+[ "$(decisions)" = "$had" ] && offers request || fail "something other than a person decided the request"
+typed "'$HOME_DIR/bin/kirx' answer $KEY allow"; until_ 40 in_notes "Allow this? [y/N]" || fail "the terminal did not ask: $(notes | tail -5)"
+[ "$(decisions)" = "$had" ] || fail "the request was decided before the yes"
+typed y; until_ 40 in_notes "Sent to the permission hook" || fail "CONTROL: a typed yes was not taken: $(notes | tail -5)"
+one_more() { [ "$(decisions)" = $((had + 1)) ] && [ "$(grep '"decision"' "$T/fake/log" | tail -1)" = '["decision", "allow"]' ]; }
+until_ 20 one_more || fail "the typed yes did not reach the agent"
+echo "  ok   a bare file, a script and an agent cannot allow; control: a typed yes in a pane can"
 echo "ask make release" >> "$T/fake/do"; until_ 60 offers request || fail "the third request was not held"
 K focus-window --match "id:$WID"; until_ 20 logged '["menu", "make release"]' || fail "looking at the pane did not hand the question back"
 offers request && fail "a request is still offered from outside after the agent took it back"

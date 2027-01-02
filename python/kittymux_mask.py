@@ -1,7 +1,7 @@
 """What kirX hides in a command before it stores it, and what that means for starting the command again (pure: no kitty imports; unit-tested).
 
-Only two things are hidden: the value of an option or name that is exactly a secret (`--api-key X`, `OPENAI_API_KEY=X`, `"apiKey": "X"`), and text in a known credential
-format. Everything else is kept as it is: a guess like "forty letters in a row" also matches ordinary folders, and a stored command that lost a folder or a limit cannot be
+Only two things are hidden: the value of an option, name, header, cookie or query field that is exactly a secret (`--api-key X`, `OPENAI_API_KEY=X`, `"apiKey": "X"`), and
+text in a known credential format. Everything else is kept as it is: a guess like "forty letters in a row" also matches ordinary folders, and a stored command that lost a folder or a limit cannot be
 started again. The program and its script are never touched.
 
 Output that may be pasted (`sessions list --json`) hides more, because nothing is lost by it: `kittymux_journal.redact_argv`.
@@ -9,8 +9,10 @@ Output that may be pasted (`sessions list --json`) hides more, because nothing i
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import urllib.parse
 
 HIDDEN = "<redacted>"
 
@@ -20,11 +22,21 @@ FORMATS = re.compile(r"(?<![A-Za-z0-9])(?:"
                      r"|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|xox[abeprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}"
                      r"|AIza[\w-]{30,}|ya29\.[\w-]{20,}|npm_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{30,}|xai-[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{30,}"
                      r"|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*)")
-_URL = re.compile(r"(https?://)[^/\s@]+@|(://)[^/\s:@]*:[^/\s@]+@")                # a login in an address; `ssh://git@host` holds no secret
-_HEADER = re.compile(r"(?i)\b(?:authorization|x-api-key|api-key)\s*:\s*\S.*", re.S)
-_NAMED = re.compile(r"""(?P<name>[A-Za-z_][\w.-]*)(?P<sep>["']\s*:\s*|["']?=)(?P<value>"[^"]*"|'[^']*'|[^\s,;&"'}]+)""")      # `"name": x` or `name=x`, not prose
+_PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*-----|\Z)", re.S)
+_LOGIN = re.compile(r"(https?://)[^/\s@]+@|(://)[^/\s:@]*:[^/\s@]+@")                  # a login in an address; `ssh://git@host` holds no secret
+_ADDRESS = re.compile(r"(?<![\w+.-])[A-Za-z][\w+.-]*://[^\s\"'<>\\]+")
+_SIGNED = {"sig", "signature", "x-amz-signature", "x-goog-signature", "x-amz-credential", "x-goog-credential"}       # what makes a signed link work
+# A value as shells, JSON and TOML write one: quoted (also one level down, `\"…\"`), pieces glued together, a quote that was cut off. Or one plain word.
+_VALUE = r"""(?:(?P<{0}>\\+["']).*?(?:(?P={0})|\Z)|(?:"(?:\\.|[^"\\])*(?:"|\Z)|'[^']*(?:'|\Z)|\\.|[^\s;&|"'\\}}])+)"""
+_GAP = r"(?:\s|\\\n)+"
+_NAMED = re.compile(r"(?<![\w.-])(?P<name>-*[A-Za-z_][\w.-]*)(?P<sep>\\*[\"']\s*[:=]\s*|\s*=\s*)(?P<value>" + _VALUE.format("q") + ")", re.S)      # `"name": x` or `name = x`, not prose
+_OPTION = re.compile(r"(?<![\w-])(?P<name>--?[A-Za-z][\w-]*)(?P<sep>" + _GAP + ")(?P<value>" + _VALUE.format("q") + ")", re.S)       # `--api-key x` inside a longer text
+_CURL = re.compile(r"(?<![\w-])(?P<name>-b|-u|--user|--cookie)(?P<sep>" + _GAP + "|=)(?P<value>" + _VALUE.format("q") + ")", re.S)
+_HEADER = re.compile(r"""(?P<quote>["']?)(?<![\w-])(?P<name>[A-Za-z][\w-]*)(?P<sep>\s*:\s*)(?=\S)""")
+_BEARER = re.compile(r"(?i)\b(bearer\s+)(?=\S*\d)[\w.~+/=-]{12,}")
 
-_LAST = {"token", "password", "passwd", "passphrase", "secret", "apikey", "bearer", "authorization"}
+_LAST = {"token", "password", "passwd", "passphrase", "secret", "apikey", "bearer", "authorization", "cookie"}
+_HEADERS = {"authorization", "proxy-authorization", "cookie", "set-cookie"}
 _LAST_TWO = {"api-key", "secret-key", "access-key", "auth-key", "private-key", "encryption-key"}
 _A_NUMBER = {"max", "min", "stop", "start", "eos", "bos", "pad", "end", "per", "special"}       # `--max-token 4000` counts tokens, it does not hold one
 _RUNTIMES = {"node", "nodejs", "bun", "deno", "python", "python3", "uv", "npx", "bunx", "env"}
@@ -43,14 +55,79 @@ def secret_name(name: str) -> bool:
 
 
 def text(value: str) -> str:
-    """`value` with every secret in it replaced."""
-    def named(m):
-        return m.group("name") + m.group("sep") + HIDDEN if secret_name(m.group("name")) else m.group(0)
+    """`value` with every secret in it replaced. What can be read as JSON or as an address is read, and masked by its names; the rest by how names and values are written."""
+    if value.lstrip()[:1] in ("{", "["):
+        try:
+            data = json.loads(value)
+        except (ValueError, RecursionError):
+            pass
+        else:
+            safe = _parsed(data)
+            return value if safe == data else json.dumps(safe, ensure_ascii=False)
+    value = _PEM.sub(HIDDEN, value)
+    if "://" in value:
+        value = _ADDRESS.sub(lambda m: _address(m.group(0)), _LOGIN.sub(lambda m: (m.group(1) or m.group(2)) + HIDDEN + "@", value))
+    if ":" in value:
+        value = _headers(value)
+    if "=" in value or ":" in value:
+        value = _NAMED.sub(_named, value)
+    if "-" in value:
+        value = _OPTION.sub(_named, _CURL.sub(_login, value) if "curl" in value else value)
+    return FORMATS.sub(HIDDEN, _BEARER.sub(lambda m: m.group(1) + HIDDEN, value))
 
-    value = _URL.sub(lambda m: (m.group(1) or m.group(2)) + HIDDEN + "@", value) if "://" in value and "@" in value else value
-    if ":" in value or "=" in value:
-        value = _NAMED.sub(named, _HEADER.sub(lambda m: re.split(r"\s*:", m.group(0), maxsplit=1)[0] + ": " + HIDDEN, value))
-    return FORMATS.sub(HIDDEN, value)
+
+def _parsed(data, name: str = ""):
+    if isinstance(data, dict):
+        return {k: _parsed(v, k) for k, v in data.items()}
+    if isinstance(data, list):
+        return [_parsed(v, name) for v in data]
+    if name and _secret_header(name) and data not in (None, "", True, False):
+        return HIDDEN
+    return text(data) if isinstance(data, str) else data
+
+
+def _address(url: str, deep: int = 0) -> str:
+    """An address with the secrets of its query and fragment hidden, also those of an address inside one of its values."""
+    def pair(m):
+        name, inner = urllib.parse.unquote(m.group(2)), urllib.parse.unquote(m.group(3))
+        if not inner:
+            return m.group(0)
+        if secret_name(name) or name.lower() in _SIGNED:
+            return m.group(1) + m.group(2) + "=" + HIDDEN
+        if inner == m.group(3):
+            return m.group(0)
+        safe = _address(inner, deep + 1) if "=" in inner and deep < 4 else inner if "=" not in inner else ""
+        return m.group(0) if safe == inner and text(inner) == inner else m.group(1) + m.group(2) + "=" + HIDDEN
+    return re.sub(r"([?&#;]|(?<=[?&#;]))([^=&#;?]+)=([^&#;]*)", pair, url)
+
+
+def _headers(value: str) -> str:
+    """`Name: value` as HTTP writes it, up to the end of the quotes it stands in, else to the end: a header's value has no end of its own."""
+    at = 0
+    while m := _HEADER.search(value, at):
+        at = m.end()
+        name = m.group("name").lower()
+        if name in _HEADERS or "-" in name and secret_name(name):
+            quote = m.group("quote")
+            end = re.compile(r"(?<!\\)" + quote).search(value, m.end()) if quote else None
+            value = value[:m.end("name")] + ": " + HIDDEN + (value[end.start():] if end else "")
+    return value
+
+
+def _secret_header(name: str) -> bool:
+    return secret_name(name) or name.lower() in _HEADERS
+
+
+def _named(m) -> str:
+    name, value = m.group("name"), m.group("value")
+    if not _secret_header(name) or value.startswith(HIDDEN) or (name.startswith("-") and value.startswith("--")):
+        return m.group(0)
+    return name + m.group("sep") + HIDDEN
+
+
+def _login(m) -> str:
+    """curl's login and cookies: `-u name:password`, `-b name=value`. A file name has neither."""
+    return m.group("name") + m.group("sep") + HIDDEN if (":" if m.group("name") in ("-u", "--user") else "=") in m.group("value") else m.group(0)
 
 
 def program_words(argv: list) -> set:
@@ -75,15 +152,25 @@ def command(argv: list) -> list:
         elif tok.startswith("-"):
             flag, eq, value = tok.partition("=")
             out.append(f"{flag}={HIDDEN if secret_name(flag) else text(value)}" if eq else text(tok))
-        else:
-            out.append(text(tok))
+        else:                                     # `-c name = value` and `NAME=value` are one value to the end of the word
+            m = re.match(r"([A-Za-z_][\w.-]*)\s*=\s*(?=\S)", tok)
+            out.append(m.group(0) + HIDDEN if m and secret_name(m.group(1)) else text(tok))
         hide = i not in keep and tok.startswith("-") and "=" not in tok and secret_name(tok)
     return out
 
 
 def record(rec) -> bool:
-    """Mask a stored record's command in place; True when that changed it. One that is not a list of words is masked as text."""
-    argv = rec.get("argv") if isinstance(rec, dict) else None
+    """Mask a stored record's command and title in place; True when that changed it. A command that is not a list of words is masked as text."""
+    if not isinstance(rec, dict):
+        return False
+    title = rec.get("tab")
+    if isinstance(title, str):
+        rec["tab"] = text(title)
+    return _command(rec) or rec.get("tab") != title
+
+
+def _command(rec: dict) -> bool:
+    argv = rec.get("argv")
     if isinstance(argv, list):
         safe = command(argv)
     elif isinstance(argv, str):

@@ -1,6 +1,8 @@
 """Changing an agent's own settings file, in one careful way for every caller: a backup first, a change the agent makes meanwhile is never lost, a linked file stays a
 link, its layout stays, and taking our part out gives back the bytes that were there before we came."""
+import ctypes
 import glob
+import hashlib
 import json
 import os
 import re
@@ -21,6 +23,59 @@ def _read(path: str) -> bytes | None:
             return f.read()
     except FileNotFoundError:
         return None
+
+
+def was(raw: bytes | None) -> str:
+    """What a yes is tied to, beside the path: the exact bytes it was given for."""
+    return hashlib.sha256(raw).hexdigest() if raw is not None else "new"
+
+
+def read_only(path: str) -> bool:
+    """A file (or the folder a new one goes in) that is not for changing: somebody made it so, or a package manager did."""
+    try:
+        return not os.stat(path).st_mode & stat.S_IWUSR or not os.access(path, os.W_OK) or not os.access(os.path.dirname(path), os.W_OK)
+    except FileNotFoundError:
+        folder = os.path.dirname(path)
+        return os.path.isdir(folder) and not os.access(folder, os.W_OK)
+
+
+def _exchange(a: str, b: str) -> bool:
+    """Swap two files in one step, so that what was at `b` up to that very moment is at `a` afterwards. False: this system cannot."""
+    try:
+        return ctypes.CDLL(None, use_errno=True).renameat2(-100, os.fsencode(a), -100, os.fsencode(b), 2) == 0
+    except (OSError, AttributeError):
+        return False
+
+
+def _put(tmp: str, path: str, raw: bytes | None, ours: bytes) -> bool:
+    """Put our file at `path` if `raw` is still what is there. False, and theirs stays, when the agent wrote it meanwhile, up to the last moment."""
+    if raw is None:
+        try:
+            os.link(tmp, path)
+            return True
+        except FileExistsError:
+            return False
+    if not _exchange(tmp, path):
+        os.replace(tmp, path)
+        return True
+    if not os.path.islink(tmp) and _read(tmp) == raw:
+        return True
+    _exchange(tmp, path)
+    if _read(tmp) != ours:                            # and once more in between: the newest wins
+        _exchange(tmp, path)
+    return False
+
+
+def _take(tmp: str, path: str, raw: bytes | None) -> bool:
+    """Remove the file at `path` if `raw` is still what is there."""
+    os.replace(path, tmp)
+    if _read(tmp) == raw:
+        return True
+    try:
+        os.link(tmp, path)
+    except FileExistsError:
+        pass                                          # a newer one is there already
+    return False
 
 
 def parse(raw: bytes | None) -> dict:
@@ -96,13 +151,18 @@ def _backup(path: str, raw: bytes, mode: int) -> str:
     return name
 
 
-def edit(path: str, change, *, undo: bool = False) -> tuple[str, list[str]]:
+def edit(path: str, change, *, undo: bool = False, seen: tuple | None = None) -> tuple[str, list[str]]:
     """Apply `change(settings) -> (new settings, what changed)` to the file at `path`. Returns (the backup, "" when there was no file; what changed).
     `undo`: the change takes our part out, so the original bytes come back when nothing else was changed since, and a file that we made goes.
-    Unchanged: the file cannot be read as settings, or something else keeps writing it."""
+    `seen`: (the resolved file, `was` of its bytes) somebody said yes to; any other file or content is left alone.
+    Unchanged: the file cannot be read as settings, is read-only, is not what was `seen`, or something else keeps writing it."""
     path = os.path.realpath(path)
+    if read_only(path):
+        raise Unchanged("it is read-only")
     for _ in range(3):
         raw = _read(path)
+        if seen is not None and seen != (path, was(raw)):
+            raise Unchanged("it is not the file you saw any more")
         new, changed = change(parse(raw))
         if not changed:
             return "", []
@@ -111,23 +171,19 @@ def edit(path: str, change, *, undo: bool = False) -> tuple[str, list[str]]:
         mode = stat.S_IMODE(os.stat(path).st_mode) & 0o600 if raw is not None else 0o600
         parent = os.path.dirname(path)
         os.makedirs(parent, mode=0o700, exist_ok=True)
+        ours = original if original is not None else _dump(new, raw)
         fd, tmp = tempfile.mkstemp(dir=parent, prefix=".settings-")
         try:
             with os.fdopen(fd, "wb") as f:
                 os.fchmod(fd, mode)
-                f.write(original if original is not None else _dump(new, raw))
+                f.write(ours)
             if _read(path) != raw:                        # the agent wrote it while we worked: start again from what it says now
                 continue
             backup = _backup(path, raw, mode) if raw is not None and not gone else ""
-            if _read(path) != raw:
-                if backup:
-                    os.unlink(backup)
-                continue
-            if gone:
-                os.unlink(path)
-            else:
-                os.replace(tmp, path)
-            return backup, changed
+            if _take(tmp, path, raw) if gone else _put(tmp, path, raw, ours):
+                return backup, changed
+            if backup:
+                os.unlink(backup)
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)

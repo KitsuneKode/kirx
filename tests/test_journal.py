@@ -247,7 +247,7 @@ class RedactionTests(unittest.TestCase):
                 self.assertNotIn("private", str(J.load(d)))
                 self.assertEqual(path.read_text(), original)
             finally:
-                os.close(fd)
+                J._unlock(fd)
             with patch.object(os, "replace", side_effect=OSError):
                 self.assertEqual(len(J.load(d)), len(records))
                 self.assertEqual(path.read_text(), original)
@@ -333,7 +333,7 @@ class RedactionTests(unittest.TestCase):
             self.assertTrue(J.flush(d, {"new": dict(agent="claude", last=7)}, 8))
             self.assertTrue(path.is_symlink())
             self.assertEqual(set(json.loads(target.read_text())["records"]), {"old", "new"})
-            self.assertEqual(os.listdir(elsewhere), ["history.json"])
+            self.assertEqual(sorted(os.listdir(elsewhere)), ["agent-sessions.lock", "history.json"])
             other = Path(elsewhere, "untouched")
             other.write_text("x")
             Path(str(path) + f".{os.getpid()}.tmp").symlink_to(other)                              # a link where a temporary file goes is not followed
@@ -381,9 +381,51 @@ class RedactionTests(unittest.TestCase):
                 return real(fd, how)
             with patch.object(fcntl, "flock", flock):
                 fd = J._lock(d, 1.0)
-            self.assertEqual(os.fstat(fd).st_ino, name.stat().st_ino)
+            self.assertEqual(os.fstat(fd[0]).st_ino, name.stat().st_ino)
             self.assertIsNone(J._lock(d, 0))
-            os.close(fd)
+            J._unlock(fd)
+
+    def test_two_state_folders_with_one_journal_take_turns_and_lose_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("one", "two", "kept"):
+                os.mkdir(os.path.join(d, name))
+            one, two, kept = (os.path.join(d, n) for n in ("one", "two", "kept"))
+            target = Path(kept, ".agent-sessions-main.json")                                # names of the user's own: not a temporary file of ours
+            target.write_text(json.dumps(dict(version=1, records={}, masked=J.MASKED)))
+            mine = [Path(kept, n) for n in (".agent-sessions-projects", "agent-sessions.json.12.tmp", "agent-sessions.unreadable-keep.json")]
+            for p in mine:
+                p.write_text("x")
+            left = [Path(kept, ".agent-sessions.12.abcdefgh.tmp"), Path(one, "agent-sessions.json.12.tmp")]        # what killed writers left
+            for p in left:
+                p.write_text("x")
+            for state in (one, two):
+                Path(J.path_for(state)).symlink_to(target)
+            for first, second in ((one, two), (two, one), (one, kept)):
+                if second == kept:
+                    Path(J.path_for(kept)).symlink_to(target)                               # the folder it is kept in is itself a state folder
+                held = J._lock(first, 0)
+                self.assertFalse(J.flush(second, {"late": dict(agent="claude", last=5)}, 6.0))
+                J._unlock(held)
+            merge = J._for_writing
+
+            def slow(state, now):                                                          # both read before either writes
+                got = merge(state, now)
+                with patch.object(J, "_for_writing", merge):
+                    self.assertFalse(J.flush(two, {"b": dict(agent="claude", last=5)}, 6.0))
+                return got
+            with patch.object(J, "_for_writing", slow):
+                self.assertTrue(J.flush(one, {"a": dict(agent="claude", last=5)}, 6.0))
+            self.assertTrue(J.flush(two, {"b": dict(agent="claude", last=5)}, 6.0))
+            self.assertEqual(set(json.loads(target.read_text())["records"]), {"a", "b"})
+            self.assertEqual([p.exists() for p in (*mine, *left)], [True] * 3 + [False] * 2)
+
+    def test_a_title_is_masked_too(self):
+        secret = "ghp_" + "x" * 24
+        records = {}
+        J.observe(records, obs(tab="use " + secret), 1.0)
+        self.assertNotIn(secret, str(records))
+        self.assertTrue(J.kittymux_mask.record(old := dict(agent="claude", tab="use " + secret)))
+        self.assertEqual(old["tab"], "use <redacted>")
 
 
 class ReadBackTests(unittest.TestCase):

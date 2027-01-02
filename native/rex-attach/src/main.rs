@@ -393,7 +393,14 @@ fn attach(endpoint: Endpoint, query: String) -> Result<()> {
     client.close();
     result
 }
+/// What bin/kirx asks first. An older client answers nothing it knows, so Python runs instead. 2: only a socket, or an address of this computer.
+const ABI: &str = "rex-attach-2";
+
 fn main() {
+    if env::args_os().nth(1).is_some_and(|a| a == "--kirx-abi") {
+        println!("{ABI}");
+        return;
+    }
     let (endpoint,query)=args().unwrap_or_else(|_|{
         eprintln!("usage: kirx rex attach SESSION_OR_BLOCK [-S SERVER]\nUse a Unix socket path or a loopback host:port.");
         std::process::exit(2)

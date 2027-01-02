@@ -25,7 +25,7 @@ COUNTS = ("working", "waiting", "done", "idle", "limited", "error")
 _AGENT = re.compile(r"[a-z][a-z0-9-]{0,30}")
 _FIELDS = ("key", "kitty_pid", "window_id", "agent", "brand", "source", "state", "since",
            "title", "tab_title", "cwd", "project", "session", "question", "progress",
-           "limit_reset", "error", "action", "muted", "account", "reply_id", "menu_id", "published_at")
+           "limit_reset", "error", "action", "muted", "account", "reply_id", "menu_id", "menu_fp", "published_at")
 HEARTBEAT_S = 10.0     # a kitty with rows rewrites at least this often, so its rows' published_at stays fresh
 STALE_S = 30.0         # another kitty's rows this long unpublished are dropped, even while its PID lives (a frozen scanner)
 # The variable that picks an agent's config dir, and that dir's default (relative to home): another dir is another account.
@@ -161,7 +161,8 @@ def _row(kitty_pid: int, spec: dict, home: str) -> dict | None:
         "muted": bool(spec.get("muted")),     # `kittymux mute`: still listed, never "needs you", no popup or bell
         "account": _LABEL_CHARS.sub("", str(spec.get("account") or ""))[:32],   # account_label: "" is the default config dir
         "reply_id": str(spec.get("reply_id") or ""),       # kittymux_reply: what a reply to this pane must name; "" when its agent is not at its normal prompt
-        "menu_id": str(spec.get("menu_id") or ""),         # and what a no to the request on its menu must name
+        "menu_id": str(spec.get("menu_id") or ""),         # what a no to the menu on its screen must name, good once
+        "menu_fp": str(spec.get("menu_fp") or ""),         # and that request's words, as its inbox event has them (prompt_fp)
         "published_at": None,                 # set by publish: when this kitty last wrote its rows (readers drop stale ones)
     }
     return {k: row[k] for k in _FIELDS}

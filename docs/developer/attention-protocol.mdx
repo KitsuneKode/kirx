@@ -27,25 +27,31 @@ Counts cover the retained store. The snapshot prioritizes unread requests and th
 
 ## Hook requests in asks/
 
-A desktop ready to display permission requests creates `asks/` with mode 0700 and touches `asks/.answerer` every three seconds. Stop refreshing and remove the heartbeat when the answerer stops. A missing heartbeat, an age of 10 seconds or more, a future timestamp, unavailable Hyprland focus data or a focused Kitty returns control to the agent's terminal prompt. The hook rechecks while waiting. This needs Hyprland, because only there can the hook tell which window has focus. On any other desktop kirX's own card is the answerer.
+Once `asks/` exists, each kitty writes the id of the window you look at to `asks/.looking-<kitty pid>` (0 when none), on every focus change and at least every few seconds. A hook holds its request while that file is fresh and names another window. It lets go within a second of you looking at its pane.
 
-kirX's own card needs no heartbeat. Once `asks/` exists, each kitty writes the id of the window you look at to `asks/.looking-<kitty pid>` (0 when none), on every focus change and at least every few seconds. A hook holds its request while that file is fresh and names another window. It lets go within a second of you looking at its pane.
-
-With the Claude, Codex or Devin permission hook installed, `asks/<key>.json` **version 2** contains `key`, a random 16-hex-digit `id`, `agent`, `tool`, `what`, `cwd`, `hook_pid`, `at` and `until`. Show the complete request. Withdraw it if the file disappears, changes ID or reaches `until`. `kirx hooks` installs a wait of 570 seconds with a hook timeout of 600. A hook installed earlier waits 45. `MUX_ASK_WAIT` overrides it, up to 590.
+With the Claude, Codex or Devin permission hook installed, `asks/<key>.json` **version 3** contains `key`, a random 16-hex-digit `id`, a `secret` that you never show or copy, `agent`, `tool`, `what`, `cwd`, `hook_pid`, `at` and `until`. Show the complete request. Withdraw it if the file disappears, changes ID or reaches `until`. `kirx hooks` installs a wait of 570 seconds with a hook timeout of 600. A hook installed earlier waits 45. `MUX_ASK_WAIT` overrides it, up to 590.
 
 After an explicit choice, use the original pane key and request ID. Each hook invocation generates a fresh ID, including two identical commands in the same pane. The agent waits on the invocation that will return the decision. A turn ID or session ID can span several tool calls. Claude and Codex receive the hook-specific allow or deny decision. Devin receives its [top-level approve or block decision](https://docs.devin.ai/cli/extensibility/hooks/overview#output-format) for `exec` only. These adapters have synthetic protocol tests. Live provider behavior remains unverified. The hook always exits 0. If it cannot decide it prints nothing, and the agent asks in its own pane.
 
 ```sh
-kirx answer "$key" allow --request-id "$id"
+kirx answer "$key" deny --request-id "$id"
 ```
 
-For a refusal use `deny`. The CLI and MCP create a private answer once under the same directory lock as the hook. An existing desktop writer may still publish `allow <id>` or `deny <id>` in `asks/<key>.answer`. Use the CLI for duplicate detection and avoid replacing an existing decision. The hook checks its entire original record, the deadline and the answer ID before withdrawing its files. Only that invocation can return the result. Exit 0 means submitted. A failed check returns 3. Never retry a decision for a different ID.
+**An Allow needs a person.** It is possible on kirX's card, with `kirx answer "$key" allow` in a kitty pane, which shows the request and takes a typed yes, or through the [MCP dialog](#confirm-a-permission-decision). A script, a service, a desktop shell or a command an agent started is refused. From a desktop shell, offer Deny and a jump to the pane.
+
+Do not write `asks/<key>.answer` yourself. kirX seals each answer for the one record it was shown, and the hook drops any other file. Until version 3 a desktop could write `allow <id>` there. That no longer works, and neither does the `asks/.answerer` heartbeat.
+
+<Callout type="warn" title="What this does not stop">
+  An agent cannot allow its own request by accident or with one command. A program that sets out to do it can: it runs as you, so it can read kirX's files and type into your panes as you do.
+</Callout>
+
+The CLI and MCP publish an answer once, under the same directory lock as the hook. The hook checks its entire original record, the deadline and the seal before withdrawing its files. Only that invocation can return the result. Exit 0 means submitted. A failed check returns 3. Never retry a decision for a different ID.
 
 ## Answering a visible menu
 
 Offer a jump to the event's pane, and never an Allow. The agent can replace a menu between a screen read and a key, so nothing seen on a screen can approve.
 
-A Deny is possible where a row in `agents.json` has a `menu_id`. Show the whole request, then run `kirx answer "$key" deny --request-id "$menu_id"`. kirX presses Escape once, in the step in which it checks that the menu still shows that request. Exit 0 means Escape was pressed. The agent stops there and waits for you. Exit 3 means nothing was pressed.
+A Deny is possible where a row in `agents.json` has a `menu_id`. Show the whole request, then run `kirx answer "$key" deny --request-id "$menu_id"`. kirX presses Escape once, in the step in which it checks that it is still that menu. The id works once, and the next menu has another. Match an inbox event to a menu by its `prompt_fp` and the row's `menu_fp`. Exit 0 means Escape was pressed. The agent stops there and waits for you. Exit 3 means nothing was pressed, and the pane opens.
 
 ## Replying with words
 
@@ -71,7 +77,7 @@ Run `bin/kirx-mcp` from your checkout as a local stdio server. It uses Python 3 
 }
 ```
 
-Use `kirx_tabs` to find a pane key such as `w1234.7`. You can use the tools alongside kuwai's `desk_ui`. The server reads the same private snapshots and leaves the desktop heartbeat alone. By default it offers four read-only tools.
+Use `kirx_tabs` to find a pane key such as `w1234.7`. You can use the tools alongside kuwai's `desk_ui`. The server reads the same private snapshots and changes nothing. By default it offers four read-only tools.
 
 | Tool | Arguments and result |
 | --- | --- |

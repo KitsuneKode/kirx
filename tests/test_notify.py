@@ -194,6 +194,20 @@ class ScannerSideTests(unittest.TestCase):
         self.assertEqual(argv[7], "api needs you")
         self.assertIn("Approve", argv[8])
 
+    def test_a_secret_is_hidden_before_the_helper_is_started(self):
+        """A command line can be read by every program on the machine, and a notification by whoever looks at the screen."""
+        secret = "v4l" + "u3" * 8
+        for words in (f"Run: deploy --to{'ken'} {secret} now?", f"Run: curl -H 'Cookie: sid={secret}' https://h.invalid?", f"A_TO{'KEN'}='{secret}"):
+            w = mock.Mock(id=3, is_focused=False, title="sync " + "gh" + "p_" + "x" * 24)
+            KS._RT.notified.clear()
+            vars(KS._RT).pop("notify_log", None)
+            with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY": "1"}), mock.patch.object(KS.shutil, "which", return_value="x"), mock.patch.object(KS.subprocess, "Popen") as popen:
+                KS._notify(w, "waiting", words, "codex")
+            argv = popen.call_args[0][0]
+            self.assertNotIn(secret, str(argv))
+            self.assertNotIn("x" * 24, str(argv))
+            self.assertIn("&lt;redacted&gt;", argv[8])
+
 
 if __name__ == "__main__":
     unittest.main()

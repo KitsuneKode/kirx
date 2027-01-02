@@ -134,27 +134,28 @@ alive, mode `0600`, atomic, and only when the document apart from `t` changed. S
 
 A kitty that exits last leaves its entries behind (no other kitty is left to prune them): a client checks that `kitty_pid` still runs before it draws them.
 
-## asks/ — answering a permission prompt from the desktop {#asks}
+## asks/ — answering a permission prompt from another pane {#asks}
 
 With the `PermissionRequest` hook installed (opt-in: `kirx hooks --install --ask`, `--codex --install` or `--devin --install`), `bin/mux-ask` publishes each request it can show whole as `$KITTYMUX_STATE/asks/<key>.json` (the directory is 0700) and waits for an answer beside it: up to 570 seconds as `kirx hooks` installs it now, 45 seconds for a hook installed before that. The agent then gets the answer as the hook's decision; nothing is typed into the pane.
 
 | Field | Meaning |
 |---|---|
-| `version` | `2` |
+| `version` | `3` |
 | `id` | 16 hex characters, new for every request |
+| `secret` | 64 hex characters, new for every request: what seals its answer. Never show or copy it |
 | `hook_pid` | process waiting to return this decision |
 | `key` | `w<kitty pid>.<window id>`: the pane, the same key as `agents.json` |
 | `agent` | `claude`, `codex` or `devin` (exec only) |
 | `tool`, `what` | the tool and the one line to show: `Run: <command>` or `<tool>: <file>` |
 | `cwd`, `at`, `until` | where it runs; when it was asked and when it stops waiting (epoch seconds) |
 
-Use `kirx answer KEY allow --request-id ID` or `deny` for the original request you reviewed. The hook rechecks its full record, deadline and ID under the directory lock. A screen event can never allow anything. For Claude Code and Codex it can be denied: see `menu_id` under [replying](#asks-menu).
+`kirx answer KEY allow --request-id ID` shows the request and takes a typed yes, only in a kitty pane and never from a command an agent started. `kirx answer KEY deny --request-id ID` needs no yes. The answer file is the decision and an HMAC over the decision and the whole record, keyed with `secret`. The hook removes any other file and keeps waiting. An agent cannot allow its own request by accident or with one command. A program that sets out to do it can: it runs as you, so it can read kirX's files and type into your panes as you do. A screen event can never allow anything. For Claude Code and Codex it can be denied: see `menu_id` under [replying](#asks-menu).
 
-The hook waits only while someone can answer from outside. Either kirX's card can: the scanner writes the window id you look at to `asks/.looking-<kitty pid>` (0 for none), and the hook lets go when that is its own pane or the file is 10 seconds old. Or a desktop shell can: it touches `asks/.answerer` every 3 seconds (expires at 10) and Hyprland says another window has focus. Otherwise, outside kitty, or when the request cannot be shown safely, the agent shows its own prompt. The hook accepts one printable command up to 240 characters or a file operation, with at most 250 characters for the full summary. `MUX_ASK_WAIT` sets the wait, 1–590 seconds. Keep it below the hook's `timeout` in the agent's settings. The hook always exits 0: whatever goes wrong in it, the agent asks in its own pane.
+The hook waits only while someone can answer from outside. The scanner writes the window id you look at to `asks/.looking-<kitty pid>` (0 for none), and the hook lets go when that is its own pane or the file is 10 seconds old. Outside kitty, or when the request cannot be shown safely, the agent shows its own prompt. The hook accepts one printable command up to 240 characters or a file operation, with at most 250 characters for the full summary. `MUX_ASK_WAIT` sets the wait, 1–590 seconds. Keep it below the hook's `timeout` in the agent's settings. The hook always exits 0: whatever goes wrong in it, the agent asks in its own pane.
 
 ### Denying a menu that no hook holds {#asks-menu}
 
-A row in `agents.json` has a `menu_id` while Claude Code or Codex shows a permission menu that says Escape cancels. `kirx answer KEY deny --request-id MENU_ID` presses Escape there, once, in the same step in which kitty checks that the menu still shows that request. The agent stops. There is no allow for a `menu_id`. The event in the inbox carries the same value as `prompt_fp`.
+A row in `agents.json` has a `menu_id` while Claude Code or Codex shows a permission menu that says Escape cancels. `kirx answer KEY deny --request-id MENU_ID` presses Escape there, in the same step in which kitty checks that it is still that showing of that menu: the same process, the same screen. The id works once. The next menu has another one, even with the same words. When kirX is not sure, it presses nothing and opens the pane. The agent stops after the Escape. There is no allow for a `menu_id`. `menu_fp` beside it is the value the inbox event carries as `prompt_fp`.
 
 ## Notification hints
 

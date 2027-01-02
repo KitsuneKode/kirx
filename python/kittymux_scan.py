@@ -31,6 +31,7 @@ import sys
 import time
 import types
 
+import kittymux_mask
 import kittymux_panecwd
 
 _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
@@ -663,7 +664,7 @@ def _agent_spec(window) -> dict | None:
     return {"window_id": wid, "agent": agent, "state": state, "title": getattr(window, "title", "") or "",
             "tab_title": tab_title, "cwd": cwd, "session": session, "account": _account(child, agent),
             "reason": "" if _private() else (verdict.get("reason") or ""),     # private mode: no screen text in agents.json/tabs.json either
-            "progress": _fraction(window), "limit_reset": verdict.get("reset_at"), **{k: v for k, v in _RT.book.get(str(wid), {}).items() if k in ("reply_id", "menu_id")}}
+            "progress": _fraction(window), "limit_reset": verdict.get("reset_at"), **{k: v for k, v in _RT.book.get(str(wid), {}).items() if k in ("reply_id", "menu_id", "menu_fp")}}
 
 
 def _mutes() -> set:
@@ -1533,8 +1534,8 @@ def _quiet_reason(window=None, wall: float | None = None) -> str | None:
 
 
 def _plain(text, limit: int) -> str:
-    """Notification text: cleaned, and markup-escaped (many daemons render Pango markup)."""
-    return _clean(text, limit).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    """Notification text: secrets hidden before any other program gets it, cleaned, markup-escaped (many daemons render Pango markup)."""
+    return _clean(kittymux_mask.text(str(text)), limit).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _helper() -> str:
@@ -1652,7 +1653,6 @@ def _notify(window, state: str, detail: str, agent: str = "", event_id: str = ""
             socket = getattr(get_boss(), "listening_on", "") or ""
         except Exception:
             socket = ""
-        brand = ""
         try:
             brand = agents.brand_of(agent)
         except Exception:

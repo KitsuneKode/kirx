@@ -39,9 +39,16 @@ def ask_group(agent: str) -> dict:
 
 
 def _ours(cmd: str, names=("mux-status", "mux-ask")) -> bool:
-    """A hook command that runs one of our scripts (by the program's own name: `tmux-ask` is not ours)."""
-    first = cmd.split()[0] if cmd.split() else ""
-    return os.path.basename(first) in names
+    """A hook command as we write it: our script in this kirX or in another copy of it, and one or two plain words. A program of yours that is also called mux-ask,
+    or a command of yours around ours, is not ours to replace or to take out."""
+    m = re.fullmatch(r"(/.+)/bin/(mux-status|mux-ask)((?: [a-z]+| \d+){1,2})", cmd)
+    return bool(m) and m[2] in names and (os.path.realpath(m[1]) == os.path.realpath(HOME_DIR)
+                                          or all(os.path.isfile(os.path.join(m[1], *p)) for p in (("bin", "kittymux"), ("python", "kittymux_state.py"))))
+
+
+def _there(cmd: str, name: str) -> bool:
+    """That event already runs our script, also inside a command of your own."""
+    return _ours(cmd, (name,)) or os.path.join(HOME_DIR, "bin", name) + " " in cmd
 
 
 def merge_hooks(settings: dict, agent: str = "claude", status: bool = True, ask: bool = False) -> tuple[dict, list[str]]:
@@ -56,7 +63,7 @@ def merge_hooks(settings: dict, agent: str = "claude", status: bool = True, ask:
         groups = hooks["PermissionRequest"] = hooks.get("PermissionRequest") or []
         ours = [h for g in groups for h in g.get("hooks", []) if _ours(h.get("command", ""), ("mux-ask",))]
         want = ask_group(agent)
-        if not ours:
+        if not any(_there(h.get("command", ""), "mux-ask") for g in groups for h in g.get("hooks", [])):
             groups.append(want)
             added.append("PermissionRequest")
         elif any({**h, **want["hooks"][0]} != h for h in ours):
@@ -67,7 +74,7 @@ def merge_hooks(settings: dict, agent: str = "claude", status: bool = True, ask:
         return settings, added
     for event, state in HOOK_EVENTS.items():
         groups = hooks[event] = hooks.get(event) or []
-        already = any("mux-status" in h.get("command", "")
+        already = any(_there(h.get("command", ""), "mux-status")
                       for g in groups for h in g.get("hooks", []))
         if not already:
             groups.append({"hooks": [{"type": "command", "command": hook_command(state)}]})
@@ -138,21 +145,25 @@ def decline(path: str, no: bool = True) -> None:
 
 def _ask_entry(settings) -> dict | None:
     try:
-        return next((h for g in settings["hooks"]["PermissionRequest"] for h in g["hooks"] if _ours(str(h.get("command", "")), ("mux-ask",))), None)
+        return next((h for g in settings["hooks"]["PermissionRequest"] for h in g["hooks"] if _there(str(h.get("command", "")), "mux-ask")), None)
     except (KeyError, TypeError, AttributeError):
         return None
 
 
 def ask_plan(agent: str, path: str) -> dict:
     """What turning on answers from outside would do for one agent: nothing is changed. `state`: off, on, or blocked with `why`."""
-    plan = {"agent": agent, "path": path, "file": os.path.realpath(path), "exists": os.path.exists(path), "starts": ASK_STARTS[agent],
+    plan = {"agent": agent, "path": path, "file": os.path.realpath(path), "was": "", "exists": os.path.exists(path), "starts": ASK_STARTS[agent],
             "declined": path in declined(), "state": "off", "why": ""}
     try:
-        settings = agentfile.parse(agentfile._read(path))
+        raw = agentfile._read(plan["file"])
+        plan["was"] = agentfile.was(raw)
+        settings = agentfile.parse(raw)
         if settings.get("disableAllHooks") is True:
             plan.update(state="blocked", why="hooks are switched off in it (disableAllHooks)")
         elif _ask_entry(settings) is not None:
             plan["state"] = "on"
+        elif agentfile.read_only(plan["file"]):
+            plan.update(state="blocked", why="it is read-only")
     except OSError as e:
         plan.update(state="blocked", why=f"it cannot be read ({e.strerror})")
     except agentfile.Unchanged as e:
@@ -182,9 +193,9 @@ def _pane_plan(key: str) -> dict | None:
     return None
 
 
-def _install_ask(agent: str, path: str) -> tuple[str, list[str]]:
+def _install_ask(agent: str, path: str, seen: tuple | None = None) -> tuple[str, list[str]]:
     """Add (or bring up to date) the permission hook in `path`: (backup path, events changed)."""
-    backup, added = agentfile.edit(path, lambda settings: merge_hooks(settings, agent, status=False, ask=True))
+    backup, added = agentfile.edit(path, lambda settings: merge_hooks(settings, agent, status=False, ask=True), seen=seen)
     _ask_on(path)
     return backup, added
 
@@ -195,7 +206,8 @@ def _ask_on(path: str) -> None:
 
 
 def hooks_for(argv: list[str]) -> int:
-    """`kirx hooks --for KEY [--install | --no] [--json]`: answers from outside for the agent in one pane. Without --install nothing is changed."""
+    """`kirx hooks --for KEY [--install | --no] [--json]`: answers from outside for the agent in one pane. Without --install nothing is changed.
+    `--seen WAS FILE`: only while that is still the file, with those bytes (the card's yes). Else 4, and the plan as it is now."""
     as_json = "--json" in argv
     key = argv[argv.index("--for") + 1] if argv.index("--for") + 1 < len(argv) else ""
     plan = _pane_plan(key)
@@ -209,8 +221,12 @@ def hooks_for(argv: list[str]) -> int:
         if plan["state"] == "blocked":
             print(f"kirx hooks: {plan['path']} was not changed: {plan['why']}", file=sys.stderr)
             return 1
+        seen = tuple(argv[argv.index("--seen") + 1:][:2][::-1]) if "--seen" in argv else None
+        if seen is not None and seen != (plan["file"], plan["was"]):
+            print(json.dumps(plan))
+            return 4
         try:
-            plan["backup"], added = _install_ask(plan["agent"], plan["path"])
+            plan["backup"], added = _install_ask(plan["agent"], plan["path"], seen)
         except (OSError, ValueError) as e:
             print(f"kirx hooks: {plan['path']} was not changed: {e}", file=sys.stderr)
             return 1

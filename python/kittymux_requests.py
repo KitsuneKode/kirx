@@ -1,9 +1,11 @@
 """What an outside surface may do for an agent's pane, in one place: the card, notifications, the CLI and MCP all ask `offer`.
 
 Allow and Deny go to one outstanding blocking permission hook per pane (`run`, bin/mux-ask) and name its request. A screen never authorizes an Allow.
-Without a hook only Deny is left, by name too: Escape in the menu that shows that request (kittymux_reply.cancel). Words go through kittymux_reply as well."""
+Without a hook only Deny is left, by name too: Escape in the menu that shows that request (kittymux_reply.cancel). Words go through kittymux_reply as well.
+An Allow is a person's: at the card, typed at a kitty pane, or a yes in the desktop dialog that MCP opens."""
 from contextlib import contextmanager
 import fcntl
+import hmac
 import json
 import os
 from pathlib import Path
@@ -22,10 +24,17 @@ AGENTS = ("claude", "codex", "devin")
 WAIT_MAX = 590          # seconds a hook may hold a request. Its timeout in the agent's settings is longer (kirx_cli/hooks.py)
 FRESH_S = 10
 LOOKING = ".looking-"
+PROC = "/proc"
+VERSION = 3
+OUTSIDE = "only you can allow: on the card, or typed in a kitty pane"
 
 
 class Stale(ValueError):
     """The hook is gone or this is no longer its request."""
+
+
+class Refused(Stale):
+    """Not a person's answer. Its words say why."""
 
 
 @contextmanager
@@ -36,6 +45,7 @@ def locked(directory):
     try:
         if os.fstat(fd).st_uid != os.getuid():
             raise Stale
+        os.fchmod(fd, 0o700)
         deadline = time.monotonic() + 0.25
         while True:
             try:
@@ -87,10 +97,11 @@ def _current(fd, key, request_id):
     if not re.fullmatch(PANE, key) or not re.fullmatch(ID, request_id):
         raise Stale
     req = json.loads(_read(fd, key + ".json", 32768))
-    if (not isinstance(req, dict) or req.get("version") != 2 or req.get("key") != key
+    if (not isinstance(req, dict) or req.get("version") != VERSION or req.get("key") != key
             or req.get("id") != request_id or req.get("agent") not in AGENTS
             or not all(type(req.get(k)) in (float, int) for k in ("at", "until"))
             or not req["at"] <= time.time() < req["until"] <= req["at"] + WAIT_MAX
+            or not re.fullmatch(r"[0-9a-f]{64}", str(req.get("secret")))
             or type(req.get("hook_pid")) is not int or req["hook_pid"] <= 0
             or not all(isinstance(req.get(k), str) and req[k].isprintable() and req[k].strip()
                        for k in ("tool", "what", "cwd"))):
@@ -99,16 +110,54 @@ def _current(fd, key, request_id):
     return req
 
 
-def submit(directory, key, decision, request_id, *, confirm=None, dry=False):
-    """Recheck after confirmation and create once. A successful submit is not an agent receipt."""
-    if decision not in ("allow", "deny"):
+def seal(req, decision):
+    """What an answer file must hold: the decision over the whole record, keyed with the secret its hook put in it. A file that only has the right name, or the
+    public id, decides nothing. Any program of yours can read that secret too: this stops accidents and single commands, not a hostile program (SECURITY.md)."""
+    words = json.dumps([decision, req], sort_keys=True, ensure_ascii=True).encode()
+    return f"{decision} {hmac.new(bytes.fromhex(req['secret']), words, 'sha256').hexdigest()}\n".encode()
+
+
+def nobody():
+    """'' when a person runs this program: it has a kitty pane's own terminal, in front, and no agent between it and that kitty. Else why not.
+    A script, a service, `setsid`, `script` or an agent's shell has none of that."""
+    import kittymux_agents
+    try:
+        mine, _group, front = _tty(os.getpid())
+        if mine and front == os.getpgrp():
+            pid = os.getpid()
+            while pid > 1:
+                with open(f"{PROC}/{pid}/cmdline", "rb") as f:
+                    if pid != os.getpid() and kittymux_agents.agent_in(f.read().decode(errors="replace").rstrip("\0").split("\0")):
+                        return "an agent started this. An agent cannot allow its own request"
+                parent = _tty(pid, parent=True)
+                try:
+                    kitty = os.path.basename(os.readlink(f"{PROC}/{parent}/exe")).removesuffix(" (deleted)") in ("kitty", ".kitty-wrapped")
+                except OSError:
+                    kitty = False                 # another user's program: not your kitty
+                if kitty and _tty(parent)[0] != mine:
+                    return "" if _tty(pid)[0] == mine else OUTSIDE
+                pid = parent
+    except (OSError, ValueError, IndexError):
+        pass
+    return OUTSIDE
+
+
+def _tty(pid, parent=False):
+    """(its terminal, its process group, the group in front there), or its parent."""
+    with open(f"{PROC}/{pid}/stat", encoding="utf-8", errors="replace") as f:
+        row = f.read().rpartition(")")[2].split()
+    return int(row[1]) if parent else (int(row[4]), int(row[2]), int(row[5]))
+
+
+def submit(directory, key, decision, shown, *, asked=False, dry=False):
+    """Answer the request somebody read: `shown` is its whole record, and it is compared with the one that waits now under the lock that publishes the answer.
+    Once. An Allow needs a person at a kitty pane (`nobody`), or `asked`: the desktop dialog they just said yes to. True is not a receipt from the agent."""
+    if decision not in ("allow", "deny") or not isinstance(shown, dict):
         raise Stale
+    if decision == "allow" and not (asked or dry) and (why := nobody()):
+        raise Refused(why)
     with locked(directory) as fd:
-        req = _current(fd, key, request_id)
-    if confirm and not confirm(key, decision, request_id, {k: req[k] for k in ("agent", "tool", "cwd", "what")}):
-        return False
-    with locked(directory) as fd:
-        if _current(fd, key, request_id) != req:
+        if _current(fd, key, str(shown.get("id"))) != shown:
             raise Stale
         if dry:
             try:
@@ -116,7 +165,7 @@ def submit(directory, key, decision, request_id, *, confirm=None, dry=False):
             except FileNotFoundError:
                 return True
             raise Stale
-        _publish(fd, key + ".answer", f"{decision} {request_id}\n".encode())
+        _publish(fd, key + ".answer", seal(shown, decision))
     return True
 
 
@@ -130,16 +179,17 @@ def pending(state_dir, key):
 
 
 def offer(state_dir, key):
-    """{agent, request, menu, reply, state, question}: `request` is the live hook request (Allow and Deny), `menu` the id of a request that only stands on the agent's
-    screen (Deny, by Escape), `reply` the id words for this pane must name; each '' or None when it is not possible now. Opening the pane always is.
+    """{agent, request, menu, menu_fp, reply, state, question}: `request` is the live hook request (Allow and Deny), `menu` the one-time id of a request that only stands
+    on the agent's screen (Deny, by Escape) and `menu_fp` its words as the inbox knows them, `reply` the id words for this pane must name; each '' or None when it is not possible now. Opening the pane always is.
     A notification cannot show every word of a request, so it only opens the pane."""
-    out = {"agent": "", "request": pending(state_dir, key), "menu": "", "reply": "", "state": "", "question": ""}
+    out = {"agent": "", "request": pending(state_dir, key), "menu": "", "menu_fp": "", "reply": "", "state": "", "question": ""}
     try:
         with open(Path(state_dir) / "agents.json", encoding="utf-8") as f:
             row = next(r for r in json.load(f)["agents"] if r.get("key") == key and time.time() - r["published_at"] < 30)
         out.update(agent=row["agent"], state=row["state"], question=str(row.get("question") or ""))
         if out["request"] is None:
-            out.update({k: row[k + "_id"] for k in ("menu", "reply") if re.fullmatch(ID, row.get(k + "_id") or "")})
+            out.update({k: row[k + "_id"] for k in ("menu", "reply") if re.fullmatch(ID, row.get(k + "_id") or "")},
+                       menu_fp=str(row.get("menu_fp") or ""))
     except (OSError, ValueError, TypeError, KeyError, StopIteration, AttributeError):
         pass
     if out["request"]:
@@ -179,29 +229,13 @@ def _fresh(path):
     return stat.S_ISREG(info.st_mode) and 0 <= time.time() - info.st_mtime < FRESH_S
 
 
-def _available(directory, pid, wid, asked=None):
-    """Someone can answer from outside, and nobody is looking at this pane: kirX's card (the kitty says which pane has the focus, on every desktop), or a desktop
-    answerer, which needs Hyprland to say so. `asked` remembers Hyprland's last word for a second while a request waits."""
+def _available(directory, pid, wid):
+    """Someone can answer from outside, and nobody is looking at this pane: the kitty itself says which pane has the focus (`presence`)."""
     looking = directory / (LOOKING + pid)
     try:
-        if _fresh(looking):
-            return looking.read_text() != wid
+        return _fresh(looking) and looking.read_text() != wid
     except OSError:
-        pass
-    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or not _fresh(directory / ".answerer"):
         return False
-    asked = {} if asked is None else asked
-    if time.monotonic() - asked.get("at", -9) >= 1:
-        asked["free"] = _focus_is_elsewhere(pid)
-        asked["at"] = time.monotonic()
-    return asked["free"]
-
-
-def _focus_is_elsewhere(pid):
-    result = subprocess.run(["hyprctl", "-j", "activewindow"], stdin=subprocess.DEVNULL,
-                            capture_output=True, timeout=1, check=True)
-    focused = json.loads(result.stdout).get("pid")
-    return type(focused) is int and focused > 0 and str(focused) != pid
 
 
 def _describe(payload, agent):
@@ -265,36 +299,30 @@ def run(agent, wait=45):
         return
     now = time.time()
     rid = secrets.token_hex(8)
-    req = dict(version=2, id=rid, key=key, agent=agent, tool=tool, what=what, cwd=cwd,
+    req = dict(version=VERSION, id=rid, secret=secrets.token_hex(32), key=key, agent=agent, tool=tool, what=what, cwd=cwd,
                at=now, until=now + wait, hook_pid=os.getpid())
     request, answer = key + ".json", key + ".answer"
     with locked(directory) as fd:
-        os.fchmod(fd, 0o700)
         _remove(fd, answer)
         _publish(fd, request, json.dumps(req).encode(), replace=True)
-    asked = {}
     try:
         _status("--msg", f"Allow {tool}?", "waiting")
         while time.time() < req["until"]:
             time.sleep(0.2)
-            if not _available(directory, pid, wid, asked):
+            if not _available(directory, pid, wid):
                 return
             with locked(directory) as fd:
                 if _current(fd, key, rid) != req:
                     return
                 try:
-                    reply = _read(fd, answer, 64)
+                    reply = _read(fd, answer, 128)
                 except FileNotFoundError:
                     continue
-                match = re.fullmatch(rb"(allow|deny) ([0-9a-f]{16})\n?", reply)
-                if not match:
-                    _remove(fd, answer)
-                    continue
-                if match[2].decode() != rid:
-                    continue
-                choice = match[1].decode()
-                _remove(fd, request)
                 _remove(fd, answer)
+                choice = next((c for c in ("allow", "deny") if hmac.compare_digest(reply, seal(req, c))), "")
+                if not choice:
+                    continue                      # not made for this request
+                _remove(fd, request)
             _status("working")                     # a refused agent goes on too: its turn is not over
             if agent == "devin":
                 print(json.dumps({"decision": "approve" if choice == "allow" else "block"}))
@@ -310,12 +338,7 @@ def run(agent, wait=45):
                 current = None
             if current == req:
                 _remove(fd, request)
-                try:
-                    reply = _read(fd, answer, 64)
-                    if re.fullmatch(rb"(allow|deny) " + rid.encode() + rb"\n?", reply):
-                        _remove(fd, answer)
-                except FileNotFoundError:
-                    pass
+                _remove(fd, answer)
 
 
 if __name__ == "__main__":

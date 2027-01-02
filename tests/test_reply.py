@@ -108,36 +108,78 @@ class ReplyTests(unittest.TestCase):
 
 
 MENU = {"claude": " Bash command\n\n   rm -rf build\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n",
-        "codex": "  Would you like to run the following command?\n\n  $ rm -rf build\n\n› 1. Yes, proceed (y)\n  2. No (esc)\n\n  Press enter to confirm or esc to cancel\n"}
+        "codex": "  Would you like to run the following command?\n\n  $ rm -rf build\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n"}
 
 
 class CancelTests(unittest.TestCase):
-    """Deny without a hook: Escape, in the menu that shows the request you saw, and in nothing else."""
+    """Deny without a hook: one Escape, in the very menu you saw, and in nothing else."""
 
-    def test_the_request_you_saw_takes_one_escape_and_never_another_key(self):
+    def setUp(self):
+        self.process = "100.5"
+        p = mock.patch.object(R, "_process", lambda window: self.process)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def see(self, w, agent):
+        return R.ids(w, agent, w.text, "waiting")["menu_id"]
+
+    def test_the_menu_you_saw_takes_one_escape_and_never_another_key(self):
         for agent, text in MENU.items():
             w = Screen(text)
-            seen = R.menu_id(agent, text)
+            seen = self.see(w, agent)
             self.assertRegex(seen, r"^[0-9a-f]{16}$")
+            self.assertEqual(self.see(w, agent), seen)                                   # a pass that finds it unchanged
             self.assertEqual(R.cancel(w, agent, seen), "")
             self.assertEqual(w.wrote, [b"\x1b"])
+            self.assertIn("cancelled already", R.cancel(w, agent, seen))                 # a second card, a second Enter
+            self.assertEqual((self.see(w, agent), w.wrote), ("", [b"\x1b"]))             # and nobody is offered it again, though it is still drawn
+
+    def test_an_old_id_never_reaches_a_later_menu_with_the_same_words(self):
+        for agent, text in MENU.items():
+            for between in ("the menu went away", "more was said above it", "it scrolled", "another process", "the scanner saw it gone"):
+                w = Screen(text)
+                w.screen.historybuf = types.SimpleNamespace(count=3)
+                seen = self.see(w, agent)
+                if between == "the menu went away":
+                    w.text = IDLE[agent]
+                    self.assertIn("no longer", R.cancel(w, agent, seen))
+                    w.text = text
+                elif between == "more was said above it":
+                    w.text = "● Ran it.\n" + text
+                elif between == "it scrolled":
+                    w.screen.historybuf.count += 1
+                elif between == "another process":
+                    self.process += "1"
+                else:
+                    R.ids(w, agent, text, "working")
+                self.assertIn("another request", R.cancel(w, agent, seen), between)
+                self.assertEqual(w.wrote, [])
+                self.assertNotEqual(self.see(w, agent), seen)
 
     def test_another_request_no_menu_or_an_agent_not_checked_takes_nothing(self):
         for agent, text in MENU.items():
-            seen = R.menu_id(agent, text)
             for now, why in ((text.replace("rm -rf build", "rm -rf /srv"), "another request"), (IDLE[agent], "no longer"), (f"{text}✻ Baking… (12s · esc to interrupt)\n{IDLE[agent]}", "")):
-                w = Screen(now)
+                w = Screen(text)
+                seen, w.text = self.see(w, agent), now
                 self.assertIn(why, R.cancel(w, agent, seen))
                 self.assertEqual(w.wrote, [], now)
             self.assertNotEqual(R.cancel(Screen(text), agent, ""), "")
-        self.assertEqual(R.menu_id("devin", MENU["claude"]), "")
-        self.assertEqual(R.menu_id("claude", " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"), "")          # this menu does not say what Escape does
+        self.assertEqual(self.see(Screen(MENU["claude"]), "devin"), "")
 
-    def test_the_id_is_the_fingerprint_its_inbox_event_carries(self):
+    def test_only_the_menus_own_last_line_says_that_escape_cancels(self):
+        for command in ("echo esc to cancel", "press esc", "2. No (esc)", "Press enter to confirm or esc to cancel"):
+            for agent, end in (("claude", "   2. No\n"), ("codex", "   2. No\n"), ("claude", f"   2. Yes, and don't ask again for: {command}\n")):
+                text = f" Bash command\n\n   {command}\n\n Do you want to proceed?\n ❯ 1. Yes\n{end}"
+                self.assertEqual(self.see(Screen(text), agent), "", text)
+        for end in ("\n Esc to cancel\n", "\n Esc to cancel · Tab to amend · ctrl+e to explain\n"):
+            self.assertNotEqual(self.see(Screen(f" Do you want to proceed?\n ❯ 1. Yes\n   2. No\n{end}"), "claude"), "")
+
+    def test_the_words_are_matched_to_the_inbox_event_by_their_fingerprint(self):
         import kittymux_inbox as I
         import kittymux_state as S
         ev = I.make_event("permission", "claude", 7, "screen", 1000.0, pid=4242, prompt=S.request_text(MENU["claude"]), prompt_cols=80)
-        self.assertEqual(R.ids(Screen(MENU["claude"]), "claude", MENU["claude"], "waiting"), {"reply_id": "", "menu_id": ev["prompt_fp"]})
+        got = R.ids(Screen(MENU["claude"]), "claude", MENU["claude"], "waiting")
+        self.assertEqual((got["reply_id"], got["menu_fp"]), ("", ev["prompt_fp"]))
 
 
 class OfferTests(unittest.TestCase):
@@ -154,25 +196,25 @@ class OfferTests(unittest.TestCase):
 
     def hold(self, rid="b" * 16, **more):
         (self.state / "asks").mkdir(mode=0o700, exist_ok=True)
-        req = dict(version=2, id=rid, key=self.KEY, agent="claude", tool="Bash", what="Run: make", cwd="/work", at=time.time() - 1, until=time.time() + 500, hook_pid=os.getpid())
+        req = dict(version=Q.VERSION, id=rid, secret="ab" * 32, key=self.KEY, agent="claude", tool="Bash", what="Run: make", cwd="/work", at=time.time() - 1, until=time.time() + 500, hook_pid=os.getpid())
         (self.state / "asks" / (self.KEY + ".json")).write_text(json.dumps({**req, **more}))
 
     def test_words_at_a_prompt_or_an_answer_to_a_held_request_never_both(self):
-        self.assertEqual(Q.offer(self.state, self.KEY), {"agent": "claude", "request": None, "menu": "", "reply": "a" * 16, "state": "idle", "question": ""})
+        self.assertEqual(Q.offer(self.state, self.KEY), {"agent": "claude", "request": None, "menu": "", "menu_fp": "", "reply": "a" * 16, "state": "idle", "question": ""})
         self.hold()
         got = Q.offer(self.state, self.KEY)
         self.assertEqual((got["request"]["id"], got["reply"]), ("b" * 16, ""))
 
-    def test_a_menu_is_offered_by_its_fingerprint_and_a_held_request_comes_first(self):
-        self.row(state="waiting", menu_id="c" * 16, question="Do you want to proceed?")
+    def test_a_menu_is_offered_by_its_one_time_id_and_a_held_request_comes_first(self):
+        self.row(state="waiting", menu_id="c" * 16, menu_fp="e" * 16, question="Do you want to proceed?")
         got = Q.offer(self.state, self.KEY)
-        self.assertEqual((got["menu"], got["question"], got["request"]), ("c" * 16, "Do you want to proceed?", None))
+        self.assertEqual((got["menu"], got["menu_fp"], got["question"], got["request"]), ("c" * 16, "e" * 16, "Do you want to proceed?", None))
         self.hold()
         self.assertEqual(Q.offer(self.state, self.KEY)["menu"], "")
 
     def test_a_dead_expired_or_overlong_request_and_an_old_row_offer_nothing(self):
         gone = 2 ** 22 - 3
-        for bad in ({"hook_pid": gone}, {"until": time.time() - 0.5}, {"until": time.time() + 9000}, {"key": "w4242.8"}, {"version": 1}):
+        for bad in ({"hook_pid": gone}, {"until": time.time() - 0.5}, {"until": time.time() + 9000}, {"key": "w4242.8"}, {"version": 2}, {"secret": ""}, {"secret": None}):
             self.hold(**bad)
             self.assertIsNone(Q.offer(self.state, self.KEY)["request"], bad)
         self.row(state="idle", reply_id="a" * 16, published_at=time.time() - 60)

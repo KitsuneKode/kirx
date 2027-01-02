@@ -145,11 +145,11 @@ def unread(root):
         body = row.get("body")
         if isinstance(body, str):
             event["body"] = redact(body)[:kittymux_inbox.REQUEST_MAX]
-        got = requests.offer(root, event["key"]) if event["key"] else {"request": None, "menu": ""}
+        got = requests.offer(root, event["key"]) if event["key"] else {"request": None, "menu": "", "menu_fp": ""}
         held = got["request"]
         if held:                                        # what kirx_answer takes, and for what. Absent: only the pane can answer
             event.update(request_id=held["id"], body=redact(held["what"]), decisions=["allow", "deny"])
-        elif got["menu"] and got["menu"] == row.get("prompt_fp"):
+        elif got["menu"] and got["menu_fp"] == row.get("prompt_fp"):
             event.update(request_id=got["menu"], decisions=["deny"])
         yield event
 
@@ -233,12 +233,15 @@ def decide(root, key, decision, request_id):
         if why := cancel_menu(key, got["agent"], request_id):
             raise Unavailable(f"No answer sent: {why}.")
         return {"key": key, "decision": "deny", "submitted": True}
+    held = got["request"]
+    if held is None or held["id"] != request_id:
+        raise Unavailable("Request changed, expired, already answered or unavailable. No answer sent.")
+    if not answer.confirm_mcp_answer(key, decision, request_id, {k: held[k] for k in ("agent", "tool", "cwd", "what")}):
+        raise Unavailable("Human confirmation required. No answer sent.")
     try:
-        confirmed = requests.submit(root / "asks", key, decision, request_id, confirm=answer.confirm_mcp_answer)
+        requests.submit(root / "asks", key, decision, held, asked=True)
     except (OSError, ValueError, RecursionError, OverflowError):
         raise Unavailable("Request changed, expired, already answered or unavailable. No answer sent.") from None
-    if not confirmed:
-        raise Unavailable("Human confirmation required. No answer sent.")
     return {"key": key, "decision": decision, "submitted": True}
 
 

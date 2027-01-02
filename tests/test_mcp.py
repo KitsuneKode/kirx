@@ -110,7 +110,7 @@ class ServerTests(unittest.TestCase):
 
     def active_hook(self):
         (self.root / "asks").mkdir(exist_ok=True)
-        active = dict(version=2, hook_pid=os.getpid(), id=PIN, key=KEY, at=time.time()-1, until=time.time()+40,
+        active = dict(version=mcp.requests.VERSION, secret="ab" * 32, hook_pid=os.getpid(), id=PIN, key=KEY, at=time.time()-1, until=time.time()+40,
                       what="Run: make", tool="Bash", cwd="/work", agent="claude")
         self.write("asks/"+KEY, **active)
         return active
@@ -223,16 +223,17 @@ class ServerTests(unittest.TestCase):
     def test_inbox_names_a_request_only_while_a_hook_holds_it(self):
         self.write("inbox-snapshot", events=[EVENT])
         (self.root / "asks").mkdir(mode=0o700, exist_ok=True)
-        ask = dict(version=2, id=PIN, key=KEY, agent="claude", tool="Bash", what="Run: make release", cwd="/work", at=time.time() - 1, until=time.time() + 300, hook_pid=os.getpid())
+        ask = dict(version=mcp.requests.VERSION, secret="ab" * 32, id=PIN, key=KEY, agent="claude", tool="Bash", what="Run: make release", cwd="/work", at=time.time() - 1, until=time.time() + 300, hook_pid=os.getpid())
         for more, held in (({}, True), ({"until": time.time() - 0.5}, False)):
             (self.root / "asks" / (KEY + ".json")).write_text(json.dumps({**ask, **more}))
             event, = self.call("inbox")["events"]
             self.assertEqual((event.get("request_id"), event["body"]), (PIN, "Run: make release") if held else (None, EVENT["body"]))
 
-    def test_a_request_on_a_screen_can_be_denied_by_its_fingerprint_after_a_human_yes(self):
+    def test_a_request_on_a_screen_can_be_denied_by_its_one_time_id_after_a_human_yes(self):
+        SEEN = "7" * 16
         from kirx_cli import answer as cli
-        self.write("agents", agents=[dict(self.agent, state="waiting", menu_id=PIN, question="Do you want to proceed?", published_at=time.time())])
-        self.write("inbox-snapshot", events=[dict(EVENT, prompt_fp=PIN)])
+        self.write("agents", agents=[dict(self.agent, state="waiting", menu_id=PIN, menu_fp=SEEN, question="Do you want to proceed?", published_at=time.time())])
+        self.write("inbox-snapshot", events=[dict(EVENT, prompt_fp=SEEN)])
         event, = self.call("inbox")["events"]
         self.assertEqual((event["request_id"], event["decisions"]), (PIN, ["deny"]))
         self.write("inbox-snapshot", events=[dict(EVENT, prompt_fp="f" * 16)])
@@ -354,11 +355,11 @@ class ServerTests(unittest.TestCase):
             self.assertFalse(path.exists())
         self.write("asks/"+KEY, **active)
         self.call("answer", key=KEY, decision="deny", request_id=PIN)
-        self.assertEqual(path.read_text().strip(), "deny " + PIN)
+        self.assertEqual(path.read_bytes(), mcp.requests.seal(active, "deny"))
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.run_cmd.assert_called_once()
         self.refused("answer", key=KEY, decision="allow", request_id=PIN)
-        self.assertEqual(path.read_text().strip(), "deny " + PIN)
+        self.assertEqual(path.read_bytes(), mcp.requests.seal(active, "deny"))
         self.assertTrue(all(c.args[0][0] == "/usr/bin/zenity" for c in self.run_cmd.call_args_list))
 
     def test_incomplete_or_redacted_request_cannot_authorize_an_answer(self):

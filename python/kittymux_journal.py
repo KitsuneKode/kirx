@@ -61,6 +61,8 @@ def observe(records: dict, obs: dict, now: float) -> bool:
         value = obs.get(field)
         if field == "argv" and value:
             value = kittymux_mask.command(value)
+        if field == "tab" and value:
+            value = kittymux_mask.text(value)
         if value and rec.get(field) != value:
             rec[field] = value
             changed = True
@@ -101,7 +103,7 @@ def path_for(state_dir: str) -> str:
 
 
 NUMBERS = ("first", "last", "turns", "work_s", "work_since", "flags_ts")
-MASKED = 1                            # the rule (kittymux_mask) the stored commands went through. An older kirX drops this mark when it writes, and so asks for another pass
+MASKED = 2                            # the rule (kittymux_mask) the stored commands went through. An older kirX drops this mark when it writes, and so asks for another pass
 COPY_KEEP_S = 86400.0
 ASIDE_KEEP = 3
 
@@ -174,7 +176,7 @@ def load(state_dir: str) -> dict:
                     if dirty:
                         _write(state_dir, data, old)
                 finally:
-                    os.close(lock)
+                    _unlock(lock)
         except (OSError, ValueError):
             pass  # still return masked data, retry on the next access
     return {k: r for k, r in data["records"].items() if _usable(r)}
@@ -200,8 +202,12 @@ def _for_writing(state_dir: str, now: float) -> tuple[dict, bytes]:
 
 def _aside(state_dir: str) -> list[str]:
     """Files that were moved aside, oldest first."""
-    import glob
-    return sorted(glob.glob(glob.escape(os.path.dirname(os.path.realpath(path_for(state_dir)))) + "/agent-sessions.unreadable-*.json"), key=lambda p: (os.stat(p).st_mtime_ns, p))
+    folder = os.path.dirname(os.path.realpath(path_for(state_dir)))
+    try:
+        names = [n for n in os.listdir(folder) if re.fullmatch(r"agent-sessions\.unreadable-\d{8}-\d{6}x*\.json", n)]
+    except OSError:
+        return []
+    return sorted((os.path.join(folder, n) for n in names), key=lambda p: (os.stat(p).st_mtime_ns, p))
 
 
 def health(state_dir: str) -> list[str]:
@@ -223,44 +229,68 @@ def health(state_dir: str) -> list[str]:
 
 
 def _lock(state_dir: str, wait: float):
-    """An exclusive lock on the journal (a file descriptor to pass to os.close), or None if it stayed busy for `wait` seconds. Never blocks longer: the scanner calls this from kitty's
-    main thread. Every release since the first journal takes this same lock, so an older kirX still running excludes us and we exclude it."""
-    import fcntl
+    """An exclusive lock on the journal (pass it to `_unlock`), or None if it stayed busy for `wait` seconds. Never blocks longer: the scanner calls this from kitty's
+    main thread. Two locks when the journal is a link: the state folder's, which every release since the first journal takes, and one beside the file itself, so that
+    two state folders with one journal exclude each other."""
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
-    path = os.path.join(state_dir, "agent-sessions.lock")
     deadline = time.monotonic() + wait
     while True:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        held: list = []
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            # The file may have been removed or replaced between open and flock: a lock on a file that has no name excludes nobody.
-            held, named = os.fstat(fd), os.stat(path, follow_symlinks=False)
-            if (held.st_dev, held.st_ino) == (named.st_dev, named.st_ino):
-                return fd
-        except (BlockingIOError, FileNotFoundError):
-            pass
+            target = os.path.realpath(path_for(state_dir))
+            for folder in dict.fromkeys((os.path.realpath(state_dir), os.path.dirname(target))):
+                held.append(_flock(os.path.join(folder, "agent-sessions.lock")))
+            if None not in held and os.path.realpath(path_for(state_dir)) == target:
+                return held
         except BaseException:
-            os.close(fd)
+            _unlock(held)
             raise
-        os.close(fd)
+        _unlock(held)
         if wait <= 0 or time.monotonic() >= deadline:
             return None
         time.sleep(0.01)
 
 
-def _sweep(folder: str) -> None:
-    """Drop what a killed writer left. Only the lock holder makes these files, so under the lock every one is dead (an older release's could hold an unmasked command)."""
-    for name in os.listdir(folder):
-        if name.startswith(".agent-sessions-") or re.fullmatch(r"agent-sessions\.json\.\d+\.tmp", name):
+def _flock(path: str) -> int | None:
+    import fcntl
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # The file may have been removed or replaced between open and flock: a lock on a file that has no name excludes nobody.
+        held, named = os.fstat(fd), os.stat(path, follow_symlinks=False)
+        if (held.st_dev, held.st_ino) == (named.st_dev, named.st_ino):
+            return fd
+    except (BlockingIOError, FileNotFoundError):
+        pass
+    except BaseException:
+        os.close(fd)
+        raise
+    os.close(fd)
+    return None
+
+
+def _unlock(held: list) -> None:
+    for fd in held:
+        if fd is not None:
+            os.close(fd)
+
+
+def _sweep(state_dir: str, target: str) -> None:
+    """Drop the temporary files a killed writer left: ours by their whole name, beside the journal, and those of older releases (they could hold an unmasked command),
+    which wrote only in the state folder itself. Only the lock holder makes them, so under the lock every one is dead. Nothing else there is ours."""
+    for folder, ours in ((os.path.dirname(target), r"\.agent-sessions\.\d+\.[a-z0-9_]{8}\.tmp"), (os.path.realpath(state_dir), r"agent-sessions\.json\.\d+\.tmp")):
+        for name in os.listdir(folder):
+            path = os.path.join(folder, name)
             try:
-                os.unlink(os.path.join(folder, name))
+                if re.fullmatch(ours, name) and path != target and stat.S_ISREG((st := os.lstat(path)).st_mode) and st.st_uid == os.getuid():
+                    os.unlink(path)
             except OSError:
                 pass
 
 
 def _replace(path: str, raw: bytes, sync: bool) -> None:
     """Put `raw` at `path`, private. What was there stays until the new file has been read back and is exactly what was meant."""
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".agent-sessions-")
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=f".agent-sessions.{os.getpid()}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w+b") as f:
             os.fchmod(fd, 0o600)
@@ -282,7 +312,7 @@ def _replace(path: str, raw: bytes, sync: bool) -> None:
 def _write(state_dir: str, data: dict, old: bytes = b"") -> None:
     """Replace the file, under the lock. `old` is the file before its commands were masked: it is kept beside the new one, on the disk before anything is replaced."""
     path = os.path.realpath(path_for(state_dir))             # a linked journal stays a link
-    _sweep(os.path.dirname(path))
+    _sweep(state_dir, path)
     if old and not os.path.lexists(copy_path(state_dir)):
         try:
             os.link(path, copy_path(state_dir))              # the old file itself under a second name: it needs no room on a full disk, and no journal is ever edited in place
@@ -297,6 +327,8 @@ def _drop_copy(state_dir: str, data: dict, now: float) -> None:
     """Remove the unmasked copy a day later, once the file as read back from the disk still has every conversation of it that is not past the limits."""
     path = copy_path(state_dir)
     try:
+        if path == os.path.realpath(path_for(state_dir)):
+            return
         if now - os.stat(path, follow_symlinks=False).st_mtime < COPY_KEEP_S:
             return
         with open(path, "rb") as f:
@@ -340,7 +372,7 @@ def flush(state_dir: str, mine: dict, now: float, wait: float = 0.0) -> bool:
             _write(state_dir, data, old)
             return True
         finally:
-            os.close(lock)
+            _unlock(lock)
     except Exception:
         return False
 
@@ -374,7 +406,7 @@ def set_flag(state_dir: str, key: str, field: str, value: bool, now: float | Non
             _write(state_dir, data, old)
             return True
         finally:
-            os.close(lock)
+            _unlock(lock)
     except Exception:
         return False
 

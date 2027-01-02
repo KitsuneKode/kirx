@@ -6,7 +6,7 @@ time a key arrives, and for an idle agent a permission menu can open in that mom
 inside a bracketed paste cannot: no Enter, Escape or arrow is among them, and a lone key that a menu could take as its answer is refused.
 
 `reply_id` binds the words to what you saw: this pane, this agent process, and the end of this conversation. Anything new on screen makes another id.
-A menu takes one key from outside, Escape (`cancel`), and only while it is the very request you saw. Escape never approves: if the menu was answered in the moment
+A menu takes one key from outside, Escape (`cancel`), once, and only while it is the very menu you saw. Escape never approves: if the menu was answered in the moment
 between, it stops the work that started or clears a draft. There is no Allow here: only a permission hook can take one (kittymux_requests).
 
 The prompts below are as each agent draws them (docs/compatibility.md). An agent that is not listed gets a jump, never a guess."""
@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 
 import kittymux_inbox
 import kittymux_state
@@ -34,6 +35,8 @@ PROMPTS = {
 NAMES = {"claude": "Claude", "codex": "Codex", "devin": "Devin", "cursor-agent": "Cursor", "agy": "Antigravity"}
 CANCELS = ("claude", "codex")                     # whose permission menus were captured live and say themselves that Escape cancels (docs/compatibility.md)
 _BOX = "│┃|▌ \t"
+# The last line of their menus, whole. Claude Code: a footer, or its last option in older versions. Codex: a footer.
+_ESCAPES = re.compile(r"[│┃|▌ ]*(?:(?:press enter to confirm or )?esc to cancel(?: · [^\n]*)?|\d\. No, and tell Claude what to do differently \(esc\))[│┃| ]*", re.I)
 _SGR = re.compile(r"\x1b\[([0-9;:]*)m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;:?]*[A-Za-z]|\x1b[()].")
 
 
@@ -114,15 +117,30 @@ def offered(window, agent: str, text: str) -> str:
         return ""
 
 
-def menu_id(agent: str, text: str) -> str:
-    """The fingerprint of the request a menu on this screen makes, whole (the one its inbox event carries), '' when there is none that Escape cancels."""
-    request = kittymux_state.request_text(text or "") if agent in CANCELS else ""
-    return kittymux_inbox.prompt_fp(request) if re.search(r"(?i)\besc\b", request) else ""
+def _menu(window, agent: str) -> tuple:
+    """(the one-time id of the menu on this screen, its request's fingerprint as its inbox event carries it), or ('', ''). Only a menu whose own last line says that
+    Escape cancels; the words of its command do not count.
+    The id belongs to one showing of one menu: this process, this whole screen and what scrolled above it. It is made up here and kept on the window, so the next
+    menu has another one even when it reads the same, and a used one never comes back (`cancel`)."""
+    now, fp = None, ""
+    try:
+        text = _read(window, False) if agent in CANCELS else ""
+        request = kittymux_state.request_text(text)
+        rows = [row for row in request.split("\n") if row.strip()]
+        if len(rows) > 1 and _ESCAPES.fullmatch(rows[-1]) and any(kittymux_state._OPTION_RE.match(row.strip(_BOX)) for row in rows):
+            now, fp = (agent, _process(window), getattr(getattr(window.screen, "historybuf", None), "count", 0), text), kittymux_inbox.prompt_fp(request)
+    except (OSError, ValueError, IndexError, AttributeError, TypeError):      # the program ended, or kitty is closing the pane
+        pass
+    was = getattr(window, "kirx_menu", (None, ""))
+    if was[0] != now:
+        window.kirx_menu = was = (now, secrets.token_hex(8) if now else "")
+    return was[1], fp if was[1] else ""
 
 
 def ids(window, agent: str, text: str, state: str) -> dict:
     """What an outside surface must name to act on this pane now (agents.json): a reply at its prompt, or a no to its menu."""
-    return {"reply_id": offered(window, agent, text) if state in ("idle", "done", "waiting") else "", "menu_id": menu_id(agent, text) if state == "waiting" else ""}
+    menu, fp = _menu(window, agent if state == "waiting" else "")
+    return {"reply_id": offered(window, agent, text) if state in ("idle", "done", "waiting") else "", "menu_id": menu, "menu_fp": fp}
 
 
 def clean(text, limit: int = TEXT_MAX) -> str | None:
@@ -166,9 +184,11 @@ def place(window, agent: str, want: str, text: str, limit: int = TEXT_MAX) -> st
 
 
 def cancel(window, agent: str, want: str) -> str:
-    """In kitty, in one go: check that the request on screen is the one `want` names, then press Escape. '' when that was done, else why not."""
-    now = menu_id(agent, _read(window, False))
+    """In kitty, in one go: check that the menu on screen is the very one `want` names, then press Escape, once for that menu whoever asks.
+    '' when that was done, else why not."""
+    now = _menu(window, agent)[0]
     if not now or now != want:
-        return "another request is on screen now" if now else "that request is no longer on screen"
+        return "another request is on screen now" if now else "that request is no longer on screen, or was cancelled already"
+    window.kirx_menu = (window.kirx_menu[0], "")
     window.write_to_child(b"\x1b")
     return ""

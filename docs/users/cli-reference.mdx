@@ -447,14 +447,15 @@ Answer an agent without opening its pane. `key` is its row's `key` in `agents.js
 
 ```sh
 kirx answer "$key"                                  # what it waits for, and what you can do from here (--json for scripts)
-kirx answer "$key" allow --request-id "$id"         # or deny: decides that one request
+kirx answer "$key" allow                            # shows the request and asks you: only in a kitty pane
+kirx answer "$key" deny --request-id "$id"          # denies that one request
 kirx answer "$key" text "now run the linter"        # puts the words in its prompt. You press Enter
 kirx answer "$key" text - --reply-id "$id" < reply  # words from stdin, only if the conversation has not moved on
 ```
 
-Allow and Deny go to the agent's waiting [permission hook](/docs/developer/attention-protocol#hook-requests-in-asks). Without `--request-id`, a terminal shows the request and asks you first. A request that was replaced, expired or already answered is refused.
+Allow and Deny go to the agent's waiting [permission hook](/docs/developer/attention-protocol#hook-requests-in-asks). `allow` always shows the request and asks you, and only in a kitty pane. It is refused in a script, in tmux, and when an agent started the command. `deny` asks only when you leave out `--request-id`. A request that was replaced, expired or already answered is refused.
 
-Without the hook, `deny` works for Claude Code and Codex. Use the `menu_id` from `--json` as the request ID. kirX presses Escape in that menu while it still shows that request, and says so. Allow needs the hook.
+Without the hook, `deny` works for Claude Code and Codex. Use the `menu_id` from `--json` as the request ID. kirX presses Escape in that menu, once, and says so. The id works for that one menu. If kirX is not sure it is still there, it opens the pane. Allow needs the hook.
 
 `text` works when Claude Code, Codex, Devin, Cursor or Antigravity waits at its normal prompt with nothing typed in it. It prints `In Claude's prompt. Press Enter to send.` and shows the pane. kirX never presses Enter.
 
