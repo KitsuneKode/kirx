@@ -10,7 +10,7 @@ set -u
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 SW=${KMX_SIZE:-1240x800}; SH=${SW#*x} SW=${SW%x*}
 TREE=${KMX_TREE:-$REPO}; THEME=${1:-dark}; OUT=${2:-look}; shift $(($# < 2 ? $# : 2))
-SCENES=${*:-"eight eight-26 eight-38 by-activity rail one empty two four palette palette-typed activity request usage settings keys themes goto palette-cells"}
+SCENES=${*:-"eight eight-26 eight-38 by-activity rail one empty two four menu close palette palette-typed activity request usage settings keys themes goto palette-cells"}
 for dep in Xvfb xdotool kitty git import python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/kl.XXXXXX"); CFG=$T/cfg SOCK="" STATE=$T/world/state W=$T/home/code
@@ -407,6 +407,8 @@ for s in $SCENES; do
     by-activity) : > "$STATE/bar-activity"; cols 30; K load-config; sleep 0.8; snap "$s"; rm "$STATE/bar-activity" ;;
     rail) cols rail; snap "$s" ;;
     palette-typed) cols 30; page "$s" palette "pane" ;;
+    menu) cols 30; X mousemove $((110 * ${KMX_DPI:-96} / 96)) $((210 * ${KMX_DPI:-96} / 96)) click 3; sleep "${LOOK_WAIT:-1.8}"; snap "$s"; X key Escape; sleep 0.6 ;;
+    close) : > "$STATE/bar-activity"; cols 30; K load-config; sleep 0.8; X key ctrl+shift+q; sleep "${LOOK_WAIT:-1.8}"; snap "$s"; rm "$STATE/bar-activity"; K load-config; sleep 3 ;;     # a busy agent's tab asks on its row; the question lapses
     request) cols 30; page "$s" activity "" Tab ;;
     eight-cells) cols 30; : > "$STATE/pxbar-off"; K load-config; sleep 1; snap "$s"; rm "$STATE/pxbar-off"; K load-config; sleep 1 ;;
     *-cells) cols 30; : > "$STATE/pxbar-off"; page "$s" "${s%-cells}"; rm "$STATE/pxbar-off" ;;
