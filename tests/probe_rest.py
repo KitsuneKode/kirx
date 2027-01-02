@@ -24,7 +24,12 @@ def handle_result(args, answer, wid, boss):
                               for w in boss.all_windows for cb in w.actions_on_removal) else "no"
     if action == "control":
         import kittymux_timers
-        boss.rest_control = (bytearray(96 << 20), kittymux_timers.add(__name__, "tick", .04))
+        import subprocess
+        # Put the dirty pages outside kitty. Counting just its own PID must fail this control.
+        # Keeping the pipe open owns the process, even if the rig itself is interrupted.
+        child = subprocess.Popen(["python3", "-c", "import sys; pages = bytearray(96 << 20); sys.stdin.read()"],
+                                 stdin=subprocess.PIPE, start_new_session=True)
+        boss.rest_control = (child, kittymux_timers.add(__name__, "tick", .04))
         return "ok"
     if action == "typing":
         # Leave ~192 MiB of dirty holes. A 4 KiB allocation bypasses the small

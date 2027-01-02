@@ -345,6 +345,23 @@ class Kitty(unittest.TestCase):
         self.enterContext(patch.dict(sys.modules, {"kitty": kitty, "kitty.child": child}))
         self.child = types.SimpleNamespace(remote_control_fd=-1, resolved_exe="/usr/bin/kitty", argv=["kitty"], get_final_env=lambda: ({"A": "1"}, False))
 
+    def test_a_hint_after_expiry_restarts_even_with_an_unread_greeting(self):
+        self.theirs.send(W.READY)
+        self.theirs.close()
+        with patch("kittymux_timers.add", return_value=11) as add:
+            W.hint()
+            W.hint()
+            add.assert_called_once_with(W.__name__, "_start", 0.0, False)
+        self.assertIsNone(self.rt.conn)
+
+    def test_a_hint_keeps_a_loading_or_ready_parent(self):
+        with patch("kittymux_timers.add") as add:
+            W.hint()
+            self.theirs.send(W.READY)
+            W.hint()
+            self.assertTrue(W.ready())
+            add.assert_not_called()
+
     def test_still_loading_then_ready_then_gone(self):
         self.assertFalse(W.ready())
         self.assertIs(self.rt.conn, self.ours, "it would be started again and again")

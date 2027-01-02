@@ -194,6 +194,36 @@ class TickTests(StartCase):
         self.assertIn("shaders on", self.log)
 
 
+class FirstFrameTests(StartCase):
+    def test_give_back_the_compiler_heap_once_after_the_first_frame(self):
+        with mock.patch("kittymux_timers.add", return_value=17) as add, mock.patch("ctypes.CDLL") as libc:
+            self.rt.shaders = ("a.slang",)
+            ST.first_frame()
+            add.assert_not_called()
+            self.rt.shaders = ()
+            ST.first_frame()
+            ST.first_frame()
+            ST._release(16)
+            libc.assert_not_called()
+            ST._release(17)
+            ST.first_frame()
+            ST._release(17)
+            add.assert_called_once_with("kittymux_start", "_release", mock.ANY, False)
+            libc.return_value.malloc_trim.assert_called_once_with(0)
+
+    def test_cached_shaders_need_no_compiler_and_still_release_once(self):
+        with mock.patch.object(L, "_shaders_ready", return_value=True):
+            self.assertEqual(L.hold_shaders(CONF, self.sdir), CONF)
+        with mock.patch("kittymux_timers.add", return_value=17) as add:
+            self.begin(None).assert_not_called()
+            add.assert_called_once_with("kittymux_start", "_release", mock.ANY, False)
+
+    def test_no_trim_on_a_system_without_it(self):
+        with mock.patch("ctypes.CDLL", return_value=object()):
+            ST.first_frame()
+            ST._release(7)
+
+
 class ImportTests(unittest.TestCase):
     def test_drawing_does_not_load_asyncio_and_leaves_the_real_one_usable(self):
         code = "\n".join((

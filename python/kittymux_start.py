@@ -90,6 +90,8 @@ def remember(names, sdir: str) -> None:
 
 def begin() -> None:
     """Start the helper for shaders that were held back. Once; idempotent and cheap."""
+    if vars(_RT).pop("cached", False):
+        first_frame()
     if _RT.timer is not None or not _RT.shaders:
         return
     import kittymux_timers                                       # not at the top: the geninclude needs none of this
@@ -157,6 +159,29 @@ def _tick(timer_id) -> None:
     try:
         if names:
             _shaders_on(names)
+            first_frame()
     finally:
         from kitty.fast_data_types import remove_timer
         remove_timer(timer_id)
+
+
+def first_frame() -> None:
+    """Mesa finishes compiling on the first draw. Release its scratch pages just once at startup."""
+    if _RT.shaders or "release" in vars(_RT) or not sys.platform.startswith("linux"):
+        return
+    import kittymux_timers
+    _RT.release = kittymux_timers.add(__name__, "_release", .5, False)
+
+
+def _release(timer_id) -> None:
+    """Never trim on a scan or in a worker. Even a worker can stall a key on the allocator lock."""
+    if timer_id is None or timer_id != vars(_RT).get("release"):
+        return
+    _RT.release = None
+    import ctypes
+    try:
+        trim = ctypes.CDLL(None).malloc_trim
+        trim.argtypes = [ctypes.c_size_t]
+        trim(0)
+    except (AttributeError, OSError):
+        pass                                    # no glibc

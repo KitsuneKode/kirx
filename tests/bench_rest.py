@@ -38,6 +38,37 @@ def until(fn, seconds=8):
     raise RuntimeError(f"Timed out at {fn}")
 
 
+def tree_memory(pid, proc=Path("/proc")):
+    """KiB for a private kitty and all descendants, including its pane shells on both sides.
+
+    Children are per thread. A new session (the card helper) stays a child.
+    Each arm has its own runtime directory, so helpers cannot cross arms.
+    """
+    pending, seen = [pid], set()
+    private = pss = 0
+    while pending:
+        child = pending.pop()
+        if child in seen:
+            continue
+        seen.add(child)
+        root = proc / str(child)
+        try:
+            lines = (root / "smaps_rollup").read_text().splitlines()
+        except (FileNotFoundError, ProcessLookupError):
+            if child == pid:
+                raise
+            continue                              # exited or already a zombie
+        stats = {s.split(":")[0]: int(s.split()[1]) for s in lines[1:]}
+        private += stats["Private_Dirty"] + stats["Swap"]
+        pss += stats["Pss"] + stats["SwapPss"]
+        for path in root.glob("task/*/children"):
+            try:
+                pending.extend(map(int, path.read_text().split()))
+            except (FileNotFoundError, ProcessLookupError):
+                pass                              # the thread ended
+    return private, pss
+
+
 class Arm:
     def __init__(self, name, tree, root, tabs, mode, procs):
         self.name, self.tree = name, tree
@@ -57,7 +88,7 @@ class Arm:
                  KITTY_CACHE_DIRECTORY=str(d / "cache"), KITTYMUX_STATE=str(d / "state"),
                  KITTYMUX_SOCKET_DIRS=str(d / "run"), KITTYMUX_NOTIFY="0", KITTYMUX_BELL="0",
                  KITTYMUX_LEGACY_SOCKET_DIR=str(d / "run"), KITTYMUX_CHANGES="0",
-                 KITTYMUX_REX_ENDPOINT=f"unix://{d}/run/no-rex", REX_AUTOSTART="0",
+                 KITTYMUX_REX="0", KITTYMUX_REX_ENDPOINT=f"unix://{d}/run/no-rex", REX_AUTOSTART="0",
                  KITTYMUX_PAINTER=os.getenv("KITTYMUX_PAINTER", ""), __GLX_VENDOR_LIBRARY_NAME="mesa", LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="2")
         self.env = e.copy()
         sp.run(["xprop", "-root", "-f", "RESOURCE_MANAGER", "8s", "-set", "RESOURCE_MANAGER", "Xft.dpi:\t128"], env=e, check=True)
@@ -142,8 +173,7 @@ geninclude {tree}/python/kittymux_layout.py
         return self.at("kitten", PROBE, action)
 
     def memory(self):
-        stats = {s.split(":")[0]: int(s.split()[1]) for s in Path(f"/proc/{self.pid}/smaps_rollup").read_text().splitlines()[1:]}
-        return [round(sum(stats[k] for k in keys) / 1024, 2) for keys in (("Private_Dirty", "Swap"), ("Pss", "SwapPss"))]
+        return [round(kib / 1024, 2) for kib in tree_memory(self.pid)]
 
     def cpu(self):
         root = Path(f"/proc/{self.pid}")
@@ -229,7 +259,7 @@ def budget(arms, rates):
     failures = []
     if wake > 6:                                   # 3.4 to 4.4 at rest on five machines, 80 in the control
         failures.append("wake-ups")
-    if delta > 74:          # measured 65 in January 2027, 86 before all shaders were one pass. It only goes down: lower it with every saving, never raise it
+    if delta > 72:          # whole tree, helper still waiting. Lower this with every saving, never raise it
         failures.append("memory")
     return failures
 
@@ -275,7 +305,7 @@ def run(root, procs):
     for a in arms:
         w, ns = (b - c for b, c in zip(end[a], start[a]))
         rates[a] = w / elapsed
-        print(a.name, mode, tabs, "idle", a.memory(), "wake/s", round(w / elapsed, 3),
+        print(a.name, mode, tabs, "idle tree MiB [private+swap, PSS+swap PSS]", a.memory(), "wake/s", round(w / elapsed, 3),
               "ms/s", round(ns / elapsed / 1e6, 3), flush=True)
     if mode in ("control", "budget"):
         violations = budget(arms, rates)

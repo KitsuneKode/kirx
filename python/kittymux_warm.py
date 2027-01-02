@@ -29,7 +29,7 @@ import kittymux_switches
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 KIT = os.path.join(HERE, "palette-kit.py")
-IDLE_S = 300.0
+IDLE_S = 60.0
 READY, ASK = b"r", b"c"
 LOAD_S = 10.0
 ANSWER_S = .1
@@ -118,6 +118,18 @@ def keep(delay: float = AFTER_START) -> None:
     if _RT.conn is None and _RT.timer is None:
         import kittymux_timers
         _RT.timer = kittymux_timers.add(__name__, "_start", delay, False)
+
+
+def hint() -> None:
+    """Entering leader mode or the rail's Search button. An expired parent can still have an unread READY."""
+    if _RT.conn is not None:
+        import select
+        poll = select.poll()
+        poll.register(_RT.conn, 0)               # only hangup/error, never consume the greeting
+        if not poll.poll(0):
+            return
+        drop()
+    keep(0.0)
 
 
 def _start(timer_id=None) -> None:

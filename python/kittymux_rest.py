@@ -27,7 +27,15 @@ def keyboard(original):
         if event.key in (GLFW_FKEY_ENTER, GLFW_FKEY_KP_ENTER):
             wake()
         used = original(boss, event)
-        if not used:
+        if used:
+            try:
+                if boss is not None and boss.mappings.current_keyboard_mode_name == "leader":
+                    import kittymux_warm
+                    kittymux_warm.hint()
+            except Exception:
+                import kittymux_barsize
+                kittymux_barsize._debug_exc()
+        else:
             letter = sys.modules.get("kittymux_letter")
             try:
                 if letter is not None:

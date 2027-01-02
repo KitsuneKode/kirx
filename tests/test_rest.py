@@ -160,6 +160,18 @@ class Rest(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def test_only_a_consumed_leader_key_hints_at_a_card(self):
+        fdt = NS(GLFW_FKEY_ENTER=10, GLFW_FKEY_KP_ENTER=11)
+        boss = NS(mappings=NS(current_keyboard_mode_name="spawn"))
+        with (mock.patch.dict(sys.modules, {"kitty.fast_data_types": fdt}),
+              mock.patch("kittymux_warm.hint") as hint):
+            key = self.r.keyboard(lambda b, e: True)
+            self.assertTrue(key(boss, NS(key=20)))
+            hint.assert_not_called()
+            boss.mappings.current_keyboard_mode_name = "leader"
+            self.assertTrue(key(boss, NS(key=20)))
+            hint.assert_called_once()
+
     def test_coalesced_titles_and_stale_callback(self):
         w = NS(title="⠋ Repair build", id=4, is_focused=False)
         with mock.patch.object(self.r.kittymux_timers, "add", return_value=9) as timer:

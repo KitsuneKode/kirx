@@ -1786,7 +1786,7 @@ def ensure_started() -> bool:
     _retime(SCAN_FAST)
     try:
         import kittymux_start
-        if vars(kittymux_start._RT).get("shaders"):
+        if any(vars(kittymux_start._RT).get(key) for key in ("shaders", "cached")):
             kittymux_start.begin()                           # what a starting kitty left for later
     except Exception:
         _debug()

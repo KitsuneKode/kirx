@@ -812,6 +812,7 @@ def hold_shaders(conf: str, sdir: str) -> str:
     lines = conf.splitlines(keepends=True)
     names = tuple(name for line in lines if line.startswith("custom_shaders ") for name in line.split()[1:])
     if get_boss() is None and names and _shaders_ready(names, sdir):
+        rt.cached = True
         return conf
     rt.shaders = names
     return "".join(line for line in lines if not line.startswith("custom_shaders "))
