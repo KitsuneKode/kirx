@@ -273,14 +273,13 @@ def render(f: kittymux_place.Facts, columns: int, style: dict, *, active: bool,
 
 def colours(fg: int, bg: int, pal, active: bool, state: str) -> dict[str, tuple[int, bool]]:
     """role -> (rgb, bold). The name carries the row; mark, place and percent step down. The only colour is the state's own mark."""
-    text = kittymux_theme.ensure_contrast(fg, bg, 4.5)
-    muted = kittymux_theme.ensure_contrast(kittymux_theme.blend(fg, bg, 0.62), bg, 3.0)
-    faint = kittymux_theme.ensure_contrast(kittymux_theme.blend(fg, bg, 0.45), bg, 3.0)
-    out = {role: (faint, False) for role in ("icon", "project", "worktree", "inner", "where", "branch", "progress")}
-    out["ports"] = (muted, False)
-    out["app"] = (muted if active else faint, False)
-    out["name"] = (text if active else muted, active)
-    rgb = {"waiting": pal.waiting, "limited": pal.waiting, "error": pal.alert}.get(state, muted)
+    ink = kittymux_theme.row_ink(pal, bg, fg=fg)
+    out = {role: (ink.detail, False) for role in ("icon", "project", "worktree", "inner", "where", "branch", "progress", "ports")}
+    out["app"] = (ink.project if active else ink.detail, False)
+    out["name"] = (ink.active if active else ink.current, active)
+    rgb = ink.mark(state, True)
+    if rgb is None:
+        rgb = ink.working
     out["state"] = (kittymux_theme.ensure_contrast(rgb, bg, 4.5), state in kittymux_agents.NEEDS_YOU)
     return out
 

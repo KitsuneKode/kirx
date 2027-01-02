@@ -546,7 +546,7 @@ def surface(pt, width: float, height: float) -> int:
     base = th.raised(pt.p)
     pt.fill_rrect(0, 0, width, height, RADIUS, base)
     pt.stroke_rrect(BORDER_HALF, BORDER_HALF, width - BORDER_W, height - BORDER_W, RADIUS - BORDER_HALF, 0xFFFFFF if pt.dark else 0x000000,
-                    BORDER_DARK_ALPHA if pt.dark else BORDER_LIGHT_ALPHA, width=BORDER_W)
+                    BORDER_DARK_ALPHA if pt.dark else BORDER_LIGHT_ALPHA, width=BORDER_W, inset=BORDER_HALF)
     return base
 
 
@@ -688,4 +688,4 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
             B._faded(pt, left, cy, help_, B.T_META, pal.muted, max(MIN_TITLE_ROOM, right - left - kw - 2 * B.STEP), family=B.UI)
     x_px = _card_x(pane_w, W, int(round(MARGIN * s)), window_w, pane_x)
     y_px = max(0, min(int(round(top * s)), max(0, pane_h - H)))
-    return Card(B._png(surf), x_px, y_px, W, H, tuple(hits), clear, first)
+    return Card(B.picture_png(surf), x_px, y_px, W, H, tuple(hits), clear, first)

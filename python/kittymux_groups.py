@@ -39,6 +39,12 @@ class Row:
     message: str = ""
     since: float = 0
     unnamed: bool = False          # a Rex viewer whose title is only a placeholder: the Rex window's own name is better
+    attached_session: tuple[str, str] | None = None  # retains its local tab hit target
+
+    @property
+    def scope(self):
+        """A Rex viewer shares ink with its session, even in activity order."""
+        return self.attached_session or self.rex_session or self.project
 
 
 @dataclass(frozen=True)
@@ -49,6 +55,7 @@ class Group:
     hidden: int = 0                # rows folded away (the header says how many)
     heading: str = ""             # Rex session name, separate from its stable fold key
     offline: bool = False
+    heading_detail: str = ""       # exact suffix, since names can contain the separator
     members: tuple = ()            # stable tab IDs for a folded project
     needs: int = 0
     failed: int = 0
@@ -143,7 +150,7 @@ def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None, live_r
                     # Fresh output says less than what Rex reports, such as a question waiting for you.
                     reported = settled(live) or (live.state == "unread" and state not in SETTLED)
                     row = moved[live.tab_id] = replace(live, title=title, path=w.folder or live.path, mark=live.mark or mark,
-                                                       state=state if reported else live.state)
+                                                       state=state if reported else live.state, attached_session=(host.id, session.id))
                     if live_rows:
                         rows.append(row)
                 else:
@@ -153,7 +160,8 @@ def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None, live_r
                 continue
             note = ""                          # one heading per computer says it
             key = f"rex:{host.id}:{session.id}"
-            out.append(_fold(key, "", rows, expanded, heading=heading, offline=host.offline))
+            out.append(_fold(key, "", rows, expanded, heading=heading, offline=host.offline,
+                             heading_detail=heading[len(session.label):]))
     return out
 
 

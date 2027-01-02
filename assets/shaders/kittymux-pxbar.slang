@@ -8,12 +8,26 @@
 // A press darkens the band a little. Static: kitty redraws it when the pointer moves, not while it is still.
 import kitty_custom_shader_types;
 
+// Twin of kittymux_paint.rrect for non-pill surfaces. Only corners
+// need the fourth norm. Divide by its gradient to keep the stroke
+// and antialiasing band one device pixel wide on the diagonal too.
+float smooth_rect(float2 p, float2 lo, float2 hi, float radius) {
+    float2 edge = min(p - lo, hi - p);
+    float reach = min(1.55 * radius, 0.5 * min(hi.x - lo.x, hi.y - lo.y));
+    if (max(edge.x, edge.y) >= reach) return -min(edge.x, edge.y);
+    float2 q = reach - edge;
+    float2 sq = q * q;
+    float norm = sqrt(length(sq));
+    float2 cube = sq * q;
+    return (norm - reach) * (norm * norm * norm) * rsqrt(max(dot(cube, cube), 1e-12));
+}
+
 static const bool HAS_CARDS = false;
 static const float EPS = 0.008;      // distance between gamma-encoded colours: markers 6 levels apart stay ~0.02 apart
                                      // even on a black bar (in linear RGB they were 0.002 apart there and merged)
 static const float HEADER_CY = 22.0;
 static const float BUTTON_HALF = 14.0;
-static const float BUTTON_RADIUS = 8.0;
+static const float BUTTON_RADIUS = 10.0;
 static const float INSET = 8.0;      // logical px, matches kittymux_barpx.INSET
 static const float PAD = 16.0;       // logical px, matches kittymux_barpx.PAD
 static const float R = 10.0;         // logical px, the band's corner radius (kittymux_barpx.ACTIVE_R: hover and active nest)
@@ -37,8 +51,7 @@ float far(float3 a, float3 b) { return distance(enc(a), enc(b)); }
 // at many widths a little of the next column is in it.
 bool same(KittyTextures t, int row, float3 key) { return far(t.backbuffer.tex.Load(int3(0, row, 0)).rgb, key) <= EPS; }
 float rrect_sd(float2 p, float2 center, float2 half_sz, float rad) {
-    float2 q = abs(p - center) - (half_sz - rad);
-    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - rad;
+    return smooth_rect(p, center - half_sz, center + half_sz, rad);
 }
 
 float2 bar_span(KittyCustomShaderData d) {
@@ -76,8 +89,7 @@ float4 card(float4 color, KittyTextures t, KittyCustomShaderData d, float2 span)
     if (sc <= 0.0) return color;
     float m = CARD_M * sc, rad = CARD_R * sc;
     float2 lo = float2(l, b + m), hi = float2(r - m, tp - m);
-    float2 c = clamp(p, lo + rad, hi - rad);
-    float dist = length(p - c) - rad;                               // < 0 inside the rounded card
+    float dist = smooth_rect(p, lo, hi, rad);
     float out_ = smoothstep(-0.75, 0.75, dist);
     if (dist < -1.0) return color;                                   // inside the card: untouched
     // The sidebar's plain material, one colour all the way down. Read at the very top: a floating card may cover it lower.
@@ -167,8 +179,11 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         float halfWidth = min(19.0 * sc, mid - gutter);
         x0 = mid - halfWidth; x1 = mid + halfWidth;
     }
-    float2 q = float2(max(max(x0 + r0 - p.x, p.x - (x1 - r0)), 0.0), max(max(y0 + r0 - p.y, p.y - (y1 - r0)), 0.0));
-    float inside = 1.0 - smoothstep(r0 - 0.75, r0 + 0.75, length(q));
+    // The marker samples are pixel centres. Cairo fills to the edges.
+    y0 = floor(y0);
+    y1 = ceil(y1);
+    float dist = smooth_rect(p, float2(x0, y0), float2(x1, y1), r0);
+    float inside = 1.0 - smoothstep(-0.75, 0.75, dist);
     bool light = dot(bar, float3(0.2126, 0.7152, 0.0722)) > 0.4;
     float3 veil = light ? float3(0.0) : float3(1.0);
     // in gamma-encoded space, like the picture's own cards (cairo paints the active card's veil 0.085 in sRGB): the hover is
@@ -180,10 +195,13 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // Rounded brand tiles never carry state and never move: mask the tile interiors out of hover/press while letting
     // the 1.5 pt gap rings between stacked tiles take the row's current hover/press background.
     float tile_cov = 0.0;
-    float rt = TILE_R * sc;
-    float2 thalf = float2(TILE_HALF * sc, TILE_HALF * sc);
+    // Painter.tile snaps the stamp origin and the size independently.
+    float tile = round((rail ? 26.0 : 2.0 * TILE_HALF) * sc);
+    float rt = TILE_R * tile / (2.0 * TILE_HALF);
+    float2 thalf = float2(tile * 0.5);
     if (rail) {
-        float sd = rrect_sd(p, float2(mid, y1 - 20 * sc), float2(13 * sc), 7.15 * sc);
+        float2 origin = round(float2(mid - 13 * sc, y1 - 7 * sc));
+        float sd = rrect_sd(p, origin + float2(thalf.x, -thalf.y), thalf, rt);
         tile_cov = 1.0 - smoothstep(-0.5, 0.5, sd);
         hi = lerp(hi, color.rgb, tile_cov);
         float2 badge = float2(min(mid + 12 * sc, 2 * mid - gutter - 8 * sc), y1 - 9 * sc);
@@ -200,7 +218,8 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float cy = max(y1 - 16.0 * sc, (y0 + y1) * 0.5);               // y grows UP: max is the top line (the tile and end mark slot)
     for (int k = 0; k < 5; k++) {
         if (k >= stack_n) break;
-        float2 tc = float2((PAD + float(k) * STACK_STEP + TILE_HALF) * sc, cy);
+        float2 origin = round(float2((PAD + float(k) * STACK_STEP) * sc, cy + TILE_HALF * sc));
+        float2 tc = origin + float2(thalf.x, -thalf.y);
         float sd = rrect_sd(p, tc, thalf, rt);
         if (sd <= 0.5) {
             tile_cov = 1.0 - smoothstep(-0.5, 0.5, sd);

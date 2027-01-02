@@ -5,6 +5,19 @@ import kitty_custom_shader_types;
 float clearOf(float2 size) { return max(24, size.y / 52); }
 // The header ink beside the sidebar's rows is never wider than this: kittymux_atlas.margin_limit.
 float marginLimit(float sidebar) { return max(40, sidebar * 4 / 29); }
+// Twin of kittymux_paint.rrect for non-pill surfaces. Only corners
+// need the fourth norm. Divide by its gradient to keep the stroke
+// and antialiasing band one device pixel wide on the diagonal too.
+float smooth_rect(float2 p, float2 lo, float2 hi, float radius) {
+    float2 edge = min(p - lo, hi - p);
+    float reach = min(1.55 * radius, 0.5 * min(hi.x - lo.x, hi.y - lo.y));
+    if (max(edge.x, edge.y) >= reach) return -min(edge.x, edge.y);
+    float2 q = reach - edge;
+    float2 sq = q * q;
+    float norm = sqrt(length(sq));
+    float2 cube = sq * q;
+    return (norm - reach) * (norm * norm * norm) * rsqrt(max(dot(cube, cube), 1e-12));
+}
 // Inside the same group only: negative alpha requests the normal sidebar
 // shader (including its single-card fallback). Restored before output.
 float4 sidebar(float4 color) { return float4(color.rgb, -color.a - 1); }
@@ -185,7 +198,7 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
                 index = int(field(t, size, 1)) * title * strip + row * int(field(t, size, 42, stride)) + int(140 * sc - right);
             float mask = coverage(t, size, int(field(t, size, 4)), int(field(t, size, 2)), index, modal, box);
             bool muted = button || q.x >= field(t, size, 43 + i, stride);
-            ink.rgb = lerp(bg, sampleField(t, size, muted ? 55 : 54, stride), mask);
+            ink.rgb = lerp(bg, sampleField(t, size, muted ? 55 : (active ? 54 : 56), stride), mask);
         }
         if (button) {
             // Kitty supplies both the current pointer and the left press origin.
@@ -205,9 +218,10 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
             }
         }
     }
-    if (!active) ink.rgb = dimmed(bg, ink.rgb);
+    // Header colours already account for focus. Only dim terminal cells.
+    if (!active && q.y >= h) ink.rgb = dimmed(bg, ink.rgb);
     float radius = min(10 * sc, 0.5 * min(hi.x - lo.x, hi.y - lo.y));
-    float dist = length(p - clamp(p, lo + radius, hi - radius)) - radius;
+    float dist = smooth_rect(p, lo, hi, radius);
     // Integral bounds and whole device pixels at both edges of the stroke.
     float stroke = max(1.0, round(sc * (active ? 1.5 : 0.75)));
     if (dist < -stroke - 0.5) return ink;

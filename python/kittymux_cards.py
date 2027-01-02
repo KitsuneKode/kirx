@@ -559,7 +559,7 @@ def glyphs(cr, scale, y, color):
 
 def encode(side, scene, pal, resources, height, bar_scale, hits):
     from kittymux_paint import Painter, cairo, rgb
-    from kittymux_theme import pane_lines
+    from kittymux_theme import pane_lines, row_ink
     from kittymux_barpx import _faded, _mark
 
     scale, packing, panes, bg, opacity, viewport, accent = scene
@@ -610,7 +610,8 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     for i, v in enumerate(fields):
         cr.set_source_rgb(*(atlas._SRGB[((v >> shift) & 15) * 17] / 255 for shift in (8, 4, 0)))
         pixel(4 + i)
-    for i, color in enumerate((*pane_lines(bg, pal.fg, accent, opacity), pal.text, pal.muted)):
+    shades = row_ink(pal, bg, opacity)
+    for i, color in enumerate((*pane_lines(bg, pal.fg, accent, opacity), shades.active, shades.detail, shades.current)):
         cr.set_source_rgba(*rgb(color))
         pixel(56 + i)
     atlas.store_masks(side, packing, titles, buttons)
@@ -622,9 +623,26 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         _held["slow"] = True
         kittymux_diag.log_failure(kittymux_layout.state_dir(), "cards", f"{lost} of {height} rows of a {viewport} px window with "
                                   f"{len(panes)} panes have no quick lookup, so the graphics chip works harder there")
+    png = native_png(side)
+    if not png:
+        raise ValueError("cards PNG rejected")
+    return png
+
+
+def native_png(side):
+    """Encode tightly packed Cairo ARGB32, or let the caller use its fallback."""
+    if sys.byteorder != "little":
+        return None
+    fn = encoder()
+    width, height = side.get_width(), side.get_height()
+    if fn is None or side.get_stride() != width * 4 or not width or not height:
+        return None
     side.flush()
     src = ct.c_ubyte.from_buffer(side.get_data())
-    return _png(ct.byref(src), width, height)
+    try:
+        return _png(ct.byref(src), width, height)
+    except ValueError:
+        return None
 
 
 def _png(src, width, height):
@@ -634,7 +652,7 @@ def _png(src, width, height):
     for cap in (min(256 << 10, limit), limit):
         buf = ct.create_string_buffer(cap)
         size = encoder()(src, width, height, buf, cap)
-        if size:
+        if 0 < size <= cap:
             return buf[:size]
         if cap == limit:
             break
