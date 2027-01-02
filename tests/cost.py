@@ -141,6 +141,7 @@ def main():
 
     def steps():                        # an agent in another tab moves to its next step twice a second
         agent = Path(ROOT, "steps.sh")
+        Path(ROOT, "steps.done").unlink(missing_ok=True)
         agent.write_text("for i in $(seq 20); do printf '\\033[2J\\033[H* Reading part %s of the tree... (12s \u00b7 esc to interrupt)\\n' $i; sleep .5; done\n: > steps.done\nsleep 99\n")
         pane = k("launch", "--type=tab", "--keep-focus", "--cwd", ROOT, "bash", "-c", f"exec -a claude bash {agent}")
         seen, scan = set(), next(Path(ROOT, "world/state").glob("scan-*.json"))

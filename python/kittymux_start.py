@@ -57,7 +57,10 @@ def ready(names, sdir: str) -> bool:
     """Can kitty switch these shaders on without waiting for anything? If so it is also told the compiler's version."""
     try:
         with open(os.path.join(sdir, MEMO), encoding="utf-8") as f:
-            memo = json.loads(f.read(4096))                      # ours is 200 bytes; a longer one is damaged, and cut off here
+            text = f.read(4097)
+        if len(text) > 4096:                                     # ours is 200 bytes: this one is damaged
+            return False
+        memo = json.loads(text)
         version = memo["version"]
         if not isinstance(version, str) or not version or memo["key"] != _key(names):
             return False

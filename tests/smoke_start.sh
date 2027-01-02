@@ -11,12 +11,13 @@ kitty --version | python3 -c 'import re,sys;v=tuple(map(int,re.search(r"(\d+)\.(
     || { echo "SKIP: needs kitty >= 0.49.2"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-start.XXXXXX"); XPID="" KPID=""
 . "$(dirname "$0")/others.sh"; others_before
-# The compiler is killed with its kitty, but may still be writing into the cache: wait until nothing of ours runs.
+# The compiler is killed with its kitty, but may still be writing into the cache: its folder goes once nothing fills it again.
 cleanup() {
     local rc=$?
     [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
-    for _ in $(seq 50); do pgrep -f -- "$T" >/dev/null || break; sleep 0.1; done
-    rm -rf "$T"; others_same || rc=1; exit "$rc"
+    for _ in $(seq 100); do rm -rf "$T" 2>/dev/null; sleep 0.1; [ -e "$T" ] || break; done
+    [ ! -e "$T" ] || { echo "FAIL: something still writes into $T"; rc=1; }
+    others_same || rc=1; exit "$rc"
 }
 trap cleanup EXIT
 mkdir -p "$T"/{cfg,state,home,run} && chmod 700 "$T/state" "$T/run"
