@@ -246,6 +246,13 @@ def _log() -> None:
     sys.stderr.write("kirx card: " + traceback.format_exc())
 
 
+def under(window):
+    """The pane below a card of ours, which may still be leaving."""
+    while getattr(window, "_kirx_above", False) and window.overlay_parent is not None:
+        window = window.overlay_parent
+    return window
+
+
 def open_over(boss, origin, kind: str, make):
     """An overlay over `origin` for `make(boss, origin, overlay, view)`, a Small. The overlay window, or None when this kitty cannot."""
     sleep = shutil.which(STAND_IN[0])

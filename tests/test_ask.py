@@ -419,16 +419,16 @@ class Card(unittest.TestCase):
 
 class Picture(unittest.TestCase):
     def test_the_buttons_fit_the_card_at_every_size(self):
-        for room in (90, 200, 420, 3000):
+        for room in (90, 150, 200, 420, 3000):
             for scale in (1.0, 1.33, 2.0):
                 with self.subTest(room=room, scale=scale):
                     card = A.render("Close a-program-with-a-long-name?", "This stops it and 12 more in 9 tabs.", "Close", "Cancel", DARK, room, scale)
                     self.assertEqual(card.png[:4], b"\x89PNG")
                     self.assertLessEqual(card.width, max(room, 1) + 1)
                     self.assertEqual([h[4] for h in card.hits], ["no", "yes"])
-                    if room / scale >= 160:
-                        self.assertTrue(all(0 <= x0 < x1 <= card.width and y1 < card.height for x0, _y0, x1, y1, _n in card.hits), card.hits)
-                        self.assertLess(card.hits[0][2], card.hits[1][0], "the buttons overlap")
+                    self.assertTrue(all(0 <= x0 < x1 <= card.width and y1 < card.height for x0, _y0, x1, y1, _n in card.hits), card.hits)
+                    no, yes = card.hits
+                    self.assertTrue(no[2] < yes[0] or no[3] < yes[1], f"the buttons overlap: {card.hits}")
 
 
 class Warm(unittest.TestCase):

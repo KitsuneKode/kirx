@@ -44,19 +44,20 @@ def reopen_entry(e: dict, sock: str) -> bool:
 
 
 def reopen(argv: list[str]) -> int:
-    """`kirx reopen [KEY]` — bring back the most recently closed agent conversation in a new tab (it asks before resuming, like any restore)."""
+    """`kirx reopen [KEY]` — bring back the most recently closed agent conversation: the very one while it still runs out of sight, else in a new tab
+    (it asks before resuming, like any restore)."""
     now = time.time()
     keys = [a for a in argv if not a.startswith("-")]
     from .undo import bring_back, kept
     own = _focused_socket()
     closed = next((r for r in kept(own) if r["agent"]), None) if own and not keys else None
-    if closed is not None:                       # it still runs, out of sight: that very one, not a second of the same conversation
+    rows = sorted(_reopenable(now), key=lambda e: e.get("closed") or e["last"], reverse=True)
+    if closed is not None and not (rows and (rows[0].get("closed") or 0) > closed["closed"]):       # it still runs: that very one, not a second of it
         if bring_back(own, closed["id"]):
             print(f"{OK} {closed['name']} is back")
             return 0
         print("kirx reopen: that pane is no longer available to undo", file=sys.stderr)
         return 1
-    rows = _reopenable(now)
     target = next((e for e in rows if e["key"] == keys[0]), None) if keys else (rows[0] if rows else None)
     if target is None:
         print("kirx reopen: no closed agent session to bring back" + (f" matching {keys[0]}" if keys else ""), file=sys.stderr)

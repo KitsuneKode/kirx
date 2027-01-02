@@ -432,6 +432,29 @@ class LifecycleCliTests(unittest.TestCase):
     def flags(self, key):
         return {k: v for k, v in self.J.load(self.tmp.name)[key].items() if k in ("pinned", "settled")}
 
+    def test_reopen_takes_the_newest_close_whichever_way_it_was_kept(self):
+        from kirx_cli import undo
+        for since_kept, back in ((5, False), (-5, True)):
+            recs = self.J.load(self.tmp.name)
+            recs[self.keys[1]]["closed"] = self.now - 30 + since_kept                  # last seen days ago, closed just now
+            self.J._write(self.tmp.name, {"version": 1, "records": recs})
+            row = {"id": 3, "name": "api", "agent": True, "closed": self.now - 30, "until": self.now + 9}
+            with self.subTest(back=back), mock.patch.object(self.m, "_focused_socket", return_value="unix:/x"), mock.patch.object(undo, "kept", return_value=[row]), \
+                    mock.patch.object(undo, "bring_back", return_value=True) as bring, mock.patch.object(self.m, "reopen_entry", return_value=True) as start:
+                self.assertEqual(self.run_cli(self.m.reopen, [])[0], 0)
+                self.assertEqual((bring.called, start.called), (back, not back))
+                if not back:
+                    self.assertEqual(start.call_args.args[0]["key"], self.keys[1])
+
+    def test_reopen_passes_over_a_record_whose_close_time_is_damaged(self):
+        recs = self.J.load(self.tmp.name)
+        recs[self.keys[0]]["closed"], recs[self.keys[1]]["closed"] = "soon", self.now - 30
+        self.J._write(self.tmp.name, {"version": 1, "records": recs})
+        with mock.patch.object(self.m, "_focused_socket", return_value="unix:/x"), mock.patch("kirx_cli.undo.kept", return_value=[]), mock.patch.object(self.m, "reopen_entry", return_value=True) as start:
+            self.assertEqual(self.run_cli(self.m.reopen, [])[0], 0)
+        self.assertEqual(start.call_args.args[0]["key"], self.keys[1])
+        self.assertIn("1 damaged record", " ".join(self.J.health(self.tmp.name)))
+
     def test_closed_conversations_are_recent_or_settled_by_age_and_a_pin_beats_age(self):
         life = {e["key"]: e["lifecycle"] for e in self.m._reopenable(self.now)}
         self.assertEqual(sorted(life.values()), ["recent", "settled"])

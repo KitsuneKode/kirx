@@ -113,11 +113,11 @@ def handle_result(args, answer, target_window_id, boss):
         import kittymux_tabmenu
         if kittymux_tabmenu.open_menu(boss, pane, int(extra[-1]), pointer):
             return
-    if kind == "tab" and pointer and pane:
+    if kind == "tab" and (about := boss.tab_for_id(int(extra[-1]))):
         import kittymux_tabactions
-        wid = kittymux_tabactions.row_pane(pane.os_window_id, int(extra[-1]), pointer)
-        if wid:
-            words += ("--row-pane", str(wid), "--row-window", str(pane.os_window_id))
+        words += ("--row-window", str(about.os_window_id))
+        if wid := kittymux_tabactions.row_pane(about.os_window_id, about.id, pointer):
+            words += ("--row-pane", str(wid))
     if pane and kittymux_above.launch(boss, pane, kit, words, pointer):
         return
     sock = getattr(boss, "listening_on", "") or ""

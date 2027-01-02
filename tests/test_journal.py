@@ -61,6 +61,7 @@ class ObserveTests(unittest.TestCase):
         rec = r[f"claude:{SID}"]
         self.assertEqual((rec["open"], rec["work_s"], rec["state"]), (False, 100, ""))
         self.assertFalse(J.close_missing(r, 10, set(), 1200.0))
+        self.assertEqual([rec["closed"] for rec in r.values()], [1100.0])
 
     def test_prune_by_age_and_count(self):
         r = {f"a:{i}": {"agent": "a", "last": 1000.0 + i} for i in range(J.RECORD_MAX + 20)}
