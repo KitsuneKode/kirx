@@ -201,7 +201,10 @@ def typed(words, folder):
     if why := nobody():
         raise mcp.Unavailable("Only a person can grant access, typed in a kitty pane with no agent in between."
                               if "agent" in why else "Only a person can grant access, typed in a kitty pane.")
-    return ask(f"{words}\n  in {folder}", "Grant this?")
+    import shutil
+    import textwrap
+    wide = max(20, min(80, shutil.get_terminal_size().columns))         # whole words: this is what the yes is for
+    return ask("\n".join([*textwrap.wrap(words, wide, break_on_hyphens=False), f"Folder: {folder}"]), "Grant this?")
 
 
 def dialog(key, command):

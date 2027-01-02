@@ -22,6 +22,17 @@ import kittymux_mcp as mcp
 
 
 class PaneTests(unittest.TestCase):
+    def test_the_grant_question_keeps_its_words_whole_in_a_narrow_pane(self):
+        import kittymux_requests
+        from kirx_cli import answer
+        words, folder = panes.request({"cwd": "/work/app"}, 7, "claude")
+        with patch.object(kittymux_requests, "nobody", return_value=""), patch("shutil.get_terminal_size", return_value=os.terminal_size((38, 20))), \
+                patch.object(answer, "ask", return_value=True) as ask:
+            self.assertTrue(panes.typed(words, folder))
+        *lines, last = ask.call_args.args[0].split("\n")
+        self.assertEqual((" ".join(lines), last), (words, "Folder: /work/app"))
+        self.assertLessEqual(max(map(len, lines)), 38)
+
     def test_guide_commands_parse(self):
         self.enterContext(redirect_stdout(io.StringIO()))
         from kirx_cli import dispatch as cli, changes

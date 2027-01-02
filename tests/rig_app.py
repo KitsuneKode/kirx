@@ -19,6 +19,9 @@ if not shutil.which("rex"):
     raise SystemExit(print("SKIP: install Rex to run the headless app rig"))
 
 
+signal.signal(signal.SIGINT, signal.default_int_handler)      # a shell starts a background job with it ignored, and the children would inherit that
+
+
 def run(*args, code=0):
     p = subprocess.run([*CLI, args[0], "--json", *args[1:]], text=True,
                        capture_output=True, timeout=55)
