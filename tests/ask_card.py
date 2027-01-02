@@ -52,7 +52,7 @@ def drawn(act, quiet, wait=4):
 
 def watched(act, quiet=.3):
     """Every picture kitty showed from just before `act` until it stopped drawing."""
-    frames.write_bytes(b"")
+    frames.unlink(missing_ok=True), frames.touch()
     record.touch()
     move(*B["at"]["tabs"][0]["row"])                         # a row that answers the pointer: swaps to compare with
     settle(.2)
@@ -264,7 +264,7 @@ wid, tab = new_tab()
 
 # the menu lies over the strip where the sidebar hides the pane headers' pixels: closing it must never show them, not for one frame
 for turn in range(8):
-    frames.write_bytes(b"")
+    frames.unlink(missing_ok=True), frames.touch()
     move(*middle())
     settle(.15)
     record.touch()
