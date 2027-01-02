@@ -25,12 +25,12 @@ ASK_AGAIN = 25          # and then asked again at every so many keys: the slow p
 
 
 def shown(boss, window_id: int):
-    """What a letter changes in a pane: the cursor and its line. None when the pane is gone."""
+    """What a letter changes in a pane: the cursor and its line, as a hash (no screen text is kept). None when the pane is gone."""
     window = boss.window_id_map.get(window_id)
     if window is None:
         return None
     cursor = window.screen.cursor
-    return cursor.x, cursor.y, str(window.screen.line(cursor.y))
+    return cursor.x, cursor.y, hash(str(window.screen.line(cursor.y)))
 
 
 def waits(window_id: int) -> bool:
