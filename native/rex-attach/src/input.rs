@@ -233,6 +233,9 @@ fn paste_at_every_split() {
             let mut keys = Input::default();
             let now = Instant::now();
             assert!(!keys.keys(&paste[..i], now, left == "down"));
+            if change == "timer" {
+                assert!(!keys.keys(&[], now + Duration::from_secs(1), false));
+            }
             let mut sent = std::mem::take(&mut keys.utf);
             if matches!(change, "gap" | "drop") {
                 keys.interrupt();

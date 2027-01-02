@@ -858,11 +858,7 @@ class Attachment:
         self.status = psp.Records()
         self.publish_status()
         self.write(b"\x1b[0m\x1b[?25h\r\n" + notice.encode("ascii") + b" Press any key to close.\r\n")
-        self.input.interrupt()
-        while data := os.read(self.stdin, 4096):
-            text, detach = self.input.feed(data, time.monotonic(), offline=True)
-            if text or detach:
-                break
+        self.input.wait_for_key(self.stdin)
 
     def run(self, query):
         try:
