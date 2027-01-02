@@ -135,6 +135,19 @@ def handle_result(args, answer, wid, boss):
                 add_timer(step, gap, False)
         add_timer(step, 0.01, False)
         return "ok"
+    if args[1] == "shown":
+        import kittymux_pxbar
+        groups = kittymux_pxbar.drawn_groups(tm.os_window_id) or ()
+        meta = [r.meta for g in groups for r in g.rows if r.state == "working" and r.meta]
+        return json.dumps(meta)
+    if args[1] == "unthrottle":
+        import kittymux_pxbar
+        kittymux_pxbar.STEP_S = 0.0
+        return "ok"
+    if args[1] == "toggle":
+        import kittymux_barsize
+        kittymux_barsize._toggle_collapsed(tm)
+        return "ok"
     if args[1] == "profile":
         _S.profile = cProfile.Profile()
         _S.profile.enable()
