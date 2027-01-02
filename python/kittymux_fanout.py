@@ -10,13 +10,16 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import time
 
 import kittymux_changes as C
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$")
 KEEP = 50
+TASK_FILE = ".kirx/task.md"
 
 
 def _git(args: list[str], cwd: str, timeout: float = 60.0, data: bytes | None = None, **more) -> tuple[int, str, str]:
@@ -75,6 +78,25 @@ def _exclude_worktrees(repo: str) -> None:
                 f.write(("" if existing.endswith("\n") or not existing else "\n") + ".worktrees/\n")
     except OSError:
         pass
+
+
+def hand_over(path: str, prompt: str) -> bool:
+    """Put the task in `.kirx/` in the agent's own worktree, where it may read without asking: a private file beside a .gitignore that ignores the whole folder, so git
+    never shows it, `git add -A` skips it, and it goes with the worktree. False when it cannot be written, or the project has a `.kirx` of its own: then nothing is."""
+    folder = os.path.join(path, os.path.dirname(TASK_FILE))
+    try:
+        os.mkdir(folder, 0o700)
+    except OSError:
+        return False
+    try:
+        for name, text in ((".gitignore", "*\n"), (os.path.basename(TASK_FILE), prompt + "\n")):
+            fd = os.open(os.path.join(folder, name), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(text)
+        return True
+    except (OSError, UnicodeError):
+        shutil.rmtree(folder, ignore_errors=True)
+        return False
 
 
 def create(repo: str, name: str, base: str, agents: list[str], *, base_ref: str = "HEAD") -> tuple[list[dict], str | None]:
@@ -173,35 +195,38 @@ def _path(state_dir: str) -> str:
 
 def load(state_dir: str) -> dict:
     try:
-        with open(_path(state_dir), encoding="utf-8") as f:
+        fd = os.open(_path(state_dir), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         return {}
     return {k: v for k, v in data.items() if NAME_RE.match(str(k)) and isinstance(v, dict) and isinstance(v.get("agents"), list)} if isinstance(data, dict) else {}
 
 
-def save(state_dir: str, name: str, repo: str, base: str, prompt: str, items: list[dict], now: float | None = None) -> None:
+def _store(state_dir, data):
+    fd, tmp = tempfile.mkstemp(dir=state_dir, prefix=".fanouts-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, separators=(",", ":"))
+        os.replace(tmp, _path(state_dir))
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def save(state_dir: str, name: str, repo: str, base: str, items: list[dict], now: float | None = None) -> None:
+    os.makedirs(state_dir, mode=0o700, exist_ok=True)
     data = load(state_dir)
-    data[name] = {"repo": repo, "base": base, "created": now if now is not None else time.time(), "prompt": prompt[:200], "agents": items}
+    data[name] = {"repo": repo, "base": base, "created": now if now is not None else time.time(), "agents": items}
     for k in sorted(data, key=lambda k: data[k].get("created", 0), reverse=True)[KEEP:]:
         del data[k]
-    os.makedirs(state_dir, mode=0o700, exist_ok=True)
-    tmp = f"{_path(state_dir)}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(data, f, separators=(",", ":"))
-    os.replace(tmp, _path(state_dir))
+    _store(state_dir, data)
 
 
 def forget(state_dir: str, name: str) -> None:
     data = load(state_dir)
     if data.pop(name, None) is not None:
-        os.makedirs(state_dir, mode=0o700, exist_ok=True)
-        tmp = f"{_path(state_dir)}.{os.getpid()}.tmp"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, separators=(",", ":"))
-        os.replace(tmp, _path(state_dir))
+        _store(state_dir, data)
 
 
 def compare(state_dir: str, rec: dict) -> list[dict]:

@@ -25,10 +25,11 @@ import kittymux_setups as setups
 import kittymux_workflows as workflows
 import kittymux_worktrees as trees
 
-from . import CLI_PATH
+from . import CLI_PATH, undo
 from .common import STATE
 from .sockets import _ls, _no_socket, _own_kitty_socket, _run
 
+CLOSED = " you just closed"           # a tab or pane that `kirx undo` can still bring back: its programs run on, out of sight
 _SHELLS = {"bash", "zsh", "fish", "sh", "dash", "ksh", "nu"}
 
 
@@ -146,12 +147,12 @@ def _idle(argv):
 
 def _running(sock, tree, *folders):
     """{(pane, its process, program, its command line): words} for every agent and program in this checkout, or in a pane kirX opened for it.
-    A pane can run several at once, and each is one entry."""
-    data = _ls(sock, fresh=True)
-    if not data:
+    A pane can run several at once, and each is one entry. What undo close still keeps running counts as open."""
+    data, closed = _ls(sock, fresh=True), undo.panes(sock)
+    if not data or closed is None:
         raise ValueError("kirX cannot ask kitty which tabs are open. Try again in a moment")
     found, token = {}, tree.said.get("token")
-    for win in (ctx.window for ctx in workflows.contexts(data)):
+    for win in (*(ctx.window for ctx in workflows.contexts(data)), *closed):
         said, procs = win.get("user_vars") or {}, sorted(win.get("foreground_processes") or [{}], key=lambda p: p.get("pid") or 0)
         places = [os.path.realpath(p["cwd"]) + "/" for p in (win, *procs) if p.get("cwd")]
         here = token and said.get("kirx_worktree") == token or any(p.startswith(f + "/") for p in places for f in folders)
@@ -160,7 +161,8 @@ def _running(sock, tree, *folders):
         for pid in busy if here else ():
             agent = agents.agent_in(argvs[pid], said)
             what = agents.product_label(agent) if agent else next(iter(agents.program_names(argvs[pid])), "A program")
-            found[win["id"], win["pid"], pid, *argvs[pid]] = launcher.clean_text(what, 80) + f' in pane {win["id"]}'
+            where = f' in a {win["closed"]}{CLOSED}' if win.get("closed") else f' in pane {win["id"]}'
+            found[win["id"], win["pid"], pid, *argvs[pid]] = launcher.clean_text(what, 80) + where
     return found
 
 
@@ -168,9 +170,10 @@ def _stop(look, yes, asked):
     """What a person said yes to: all that runs there. Asks again while something new is there."""
     while (now := look()).keys() - asked:
         who = f"{', '.join(now.values())} {'is' if len(now) == 1 else 'are'} running there. "
+        hidden = all(words.endswith(CLOSED) for words in now.values())
         if yes or not sys.stdin.isatty():
-            raise ValueError(who + "Close it yourself, or answer in a terminal without --yes")
-        if _ask(who + "Stop it and close the pane? Type y or yes, or Esc to leave it running › ").strip().lower() not in ("y", "yes"):
+            raise ValueError(who + ("Wait until the time to undo is over" if hidden else "Close it yourself") + ", or answer in a terminal without --yes")
+        if _ask(who + ("Stop it now? Undo cannot bring it back then." if hidden else "Stop it and close the pane?") + " Type y or yes, or Esc to leave it running › ").strip().lower() not in ("y", "yes"):
             print("Left as it is")
             raise KeyboardInterrupt         # As Esc does.
         asked = now
@@ -213,7 +216,7 @@ def _close(sock, look, asked):
             for key in now:
                 with suppress(ProcessLookupError, TypeError):       # Ended just now, or kitty could not say which it is.
                     programs.append(os.pidfd_open(key[2]))
-            if now and _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{win} and pid:{pid}"], 5)[0]:
+            if now and _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{win} and pid:{pid}"], 5)[0] and not undo.end(sock, win, pid):
                 left += now.values()
         ended = _ended(programs)
         if left:

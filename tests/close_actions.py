@@ -4,7 +4,7 @@ import random
 import subprocess
 import time
 
-from undo_rig import R, close, gone, kit, ls, pid_of, probe, rc, runs, tabs, undo, until
+from undo_rig import KIT, R, close, gone, kit, ls, pid_of, probe, rc, runs, tabs, undo, until
 
 
 def x(*args):
@@ -93,7 +93,18 @@ def docks(k):
     close(k, "tab", rest[0])
     expire(k)
     gone(time.monotonic(), pids, "a kept tab and its dock", 3)
-    print("ok  docks: one closes alone, a pane takes its own along, a tab keeps them", flush=True)
+    # `kirx worktree put-away` ends one pane of a kept tab: its dock goes with it, and the other pane still comes back.
+    owner = rc(k, "launch", "--type=tab", "sleep", "600")
+    other = rc(k, "launch", "--keep-focus", "sleep", "600")
+    dock = rc(k, "launch", "--type=window-dock", "--match", f"window_id:{owner}", "--next-to", f"id:{owner}", "sleep", "600")
+    ends, stays = [pid_of(k, owner), pid_of(k, dock)], pid_of(k, other)
+    close(k, "tab", owner)
+    assert rc(k, "kitten", f"{KIT}/focus-kit.py", "end", owner, str(ends[0])) == owner
+    gone(time.monotonic(), ends, "a pane of a kept tab and its dock", 3)
+    undo(k, other)
+    assert [int(other)] in [ws for _, _, ws in tabs(k)] and pid_of(k, other) == stays and not check(k)["held"], (tabs(k), probe(k))
+    rc(k, "close-tab", "--match", f"window_id:{other}")
+    print("ok  docks: one closes alone, a pane takes its own along, a tab keeps them, and one pane of a kept tab can end", flush=True)
 
 
 def mixed(k, xid, seed):

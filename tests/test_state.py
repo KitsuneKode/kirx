@@ -544,7 +544,8 @@ class ComposerTests(unittest.TestCase):
                        # a menu that opened under the box it left on screen
                        f"{box}Which approach should I use?\n  1. Keep it\n  2. Replace it", f"{box}  Which approach should I use?\n\n  1. Keep it\n  2. Replace it",
                        f"{box}  ? for shortcuts\n  Pick one\n  Grid\n  List", f"{box}  Which one?", f"{box}  Grid\n  List", f"{box}  Enter to select",
-                       f"{box}● Pick a layout\n  Grid", f"{box}  Pick\n{rule}\n  Grid"],
+                       f"{box}● Pick a layout\n  Grid", f"{box}  Pick\n{rule}\n  Grid",
+                       *(f"{box}  ? for shortcuts\n  Go on{end}" for end in ("? [Y]es [N]o", " [y/n]", " (Y/n)", " yes/no", " (yes | no)"))],
             "codex": ["Pick a layout\n\n› 1. Grid\n  2. List\n\n  enter selects", "› an old message\n\n• Pick\n    Grid\n    List",
                       "› Grid\n  List\n\n  enter selects", "  1. Grid\n\n› 2. List\n\n  enter selects", "Pick\n\n› 1. Grid\n\n  2. List\n\n  enter selects",
                       "› only an old message", "", "\n› old\n\n  Grid\n  List"],

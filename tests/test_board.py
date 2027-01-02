@@ -280,6 +280,26 @@ class IdeasTests(unittest.TestCase):
         self.assertIn("Press Enter there to send", " ".join(text.split()))
         self.assertEqual([h.index for h in hits if h.key == " "][:2], [0, 0])
 
+    def test_a_line_being_typed_is_kept_when_the_panel_ends(self):
+        def ends(key, draft, meanwhile=None, last=""):
+            self.path.unlink(missing_ok=True)
+            model = B.Ideas(self.path, B.change(self.path, "add", text="Plan"))
+            model.act(key, None)
+            model.draft = draft
+            if meanwhile:
+                B.change(self.path, *meanwhile)
+            if last:
+                model.act(last, None)
+            model.keep()
+            return [i.text for i in B.read(self.path).ideas]
+        self.assertEqual(ends("a", "Half a thought"), ["Plan", "Half a thought"])
+        self.assertEqual(ends("e", "Plan better"), ["Plan better"])
+        self.assertEqual(ends("e", "Mine", ("edit", 0, "Theirs")), ["Theirs", "Mine"])
+        self.assertEqual(ends("e", "Plan", ("delete", 0)), [], "nothing was typed: a deleted idea stays deleted")
+        self.assertEqual(ends("a", "  "), ["Plan"])
+        self.assertEqual(ends("a", "Half a thought", last="escape"), ["Plan"])
+        self.assertEqual(ends("a", "Once", last="enter"), ["Plan", "Once"])
+
     def test_an_edit_survives_other_writers_and_never_makes_a_copy(self):
         model = B.Ideas(self.path, B.change(self.path, "add", text="Plan"))
         model.act("e", None)

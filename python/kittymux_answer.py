@@ -1,9 +1,4 @@
-"""`kittymux answer`: answer an agent's prompt from outside its pane (the rice notch's Allow / Deny).
-
-plan() is the whole decision: given what was asked, the agent's agents.json row and the pane's screen READ JUST NOW, it returns
-the keys to type into that one pane, or None and why not. Nothing is typed unless the same prompt is still on screen; only the
-agents whose prompts were captured live answer allow/deny (docs/compatibility.md); a typed answer is one plain line.
-"""
+"""Request presentation and screen navigation. A screen never authorizes a keystroke."""
 from __future__ import annotations
 
 import json
@@ -13,13 +8,8 @@ import subprocess
 import kittymux_inbox
 import kittymux_state
 
-# allow / deny keys per agent, for the permission menus captured live (tests/test_state.py's screens)
-KEYS = {
-    "claude": {"allow": "1", "deny": "\x1b"},     # "❯ 1. Yes" / "3. No, and tell Claude what to do differently (esc)"
-    "codex": {"allow": "\r", "deny": "\x1b"},     # "Press enter to confirm or esc to cancel"
-}
+IN_PANE = "open its pane to answer"
 TEXT_MAX = 2000
-_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 def confirm_mcp_answer(key, decision, binding, details) -> bool:
@@ -43,11 +33,6 @@ def _norm(q) -> str:
     return " ".join(str(q or "").split())
 
 
-def clean_text(text: str) -> str:
-    """One plain line: newlines and tabs become spaces, control characters (ESC included) are dropped."""
-    return _CTRL.sub("", re.sub(r"[\r\n\t]+", " ", str(text or "")))[:TEXT_MAX].strip()
-
-
 def event_key(event) -> str | None:
     """Return the agents.json key (`w<pid>.<window>`) for an inbox event, or None if missing/invalid."""
     if not isinstance(event, dict):
@@ -62,28 +47,18 @@ def event_key(event) -> str | None:
 
 
 def can_allow_deny(event) -> bool:
-    """True only for an unread permission prompt from a live-verified agent with a valid target pane."""
-    if not isinstance(event, dict):
-        return False
-    if event.get("status") != "unread" or event.get("kind") != "permission":
-        return False
-    if event.get("source") == "tool":
-        return False
-    agent = str(event.get("agent") or "").lower()
-    return agent in KEYS and event_key(event) is not None and event_expect(event) is not None
+    """Compatibility for older loaded cards. A screen event never authorizes a decision."""
+    return False
 
 
-READ_S = 3.0   # `kittymux answer`: the width and screen reads together, or nothing is typed
-SEND_S = 2.0   # the send-text call after them
-WAIT_S = 8.0   # how long the Inbox waits for a run: above both and the CLI's start, so it never gives up on a run that can still type
-
+READ_S = 3.0
 _ID_RE = re.compile(r"([0-9a-f]{16}):([1-9][0-9]{0,3})")
 
 
 def event_expect(event) -> str | None:
     """The request an event was made for, as `FINGERPRINT:COLUMNS`: the fingerprint the scanner took of the whole request when it read
     it off the screen (kittymux_inbox.prompt_fp), whoever reported the moment first (screen, hook or the agent), and the pane's width
-    then. It goes to `kittymux answer --prompt-id`; None when the event is not bound to a request, and then it offers no Allow / Deny."""
+    then. Legacy clients may use this for navigation only."""
     if not isinstance(event, dict) or event.get("prompt_changed") or event.get("prompt_jump"):
         return None                               # another request merged into it, or its card cannot show it as drawn
     cols = event.get("prompt_cols")
@@ -101,7 +76,7 @@ def jump_only_reason(event) -> str:
         return ""
     if event.get("prompt_changed"):
         return "The request changed: open its pane to answer"
-    if str(event.get("agent") or "").lower() in KEYS:   # others never had the buttons
+    if str(event.get("agent") or "").lower() in ("claude", "codex"):
         return _JUMP_WHY.get(event.get("prompt_jump"), "")
     return ""
 
@@ -151,37 +126,20 @@ def window_columns(ls_json, wid) -> int | None:
 
 
 def plan(how: str, row: dict, screen: str, expect=None, text: str = "", prompt_id=None, cols=None):
-    """(keys, "") to send, or (None, why) when nothing may be typed. `prompt_id` (an Inbox answer, `event_expect`) binds allow/deny to
-    the request its event was made for: the live pane (`screen`, `cols` cells wide) must be as wide as it was and show that very
-    request, cell for cell, or nothing is typed. A resized pane redraws the request differently, so it is refused, never guessed."""
-    agent = str((row or {}).get("agent") or "")
+    """Keep the legacy (keys, reason) API for older loaded clients. Never return keys."""
     marker, question = kittymux_state.classify_screen(screen or "")
-    if prompt_id is not None and how in ("allow", "deny"):
+    if prompt_id is not None:
         pin = _ID_RE.fullmatch(str(prompt_id))
         if pin is None:
             return None, "not bound to a prompt: answer it in its pane"
-        if marker == "waiting" and cols != int(pin.group(2)):
-            return None, "the window was resized since this was asked; jump to it"
-        if marker == "waiting" and kittymux_inbox.prompt_fp(kittymux_state.request_text(screen or "")) != pin.group(1):
-            return None, "the prompt changed: the request on screen is not the one this was for"
-    if expect is not None and how in ("allow", "deny") and marker == "waiting" and _norm(question) != _norm(expect):
-        return None, f"the prompt changed: it now asks {question!r}"
-    if how in ("allow", "deny"):
-        if marker != "waiting":
+        if cols != int(pin.group(2)):
+            return None, "the window was resized since this was asked"
+        if kittymux_inbox.prompt_fp(kittymux_state.request_text(screen or "")) != pin.group(1):
+            return None, "the prompt changed"
+    if marker != "waiting":
+        if how != "text" or row.get("state") != "waiting" or not row.get("question"):
             return None, "that prompt is no longer on screen"
-        keys = KEYS.get(agent, {}).get(how)
-        if keys is None:
-            return None, f"{agent or 'this agent'}'s prompt is not verified for allow/deny; answer it in its pane"
-        return keys, ""
-    if how == "text":
-        if marker == "waiting":
-            return None, "a menu is on screen: answer it with allow or deny"
-        if (row or {}).get("state") != "waiting" or not (row or {}).get("question"):
-            return None, "it is not waiting for an answer"
-        if expect is not None and _norm(row.get("question")) != _norm(expect):
-            return None, f"the question changed: it now asks {row.get('question')!r}"
-        line = clean_text(text)
-        if not line:
-            return None, "nothing to type"
-        return line + "\r", ""
-    return None, f"unknown answer {how!r} (allow, deny or text)"
+        question = row["question"]
+    if expect is not None and _norm(question) != _norm(expect):
+        return None, "the prompt changed"
+    return None, IN_PANE

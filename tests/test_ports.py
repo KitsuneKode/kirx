@@ -27,9 +27,12 @@ class Ports(unittest.TestCase):
 
     def test_local_endpoints(self):
         for raw in ("unix:///tmp/sample", "/tmp/sample", "localhost:81", "http://127.0.0.2:81",
-                    "[::1]:81", "0.0.0.0:81", "[::ffff:127.0.0.1]:81", "127.1:81"):
+                    "[::1]:81", "[::ffff:127.0.0.1]:81", "127.1:81"):
             self.assertFalse(ports.remote(RA.Endpoint.parse(raw)), raw)
-        self.assertTrue(ports.remote(RA.Endpoint.parse("workbox:81")))
+        self.assertTrue(ports.remote(RA.Endpoint.parse("tunnel://127.0.0.1:81")))
+        for addr in ("workbox:81", "0.0.0.0:81", "tunnel://workbox:81", "tunnel://192.0.2.2:81"):
+            with self.assertRaisesRegex(ValueError, "SSH"):
+                RA.Endpoint.parse(addr)
 
     def test_forged_window(self):
         w = dict(pid=1, id=1, cmdline=["sh"], user_vars={RC.VAR_SERVER: "workbox:81", RC.VAR_BLOCK: "web",
@@ -105,7 +108,7 @@ class Ports(unittest.TestCase):
         self.assertLess(said.index(lost), said.index(back))
 
     def test_no_url_in_forward_command(self):
-        cmd = ports.command("rex", "workbox:8080", 5173)
+        cmd = ports.command("rex", "127.0.0.1:8080", 5173)
         self.assertIn("--autostart=false", cmd)
         self.assertEqual(cmd[cmd.index("--bind")+1], "127.0.0.1")
         self.assertIn("--url-only", cmd)
@@ -145,12 +148,12 @@ class Ports(unittest.TestCase):
     def test_click_failure_notices(self):
         import kittymux_rex as rex
         import kittymux_switches
-        w = Mock(user_vars={RC.VAR_SERVER: "workbox:8080"}, id=12)
+        w = Mock(user_vars={RC.VAR_SERVER: "tunnel://127.0.0.1:8080"}, id=12)
         boss = SimpleNamespace()
         kitty = SimpleNamespace(get_boss=lambda: boss, get_options=Mock())
         self.enterContext(patch.dict(sys.modules, {"kitty.fast_data_types": kitty,
                                                    "kitty.utils": SimpleNamespace(command_for_open=Mock())}))
-        self.enterContext(patch.object(ports, "endpoint", return_value=RA.Endpoint.parse("workbox:8080")))
+        self.enterContext(patch.object(ports, "endpoint", return_value=RA.Endpoint.parse("tunnel://127.0.0.1:8080")))
         self.enterContext(patch.object(kittymux_switches, "enabled", return_value=True))
         discover = self.enterContext(patch.object(rex.Client, "discover"))
         table = self.enterContext(patch.object(ports, "live", return_value={}))
