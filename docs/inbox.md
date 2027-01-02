@@ -94,7 +94,7 @@ rename) and only when the document apart from `t` changed, so a poll does not re
 | `published_at` | When the kitty that owns this row last wrote it (epoch seconds). A kitty with rows rewrites at least every 10 s, and kirX drops another kitty's rows once they are 30 s old, even while that kitty runs; a reader should treat a row older than 30 s as gone. Rows from an older kirX have no `published_at`. Added in version 1. |
 | `machine` | The computer the agent runs on, when it is not this one (a Rex pane of another host). `""` for this computer. Added in version 1. |
 | `block` | The Rex block the agent runs in, or `""`. The same block can show in two kitties: count it once. Added in version 1. |
-| `run` | Counts the agents this window has had. `key` and `run` together name one agent. Added in version 1. |
+| `run` | The agent's own process, as `<pid>.<when it started>`. Another agent in the same window has another one. Empty when kirX cannot tell. Added in version 1. |
 | `counts` | How many rows are in each state. The keys are always `working`, `waiting`, `done`, `idle`, `limited`, `error`. Muted rows count in their state. |
 | `needs_you` | How many rows ask for you: `waiting` or `limited`, and not `muted`. The number for a badge. Added in version 1. |
 

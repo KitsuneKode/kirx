@@ -163,7 +163,7 @@ def _row(kitty_pid: int, spec: dict, home: str) -> dict | None:
         "published_at": None,                 # set by publish: when this kitty last wrote its rows (readers drop stale ones)
         "machine": _text(spec.get("machine") or "", 80),     # the other computer its program runs on, "" for this one
         "block": _text(spec.get("block") or "", 64),         # the Rex block the pane shows, "" for a pane of its own
-        "run": spec.get("run") if isinstance(spec.get("run"), int) else 0,    # counts the agents this pane has had: another one is another run
+        "run": _text(spec.get("run") or "", 40),             # the agent's own process, "<pid>.<when it started>"; "" when that is not known
     }
     return {k: row[k] for k in _FIELDS}
 

@@ -119,7 +119,7 @@ def look(boss, now: float) -> dict:
         if (verdicts.get(str(w.id)) or {}).get("agent"):
             tab = w.tabref()
             titles[w.id] = str(getattr(tab, "title", "") or ""), os.path.basename(kittymux_panecwd.cwd(w.child).rstrip("/"))
-        elif not uv.get(working.REX_SERVER) and kittymux_modal.modal_kind_of(w) is None:      # a Rex pane's program is asked of Rex
+        if not uv.get(working.REX_SERVER) and kittymux_modal.modal_kind_of(w) is None:      # a Rex pane's program is asked of Rex
             name = program(agents.command_argv(kittymux_cards.foreground(w.child)[0])[0])
             if name:
                 programs.append(name)
@@ -140,31 +140,31 @@ def program(argv) -> str:
 def merge(looks: list, others: list, rex: tuple, lid: str, plugged: bool) -> dict:
     """Every kitty's `look` (None: it did not answer), the published rows of the kitties, this computer's Rex terminals
     (kittymux_rex.inventory) and what the lid does: who stops, who carries on, and what nobody could tell."""
+    import kittymux_agents
     import kittymux_working as working
-    answers, (blocks, whole) = [x for x in looks if x], rex
-    away = {b["id"] for b in blocks if b["elsewhere"]}
-    agents = working.join(*([working.Agent(**a) for a in x["agents"]] for x in answers), others, (
-        working.Agent(b["id"], next((s for s in ("working", "waiting", "error", "done") if s in b["states"]), ""), b["title"], b["folder"], b["agent"]) for b in blocks if b["states"]))
+    answers, (terminals, whole) = [x for x in looks if x], rex
+    away = {b.id for b, _argv, elsewhere in terminals if elsewhere}
+    agents = working.join(*([working.Agent(**a) for a in x["agents"]] for x in answers), others, (working.of_block(b, working.SOMEWHERE * (b.id in away)) for b, *_ in terminals))
     agents = [a._replace(machine=a.machine or working.SOMEWHERE) if a.id in away else a for a in agents]
-    known = {a.id for a in agents}
     programs = [name for x in answers for name in x["programs"] if whole is False or name != "a Rex terminal"]
-    programs += [name for b in blocks if b["id"] not in known and not b["elsewhere"] and (name := program([b["program"]] if b["program"] else []))]
+    programs += [name for _b, argv, elsewhere in terminals if not elsewhere and (name := program(argv))]
     unknown = [KITTY_UNKNOWN] * (len(looks) - len(answers)) + ([] if whole else [REX_UNKNOWN])
+    known = {a.id for a in agents if a.state}                # an agent in Rex that tells nobody how it is doing
+    unknown += [f"{name} in Rex" for b, argv, elsewhere in terminals if not elsewhere and b.id not in known and (name := kittymux_agents.agent_in(argv))]
     return {"ours": (ours := any(x["ours"] for x in answers)), "plugged": plugged, "lid": STAYS if ours else lid, "programs": programs, "unknown": unknown,
             "lost": sorted({name for x in answers for name in x["lost"]}), "stop": [a._asdict() for a in working.here(agents)],
             "on": [a._asdict() for a in agents if a.machine and a.state in ("working", "waiting", "limited")]}
 
 
 def headline(d: dict) -> str:
-    """The whole answer in one sentence. What could not be asked is never counted as nothing."""
-    n, m = len(d["stop"]), len(d["programs"])
+    """The whole answer in one sentence. What could not be asked is never counted as nothing, and a computer that did not answer is said."""
+    n, m, lost = len(d["stop"]), len(d["programs"]), d["lost"]     # the rows name them; the title has to fit
     what = f"{n} agent{'s' * (n != 1)}" if n else f"{m} program{'s' * (m != 1)}" if m else ""
-    if d["lid"] == STAYS:
-        return "Closing the lid stops nothing"
     when = "if you close the lid" if d["lid"] == SLEEPS else "if this computer sleeps"
-    if what:
-        return f"{'At least ' * bool(d['unknown'])}{what} stop{'s' * ((n or m) == 1)} {when}"
-    return f"Cannot tell what stops {when}" if d["unknown"] else f"Nothing on this computer stops {when}"
+    said = ("Closing the lid stops nothing" if d["lid"] == STAYS else
+            f"{'At least ' * bool(d['unknown'])}{what} stop{'s' * ((n or m) == 1)} {when}" if what else
+            f"Cannot tell what stops {when}" if d["unknown"] else f"Nothing here stops {when}")
+    return f"{said}. {len(lost)} computer{'s' * (len(lost) != 1)} did not answer" if lost else said
 
 
 def items(d: dict, sdir: str | None = None) -> list:
@@ -185,8 +185,9 @@ def items(d: dict, sdir: str | None = None) -> list:
     out += [dict(it, group="This computer") for it in PG.settings(sdir) if it["action"]["id"] == "awake"]
     if d["ours"]:
         out.append(P._item("This computer", "Sleep again when the lid closes", action={"op": "awake", "do": "let-go"}))
-    elif d["lid"] == SLEEPS and d["stop"]:
+    elif d["lid"] == SLEEPS and (runs := [r["run"] for r in d["stop"] if r["run"]]):
         it = P._item("This computer", "Stay on with the lid closed", "", right="" if d["plugged"] else "Plug it in first",
-                     action={"op": "awake", "do": "lid-on", "for": [r["id"] for r in d["stop"]]} if d["plugged"] else {})
-        out.append(dict(it, help="Until these agents finish, while it is plugged in and this kitty is open."))
+                     action={"op": "awake", "do": "lid-on", "for": runs} if d["plugged"] else {})
+        which = "these agents finish" if len(runs) == len(d["stop"]) else f"{len(runs)} of these {len(d['stop'])} agents finish"
+        out.append(dict(it, help=f"Until {which}, while it is plugged in and this kitty is open."))
     return out

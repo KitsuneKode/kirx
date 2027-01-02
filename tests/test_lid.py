@@ -154,26 +154,56 @@ class StayOn(Laptop):
         self.scan(boss, 130.0)
         self.assertEqual(len(self.asked()), 1, "the next run was not asked about")
 
-    def test_another_agent_never_inherits_the_lid(self):
-        """It starts while the first one's moment of grace still runs, in another pane or in the same one."""
+    def test_another_program_never_inherits_the_lid(self):
+        """It starts while the first one's moment of grace still runs: in another pane, or in the same one after it or over it."""
         works, done = {"state": "working", "agent": "claude"}, {"state": "done", "agent": "claude"}
-        for name, later in (("another pane", lambda: {"1": done, "2": works}), ("the same pane", lambda: {"1": {"state": "working", "agent": "codex"}})):
+
+        def next_one(boss, first, ends):
+            if ends:
+                first.kill()
+                first.wait()
+            boss.all_windows[0]._kirx_agent = self.agent().pid
+        for name, later, ends in (("another pane", {"1": done, "2": works}, None), ("the same pane", {"1": works}, True), ("over the one that stopped", {"1": works}, False)):
             for switch in ("0", "1"):
                 with self.subTest(name, switch=switch):
                     self.forget()
                     os.environ["KITTYMUX_AWAKE"] = switch
-                    boss = self.boss(2)
+                    boss, first = self.boss(2), self.agent()
+                    boss.all_windows[0]._kirx_agent = first.pid
                     tick = lambda v, now: A.tick(boss, v, now)          # noqa: E731
                     tick({"1": works}, 100.0)
                     self.ask(boss)
                     self.holding(boss, 101.0, lambda: tick({"1": works}, 101.0))
-                    tick(later(), 102.0)
+                    tick({"1": done}, 102.0)
+                    self.assertEqual(H._RT.what, H.LID, "its moment between two turns")
+                    if ends is not None:
+                        next_one(boss, first, ends)
+                        tick(later, 102.5)
+                        self.assertEqual(A._RT.enrolled, {}, "no moment for what runs after it")
                     for now in (105.0, 110.0, 112.0, 120.0):
-                        tick(later(), now)
+                        tick(later, now)
                     self.assertEqual(A._RT.enrolled, {})
                     self.assertEqual(H._RT.what, H.IDLE if switch == "1" else "")
                     if switch == "1":              # the ordinary hold goes on for the new one, without the lid
-                        self.until(lambda: tick(later(), 121.0) or [x.text for x in A.lines()][:1] == ["Awake until 1 finishes"])
+                        self.until(lambda: tick(later, 121.0) or [x.text for x in A.lines()][:1] == ["Awake until 1 finishes"])
+
+    def test_the_next_program_in_a_rex_terminal_never_inherits_it_either(self):
+        first, second, boss = self.agent(), self.agent(), self.boss(0)
+        told = [block("a", "working", pid=first.pid)]
+        with mock.patch.object(A, "rex_hosts", lambda _now: (host("local", *told),)):
+            tick = lambda now: A.tick(boss, {}, now)          # noqa: E731
+            tick(100.0)
+            self.ask(boss)
+            self.holding(boss, 101.0, lambda: tick(101.0))
+            told[:] = [block("a", "done", pid=first.pid)]
+            tick(102.0)
+            self.assertEqual(H._RT.what, H.LID)
+            told[:] = [NS(**vars(told[0]) | {"records": (("done", "claude", first.pid), ("working", "codex", second.pid))})]
+            tick(105.0)
+            self.assertEqual((A._RT.enrolled, H._RT.what), ({}, ""))
+            for now in range(106, 200, 5):
+                tick(now)
+        self.assertEqual(len(self.asked()), 1)
 
     def test_between_two_turns_the_lid_stays_held(self):
         boss = self.boss(1)
@@ -188,18 +218,19 @@ class StayOn(Laptop):
     def test_only_agents_the_check_listed_and_that_still_work(self):
         boss = self.boss(2)
         self.said(boss, 100.0)
-        first = f"w{os.getpid()}.1.1"
-        self.ask(boss, first, "w1.1.1")
+        first = W.pane_run(boss.all_windows[0])
+        self.ask(boss, first, "1.1")
         self.assertEqual(list(A._RT.enrolled), [first])
-        self.ask(boss, "w1.1.1")
+        self.ask(boss, "1.1")
         self.scan(boss, 101.0)
         self.assertEqual((A._RT.enrolled, self.asked()), ({}, []))
 
     def test_an_agent_of_another_kitty_or_of_rex_is_held_as_well(self):
         """What the check lists is what the hold can protect: they read the same list."""
-        boss, at_work = self.boss(0), W.Agent("w7.3.1", "working", "Task", "web", "claude", "", 7, 3)
+        pid = self.agent().pid
+        boss, at_work = self.boss(0), W.Agent("w7.3", "working", "Task", "web", "claude", "", 7, 3, W.run_of(self.agent().pid))
         for name, patch in (("another kitty", mock.patch.object(W, "others", lambda *_: (at_work,))),
-                            ("rex", mock.patch.object(A, "rex_hosts", lambda _now: (host("local", block("a", "working")),)))):
+                            ("rex", mock.patch.object(A, "rex_hosts", lambda _now: (host("local", block("a", "working", pid=pid)),)))):
             with self.subTest(name), patch:
                 self.forget()
                 A.tick(boss, {}, 100.0)
@@ -210,18 +241,22 @@ class StayOn(Laptop):
                 self.holding(boss, 101.0, lambda: A.tick(boss, {}, 101.0))
 
     def test_rex_that_stops_answering_gets_a_moment_and_no_more(self):
-        boss, there = self.boss(0), (host("local", block("a", "working")),)
-        for hosts, until in (((), 101.0 + A.LINGER_S), ((host("local", block("b", "done")),), 102.0)):          # no answer; an answer without it
-            with self.subTest(len(hosts)):
+        """While the agent lives. When it has ended there is nothing to wait for."""
+        for ends in (False, True):
+            with self.subTest(ends=ends):
                 self.forget()
-                with mock.patch.object(A, "rex_hosts", lambda _now: there):
+                agent, boss = self.agent(), self.boss(0)
+                with mock.patch.object(A, "rex_hosts", lambda _now: (host("local", block("a", "working", pid=agent.pid)),)):
                     A.tick(boss, {}, 100.0)
                     self.ask(boss)
                     self.holding(boss, 101.0, lambda: A.tick(boss, {}, 101.0))
-                with mock.patch.object(A, "rex_hosts", lambda _now, h=hosts: h):
-                    A.tick(boss, {}, until - 0.5)
-                    self.assertEqual(H._RT.what, H.LID if not hosts else "")
-                    A.tick(boss, {}, until)
+                if ends:
+                    agent.kill()
+                    agent.wait()
+                with mock.patch.object(A, "rex_hosts", lambda _now: ()):
+                    A.tick(boss, {}, 100.5 + A.LINGER_S)
+                    self.assertEqual(H._RT.what, "" if ends else H.LID)
+                    A.tick(boss, {}, 101.0 + A.LINGER_S)
                     self.assertEqual(H._RT.what, "")
 
     def test_not_on_battery_and_a_click_ends_it(self):
@@ -239,12 +274,13 @@ class StayOn(Laptop):
         self.assertEqual(self.said(boss, 130.0), ["1 stops if the lid closes"])
 
 
-def row(ident, state="working", machine="", pid=7, w=1, title="Task", folder="web"):
-    return W.Agent(ident, state, title, folder, "claude", machine, pid, w)
+def row(ident, state="working", machine="", pid=7, w=1, title="Task", folder="web", run="77.7"):
+    return W.Agent(ident, state, title, folder, "claude", machine, pid, w, run)
 
 
-def terminal(ident, program="", *states, elsewhere=False, title="Rex", folder="api"):
-    return {"id": f"block:{ident}", "window": "w", "title": title, "folder": folder, "program": program, "agent": "", "states": list(states), "elsewhere": elsewhere}
+def terminal(ident, program="", *states, elsewhere=False, title="Rex"):
+    """What kittymux_rex.inventory says of one terminal: an agent that reports there, and another program in its foreground."""
+    return block(ident, *states, title=title), [program] if program else [], elsewhere
 
 
 class Check(Laptop):
@@ -261,17 +297,23 @@ class Check(Laptop):
         mine = self.look(row("a", title="One"), row("b", "waiting", title="Two"), row("c", machine="studio", title="Three"), row("d", "idle"), row("block:r", pid=0, title="Rex", folder="api"),
                          row("e", "waiting", "studio", pid=0, title="There", folder="api"), programs=["vite", "vite"], lost=["attic"])
         other = self.look(row("a", "waiting"), row("f", title="Four", pid=8), programs=["postgres"])
-        d = self.merge(mine, other, others=[row("f", pid=8)], rex=([terminal("r", "claude", "working")], True))
-        self.assertEqual(L.headline(d), "3 agents stop if you close the lid")
+        d = self.merge(mine, other, others=[row("f", pid=8)], rex=([terminal("r", "", "working")], True))
+        self.assertEqual(L.headline(d), "3 agents stop if you close the lid. 1 computer did not answer")
         self.assertEqual(self.rows(d), [
             ("Stop", "One", "web"), ("Stop", "Rex", "api"), ("Stop", "Four", "web"), ("Stop", "3 other programs", "vite, postgres"),
             ("On another computer", "Three", "web · studio"), ("On another computer", "There", "api · studio"), ("Cannot tell", "attic", "No link")])
 
     def test_programs_in_rex_count_whatever_the_agents_say(self):
-        rex = [terminal("a", "make"), terminal("b", "zsh"), terminal("c", "claude", "done"), terminal("d", "vite", elsewhere=True), terminal("e", "claude"), terminal("f", "")]
-        d = self.merge(self.look(), rex=(rex, True))
-        self.assertEqual((d["programs"], L.headline(d)), (["make"], "1 program stops if you close the lid"))
+        rex = [terminal("a", "make", "done"), terminal("b", "zsh", "done"), terminal("c", "", "done"), terminal("d", "vite", elsewhere=True), terminal("f", ""), terminal("g", "cargo", "waiting")]
+        d = self.merge(self.look(row("block:g", "waiting")), rex=(rex, True))
+        self.assertEqual((d["programs"], L.headline(d)), (["make", "cargo"], "2 programs stop if you close the lid"))
         self.assertEqual(self.merge(self.look(row("block:d", "working")), rex=(rex, True))["stop"], [], "its terminal runs on another computer")
+
+    def test_an_agent_in_rex_that_says_nothing_is_not_all_clear(self):
+        silent = ([terminal("e", "claude")], True)
+        d = self.merge(self.look(), rex=silent)
+        self.assertEqual((L.headline(d), self.rows(d)), ("Cannot tell what stops if you close the lid", [("Cannot tell", "claude in Rex", "No answer")]))
+        self.assertEqual(self.merge(self.look(row("block:e", "idle")), rex=silent)["unknown"], [], "the kitty that shows it can tell")
 
     def test_unknown_is_never_all_clear(self):
         """A kitty or Rex that does not answer is said, in the title as well."""
@@ -280,7 +322,10 @@ class Check(Laptop):
                 ("a kitty is silent", self.merge(None), "Cannot tell what stops if you close the lid", ["A kitty window"]),
                 ("one of two", self.merge(one, None), "At least 1 agent stops if you close the lid", ["A kitty window"]),
                 ("rex is silent", self.merge(self.look(), rex=([], False)), "Cannot tell what stops if you close the lid", ["Rex on this computer"]),
-                ("all answered", self.merge(self.look()), "Nothing on this computer stops if you close the lid", []),
+                ("all answered", self.merge(self.look()), "Nothing here stops if you close the lid", []),
+                ("another computer is lost", self.merge(self.look(lost=["studio"])), "Nothing here stops if you close the lid. 1 computer did not answer", ["studio"]),
+                ("two are", self.merge(self.look(row("a"), lost=["attic", "studio"]), None), "At least 1 agent stops if you close the lid. 2 computers did not answer", ["A kitty window", "attic", "studio"]),
+                ("lost, and the lid stays on", self.merge(self.look(lost=["studio"]), lid=L.STAYS), "Closing the lid stops nothing. 1 computer did not answer", ["studio"]),
                 ("the lid stays on", self.merge(None, lid=L.STAYS), "Closing the lid stops nothing", ["A kitty window"])):
             with self.subTest(name):
                 self.assertEqual(L.headline(d), title)
@@ -297,7 +342,11 @@ class Check(Laptop):
     def test_staying_on_is_offered_only_where_it_helps(self):
         offered = lambda d: [(x["title"], x["action"].get("do"), x["action"].get("for")) for x in L.items(d, str(self.dir)) if x["group"] == "This computer"][1:]  # noqa: E731
         one, none = self.look(row("a"), row("b", "waiting")), self.look()
-        self.assertEqual(offered(self.merge(one)), [("Stay on with the lid closed", "lid-on", ["a"])])
+        self.assertEqual(offered(self.merge(one)), [("Stay on with the lid closed", "lid-on", ["77.7"])])
+        self.assertEqual(offered(self.merge(self.look(row("a", run="")))), [], "nobody can tell which process it is")
+        some = self.merge(self.look(row("a"), row("c", run="")))
+        self.assertEqual(offered(some), [("Stay on with the lid closed", "lid-on", ["77.7"])])
+        self.assertIn("Until 1 of these 2 agents finish", L.items(some, str(self.dir))[-1]["help"])
         self.assertEqual(offered(self.merge(one, plugged=False)), [("Stay on with the lid closed", None, None)])
         self.assertEqual(offered(self.merge(one, self.look(ours=True), lid=L.UNKNOWN)), [("Sleep again when the lid closes", "let-go", None)])
         for lid, got in ((L.STAYS, one), (L.NO_LID, one), (L.UNKNOWN, one), (L.SLEEPS, none)):
@@ -306,21 +355,21 @@ class Check(Laptop):
     def test_what_this_kitty_runs(self):
         panes = {1: (["/usr/bin/zsh"], {}), 2: (["node", "/x/vite"], {}), 3: (["nvim", "secret.txt"], {}), 4: (["claude"], {}),
                  5: (["kirx"], {RC.VAR_SERVER: "ssh://studio", RC.VAR_BLOCK: "block:w5"}), 6: (["-bash"], {}),
-                 7: (["kirx"], {RC.VAR_SERVER: "unix:///run/x", RC.VAR_BLOCK: "block:unread"})}
+                 7: (["kirx"], {RC.VAR_SERVER: "unix:///run/x", RC.VAR_BLOCK: "block:unread"}), 8: (["make"], {})}
         boss = NS(all_windows=[NS(id=i, user_vars=uv, child=cmd, tabref=lambda: NS(title="A tab")) for i, (cmd, uv) in panes.items()])
         hosts = (host("local", block("a", "working"), block("b")), host("h1", block("w5", "working"), block("c", "waiting"), endpoint="ssh://studio"), host("h2", block("z", "working"), offline=True))
         works = {"agent": "claude", "state": "working"}
         with mock.patch("kittymux_cards.foreground", side_effect=lambda cmd: (cmd, "/")), mock.patch("kittymux_modal.modal_kind_of", return_value=None), \
                 mock.patch("kittymux_panecwd.cwd", return_value="/code/web"), mock.patch.object(A, "rex_hosts", return_value=hosts), \
-                mock.patch.dict(S._RT.verdicts, {"4": works, "5": works}, clear=True):
+                mock.patch.dict(S._RT.verdicts, {"4": works, "5": works, "8": {"agent": "claude", "state": "done"}}, clear=True):
             got = L.look(boss, 1.0)
-        self.assertEqual((got["programs"], got["lost"]), (["node", "nvim", "a Rex terminal"], ["h2"]))
+        self.assertEqual((got["programs"], got["lost"]), (["node", "nvim", "a Rex terminal", "make"], ["h2"]))
         self.assertEqual({a["id"]: (a["title"], a["folder"], a["machine"], a["state"]) for a in got["agents"]}, {
-            f"w{os.getpid()}.4.0": ("A tab", "web", "", "working"), "block:w5": ("A tab", "api", "h1", "working"),
+            f"w{os.getpid()}.8": ("A tab", "web", "", "done"), f"w{os.getpid()}.4": ("A tab", "web", "", "working"), "block:w5": ("A tab", "api", "h1", "working"),
             "block:a": ("Task", "api", "", "working"), "block:c": ("Task", "api", "h1", "waiting")})
         self.assertNotIn("secret", json.dumps(got))
-        self.assertEqual(self.merge(got)["programs"], ["node", "nvim"])
-        self.assertEqual(self.merge(got, rex=([], False))["programs"], ["node", "nvim", "a Rex terminal"])
+        self.assertEqual(self.merge(got)["programs"], ["node", "nvim", "make"])
+        self.assertEqual(self.merge(got, rex=([], False))["programs"], ["node", "nvim", "a Rex terminal", "make"])
 
     def test_a_question_nobody_waits_for_any_more_is_still_read_and_ended(self):
         p = self.dir / "bin/busctl"
@@ -349,8 +398,9 @@ class Rex(unittest.TestCase):
                 return None
             if args[-1] == "process":
                 gone = {"exit_code": 0} if broken.get("ended") == ident else None
-                return {"last_exit": gone, "foreground": {"name": runs[ident], "cwd": "/code/web"}}
-            return {"records": [{"state": "working", "app": "claude"}] if ident == "block:b" else []}
+                return {"last_exit": gone, "foreground": {"pid": 40 + ord(ident[-1]), "name": runs[ident], "cwd": "/code/web"}}
+            reports = {"block:a": ("done", 7), "block:b": ("working", 40 + ord("b"))}.get(ident)       # in the first one claude has ended, and make runs
+            return {"records": [{"state": reports[0], "app": "claude", "owner": {"pid": reports[1], "name": "node"}}] if reports else []}
         return NS(can_read=lambda: broken.get("read", True), status=lambda: broken.get("status", {"host_id": "me"}), json=ask, view=lambda _sid: broken.get("view", view),
                   sessions=lambda: broken.get("sessions", {"sessions": [{"session_id": "session:1", "label": "calm-otter"}]}))
 
@@ -358,9 +408,9 @@ class Rex(unittest.TestCase):
         import kittymux_rex as R
         rows, whole = R.inventory(self.client())
         self.assertTrue(whole)
-        self.assertEqual([(r["id"], r["program"], r["states"], r["elsewhere"], r["folder"]) for r in rows],
-                         [("block:a", "make", [], False, "web"), ("block:b", "claude", ["working"], False, "web"), ("block:c", "vite", [], True, "web")])
-        self.assertEqual(R.inventory(self.client(ended="block:a"))[0][0]["program"], "")
+        self.assertEqual([(b.id, argv, b.records, elsewhere, b.folder) for b, argv, elsewhere in rows],
+                         [("block:a", ["make"], (("done", "claude", 7),), False, "web"), ("block:b", [], (("working", "claude", 40 + ord("b")),), False, "web"), ("block:c", ["vite"], (), True, "web")])
+        self.assertEqual(R.inventory(self.client(ended="block:a"))[0][0][1], [])
 
     def test_no_rex_is_an_answer_and_a_silent_one_is_not(self):
         import kittymux_rex as R

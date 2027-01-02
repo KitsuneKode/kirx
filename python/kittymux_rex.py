@@ -78,13 +78,13 @@ class Window:
 
 @dataclass(frozen=True)
 class Block:
-    """One terminal. `states` is everything its programs report: `Window.state` is only the most urgent of them, for the eye."""
+    """One terminal. `records`: (state, program, its process) of everything that reports there, also of one that has ended.
+    kittymux_working.of_block says what that comes to."""
     id: str
     window: str
     title: str
     folder: str
-    agent: str
-    states: frozenset
+    records: tuple
     machine: str          # the computer its program runs on, which need not be the server's
 
 
@@ -170,7 +170,7 @@ class Model:
         rid, state = record.get("id", ""), record.get("state")
         if isinstance(rid, str) and isinstance(state, str) and state in _ACTIVITY:
             app = _text(record.get("effective_app")) or _text(record.get("app"))
-            current[rid] = (_ACTIVITY[state], app)
+            current[rid] = (_ACTIVITY[state], app, _pid(record))
 
     def event(self, line: bytes | str) -> str | None:
         """Apply a Rex JSON line. Return the session id if a new view is needed."""
@@ -239,8 +239,7 @@ class Model:
         out = []
         for b in (b for layer in _objects(window.get("layers")) for b in _objects(layer.get("blocks")) if isinstance(b.get("block_id"), str)):
             reports = self.blocks[self.endpoint, sid, b["block_id"]].values()
-            out.append(Block(b["block_id"], row.id, row.title, row.folder, next((app for st, app in reports if app), ""),
-                             frozenset(st for st, _app in reports if st), _text(b.get("host_id"))))
+            out.append(Block(b["block_id"], row.id, row.title, row.folder, tuple(reports), _text(b.get("host_id"))))
         return out
 
     def _window(self, sid, window, states) -> Window:
@@ -256,7 +255,7 @@ class Model:
             reports = self.blocks[key].values()
             state = states[bid]
             activity.add(state)
-            app = next((app for st, app in reports if st == state and app), "")
+            app = next((app for st, app, _pid in reports if st == state and app), "")
             name = app or program.get("name") or _text(b.get("label"))
             if not marks:
                 if not title or generated_window(title):
@@ -272,7 +271,7 @@ class Model:
     def sessions(self) -> tuple[Session, ...]:
         states = {}
         for (_, sid, bid), records in self.blocks.items():
-            activity = {s for s, _ in records.values()}
+            activity = {r[0] for r in records.values()}
             states.setdefault(sid, {})[bid] = next((s for s in _STATES if s in activity), "")
         out = []
         for sid, name in self.labels.items():
@@ -483,6 +482,12 @@ def _allowed_address(value) -> bool:
             and ("://" not in value or value.startswith(("unix://", "https://", "http://", "tailnet://"))))
 
 
+def _pid(record) -> int:
+    """The process a program's report belongs to, 0 when Rex does not say."""
+    pid = _dict(record.get("owner")).get("pid")
+    return pid if isinstance(pid, int) and pid > 1 else 0
+
+
 def valid_host_id(value) -> bool:
     return isinstance(value, str) and (value == "local" or _HOST.fullmatch(value) is not None)
 
@@ -635,8 +640,9 @@ class Follower:
         return True
 
 
-def inventory(client: Client | None, seconds: float = 5.0) -> tuple[list[dict], bool]:
-    """Every terminal of this computer's server: what runs in it, where, and whether it works. For a command line: it asks and waits.
+def inventory(client: Client | None, seconds: float = 5.0) -> tuple[list[tuple], bool]:
+    """Every terminal of this computer's server: (Block, the command in its foreground, does it run on another computer). For a command
+    line: it asks and waits. The command is [] when nothing runs or when it is the agent that reports there.
     (rows, were they all read). No Rex, or a server that is not running, is a complete answer: nothing."""
     if client is None or not client.can_read():
         return [], True
@@ -659,12 +665,11 @@ def inventory(client: Client | None, seconds: float = 5.0) -> tuple[list[dict], 
         if got is None or status is None:
             return None
         runs = None if got.get("last_exit") else _dict(got.get("foreground")) or _dict(got.get("child"))
-        records = [r for r in _objects(status.get("records")) if r.get("state") in _ACTIVITY]
+        records = tuple((_ACTIVITY[r["state"]], _text(r.get("effective_app")) or _text(r.get("app")), _pid(r)) for r in _objects(status.get("records")) if r.get("state") in _ACTIVITY)
         folder = _text(str((runs or {}).get("cwd") or "").rstrip("/").rsplit("/", 1)[-1])
-        return {"id": b["block_id"], "window": _text(window.get("window_id")), "title": _text(s.get("label")) or "Session", "folder": folder,
-                "program": _text((runs or {}).get("name")), "agent": next((_text(r.get("effective_app")) or _text(r.get("app")) for r in records), ""),
-                "states": sorted({_ACTIVITY[r["state"]] for r in records} - {""}),
-                "elsewhere": bool(machine and b.get("host_id") and b["host_id"] != machine)}
+        where, reports = _text(b.get("host_id")), (runs or {}).get("pid") in {pid for _state, _app, pid in records if pid}
+        return (Block(b["block_id"], _text(window.get("window_id")), _text(s.get("label")) or "Session", folder, records, where),
+                [x for key in ("name", "script") if runs and not reports and (x := _text(runs.get(key)))], bool(machine and where and where != machine))
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(8) as pool:
         rows = list(pool.map(ask, asks))

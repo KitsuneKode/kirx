@@ -240,6 +240,7 @@ def _screen_text(window) -> str:
 def agent_of(window):
     """Agent CLI in the pty's foreground process group (two cheap syscalls), else None."""
     agents, _ = _mods()
+    window._kirx_agent = 0
     fd = getattr(window.child, "child_fd", None)
     if fd is None:
         return None
@@ -253,7 +254,9 @@ def agent_of(window):
         import kittymux_psp
         uv = getattr(window, "user_vars", None) or {}
         return agents.agent_in(args, uv, kittymux_psp.read_window(window, time.monotonic()))
-    return agents.agent_in(args)
+    agent = agents.agent_in(args)
+    window._kirx_agent = pgrp if agent else 0                 # kittymux_working names the run by this process
+    return agent
 
 
 def fg_job(window):
@@ -647,6 +650,7 @@ def _agent_spec(window) -> dict | None:
     agent = verdict.get("agent") or ""
     if not agent or state not in ("working", "waiting", "limited", "error", "done", "idle"):
         return None
+    import kittymux_working
     child = getattr(window, "child", None)
     cwd = kittymux_panecwd.cwd(child) if child is not None else ""
     tab = None
@@ -661,15 +665,7 @@ def _agent_spec(window) -> dict | None:
     return {"window_id": wid, "agent": agent, "state": state, "title": getattr(window, "title", "") or "",
             "tab_title": tab_title, "cwd": cwd, "session": session, "account": _account(child, agent),
             "reason": "" if _private() else (verdict.get("reason") or ""),     # private mode: no screen text in agents.json/tabs.json either
-            "progress": _fraction(window), "limit_reset": verdict.get("reset_at"), **_place_of(window)}
-
-
-def _place_of(window) -> dict:
-    """Which run of which agent this is and where it runs, for the one list of working agents (kittymux_working)."""
-    import kittymux_pxbar
-    import kittymux_working as working
-    uv, feed = getattr(window, "user_vars", None) or {}, getattr(kittymux_pxbar._S, "rex_feed", None)
-    return {"run": working.run_of(window.id), "block": uv.get(working.REX_BLOCK) or "", "machine": working.machine_of(uv, feed.hosts() if feed is not None else ())}
+            "progress": _fraction(window), "limit_reset": verdict.get("reset_at"), **kittymux_working.place(window)}
 
 
 def _mutes() -> set:

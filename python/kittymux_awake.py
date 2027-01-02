@@ -4,11 +4,10 @@ Off until the `awake` switch is turned on. Then the hold (kittymux_hold) is take
 (kittymux_working: every kitty's panes and the local Rex, one list) and the computer is on mains power, and let go a few seconds
 after the last one stopped. An agent that waits for you, is out of quota or has finished holds nothing: nothing is running then.
 
-Pressing the line lets go in every kitty (a small file in the state folder) until every agent has stopped once, so it does not
-come back by itself a second later. The lid is held only when somebody asked for it in the lid check, for the agents that worked
-then (`enrolled`): another one that starts meanwhile is not among them.
+Pressing the line lets go in every kitty (an empty file in the state folder) until no agent works on this computer any more. One that
+starts meanwhile does not bring it back. The lid is held only when somebody asked for it in the lid check, for the very processes that
+worked then (`enrolled`): what runs after one of them, in its terminal or elsewhere, is not among them.
 """
-import json
 import os
 import sys
 import types
@@ -18,7 +17,7 @@ import kittymux_hold as hold
 import kittymux_working as working
 
 _RT = sys.modules.setdefault("_kittymux_awake_rt", types.SimpleNamespace())
-for _name, _value in (("since", None), ("seen", float("-inf")), ("n", 0), ("enrolled", {}), ("at_work", frozenset()), ("power", (0.0, False)), ("rex", (0.0, False)), ("lines", ())):
+for _name, _value in (("since", None), ("seen", None), ("quiet", False), ("n", 0), ("enrolled", {}), ("at_work", {}), ("power", (0.0, False)), ("rex", (0.0, False)), ("lines", ())):
     if not hasattr(_RT, _name):          # an older version's state survives a reload, without the fields it did not know
         setattr(_RT, _name, _value)
 TAKE_AFTER_S = 5.0        # idle sleep is minutes away: a quick reply does not need a process of its own
@@ -77,28 +76,14 @@ def battery(root: str = "") -> bool:
 
 def _off_path() -> str:
     import kittymux_scan
-    return os.path.join(kittymux_scan.state_dir(), "awake-let-go.json")
+    return os.path.join(kittymux_scan.state_dir(), "awake-let-go")
 
 
 def let_go() -> None:
-    """Every kitty here lets go, until no agent works any more. The file names the agents, so one left behind by kitties that are
-    gone means nothing."""
+    """Every kitty here lets go, and stays so until none of them sees an agent work."""
     path = _off_path()
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    tmp = f"{path}.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(sorted(_RT.at_work), f)
-    os.replace(tmp, path)
-
-
-def told_to_let_go(present: set) -> bool:
-    try:
-        with open(_off_path(), encoding="utf-8") as f:
-            return not present.isdisjoint(json.load(f))
-    except OSError:
-        return False
-    except (ValueError, TypeError):
-        return True
+    open(path, "w").close()
 
 
 def may_hold_again() -> None:
@@ -144,26 +129,27 @@ def _tick(boss, verdicts, now: float) -> dict:
     import kittymux_pxbar
     import kittymux_switches
     kittymux_lid.tend(now)
-    working.watch(boss, verdicts)
     switch, lid = kittymux_switches.enabled("awake"), kittymux_lid.has_lid()
     if not (switch or lid or _RT.enrolled):
         kittymux_pxbar.want_rex(False)
         hold.release()
-        _RT.since, _RT.n, _RT.at_work = None, 0, frozenset()
+        _RT.since, _RT.n, _RT.at_work = None, 0, {}
         return _show(boss, ())
     import kittymux_scan
     hosts = rex_hosts(now)
     agents = working.everyone(boss, verdicts, hosts, kittymux_scan.state_dir())
-    here, present = working.here(agents), {a.id for a in agents}
-    _RT.at_work = frozenset(a.id for a in here)
-    _enrolled(present, any(h.id == "local" for h in hosts), now)
+    here = working.here(agents)
+    _RT.at_work = {a.run: a.id for a in here if a.run}
+    _enrolled(agents, now)
     if here:
-        _RT.seen, _RT.n = now, len(here)
+        _RT.n, _RT.quiet = len(here), False
         _RT.since = now if _RT.since is None else _RT.since
+    if here or _RT.seen is None:                                    # a kitty that has only just started knows nothing yet
+        _RT.seen = now
     between = not here and now - _RT.seen < LINGER_S                # one more turn may come: nothing changes yet
-    off = bool(here or between) and told_to_let_go(present)
-    if not (here or between) and _RT.since is not None:             # a kitty that saw them work, and now sees them all stopped
-        _RT.since = None
+    off = bool(here or between) and os.path.exists(_off_path())
+    if not (here or between or _RT.quiet):                          # nothing works on this computer any more
+        _RT.since, _RT.quiet = None, True
         may_hold_again()
     wanted = switch or _RT.enrolled
     if here and now - _RT.power[0] >= POWER_EVERY_S:
@@ -188,14 +174,15 @@ def _tick(boss, verdicts, now: float) -> dict:
     return _show(boss, tuple(said))
 
 
-def _enrolled(present: set, rex: bool, now: float) -> None:
-    """Who the lid is still held for: an agent that works, or stopped only a moment ago and is still there. While Rex does not
-    answer (`rex`), one of its terminals gets that moment too."""
-    for who, seen in list(_RT.enrolled.items()):
-        if who in _RT.at_work:
-            _RT.enrolled[who] = now
-        elif now - seen >= LINGER_S or who not in present and (rex or not who.startswith("block:")):
-            del _RT.enrolled[who]
+def _enrolled(agents, now: float) -> None:
+    """Who the lid is still held for: that very process, while it works or stopped only a moment ago. The moment ends with the process,
+    and when something else reports from its terminal."""
+    runs = {a.id: a.run for a in agents if a.run}
+    for run, (seen, terminal) in list(_RT.enrolled.items()):
+        if run in _RT.at_work:
+            _RT.enrolled[run] = now, terminal
+        elif now - seen >= LINGER_S or runs.get(terminal, run) != run or not working.alive(run):
+            del _RT.enrolled[run]
 
 
 def _show(boss, now_lines) -> dict:
@@ -206,14 +193,14 @@ def _show(boss, now_lines) -> dict:
 
 
 def press(boss, action: str, who=()) -> None:
-    """A click on the line, or on a row of the lid check. `who`: the agents the check listed when it was asked to stay on."""
+    """A click on the line, or on a row of the lid check. `who`: the runs the check listed when it was asked to stay on."""
     import kittymux_scan
     if action == LID:
         window = boss.active_window
         if window is not None:
             boss.run_kitten_with_metadata(os.path.join(os.path.dirname(os.path.realpath(__file__)), "modal-kit.py"), args=("lid",), window=window)
     elif action == LID_ON:
-        _RT.enrolled = {str(x): _RT.seen for x in who if str(x) in _RT.at_work}       # the next scan takes the hold
+        _RT.enrolled = {str(x): (_RT.seen, _RT.at_work[str(x)]) for x in who if str(x) in _RT.at_work}       # the next scan takes the hold
         if _RT.enrolled:
             may_hold_again()
     elif action == LET_GO:

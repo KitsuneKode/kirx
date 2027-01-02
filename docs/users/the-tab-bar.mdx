@@ -52,7 +52,7 @@ While an agent works on this computer, in any kitty window or in Rex, kirX asks 
 | On battery, may sleep | kirX only asks for this on mains power. |
 | Cannot stay awake here | The system refused, or it has no systemd. |
 
-Click **Awake until 2 finish** to give the hold back, in every kitty at once. It stays that way until every agent has stopped once. On the compact sidebar the line is one icon. Point at it to read the words, on Linux with kitty 0.51.1.
+Click **Awake until 2 finish** to give the hold back, in every kitty at once. It stays that way until no agent works on this computer any more, also when new ones start meanwhile. On the compact sidebar the line is one icon. Point at it to read the words, on Linux with kitty 0.51.1.
 
 An agent that waits for you, has finished or runs on another computer does not keep this one awake.
 
@@ -66,9 +66,9 @@ The text sidebar shows the same words, without the click. A tab bar at the top o
 
 Nothing can ask you as the lid closes. So while an agent here works, a line at the foot of the sidebar says **2 stop if the lid closes**. It shows only when the lid settings of systemd-logind say that this computer sleeps then. kirX reads those settings and cannot try it. With an outside display, a dock or a lid setting that keeps the computer on, there is no line. A computer without a lid never shows it.
 
-Click the line for the lid check. You can also search **Lid check** in the palette or run `kirx lid`. It asks every open kitty and Rex on this computer. Its title is the whole answer. Below it are the agents and programs that stop, and what runs on another computer. What did not answer is listed under **Cannot tell**, and the title then says **At least** or **Cannot tell**. Enter on an agent goes to it.
+Click the line for the lid check. You can also search **Lid check** in the palette or run `kirx lid`. It asks every open kitty and Rex on this computer. Its title is the whole answer. Below it are the agents and programs that stop, and what runs on another computer. What did not answer is listed under **Cannot tell**, and the title then says **At least** or **Cannot tell**. It also says when another computer did not answer. Enter on an agent goes to it.
 
-**Stay on with the lid closed** asks the system to ignore the lid as well, until the agents in the list finish. It lasts only while the laptop is plugged in and this kitty is open. An agent that starts later is not included. Give the laptop air: it keeps working while it is closed.
+**Stay on with the lid closed** asks the system to ignore the lid as well, until the agents in the list finish. It lasts only while the laptop is plugged in and this kitty is open. It belongs to those running agents: one that starts later is not included, also not in the same pane. Give the laptop air: it keeps working while it is closed.
 
 If your desktop handles the lid itself, as KDE Plasma does, kirX cannot know what it will do. It then shows no line, and the lid check says what stops if the computer sleeps. kirX also does not check yet whether a program on another computer keeps running after you disconnect.
 

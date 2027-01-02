@@ -1,6 +1,5 @@
 """Stay awake: when the hold is wanted, that it is let go, and that the sidebar says only what logind granted.
 Every process here is a stand-in called systemd-inhibit on a private PATH: no test asks the real logind for anything."""
-import json
 import os
 from pathlib import Path
 import signal
@@ -34,7 +33,7 @@ class Fake(unittest.TestCase):
         self.addCleanup(t.cleanup)
         self.dir = Path(t.name)
         (self.dir / "bin").mkdir()
-        self.log = self.dir / "log"
+        self.log, self.let_go = self.dir / "log", self.dir / "state/awake-let-go"
         self.enterContext(mock.patch.dict(os.environ, {
             "PATH": f"{self.dir}/bin:/usr/bin:/bin", "FAKE_LOG": str(self.log), "KITTYMUX_STATE": str(self.dir / "state"),
             "KITTYMUX_POWER_SUPPLY": str(self.dir / "power"), "KITTYMUX_AWAKE": "1",
@@ -48,10 +47,10 @@ class Fake(unittest.TestCase):
         H.release()
         H._RT.failed = 0.0
         L._RT.lid = None
-        vars(A._RT).update(since=None, seen=float("-inf"), n=0, enrolled={}, at_work=frozenset(), power=(0.0, False), rex=(0.0, False), lines=())
-        vars(W._RT).update(runs={}, file=(None, ()))
+        vars(A._RT).update(since=None, seen=None, quiet=False, n=0, enrolled={}, at_work={}, power=(0.0, False), rex=(0.0, False), lines=())
+        W._RT.file = None, ()
         vars(PX._S).pop("rex_feed", None)
-        (self.dir / "state/awake-let-go.json").unlink(missing_ok=True)
+        self.let_go.unlink(missing_ok=True)
 
     def install(self, script):
         p = self.dir / "bin/systemd-inhibit"
@@ -74,8 +73,17 @@ class Fake(unittest.TestCase):
             self.assertLess(time.monotonic(), end, "never happened")
             time.sleep(0.01)
 
+    def agent(self):
+        """A process to be an agent: what is asked of one run must not go to the next, so it has to be a real one."""
+        p = subprocess.Popen(["sleep", "300"])
+        self.addCleanup(lambda: (p.kill(), p.wait()))
+        return p
+
     def boss(self, n, **uv):
-        return NS(all_windows=[NS(id=i, user_vars=uv) for i in range(1, n + 1)], os_window_map={1: NS(os_window_id=1)})
+        return NS(all_windows=[self.window(i, **uv) for i in range(1, n + 1)], os_window_map={1: NS(os_window_id=1)})
+
+    def window(self, i, **uv):
+        return NS(id=i, user_vars=uv, _kirx_agent=self.agent().pid)
 
     def scan(self, boss, now, state="working"):
         return A.tick(boss, {str(w.id): {"state": state, "agent": "claude"} for w in boss.all_windows}, now)
@@ -276,8 +284,8 @@ class Deciding(Fake):
         self.assertEqual(self.scan(boss, 107.0), {})
 
 
-def block(name, *states, machine="", title="Task"):
-    return NS(id=f"block:{name}", window="w-" + name[0], title=title, folder="api", agent="claude", states=frozenset(states), machine=machine)
+def block(name, *states, machine="", title="Task", pid=0):
+    return NS(id=f"block:{name}", window="w-" + name[0], title=title, folder="api", records=tuple((s, "claude", pid) for s in states), machine=machine)
 
 
 def host(ident, *blocks, machine="", endpoint="", offline=False):
@@ -380,10 +388,30 @@ class Here(Fake):
         vars(A._RT).update(mine)
         self.scan(boss, 107.0)
         self.assertEqual((H._RT.proc, A.lines()), (None, ()))
-        self.assertEqual(json.loads((self.dir / "state/awake-let-go.json").read_text()), [f"w{os.getpid()}.1.1"])
-        vars(A._RT).update(since=None, seen=float("-inf"))               # a kitty that has only just started knows nothing yet
+        vars(A._RT).update(since=None, seen=None)                        # a kitty that has only just started knows nothing yet
         A.tick(self.boss(0), {}, 108.0)
-        self.assertTrue((self.dir / "state/awake-let-go.json").exists())
+        self.assertTrue(self.let_go.exists())
+
+    def test_it_stays_let_go_while_anything_works_also_what_started_since(self):
+        """One agent hands over to the next, here and in another kitty, and its pane is gone. Only when none works is it over."""
+        boss = self.awake(1)
+        with mock.patch.object(S, "refresh_bar"):
+            A.press(boss, A.LET_GO)
+        both = self.boss(2)
+        self.scan(both, 110.0)
+        alone = NS(all_windows=both.all_windows[1:], os_window_map=both.os_window_map)
+        for now in range(111, 160, 3):
+            self.scan(alone, now)
+        for now in range(160, 220, 3):
+            self.publish((3, "working", {}))
+            self.scan(self.boss(0), now)
+        self.assertEqual((len(self.asked()), A.lines(), self.let_go.exists()), (1, (), True))
+        self.publish((3, "done", {}))
+        self.scan(self.boss(0), 221.0)
+        self.scan(self.boss(0), 221.0 + A.LINGER_S)
+        self.assertFalse(self.let_go.exists())
+        self.awake(1, 300.0)
+        self.assertEqual(len(self.asked()), 2)
 
     def test_letting_go_is_not_switching_the_setting_off(self):
         """The setting as people turn it on, a file in the state folder: what a click writes must not be one of its files."""
@@ -396,18 +424,22 @@ class Here(Fake):
             self.assertTrue(kittymux_switches.enabled("awake"))
             self.scan(self.boss(0), 200.0)                              # everyone stopped once
             self.scan(self.boss(0), 230.0)
+            self.assertFalse(self.let_go.exists())
             self.awake(1, 300.0)
             self.assertEqual(A.lines()[0].text, "Awake until 1 finishes")
 
     def test_a_click_from_kitties_that_are_gone_means_nothing(self):
         (self.dir / "state").mkdir(exist_ok=True)
-        (self.dir / "state/awake-let-go.json").write_text('["w1.1.1"]')
+        self.let_go.touch()
+        self.scan(self.boss(0), 50.0)
+        self.scan(self.boss(0), 50.0 + A.LINGER_S)
         self.awake(1)
         self.assertEqual(A.lines()[0].text, "Awake until 1 finishes")
 
     def test_rex_is_read_without_the_picture_while_it_is_needed(self):
         closed = []
-        feed = NS(block_rows=True, hosts=lambda: (host("local", block("a", "working")),), close=lambda: closed.append(1))
+        pid = self.agent().pid
+        feed = NS(block_rows=True, hosts=lambda: (host("local", block("a", "working", pid=pid)),), close=lambda: closed.append(1))
         (self.dir / "bin/rex").symlink_to("/bin/false")
         with mock.patch.dict(os.environ, {"KITTYMUX_REX": "1"}), mock.patch("kittymux_rex.Feed", return_value=feed), mock.patch.object(PX._S, "windows", {}):
             A.tick(self.boss(0), {}, 100.0)
@@ -418,14 +450,58 @@ class Here(Fake):
             PX.changed_rex_windows()
             self.assertEqual(closed, [1])
 
-    def test_another_agent_in_the_same_pane_is_another_run(self):
-        boss, ids = self.boss(1), []
-        for agent in ("claude", "claude", "", "claude", "codex"):
-            W.watch(boss, {"1": {"agent": agent, "state": "working" if agent else ""}})
-            ids.append(W.run_of(1))
-        self.assertEqual(ids, [1, 1, 1, 2, 3])
-        W.watch(self.boss(0), {})
-        self.assertEqual(W._RT.runs, {})
+    def test_a_run_is_one_process(self):
+        one, two = self.agent(), self.agent()
+        run = W.run_of(one.pid)
+        self.assertEqual(run, W.run_of(one.pid))
+        self.assertNotEqual(run.partition(".")[2], "")
+        self.assertNotEqual(run, W.run_of(two.pid))
+        self.assertTrue(W.alive(run))
+        self.assertFalse(W.alive(f"{one.pid}.1"), "its number, given to a later process")
+        one.kill()
+        os.waitid(os.P_PID, one.pid, os.WEXITED | os.WNOWAIT)              # ended, and nobody has asked about it yet
+        self.assertFalse(W.alive(run))
+        for nothing in (0, -1, None, "x", ""):
+            self.assertEqual(W.run_of(nothing), "")
+        self.assertFalse(W.alive(""))
+
+    def test_the_scan_says_which_process_the_agent_is(self):
+        """A pane's agent leads its terminal. A shell there, or a program that shows a Rex terminal, is not one."""
+        import pty
+        for argv, found in ((["claude", "300"], True), (["rex", "attach", "300"], False), (["sleep", "300"], False)):
+            with self.subTest(argv):
+                pid, fd = pty.fork()
+                if not pid:
+                    os.execv("/usr/bin/python3", [argv[0], "-c", "import time; time.sleep(300)", *argv[1:]])
+                try:
+                    w = NS(id=1, child=NS(child_fd=fd), user_vars={})
+                    self.until(lambda: Path(f"/proc/{pid}/cmdline").read_bytes().startswith(argv[0].encode()))
+                    S.agent_of(w)
+                    self.assertEqual(W.pane_run(w), W.run_of(pid) if found else "")
+                finally:
+                    os.kill(pid, signal.SIGKILL)
+                    os.waitpid(pid, 0)
+                    os.close(fd)
+
+    def test_a_report_of_a_program_that_has_ended_says_nothing(self):
+        """Rex keeps the last word of each program. `records`: (state, program, process)."""
+        old, new, gone = self.agent(), self.agent(), self.agent()
+        gone.kill()
+        gone.wait()
+        for name, records, state, app, run in (
+                ("ended while it worked", [("working", "claude", gone.pid)], "", "", ""),
+                ("the next one works", [("done", "claude", gone.pid), ("working", "codex", new.pid)], "working", "codex", W.run_of(new.pid)),
+                ("the next one waits", [("working", "claude", gone.pid), ("waiting", "codex", new.pid)], "waiting", "codex", W.run_of(new.pid)),
+                ("one started by another", [("working", "codex", new.pid), ("working", "claude", old.pid)], "working", None, None),
+                ("Rex does not say which", [("working", "claude", 0)], "working", "claude", ""),
+                ("idle", [("", "claude", old.pid)], "", "", "")):
+            with self.subTest(name):
+                got = W.of_block(NS(id="block:a", title="", folder="", records=tuple(records), machine=""), "")
+                self.assertEqual(got.state, state)
+                if app is not None:
+                    self.assertEqual((got.agent, got.run), (app, run))
+        far = W.of_block(NS(id="block:a", title="", folder="", records=(("working", "claude", gone.pid),), machine=""), "studio")
+        self.assertEqual((far.state, far.run), ("working", ""), "a number on another computer means nothing here")
 
 
 class Power(Fake):
