@@ -90,21 +90,16 @@ fn watch(fd: RawFd) -> libc::pollfd {
 /// Which of the two can be read? At least one, or it is an error.
 pub fn either(a: RawFd, b: RawFd, deadline: Instant) -> Result<[bool; 2]> {
     let mut fds = [watch(a), watch(b)];
-    poll(&mut fds, Some(deadline))?;
+    if deadline > Instant::now() {
+        poll(&mut fds, Some(deadline))?;
+    }
     match fds.map(|p| p.revents != 0) {
-        [false, false] => Err(Error::Io(io::ErrorKind::TimedOut)),
+        [false, false] => Err(Error::Io(io::ErrorKind::TimedOut)), // also when one never falls silent
         ready => Ok(ready),
     }
 }
 pub fn readable(fd: RawFd, deadline: Instant) -> Result<()> {
-    let mut fds = [watch(fd)];
-    if deadline > Instant::now() {
-        poll(&mut fds, Some(deadline))?;
-        if fds[0].revents != 0 {
-            return Ok(());
-        }
-    }
-    Err(Error::Io(io::ErrorKind::TimedOut))
+    either(fd, -1, deadline).map(|_| ())
 }
 
 /// Readable after the computer slept: the kernel cancels this timer when the wall clock jumps. Nothing ticks.

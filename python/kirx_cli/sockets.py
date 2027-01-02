@@ -15,14 +15,16 @@ from kittymux_sockets import directories as _socket_dirs, is_owned_socket as _ow
 from .common import STATE
 
 
+def _handles(sock: str) -> tuple:
+    """What a program needs to inherit to reach kitty at `sock`: the descriptor, when kitty gave us one instead of a path."""
+    fd = kittymux_sockets.socket_fd(sock)
+    return () if fd is None else (fd,)
+
+
 def _run(cmd: list[str], timeout: float = 3.0) -> tuple[int, str]:
     try:
-        inherited = {}
-        if "--to" in cmd and cmd.index("--to") + 1 < len(cmd):
-            fd = kittymux_sockets.socket_fd(cmd[cmd.index("--to") + 1])
-            if fd is not None:
-                inherited["pass_fds"] = (fd,)
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **inherited)
+        to = cmd[cmd.index("--to") + 1] if "--to" in cmd[:-1] else ""
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, pass_fds=_handles(to))
         return p.returncode, p.stdout
     except Exception:
         return 1, ""

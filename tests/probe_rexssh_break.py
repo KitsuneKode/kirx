@@ -159,9 +159,11 @@ def orphan(S, there):
 
 
 def suspend(S, there):
-    """Ctrl+Z and Ctrl+\\ at ssh's question."""
+    """Ctrl+Z and Ctrl+\\ before ssh's question, and at it."""
     os.unlink(os.path.expanduser("~/.ssh/known_hosts"))
     pane = Pane("attach", "-S", HOST, "lab")
+    pane.see("Connecting to")
+    pane.type("\x1a\x1c")
     pane.see(r"yes/no/\[fingerprint\]\)\? ")
     pane.type("\x1a\x1c")
     time.sleep(1)

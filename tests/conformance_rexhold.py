@@ -94,6 +94,29 @@ class Hold(unittest.TestCase):
         self.assertNotIn(PUSH, said)
         self.assertNotIn("lost", plain(said))
 
+    def test_a_paste_whose_start_the_gap_cut_is_told_after_the_line_is_back(self):
+        """Its first byte looked like the Escape key, and the rest comes when the program is on the screen again."""
+        for rest in (b"[200~rm -rf build\r\x1b[201~", b"[200~rm -rf"):
+            with self.subTest(rest=rest), Pane() as p:
+                p.open()
+                os.write(p.fd, b"\x1b")
+                self.assertEqual(p.reply(WRITE)["args"]["data"], "\x1b")
+                p.data.close()
+                sock = p.accept("data", "rex.data.terminal.v1")
+                message(sock)
+                sock.sendall(frame(WELCOME) + frame(b"live"))
+                p.reply(CREATOR + ".ports")
+                self.assertNotIn(PUSH, p.until(b"live"))
+                os.write(p.fd, rest)
+                p.control(reconnect=True)
+                p.fresh()
+                self.assertIn("Paste cut.", plain(p.before_paint))
+                if not rest.endswith(b"~"):
+                    os.write(p.fd, b" build\r\x1b[201~")
+                self.first_write(p)
+                p.data.sendall(frame(b"more"))
+                self.assertEqual(p.until(b"more"), b"more")      # said once
+
     def test_typing_during_resume_is_refused_until_a_new_picture(self):
         p = self.pane()
         p.data.close()
@@ -212,7 +235,7 @@ class Hold(unittest.TestCase):
         os.write(p.fd, rexhold.PASTE + b"first")
         p.reply(WRITE)
         p.data.sendall(frame(struct.pack(">H", 4000), 8))
-        p.until(b"Press any key to close.")
+        p.until(b"Press Enter to close.")
         os.write(p.fd, b"\x11tail\r" + rexhold.PASTE_END)
         with self.assertRaises(subprocess.TimeoutExpired):
             p.child.wait(.2)
@@ -274,14 +297,9 @@ class Hold(unittest.TestCase):
         self.lose(p)
         self.back(p)
         os.write(p.fd, b"\r")
-        p.ctrl = p.accept("control", "rex.control.v1")
-        message(p.ctrl)
-        p.ctrl.sendall(frame(b'{"type":"welcome","protocol":"rex.control.v1","api_revision":30,"client":{"id":"me"}}', 1))
-        req = message(p.ctrl)
-        self.assertEqual(req["method"], "session.attach")
-        p.ctrl.sendall(frame(b'{"type":"response","id":"%s","error":{"status":404}}' % req["id"].encode(), 1))
-        said = p.until(b"Press any key to close.")
-        self.assertIn("This session has ended. Press any key to close.", plain(said))
+        p.gone()
+        said = p.until(b"Press Enter to close.")
+        self.assertIn("This session has ended. Press Enter to close.", plain(said))
         self.assertIn(POP, said)
         os.write(p.fd, b" ")
         self.assertEqual(p.child.wait(2), 0)
@@ -291,8 +309,8 @@ class Hold(unittest.TestCase):
         self.lose(p)
         self.back(p)
         os.write(p.fd, b"\r")
+        self.assertIn("Trying now.", plain(p.until(LINE)))           # before the answer, or one read holds both lines
         p.refuse(b"no common API revision: server speaks 77 to 200, client needs 20 to 76; update the client")
-        self.assertIn("Trying now.", plain(p.until(LINE)))
         self.assertIn(" Rex there is newer. Update kirX. ", plain(p.until(LINE)))
 
     def test_half_a_sequence(self):
@@ -315,6 +333,19 @@ class Hold(unittest.TestCase):
             want = b"\r\x1b[J\x1b[30;1H\x1b[0m\r\x1b[2K" + line + b"\r"
             self.assertIn(want, p.until(want))
             self.assertLess(len(plain(line)), max(cols, 1))
+
+    def test_a_line_that_does_not_fit_has_nothing_to_click(self):
+        p = self.pane()
+        self.lose(p)
+        termios.tcsetwinsize(p.fd, (24, 16))
+        p.child.send_signal(signal.SIGWINCH)
+        p.until(b"\x1b[2K\r")
+        for x in range(1, 17):
+            os.write(p.fd, b"\x1b[<0;%d;24M" % x)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            p.child.wait(.5)
+        os.write(p.fd, b"\x11")
+        self.closed(p)
 
     def test_lost_keys_are_said_at_every_width(self):
         p = self.pane()

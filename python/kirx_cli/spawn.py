@@ -7,6 +7,7 @@ import kittymux_launcher
 import kittymux_layout
 import kittymux_kept
 import kittymux_rexclient
+import kittymux_rexssh
 import kittymux_switches
 
 from . import CLI_PATH, HOME_DIR
@@ -15,12 +16,8 @@ from .rex_context import PaneUnknown, _rex_pane_ctx
 from .sockets import _focus_cwd, _focus_wm, _focused_socket, _launch, _launch_tab_before_scratch, _no_socket, _notify, _socket_pid
 
 
-def _spawn_in_rex(sock: str, agent: str, exe: str, where: str, cwd: str | None, source: str | None) -> bool:
-    """Spawn an agent directly inside local rex-server (persistent across Kitty restarts/crashes) and attach Kitty."""
-    try:
-        ctx = _rex_pane_ctx(sock)
-    except PaneUnknown:
-        return False
+def _spawn_in_rex(sock: str, ctx: dict, agent: str, exe: str, where: str, cwd: str | None, source: str | None) -> bool:
+    """Spawn an agent in the Rex server of this pane, or in this computer's (persistent across Kitty restarts/crashes), and attach Kitty."""
     srv_arg = ctx["server"] or None
     if not srv_arg and not kittymux_rexclient.is_local_rex_ready():
         return False
@@ -32,7 +29,7 @@ def _spawn_in_rex(sock: str, agent: str, exe: str, where: str, cwd: str | None, 
             use_cwd = cwd or ""
             if not use_cwd and ctx["session_id"] and ctx["block_id"]:
                 use_cwd = kittymux_rexclient.query_block_pwd(ctrl, ctx["session_id"], ctx["block_id"])
-            if not use_cwd:
+            if not use_cwd and not kittymux_rexssh.is_address(srv):      # a folder of this computer is none of that machine's
                 use_cwd = _focus_cwd(sock) or os.getcwd()
             sid = ctx["session_id"]
             if not sid:
@@ -101,22 +98,23 @@ def spawn(argv: list[str]) -> int:
     source = os.environ.get("KITTY_WINDOW_ID") if os.environ.get("KITTY_WINDOW_ID", "").isdigit() else None
     sdir = kittymux_layout.state_dir()
     try:
-        ctx = _rex_pane_ctx(sock) if (not no_rex and not force_rex) else {"session_id": ""}
+        ctx = {"session_id": "", "window_id": "", "block_id": "", "server": ""} if no_rex else _rex_pane_ctx(sock)
     except PaneUnknown as err:
         print(f"{BAD} kirx spawn: {err}", file=sys.stderr)
         return 1
-    use_rex = (not no_rex) and (force_rex or bool(ctx.get("session_id")))      # any other tab is kept by kitty's own hook (kittymux_kept)
+    use_rex = (not no_rex) and (force_rex or bool(ctx["session_id"]))      # any other tab is kept by kitty's own hook (kittymux_kept)
+    far = kittymux_rexssh.is_address(ctx["server"])
     failed = 0
     for name in names:
         agent = kittymux_launcher.resolve_agent(name)
-        exe = shutil.which(agent) if agent else None
+        exe = agent if far else shutil.which(agent or "")        # by its name there: only that machine knows where it is, or whether
         if not agent or not exe:
             msg = f"{name}: " + ("not a known agent" if not agent else "not installed (not on PATH)")
             print(f"{BAD} kirx spawn: {msg}", file=sys.stderr)
             _notify(msg)
             failed += 1
             continue
-        if use_rex and _spawn_in_rex(sock, agent, exe, where, cwd, source):
+        if use_rex and _spawn_in_rex(sock, ctx, agent, exe, where, cwd, source):
             print(f"{OK} {agent} → persistent Rex {'tab' if where == 'tab' else 'split'}")
             continue
         if use_rex:

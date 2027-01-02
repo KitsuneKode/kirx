@@ -104,7 +104,8 @@ kitty -o linux_display_server=x11 --class kmx-far sh >"$T/kitty.log" 2>&1 & kp=$
 SOCK=unix:$RUN/mykitty-$kp
 K() { kitty @ --to "$SOCK" "$@"; }
 wait_for test -S "${SOCK#unix:}"
-xdotool windowfocus "$(xdotool search --sync --onlyvisible --class kmx-far | head -1)"
+win=$(timeout 20 xdotool search --sync --onlyvisible --class kmx-far | head -1) && [ -n "$win" ] || fail "kitty opened no window"
+xdotool windowfocus "$win"
 CLI() { KITTY_LISTEN_ON=$SOCK KITTY_WINDOW_ID=$PANE "$ROOT/bin/kirx" "$@"; }
 key() { xdotool key --clearmodifiers "$@"; }
 card() { grep -q -- "$1" < <(K get-text --match cmdline:palette-kit 2>/dev/null); }

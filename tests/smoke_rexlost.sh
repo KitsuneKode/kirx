@@ -99,7 +99,7 @@ kitty -o linux_display_server=x11 -o allow_remote_control=socket-only -o "listen
     -o font_size=8 "${colors[@]}" --class kmx-lost "$ROOT/bin/kirx" rex attach -S "$far" calm-otter >"$T/kitty.log" 2>&1 & kp=$!; pids+=("$kp")
 SOCK=unix:$RUN/mykitty-$kp
 until_ms 8000 says at-the-top
-win=$(xdotool search --sync --onlyvisible --class kmx-lost | head -1)
+win=$(timeout 20 xdotool search --sync --onlyvisible --class kmx-lost | head -1) && [ -n "$win" ] || fail "kitty opened no window"
 xdotool windowfocus "$win"
 key() { xdotool key --clearmodifiers "$@"; }
 shot() { [ -z "$KMX_SHOTS" ] || { sleep .4; import -window "$win" "$KMX_SHOTS/$1.png"; }; }
@@ -136,5 +136,5 @@ echo "  ok   nothing typed meanwhile reached the program, and the history is the
 shot back
 
 F kill calm-otter >/dev/null
-until_ms 3000 says "Press any key to close."
+until_ms 3000 says "Press Enter to close."
 echo "PASS: a lost line keeps the pane, says so, and comes back"

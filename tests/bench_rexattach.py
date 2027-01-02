@@ -126,6 +126,14 @@ class Pane(ExitStack):
         self.ctrl.sendall(frame(json.dumps({"type": "welcome", "protocol": "rex.control.v1", "api_revision": revision,
                                            "client": {"id": "me", "reconnect_token": "again"}}).encode(), 1))
 
+    def gone(self):
+        """A new line, on which the server says that the session has ended."""
+        self.hello(reconnect=True)
+        self.welcome(76)
+        req = message(self.ctrl)
+        assert req["method"] == "session.attach", req
+        self.ctrl.sendall(frame(json.dumps({"type": "response", "id": req["id"], "error": {"status": 404}}).encode(), 1))
+
     def control(self, reconnect=False, owner="me", ports=(), revision=76):
         self.hello(reconnect)
         self.welcome(revision)

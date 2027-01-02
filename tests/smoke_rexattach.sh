@@ -206,7 +206,7 @@ wait_for window_by_title Rex >/dev/null
 ATTACHED=$(window_by_title Rex)
 wait_for text_has "$ATTACHED" rex-alive
 type_command exit 7
-wait_for text_has "$ATTACHED" "Rex terminal exited (exit 7). Press any key to close."
+wait_for text_has "$ATTACHED" "Rex terminal exited (exit 7). Press Enter to close."
 xdotool key --clearmodifiers space
 wait_for missing "$ATTACHED"
 echo "  ok   exit notice stayed until a key closed the pane"
