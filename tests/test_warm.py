@@ -688,8 +688,10 @@ class Kitty(unittest.TestCase):
             prev.spaces((0, 0, 0, 0))
 
     def test_listing_reads_foreground_group_for_wrapped_agents_and_keeps_fast_path(self):
+        import fcntl
         import pty
         import subprocess
+        import termios
         import kittymux_agents as A
         import kittymux_palette as P
         with tempfile.TemporaryDirectory() as d:
@@ -710,7 +712,9 @@ class Kitty(unittest.TestCase):
                                ("env-wrapper", ["/usr/bin/env", "KIRX_WRAP=1", "/bin/sh", str(wrapper)])):
                 with self.subTest(label):
                     master, slave = pty.openpty()
-                    proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+                    # Its controlling terminal, as kitty gives it: bash takes one by itself, dash does not.
+                    proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, start_new_session=True,
+                                            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
                     os.close(slave)
                     try:
                         # Wait until the child `claude` process is running in the foreground pgrp.
