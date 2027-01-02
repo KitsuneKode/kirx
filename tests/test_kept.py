@@ -198,6 +198,7 @@ class Ending(Folder):
         if not pid:
             os.execvpe("bash", ["bash", "--norc", "--noprofile", "-i"], {**os.environ, "PS1": "$ ", "HISTFILE": ""})
         self.addCleanup(lambda: (self.kill(pid), os.close(fd)))
+        self.fd = fd
         for line in ("", *script):
             os.read(fd, 1000)
             os.write(fd, line.encode() + b"\n")
@@ -216,8 +217,8 @@ class Ending(Folder):
         """Nobody can tell it from one at its prompt (`read -e` edits the line as a prompt does), so nothing here says or does so."""
         pid = self.bash("read -e -p 'Active task ' x")
         self.view(ONE, pid, PROMPT=1)                                                    # as an older viewer wrote it
-        row, = left.kept_items()
-        self.assertEqual((row["title"], row["detail"]), ("bash", ""))
+        row, = left.kept_items(K.alone())
+        self.assertRegex(" ".join((row["title"], row["detail"])), r"^bash \d+s$")
         run = lambda *args: subprocess.run([ROOT / "bin/kirx", "left", *args], env={**os.environ, "KITTYMUX_STATE": str(self.dir)}, capture_output=True, text=True)
         self.assertEqual((run("end", "idle").returncode, "prompt" in run().stdout), (2, False))
         self.assertIsNone(palette.validate_action({"op": "kept-idle"}, in_kitty=True))
@@ -234,7 +235,7 @@ class Ending(Folder):
     def test_still_running_has_the_oldest_first(self):
         for n, ident in enumerate((ONE, TWO)):
             os.utime(self.view(ident, self.start("sleep", "60").pid), (time.time() - n * 60,) * 2)
-        self.assertEqual([r["action"]["block_id"] for r in left.kept_items()], ["block:" + TWO, "block:" + ONE])
+        self.assertEqual([r["action"]["block_id"] for r in left.kept_items(K.alone())], ["block:" + TWO, "block:" + ONE])
 
     def test_still_running_lists_what_is_kept_and_can_end_it(self):
         pid = self.start("sleep", "60", cwd=self.dir).pid
@@ -242,8 +243,9 @@ class Ending(Folder):
         with mock.patch.object(K, "views", wraps=K.views):
             row, = left.page(str(self.dir), lambda: [], "1")
         start = P.read(pid).start
-        self.assertEqual((row["group"], row["title"], row["detail"], row["right"]), ("Kept running", "sleep", "", palette.middle(self.dir.name, 18)))
-        self.assertEqual(row["stop"], {"op": "kept-end", "pid": pid, "start": start})
+        self.assertEqual((row["group"], row["title"], row["right"]), ("Kept running", "sleep", palette.middle(self.dir.name, 18)))
+        self.assertRegex(row["detail"], r"^\d+s$")
+        self.assertEqual(row["stop"], {"op": "kept-end", "pid": pid, "start": start, "block": "block:" + ONE})
         for action in (row["action"], row["stop"]):
             self.assertEqual({k: v for k, v in palette.validate_action(action, in_kitty=True).items()}, action)
         self.assertIsNone(palette.validate_action(row["stop"]))                          # not from a program in a pane
@@ -257,7 +259,64 @@ class Ending(Folder):
         answer(False)
         boss.run_background_process.assert_not_called()
         answer(True)
-        self.assertEqual(boss.run_background_process.call_args.args[0][1:], ["left", "end", str(pid)])
+        self.assertEqual(boss.run_background_process.call_args.args[0][1:], ["left", "end", str(pid), "--seen", f"{pid}:{start}:sleep"])
+
+    def test_only_what_the_question_named_is_ended(self):
+        """A job began while the question was open: it asks again, with the new name."""
+        pid = self.bash()
+        view, boss = K.read(str(self.view(ONE, pid))), mock.Mock()
+        action = {"op": "kept-end", "pid": pid, "start": view["start"], "block": "block:" + ONE}
+        ask = lambda: (K.act(boss, action), boss.confirm.call_args.args)[1]              # noqa: E731
+        with mock.patch.dict(sys.modules, {"kitty.fast_data_types": mock.Mock()}):
+            said, answer = ask()
+            self.assertEqual(said.title, "End bash?")
+            os.write(self.fd, b"sleep 50\n")
+            deadline = time.monotonic() + 3
+            while K.command(view) != ["sleep", "50"]:
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(.02)
+            answer(True)
+            call = boss.run_background_process.call_args
+            got = subprocess.run([ROOT / "bin/kirx", *call.args[0][1:]], env={**os.environ, "KITTYMUX_STATE": str(self.dir)}, capture_output=True, text=True)
+            self.assertEqual((K.command(view), got.returncode), (["sleep", "50"], getattr(K, "CHANGED", 3)), got.stderr)
+            call.kwargs["notify_on_death"](got.returncode << 8, None)
+            said, answer = boss.confirm.call_args.args
+            self.assertEqual((boss.confirm.call_count, said.title), (2, "End sleep?"))
+            answer(True)
+            got = subprocess.run([ROOT / "bin/kirx", *boss.run_background_process.call_args.args[0][1:]], env={**os.environ, "KITTYMUX_STATE": str(self.dir)}, capture_output=True, text=True)
+            self.assertEqual((got.returncode, P.alive(pid, view["start"])), (0, False), got.stderr)
+
+    def test_the_same_process_with_another_program_counts_as_changed(self):
+        pid = self.bash()
+        view = K.read(str(self.view(ONE, pid)))
+        seen = K.now(view)
+        os.write(self.fd, b"exec sleep 50\n")
+        time.sleep(.3)
+        self.assertEqual((K.finish(view, seen), K.command(view)), (None, ["sleep", "50"]))
+
+    def test_shells_that_rex_started_again_are_in_the_same_list(self):
+        """Same folder, same name: the age tells them apart, and each can be ended."""
+        viewer = self.dir / "rex-server"
+        viewer.symlink_to(shutil.which("python3"))
+        code = "import os,subprocess,sys,time\nfor b in sys.argv[1:]: print(subprocess.Popen(['sleep','70'],env={'REX_BLOCK':b},start_new_session=True).pid,flush=True)\nsys.stdin.read()"
+        made = [f"{int((time.time() - ago) * 1000):012x}" for ago in (300, 90)]
+        one, two = (f"{m[:8]}-{m[8:]}-7000-8000-000000000001" for m in made)             # Rex started both just now, and made them at different times
+        rex = subprocess.Popen([str(viewer), "-c", code, "block:" + two, "block:" + one, "block:" + THREE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=self.dir)
+        pids = [int(rex.stdout.readline()) for _ in range(3)]
+        self.addCleanup(lambda: ([self.kill(p) for p in pids], rex.kill(), rex.wait(), rex.stdin.close(), rex.stdout.close()))
+        rows = [{"block_id": "block:" + b, "session_id": "session:" + THREE, "window_id": "window:" + THREE, "name": name, "program": "sleep", "folder": "/x",
+                 "state": "running", "age": "1s"} for b, name in ((one, "kirX"), (two, "kirX"), (THREE, "mine"))]
+        import kittymux_rexclient as RC
+        with mock.patch.object(RC, "running", return_value=rows), mock.patch.object(RC, "running_server", return_value="x"):
+            kept = left.page(str(self.dir), lambda: [1], "1")
+        self.assertEqual([r["group"] for r in kept], ["Kept running"] * 2 + ["Rex"])      # somebody's own session is not ours
+        self.assertEqual([(r["stop"]["pid"], r["detail"][:2]) for r in kept[:2]], [(pids[1], "5m"), (pids[0], "1m")])
+        for r in kept[:2]:
+            self.assertEqual((r["title"], r["right"], r["action"]["window_id"]), ("sleep", palette.middle(self.dir.name, 18), "window:" + THREE))
+            self.assertEqual(palette.validate_action(r["stop"], in_kitty=True), r["stop"])
+        boss = mock.Mock()
+        K.act(boss, kept[0]["stop"])
+        self.assertEqual(boss.confirm.call_args.args[0].title, "End sleep?")
 
 
 class Closing(Folder):
@@ -328,17 +387,19 @@ class Closing(Folder):
 
 
 class Saving(unittest.TestCase):
-    def test_other_terminals_in_the_same_windows_are_saved_soon(self):
-        """Rex started again: the layout names terminals that are gone, and the next kitty would lose the splits."""
+    def test_other_terminals_in_the_same_windows_are_saved_at_once(self):
+        """Rex started again: the layout names terminals that are gone, and after a crash now the next kitty would lose the splits."""
         import kittymux_scan as KS
         vars(KS._RT).pop("autosave", None)
         self.addCleanup(vars(KS._RT).pop, "autosave", None)
-        with mock.patch.object(K, "here", create=True) as here, mock.patch.object(K, "any_here", create=True, return_value=True), mock.patch.object(KS, "_autosave_enabled", return_value=True):
-            did = []
-            for now, ids in ((0., (ONE,)), (3., (ONE,)), (60., (ONE,)), (70., (TWO,)), (73., (TWO,)), (90., (TWO,))):
+        did = []
+        with mock.patch.object(K, "here") as here, mock.patch.object(KS, "_autosave_enabled", return_value=True):
+            for now, ids in ((0., {"1": ONE}), (3., {"1": ONE}), (4., {"1": TWO}), (5., {"1": THREE}), (6., {"1": THREE}),      # two restarts, one after the other
+                             (7., {"1": THREE, "2": ONE}), (9., {"1": THREE, "2": ONE}), (15., {"1": THREE, "2": ONE}),             # a new tab: the usual pace
+                             (16., {"2": ONE}), (17., {"2": ONE})):                                                                  # at once too: an ordinary shell took the pane over
                 here.return_value = ids
-                did.append(KS._maybe_autosave(now, [1]) != "idle")
-        self.assertEqual(did, [True, True, False, False, True, False])
+                did.append(KS._maybe_autosave(now, {"1", "2"} if "2" in ids else {"1"}) != "idle")
+        self.assertEqual(did, [True, True, True, True, False, False, False, True, True, False])
 
 
 @unittest.skipUnless(shutil.which("kitty"), "needs kitty")

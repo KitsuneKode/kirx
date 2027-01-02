@@ -94,7 +94,7 @@ class FakeWindow:
 class ScanBase(unittest.TestCase):
     def setUp(self):
         self.state = tempfile.mkdtemp()
-        self._env = mock.patch.dict(os.environ, {"KITTYMUX_STATE": self.state, "KITTYMUX_NOTIFY": "0"})
+        self._env = mock.patch.dict(os.environ, {"KITTYMUX_STATE": self.state, "KITTYMUX_NOTIFY": "0", "KITTYMUX_REX": "0"})    # not this computer's own Rex
         self._env.start()
         self.k = FakeKitty()
         self.k.install()

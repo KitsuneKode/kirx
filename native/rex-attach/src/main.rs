@@ -244,6 +244,13 @@ impl Client {
         client.stream = output::Stream::new(welcome.nonce);
         client.welcome = Some(welcome);
         client.data = Some(ws);
+        // Rex takes its picture after the welcome. Its program starts when that is over, or the first line would be in it.
+        let until = deadline();
+        while client.output()?.is_none() && !client.stream.live {
+            let data = client.data.as_mut().unwrap();
+            tty::readable(data.fd(), until)?;
+            data.read()?;
+        }
         Ok(client)
     }
     /// The viewer of one that runs, as soon as Rex shows it. Until then the pane says so, and it is nothing else.
@@ -479,11 +486,9 @@ impl Client {
             view.look();
         }
         let mut hold = Hold::new(&self.endpoint, self.keys.paste, self.out.painted);
-        let mut patience = keep::PATIENCE;
         let result = loop {
             if self.kept.is_some() {
-                HURRY.set(Some(Instant::now() + patience)); // the line comes soon, and a slow server gets more each time
-                patience *= 2;
+                HURRY.set(Some(Instant::now() + hold.patience()));
             }
             let resume = !fresh && !hold.shown && Instant::now() < deadline;
             let attempt = if resume {

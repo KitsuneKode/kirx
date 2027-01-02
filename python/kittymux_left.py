@@ -109,20 +109,25 @@ def offer(sdir: str) -> list:
         ("Keep running", "from the next tab on", "kept-on", "start"), ("Not now", "Settings has it too", "kept-off", "remove"))]
 
 
-def kept_items() -> list:
-    """What runs in Rex without a window, oldest first, by what it runs now and where: Enter opens it, Delete ends it. Whether a shell waits
-    at its prompt is not said, because nobody who watches it could tell us now. Nothing is ended by itself."""
+def kept_items(views: list) -> list:
+    """What runs in Rex without a window (kittymux_kept.alone), by what it runs now, how long it is there, and where: Enter opens it, Delete
+    ends it. Whether a shell waits at its prompt is not said, because nobody who watches it could tell us now. Nothing is ended by itself."""
     import kittymux_ask
     import kittymux_kept as K
     import kittymux_palette as palette
     out = []
-    for v in sorted(K.alone(), key=lambda v: v["since"]):
+    for v in views:
         place = K.cwd(v)
-        it = palette._item("Kept running", kittymux_ask.program(K.command(v)), right=palette.middle(os.path.basename(place.rstrip("/")) or "/", 18),
-                           action={"op": "rex-block", "session_id": v["session"], "window_id": "", "block_id": v["block"]})
-        it.update(words=f"{place} rex kept shell agent", help=palette.middle(place, 40), stop={"op": "kept-end", "pid": v["pid"], "start": v["start"]})
+        it = palette._item("Kept running", kittymux_ask.program(K.command(v)), age(v), right=palette.middle(os.path.basename(place.rstrip("/")) or "/", 18),
+                           action={"op": "rex-block", "session_id": v["session"], "window_id": v.get("window", ""), "block_id": v["block"]})
+        it.update(words=f"{place} rex kept shell agent", help=palette.middle(place, 40), stop={"op": "kept-end", "pid": v["pid"], "start": v["start"], "block": v["block"]})
         out.append(it)
     return out
+
+
+def age(view: dict) -> str:
+    from kittymux_journal import human_span
+    return human_span(max(0, time.time() - view["since"]))
 
 
 def page(sdir: str, listing, origin: str) -> list:
@@ -131,13 +136,14 @@ def page(sdir: str, listing, origin: str) -> list:
     import kittymux_kept as K
     import kittymux_palette as palette
     import kittymux_rexclient as RC
-    left = kept_items() + items(sdir)
+    rows = None
     try:
         data = listing()
         if data:
-            mine = {v["id"] for v in K.views()}
             rows = RC.running(RC.running_server(data, origin), data)
-            return left + palette.running_items([r for r in rows if r["block_id"].rsplit(":", 1)[-1] not in mine])
     except (OSError, ValueError, KeyError, RC.RA.ProtocolError):
         pass
-    return left if left or K.lacking() else [palette._item("Still running", "Could not read the server. Check kirx rex status.")]
+    kept = K.alone(theirs=K.again(rows or []))
+    mine = {v["block"] for v in K.views() + kept}
+    left = kept_items(kept) + items(sdir) + palette.running_items([r for r in rows or [] if r["block_id"] not in mine])
+    return left if left or rows is not None or K.lacking() else [palette._item("Still running", "Could not read the server. Check kirx rex status.")]

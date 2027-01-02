@@ -169,6 +169,9 @@ class Rig:
         got = self.settled(5)
         assert got == kept, f"after closing {got}, before {kept}"
         self.ok("window closed: everything runs on, kirx left lists it, and the next kitty shows it")
+        saved = lab.home / f"state/sessions/autosave-{k.proc.pid}.kitty-session"
+        copy = saved.stat().st_mtime                             # it begins with the layout it opened
+        until("the new kitty did not save its layout", lambda: saved.stat().st_mtime > copy, 10)
 
         lab.stop_server()
         lab.start_server()
@@ -177,12 +180,13 @@ class Rig:
             until(lambda: f"pane {i} does not say so: {k.text(i)!r}", lambda: ENDED in flat(k.text(i)))
         assert sorted(n for t in self.shape() for n, _p in t) == sorted(n for t in kept for n, _p in t), self.shape()
         self.ok("Rex restarted: each pane says what ended and has a new shell in its folder")
+        self.shape_was = self.shape()
 
         # Rex puts a shell in place of each that ended with it. Somebody may use one before a window comes back to where it was.
         names = [w["user_vars"]["kittymux_kept"].split(":")[0] for w in k.panes().values()]
-        saved = lab.home / f"state/sessions/autosave-{k.proc.pid}.kitty-session"
-        until("the layout was not saved after Rex came back", lambda: all(n in saved.read_text() for n in names), 20)
-        k.stop(signal.SIGKILL)
+        until("the layout was not saved after Rex came back", lambda: all(n in saved.read_text() for n in names), 2)
+        k.stop(signal.SIGKILL)                                   # at once, or the splits would be tabs of their own in the next kitty
+        before = sorted(sorted(n for n, _p in t) for t in self.shape_was)
         old = set(lab.blocks())
         lab.stop_server()
         lab.start_server()
@@ -191,14 +195,18 @@ class Rig:
             lab.rex("block", "send", "--submit", "-b", "block:" + v.name, f"echo begun >> {home}/used; read x; echo $x >> {home}/used")
         until("the new shells take no command", lambda: (home / "used").exists() and (home / "used").read_text().count("begun") == len(mine))
         k = self.start()
-        self.settled(5)
-        time.sleep(3)
+        assert (got := sorted(sorted(n for n, _p in t) for t in self.settled(5))) == before, f"after a crash right after Rex came back {got}, before {before}"
+        self.ok("killed as soon as Rex was back: the same tabs and splits")
         for v in mine:
             lab.rex("block", "send", "--submit", "-b", "block:" + v.name, "done")
         until(lambda: f"work in a shell of Rex was ended: {(home / 'used').read_text().split()}", lambda: (home / "used").read_text().count("done") == len(mine))
-        listed = {r["block_id"] for r in json.loads(k.cli("rex", "running", "--json"))}
-        assert {"block:" + v.name for v in mine} <= listed, listed
-        self.ok("what somebody runs in a shell that Rex started again is never ended, and is listed")
+        listed = [line.split() for line in k.cli("left").splitlines() if line.endswith("  kept")]
+        assert len(listed) >= len(mine) and all(row[-3].startswith("~") for row in listed), listed
+        k.cli("left", "end", listed[0][0])
+        until("ending one left it there", lambda: not alive(int(listed[0][0])))
+        rest = [row[0] for row in (line.split() for line in k.cli("left").splitlines()) if row and row[-1] == "kept"]
+        assert rest == [row[0] for row in listed[1:]] and all(alive(int(p)) for p in rest), (listed, rest)
+        self.ok(f"what somebody runs in a shell that Rex started again is never ended by itself; {len(listed)} of them are listed, and one is ended by its number")
 
         lab.stop_server(signal.SIGKILL)
         until(lambda: f"no shells after Rex went: {[k.text(i) for i in k.panes()]}", lambda: all(ENDED in flat(k.text(i)) and w["at_prompt"] and "rex-attach" not in str(w["foreground_processes"]) for i, w in k.panes().items()), 15)

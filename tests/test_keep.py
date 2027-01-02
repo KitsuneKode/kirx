@@ -325,10 +325,9 @@ class WithRex(Keep):
                 self.assertIn(b"open in another window already", got.stdout)
         self.assertEqual(self.views()[ident]["PID"], pid)
 
-    def test_a_server_that_goes_silent_half_way_starts_nothing_twice(self):
-        """The terminal is there and waits, and the answer that says so never comes."""
-        log, door = self.lab.home / "ran", self.lab.home / "half"
-        quiet, ends = threading.Event(), []
+    def between(self, name, says):
+        """A way to Rex on which `says(data, send)` hands on what the server sends."""
+        door, ends = self.lab.home / name, []
         s = socket.socket(socket.AF_UNIX)
         s.bind(str(door))
         s.listen()
@@ -336,10 +335,7 @@ class WithRex(Keep):
         def pump(a, b, back):
             try:
                 while data := a.recv(1 << 16):
-                    if back and b"block_ids" in data:
-                        quiet.set()
-                    if not (back and quiet.is_set()):
-                        b.sendall(data)
+                    says(data, b.sendall) if back else b.sendall(data)
             except OSError:
                 pass
 
@@ -355,7 +351,34 @@ class WithRex(Keep):
                 pass
         threading.Thread(target=serve, daemon=True).start()
         self.addCleanup(lambda: (s.shutdown(socket.SHUT_RDWR), s.close(), [x.close() for x in ends]))
-        p = self.pane("-S", f"unix://{door}", "--", "sh", "-c", f"echo x >>{log}; echo it-runs; sleep 60")
+        return f"unix://{door}"
+
+    def test_the_program_starts_when_its_output_is_heard(self):
+        """Rex sends a picture first, which nobody needs of a new terminal. What the program printed before that was taken was in it, and lost."""
+        log, ran = self.lab.home / "heard", []
+
+        def late(data, send):
+            i = data.find(b"\x1b_rex1;")
+            if i >= 0 and not ran:
+                send(data[:i])
+                time.sleep(.3)
+                ran.append(log.exists())
+                data = data[i:]
+            send(data)
+        p = self.pane("-S", self.between("late", late), "--", "sh", "-c", f"echo x >>{log}; echo it-runs; sleep 60")
+        self.assertIn(b"it-runs", p.read(b"it-runs"))
+        self.assertEqual(ran, [False])
+
+    def test_a_server_that_goes_silent_half_way_starts_nothing_twice(self):
+        """The terminal is there and waits, and the answer that says so never comes."""
+        log, quiet = self.lab.home / "ran", threading.Event()
+
+        def half(data, send):
+            if b"block_ids" in data:
+                quiet.set()
+            if not quiet.is_set():
+                send(data)
+        p = self.pane("-S", self.between("half", half), "--", "sh", "-c", f"echo x >>{log}; echo it-runs; sleep 60")
         p.read(b"it-runs")
         self.assertTrue(quiet.is_set())
         self.assertLess(time.monotonic() - p.t, 1.2)

@@ -10,7 +10,7 @@ const ST: &[u8] = b"\x1b\\";
 pub struct Stream {
     pub received: u64,
     nonce: String,
-    live: bool,
+    pub live: bool,
     tail: Vec<u8>,
     scanned: usize,
 }

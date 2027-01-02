@@ -2,10 +2,11 @@
 //! Keys typed meanwhile are refused in plain sight, never kept for later. kittymux_rexhold.py says the same words.
 use crate::{
     input,
+    keep::PATIENCE,
     output::Output,
     tty,
     wire::{Endpoint, Ws},
-    Error, Result, Revision,
+    Error, Result, Revision, TIMEOUT,
 };
 use regex_lite::Regex;
 use std::{
@@ -139,6 +140,7 @@ pub struct Hold {
     /// Was there anything to lose, or does the pane only open?
     opens: bool,
     tries: usize,
+    patience: Duration,
     at: Option<Instant>,
     tried: Instant,
     net: Option<File>,
@@ -165,6 +167,7 @@ impl Hold {
             why: if painted { LOST } else { CONNECTING },
             opens: !painted,
             tries: 0,
+            patience: PATIENCE,
             at: Some(now),
             tried: now,
             net: if local { None } else { tty::network_events() },
@@ -412,8 +415,23 @@ impl Hold {
             .unwrap_or(Err(Error::Io(io::ErrorKind::Other)))
     }
 
+    /// How long this try may take: the line comes soon, and a slow server gets more each time.
+    pub fn patience(&mut self) -> Duration {
+        let now = self.patience;
+        self.patience = now.saturating_mul(2).min(TIMEOUT);
+        now
+    }
+
     /// Say why, and wait for the next try.
     pub fn failed(&mut self, out: &mut Output, err: &Error) -> Result<()> {
+        self.plan(err, Instant::now());
+        if self.shown {
+            self.show(out)?;
+        }
+        self.wait(out, None)
+    }
+    /// When to try again. A pane may wait here for months: nothing may grow without an end.
+    fn plan(&mut self, err: &Error, now: Instant) {
         (self.state, self.why) = reason(err);
         if self.opens && self.why == LOST {
             self.why = CONNECTING;
@@ -430,17 +448,36 @@ impl Hold {
         });
         self.asked = false;
         self.changed = false;
-        self.tried = Instant::now();
+        self.tried = now;
         if !self.paused {
             // A tenth either way, so that many panes do not knock together.
             let pause = PAUSES[self.tries - 1];
             let part = self.tried.duration_since(self.since).subsec_nanos() as u64 % 200;
             self.at = Some(self.tried + Duration::from_micros(pause * (900 + part)));
         }
-        if self.shown {
-            self.show(out)?;
+    }
+}
+
+#[test]
+fn it_tries_for_years() {
+    let server = Endpoint::Unix("/nowhere".into());
+    for err in [
+        Error::Closed(1013),
+        Error::Io(io::ErrorKind::TimedOut),
+        Error::Gone,
+    ] {
+        let mut hold = Hold::new(&server, false, false);
+        let mut now = hold.since;
+        for _ in 0..1_000_000 {
+            let patience = hold.patience();
+            assert!(patience >= PATIENCE && patience <= TIMEOUT);
+            now += patience;
+            hold.plan(&err, now);
+            let wait = hold.at.unwrap() - now;
+            assert!(wait >= Duration::from_millis(200) && wait < Duration::from_secs(70));
+            now += wait;
         }
-        self.wait(out, None)
+        assert!(now - hold.since > Duration::from_secs(50 * 86400));
     }
 }
 

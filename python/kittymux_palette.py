@@ -570,8 +570,8 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
     if in_kitty and op in ("kept-on", "kept-off"):
         return {"op": op}
     if in_kitty and op == "kept-end":
-        pid, start = obj.get("pid"), obj.get("start")
-        return {"op": op, "pid": pid, "start": start} if type(pid) is int and type(start) is int and pid > 1 else None
+        pid, start, block = obj.get("pid"), obj.get("start"), obj.get("block")
+        return {"op": op, "pid": pid, "start": start, "block": block} if type(pid) is int and type(start) is int and pid > 1 and type(block) is str else None
     if in_kitty and op in ("port", "port-stop", "port-local"):
         n, wid = obj.get("port"), obj.get("window")
         if type(n) is not int or not 1 <= n <= 65535:

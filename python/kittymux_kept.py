@@ -29,6 +29,7 @@ CLIENT = os.path.join(ROOT, "native", "target", "release", "kirx-rex-attach")
 PACE = (2.0, 10.0)                   # the layout is saved this long after a change, this far apart: the next kitty opens it by itself
 USAGE = b"[--was BLOCK:PID:START] [--only]"                  # in the client's help: an older one cannot do all of this
 CLI = os.path.join(ROOT, "bin", "kittymux")
+CHANGED = 3                          # what `kirx left end --seen` says when something else runs there by now
 _ID = re.compile(r"[0-9A-Za-z-]{1,64}")
 _WAS = re.compile(r"([0-9A-Za-z-]{1,64}):(\d{1,10}):(\d{1,20})")
 
@@ -158,18 +159,25 @@ def views(env=None) -> list[dict]:
     return [v for v in (read(os.path.join(where, n)) for n in names) if v is not None]
 
 
-def alone(env=None) -> list[dict]:
-    """What runs without a window."""
+def alone(env=None, theirs=None) -> list[dict]:
+    """What runs without a window, the oldest first. `theirs` (`again`): what only Rex can say is ours."""
     known = views(env)
-    return [v for v in known if v["alive"] and not v["shown"]] + _strays(env, {v["id"] for v in known})
+    return sorted([v for v in known if v["alive"] and not v["shown"]] + _strays(env, {v["id"] for v in known}, theirs or {}), key=lambda v: (v["since"], v["pid"]))
 
 
-def _strays(env, known: set) -> list[dict]:
-    """What we started and have no file of, because it was lost: a program knows by its environment that it is one of ours."""
+def again(rows: list) -> dict:
+    """{block: (session, window)} of our session in Rex, from kittymux_rexclient.running. After a restart Rex starts a shell in place of each
+    that ended, and that one has nothing of ours in its environment."""
+    return {r["block_id"]: (r["session_id"], r["window_id"]) for r in rows if r["name"] == SESSION}
+
+
+def _strays(env, known: set, theirs: dict) -> list[dict]:
+    """What is ours and has no file, because it was lost or Rex started it: a program knows its block, and mostly that it is one of ours."""
     import kittymux_procs as P
     out, rex, here = [], {}, ((os.environ if env is None else env).get("XDG_RUNTIME_DIR") or "").encode()
     if not here:
         return out
+    boot = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
     for pid in (int(n) for n in os.listdir("/proc") if n.isdigit()):
         try:
             if os.stat(f"/proc/{pid}").st_uid != os.getuid():
@@ -179,17 +187,22 @@ def _strays(env, known: set) -> list[dict]:
                 continue
             with open(f"/proc/{pid}/environ", "rb") as f:
                 own = dict(v.split(b"=", 1) for v in f.read().split(b"\0") if v.startswith((b"KIRX_KEPT=", b"REX_BLOCK=", b"XDG_RUNTIME_DIR=")))
-            if own.get(b"XDG_RUNTIME_DIR") != here:          # a server of somebody else's test
+            block = own[b"REX_BLOCK"].decode()
+            if block not in theirs and own.get(b"XDG_RUNTIME_DIR") != here:          # a server of somebody else's test
                 continue
-            session, block = own[b"KIRX_KEPT"].decode(), own[b"REX_BLOCK"].decode()
-            born = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME) + p.start / TICKS
+            session, window = theirs.get(block) or (own[b"KIRX_KEPT"].decode(), "")
         except (OSError, KeyError, ValueError):
             continue
         ident = block.rsplit(":", 1)[-1]
         if _ID.fullmatch(ident) and ident not in known:
-            out.append({"id": ident, "pid": pid, "start": p.start, "viewer": 0, "block": block, "session": session, "server": server(env), "kitty": 0,
-                        "env": {}, "since": born, "shown": False, "alive": True})
+            out.append({"id": ident, "pid": pid, "start": p.start, "viewer": 0, "block": block, "session": session, "window": window, "server": server(env), "kitty": 0,
+                        "env": {}, "since": _made(ident) or boot + p.start / TICKS, "shown": False, "alive": True})
     return out
+
+
+def _made(ident: str) -> float:
+    """When Rex made this terminal: its ids begin with that (UUID 7). Rex starts all its old shells again at once, so their own age is the same."""
+    return int(ident.replace("-", "")[:12], 16) / 1000 if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f-]{17}", ident) else 0.0
 
 
 def was(view: dict) -> str:
@@ -220,7 +233,7 @@ def of_block(block: str, env=None) -> dict | None:
     ident = str(block).rsplit(":", 1)[-1]
     if not _ID.fullmatch(ident) or not folder(env):
         return None
-    view = read(os.path.join(folder(env), ident)) or next((v for v in _strays(env, set()) if v["id"] == ident), None)
+    view = read(os.path.join(folder(env), ident)) or next((v for v in _strays(env, set(), {}) if v["id"] == ident), None)
     return view if view and view["alive"] else None
 
 
@@ -271,6 +284,15 @@ def command(view: dict) -> list[str]:
     return P.command(_group(view)) or P.command(view["pid"])
 
 
+def now(view: dict) -> str:
+    """What is in front there now, PID:START:NAME. A question names it, and only that is ended."""
+    import kittymux_ask
+    import kittymux_procs as P
+    group = _group(view)
+    p = P.read(group)
+    return f"{group}:{p.start if p else 0}:{kittymux_ask.program(P.command(group) or P.command(view['pid']))}"
+
+
 def agent(view: dict) -> list[str]:
     """What it was started as, or [] for a shell."""
     import kittymux_procs as P
@@ -278,10 +300,11 @@ def agent(view: dict) -> list[str]:
     return run if run and os.path.basename(run[0]).lstrip("-") not in P.SHELLS else []
 
 
-def finish(view: dict) -> bool:
-    """End one for good, with what it started, as closing its pane would (kittymux_ending). True when it is gone. Nothing is ended that a
-    window shows: no viewer can open it while this has its file. Only ever because a person asked: nobody can tell from outside
-    whether a shell waits for nothing or for an answer."""
+def finish(view: dict, seen: str = "") -> bool | None:
+    """End one for good, with what it started, as closing its pane would (kittymux_ending). True when it is gone. None, and nothing is ended,
+    when something else than `seen` (`now`) is in front by now: a person agreed to end that one. Nothing is ended that a window shows: no
+    viewer can open it while this has its file. Only ever because a person asked: nobody can tell from outside whether a shell waits for
+    nothing or for an answer."""
     import fcntl
     import kittymux_ending
     import kittymux_procs as P
@@ -298,6 +321,8 @@ def finish(view: dict) -> bool:
                 return False
             view = _parse(held, path) or view
         snap = P.snapshot(view["pid"], 0)
+        if seen and now(view) != seen:
+            return None
         hang_up(view)
         if snap is not None and snap["start"] == view["start"]:
             kittymux_ending.end([snap], time.monotonic())
@@ -439,9 +464,17 @@ def adopt(window) -> bool:
     view = read(os.path.join(folder(), match[1])) if match else None
     if view is None or view["viewer"] != child.pid:
         return False
-    child._kirx_kept = view
+    was, child._kirx_kept = getattr(child, "_kirx_kept", None), view
     child.__class__ = Kept()
+    if was and was["id"] != view["id"]:                                      # Rex started again: the saved layout names the old one until it is saved
+        import kittymux_timers
+        kittymux_timers.add(__name__, "moved", .1, False)
     return True
+
+
+def moved(_timer=None) -> None:
+    import kittymux_scan
+    kittymux_scan.scan_all()
 
 
 def of(window) -> dict | None:
@@ -455,13 +488,13 @@ def of(window) -> dict | None:
     return view
 
 
-def here() -> tuple:
-    """The terminals this kitty shows. They change under the same windows when Rex starts again, and a saved layout names them."""
+def here() -> dict:
+    """{window: the terminal it shows} in this kitty. They change under the same windows when Rex starts again, and a saved layout names them."""
     try:
         from kitty.fast_data_types import get_boss
-        return tuple(sorted(v["id"] for w in list(getattr(get_boss(), "window_id_map", {}).values()) if (v := of(w)) is not None))
+        return {str(w.id): v["id"] for w in list(getattr(get_boss(), "window_id_map", {}).values()) if (v := of(w)) is not None}
     except Exception:
-        return ()
+        return {}
 
 
 def _viewing(child) -> bool:
@@ -622,20 +655,26 @@ def _startup(line: list[str], window, view: dict | None) -> None:
 
 
 def act(boss, action: dict) -> None:
-    """The card's "kept-": end one that runs without a window, which is asked about first. And the card's own question, answered."""
+    """The card's "kept-": end one that runs without a window, which is asked about first, and again when something else runs there by the
+    time of the answer. And the card's own question, answered."""
     if action.get("op") in ("kept-on", "kept-off"):
         import kittymux_switches
         kittymux_switches.set_switch(kittymux_switches.state_dir(), "rex-persist", action["op"] == "kept-on")
         return
-    view = next((v for v in alone() if v["pid"] == action.get("pid") and v["start"] == action.get("start")), None)
+    view = next((v for v in alone(theirs={action.get("block"): ("", "")}) if v["pid"] == action.get("pid") and v["start"] == action.get("start")), None)
     if view is None:
         return
+    seen = now(view)
 
     def end(ok, *_):
         if ok:
-            boss.run_background_process([CLI, "left", "end", str(view["pid"])])
-    from kittymux_ask import Ask, program
-    title, line = f"End {program(command(view))}?", "It is still running.\nIt will be lost."
+            boss.run_background_process([CLI, "left", "end", str(view["pid"]), "--seen", seen], notify_on_death=ended)
+
+    def ended(status, _error):                                               # kitty hands on what waitpid says
+        if status == CHANGED << 8:
+            act(boss, action)
+    from kittymux_ask import Ask
+    title, line = f"End {seen.split(':', 2)[2]}?", "It is still running.\nIt will be lost."
     boss.confirm(Ask(f"{title} {line}", title, line, "End"), end, window=boss.active_window, title=title, confirm_on_accept=False)
 
 
