@@ -23,6 +23,7 @@ PR = {
     "socket": 11,        # printed escape cannot control kitty (workflows)
     "spawn": 21,         # real spawn chords, picker, mute (panes)
     "inbox": 13,         # OSC 99 delivery, focus acknowledgement (state)
+    "notices": 10,       # private notification bus, replacement and withdrawal (inbox)
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
     "painter": 15,       # no cairo: kirX's own library, a new and a wrong build (reload)

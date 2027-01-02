@@ -2,13 +2,13 @@
 # Fresh-machine install test, in a throw-away $HOME (your real config is never touched):
 #   install.sh → idempotent → kitty accepts the generated config → doctor runs → uninstall leaves no trace.
 # kitty is optional: without it only the file-level checks run.
+# shellcheck disable=SC2015  # Both conditions must pass in each paired assertion.
 set -u
 
 HOME_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-for dep in jq python3 fzf git; do
+for dep in python3 kitty; do
   command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }
 done
-command -v kitty >/dev/null 2>&1 || { echo "SKIP: kitty not installed"; exit 0; }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-install.XXXXXX")
 trap 'rm -rf "$T"' EXIT
@@ -111,6 +111,7 @@ printf '%s' "$out" | grep -q "BAD LINES: 0" && ! printf '%s' "$out" | grep -qE "
   || { printf '%s\n' "$out" | head; fail "kitty complains after uninstall (a dangling include?)"; }
 ok "kitty is happy after uninstall too"
 # a user's OWN open-actions.conf is never overwritten and never removed
+# shellcheck disable=SC2016  # Literal kitty substitution.
 printf 'protocol file\nmime text/*\naction launch --type=overlay less ${FILE_PATH}\n' > "$CONF/open-actions.conf"
 "$HOME_DIR/install.sh" >"$T/install2.out" 2>&1 || fail "install over a user's open-actions failed"
 grep -q 'mime text/\*' "$CONF/open-actions.conf" && ! grep -q mux-open-ref "$CONF/open-actions.conf" || fail "install overwrote the user's open-actions.conf"
@@ -123,6 +124,7 @@ ok "a user's own open-actions.conf is kept by install and uninstall"
   cd "$T"
   ln -s "$HOME_DIR" kirx-git
   pkgdir=$T/pkg
+  # shellcheck source=/dev/null
   source "$HOME_DIR/packaging/PKGBUILD"
   package
   "$pkgdir/usr/share/kittymux/bin/kirx" hooks --opencode --install

@@ -33,10 +33,11 @@ Inside kitty, open [Projects](/docs/users/sessions-and-restore#projects) to see 
 
 ## `kirx doctor`
 
-Checks your install and tells you how to fix what is off: dependencies, the remote control socket, chords that clash with your window manager or with your own configuration, missing hook events, installed agents without a resume definition, and a kitty that was updated while it ran.
+The quick check suggests one next step. Use `--full` to check dependencies, the remote control socket, chords that clash with your window manager or with your own configuration, missing hook events, installed agents without a resume definition, and a kitty that was updated while it ran.
 
 ```sh
 kirx doctor
+kirx doctor --full
 kirx doctor --bundle [DIRECTORY]
 ```
 
@@ -61,7 +62,7 @@ kirx hooks --codex --install     # Codex: only the permission hook, in ~/.codex/
 `--ask` installs a Claude permission hook. `--codex` installs the Codex equivalent. A desktop can offer Allow and Deny while it refreshes `asks/.answerer` and Hyprland confirms another window has focus. Without both signals the terminal shows the prompt immediately. See the [desktop attention protocol](/docs/developer/attention-protocol) for heartbeat, timeout and answer formats.
 
 
-`kirx hooks --opencode --install` adds a plugin to OpenCode (`~/.config/opencode/plugins/kittymux-agent-state.js`) so it reports its own state from its events: working, waiting with the permission or question it asked, and done. `--opencode --remove` takes it out again; a file of that name you wrote yourself is never touched.
+`kirx hooks --opencode --install` adds a plugin to OpenCode (`~/.config/opencode/plugins/kittymux-agent-state.js`) so it reports its own state from its events: working, waiting with the permission or question it asked, done, and error with the reason when a turn failed. `--opencode --remove` takes it out again; a file of that name you wrote yourself is never touched.
 ## `kirx layout`
 
 Switches this kitty's sidebar on the fly. See [The sidebar](/docs/users/the-tab-bar#wide-slim-or-hidden).
@@ -481,7 +482,7 @@ kirx screenshot [--tab|--window] [FILE]
 
 ## `kirx upgrade`
 
-After a `git pull`: refreshes the links, reloads every running kitty twice and runs `doctor`.
+A downloaded install selects the latest release. Use `kirx upgrade --rollback` for the previous one. Open a new kitty to pick up the change. In a checkout, run it after `git pull`. It refreshes the links, reloads every running kitty twice and runs `doctor`.
 
 ## `kirx uninstall`
 

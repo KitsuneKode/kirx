@@ -41,6 +41,18 @@ class ForegroundTests(ScanBase):
                 self.assertEqual(redraw.call_count, total)
                 self.assertFalse(KS._RT.verdicts)
 
+    def test_a_program_without_a_command_line_yet_is_unknown_not_gone(self):
+        """In the middle of an exec /proc shows an empty command line. "No agent" there disowned the new agent's first report."""
+        import kittymux_psp
+        w = FakeWindow(1, None, "")
+        w.child.child_fd = 8
+        self.agent.stop()
+        with mock.patch.object(KS.os, "tcgetpgrp", return_value=42), mock.patch.object(kittymux_psp, "mark_stale") as disown:
+            for argv, disowned in ((b"", 0), (b"bash\0", 1)):
+                with mock.patch.object(KS, "open", mock.mock_open(read_data=argv), create=True):
+                    KS.scan_window(w, 100.0)
+                self.assertEqual(disown.call_count, disowned)
+
 
 class PublishOnceTests(ScanBase):
     def setUp(self):

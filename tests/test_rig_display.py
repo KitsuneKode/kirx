@@ -11,7 +11,7 @@ PICK = ROOT / "tests/xvfb.sh"
 
 class Display(unittest.TestCase):
     def test_no_rig_lets_xvfb_choose(self):
-        scripts = [*ROOT.glob("tests/*.sh"), *ROOT.glob("tests/*.py"), *ROOT.glob("tools/*.sh"), *ROOT.glob("tools/*.py")]
+        scripts = [*ROOT.glob("tests/*.sh"), *ROOT.glob("tests/*.bash"), *ROOT.glob("tests/*.py"), *ROOT.glob("tools/*.sh"), *ROOT.glob("tools/*.py")]
         loose = [p.name for p in scripts if "-displayfd" in p.read_text(errors="replace")
                  and p not in (PICK, Path(__file__).resolve())]
         self.assertEqual(loose, [])

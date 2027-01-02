@@ -295,6 +295,7 @@ def install():
                 result = original(loader, *args, **kw)
                 if PIPE in loader.custom_shaders:
                     if loader.custom_shader_errors:
+                        print("kirX pane cards off: GPU shader failed, using standard panes.", file=sys.stderr)
                         from kittymux_layout import PXBAR_PIPELINE
 
                         opts = loader.get_options()
