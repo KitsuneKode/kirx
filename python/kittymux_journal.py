@@ -63,6 +63,7 @@ def observe(records: dict, obs: dict, now: float) -> bool:
         changed = True
     rec["last"] = round(now)
     rec["open"] = True
+    rec.pop("closed", None)
     return changed
 
 
@@ -75,6 +76,7 @@ def close_missing(records: dict, kitty_pid: int, running_keys: set, now: float) 
                 rec["work_s"] = int(rec.get("work_s", 0) + max(0, now - rec["work_since"]))
                 rec["work_since"] = 0
             rec["open"], rec["state"] = False, ""
+            rec.setdefault("closed", now)                        # there already when it ran on out of sight for a while (kittymux_undo)
             changed = True
     return changed
 

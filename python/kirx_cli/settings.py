@@ -40,6 +40,8 @@ def settings_cmd(argv: list[str], *, legacy_features: bool = False) -> int:
             print(c("2", f"  {_reloaded(_nudge_bars())}"))
             return 0
         if (cmd == "set" and len(argv) == 3) or (cmd == "next" and len(argv) == 2):
+            if not SW.get(argv[1]).choices:
+                raise ValueError(f"{argv[1]} is on or off: kirx settings toggle {argv[1]}")
             name, value = argv[1], argv[2] if cmd == "set" else SW.next_choice(argv[1], sdir)
             SW.set_choice(sdir, name, value)
             now, where, what = SW.choice(name, sdir)

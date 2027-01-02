@@ -7,8 +7,8 @@ the ordinary way, so kittymux_ending ends what ran in it. Closing its OS window 
 Nothing runs here unseen: the sidebar has one row for the newest (`row`), the palette and `kirx undo list` name each one (`items`, the file
 closed-<kitty>.json). One timer, for the one that goes first; none when nothing was closed.
 
-Not kept: what closes by itself or through `kitty @`, an overlay, a view of this computer's Rex server (it has its own undo), and the last tab
-of an OS window. A view of another machine is kept: only the view ends when its time is up, never what it shows.
+Not kept: what closes by itself or through `kitty @`, an overlay, a dock and a pane that has docks, a view of this computer's Rex server (it has
+its own undo), and the last tab of an OS window. A view of another machine is kept: only the view ends when its time is up, never what it shows.
 State lives in sys.modules["_kittymux_undo_rt"]; each entry holds kitty's own Tab and Window objects."""
 from __future__ import annotations
 
@@ -79,12 +79,11 @@ def _keep(boss, tab, window) -> bool:
     """Take a tab, or one pane of it, out of sight. False when it has to be closed the ordinary way, and then nothing was changed."""
     try:
         tm, stay = tab.tab_manager_ref(), seconds()
-        if window is not None and len(tab.windows.groups) < 2:
-            window = None if window.overlay_parent is None else window      # the only pane: its tab closes with it
+        window = taken(tab, window)
         if not stay or tm is None or tab not in tm.tabs or not _may(boss, tm, tab, window):
             return False
         entry = types.SimpleNamespace(number=_RT.number + 1, what="tab" if window is None else "pane", name=_name(tab, window), os_window=tm.os_window_id, tab=tab,
-                                      until=time.monotonic() + stay, ending=False, windows=(), group=None, index=0, tree=None, layout="",
+                                      until=time.monotonic() + stay, closed=time.time(), ending=False, windows=(), group=None, index=0, tree=None, layout="",
                                       agent=_agent(tab if window is None else [window]))
     except Exception:
         _log()
@@ -94,7 +93,7 @@ def _keep(boss, tab, window) -> bool:
     try:
         with _focus(boss):
             _hide_tab(tm, entry) if window is None else _hide_pane(entry, window)
-        _watch(entry.windows, True)
+        _watch(entry.windows, entry.closed)
     except Exception:
         _log()
         _end(boss, entry)
@@ -104,12 +103,24 @@ def _keep(boss, tab, window) -> bool:
     return True
 
 
+def _docks(tab, window) -> tuple:
+    """(is it a dock, has it docks of its own). kitty 0.51 keeps docks beside a tab's ordinary groups, and a pane's go with the pane."""
+    group = tab.windows.group_for_window(window)
+    return getattr(group, "dock", None) is not None, bool(getattr(group, "docks", ()))
+
+
+def taken(tab, window):
+    """What goes when `window` closes: itself, or None for all of its tab, when it is the only pane."""
+    alone = window is not None and window.overlay_parent is None and len(tab.windows.groups) < 2 and not _docks(tab, window)[0]
+    return None if alone else window
+
+
 def _may(boss, tm, tab, window) -> bool:
     if getattr(boss, "shutting_down", False) or getattr(boss, "is_quitting", False):
         return False
     if window is None and len(tm.tabs) < 2:
         return False                             # the OS window goes with it
-    if window is not None and window.overlay_parent is not None:
+    if window is not None and (window.overlay_parent is not None or any(_docks(tab, window))):
         return False
     return not any(rex(w) and not elsewhere(w) for w in (tab if window is None else [window]))
 
@@ -196,28 +207,31 @@ def kept(os_window_id: int = 0) -> list:
     return [e for e in reversed(_RT.kept) if not e.ending and (not os_window_id or e.os_window == os_window_id)]
 
 
+def newest(boss, tm=None):
+    """What `undo` brings back: the newest of this OS window, else the newest of all, or None."""
+    tm = tm or getattr(boss, "active_tab_manager", None)
+    return next(iter((kept(tm.os_window_id) if tm is not None else []) + kept()), None)
+
+
 def undo(boss, number: int = 0, tm=None) -> bool:
-    """Bring back one (`number`), or the newest of this OS window (`tm`), else the newest of all. False when there is nothing."""
+    """Bring back one (`number`), or the `newest`. False when there is nothing."""
     if boss is None:
         from kitty.fast_data_types import get_boss
         boss = get_boss()
-    tm = tm or getattr(boss, "active_tab_manager", None)
-    every = kept()
-    here = [e for e in every if tm is not None and e.os_window == tm.os_window_id]
-    entry = next((e for e in every if e.number == number), None) if number else next(iter(here + every), None)
+    entry = next((e for e in kept() if e.number == number), None) if number else newest(boss, tm)
     if entry is None or entry.until <= time.monotonic():
         return False
     tm = boss.os_window_map.get(entry.os_window)
     if tm is None:
         return False
     _RT.kept.remove(entry)
-    _watch(entry.windows, False)
+    _watch(entry.windows, 0)
     try:
         with _focus(boss):
             _show_tab(tm, entry) if entry.what == "tab" else _show_pane(tm, entry)
     except Exception:
         _log()
-        _watch(entry.windows, True)
+        _watch(entry.windows, entry.closed)
         _RT.kept.append(entry)                   # never lost: it stays listed and ends like the others
     _changed(boss)
     return entry not in _RT.kept
@@ -330,11 +344,15 @@ def leaving(boss, os_window_id: int = 0) -> list:
     return [w for e in gone for w in e.windows]
 
 
-def _watch(windows, on: bool) -> None:
-    """Hear of the end of a program out of sight (`Window.actions_on_removal`; kitty itself finds no tab to take it out of)."""
+def _watch(windows, closed: float) -> None:
+    """Hear of the end of a program out of sight (`Window.actions_on_removal`; kitty itself finds no tab to take it out of), and remember when it
+    was closed: that, not its end, is what it is sorted by (kittymux_focushist, kittymux_journal). 0: it is back."""
     import kittymux_scan as scan
+    on, journal = bool(closed), scan._journal_rt()
     for w in windows:
-        w._kirx_closed = on
+        w._kirx_closed = closed
+        if on and (record := journal["recs"].get(journal["keys"].get(str(w.id)))):
+            record["closed"] = closed
         w.actions_on_removal[:] = [a for a in w.actions_on_removal if getattr(a, "__name__", "") != "_gone"] + ([_gone] if on else [])
         wid = str(w.id)
         if on and (wid in scan._RT.verdicts or wid in getattr(scan._RT, "unread", ())):
@@ -371,10 +389,12 @@ def _let_go(boss, entry, window) -> None:
     elif not entry.ending:
         # Only a restorable tab needs its WindowList updated. On teardown the
         # manager may already be destroyed and remove_window would redraw it.
-        if not any(w.overlay_parent is None for w in entry.windows):
+        if not any(w.overlay_parent is None and not _docks(entry.tab, w)[0] for w in entry.windows):
             _end(boss, entry)
         elif entry.what == "tab":
             entry.tab.windows.remove_window(window)
+            for w in [w for dock in getattr(entry.tab.windows, "orphaned_docks", ()) for w in dock]:
+                boss.mark_window_for_close(w)              # as kitty does: a dock goes with the pane it is on
     _changed(boss)
 
 
@@ -393,6 +413,7 @@ def _changed(boss) -> None:
         return
     try:
         import kittymux_scan
+        kittymux_scan._flush(time.monotonic())           # what other programs read of its agents follows, though no verdict changed
         for tm in boss.os_window_map.values():
             kittymux_scan.refresh_bar(tm)
     except Exception:
@@ -438,7 +459,7 @@ def _write(rows) -> None:
         off = time.time() - time.monotonic()
         os.makedirs(sdir, mode=0o700, exist_ok=True)
         with os.fdopen(os.open(name + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
-            json.dump({"v": 1, "closed": [{"id": e.number, "what": e.what, "name": e.name, "agent": e.agent, "until": e.until + off} for e in rows]}, f)
+            json.dump({"v": 1, "closed": [{"id": e.number, "what": e.what, "name": e.name, "agent": e.agent, "closed": e.closed, "until": e.until + off} for e in rows]}, f)
         os.replace(name + ".new", name)
     except FileNotFoundError:
         pass

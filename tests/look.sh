@@ -26,7 +26,7 @@ cleanup() {
     local left; left=$(grep -lzsF "PYTHONPYCACHEPREFIX=$T/" /proc/[0-9]*/environ | cut -d/ -f3)
     [ -n "$left" ] || break
     # shellcheck disable=SC2086  # a list of pids
-    [ "$n" -lt 50 ] || kill -9 $left 2>/dev/null
+    [ "$n" -lt 50 ] || { echo "FAIL: still running 5 s after kitty ended:"; ps -o pid=,args= -p "${left//$'\n'/,}"; kill -9 $left 2>/dev/null; status=1; }
     sleep 0.1
   done
   if [ -n "${KEEP:-}" ]; then echo "kept $T"; else rm -rf "$T"; fi

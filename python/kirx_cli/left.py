@@ -28,17 +28,17 @@ def left_cmd(argv: list[str]) -> int:
             print(f"  {v['pid']:<8} {name:<20} {c('2', _home(kittymux_kept.cwd(v)) + f'  {kittymux_left.age(v)}  kept')}")
         for r in rows:
             minutes = int(max(0, time.time() - r.get("t", 0)) // 60)
-            why = "kirX may not end it" if r.get("refused") else "detached"
+            why = "kirX could not end it" if r.get("refused") else "detached"
             print(f"  {r['pid']:<8} {r['name']:<20} {c('2', (r.get('where') or '') + f'  {minutes} min  {why}')}")
         if kept:
             print(c("2", "\n  open what is kept: start kitty, or kirx modal running"))
         if rows or kept:
             print(c("2", ("" if kept else "\n") + "  end one for good: kirx left end PID   (or: all)"))
         return 0
-    if len(argv) == 2 and argv[0] == "end" and (argv[1] == "all" or argv[1].isdigit()):
+    if len(argv) == 2 and argv[0] == "end" and (argv[1] == "all" or argv[1].isdecimal()):
         pick = [(r["name"], lambda r=r: kittymux_left.finish(sdir, r["pid"], r["start"])) for r in rows if argv[1] in ("all", str(r["pid"]))]
         pick += [(kittymux_ask.program(kittymux_kept.command(v)), lambda v=v: _end(v, seen)) for v in kept if argv[1] in ("all", str(v["pid"]))]
-        if not pick and argv[1].isdigit():
+        if not pick and argv[1].isdecimal():
             print(f"{BAD} {argv[1]} is not in the list. See: kirx left", file=sys.stderr)
             return 1
         bad = 0

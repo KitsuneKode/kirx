@@ -83,6 +83,24 @@ class SidebarMenus(unittest.TestCase):
         choose("close", None)
         boss.run_kitten_with_metadata.assert_called_once()
 
+    def test_a_heading_menu_opened_over_a_leaving_card_acts_in_the_pane_below(self):
+        import kittymux_pxbar as px
+        import types
+        tab = Tab(3, [7, 8])
+        boss = Boss([tab])
+        pane, card = tab
+        card.overlay_parent, card._kirx_above = pane, True
+        tab.active_window = card
+        tm = types.SimpleNamespace(os_window_id=1, active_tab=tab)
+        boss.call_remote_control = Mock()
+        group = types.SimpleNamespace(project="web", heading=False, members=(3,), rows=(), hidden=0)
+        with patch.object(px, "drawn_groups", return_value=[group]), patch.object(px, "by_activity", return_value=False), \
+                patch.object(px, "fold_project"), patch.object(actions, "folder", return_value="/srv/web"), patch.object(menu, "_open") as opened:
+            menu.open_bar(boss, tm, "web", (10, 50))
+            del boss.window_id_map[8]                         # kitty is done with the card
+            opened.call_args.args[-1]("here", None)
+        self.assertIs(boss.call_remote_control.call_args.args[0], pane)
+
     def test_down_split_uses_the_chosen_pane(self):
         boss = Boss([Tab(1, [1]), Tab(2, [2, 3])])
         self.assertTrue(actions.run(boss, "down", 2, target_window_id=3))

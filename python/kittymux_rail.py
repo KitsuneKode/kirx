@@ -21,21 +21,23 @@ COUNT = 9
 
 UNDO_H = 32          # the row that brings back what was just closed
 UNDO_GAP = 12
+UNDO_BACK, UNDO_TURN, UNDO_R = -5, 2, 3.5           # the turned arrow, from its middle: its left end, where it turns, and how wide
+UNDO_HEAD, UNDO_LINE, UNDO_STROKE = 3, -2, 1.3      # the head's half height, where the upper line lies, and the pen
 
 
 def _undo_icon(pt, cx, cy, color):
     """An arrow that turns back: a hook, its head on the left."""
     import kittymux_barpx as bar
-    s, cr = pt.s, pt.cr
+    s, cr, back, turn, y = pt.s, pt.cr, cx + UNDO_BACK, cx + UNDO_TURN, cy + UNDO_LINE
     cr.new_path()
-    cr.move_to((cx - 5) * s, (cy - 2) * s)
-    cr.line_to((cx + 2) * s, (cy - 2) * s)
-    cr.arc((cx + 2) * s, (cy + 1.5) * s, 3.5 * s, -math.pi / 2, math.pi / 2)
-    cr.line_to((cx - 2) * s, (cy + 5) * s)
+    cr.move_to(back * s, y * s)
+    cr.line_to(turn * s, y * s)
+    cr.arc(turn * s, (y + UNDO_R) * s, UNDO_R * s, -math.pi / 2, math.pi / 2)
+    cr.line_to((cx - UNDO_TURN) * s, (y + 2 * UNDO_R) * s)
     cr.set_source_rgba(*bar.dp.rgb(color))
-    cr.set_line_width(1.3 * s)
+    cr.set_line_width(UNDO_STROKE * s)
     cr.stroke()
-    bar._stroke(pt, color, 1.3, ((cx - 2.2, cy - 5), (cx - 5.2, cy - 2), (cx - 2.2, cy + 1)))
+    bar._stroke(pt, color, UNDO_STROKE, ((back + UNDO_HEAD, y - UNDO_HEAD), (back, y), (back + UNDO_HEAD, y + UNDO_HEAD)))
 
 
 def undo(pt, pal, width, bottom, hits, name):
@@ -58,8 +60,12 @@ def controls(pt, width, height, pal, hits, activity, counts, alpha, closed=""):
     footer = height - FOOTER
     buttons = [("collapse", bar.HEADER_H / 2, bar._sidebar_icon)]
     # Keep a tab on screen even between both paging lines. kittymux-pxbar.slang repeats this height (256).
-    if footer >= bar.HEADER_H + 2 * bar.MORE_H + ROW:
-        buttons += [("search", footer + bar.HEADER_H / 2, bar._search_icon),
+    spare = footer - (bar.HEADER_H + 2 * bar.MORE_H + ROW)
+    first = ("search", bar._search_icon)
+    if closed and 0 <= spare < UNDO_H:           # no room for one more: for that moment undo is where search was
+        first, closed = ("undo", _undo_icon), ""
+    if spare >= 0:
+        buttons += [(first[0], footer + bar.HEADER_H / 2, first[1]),
                     ("activity", height - bar.HEADER_H / 2 - STEP, bar._activity_icon),
                     ("new", height - bar.HEADER_H / 2, None)]
     else:
@@ -76,7 +82,7 @@ def controls(pt, width, height, pal, hits, activity, counts, alpha, closed=""):
         else:
             bar._stroke(pt, pal.muted, 1.4, ((cx - PLUS, cy), (cx + PLUS, cy)), ((cx, cy - PLUS), (cx, cy + PLUS)))
         if name == "collapse":      # all of the header: the icon is elsewhere on the wide bar, and a second click there must still land
-            bar.attention_dots(pt, counts, pal, cx, cy)
+            bar.attention_marks(pt, counts, pal, cx, cy)
             bar._action(hits, name, 0, 0, width, bar.HEADER_H, pt.s)
         else:
             bar._action(hits, name, cx - half, cy - half, BUTTON, BUTTON, pt.s)

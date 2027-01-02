@@ -128,8 +128,7 @@ def open_bar(boss, tm, project, pointer):
     import kittymux_barsize as bs
     import kittymux_pxbar as px
     import kittymux_scan
-    origin = tm.active_tab.active_window
-    osw = tm.os_window_id
+    origin, osw = S.under(tm.active_tab.active_window), tm.os_window_id
     if project is None:
         items = menu_items("Sidebar", 0, [
             [("New tab", "new"), ("New agent…", "agent")],

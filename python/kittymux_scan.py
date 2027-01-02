@@ -1297,7 +1297,7 @@ def _journal_tick(boss, live, wall: float) -> None:
                     rt["dirty"] = True              # `last seen` moves on every beat: write it (once a minute at most), or a crash would lose how recent it was
         running = {v for v in rt["keys"].values() if v}
         if J.close_missing(rt["recs"], os.getpid(), running, wall) or gone:
-            rt["dirty"] = True
+            rt["dirty"], rt["flushed"] = True, 0.0          # at once: `kirx reopen` may be the next thing typed
         _journal_prune_memory(wall)
         if rt["dirty"] and wall - rt["flushed"] >= JOURNAL_FLUSH_GAP:
             rt["flushed"] = wall

@@ -40,7 +40,7 @@ A setting held by an environment variable says so and cannot be changed in the c
 | `sudo`, `loginprompt`, `pkgprompt` | A notification when a plain terminal waits for a password or a yes. | On |
 | `rex-links` | Open localhost web links in remote Rex panes through a local forward. | On |
 | `autosave`, `journal`, `changes`, `socketlink` | Safety: saved layouts, the session record, what an agent changed, a link for old scripts. | On |
-| `closeguard` | **Ask before closing.** Automatic asks when an agent is working or needs you, when a program is running, and when a run or a command finished that you have not seen. Always asks every time. Never leaves it to kitty's own setting. | Automatic |
+| `closeguard` | **Ask before closing.** Automatic asks when an agent is working or needs you, when a program is running, and when a run finished or failed, or a command finished, that you have not seen. Always asks every time. Never leaves it to kitty's own setting. | Automatic |
 | `undo-close` | **Undo close.** How long a closed tab or pane keeps running, out of sight, so that it can come back: `30s`, `1m`, `5m` or `off`. | 30 seconds |
 | `rex-persist` | **Keep tabs running.** New shells and agents go on when kitty closes or crashes. Needs a Rex server on this computer; kirX asks once when it finds one, and the row says what is missing. See [Sessions and restore](/docs/users/sessions-and-restore#tabs-that-outlive-kitty). | Off |
 | `attention`, `resume-auto`, `relay`, `usage-live`, `trail`, `rex-autoreattach` | Opt-in. Each says in one sentence what it does. | Off |

@@ -53,11 +53,26 @@ class CheckTests(unittest.TestCase):
         pane(tab, ["/usr/bin/kitten", "__hold_till_enter__"])    # the program is over
         self.assertEqual(self.check(tab), [])
 
+    def test_a_shell_with_a_command_to_run_asks(self):
+        for cmd in (["bash", "-c", "sleep 600; echo done"], ["/bin/zsh", "-lc", "make"], ["bash", "--norc", "-ic", "make"], ["sudo", "sh", "-c", "make"],
+                    ["fish", "--command=make"], ["nu", "--commands", "make"], ["pwsh", "-Command", "make"]):
+            with self.subTest(cmd=cmd):
+                tab = Tab()
+                pane(tab, cmd)
+                (state, _name), = self.check(tab)
+                self.assertEqual(state, "running")
+        for cmd in (["bash"], ["-bash"], ["zsh", "-l"], ["bash", "--norc", "--noprofile", "-i"], ["pwsh", "-ExecutionPolicy", "Bypass"], ["fish", "--login"]):
+            with self.subTest(cmd=cmd):
+                tab = Tab()
+                pane(tab, cmd)
+                self.assertEqual(self.check(tab), [])
+
     def test_an_agent_asks_while_busy_or_when_it_finished_unseen(self):
         tab = Tab()
         w = pane(tab, ["claude"])
         for state, unread, said in (("working", False, "working"), ("waiting", False, "waiting"), ("limited", False, "limited"),
-                                    ("done", True, "finished"), ("done", False, ""), ("idle", False, "")):
+                                    ("done", True, "finished"), ("done", False, ""), ("idle", False, ""),
+                                    ("error", True, "failed"), ("error", False, "")):
             with self.subTest(state=state, unread=unread):
                 self.agents, scan._RT.unread = {1: (state, "claude")}, {"1"} if unread else set()
                 self.assertEqual(self.check(tab), [(said, "Claude Code")] if said else [])
