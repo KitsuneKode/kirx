@@ -346,12 +346,11 @@ def install(new_pass, palette, px_row, question, log, dump=None):
         return update
     bs._hook(TabBar, "update", make)
     from kitty.fast_data_types import get_options
-    from kitty.window import Window
     import sys
     pending = getattr(sys.modules.get("_kittymux_start_rt"), "shaders", ())
     if PIPE in pending or PIPE in get_options().custom_shaders:
         import kittymux_cards
-        bs._hook(Window, "update_effective_padding", kittymux_cards.padding)
+        kittymux_cards.install_padding()
 
 
 def mouse(tm, frame, x, y, button, action):

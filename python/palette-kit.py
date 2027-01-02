@@ -458,7 +458,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if page in AC.PAGES:
             if page == "request":
                 self.request_drag = None
-            self.room = kittymux_request.room(self)
+            self.room = self._request_room()
             return AC.items(self)
         if page == "settings":
             return PG.settings(_STATE_DIR, asking=self.asking)
@@ -522,7 +522,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if self.fixed_top is None:
             self.fixed_top = position(*self.viewport[:2], card.width, card.height, margin=round(scale * MARGIN))[1]
             if self.page == "request":
-                self.room = kittymux_request.room(self)  # the first drag repaint must not mistake this anchor for a resize
+                self.room = self._request_room()  # the first drag repaint must not mistake this anchor for a resize
         data = b85encode(json.dumps([card.width, card.height, self.fixed_top]).encode())
         self.write(b"\x1bP@kitty-kitten-result|" + data + b"\x1b\\")
 
@@ -554,7 +554,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self._cancel_wait()
         self.stale = False
         self._measure()
-        if self.page in AC.PAGES and self.room and self.room != kittymux_request.room(self):
+        if self.page in AC.PAGES and self.room and self.room != self._request_room():
             self._relist(self.shown[self.cur.index]["action"] if self.cur.index < len(self.shown) else None)      # moved to another display: check again what fits
         page = PG.PAGES[self.page]
         if self.page == "forwards":
@@ -654,6 +654,9 @@ class Palette(kittymux_redraw.Redraws, Handler):
         at(y0 + 3 + room, kit.spread([U.S("  " + foot_left, ink(p.muted), p.bar)], [U.S(foot_right + "  ", ink(p.faint, 3.0), p.bar)], width, p.bar))
         self.scroll, self.rect = v.scroll, (x0, y0, width, height)
         self.hits, self.clear = [(2 + y, 3 + y, i) for y, i in v.hits], ()
+
+    def _request_room(self) -> tuple:
+        return kittymux_request.room(self)
 
     def _say(self, text: str) -> None:
         self.note = text

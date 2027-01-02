@@ -248,9 +248,14 @@ def padding(original):
     return update
 
 
+def install_padding():
+    from kitty.window import Window
+    from kittymux_barsize import _hook
+    return _hook(Window, "update_effective_padding", padding)
+
+
 def install():
     from kitty.tabs import Tab, TabManager
-    from kitty.window import Window
     from kitty.window_title_bar import WindowTitleBarScreen
     from kitty.fast_data_types import set_window_title_bar_render_data
     from kitty.window_list import WindowGroup
@@ -348,7 +353,7 @@ def install():
 
     hooked = (
         _hook(TabManager, "handle_window_title_bar_mouse", title_mouse)
-        and _hook(Window, "update_effective_padding", padding)
+        and install_padding()
         and _hook(WindowGroup, "set_content_geometry", geometry)
         and _hook(Tab, "relayout", layout)
         and _hook(type(load_shader_programs), "compile_custom_shaders", compile_shader)
