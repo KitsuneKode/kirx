@@ -831,6 +831,38 @@ class Secrets(Case):
                     self.assertNotIn(WORD.encode(), self.reach())
                     self.assertEqual((self.unpack() / "shut/known.txt").read_text(), "committed\n")
 
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_what_is_somebody_elses_and_shut_is_named_and_holds_nothing_back(self):
+        """A container's data folder. The person's programs could not read it either, unless they can go through it, or could a moment ago."""
+        self.write(".gitignore", "data/\n")
+        self.commit()
+        self.write("data/pg/server.key", WORD)
+        env = self.write("data/.env", WORD + "2")
+        self.write("plain.txt", "plain")
+        real = P._capture
+        for shut, mode, late, free in ((env.parent, 0, False, True), (env.parent, 0o400, False, True), (env, 0, False, True), (env.parent, 0o100, False, False),
+                                       (env.parent, 0, True, False), (env, 0, True, False)):
+            with self.subTest(shut.name, mode=oct(mode), late=late):
+                was = shut.stat().st_mode
+
+                def capture(*args):
+                    got = real(*args)
+                    if late:
+                        shut.chmod(mode)
+                    return got
+                if not late:
+                    shut.chmod(mode)
+                try:
+                    with mock.patch.object(P, "_capture", capture), mock.patch.object(P.os, "geteuid", return_value=os.geteuid() + 1):
+                        p = P.pack(str(self.repo), str(self.out), str(self.state))
+                finally:
+                    shut.chmod(was)
+                stays = self.why(p.stays)
+                name = str(shut.relative_to(self.repo)) + "/" * (shut != env)
+                self.assertEqual((p.new, stays.get("plain.txt")), (["plain.txt"], None) if free else ([], "not compared"))
+                self.assertEqual(stays[name], "cannot be read" if mode == 0o100 else "somebody else's")
+                self.assertNotIn(WORD.encode(), self.reach())
+
     def test_an_empty_secret_keeps_no_other_empty_file(self):
         for name in (".env", "a/__init__.py", "b.txt"):
             self.write(name, "")

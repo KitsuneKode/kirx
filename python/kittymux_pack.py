@@ -509,7 +509,7 @@ def _judge(git: _Git, p: Pack, index: str, committed: dict, staged: dict, work: 
     oids |= {differ[where][x][1] for where in trees for x in bad[where]} - blank
     oids -= {oid for _mode, oid in committed.values()}
     after = _closed(git)
-    sure = after == before and not after[1]             # one that changed held other words, and they may be in any file that was read by then
+    sure = after == before and {*after[1].values()} <= {"somebody else's"}      # one that changed held other words, and they may be in any file that was read by then
     for where, entries in differ.items():
         for path, (_mode, oid) in entries.items():
             if oid in oids or files.get(_file(git.top, path), path) != path:
@@ -545,7 +545,7 @@ def _closed(git: _Git) -> tuple[dict, dict]:
     found, shut = _named(git.top)
     found |= {x for x, name in _filters(git, ours).items() if name not in RAW_FILTERS and not x.endswith("/")}
     states = {x: (now, _state(git.top, os.path.realpath(os.path.join(git.top, x)))) for x in found if (now := _state(git.top, x))}
-    return states, shut | {x: "cannot be read" for x in states if not _readable(git.top, x)}
+    return states, shut | {x: _whose(os.path.join(git.top, x)) for x in states if not _readable(git.top, x)}
 
 
 def _named(top: str) -> tuple[set, dict]:
@@ -555,6 +555,7 @@ def _named(top: str) -> tuple[set, dict]:
     for at, dirs, files in os.walk(top, onerror=shut.append):
         if not os.access(at, os.X_OK):                  # its names can be read, and nothing else
             shut.append(PermissionError(errno.EACCES, "", at))
+            dirs.clear()
         dirs[:] = [x for x in dirs if x != ".git"]
         seen += len(dirs) + len(files)
         if seen > LOOK_MAX:
@@ -562,7 +563,18 @@ def _named(top: str) -> tuple[set, dict]:
         at = os.path.relpath(at, top)
         names = {os.path.normpath(os.path.join(at, x)): x in files for x in (*files, *dirs)}
         found |= {x for x, file in names.items() if secret_name(x) and (file or os.path.islink(os.path.join(top, x)))}
-    return found, {os.path.relpath(e.filename, top) + "/": "cannot be read" for e in shut if not isinstance(e, (FileNotFoundError, NotADirectoryError))}
+    return found, {os.path.relpath(e.filename, top) + "/": _whose(e.filename) for e in shut if not isinstance(e, (FileNotFoundError, NotADirectoryError))}
+
+
+def _whose(path: str) -> str:
+    """Why this could not be read. What is another user's (a container's data) was as shut to the person's own programs, so no copy of it can
+    be in the project. Except in a folder they may go through: who knows a name in it can read that file."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return "cannot be read"
+    through = stat.S_ISDIR(st.st_mode) and os.access(path, os.X_OK)
+    return "cannot be read" if st.st_uid == os.geteuid() or through else "somebody else's"
 
 
 def _search(git: _Git, oids) -> tuple[set, set, set]:
