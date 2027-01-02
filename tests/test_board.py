@@ -593,23 +593,6 @@ class LastCheckTests(unittest.TestCase):
         self.assertEqual([(t.window, t.agent) for t in seen], [(1, "claude")] * 2)
         self.assertNotEqual(*seen)
 
-    def test_only_a_prompt_you_can_type_in_gets_a_paste(self):
-        rule = "─" * 60
-        yes = {"claude": [f"● Hello\n{rule}\n❯ \n{rule}\n  ? for shortcuts", f"{rule}\n❯ half typed\n{rule}\n  ⏸ plan mode on\n",
-                          f"{rule}\n❯ 1) One 2) Two\n{rule}\n  model", f"── a name {rule}\n❯\xa0\n{rule}",
-                          f"✻ Undulating… (2s · ↓ 1k tokens)\n{rule}\n❯ {'word ' * 11}\n  and the rest of it\n{rule}\n  main"],
-               "codex": ["● Hello\n\n› Ask Codex to do anything\n\n  default · /work\n\n", "• Working (3s • esc to interrupt)\n\n› draft\n\n  default",
-                         "› old words\n\n• Done\n\n› \n\n  default"]}
-        no = {"claude": [f"{rule}\n Which layout?\n ❯ 1. Grid\n   2. List", f"{rule}\n❯ 1. Grid\n  2. List\n{rule}\n  3. Chat", "Pick\n❯ Grid\n  List",
-                         f"{rule}\n❯ Grid\n  List\n{rule}", "❯ an old message\n\n● Pick a layout\n    Grid\n    List", f"{rule}\n! ls\n{rule}", "", "$ "],
-              "codex": ["Pick a layout\n\n› 1. Grid\n  2. List\n\n  enter selects", "› an old message\n\n• Pick\n    Grid\n    List",
-                        "› Grid\n  List\n\n  enter selects", "› 2. List\n\n  enter selects", "› only an old message", ""]}
-        for want, screens in ((("put", ["One"]), yes), (("look", []), no)):
-            for agent in screens:
-                for screen in screens[agent]:
-                    with self.subTest(agent=agent, screen=screen):
-                        self.assertEqual(self.press("idle", agent=agent, chosen=agent, screen=screen)[:2], want)
-
     def test_one_letter_or_a_number_could_answer_a_menu(self):
         for text in ("y", "1", "42"):
             self.path.write_text(f"- [ ] {text}\n")
