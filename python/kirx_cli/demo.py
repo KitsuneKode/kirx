@@ -261,7 +261,7 @@ def demo(argv: list[str]) -> int:
     print(f"  in the {c('1', 'scrollback')} tab: {c('1', 'ctrl+alt+PgUp / PgDn')} page · {c('1', 'ctrl+alt+Home / End')} oldest / live · {c('1', 'ctrl+alt+[')} {c('1', ']')} prompts")
     print(f"  the sidebar: drag its edge to resize · right-click a tab for its actions · closing a busy tab asks first")
     print(f"  from a pane here:  {c('1', 'kirx palette')} · {c('1', 'kirx settings')} · {c('1', 'kirx demo --light')}")
-    print(f"\n  status is read from each agent's screen: an accent dot needs you, three dots work, a plain dot is done, a cross failed.")
+    print(f"\n  status is read from each agent's screen: an accent dot needs you, three dots work, a green tick is done, a red ! failed.")
     print("  close the kitty window to end the demo.\n")
     try:
         proc.wait()

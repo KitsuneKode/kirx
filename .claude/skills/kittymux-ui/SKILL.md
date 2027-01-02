@@ -15,7 +15,7 @@ The target and the rules are in `docs/design/PARITY.md`: level with Rex for Mac,
 
 ## Rules
 
-- **Colour of state:** the accent means something needs you, red is a failure. A program's tile has its own colour and never says anything about state.
+- **Colour of state:** the accent means something needs you, red is a failure, green is finished. A program's tile has its own colour and never says anything about state.
 - **A state can be read without colour:** each has its own shape, from `kittymux_barpx.state_mark`.
 - **Sizes are named constants** at the top of the module that draws. Never write a new number in a draw function.
 - **Text that is too long** fades (drawn) or is cut at a word (text). The name outranks the path, the path outranks the branch.

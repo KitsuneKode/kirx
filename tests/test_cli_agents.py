@@ -152,6 +152,8 @@ class InboxCliTests(unittest.TestCase):
         self.assertIn("resets in 2h 30m", line)
         line = self.m.format_event(self.add("done", w=3, source="screen", confidence="low"), self.now)
         self.assertIn("judged from the screen", line)
+        for kind, mark in (("permission", "●"), ("error", "!"), ("done", "✓")):
+            self.assertTrue(self.m.format_event(self.add(kind, w=4), self.now).startswith(mark), kind)
         self.assertTrue(self.m.format_event({"kind": "info"}, 0.0))          # a bare event still formats
 
     def test_ack_clear_and_usage_errors(self):

@@ -228,6 +228,11 @@ public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData
     float4 box = d.active_window_geometry, room = d.central_area;
     float2 size = float2(d.viewport_size_pixels);
     float2 p = float2(t.pos.x, 1.0 - t.pos.y) * size;
+    // A passive Preview preserves the real active window and its focus.
+    if (!STORE && d.active_window_padding.x >= 2.0) {
+        float4 peek = round((d.active_window_padding - float4(2, 0, 0, 0)) * size.xyxy);
+        if (all(p >= peek.xy) && all(p < peek.zw)) return color;
+    }
     bool own = all(t.pos >= box.xy) && all(t.pos < box.xy + box.zw);
     Layer l = { float3(0), 1, 1, false };
     bool known = false, edge = false;                            // edge: part of an outline's or a corner's soft rim

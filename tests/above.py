@@ -410,7 +410,10 @@ bare = steady("frame-bare")
 x("key", "ctrl+alt+v")
 until("the palette did not open", lambda: active() != origin)
 shown = steady("frame-card", unlike=bare)
-assert not differs(shown, bare, (698, 0, 700, H)), "the card shows again at the window's right edge"
 x("key", "Escape")
 until("Esc did not return to the pane", lambda: active() == origin)
+# Compared with the picture after it, not before: the window had only just changed its size then.
+bare = steady("frame-after", unlike=shown)
+edge = differs(shown, bare, (698, 0, 700, H))
+assert not edge, f"the card shows again at the window's right edge: {edge}"
 print("PASS: frames, live graphics, keys, hover, menu, outside click, reload, resize, rapid toggle, grids and focus")

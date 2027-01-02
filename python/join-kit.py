@@ -169,7 +169,7 @@ class Join(Handler):
     def _row_parts(self, r: dict, selected: bool, width: int) -> list:
         p = self.pal
         state_fg = {"waiting": p.waiting, "limited": p.waiting, "error": p.alert, "working": p.working,
-                    "done": kittymux_theme.blend(p.done, p.bg, 0.65)}.get(r["state"])
+                    "done": p.ok or p.done}.get(r["state"])
         count = f"{r['panes']} pane{'s' if r['panes'] != 1 else ''}" + (" · other window" if r["other_window"] else "")
         mark = kittymux_agents.state_glyph(r["state"]) if state_fg is not None else " "
         title_w, count_w, folder_w = J.row_budget(width - 6, _cells(r["title"]), _cells(count))

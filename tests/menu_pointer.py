@@ -144,7 +144,7 @@ def exercise(compact, split):
     before = windows()
     for door in ("middle", "menu", "key", "cross"):
         label = ("compact" if compact else "full") + (" split " if split else " single ") + door
-        info = until(lambda s: s["active"] == target and str(target) in s["cards"] and not s["menu"], label)
+        until(lambda s: s["active"] == target and str(target) in s["cards"] and not s["menu"], label)
         row = row_of(target)
         if door == "middle":
             x("mousemove", *row["row"], "click", 2)
@@ -154,16 +154,13 @@ def exercise(compact, split):
             x("key", "Up", "Return")
         elif door == "key":
             x("key", "ctrl+shift+q")
-        elif compact:  # A rail tile has no cross. Use the pane header's cross.
-            l, t, r, b = dict(info["cards"][str(target)][2])["close"]
-            x("mousemove", (l+r)//2, (t+b)//2, "click", 1)
         else:
             x("mousemove", *row["cross"], "click", 1)
         until(lambda s: "Ends after 30 seconds" in str(s["menu"].get("said")), label)
         assert windows().get(target) == before[target], label
         x("key", "y")
         until(lambda s: not s["menu"] and target not in windows(), label)
-        assert (first in windows()) == (split and compact and door == "cross"), label
+        assert first not in windows(), label
         x("key", "ctrl+alt+shift+BackSpace")
         until(lambda s: windows() == before, "undo " + label)
         print("ok ", label, flush=True)

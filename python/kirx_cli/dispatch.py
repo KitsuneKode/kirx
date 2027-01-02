@@ -25,6 +25,7 @@
                          fanout "the task" claude,codex,devin [--name N] [--base REF]   (fanout - … < task.txt for anything secret)   fanout list | compare NAME | clean NAME [--yes] [--force]
   kirx changes     what the agent in a window changed since its run started: `7 files +142 −30` + the biggest files (never writes into your repo):
                          changes [--window ID] [--files] [--diff] [--json] [--all]     (also shown on a finished tab and in `pick`)
+  kirx continue    see what would go to another computer with a project, and what stays (secrets, ignored files): continue --dry-run [--all] [DIR]   (nothing is sent)
   kirx rex         optional persistence: attach to a running Rex terminal, manage port forwards, or drop/upload local files into a remote terminal:
                          rex status [--json] | rex setup [--start] | rex rename LABEL | rex zoom | rex sync-theme
                          rex workspace [SESSION] [--new] | rex mode [on|off] | rex restore [--all] | rex running [--json]
@@ -43,7 +44,7 @@
   kirx skill       install or print the kirX agent skill for Claude Code, Codex, and OpenCode: skill [--print|--install|--remove]
   kirx tabs        list every live tab across running kitties from tabs.json (safe for agents and scripts): tabs [--json]
   kirx target      name one pane (kid:…, kitty:<pid>:<window>, a window number, or a title). Two matches exit 3 and name both.
-  kirx activity    every agent in every kitty, what needs you first (--json: the data). `kirx panel` opens the same page
+  kirx activity    every agent in every kitty, what needs you first (--json: data with memory and CPU, add --all-panes for all pane readings). `kirx panel` opens the same page
   kirx usage       how much of each plan is used and when it resets: usage [--window | --print]
   kirx peek        what you can do with one tab (a right-click on it): peek TAB_ID;  without an id: the activity page
   kirx focus back|forward|reopen   back / forward through the panes you were in; reopen the pane you closed last
@@ -259,6 +260,9 @@ def _dispatch_actions(cmd: str, argv: list[str]) -> int:
     if cmd == "changes":
         from .changes import changes_cmd
         return changes_cmd(argv[1:])
+    if cmd == "continue":
+        from .continue_on import continue_cmd
+        return continue_cmd(argv[1:])
     if cmd in ("pin", "unpin", "settle", "unsettle"):
         from .history import lifecycle_verb
         return lifecycle_verb(cmd, argv[1:])
