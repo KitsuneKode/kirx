@@ -362,6 +362,18 @@ fn paste_at_every_split() {
 }
 
 #[test]
+fn escape_before_a_drop_is_no_cut_paste() {
+    for offline in [false, true] {
+        let mut keys = Input::default();
+        keys.keys(b"\x1b", Instant::now(), offline);
+        keys.interrupt();
+        assert!(!keys.cut);
+        keys.keys(b"[200~rm", Instant::now(), false); // it was the start of a paste after all
+        assert!(keys.cut);
+    }
+}
+
+#[test]
 fn an_ordinary_tab_sends_every_byte() {
     let mut input = Input {
         plain: true,
