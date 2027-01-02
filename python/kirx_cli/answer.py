@@ -107,10 +107,17 @@ def _show(key: str, offer: dict, as_json: bool) -> int:
 def _confirm(key: str, decision: str, request_id: str, details: dict) -> bool:
     """Show this request at the terminal and ask. What was typed before the question does not count, and neither does a pipe: the yes is a key of yours."""
     print(f"{kittymux_reply.name(details['agent'])} asks to:\n  {details['what']}" + (f"\n  in {details['cwd']}" if details.get("cwd") else ""))
+    return ask("", f"{decision.capitalize()} this?")
+
+
+def ask(words: str, question: str) -> bool:
+    """One question at this terminal. Only a yes typed after it counts."""
+    if words:
+        print(words)
     try:
         with open("/dev/tty", encoding="utf-8", errors="replace") as tty:
             termios.tcflush(tty, termios.TCIFLUSH)
-            print(f"{decision.capitalize()} this? [y/N] ", end="", flush=True)
+            print(f"{question} [y/N] ", end="", flush=True)
             return tty.readline().strip().lower() in ("y", "yes")
     except (OSError, termios.error):
         return False

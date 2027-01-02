@@ -16,6 +16,11 @@ class Atlas(NamedTuple):
     buttons: int
 
 
+def pixel_scale(scale):
+    """The cards shader derives scale from the 36 px header. Snap once to that same device pixel."""
+    return max(1, round(36 * scale) / 36)
+
+
 def margin_limit(width):
     """The header ink at each side is never wider than this, at any scale: between the two the shader draws the sidebar without a read.
     The same sum is `marginLimit` in kittymux-cards.slang."""
@@ -45,7 +50,7 @@ def plan(width, height, viewport, scale, drawn, count, cell_width=None):
     if cell_width:
         from kittymux_barwidth import rail_cells
         rail_width = rail_cells(cell_width, scale) * cell_width
-        if 4 * (room(rail_width, round(scale * 8) / 8) // 4) < 32 * scale:
+        if 4 * (room(rail_width, pixel_scale(scale)) // 4) < 32 * scale:
             return None
     if title < 32 * scale:
         return None

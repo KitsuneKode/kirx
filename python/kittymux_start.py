@@ -55,8 +55,28 @@ def _key(names) -> str:
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
+def supported() -> bool:
+    """Whether this kitty exposes the shader pipeline helpers our warm-start helper needs."""
+    try:
+        from kitty.shaders import slang
+        import kittymux_kitty
+        loader = getattr(slang, "load_shader_programs", None)
+        ver = getattr(slang, "slangc_version", None)
+        return (kittymux_kitty.accepts(slang, "build_custom_shader_pipeline_glsl", None)
+                and kittymux_kitty.accepts(slang, "merge_pipelines", [])
+                and kittymux_kitty.accepts(slang, "parse_pipeline", "")
+                and kittymux_kitty.accepts(slang, "slangc_version")
+                and ver is not None and kittymux_kitty.accepts(ver, "set_override", "")
+                and loader is not None and kittymux_kitty.accepts(loader, "recompile_if_needed")
+                and hasattr(loader, "custom_shader_errors"))
+    except Exception:
+        return False
+
+
 def ready(names, sdir: str) -> bool:
     """Can kitty switch these shaders on without waiting for anything? If so it is also told the compiler's version."""
+    if not supported():
+        return False
     try:
         with open(os.path.join(sdir, MEMO), encoding="utf-8") as f:
             text = f.read(4097)
@@ -75,6 +95,8 @@ def ready(names, sdir: str) -> bool:
 
 def remember(names, sdir: str) -> None:
     """The shaders are on and kitty had nothing to say about them: note what they were built from."""
+    if not supported():
+        return
     try:
         from kitty.shaders import slang
         if slang.load_shader_programs.custom_shader_errors:
@@ -92,7 +114,7 @@ def begin() -> None:
     """Start the helper for shaders that were held back. Once; idempotent and cheap."""
     if vars(_RT).pop("cached", False):
         first_frame()
-    if _RT.timer is not None or not _RT.shaders:
+    if _RT.timer is not None or not _RT.shaders or not supported():
         return
     import kittymux_timers                                       # not at the top: the geninclude needs none of this
     _RT.ticks = 0

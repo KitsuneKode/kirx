@@ -68,6 +68,9 @@ def handle_result(args, answer, target_window_id, boss):
     tab = origin.tabref() if origin is not None else None
     if tab is None:
         return
+    if "--dialog" in args:                                     # kirx ask, kirx pick or an approval: one question for this pane
+        _open(boss, here, origin, origin, ("--origin", str(origin.id), "--colors", _colors(), "--dialog", M.word_after(args, "--dialog")), None, True)
+        return
     if getattr(origin, "_kirx_find", False) and origin.overlay_parent is not None:
         M.replace_reader(boss, origin, origin.overlay_parent, os.path.join(here, "modal-kit.py"), tuple(args[1:]))
         return
@@ -79,6 +82,10 @@ def handle_result(args, answer, target_window_id, boss):
     # A pointer menu owns a different placement and cannot host a page.
     plan = None
     for window in tab:
+        if getattr(window, "_kirx_question", False):
+            if origin in (window, window.overlay_parent):
+                return                                         # it waits for an answer, and Escape is one
+            continue
         if getattr(window, "_kirx_above", False):
             # A page just asked for counts as open before the reader says so.
             current = getattr(window, "_kirx_page", None) or M.modal_kind_of(window)
@@ -116,9 +123,7 @@ def handle_result(args, answer, target_window_id, boss):
         return
     host = boss.window_id_map.get(plan["host"]) or origin
     font_pt = _font_pt()
-    kit = os.path.join(here, "palette-kit.py")
     words = ("--origin", str(plan["origin"]), "--colors", _colors(), *(("--font-pt", font_pt) if font_pt else ()), *extra)
-    import kittymux_above
     pane = boss.window_id_map.get(plan["origin"])
     if kind == "tab":
         import kittymux_tabmenu
@@ -129,7 +134,14 @@ def handle_result(args, answer, target_window_id, boss):
         words += ("--row-window", str(about.os_window_id))
         if wid := kittymux_tabactions.row_pane(about.os_window_id, about.id, pointer):
             words += ("--row-pane", str(wid))
-    if pane and kittymux_above.launch(boss, pane, kit, words, pointer):
+    _open(boss, here, pane, host, words, pointer)
+
+
+def _open(boss, here, pane, host, words, pointer, question=False):
+    """The card over `pane`, or as an ordinary overlay of `host`."""
+    import kittymux_above
+    kit = os.path.join(here, "palette-kit.py")
+    if pane and kittymux_above.launch(boss, pane, kit, words, pointer, question):
         return
     sock = getattr(boss, "listening_on", "") or ""
     if not sock:

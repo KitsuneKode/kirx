@@ -22,7 +22,7 @@ from . import HOME_DIR, VERSION
 from .agents import _resume_agents, probe_agent
 from .banner import banner
 from .common import BAD, CFG, OK, STATE, WARN, c
-from .hooks import ASK_FILES, HOOK_EVENTS, ask_path, ask_plan
+from .hooks import _there, ASK_FILES, HOOK_EVENTS, ask_path, ask_plan
 from .keys import _hypr_conflicts, _key_clashes, twin_hints
 from .sockets import _ls, _run, _socket_pid, _sockets
 
@@ -196,18 +196,32 @@ def doctor_cmd(argv: list[str]) -> int:
     return 0
 
 
-def _painter() -> tuple[str, str]:
-    """(what draws the pictures, or "" for text; what is wrong with the first choice). Asked in kitty itself: a packaged kitty may bring its own Python."""
-    path = os.path.join(HOME_DIR, "python")
+def _probe_kitty() -> dict:
+    """Ask kitty's own Python, in one call, for what its parts allow: compatibility, what draws the pictures ("" for text) and what is wrong with
+    the first choice, the native encoder and shaders. A packaged kitty may bring its own Python."""
+    code = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import kittymux_kitty as compat
+ok, detail = compat.check()
+out = {"compat": ok, "detail": detail}
+try:
+    import kittymux_paint as paint
+    out.update(paint=paint.PAINTER, why=paint.WHY)
+    import kittymux_layout as layout, kittymux_cards as cards
+    out.update(encoder=cards.available(), shader=layout.shader_support())
+except Exception as e:
+    out.setdefault("why", str(e))
+print(json.dumps(out))
+"""
+    rc, out = _run(["kitty", "+runpy", code, os.path.join(HOME_DIR, "python")], 2.5)
+    if rc != 0:
+        return {}
     try:
-        done = subprocess.run(["kitty", "+runpy", f"import sys; sys.path.insert(0, {path!r})\n"
-                               "try:\n    import kittymux_paint as p; print(p.PAINTER, p.WHY, sep='\\t')\n"
-                               "except (ImportError, ValueError) as e: print('', e, sep='\\t')"],
-                              timeout=1.5, stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    except (OSError, subprocess.SubprocessError) as e:
-        return "", str(e)
-    name, tab, why = (done.stdout.splitlines() or [""])[-1].partition("\t")
-    return (name, why) if tab else ("", "kitty's Python did not answer")
+        data = json.loads(out.strip().splitlines()[-1])
+        return data if isinstance(data, dict) else {}
+    except (ValueError, IndexError):
+        return {}
 
 
 def _check_requirements(r) -> None:
@@ -230,7 +244,11 @@ def _check_requirements(r) -> None:
     for dep, why in (("fzf", "terminal pickers"), ("git", "worktrees and change tracking"),
                      ("notify-send", "desktop notifications")):
         r.ok(f"{dep} (optional)") if shutil.which(dep) else r.warning(f"{dep} not found — {why} disabled")
-    painter, why = _painter()
+    probe = _probe_kitty() if ver is not None else {}
+    if probe.get("compat") is False:
+        detail = probe.get("detail") or "this kitty's internals changed"
+        r.warning(f"floating cards, menus, rail padding and hover previews fell back: {detail}")
+    painter, why = probe.get("paint", ""), probe.get("why", "kitty's Python did not answer")
     wanted = kittymux_switches.painter(kittymux_layout.state_dir())[0]
     if painter and why and wanted == "rust":
         r.warning(f"pictures are drawn with Cairo, not with kirX's painter: {why}", "build it again with ./install.sh --painter, or run `kirx settings set painter cairo`")
@@ -342,7 +360,7 @@ def _check_live_kitty(r) -> list[str]:
 def _check_hooks(r) -> None:
     print("\nagent hooks (status dots, messages, notifications)")
     hooks_ok = False
-    sj = os.path.expanduser("~/.claude/settings.json")
+    sj = ask_path("claude", os.environ)
     if os.path.exists(sj) and "mux-status" in open(sj, encoding="utf-8", errors="replace").read():
         hooks_ok = True
         try:
@@ -351,6 +369,9 @@ def _check_hooks(r) -> None:
             have = {}
         missing = [e for e in HOOK_EVENTS if not any("mux-status" in h.get("command", "") for g in have.get(e, [])
                                                      if isinstance(g, dict) for h in g.get("hooks", []))]
+        if not any(_there(h.get("command", ""), "mux-context") for g in have.get("SessionStart", [])
+                   if isinstance(g, dict) for h in g.get("hooks", [])):
+            missing.append("SessionStart")
         if missing:
             r.warning(f"Claude Code hooks lack {', '.join(missing)}",
                       "run `kirx hooks --install` (backs up settings.json first): Claude then reports a finished "
@@ -359,7 +380,7 @@ def _check_hooks(r) -> None:
             r.ok("Claude Code hooks call mux-status (all events)")
     elif shutil.which("claude"):
         r.warning("Claude Code found but no mux-status hooks", "see README → Agent status hooks (or: kirx hooks)")
-    cx = os.path.expanduser("~/.codex/config.toml")
+    cx = os.path.join(os.path.dirname(ask_path("codex", os.environ)), "config.toml")
     if os.path.exists(cx) and "mux-status" in open(cx, encoding="utf-8", errors="replace").read():
         r.ok("Codex notify calls mux-status")
     plans = [ask_plan(a, ask_path(a, os.environ)) for a in ASK_FILES if shutil.which(a)]
@@ -523,16 +544,13 @@ def quick_check() -> int:
         print("Next: run install.sh to connect kirX to kitty.")
         return 1
     print("Keys and sidebar linked.")
-    code = """
-import sys
-sys.path.insert(0, sys.argv[1])
-import kittymux_paint, kittymux_layout as layout, kittymux_cards as cards
-print('paint', kittymux_paint.PAINTER, 'encoder' if cards.available() else '', 'shader' if layout.shader_support() else '')
-"""
-    _, out = _run(["kitty", "+runpy", code, os.path.join(HOME_DIR, "python")], 1.8)
+    probe = _probe_kitty()
+    if probe.get("compat") is False:
+        detail = probe.get("detail") or "this kitty's internals changed"
+        print(f"Floating cards, menus, rail padding and hover previews fell back — {detail}.")
     layout = kittymux_layout.base_layout(STATE, 0, CFG)
-    if out.startswith("paint "):
-        print("Painter: " + out.split()[1])
+    if probe.get("paint"):
+        print(f"Painter: {probe['paint']}")
     reason = ""
     if layout.edge != "left" or layout.mode == "hidden":
         reason = "choose the left sidebar"
@@ -540,11 +558,11 @@ print('paint', kittymux_paint.PAINTER, 'encoder' if cards.available() else '', '
         reason = "disabled in settings"
     elif ver < (0, 51, 1):
         reason = "needs kitty 0.51.1 or newer"
-    elif "paint" not in out:
+    elif not probe.get("paint"):
         reason = "text sidebar, run kirx doctor --full for the painter error"
-    elif "encoder" not in out:
+    elif not probe.get("encoder"):
         reason = "native encoder unavailable"
-    elif "shader" not in out:
+    elif not probe.get("shader"):
         reason = "no matching shaders or slangc"
     print("Pane cards off — " + reason if reason else "Pane cards ready if the GPU accepts the shaders.")
     if not re.search(r"(?m)^\s*allow_remote_control\s+socket-only\b", text) or not re.search(r"(?m)^\s*listen_on\s+unix:", text):

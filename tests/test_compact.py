@@ -259,6 +259,7 @@ class ToggleSinglePass(unittest.TestCase):
         )
         consts = NS(is_wayland=lambda: False, version=(0, 51, 1))
         with patch.dict(sys.modules, {"kitty.fast_data_types": fdt, "kitty.constants": consts}), \
+                patch("kittymux_kitty.supported", return_value=True), \
                 patch("kittymux_switches.enabled", return_value=True):
             width.apply_width(boss, L.COMPACT_WIDTH, final=True, minimum=1)
         self.assertEqual(calls["set_options"], 1)

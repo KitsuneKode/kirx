@@ -38,6 +38,9 @@ class StartCase(unittest.TestCase):
         fdt.get_options = lambda: self.options
         fdt.remove_timer = lambda t: self.log.append(f"timer {t} removed")
         slang = self.slang = types.ModuleType("kitty.shaders.slang")
+        slang.build_custom_shader_pipeline_glsl = lambda pipeline: None
+        slang.merge_pipelines = lambda pipelines: None
+        slang.parse_pipeline = lambda name: None
         slang.slangc_version = lambda: "2025.1"
         slang.slangc_version.set_override = lambda v: self.log.append("version " + v)
         slang.load_shader_programs = types.SimpleNamespace(recompile_if_needed=lambda: self.log.append("shaders on"), custom_shader_errors=[])

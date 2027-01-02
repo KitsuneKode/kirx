@@ -633,7 +633,7 @@ class Kitty(unittest.TestCase):
         fdt.mark_os_window_dirty = lambda *a: None
         fdt.remove_window = lambda *a: None
         fdt.wakeup_main_loop = lambda: None
-        fdt.viewport_for_window = lambda _osw: (None, None, 800, 600, 8, 16)
+        fdt.viewport_for_window = lambda _osw: (types.SimpleNamespace(left=0, right=800), None, 800, 600, 8, 16)
         fdt.pt_to_px = lambda _pt, _osw: 96
         kitty = types.ModuleType("kitty")
         kitty.fast_data_types = fdt

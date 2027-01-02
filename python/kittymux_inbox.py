@@ -182,6 +182,8 @@ def merge_key(ev: dict) -> tuple:
         return ("limit", ev.get("pid"), ev.get("agent"), ev.get("reset_at", 0) // 3600)
     if isinstance(remote := ev.get("rex"), dict):
         return (ev.get("kind"), str(remote.get("server")), str(remote.get("session")), ev.get("w"))
+    if isinstance(ev.get("hook_id"), str):
+        return (ev.get("kind"), ev.get("pid"), ev.get("w"), ev["hook_id"])
     return (ev.get("kind"), ev.get("pid"), ev.get("w"))
 
 

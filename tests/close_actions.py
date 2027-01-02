@@ -101,6 +101,7 @@ def docks(k):
     close(k, "tab", owner)
     assert rc(k, "kitten", f"{KIT}/focus-kit.py", "end", owner, str(ends[0])) == owner
     gone(time.monotonic(), ends, "a pane of a kept tab and its dock", 3)
+    until("kitty has not let go of them", lambda: not {int(owner), int(dock)} & set(check(k)["held"]))      # until then an undo is refused
     undo(k, other)
     assert [int(other)] in [ws for _, _, ws in tabs(k)] and pid_of(k, other) == stays and not check(k)["held"], (tabs(k), probe(k))
     rc(k, "close-tab", "--match", f"window_id:{other}")

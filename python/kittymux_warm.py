@@ -256,7 +256,7 @@ def run(boss, origin, kit: str, words: tuple):
     from kitty.child import Child
     import kittymux_panecwd
     original, tell = Child.fork, []
-    want_ls = "--page" not in words or (words[words.index("--page") + 1] == "palette")
+    want_ls = "--dialog" not in words and ("--page" not in words or words[words.index("--page") + 1] == "palette")
     warm_up = kit == KIT and ready()
     ls_text = listing(boss) if want_ls else None
     cold_data = (ls_text or "").encode() if not warm_up and want_ls and "--above" in words else b""

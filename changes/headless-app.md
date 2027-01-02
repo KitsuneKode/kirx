@@ -1,0 +1,3 @@
+### Added
+
+- **Headless terminal tests.** Use `kirx app` to open an app, read changed rows, send keys, click, resize and compare screens. Artwork stays quiet. The app driver flags inline pictures and excludes known picture areas from comparisons. Shots and recordings omit those pictures. Measure key response with `press --time`, compare PNG crops or record a GIF or text asciicast. Existing blocks require an explicit read-only capture target. Seeded tests run continuously, distinguish clean quits from crashes and save replays before shrinking. Use `--forbid KEY` to skip a key. Requires Linux and Rex. The default sandbox uses Bubblewrap. The optional MCP tool needs its own fixture directory.

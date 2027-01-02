@@ -18,6 +18,7 @@ import time
 import types
 
 import kittymux_groups
+from kittymux_atlas import pixel_scale
 
 PLACEHOLDER = "/kittymux/pxbar"          # any non-empty path: kitty takes the PNG bytes, the path only says "an image"
 _S = sys.modules.setdefault("_kittymux_pxbar_rt", types.SimpleNamespace(windows={}, resources=None, last_ms=0.0, expanded=set()))
@@ -125,7 +126,11 @@ def metrics(os_window_id: int):
     g = tm.tab_bar.window_geometry
     size = get_os_window_size(os_window_id) or {}
     fb_h = int(size.get("framebuffer_height") or g.bottom)
-    scale = float(size.get("xscale") or 1.0) or 1.0
+    try:
+        from kitty.fast_data_types import pt_to_px
+        scale = pixel_scale(pt_to_px(72, os_window_id) / 96)
+    except ImportError:
+        scale = pixel_scale(float(size.get("xscale") or 1.0))
     if g.left > 2 * scale * 10:               # the bar is not at the left edge (a right-hand bar): not handled yet
         return None
     return int(g.right), fb_h, scale
@@ -189,8 +194,7 @@ def toggle_order() -> bool:
 
 
 def draw_scale(scale):
-    # The shader's scale run encodes eighths of a logical pixel.
-    return round(scale * ui_scale(font_points()) * 8) / 8
+    return pixel_scale(scale * ui_scale(font_points()))
 
 
 def is_rail(osw):
@@ -291,7 +295,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         return False
     right, fb_h, scale = m
     fb_h = picture_height(fb_h)
-    scale = round(scale * 8) / 8 if right < RAIL_MAX * scale else draw_scale(scale)
+    scale = pixel_scale(scale) if right < RAIL_MAX * scale else draw_scale(scale)
     alpha = material_alpha(os_window_id)
     try:
         from kitty.fast_data_types import get_options
