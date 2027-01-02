@@ -402,8 +402,10 @@ for name, px, py in (("tl", 1, 1), ("tr", W-1, 1), ("bl", 1, H-1), ("br", W-1, H
     time.sleep(.35)
     assert active() == origin
 # In a narrow window the card covers the sidebar's edge, whose colour the frame around the panes takes.
+wide = [w["columns"] for w in panes()]
 x("windowsize", xid, 700, H)
 until("the window did not resize", lambda p: p.size == (700, H), "frame-small")
+until("the panes did not follow", lambda: [w["columns"] for w in panes()] != wide)      # until then it shows the old layout, cut off
 bare = steady("frame-bare")
 x("key", "ctrl+alt+v")
 until("the palette did not open", lambda: active() != origin)
