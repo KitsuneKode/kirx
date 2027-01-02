@@ -80,7 +80,7 @@ class CloseCrossTest(unittest.TestCase):
             s = PX.pixel_scale(dpi / 96)
             PX._S.windows[7]["sig"] = ((), None, 300, 900, s, "")
             left = 300 - PX.CLOSE_W * s
-            self.assertEqual(PX.close_hit(7, left, 70), 11)
+            self.assertEqual(PX.close_hit(7, left, 70), (7, 11, 0))
             self.assertEqual(PX.close_hit(7, left - 1, 70), 0)
             self.assertEqual(PX.close_hit(7, 290, 64 + PX.TITLE_LINE * s), 0)
 
@@ -828,9 +828,9 @@ class ClickAreasAtEveryScaleTest(unittest.TestCase):
                     self.assertEqual(PX.band_at(7, w_px // 2, hb.y1 - 1).tab_id, hb.tab_id)
                     with patch.object(PX, "cross_shown", return_value=True):
                         x_edge = w_px - PX.CLOSE_W * sc
-                        self.assertEqual(PX.close_hit(7, x_edge, hb.y0 + 1), hb.tab_id)
+                        self.assertEqual(PX.close_hit(7, x_edge, hb.y0 + 1), (7, hb.tab_id, 0))
                         self.assertEqual(PX.close_hit(7, x_edge - 1, hb.y0 + 1), 0)
-                        self.assertEqual(PX.close_hit(7, w_px - 2, hb.y1 - 1), hb.tab_id)
+                        self.assertEqual(PX.close_hit(7, w_px - 2, min(hb.y1, hb.y0 + PX.TITLE_LINE * sc) - 1), (7, hb.tab_id, 0))
                 # Multi-line activity row: the second line of the same row is not the close cross.
                 act = G.by_activity([G.Row(1, "Alpha", "web", active=True, mark="claude", state="waiting", age="2m", message="Run tests?")])
                 aout = bar.render(act, pal, w_px / s, h_px / s, scale=s, activity=True)
@@ -838,7 +838,7 @@ class ClickAreasAtEveryScaleTest(unittest.TestCase):
                 self.assertGreater(atab.y1 - atab.y0, PX.TITLE_LINE * sc)
                 PX._S.windows[7] = {"sig": (act, pal, w_px, h_px, s, ""), "right": w_px, "hits": aout.hits}
                 with patch.object(PX, "cross_shown", return_value=True):
-                    self.assertEqual(PX.close_hit(7, w_px - 2, atab.y0 + PX.TITLE_LINE * sc - 1), 1)
+                    self.assertEqual(PX.close_hit(7, w_px - 2, atab.y0 + PX.TITLE_LINE * sc - 1), (7, 1, 0))
                     self.assertEqual(PX.close_hit(7, w_px - 2, atab.y0 + PX.TITLE_LINE * sc), 0)
 
                 # 3. Rail (compact sidebar): shader scale, footer buttons, row markers and corner cross.
@@ -853,9 +853,9 @@ class ClickAreasAtEveryScaleTest(unittest.TestCase):
                 rtab = next(hb for hb in rout.hits if hb.kind == "tab")
                 with patch.object(PX, "cross_shown", return_value=True):
                     start = min(rw_px - 20 * rsc, rw_px / 2 + 2 * rsc)
-                    self.assertEqual(PX.close_hit(8, start, rtab.y0 + 1), rtab.tab_id)
+                    self.assertEqual(PX.close_hit(8, start, rtab.y0 + 1), (8, rtab.tab_id, 0))
                     self.assertEqual(PX.close_hit(8, start - 1, rtab.y0 + 1), 0)
-                    self.assertEqual(PX.close_hit(8, start + 1, rtab.y0 + 20 * rsc - 1), rtab.tab_id)
+                    self.assertEqual(PX.close_hit(8, start + 1, rtab.y0 + 20 * rsc - 1), (8, rtab.tab_id, 0))
                     self.assertEqual(PX.close_hit(8, start + 1, rtab.y0 + 20 * rsc), 0)
 
                 # 4. Pane card header buttons match kittymux-cards.slang button boxes.
