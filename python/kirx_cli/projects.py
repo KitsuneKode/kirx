@@ -1,12 +1,14 @@
 """Execute validated Projects choices in the originating kitty."""
 import codecs
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import json
 import os
+import select
 import shutil
 import sys
 import termios
 import threading
+import time
 import tty
 from types import SimpleNamespace
 
@@ -18,6 +20,7 @@ import kittymux_launcher as launcher
 import kittymux_modal as modal
 import kittymux_projectcard as card
 import kittymux_projects as plans
+import kittymux_rexclient as rexclient
 import kittymux_setups as setups
 import kittymux_workflows as workflows
 import kittymux_worktrees as trees
@@ -27,6 +30,10 @@ from .common import STATE
 from .sockets import _ls, _no_socket, _own_kitty_socket, _run
 
 _SHELLS = {"bash", "zsh", "fish", "sh", "dash", "ksh", "nu"}
+
+
+class Usage(ValueError):
+    """Used wrongly: exit 2. Everything else is exit 1."""
 
 
 def _ask(label):
@@ -69,6 +76,9 @@ def _save(ctx, name, overlay):
     if not overlay:
         # A shell invoking 'setup --save' has kirx itself in the foreground.
         wins = [dict(w, foreground_processes=[]) if w["id"] == ctx.window_id else w for w in wins]
+    for w in wins:
+        if rexclient.VAR_BLOCK in (w.get("user_vars") or {}):       # What runs here is the client that shows it.
+            raise ValueError(f"Pane {w['id']} runs in Rex, and a setup holds only local panes. Save a tab without Rex panes")
     plan = plans.capture(dict(ctx.tab, windows=wins))
     path = setups.save(STATE, name, plan)
     print(f"Saved {name} in {path}")
@@ -135,7 +145,8 @@ def _idle(argv):
 
 
 def _running(sock, tree, *folders):
-    """{(pane, its process, program, its command line): words} for every agent and program in this checkout, or in a pane kirX opened for it."""
+    """{(pane, its process, program, its command line): words} for every agent and program in this checkout, or in a pane kirX opened for it.
+    A pane can run several at once, and each is one entry."""
     data = _ls(sock, fresh=True)
     if not data:
         raise ValueError("kirX cannot ask kitty which tabs are open. Try again in a moment")
@@ -146,15 +157,15 @@ def _running(sock, tree, *folders):
         here = token and said.get("kirx_worktree") == token or any(p.startswith(f + "/") for p in places for f in folders)
         argvs = {p.get("pid"): p.get("cmdline") or [] for p in procs}
         busy = [pid for pid, argv in argvs.items() if pid != os.getpid() and argv[-3:] != ["--to", sock, "ls"] and not _idle(argv)]     # Not this command itself.
-        if here and busy:
-            pid, agent = next(((pid, agent) for pid in busy if (agent := agents.agent_in(argvs[pid], said))), (busy[0], None))
+        for pid in busy if here else ():
+            agent = agents.agent_in(argvs[pid], said)
             what = agents.product_label(agent) if agent else next(iter(agents.program_names(argvs[pid])), "A program")
             found[win["id"], win["pid"], pid, *argvs[pid]] = launcher.clean_text(what, 80) + f' in pane {win["id"]}'
     return found
 
 
-def _stop(look, yes, asked=()):
-    """What may be stopped: all that runs there, once a person said yes to it. Asks again while something new is there."""
+def _stop(look, yes, asked):
+    """What a person said yes to: all that runs there. Asks again while something new is there."""
     while (now := look()).keys() - asked:
         who = f"{', '.join(now.values())} {'is' if len(now) == 1 else 'are'} running there. "
         if yes or not sys.stdin.isatty():
@@ -162,8 +173,14 @@ def _stop(look, yes, asked=()):
         if _ask(who + "Stop it and close the pane? Type y or yes, or Esc to leave it running › ").strip().lower() not in ("y", "yes"):
             print("Left as it is")
             raise KeyboardInterrupt         # As Esc does.
-        asked = now.keys()
-    return now
+        asked = now
+    return {**now, **asked}
+
+
+def _ended(programs, wait=5):
+    """Whether all of these have ended, after `wait` seconds at most. Each is a pidfd, which never means another program."""
+    end = time.monotonic() + wait
+    return all(select.select([fd], [], [], max(0, end - time.monotonic()))[0] for fd in programs)
 
 
 def _put_away(sock, repo, name, yes):
@@ -171,18 +188,52 @@ def _put_away(sock, repo, name, yes):
     folder, asked = tree.folder(), {}
     if folder != tree.trashed:
         print(trees.summary(tree), flush=True)
-        asked = _stop(lambda: _running(sock, tree, folder), yes)
+        asked = _stop(lambda: _running(sock, tree, folder), yes, asked)
     tree = trees.put_away(repo, name)
     print(f"{tree.name} is in the Trash. Bring it back with: {trees._say('restore', tree.name)}", flush=True)
-    for win, pid, *_ in _stop(lambda: _running(sock, tree, folder, tree.trashed), yes, asked):
-        if _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{win} and pid:{pid}"], 5)[0]:
-            raise ValueError("A pane may still be open. An agent there now works in the Trash, so close it yourself")
+    there = lambda: _running(sock, tree, folder, tree.trashed)        # noqa: E731
+    if asked := _stop(there, yes, asked):
+        wrong = _close(sock, there, asked)
+        trees.keep(repo, name)      # What they committed between the look and their end.
+        if wrong:
+            raise ValueError(wrong)
     return 0
+
+
+def _close(sock, look, asked):
+    """Close each pane that shows only what was approved, read again just before. Returns what went wrong, if anything did.
+    kitty closes a pane, not a program: what starts in the instant between that look and the close goes with it."""
+    left, programs = [], []
+    try:
+        for win, pid in dict.fromkeys(key[:2] for key in asked):
+            now = {key: words for key, words in look().items() if key[:2] == (win, pid)}
+            if now.keys() - asked:
+                left += now.values()
+                continue
+            for key in now:
+                with suppress(ProcessLookupError, TypeError):       # Ended just now, or kitty could not say which it is.
+                    programs.append(os.pidfd_open(key[2]))
+            if now and _run(["kitty", "@", "--to", sock, "close-window", "--match", f"id:{win} and pid:{pid}"], 5)[0]:
+                left += now.values()
+        ended = _ended(programs)
+        if left:
+            return f"{', '.join(left)} may still run, and now works in the Trash. It started after you answered, or kitty did not close the pane. Look there and close it yourself"
+        if not ended:
+            return "A program has not stopped although its pane is closed, and it now works in the Trash. Stop it yourself. Commits it drops from here on can be lost after 30 days"
+        return ""
+    finally:
+        for fd in programs:
+            os.close(fd)
+
+
+WORDS = {"new": (2, 3), "list": (0,), "put-away": (1,), "restore": (1,)}      # How many words each takes. `files` takes any.
 
 
 def _worktree(argv):
     op, *rest = argv or [""]
     yes, rest = "--yes" in rest, [a for a in rest if a != "--yes" or op == "files"]
+    if op != "files" and len(rest) not in WORDS.get(op, ()):
+        raise Usage("Use: kirx worktree new BRANCH AGENT [BASE], list, put-away NAME [--yes], restore NAME or files [PATH… | --none]")
     repo = trees.main_checkout(os.getcwd())
     if op == "files":
         if rest:
@@ -191,25 +242,23 @@ def _worktree(argv):
         if not rest:
             print("Suggestions", json.dumps(copies.suggestions(repo)))
         return 0
-    if op == "list" and not rest:
+    if op == "list":
         for tree in trees.checkouts(repo):
             print(tree.name, "in the Trash" if tree.trashed else "unfinished" if tree.unfinished else tree.listed, sep="\t")
         return 0
-    if op == "restore" and len(rest) == 1:
+    if op == "restore":
         print(f"{rest[0]} is back in {trees.restore(repo, rest[0])}")
         return 0
     sock = _own_kitty_socket()
     if not sock:
         return _no_socket("worktree")
-    if op == "put-away" and len(rest) == 1:
+    if op == "put-away":
         return _put_away(sock, repo, rest[0], yes)
-    if op == "new" and len(rest) in (2, 3):
-        branch, agent, *base = rest
-        if agent not in agents.AGENTS or not shutil.which(agent):
-            raise ValueError(f"{agent!r} is not an installed agent. Choose from: {', '.join(a for a in agents.AGENTS if shutil.which(a)) or 'none found, install one first'}")
-        ctx = _context(sock, os.environ.get("KITTY_WINDOW_ID"))
-        return _launch(sock, ctx, agent, [], _make(repo, branch, *base))
-    raise ValueError("Use: kirx worktree new BRANCH AGENT [BASE], list, put-away NAME [--yes], restore NAME or files [PATH… | --none]")
+    branch, agent, *base = rest
+    if agent not in agents.AGENTS or not shutil.which(agent):
+        raise ValueError(f"{agent!r} is not an installed agent. Choose from: {', '.join(a for a in agents.AGENTS if shutil.which(a)) or 'none found, install one first'}")
+    ctx = _context(sock, os.environ.get("KITTY_WINDOW_ID"))
+    return _launch(sock, ctx, agent, [], _make(repo, branch, *base))
 
 
 def _make(repo, branch, base="HEAD"):
@@ -220,6 +269,9 @@ def _make(repo, branch, base="HEAD"):
 def _execute(argv, choice):
     if argv[:1] == ["worktree"]:
         return _worktree(argv[1:])
+    save = argv[1:2] == ["--save"]
+    if not choice and (len(argv) != 2 + save or argv[-1].startswith("-")):
+        raise Usage("Use: kirx setup NAME, or kirx setup --save NAME")
     sock = _own_kitty_socket()
     if not sock:
         return _no_socket("projects")
@@ -227,11 +279,7 @@ def _execute(argv, choice):
     parent = os.getenv("KIRX_PROJECT_ORIGIN") if choice else None
     ctx = _context(sock, parent or own)
     if not choice:
-        if len(argv) == 3 and argv[1] == "--save":
-            return _save(ctx, argv[2], None)
-        if len(argv) == 2:
-            return _open(sock, ctx, argv[1])
-        raise ValueError("Use: kirx setup NAME, or kirx setup --save NAME")
+        return _save(ctx, argv[2], None) if save else _open(sock, ctx, argv[1])
     op = choice["op"]
     if not parent:
         return _run(["kitty", "@", "--to", sock, "launch", "--type=overlay", "--cwd=current",
@@ -275,6 +323,6 @@ def project_cmd(argv, choice=None):
                 _ask("Enter to close")
             except KeyboardInterrupt:
                 pass
-        return 1
+        return 2 if isinstance(e, Usage) else 1
     except KeyboardInterrupt:
         return 1

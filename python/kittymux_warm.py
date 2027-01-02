@@ -35,7 +35,8 @@ AFTER_CARD = 0.6                 # and after a card that had to start the ordina
 ENV = ("KITTYMUX_STATE", "KITTYMUX_READY_S", "KITTY_CONFIG_DIRECTORY", "KITTY_CACHE_DIRECTORY", "XDG_CONFIG_HOME", "XDG_CONFIG_DIRS",
        "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "HOME", "SHELL", "LANG", "LANGUAGE",
        "FONTCONFIG_FILE", "FONTCONFIG_PATH", "PYTHONPYCACHEPREFIX", "PYTHONPATH", "PYTHONHOME", "GI_TYPELIB_PATH", "LD_LIBRARY_PATH")
-MODULES = ("kittymux_cardpx", "kittymux_above", "kittymux_tabsnap", "kittymux_pick", "kittymux_sockets", "kittymux_ports", "kittymux_away")
+MODULES = ("kittymux_cardpx", "kittymux_above", "kittymux_tabsnap", "kittymux_pick", "kittymux_sockets", "kittymux_projectcard", "kittymux_setups", "kittymux_forks",
+           "kittymux_ports", "kittymux_away")
 _RT = sys.modules.setdefault("_kittymux_warm_rt", types.SimpleNamespace(conn=None, name="", ready=False, timer=None, code=None))
 
 

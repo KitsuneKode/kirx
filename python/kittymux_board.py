@@ -29,6 +29,7 @@ MAX_PASTE = 32768
 DONE = " <!-- done -->"
 CHECK = re.compile(r"^- \[([ xX])\] (.*)$")
 SPARE = "ideas-recovered-"
+BEFORE = SPARE + "before-"      # the list as it was before a save, kept where nobody can tell whether it is still open
 BAD_LOCK = "Its lock file is a link or not a file"
 START = ("import sys,os;sys.path.insert(0,sys.argv[1]);from kittymux_board_pane import run;"
          "run();sys.stdout.flush();os._exit(0)")
@@ -140,24 +141,44 @@ def swap(a, b):
         return
     if call and ctypes.get_errno() not in (errno.ENOSYS, errno.EINVAL):
         raise OSError(ctypes.get_errno(), "")
-    # No such step here (macOS, some network drives). `b` always exists, and what it was keeps a name.
+    # No such step here (macOS, some network drives). Take what is there now, then put ours only where nothing is. Killed in between,
+    # `b` is gone and `hold` is it: a name `recovered` finds.
     hold = f"{a}~"
-    os.link(b, hold)
-    os.replace(a, b)
+    os.link(a, hold)            # a disk without hard links fails here, with nothing changed
+    try:
+        os.rename(b, hold)
+    except OSError:
+        os.unlink(hold)
+        raise
+    try:
+        os.link(a, b)
+    except OSError:             # an editor has saved meanwhile
+        raise ValueError(f"Another program changed Ideas too. One version is in {os.path.basename(hold)}") from None
     os.replace(hold, a)
 
 
-def holds(path, raw):
-    """Whether the file is exactly `raw` and no program has it open to write more. A file system that cannot say counts as none."""
+def settle(path, raw):
+    """Whether the file is exactly `raw` and no program has it open to write more. Then it goes. Where the system cannot say who has it open,
+    it stays beside the list, and only the newest five do."""
     if path.is_symlink():
         return False
+    sure = True
     with path.open("rb") as f:
         try:
             fcntl.fcntl(f, fcntl.F_SETLEASE, fcntl.F_RDLCK)
         except (AttributeError, OSError) as exc:
             if getattr(exc, "errno", 0) == errno.EAGAIN:
                 return False
-        return f.read() == raw
+            sure = False
+        if f.read() != raw:
+            return False
+    if sure:
+        path.unlink()
+        return True
+    path.rename(path.with_name(f"{BEFORE}{time.time_ns()}.md"))
+    for old in sorted(path.parent.glob(BEFORE + "*"))[:-5]:
+        old.unlink()
+    return True
 
 
 def replace(path, before, raw):
@@ -176,13 +197,11 @@ def replace(path, before, raw):
     except OSError:
         spare.unlink()          # ours: nothing has changed places
         raise
-    if holds(spare, before):
-        spare.unlink()
+    if settle(spare, before):
         return True
     with suppress(OSError):
         swap(spare, path)
-        if holds(spare, raw):
-            spare.unlink()
+        if settle(spare, raw):
             return False
     raise ValueError(f"Another program changed Ideas too. One version is in {spare.name}")
 
@@ -190,7 +209,7 @@ def replace(path, before, raw):
 def recovered(path):
     """What a save that was killed left beside the file. Our lock says that no save is under way."""
     with locked(path.with_suffix(".lock")):
-        return sorted(p.name for p in path.parent.glob(SPARE + "*"))
+        return sorted(p.name for p in path.parent.glob(SPARE + "*") if not p.name.startswith(BEFORE))
 
 
 def change(*args, **kwargs):
@@ -402,7 +421,7 @@ class Ideas:
         if self.editing:
             return
         before, i = self.snapshot, self.current
-        old = before.ideas
+        old, chosen = before.ideas, selection(before, i)
         self.snapshot = read(self.path)
         items = self.snapshot.ideas
         if 0 <= i < len(old):
@@ -410,7 +429,10 @@ class Ideas:
             self.current = -1 if at is None else at
         elif not old:
             self.current = 0
-        if self.current < 0 or not selection(self.snapshot, self.current):
+        now = selection(self.snapshot, self.current)
+        if self.offer and now != chosen:        # what was sent is not what is chosen now
+            self.offer, self.note = None, ""
+        if self.current < 0 or not now:
             self.button = -1
 
     def destinations(self):

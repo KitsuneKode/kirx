@@ -9,22 +9,18 @@ for tool in kitty Xvfb python3 xdotool; do
 done
 T=$(mktemp -d "${TMPDIR:-/tmp}/board.XXXXXX")
 KPID="" XPID=""
+LAUNCHED_FROM=${KITTY_LISTEN_ON:-} RUNTIME=${XDG_RUNTIME_DIR:-/nonexistent}
+. "$ROOT/tests/others.sh"; others_before
 cleanup() {
+    local rc=$?
     for pid in "$KPID" "$XPID"; do
         if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
     done
     [ -n "${KEEP:-}" ] || rm -rf -- "$T"
+    KITTY_LISTEN_ON=$LAUNCHED_FROM XDG_RUNTIME_DIR=$RUNTIME others_same || [ "$rc" != 0 ] || rc=1
+    exit "$rc"
 }
 trap cleanup EXIT
-ORIGINAL_RUNTIME=${XDG_RUNTIME_DIR:-/nonexistent}
-others() {
-    for socket in /tmp/mykitty-* "$ORIGINAL_RUNTIME"/mykitty-*; do
-        if [ -S "$socket" ] && [ -O "$socket" ]; then
-            kitty @ --to "unix:$socket" ls 2>/dev/null | python3 -c 'import json,sys;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' || true
-        fi
-    done
-}
-BEFORE=$(others)
 mkdir -m700 "$T"/{home,run,state,config,project,other}
 unset KITTY_LISTEN_ON KITTY_WINDOW_ID KITTY_PID KITTYMUX_TARGET KITTYMUX_TARGET_PID WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE
 export HOME=$T/home XDG_RUNTIME_DIR=$T/run KITTYMUX_SOCKET_DIRS=$T/run KITTYMUX_STATE=$T/state KITTYMUX_NOTIFY=0
@@ -132,10 +128,16 @@ agent() { printf idle > "$T/$2"; rc launch --keep-focus --type=tab --tab-title "
 
 step 'two quick opens make one panel'
 board add One >/dev/null; board add Two >/dev/null
-( flock 9; exec sleep 300 ) 9>"$(dirname "$(find "$T/state/boards" -name ideas.md)")/open.lock" & HOLD=$!   # a crash while it held the lock
-sleep .2; kill -9 "$HOLD"; wait "$HOLD" 2>/dev/null || true
+( flock 9; : > "$T/held"; exec sleep 300 ) 9>"$(dirname "$(find "$T/state/boards" -name ideas.md)")/open.lock" & HOLD=$!   # a crash while it held the lock
+for _ in {1..200}; do [ ! -e "$T/held" ] || break; sleep .05; done
+[ -e "$T/held" ] || fail 'the lock was never held'
+kill -9 "$HOLD"; wait "$HOLD" 2>/dev/null || true
 board & A=$!; board & B=$!; wait "$A" "$B"
 [ "$(windows ideas | wc -w)" = 1 ] || fail "panels: $(windows ideas)"
+expect 'No agent is open in this project'
+rc action --match title:^Ideas$ close_window; for _ in {1..40}; do [ -n "$(windows ideas)" ] || break; sleep .08; done
+[ -z "$(windows ideas)" ] || fail 'the panel did not close'
+board && [ "$(windows ideas | wc -w)" = 1 ] || fail 'Ideas did not open again while undo close still keeps the closed panel'
 expect 'No agent is open in this project'
 CLAUDE=$(agent claude first project 'Review the checkout flow'); CODEX=$(agent codex second project 'Fix tests')
 agent claude foreign other Elsewhere >/dev/null
@@ -253,5 +255,4 @@ saved "$T/state/sessions/by-hand.kitty-session" 'by hand'
 AUTO=$T/state/sessions/autosave-$KPID.kitty-session
 rm -f "$AUTO"; rc kitten "$T/inside.py" autosave; saved "$AUTO" 'autosave'
 rm -f "$AUTO"; rc action quit; wait "$KPID" || true; KPID=""; saved "$AUTO" 'on exit'
-[ "$BEFORE" = "$(others)" ] || { echo 'FAIL: another kitty changed'; exit 1; }
 echo 'PASS: one panel, one paste without Enter, questions and shells get nothing, files, and every agent in every saved session'

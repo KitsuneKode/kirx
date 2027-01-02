@@ -21,7 +21,7 @@ def handle_result(args, answer, target_window_id, boss):
     root = args[2]
     if args[1] == "find":
         for w in boss.window_id_map.values():
-            if board.is_board(w.child.argv) and board.project(w.child.cwd) == root:
+            if not getattr(w, "_kirx_closed", False) and board.is_board(w.child.argv) and board.project(w.child.cwd) == root:
                 return str(w.id)
         return ""
     if args[1] == "targets":

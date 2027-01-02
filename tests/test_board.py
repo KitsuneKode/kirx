@@ -533,6 +533,66 @@ class LastCheckTests(unittest.TestCase):
         self.assertIn(kept.name, str(why.exception))
         self.assertEqual((self.path.read_text(), kept.read_text()), ("- [ ] Second\n", "- [ ] Third\n"))
 
+    def test_without_an_atomic_exchange_nothing_is_overwritten(self):
+        import errno
+        from unittest.mock import patch
+        rename, link = os.rename, os.link
+        for theirs in ("- [ ] Theirs\n", None):
+            self.path.write_text("- [ ] One\n")
+
+            def between(a, b):
+                rename(a, b)
+                if a == self.path:                  # the list is away for a moment
+                    if theirs is None:
+                        raise KeyboardInterrupt     # killed there
+                    self.path.write_text(theirs)
+            with patch.object(B.ctypes, "CDLL", lambda *a, **k: object()), patch.object(os, "rename", between), \
+                    self.assertRaises((ValueError, KeyboardInterrupt)) as why:
+                B.change(self.path, "add", text="Mine")
+            hold = B.recovered(self.path)[-1]
+            self.assertEqual((self.root / hold).read_text(), "- [ ] One\n")
+            if theirs:
+                self.assertEqual(self.path.read_text(), theirs)
+                self.assertIn(hold, str(why.exception))
+            for p in self.beside():
+                p.unlink()
+        self.path.write_text("- [ ] One\n")
+        with patch.object(B.ctypes, "CDLL", lambda *a, **k: object()), patch.object(os, "link", side_effect=OSError(errno.EPERM, "")), self.assertRaises(ValueError):
+            B.change(self.path, "add", text="Mine")         # a disk without hard links
+        self.assertEqual((self.path.read_text(), self.beside()), ("- [ ] One\n", []))
+
+    def test_what_cannot_be_checked_is_kept_the_newest_five(self):
+        import errno
+        from unittest.mock import patch
+        self.path.write_text("- [ ] One\n")
+        cut = self.root / "ideas-recovered-0000.md"
+        cut.write_text("- [ ] From a save that was cut short\n")
+        with patch.object(B.fcntl, "fcntl", side_effect=OSError(errno.EINVAL, "")):
+            for n in range(8):
+                B.change(self.path, "add", text=f"Idea {n}")
+        kept = sorted(p for p in self.beside() if p != cut)
+        self.assertEqual([self.texts(p)[-1] for p in kept], [f"Idea {n}" for n in range(2, 7)])
+        self.assertEqual(B.recovered(self.path), [cut.name])        # only that one is worth a word when Ideas opens
+
+    def test_what_a_press_did_is_about_the_ideas_it_sent(self):
+        B.change(self.path, "add", text="One")
+        claude = B.Target(1, "claude")
+        model = B.Ideas(self.path, B.change(self.path, "add", text="Two"), (claude,))
+        sent = []
+
+        def send(dest, *what):
+            sent.append(what)
+            model.answer(dest, "put")
+        model.act("c", send)
+        B.change(self.path, "add", text="Three")        # the same selection
+        model.reload()
+        self.assertEqual(model.offer, (claude, "put"))
+        B.change(self.path, "tick", 1)
+        model.reload()
+        self.assertEqual((model.offer, model.note), (None, ""))
+        model.act("c", send)
+        self.assertEqual(len(sent), 2)
+
     def test_a_program_still_writing_is_waited_for(self):
         import threading
         self.path.write_text("- [ ] One\n")
@@ -604,6 +664,7 @@ class LastCheckTests(unittest.TestCase):
             for _ in range(200):
                 found = found or S.target(N(id=1, child=N(child_fd=fd)), root) or time.sleep(.02)
             self.assertEqual(found, S.target(N(id=1, child=N(child_fd=fd)), root))
+            self.assertIsNone(S.target(N(id=1, child=N(child_fd=fd), _kirx_closed=True), root))      # a closed pane that undo still keeps
             seen.append(found)
             os.close(fd)
             os.waitpid(pid, 0)
