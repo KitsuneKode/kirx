@@ -174,7 +174,7 @@ class Desk:
         self.door.listen(16)
         control.on_event = self.event
         scope = {"event_scope": "all"}
-        if control.request_id:                          # already sent with the upgrade
+        if isinstance(control, RA.RexControl) and ("session.attach_all", json.dumps(scope)) in control.sent:
             self.listed({"payload": control.call("session.attach_all", scope)})
             if self.full_list:
                 ssh._write(ssh._file(host, "names"), {"keeper": os.getpid(), "labels": self.model.labels})
