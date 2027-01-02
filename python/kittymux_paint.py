@@ -219,11 +219,14 @@ class Painter:
         return w / self.s
 
     def whole(self, x, cy, text, size, color, room, **kw):
-        """`text`, smaller when `room` is too narrow for it: what someone is asked to allow is never cut."""
-        w = self.text_w(text, size, plain=True, **kw)
-        if w > room:
+        """`text`, smaller when `room` is too narrow for it: what someone is asked to allow is never cut. The boxes of letters no font has do
+        not shrink like letters, so it measures again, and refuses the picture when it still does not fit: whoever asked shows text."""
+        for _ in range(4):
+            w = self.text_w(text, size, plain=True, **kw)
+            if w <= room:
+                return self.text(x, cy, text, size, color, plain=True, **kw)
             size *= 0.98 * max(1, room) / w
-        return self.text(x, cy, text, size, color, plain=True, **kw)
+        raise Error("a command that does not fit its card")
 
     def text_w(self, text, size, **kw):
         return self.size(self.layout(text, size, **kw))[0] / self.s
