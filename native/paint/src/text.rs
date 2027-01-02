@@ -112,6 +112,10 @@ fn face_of(fonts: &mut Fonts, list: usize, cluster: &str) -> Option<u32> {
     )
 }
 
+/// What opens, each with what closes it: the second is in the script, and so in the font, of the first.
+const PAIRS: &str =
+    "()[]{}<>«»‘’“”‹›⁅⁆⁽⁾₍₎〈〉❨❩❪❫❬❭❮❯❰❱❲❳❴❵⟦⟧⟨⟩⟪⟫《》「」『』【】〔〕〖〗〘〙〚〛";
+
 fn runs(fonts: &mut Fonts, text: &str, style: &Style) -> Result<(Vec<Run>, bool)> {
     let bidi = (!text.is_ascii()).then(|| ParagraphBidiInfo::new(text, None));
     let level = |at: usize| bidi.as_ref().map_or(Level::ltr(), |b| b.levels[at]);
@@ -122,12 +126,22 @@ fn runs(fonts: &mut Fonts, text: &str, style: &Style) -> Result<(Vec<Run>, bool)
         .find(|&s| !common(s))
         .unwrap_or(Script::LATIN);
     let mut out: Vec<Run> = vec![];
+    let mut open: Vec<(char, Script)> = vec![];
     for (at, cluster) in text.grapheme_indices(true) {
         let own = cluster
             .chars()
             .map(|c| unicode::script(c as u32))
             .find(|&s| !common(s));
         script = own.unwrap_or(script);
+        let c = cluster.chars().next().unwrap_or(' ');
+        if let Some(i) = PAIRS.chars().position(|p| p == c).filter(|_| own.is_none()) {
+            if i % 2 == 0 {
+                open.extend(PAIRS.chars().nth(i + 1).map(|close| (close, script)));
+            } else if let Some(at) = open.iter().rposition(|o| o.0 == c) {
+                script = open[at].1;
+                open.truncate(at);
+            }
+        }
         let (range, level) = (at..at + cluster.len(), level(at));
         let blank = cluster.chars().all(char::is_whitespace);
         let pictures = fonts.list("emoji", 400, Script::COMMON)?;
@@ -165,6 +179,16 @@ fn runs(fonts: &mut Fonts, text: &str, style: &Style) -> Result<(Vec<Run>, bool)
             if words > 0 {
                 (r.text.end, range.start) = (r.text.start + words, r.text.start + words);
             }
+        }
+        // Before the first word, or after a picture, it is in the font of what comes next.
+        if let Some(r) = out.pop_if(|r| {
+            r.level == level
+                && r.script == script
+                && list != pictures
+                && face.is_some()
+                && text[r.text.clone()].trim().is_empty()
+        }) {
+            range.start = r.text.start;
         }
         match out.last_mut() {
             Some(r)
@@ -285,7 +309,7 @@ fn shape(fonts: &mut Fonts, text: &str, style: &Style) -> Result<Shaped> {
                         face,
                         id: info.glyph_id,
                     },
-                    advance: at.x_advance as f32 * k,
+                    advance: (at.x_advance as f32 * k * 1024.0).round() / 1024.0, // Pango's unit, so that widths add up as there
                     dx: at.x_offset as f32 * k,
                     dy: at.y_offset as f32 * k,
                     cluster,
@@ -406,7 +430,7 @@ pub fn line(fonts: &mut Fonts, text: &str, style: &Style) -> Result<Line> {
     Ok(Line {
         glyphs,
         size: style.size,
-        width: (shaped.width - 0.01).ceil(),
+        width: shaped.width.ceil(),
         ascent: shaped.ascent,
         height: shaped.ascent + shaped.descent,
     })

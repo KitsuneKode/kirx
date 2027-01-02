@@ -259,6 +259,18 @@ fn a_character_no_font_has_is_a_box_with_its_number() {
 }
 
 #[test]
+fn a_bracket_closes_in_the_font_it_opened_in() {
+    let _one = locked(&ONE_AT_A_TIME);
+    let l = Text::plain("שלום (v2)");
+    let brackets: Vec<u32> = [0, 3]
+        .map(|i| match l.glyphs()[i].shape {
+            Shape::Glyph { face, .. } | Shape::Missing { face, .. } => face,
+        })
+        .to_vec();
+    assert_eq!(brackets[0], brackets[1]);
+}
+
+#[test]
 fn text_is_cut_to_its_room() {
     let _one = locked(&ONE_AT_A_TIME);
     let long = "feature/sidebar-rows-keep-their-width";
