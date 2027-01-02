@@ -414,7 +414,7 @@ def frame(osw):
     """The bounds the cards keep clear of, the display's scale and the cell."""
     from kitty.fast_data_types import pt_to_px, viewport_for_window
     central, _, vw, vh, cw, ch = viewport_for_window(osw)
-    return (central.left, 0, vw, vh), max(1, pt_to_px(72, osw) / 96), (cw, ch)
+    return (central.left, 0, vw, vh), atlas.pixel_scale(pt_to_px(72, osw) / 96), (cw, ch)
 
 
 def scene(tm, width, height, drawn):

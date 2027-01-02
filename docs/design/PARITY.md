@@ -45,7 +45,7 @@ New installs select the left sidebar and request cards. Kitty keeps regular head
 
 ## Sizes
 
-Logical pixels. They follow the font size and the screen's scale (`kittymux_pxbar.ui_scale`). The compact rail follows the kirX mock and scales with the display. The other values come from the measurements of Rex 1.0.0 in `docs/mac-parity.md` of the MIT project rex-gnome; we have not measured the Mac app ourselves.
+Logical pixels. They follow the font size and the screen's scale (`kittymux_pxbar.ui_scale`). Display scale follows the 36 px pane header rounded to a device pixel. At 120, 128 and 144 DPI the header is 45, 48 and 54 pixels tall. The sidebar, palette and menu use the same unit for drawing and hits, with the existing font adjustment. The compact rail follows the kirX mock and scales with the display. The other values come from the measurements of Rex 1.0.0 in `docs/mac-parity.md` of the MIT project rex-gnome; we have not measured the Mac app ourselves.
 
 | Token | Value | Token | Value |
 | --- | --- | --- | --- |

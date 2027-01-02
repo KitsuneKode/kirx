@@ -75,6 +75,15 @@ class CloseCrossTest(unittest.TestCase):
         self.assertEqual(PX.close_hit(7, 290, 70), 11)
         self.assertEqual(PX.close_hit(7, 270, 95), 11)
 
+    def test_fractional_cross_boundaries_use_the_published_scale(self):
+        for dpi in (120, 128, 144):
+            s = PX.pixel_scale(dpi / 96)
+            PX._S.windows[7]["sig"] = ((), None, 300, 900, s, "")
+            left = 300 - PX.CLOSE_W * s
+            self.assertEqual(PX.close_hit(7, left, 70), 11)
+            self.assertEqual(PX.close_hit(7, left - 1, 70), 0)
+            self.assertEqual(PX.close_hit(7, 290, 64 + PX.TITLE_LINE * s), 0)
+
     def test_the_title_and_the_second_line_are_not_the_cross(self):
         self.assertEqual(PX.close_hit(7, 120, 70), 0)
         self.assertEqual(PX.close_hit(7, 290, 100), 0)
@@ -331,8 +340,8 @@ class UiScaleTest(unittest.TestCase):
                 patch.object(PX, "font_points", return_value=14.5), \
                 patch.dict(sys.modules, {"kitty.fast_data_types": fdt, "kittymux_barpx": types.SimpleNamespace(render=fake_render)}):
             PX.publish(9, G.group([G.Row(tab_id=1, title="t", project="p", active=True)]), None)
-        k = round(PX.ui_scale(14.5) * 8) / 8                      # eighths: the picture's scale run (8 x scale px) encodes it exactly,
-        self.assertEqual(seen["scale"] * 8, int(seen["scale"] * 8))   # so the shaders decode the same scale (CodeRabbit on #29)
+        k = round(PX.ui_scale(14.5) * 36) / 36
+        self.assertEqual(seen["scale"] * 36, round(seen["scale"] * 36))
         self.assertAlmostEqual(seen["scale"], k)
         self.assertAlmostEqual(seen["width"], 320 / k)
         self.assertAlmostEqual(seen["height"], 900 / k)

@@ -30,6 +30,7 @@ def shared_cells(windows):
 def _rail(tm, opts):
     """(its bar's width, (cell, scale, margin)) where the 48 px rail is drawn on kitty 0.51.1, else None."""
     from kitty.constants import version
+    from kittymux_atlas import pixel_scale
     from kitty.fast_data_types import LEFT_EDGE, pt_to_px, viewport_for_window
     if (tuple(version)[:3] != (0, 51, 1) or opts.tab_title_max_length != L.COMPACT_WIDTH
             or opts.tab_bar_edge != LEFT_EDGE or opts.tab_bar_style != "custom"):
@@ -41,7 +42,7 @@ def _rail(tm, opts):
     import kittymux_switches
     if not kittymux_switches.enabled("pxbar"):
         return None
-    return bar.width, (cell, pt_to_px(72, osw) / 96, central.left - bar.width)
+    return bar.width, (cell, pixel_scale(pt_to_px(72, osw) / 96), central.left - bar.width)
 
 
 def _set_rail(tms, opts, boss, always=False):

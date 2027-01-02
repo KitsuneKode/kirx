@@ -63,7 +63,6 @@ T_PAGE_HINT = B.T_META + 0.5
 MONO_CHAR_RATIO = 0.62
 
 # Scale estimation (matches kittymux_pxbar.ui_scale)
-SCALE_QUANT = 8
 DEFAULT_FONT_PT = 11.0
 CELL_PER_PT_96 = (4.0 / 3.0) * 1.335
 DPI_EST_LO = 1.15
@@ -151,15 +150,15 @@ class Card(NamedTuple):
 
 
 def scale_for(cell_h: int, *, font_pt=None, display_scale: float | None = None) -> float:
-    """Device px per drawn px, in eighths, matching kittymux_pxbar.ui_scale."""
+    """Device px per drawn px, matching the header and the sidebar."""
     pt = font_pt if isinstance(font_pt, (int, float)) and not isinstance(font_pt, bool) and font_pt > 0 else DEFAULT_FONT_PT
     ui = PX.ui_scale(pt)
     if isinstance(display_scale, (int, float)) and not isinstance(display_scale, bool) and display_scale > MIN_SCALE + SCALE_EPS:
-        return max(MIN_SCALE, round(display_scale * ui * SCALE_QUANT) / SCALE_QUANT)
+        return PX.pixel_scale(PX.pixel_scale(display_scale) * ui)
     base_cell = pt * CELL_PER_PT_96
     est_dpi = (cell_h / base_cell) if cell_h > 0 and base_cell > 0 else MIN_SCALE
     dpi = est_dpi if est_dpi >= DPI_EST_LO else MIN_SCALE
-    return max(MIN_SCALE, round(dpi * ui * SCALE_QUANT) / SCALE_QUANT)
+    return PX.pixel_scale(PX.pixel_scale(dpi) * ui)
 
 
 def _rows_room(pane_h: float, foot: float = FOOT_H, head: float = HEAD_H, row_h: float = ROW_H, body_pad: float = 0, top: float | None = None) -> float:

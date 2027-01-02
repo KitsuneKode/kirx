@@ -66,6 +66,7 @@ def mouse_code(left, button, action, point, last, origin=(0, 0)):
 
 
 def viewport(window):
+    from kittymux_atlas import pixel_scale
     from kitty.fast_data_types import pt_to_px, viewport_for_window
     osw = window.os_window_id
     import kittymux_pxbar as px
@@ -73,7 +74,7 @@ def viewport(window):
     # Pane headers sample the margins of the bar *after* kitty paints our
     # image. Covering those source pixels echoes card text in every header.
     atlas, inset = (state["right"], state.get("atlas_inset", 0)) if state.get("cards") else (0, 0)
-    return (*viewport_for_window(osw)[2:4], pt_to_px(72, osw) / 96, atlas, inset)
+    return (*viewport_for_window(osw)[2:4], pixel_scale(pt_to_px(72, osw) / 96), atlas, inset)
 
 
 def usable(boss) -> bool:
