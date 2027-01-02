@@ -27,6 +27,32 @@ kirx palette
 
 Use `kirx palette --help` for usage. Exit status is 2 for an unknown argument, and 1 when it is not started inside a kitty with a socket or when no pane is focused. `kirx act JSON` is what the palette runs after you choose. It is not meant to be typed: it refuses anything that is not one of the palette's own actions.
 
+## `kirx setup`
+
+Save this tab as a [named setup](/docs/users/sessions-and-restore#named-setups) or open one in a fresh tab in this kitty.
+
+```sh
+kirx setup --save morning
+kirx setup morning
+```
+
+## `kirx worktree`
+
+One branch and folder per agent, in `.worktrees/` of your project. Run these anywhere in the project. See [Prepare a worktree](/docs/users/launch-and-find-agents#prepare-a-worktree).
+
+```sh
+kirx worktree files                     # show the ignored files that are copied, and suggestions
+kirx worktree files .env.local cache    # choose them (--none clears the list)
+kirx worktree new fix-login codex       # new branch from HEAD, or add a base as the last word
+kirx worktree list                      # names, folders, what is in the Trash and what is unfinished
+kirx worktree put-away fix-login        # move the folder to the Trash
+kirx worktree restore fix-login         # bring it back
+```
+
+`put-away` prints one line first: the size and how many commits are not pushed. If an agent or another program runs in that folder in this kitty, it names the pane and asks before it stops anything. Only typing `y` or `yes` does that. With `--yes`, or outside a terminal, it never asks and never stops a program: it moves nothing and tells you which pane to close. A shell that waits at its prompt stays open.
+
+To put away a worktree that kirX did not make, give its full path from `git worktree list`. `kirx projects put-away` and `kirx projects restore` do the same as the commands here.
+
 ## `kirx projects`
 
 Inside kitty, open [Projects](/docs/users/sessions-and-restore#projects) to see open and saved folders. Choose a tab to go there, a conversation to resume it or **Start** to open a saved layout. **Open a folder** starts a shell in a new tab.

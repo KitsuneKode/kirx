@@ -371,7 +371,10 @@ class ValidateTests(unittest.TestCase):
                 self.assertIsNone(P.validate_action(dict(a, port=bad), in_kitty=True))
 
     def test_anything_else_is_refused(self):
-        bad = [{"op": "project", "path": "/", "do": "run"}, {"op": "project", "path": "relative", "do": "open"},
+        bad = [{"op": "setup", "name": "../x"}, {"op": "setup", "name": "lake", "approved": True},
+               {"op": "save-setup", "argv": ["id"]}, {"op": "fork", "tree": True, "stamp": "bad"},
+               {"op": "fork", "stamp": "a"*64, "tree": False, "argv": ["id"]},
+               {"op": "project", "path": "/", "do": "run"}, {"op": "project", "path": "relative", "do": "open"},
                {"op": "project", "path": "/", "do": "save", "argv": ["sh"]}, {"op": "project", "path": "/", "do": "away"},
                None, 5, "x", [], {}, {"op": "rm"}, {"op": "focus-tab"}, {"op": "focus-tab", "tab": -1}, {"op": "focus-tab", "tab": True},
                {"op": "focus-tab", "tab": "7"}, {"op": "focus-tab", "tab": 2 ** 41}, {"op": "jump", "pid": 1, "w": "x"}, {"op": "jump", "w": 5},

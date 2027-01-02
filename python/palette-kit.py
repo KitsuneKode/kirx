@@ -188,7 +188,7 @@ def read_palette() -> tuple:
     except (OSError, subprocess.SubprocessError):
         data = []
     panes = kittymux_agents.load_panes(os.path.join(_STATE_DIR, f"panes-{os.getppid()}.json"))
-    import kittymux_ports
+    import kittymux_projectcard
     origin = _origin()
     # Loading the Rex attach client is unnecessary for a local shell.
     pane = next((w for o in data for t in o.get("tabs", []) for w in t.get("windows", []) if w.get("id") == origin), {})
@@ -204,7 +204,7 @@ def read_palette() -> tuple:
         away = kittymux_away.for_palette(_STATE_DIR, tabs, os.getppid(), time.time(), data)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         away = None  # a broken inbox must not hide the palette
-    return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_ports.detected(data), rows, away)
+    return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_projectcard.context_rows(data, pane, _STATE_DIR), rows, away)
 
 
 def read_activity() -> tuple:
