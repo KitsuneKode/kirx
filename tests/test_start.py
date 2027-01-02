@@ -125,8 +125,10 @@ class RememberTests(StartCase):
         self.assertFalse(ST.ready(self.names, self.sdir))
         self.file(self.cached[3])
         memo = Path(self.sdir, ST.MEMO)
-        memo.write_text(memo.read_text()[:-1] + " " * 5000 + "}")       # valid, but far longer than any we write
-        self.assertFalse(ST.ready(self.names, self.sdir))
+        good = memo.read_text()
+        for long in (good[:-1] + " " * 5000 + "}", good + " " * 5000, good + " " * 4096 + "{"):       # far longer than any we write
+            memo.write_text(long)
+            self.assertFalse(ST.ready(self.names, self.sdir))
         for note in ("", "[]", '{"key": 1}', '{"version": ["x"]}'):
             Path(self.sdir, ST.MEMO).write_text(note)
             self.assertFalse(ST.ready(self.names, self.sdir), note)
