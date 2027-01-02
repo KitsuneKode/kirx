@@ -20,9 +20,11 @@ RULE = "─" * 30
 IDLE = {
     "claude": f"● All tests pass.\n\n{RULE}\n❯ \n{RULE}\n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
     "codex": "• All tests pass.\n\n› Ask Codex to do anything\n\n  gpt-5 · ~/code/web\n",
+    "agy": f"  All tests pass.\n{RULE}\n>\n{RULE}\n  ? for shortcuts\n",
+}
+UNKNOWN = {
     "devin": f"All tests pass.\n{RULE}\n❭ Ask Devin to build features, fix bugs, or work on your code\n{RULE}\nSWE-2 Max\n",
     "cursor-agent": "  All tests pass.\n\n  → Add a follow-up\n\n  Auto\n",
-    "agy": f"  All tests pass.\n{RULE}\n>\n{RULE}\n  ? for shortcuts\n",
 }
 
 
@@ -31,7 +33,7 @@ class Screen:
 
     def __init__(self, text, ansi=None, paste=True):
         self.id, self.wrote, self.text, self.ansi = 7, [], text, text if ansi is None else ansi
-        self.screen = types.SimpleNamespace(in_bracketed_paste_mode=paste, as_text_non_visual=lambda cb, a, _wrap: cb(self.ansi if a else self.text))
+        self.screen = types.SimpleNamespace(in_bracketed_paste_mode=paste, columns=80, as_text_non_visual=lambda cb, a, _wrap: cb(self.ansi if a else self.text))
         self.child = types.SimpleNamespace(child_fd=0)
 
     def write_to_child(self, data):
@@ -66,6 +68,23 @@ class ReplyTests(unittest.TestCase):
                 self.assertNotEqual(R.place(w, agent, "a" * 16, "yes please"), "")
                 self.assertNotEqual(R.place(w, agent, None, "a whole task", R.TASK_MAX), "")
                 self.assertEqual(w.wrote, [])
+
+    def test_a_menu_kirx_has_never_seen_below_an_old_prompt_takes_nothing(self):
+        for agent, text in IDLE.items():
+            for menu in ("  Choose a mode\n  Yes\n  No\n", "  Which layout?\n\n  1. Grid\n  2. List\n", " Choose a mode\n   Yes\n   No\n"):
+                w = Screen(text)
+                seen = R.offered(w, agent, text)
+                w.text = w.ansi = text + menu
+                self.assertEqual(R.offered(w, agent, w.text), "", w.text)
+                self.assertIn("not at its normal prompt", R.place(w, agent, seen, "yes, go on"))
+                self.assertEqual(w.wrote, [])
+
+    def test_an_agent_whose_prompt_is_not_known_takes_nothing_and_says_so(self):
+        for agent, text in UNKNOWN.items():
+            w = Screen(text)
+            self.assertEqual(R.offered(w, agent, text), "")
+            self.assertEqual(R.place(w, agent, None, "go on"), f"kirX does not know {R.name(agent)}'s prompt")
+            self.assertEqual(w.wrote, [])
 
     def test_a_menu_that_opened_since_you_saw_the_prompt_takes_nothing(self):
         w = Screen(IDLE["claude"])
@@ -107,8 +126,8 @@ class ReplyTests(unittest.TestCase):
         self.assertEqual(R.clean("one\n\ttwo", R.TASK_MAX), "one\n\ttwo")       # a task keeps its lines
 
 
-MENU = {"claude": " Bash command\n\n   rm -rf build\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n",
-        "codex": "  Would you like to run the following command?\n\n  $ rm -rf build\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n"}
+MENU = {"claude": f"● On it.\n\n{RULE}\n Bash command\n\n   rm -rf build\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No, and tell Claude what to do differently (esc)\n",
+        "codex": "• On it.\n\n  Would you like to run the following command?\n\n  $ rm -rf build\n\n› 1. Yes, proceed (y)\n  2. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n"}
 
 
 class CancelTests(unittest.TestCase):
@@ -155,6 +174,19 @@ class CancelTests(unittest.TestCase):
                 self.assertIn("another request", R.cancel(w, agent, seen), between)
                 self.assertEqual(w.wrote, [])
                 self.assertNotEqual(self.see(w, agent), seen)
+
+    def test_a_counter_that_runs_above_the_menu_does_not_make_it_another_one(self):
+        for agent, text in MENU.items():
+            w = Screen("✻ 12 files · 1.2k tokens · 3s\n" + text)
+            seen = self.see(w, agent)
+            self.assertTrue(seen)
+            for n in range(5):
+                w.text = f"✻ {13 + n} files · {n}.9k tokens · 1m {n}s\n" + text
+                self.assertEqual(self.see(w, agent), seen)
+            self.assertEqual(R.cancel(w, agent, seen), "")
+            w.text = "✻ 99 files · 9.9k tokens · 2m 1s\n" + text
+            self.assertIn("cancelled already", R.cancel(w, agent, seen))
+            self.assertEqual(w.wrote, [b"\x1b"])
 
     def test_another_request_no_menu_or_an_agent_not_checked_takes_nothing(self):
         for agent, text in MENU.items():

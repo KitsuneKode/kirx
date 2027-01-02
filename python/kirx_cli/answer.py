@@ -70,7 +70,7 @@ def reply(key: str, offer: dict, text: str, reply_id: str | None, dry: bool, sta
     elif reply_id and offer["reply"] != reply_id:
         why = "the conversation moved on since you saw it"
     elif not offer["reply"]:
-        why = f"{who} is not at its normal prompt" if offer["agent"] else "no agent there"
+        why = kittymux_reply.not_there(offer["agent"]) if offer["agent"] else "no agent there"
     elif dry:
         print(f"{who} is at its prompt. Nothing was typed.")
         return 0

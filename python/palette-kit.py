@@ -614,7 +614,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         card = CP.render(self.items, self._search(), self.cur.index, self.scroll, self.pal, pane_w, pane_h, scale,
                          title=self._title(page), said=self.note, placeholder="" if menu else page.hint, menu=menu, fixed_top=None if menu else self.fixed_top,
                          keys=keys, note=note, resources=self.res, hot=self.hot,
-                         pressed=self.pressed if self.hot == self.pressed else None,
+                         pressed=self.hot if self.pressed == self._held(self.hot) else None,
                          subtitle=project.subtitle if project else "", back=bool(project),
                          palette=is_palette, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
         self.scroll, self.hits, self.clear, self.rect = card.scroll, card.hits, card.clear, (card.x, card.y, card.width, card.height)
@@ -766,6 +766,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
         row = self.shown[self.cur.index] if self.ready_timer is None and self.cur.index < len(self.shown) else {}
         if k == "ESCAPE" or (ctrl and k == "C"):
             self.quit_loop()
+        elif k in ("ENTER", "RIGHT") and key_event.type == EventType.REPEAT:
+            return                                             # a key held down picks once: what stands there by now may be something else
         elif k == "ENTER":
             AC.send(self) if self.page == "reply" else self._choose()
         elif k == "TAB" and self.page == "themes":
@@ -835,20 +837,23 @@ class Palette(kittymux_redraw.Redraws, Handler):
             return "clear"
         return None
 
+    def _held(self, target) -> tuple | None:
+        """What a press holds: the row with its whole action, and on an agent's page the request it stands under."""
+        row = self.shown[target:target + 1] if isinstance(target, int) else []
+        return None if target is None else (target, self.page, [it["action"] for it in row], AC.asks(self))
+
     def on_mouse_event(self, ev) -> None:
-        if not self.viewport:
-            return super().on_mouse_event(ev)
         if ev.type.name == "MOVE":
             self.on_mouse_move(ev)
         elif ev.buttons == MouseButton.LEFT:
             target = self._target(ev)
             if ev.type.name == "PRESS":
-                self.hot = self.pressed = target
+                self.hot, self.pressed = target, self._held(target)
                 if target not in (None, "outside"):
                     self.draw_screen()
             else:
                 pressed, self.pressed = self.pressed, None
-                if pressed is not None and pressed == target:
+                if pressed is not None and pressed == self._held(target):      # the very same thing, not the same place
                     self.stale = target != "outside"
                     self.on_click(ev)
                     if self.stale and not self.result:     # nothing happened: take the pressed look off again

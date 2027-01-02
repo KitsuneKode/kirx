@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Answering an agent from outside its pane, in a real kitty with real keys and a stand-in Claude that runs real hooks (tests/fake_agent.py):
-# a reply lands in its prompt and is not sent; a menu takes no allow and no words, and one Escape for a deny that names its request; the card adds the
-# permission hook after one yes, with a backup; then the card and
+# a reply lands in its prompt and is not sent, and not in a menu kirX does not know; a menu, with a counter running above it, takes no allow and no words, and one Escape for a deny that names its request; the card adds the
+# permission hook after one yes, with a backup; a mouse button held on Allow while another request takes the place of that one decides nothing; then the card and
 # `kirx answer` decide exactly the request they show, and looking at the pane hands the question back to the agent. Ends with a control that must be
 # seen (an Enter that does send, a typed yes that does allow) and a tripwire on every other kitty.
-#   bash tests/smoke_answers.sh                          expect: PASS (about 40 s)
+#   bash tests/smoke_answers.sh                          expect: PASS (about 50 s)
 #   KMX_SHOT=DIR KMX_THEME=dark|light KMX_SIZE=1240x800  also draws the card as pictures into DIR (and checks the same things, by effect)
 # Private HOME, settings, state and socket; its own screen (tests/xvfb.sh). Needs Xvfb, xdotool, kitty, python3 (pictures: ImageMagick); else SKIP.
 set -u
@@ -92,6 +92,11 @@ echo "  ok   a reply from the card is in the prompt, unsent, and its pane is in 
 away; out=$(printf 'and the docs' | kirx answer "$KEY" text -); [ $? = 3 ] && [[ $out == *"already text"* ]] || fail "a draft was mixed with other words ($out)"
 X key Return; until_ 20 grep -q '"sent"' "$T/fake/log" || fail "CONTROL: an Enter at the prompt was not seen, so nothing above proves it was not sent"
 echo "  ok   a draft is left alone; control: your own Enter sends"
+away; until_ 60 offers reply_id || fail "no reply is offered after the Enter"; seen=$(field reply_id); keys=$(grep -c '"key"' "$T/fake/log")
+echo odd >> "$T/fake/do"; until_ 40 in_pane "Choose a mode" || fail "no unknown menu"
+out=$(kirx answer "$KEY" text yes, go on --reply-id "$seen"); [ $? = 3 ] || fail "words were put in a menu kirX does not know ($out)"
+[ "$(grep -c '"key"' "$T/fake/log")" = "$keys" ] || fail "something was typed into a menu kirX does not know"
+echo "  ok   a menu kirX does not know, below an old prompt, takes no words"
 
 # 2. without the hook: a menu takes a deny that names its request, and nothing else; the card offers the hook
 away; echo "ask rm -rf build" >> "$T/fake/do"; until_ 60 logged '["menu", "rm -rf build"]' || fail "no menu"
@@ -140,9 +145,31 @@ out=$(kirx answer "$KEY" allow --request-id "$first"); [ $? = 3 ] || fail "the f
 kirx answer "$KEY" deny --request-id "$(field request)" | grep -q "Sent to the permission hook" || fail "deny was not sent"
 until_ 40 logged '["decision", "deny"]' || fail "the deny did not reach the agent"
 echo "  ok   the card allows and kirx denies the exact request; an older id decides nothing"
+# a button held down on Allow while another request takes the place of the one you read: the new one is not decided by letting go
+allow_at() {        # the middle of the Allow row in this window, by where the pick is drawn, with the help line below it (pictures) or by what the footer says under the pointer (text)
+  local y b
+  if [ -n "$SHOT" ]; then
+    DISPLAY=$DISP import -window "$W" "$T/a.png"; X key Down; sleep .5; DISPLAY=$DISP import -window "$W" "$T/b.png"
+    IFS='x+' read -r _ b _ y < <(convert "$T/a.png" "$T/b.png" -compose difference -composite -threshold 2% -format '%@' info:); AT="$((${SIZE%x*} / 2)) $((y + b * 2 / 5))"
+  else
+    for y in $(seq 60 8 $((${SIZE#*x} - 60))); do X mousemove $((${SIZE%x*} * 6 / 10)) "$y"; sleep .06; in_card "permission hook" && { AT="$((${SIZE%x*} * 6 / 10)) $((y + 6))"; return; }; done
+    fail "the pointer never found the Allow row"
+  fi; }
+decisions() { grep -c '"decision"' "$T/fake/log"; }
+another() { offers request && [ "$(field request)" != "$first" ]; }
+echo "ask make lint" >> "$T/fake/do"; until_ 60 offers request || fail "the request for the mouse was not held"; first=$(field request)
+about; see "Run: make lint"; allow_at; read -r mx my <<< "$AT"; X mousemove "$mx" "$my"; sleep .7; X mousedown 1; sleep .3; snap held-down
+kirx answer "$KEY" deny --request-id "$first" >/dev/null; echo "ask make test" >> "$T/fake/do"; until_ 60 another || fail "no second request"; had=$(decisions)
+see "Run: make test"; sleep 1; snap held-replaced; X mouseup 1; sleep 1.2; snap let-go
+[ "$(decisions)" = "$had" ] && offers request || fail "letting go of a button held since the request before decided this one"
+open_ || fail "letting go closed the card"
+one_more() { [ "$(decisions)" = $((had + 1)) ]; }
+X click 1; until_ 40 one_more || fail "CONTROL: a whole click on Allow was not seen"
+[ "$(grep '"decision"' "$T/fake/log" | tail -1)" = '["decision", "allow"]' ] || fail "the click was not on Allow: $(tail -1 "$T/fake/log")"
+see "Sent to Claude"; X mousemove 5 $((${SIZE#*x} - 5)) key Escape; until_ 40 closed
+echo "  ok   a button held down since the request before decides nothing; control: a whole click allows"
 # 4. an Allow is a person's: not a file with the right name, not a command without a terminal, not one an agent started; your typed yes in a pane is
 printf '#!/bin/sh\n"$@"\n:\n' > "$T/bin/codex"; chmod +x "$T/bin/codex"
-decisions() { grep -c '"decision"' "$T/fake/log"; }
 typed() { K send-text --match title:^sh$ "$1" >/dev/null; K send-key --match title:^sh$ enter >/dev/null; }
 notes() { K get-text --match title:^sh$ 2>/dev/null; }
 in_notes() { notes | grep -qF -- "$1"; }
@@ -155,8 +182,7 @@ typed "codex '$HOME_DIR/bin/kirx' answer $KEY allow"; until_ 40 in_notes "an age
 typed "'$HOME_DIR/bin/kirx' answer $KEY allow"; until_ 40 in_notes "Allow this? [y/N]" || fail "the terminal did not ask: $(notes | tail -5)"
 [ "$(decisions)" = "$had" ] || fail "the request was decided before the yes"
 typed y; until_ 40 in_notes "Sent to the permission hook" || fail "CONTROL: a typed yes was not taken: $(notes | tail -5)"
-one_more() { [ "$(decisions)" = $((had + 1)) ] && [ "$(grep '"decision"' "$T/fake/log" | tail -1)" = '["decision", "allow"]' ]; }
-until_ 20 one_more || fail "the typed yes did not reach the agent"
+until_ 20 one_more && [ "$(grep '"decision"' "$T/fake/log" | tail -1)" = '["decision", "allow"]' ] || fail "the typed yes did not reach the agent"
 echo "  ok   a bare file, a script and an agent cannot allow; control: a typed yes in a pane can"
 echo "ask make release" >> "$T/fake/do"; until_ 60 offers request || fail "the third request was not held"
 K focus-window --match "id:$WID"; until_ 20 logged '["menu", "make release"]' || fail "looking at the pane did not hand the question back"

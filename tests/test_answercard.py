@@ -59,6 +59,11 @@ class PageTests(unittest.TestCase):
     def test_a_reply_is_offered_at_the_prompt_only(self):
         self.assertEqual(picks(PG.request({**EV, "kind": "done"}, 56, 99, offer(reply="a" * 16, state="idle"))), ["Go to its pane", "Reply"])
 
+    def test_an_agent_whose_prompt_is_not_known_is_answered_in_its_pane_and_the_card_says_so(self):
+        items = PG.request({**EV, "kind": "done", "agent": "devin"}, 56, 99, offer(agent="devin", state="idle"))
+        self.assertEqual(picks(items), ["Go to its pane"])
+        self.assertIn("does not know Devin's prompt", next(it for it in items if it["action"])["help"])
+
     def test_the_hook_page_names_the_file_the_backup_and_the_start(self):
         text = "".join(it["title"] for it in PG.answers(PLAN))
         for words in ("/h/.claude/settings.json", "backup", "No restart", "Add the hook", "Not now"):
@@ -98,7 +103,8 @@ class Card:
 
     def __init__(self, page="request", arg=EV):
         self.page, self.arg, self.data, self.alive, self.busy, self.result, self.said, self.root = page, arg, {"about": "w4242.7"}, True, False, "", [], Path("/nowhere")
-        self.cur, self.room, self.went = types.SimpleNamespace(query=""), (56, 99), []
+        self.cur, self.room, self.went, self.copied = types.SimpleNamespace(query=""), (56, 99), [], []
+        self.cmd = types.SimpleNamespace(write_to_clipboard=self.copied.append)
 
     def _bg(self, fn, apply):
         apply(fn())
@@ -171,8 +177,20 @@ class ChooseTests(unittest.TestCase):
     def test_a_request_that_only_just_appeared_takes_no_answer(self):
         card = Card()
         card.data["request"] = {"offer": offer(request=HELD), "since": time.monotonic()}
-        self.assertTrue(AC.choose(card, {"op": "answer", "how": "allow", "request": self.held}, self.state))
-        self.assertFalse(os.path.exists(self.state + "/asks/w4242.7.answer"))
+        for action in ({"op": "answer", "how": "allow", "request": self.held}, {"op": "jump", "pid": 4242, "w": "7"}, {"op": "answers"}, {"op": "reply"}):       # no row: the Enter was for what stood there before
+            self.assertTrue(AC.choose(card, action, self.state))
+        self.assertEqual((os.path.exists(self.state + "/asks/w4242.7.answer"), card.went), (False, []))
+
+    def test_settings_that_cannot_be_changed_safely_show_the_lines_to_add(self):
+        card = Card("answers")
+        card.data["request"], card._rebuild = {"offer": offer(), "plan": PLAN}, lambda: None
+        now = {**PLAN, "state": "blocked", "why": "files there cannot be swapped", "lines": '{\n  "hooks": {}\n}'}
+        with mock.patch.object(AC, "_cli", lambda *_a, **_kw: (5, json.dumps(now), "")):
+            AC.choose(card, next(it["action"] for it in AC.items(card) if it["title"] == "Add the hook"), self.state)
+        shown = AC.items(card)
+        self.assertEqual((picks(shown), card.went, card.said), ([], [], ["Nothing was changed."]))
+        self.assertEqual((shown[-1]["title"], card.copied), ('{"hooks": {}}', [now["lines"]]))
+        self.assertIn(PLAN["file"], "".join(it["title"] for it in shown))
 
     def test_deny_without_a_hook_names_the_request_on_the_card(self):
         card, calls = Card(), []
@@ -226,9 +244,9 @@ class ChooseTests(unittest.TestCase):
             self.assertNotIn("go on with the plan", calls[-1][0])
             self.assertEqual(calls[-1][1]["text"], "go on with the plan")
             if code:
-                self.assertEqual((card.said[-1], card.went, card.cur.query), ("nothing was typed: the conversation moved on since you saw it.", [], "go on with the plan"))
+                self.assertEqual((card.said[-1], card.went, card.cur.query), ("Nothing was typed: the conversation moved on since you saw it. Your words are copied.", [], "go on with the plan"))
         self.assertEqual(json.loads(card.result), {"op": "jump", "pid": 4242, "w": "7", "ack": "e1"})
-        self.assertEqual(card.went, ["closed"])
+        self.assertEqual((card.went, card.copied), (["closed"], ["go on with the plan"]))
 
 
 if __name__ == "__main__":

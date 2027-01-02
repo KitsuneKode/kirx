@@ -27,7 +27,7 @@ Counts cover the retained store. The snapshot prioritizes unread requests and th
 
 ## Hook requests in asks/
 
-Once `asks/` exists, each kitty writes the id of the window you look at to `asks/.looking-<kitty pid>` (0 when none), on every focus change and at least every few seconds. A hook holds its request while that file is fresh and names another window. It lets go within a second of you looking at its pane.
+Once `asks/` exists, each kitty writes the id of the window you look at to `asks/.looking-<kitty pid>` (0 when none), on every focus change and at least every few seconds. A hook holds its request while that file is fresh and names another window. An answer it already has still counts. A second request from that pane waits for its turn. It lets go within a second of you looking at its pane.
 
 With the Claude, Codex or Devin permission hook installed, `asks/<key>.json` **version 3** contains `key`, a random 16-hex-digit `id`, a `secret` that you never show or copy, `agent`, `tool`, `what`, `cwd`, `hook_pid`, `at` and `until`. Show the complete request. Withdraw it if the file disappears, changes ID or reaches `until`. `kirx hooks` installs a wait of 570 seconds with a hook timeout of 600. A hook installed earlier waits 45. `MUX_ASK_WAIT` overrides it, up to 590.
 

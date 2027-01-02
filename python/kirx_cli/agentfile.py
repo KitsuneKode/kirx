@@ -17,6 +17,13 @@ class Unchanged(ValueError):
     """The file was left as it is; the message says why."""
 
 
+class ByHand(Unchanged):
+    """This disk cannot put our file in the place of theirs without a chance to lose what the agent writes meanwhile. A person changes it."""
+
+    def __init__(self):
+        super().__init__("files on that disk cannot be swapped in one step, so a change the agent makes at that moment could be lost")
+
+
 def _read(path: str) -> bytes | None:
     try:
         with open(path, "rb") as f:
@@ -55,9 +62,10 @@ def _put(tmp: str, path: str, raw: bytes | None, ours: bytes) -> bool:
             return True
         except FileExistsError:
             return False
+        except OSError:
+            raise ByHand from None
     if not _exchange(tmp, path):
-        os.replace(tmp, path)
-        return True
+        raise ByHand
     if not os.path.islink(tmp) and _read(tmp) == raw:
         return True
     _exchange(tmp, path)
@@ -75,6 +83,8 @@ def _take(tmp: str, path: str, raw: bytes | None) -> bool:
         os.link(tmp, path)
     except FileExistsError:
         pass                                          # a newer one is there already
+    except OSError:
+        os.replace(tmp, path)                         # a disk without links: theirs goes back
     return False
 
 
@@ -179,11 +189,14 @@ def edit(path: str, change, *, undo: bool = False, seen: tuple | None = None) ->
                 f.write(ours)
             if _read(path) != raw:                        # the agent wrote it while we worked: start again from what it says now
                 continue
-            backup = _backup(path, raw, mode) if raw is not None and not gone else ""
-            if _take(tmp, path, raw) if gone else _put(tmp, path, raw, ours):
+            backup, done = _backup(path, raw, mode) if raw is not None and not gone else "", False
+            try:
+                done = _take(tmp, path, raw) if gone else _put(tmp, path, raw, ours)
+            finally:
+                if backup and not done:
+                    os.unlink(backup)
+            if done:
                 return backup, changed
-            if backup:
-                os.unlink(backup)
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)

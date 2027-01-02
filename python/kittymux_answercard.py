@@ -14,7 +14,7 @@ import kittymux_reply
 import kittymux_requests as requests
 
 POLL_S = 0.5
-SETTLE_S = 0.6              # a request that only just replaced another on the card takes no answer yet: your Enter was for the one before
+SETTLE_S = 0.6              # while the request on the card only just changed, no row does anything: your Enter was for the one before
 PAGES = ("request", "answers", "reply")
 
 
@@ -58,7 +58,7 @@ def read(card, state_dir) -> None:
         old = card.data.get("request") or {}
         ask = _hook_matters(offer, ev) and not old.get("asked")           # once, and not before the request is there: it can appear while the page is open
         new = {"offer": offer, "plan": old.get("plan"), "since": old.get("since", 0.0), "asked": ask or old.get("asked", False)}
-        if _request_id(offer) != _request_id(old.get("offer")):
+        if _asks(offer) != _asks(old.get("offer")):
             new["since"] = time.monotonic() if old else 0.0
         if new != old:
             card.data["request"] = new
@@ -76,8 +76,14 @@ def read(card, state_dir) -> None:
     card._bg(lambda: requests.offer(state_dir, key) if key else {"agent": "", "request": None, "menu": "", "menu_fp": "", "reply": "", "state": "", "question": ""}, got)
 
 
-def _request_id(offer):
-    return ((offer or {}).get("request") or {}).get("id") or (offer or {}).get("menu")
+def _asks(offer) -> tuple:
+    offer = offer or {}
+    return offer.get("request"), offer.get("menu") or ""
+
+
+def asks(card) -> tuple | None:
+    """The request the rows of these pages stand under, whole: a click that began under another one is not for them."""
+    return _asks((card.data.get("request") or {}).get("offer")) if card.page in PAGES else None
 
 
 def items(card) -> list:
@@ -99,13 +105,15 @@ def choose(card, action, state_dir) -> bool:
     """Do one pick of these pages. False: not ours."""
     op, got = action.get("op"), card.data.get("request") or {}
     offer, key = got.get("offer") or {}, answer.event_key(card.arg) if card.page == "request" else card.data.get("about")
+    if card.page == "request" and time.monotonic() - got.get("since", 0.0) < SETTLE_S:
+        return True
     if op == "answers":
         card.data["opened"] = time.monotonic()
         card._push("answers", card.arg)
     elif op == "reply":
         card._push("reply", card.arg)
     elif op == "answer":
-        if card.busy or time.monotonic() - got.get("since", 0.0) < SETTLE_S:
+        if card.busy:
             return True
         card.busy = True
 
@@ -128,10 +136,12 @@ def choose(card, action, state_dir) -> bool:
         def changed(result):
             card.busy = False
             code, out, err = result
-            if code == 4:                         # another file, or other words in it, than this page named: ask again
+            if code in (4, 5):                    # 4: another file, or other words in it, than this page named: ask again. 5: the page says what to add by hand
                 got["plan"], card.data["opened"] = json.loads(out), time.monotonic()
                 card._rebuild()
-                card._say("The file changed meanwhile. Read this again.")
+                if code == 5:
+                    card.cmd.write_to_clipboard(got["plan"]["lines"])
+                card._say("The file changed meanwhile. Read this again." if code == 4 else "Nothing was changed.")
                 return
             if code:
                 card._say((err.strip().removeprefix("kirx hooks: ") or "Could not change the file")[:160])
@@ -188,7 +198,8 @@ def send(card) -> None:
         card.busy = False
         code, _out, err = result
         if code:
-            card._say(err.strip().removeprefix("kirx answer: ")[:160] or "Nothing was typed")
+            card.cmd.write_to_clipboard(text)
+            card._say((err.strip().removeprefix("kirx answer: ").removesuffix(".")[:120] or "nothing was typed").capitalize() + ". Your words are copied.")
             return
         _jump(card, key, ev.get("id"))
     card._bg(lambda: _cli(card, "answer", key, "text", "-", "--reply-id", got["offer"]["reply"] or "0" * 16, "--stay", text=text), placed)

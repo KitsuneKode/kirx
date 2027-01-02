@@ -9,7 +9,8 @@ inside a bracketed paste cannot: no Enter, Escape or arrow is among them, and a 
 A menu takes one key from outside, Escape (`cancel`), once, and only while it is the very menu you saw. Escape never approves: if the menu was answered in the moment
 between, it stops the work that started or clears a draft. There is no Allow here: only a permission hook can take one (kittymux_requests).
 
-The prompts below are as each agent draws them (docs/compatibility.md). An agent that is not listed gets a jump, never a guess."""
+Whether the agent's own prompt is there, and nothing that could be a menu, is `kittymux_state.composer`'s to say, for every part of kirX that puts words
+somewhere. An agent whose prompt it does not know gets a jump, never a guess."""
 from __future__ import annotations
 
 import hashlib
@@ -24,12 +25,10 @@ import kittymux_state
 TEXT_MAX = 2000
 TASK_MAX = 8000
 START, END = "\x1b[200~", "\x1b[201~"
-# agent -> (the mark its prompt line starts with, the words it shows there while the prompt is empty)
+# agent -> (the mark its prompt line starts with, the words it shows there while the prompt is empty). Only agents that `composer` knows.
 PROMPTS = {
     "claude": ("❯", r'Try ".*"'),
     "codex": ("›", r"Ask Codex to do anything"),
-    "devin": ("❭", r"Ask Devin to build features.*"),
-    "cursor-agent": ("→", r"Add a follow-up"),
     "agy": (">", r""),
 }
 NAMES = {"claude": "Claude", "codex": "Codex", "devin": "Devin", "cursor-agent": "Cursor", "agy": "Antigravity"}
@@ -67,23 +66,14 @@ def undim(text: str) -> str:
     return "".join(out)
 
 
-def _prompt_line(agent: str, lines: list) -> int:
-    """The line of the agent's own prompt among the last lines of its screen, with nothing but a few lines of footer under it; -1 when it is not there."""
-    mark = PROMPTS[agent][0]
-    at = next((i for i in range(len(lines) - 1, max(-1, len(lines) - 9), -1) if lines[i].strip(_BOX).startswith(mark)), -1)
-    if at < 0 or any(kittymux_state._OPTION_RE.match(line.strip(_BOX)) for line in lines[at:]):
-        return -1
-    return at
-
-
-def at_prompt(agent: str, text: str) -> str:
+def at_prompt(agent: str, text: str, cols: int = 80) -> str:
     """The end of the conversation above the agent's normal prompt, or '' when the agent is not waiting there: it works, a menu or a question is open, or
     this prompt is not one we know."""
-    if agent not in PROMPTS or kittymux_state.classify_screen(text or "")[0]:
+    if agent not in PROMPTS or kittymux_state.classify_screen(text or "")[0] or not kittymux_state.composer(agent, text, cols):
         return ""
-    lines = [line.rstrip() for line in (text or "").splitlines() if line.strip()]
-    at = _prompt_line(agent, lines)
-    return "\n".join(["prompt", *lines[max(0, at - 12):at]]) if at >= 0 else ""
+    lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    at = next(i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith(PROMPTS[agent][0]))
+    return "\n".join(["prompt", *lines[max(0, at - 12):at]])
 
 
 def is_empty(agent: str, text: str, ansi: str) -> bool:
@@ -95,6 +85,10 @@ def is_empty(agent: str, text: str, ansi: str) -> bool:
         if not rest or re.fullmatch(PROMPTS[agent][1] or r"(?!)", rest):
             return True
     return False
+
+
+def not_there(agent: str) -> str:
+    return f"{name(agent)} is not at its normal prompt" if agent in PROMPTS else f"kirX does not know {name(agent)}'s prompt"
 
 
 def reply_id(key: str, agent: str, process: str, tail: str) -> str:
@@ -111,7 +105,7 @@ def _process(window) -> str:
 def offered(window, agent: str, text: str) -> str:
     """The id a reply to this pane must name now, '' when none is possible."""
     try:
-        tail = at_prompt(agent, text)
+        tail = at_prompt(agent, text, window.screen.columns)
         return reply_id(f"w{os.getpid()}.{window.id}", agent, _process(window), tail) if tail else ""
     except (OSError, ValueError, IndexError, AttributeError, TypeError):      # the program ended, or kitty is closing the pane
         return ""
@@ -120,15 +114,20 @@ def offered(window, agent: str, text: str) -> str:
 def _menu(window, agent: str) -> tuple:
     """(the one-time id of the menu on this screen, its request's fingerprint as its inbox event carries it), or ('', ''). Only a menu whose own last line says that
     Escape cancels; the words of its command do not count.
-    The id belongs to one showing of one menu: this process, this whole screen and what scrolled above it. It is made up here and kept on the window, so the next
-    menu has another one even when it reads the same, and a used one never comes back (`cancel`)."""
+    The id belongs to one showing of one menu: this process, the menu's own rows, and what was said above it. Only the words there count: a clock or a counter that
+    runs on above an open menu is not another menu. It is made up here and kept on the window, so the next menu has another one even when it reads the same, and
+    a used one never comes back (`cancel`)."""
     now, fp = None, ""
     try:
         text = _read(window, False) if agent in CANCELS else ""
         request = kittymux_state.request_text(text)
         rows = [row for row in request.split("\n") if row.strip()]
         if len(rows) > 1 and _ESCAPES.fullmatch(rows[-1]) and any(kittymux_state._OPTION_RE.match(row.strip(_BOX)) for row in rows):
-            now, fp = (agent, _process(window), getattr(getattr(window.screen, "historybuf", None), "count", 0), text), kittymux_inbox.prompt_fp(request)
+            lines, top, first = kittymux_state._request_bounds(text)
+            top = top or (first if agent == "codex" else 0)            # Codex draws no rule above its menu: the question is its first row
+            said = re.findall(r"[^\W\d_]{3,}", "\n".join(lines[:top]))
+            now = agent, _process(window), getattr(getattr(window.screen, "historybuf", None), "count", 0), said, lines[top:]
+            fp = kittymux_inbox.prompt_fp(request)
     except (OSError, ValueError, IndexError, AttributeError, TypeError):      # the program ended, or kitty is closing the pane
         pass
     was = getattr(window, "kirx_menu", (None, ""))
@@ -172,7 +171,7 @@ def place(window, agent: str, want: str, text: str, limit: int = TEXT_MAX) -> st
     plain = _read(window, False)
     now = offered(window, agent, plain)
     if not now:
-        return f"{name(agent)} is not at its normal prompt"
+        return not_there(agent)
     if want is not None and now != want:
         return "the conversation moved on since you saw it"
     if not window.screen.in_bracketed_paste_mode:

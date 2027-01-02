@@ -457,7 +457,7 @@ Allow and Deny go to the agent's waiting [permission hook](/docs/developer/atten
 
 Without the hook, `deny` works for Claude Code and Codex. Use the `menu_id` from `--json` as the request ID. kirX presses Escape in that menu, once, and says so. The id works for that one menu. If kirX is not sure it is still there, it opens the pane. Allow needs the hook.
 
-`text` works when Claude Code, Codex, Devin, Cursor or Antigravity waits at its normal prompt with nothing typed in it. It prints `In Claude's prompt. Press Enter to send.` and shows the pane. kirX never presses Enter.
+`text` works when Claude Code, Codex or Antigravity waits at its normal prompt with nothing typed in it. For any other agent it opens the pane. It prints `In Claude's prompt. Press Enter to send.` and shows the pane. kirX never presses Enter.
 
 Exit 0 means the decision was submitted or the words are in the prompt. Exit 3 means nothing was sent or typed, and the pane opens where it can. Exit 1 means there is no such agent, and 2 is a usage error. `--dry-run` only checks.
 

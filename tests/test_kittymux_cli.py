@@ -438,7 +438,7 @@ class HooksTests(unittest.TestCase):
         """The agent writes its settings between our last look and our replace: its words win, and ours are added to them."""
         path, late = self.home + "/settings.json", []
         for undo in (False, True):
-            for swap in (agentfile._exchange, lambda a, b: False):                       # the second: a system without it, where the last look is all there is
+            for swap in (agentfile._exchange, lambda a, b: False):                       # the second: a disk that cannot, where the words could be lost
                 with open(path, "w") as f:
                     f.write('{"theme": "dark"}')
                 if undo:
@@ -462,14 +462,34 @@ class HooksTests(unittest.TestCase):
                         now = json.load(f)
                     self.assertEqual((now["theme"], "hooks" in now), ("light", not undo))
                 else:
-                    with mock.patch.object(agentfile, "_exchange", swap):
+                    with open(path) as f:
+                        before, backups = f.read(), sorted(os.listdir(self.home))
+                    with mock.patch.object(agentfile, "_exchange", swap), self.assertRaises(agentfile.Unchanged):
                         agentfile.edit(path, self.m.remove_hooks if undo else lambda s: self.m.merge_hooks(s, status=False, ask=True), undo=undo)
                     with open(path) as f:
-                        self.assertEqual("hooks" in json.load(f), not undo)
+                        self.assertEqual((f.read(), sorted(os.listdir(self.home))), (before, backups))
                 self.assertEqual([n for n in os.listdir(self.home) if n.startswith(".settings-")], [])
                 for name in os.listdir(self.home):
                     if ".bak-" in name:
                         os.unlink(os.path.join(self.home, name))
+
+    def test_where_files_cannot_be_swapped_the_lines_to_add_are_shown(self):
+        import contextlib
+        path = self.home + "/settings.json"
+        with open(path, "w") as f:
+            f.write('{"theme": "dark"}')
+        plan = self.m.ask_plan("claude", path)
+        for argv, rc in ((["--install", "--ask", "--settings", path], 1), (["--for", "w1.2", "--install"], 5), (["--for", "w1.2", "--install", "--json"], 5), (["--remove", "--settings", path], 0)):
+            out = io.StringIO()
+            with mock.patch.object(agentfile, "_exchange", lambda a, b: False), mock.patch.object(self.m, "_pane_plan", lambda key: dict(plan)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                self.assertEqual(self.m.hooks(argv), rc, out.getvalue())
+            if rc:
+                text = json.loads(out.getvalue().splitlines()[-1])["lines"] if "--json" in argv else out.getvalue()
+                self.assertIn("mux-ask claude 570", text)
+                self.assertEqual(json.loads(text[text.index("{"):])["hooks"]["PermissionRequest"], [self.m.ask_group("claude")])
+            with open(path) as f:
+                self.assertEqual(f.read(), '{"theme": "dark"}')
+        self.assertTrue(os.path.isdir(os.path.join(self.m.kittymux_layout.state_dir(), "asks")))          # the lines work from the moment they are in
 
     def test_a_yes_holds_for_the_file_and_the_bytes_it_was_given_for(self):
         for name in ("one", "two"):

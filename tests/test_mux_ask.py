@@ -3,12 +3,14 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 import kmx_tmp  # noqa: F401
 
@@ -233,6 +235,88 @@ class MuxAskTests(unittest.TestCase):
     def test_no_answer_falls_back_to_the_agents_prompt(self):
         r, left = self.run_ask({"tool_name": "Edit", "tool_input": {"file_path": "/tmp/x"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, wait="1")
         self.assertEqual((r.returncode, r.stdout, left), (0, "", []))
+
+
+class AcceptedAnswerTests(unittest.TestCase):
+    """An answer that kirX took reaches its own hook, whatever happens before that hook looks again. SIGSTOP holds the hook in that moment."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        for folder in ("bin", "python", "state/asks"):
+            os.makedirs(os.path.join(self.root, folder), 0o700)
+        shutil.copy(MuxAskTests.BIN, os.path.join(self.root, "bin"))
+        shutil.copy(os.path.join(ROOT, "python/kittymux_requests.py"), os.path.join(self.root, "python"))
+        with open(os.path.join(self.root, "bin/mux-status"), "w") as f:
+            f.write("#!/bin/sh\n")
+        os.chmod(f.name, 0o755)
+        self.asks = os.path.join(self.root, "state/asks")
+        self.look("9")
+
+    def look(self, window):
+        with open(os.path.join(self.asks, ".looking-1"), "w") as f:
+            f.write(window)
+
+    def ask(self, command, wait="8"):
+        hook = subprocess.Popen([os.path.join(self.root, "bin/mux-ask"), "claude"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True,
+                                env={"PATH": "/usr/bin:/bin", "KITTYMUX_STATE": os.path.dirname(self.asks), "KITTY_PID": "1", "KITTY_WINDOW_ID": "7", "MUX_ASK_WAIT": wait})
+        self.addCleanup(lambda: hook.poll() is None and (hook.kill(), hook.wait()))
+        self.addCleanup(hook.stdout.close)
+        hook.stdin.write(json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}))
+        hook.stdin.close()
+        hook.stdin = None
+        return hook
+
+    def held(self, what, seconds=4):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            req = Q.pending(os.path.dirname(self.asks), "w1.7")
+            if req and req["what"] == "Run: " + what:
+                return req
+            time.sleep(0.02)
+        self.fail(f"{what} was never held")
+
+    def decided(self, hook):
+        return json.loads(hook.communicate(timeout=6)[0] or "{}").get("hookSpecificOutput", {}).get("decision", {}).get("behavior")
+
+    def test_a_second_request_waits_for_its_turn_and_neither_answer_is_lost(self):
+        first = self.ask("make one")
+        req = self.held("make one")
+        os.kill(req["hook_pid"], signal.SIGSTOP)
+        Q.submit(self.asks, "w1.7", "deny", req)
+        second = self.ask("make two")
+        time.sleep(0.7)
+        self.assertEqual(Q.pending(os.path.dirname(self.asks), "w1.7"), req)
+        os.kill(req["hook_pid"], signal.SIGCONT)
+        self.assertEqual(self.decided(first), "deny")
+        with mock.patch.object(Q, "nobody", lambda: ""):
+            Q.submit(self.asks, "w1.7", "allow", self.held("make two"))
+        self.assertEqual(self.decided(second), "allow")
+        self.assertEqual(os.listdir(self.asks), [".looking-1"])
+
+    def test_an_answer_counts_when_you_look_at_the_pane_or_the_time_ends_before_it_is_read(self):
+        for wait, then in (("8", lambda: self.look("7")), ("2", lambda: time.sleep(2))):
+            self.look("9")
+            hook = self.ask("make one", wait)
+            req = self.held("make one")
+            os.kill(req["hook_pid"], signal.SIGSTOP)
+            Q.submit(self.asks, "w1.7", "deny", req)
+            then()
+            os.kill(req["hook_pid"], signal.SIGCONT)
+            self.assertEqual(self.decided(hook), "deny", wait)
+            self.assertEqual(os.listdir(self.asks), [".looking-1"])
+
+    def test_a_hook_that_ended_holds_nobody_up(self):
+        req = None
+        for sig in (signal.SIGKILL, signal.SIGTERM):
+            hook = self.ask("make one")
+            req = self.held("make one")
+            Q.submit(self.asks, "w1.7", "deny", req)
+            os.kill(req["hook_pid"], sig)
+            hook.wait()
+        last = self.ask("make two")
+        Q.submit(self.asks, "w1.7", "deny", self.held("make two"))
+        self.assertEqual(self.decided(last), "deny")
 
 
 if __name__ == "__main__":

@@ -25,12 +25,15 @@ FORMATS = re.compile(r"(?<![A-Za-z0-9])(?:"
 _PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*-----|\Z)", re.S)
 _LOGIN = re.compile(r"(https?://)[^/\s@]+@|(://)[^/\s:@]*:[^/\s@]+@")                  # a login in an address; `ssh://git@host` holds no secret
 _ADDRESS = re.compile(r"(?<![\w+.-])[A-Za-z][\w+.-]*://[^\s\"'<>\\]+")
+_FIELD = re.compile(r"[?&#;]([^=&#;?]+)=")
 _SIGNED = {"sig", "signature", "x-amz-signature", "x-goog-signature", "x-amz-credential", "x-goog-credential"}       # what makes a signed link work
 # A value as shells, JSON and TOML write one: quoted (also one level down, `\"…\"`), pieces glued together, a quote that was cut off. Or one plain word.
 _VALUE = r"""(?:(?P<{0}>\\+["']).*?(?:(?P={0})|\Z)|(?:"(?:\\.|[^"\\])*(?:"|\Z)|'[^']*(?:'|\Z)|\\.|[^\s;&|"'\\}}])+)"""
 _GAP = r"(?:\s|\\\n)+"
-_NAMED = re.compile(r"(?<![\w.-])(?P<name>-*[A-Za-z_][\w.-]*)(?P<sep>\\*[\"']\s*[:=]\s*|\s*=\s*)(?P<value>" + _VALUE.format("q") + ")", re.S)      # `"name": x` or `name = x`, not prose
-_OPTION = re.compile(r"(?<![\w-])(?P<name>--?[A-Za-z][\w-]*)(?P<sep>" + _GAP + ")(?P<value>" + _VALUE.format("q") + ")", re.S)       # `--api-key x` inside a longer text
+_NAMED = re.compile(r"(?<![\w.-])(?P<name>-*[A-Za-z_][\w.-]*)(?P<sep>\\*[\"']\s*[:=]\s*|\s*=\s*)")      # `"name": x` or `name = x`, not prose
+_OPTION = re.compile(r"(?<![\w-])(?P<name>--?[A-Za-z][\w-]*)(?P<sep>" + _GAP + ")")       # `--api-key x` inside a longer text
+_ONE = re.compile(_VALUE.format("q"), re.S)
+_QUOTED = re.compile(r"""(["']).*?(?<!\\)\1""", re.S)
 _CURL = re.compile(r"(?<![\w-])(?P<name>-b|-u|--user|--cookie)(?P<sep>" + _GAP + "|=)(?P<value>" + _VALUE.format("q") + ")", re.S)
 _HEADER = re.compile(r"""(?P<quote>["']?)(?<![\w-])(?P<name>[A-Za-z][\w-]*)(?P<sep>\s*:\s*)(?=\S)""")
 _BEARER = re.compile(r"(?i)\b(bearer\s+)(?=\S*\d)[\w.~+/=-]{12,}")
@@ -70,9 +73,9 @@ def text(value: str) -> str:
     if ":" in value:
         value = _headers(value)
     if "=" in value or ":" in value:
-        value = _NAMED.sub(_named, value)
+        value = _values(_NAMED, value)
     if "-" in value:
-        value = _OPTION.sub(_named, _CURL.sub(_login, value) if "curl" in value else value)
+        value = _values(_OPTION, _CURL.sub(_login, value) if "curl" in value else value)
     return FORMATS.sub(HIDDEN, _BEARER.sub(lambda m: m.group(1) + HIDDEN, value))
 
 
@@ -88,17 +91,19 @@ def _parsed(data, name: str = ""):
 
 def _address(url: str, deep: int = 0) -> str:
     """An address with the secrets of its query and fragment hidden, also those of an address inside one of its values."""
-    def pair(m):
-        name, inner = urllib.parse.unquote(m.group(2)), urllib.parse.unquote(m.group(3))
-        if not inner:
-            return m.group(0)
-        if secret_name(name) or name.lower() in _SIGNED:
-            return m.group(1) + m.group(2) + "=" + HIDDEN
-        if inner == m.group(3):
-            return m.group(0)
-        safe = _address(inner, deep + 1) if "=" in inner and deep < 4 else inner if "=" not in inner else ""
-        return m.group(0) if safe == inner and text(inner) == inner else m.group(1) + m.group(2) + "=" + HIDDEN
-    return re.sub(r"([?&#;]|(?<=[?&#;]))([^=&#;?]+)=([^&#;]*)", pair, url)
+    at = 0
+    while m := _FIELD.search(url, at):
+        at, name = m.end(), urllib.parse.unquote(m.group(1))
+        hide = secret_name(name) or name.lower() in _SIGNED
+        value = re.compile("[^&#;]*" if hide else "[^&#;?]*").match(url, at).group()       # an address that is written out in it goes on behind the `?`, and is read next
+        inner = urllib.parse.unquote(value)
+        if not hide and inner != value:
+            safe = inner if "=" not in inner else _address(inner, deep + 1) if deep < 4 else ""
+            hide = safe != inner or text(inner) != inner
+        if hide and value:
+            url = url[:at] + HIDDEN + url[at + len(value):]
+            at += len(HIDDEN)
+    return url
 
 
 def _headers(value: str) -> str:
@@ -118,11 +123,20 @@ def _secret_header(name: str) -> bool:
     return secret_name(name) or name.lower() in _HEADERS
 
 
-def _named(m) -> str:
-    name, value = m.group("name"), m.group("value")
-    if not _secret_header(name) or value.startswith(HIDDEN) or (name.startswith("-") and value.startswith("--")):
-        return m.group(0)
-    return name + m.group("sep") + HIDDEN
+def _values(names, value: str) -> str:
+    """`value` with what stands behind every secret name hidden. Behind any other name the reading goes on right there: an option is never another option's value."""
+    at = 0
+    while m := names.search(value, at):
+        at = m.end()
+        secret = _secret_header(m.group("name"))
+        got = (_ONE if secret else _QUOTED).match(value, at)
+        word = got.group() if got else ""
+        if not word or secret and (word.startswith(HIDDEN) or names is _OPTION and (word.startswith("--") or word[0] == "-" and secret_name(word))):
+            continue
+        new = HIDDEN if secret else word[0] + _values(names, word[1:-1]) + word[0]
+        value = value[:at] + new + value[got.end():]
+        at += len(new)
+    return value
 
 
 def _login(m) -> str:

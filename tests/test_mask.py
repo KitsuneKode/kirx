@@ -85,6 +85,11 @@ class MaskTests(unittest.TestCase):
                 (["claude", "--settings", json.dumps({"env": json.dumps({pw: f'a"{two}'})})], ["claude", "--settings", json.dumps({"env": json.dumps({pw: "<redacted>"})})]),
                 (["claude", f'run x --data "{{\\"{pw}\\": \\"{two}\\"}}" y'], ["claude", 'run x --data "{\\"password\\": <redacted>}" y']),
                 (["claude", f'run A_{tok.upper()}="{two}'], ["claude", "run A_TOKEN=<redacted>"]),
+                (["claude", f"deploy --verbose --{tok} {FILL}"], ["claude", "deploy --verbose --token <redacted>"]),
+                (["claude", f"deploy -v -{tok} {FILL} --limit 5"], ["claude", "deploy -v -token <redacted> --limit 5"]),
+                (["claude", f'CMD="A_{tok.upper()}={FILL} run" --limit 5'], ["claude", 'CMD="A_TOKEN=<redacted> run" --limit 5']),
+                (["claude", f"--url=https://h.invalid/?next=https://o.invalid/?{tok}={FILL}&b=2"], ["claude", "--url=https://h.invalid/?next=https://o.invalid/?token=<redacted>&b=2"]),
+                (["claude", f"see https://h.invalid/?a=https://o.invalid/?b=https://q.invalid/?sig={FILL}#top"], ["claude", "see https://h.invalid/?a=https://o.invalid/?b=https://q.invalid/?sig=<redacted>#top"]),
                 (["claude", "use -----BEGIN RSA PRIVATE " + f"KEY-----\n{FILL}\n{FILL}"], ["claude", "use <redacted>"])):
             with self.subTest(stored=stored):
                 self.assertEqual(M.command(argv), stored)
@@ -97,7 +102,7 @@ class MaskTests(unittest.TestCase):
 
     def test_a_very_long_word_does_not_hold_kitty_up(self):
         started = time.monotonic()
-        for text in ("a" * 100000, "--a " * 25000, "://a:" * 20000, "a" + " " * 100000, "\\" * 100000, '"' * 100000):
+        for text in ("a" * 100000, "--a " * 25000, "://a:" * 20000, "a" + " " * 100000, "\\" * 100000, '"' * 100000, "a=" * 50000, 'a="' * 30000, "a='b' " * 20000, "--token x " * 10000, "h://h?" + "a=" * 50000, "h://h?" + "?a=b%20" * 15000):
             M.text(text)
         self.assertLess(time.monotonic() - started, 2)
 

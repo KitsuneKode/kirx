@@ -207,7 +207,7 @@ def _ask_on(path: str) -> None:
 
 def hooks_for(argv: list[str]) -> int:
     """`kirx hooks --for KEY [--install | --no] [--json]`: answers from outside for the agent in one pane. Without --install nothing is changed.
-    `--seen WAS FILE`: only while that is still the file, with those bytes (the card's yes). Else 4, and the plan as it is now."""
+    `--seen WAS FILE`: only while that is still the file, with those bytes (the card's yes). Else 4, and the plan as it is now. 5: you have to add its `lines`."""
     as_json = "--json" in argv
     key = argv[argv.index("--for") + 1] if argv.index("--for") + 1 < len(argv) else ""
     plan = _pane_plan(key)
@@ -227,6 +227,11 @@ def hooks_for(argv: list[str]) -> int:
             return 4
         try:
             plan["backup"], added = _install_ask(plan["agent"], plan["path"], seen)
+        except agentfile.ByHand as e:
+            _ask_on(plan["path"])                             # you said yes, and the lines work from the moment you add them
+            plan.update(state="blocked", why=str(e), lines=json.dumps(merge_hooks({}, plan["agent"], status=False, ask=True)[0], indent=2))
+            print(json.dumps(plan) if as_json else f"{plan['file']} was not changed: {e}. Add these lines to it yourself:\n{plan['lines']}")
+            return 5
         except (OSError, ValueError) as e:
             print(f"kirx hooks: {plan['path']} was not changed: {e}", file=sys.stderr)
             return 1
@@ -318,6 +323,11 @@ def hooks(argv: list[str]) -> int:
                                          else merge_hooks(now, agent, status=not only_ask, ask=ask), undo=remove)
     except (OSError, ValueError) as e:
         print(f"{BAD} {path} was not changed: {e}", file=sys.stderr)
+        if isinstance(e, agentfile.ByHand):
+            if ask and not remove:
+                _ask_on(path)
+            print("Take out the entries that run mux-status or mux-ask yourself." if remove
+                  else "Add these lines to it yourself:\n" + json.dumps(merge_hooks({}, agent, status=not only_ask, ask=ask)[0], indent=2))
         return 1
     if backup:
         print(f"  backup: {backup}")

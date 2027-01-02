@@ -23,6 +23,7 @@ ID = r"[0-9a-f]{16}"
 AGENTS = ("claude", "codex", "devin")
 WAIT_MAX = 590          # seconds a hook may hold a request. Its timeout in the agent's settings is longer (kirx_cli/hooks.py)
 FRESH_S = 10
+HOOK_LOCK_S = 5         # a hook waits this long for the folder: giving up would drop an answer that was accepted
 LOOKING = ".looking-"
 PROC = "/proc"
 VERSION = 3
@@ -38,7 +39,7 @@ class Refused(Stale):
 
 
 @contextmanager
-def locked(directory):
+def locked(directory, wait=0.25):
     # Lock the directory itself so publication, withdrawal and reply share one
     # stable inode. No lock is held while the human reviews the request.
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -46,7 +47,7 @@ def locked(directory):
         if os.fstat(fd).st_uid != os.getuid():
             raise Stale
         os.fchmod(fd, 0o700)
-        deadline = time.monotonic() + 0.25
+        deadline = time.monotonic() + wait
         while True:
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -108,6 +109,30 @@ def _current(fd, key, request_id):
         raise Stale
     os.kill(req["hook_pid"], 0)
     return req
+
+
+def _taken(fd, key):
+    """Whether another hook of this pane still has its request here, also when it was answered and that hook has not read the answer yet."""
+    try:
+        req = json.loads(_read(fd, key + ".json", 32768))
+        os.kill(req["hook_pid"], 0)
+        return time.time() < req["until"] + HOOK_LOCK_S
+    except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        return False
+
+
+def _choice(fd, name, req):
+    """The decision that waits for this record, '' when there is none. A file made for anything else goes."""
+    try:
+        reply = _read(fd, name, 128)
+    except FileNotFoundError:
+        return ""
+    except (OSError, ValueError):
+        reply = b""
+    choice = next((c for c in ("allow", "deny") if hmac.compare_digest(reply, seal(req, c))), "")
+    if not choice:
+        _remove(fd, name)
+    return choice
 
 
 def seal(req, decision):
@@ -297,41 +322,38 @@ def run(agent, wait=45):
     cwd = payload.get("cwd", os.getcwd())
     if not isinstance(cwd, str) or not cwd.isprintable() or not cwd.startswith("/") or len(cwd) > 2000:
         return
-    now = time.time()
-    rid = secrets.token_hex(8)
-    req = dict(version=VERSION, id=rid, secret=secrets.token_hex(32), key=key, agent=agent, tool=tool, what=what, cwd=cwd,
-               at=now, until=now + wait, hook_pid=os.getpid())
-    request, answer = key + ".json", key + ".answer"
-    with locked(directory) as fd:
-        _remove(fd, answer)
-        _publish(fd, request, json.dumps(req).encode(), replace=True)
+    until, request, answer = time.time() + wait, key + ".json", key + ".answer"
+    while True:                                   # one request of a pane at a time: a second one waits for its turn and never replaces the first
+        now = time.time()
+        if now >= until or not _available(directory, pid, wid):
+            return
+        with locked(directory, HOOK_LOCK_S) as fd:
+            if not _taken(fd, key):
+                req = dict(version=VERSION, id=secrets.token_hex(8), secret=secrets.token_hex(32), key=key, agent=agent, tool=tool, what=what, cwd=cwd,
+                           at=now, until=until, hook_pid=os.getpid())
+                _remove(fd, answer)
+                _publish(fd, request, json.dumps(req).encode(), replace=True)
+                break
+        time.sleep(0.2)
     try:
         _status("--msg", f"Allow {tool}?", "waiting")
-        while time.time() < req["until"]:
+        choice = ""
+        while not choice:
             time.sleep(0.2)
-            if not _available(directory, pid, wid):
-                return
-            with locked(directory) as fd:
-                if _current(fd, key, rid) != req:
+            with locked(directory, HOOK_LOCK_S) as fd:
+                if json.loads(_read(fd, request, 32768)) != req:
                     return
-                try:
-                    reply = _read(fd, answer, 128)
-                except FileNotFoundError:
-                    continue
-                _remove(fd, answer)
-                choice = next((c for c in ("allow", "deny") if hmac.compare_digest(reply, seal(req, c))), "")
-                if not choice:
-                    continue                      # not made for this request
-                _remove(fd, request)
-            _status("working")                     # a refused agent goes on too: its turn is not over
-            if agent == "devin":
-                print(json.dumps({"decision": "approve" if choice == "allow" else "block"}))
-                return
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest",
-                                                     "decision": {"behavior": choice}}}))
-            return
+                choice = _choice(fd, answer, req)
+                if not choice and (time.time() >= until or not _available(directory, pid, wid)):
+                    _remove(fd, request)          # in the step that found no answer, so none can be accepted and then lost
+                    return
+        _status("working")                         # a refused agent goes on too: its turn is not over
+        if agent == "devin":
+            print(json.dumps({"decision": "approve" if choice == "allow" else "block"}))
+        else:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": choice}}}))
     finally:
-        with locked(directory) as fd:
+        with locked(directory, HOOK_LOCK_S) as fd:
             try:
                 current = json.loads(_read(fd, request, 32768))
             except FileNotFoundError:

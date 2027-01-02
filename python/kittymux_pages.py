@@ -3,6 +3,7 @@
 off) and `help` (one line shown at the foot while the row is picked)."""
 from __future__ import annotations
 
+import json
 import time
 from typing import NamedTuple
 
@@ -140,12 +141,17 @@ def request(ev: dict, width: int = 56, room: int = 99, offer: dict | None = None
         first["help"] = f"No permission hook: {plan.get('why')}"
     elif offer.get("reply"):
         out.append(_row("Reply", {"op": "reply"}, f"Puts your words in {who}'s prompt. You send them there"))
+    elif offer.get("state") in ("idle", "done") and offer["agent"] not in kittymux_reply.PROMPTS:
+        first["help"] = f"Reply there: kirX does not know {who}'s prompt"
     return out
 
 
 def answers(plan: dict, width: int = 56) -> list:
     """The one question before an agent's settings are touched: which file, what happens to it, and when it works."""
     who = kittymux_reply.name(plan["agent"])
+    if plan.get("lines"):
+        why = _lines(f"{plan['why'][:1].upper()}{plan['why'][1:]}.\nThis is copied. Add it to the file yourself:\n{plan['file']}", width)
+        return [dict(it, mono=False) for it in why] + _lines(json.dumps(json.loads(plan["lines"])), width)
     out = _lines(f"Adds kirX's permission hook to {who}'s settings:\n{plan['file']}\n"
                  + ("A backup is kept beside it.\n" if plan["exists"] else "The file is new.\n") + plan["starts"], width)
     for it in out:
