@@ -41,7 +41,8 @@ Each rig starts its own kitty, usually in a virtual display (Xvfb) with a privat
 | `smoke_keys.sh`             | The keys page closes on one `esc` or its own key, never stacks, and filters as you type.                               |
 | `smoke_resume.sh`           | Save then restore: the prompt, resume flags, ambiguity, autosave and pruning.                                          |
 | `smoke_spawn.sh`            | Spawn by CLI and by real keys, pick through a fake rofi, reopen, mute and snooze, with fake agents.                    |
-| `smoke_fanout.sh`           | One prompt to three fake agents in three real worktrees, then compare and clean. The main checkout is untouched.       |
+| `smoke_fanout.sh`           | One task to four fake agents in four real worktrees. None asks to read it or has it on its command line. Then compare and clean. |
+| `smoke_answers.sh`          | The card allows, denies and replies with real keys. A reply waits unsent, and a menu takes only an Escape.              |
 | `smoke_changes.sh`          | A fake agent edits a real repository: baseline, summary, exclusions, repository untouched.                             |
 | `smoke_socket.sh`           | `socket-only` refuses a printed escape sequence while `yes` obeys it, and the runtime directory socket is found.       |
 | `smoke_inbox.sh`            | Real OSC 99 notifications become typed inbox events, and focus acknowledges.                                           |
