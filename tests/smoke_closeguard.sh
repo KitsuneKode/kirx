@@ -4,6 +4,9 @@
 #   bar, when kitty draws one, says it in full); then, with pane title bars forced on, the full question on the pane's own title bar;
 #   the question lapses after ~4 s and the pane is still there; the key twice closes it; an idle pane closes at once (the control);
 #   ctrl+shift+q on a tab with a working agent asks the same way; `closeguard` off closes at once. Then a tripwire: no other kitty touched.
+#   A key held down for 1.6 s asks once and never answers itself; held on an idle pane it closes that one and not the next.
+#   A running program asks by name; `always` asks about an idle shell too.
+# With the text bar (KITTYMUX_PXBAR=0): where kirX draws, the question is a card (smoke_ask, smoke_card_clicks, smoke_pxbar).
 # Needs Xvfb, xdotool, kitty >= 0.49.2 (pane title bars), python3; else SKIP.
 set -u
 unset HYPRLAND_INSTANCE_SIGNATURE
@@ -12,12 +15,24 @@ for dep in Xvfb xdotool kitty python3; do command -v "$dep" >/dev/null 2>&1 || {
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-close.XXXXXX"); CFG=$T/cfg STATE=$T/state RUN=$T/run
 mkdir -p "$CFG" "$STATE" "$RUN" "$T/bin" && chmod 700 "$STATE" "$RUN"
 XPID="" KPID=""
-cleanup() { [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; [ -n "${KEEP:-}" ] && cp -r "$T" "$KEEP" 2>/dev/null; rm -rf "$T"; }
+# shellcheck source=tests/others.sh
+source "$HOME_DIR/tests/others.sh"
+others_before
+cleanup() {
+  local status=$?
+  if [ -n "$KPID" ]; then stop_test_kitty "$KPID" || status=1; fi
+  [ -n "$XPID" ] && kill "$XPID" 2>/dev/null
+  [ -n "${KEEP:-}" ] && cp -r "$T" "$KEEP" 2>/dev/null
+  rm -rf "$T"
+  others_same || status=1
+  exit "$status"
+}
 trap cleanup EXIT
 fail() { echo "FAIL: $*"; [ -s "$STATE/tab_bar-error.log" ] && tail -12 "$STATE/tab_bar-error.log"; exit 1; }
-for n in $(seq 201 240); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
-Xvfb "$DISP" -screen 0 1300x820x24 >/dev/null 2>&1 & XPID=$!
-sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
+bash "$HOME_DIR/tests/xvfb.sh" -noreset -screen 0 1300x820x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep .1; done
+[ -s "$T/display" ] || { echo "SKIP: Xvfb would not start"; exit 0; }
+DISP=:$(cat "$T/display")
 # a fake claude that is always mid-turn: the scanner reads "esc to interrupt" as working
 printf '#!/bin/sh\nprintf "\\n  * Thinking (esc to interrupt)\\n"\nwhile :; do sleep 1; done\n' > "$T/bin/claude"
 chmod +x "$T/bin/claude"
@@ -34,21 +49,28 @@ new_tab idle
 launch --title idle sh
 new_tab busytab
 launch --title busytab $T/bin/claude
+new_tab held
+launch --title held $T/bin/claude
+new_tab idle1
+launch --title idle1 sh
+new_tab idle2
+launch --title idle2 sh
+new_tab program
+launch --title program tail -f /dev/null
+new_tab always
+launch --title always sh
 new_tab offguard
 launch --title offguard $T/bin/claude
 new_tab keeper
 launch --title keeper sh
 focus_tab 0
 S
-env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
-  XDG_RUNTIME_DIR=$RUN KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_SOCKET_DIRS=$RUN KITTYMUX_PANETITLE_DUMP=1 KITTYMUX_BAR_DUMP=1 \
+env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 HOME=$T KITTY_CACHE_DIRECTORY=$T/cache DISPLAY=$DISP \
+  XDG_RUNTIME_DIR=$RUN KITTY_CONFIG_DIRECTORY=$CFG KITTYMUX_STATE=$STATE KITTYMUX_NOTIFY=0 KITTYMUX_SOCKET_DIRS=$RUN KITTYMUX_PANETITLE_DUMP=1 KITTYMUX_BAR_DUMP=1 KITTYMUX_PXBAR=0 \
   kitty -o linux_display_server=x11 -o initial_window_width=1240 -o initial_window_height=780 -o remember_window_size=no --class kmx-close --session "$T/session" >"$T/k.log" 2>&1 & KPID=$!
 for _ in $(seq 80); do ls "$RUN"/mykitty-* >/dev/null 2>&1 && break; sleep 0.25; done; sleep 2
 SOCK=unix:$(ls "$RUN"/mykitty-* 2>/dev/null | head -1)
 [ "$SOCK" != "unix:" ] || fail "kitty never opened its control socket"
-# tripwire: count every OTHER kitty's windows now, compare at the end
-others() { for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do [ -S "$s" ] && [ "$s" != "${SOCK#unix:}" ] && kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' 2>/dev/null; done | tr '\n' ' '; }
-OTHERS_BEFORE=$(others)
 X() { DISPLAY=$DISP xdotool "$@"; }
 RC() { kitty @ --to "$SOCK" "$@"; }
 titles() {   # the tab titles; retries a busy socket, and never answers "nothing" for an ls that failed (a closed-check would pass vacuously)
@@ -74,6 +96,7 @@ alert() { python3 -c 'import sys,json;print((json.load(open(sys.argv[1])).get(sy
 caption() { python3 -c 'import sys,json,re;print(re.sub(r"\x1b\[[0-9;]*m","",json.load(open(sys.argv[1])).get(sys.argv[2],"")))' "$STATE/panetitle-dump.json" "$1" 2>/dev/null; }
 focus_tab() { RC focus-tab --match "title:^$1\$" >/dev/null 2>&1; sleep 0.6; W=$(X search --onlyvisible --class kmx-close | head -1); X windowfocus "$W" 2>/dev/null; sleep 0.4; }
 key() { X key --clearmodifiers "$1"; }
+hold() { X keydown ctrl keydown shift keydown "$1"; sleep "$2"; X keyup "$1" keyup shift keyup ctrl; }       # a key somebody leans on: X repeats it, as a keyboard does
 wait_state() { for _ in $(seq 60); do [ "$(state_of "$1")" = "$2" ] && return 0; sleep 0.3; done; return 1; }
 
 BUSY=$(wid_of busy); IDLE=$(wid_of idle); BT=$(wid_of busytab); OFF=$(wid_of offguard); TB=$(tab_id busy); TB2=$(tab_id busytab)
@@ -87,6 +110,19 @@ has_tab busy || fail "ctrl+shift+w closed a WORKING agent without asking"
 alert "$TB" | grep -q "Close? Press again" || fail "the tab's row did not ask (alert: $(alert "$TB"))"
 echo "  ok   a working agent asks on its tab's row: $(alert "$TB")"
 [ -n "${CLOSE_SHOT:-}" ] && DISPLAY=$DISP import -window root "$CLOSE_SHOT" 2>/dev/null
+# 1b. the same key HELD: the question comes once, and the repeats never answer it
+focus_tab held; HELD=$(wid_of held); TH=$(tab_id held); wait_state "$HELD" working || fail "the held fake agent never read as working"
+hold w 1.6; sleep 0.5
+has_tab held || fail "ctrl+shift+w held for 1.6 s answered its own question and closed a WORKING agent"
+alert "$TH" | grep -q "Close? Press again" || fail "the held key did not ask (alert: $(alert "$TH"))"
+key ctrl+shift+w; sleep 1.2
+has_tab held && fail "a second press after the held one did not close it"
+echo "  ok   a held key asks once; letting go and pressing again closes"
+before=$(titles | wc -w); focus_tab idle1; hold w 1.6; sleep 0.8
+has_tab idle1 && fail "a held key did not close the idle pane"
+[ "$(titles | wc -w)" = $((before - 1)) ] || fail "a held key closed more than one pane: $(titles)"
+echo "  ok   a key held on an idle pane closes that one only"
+focus_tab busy; key ctrl+shift+w; sleep 0.5
 # 2. the question lapses on its own; the pane stays
 sleep 4.5
 has_tab busy || fail "the pane closed while nobody answered"
@@ -120,6 +156,17 @@ caption "$P7" | grep -q "Close Claude Code? It is working · ctrl+shift+w again"
 echo "  ok   with pane title bars on, the pane's own bar asks in full: $(caption "$P7" | sed 's/^ *//')"
 key ctrl+shift+w; sleep 1.2
 has_tab titled && fail "the second press did not close the titled pane"
+# 6b. a program; an idle shell with `always`
+TP=$(tab_id program); focus_tab program; key ctrl+shift+w; sleep 0.8
+has_tab program || fail "a running program closed without a question"
+alert "$TP" | grep -q "Close? Press again" || fail "the running program did not ask (alert: $(alert "$TP"))"
+key ctrl+shift+w; sleep 1.2; has_tab program && fail "the second press did not close the program"
+echo "  ok   a running program asks, then closes on the second press"
+TA=$(tab_id always); touch "$STATE/closeguard-always"; focus_tab always; key ctrl+shift+w; sleep 0.8
+has_tab always || fail "with 'always' an idle shell closed without a question"
+key ctrl+shift+w; sleep 1.2; has_tab always && fail "with 'always' the second press did not close"
+rm "$STATE/closeguard-always"
+echo "  ok   always: an idle shell asks too"
 # 7. the switch off: no question
 touch "$STATE/closeguard-off"
 wait_state "$OFF" working || fail "the third fake agent never read as working"
@@ -129,6 +176,5 @@ has_tab offguard && fail "with closeguard off the pane still asked"
 echo "  ok   closeguard off: the key closes at once"
 
 has_tab keeper || fail "the tab nobody closed is gone"
-[ "$(others)" = "$OTHERS_BEFORE" ] || fail "this rig changed the windows of ANOTHER kitty (before: $OTHERS_BEFORE after: $(others))"
 [ ! -s "$STATE/tab_bar-error.log" ] || fail "the tab bar logged errors"
 echo "PASS: a busy agent asks on its title bar before it closes; idle panes and the switch off close at once; no other kitty touched"

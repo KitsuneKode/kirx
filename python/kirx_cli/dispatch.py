@@ -39,7 +39,7 @@
   kirx explain     why each agent pane is in its state, and every recent decision (state changes, notifications sent or held back):
                          explain [--window ID] [--last N] [--all] [--json]
   kirx settings    every on/off setting in one list (bar, notifications, safety, opt-in), what each does and why it is on or off:
-                         settings [list] | on NAME [--yes] | off NAME | toggle NAME [--yes] | reset NAME|GROUP|all | apply | open     (open: the palette's Settings page)
+                         settings [list] | on NAME [--yes] | off NAME | toggle NAME [--yes] | set NAME CHOICE | reset NAME|GROUP|all | apply | open     (open: the palette's Settings page)
   kirx skill       install or print the kirX agent skill for Claude Code, Codex, and OpenCode: skill [--print|--install|--remove]
   kirx tabs        list every live tab across running kitties from tabs.json (safe for agents and scripts): tabs [--json]
   kirx target      name one pane (kid:…, kitty:<pid>:<window>, a window number, or a title). Two matches exit 3 and name both.
@@ -48,8 +48,13 @@
   kirx peek        what you can do with one tab (a right-click on it): peek TAB_ID;  without an id: the activity page
   kirx focus back|forward|reopen   back / forward through the panes you were in; reopen the pane you closed last
   kirx float       floating panes: float toggle (this pane over the kitty window; again: back in its tab) | new | minimize (all, or back) | show WINDOW_ID
+  kirx left        programs still running after their pane was closed, because they were detached on purpose: left [list] | left end PID|all
+  kirx undo        bring back the tab or pane you just closed, still running (the setting Undo close says for how long): undo [list | ID]
   kirx quick       drop-down quick terminal (`kitten quick-access-terminal`): quick [toggle] | set KEY VALUE | show [--json] | reset
   kirx theme       theme picker card and live colour switcher: theme | theme list [--dark|--light|--json] | theme set NAME | theme reset
+  kirx setup       open a named Projects plan in a new tab: setup NAME | setup --save NAME
+  kirx worktree    new BRANCH AGENT [BASE] | files [PATH…|--none] | list | put-away NAME [--yes] | restore NAME
+  kirx board       project checklist in a split pane: board ideas [list | add TEXT | tick N | done N] [--json]
   kirx projects    find a project, return to a conversation or start a saved tab
   kirx find        Find text in this pane, tab or kitty (ctrl+shift+/)
   kirx goto        Go to Directory card (browse local or remote Rex folders, cd this pane): goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [PATH]]
@@ -206,17 +211,32 @@ def _dispatch_actions(cmd: str, argv: list[str]) -> int:
     if cmd == "float":
         from .panes import float_cmd
         return float_cmd(argv[1:])
+    if cmd == "left":
+        from .left import left_cmd
+        return left_cmd(argv[1:])
+    if cmd == "undo":
+        from .undo import undo_cmd
+        return undo_cmd(argv[1:])
     if cmd == "quick":
         from .quick import quick_cmd
         return quick_cmd(argv[1:])
     if cmd == "theme":
         from .theme import theme_cmd
         return theme_cmd(argv[1:])
+    if cmd in ("setup", "worktree"):
+        from .projects import project_cmd
+        return project_cmd(argv)
+    if cmd == "board":
+        from kittymux_board import command
+        return command(argv[1:])
     if cmd == "projects":
         if len(argv) == 1:
             from .modal import modal_cmd
             return modal_cmd(["projects"])
-        print("usage: kirx projects")
+        if argv[1] in ("put-away", "restore"):
+            from .projects import project_cmd
+            return project_cmd(["worktree", *argv[1:]])
+        print("usage: kirx projects [put-away NAME [--yes] | restore NAME]")
         return 0 if argv[1:] in (["--help"], ["-h"]) else 2
     if cmd == "find":
         from .modal import find_cmd

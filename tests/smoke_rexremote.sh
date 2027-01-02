@@ -162,6 +162,21 @@ no_forward() { [ -z "$(F forward ls -A -q)" ]; }
 wait_for no_forward
 echo "  ok   kirx rex forward new carried a page from the far machine and closed cleanly"
 
+# Closing the pane only takes the view away. The program there goes on, and undo brings that very pane back.
+far_program() { F ls --json >/dev/null && pgrep -xf "sleep 600" -P "$farpid"; }
+program=$(far_program) || fail "the rig does not see the far program"
+gone() { ! remote_pane >/dev/null; }
+K focus-window --match "id:$far_pane"
+key ctrl+shift+w
+wait_for gone
+CLI undo list | grep -q "left" || fail "the closed view is not in the undo list"
+[ "$(far_program)" = "$program" ] || fail "closing the view ended the far program"
+key ctrl+alt+shift+BackSpace
+wait_for remote_pane >/dev/null
+[ "$(remote_pane)" = "$far_pane" ] || fail "undo opened another pane"
+wait_for shows "$far_pane" on-the-far-machine
+echo "  ok   close took only the view away, and undo brought it back"
+
 K close-window --match "id:$far_pane"
 refused() { # MACHINE-ROW SENTENCE: nothing opens, and the person reads why
     local before; before=$(count)

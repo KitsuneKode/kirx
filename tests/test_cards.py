@@ -218,7 +218,7 @@ class Scene(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def run_scene(self, bar, drawn, pane, times=1, change=None, zoomed=False):
+    def run_scene(self, bar, drawn, pane, times=1, change=None, zoomed=False, ideas_project=None, argv=("sh",)):
         from collections import namedtuple
         from types import SimpleNamespace as N
         from unittest import mock
@@ -226,6 +226,8 @@ class Scene(unittest.TestCase):
         Spaces = namedtuple("Spaces", "left top right bottom", defaults=(0, 0, 0, 0))
         Geometry = namedtuple("Geometry", "left top right bottom xnum ynum spaces compensatory")
         w = N(id=1, geometry=None, child=None, title="", effective_padding=lambda side: 8)
+        if ideas_project:
+            w.user_vars = {"kittymux_ideas_project": ideas_project}
         group = N(id=1, windows=[w])
         tab = N(id=1, _kirx_small=False, relayouts=0, width=pane)
         tab.windows = N(iter_visible_groups=lambda: [group], active_group=group)
@@ -254,7 +256,7 @@ class Scene(unittest.TestCase):
         )
         with mock.patch.dict(sys.modules, {"kitty": N(fast_data_types=fast), "kitty.fast_data_types": fast}), \
                 mock.patch.multiple(C, ready=lambda: True, available=lambda: True, install=lambda: True,
-                                    foreground=lambda child: (("sh",), "/")):
+                                    foreground=lambda child: (argv, "/")):
             out = []
             for i in range(times):
                 if change == i:
@@ -263,6 +265,15 @@ class Scene(unittest.TestCase):
                     tab.relayouts = 0
                 out.append(C.scene(tm, bar, 1000, drawn))
         return out, tab
+
+    def test_ideas_header_uses_project_and_list_mark_only_for_the_board(self):
+        spoof, _ = self.run_scene(240, 1, 700, ideas_project="web")
+        self.assertEqual(spoof[0][2][0][3:], ("sh", "/", ""))
+        from kittymux_board import START
+        out, _ = self.run_scene(240, 1, 700, ideas_project="web", argv=("kitty", "+runpy", START, "/src", "ideas"))
+        self.assertEqual(out[0][2][0][3:], ("Ideas", "web", "list"))
+        plain, _ = self.run_scene(240, 1, 700)
+        self.assertEqual(plain[0][2][0][3:], ("sh", "/", ""))
 
     def test_rail_keeps_the_same_vertical_geometry(self):
         for width in (60, 72, 168, 240):

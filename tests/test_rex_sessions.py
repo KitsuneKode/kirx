@@ -40,11 +40,21 @@ class CloseTests(unittest.TestCase):
         busy = SimpleNamespace(id=3, at_prompt=False, user_vars={RC.VAR_SESSION: "session:a", RC.VAR_BLOCK: "block:c"})
         tab = [local, self.win, busy]
         with patch("threading.Thread", side_effect=lambda **kw: SimpleNamespace(start=kw["target"])), \
+                patch("kittymux_undo._keep", return_value=False), \
                 patch.object(RC, "connect_client", return_value=(Mock(), "test")), \
                 patch.object(RC, "close_idle_shell", return_value=False) as close:
             self.kit["_close"](self.boss, "tab", local, tab, answered=True)
         self.boss.close_tab_no_confirm.assert_called_once_with(tab)
         self.assertEqual([c.args[1:] for c in close.call_args_list], [("session:a", "block:b")])
+
+    def test_a_pane_of_another_machine_is_never_ended_and_undo_has_it(self):
+        import kittymux_undo
+        self.win.user_vars[RC.VAR_SERVER] = "ssh://studio"
+        for what, tab, taken in (("window", None, "close_pane"), ("tab", [self.win], "close_tab")):
+            with patch("threading.Thread") as worker, patch.object(kittymux_undo, taken) as close:
+                self.kit["_close"](self.boss, what, self.win, tab, answered=True)
+            worker.assert_not_called()
+            close.assert_called_once()
 
     def test_server_requires_positive_idle_evidence(self):
         child = {"name": "zsh", "pid": 10}
