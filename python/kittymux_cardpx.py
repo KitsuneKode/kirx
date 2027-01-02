@@ -695,7 +695,8 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         kw = pt.text_w(keys, B.T_META, family=B.UI) if keys else 0
         if keys:
             pt.text(right - kw, cy, keys, B.T_META, pal.faint, family=B.UI)
-        help_ = said or (shown[index].get("help") if 0 <= index < len(shown) else "")
+        hint = hot if isinstance(hot, int) and 0 <= hot < len(shown) else index
+        help_ = said or (shown[hint].get("help") if 0 <= hint < len(shown) else "")
         if help_:
             B._faded(pt, left, cy, help_, B.T_META, pal.muted, max(MIN_TITLE_ROOM, right - left - kw - 2 * B.STEP), family=B.UI)
     x_px = _card_x(pane_w, W, int(round(MARGIN * s)), window_w, pane_x)

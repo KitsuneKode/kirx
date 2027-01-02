@@ -621,11 +621,12 @@ class Palette(kittymux_redraw.Redraws, Handler):
             field = [U.S(self.data["projects"][self.arg].subtitle, ink(p.muted), p.bar)]
         at(y0, kit.fit_line(lead + field, width, p.bar))
         at(y0 + 1, kit.blank(width, p.bar))
-        v = P.view(self.items, query, self.cur.index, self.scroll, width, room, kit, gap=True)
+        v = P.view(self.items, query, self.cur.index, self.scroll, width, room, kit, gap=True, hot=self.hot)
         lines = v.lines if v.count else [kit.fit_line([U.S("  " + note, ink(p.muted), p.bar)], width, p.bar)] + v.lines[1:]
         for n, line in enumerate(lines):
             at(y0 + 2 + n, line)
-        help_ = self.shown[self.cur.index].get("help") or "" if self.cur.index < len(self.shown) else ""
+        hint = self.hot if isinstance(self.hot, int) and self.hot < len(self.shown) else self.cur.index
+        help_ = self.shown[hint].get("help") or "" if hint < len(self.shown) else ""
         at(y0 + 2 + room, kit.blank(width, p.bar))
         if self.page in ("projects", "project") and not keys:
             foot_left = PALETTE_FOOT_LEFT
@@ -856,8 +857,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if point == self.last_pointer:
             return
         self.last_pointer, old = point, self.hot
-        if self.viewport:
-            self.hot = self._target(mouse_event)
+        self.hot = self._target(mouse_event)
         i = self._at(mouse_event)[1]
         if self.page not in STEADY_PAGES and i >= 0 and i != self.cur.index:
             self.moved, self.cur.index = True, i

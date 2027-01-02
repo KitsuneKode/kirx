@@ -778,6 +778,14 @@ class AboveTests(unittest.TestCase):
                 queue.pop()()
                 self.assertEqual((ui.cur.index, ui.hot, drawn), (0, 7, [0]))      # lit up, not picked
 
+    def test_plain_card_hover_tracks_help_without_changing_enter(self):
+        ui, queue, drawn, _ = self.hovering("request")
+        ui.viewport, ui.px = None, False
+        ui.on_mouse_move(types.SimpleNamespace(pixel_x=60, pixel_y=37, cell_x=60, cell_y=37))
+        self.assertEqual((ui.cur.index, ui.hot), (0, 1))
+        queue.pop()()
+        self.assertEqual(drawn, [0])
+
     def test_a_drawing_waits_for_the_last_picture_to_leave(self):
         ui, queue, drawn, move = self.hovering()
         ui._tui_loop.total_pending_bytes_to_write = 9000
