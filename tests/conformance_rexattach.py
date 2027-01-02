@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import struct
+import subprocess
 import termios
 import time
 import unittest
@@ -223,6 +224,28 @@ class Attach(unittest.TestCase):
             self.assertIn(marker(b"-"), p.until(b"Press any key to close."))
             os.write(p.fd, b" ")
             self.finish(p)
+
+    def test_every_revision_we_speak(self):
+        for revision in (20, 30, 33, 76):
+            with self.subTest(revision=revision), Pane() as p:
+                p.launch()
+                p.control(revision=revision)
+                p.fresh()
+                os.write(p.fd, b"z")
+                self.assertEqual(p.reply(WRITE)["args"]["data"], "z")
+
+    def test_a_revision_we_do_not_speak(self):
+        # The sentence is the one Rex 1.1.0 closes with, with other numbers.
+        said = "no common API revision: server speaks {} to {}, client needs 20 to 76; update the {}".format
+        for revision, advice in ((said(77, 200, "client").encode(), b"newer than this kirX understands. Update kirX."),
+                                 (said(0, 19, "server").encode(), b"too old for this kirX. Update Rex there."),
+                                 (b"", b"no common revision. Update both."), (77, b"Update kirX."), (None, b"Update both."),
+                                 (19, b"Update Rex there.")):
+            with self.subTest(revision=revision), Pane() as p:
+                p.launch(stderr=subprocess.PIPE)
+                p.refuse(revision)
+                self.assertIn(advice, p.child.communicate(timeout=5)[1])
+                self.assertEqual(p.child.returncode, 1)
 
     def test_slow_terminal(self):
         self.pane().transfer(stall=True)

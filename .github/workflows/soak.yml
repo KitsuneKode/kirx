@@ -36,4 +36,4 @@ jobs:
         run: bash tools/ci-kitty.sh build
       - run: bash tools/ci-kitty.sh use
       - name: soak (40 cycles of windows opening, asking, hitting limits and closing)
-        run: flock /tmp/kirx-rigs.lock bash tests/soak_kitty.sh 40
+        run: flock -o /tmp/kirx-rigs.lock bash tests/soak_kitty.sh 40

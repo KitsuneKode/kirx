@@ -124,7 +124,7 @@ kirx spawn c x d u o a g
 
 ## `kirx rex`
 
-Attach a Kitty pane to a terminal on a running Rex server. Rex is an optional persistence backend. This is a beta feature for Rex control API revision 30, tested locally with Rex snapshot 2809.
+Attach a Kitty pane to a terminal on a running Rex server. Rex is an optional persistence backend. This is a beta feature. kirX speaks Rex control API revisions 20 to 76, and newer servers that still accept one of them. If a server has moved past that range, kirX says so and asks you to update it. Tested with Rex 1.1.0-snapshot.3939.
 
 On Linux, `./install.sh` tries to build the Rust client with Cargo. New Rex panes use it automatically and sleep while idle. Existing panes keep their current client until you detach. If the binary is missing or cannot start, kirX uses Python. To use Python for a single connection, run `KIRX_REX_ATTACH=python kirx rex attach work`.
 
@@ -136,9 +136,55 @@ kirx rex open work --tab -S unix:///path/to/rex.sock
 
 `attach` temporarily uses the current terminal. `open` creates a tagged Rex pane with session-aware actions. Run workspace commands from the viewing kitty, since the shell on Rex may have no access to its socket. Use a session name or ID to attach to its focused terminal, or pass a terminal block name or ID. If a name is ambiguous, use the full ID. `open` defaults to a new tab and uses the Kitty instance you ran it from. `--split` opens a pane in your current tab and works with Kitty's splits layout.
 
-By default the client uses `REX_SERVER` or `$XDG_RUNTIME_DIR/rex/server.sock` (or the older `$XDG_RUNTIME_DIR/rex` socket). Use `-S` to select a Unix socket or a TCP `host:port`. TCP carries terminal input and output over plain HTTP WebSockets. Use it on a trusted connection, such as a loopback port forwarded over SSH. Start or configure the server separately.
+By default the client uses `REX_SERVER` or `$XDG_RUNTIME_DIR/rex/server.sock` (or the older `$XDG_RUNTIME_DIR/rex` socket). Use `-S` to select a Unix socket, `localhost` or a numeric loopback address with a port. Both clients use plain WebSockets locally. For another machine, use its `ssh://` address, or forward a loopback port over a verified TLS tunnel and give kirX the local end. Use `-S tunnel://127.0.0.1:8010` for a forwarded port so web links in that pane use Rex forwarding. This label only tells kirX the loopback port leads to another machine. You must set up and authenticate the tunnel separately. Direct remote TCP and direct TLS URLs are unsupported. Start or configure the server separately.
 
-Press Ctrl+backslash twice to detach. The pane and tab close keys leave running programs on Rex. If kirX can verify a local Rex shell is at its prompt with no jobs, it closes that shell with undo. Without prompt integration or when the server cannot answer, only the view closes. Use **End shell** in the palette and confirm to stop the program everywhere, or run `kirx rex close` from the viewing kitty. After a connection drop, the client tries to resume the same stream while Rex retains it, then opens a fresh stream if needed. If the terminal program exits, press any key to close the attachment.
+Press Ctrl+backslash twice to detach. The pane and tab close keys leave running programs on Rex. If kirX can verify a local Rex shell is at its prompt with no jobs, it closes that shell with undo. Without prompt integration or when the server cannot answer, only the view closes. Use **End shell** in the palette and confirm to stop the program everywhere, or run `kirx rex close` from the viewing kitty. If the terminal program exits, press any key to close the attachment.
+
+If the connection drops or the laptop sleeps, the pane stays. A gap under a second is not mentioned. After that the last screen turns dim and one line at the bottom says what happened and what happens next:
+
+| Key, or click it | Action |
+|---|---|
+| Enter | Try again now |
+| Ctrl+P | Stop trying, or go on |
+| Ctrl+Q | Close the pane. The program keeps running on Rex |
+
+kirX tries at once and then after growing pauses, up to a minute apart for another machine and 15 seconds for this one. It tries again within seconds when the computer wakes or its network changes. What you type while the connection is down is not sent, then or later, and the line says so. Hold Shift to scroll or select with the mouse. When the connection is back, the pane shows the program as it is now. If the session ended meanwhile, it says so and waits for a key.
+
+A line to another machine can die without a word. An idle pane notices after about 30 seconds, and a key you press finds out within five.
+
+### Another machine
+
+Add the machine to Rex as `ssh://HOST`, or name it with `-S`:
+
+```bash
+kirx rex open work -S ssh://studio
+```
+
+`HOST` is any name your `ssh` knows. Rex has to be installed there, with its server running. kirX runs your own `ssh` with your configuration, keys, agent and proxy commands. It signs in once. Every pane, split, list and port forward for that machine then shares the connection, so another tab opens much faster than the first.
+
+If ssh has a question, such as a new host key or a passphrase, the pane says so and waits. Press Enter and ssh asks you there. kirX does not see or keep the answer, and it never accepts a host key for you. Without a question to answer, a dropped connection comes back by itself.
+
+| The line says | What to do |
+|---|---|
+| `studio is asleep. Its work is paused too.` | Enter wakes it. kirX does not knock until you do. |
+| `studio did not accept the login.` | Enter, then answer ssh. |
+| `studio has a host key to check.` | Enter, then compare the key that ssh shows. |
+| `studio has another host key now. Check why.` | Find out why before you remove the old key. |
+| `Rex is not installed on studio.` | Install Rex there. |
+| `Rex is not running on studio.` | Run `rex server start` there. |
+| `Cannot reach studio.` | kirX keeps trying with growing pauses. |
+
+kirX closes the connection five minutes after the last pane or forward for that machine closed and its last agent stopped working. An open pane keeps the connection. Rex itself also connects to the `ssh://` machines you have saved in it, whatever kirX does, and that can keep a cloud machine awake.
+
+While the connection is up, agents on that machine that need you appear in the inbox with its name, even if no pane shows them.
+
+To change how kirX connects without editing your ssh configuration, write `~/.config/kittymux/rex-ssh.json`:
+
+```json
+{"ssh://studio": {"options": {"ConnectTimeout": "20"}, "before": ["vpn-up"], "wake": ["wake-studio"]}}
+```
+
+`before` runs ahead of each new connection. `wake` runs when you wake a machine that is asleep. Both are lists of words, not shell lines. `options` accepts `CertificateFile`, `ConnectTimeout`, `HostKeyAlias`, `HostName`, `IdentitiesOnly`, `IdentityAgent`, `IdentityFile`, `Port`, `ProxyCommand`, `ProxyJump` and `User`.
 
 ## `kirx phone`
 
@@ -397,7 +443,7 @@ Shells and agents can outlive kitty while their Rex server stays running. To rea
 
 Read the server state in `kirx rex status`. Its exit code reports whether Rex is installed. A socket file alone cannot confirm a working server. Connecting to a systemd activation socket may start its service even with Rex autostart disabled. With `-S`, the socket field changes but the session count and summary still use local discovery. Discovery uses `KITTYMUX_REX_ENDPOINT` and clears `REX_SERVER`.
 
-**New session** in the palette starts a local kitty session. With a local Rex server available, an unmatched name can offer a separate Rex creation row. When no Rex pane or explicit target selects a session, `rex run`, `rex new-tab` and `rex rename` can use the first server session. Use `--session ID` to choose one.
+**New session** in the palette starts a local kitty session. With a local Rex server available, an unmatched name can offer a separate Rex creation row. When no Rex pane or explicit target selects a session, `rex run` and `rex new-tab` can use the first server session. Use `--session ID` to choose one. `rex rename` needs a Rex pane or `--session ID`. With `-S SERVER` for another machine, a command ignores the ids of the pane you run it from.
 
 ```sh
 kirx rex status [--json]                                  # inspect local rex binary, socket, service, and sessions
@@ -417,7 +463,7 @@ kirx rex zoom                                             # toggle Rex zoom + Ki
 kirx rex sync-theme                                       # push active kirX theme colours to Rex terminal blocks
 kirx rex open TARGET [--tab|--split]                      # open one Rex block in a new tab or split
 kirx rex attach TARGET                                    # attach the current tty to a Rex terminal block
-kirx rex forward [ls [--json] | new SPEC]                 # list, close, or start Rex port forwards
+kirx rex forward [ls [--json] | new SPEC [--session NAME]] [-S SERVER]  # list, close, or start Rex port forwards
 kirx rex drop TARGET FILE [FILE…]                         # upload local files into a Rex terminal
 ```
 
@@ -425,7 +471,7 @@ Search **Still running** in the palette. Press Enter to open the selected pane. 
 
 Restore remembers only session, window and pane IDs in a private file for each server. Use the same `-S SERVER` for a custom endpoint. Without a bookmark, restore opens a sole session or directs you to the palette. A missing saved pane never selects a different session.
 
-Run `kirx rex forward` to open [Port forwards](/docs/users/the-card#port-forwards). A remote pane opened by `kirx rex open` can forward a localhost web link with one click. This needs Linux with pidfds and a Rex CLI with `forward open`. A shell running `kirx rex attach` by hand keeps kitty's usual link handling.
+Run `kirx rex forward` to open [Port forwards](/docs/users/the-card#port-forwards). `kirx rex forward new 8080:5173 -S SERVER` runs `rex forward new`: port 8080 here reaches port 5173 there until you press Ctrl+C. `R:9000:3000` goes the other way. A remote pane opened by `kirx rex open` can forward a localhost web link with one click. This needs Linux with pidfds and a Rex CLI with `forward open`. A shell running `kirx rex attach` by hand keeps kitty's usual link handling.
 
 From a Rex pane, new tabs and splits use the folder reported by the shell. Without a folder report, kirX asks Rex for the process folder. If Rex rejects the request or cannot identify the folder, the launch fails.
 

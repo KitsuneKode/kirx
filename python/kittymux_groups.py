@@ -110,15 +110,14 @@ def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None, live_r
     if moved is None:
         moved = {}
     for host in hosts:
-        offline = host.offline
+        note = " · Offline" if host.offline else f" · far away, {host.lag:.1f} s" if host.lag else ""
         for session in host.sessions:
             if not session.rows:
                 continue
             heading = session.label
             if host.id != "local":
                 heading += " · " + rex.machine(host.id, host.label)
-            if offline:
-                heading += " · Offline"
+            heading += note
             rows = []
             for w in session.rows:
                 live = attached.get((host.id, session.id, w.id))
@@ -139,7 +138,7 @@ def rex_groups(hosts, *, attached=None, expanded=frozenset(), moved=None, live_r
                                     state=state, rex_session=(host.id, session.id)))
             if not rows:
                 continue
-            offline = False                    # one heading per computer says it
+            note = ""                          # one heading per computer says it
             key = f"rex:{host.id}:{session.id}"
             out.append(_fold(key, "", rows, expanded, heading=heading, offline=host.offline))
     return out

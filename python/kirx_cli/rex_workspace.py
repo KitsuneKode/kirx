@@ -6,9 +6,10 @@ import kittymux_agents
 import kittymux_layout
 import kittymux_rexattach
 import kittymux_rexclient
+import kittymux_rexhost
 
 from . import CLI_PATH
-from .rex_context import _rex_pane_ctx
+from .rex_context import PaneUnknown, _rex_pane_ctx
 from .sockets import _no_socket, _own_kitty_socket
 
 
@@ -43,15 +44,20 @@ def run(argv: list[str]) -> int:
     sock = _own_kitty_socket()
     if not sock:
         return _no_socket("rex run")
-    ctx = _rex_pane_ctx(sock)
+    try:
+        ctx = _rex_pane_ctx(sock)
+    except PaneUnknown as err:
+        print(f"kirx rex run: {err}", file=sys.stderr)
+        return 1
     server = server or ctx["server"] or None
+    ctx = kittymux_rexhost.pane_context(ctx, server, sid)
     sid = sid or ctx["session_id"]
     agent = kittymux_agents.agent_in(cmd_argv[:1]) or ""
     theme = kittymux_rexclient.active_theme_args(kittymux_layout.state_dir()) or None
     try:
         ctrl, srv = kittymux_rexclient.connect_client(server)
         try:
-            use_cwd = run_cwd or (kittymux_rexclient.query_block_pwd(ctrl, ctx["session_id"], ctx["block_id"]) if ctx["session_id"] and ctx["block_id"] else "") or os.getcwd()
+            use_cwd = run_cwd or (kittymux_rexclient.query_block_pwd(ctrl, ctx["session_id"], ctx["block_id"]) if ctx["session_id"] and ctx["block_id"] else "") or kittymux_rexhost.folder(srv)
             if not sid:
                 sessions_list = ctrl.call("session.list", {}).get("sessions") or []
                 if sessions_list:
@@ -121,11 +127,11 @@ def workspace(argv: list[str], *, start_empty: bool) -> int:
         ctrl, srv = kittymux_rexclient.connect_client(server)
         try:
             _sid, view = kittymux_rexclient.resolve_or_create_session(
-                ctrl, pos[0] if pos else None, create=create, label=label, cwd=os.getcwd(), theme=theme)
+                ctrl, pos[0] if pos else None, create=create, label=label, cwd=kittymux_rexhost.folder(srv), theme=theme)
             # Only the palette's explicit empty-session choice may start a shell.
             # Recheck the attached view in case another client got there first.
             if start_empty and pos == [_sid] and view.get("session_id") == _sid and view.get("windows", []) == []:
-                kittymux_rexclient.create_window(ctrl, _sid, cwd=os.getcwd(), theme=theme)
+                kittymux_rexclient.create_window(ctrl, _sid, cwd=kittymux_rexhost.folder(srv), theme=theme)
                 view = ctrl.call("session.attach", {"session_id": _sid})["view"]
         finally:
             ctrl.ws.close(graceful=True)

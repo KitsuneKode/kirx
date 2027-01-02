@@ -56,7 +56,7 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 | Command palette | yes | no | no |
 | Sessions survive closing the terminal | yes for Rex-backed workspaces, save and restore for ordinary tabs | yes, server-owned | yes, server-owned |
 | Floating panes | yes, in separate OS windows | popups | yes |
-| Remote hosts | attach to a reachable Rex server or use SSH | yes | yes |
+| Remote hosts | Rex servers behind SSH, or plain SSH | yes | yes |
 | Rendering | kitty's GPU renderer, images, ligatures | your terminal's | your terminal's |
 | Licence | MIT, open source | ISC, open source | MIT, open source |
 
@@ -176,11 +176,14 @@ nothing gets silently swallowed.
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
 
+For a Rex server on another machine, add it to Rex as `ssh://HOST` and open its sessions from the palette, or run `kirx rex open work -S ssh://HOST`. kirX uses your own `ssh` and its settings, signs in once and shares that connection. Both clients also accept Unix sockets and ports of this computer, such as the local end of a tunnel, and nothing else.
+
 On Linux, `./install.sh` builds a small Rust client for Rex panes when Cargo is available. New panes use it automatically. Open panes keep running. If the client is missing or cannot start, kirX uses Python. Run `KIRX_REX_ATTACH=python kirx rex attach work` to use Python for one attachment.
 
 Use `kirx rex open work --split` to keep your shell and open the block beside it.
 Use `kirx phone` to open the same terminals in the Rex app on an iPhone or iPad.
 You can also use a block ID or pass `-S` to select a server. Closing the pane leaves the block running.
+If the connection drops, the pane keeps its last screen and reconnects by itself. Keys typed meanwhile are not sent.
 Workspace and restore commands report opened, reused and failed panes. A partial failure exits nonzero. Retry to reuse panes already open.
 
 If the server is on another machine, open a localhost web link as usual. kirX uses `rex forward open` to listen on this computer's loopback interface until the pane or connection closes. A `localhost` link keeps its hostname when the IPv6 port is free. Slow or failed opens use a quiet desktop notice. Search **localhost** for ports Rex has reported, or type a port in **Port forwards**. Use `kirx settings off rex-links` to leave clicks to kitty.

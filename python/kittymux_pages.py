@@ -8,6 +8,7 @@ from typing import NamedTuple
 
 import kittymux_agents
 import kittymux_answer
+import kittymux_inbox
 import kittymux_meters as M
 import kittymux_palette as P
 import kittymux_place
@@ -107,7 +108,7 @@ def request(ev: dict, width: int = 56, room: int = 99) -> list:
     none is offered when the request does not fit `room` rows, so you never allow what you could not see."""
     lines = kittymux_answer.request_lines(str(ev.get("body") or ev.get("title") or ""), width, P.wide)
     out = [dict(P._item("", ""), title=(kittymux_answer.CONTINUED if more else "") + line, mono=True) for more, line in lines]      # as drawn: not one space changes
-    go = {"op": "jump", "pid": int(ev.get("pid") or 0), "w": str(ev.get("w") or ""), "ack": str(ev.get("id") or "")}
+    go = kittymux_inbox.action(ev)
     out.append(P._item("Answer", "Go to its pane", "", action=go))
     if kittymux_answer.can_allow_deny(ev) and len(out) + 2 <= room:
         out.append(P._item("Answer", "Allow", "", action={"op": "answer", "how": "allow"}))

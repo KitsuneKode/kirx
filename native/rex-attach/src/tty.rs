@@ -88,7 +88,64 @@ pub fn readable(fd: RawFd, deadline: Instant) -> Result<()> {
     Err(Error::Io(io::ErrorKind::TimedOut))
 }
 
+/// Readable after the computer slept: the kernel cancels this timer when the wall clock jumps. Nothing ticks.
+fn wake_clock() -> Option<File> {
+    // SAFETY: a new descriptor with one owner, and a fully initialized time that outlives the call.
+    unsafe {
+        let fd = libc::timerfd_create(libc::CLOCK_REALTIME, libc::TFD_NONBLOCK | libc::TFD_CLOEXEC);
+        let file = check(fd).ok().map(|fd| File::from_raw_fd(fd))?;
+        let mut when: libc::itimerspec = std::mem::zeroed();
+        when.it_value.tv_sec = 1 << 32;
+        let flags = libc::TFD_TIMER_ABSTIME | libc::TFD_TIMER_CANCEL_ON_SET;
+        check(libc::timerfd_settime(
+            fd,
+            flags,
+            &when,
+            std::ptr::null_mut(),
+        ))
+        .ok()
+        .map(|_| file)
+    }
+}
+
+/// Readable when an IPv4 address or any route comes or goes. Open only while a remote pane is without its server.
+pub fn network_events() -> Option<File> {
+    // SAFETY: a new descriptor with one owner, and a zeroed address of the right type and size.
+    unsafe {
+        let fd = check(libc::socket(
+            libc::AF_NETLINK,
+            libc::SOCK_RAW | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
+            libc::NETLINK_ROUTE,
+        ))
+        .ok()?;
+        let file = File::from_raw_fd(fd);
+        let mut addr: libc::sockaddr_nl = std::mem::zeroed();
+        addr.nl_family = libc::AF_NETLINK as _;
+        addr.nl_groups =
+            (libc::RTMGRP_IPV4_IFADDR | libc::RTMGRP_IPV4_ROUTE | libc::RTMGRP_IPV6_ROUTE) as _;
+        let size = std::mem::size_of_val(&addr) as _;
+        check(libc::bind(fd, std::ptr::addr_of!(addr).cast(), size))
+            .ok()
+            .map(|_| file)
+    }
+}
+
+pub fn plain(text: &str) -> String {
+    text.chars().filter(|c| matches!(c, ' '..='~')).collect()
+}
+
+pub fn discard(from: &mut File) {
+    while from.read(&mut [0; 65536]).is_ok_and(|n| n > 0) {}
+}
+
+/// Stdin's buffered reader could retain bytes past the next poll, so read the descriptor itself. 0 is the end.
+pub fn read_keys(buf: &mut [u8]) -> usize {
+    // SAFETY: at most buf.len() bytes go into this writable slice.
+    unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) }.max(0) as usize
+}
+
 pub struct Tty {
+    clock: Option<File>,
     original: libc::termios,
     resize: File,
     stop: File,
@@ -114,6 +171,7 @@ impl Tty {
             libc::cfmakeraw(&mut raw);
             check(libc::tcsetattr(0, libc::TCSANOW, &raw))?;
             Ok(Self {
+                clock: wake_clock(),
                 original,
                 resize,
                 stop,
@@ -129,21 +187,27 @@ impl Tty {
             Ok((size.ws_col, size.ws_row))
         }
     }
-    pub fn ready(
-        &mut self,
-        control: RawFd,
-        data: RawFd,
-        deadline: Option<Instant>,
-    ) -> Result<[bool; 4]> {
+    /// Readable after the computer slept, or -1.
+    pub fn clock(&self) -> RawFd {
+        self.clock.as_ref().map_or(-1, |f| f.as_raw_fd())
+    }
+    pub fn read_clock(&mut self) {
+        if let Some(clock) = &mut self.clock {
+            let _ = clock.read(&mut [0; 8]); // ECANCELED is the answer we wait for
+        }
+    }
+    /// Input, the three given descriptors (-1 is none), and a new size. A stop signal is Detach.
+    pub fn ready(&mut self, fds: [RawFd; 3], deadline: Option<Instant>) -> Result<[bool; 5]> {
         let mut fds = [
             watch(0),
-            watch(control),
-            watch(data),
+            watch(fds[0]),
+            watch(fds[1]),
+            watch(fds[2]),
             watch(self.resize.as_raw_fd()),
             watch(self.stop.as_raw_fd()),
         ];
         poll(&mut fds, deadline)?;
-        let [input, ctrl, output, resize, stop] = fds.map(|p| p.revents != 0);
+        let [input, a, b, c, resize, stop] = fds.map(|p| p.revents != 0);
         if stop {
             return Err(Error::Detach);
         }
@@ -151,15 +215,7 @@ impl Tty {
             self.resize
                 .read_exact(&mut [0; std::mem::size_of::<libc::signalfd_siginfo>()])?;
         }
-        Ok([input, ctrl, output, resize])
-    }
-    pub fn pause(&self, deadline: Instant) -> Result<()> {
-        let mut fds = [watch(self.stop.as_raw_fd())];
-        poll(&mut fds, Some(deadline))?;
-        if fds[0].revents != 0 {
-            return Err(Error::Detach);
-        }
-        Ok(())
+        Ok([input, a, b, c, resize])
     }
     pub fn write(&mut self, mut bytes: &[u8]) -> Result<()> {
         while !bytes.is_empty() {

@@ -94,6 +94,23 @@ class ModelTests(unittest.TestCase):
 
 class ClientTests(unittest.TestCase):
     @patch("kittymux_rex.subprocess.run")
+    def test_discovery_and_manual_forward_never_dial_plain_remote_rex(self, run):
+        from kirx_cli.rex_files import forward
+        from contextlib import redirect_stderr
+        import io
+        for address in ("http://192.0.2.2:8010", "workbox:8010", "http://localhost.example:8010"):
+            self.assertFalse(R._allowed_address(address))
+            with patch.dict("os.environ", {"REX_SERVER": address}), patch("shutil.which", return_value="/fake/rex"):
+                for args in ([], ["-S", address]):
+                    err = io.StringIO()
+                    with redirect_stderr(err):
+                        self.assertEqual(forward(["forward", "new", "5173", *args]), 1)
+                    self.assertIn("SSH", err.getvalue())
+            run.assert_not_called()
+        self.assertTrue(R._allowed_address("https://remote.example:443"))
+        self.assertTrue(R._allowed_address("http://127.0.0.1:8010"))
+
+    @patch("kittymux_rex.subprocess.run")
     def test_read_commands_use_explicit_endpoint_and_cannot_autostart(self, run):
         run.return_value = subprocess.CompletedProcess([], 0, "{}", "")
         client = R.Client("/fake/rex", "unix:///tmp/synthetic-rex.sock")
@@ -125,7 +142,7 @@ class ClientTests(unittest.TestCase):
         address = "unix:///tmp/synthetic-remote.sock"
         record = {"id": host_id, "label": "studio", "endpoints": [address, "ssh://remote.invalid"]}
         run.return_value = subprocess.CompletedProcess([], 0, json.dumps({"hosts": [{"host": record}]}), "")
-        self.assertEqual(R.Client("/fake/rex").hosts(), [(host_id, "studio", (address,))])
+        self.assertEqual(R.Client("/fake/rex").hosts(), [(host_id, "studio", (address, "ssh://remote.invalid"))])
         self.assertEqual(run.call_args.args[0][-2:], ["hosts", "--json"])
 
     @patch.dict("os.environ", {"XDG_RUNTIME_DIR": "/tmp/synthetic-runtime", "REX_AUTOSTART": "1"}, clear=True)
@@ -199,7 +216,7 @@ class SidebarTests(unittest.TestCase):
         item, = P.filter_items(items, "calm")
         self.assertEqual((item["title"], item["detail"], item["right"]), ("calm-otter", "empty", ""))
         self.assertEqual(item["section"], "Rex · This computer")
-        self.assertEqual(P.validate_action(item["action"]), {"op": "rex-workspace", "id": SESSION, "empty": True})
+        self.assertEqual(P.validate_action(item["action"]), {"op": "rex-workspace", "host": "local", "id": SESSION, "empty": True})
 
     def test_only_matching_host_window_is_replaced_by_a_live_tab(self):
         import kittymux_groups as G

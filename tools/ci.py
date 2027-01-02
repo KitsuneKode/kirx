@@ -76,9 +76,11 @@ FULL = {
     "rexattach": 0,      # second client resizes a live PTY (conformance)
     "rexclient": 0,      # reconnect after kitty dies (rexattach)
     "rexsessions": 0,    # undo, bookmark, same PID after close (resume)
+    "rexremote": 0,      # a remote row opens on its own server (rexclient)
+    "rexlost": 0,        # a silent line, and the way back (rexattach)
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
-OPTIONAL = {"rexattach", "rexclient", "rexsessions", "ports"}
+OPTIONAL = {"rexattach", "rexclient", "rexsessions", "rexremote", "rexlost", "ports"}
 NEWEST = {"card_clicks", "above", "fuzz", "cost", "cards", "cards_ink", "toggle", "agents"}
 SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
@@ -112,7 +114,7 @@ def display(version, full, shard):
         script = "test_install" if name == "install" else f"smoke_{name}"
         print(f"::group::{script}", flush=True)
         start = time.monotonic()
-        result = subprocess.run(["flock", "/tmp/kirx-rigs.lock", "bash", f"tests/{script}.sh"],
+        result = subprocess.run(["flock", "-o", "/tmp/kirx-rigs.lock", "bash", f"tests/{script}.sh"],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         print(result.stdout, end="")
         print(f"::endgroup::\n{script} {time.monotonic()-start:.1f}s", flush=True)

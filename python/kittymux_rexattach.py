@@ -1,74 +1,63 @@
-"""Attach a local tty to a Rex terminal block using control API revision 30."""
+"""Attach a local tty to a Rex terminal block over its control and data WebSockets."""
 
 import argparse
 import base64
-import codecs
 import hashlib
 import json
 import os
-import re
 import select
 import signal
-import socket
 import struct
 import sys
 import termios
+import threading
 import time
 import tty
 from contextlib import contextmanager
 from dataclasses import dataclass
-from urllib.parse import urlsplit
 
 import kittymux_psp as psp
 import kittymux_ports as ports
+import kittymux_rexapi as rexapi
+import kittymux_rexhold as rexhold
+import kittymux_rexlink as rexlink
+import kittymux_rexssh as rexssh
+from kittymux_rexapi import API_MAX, API_MIN, ProtocolError, RevisionMismatch
+from kittymux_rexendpoint import HANDSHAKE_TIMEOUT, Endpoint
+from kittymux_rexinput import ANSWER_WAIT, TerminalInput, answer_start, from_a_person
 
 CONTROL = "rex.control.v1"
 TERMINAL = "rex.data.terminal.v1"
 TERMINAL_CREATOR = "com.superlogical.terminal"
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE = 1024 * 1024
-HANDSHAKE_TIMEOUT = 5
+QUIET, ANSWER = 20, 10         # a server on TCP is asked after this many silent seconds, and has this many to answer
 APC = b"\x1b_rex1;"
 ST = b"\x1b\\"
-PASTE_START = b"\x1b[200~"
-PASTE_END = b"\x1b[201~"
-DETACH = b"\x1c"
-DETACH_CSI = b"\x1b[92;5u"
-DETACH_PRESS = b"\x1b[92;5:1u"
-
-
-# What a terminal sends by itself: answers to a program's questions, and focus coming or going. Nobody typed these.
-_ANSWERS = re.compile(r"\x1b(?:\[(?:[IO]|\d+;\d+R|[?>=][\d;:]*[cRnu]|\??[\d;]*\$y|[\d;]+[nt])|[\]P_][^\x07\x1b]*(?:\x07|\x1b\\))")
-
-
-# The start of such an answer, when the rest has not been read yet.
-_ANSWER_START = re.compile(r"\x1b(?:\[[?>=]?[\d;:]*\$?|[\]P_][^\x07\x1b]*\x1b?)?")
-ANSWER_WAIT = 0.1              # seconds the rest may take; after that it was a key, such as Alt+[
-
-
-def answer_start(data):
-    """Input that holds only the terminal's answers and the start of one more: that start. Otherwise "". """
-    rest = _ANSWERS.sub("", data)
-    return rest if rest and data.endswith(rest) and _ANSWER_START.fullmatch(rest) else ""
-
-
-def from_a_person(data):
-    """Is there a key, a paste or a click in this input, or only the terminal's own answers?"""
-    return bool(_ANSWERS.sub("", data))
-
-
-class ProtocolError(Exception):
-    pass
 
 
 class ResumeRejected(ProtocolError):
     pass
 
 
+class Declined(ProtocolError):
+    """The server answered a request with an error."""
+
+    def __init__(self, method, error):
+        super().__init__(f"Rex declined {method}")
+        status = error.get("status") if isinstance(error, dict) else None
+        # Asked about a block that left its session, own_block answers 400 where the others answer 404.
+        self.gone = status == 404 or (method, status) == ("session.own_block", 400)
+
+
+class Gone(Exception):
+    """The server answers again, but this session or block is no longer there."""
+
+
 class Disconnected(OSError):
-    def __init__(self, status=None):
+    def __init__(self, status=None, reason=b""):
         super().__init__("Rex connection closed")
-        self.status = status
+        self.status, self.reason = status, reason
 
 
 def validate_upgrade(head, key, protocol):
@@ -104,45 +93,6 @@ def client_frame(opcode, payload):
     return bytes([0x80 | opcode]) + length + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
 
 
-@dataclass(frozen=True)
-class Endpoint:
-    path: str = ""
-    host: str = ""
-    port: int = 0
-
-    @classmethod
-    def parse(cls, endpoint):
-        if endpoint.startswith("unix://"):
-            endpoint = endpoint.removeprefix("unix://")
-        if endpoint.startswith("/"):
-            return cls(path=endpoint)
-        url = urlsplit(endpoint if "://" in endpoint else "tcp://" + endpoint)
-        if (url.scheme not in ("tcp", "http", "ws") or not url.hostname or not url.port
-                or url.username is not None or url.path not in ("", "/") or url.query or url.fragment
-                or not url.netloc.isascii() or any(c.isspace() for c in url.netloc)):
-            raise ValueError("use a Unix socket path or a TCP host:port")
-        return cls(host=url.hostname, port=url.port)
-
-    def connect(self):
-        if not self.path:
-            return socket.create_connection((self.host, self.port), HANDSHAKE_TIMEOUT)
-        sock = socket.socket(socket.AF_UNIX)
-        try:
-            sock.settimeout(HANDSHAKE_TIMEOUT)
-            sock.connect(self.path)
-            return sock
-        except BaseException:
-            sock.close()
-            raise
-
-    @property
-    def authority(self):
-        if self.path:
-            return "localhost"
-        host = f"[{self.host}]" if ":" in self.host else self.host
-        return f"{host}:{self.port}"
-
-
 class WebSocket:
     def __init__(self, sock, buffered=b""):
         self.sock = sock
@@ -151,13 +101,15 @@ class WebSocket:
         self.fragment_opcode = None
 
     @classmethod
-    def open(cls, endpoint, path, protocol):
+    def open(cls, endpoint, path, protocol, first=()):
+        """`first` travels with the upgrade, not after its answer: on a far machine every wait is felt."""
         sock = endpoint.connect()
         try:
             key = base64.b64encode(os.urandom(16)).decode()
             sock.sendall((f"GET {path} HTTP/1.1\r\nHost: {endpoint.authority}\r\n"
                           f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
-                          f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n").encode())
+                          f"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n").encode()
+                         + b"".join(client_frame(1, text) for text in first))
             head = bytearray()
             deadline = time.monotonic() + HANDSHAKE_TIMEOUT
             while True:
@@ -222,7 +174,7 @@ class WebSocket:
                     self.send(8, payload)
                 except OSError:
                     pass
-                raise Disconnected(int.from_bytes(payload[:2], "big") if payload else None)
+                raise Disconnected(int.from_bytes(payload[:2], "big") if payload else None, payload[2:])
             if opcode == 9:
                 self.send(10, payload)
             elif opcode == 10:
@@ -348,72 +300,44 @@ class TerminalStream:
         return bytes(vt), events
 
 
-class TerminalInput:
-    """Recognize local detach outside bracketed paste and decode UTF-8 across reads."""
-
-    def __init__(self):
-        self.paste = False
-        self.buffer = bytearray()
-        self.pending = b""
-        self.detach_by = 0.0
-        self.flush_by = 0.0
-        self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-
-    def feed(self, payload, now):
-        out = bytearray()
-        if self.pending and now >= self.detach_by:
-            out.extend(self.pending)
-            self.pending = b""
-        if self.buffer and now >= self.flush_by:
-            out.extend(self.pending)
-            out.extend(self.buffer)
-            self.pending = b""
-            self.buffer.clear()
-        self.buffer.extend(payload)
-        if payload:
-            self.flush_by = now + 0.05
-        pos = 0
-        while pos < len(self.buffer):
-            markers = (PASTE_END,) if self.paste else (PASTE_START, DETACH, DETACH_CSI, DETACH_PRESS)
-            marker = next((m for m in markers if self.buffer.startswith(m, pos)), None)
-            if marker is None:
-                if self.buffer[pos] == 27 and any(m.startswith(self.buffer[pos:]) for m in markers):
-                    break
-                out.extend(self.pending)
-                self.pending = b""
-                out.append(self.buffer[pos])
-                pos += 1
-            else:
-                pos += len(marker)
-                if marker in (PASTE_END, PASTE_START):
-                    out.extend(self.pending)
-                    self.pending = b""
-                    out.extend(marker)
-                    self.paste = marker == PASTE_START
-                elif self.pending:
-                    return self.decoder.decode(out), True
-                else:
-                    self.pending = marker
-                    self.detach_by = now + 0.75
-        del self.buffer[:pos]
-        return self.decoder.decode(out), False
-
-
 class RexControl:
-    def __init__(self, endpoint, reconnect_token=None):
-        self.ws = WebSocket.open(endpoint, "/api/control", CONTROL)
+    def __init__(self, endpoint, reconnect_token=None, ws=None, *, attach=None):
+        """A link's commands share its connection. `attach`: a pane needs its own, for this session if it is known, because the server
+        keeps a terminal's size and owner per connection."""
+        self.shared = False
         self.request_id = 0
+        self.sent, self.answers = {}, {}     # requests sent before anybody waits for the answer, and answers nobody has taken yet
         self.on_event = None
-        hello = {"type": "hello", "api_revision": 30, "api_min_revision": 30,
+        hello = {"type": "hello", "api_revision": API_MAX, "api_min_revision": API_MIN,
                  "client": {"kind": "cli", "name": "kirx"}}
         if reconnect_token:
             hello["reconnect_token"] = reconnect_token
+        if ws is None and endpoint.link and attach is None:
+            ws, self.shared = rexssh.Line(endpoint.link, rexssh.at_prompt()), True
+        if ws is None:
+            first = []
+            if endpoint.link:
+                first, hello = [hello], None
+                if attach:
+                    self.request_id = 1
+                    self.sent["session.attach", json.dumps(attach)] = "1"
+                    first.append({"type": "request", "id": "1", "method": "session.attach", "payload": attach})
+            ws = WebSocket.open(endpoint, "/api/control", CONTROL, [json.dumps(m).encode() for m in first])
+        self.ws = ws
         try:
-            self.send(hello)
-            welcome = self.receive(time.monotonic() + HANDSHAKE_TIMEOUT)
-            if (welcome.get("type") != "welcome" or welcome.get("protocol") != CONTROL
-                    or welcome.get("api_revision") != 30):
-                raise ProtocolError("Rex control API revision 30 is required")
+            if hello:
+                self.send(hello)
+            try:
+                welcome = self.receive(time.monotonic() + HANDSHAKE_TIMEOUT)
+            except Disconnected as err:
+                if err.status == 1008:
+                    raise RevisionMismatch.told(err.reason) from None
+                raise
+            if welcome.get("type") != "welcome" or welcome.get("protocol") != CONTROL:
+                raise ProtocolError("invalid Rex control welcome")
+            self.revision = welcome.get("api_revision", 0)      # Rex leaves it out for revision 0
+            if type(self.revision) is not int or not API_MIN <= self.revision <= API_MAX:
+                raise RevisionMismatch(self.revision, self.revision)
             client = welcome.get("client") or {}
             self.token, self.client_id = client.get("reconnect_token"), client.get("id")
         except BaseException:
@@ -434,22 +358,37 @@ class RexControl:
                 pass
         raise ProtocolError("invalid Rex control message")
 
-    def call(self, method, payload):
+    def request(self, method, payload):
         self.request_id += 1
-        request_id = str(self.request_id)
-        self.send({"type": "request", "id": request_id, "method": method, "payload": payload})
+        self.send({"type": "request", "id": str(self.request_id), "method": method, "payload": payload})
+        return str(self.request_id)
+
+    def ahead(self, *requests):
+        """Send these now. `call` with the same words takes the answer: one round trip for all of them."""
+        for method, payload in requests:
+            self.sent[method, json.dumps(payload)] = self.request(method, payload)
+
+    def call(self, method, payload):
+        request_id = self.sent.pop((method, json.dumps(payload)), None) or self.request(method, payload)
         deadline = time.monotonic() + HANDSHAKE_TIMEOUT
         while True:
-            reply = self.receive(deadline)
-            if self.on_event and reply.get("type") == "event":
-                self.on_event(reply)
-            if reply.get("type") == "response" and reply.get("id") == request_id:
+            reply = self.answers.pop(request_id, None)
+            if reply is None:
+                reply = self.receive(deadline)
+                if self.on_event and reply.get("type") == "event":
+                    self.on_event(reply)
+                elif reply.get("type") == "response":
+                    self.answers[reply.get("id")] = reply
+            else:
                 if reply.get("error"):
-                    raise ProtocolError(f"Rex declined {method}")
+                    raise Declined(method, reply["error"])
                 result = reply.get("payload")
                 if not isinstance(result, dict):
                     raise ProtocolError(f"invalid Rex result for {method}")
                 return result
+
+    def undoable(self, seconds):
+        return rexapi.undoable(self.revision, seconds)
 
     def drain(self, *, readable=True):
         if readable:
@@ -462,6 +401,15 @@ class RexControl:
                     continue
                 if isinstance(event, dict):
                     self.on_event(event)
+
+
+def attach_to(control, session, *then):
+    """Methods of a session need this first, except on the connection a link shares: that one is attached to all of them, so there the
+    requests `then` can go at once."""
+    if control.shared:
+        control.ahead(*then)
+    else:
+        control.call("session.attach", {"session_id": session})
 
 
 def match_id(item, key, query):
@@ -503,10 +451,12 @@ def resolve_block(control, query):
     return sid, bid
 
 
-def open_data(endpoint, hello):
-    ws = WebSocket.open(endpoint, "/api/data", TERMINAL)
+def open_data(endpoint, hello, ws=None, meanwhile=None):
+    ws = ws or WebSocket.open(endpoint, "/api/data", TERMINAL)
     try:
         ws.send(2, hello)
+        if meanwhile:
+            meanwhile()
         opcode, payload = ws.receive(time.monotonic() + HANDSHAKE_TIMEOUT)
         if opcode != 2:
             raise ProtocolError("expected a binary Rex data welcome")
@@ -549,6 +499,7 @@ class Attachment:
         self.target = None
         self.control = None
         self.data = None
+        self.spare = None          # waits for the second connection, opened while the first is still talking
         self.control_token = None
         self.welcome = None
         self.stream = None
@@ -565,12 +516,45 @@ class Attachment:
         self.held = ""             # input not sent yet: half an answer, or a key whose "take" failed
         self.held_by = 0.0
         self.take_failed = False
+        self.link = ""             # the state kitty was told, one of kittymux_rexlink
+        self.clock = None          # readable after the computer slept
+        self.answer_by = None      # the line must carry something by then
+        self.ask_at = time.monotonic() + QUIET           # when a server behind a tunnel is asked whether it is still there
+
+    def own_request(self, mode):
+        return "session.own_block", {"session_id": self.target["session_id"], "block_ids": [self.target["block_id"]], "mode": mode}
+
+    def ticket_request(self):
+        return "data.connect", {**self.target, "data_ref_id": "terminal", "subprotocol": TERMINAL}
+
+    def ask_ahead(self):
+        """What follows does not depend on each other's answers, so ask for all of it at once."""
+        ask = lambda name, **args: (f"{TERMINAL_CREATOR}.{name}", {**self.target, "args": args})      # noqa: E731
+        size = os.get_terminal_size(self.stdin)
+        fresh = [self.ticket_request(), ask("process")] if self.data is None else []
+        self.control.ahead(self.own_request("request"), *([ask("resize", columns=size.columns, rows=size.lines)] if size.columns and size.lines else []),
+                           ask("ports"), ask("program_status"), *fresh)
+
+    def open_ahead(self):
+        found = []
+
+        def dial():
+            try:
+                found.append(WebSocket.open(self.endpoint, "/api/data", TERMINAL))
+            except (OSError, ProtocolError):
+                pass                                # fresh_stream tries again, and says what is wrong
+        opening = threading.Thread(target=dial, daemon=True)
+        opening.start()
+
+        def wait():
+            opening.join(2 * HANDSHAKE_TIMEOUT)
+            return found[0] if found else None
+        self.spare = wait
 
     def own(self, mode):
         """The terminal has the size its owner asked for. "request" waits in line, "take" gets it now."""
         block = self.target["block_id"]
-        result = self.control.call("session.own_block", {"session_id": self.target["session_id"],
-                                                         "block_ids": [block], "mode": mode})
+        result = self.control.call(*self.own_request(mode))
         for item in result.get("blocks") or []:
             if isinstance(item, dict) and item.get("block_id") == block:
                 self.owned = item.get("owner") in (None, self.control.client_id)
@@ -590,6 +574,11 @@ class Attachment:
             self.write(psp.user_var(self.status.summary()) + ports.marker(self))
         else:
             self.status_pending = True
+
+    def publish_link(self, state):
+        if state != self.link:
+            self.link = state
+            self.write(f"\x1b]1337;SetUserVar={rexlink.VAR}={base64.b64encode(state.encode()).decode()}\x07".encode())
 
     def status_event(self, event):
         """Follow only this attachment's block on the existing control connection."""
@@ -627,16 +616,21 @@ class Attachment:
             return
         self.publish_status()
 
-    def connect_control(self, query=None):
-        self.control = RexControl(self.endpoint, self.control_token)
+    def connect_control(self, query=None, ws=None):
+        session = {"session_id": self.target["session_id"]} if self.target else {}
+        if self.endpoint.link and self.data is None:
+            self.open_ahead()
+        self.control = RexControl(self.endpoint, self.control_token, ws, attach=session)
         self.control_token = self.control.token
         try:
             if self.target is None:
                 sid, bid = resolve_block(self.control, query)
                 self.target = {"session_id": sid, "block_id": bid}
             else:
-                self.control.call("session.attach", {"session_id": self.target["session_id"]})
+                self.control.call("session.attach", session)
             self.control.on_event = self.status_event
+            if not self.endpoint.near:
+                self.ask_ahead()
             self.own("request")
             self.size = None
             self.resize()
@@ -650,6 +644,8 @@ class Attachment:
                 for record in records:
                     self._record_status(record)
             self.publish_status()
+            if self.data is not None:
+                self.control.sent.clear()
         except BaseException:
             self.drop_control()
             raise
@@ -678,9 +674,8 @@ class Attachment:
         if clean and self.status_pending:
             self.publish_status()
 
-    def fresh_stream(self):
-        result = self.control.call("data.connect", {**self.target, "data_ref_id": "terminal",
-                                                    "subprotocol": TERMINAL})
+    def fresh_stream(self, hold=None):
+        result = self.control.call(*self.ticket_request())
         try:
             ticket = base64.b64decode(result["ticket"] + "==", altchars=b"-_", validate=True)
             if len(ticket) != 16:
@@ -690,12 +685,19 @@ class Attachment:
         last_exit = self.terminal("process").get("last_exit")
         screen = self.terminal("format", format="vt", extra_cursor=True, extra_modes=True,
                                extra_style=True, extra_scrolling_region=True, max_bytes=49152)
-        self.data, self.welcome = open_data(self.endpoint, b"\x01" + ticket)
-        self.stream = TerminalStream(self.welcome.nonce)
-        self.painted = True
-        self.write(b"\x1b[!p\x1b[2J\x1b[H")
         content = screen["content"].encode("utf-8")
-        self.write(content)
+
+        def paint():
+            self.painted = True
+            if hold:
+                hold.leave()
+                # Rex sends the history again. Drop ours where the pane is only this client, or it would be there twice.
+                self.write(b"\x1b[?1049l" + (b"\x1b[3J" if os.getsid(0) == os.getpid() else b""))
+            self.write(b"\x1b[!p\x1b[2J\x1b[H" + content)
+        self.data, self.welcome = open_data(self.endpoint, b"\x01" + ticket, self.spare and self.spare(), paint)
+        self.control.sent.clear()
+        self.spare = None
+        self.stream = TerminalStream(self.welcome.nonce)
         offset = len(content)
         while "id" in screen and not screen.get("eof"):
             blob = self.terminal("blob_read", id=screen["id"], offset=offset, max_bytes=49152)
@@ -719,20 +721,24 @@ class Attachment:
             self.control = None
 
     def recover(self, *, fresh=False):
+        """Back to the same program, however long it takes. Ends only with Detach or Gone."""
         self.ports = None
         self.publish_status()
         self.drop_data()
         deadline = time.monotonic() + self.welcome.keep_ms / 1000
-        # Keep a retry interval even when the server does not retain the old stream.
-        retry_until = max(deadline, time.monotonic() + HANDSHAKE_TIMEOUT)
-        while True:
-            try:
-                if not fresh and time.monotonic() < deadline:
-                    try:
-                        self.data, welcome = open_data(self.endpoint, self.stream.resume(self.welcome))
-                    except ResumeRejected:
-                        fresh = True
-                    else:
+        with rexhold.Hold(self) as hold:
+            while True:
+                try:
+                    if not fresh and not hold.shown and time.monotonic() < deadline:
+                        ws = hold.dial(TERMINAL)
+                        if hold.shown:                  # our line is on the screen now, so only a new picture will do
+                            ws.close()
+                            continue
+                        try:
+                            self.data, welcome = open_data(self.endpoint, self.stream.resume(self.welcome), ws)
+                        except ResumeRejected:
+                            fresh = True
+                            continue
                         if welcome.nonce != self.welcome.nonce:
                             raise ProtocolError("Rex changed the terminal channel during resume")
                         self.welcome = welcome
@@ -740,18 +746,20 @@ class Attachment:
                             self.connect_control()
                         ports.resumed(self)
                         return None
-                fresh = True
-                if self.control is None:
-                    self.connect_control()
-                ports.resumed(self)
-                return self.fresh_stream()
-            except OSError:
-                self.drop_data()
-                if fresh or self.control is None:
-                    self.drop_control()
-                if time.monotonic() >= retry_until:
-                    raise
-                select.select([], [], [], 0.25)
+                    fresh = True
+                    if hold.shown:
+                        self.drop_control()
+                    if self.control is None:
+                        self.connect_control(ws=hold.dial(CONTROL))
+                    ports.resumed(self)
+                    return self.fresh_stream(hold)
+                except (OSError, ProtocolError) as err:
+                    self.drop_data()
+                    if isinstance(err, Declined) and err.gone:
+                        raise Gone() from None
+                    if fresh or self.control is None or not isinstance(err, OSError):
+                        self.drop_control()
+                    hold.failed(err)
 
     def output(self):
         while (message := self.data.message()) is not None:
@@ -796,6 +804,13 @@ class Attachment:
         os.read(self.stdin, 1)
 
     def run(self, query):
+        try:
+            self.follow(query)
+        except Gone:
+            self.wait_for_key("This session has ended.")
+
+    def follow(self, query):
+        self.clock = rexhold.wake_clock()
         self.connect_control(query)
         exit_event = self.fresh_stream()
         while exit_event is None:
@@ -805,7 +820,8 @@ class Attachment:
                 if exit_event is not None:
                     break
                 control, data = self.control.ws.sock, self.data.sock
-                ready, _, _ = select.select([self.stdin, control, data], [], [], 0.05)
+                clock = [] if self.clock is None else [self.clock]
+                ready, _, _ = select.select([self.stdin, control, data, *clock], [], [], 0.05)
                 if data in ready:
                     self.data.read()
             except OSError as err:
@@ -819,6 +835,17 @@ class Attachment:
             try:
                 # A response and the next status event may share one socket read.
                 self.control.drain(readable=control in ready)
+                now = time.monotonic()
+                if control in ready or data in ready:
+                    self.answer_by, self.ask_at = None, now + QUIET
+                if woke := self.clock in ready:
+                    rexhold.read_clock(self.clock)
+                # A line that died, in the sleep or behind a tunnel, looks alive until it is used.
+                if woke or not (self.endpoint.path or self.answer_by or now < self.ask_at):
+                    self.control.ws.send(9, b"")
+                    self.answer_by = now + (HANDSHAKE_TIMEOUT if woke else ANSWER)
+                if self.answer_by and now > self.answer_by:
+                    raise TimeoutError("the server does not answer")
                 if self.resized:
                     self.resize()
                 stdin = os.read(self.stdin, 4096) if self.stdin in ready else b""
@@ -827,6 +854,7 @@ class Attachment:
                 self.write_input(stdin)
             except OSError:
                 # A write may have reached Rex before the reply dropped. Never replay it.
+                self.answer_by = None
                 self.drop_control()
                 exit_event = self.recover()
 
@@ -835,6 +863,8 @@ class Attachment:
         self.wait_for_key(f"Rex terminal exited{detail}.")
 
     def close(self):
+        if self.clock is not None:
+            os.close(self.clock)
         self.drop_data(graceful=True)
         self.drop_control(graceful=True)
         if self.painted:
@@ -848,7 +878,12 @@ def attach(endpoint, query):
     stdin, stdout = sys.stdin.fileno(), sys.stdout.fileno()
     if not (os.isatty(stdin) and os.isatty(stdout)):
         raise ProtocolError("run rex attach in a terminal pane")
+    if endpoint.link:
+        rexssh.open_link(endpoint.link, ask=True)       # before the keys are ours: ssh may have a question
+        in_use = rexssh.use(endpoint.link)              # noqa: F841 (held until this process ends)
     attachment = Attachment(endpoint, stdin, stdout)
+    if endpoint.link and (session := rexssh.rows(endpoint.link).get("blocks", {}).get(query)):
+        attachment.target = {"session_id": session, "block_id": query}
     winch = signal.signal(signal.SIGWINCH, attachment.winch)
     try:
         with raw_terminal(stdin):
@@ -886,7 +921,7 @@ def default_socket() -> str:
 def parse_args(argv):
     command_name = "kirx" if os.path.basename(sys.argv[0]) == "kirx" else "kittymux"
     parser = argparse.ArgumentParser(prog=f"{command_name} rex")
-    server_help = "Rex Unix socket or TCP host:port (default: REX_SERVER or the local Rex socket)"
+    server_help = "Rex Unix socket, loopback host:port or ssh://HOST (default: REX_SERVER or the local Rex socket)"
     parser.add_argument("-S", "--server", help=server_help)
     commands = parser.add_subparsers(dest="action", required=True)
     for name in ("attach", "open"):

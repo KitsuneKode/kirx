@@ -49,6 +49,7 @@ class CloseTests(unittest.TestCase):
     def test_server_requires_positive_idle_evidence(self):
         child = {"name": "zsh", "pid": 10}
         ctrl = Mock()
+        ctrl.undoable.return_value = {"undoable_for_secs": 60}
         for fg, records, local, expected in [
                 ({}, [], True, False), ({"pid": 11}, [], True, False),
                 (child, [{"status": "blocked"}], True, False), (child, None, True, False),
@@ -67,7 +68,7 @@ class CloseTests(unittest.TestCase):
 
 class FolderTests(unittest.TestCase):
     def test_attach_before_pwd_and_propagate_rejection(self):
-        ctrl = Mock()
+        ctrl = Mock(shared=False)
         ctrl.call.side_effect = [{}, RC.RA.ProtocolError("denied")]
         with self.assertRaisesRegex(RC.RA.ProtocolError, "denied"):
             RC.query_block_pwd(ctrl, "session:a", "block:b")
@@ -75,7 +76,7 @@ class FolderTests(unittest.TestCase):
                          ["session.attach", RC.RA.TERMINAL_CREATOR + ".pwd"])
 
     def test_without_osc7_use_server_process_cwd_or_fail(self):
-        ctrl = Mock()
+        ctrl = Mock(shared=False)
         ctrl.call.side_effect = [{}, {}, {"foreground": {"cwd": "/demo/project"}}, {}, {}, {}]
         self.assertEqual(RC.query_block_pwd(ctrl, "session:a", "block:b"), "/demo/project")
         with self.assertRaisesRegex(RC.RA.ProtocolError, "folder"):
@@ -92,7 +93,7 @@ class SplitTests(unittest.TestCase):
                                     f"rex split --from-pane @active-kitty-window-id --dir {direction}" in line for line in lines))
 
     def test_fresh_key_for_each_intent_and_no_retry_on_lost_reply(self):
-        ctrl = Mock()
+        ctrl = Mock(shared=False)
         ctrl.call.side_effect = [{}, {"block_ids": ["block:a"]}, {}, TimeoutError()]
         RC.create_split(ctrl, "session:a", "block:b")
         with self.assertRaises(TimeoutError):
@@ -103,7 +104,7 @@ class SplitTests(unittest.TestCase):
     def test_new_tab_never_falls_through_to_local_on_uncertain_result(self):
         import kittymux_workflows as W
         ctx = SimpleNamespace(window_id=7, window={"user_vars": {RC.VAR_SESSION: "session:a", RC.VAR_SERVER: "/demo/socket"}})
-        ctrl = Mock()
+        ctrl = Mock(shared=False)
         ctrl.call.side_effect = [{}, TimeoutError()]
         with patch.object(RC, "connect_client", return_value=(ctrl, "/demo/socket")), patch.object(RC, "_kitty_rc"):
             self.assertEqual(W._maybe_rex_newtab(ctx, "sock", "/demo"), 1)
