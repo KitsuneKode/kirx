@@ -33,16 +33,20 @@ class Words(unittest.TestCase):
     def test_what_stops(self):
         for panes, noun, tabs, said in (
                 ([("zsh", "prompt")], "pane", 1, ("Close zsh?", "Nothing else is running.")),
-                ([("nvim", "run")], "tab", 1, ("Close nvim?", "nvim is still running.")),
-                ([("nvim", "run"), ("zsh", "prompt")], "tab", 1, ("Close this tab?", "nvim is still running.")),
-                ([("nvim", "run"), ("vite", "run")], "tab", 1, ("Close this tab?", "nvim and vite are still running.")),
-                ([("nvim", "run"), ("vite", "run"), ("vite", "run"), ("top", "run")], "tab", 1, ("Close this tab?", "nvim, vite and 2 more are still running.")),
-                ([("node", "run"), ("node", "run")], "tab", 1, ("Close this tab?", "node and 1 more are still running.")),
-                ([("nvim", "run"), ("zsh", "prompt")], "window", 2, ("Close this window?", "nvim is still running in 2 tabs.")),
-                ([("nvim", "run")], "kitty", 1, ("Quit kitty?", "nvim is still running.")),
+                ([("nvim", "run")], "tab", 1, ("Close nvim?", "nvim is still running.\nIt will be lost.")),
+                ([("nvim", "run"), ("zsh", "prompt")], "tab", 1, ("Close this tab?", "nvim is still running.\nIt will be lost.")),
+                ([("nvim", "run"), ("vite", "run")], "tab", 1, ("Close this tab?", "nvim and vite are still running.\nThey will be lost.")),
+                ([("nvim", "run"), ("vite", "run"), ("vite", "run"), ("top", "run")], "tab", 1, ("Close this tab?", "nvim, vite and 2 more are still running.\nThey will be lost.")),
+                ([("node", "run"), ("node", "run")], "tab", 1, ("Close this tab?", "node and 1 more are still running.\nThey will be lost.")),
+                ([("nvim", "run"), ("zsh", "prompt")], "window", 2, ("Close this window?", "nvim is still running.\nIt will be lost.")),
+                ([("nvim", "run")], "kitty", 1, ("Quit kitty?", "nvim is still running.\nIt will be lost.")),
                 ([("zsh", "prompt"), ("zsh", "shell")], "tab", 1, ("Close this tab?", "2 panes, nothing running.")),
-                ([("this pane", "rex")], "tab", 1, ("Close this pane?", "It keeps running in Rex.")),
-                ([("this pane", "rex"), ("nvim", "run")], "tab", 1, ("Close this tab?", "nvim is still running. Rex keeps the rest."))):
+                ([("this pane", "rex")], "tab", 1, ("Close this pane?", "It keeps running.")),
+                ([("this pane", "rex"), ("nvim", "run")], "tab", 1, ("Close this tab?", "nvim is still running.\nIt will be lost.\nThe rest keeps running.")),
+                ([("Codex", "resume")], "pane", 1, ("Close Codex?", "Codex is still running.\nIts conversation can be resumed.")),
+                ([("Codex", "resume"), ("vite", "run"), ("zsh", "kept")], "window", 1,
+                 ("Close this window?", "Codex and vite are still running.\nvite will be lost.\nCodex can be resumed.\nThe rest keeps running.")),
+                ([("Codex", "kept"), ("zsh", "kept")], "kitty", 1, ("Quit kitty?", "Everything keeps running."))):
             with self.subTest(panes=panes):
                 self.assertEqual(Q.words(panes, noun, tabs), said)
 
@@ -102,13 +106,40 @@ class Route(unittest.TestCase):
         got, shown = self.ask("Are you sure", self.boss.handle_close_tab_confirmation, 7, window=self.boss.tab[1], title="Close tab?")
         self.assertEqual((got, self.boss.asked), ("card", []))
         _boss, origin, title, line, yes, answer, chosen = shown.call_args.args
-        self.assertEqual((origin, title, line, yes, chosen), (self.boss.tab[1], "Close this tab?", "nvim is still running.", "Close", "no"))
+        self.assertEqual((origin, title, line, yes, chosen), (self.boss.tab[1], "Close this tab?", "nvim is still running.\nIt will be lost.", "Close", "no"))
         answer(True), answer(False), answer(None)
         self.assertEqual(self.boss.answers, [(True, 7), (False, 7), (False, 7)])
 
     def test_quitting_names_every_tab_and_its_button(self):
         _got, shown = self.ask("Quit?", self.boss.handle_quit_confirmation)
-        self.assertEqual(shown.call_args.args[2:5], ("Quit kitty?", "nvim and 1 more are still running in 2 tabs.", "Quit"))
+        self.assertEqual(shown.call_args.args[2:5], ("Quit kitty?", "nvim and 1 more are still running in 2 tabs.\nThey will be lost.", "Quit"))
+
+    def test_two_windows_that_close_in_one_moment_both_close(self):
+        """All of it lives in Rex, so there is nothing to ask. The second one took the place of the first, which stayed open."""
+        closed = []
+
+        def handle_close_os_window_confirmation(ok, ident):
+            closed.append((ok, ident))
+            if ident == 7:
+                raise RuntimeError("that one is gone already")
+        handle_close_os_window_confirmation.__name__ = Q.WHOLE[0]
+        with patch.object(Q, "_nothing_lost", return_value=True), patch.dict(sys.modules, {"kittymux_timers": MagicMock()}), patch("sys.stderr"):
+            for ident in (7, 8):
+                self.ask("Close?", handle_close_os_window_confirmation, ident)
+            self.assertEqual(closed, [])
+            Q._go_on()
+            Q._go_on()
+        self.assertEqual(closed, [(True, 7), (True, 8)])
+
+    def test_an_agent_that_gave_one_answer_has_no_conversation_to_resume(self):
+        import kittymux_scan as KS
+        _journal, resume = KS._journal_mod()
+        known = resume.load_agents(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "resume-agents.json"))
+        with patch.object(KS, "_journal_agents", return_value=known):
+            for cmd, good in ((["devin"], True), (["devin", "-p", "filler"], False), (["devin", "--print=filler"], False), (["codex"], True), (["codex", "exec", "x"], False)):
+                with self.subTest(cmd=cmd):
+                    child = types.SimpleNamespace(foreground_processes=[{"pid": 0, "cmdline": cmd}])
+                    self.assertEqual(Q.resumable(types.SimpleNamespace(child=child)), good)
 
     def test_a_question_of_ours_keeps_its_default(self):
         said = Q.Ask("End shell everywhere? It stops.", title="End shell everywhere?", line="This stops zsh.", yes="End")
@@ -145,21 +176,17 @@ class Busy(unittest.TestCase):
                 with patch("kittymux_undo.seconds", return_value=seconds):
                     Q.busy(boss, boss.tab, boss.tab[1], 7, {"2": ("running", "nvim")}, [2], "", lambda: None)
                 line = shown.call_args.args[3]
-                self.assertIn("nvim is still running.", line)
-                if expected:
-                    self.assertIn("Ends after " + expected, line)
-                else:
-                    self.assertNotIn("Ends after", line)
+                self.assertEqual(line, "nvim is still running.\n" + (f"Ends after {expected} unless undone." if expected else "It will be lost."))
 
     def test_it_says_why(self):
         for state, line in (("working", "Claude Code is working."), ("waiting", "Claude Code needs you."), ("limited", "Claude Code hit a limit."),
                             ("finished", "Claude Code finished, and you have not looked.")):
             shows, args, _done = self.ask({"2": (state, "Claude Code")}, [2])
             self.assertEqual(args[6], "no")
-            self.assertEqual((shows, *args[2:4], *args[-2:]), (True, "Close this tab?", line, "ctrl+shift+q", 7))
-        for states, line in (({"1": ("working", "Codex"), "2": ("waiting", "Claude Code")}, "Codex is working, and 1 more."),
-                             ({"1": ("running", "nvim"), "2": ("running", "ssh")}, "nvim and ssh are still running."),
-                             ({"1": ("running", "nvim"), "2": ("ended", "make")}, "nvim is still running, and 1 more."),
+            self.assertEqual((shows, *args[2:4], *args[-2:]), (True, "Close this tab?", line + "\nIt will be lost.", "ctrl+shift+q", 7))
+        for states, line in (({"1": ("working", "Codex"), "2": ("waiting", "Claude Code")}, "Codex is working, and 1 more.\nThey will be lost."),
+                             ({"1": ("running", "nvim"), "2": ("running", "ssh")}, "nvim and ssh are still running.\nThey will be lost."),
+                             ({"1": ("running", "nvim"), "2": ("ended", "make")}, "nvim is still running, and 1 more.\nIt will be lost."),
                              ({"1": ("nothing", "")}, "Nothing is running."), ({"1": ("nothing", ""), "2": ("nothing", "")}, "2 panes, nothing running.")):
             _s, args, _d = self.ask(states, [int(k) for k in states])
             self.assertEqual(args[3], line)
@@ -209,7 +236,7 @@ class AskClose(unittest.TestCase):
     def test_a_busy_agent_asks_at_what_was_clicked_and_closes_on_a_yes(self):
         self.busy = {"2": ("working", "Claude Code")}
         Q.ask_close(self.boss, [7], (1, 2, 3, 4))
-        self.assertEqual(self.shown, [("Close this tab?", "Claude Code is working.", 7, ("row", (1, 2, 3, 4)))])
+        self.assertEqual(self.shown, [("Close this tab?", "Claude Code is working.\nIt will be lost.", 7, ("row", (1, 2, 3, 4)))])
         self.answer(False)
         self.assertEqual(self.boss.answers, [])
         self.answer(True)
@@ -218,7 +245,7 @@ class AskClose(unittest.TestCase):
 
     def test_always_asks_about_a_quiet_tab_too(self):
         Q.ask_close(self.boss, [7], always=True)
-        self.assertEqual(self.shown, [("Close this tab?", "nvim is still running.", 7, None)])
+        self.assertEqual(self.shown, [("Close this tab?", "nvim is still running.\nIt will be lost.", 7, None)])
         self.assertEqual(self.boss.answers, [])
 
     def test_several_tabs_get_one_question(self):
@@ -227,7 +254,7 @@ class AskClose(unittest.TestCase):
         self.boss.tab_for_id = {7: self.boss.tab, 8: other}.get
         self.busy = {"2": ("working", "Claude Code"), "3": ("waiting", "Codex")}
         Q.ask_close(self.boss, [7, 8], lambda: (1, 2, 3, 4))
-        self.assertEqual(self.shown, [("Close 2 tabs?", "Claude Code is working, and 1 more.", 0, ("row", (1, 2, 3, 4)))])
+        self.assertEqual(self.shown, [("Close 2 tabs?", "Claude Code is working, and 1 more.\nThey will be lost.", 0, ("row", (1, 2, 3, 4)))])
         self.answer(None)
         self.assertEqual(self.boss.answers, [])
         self.answer(True)

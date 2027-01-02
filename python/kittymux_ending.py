@@ -10,6 +10,9 @@ fails is started once more; then a line in kitty's log says so, and what still r
 The helper gives all of them one shared second from the first close: a second signal (TERM) at half of it, and at the end of it a kill for what
 belongs to the pane and is still there. What was detached on purpose is never touched, only listed (kittymux_left).
 
+A pane kept in Rex (kittymux_kept) ends the same way when it, or its tab, is closed: the hangup goes to its program from here, since
+kitty's only reaches the viewer. When its window or kitty goes, it keeps running.
+
 Linux only: elsewhere kitty's own hangup is all there is."""
 from __future__ import annotations
 
@@ -33,17 +36,24 @@ _RT = sys.modules.setdefault("_kittymux_ending_rt", types.SimpleNamespace(panes=
 
 
 # ── inside kitty ──────────────────────────────────────────────────────────────
-def closing(windows) -> None:
+def closing(windows, kept_goes_on: bool = False) -> None:
     """These panes are about to be closed. Never raises, never waits."""
     if not LINUX:
         return
     try:
+        import kittymux_kept
         import kittymux_procs as P
         for w in windows:
-            pid = getattr(getattr(w, "child", None), "pid", None)
+            pid, start, view = getattr(getattr(w, "child", None), "pid", None), None, kittymux_kept.of(w)
+            if view is not None:
+                if kept_goes_on or w.id in _RT.panes:
+                    continue
+                pid, start = view["pid"], view["start"]
             if not pid or w.id in _RT.panes or getattr(w, "_kirx_above", False):       # a card's stand-in has nothing to end
                 continue
-            snap = P.snapshot(pid, os.getpid())
+            snap = P.snapshot(pid, os.getpid(), start)
+            if view is not None:
+                kittymux_kept.hang_up(view)
             if snap is not None:
                 if not _RT.panes:
                     _RT.since = time.monotonic()
@@ -176,7 +186,9 @@ def leaving(boss, os_window_id=0) -> None:
                 _log()
     if peek := sys.modules.get("kittymux_peek"):
         peek.cancel()                            # kitty frees a card's screen after its graphics are gone, and crashes
-    closing(windows)
+    hidden = kittymux_undo.windows()             # closed on purpose: that ends now. What is open goes on in Rex, if it is kept there
+    closing([w for w in windows if str(w.id) in hidden])
+    closing([w for w in windows if str(w.id) not in hidden], kept_goes_on=True)
     kittymux_undo.leaving(boss, os_window_id)
 
 

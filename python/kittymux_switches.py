@@ -38,6 +38,7 @@ class Switch:
     env_on: frozenset = _GENERIC_ON
     flag_off: str = ""             # file in the state directory that switches it off
     flag_on: str = ""              # file that switches it on
+    asked: bool = False            # kirX asks for it once: each answer leaves a file, and with neither file nobody has answered yet
     choices: tuple[tuple[str, str], ...] = ()      # (value, label) of a setting with more than on and off; the first is the default. See `choice`
 
     def env_names(self) -> tuple[str, ...]:
@@ -96,6 +97,8 @@ CATALOG: tuple[Switch, ...] = (
            **_legacy_off("KITTYMUX_JOURNAL", "journal-off")),
     Switch("changes", "Safety and recovery", "Track what an agent changed", "Take a snapshot at a run's start and end (never written into your repo).", True,
            **_legacy_off("KITTYMUX_CHANGES", "changes-off")),
+    Switch("rex-persist", "Safety and recovery", "Keep tabs running", "Shells and agents go on when kitty closes. Needs Rex.", False, asked=True,
+           flag_on="rex-persist-on", flag_off="rex-persist-off"),
     Switch("rex-links", "Safety and recovery", "Open remote localhost links", "Forward a localhost link when you open it in a remote Rex pane.", True),
     Switch("socketlink", "Safety and recovery", "Legacy socket link", "A link at /tmp/mykitty-<pid> so scripts written for listen_on in /tmp still work.", True),
     # ── Opt-in ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -111,8 +114,6 @@ CATALOG: tuple[Switch, ...] = (
            **_legacy_on("KITTYMUX_USAGE_LIVE", ("1", "on", "true", "yes"), "usage-live-on")),
     Switch("trail", "Opt-in", "Cursor trail", "When the cursor jumps, a short trail follows it (kitty's own, drawn on the GPU).", False,
            flag_on="cursor-trail-on"),
-    Switch("rex-persist", "Opt-in", "Persistent Rex panes", "New tabs and agents use Rex. Splits follow the current pane.", False,
-           flag_on="rex-persist-on"),
     Switch("rex-autoreattach", "Opt-in", "Auto-reattach Rex on start", "Return to your last local Rex workspace when kitty starts.", False,
            flag_on="rex-autoreattach-on"),
 )
@@ -247,19 +248,24 @@ def enabled(name: str, sdir: str | None = None, env=None) -> bool:
     return resolve(name, sdir, env)[0]
 
 
+def unanswered(name: str, sdir: str | None = None, env=None) -> bool:
+    """Is this one that kirX asks about, and nobody has said yes or no?"""
+    return get(name).asked and resolve(name, sdir, env)[1] == "default"
+
+
 def source(name: str, sdir: str | None = None, env=None) -> tuple[bool, str]:
     on, where, _ = resolve(name, sdir, env)
     return on, where
 
 
 def set_switch(sdir: str, name: str, on: bool) -> None:
-    """Persist the choice as at most one flag file: none when it equals the default. Raises OSError when the state directory cannot be written."""
+    """Persist the choice as at most one flag file: none when it equals the default, unless that is an answer (`asked`). Raises OSError when the state directory cannot be written."""
     sw = get(name)
     os.makedirs(sdir, mode=0o700, exist_ok=True)
     if on and sw.choices and resolve(name, sdir, {})[0]:
         return                                   # on already, one way or another
     _clear(sdir, sw)
-    if on != sw.default:
+    if on != sw.default or sw.asked:
         open(os.path.join(sdir, sw.on_file() if on else sw.off_file()), "a").close()
 
 

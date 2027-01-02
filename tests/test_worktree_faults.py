@@ -1,5 +1,6 @@
 """Faults found in the worktree commands before they landed. Each test failed on the code it was found in."""
 import hashlib
+import itertools
 import os
 from pathlib import Path
 import re
@@ -169,6 +170,71 @@ class Faults(Case):
         self.assertEqual((code, len(asked), self.ended, [a[-1] for a in ran]), (0, 1, [(2, 3)], ["id:6 and pid:7", "id:2 and pid:3"]), out)
         self.assertRegex(asked[0], "make in pane 6, Codex in a tab you just closed are running there. Stop it and close the pane")
         self.assertFalse(tree.exists())
+
+    def test_a_program_kept_without_a_window_is_asked_about_and_ended(self):
+        """It has no pane, so kitty does not know it, and it would have gone on in the Trash."""
+        import kittymux_procs as procs
+        tree = self.make()
+        shutil.copy(shutil.which("sleep"), Path(self.t, "codex"))
+        child = subprocess.Popen([Path(self.t, "codex"), "300"], cwd=tree, start_new_session=True)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        view = dict(id="0a1b2c3d-0000-4000-8000-000000000001", pid=child.pid, start=procs.read(child.pid).start)
+        unseen = lambda: [view] if child.poll() is None else []
+        code, out, _, asked = self.command("put-away", "lake", "--yes", unseen=unseen)
+        self.assertEqual((code, asked), (1, []), out)
+        self.assertRegex(out, "Codex without a window is running there. End it with kirx left")
+        code, out, _, asked = self.command("put-away", "lake", unseen=unseen, answer="no")
+        self.assertEqual((code, len(asked), child.poll(), tree.exists()), (1, 1, None, True), out)
+        self.assertRegex(asked[0], "End it now. It will be lost")
+        now = projects.kept.now(view)
+        with patch.object(projects.kept, "now", side_effect=itertools.chain([now] * 3, itertools.repeat(now + "x"))):       # another program is in front by the time it would end
+            code, out, *_ = self.command("put-away", "lake", unseen=unseen, answer="yes")
+        self.assertEqual((code, child.poll()), (1, None), out)
+        self.assertRegex(out, "Codex without a window may still run")
+        self.assertEqual(self.back(), tree)
+        code, out, ran, asked = self.command("put-away", "lake", unseen=unseen, answer="yes")
+        self.assertEqual((code, len(asked), ran, tree.exists()), (0, 1, [], False), out)
+        self.assertIsNotNone(child.wait(5))
+
+    def test_a_job_behind_a_kept_shell_is_named_before_it_ends(self):
+        """`vim`, then Ctrl+Z: the shell in front is at its prompt, and nobody was told that the editor ends."""
+        import pty
+        import kittymux_procs as procs
+        tree = self.make()
+        pid, fd = pty.fork()
+        if not pid:
+            os.chdir(tree)
+            os.execvpe("bash", ["bash", "--norc", "--noprofile", "-i"], {**os.environ, "PS1": "$ ", "HISTFILE": ""})
+
+        def alive():
+            try:
+                return os.waitpid(pid, os.WNOHANG) == (0, 0)
+            except ChildProcessError:
+                return False
+        self.addCleanup(lambda: (alive() and os.killpg(pid, 9), os.close(fd)))
+        view = dict(id="0a1b2c3d-0000-4000-8000-000000000001", pid=pid, start=procs.read(pid).start)
+        jobs = lambda: projects.kept.said(projects.kept.now(view))[1]
+
+        def until(good):
+            end = time.monotonic() + 5
+            while not good():
+                self.assertLess(time.monotonic(), end, jobs())
+                time.sleep(.02)
+        os.read(fd, 1000)
+        os.write(fd, b"sleep 300\n")
+        until(lambda: projects.kept.command(view) == ["sleep", "300"])
+        os.write(fd, b"\x1a")
+        until(lambda: jobs() == ["sleep"])
+        unseen = lambda: [view] if alive() else []
+        code, out, _, asked = self.command("put-away", "lake", unseen=unseen, answer="no")
+        self.assertEqual((code, len(asked), alive(), tree.exists()), (1, 1, True, True), out)
+        self.assertRegex(asked[0], "sleep without a window is running there")
+        finish, ended = projects.kept.finish, []
+        with patch.object(projects.kept, "finish", side_effect=lambda v, seen="": ended.append(seen) or finish(v, seen)):
+            code, out, _, asked = self.command("put-away", "lake", unseen=unseen, answer="yes")
+        self.assertEqual((code, len(asked), alive(), tree.exists()), (0, 1, False, False), out)
+        self.assertEqual(projects.kept.said(ended[0]), ("bash", ["sleep"]))
 
     def test_a_yes_is_for_what_runs_there_at_that_moment(self):
         tree, real = self.make(), trees.put_away

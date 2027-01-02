@@ -21,6 +21,7 @@ import types
 SETTING = "undo-close"
 SECONDS = {"30s": 30, "1m": 60, "5m": 300, "off": 0}
 MOST = 10                        # kept at once; the oldest goes first
+LONGEST = 1 << 20                # of the list that another kitty left: ten tabs need a few kB
 _RT = sys.modules.setdefault("_kittymux_undo_rt", types.SimpleNamespace(kept=[], timer=None, number=0, asked=False))
 
 
@@ -451,6 +452,7 @@ def install() -> None:
     from kitty.boss import Boss
     from kitty.tabs import Tab
     from kittymux_barsize import _hook
+    _write(kept())                               # one that crashed may have had our number
     _hook(Tab, "take_over_from", _take_over)
     _hook(Boss, "close_tab_no_confirm", _tab)
     for name in ("close_window", "close_window_with_confirmation", "handle_close_window_confirmation", "confirm_tab_close", "handle_close_tab_confirmation"):
@@ -486,7 +488,8 @@ def _write(rows) -> None:
         off = time.time() - time.monotonic()
         os.makedirs(sdir, mode=0o700, exist_ok=True)
         with os.fdopen(os.open(name + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
-            json.dump({"v": 1, "closed": [{"id": e.number, "what": e.what, "name": e.name, "agent": e.agent, "closed": e.closed, "until": e.until + off} for e in rows]}, f)
+            json.dump({"v": 1, "closed": [{"id": e.number, "what": e.what, "name": e.name, "agent": e.agent, "closed": e.closed, "until": e.until + off,
+                                               "panes": _panes(e.windows)} for e in rows]}, f)
         os.replace(name + ".new", name)
     except FileNotFoundError:
         pass
@@ -494,13 +497,28 @@ def _write(rows) -> None:
         _log()
 
 
+def _panes(windows) -> list[str]:
+    """Their numbers, and the terminals of those kept in Rex: after a crash the next kitty does not open them again (`shut`)."""
+    import kittymux_kept
+    return [str(w.id) for w in windows] + [v["id"] for w in windows if (v := kittymux_kept.of(w))]
+
+
+def _records(sdir: str, pid) -> list[dict]:
+    """What is in that list, whoever wrote it: kitty reads it while it starts, so never more than a little, and never a pipe."""
+    import kittymux_files
+    rows = (kittymux_files.read_json(path(sdir, pid), {}, LONGEST)).get("closed")
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+def shut(sdir: str, pid) -> set[str]:
+    """`_panes` of everything a person had closed in the kitty `pid` when it died."""
+    return {name for r in _records(sdir, pid) if isinstance(r.get("panes"), list) for name in r["panes"] if isinstance(name, str)}
+
+
 def load(sdir: str, pid: int) -> list[dict]:
     """What the kitty `pid` keeps, the newest first."""
-    try:
-        with open(path(sdir, pid), encoding="utf-8") as f:
-            return [r for r in json.load(f)["closed"] if r["until"] > time.time()]
-    except (OSError, ValueError, KeyError, TypeError):
-        return []
+    good = lambda r: isinstance(r.get("until"), (int, float)) and isinstance(r.get("name"), str) and isinstance(r.get("what"), str) and "id" in r        # noqa: E731
+    return [r for r in _records(sdir, pid) if good(r) and r["until"] > time.time()]
 
 
 def items(sdir: str, pid: int) -> list:

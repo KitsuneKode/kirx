@@ -21,7 +21,7 @@ kirX runs inside kitty (tested range 0.49.1–0.51.1). By default kitty owns the
 - **Saving.** A saved session brings back its tabs, splits, folders and each agent's conversation (the agent asks before it resumes). The processes themselves start fresh.
 - **Autosave.** Each kitty is checkpointed when its windows change, so a crash costs you minutes, not a layout.
 
-For live processes that outlast kitty, run `kirx rex workspace --new` with a local Rex server running. Rex owns those processes until they exit or its server stops. `kirx rex mode on` opts into persistent launches. It leaves existing ordinary tabs alone. To reconnect at startup, enable `kirx settings on rex-autoreattach`.
+For live processes that outlast kitty, run `kirx rex workspace --new` with a local Rex server running. Rex owns those processes until they exit or its server stops. While that server runs, ordinary new tabs outlive kitty too: closing the window detaches, and starting kitty attaches. See [Sessions and restore](/docs/users/sessions-and-restore#tabs-that-outlive-kitty). To reconnect the last workspace at startup, enable `kirx settings on rex-autoreattach`.
 
 ## Prefix keys and chords
 

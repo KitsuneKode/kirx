@@ -17,6 +17,8 @@ import os
 import re
 import shlex
 
+import kittymux_mask
+
 UNSERIALIZE = "kitty-unserialize-data="
 VAR_PREFIX = "--var=kittymux_"
 STALE_VARS = ("kittymux_status", "kittymux_msg")           # hook state belongs to the process that is gone: never restore it
@@ -70,7 +72,7 @@ def resume_argv(d: dict, argv: list[str], session_id: str | None, mode: str, idx
     if not argv or mode not in ("exact", "latest"):
         return None
     template = d.get(mode)
-    if not template:
+    if not template or not set(d.get("once", ())).isdisjoint(a.split("=", 1)[0] for a in argv[idx + 1:]):      # `claude -p`: one answer, not a conversation to go back to
         return None
     if mode == "exact":
         if not session_id or not _SAFE_ID.match(session_id):
@@ -350,7 +352,8 @@ def prompt_info(agent: str, mode: str, sid: str | None, orig: list[str], resume:
 
 def parse_info(text: str) -> dict | None:
     """Validate a prompt_info payload. It sits in a session file (user-editable, possibly stale or hostile), so every field is checked: string lists only,
-    a resume command that starts with the same program as the original, an id that is a plain token. Returns None for anything else."""
+    a resume command that starts with the same program as the original, an id that is a plain token, and nowhere a word that stands for a hidden secret:
+    that would be run as it is written. Returns None for anything else."""
     try:
         d = json.loads(text)
     except (ValueError, TypeError):
@@ -358,7 +361,7 @@ def parse_info(text: str) -> dict | None:
     if not isinstance(d, dict):
         return None
     orig, resume = d.get("orig"), d.get("resume")
-    ok_list = lambda v: isinstance(v, list) and 0 < len(v) <= 200 and all(isinstance(t, str) and t and "\0" not in t and len(t) < 4096 for t in v)
+    ok_list = lambda v: isinstance(v, list) and 0 < len(v) <= 200 and all(isinstance(t, str) and t and "\0" not in t and kittymux_mask.HIDDEN not in t and len(t) < 4096 for t in v)
     if not (ok_list(orig) and ok_list(resume)) or os.path.basename(orig[0]) != os.path.basename(resume[0]):
         return None
     sid = d.get("sid") or ""

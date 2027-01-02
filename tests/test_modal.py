@@ -591,7 +591,8 @@ class AboveTests(unittest.TestCase):
         import subprocess
         from unittest.mock import patch
         mod = _load_palette()
-        with patch.object(mod, "_rc", side_effect=subprocess.TimeoutExpired("ls", 6)), patch.object(mod, "read_rows", return_value=[]) as rows:
+        with patch.object(mod, "_rc", side_effect=subprocess.TimeoutExpired("ls", 6)), patch.object(mod, "read_rows", return_value=[]) as rows, \
+                patch("kittymux_left.offer", return_value=[]):      # a Rex on this computer is not part of this test
             self.assertEqual(mod.read_palette()[:6], ([], [], [], False, [], []))
             rows.assert_called_once_with([])
 

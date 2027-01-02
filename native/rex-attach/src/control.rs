@@ -1,8 +1,8 @@
 use crate::{
-    tty,
+    deadline, keep, tty,
     typed::{Typed, ACTION},
     wire::{Endpoint, Ws, CONTROL},
-    Client, Error, Result, Revision, TIMEOUT,
+    Client, Error, Result, Revision,
 };
 use serde_json::{json, Value};
 use std::{collections::HashMap, os::fd::RawFd, time::Instant};
@@ -39,7 +39,7 @@ macro_rules! terminal {
 pub(crate) use terminal;
 const TERM: &str = "com.superlogical.terminal";
 const PORTS: &str = terminal!("ports");
-fn rows(v: &Value) -> &[Value] {
+pub fn rows(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
 fn matches(row: &Value, key: &str, query: &str) -> bool {
@@ -99,18 +99,13 @@ fn parse((op, body): (u8, Vec<u8>)) -> Result<Value> {
 }
 
 impl Client {
-    pub fn connect(&mut self, query: Option<&str>, ws: Option<Ws>) -> Result<()> {
+    /// A control connection in a revision both sides speak. To a far machine the `first` request travels with the hello.
+    pub fn greet(&mut self, ws: Option<Ws>, first: (&str, &Value)) -> Result<()> {
         let mut hello = json!({"type":"hello","api_revision":API.end(),"api_min_revision":API.start(),"client":{"kind":"cli","name":"kirx"}});
         if !self.token.is_null() {
             hello["reconnect_token"] = self.token.clone();
         }
         let hello = hello.to_string();
-        let first = if self.target.is_null() {
-            ("session.list", json!({}))
-        } else {
-            let session = json!({"session_id":self.target["session_id"]});
-            ("session.attach", session)
-        };
         let far = matches!(self.endpoint, Endpoint::Link(..));
         // Opening the SSH session can take longer than all the requests after the upgrade.
         if far && self.data.is_none() && self.hold.is_none() {
@@ -159,11 +154,22 @@ impl Client {
         self.token = msg["client"]["reconnect_token"].clone();
         ctrl.id = msg["client"]["id"].clone();
         self.control = Some(ctrl);
+        Ok(())
+    }
+    pub fn connect(&mut self, query: Option<&str>, ws: Option<Ws>) -> Result<()> {
+        let first = if self.target.is_null() {
+            ("session.list", json!({}))
+        } else {
+            let session = json!({"session_id":self.target["session_id"]});
+            ("session.attach", session)
+        };
+        self.greet(ws, (first.0, &first.1))?;
         if let Some(query) = query.filter(|_| self.target.is_null()) {
             let (sid, bid) = self.resolve(query)?;
             if !sid.is_string() || !bid.is_string() {
                 return Err(Error::Protocol("invalid terminal target"));
             }
+            self._claim = keep::claim(bid.as_str().unwrap())?;
             self.target = json!({"session_id":sid,"block_id":bid});
         } else if self.target["block_id"] == "" {
             let sid = self.target["session_id"].clone();
@@ -172,7 +178,7 @@ impl Client {
         } else {
             self.call(first.0, first.1)?;
         }
-        self.size = (0, 0);
+        self.size = Default::default();
         if !matches!(self.endpoint, Endpoint::Unix(_)) {
             self.ask_ahead()?;
         }
@@ -303,7 +309,7 @@ impl Client {
                 id
             }
         };
-        let deadline = Instant::now() + TIMEOUT;
+        let deadline = deadline();
         loop {
             let ctrl = self.control.as_mut().unwrap();
             let taken = ctrl.answers.remove(&id);
@@ -333,7 +339,9 @@ impl Client {
     /// Until the control connection has something, draw what the program prints.
     pub fn draw_meanwhile(&mut self, answer: RawFd, deadline: Instant) -> Result<()> {
         while self.broken.is_none() && self.ended.is_none() {
-            let data = self.data.as_mut().unwrap();
+            let Some(data) = self.data.as_mut() else {
+                break; // between two streams
+            };
             let [answered, printed] = tty::either(answer, data.fd(), deadline)?;
             if printed {
                 match data.read().and_then(|()| self.output()) {

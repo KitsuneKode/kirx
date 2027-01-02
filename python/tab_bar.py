@@ -48,6 +48,7 @@ import kittymux_state  # noqa: E402
 import kittymux_bartext  # noqa: E402
 import kittymux_theme  # noqa: E402
 import kittymux_groups  # noqa: E402
+import kittymux_kept  # noqa: E402
 import kittymux_pxbar  # noqa: E402
 import kittymux_sidebar as sidebar  # noqa: E402
 import kittymux_switches  # noqa: E402
@@ -242,10 +243,9 @@ def _leader_cmdlines(window) -> list[list[str]] | None:
     member of the group, which walks ALL of /proc (~7 ms each; 88% of our draw time in a
     20-tab profile). The leader is enough: wrappers (`trmw -- claude`, `node …/codex`)
     still carry the agent's name in their arguments."""
-    fd = getattr(window.child, "child_fd", None)
-    if fd is None:
+    if getattr(window.child, "child_fd", None) is None:
         return None
-    pgrp = os.tcgetpgrp(fd)
+    pgrp = kittymux_kept.front(window.child)
     if pgrp <= 0:
         return None
     with open(f"/proc/{pgrp}/cmdline", "rb") as f:

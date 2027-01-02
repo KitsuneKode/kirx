@@ -389,6 +389,13 @@ class ValidateTests(unittest.TestCase):
                *({"op": "left-end", "pid": 7, "start": v} for v in (-1, True, "5", 1.5, None, [5], 2 ** 41))]
         for obj in bad:
             self.assertIsNone(P.validate_action(obj), obj)
+        end = {"op": "kept-end", "pid": 7, "start": 5, "block": "block:x"}
+        for obj in (end, {"op": "kept-on"}, {"op": "kept-off"}):         # kitty's own card only, never a program in a pane
+            self.assertIsNone(P.validate_action(obj), obj)
+            self.assertEqual(P.validate_action({**obj, "argv": ["id"]}, in_kitty=True), obj)
+        for obj in ({"op": "kept-end"}, {"op": "kept-idle"}, *({**end, "pid": v} for v in (1, 0, -1, True, "7", 1.5, None)),
+                    *({**end, "start": v} for v in (True, "5", 1.5, None, [5])), *({**end, "block": v} for v in (None, 5, ["block:x"]))):
+            self.assertIsNone(P.validate_action(obj, in_kitty=True), obj)
         for good in ({"op": "undo-close", "id": 1}, {"op": "left-end", "pid": 2, "start": 0}):
             self.assertEqual(P.validate_action({**good, "argv": ["id"]}), good)
 

@@ -117,6 +117,15 @@ class ReplyTests(unittest.TestCase):
                 self.assertEqual(R.place(w, "claude", None, "now run the linter") == "", there)
                 self.assertEqual(bool(w.wrote), there)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "tabs are kept on Linux only")
+    def test_a_tab_kept_in_rex_is_known_by_its_agent_not_by_its_viewer(self):
+        """The pane's own program stays the same while one agent ends and another starts in Rex."""
+        import kittymux_kept as K
+        w, me = Screen(IDLE["claude"]), K.sys.modules.get("kittymux_procs") or __import__("kittymux_procs")
+        w.child._kirx_kept = {"pid": os.getpid(), "start": me.read(os.getpid()).start}
+        with mock.patch.object(R.os, "tcgetpgrp", lambda _fd: 1), mock.patch.object(K, "_program", return_value=types.SimpleNamespace(fg=os.getpid())):
+            self.assertEqual(self.real(w), f"{os.getpid()}.{me.read(os.getpid()).start}")
+
     def test_a_draft_is_never_mixed_with_other_words_but_a_dim_suggestion_is_not_a_draft(self):
         draft = IDLE["claude"].replace("❯ ", "❯ check the")
         w = Screen(draft, draft)

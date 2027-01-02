@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -345,6 +346,66 @@ class Live(unittest.TestCase):
         snap["procs"] = [(p[0], p[1] - 1, *p[2:]) for p in snap["procs"]]
         found = P.Pane(snap).look(True)
         self.assertEqual(found, ([], []))
+
+    def test_a_session_number_used_again_between_two_looks_ends_nothing(self):
+        """The leader was gone when it was read, and a new session had its number when all processes were walked: its children are not ours."""
+        snap, names = self.open("sleep 600 & say a $!")
+        old = {**snap, "start": snap["start"] - 1, "procs": [(p[0], p[1] - 1, *p[2:]) for p in snap["procs"] if p[0] == snap["root"]]}
+        read, asked = P.read, []
+        with patch.object(P, "read", lambda pid: asked.append(pid) if pid == snap["root"] and not asked else read(pid)):
+            self.assertEqual(P.Pane(old).look(True), ([], []))
+        # And gone again when it is read after the walk: what it left behind is still not ours.
+        with patch.object(P, "read", lambda pid: None if pid == snap["root"] else read(pid)):
+            self.assertEqual(P.Pane(old).look(True), ([], []))
+        self.assertEqual(self.gone(names["a"]), [False])
+
+    def test_what_its_leader_left_behind_is_still_ended(self):
+        """One that we know holds the number of the session, so all that have it are ours, also one that began after the close."""
+        snap, names = self.open("(trap '' HUP TERM; exec sleep 600) & say a $!\n(trap '' HUP TERM; exec sleep 601) & say b $!")
+        snap["procs"] = [p for p in snap["procs"] if p[0] != names["b"]]
+        snap["scope"] = ""
+        read = P.read
+        with patch.object(P, "read", lambda pid: None if pid == snap["root"] else read(pid)):
+            ending, spared = P.Pane(snap).look(True)
+        self.assertEqual({p.pid for p in ending + spared}, {names["a"], names["b"]})
+
+    @unittest.skipUnless(shutil.which("unshare"), "needs unshare")
+    def test_a_number_used_again_between_the_signals_is_not_killed(self):
+        """In a process table of its own, where a number can be given again at will: the pane's program ends at TERM, and a stranger gets its
+        number at once. Neither TERM nor KILL may reach the stranger."""
+        code = f"""import os, signal, subprocess, sys, time
+sys.path.insert(0, {str(ROOT / 'python')!r})
+import kittymux_ending as E, kittymux_procs as P
+def start(*argv):
+    return subprocess.Popen(argv, start_new_session=True)
+def again(pid):
+    for _ in range(50):
+        open('/proc/sys/kernel/ns_last_pid', 'w').write(str(pid - 1))
+        if (p := start('sleep', '60')).pid == pid:
+            return p
+        p.kill(); p.wait()
+    raise SystemExit('no such number again')
+for when in (signal.SIGTERM, signal.SIGKILL):
+    first = start('sh', '-c', "trap '' HUP TERM; exec sleep 60")
+    time.sleep(.1)
+    snap, send, other = P.snapshot(first.pid, 0), P.send, []
+    def swap(p, sig):
+        if sig == when and p.pid == first.pid and not other:
+            first.kill(); first.wait()
+            time.sleep(.03)                                  # a start is counted in ticks
+            other.append(again(first.pid))
+        return send(p, sig)
+    P.send = swap
+    E.end([snap], time.monotonic())
+    P.send = send
+    time.sleep(.1)
+    assert other and other[0].pid == first.pid and other[0].poll() is None, (when, other)
+    other[0].kill(); other[0].wait()
+print('safe')"""
+        got = subprocess.run(["unshare", "-Urpf", "--mount-proc", sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+        if "unshare" in got.stderr or "ns_last_pid" in got.stderr:
+            self.skipTest("no process table of its own here")
+        self.assertEqual(got.stdout.strip(), "safe", got.stderr[-600:])
 
 
 if __name__ == "__main__":

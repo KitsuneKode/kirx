@@ -96,6 +96,9 @@ from . import VERSION
 
 def main(argv: list[str]) -> int:
     """Run a command. A usage error raised anywhere below (an option with no value) is exit 2 with its own words, and nothing has been started."""
+    if "REX_BLOCK" in os.environ:
+        import kittymux_kept
+        kittymux_kept.refresh(os.environ)
     try:
         return _dispatch(argv)
     except kittymux_cliargs.UsageError as e:

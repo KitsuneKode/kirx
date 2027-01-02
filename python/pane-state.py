@@ -202,6 +202,9 @@ def _poke(window) -> None:
 def on_set_user_var(boss, window, data) -> None:
     try:
         key, value = data.get("key"), str(data.get("value") or "")
+        if key == "kittymux_kept":
+            import kittymux_kept
+            kittymux_kept.adopt(window)
         if key not in ("kittymux_status", "kittymux_msg"):
             return
         e = _entry(window)

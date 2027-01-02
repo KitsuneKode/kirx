@@ -20,6 +20,7 @@ import re
 import secrets
 
 import kittymux_inbox
+import kittymux_kept
 import kittymux_rexlink
 import kittymux_state
 
@@ -101,7 +102,7 @@ def _process(window) -> str:
     typed there is thrown away: no process."""
     if (getattr(window, "user_vars", None) or {}).get(kittymux_rexlink.VAR, "") not in ("", kittymux_rexlink.LINKED):
         raise OSError("not connected")
-    pgrp = os.tcgetpgrp(window.child.child_fd)
+    pgrp = kittymux_kept.front(window.child)
     with open(f"/proc/{pgrp}/stat", encoding="utf-8", errors="replace") as f:
         return f"{pgrp}.{f.read().rpartition(')')[2].split()[19]}"
 

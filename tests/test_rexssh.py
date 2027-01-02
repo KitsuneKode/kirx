@@ -533,7 +533,7 @@ class LookTests(Case):
     def test_a_machine_that_is_not_linked_offers_to_connect(self):
         host = R.Host(STUDIO, "studio", offline=True, far="studio is asleep.")
         row, = P.from_rex((host,))
-        self.assertEqual((row["title"], row["detail"]), ("Connect", "is asleep."))
+        self.assertEqual((row["title"], row["detail"]), ("Connect", "Asleep"))
         self.assertEqual(P.validate_action(row["action"]), {"op": "rex-connect", "host": STUDIO})
         self.assertIsNone(P.validate_action({"op": "rex-connect", "host": "local"}))
 

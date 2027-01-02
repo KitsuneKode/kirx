@@ -1,6 +1,9 @@
 """Programs still running after their pane was closed: detached on purpose, so kirX did not end them, or it could not (kittymux_ending). The
 list is a small file in the state folder; who is gone drops out when it is read. `kirx left` and the palette show it and can end one for good.
-Every process is in the file; what was started by another one of the list shows under it, and by itself once that one is gone."""
+Every process is in the file; what was started by another one of the list shows under it, and by itself once that one is gone.
+
+Still running, the card's page, is the one place for everything without a window: these, what is kept in Rex here (kittymux_kept), and
+the other terminals of the Rex server."""
 from __future__ import annotations
 
 import json
@@ -122,15 +125,54 @@ def items(sdir: str) -> list:
     return out
 
 
+def offer(sdir: str) -> list:
+    """kirX asks once whether tabs go on when kitty closes: while Rex is there to keep them, and nobody has said yes or no."""
+    import kittymux_kept as K
+    import kittymux_palette as palette
+    import kittymux_switches
+    if not kittymux_switches.unanswered("rex-persist", sdir) or K.lacking():
+        return []
+    group = "Keep tabs running when kitty closes?"
+    return [dict(palette._item(group, title, right=right, action={"op": op}), words="rex persist keep", icon=icon) for title, right, op, icon in (
+        ("Keep running", "from the next tab on", "kept-on", "start"), ("Not now", "Settings has it too", "kept-off", "remove"))]
+
+
+def kept_items(views: list) -> list:
+    """What runs in Rex without a window (kittymux_kept.alone), by what it runs now, how long it is there, and where: Enter opens it, Delete
+    ends it. Whether a shell waits at its prompt is not said, because nobody who watches it could tell us now. Nothing is ended by itself."""
+    import kittymux_ask
+    import kittymux_kept as K
+    import kittymux_palette as palette
+    from kittymux_place import clean
+    out = []
+    for v in views:
+        place = clean(K.cwd(v))
+        it = palette._item("Kept running", kittymux_ask.program(K.command(v)), age(v), right=palette.middle(os.path.basename(place.rstrip("/")) or "/", 18),
+                           action={"op": "rex-block", "session_id": v["session"], "window_id": v.get("window", ""), "block_id": v["block"]})
+        it.update(words=f"{place} rex kept shell agent", help=palette.middle(place, 40), stop={"op": "kept-end", "pid": v["pid"], "start": v["start"], "block": v["block"]})
+        out.append(it)
+    return out
+
+
+def age(view: dict) -> str:
+    from kittymux_journal import human_span
+    return human_span(max(0, time.time() - view["since"]))
+
+
 def page(sdir: str, listing, origin: str) -> list:
-    """Still running: what closed panes left here, then the Rex panes that are open nowhere. `listing()` is `kitty @ ls`."""
+    """Still running: what has no window here, kept in Rex, left behind by closed panes, or on the server for another reason.
+    `listing()` is `kitty @ ls`."""
+    import kittymux_kept as K
     import kittymux_palette as palette
     import kittymux_rexclient as RC
-    left = items(sdir)
+    rows = None
     try:
         data = listing()
         if data:
-            return left + palette.running_items(RC.running(RC.running_server(data, origin), data))
+            rows = RC.running(RC.running_server(data, origin), data)
     except (OSError, ValueError, KeyError, RC.RA.ProtocolError):
         pass
-    return left or [palette._item("Still running", "Could not read the server. Check kirx rex status.")]
+    kept = K.alone(theirs=K.again(rows or []))
+    mine = {v["block"] for v in K.views() + kept}
+    left = kept_items(kept) + items(sdir) + palette.running_items([r for r in rows or [] if r["block_id"] not in mine])
+    return left if left or rows is not None or K.lacking() else [palette._item("Still running", "Could not read the server. Check kirx rex status.")]

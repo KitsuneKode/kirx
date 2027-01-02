@@ -38,6 +38,29 @@ class Dispatch(unittest.TestCase):
                 with self.subTest(mode=mode):
                     self.assertEqual(subprocess.check_output(cmd, env=env, text=True).strip(), " ".join(cmd[1:]))
 
+    def test_without_the_client_a_kept_tab_never_starts_what_still_runs(self):
+        root = Path(__file__).resolve().parents[1]
+        run = lambda *args: subprocess.run([root / "bin/kirx", "rex", "keep", *args], env=dict(os.environ, KIRX_REX_ATTACH="python", PATH=f"{self.bin}:{os.environ['PATH']}"),
+                                           capture_output=True, text=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            self.bin = Path(tmp)
+            (self.bin / "kitten").write_text("#!/bin/sh\necho a shell\n")
+            (self.bin / "kitten").chmod(0o700)
+            with open(f"/proc/{os.getpid()}/stat") as f:
+                start = f.read().rpartition(")")[2].split()[19]
+            block = "0a1b2c3d-0000-4000-8000-000000000001"
+            lives, over = f"{block}:{os.getpid()}:{start}", f"{block}:{os.getpid()}:{int(start) - 1}"
+            goes_on = "What ran here goes on, and is listed under Still running.\na shell\n"
+            for args, out in (((), "a shell\n"), (("-S", "/x", "--", "echo", "it runs"), "it runs\n"), (("--was", over, "--shell", "--", "echo", "it runs"), "it runs\n"),
+                              (("-S", "/x", "--was", lives, "--", "echo", "it runs"), goes_on), (("--was", lives, "--only", "--shell"), goes_on)):
+                with self.subTest(args=args):
+                    got = run(*args)
+                    self.assertEqual((got.stdout, got.returncode), (out, 0), got.stderr)
+            for args in (("--help",), ("--was", "x", "--", "echo", "it runs"), ("--was",), ("echo", "it runs")):
+                with self.subTest(args=args):
+                    got = run(*args)
+                    self.assertEqual((got.stdout, got.returncode), ("", 2), got.stderr)
+
     def test_a_client_that_knows_the_rules_runs(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -46,7 +69,7 @@ class Dispatch(unittest.TestCase):
             shutil.copy(Path(__file__).resolve().parents[1] / "bin/kirx", launch)
             (base / "bin/kittymux").write_text("print('python')\n")
             client.parent.mkdir(parents=True)
-            for version, runs in (("rex-attach-3", "native"), ("rex-attach-2", "python"), ("", "python")):
+            for version, runs in (("rex-attach-4", "native"), ("rex-attach-3", "python"), ("", "python")):
                 client.write_text(f"#!/bin/sh\n[ \"$1\" = --kirx-abi ] && {{ echo {version}; exit; }}\necho native\n")
                 client.chmod(0o700)
                 out = subprocess.check_output([launch, "rex", "attach", "calm-otter"], env=dict(os.environ, KIRX_REX_ATTACH=""), text=True)

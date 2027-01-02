@@ -90,8 +90,9 @@ def strip(label, pictures, bounds):
     sheet.save(out / f"{theme}-{label}-strip.png")
 
 
-def new_tab(command=("bash", "-c", "printf '\\033[?25l'; exec -a tail sleep 600")):
-    """A tab with one program that is not a shell and no agent: what kitty asks about. Its cursor is off: a pane's cursor leaves while any card has the keyboard."""
+def new_tab(command=("python3", "-c", "import time; print(end='\\033[?25l', flush=True); time.sleep(600)")):
+    """A tab with one program that is not a shell and no agent: what kitty asks about. Its cursor is off: a pane's cursor leaves while any card has the
+    keyboard. It has one name from the start: the pane header shows it, and a bash that turns into something else changes the pictures we compare."""
     wid = int(kitty("launch", "--type=tab", "--tab-title", "logs", "--cwd", "/", *command))
     until("the tab never came", lambda: active() == wid)
     time.sleep(.4)
@@ -118,7 +119,7 @@ rest = before[-1] if before else still                            # the text sid
 shown = during[-1]
 shown.save(out / f"{theme}-ask-tab.png")
 where = box(rest, shown)
-assert where, "no question came"                      # narrower than 296 only in a window without room for it beside the sidebar
+assert where, "no question came"                      # narrower than 296 only in a window without room for it beside the sidebar; two lines: what runs, and what becomes of it
 width, height = where[2] - where[0], where[3] - where[1]
 print("question", where, flush=True)
 assert 180 * scale <= width <= 296 * scale + 2 and abs(height - 127 * scale) <= 2, f"the question is {width} x {height}, not the small card"

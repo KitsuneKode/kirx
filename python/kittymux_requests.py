@@ -154,6 +154,8 @@ def nobody():
                 with open(f"{PROC}/{pid}/cmdline", "rb") as f:
                     if pid != os.getpid() and kittymux_agents.agent_in(f.read().decode(errors="replace").rstrip("\0").split("\0")):
                         return "an agent started this. An agent cannot allow its own request"
+                if _kept(pid, mine):
+                    return ""
                 # A card is a copy of a waiting program that may have ended since; it knows the kitty it belongs to (kittymux_warm._card).
                 parent = os.getppid() if pid == os.getpid() else _tty(pid, parent=True)
                 try:
@@ -166,6 +168,15 @@ def nobody():
     except (OSError, ValueError, IndexError):
         pass
     return OUTSIDE
+
+
+def _kept(pid, terminal):
+    """Whether this is the program of a tab kept in Rex that a kitty pane shows now: it is Rex's child, and its viewer is kitty's (kittymux_kept)."""
+    import kittymux_kept
+    view = next((v for v in kittymux_kept.views() if v["pid"] == pid and v["alive"] and v["shown"]), None)
+    if view is None or _tty(pid)[0] != terminal:
+        return False
+    return os.path.basename(os.readlink(f"{PROC}/{_tty(view['viewer'], parent=True)}/exe")).removesuffix(" (deleted)") in ("kitty", ".kitty-wrapped")
 
 
 def _tty(pid, parent=False):
@@ -332,8 +343,20 @@ def _status(*args):
         pass
 
 
+def _pane(directory=None, was=None):
+    """(kitty, window) that show this agent. One kept in Rex outlives its pane (kittymux_kept): then it is the new one, once its kitty says what
+    you look at, and `was` until then, while nothing else can be there. Shown outside kitty it has none, and its own prompt is the place."""
+    if was and os.getenv("REX_BLOCK"):
+        import kittymux_kept
+        kittymux_kept.refresh(os.environ)
+    now = os.getenv("KITTY_PID", ""), os.getenv("KITTY_WINDOW_ID", "")
+    if not was or re.fullmatch(PANE, "w%s.%s" % now) and _fresh(directory / (LOOKING + now[0])):
+        return now
+    return now if os.path.exists(f"{PROC}/{was[0]}") else was
+
+
 def run(agent, wait=45):
-    pid, wid = os.getenv("KITTY_PID", ""), os.getenv("KITTY_WINDOW_ID", "")
+    pid, wid = _pane()
     key = f"w{pid}.{wid}"
     if agent not in AGENTS or not re.fullmatch(PANE, key):
         return
@@ -361,12 +384,14 @@ def run(agent, wait=45):
     cwd = payload.get("cwd", os.getcwd())
     if not isinstance(cwd, str) or not cwd.isprintable() or not cwd.startswith("/") or len(cwd) > 2000:
         return
-    until, request, answer = time.time() + wait, key + ".json", key + ".answer"
+    until = time.time() + wait
     while True:                                   # one request of a pane at a time: a second one waits for its turn and never replaces the first
-        now = time.time()
-        if now >= until or not _available(directory, pid, wid):
-            return
         with locked(directory, HOOK_LOCK_S) as fd:
+            pid, wid = _pane(directory, (pid, wid))
+            key, now = f"w{pid}.{wid}", time.time()
+            request, answer = key + ".json", key + ".answer"
+            if now >= until or not _available(directory, pid, wid):
+                return
             if not _taken(fd, key):
                 req = dict(version=VERSION, id=secrets.token_hex(8), secret=secrets.token_hex(32), key=key, agent=agent, tool=tool, what=what, cwd=cwd,
                            at=now, until=until, hook_pid=os.getpid())
@@ -383,9 +408,23 @@ def run(agent, wait=45):
                 if json.loads(_read(fd, request, 32768)) != req:
                     return
                 choice = _choice(fd, answer, req)
+                there = (pid, wid) if choice else _pane(directory, (pid, wid))
+                moved = there != (pid, wid)
+                if moved and _taken(fd, "w%s.%s" % there):
+                    _remove(fd, request)          # another one waits there, and where this one is shown now is not its pane: the agent asks itself
+                    return
+                if moved:
+                    old, (pid, wid) = request, there
+                    key = f"w{pid}.{wid}"
+                    request, answer, req = key + ".json", key + ".answer", {**req, "key": key}
+                    _remove(fd, answer)
+                    _publish(fd, request, json.dumps(req).encode(), replace=True)
+                    _remove(fd, old)
                 if not choice and (time.time() >= until or not _available(directory, pid, wid)):
                     _remove(fd, request)          # in the step that found no answer, so none can be accepted and then lost
                     return
+            if moved:
+                _status("--msg", f"kirx-ask:{req['id']} Allow {tool}?", "waiting")
         _status("working")                         # a refused agent goes on too: its turn is not over
         if agent == "devin":
             print(json.dumps({"decision": "approve" if choice == "allow" else "block"}))
@@ -403,6 +442,7 @@ def run(agent, wait=45):
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))         # bin/mux-ask starts Python without it
     try:
         run(sys.argv[1], *sys.argv[2:3])
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError, StopIteration, subprocess.SubprocessError):

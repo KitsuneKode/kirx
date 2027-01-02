@@ -3,7 +3,33 @@ title: Sessions and restore
 description: Save a workspace and restore it, with each agent window asking to resume its own conversation. Autosave, templates and what does not come back.
 ---
 
-A saved kitty layout starts fresh processes. To keep a program running after you close kitty, start it on Rex first.
+There are two ways back. While a Rex server runs on this computer, shells and agents keep running without kitty and come back as they were. After a reboot, or without Rex, a saved layout starts fresh processes in the same folders and asks each agent to resume its conversation.
+
+## Tabs that outlive kitty
+
+Install [Rex](https://www.superlogical.com/rex/docs/linux/installation) and start its server; `kirx rex setup --install-service --start` can do the second part. kirX then asks once, in a quiet row of the palette: **Keep tabs running when kitty closes?** Choose **Keep running** and from then on every new shell and every agent kirX knows lives in that server. Choose **Not now** and nothing changes. The switch **Keep tabs running** in Settings changes your answer at any time.
+
+A kept tab looks and works like any other. kirX never installs or starts Rex by itself. If Rex is missing or does not answer within 0.8 seconds, a tab opens as an ordinary one, and the row in Settings says why.
+
+| You | What happens |
+| --- | --- |
+| Close a pane or a tab | The usual question when it is busy. Then you have the [time for undo](/docs/users/tabs-and-panes#undo-a-close), and after it the program ends. |
+| Close the window, quit, crash or update kitty | Shells and agents keep running. Other programs kitty started itself, such as a tab opened with `nvim`, end with it, and the next kitty opens a shell in their place. A tab you had just closed, and could still undo, ends too. Only when kitty crashes does it run on: the next kitty does not open it, and it is under **Still running**. |
+| Start kitty again | The same tabs and splits, with the same programs in them. If you start two at once, one of them gets the tabs. Nothing is opened when you start kitty for something of its own, such as a command or a folder, or when your config has a `startup_session`, also in a file it includes. If kirX cannot read your whole config, it opens nothing either, and the same when it cannot make sure that no other kitty opens the same tabs. What still runs is under **Still running**. |
+| Restart or update Rex | What ran in it ends. Each open pane says so in one line and has a new shell in the same folder. |
+| Log out or reboot | Everything ends. The next kitty opens the same tabs, folders and splits with new shells, and asks each agent to resume its conversation. No other command is started again. |
+
+Logging out ends the server unless your account lingers (`kirx rex setup --linger`). With lingering it is like closing kitty.
+
+The close question tells you what becomes of each program before you answer: it will be lost, its conversation can be resumed, or it keeps running. When everything in the window keeps running, kitty closes without asking, unless you gave `confirm_os_window_close` a number or set **Ask before closing** to Always.
+
+Search **Still running** in the palette or run `kirx left` for what runs without a window. Enter opens it. Delete ends it, and asks first: the question names the program and the shell's jobs in the background, which end with it. If that changed by the time you answer, kirX asks again. They end one at a time only. Each row says how long it has been there and in which folder, the oldest first, and kirX never ends any of it for you. After Rex itself restarts, it starts an empty shell for each program that ended. Those are in the same list until you end them.
+
+If Rex is slow to show a program, its pane says **Connecting…** and keeps trying. Press Enter to try now, or Ctrl+Q to close the pane. The program runs on either way.
+
+To turn this off, switch off **Keep tabs running**, or run `kirx rex mode off`. Open tabs stay what they are. One agent outside Rex: `kirx spawn claude --no-rex`.
+
+A few things differ inside such a tab. Programs that ask the terminal for its name hear Rex, not kitty. They cannot read the clipboard through kitty's own clipboard protocol, though copying works. Pictures in the terminal do not come back after kitty reopens until the program draws them again. In a tab that came back in a new kitty, `kitten @` from that shell still looks for the old one; `kirx` commands find the new one.
 
 ## Projects
 
@@ -24,9 +50,9 @@ Edit `$KITTYMUX_STATE/setups/morning.json` (normally `~/.local/state/kittymux/se
 
 After an edit, check every folder, program and prompt shown. Type `run` to approve that version, or press Esc to cancel. A setup can run programs on your machine. Only approve commands you trust.
 
-## Keep programs running with Rex
+## Workspaces you share with other Rex clients
 
-Rex is optional. With a running server, use `kirx rex workspace --new` and start the program in the new tab. The split keys stay in that Rex session and folder. Existing local panes stay local.
+To see the same workspace from another computer or from Rex's own app, use `kirx rex workspace --new` and start the program in the new tab. It is a view of a Rex session: the split keys stay in that Rex session and folder. Existing local panes stay local.
 
 Close the view with `ctrl+shift+w`. Running programs stay on the server. A verified idle shell at a prompt closes with undo. To keep even that shell, press Ctrl+backslash twice within 750 ms. To stop a program everywhere, choose **End shell** and confirm.
 
@@ -51,7 +77,7 @@ kitty's `save_as_session --use-foreground-process` saves tabs, windows, the exac
 
 1. **Resume.** Before kitty saves, kirX marks each agent window with its agent and, when known, its session id. After kitty writes the file, kirX rewrites supported commands to resume when it can identify a conversation. For example `claude --dangerously-skip-permissions --model opus` becomes the same command plus `--resume <id>`.
 2. **A prompt before resuming.** By default, a rewritten agent window shows what it would resume and waits for one key.
-3. **Autosave.** The scanner saves each kitty when its set of windows changes and has settled for 20 seconds, at most once a minute and at least every 15 minutes. Each kitty process updates one autosave file. Periodic pruning keeps the newest five files across all kitties. On a confirmed application quit in supported kitty versions, a reload-safe native callback also captures the latest layout before teardown. An offline worker rewrites verified exact agent resumes and atomically publishes it without using the closing socket. Cancelled quit prompts do not save; kills and crashes use the periodic save. Utility panels are excluded.
+3. **Autosave.** The scanner saves each kitty when its set of windows changes and has settled for 20 seconds, at most once a minute and at least every 15 minutes. With tabs kept in Rex it saves two seconds after a change, at most every ten, and at once when Rex has restarted. Each kitty process updates one autosave file. Periodic pruning keeps the newest five files across all kitties. On a confirmed application quit in supported kitty versions, a reload-safe native callback also captures the latest layout before teardown. An offline worker rewrites verified exact agent resumes and atomically publishes it without using the closing socket. Cancelled quit prompts do not save; kills and crashes use the periodic save. Utility panels are excluded.
 4. **Templates.** A ready project session in one command.
 5. **A journal.** The scanner records recent agent activity when it can write the journal. It cannot recover in-flight work.
 
@@ -143,10 +169,10 @@ The scanner keeps `agent-sessions.json`: one record per agent session, with the 
 Switch it off with `KITTYMUX_JOURNAL=0` or `touch ~/.local/state/kittymux/journal-off`. Switch autosave off with `KITTYMUX_AUTOSAVE=0` or `touch ~/.local/state/kittymux/autosave-off`.
 
 <Callout type="warn" title="Do not pass secrets as flags">
-  The journal hides the value of an option or variable that is named like a secret (`--api-key`, `OPENAI_API_KEY=`) and text in a known credential format, before it writes. Everything else is kept, because a conversation has to start again the way it was: titles, paths and unusual names can still hold private text. Saved kitty session files can include the original command. Set up authentication in your agent instead.
+  The journal hides the value of an option or variable that is named like a secret (`--api-key`, `OPENAI_API_KEY=`) and text in a known credential format, before it writes. Everything else is kept, because a conversation has to start again the way it was: titles, paths and unusual names can still hold private text. Saved kitty session files can include the original command of an ordinary pane. For an agent kept in Rex, the layout kirX saves leaves the same secrets out as the journal does. Set up authentication in your agent instead.
 </Callout>
 
-When a masked option belongs to a conversation you start again, kirX leaves the option out and says which one. If the command would mean something else without it, a shell opens in the folder instead and says why.
+When a masked option belongs to a conversation you start again, kirX leaves the option out and says which one. This is the same after a reboot, when the tabs open by themselves. If the command would mean something else without it, a shell opens in the folder instead and says why.
 
 Two other files can appear beside the journal, both mode `0600`:
 

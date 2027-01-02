@@ -90,8 +90,9 @@ def swaps():
         while len(header := f.read(16)) == 16:
             at, h, w = struct.unpack("dii", header)
             data = f.read(w * h * 4)
-            if len(data) == w * h * 4:
-                yield at, Image.frombytes("RGBA", (w, h), data, "raw", "RGBA", 0, -1)
+            if len(data) < w * h * 4:
+                return                                # kitty is still writing this one: what comes next is the rest of it, not a header
+            yield at, Image.frombytes("RGBA", (w, h), data, "raw", "RGBA", 0, -1)
 
 
 def settle(still=.16, limit=6):

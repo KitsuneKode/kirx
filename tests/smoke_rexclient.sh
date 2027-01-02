@@ -157,7 +157,7 @@ echo "  ok   kirx rex close + undo-close resurrected the closed Rex block ($UNDO
 
 # Verify kirx rex mode on/off, kirx rex run (persistent command), kirx rex detach, and kirx rex restore
 MODE_ON=$(KITTYMUX_STATE="$STATE" "$HOME_DIR/bin/kirx" rex mode on) || fail "kirx rex mode on failed"
-printf '%s' "$MODE_ON" | grep -q "rex-persist: on" || fail "unexpected rex mode on output: $MODE_ON"
+printf '%s' "$MODE_ON" | grep -q "Keep tabs running: on" || fail "unexpected rex mode on output: $MODE_ON"
 KITTYMUX_STATE="$STATE" "$HOME_DIR/bin/kirx" rex mode off >/dev/null || fail "kirx rex mode off failed"
 
 RUN_PANE=$(KITTY_LISTEN_ON="$SOCK2" KITTY_WINDOW_ID="$W2" KITTYMUX_STATE="$STATE" KITTYMUX_SOCKET_DIRS="$RUN2" \

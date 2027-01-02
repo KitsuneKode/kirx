@@ -1,5 +1,5 @@
 //! Rex uses two independent WebSockets, with the same framing and bounds.
-use crate::{link, Error, Result, TIMEOUT};
+use crate::{deadline, link, patience, Error, Result, TIMEOUT};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     fs::File,
@@ -10,7 +10,7 @@ use std::{
         unix::{ffi::OsStrExt, net::UnixStream},
     },
     path::Path,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 pub const MAX: usize = 1 << 20;
@@ -127,7 +127,7 @@ impl Endpoint {
                 (s.into(), "localhost".into())
             }
             Self::Unix(path) => {
-                let s = connect_unix(Path::new(path), TIMEOUT)?;
+                let s = connect_unix(Path::new(path), patience())?;
                 (s.into(), "localhost".into())
             }
             Self::Tcp(name, port) => {
@@ -284,7 +284,7 @@ impl Ws {
             out.extend(frame(&mut random, 1, text.as_bytes())?);
         }
         socket.write_all(&out)?;
-        let deadline = Instant::now() + TIMEOUT;
+        let deadline = deadline();
         let mut head = Vec::new();
         let mut chunk = [0; 4096];
         loop {
@@ -397,7 +397,7 @@ fn validate(head: &[u8], key: &str, protocol: &str) -> Result<()> {
 #[test]
 #[ignore = "one minute parser fuzz run"]
 fn fuzz_frames() {
-    let start = Instant::now();
+    let start = std::time::Instant::now();
     let mut seed = 0x13579bdfu32;
     let mut random = || {
         seed ^= seed << 13;
@@ -501,7 +501,7 @@ mod tests {
         // SAFETY: a second listen on our own socket only makes its queue shorter.
         unsafe { libc::listen(server.as_raw_fd(), 0) };
         let wait = Duration::from_millis(80);
-        let start = Instant::now();
+        let start = std::time::Instant::now();
         let mut held = Vec::new();
         let err = loop {
             assert!(held.len() < 8, "the queue never filled");

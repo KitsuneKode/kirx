@@ -5,6 +5,7 @@ import sys
 import kittymux_cliargs
 import kittymux_launcher
 import kittymux_layout
+import kittymux_kept
 import kittymux_rexclient
 import kittymux_rexssh
 import kittymux_switches
@@ -101,7 +102,7 @@ def spawn(argv: list[str]) -> int:
     except PaneUnknown as err:
         print(f"{BAD} kirx spawn: {err}", file=sys.stderr)
         return 1
-    use_rex = (not no_rex) and (force_rex or kittymux_switches.enabled("rex-persist", sdir) or bool(ctx["session_id"]))
+    use_rex = (not no_rex) and (force_rex or bool(ctx["session_id"]))      # any other tab is kept by kitty's own hook (kittymux_kept)
     far = kittymux_rexssh.is_address(ctx["server"])
     failed = 0
     for name in names:
@@ -122,6 +123,8 @@ def spawn(argv: list[str]) -> int:
             continue
         relay = os.path.join(HOME_DIR, "bin", "mux-pty") if kittymux_switches.enabled("relay", sdir) else None
         make = lambda scratch, agent=agent, exe=exe: kittymux_launcher.launch_args(agent, exe, where, cwd, source, scratch and where == "tab", relay=relay)      # noqa: E731
+        if no_rex:
+            make = lambda scratch, plain=make: [*plain(scratch)[:1], f"--env={kittymux_kept.WAS}={kittymux_kept.NO}", *plain(scratch)[1:]]      # noqa: E731
         ok = _launch_tab_before_scratch(sock, make) if where == "tab" else _launch(sock, make(False))
         if ok:
             print(f"{OK} {agent} → new {'tab' if where == 'tab' else 'split'}")

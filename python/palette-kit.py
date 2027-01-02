@@ -187,7 +187,7 @@ def read_palette() -> tuple:
         away = kittymux_away.for_palette(_STATE_DIR, tabs, os.getppid(), time.time(), data)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         away = None  # a broken inbox must not hide the palette
-    return (tabs, P.sessions_from_ls(data, origin), _mod("kittymux_float").floats_from_ls(data), attached, kittymux_undo.items(_STATE_DIR, os.getppid()) + kittymux_projectcard.context_rows(data, pane, _STATE_DIR) + kittymux_left.items(_STATE_DIR), rows, away)
+    return (tabs, P.sessions_from_ls(data, origin), _mod("kittymux_float").floats_from_ls(data), attached, kittymux_undo.items(_STATE_DIR, os.getppid()) + kittymux_projectcard.context_rows(data, pane, _STATE_DIR) + kittymux_left.items(_STATE_DIR) + kittymux_left.offer(_STATE_DIR), rows, away)
 
 
 def read_activity(last=None) -> tuple:
@@ -548,6 +548,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
             hint = "Type a port" if (self.data.get("forwards") or ([], ""))[1] else "Search"
             keys = ("Enter Open    " if row.get("action") else "") + ("Delete Stop    " if row.get("stop") else "")
             page = page._replace(hint=hint, keys=keys + "Esc Close")
+        elif self.page == "running":
+            page = _mod("PG").running(self.shown[self.cur.index] if self.cur.index < len(self.shown) else {})
         keys = self.note or page.keys
         ready = (self.page in self.data or self.page in ("palette", *_AC_PAGES)) and not (self.page == "usage" and self.busy)
         note = f"Nothing matches “{self.cur.query}”." if self.cur.query else page.empty if ready else "Reading…"
@@ -787,7 +789,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
             self._go_folder(_mod("G").join_child(self.arg, ".."))
         elif self.page == "goto" and self.data.get("goto") and (k == "LEFT" or k == "BACKSPACE" and not self.cur.query and not self.back):
             self._go_folder(_mod("G").join_child(self.data["goto"][0].path, ".."))
-        elif k == "DELETE" and self.page == "forwards" and row.get("stop"):
+        elif k == "DELETE" and row.get("stop"):
             self.result = json.dumps(row["stop"])
             self.quit_loop()
         elif k == "DELETE" and self.page == "activity":
@@ -963,12 +965,10 @@ def main(args: list[str]) -> str:
 def handle_result(args: list[str], answer: str, target_window_id: int, boss: BossType) -> None:
     """Runs in kitty after the overlay is gone, so a focus change is not undone by its closing. `kirx act` validates the action again; it is started
     FROM kitty, which is how the CLI knows which kitty it belongs to, with the window the card was opened from."""
-    action = _json(answer, dict) if answer else {}
-    if not action:
+    if not (action := _json(answer, dict) if answer else {}):
         return
     origin = M.origin_window_id(args, target_window_id)
-    if action.get("op") in ("port", "port-stop", "port-local"):
-        import kittymux_ports; kittymux_ports.act(boss, action); return
+    if (owner := {"port": "kittymux_ports", "kept": "kittymux_kept"}.get(str(action.get("op")).split("-")[0])): __import__(owner).act(boss, action); return
     if action.get("op") == "rex-end":
         from kittymux_rexclient import VAR_BLOCK, VAR_SERVER, VAR_SESSION
         window, keys = boss.window_id_map.get(origin), (VAR_SESSION, VAR_BLOCK, VAR_SERVER)

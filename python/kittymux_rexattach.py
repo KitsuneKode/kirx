@@ -16,6 +16,7 @@ import tty
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+import kittymux_kept
 import kittymux_psp as psp
 import kittymux_ports as ports
 import kittymux_rexapi as rexapi
@@ -612,6 +613,7 @@ class Attachment(Typing):
             if not self.target or not self.target.get("block_id"):
                 sid, bid = resolve_block(self.control, session.get("session_id", query), session)
                 self.target = {"session_id": sid, "block_id": bid}
+                self.claim = kittymux_kept.hold(bid)
             else:
                 self.control.call("session.attach", session)
             self.control.on_event, self.control.on_answer = self.status_event, self.answered

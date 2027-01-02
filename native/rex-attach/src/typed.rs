@@ -181,10 +181,10 @@ impl Client {
         }
         self.send(WRITE, json!({"data":data}), Some(after))
     }
-    fn new_size(&self) -> Result<Option<((u16, u16), Value)>> {
-        let (columns, rows) = self.out.tty.size()?;
-        let new = columns != 0 && rows != 0 && (columns, rows) != self.size;
-        Ok(new.then(|| ((columns, rows), json!({"columns":columns,"rows":rows}))))
+    fn new_size(&self) -> Result<Option<(tty::Size, Value)>> {
+        let size = tty::size()?;
+        let new = size.columns != 0 && size.rows != 0 && size != self.size;
+        Ok(new.then(|| (size, size.json())))
     }
     /// The size in `ask_ahead`, and its answer.
     pub fn first_size(&self) -> Result<Option<(&'static str, Value)>> {

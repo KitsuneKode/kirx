@@ -60,7 +60,7 @@ def render(title: str, line: str, yes: str, no: str, pal, room_w: float, scale: 
     """`chosen` is the button Enter presses; it is the filled one."""
     s = scale
     width = min(WIDTH, max(1.0, room_w / s - 2 * CP.MARGIN, min(CP.MIN_CARD_W, room_w / s)))
-    lines = line.split("\n", 1)
+    lines = line.split("\n")
     extra = (len(lines) - 1) * CLOSE_LINE_STEP
     buttons = BUTTON_Y + extra
     room = max(1, width - 2 * PAD)

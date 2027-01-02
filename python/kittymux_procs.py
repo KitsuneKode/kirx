@@ -110,10 +110,10 @@ def family(pids, most: int = ALL) -> dict[int, Proc]:
     return out
 
 
-def snapshot(root: int, kitty: int) -> dict | None:
-    """What a pane is made of, just before it is closed. None when its program is gone already."""
+def snapshot(root: int, kitty: int, start: int | None = None) -> dict | None:
+    """What a pane is made of, just before it is closed. None when its program is gone already, also when another one has its number (`start`)."""
     first = read(root)
-    if first is None:
+    if first is None or start not in (None, first.start):
         return None
     scope = scope_of(root, kitty)
     found = {**family([*in_scope(scope, FIRST), root], FIRST), root: first}        # it may end while the others are read, and they belong to it
@@ -187,13 +187,25 @@ class Pane:
             self.ends[q.pid] = ends
         return self.ends[p.pid]
 
+    def jobs(self) -> list[Proc]:
+        """One process of each job in the background, stopped ones too: not what is in front, the shells that lead to it, or what was detached."""
+        front = {up.pgrp for p in self.known.values() if p.pgrp in self.groups for up in self._line(p)}
+        out: dict[int, Proc] = {}
+        for p in sorted(self.known.values(), key=lambda p: (p.pid != p.pgrp, p.pid)):
+            if p.pgrp not in front and p.state not in "ZX" and not self._let_go(p):
+                out.setdefault(p.pgrp, p)
+        return sorted(out.values(), key=lambda p: (p.start, p.pid))
+
     def look(self, everywhere: bool) -> tuple[list[Proc], list[Proc]]:
         """(still to end, still there and spared). `everywhere` also walks the whole process table for the session."""
         pids = {*in_scope(self.scope), *self.known}
-        first = read(self.root)
-        if everywhere and (first is None or first.start == self.start):        # another leader with that number means the session is over
-            pids.update(in_session(self.root))
+        scoped = set(pids)
+        pids.update(in_session(self.root) if everywhere else ())
         now = family(p for p in pids if self._same(p))
+        # After all of that: the number of a session is free for another one only when nobody is left in it. So one that we know and that is
+        # still there says that it was ours all the time. Without one, whoever has that number may be a stranger.
+        if not any(p.sid == self.root and self._same(pid) for pid, p in self.known.items()):
+            now = {pid: p for pid, p in now.items() if pid in scoped or p.sid != self.root}
         for pid, p in now.items():
             if pid not in self.known:
                 self.known[pid] = p

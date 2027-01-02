@@ -16,7 +16,7 @@ fi
 native=$release/kirx-rex-attach
 if [[ $1 == rex && ${KIRX_REX_ATTACH:-} != python && -x $native && -f $native ]]; then
     case "$2" in
-        attach) action=attach ;;
+        attach|keep) action=attach ;;
         -S|--server) action=$4 ;;
         -S?*|--server=*) action=$3 ;;
         *) action= ;;
@@ -28,13 +28,37 @@ if [[ $1 == rex && ${KIRX_REX_ATTACH:-} != python && -x $native && -f $native ]]
         esac
     done
     if [[ $action == attach ]]; then
+        [[ -z ${REX_BLOCK:-} ]] || . "$dir/../lib/kept.sh"      # the pane we are in, which the client writes down
         # execfail lets an unavailable loader fall back, without retrying a running client.
         shopt -s execfail
-        # A client left from an earlier build may still take a remote address without encryption, or not know ssh://: it has to say which rules it follows.
-        if abi=$(timeout -k 0.1 0.3 "$native" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == rex-attach-3 ]]; then
+        # A client left from an earlier build may still take a remote address without encryption, or not know ssh:// or kept tabs: it has to say which rules it follows.
+        if abi=$(timeout -k 0.1 0.3 "$native" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == rex-attach-4 ]]; then
             exec "$native" "$dir/kittymux" "$@"
         fi
     fi
+fi
+if [[ $1 == rex && $2 == keep ]]; then
+    # Without the native client nothing keeps a tab: run what it was for, here. But what still runs is not started a second time.
+    shift 2
+    was=''
+    while (( $# )) && [[ $1 != -- ]]; do
+        case "$1" in
+            -S|--was) [[ $1 == --was ]] && was=${2:-none}; shift; (( ! $# )) || shift ;;
+            --shell|--only) shift ;;
+            *) echo "usage: kirx rex keep [-S SERVER] [--was BLOCK:PID:START] [--only] [--shell] [-- COMMAND…]" >&2; exit 2 ;;
+        esac
+    done
+    (( ! $# )) || shift
+    if [[ -n $was ]]; then
+        IFS=: read -r _ pid start <<<"$was"
+        [[ $was =~ ^[0-9A-Za-z-]+:[0-9]+:[0-9]+$ ]] || exit 2
+        if stat=$(cat "/proc/$pid/stat" 2>/dev/null) && read -r -a now <<<"${stat##*) }" && [[ ${now[0]} != [ZX] && ${now[19]} == "$start" ]]; then
+            echo "What ran here goes on, and is listed under Still running."
+            set --
+        fi
+    fi
+    (( $# )) || set -- kitten run-shell --inject-self-onto-path=never
+    exec "$@"
 fi
 export KIRX_CLI_NAME=kirx
 exec "$(command -v python3)" "$dir/kittymux" "$@"

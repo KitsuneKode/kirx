@@ -97,11 +97,12 @@ FULL = {
     "rexsessions": 0,    # undo, bookmark, same PID after close (resume)
     "rexremote": 0,      # a remote row opens on its own server (rexclient)
     "rexlost": 0,        # a silent line, and the way back (rexattach)
+    "kept": 0,           # killed, closed, Rex restarted, gone, rebooted (rexclient)
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
+OPTIONAL = {"rexattach", "rexclient", "rexsessions", "rexremote", "rexlost", "kept", "ports"}
 PICTURES = re.compile(r"\bkittymux_(?:paint|askpx|question|barpx|cardpx|findpx|cards|rail|pxbar|findview|topbar|tabhover)\b")
 NEWEST = {"compact", "rail_windows", "close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "cards", "cards_ink", "windows", "toggle", "agents", "rest"}
-OPTIONAL = {"rexattach", "rexclient", "rexsessions", "rexremote", "rexlost", "ports"}
 SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
 

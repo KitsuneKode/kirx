@@ -94,6 +94,9 @@ def viewport(window):
 def usable(boss) -> bool:
     """Whether a picture may float over the panes now: cards are drawn here, and nobody else holds the pointer."""
     try:
+        card = getattr(boss.mouse_handler, "__self__", None)
+        if isinstance(card, Layer) and card.overlay.id not in boss.window_id_map:
+            card.finish()                        # its program is over, and what it chose asks now: kitty removes it a moment later
         return drawn() and not boss.current_visual_select and boss.mouse_handler in (None, boss.visual_window_select_mouse_handler)
     except AttributeError:
         return False

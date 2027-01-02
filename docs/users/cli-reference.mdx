@@ -55,7 +55,7 @@ kirx worktree put-away fix-login        # move the folder to the Trash
 kirx worktree restore fix-login         # bring it back
 ```
 
-`put-away` prints one line first: the size and how many commits are not pushed. If agents or other programs run in that folder in this kitty, it names each of them with its pane and asks before it stops anything. Only typing `y` or `yes` does that, and only for what it named. Before it closes a pane it looks there again, and leaves the pane open if something else runs in it. kitty closes a pane, not a program, so one that starts in the instant between that look and the close is closed too. A shell that waits at its prompt stays open. A program in a tab or pane you closed a moment ago, which undo can still bring back, counts as well: kirX says "in a tab you just closed", and after your `yes` only that program ends.
+`put-away` prints one line first: the size and how many commits are not pushed. If agents or other programs run in that folder in this kitty, it names each of them with its pane and asks before it stops anything. Only typing `y` or `yes` does that, and only for what it named. Before it closes a pane it looks there again, and leaves the pane open if something else runs in it. kitty closes a pane, not a program, so one that starts in the instant between that look and the close is closed too. A shell that waits at its prompt stays open. A program in a tab or pane you closed a moment ago, which undo can still bring back, counts as well: kirX says "in a tab you just closed", and after your `yes` only that program ends. So does one that is kept in Rex while no pane shows it: kirX says "without a window".
 
 With `--yes`, or outside a terminal, it never asks and never stops an agent or a running program. If one is there, it moves nothing and tells you which pane to close. If one starts while the folder moves, kirX finds it afterwards: the command fails, the folder is already in the Trash and the program keeps running there. `kirx worktree restore NAME` brings the folder back.
 
@@ -288,7 +288,7 @@ kirx phone remove ID     # unpair one
 
 Scan the code with the Camera app. Both screens then show the same six digits. Accept the phone only if they match, because a paired phone can type in these terminals. The code works for five minutes and needs no Tailscale account. The computer has to be awake and online.
 
-The phone sees tabs that run on the Rex server, not ordinary kitty tabs. Open one with `kirx rex workspace --new`, or make every new tab one with `kirx rex mode on`.
+The phone sees what runs on the Rex server: your shells and agents while **Keep tabs running** is on, and workspaces opened with `kirx rex workspace --new`. Ordinary kitty tabs are not there.
 
 A terminal has the size of the device that used it last. After you use one on the phone, type in its kitty pane to give it the pane's size again.
 
@@ -540,7 +540,7 @@ kirx activity --json      # the data: {"windows": [{pid, w, agent, state, tab, c
 kirx activity --json --all-panes  # {"panes": [{pid, w, resources}]} including shells
 ```
 
-`pid` identifies kitty and `w` identifies its window. On Linux, `resources` reports `memory_bytes`, `cpu_percent` (100 means one CPU core) and `source` (`scope`, `tree` or `client`). `cpu_percent` covers the time since the previous request and is null on the first one, or when the last was over a minute ago. A pane running nested kitty, tmux, screen, zellij or Rex reports `source: "client"`, `client` (`kitty`, `tmux`, `screen`, `zellij` or `rex`) and null numbers. A missing process leaves `resources` null. [What the numbers cover](/docs/users/the-card#activity).
+`pid` identifies kitty and `w` identifies its window. On Linux, `resources` reports `memory_bytes`, `cpu_percent` (100 means one CPU core) and `source` (`scope`, `tree` or `client`). `cpu_percent` covers the time since the previous request and is null on the first one, or when the last was over a minute ago. A pane running nested kitty, tmux, screen, zellij or Rex reports `source: "client"`, `client` (`kitty`, `tmux`, `screen`, `zellij` or `rex`) and null numbers. A tab that kirX keeps running in Rex has numbers of its own. A missing process leaves `resources` null. [What the numbers cover](/docs/users/the-card#activity).
 
 Exit status is 2 for an unknown option, and 1 when it is not started inside a kitty with a socket.
 
@@ -571,15 +571,17 @@ Exit status is 2 for an unknown argument, and 1 when it is not started inside a 
 
 ## `kirx left`
 
-Programs that run on after their pane was closed, because they were detached on purpose (`nohup`, `setsid`, a background job), and any that kirX could not end. Closing a pane, by hand or from a script, ends everything else that ran in it. What a program leaves behind when it ends by itself is not listed.
+What runs on without a window: shells and agents [kept in Rex](/docs/users/sessions-and-restore#tabs-that-outlive-kitty) after kitty closed, programs that were detached on purpose (`nohup`, `setsid`, a background job), and any that kirX could not end. Closing a pane, by hand or from a script, ends everything else that ran in it. What a program leaves behind when it ends by itself is not listed.
 
 ```sh
 kirx left                 # list them
 kirx left end 12345       # end one for good, with everything it started
-kirx left end all
+kirx left end all         # everything that was detached or could not be ended
 ```
 
-The palette shows the same list under **Left running**. Servers made to run on, such as tmux, appear there only when you search.
+Each line has the folder and the age. `all` leaves what is kept in Rex alone: end those one at a time, by number. In a terminal, `end` asks first for these, and names what runs there now and the jobs in the background. In a script it does not ask.
+
+The palette shows the same list under **Still running** and **Left running**. Servers made to run on, such as tmux, appear there only when you search.
 
 ## `kirx undo`
 
@@ -633,7 +635,7 @@ kirx goto --rex TARGET [-S SERVER] [PATH]    # list directories on a remote Rex 
 
 ## Persistent workspaces and server commands
 
-Shells and agents can outlive kitty while their Rex server stays running. To reattach automatically, enable `kirx settings on rex-autoreattach`. Startup skips a kitty that already has a Rex pane and tries at most three launches. `kirx rex mode on` separately opts into persistent new tabs and agent launches.
+`kirx rex mode on` makes new shells and agents outlive kitty while their Rex server stays running, and `off` ends that for new tabs. [Sessions and restore](/docs/users/sessions-and-restore#tabs-that-outlive-kitty) says how. The commands below are for workspaces you share with other Rex clients. To open the last one at startup, enable `kirx settings on rex-autoreattach`. Startup skips a kitty that already shows one and tries at most three launches.
 
 Read the server state in `kirx rex status`. Its exit code reports whether Rex is installed. A socket file alone cannot confirm a working server. Connecting to a systemd activation socket may start its service even with Rex autostart disabled. With `-S`, the socket field changes but the session count and summary still use local discovery. Discovery uses `KITTYMUX_REX_ENDPOINT` and clears `REX_SERVER`.
 
@@ -642,7 +644,7 @@ Read the server state in `kirx rex status`. Its exit code reports whether Rex is
 ```sh
 kirx rex status [--json]                                  # inspect local rex binary, socket, service, and sessions
 kirx rex setup [--start] [--install-service] [--linger] [--skills]
-kirx rex mode [on|off|toggle|status]                      # toggle persistent mode (new tabs and spawned agents use Rex, splits follow the pane)
+kirx rex mode [on|off|toggle|status]                      # keep new shells and agents running without kitty
 kirx rex running [--json] [-S SERVER]                     # list Rex terminals without a view in this kitty
 kirx rex restore [--all] [-S SERVER] [--json]             # restore the last workspace and focus the last pane, or restore all
 kirx rex workspace [SESSION] [--new] [--label NAME]       # open or reattach a full Rex session's tabs and splits

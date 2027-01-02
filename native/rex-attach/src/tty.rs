@@ -53,6 +53,16 @@ fn signal_fd(signals: &[i32]) -> io::Result<File> {
     }
 }
 
+/// Another program takes over this process, and would inherit what is blocked. One that came already ends it here.
+pub fn unblock() {
+    // SAFETY: an initialized, empty set.
+    unsafe {
+        let mut mask = std::mem::zeroed();
+        libc::sigemptyset(&mut mask);
+        libc::sigprocmask(libc::SIG_SETMASK, &mask, std::ptr::null_mut());
+    }
+}
+
 fn poll(fds: &mut [libc::pollfd], deadline: Option<Instant>) -> Result<()> {
     loop {
         let ms = deadline.map_or(-1, |t| {
@@ -148,6 +158,41 @@ pub fn read_keys(buf: &mut [u8]) -> usize {
     unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) }.max(0) as usize
 }
 
+#[derive(Default, Copy, Clone, PartialEq)]
+pub struct Size {
+    pub columns: u16,
+    pub rows: u16,
+    cell: (u16, u16),
+}
+impl Size {
+    /// As Rex takes it. Programs that draw pictures need the size of a cell, when the terminal says it.
+    pub fn json(&self) -> serde_json::Value {
+        let mut size = serde_json::json!({"columns":self.columns,"rows":self.rows});
+        if self.cell.0 != 0 && self.cell.1 != 0 {
+            size["cell_width_px"] = self.cell.0.into();
+            size["cell_height_px"] = self.cell.1.into();
+        }
+        size
+    }
+}
+pub fn size() -> Result<Size> {
+    // SAFETY: TIOCGWINSZ fills one winsize on success.
+    let size = unsafe {
+        let mut size: libc::winsize = std::mem::zeroed();
+        check(libc::ioctl(0, libc::TIOCGWINSZ, &mut size))?;
+        size
+    };
+    let cell = |pixels: u16, cells: u16| pixels.checked_div(cells).unwrap_or(0);
+    Ok(Size {
+        columns: size.ws_col,
+        rows: size.ws_row,
+        cell: (
+            cell(size.ws_xpixel, size.ws_col),
+            cell(size.ws_ypixel, size.ws_row),
+        ),
+    })
+}
+
 pub struct Tty {
     pub keys: crate::input::Input,
     clock: Option<File>,
@@ -183,14 +228,6 @@ impl Tty {
                 stop,
                 output,
             })
-        }
-    }
-    pub fn size(&self) -> Result<(u16, u16)> {
-        // SAFETY: TIOCGWINSZ fills one winsize on success.
-        unsafe {
-            let mut size: libc::winsize = std::mem::zeroed();
-            check(libc::ioctl(0, libc::TIOCGWINSZ, &mut size))?;
-            Ok((size.ws_col, size.ws_row))
         }
     }
     /// Readable after the computer slept, or -1.

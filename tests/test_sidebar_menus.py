@@ -134,7 +134,7 @@ class SidebarMenus(unittest.TestCase):
         for states, expected in ((["waiting"], "1 agent needs you."),
                                  (["limited", "waiting", "working"], "2 agents need you. 1 agent is working."),
                                  (["working", "working"], "2 agents are working."),
-                                 (["done"], "Codex finished, and you have not looked.")):
+                                 (["done"], "Codex finished, and you have not looked.\nIt will be lost.")):
             tab = Tab(2, range(1, len(states)+1))
             boss = Boss([tab])
             boss.active_window, boss.confirm = tab[0], Mock()
