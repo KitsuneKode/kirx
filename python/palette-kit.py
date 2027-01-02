@@ -1,14 +1,5 @@
-# kirX's one card (ctrl+alt+shift+space): search what needs you, tabs, agents and actions, and its pages: activity, one request, usage, settings,
-# keys, themes, folders, port forwards.
-#
-#   kitten palette-kit.py [--page KIND] [--origin WINDOW] [--colors JSON]      (modal-kit.py starts it)
-#
-# Type to search · ↑ ↓ choose · Enter or a click does it · Backspace in an empty field goes back · Esc closes at once.
-#
-# This kitten only CHOOSES. What leaves the card is one action, handed to `kirx act` once the overlay is gone (handle_result), which validates it
-# again and does it. A setting changed with the card open runs the same CLI a shell would. What a page lists
-# is pure and tested (kittymux_palette, kittymux_pages, kittymux_activity, …); kittymux_cardpx draws it as a picture, kittymux_palette.view as text.
-
+# Search, page navigation and script questions share one card. modal-kit.py supplies the origin and colours.
+# A chosen action goes to kirx act after the overlay closes. A script answer goes only to its waiting caller.
 import atexit
 import dataclasses
 import json
@@ -44,6 +35,7 @@ if "--above" not in sys.argv and "--origin" in sys.argv and sys.stdin is not Non
 import kittymux_activity as A  # noqa: E402
 import kittymux_agents  # noqa: E402
 import kittymux_answercard as AC  # noqa: E402
+import kittymux_custom  # noqa: E402
 import kittymux_files  # noqa: E402
 import kittymux_float  # noqa: E402
 import kittymux_goto as G  # noqa: E402
@@ -70,7 +62,8 @@ SINGLE_PANE_SLACK = 72            # max padding difference (device px) between a
 PALETTE_FOOT_LEFT = "↑↓ Move"
 PALETTE_FOOT_RIGHT = "Enter Open  Esc Close"
 PROJECT_FOOT_RIGHT = "Enter Open  Backspace Back  Esc Close"
-COMPACT_PAGES = ("forwards", "palette", "projects", "project", "folders")
+COMPACT_PAGES = ("forwards", "palette", "projects", "project", "folders", "pick")
+STEADY_PAGES = (*AC.PAGES, "tab", "forwards", "project")      # a row may approve, close or end something: hovering never moves what Enter does
 
 
 def _C(rgb: int) -> Color:
@@ -281,6 +274,7 @@ def _pixels(size) -> bool:
 class Palette(kittymux_redraw.Redraws, Handler):
     mouse_tracking = MouseTracking.full                 # hover moves the pick, a left click does it
     root = _ROOT
+    heading, behind = "", _BEHIND                       # a question above the field, the pane under it (kittymux_question)
 
     def __init__(self, page: str, arg=None):
         super().__init__()
@@ -445,7 +439,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
                 return []
             tabs, sessions, floats, attached, ports, rows, away = got
             return P.build(tabs, rows, sessions, self.rex_feed.hosts() if self.rex_feed else (),
-                           floats=floats, key_map=self.key_map, attached=attached, ports=ports, away=away)
+                           floats=floats, key_map=self.key_map, attached=attached, ports=ports, away=away) + kittymux_custom.search(self, _STATE_DIR)
         if page in ("projects", "project", "folders"):
             import kittymux_projectcard as projects
             return projects.items(self)
@@ -463,7 +457,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if page == "keys":
             return PG.keys(got)
         if page == "tab":
-            return PG.tab(got)
+            return PG.tab(got, kittymux_custom.items(_STATE_DIR, got["id"]) if got else ())
         if page == "themes":
             import kittymux_themes
             return kittymux_themes.items(got[0], active=got[1], polarity=self.polarity)
@@ -608,7 +602,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
                              title=self._title(page), said=self.note, placeholder="" if menu else page.hint, menu=menu, fixed_top=None if menu else self.fixed_top,
                              keys=keys, note=note, resources=self.res, hot=self.hot, pressed=self.hot if self.pressed == self._held(self.hot) else None,
                              subtitle=project.subtitle if project else "", back=bool(project),
-                             palette=is_palette, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
+                             palette=is_palette, heading=self.heading, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
         except CP.dp.Error:
             return False
         self.scroll, self.hits, self.clear, self.rect = card.scroll, card.hits, card.clear, (card.x, card.y, card.width, card.height)
@@ -620,10 +614,13 @@ class Palette(kittymux_redraw.Redraws, Handler):
     def _ansi(self, line) -> str:
         return "".join(styled(s.text, fg=_C(s.fg) if s.fg is not None else None, bg=_C(s.bg) if s.bg is not None else None, bold=s.bold, dim=s.dim) for s in line)
 
-    def _draw_cells(self, page, keys, note) -> None:
+    def _text_kit(self) -> None:
         if self.kit is None:
             self.pal = dataclasses.replace(self.pal, bar=T.raised(self.pal))
             self.kit = U.Kit(self.pal, cells=_cells)
+
+    def _draw_cells(self, page, keys, note) -> None:
+        self._text_kit()
         cols, rows, p, kit, w = self.screen_size.cols, self.screen_size.rows, self.pal, self.kit, self.write
         want = P.list_lines(self.items, self._search(), gap=True) or 1
         x0, y0, width, height = M.palette_rect(cols, rows, want)
@@ -638,11 +635,12 @@ class Palette(kittymux_redraw.Redraws, Handler):
             field = [U.S(self.data["projects"][self.arg].subtitle, ink(p.muted), p.bar)]
         at(y0, kit.fit_line(lead + field, width, p.bar))
         at(y0 + 1, kit.blank(width, p.bar))
-        v = P.view(self.items, query, self.cur.index, self.scroll, width, room, kit, gap=True)
+        v = P.view(self.items, query, self.cur.index, self.scroll, width, room, kit, gap=True, hot=self.hot)
         lines = v.lines if v.count else [kit.fit_line([U.S("  " + note, ink(p.muted), p.bar)], width, p.bar)] + v.lines[1:]
         for n, line in enumerate(lines):
             at(y0 + 2 + n, line)
-        help_ = self.shown[self.cur.index].get("help") or "" if self.cur.index < len(self.shown) else ""
+        hint = self.hot if isinstance(self.hot, int) and self.hot < len(self.shown) else self.cur.index
+        help_ = self.shown[hint].get("help") or "" if hint < len(self.shown) else ""
         at(y0 + 2 + room, kit.blank(width, p.bar))
         if self.page in ("projects", "project") and not keys:
             foot_left = PALETTE_FOOT_LEFT
@@ -658,14 +656,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.hits, self.clear = [(2 + y, 3 + y, i) for y, i in v.hits], ()
 
     def _request_room(self) -> tuple:
-        """(characters a request's line may take, rows the card has for it)."""
-        if self.px:
-            import kittymux_cardpx as CP
-            s = self._scale()
-            w, h = self._pixel_room(s)
-            return CP.mono_columns(w / s), CP.list_room(h / s, None if self.fixed_top is None else self.fixed_top / s)
-        _x, _y, width, height = M.palette_rect(self.screen_size.cols, self.screen_size.rows, 999)
-        return width - 4, height - M.PALETTE_CHROME_ROWS - 2
+        return AC.room(self)
 
     def _say(self, text: str) -> None:
         self.note = text
@@ -799,7 +790,12 @@ class Palette(kittymux_redraw.Redraws, Handler):
         elif k == "UP" or (ctrl and k in ("P", "K")):
             self._move(-1)
         elif k in ("PAGE_DOWN", "PAGE_UP"):
-            self._move(8 if k == "PAGE_DOWN" else -8)
+            page = (self.data.get("request") or {}).get("page", 0) + (1 if k == "PAGE_DOWN" else -1)
+            turn = next((i for i, item in enumerate(self.shown) if item["action"] == {"op": "review", "page": page}), None)
+            if self.page == "request" and turn is not None:
+                self._choose(turn)
+            else:
+                self._move(8 if k == "PAGE_DOWN" else -8)
         elif ctrl and k == "U":
             self.cur.clear()
             self._typed()
@@ -873,14 +869,13 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if point == self.last_pointer:
             return
         self.last_pointer, old = point, self.hot
-        if self.viewport:
-            self.hot = self._target(mouse_event)
+        self.hot = self._target(mouse_event)
         i = self._at(mouse_event)[1]
-        if i >= 0 and i != self.cur.index and (self.shown[i]["action"] or self.page not in AC.PAGES):
+        if self.page not in STEADY_PAGES and i >= 0 and i != self.cur.index:
             self.moved, self.cur.index = True, i
             self._unask()
             self.redraw()
-        elif old != self.hot and (self.pressed is not None or "clear" in (old, self.hot)):
+        elif old != self.hot and (self.page in STEADY_PAGES or self.pressed is not None or "clear" in (old, self.hot)):
             self.redraw()
 
     def on_click(self, mouse_event) -> None:
@@ -936,6 +931,11 @@ def main(args: list[str]) -> str:
     if page == "tab":
         arg = M.word_after(args, "--tab")
     atexit.register(_leave)
+    if "--dialog" in args:
+        import kittymux_question
+        kittymux_question.run(Palette, _STATE_DIR, M.word_after(args, "--dialog"))
+        _RT.left = True
+        return ""
     ui = Palette(page if page in PG.PAGES and (arg or page not in (*AC.PAGES, "session", "tab")) else "palette", arg)
     if ui.viewport:
         # Loop restores the tty and the private modes before kitty removes the reader.

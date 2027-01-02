@@ -22,10 +22,12 @@ class Drawn(NamedTuple):
 
 def rows(boss, tab, *, pane=None) -> list:
     """Compose tab and pane menus here. Add new groups before the destructive actions."""
+    import kittymux_custom
     import kittymux_layout
     import kittymux_pages
     import kittymux_quiet
     import kittymux_scan
+    mine = kittymux_custom.items(kittymux_layout.state_dir(), tab.id)
     if pane is not None:
         import kittymux_float
         tm = boss.os_window_map[tab.os_window_id]
@@ -33,7 +35,7 @@ def rows(boss, tab, *, pane=None) -> list:
         several = len(actions._live_windows(boss, tab)) > 1
         return kittymux_pages.sidebar_menu(dict(id=tab.id, title="Pane", floating=floating, folder=actions.folder(pane),
                                                 float=floating or several or len(tm) > 1,
-                                                zoom=several and tab.current_layout.name == "splits"), pane=True)
+                                                zoom=several and tab.current_layout.name == "splits"), pane=True, mine=mine)
     muted = kittymux_quiet.load_mutes(kittymux_layout.state_dir(), os.getpid())
     panes = [str(w.id) for w in tab if getattr(w, "overlay_parent", None) is None]
     rt = kittymux_scan._RT
@@ -41,7 +43,7 @@ def rows(boss, tab, *, pane=None) -> list:
     others = len(boss.os_window_map[tab.os_window_id]) > 1
     return kittymux_pages.tab(dict(id=tab.id, title="Tab", muted=bool(panes) and all(w in muted for w in panes),
                                    unread=unread, folder=actions.folder(actions._pane(boss, tab)),
-                                   others=others, detach=others and hasattr(boss, "_move_tab_to")))
+                                   others=others, detach=others and hasattr(boss, "_move_tab_to")), mine)
 
 
 def jump(items, index, letter):
@@ -92,7 +94,7 @@ def open_menu(boss, origin, tab_id: int, pointer):
     if wid:
         # A pane close must never advertise the shortcut that closes the entire tab.
         for item in items:
-            if item["action"]["do"] == "close":
+            if item["action"].get("do") == "close":
                 item.update(title="Close pane", right=actions.shortcuts().get("close-pane", ""))
     return _open(boss, origin, pointer, items, choose)
 
@@ -122,7 +124,7 @@ def open_pane(boss, tm, pane, pointer):
                 actions.split_pane(boss, pane, auto=False, down=do == "down")
             else:
                 kittymux_cards.activate(tab, pane, "close" if do == "close-pane" else do)
-    return _open(boss, tab.active_window, pointer, items, choose)
+    return _open(boss, tab.active_window, pointer, items, choose, pane=pane)
 
 
 def open_bar(boss, tm, project, pointer):
@@ -162,7 +164,23 @@ def open_bar(boss, tm, project, pointer):
     return _open(boss, origin, pointer, items, choose)
 
 
-def _open(boss, origin, pointer, items, perform):
+def _open(boss, origin, pointer, items, perform, *, pane=None):
+    def after(action, rect):
+        if action["op"] != "custom":
+            perform(action["do"], rect)
+            return
+        import json
+        tab = boss.tab_for_id(action["tab"])
+        if not tab or tab.os_window_id != origin.os_window_id or boss.window_id_map.get(origin.id) is not origin:
+            return
+        if pane is not None:
+            if pane not in actions._live_windows(boss, tab):
+                return
+            action = dict(action, window=pane.id)
+        boss.run_background_process([str(actions.ROOT / "bin/kittymux"), "act", json.dumps(action)],
+                                    env={"KITTY_WINDOW_ID": str(origin.id)})
+
+
     class Menu(S.Small):
         kind = "tab"
         index = 0
@@ -222,6 +240,7 @@ def _open(boss, origin, pointer, items, perform):
             return Drawn(card.png, card.width, card.height, tuple((0, y0, card.width, y1, i) for y0, y1, i in card.hits))
 
         def hover(self, target):
+            """One lit row, moved by the pointer and by the keys alike. Nothing here ends work or runs something new without its own question."""
             was = self.hot, self.index
             self.hot = target
             if isinstance(target, int):
@@ -240,10 +259,13 @@ def _open(boss, origin, pointer, items, perform):
 
         def choose(self, target):
             action = items[target]["action"]
+            if not action:
+                self.draw()                     # one of yours that cannot run: its row is dim
+                return
             # Once the overlay is gone, so that closing it cannot undo a change of focus.
             left, top = self.place
             rect = (left, top, left + self.size[0], top + self.size[1])
-            self.overlay.actions_on_removal.append(lambda *_: perform(action["do"], rect))
+            self.overlay.actions_on_removal.append(lambda *_: after(action, rect))
             self.close()
 
     overlay = S.open_over(boss, origin, "tab", Menu)

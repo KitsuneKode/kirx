@@ -88,6 +88,9 @@ def act_cmd(argv: list[str]) -> int:
     if op in ("setup", "save-setup", "fork"):
         from .projects import project_cmd
         return project_cmd([], a)
+    if op == "custom":
+        from .custom import run
+        return run(a["name"], "tab-menu" if a["tab"] else "palette", a["tab"], wid=a.get("window"))
     if op == "project":
         import kittymux_projectcard
         sock = _own_kitty_socket()

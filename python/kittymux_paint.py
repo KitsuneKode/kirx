@@ -193,11 +193,15 @@ class Painter:
         self.resources = resources or Resources()
 
     # text ------------------------------------------------------------------------------------------------------------
-    def layout(self, text, size, weight=REGULAR, family=UI_FONT, width=None, tnum=False, mid=False):
-        """A line of text, set once and kept. `mid`: cut in the middle, so that a branch keeps its end."""
-        key = (text, size, weight, family, width, tnum, mid, self.s)
+    def layout(self, text, size, weight=REGULAR, family=UI_FONT, width=None, tnum=False, mid=False, plain=False):
+        """A line of text, set once and kept. `mid`: cut in the middle, so that a branch keeps its end. `plain`: a command someone is asked to
+        allow. Every character shows, as itself and in the order it runs: no -> or != as one sign, nothing hidden, nothing that turns the line around."""
+        if plain and not (text.isascii() and text.isprintable()):
+            from kittymux_requests import in_order, visible
+            text = in_order(visible(text))
+        key = (text, size, weight, family, width, tnum, mid, plain, self.s)
         return self.resources.get(self.resources.layouts, key, lambda: _back.line(
-            self.cr, text, size * self.s, weight, family, None if width is None else max(1, width) * self.s, tnum, mid))
+            self.cr, text, size * self.s, weight, family, None if width is None else max(1, width) * self.s, tnum, mid, plain))
 
     def size(self, line) -> tuple[int, int]:
         """A line's width and height, device pixels."""
@@ -213,6 +217,16 @@ class Painter:
         w, h = self.size(lo)
         self.show(lo, x * self.s, cy * self.s - h / 2, color, alpha)
         return w / self.s
+
+    def whole(self, x, cy, text, size, color, room, **kw):
+        """`text`, smaller when `room` is too narrow for it: what someone is asked to allow is never cut. The boxes of letters no font has do
+        not shrink like letters, so it measures again, and refuses the picture when it still does not fit: whoever asked shows text."""
+        for _ in range(4):
+            w = self.text_w(text, size, plain=True, **kw)
+            if w <= room:
+                return self.text(x, cy, text, size, color, plain=True, **kw)
+            size *= 0.98 * max(1, room) / w
+        raise Error("a command that does not fit its card")
 
     def text_w(self, text, size, **kw):
         return self.size(self.layout(text, size, **kw))[0] / self.s

@@ -11,7 +11,15 @@ OPTICAL_CENTER = 0.45
 MENU_MARGIN = 8
 
 
-def position(width, height, w, h, pointer=None, *, top=None, margin=MENU_MARGIN):
+def _central(view):
+    """Horizontal span of the central area beside the sidebar, or the full window for older callers."""
+    width = view[0]
+    if len(view) >= 7 and 0 <= view[5] < view[6] <= width:
+        return view[5], view[6]
+    return 0, width
+
+
+def position(width, height, w, h, pointer=None, *, top=None, margin=MENU_MARGIN, area=None):
     """Device pixels. Only the first complete picture decides the card's top."""
     def clamp(p, room):
         inset = min(margin, max(0, room // 2))
@@ -21,15 +29,17 @@ def position(width, height, w, h, pointer=None, *, top=None, margin=MENU_MARGIN)
         return clamp(pointer[0], width - w), clamp(pointer[1], height - h)
     if top is None:
         top = round(height * OPTICAL_CENTER - h / 2)
-    return max(0, (width - w) // 2), clamp(top, height - h)
+    left, right = area if area is not None else (0, width)
+    x = left + (right - left - w) // 2
+    return max(0, min(x, width - w)), clamp(top, height - h)
 
 
-def menu_place(width, height, w, h, pointer, top, atlas, inset, *, scale=1):
+def menu_place(width, height, w, h, pointer, top, atlas, inset, *, scale=1, area=None):
     """A menu may cover one of the two copies in the right margin.
     Leave the left margin and the metadata clear."""
     margin = round(MENU_MARGIN * scale)
     if pointer is None or pointer[0] >= atlas:
-        return (*position(width, height, w, h, pointer, top=top, margin=margin), h)
+        return (*position(width, height, w, h, pointer, top=top, margin=margin, area=area), h)
     from kittymux_atlas import META
     limit = (height - META) // 2
     if h > limit and width - w - margin >= atlas:
@@ -39,16 +49,17 @@ def menu_place(width, height, w, h, pointer, top, atlas, inset, *, scale=1):
 
 
 def room(view, menu, scale):
-    """How much of the window the reader may draw in, clear of the sidebar margins that hold the header ink."""
-    from kittymux_cardpx import MARGIN
-    width, height, _, atlas, inset = view
-    if atlas and menu:
-        # Both sides, or a narrow window's menu covers the left margin.
-        width = max(1, width - 2 * max(round(MENU_MARGIN * scale), inset))
-    elif atlas:
-        # render() reserves its own margin on each side.
-        width = max(1, width - 2 * atlas + int(2 * MARGIN * scale))
-    return width, height
+    """How much of the window the reader may draw in, clear of the sidebar and its header-ink margins."""
+    width, height, _, atlas, inset = view[:5]
+    if menu:
+        if atlas:
+            # Both sides, or a narrow window's menu covers the left margin.
+            width = max(1, width - 2 * max(round(MENU_MARGIN * scale), inset))
+        return width, height
+    left, right = _central(view)
+    if atlas:
+        left = max(left, atlas)
+    return max(1, right - left), height
 
 
 def mouse_code(left, button, action, point, last, origin=(0, 0)):
@@ -74,7 +85,9 @@ def viewport(window):
     # Pane headers sample the margins of the bar *after* kitty paints our
     # image. Covering those source pixels echoes card text in every header.
     atlas, inset = (state["right"], state.get("atlas_inset", 0)) if state.get("cards") else (0, 0)
-    return (*viewport_for_window(osw)[2:4], pixel_scale(pt_to_px(72, osw) / 96), atlas, inset)
+    central, _, vw, vh, _, _ = viewport_for_window(osw)
+    c_left, c_right = (central.left, central.right) if central.right > central.left else (0, vw)
+    return (vw, vh, pixel_scale(pt_to_px(72, osw) / 96), atlas, inset, c_left, c_right)
 
 
 def usable(boss) -> bool:
@@ -88,9 +101,9 @@ def usable(boss) -> bool:
 def drawn() -> bool:
     """Whether this kitty draws its cards as pictures at all."""
     try:
-        from kitty.constants import version
+        import kittymux_kitty
         import kittymux_switches as switches
-        if tuple(version)[:3] != (0, 51, 1) or os.environ.get("KITTYMUX_NO_PIXELS") == "1" or not switches.enabled("pxbar"):
+        if not kittymux_kitty.supported() or os.environ.get("KITTYMUX_NO_PIXELS") == "1" or not switches.enabled("pxbar"):
             return False
         import kittymux_cardpx  # noqa: F401
     except (ImportError, ValueError, AttributeError):
@@ -98,7 +111,8 @@ def drawn() -> bool:
     return True
 
 
-def launch(boss, origin, kit, words, pointer):
+def launch(boss, origin, kit, words, pointer, question=False):
+    """`question`: a card that waits for an answer about this pane. It opens over it and no page replaces it."""
     if not usable(boss):
         return False
     try:
@@ -109,6 +123,7 @@ def launch(boss, origin, kit, words, pointer):
     # Bypass the screen-ansi input of the old overlay entirely.
     overlay = kittymux_warm.run(boss, origin, kit, (*words, "--above", json.dumps(view)))
     if overlay:
+        overlay._kirx_question = question
         Layer(boss, origin, overlay, view, pointer)
     return True
 
@@ -222,10 +237,19 @@ class Layer:
             self.moved()
         update_window_visibility(*ids, bool(self.size))
         if self.size:
-            width, height, _, atlas, inset = view
+            width, height, _, atlas, inset = view[:5]
+            area = _central(view)
+            if atlas:
+                area = max(area[0], atlas), area[1]
             cw, ch = min(width, self.size[0]), min(height, self.size[1])
+            if getattr(a, "_kirx_question", False):
+                from kittymux_cards import outer_box
+                from kittymux_small import beside
+                x, y = beside("pane", outer_box(w.geometry), cw, ch, height, 0)
+                # Both copies of the header ink stay clear, as for a page.
+                self.pointer = (max(atlas, min(x, width - atlas - cw)), y)
             left, top, ch = menu_place(width, height, cw, ch, self.pointer, self.size[2], atlas, inset,
-                                       scale=getattr(self, "menu_scale", view[2]))
+                                       scale=getattr(self, "menu_scale", view[2]), area=area)
             self.place = (left, top)
             # These spaces only reach the shaders. Pane cards already have
             # the active pane in the atlas. The ordinary outline needs its

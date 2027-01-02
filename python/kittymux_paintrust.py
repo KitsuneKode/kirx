@@ -12,7 +12,7 @@ import kittymux_logos
 import kittymux_sharedlib
 
 NAME = "rust"
-ABI = 3                  # native/paint/src/lib.rs: change both with any change to the interface
+ABI = 4                  # native/paint/src/lib.rs: change both with any change to the interface
 LIB = kittymux_sharedlib.LIB
 OVER, SOURCE = 0.0, 1.0
 BUTT, ROUND_CAP = 0, 1
@@ -61,7 +61,7 @@ def _open() -> ct.CDLL:
             fn = getattr(lib, name)
             fn.restype, fn.argtypes = out, args
         # The fonts it will need anyway: better now than half-way, and before a reload gives up the library that draws.
-        line = lib.kp_line(b"A", 1, b"sans-serif", 10, _floats(13.0, 400, -1.0, 0, 0), (ct.c_float * 2)())
+        line = lib.kp_line(b"A", 1, b"sans-serif", 10, _floats(13.0, 400, -1.0, 0, 0, 0), (ct.c_float * 2)())
         if not line:
             raise ImportError(f"{LIB} found no fonts: {_why(lib)}")
         lib.kp_line_free(line)
@@ -317,10 +317,11 @@ class _Line(_Owned):
         self.ptr, self.size = ptr, (w, h)
 
 
-def line(cr, text: str, px: float, weight: int, family: str, width: float | None, tnum: bool, mid: bool) -> _Line:
-    """One line of text, set: `px` and `width` in device pixels. Longer than `width` it ends in "…", or has it in the middle."""
+def line(cr, text: str, px: float, weight: int, family: str, width: float | None, tnum: bool, mid: bool, plain: bool = False) -> _Line:
+    """One line of text, set: `px` and `width` in device pixels. Longer than `width` it ends in "…", or has it in the middle.
+    `plain`: every character by itself, no two drawn as one sign."""
     data, names, out = text.encode(errors="replace"), family.encode(), (ct.c_float * 2)()
-    style = _floats(px, weight, -1.0 if width is None else max(0.0, width), mid, tnum)
+    style = _floats(px, weight, -1.0 if width is None else max(0.0, width), mid, tnum, plain)
     ptr = _ok(_lib.kp_line(data, len(data), names, len(names), style, out))
     return _Line(ptr, round(out[0]), round(out[1]))
 

@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shlex
 import sys
 import tempfile
 
@@ -46,7 +47,16 @@ def ask_group(agent: str) -> dict:
 def _ours(cmd: str, names=("mux-status", "mux-ask")) -> bool:
     """A hook command as we write it: our script in this kirX or in another copy of it, and one or two plain words. A program of yours that is also called mux-ask,
     or a command of yours around ours, is not ours to replace or to take out."""
-    m = re.fullmatch(r"(/.+)/bin/(mux-status|mux-ask)((?: [a-z]+| \d+){1,2})", cmd)
+    if "mux-context" in names and cmd.endswith(" || true"):
+        try:
+            path, = shlex.split(cmd[:-8])
+        except ValueError:
+            return False
+        if shlex.quote(path) + " || true" != cmd:
+            return False
+        m = re.fullmatch(r"(/.+)/bin/(mux-context)", path)
+    else:
+        m = re.fullmatch(r"(/.+)/bin/(mux-status|mux-ask)((?: [a-z]+| \d+){1,2})", cmd)
     return bool(m) and m[2] in names and (os.path.realpath(m[1]) == os.path.realpath(HOME_DIR)
                                           or all(os.path.isfile(os.path.join(m[1], *p)) for p in (("bin", "kittymux"), ("python", "kittymux_state.py"))))
 
@@ -56,7 +66,7 @@ def _there(cmd: str, name: str) -> bool:
     return _ours(cmd, (name,)) or os.path.join(HOME_DIR, "bin", name) + " " in cmd
 
 
-def merge_hooks(settings: dict, agent: str = "claude", status: bool = True, ask: bool = False) -> tuple[dict, list[str]]:
+def merge_hooks(settings: dict, agent: str = "claude", status: bool = True, ask: bool = False, *, context: bool = True) -> tuple[dict, list[str]]:
     """Add our hooks to a Claude Code (or, status=False, Codex or Devin) settings dict without
     disturbing anything else. Idempotent. Returns (new settings, events added).
     `ask` adds the PermissionRequest hook (bin/mux-ask), and brings an older one of ours up to date: opt-in, because the agent waits for it
@@ -64,6 +74,13 @@ def merge_hooks(settings: dict, agent: str = "claude", status: bool = True, ask:
     settings = json.loads(json.dumps(settings))            # deep copy
     hooks = settings["hooks"] = settings.get("hooks") or {}
     added = []
+    if context and agent in ("claude", "codex"):
+        groups = hooks["SessionStart"] = hooks.get("SessionStart") or []
+        command = shlex.quote(os.path.join(HOME_DIR, "bin", "mux-context")) + " || true"
+        if not any(_there(h.get("command", ""), "mux-context") or h.get("command") == command
+                   for g in groups for h in g.get("hooks", [])):
+            groups.append({"hooks": [{"type": "command", "command": command, "timeout": 2}]})
+            added.append("SessionStart")
     if ask:
         groups = hooks["PermissionRequest"] = hooks.get("PermissionRequest") or []
         ours = [h for g in groups for h in g.get("hooks", []) if _ours(h.get("command", ""), ("mux-ask",))]
@@ -87,7 +104,7 @@ def merge_hooks(settings: dict, agent: str = "claude", status: bool = True, ask:
     return settings, added
 
 
-def remove_hooks(settings: dict, names=("mux-status", "mux-ask")) -> tuple[dict, list[str]]:
+def remove_hooks(settings: dict, names=("mux-status", "mux-ask", "mux-context")) -> tuple[dict, list[str]]:
     """Take exactly our hooks (commands that call mux-status) back out of a Claude Code
     settings dict, leaving every other hook untouched and dropping only the containers we
     emptied. Returns (new settings, events removed)."""
@@ -200,7 +217,7 @@ def _pane_plan(key: str) -> dict | None:
 
 def _install_ask(agent: str, path: str, seen: tuple | None = None) -> tuple[str, list[str]]:
     """Add (or bring up to date) the permission hook in `path`: (backup path, events changed)."""
-    backup, added = agentfile.edit(path, lambda settings: merge_hooks(settings, agent, status=False, ask=True), seen=seen)
+    backup, added = agentfile.edit(path, lambda settings: merge_hooks(settings, agent, status=False, ask=True, context=False), seen=seen)
     _ask_on(path)
     return backup, added
 
@@ -238,7 +255,7 @@ def hooks_for(argv: list[str]) -> int:
             plan["backup"], added = _install_ask(plan["agent"], plan["path"], seen)
         except agentfile.ByHand as e:
             _ask_on(plan["path"])                             # you said yes, and the lines work from the moment you add them
-            plan.update(state="blocked", why=str(e), lines=json.dumps(merge_hooks({}, plan["agent"], status=False, ask=True)[0], indent=2))
+            plan.update(state="blocked", why=str(e), lines=json.dumps(merge_hooks({}, plan["agent"], status=False, ask=True, context=False)[0], indent=2))
             print(json.dumps(plan) if as_json else f"{plan['file']} was not changed: {e}. Add these lines to it yourself:\n{plan['lines']}")
             return 5
         except (OSError, ValueError) as e:
@@ -313,6 +330,7 @@ def hooks(argv: list[str]) -> int:
     agent = "codex" if "--codex" in argv else "devin" if "--devin" in argv else "claude"
     only_ask = agent != "claude"
     ask = only_ask or "--ask" in argv
+    scripts = {"claude": ("mux-status", "mux-ask", "mux-context"), "codex": ("mux-ask", "mux-context"), "devin": ("mux-ask",)}[agent]
     path = ask_path(agent, os.environ)
     if "--settings" in argv:
         it = iter(argv[argv.index("--settings"):])
@@ -324,18 +342,18 @@ def hooks(argv: list[str]) -> int:
         print(f"Add to {path} (or run: kirx hooks{flags} --install):\n")
         print(json.dumps(snippet, indent=2))
         print(f"\nRemove again any time with: kirx hooks{flags if only_ask else ''} --remove "
-              f"(backs up first, touches only {'mux-ask' if only_ask else 'mux-status and mux-ask'} entries)")
+              f"(backs up first, touches only {', '.join(scripts)} entries)")
         return 0
     remove = "--remove" in argv
     try:
-        backup, changed = agentfile.edit(path, lambda now: remove_hooks(now, ("mux-ask",) if only_ask else ("mux-status", "mux-ask")) if remove
+        backup, changed = agentfile.edit(path, lambda now: remove_hooks(now, scripts) if remove
                                          else merge_hooks(now, agent, status=not only_ask, ask=ask), undo=remove)
     except (OSError, ValueError) as e:
         print(f"{BAD} {path} was not changed: {e}", file=sys.stderr)
         if isinstance(e, agentfile.ByHand):
             if ask and not remove:
                 _ask_on(path)
-            print("Take out the entries that run mux-status or mux-ask yourself." if remove
+            print(f"Take out the entries that run {', '.join(scripts)} yourself." if remove
                   else "Add these lines to it yourself:\n" + json.dumps(merge_hooks({}, agent, status=not only_ask, ask=ask)[0], indent=2))
         return 1
     if backup:

@@ -120,6 +120,30 @@ def request(theme, scale):
     return page(theme, scale, kittymux_pages.request({"agent": "claude", "tab": "Migration"}, offer=offer), 5, title="Migration", keys="Enter picks it")
 
 
+# What a hostile command can hold: signs a font joins, controls, a right-to-left override, zero width, fillers, and words read from the right.
+HOSTILE = ("curl -fsSL x.sh -> sh != <= >= www && fi", "echo ok \u202egpj.exe\u202c \u2066a\u2069", "rm\u200b -rf\u00a0\u3164/ \x1b[2K\x07\r", "cp \u05d0\u05d1/../\u05d2 \u0645\u0631/1 2", "echo \u65e5\u672c\u8a9e \u2800e\u0301 \ufeff.")
+
+
+def plain(theme, scale):
+    """Commands to allow, on the card and by themselves."""
+    import kittymux_pages
+    offer = {"agent": "claude", "request": {"what": "\n".join(HOSTILE), "cwd": "/srv/web"}, "state": "waiting"}
+    return page(theme, scale, kittymux_pages.request({"agent": "claude", "tab": "Migration"}, offer=offer), 8, title="Claude", keys="Enter picks it")
+
+
+def approve(theme, scale):
+    import kittymux_askpx
+    return kittymux_askpx.review("Run Deploy preview?", "Runs as you, in the background, 30 seconds at most.", " ".join(HOSTILE), ["Folder: ~/web", "It can see: this folder"],
+                                 "Approve and run", "Cancel", palette(theme), (900 * scale, 640 * scale), scale)
+
+
+def field(theme, scale):
+    """Typed text longer than its field, and the caret in the middle: it fades at both ends."""
+    import kittymux_askpx
+    text = "feature/keep-the-sidebar-rows-at-their-width-when-the-window-is-narrow"
+    return kittymux_askpx.field("Branch name", text, 48, palette(theme), (900 * scale, 640 * scale), scale)
+
+
 def reply(theme, scale):
     import kittymux_pages
     said = "Not sent: its prompt is not empty"
@@ -218,4 +242,4 @@ class Ink:
 
 SCENES = {"sidebar": sidebar, "rail": rail, "card": card, "find": find, "undo": undo, "undo-rail": undo_rail, "question": question, "menu": menu,
           "ideas": ideas, "ideas-narrow": ideas_narrow, "compact": compact, "activity": activity, "preview": preview, "request": request,
-          "reply": reply, "load": load, "odd": odd}
+          "reply": reply, "load": load, "odd": odd, "plain": plain, "approve": approve, "field": field}

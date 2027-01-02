@@ -98,7 +98,7 @@ def step(group: str, name: str, act, wait: float = 0.9) -> None:
         time.sleep(0.5)
         return
     before = where()
-    frames.write_bytes(b"")
+    frames.unlink(missing_ok=True), frames.touch()
     record.touch()
     kitty("kitten", here / "probe_shift.py", "paint")
     until = time.monotonic() + 15

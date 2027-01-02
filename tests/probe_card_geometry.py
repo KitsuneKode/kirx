@@ -45,6 +45,7 @@ def handle_result(args, answer, wid, boss):
                 cards=cards,
                 shown=state.get("shown"), total=state.get("total"),
                 cells=cells,
+                central=list(viewport_for_window(osw)[0][:4]),
                 size=viewport_for_window(osw)[2:4],
                 cell=viewport_for_window(osw)[4:6],
                 errors=load_shader_programs.custom_shader_errors,

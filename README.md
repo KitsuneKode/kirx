@@ -134,6 +134,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 | `ctrl+alt+h j k l` | pane nav (`shift+alt+arrows`) · `ctrl+alt+o` last pane |
 | `ctrl+alt+1..9` · `ctrl+alt+0` | focus pane **N** of this tab straight away (the digit `ctrl+alt+e` draws on each pane) · `ctrl+alt+0` = the last pane |
 | `ctrl+,` | open Settings, press again to close |
+| Optional action key | No default. Set `key` in the action’s `action.toml`, run `kirx actions check`, approve and reload the config. A key that is taken, or that kirX cannot check, is refused with the reason. |
 | `ctrl+shift+p`, `ctrl+alt+shift+space` or `ctrl+alt+v` | **palette**: one searchable list of what needs you, every tab, conversations to reopen, a new agent and a few actions, on a card over your panes. `⏎` or a click does it, one `esc` (or a click beside it) closes it, Ctrl+U clears the text. A different page shortcut switches pages. The same shortcut closes the page. Search **Projects** to open a folder, find a tab or resume a conversation. Backspace with an empty search goes back. Search **Still running** for Rex panes without a view here or **End shell** to stop the current Rex program everywhere. With Rex running, bare `1`–`9` opens a numbered Rex session while the search field is empty. Type an empty session’s name and press Enter to start its first local shell (`kirx palette` from a shell) |
 | `ctrl+alt+shift+j` | **join**: move this tab's panes into another tab as splits, keeping their shape — you pick the tab in a list (its keys are in its footer; `kirx join` from a shell) |
 | `ctrl+alt+shift+semicolon` | pane controls: `h/j/k/l` swap neighbours · `r` rotate · `s` swap split sides · `e` equalize · `a` choose a pane; Escape cancels |
@@ -188,7 +189,7 @@ To start the same task in separate worktrees, run `kirx fanout "fix the login bu
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
 
-For a Rex server on another machine, add it to Rex as `ssh://HOST` and open its sessions from the palette, or run `kirx rex open work -S ssh://HOST`. kirX uses your own `ssh` and its settings, signs in once and shares that connection. Both clients also accept Unix sockets and ports of this computer, such as the local end of a tunnel, and nothing else.
+For a Rex server on another machine, add it to Rex as `ssh://HOST` and open its sessions from the palette, or run `kirx rex open work -S ssh://HOST`. kirX shares your own `ssh` connection and settings. If the machine refuses Unix socket forwarding, kirX uses Rex over SSH commands and can open extra connections for many panes. Both clients also accept Unix sockets and ports of this computer, such as the local end of a tunnel, and nothing else.
 
 On Linux, `./install.sh` builds a small Rust client for Rex panes when Cargo is available. New panes use it automatically. Open panes keep running. If the client is missing or cannot start, kirX uses Python. Run `KIRX_REX_ATTACH=python kirx rex attach work` to use Python for one attachment.
 
@@ -201,6 +202,12 @@ Workspace and restore commands report opened, reused and failed panes. A partial
 If the server is on another machine, open a localhost web link as usual. kirX uses `rex forward open` to listen on this computer's loopback interface until the pane or connection closes. A `localhost` link keeps its hostname when the IPv6 port is free. Slow or failed opens use a quiet desktop notice. Search **localhost** for ports Rex has reported, or type a port in **Port forwards**. Use `kirx settings off rex-links` to leave clicks to kitty.
 
 See the [Rex CLI reference](docs/users/cli-reference.mdx#kirx-rex).
+
+## Your own actions
+
+In kitty, run `kirx actions new sample`, `kirx actions check sample` and `kirx actions try sample --json`. Read the command, then click **Approve and run** or press Tab and Enter. Search for **sample** in the palette or right-click a tab. Edit the program and manifest under `~/.config/kirx/actions/sample`. Any language works. Actions run as you, without a sandbox. Changes to its files or to the program it starts need fresh approval.
+
+From a script, `kirx ask "Branch name"` reads text and `printf 'short\nfull\n' | kirx pick` reads a choice. See [the guide and examples](docs/users/actions.mdx).
 
 ## Spawn, pick, reopen, mute
 
@@ -321,7 +328,7 @@ see [docs/inbox.md](docs/inbox.md) and the Quickshell sample in [`addons/quicksh
 
 Press `Tab` on an agent in the Activity page to read its request and answer it. **Allow** and **Deny** go to the permission hook of Claude Code, Codex or Devin, for exactly the request on the card. If the hook is missing, **Allow and deny from here** shows which file changes and asks once. Until then **Deny** cancels a Claude Code or Codex request with Escape. **Reply** puts your words in the prompt of Claude Code, Codex or Antigravity, and you press Enter. Everything else opens the pane. `kirx answer KEY` does the same from a kitty pane. An agent cannot allow its own request by accident or with one command, but [a program that runs as you can](SECURITY.md#known-limits). See [what works with each agent](docs/users/notifications-and-inbox.mdx#what-works-with-each-agent).
 
-Use `kirx-mcp` as a local stdio server to list tabs and unread events, read a redacted screen tail and wait for state changes. It is read-only by default. If you set `KIRX_MCP_ALLOW_ANSWER=1` for the server, you must still confirm each decision in a local Zenity dialog. See the [MCP setup and tool limits](docs/developer/attention-protocol.mdx#connect-an-mcp-client).
+Use `kirx-mcp` as a local stdio server to list tabs and unread events, read a redacted screen tail and wait for the next change in any pane. In a kirX pane it can also open, type in and close panes of its own once you run `kirx grant`. `kirx events` prints the same changes for a script, one JSON object per line. If you set `KIRX_MCP_ALLOW_ANSWER=1` for the server, you must still confirm each decision in a local Zenity dialog. See the [MCP setup and tool limits](docs/developer/attention-protocol.mdx#connect-an-mcp-client).
 
 ### `kirx explain` — why is it in that state?
 
@@ -344,12 +351,30 @@ Every state change and every notification decision — sent, or the reason it wa
 `--last N` sets how many, `--all` covers every running kitty, `--json` is for scripts. The log is a bounded in-memory ring (300 events) plus a private (0600) file per kitty that rotates at 192 KB; it holds
 reason codes and window ids, never screen text.
 
+## Work with coding agents
+
+Run `kirx skill show` for a review handoff, tests beside you and a dev server. Use `kirx grant TARGET` to let the agent in a pane start commands as you, until that agent ends. `kirx grant --list` shows who may and `kirx revoke TARGET` or `kirx revoke --all` takes it back at once. From that pane, `kirx open --split --json -- python3 -m unittest` keeps focus where it is. Save the returned ID for `kirx wait ID --exit`, `kirx read ID` and `kirx close ID`. Use `kirx send ID TEXT` only with plain programs.
+
+## Drive a terminal app without a display
+
+On Linux with Rex and Bubblewrap installed, try a private terminal in a temporary home with no network.
+
+```sh
+kirx app open --size 80x24 -- cat
+kirx app type hello
+kirx app check hello
+kirx app close
+```
+
+Use `kirx app press --time down` to measure a response. Use `kirx app shot menu.png --rows 4-9` for a crop or `kirx app record start` followed by `kirx app record stop demo.gif` for motion. Pictures require Pillow and may contain private text. Add `--json` for scripts. Use `kirx app fuzz --for 60s --forbid q -- CMD` for a long session that skips a quit key. Print the short skill with `kirx skill app --print`. See the [agent guide](docs/developer/app-driver.mdx) for mouse input, snapshots, sandbox limits, seeded fuzzing, replays and the optional MCP tool.
+
 ## Agent status hooks (optional)
 
 Hooks add what the screen cannot say — the exact message an agent is waiting on and instant
 transitions — and are used as an input alongside the screen.
 
 ```sh
+kirx skill setup          # teach agents to run kirx skill show for the current guide
 kirx hooks --install      # merges the Claude Code hooks into ~/.claude/settings.json (backup first, idempotent)
 kirx hooks --devin --install  # Devin CLI permission hook for exec
 kirx hooks --codex --install  # Codex permission hook
@@ -378,6 +403,7 @@ Claude Code hooks, by hand:
     "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status working" }] }],
     "Notification":     [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status waiting" }] }],
     "Stop":             [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status done" }] }],
+    "SessionStart":     [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-context || true" }] }],
     "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status idle" }] }]
   }
 }
