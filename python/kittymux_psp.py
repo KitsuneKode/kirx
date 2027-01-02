@@ -164,12 +164,17 @@ class Records:
         for k in [k for k, r in self.by_id.items() if r["state"] in ("working", "blocked", "idle")]:
             del self.by_id[k]
 
+    def candidates(self):
+        # A child may ask for input, but cannot complete the parent turn.
+        return [r for key, r in self.by_id.items() if not key or r["state"] != "done"
+                or ("/" not in key and "" not in self.by_id)]
+
     def summary(self) -> dict | None:
         """The one record that speaks for the program: the most urgent, then the newest."""
-        if not self.by_id:
+        if not (records := self.candidates()):
             return None
         rank = {"blocked": 5, "error": 4, "working": 3, "done": 2, "idle": 1}
-        return max(self.by_id.values(), key=lambda r: (rank.get(r["state"], 0), r["t"], r.get("n", 0)))   # n: kitty's own order
+        return max(records, key=lambda r: (rank.get(r["state"], 0), r["t"], r.get("n", 0)))   # n: kitty's own order
 
 
 def user_var(summary: dict | None) -> bytes:
@@ -278,10 +283,27 @@ def read_native(window, now: float) -> dict | None:
         recs.by_id[rid] = {**rec, "t": t, "n": n}
     import kittymux_bounded
     kittymux_bounded.cap_newest(_SEEN, _SEEN_MAX)
-    if not recs.by_id:
+    if not (records := recs.candidates()):
         return None
-    best = max(recs.by_id.values(), key=lambda r: (KITTY_URGENCY.get(r["state"], 0), r["n"]))   # as kitty ranks them
+    best = max(records, key=lambda r: (KITTY_URGENCY.get(r["state"], 0), r["n"]))   # as kitty ranks them
     return {k: v for k, v in best.items() if k != "n"}
+
+
+HOOK_ERROR_BUSY_S = 4.0      # a busy line may still be drawn when the hook reports the failure; one drawn longer is new work
+
+
+def apply_hook_error(view: dict, book: dict, marker: str, line: str, focused: bool, now: float) -> tuple[str, str]:
+    """`mux-status error` (the agent's turn failed), folded in like an OSC 7501 error. It is a report of one moment, not a record kitty
+    holds, and it outlives the agent in the window's user variable: looking at the pane, or new work on its screen, ends it."""
+    if view.get("status") != "error":
+        return marker, line
+    t = float(view.get("ts_status") or 0)
+    if focused or (marker == "working" and now - t > HOOK_ERROR_BUSY_S):
+        book["hook_error_over"] = t
+    if book.get("hook_error_over") == t:
+        view["status"] = "idle"
+        return marker, line
+    return (marker, line) if marker in ("waiting", "limited") else ("error", view.get("msg") or "Reported an error")
 
 
 def apply_to_view(rec: dict | None, view: dict, marker: str, line: str) -> tuple[str, str]:

@@ -64,7 +64,7 @@ features:
   - id: notifications
     label: Desktop notifications
     status: shipped
-    description: One notification per event with the agent's own mark and a Jump to it action; never moves your focus.
+    description: With Python GObject, each pane keeps one notice with the agent's mark and a Jump to it action.
   - id: inbox
     label: Inbox
     status: shipped

@@ -1,0 +1,42 @@
+# shellcheck shell=bash
+# makepkg supplies srcdir and pkgdir and reads the package metadata.
+# shellcheck disable=SC2034,SC2154
+# Local recipe. Set KIRX_PKGVER to the published version without the v.
+pkgname=kirx-bin
+pkgver=${KIRX_PKGVER:?Set KIRX_PKGVER to a published version}
+pkgrel=1
+pkgdesc='kirX workspace and prebuilt helpers for kitty'
+arch=('x86_64' 'aarch64')
+url='https://github.com/KitsuneKode/kirx'
+license=('MIT')
+depends=('kitty>=0.48' 'python' 'fontconfig')
+optdepends=('git: worktrees and change tracking' 'fzf: interactive pickers'
+            'python-cairo: graphics' 'python-gobject: graphics' 'librsvg: logos'
+            'shader-slang: shaders for other kitty versions' 'libnotify: notifications')
+provides=('kirx' 'kittymux')
+conflicts=('kirx' 'kittymux')
+options=('!strip')
+file="kirx-linux-$CARCH.tar.gz"
+base="$url/releases/download/v$pkgver"
+source=("kirx-$pkgver-$CARCH.tar.gz::$base/$file" "kirx-$pkgver.sums::$base/SHA256SUMS")
+noextract=("kirx-$pkgver-$CARCH.tar.gz")
+sha256sums=('SKIP' 'SKIP')
+
+prepare() {
+  cd "$srcdir" || return 1
+  awk -v name="$file" -v archive="kirx-$pkgver-$CARCH.tar.gz" \
+    '$2 == name { print $1 "  " archive }' "kirx-$pkgver.sums" | sha256sum -c - || return 1
+  mkdir -p kirx
+  tar -xzf "kirx-$pkgver-$CARCH.tar.gz" -C kirx
+  [[ $(<kirx/RELEASE) == "v$pkgver" ]]
+}
+
+package() {
+  local root="$pkgdir/usr/share/kittymux"
+  install -dm755 "$root" "$pkgdir/usr/bin"
+  cp -a kirx/{assets,bin,lib,native,python,addons,integrations,tools,*.tpl,kittymux.conf,install.sh} "$root/"
+  for name in kirx kittymux kirx-mcp; do
+    ln -s "/usr/share/kittymux/bin/$name" "$pkgdir/usr/bin/$name"
+  done
+  install -Dm644 kirx/LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

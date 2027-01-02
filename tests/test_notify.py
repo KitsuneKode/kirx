@@ -88,16 +88,14 @@ class ArgumentTests(unittest.TestCase):
             self.assertEqual(self.m.main(["mux-notify"] + ["x"] * 15), 2)
 
     def test_hints_keep_the_old_ones_and_add_the_new(self):
-        with mock.patch.object(self.m.subprocess, "run", return_value=mock.Mock(returncode=0, stdout="")) as run:
-            self.m.notify("normal", "kittymux.attention", "kitty", "t", "b", False, where=("42", "7"),
-                          hints=["string:x-kittymux-event:abc-42-1", "string:x-kittymux-agent:claude",
-                                 "string:x-kittymux-brand:claude", "string:x-kittymux-state:waiting",
-                                 "string:x-kittymux-source:agent"])
-        cmd = run.call_args[0][0]
+        note = self.m.parse(["mux-notify", "unix:/tmp/s", "7", "42", "normal", "kittymux.attention", "kitty", "-t", "b",
+                             "abc-42-1", "claude", "claude", "waiting", "agent"])
+        cmd = self.m.command(note, False)
         for hint in ("string:x-kittymux-pid:42", "string:x-kittymux-window:7", "string:x-kittymux-event:abc-42-1",
                      "string:x-kittymux-agent:claude", "string:x-kittymux-brand:claude", "string:x-kittymux-state:waiting",
                      "string:x-kittymux-source:agent"):
             self.assertIn(hint, cmd)
+        self.assertEqual(cmd[-3:], ["--", "-t", "b"])
 
     def test_jump_with_an_event_acks_that_window_and_a_bare_click_does_not(self):
         import kittymux_inbox
@@ -118,7 +116,7 @@ class ArgumentTests(unittest.TestCase):
         focus.assert_called_once_with("unix:/tmp/s", "7", "42")
         self.assertEqual(ack.call_args.kwargs["window"], "7")
         self.assertEqual(ack.call_args.kwargs["pid"], 42)
-        hints = notify.call_args.kwargs["hints"]
+        hints = notify.call_args.args[0].hints
         self.assertIn("string:x-kittymux-event:abc-42-1", hints)
         self.assertIn("string:x-kittymux-source:agent", hints)
 
@@ -129,12 +127,12 @@ class ArgumentTests(unittest.TestCase):
 
         rc, notify, focus, ack = run(["abc-42-1", "sudo", "", "waiting", "tool"], focused=False)
         ack.assert_not_called()
-        self.assertNotIn("string:x-kittymux-brand:", " ".join(notify.call_args.kwargs["hints"]))
-        self.assertIn("string:x-kittymux-source:tool", notify.call_args.kwargs["hints"])
+        self.assertNotIn("string:x-kittymux-brand:", " ".join(notify.call_args.args[0].hints))
+        self.assertIn("string:x-kittymux-source:tool", notify.call_args.args[0].hints)
 
         rc, notify, focus, ack = run(["bad id", "claude", "claude", "nope", "shell"])
         ack.assert_not_called()
-        joined = " ".join(notify.call_args.kwargs["hints"])
+        joined = " ".join(notify.call_args.args[0].hints)
         self.assertNotIn("bad id", joined)
         self.assertNotIn("nope", joined)
         self.assertNotIn("shell", joined)
@@ -146,6 +144,7 @@ class ScannerSideTests(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"KITTYMUX_STATE": self.state}, clear=False)
         self.env.start()
         vars(KS._RT)["notify_log"] = []
+        vars(KS._RT).pop("notices", None)
         KS._RT.notified.clear()
 
     def tearDown(self):
@@ -167,18 +166,12 @@ class ScannerSideTests(unittest.TestCase):
                    and not os.path.isfile(os.path.join(ROOT, "assets", "notify", n + ".png"))]
         self.assertEqual(missing, [], "run tools/build-notify-icons.py")
 
-    def test_a_global_budget_stops_a_flood(self):
-        results = [KS._within_budget(100.0 + i * 0.1) for i in range(8)]
-        self.assertEqual(results, [True] * KS.NOTIFY_BURST + [False] * (8 - KS.NOTIFY_BURST))
-        self.assertTrue(KS._within_budget(100.0 + KS.NOTIFY_WINDOW + 5))            # it refills
-
     def test_private_mode_hides_screen_text(self):
         w = mock.Mock(id=3, is_focused=False, title="client-secret-project: rm -rf /prod")
         with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY": "1", "KITTYMUX_NOTIFY_PRIVATE": "1"}), \
-                mock.patch.object(KS.shutil, "which", return_value="x"), \
-                mock.patch.object(KS.subprocess, "Popen") as popen:
+                mock.patch("kittymux_notices.show", return_value=("", None)) as show:
             KS._notify(w, "waiting", "Approve: rm -rf /prod?", "claude")
-        argv = popen.call_args[0][0]
+        argv = show.call_args[0][1]
         self.assertNotIn("secret", " ".join(argv))
         self.assertNotIn("rm -rf", " ".join(argv))
         self.assertIn("claude needs you", argv[7])
@@ -187,23 +180,23 @@ class ScannerSideTests(unittest.TestCase):
         w = mock.Mock(id=3, is_focused=False, title="api")
         with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY": "1"}), \
                 mock.patch.object(KS.shutil, "which", return_value="x"), \
-                mock.patch.object(KS.subprocess, "Popen") as popen:
+                mock.patch("kittymux_notices.show", return_value=("", None)) as show:
             KS._notify(w, "waiting", "Approve: rm -rf node_modules?", "codex")
-        argv = popen.call_args[0][0]
+        argv = show.call_args[0][1]
         self.assertTrue(argv[6].endswith("assets/notify/codex.png"))
         self.assertEqual(argv[7], "api needs you")
         self.assertIn("Approve", argv[8])
 
-    def test_a_secret_is_hidden_before_the_helper_is_started(self):
-        """A command line can be read by every program on the machine, and a notification by whoever looks at the screen."""
+    def test_a_secret_is_hidden_before_the_helper_gets_it(self):
+        """Without a desktop service the helper puts these words on notify-send's command line, which every program on the machine can read, and a notification is read by whoever looks at the screen."""
         secret = "v4l" + "u3" * 8
         for words in (f"Run: deploy --to{'ken'} {secret} now?", f"Run: curl -H 'Cookie: sid={secret}' https://h.invalid?", f"A_TO{'KEN'}='{secret}"):
             w = mock.Mock(id=3, is_focused=False, title="sync " + "gh" + "p_" + "x" * 24)
             KS._RT.notified.clear()
             vars(KS._RT).pop("notify_log", None)
-            with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY": "1"}), mock.patch.object(KS.shutil, "which", return_value="x"), mock.patch.object(KS.subprocess, "Popen") as popen:
+            with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY": "1"}), mock.patch("kittymux_notices.show", return_value=("", None)) as show:
                 KS._notify(w, "waiting", words, "codex")
-            argv = popen.call_args[0][0]
+            argv = show.call_args[0][1]
             self.assertNotIn(secret, str(argv))
             self.assertNotIn("x" * 24, str(argv))
             self.assertIn("&lt;redacted&gt;", argv[8])

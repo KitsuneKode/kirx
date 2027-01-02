@@ -11,6 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
+from kittymux_notices import HANDED
 import kittymux_scan as KS  # noqa: E402
 
 DEVIN_THINKING = "  Thinking · 37m 8s (esc twice to interrupt)\n❯ Press Enter to send queued messages now\n"
@@ -103,14 +104,8 @@ class ScanBase(unittest.TestCase):
             setattr(KS._RT, attr, val)
         for d in (KS._RT.book, KS._RT.verdicts, KS._RT.notified, vars(KS._RT).setdefault("alerted", {})):
             d.clear()
-        vars(KS._RT).pop("decisions", None)
-        vars(KS._RT).pop("attention", None)
-        vars(KS._RT).pop("journal", None)
-        vars(KS._RT).pop("unread", None)
-        vars(KS._RT).pop("children", None)
-        vars(KS._RT).pop("autosave", None)
-        vars(KS._RT).pop("changes", None)
-        vars(KS._RT).pop("mutes", None)
+        for key in ("decisions", "attention", "journal", "unread", "children", "notices", "notify_log", "autosave", "changes", "mutes"):
+            vars(KS._RT).pop(key, None)
         vars(KS._RT).pop("agents_had_rows", None)
         vars(KS._RT).pop("agents_idle_sig", None)
         self._hypr = mock.patch("kittymux_layout.hypr_focus_on_activate", return_value=None)   # never depend on the compositor running the tests
@@ -510,7 +505,7 @@ class DecisionLogTests(ScanBase):
             w.is_focused = True
             self.assertEqual(KS._notify(w, "waiting", "q"), "suppressed: you are looking at it")
             w.is_focused = False
-            self.assertEqual(KS._notify(w, "waiting", "q"), "sent")
+            self.assertEqual(KS._notify(w, "waiting", "q"), HANDED)
             self.assertTrue(KS._notify(w, "waiting", "q").startswith("suppressed: this window was notified less than"))
             self.assertEqual(popen.call_count, 1)
         with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY": "0"}):
@@ -700,10 +695,10 @@ class CompletionNotifyTests(ScanBase):
 
     def test_the_helper_gets_a_safe_argv(self):
         w = FakeWindow(7, "claude", "", title="-rf <b>x</b>")
-        with mock.patch("kittymux_scan.subprocess.Popen") as popen, mock.patch("kittymux_scan.shutil.which", return_value="x"), \
+        with mock.patch("kittymux_notices.show", return_value=("", None)) as show, mock.patch("kittymux_scan.shutil.which", return_value="x"), \
                 mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY": "1"}):
             KS._notify(w, "done", "")
-        argv = popen.call_args[0][0]
+        argv = show.call_args[0][1]
         self.assertTrue(argv[0].endswith("bin/mux-notify"))
         self.assertEqual(argv[2], "7")
         self.assertEqual(argv[4:6], ["low", "kittymux.done"])
@@ -1638,10 +1633,10 @@ class PspErrorTests(ScanBase):
         w.screen = IDLE
         with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY": "1"}), \
              mock.patch("kittymux_scan.shutil.which", return_value="notify-send"), \
-             mock.patch("kittymux_scan.subprocess.Popen") as popen:
+             mock.patch("kittymux_notices.show", return_value=("", None)) as show:
             KS.scan_window(w, 101.0)
-        self.assertEqual(popen.call_count, 1)
-        argv = popen.call_args[0][0]
+        self.assertEqual(show.call_count, 1)
+        argv = show.call_args[0][1]
         joined = " ".join(argv)
         self.assertIn("reported an error", joined)
         self.assertIn("build failed", joined)
@@ -1686,13 +1681,13 @@ class PspErrorTests(ScanBase):
         KS._RT.notified.clear()
         with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY": "1"}), \
              mock.patch("kittymux_scan.shutil.which", return_value="notify-send"), \
-             mock.patch("kittymux_scan.subprocess.Popen") as popen:
+             mock.patch("kittymux_notices.show") as show:
             w.user_vars = self.report("build failed")
             w.screen = IDLE
             KS.scan_window(w, 101.0)
-            self.assertEqual(popen.call_count, 1)
+            self.assertEqual(show.call_count, 1)
             KS.scan_window(w, 102.0)                                 # the same report, still error
-            self.assertEqual(popen.call_count, 1)
+            self.assertEqual(show.call_count, 1)
             w.screen = PERMISSION
             w.user_vars = {}
             KS.scan_window(w, 103.0)                                 # a prompt outranks the error
@@ -1701,10 +1696,11 @@ class PspErrorTests(ScanBase):
             w.screen = IDLE
             KS.scan_window(w, 104.0)                                 # the same report again: not a new one
             self.assertEqual(KS._RT.verdicts["1"]["state"], "error")
-            self.assertEqual(popen.call_count, 1)
+            self.assertEqual(show.call_count, 2)  # the prompt replaced the first error
+            KS._RT.notify_log.clear()                                # (a stand-in helper never says a notice is up: each counts as new)
             w.user_vars = self.report("tests failed")
             KS.scan_window(w, 105.0)
-            self.assertEqual(popen.call_count, 2)
+            self.assertEqual(show.call_count, 3)
 
     def test_only_going_to_a_pane_counts_as_having_looked(self):
         for start, auto in ((True, True), (False, None)):
@@ -1725,17 +1721,17 @@ class PspErrorTests(ScanBase):
         KS.scan_window(w, 100.0)                                     # first sight, so the next announce is allowed
         with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY": "1"}), \
              mock.patch("kittymux_scan.shutil.which", return_value="notify-send"), \
-             mock.patch("kittymux_scan.subprocess.Popen") as popen:
+             mock.patch("kittymux_notices.show", return_value=("", None)) as show:
             quiet = KS._announce(w, "error", "claude", "agent", "mentioned in the log")
             self.assertEqual(quiet, "inbox only")
-            popen.assert_not_called()
+            show.assert_not_called()
             original_id = KS._inbox().load(self.state)[0]["id"]
             outcome = KS._announce(w, "error", "claude", "agent", "build failed", tag="psp")
         self.assertNotIn("merged", outcome)
-        self.assertEqual(popen.call_count, 1)
+        self.assertEqual(show.call_count, 1)
         event = KS._inbox().load(self.state)[0]
         self.assertEqual((event["id"], event["body"], event["count"]), (original_id, "build failed", 2))
-        self.assertEqual(popen.call_args.args[0][9], original_id)  # the notification hint must resolve to the stored event
+        self.assertEqual(show.call_args.args[1][9], original_id)  # the notification hint must resolve to the stored event
 
 
 class QuietTests(ScanBase):
@@ -1769,20 +1765,20 @@ class QuietTests(ScanBase):
         self.assertEqual(KS._notify(self.w, "waiting", "q"), "suppressed: muted (kittymux notify unmute); the event is in the inbox")
         self.popen_mock.assert_not_called()
         self.mute(-1)                                                                  # expired
-        self.assertEqual(KS._notify(self.w, "waiting", "q"), "sent")
+        self.assertEqual(KS._notify(self.w, "waiting", "q"), HANDED)
 
     def test_a_snoozed_window_is_quiet_and_only_that_window(self):
         import kittymux_quiet
         kittymux_quiet.set_snooze(self.state, os.getpid(), 1, 600)
         other = FakeWindow(2, "claude", "")
         self.assertTrue(KS._notify(self.w, "waiting", "q").startswith("suppressed: this window is snoozed"))
-        self.assertEqual(KS._notify(other, "waiting", "q"), "sent")
+        self.assertEqual(KS._notify(other, "waiting", "q"), HANDED)
         kittymux_quiet.clear_snooze(self.state, os.getpid(), 1)
-        self.assertEqual(KS._notify(self.w, "waiting", "q"), "sent")
+        self.assertEqual(KS._notify(self.w, "waiting", "q"), HANDED)
 
     def test_the_windows_own_user_variable_is_not_a_snooze(self):
         self.w.user_vars = {"kittymux_snooze_until": str(time.time() + 600)}          # any program can set this itself: it must not silence its own popup
-        self.assertEqual(KS._notify(self.w, "waiting", "q"), "sent")
+        self.assertEqual(KS._notify(self.w, "waiting", "q"), HANDED)
 
     def test_the_bell_is_skipped_too(self):
         self.mute(600)
@@ -2026,9 +2022,9 @@ class FalseCompletionTests(ScanBase):
     def test_the_title_in_a_notification_has_no_spinner_or_agent_prefix(self):
         w = FakeWindow(4, "codex", "", title="⠸ Codex: Review promotion and reader PRs | kitsu-lab")
         with mock.patch.dict(os.environ, {"KITTYMUX_NOTIFY": "1"}), mock.patch.object(KS.shutil, "which", return_value="x"), \
-                mock.patch.object(KS.subprocess, "Popen") as popen:
+                mock.patch("kittymux_notices.show", return_value=("", None)) as show:
             KS._notify(w, "done", "", "codex")
-        self.assertEqual(popen.call_args[0][0][7], "Review promotion and reader PRs | kitsu-lab finished")
+        self.assertEqual(show.call_args[0][1][7], "Review promotion and reader PRs | kitsu-lab finished")
 
 
 class DebugLogTests(ScanBase):
@@ -2195,7 +2191,7 @@ class ChildReaperTests(ScanBase):
                 mock.patch.object(KS.time, "monotonic", return_value=100.0 + KS.AUTOSAVE_PERIOD + 1):
             KS._maybe_autosave(100.0, {"5"})
             self.assertEqual(KS._maybe_autosave(100.0 + KS.AUTOSAVE_PERIOD + 1, {"5"}), "started")
-            self.assertEqual(KS._notify(w, "waiting", "Allow?", "claude"), "sent")
+            self.assertEqual(KS._notify(w, "waiting", "Allow?", "claude"), HANDED)
             self.assertEqual(KS._checkpoint(w, "start", 200.0), "started start")
             self.assertEqual(len(created), 3)
             for p in created:

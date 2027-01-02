@@ -10,6 +10,11 @@ import kittymux_layout
 from . import HOME_DIR, agentfile
 from .common import BAD, OK
 
+# Persist a stable path even when the launcher resolved the version directory.
+current = os.path.join(os.path.dirname(HOME_DIR), "current")
+if os.path.isfile(os.path.join(HOME_DIR, "RELEASE")) and os.path.realpath(current) == HOME_DIR:
+    HOME_DIR = current
+
 
 # PostToolUse → working: the agent itself says a tool call finished and it carries on (a permission you answered is
 # no longer "waiting", and a quiet screen between tool calls is not "done"). SessionEnd → idle clears leftovers.

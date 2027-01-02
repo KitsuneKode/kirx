@@ -22,11 +22,12 @@ KEEP = 50
 TASK_FILE = ".kirx/task.md"
 
 
-def _git(args: list[str], cwd: str, timeout: float = 60.0) -> tuple[int, str, str]:
+def _git(args: list[str], cwd: str, timeout: float = 60.0, data: bytes | None = None, **more) -> tuple[int, str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "LC_ALL": "C"})
+    env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "LC_ALL": "C", **more})
     try:
-        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args], cwd=cwd, env=env,
+                           capture_output=True, timeout=timeout, **({"stdin": subprocess.DEVNULL} if data is None else {"input": data}))
     except (OSError, subprocess.SubprocessError) as e:
         return 1, "", str(e)
     return r.returncode, r.stdout.decode("utf-8", "replace").strip(), r.stderr.decode("utf-8", "replace").strip()
@@ -49,7 +50,7 @@ def resolve_base(repo: str, ref: str | None) -> str | None:
     if not ref or ref.startswith("-") or any(c in ref for c in "\0\n"):
         return None
     rc, out, _ = _git(["rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], repo)
-    return out if rc == 0 and re.fullmatch(r"[0-9a-f]{40}", out) else None
+    return out if rc == 0 and re.fullmatch(r"[0-9a-f]{40,64}", out) else None
 
 
 def valid_branch(name: str, repo: str) -> bool:

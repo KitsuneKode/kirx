@@ -12,6 +12,8 @@ The terminal is the content. Every pane is a card with a name you can read and b
 
 ## Target and today
 
+New installs select the left sidebar and request cards. Kitty keeps regular headers when graphics or shader support is missing.
+
 | Element | Target | Today |
 | --- | --- | --- |
 | Pane surface | A card for every pane, with a gap between cards | The active pane keeps its outline when a menu or card opens, including on narrow panes with no header buttons. With `cards` on (experimental, kitty 0.51.1), both left sidebar widths keep the same header height and gaps when the atlas fits. |
@@ -29,6 +31,8 @@ The terminal is the content. Every pane is a card with a name you can read and b
 | Tab menu | At the pointer, with keyboard and mouse | Five 28 px rows with hover and press feedback at the pointer on kitty 0.51.1 with the pixel bar. Kept inside the window with a second copy of the header ink wherever a menu can cover it |
 | Port forwards | Open a localhost link in the remote pane | Both Rex viewers open remote web links through a loopback listener. Slow and failed opens use a quiet desktop notice with the port. Reported ports follow the folder in the header and appear in the palette. Port forwards uses the 330 px card with Enter to open and Delete to stop. |
 | One agent's page | The whole request, then what you can do, the harmless choice first | On the 520 pt card: the request and its folder in the code font, then **Go to its pane**, and below it **Allow** and **Deny**, **Deny** and **Allow and deny from here**, or **Reply**, only when they work. The line at the foot says what the picked row does, or why there is no Allow. After a pick it says what happened, alone. The reply page shows all you typed, wrapped, with the caret at the end |
+| Named setups and forks | Search the palette | Search by setup name or save a tab from Projects. Identified conversations show separate rows for shared files and a new worktree. |
+| Ideas | A checklist beside the current pane with clickable agent destinations | Palette action and local pane with 28 px rows, live theme colours, agent tiles and a text fallback. The palette and pane header share a list icon. The pane header names Ideas and its project. The board shows nonzero selections and adds a position only for scrolling lists. Each agent button says **Put in Claude's prompt** with the tab title beside it, or under it when the pane is narrow. After a press that row says **In Claude's prompt**, or why nothing was pasted, with **Go there** under it, and no row moves. The footer shows what happened or the keys, on two lines when narrow. Long text fades in the picture and ends in an ellipsis in text. No Rex dependency. |
 | Projects | Folder list beside tabs, earlier conversations and Start | Two 330 px palette pages with stacked app tiles, a folder and branch beside the project name, local dates, pane positions and Put away for local Rex |
 | Find | Small field over the pane, count, Pane / Tab / All and highlights | Ctrl+Shift+/ opens a rounded pixel field or a text row over a styled snapshot. Click Pane, Tab or All to switch. Tab uses the first marker colour. All groups clickable lines under tab names with coloured app tiles. The current match uses high-contrast ink. |
 | Session switcher | Its own small menu: filter or create, hosts, sessions with keys | A group in the palette under This computer or a remote name. Empty sessions appear in search only. The drawn sidebar lists windows once under each session and dims offline groups |

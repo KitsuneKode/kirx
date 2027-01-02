@@ -371,7 +371,10 @@ class ValidateTests(unittest.TestCase):
                 self.assertIsNone(P.validate_action(dict(a, port=bad), in_kitty=True))
 
     def test_anything_else_is_refused(self):
-        bad = [{"op": "project", "path": "/", "do": "run"}, {"op": "project", "path": "relative", "do": "open"},
+        bad = [{"op": "setup", "name": "../x"}, {"op": "setup", "name": "lake", "approved": True},
+               {"op": "save-setup", "argv": ["id"]}, {"op": "fork", "tree": True, "stamp": "bad"},
+               {"op": "fork", "stamp": "a"*64, "tree": False, "argv": ["id"]},
+               {"op": "project", "path": "/", "do": "run"}, {"op": "project", "path": "relative", "do": "open"},
                {"op": "project", "path": "/", "do": "save", "argv": ["sh"]}, {"op": "project", "path": "/", "do": "away"},
                None, 5, "x", [], {}, {"op": "rm"}, {"op": "focus-tab"}, {"op": "focus-tab", "tab": -1}, {"op": "focus-tab", "tab": True},
                {"op": "focus-tab", "tab": "7"}, {"op": "focus-tab", "tab": 2 ** 41}, {"op": "jump", "pid": 1, "w": "x"}, {"op": "jump", "w": 5},
@@ -396,7 +399,7 @@ class ValidateTests(unittest.TestCase):
         self.assertNotIn("ack", P.validate_action({"op": "jump", "pid": 1, "w": 2, "ack": "no spaces; allowed"}))
 
     def test_every_fixed_action_has_a_kittymux_argv_that_is_a_known_verb(self):
-        verbs = {"find", "join", "notify", "sessions", "settings", "headers", "modal", "focus", "float", "quick", "rex"}
+        verbs = {"board", "find", "join", "notify", "sessions", "settings", "headers", "modal", "focus", "float", "quick", "rex"}
         self.assertEqual(P.ACTIONS["newsession"][2], ["sessions", "start"])
         # the look switches (Rex keeps every setting in its palette) may only flip a switch, never turn on one with a risk
         self.assertEqual(P.ACTIONS["trail"][2], ["settings", "toggle", "trail"])

@@ -22,6 +22,7 @@ PR = {
     "socket": 11,        # printed escape cannot control kitty (workflows)
     "spawn": 21,         # real spawn chords, picker, mute (panes)
     "inbox": 13,         # OSC 99 delivery, focus acknowledgement (state)
+    "notices": 10,       # private notification bus, replacement and withdrawal (inbox)
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
     "toggle": 15,        # one visible change per sidebar click, steady text (above)
@@ -39,6 +40,7 @@ PR = {
     "upgrade": 13,       # whole old release, existing CLI link (reload)
     "answer": 7,         # reject changed permission before typing (inbox)
     "answers": 40,       # card allow, deny, reply, hook consent by effect (answer)
+    "board": 4,          # one panel, one paste without Enter, and every agent in a saved session
     "palette": 28,       # search, activation, hostile payloads (above)
     "projects": 11,      # save, reuse and rebuild splits (resume)
     "closeguard": 26,    # key confirmation, lapse, disable (card_clicks)
