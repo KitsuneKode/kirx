@@ -226,6 +226,8 @@ class KittyCompatTests(unittest.TestCase):
 
     def _run_with(self, mods, glfw, fn):
         import kittymux_kitty as compat
+        compat.supported.cache_clear()                                     # each case is another kitty
+        self.addCleanup(compat.supported.cache_clear)
         with (mock.patch.dict(sys.modules, mods),
               mock.patch.object(compat, "_load_glfw", return_value=glfw),
               mock.patch("kittymux_switches.enabled", return_value=True),

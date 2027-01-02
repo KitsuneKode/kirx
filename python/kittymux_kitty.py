@@ -6,6 +6,7 @@ have the shape we expect, and fall back together with one plain `kirx doctor` li
 from __future__ import annotations
 
 import ctypes as ct
+import functools
 import inspect
 import os
 import sys
@@ -182,5 +183,7 @@ def check() -> tuple[bool, str]:
     return True, ""
 
 
+@functools.lru_cache(maxsize=1)
 def supported() -> bool:
+    """Asked once per load: a running kitty does not change, and `check` takes about a millisecond, too much for every layout of the bar."""
     return check()[0]
