@@ -6,7 +6,7 @@ export const FORMER_NAME = 'kittymux'
 export const KEYWORDS = ['kitty terminal multiplexer', 'tmux alternative for Linux', 'terminal persistence', 'AI coding agents terminal', 'zellij alternative', 'Claude Code terminal', 'kitty sidebar']
 export const REPO_URL = `https://github.com/${gitConfig.user}/${gitConfig.repo}`
 /** Social preview, 1200x630 (scripts/og.mjs draws it from the site's own screenshots). */
-export const OG_IMAGE = { path: '/og.png', width: 1200, height: 630, alt: 'kirX, formerly kittymux: a pink and cream kitten beside the name and the line the agent-aware terminal workspace for Linux, over a kirX sidebar and command palette.' }
+export const OG_IMAGE = { path: '/og.png', width: 1200, height: 630, alt: 'kirX. Six agents. One needs you. The blue dot marks a question, three dots mean working, a green tick means finished and a red exclamation mark means failed.' }
 
 /**
  * The public address of the site, from VITE_SITE_URL at build time (for example https://example.org). Unset means "not deployed yet": the pages then carry no canonical URL,

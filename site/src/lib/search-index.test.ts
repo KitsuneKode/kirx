@@ -30,7 +30,7 @@ test('the changelog entries land on release headings that exist, with no markdow
 
 test('the page entries point at anchors the front page has, and every entry has text', () => {
   for (const p of pageIndexes()) {
-    expect(p.url).toMatch(/^\/#(faq|support|more-projects)$/)
+    expect(['/#faq', '/#support', '/keys#more-projects']).toContain(p.url)
     expect(p.structuredData.contents.length).toBeGreaterThan(0)
     for (const c of p.structuredData.contents) expect(c.content.trim().length).toBeGreaterThan(10)
   }

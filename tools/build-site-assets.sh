@@ -12,10 +12,10 @@ WORK="$TMPDIR/site-shots"
 # twice the size, so the pictures stay sharp on the page; each is cut out of the whole window
 shoot() {
   KMX_SIZE=1800x1300 KMX_DPI=192 bash "$HOME_DIR/tests/look.sh" "$1" "$WORK" eight usage
-  convert "$WORK/$1-eight.png" -crop 510x1130+0+0 +repage "$OUT/bar-$1.png"
   convert "$WORK/$1-usage.png" -crop 942x578+676+198 +repage "$OUT/usage-$1.png"
 }
 shoot dark & shoot light & bash "$HOME_DIR/tests/shot_panes.sh" dark "$WORK" & wait
+python3 "$HOME_DIR/tools/build-site-brand.py"
 cp "$WORK/panes-numbers-dark.png" "$OUT/"
 
 python3 - "$OUT" <<'PY'

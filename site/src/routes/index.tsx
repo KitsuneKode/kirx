@@ -1,52 +1,71 @@
-import { createFileRoute } from '@tanstack/react-router';
-import { ThemeProvider } from 'next-themes';
-import { AgentRow } from '@/components/landing/agent-row';
-import { Bento } from '@/components/landing/bento';
-import { Compare } from '@/components/landing/compare';
-import { DocsHub } from '@/components/landing/docs-hub';
+import { createFileRoute, Link } from '@tanstack/react-router';
+import { ThemeProvider, useTheme } from 'next-themes';
+import { IconMoon, IconSun, IconArrowUpRight } from '@tabler/icons-react';
+import { DocLink } from '@/components/doc-link';
+import { Logo } from '@/components/logo';
+import { Workspace } from '@/components/landing/workspace';
+import { Demos } from '@/components/landing/demos';
 import { FAQ, Faq } from '@/components/landing/faq';
-import { FinalCta } from '@/components/landing/final-cta';
-import { Hero, LandingHeader } from '@/components/landing/hero';
-import { HowItKnows } from '@/components/landing/how-it-knows';
 import { Install } from '@/components/landing/install';
-import { KeysGlance } from '@/components/landing/keys-glance';
-import { Support } from '@/components/landing/support';
-import { SiteFooter } from '@/components/site-footer';
 import { THEME_PROPS } from '@/lib/theme-props';
-import { faqLd, pageHead, softwareLd } from '@/lib/seo';
-
-const TITLE = 'kirX: the agent-aware kitty terminal multiplexer';
-const DESCRIPTION = 'kirX turns kitty into a Linux workspace for AI coding agents. See who needs you in the sidebar and use the command palette to switch tabs or start an agent.';
+import { REPO_URL, faqLd, pageHead, softwareLd } from '@/lib/seo';
+import { SPONSOR_URL } from '@/lib/links';
 
 export const Route = createFileRoute('/')({
-  head: () => pageHead({ title: TITLE, description: DESCRIPTION, path: '/', ldJson: [softwareLd(), faqLd(FAQ)] }),
+  head: () => pageHead({
+    title: 'kirX — a workspace for coding agents in kitty on Linux',
+    description: 'Turn kitty into a Linux workspace for coding agents. Try the sidebar, jump to a waiting agent and answer its question in a live demo.',
+    path: '/', ldJson: [softwareLd(), faqLd(FAQ)],
+  }),
   component: Home,
 });
 
+function Header() {
+  const { resolvedTheme, setTheme } = useTheme();
+  return <header className="bounds">
+    <a href="/" aria-label="kirX home"><Logo/></a>
+    <nav aria-label="Primary">
+      <DocLink>Docs</DocLink>
+      <a href={REPO_URL}>GitHub <IconArrowUpRight aria-hidden="true" size={16}/></a>
+      <button className="change-theme" onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}>
+        <span className="dark:hidden"><IconMoon size={19} aria-hidden="true"/><span className="sr-only">Use dark theme</span></span>
+        <span className="hidden dark:block"><IconSun size={19} aria-hidden="true"/><span className="sr-only">Use light theme</span></span>
+      </button>
+    </nav>
+  </header>;
+}
+
 function Home() {
-  return (
-    <ThemeProvider {...THEME_PROPS}>
-    <div className="relative min-h-[100dvh] bg-page text-ink">
-      <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:start-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-ink focus:px-4 focus:py-2 focus:text-page">Skip to content</a>
-      {/* the header floats over the night band (outside <main>, so "Skip to content" skips it); the band leaves it room */}
-      <LandingHeader />
+  return <ThemeProvider {...THEME_PROPS}>
+    <div className="kx">
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-page focus:p-3">Skip to content</a>
+      <Header/>
       <main id="main">
-      <div className="night dark pt-20">
-        <Hero />
-      </div>
-      <AgentRow />
-      <Bento />
-      <Compare />
-      <Install />
-      <HowItKnows />
-      <KeysGlance />
-      <DocsHub />
-      <Faq />
-      <Support />
-      <FinalCta />
+        <section className="opening" aria-labelledby="title">
+          <div className="bounds">
+            <div className="intro">
+              <h1 id="title">Six agents.<br/><span>One needs you.</span></h1>
+              <div><p>kirX turns the kitty terminal you already use on Linux into a workspace for coding agents.</p>
+                <a className="install-link" href="#install">Install from source</a></div>
+            </div>
+            <Workspace/>
+          </div>
+        </section>
+        <Demos/>
+        <Install/>
+        <Faq/>
       </main>
-      <SiteFooter themeToggle />
+      <footer id="support">
+        <div className="bounds">
+          <div className="closing"><h2>Back to your pane.</h2><a href="#install" className="install-link">Install from source</a></div>
+          <nav aria-label="Footer">
+            <a href="/" aria-label="kirX home"><Logo size={25}/></a>
+            <DocLink>Read the docs</DocLink><Link to="/keys">Keys</Link><Link to="/changelog">Changelog</Link>
+            <a href={REPO_URL}>GitHub</a><a href={SPONSOR_URL}>Sponsor</a>
+            <DocLink slug="users/privacy-and-security">Privacy</DocLink>
+          </nav>
+        </div>
+      </footer>
     </div>
-    </ThemeProvider>
-  );
+  </ThemeProvider>;
 }

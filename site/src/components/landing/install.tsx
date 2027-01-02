@@ -1,46 +1,34 @@
+import { REPO_URL } from '@/lib/seo';
 import { CopyButton } from '../copy-button';
+import { DocLink } from '../doc-link';
 
-/** The first command: a kitty of its own on this checkout, nothing installed, nothing of yours read or written; the folder goes when the window closes. */
-export const TRY_CMD = 'git clone https://github.com/KitsuneKode/kirx ~/kirx && ~/kirx/tools/try-trial.sh';
-/** Look first, then install, in one line for people who are already sure. */
-export const INSTALL_CMD = 'git clone https://github.com/KitsuneKode/kirx ~/kirx && ~/kirx/install.sh';
+const clone = 'git clone ' + REPO_URL + ' ~/kirx';
+const recipes = [
+  ['Try it without installing', clone + ' &&\n~/kirx/tools/try-trial.sh', 'Opens a separate kitty with a stand-in agent. Close it to remove the trial state.'],
+  ['Install from source', clone + ' &&\n~/kirx/install.sh', 'Already cloned it? Run just ~/kirx/install.sh. It backs up kitty.conf and links the checkout.'],
+];
 
-const ROWS = [
-  { step: '01', file: 'try-trial.sh', title: 'Try it without installing', cmd: TRY_CMD, note: 'Opens an isolated kitty with its own config and state. Your setup is never touched, and the trial folder is removed on close.' },
-  { step: '02', file: 'install.sh', title: 'Install from the checkout', cmd: '~/kirx/install.sh', note: 'Checks dependencies, backs up kitty.conf, adds include lines and links kirx (plus kittymux). Never overwrites your keys.' },
-  { step: '03', file: 'preset kirx', title: 'Get the screenshot look', cmd: 'kirx settings preset kirx', note: 'Turns on the pixel sidebar, card beside the rail, cursor trail and split focus. Split focus needs shader-slang.' },
-  { step: '04', file: 'doctor', title: 'Verify your setup', cmd: 'kirx doctor', note: 'Shows what works and one next step. Run kirx doctor --full for key conflicts and agent hooks.' },
-] as const;
-
-/** A compact 2x2 terminal command deck: every command is visible in static HTML and copyable in one click. */
 export function Install() {
-  return (
-    <section id="try" aria-labelledby="install-title" className="mx-auto w-full max-w-[1220px] scroll-mt-8 px-5 py-16 md:px-8 lg:py-22">
-      <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end">
-        <h2 id="install-title" className="t-h2 max-w-[20ch]">Try it, then install it</h2>
-        <p className="t-body max-w-[48ch] text-mute">Linux, kitty 0.48 or newer and Python 3. Use Git for the checkout and fzf for terminal pickers.</p>
+  return <>
+    <section id="install" aria-labelledby="install-title">
+      <div className="bounds pair">
+        <div className="copy">
+          <h2 id="install-title">Keep your kitty.<br/>Add kirX.</h2>
+          <p>Start with Linux, kitty 0.48 or newer, Python 3 and Git. There’s no packaged release yet.</p>
+          <DocLink slug="users/install-and-update">Read the install guide</DocLink>
+        </div>
+        <div>{recipes.map(([title, cmd, note]) => <div className="recipe" key={title}>
+          <h3>{title}</h3><div><code>{cmd}</code><CopyButton text={cmd} context={title}/></div><p>{note}</p>
+        </div>)}<p>After installing, open a new kitty and run <code>kirx doctor</code>.</p></div>
       </div>
-
-      <ol className="mt-10 grid gap-4 md:grid-cols-2">
-        {ROWS.map((r) => (
-          <li key={r.title} className="tile flex flex-col justify-between gap-4 rounded-[22px] p-5 sm:p-6">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="t-h3">{r.title}</h3>
-                <span className="font-mono text-xs font-semibold tabular-nums text-mute">{r.step}</span>
-              </div>
-              <p className="t-small mt-1.5 text-mute">{r.note}</p>
-            </div>
-            <div className="overflow-clip rounded-xl bg-[var(--code-bg)] text-[var(--code-fg)] shadow-[inset_0_1px_0_rgb(255_255_255/0.07),0_0_0_1px_rgb(0_0_0/0.2)]">
-              <div className="flex items-center justify-between gap-2 border-b border-white/8 bg-white/[0.03] px-3.5 py-2">
-                <span className="font-mono text-[11.5px] text-[var(--stage-muted)]">{r.file}</span>
-                <CopyButton text={r.cmd} label="Copy" context={r.title} className="min-h-8 bg-white/10 px-3 text-xs text-[var(--code-fg)] hover:bg-white/18 sm:min-h-8" />
-              </div>
-              <pre className="t-mono whitespace-pre-wrap p-3.5 text-[0.8125rem] [overflow-wrap:anywhere]"><code><span className="text-pink" aria-hidden="true">$ </span>{r.cmd}</code></pre>
-            </div>
-          </li>
-        ))}
-      </ol>
     </section>
-  );
+    <section className="bounds comparison" aria-labelledby="compare">
+      <h2 id="compare">What changes?</h2>
+      <dl>
+        <div><dt>Plain kitty</dt><dd>GPU rendering, tabs and splits. A good fit if you already know what’s running where.</dd></div>
+        <div><dt>kitty with kirX</dt><dd>The same terminal with an agent sidebar, an inbox and shortcuts to waiting panes. Linux only.</dd></div>
+        <div><dt>tmux</dt><dd>A server keeps your sessions alive when you disconnect. It works over SSH from almost any terminal.</dd></div>
+      </dl>
+    </section>
+  </>;
 }

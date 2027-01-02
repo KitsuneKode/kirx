@@ -1,330 +1,278 @@
-import { useEffect, useState } from 'react';
-import { cn } from '@/lib/cn';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 
-type Mark = 'claude' | 'openai' | 'opencode' | 'googlegemini' | 'shell';
-type SideTab = 'agents' | 'usage' | 'inbox';
-type Tone = 'waiting' | 'working' | 'done' | 'idle';
-
-type Line = readonly [string, string];
-type AgentRow = readonly [
-  id: string,
-  mark: Mark,
-  title: string,
-  sub: string,
-  tone: Tone,
-  group: 'Needs you' | 'Working' | 'Finished' | 'Idle',
-  meta: string,
-  badge: string,
-  stateLabel: string,
-  lines: readonly Line[],
-  ask?: readonly [string, string, string],
+export const tasks = [
+  { id: 'search', name: 'Fix empty search', app: 'Codex', icon: 'codex', state: 'Working', detail: 'Checking blank queries' },
+  { id: 'snapshots', name: 'Snapshots', app: 'Claude Code', icon: 'claude', state: 'Needs you', detail: 'Run bun test -u?' },
+  { id: 'contrast', name: 'Check contrast', app: 'Gemini', icon: 'googlegemini', state: 'Finished', detail: 'All text passed the contrast check.' },
+  { id: 'editor', name: 'search.ts', app: 'Neovim', icon: 'neovim', state: '', detail: 'src/search.ts' },
+  { id: 'filters', name: 'Add query filters', app: 'Cursor', icon: 'cursor', state: 'Working', detail: 'Adding a filter for archived items' },
+  { id: 'retry', name: 'Retry imports', app: 'Claude Code', icon: 'claude', state: 'Working', detail: 'Testing the retry delay' },
+  { id: 'schema', name: 'Review the schema', app: 'OpenCode', icon: 'opencode', state: 'Finished', detail: 'Index on query_id looks good.' },
+  { id: 'git', name: 'git status', app: 'Git', icon: 'git', state: '', detail: 'On branch main' },
 ];
+export type Task = (typeof tasks)[number];
 
-const AGENTS: readonly AgentRow[] = [
-  [
-    'claude', 'claude', 'migrate auth', 'Needs you · 4m', 'waiting', 'Needs you', 'api · feat/sessions', '1', 'Needs you',
-    [
-      ['ws-dim', '⏺ Read src/auth/session.ts'],
-      ['ws-dim', '⏺ Update db/migrations/0042_sessions.sql'],
-      ['ws-add', '+ create table sessions ('],
-      ['ws-add', '+   id uuid primary key,'],
-      ['ws-add', '+   user_id uuid not null,'],
-      ['ws-add', '+   expires_at timestamptz not null'],
-      ['ws-add', '+ );'],
-      ['ws-del', '- drop table legacy_tokens;'],
-      ['ws-dim', '⏺ Bash bun run db:migrate --env prod'],
-    ],
-    ['Run the migration against prod?', '❯ 1. Yes', '2. No, and tell Claude what to do'],
-  ],
-  [
-    'gemini', 'googlegemini', 'licence audit', 'Limit · resets in 42m', 'waiting', 'Needs you', 'web · chore/spdx', '2', 'Limited',
-    [
-      ['ws-dim', '▸ Scanning 184 packages in bun.lock'],
-      ['ws-ok', '✓ 181 MIT / Apache-2.0 / ISC verified'],
-      ['ws-warn', '⊘ Quota reached for Gemini 2.5 Pro'],
-      ['ws-dim', '  Window resets in 42m (16:40 local)'],
-      ['', '  State saved to .audit-progress.json'],
-    ],
-  ],
-  [
-    'codex', 'openai', 'port the bar', 'Working · 12m', 'working', 'Working', 'kirx · feat/glass-rail', '3', 'Working',
-    [
-      ['ws-dim', '▸ Editing python/kittymux_pages.py'],
-      ['ws-add', '+ draw_rounded_ring(surface, rect, radius=12)'],
-      ['ws-add', '+ dim_unfocused_panes(alpha=0.58)'],
-      ['ws-dim', '▸ Running python3 -m unittest tests.test_palette'],
-      ['ws-ok', '  42 tests passing · watching layout diff…'],
-    ],
-  ],
-  [
-    'opencode', 'opencode', 'release notes', 'Finished', 'done', 'Finished', 'docs · main', '4', 'Finished',
-    [
-      ['ws-dim', '▸ Summarised 14 commits since v0.9.4'],
-      ['ws-add', '+ Updated CHANGELOG.md under [Unreleased]'],
-      ['ws-ok', '✓ python3 -m unittest tests.test_docs (ok)'],
-      ['ws-ok', '✓ Ready for review — waiting on you'],
-    ],
-  ],
-  [
-    'shell', 'shell', 'shell', '~/code/api', 'idle', 'Idle', 'api · feat/sessions', '5', '',
-    [
-      ['', '$ kirx sessions ls'],
-      ['ws-ok', '* quiet-harbor   5 tabs  (1 needs you)'],
-      ['ws-dim', '  amber-ridge    3 tabs  (parked)'],
-      ['ws-dim', '  misty-cove     1 tab   (parked)'],
-    ],
-  ],
-];
+export function Keys({ chord }: { chord: string }) {
+  return <span className="keys">{chord.split(' ').map(key => <kbd key={key}>{key}</kbd>)}</span>;
+}
 
-const USAGE = [
-  ['Codex', 'plus', [['5h · 3h 49m', 99, 34, 'var(--st-waiting)'], ['wk · 4d 18h', 63, 42, 'var(--st-done)']]],
-  ['Claude', 'max', [['5h · 2h 12m', 44, 56, 'var(--st-working)'], ['wk · 3d 06h', 29, 48, 'var(--st-done)']]],
-] as const;
+// A paused demo spends no time advancing its script, including in a background tab.
+export function usePlayback(ref: RefObject<HTMLElement | null>) {
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    const motion = matchMedia('(prefers-reduced-motion: reduce)');
+    let visible = false;
+    const update = () => setPlaying(visible && !document.hidden && !motion.matches);
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.intersectionRatio >= 0.35;
+      update();
+    }, { threshold: 0.35 });
+    observer.observe(ref.current!);
+    motion.addEventListener('change', update);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      observer.disconnect();
+      document.removeEventListener('visibilitychange', update);
+      motion.removeEventListener('change', update);
+    };
+  }, [ref]);
+  return playing;
+}
 
-const GROUPS = ['Needs you', 'Working', 'Finished', 'Idle'] as const;
-const TABS = [['agents', 'Agents'], ['usage', 'Usage'], ['inbox', 'Inbox']] as const;
-
-function AgentMark({ mark, className }: { mark: Mark; className?: string }) {
-  if (mark === 'shell') return <span className={cn('ws-mark ws-mark-shell', className)} aria-hidden="true">&gt;_</span>;
+export function TaskRow({ task, selected, choose, preview, stacked = false }: {
+  task: Task; selected: boolean; choose: () => void; preview?: (show: boolean) => void; stacked?: boolean;
+}) {
   return (
-    <span className={cn('ws-mark', className)} aria-hidden="true">
-      <i style={{ maskImage: `url(/brand/marks/${mark}.svg)`, WebkitMaskImage: `url(/brand/marks/${mark}.svg)` }} />
-    </span>
+    <button type="button" className="task" data-task={task.id} data-state={task.state}
+      aria-label={[task.name, task.app, task.state, task.detail].filter(Boolean).join(', ')}
+      aria-pressed={selected} onClick={choose}
+      onPointerEnter={e => { if (e.pointerType === 'mouse') preview?.(true); }}
+      onPointerLeave={() => preview?.(false)} onFocus={() => preview?.(true)} onBlur={() => preview?.(false)}>
+      <span className={stacked ? 'tile stacked' : 'tile'}><img alt="" width="20" height="20" src={'/brand/tiles/' + task.icon + '.png'} /></span>
+      <span className="task-title">{task.name}</span>
+      {['Needs you', 'Failed'].includes(task.state) && <span className="detail">{task.detail}</span>}
+      <span className="mark" aria-hidden="true">{{ Working: '⋯', Finished: '✓', Failed: '!' }[task.state]}</span>
+    </button>
   );
 }
 
-/** Interactive Stageshow preview of kirX (pixel sidebar, panes, command palette, pane numbers, Usage, Inbox). */
-export function Workspace({ className }: { className?: string }) {
-  const [sideTab, setSideTab] = useState<SideTab>('agents');
-  const [selectedId, setSelectedId] = useState('claude');
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [showNumbers, setShowNumbers] = useState(false);
-  const [splitFocus, setSplitFocus] = useState(true);
-  const [dismissed, setDismissed] = useState(false);
+export function Preview({ task }: { task: Task }) {
+  return (
+    <div className="peek" role="status">
+      <strong>{task.name}</strong>
+      <div>{['filters','retry','schema','git'].includes(task.id) ? 'api' : 'orchard'} · {task.app}</div>
+      <div className="peek-info">
+        <strong className={task.state === 'Needs you' ? 'waiting' : ''}>{task.state === 'Needs you' ? 'Waiting for permission' : task.state}</strong>
+        {task.detail}
+      </div>
+    </div>
+  );
+}
 
-  const active = AGENTS.find((a) => a[0] === selectedId) ?? AGENTS[0];
-  const tabIndex = sideTab === 'agents' ? 0 : sideTab === 'usage' ? 1 : 2;
+export function Pane({ title, children, folder = 'orchard', icon, active = true }: {
+  title: string; children: ReactNode; folder?: string; icon?: string; active?: boolean;
+}) {
+  return (
+    <div className={active ? 'pane active' : 'pane'}>
+      <div className="pane-top">
+        {icon ? <i style={{ maskImage: 'url(/brand/marks/' + icon + '.svg)' }} /> : <span aria-hidden="true">❯_</span>}
+        <span>{title}</span><span className="folder">~/code/{folder}</span>
+        {active && <svg aria-hidden="true" className="pane-tools" viewBox="0 0 112 16" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="2" y="2" width="12" height="12" rx="2"/><rect x="26" y="2" width="12" height="12" rx="2"/>
+          <path d="M8 2v12M26 8h12M53 10h-4V1h9v4"/><rect x="53" y="5" width="9" height="9" rx="1"/>
+          <path d="M75 10v3h3m-3 0 4-4m6-3V3h-3m3 0-4 4m19-3 8 8m0-8-8 8"/>
+        </svg>}
+      </div>
+      <div className="term-code">{children}</div>
+    </div>
+  );
+}
 
+export function SearchPane() {
+  return (
+    <Pane title="Fix empty search" icon="openai">
+      <div className="command">› Fix blank searches</div>
+      <p><b>• Explored</b><br/><span className="dim">　└ Read search.ts, search.test.ts</span></p>
+      <p className="explanation">• Spaces slip past the empty check.<br/>　I’ll trim the query first.</p>
+      <p><b>• Edited</b> src/search.ts <span className="good">+2</span> <span className="bad">−1</span></p>
+      <div className="diff">
+        <div>18　<span className="purple">const</span> q = input.value</div>
+        <div className="bad">19 − if (!q) return []</div>
+        <div className="good">19 + const term = q.trim()</div>
+        <div className="good">20 + if (!term) return []</div>
+      </div>
+      <p>• Working <span className="dim">(12s · esc to interrupt)</span></p>
+      <div className="command dim">› <i className="caret" /> Ask a follow-up</div>
+    </Pane>
+  );
+}
+
+function Editor({ active = false }) {
+  return (
+    <Pane title="search.ts" icon="neovim" active={active}>
+      <span className="dim">17</span> <span className="purple">function</span> <span className="gold">search</span>(input) {'{'}<br/>
+      <span className="dim">18</span>　<span className="purple">const</span> q = input.value<br/>
+      <span className="dim">19</span>　<span className="purple">const</span> term = q.<span className="gold">trim</span>()<br/>
+      <span className="dim">20</span>　<span className="purple">if</span> (!term) <span className="purple">return</span> []<br/>
+      <span className="dim">21</span>　<span className="purple">return</span> index.<span className="gold">find</span>(term)<br/>
+      <span className="dim">22</span> {'}'}<div className="vim">NORMAL　search.ts<span>19:12</span></div>
+    </Pane>
+  );
+}
+
+type Decision = 'yes' | 'no' | null;
+
+function Snapshots({ decision, answer }: { decision: Decision; answer: (choice: Decision) => void }) {
+  return (
+    <Pane icon="claude" title="Snapshots">
+      <div className="command">❯ Update the empty state</div>
+      <p><b>● Update</b>(src/Search.tsx)</p>
+      <div className="diff"><div className="bad">31 − No results</div><div className="good">31 + Try another search</div></div>
+      <p>● Two snapshots changed.</p>
+      <div className="request"><b className="gold">Bash command</b><br/>　bun test -u</div>
+      {decision ? <p role="status">{decision === 'yes' ? '● Updating snapshots…' : 'Cancelled. No snapshots changed.'}</p> :
+        <div className="options">
+          Do you want to proceed?
+          <button data-answer="yes" onClick={() => answer('yes')}>❯ 1. Yes</button>
+          <button data-answer="no" onClick={() => answer('no')}>　2. No</button>
+        </div>}
+    </Pane>
+  );
+}
+
+function TaskPane({ task }: { task: Task }) {
+  const output: Record<string, string> = {
+    filters: '• Edited src/filters.ts\n  + includeArchived: false\n\n• Running filter tests…',
+    retry: '● Read src/imports.ts\n\n● Running retry.test.ts…',
+    schema: '✓ Reviewed migrations/queries.sql\n✓ No changes needed',
+    contrast: '✓ Text on paper\n✓ Text on selected rows\n✓ Secondary text',
+    git: 'Changes not staged for commit\n\n  modified: src/filters.ts',
+  };
+  return <Pane title={task.name} folder={tasks.indexOf(task) >= 4 ? 'api' : 'orchard'}>
+    <div className="command">{task.app}　{task.name}</div>
+    <p>{task.detail}</p><p className="whitespace-pre-wrap">{output[task.id]}</p>
+    <p className="dim">{task.state} <i className="caret"/></p>
+  </Pane>;
+}
+
+export function Workspace() {
+  const workspace = useRef<HTMLDivElement>(null);
+  const playback = usePlayback(workspace);
+  const [manual, setManual] = useState(false);
+  const [selected, select] = useState('search');
+  const [decision, setDecision] = useState<Decision>(null);
+  const [compact, setCompact] = useState<boolean>();
+  const [peek, setPeek] = useState<string | null>(null);
+  const [activity, setActivity] = useState(false);
+  const [filter, setFilter] = useState<string | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const touched = () => setManual(true);
+  const choose = (id: string) => {
+    setPeek(null);
+    select(id);
+    setFilter(null);
+    if (matchMedia('(max-width: 700px)').matches) setCompact(true);
+  };
+  const answer = (choice: Decision) => {
+    setDecision(choice);
+    setPeek(null);
+  };
+  const reset = () => {
+    setCompact(undefined);
+    setActivity(false);
+    choose('search');
+    answer(null);
+  };
   useEffect(() => {
-    if (!paletteOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPaletteOpen(false); };
+    if (manual || !playback || decision) return;
+    const timer = selected === 'search'
+      ? setTimeout(() => select('snapshots'), 3000)
+      : setTimeout(() => setDecision('yes'), 3400);
+    return () => clearTimeout(timer);
+  }, [manual, playback, selected, decision]);
+  useEffect(() => {
+    if (filter !== null) search.current?.focus({preventScroll:true});
+  }, [filter]);
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.metaKey || event.shiftKey ||
+          !event.altKey || !event.ctrlKey || event.key.toLowerCase() !== 'y' || event.getModifierState('AltGraph')) return;
+      const el = workspace.current;
+      if (!el || (event.target !== document.body && !el.contains(event.target as Node)) ||
+          (event.target as HTMLElement).matches('input,textarea,[contenteditable]')) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.top >= innerHeight || rect.bottom <= 0) return;
+      touched();
+      choose('snapshots');
+    }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [paletteOpen]);
-
-  const jumpTo = (id: string) => {
-    setSelectedId(id);
-    setSideTab('agents');
-    setPaletteOpen(false);
-    setShowNumbers(false);
-  };
-
+  }, []);
+  const rows = tasks.map(t => t.id === 'snapshots' && decision ? {
+    ...t, state: decision === 'yes' ? 'Working' : '', detail: decision === 'yes' ? 'Updating snapshots' : 'Cancelled',
+  } : t);
+  const active = rows.find(t => t.id === selected)!;
+  const groups = activity ? ['Needs you','Working','Finished','Other tabs'] : ['orchard','api'];
+  const hovered = rows.find(t => t.id === peek);
   return (
-    <div role="region" aria-label="Interactive kirX workspace preview on made-up data" className={cn('ws', className)}>
-      <div className="ws-shell">
-        <div className="ws-beam-track" aria-hidden="true"><div className="ws-beam" /></div>
-        <div className="ws-win">
-          <div className="ws-toolbar">
-            <div className="ws-toolbar-group">
-              <span className="font-mono text-[11.5px] text-[var(--stage-muted)]">kitty · quiet-harbor</span>
-              <span className="hidden text-[11.5px] text-[var(--stage-muted)] sm:inline">Click any tab or toggle a view</span>
-            </div>
-            <div className="ws-toolbar-group">
-              <button type="button" className="ws-mode-btn" aria-pressed={paletteOpen} onClick={() => { setPaletteOpen((v) => !v); setShowNumbers(false); }}>
-                <span>Command palette</span>
-                <span className="ws-key hidden sm:inline">ctrl+alt+shift+space</span>
-              </button>
-              <button type="button" className="ws-mode-btn" aria-pressed={showNumbers} onClick={() => { setShowNumbers((v) => !v); setPaletteOpen(false); }}>
-                <span>Pane numbers</span>
-                <span className="ws-key hidden md:inline">ctrl+alt+e</span>
-              </button>
-              <button type="button" className="ws-mode-btn ws-hide-xs" aria-pressed={splitFocus} onClick={() => setSplitFocus((v) => !v)}>
-                Split focus
-              </button>
-            </div>
+    <div id="workspace" ref={workspace} role="group" aria-label="Try kirX with six simulated agents"
+      onFocusCapture={touched} onPointerDownCapture={touched}
+      onPointerMove={e => { if (e.movementX || e.movementY) touched(); }}
+      onKeyDown={e => { if (e.key === 'Escape') { setPeek(null); setFilter(null); } }}>
+      <div className="window hero-window terminal" data-compact={compact}>
+        <div className="sidebar">
+          <div className="bar-tools">
+            <button id="compact" aria-label="Toggle compact sidebar" onClick={() => {
+              setPeek(null);
+              setCompact(!(compact ?? matchMedia('(max-width: 700px)').matches));
+            }}>
+              <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="3.5" width="14" height="11" rx="2.5"/><path d="M7 4v10"/></svg>
+            </button>
+            <button aria-label="Search tabs" onClick={() => setFilter(filter === null ? '' : null)}>
+              <svg viewBox="0 0 18 18" aria-hidden="true"><circle cx="8" cy="8" r="5"/><path d="m12 12 4 4"/></svg>
+            </button>
+            <button aria-label="Group by activity" aria-pressed={activity} onClick={() => setActivity(!activity)}>
+              <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M6 5h9M6 9h9M6 13h9M3 5h.2M3 9h.2M3 13h.2"/></svg>
+              {!decision && <i className="dot"/>}
+            </button>
           </div>
-
-          <div className="ws-body">
-            <div className="ws-side">
-              <div className="ws-pills" role="tablist" aria-label="Sidebar views">
-                <span aria-hidden="true" className="ws-pill-thumb" style={{ transform: `translateX(${tabIndex * 100}%)` }} />
-                {TABS.map(([id, label]) => (
-                  <button key={id} type="button" role="tab" aria-selected={sideTab === id} className="ws-pill" onClick={() => setSideTab(id)}>{label}</button>
-                ))}
-              </div>
-
-              <div className="ws-head">
-                <img src="/brand/mascot-avatar-64.png" width={32} height={32} alt="" className="ws-avatar" />
-                <span className="min-w-0 flex-1">
-                  <span className="ws-head-title">quiet-harbor</span>
-                  <span className="ws-head-sub">5 tabs</span>
-                </span>
-                <span className="ws-chip">2 need you</span>
-              </div>
-
-              {sideTab === 'agents' && (
-                <div key="agents" className="view-swap flex flex-col gap-1">
-                  {GROUPS.map((g) => {
-                    const rows = AGENTS.filter((a) => a[5] === g);
-                    return (
-                      <div key={g} className={cn('ws-group', g === 'Idle' && 'ws-group-idle')} data-tone={rows[0][4]}>
-                        <div className="ws-group-head">
-                          <span>{g}</span>
-                          <span className="ws-count">{g === 'Idle' ? '' : rows.length}</span>
-                        </div>
-                        {rows.map(([id, mark, title, sub, tone, , , badge]) => (
-                          <button key={id} type="button" className={cn('ws-row', selectedId === id && 'ws-row-on')} data-tone={tone} aria-pressed={selectedId === id} onClick={() => jumpTo(id)}>
-                            <AgentMark mark={mark} className={tone === 'done' ? 'ws-mark-done' : undefined} />
-                            <span className="min-w-0 flex-1">
-                              <span className="ws-row-title">{title}</span>
-                              <span className="ws-row-sub">{tone === 'working' ? <span className="ws-spin" aria-hidden="true" /> : null}{sub}</span>
-                            </span>
-                            <span className="ws-row-badge">{badge}</span>
-                          </button>
-                        ))}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {sideTab === 'usage' && (
-                <div key="usage" className="view-swap flex flex-col gap-3 pt-1">
-                  {USAGE.map(([name, plan, windows]) => (
-                    <div key={name} className="ws-gauge-card">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-[var(--stage-fg)]">{name}</span>
-                        <span className="rounded-full bg-white/8 px-2 py-0.5 font-mono text-[11px] text-[var(--stage-muted)]">{plan}</span>
-                      </div>
-                      {windows.map(([label, pct, pace, color]) => (
-                        <div key={label} className="mt-2.5">
-                          <div className="mb-1 flex items-center justify-between text-[11.5px]">
-                            <span className="font-mono text-[var(--stage-muted)]">{label}</span>
-                            <span className="font-mono font-semibold tabular-nums" style={{ color }}>{pct}%</span>
-                          </div>
-                          <div className="ws-gauge-track">
-                            <div className="ws-gauge-fill" style={{ width: `${pct}%`, background: color }} />
-                            <span className="ws-gauge-pace" style={{ left: `${pace}%` }} aria-hidden="true" />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ))}
-                  <p className="px-1 text-[11.5px] text-[var(--stage-muted)]">Real local counters; live quotas are opt-in.</p>
-                </div>
-              )}
-
-              {sideTab === 'inbox' && (
-                <div key="inbox" className="view-swap flex flex-col gap-2.5 pt-1">
-                  {!dismissed ? (
-                    <div className="ws-gauge-card">
-                      <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--stage-muted)]">
-                        <span>Claude · api</span><span className="tabular-nums">4m ago</span>
-                      </div>
-                      <p className="mt-1 font-semibold text-[var(--stage-fg)]">Run the migration against prod?</p>
-                      <div className="mt-2.5 flex gap-2">
-                        <button type="button" className="note-btn note-btn-on" onClick={() => jumpTo('claude')}>Jump</button>
-                        <button type="button" className="note-btn" onClick={() => setDismissed(true)}>Dismiss</button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="ws-gauge-card text-[12px] text-[var(--stage-muted)]">
-                      <p>Dismissed locally. Nothing typed into Claude.</p>
-                      <button type="button" className="mt-2 text-[var(--link)] underline underline-offset-4" onClick={() => setDismissed(false)}>Restore item</button>
-                    </div>
-                  )}
-                  <div className="ws-gauge-card">
-                    <div className="flex items-center justify-between gap-2 text-[11.5px] text-[var(--stage-muted)]">
-                      <span>OpenCode · docs</span><span className="text-[var(--st-done)]">Finished</span>
-                    </div>
-                    <p className="mt-1 font-semibold text-[var(--stage-fg)]">Updated CHANGELOG.md</p>
-                    <div className="mt-2.5 flex gap-2">
-                      <button type="button" className="note-btn" onClick={() => jumpTo('opencode')}>Open pane</button>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="ws-main">
-              <div className="ws-pane ws-pane-on">
-                <div className="ws-pane-head">
-                  <AgentMark mark={active[1]} />
-                  <span className="ws-pane-title">{active[2]}</span>
-                  <span className="ws-pane-meta">{active[6]}</span>
-                  {active[8] ? <span className="ws-state" data-tone={active[4]}>{active[8]}</span> : null}
-                </div>
-                <div key={active[0]} className="ws-term view-swap">
-                  {active[9].map(([cls, text], i) => <p key={i} className={cls || undefined}>{text}</p>)}
-                  {active[10] ? (
-                    <div className="ws-ask">
-                      <p className="ws-ask-q">{active[10][0]}</p>
-                      <p className="ws-ask-opt ws-ask-on">{active[10][1]}</p>
-                      <p className="ws-ask-opt">{active[10][2]}</p>
-                    </div>
-                  ) : (
-                    <p className="mt-2">$ <span className="ws-caret" aria-hidden="true" /></p>
-                  )}
-                </div>
-                {showNumbers && <div className="ws-pane-num pop-in" aria-hidden="true"><span className="ws-pane-digit">1</span></div>}
-              </div>
-
-              <div className={cn('ws-pane ws-pane-secondary', splitFocus && 'ws-pane-dim')}>
-                <div className="ws-pane-head">
-                  <AgentMark mark="shell" />
-                  <span className="ws-pane-title">tests</span>
-                  <span className="ws-pane-meta">web · main</span>
-                </div>
-                <div className="ws-term">
-                  <p>$ bun test</p>
-                  <p className="ws-bar" style={{ width: '74%' }} />
-                  <p className="ws-bar" style={{ width: '58%' }} />
-                  <p className="ws-bar" style={{ width: '82%' }} />
-                  <p className="ws-bar" style={{ width: '48%' }} />
-                  <p className="ws-bar" style={{ width: '66%' }} />
-                  <p className="ws-ok mt-1">128 pass · 0 fail</p>
-                  <p className="mt-2">$ git status --short</p>
-                  <p className="ws-dim">M db/migrations/0042_sessions.sql</p>
-                  <p className="ws-dim">M src/auth/session.ts</p>
-                  <p className="mt-1">$ <span className="ws-caret" aria-hidden="true" /></p>
-                </div>
-                {showNumbers && <div className="ws-pane-num pop-in" aria-hidden="true"><span className="ws-pane-digit">2</span></div>}
-              </div>
-
-              {paletteOpen && (
-                <div className="ws-palette-scrim" onClick={() => setPaletteOpen(false)}>
-                  <div role="dialog" aria-label="Command palette preview" className="ws-palette pop-in" onClick={(e) => e.stopPropagation()}>
-                    <div className="ws-search">
-                      <span className="ws-search-q"><span className="ws-caret" aria-hidden="true" />Search tabs, agents, sessions…</span>
-                      <button type="button" className="ws-key cursor-pointer" onClick={() => setPaletteOpen(false)}>esc</button>
-                    </div>
-                    <div className="ws-pal-group">Needs you</div>
-                    <button type="button" className="ws-pal-row ws-pal-on" onClick={() => jumpTo('claude')}>
-                      <AgentMark mark="claude" />
-                      <span className="min-w-0 flex-1 truncate">Run the migration against prod?</span>
-                      <span className="ws-pal-meta">api · 4m</span>
-                      <span className="ws-key">⏎</span>
-                    </button>
-                    <div className="ws-pal-group">Tabs</div>
-                    <button type="button" className="ws-pal-row" onClick={() => jumpTo('codex')}>
-                      <AgentMark mark="openai" /><span className="min-w-0 flex-1 truncate">port the bar</span><span className="ws-pal-meta">kirx · working</span>
-                    </button>
-                    <button type="button" className="ws-pal-row" onClick={() => jumpTo('opencode')}>
-                      <AgentMark mark="opencode" /><span className="min-w-0 flex-1 truncate">release notes</span><span className="ws-pal-meta">docs · finished</span>
-                    </button>
-                    <div className="ws-pal-group">Actions</div>
-                    <button type="button" className="ws-pal-row" onClick={() => { setSideTab('usage'); setPaletteOpen(false); }}>
-                      <span className="ws-mark ws-mark-plus" aria-hidden="true">◔</span>
-                      <span className="min-w-0 flex-1 truncate">Open usage &amp; quota gauges</span>
-                      <span className="ws-pal-meta">local</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
+          {groups.map(group => {
+            const list = rows.filter((t,i) => group === (activity ? t.state || 'Other tabs' : i < 4 ? 'orchard' : 'api'));
+            return list.length > 0 && <div key={group} className="task-list">
+              <div className="project">{group}</div>
+              {list.map(t => <TaskRow key={t.id} task={t} selected={selected === t.id}
+                stacked={t.id === 'search'} choose={() => choose(t.id)} preview={on => setPeek(on ? t.id : null)}/>)}
+            </div>;
+          })}
+          {hovered && <Preview task={hovered}/>}
         </div>
+        <div className="panes" key={selected}>
+          {selected === 'search' ? <>
+            <SearchPane/>
+            <div className="aux"><Editor/>
+              <Pane title="zsh" active={false}>
+                <span className="gold">orchard</span> <span className="purple">main</span> ❯ bun test search
+                <p>search.test.ts<br/><span className="good">✓</span> ignores empty queries<br/><span className="good">✓</span> trims leading spaces<br/><span className="good">✓</span> finds an exact match</p>
+                <p><span className="good">8 pass</span>　0 fail　[42ms]</p>
+              </Pane>
+            </div>
+          </> : selected === 'snapshots' ? <Snapshots decision={decision} answer={answer}/>
+            : selected === 'editor' ? <Editor active /> : <TaskPane task={active}/>}
+        </div>
+        {filter !== null && <div className="tab-search">
+          <div><input type="search" value={filter} ref={search} aria-label="Search tabs" placeholder="Search tabs" onChange={e => setFilter(e.target.value)}/>
+          <button onClick={() => setFilter(null)}>Close</button></div>
+          {rows.filter(t => t.name.toLowerCase().includes(filter.toLowerCase())).map(t =>
+            <button key={t.id} onClick={() => choose(t.id)}>{t.name}</button>)}
+        </div>}
       </div>
+      <div className="hero-actions">
+        <button id="jump" aria-keyshortcuts="Control+Alt+Y" onClick={() => choose('snapshots')}>
+          <Keys chord="Ctrl Alt Y"/><span>{decision ? 'Go to Claude' : 'Jump to Claude’s question'}</span>
+        </button>
+        <button id="reset" onClick={reset}>Reset</button>
+      </div>
+      <span className="sr-only" role="status">{manual && [active.name,active.state,active.detail].join('. ')}</span>
     </div>
   );
 }

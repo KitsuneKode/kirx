@@ -1,32 +1,30 @@
-/* The kirX palette. Grounded in the mascot (assets/brand/mascot.png: slate-blue field, cream face, pink accent)
-   and tuned for crisp developer-tool contrast. Light is cool slate-paper with deep ink; dark is deep obsidian-navy
-   (a full second theme, never an inversion). The hero stage is night in both themes: it is the terminal's world.
-   Every text pair is asserted >= 4.5:1 by src/lib/contrast.test.ts. */
+/* Sidelong. The page uses Damson and paper. The demo keeps the neutral kitty rig colours. */
 :root {
-  --bg: #F5F7FB;
-  --fg: #0D1424;
-  --muted: #4A5568;
+  --bg: #FFF6FA;
+  --fg: #190F1A;
+  --muted: #594554;
   --surface: #FFFFFF;
-  --surface-hi: #E9EDF5;
-  --link: #BC1A43;
-  --brand: #2B4570;
-  --on-brand: #F8F4EC;
-  --on-brand-soft: #D6E0F0;
-  --pink: #FB4C74;
-  --on-pink: #0D1424;
-  --code-bg: #0A0F1C;
+  --surface-hi: #F4E6F0;
+  --link: #AE247D;
+  --brand: #501F48;
+  --on-brand: #FFF6FA;
+  --on-brand-soft: #F6E2EE;
+  --pink: #F091CA;
+  --on-pink: #190F1A;
+  --code-bg: #0D1116;
   --code-fg: #EDF1F8;
   --line: rgb(13 20 36 / 0.10);
   --line-strong: rgb(13 20 36 / 0.16);
   /* the night stage: the product's world, dark in both themes */
-  --stage-bg: #050811;
-  --stage-fg: #EDF1F9;
-  --stage-muted: #94A1B9;
-  --stage-glass: #0C1322;
-  --stage-row: #141D31;
-  --st-working: #7AB0FF;
-  --st-waiting: #F5BA62;
-  --st-done: #6FD69D;
+  --stage-bg: #0A0D11;
+  --stage-fg: #DCE0E5;
+  --stage-muted: #A0A6AE;
+  --stage-glass: #0D1116;
+  --stage-row: #20252D;
+  --st-working: #A0A6AE;
+  --st-waiting: #61AEFF;
+  --st-failed: #FF9189;
+  --st-done: #7CE48E;
   /* Emil Kowalski custom easing curves + durations */
   --ease: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-out: var(--ease);
@@ -49,29 +47,30 @@
 }
 
 .dark {
-  --bg: #070B13;
-  --fg: #EFF3FA;
-  --muted: #9BA7BE;
-  --surface: #0E1422;
-  --surface-hi: #161F33;
-  --link: #FF8BA7;
-  --brand: #21375A;
-  --on-brand: #F8F4EC;
-  --on-brand-soft: #CFDCEE;
-  --pink: #FB4C74;
-  --on-pink: #0D1424;
-  --code-bg: #050810;
+  --bg: #1B101C;
+  --fg: #FFF6FA;
+  --muted: #DCC4D3;
+  --surface: #271927;
+  --surface-hi: #352335;
+  --link: #FFACDC;
+  --brand: #501F48;
+  --on-brand: #FFF6FA;
+  --on-brand-soft: #F6E2EE;
+  --pink: #F091CA;
+  --on-pink: #190F1A;
+  --code-bg: #0D1116;
   --code-fg: #EDF1F8;
   --line: rgb(239 243 250 / 0.10);
   --line-strong: rgb(239 243 250 / 0.18);
-  --stage-bg: #050811;
-  --stage-fg: #EDF1F9;
-  --stage-muted: #94A1B9;
-  --stage-glass: #0C1322;
-  --stage-row: #141D31;
-  --st-working: #7AB0FF;
-  --st-waiting: #F5BA62;
-  --st-done: #6FD69D;
+  --stage-bg: #0A0D11;
+  --stage-fg: #DCE0E5;
+  --stage-muted: #A0A6AE;
+  --stage-glass: #0D1116;
+  --stage-row: #20252D;
+  --st-working: #A0A6AE;
+  --st-waiting: #61AEFF;
+  --st-failed: #FF9189;
+  --st-done: #7CE48E;
   color-scheme: dark;
 }
 

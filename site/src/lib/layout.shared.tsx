@@ -10,7 +10,7 @@ import { ThemeToggle } from '@/components/theme-toggle';
 export function baseOptions(inList = false): BaseLayoutProps {
   return {
     nav: {
-      title: <Logo size={30} textClassName="text-base" />,
+      title: <Logo size={30} />,
       url: '/',
     },
     links: [
