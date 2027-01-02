@@ -449,11 +449,11 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(event["body"], body)
         self.assertNotIn("prompt_id", event)
 
-    def test_wait_reopens_snapshot(self):
+    def test_wait_reopens_snapshot_without_file_watches(self):
         def change(_):
             self.write("agents", agents=[dict(self.agent, state="done", since=43)])
 
-        with patch.object(mcp.time, "sleep", side_effect=change):
+        with patch("kittymux_board_pane.watch", return_value=None), patch.object(mcp.time, "sleep", side_effect=change):
             result = self.call("wait_state", key=KEY, states=["done"], timeout=1)
         self.assertFalse(result["timed_out"])
         self.assertEqual(result["agent"]["since"], 43)

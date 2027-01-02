@@ -231,15 +231,24 @@ class MuxAskTests(unittest.TestCase):
             self.assertEqual((r.returncode, r.stdout, left, self.status_calls), (0, "", [], []))
 
     def test_ambiguous_or_hidden_payload_is_not_offered(self):
-        for command in ("ls\n", "ls\x00hidden", "ls\u202ehidden", ["ls", 1], {"x": "ls"}):
+        for command in ("ls\x00hidden", ["ls", 1], {"x": "ls"}):
             r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": command}},
                                    {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, wait="1")
             self.assertEqual((r.stdout, left, self.status_calls), ("", [], []))
 
-    def test_what_cannot_be_read_whole_is_not_offered(self):
-        for cmd in ("echo " + "x" * 300, "echo a\necho b"):
-            r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": cmd}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"})
-            self.assertEqual((r.stdout, left), ("", []))
+    def test_long_and_escaped_commands_are_held_exactly_or_explain_the_limit(self):
+        for cmd in ("echo " + "x" * 300, "echo a\necho b", "ls\n", "ls\u202ehidden"):
+            seen = {}
+            r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": cmd}},
+                                   {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"},
+                                   answer=lambda req: (seen.update(req), Q.seal(req, "deny"))[1])
+            self.assertEqual(seen["what"], "Run: " + cmd if cmd.isprintable() else "Run (JSON): " + json.dumps(cmd))
+            self.assertEqual(left, [])
+        r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "x" * 2000}},
+                               {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"})
+        self.assertEqual((r.stdout, left), ("", []))
+        self.assertIn("2005 characters", self.status_calls[0])
+
 
     def test_no_answer_falls_back_to_the_agents_prompt(self):
         r, left = self.run_ask({"tool_name": "Edit", "tool_input": {"file_path": "/tmp/x"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, wait="1")

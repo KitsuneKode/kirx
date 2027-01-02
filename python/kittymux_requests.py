@@ -283,7 +283,7 @@ def _describe(payload, agent):
         command = args["command"]
         if isinstance(command, list) and command and all(isinstance(a, str) for a in command):
             command = shlex.join(command)
-        if not isinstance(command, str) or not command.strip():
+        if not isinstance(command, str) or not command.strip() or "\0" in command:
             raise Stale
         # An escaped command is labelled, so a literal backslash-n is distinct from a newline.
         what = "Run: " + command if command.isprintable() else "Run (JSON): " + json.dumps(command)
