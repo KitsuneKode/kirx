@@ -111,12 +111,16 @@ def describe(windows, active=None) -> list:
     """`words`' input from kitty's windows. Overlays stand for the pane under them."""
     import kittymux_agents
     from kittymux_cards import foreground
+    from kittymux_closerule import card
     out = []
     for w in sorted((w for w in windows if getattr(w, "overlay_parent", None) is None), key=lambda w: w is not active):
         uv = getattr(w, "user_vars", None) or {}
         if uv.get("kittymux_rex_session") and uv.get("kittymux_rex_block"):
             agent = str(uv.get("kittymux_rex_agent") or "")
             out.append((kittymux_agents.product_label(agent) if agent in kittymux_agents.AGENTS else "this pane", "rex"))
+            continue
+        if card(w):
+            out.append(("Ideas", "prompt"))
             continue
         name = program(foreground(w.child)[0], uv)
         kind = "prompt" if w.at_prompt else "shell" if name in SHELLS or name == "shell" else "run"

@@ -48,6 +48,17 @@ def _ended(window, panes: dict) -> str:
     return program(argv) if argv else ""
 
 
+def card(window) -> bool:
+    """A pager or a card of ours over a pane, or Ideas beside one. Closing it takes nothing away: Ideas saves as you go, an unfinished line too."""
+    if getattr(window, "overlay_parent", None) is not None:
+        return True
+    if not (getattr(window, "user_vars", None) or {}).get("kittymux_ideas_project"):
+        return False
+    from kittymux_board import is_board
+    from kittymux_cards import foreground
+    return is_board(foreground(window.child)[0])
+
+
 def check(windows, setting: str | None = None) -> tuple[dict, list]:
     """({window id (str): (state, its name)}, ids to ask about, the most urgent first) for the panes a close would take."""
     setting = setting or mode()
@@ -66,8 +77,8 @@ def check(windows, setting: str | None = None) -> tuple[dict, list]:
         key = str(w.id)
         state, agent = verdicts.get(key) or ("", "")
         name = kittymux_agents.product_label(agent) if agent else ""
-        if state not in guard.BUSY and getattr(w, "overlay_parent", None) is not None:
-            continue                              # a pager or a card over the pane: closing it takes nothing away
+        if state not in guard.BUSY and card(w):
+            continue
         if state not in guard.BUSY:
             command = [] if agent or w.at_prompt else foreground(w.child)[0]
             if agent:

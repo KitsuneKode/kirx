@@ -298,6 +298,7 @@ def run():
             self.quit_loop()
 
         def finalize(self):
+            model.keep()
             for fd in (self.fd, self.tabs):
                 if fd is not None:
                     self.asyncio_loop.remove_reader(fd)

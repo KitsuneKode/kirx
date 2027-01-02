@@ -486,6 +486,17 @@ class Ideas:
         self.snapshot = change(self.path, "add", text=self.draft)
         self.current = len(self.snapshot.ideas) - 1
 
+    def keep(self):
+        """The panel ends with a line not saved yet. Only Esc throws it away."""
+        items = self.snapshot.ideas
+        if not self.editing or not self.draft.strip() or self.editing == "edit" and items[self.current].text == self.draft:
+            return
+        for _ in range(2):                  # once more when its idea is gone: that adds it as a new one
+            with suppress(ValueError, OSError):
+                self.save()
+                self.editing = ""
+                return
+
     def find(self, text, at):
         """Where that idea is now: at `at`, unless another program's lines moved it."""
         items = self.snapshot.ideas
