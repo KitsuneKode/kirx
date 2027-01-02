@@ -128,7 +128,7 @@ sleep .5                                                      # time for a secon
 [ "$(titles | wc -w)" = $((before - 1)) ] || fail "a held key closed more than one pane: $(titles)"
 echo "  ok   a key held on an idle pane closes that one only"
 focus_tab busy; key ctrl+shift+w; soon asks "$TB" || fail "it did not ask again"
-# 2. the question lapses on its own; the pane stays
+# 2. the question lapses on its own; the pane stays. Only the file is read here: a `kitty @` call would wake kitty and hide a redraw that never came
 soon quiet "$TB" || fail "the question did not lapse after ~4 s"
 echo "  ok   the question lapses after ~4 s and the pane stays"
 # 3. the key twice closes it
