@@ -258,9 +258,10 @@ class Ending(Folder):
             os.utime(self.dir / "kirx/views" / ident, (time.time() - n,) * 2)
         rows = left.kept_items()
         self.assertEqual([(r["title"], r["detail"].split(",")[0]) for r in rows],
-                         [("End all idle", "2 shells at the prompt"), ("bash", "at its prompt"), ("bash", "at its prompt"), ("sleep", "running")])
-        self.assertEqual([r["stop"]["pid"] for r in rows[1:3]], two[::-1])
-        boss, action = mock.Mock(), palette.validate_action(rows[0]["action"], in_kitty=True)
+                         [("bash", "at its prompt"), ("bash", "at its prompt"), ("End all idle", "2 shells at the prompt"), ("sleep", "running")])
+        self.assertEqual([r["stop"]["pid"] for r in rows[:2]], two[::-1])
+        self.assertEqual(rows[1]["detail"], "at its prompt")                             # no age yet, and no comma for it
+        boss, action = mock.Mock(), palette.validate_action(rows[2]["action"], in_kitty=True)
         kittymux_kept.act(boss, action)
         self.assertEqual(boss.run_background_process.call_args.args[0][1:], ["left", "end", "idle"])
 
@@ -353,6 +354,21 @@ class Closing(Folder):
                 got = K._as_launch_command(lambda w, o: list(line))(self.window, ours)
             self.assertNotIn(secret, " ".join(got))
             self.assertEqual([t for t in got if t.startswith("--env=") and K.WAS not in t], ["--env=LANG=C", "--env=EDITOR=vi"])
+
+
+@unittest.skipUnless(shutil.which("kitty"), "needs kitty")
+class Opening(Folder):
+    def test_a_pane_that_is_only_opening_says_what_it_will_run(self):
+        """The sidebar asks in the first milliseconds, and named the tab "shell" for good when it heard nothing."""
+        viewer = self.dir / os.path.basename(K.CLIENT)
+        shutil.copy(shutil.which("sleep"), viewer)
+        pid = self.start(str(viewer), "60").pid
+        code = f"""import sys; sys.path.insert(0, {str(ROOT / 'python')!r})
+import kittymux_kept as K
+c = K.Kept().__new__(K.Kept()); c.pid, c.cwd, c.argv, c.child_fd, c._kirx_keeps = {pid}, '/', ['/bin/bash', '--posix'], 0, True
+print(c.foreground_processes)"""
+        got = subprocess.run(["kitty", "+runpy", code], capture_output=True, text=True, timeout=20)
+        self.assertEqual(got.stdout.strip(), str([{"pid": pid, "cmdline": ["/bin/bash", "--posix"], "cwd": "/"}]), got.stderr[-500:])
 
 
 class Plan(Folder):

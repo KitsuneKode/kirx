@@ -582,7 +582,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
             hint = "Type a port" if (self.data.get("forwards") or ([], ""))[1] else "Search"
             keys = ("Enter Open    " if row.get("action") else "") + ("Delete Stop    " if row.get("stop") else "")
             page = page._replace(hint=hint, keys=keys + "Esc Close")
-        keys = self.note or page.keys
+        keys = self.note or next((it["foot"] for it in self.shown[self.cur.index:self.cur.index + 1] if it.get("foot")), page.keys)
         empty = page.empty if self.page in self.data or self.page in ("palette", "request") else "Reading…"
         empty = "Reading…" if self.page == "usage" and self.busy else empty
         note = f"Nothing matches “{self.cur.query}”." if self.cur.query else empty

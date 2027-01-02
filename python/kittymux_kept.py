@@ -552,7 +552,10 @@ def Kept():
         @property
         def foreground_processes(self):
             try:
-                return [self.process_desc(pid) for pid in K.processes_in_group(front(self))]
+                group = front(self)
+                if group < 0:                                                # only opening: what it was asked to run
+                    return [{"pid": self.pid, "cmdline": list(self.argv), "cwd": self.cwd}]
+                return [self.process_desc(pid) for pid in K.processes_in_group(group)]
             except Exception:
                 return []
 

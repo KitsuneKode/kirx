@@ -105,13 +105,13 @@ def offer(sdir: str) -> list:
     if not kittymux_switches.unanswered("rex-persist", sdir) or K.lacking():
         return []
     group = "Keep tabs running when kitty closes?"
-    return [dict(palette._item(group, title, detail, action={"op": op}), words="rex persist keep") for title, detail, op in (
-        ("Keep running", "from the next tab on", "kept-on"), ("Not now", "Settings has it too", "kept-off"))]
+    return [dict(palette._item(group, title, right=right, action={"op": op}), words="rex persist keep", icon=icon) for title, right, op, icon in (
+        ("Keep running", "from the next tab on", "kept-on", "start"), ("Not now", "Settings has it too", "kept-off", "remove"))]
 
 
 def kept_items() -> list:
-    """What runs in Rex without a window: Enter opens it where it was, Delete ends it. Old shells at their prompt come first, and all of
-    them can go at once; nothing is ended by itself."""
+    """What runs in Rex without a window: Enter opens it where it was, Delete ends it. Old shells at their prompt come first. The row that
+    ends them all comes after them: Enter on a page just opened must not end anything. Nothing is ended by itself."""
     import kittymux_ask
     import kittymux_kept as K
     import kittymux_palette as palette
@@ -120,13 +120,13 @@ def kept_items() -> list:
     rows = sorted(((not K.idle(v), v["since"], v) for v in K.alone()), key=lambda r: r[:2])
     for busy, since, v in rows:
         place = K.cwd(v)
-        it = palette._item("Kept running", kittymux_ask.program(K.command(v)), "running" if busy else f"at its prompt, {_age(max(0, now - since))}",
+        it = palette._item("Kept running", kittymux_ask.program(K.command(v)), "running" if busy else ", ".join(filter(None, ("at its prompt", _age(now - since)))),
                            right=palette.middle(os.path.basename(place.rstrip("/")) or "/", 18),
                            action={"op": "rex-block", "session_id": v["session"], "window_id": "", "block_id": v["block"]})
         it.update(words=f"{place} rex kept shell agent", help=palette.middle(place, 40), stop={"op": "kept-end", "pid": v["pid"], "start": v["start"]})
         out.append(it)
     if n := sum(not busy for busy, _since, _v in rows):
-        out.insert(0, palette._item("Kept running", "End all idle", f"{n} shell{'s' if n != 1 else ''} at the prompt", action={"op": "kept-idle"}))
+        out.insert(n, palette._item("Kept running", "End all idle", f"{n} shell{'s' if n != 1 else ''} at the prompt", action={"op": "kept-idle"}) | {"foot": "Enter ends them"})
     return out
 
 
