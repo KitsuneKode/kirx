@@ -1,4 +1,4 @@
-"""The small question card as a picture: a title, reason, optional deadline and two buttons. The palette's surface, radius, border, ink and type
+"""The small question card as a picture: a title, a line or a few (parted by newlines) and two buttons. The palette's surface, radius, border, ink and type
 (kittymux_cardpx), so it is the same card. Pure: no kitty imports."""
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def render(title: str, line: str, yes: str, no: str, pal, room_w: float, scale: 
     """`chosen` is the button Enter presses; it is the filled one."""
     s = scale
     width = min(WIDTH, max(1.0, room_w / s - 2 * CP.MARGIN, min(CP.MIN_CARD_W, room_w / s)))
-    lines = line.split("\n", 1)
+    lines = line.split("\n")
     extra = (len(lines) - 1) * LINE_STEP
     buttons = BUTTON_Y + extra
     w, h = max(1, round(width * s)), max(1, round((HEIGHT + extra) * s))

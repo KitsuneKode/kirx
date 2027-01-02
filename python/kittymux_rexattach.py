@@ -61,6 +61,10 @@ class ProtocolError(Exception):
     pass
 
 
+class Declined(ProtocolError):
+    """An answer, and it is no. Any other ProtocolError is an answer nobody can read."""
+
+
 class ResumeRejected(ProtocolError):
     pass
 
@@ -445,7 +449,7 @@ class RexControl:
                 self.on_event(reply)
             if reply.get("type") == "response" and reply.get("id") == request_id:
                 if reply.get("error"):
-                    raise ProtocolError(f"Rex declined {method}")
+                    raise Declined(f"Rex declined {method}")
                 result = reply.get("payload")
                 if not isinstance(result, dict):
                     raise ProtocolError(f"invalid Rex result for {method}")

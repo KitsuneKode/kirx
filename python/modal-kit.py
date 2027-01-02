@@ -39,6 +39,9 @@ def handle_result(args, answer, target_window_id, boss):
     if "--listeners" in args:                                  # the card asks what this kitty forwards; nothing opens
         import kittymux_ports
         return json.dumps(kittymux_ports.snapshot(boss))
+    if "--keep" in args[:-1] and args[-1].isdigit():           # a move of this pane's agent asks what it is doing; nothing opens
+        import kittymux_keepalive
+        return kittymux_keepalive.now(boss, int(args[-1]))
     kind = next((a for a in reversed(args) if a in M.PAGES), "palette")
     extra = ("--page", kind)
     pointer = None
