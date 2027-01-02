@@ -176,7 +176,7 @@ def remember_closed(closed: list, rec: dict, now: float, limit: int = CLOSED_MAX
         return closed
     out = [c for c in closed if now - float(c.get("t", 0)) <= CLOSED_MAX_AGE_S]
     out.append(dict(rec, t=now))
-    return out[-limit:]
+    return sorted(out, key=lambda c: c["t"])[-limit:]
 
 
 def take_closed(closed: list, now: float) -> tuple[dict | None, list]:
@@ -267,14 +267,14 @@ def on_close(boss, window, data) -> None:
         if _chrome(window):
             return
         tab = window.tabref() if callable(getattr(window, "tabref", None)) else None
-        near = next((w.id for w in (tab.windows if tab is not None else []) if w.id != wid and not _chrome(w)), None) if tab is not None else None
+        near = next((w.id for w in (tab.windows if tab is not None else []) if w.id != wid and not getattr(w, "_kirx_closed", False) and not _chrome(w)), None) if tab is not None else None
         uv = getattr(window, "user_vars", None) or {}
         rec = {"cwd": _cwd_of(window) or remembered, "tab": getattr(tab, "id", None), "os": getattr(window, "os_window_id", None),
                "near": near, "title": str(getattr(window, "title", "") or "")[:120],
                "rex_block": str(uv.get("kittymux_rex_block") or ""),
                "rex_server": str(uv.get("kittymux_rex_server") or "")}
         with _RT.closed_lock:
-            _RT.closed = remember_closed(_RT.closed, rec, time.time())
+            _RT.closed = remember_closed(_RT.closed, rec, getattr(window, "_kirx_closed", 0) or time.time())
     except Exception:
         pass
 
@@ -314,7 +314,7 @@ def install() -> None:
 def _alive(boss):
     def ok(wid: int) -> bool:
         w = boss.window_id_map.get(wid)
-        return w is not None and not getattr(w, "destroyed", False) and not _chrome(w)
+        return w is not None and not getattr(w, "destroyed", False) and not getattr(w, "_kirx_closed", False) and not _chrome(w)
     return ok
 
 
@@ -375,7 +375,12 @@ def _try_rex_undo(boss, server: str = "", rec: dict | None = None) -> bool:
 
 def reopen(boss) -> bool:
     """Bring the last closed pane back in its folder (see `launch_plan`), using Rex undo-close when the newest
-    closed pane was Rex-backed and still has a live undo mark."""
+    closed pane was Rex-backed and still has a live undo mark. What is kept out of sight for a moment comes back as it was (kittymux_undo),
+    when nothing else was closed after it."""
+    import kittymux_undo
+    kept = kittymux_undo.newest(boss)
+    if kept is not None and all(c["t"] <= kept.closed for c in _RT.closed) and kittymux_undo.undo(boss, kept.number):
+        return True
     with _RT.closed_lock:
         rec, rest = take_closed(_RT.closed, time.time())
         if rec is None:

@@ -26,11 +26,15 @@ PR = {
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
     "toggle": 15,        # one visible change per sidebar click, steady text (above)
+    "ask": 67,           # the close question from every door, keys and clicks (closeguard)
+    "menus": 50,         # row, project, pane and sidebar targets, close and undo (ask)
+    "again": 30,         # ten cards in a row from one waiting program (ask)
     "cards_ink": 20,     # contrast of dimmed panes, light and dark (cards)
     "fuzz": 60,          # seeded random use: pile-ups, leftovers, memory (above)
-    "above": 50,         # bad intermediate swaps, reader and reload (palette)
+    "above": 58,         # bad intermediate swaps, reader and reload (palette)
     "cost": 45,          # pictures and publishes per action, by count (cards)
     "frames": 40,        # one frame for a typed letter, by count (cost)
+    "rest": 44,         # private memory, wake-ups and positive controls (cost)
     "exit": 40,          # what draws ends without a signal: kitty and the card (exit_save)
     "tabnav": 3,         # keyboard order follows grouped rows (panes)
     "native": 16,        # native divider pixels, cursor and fallback (resize)
@@ -40,9 +44,14 @@ PR = {
     "reload": 14,        # repeated reload of stale helpers (upgrade)
     "upgrade": 13,       # whole old release, existing CLI link (reload)
     "answer": 7,         # reject changed permission before typing (inbox)
+    "answers": 40,       # card allow, deny, reply, hook consent by effect (answer)
+    "board": 4,          # one panel, one paste without Enter, and every agent in a saved session
     "palette": 28,       # search, activation, hostile payloads (above)
     "projects": 11,      # save, reuse and rebuild splits (resume)
-    "closeguard": 26,    # key confirmation, lapse, disable (card_clicks)
+    "closeguard": 40,    # key confirmation, held keys, lapse, disable (card_clicks)
+    "ending": 30,        # leftovers of a closed pane, detached work survives (closeguard)
+    "close_actions": 45, # disappearing row, menu teardown and mixed close sequences (undo)
+    "undo": 35,          # the same program back in the same place, every way it ends (ending)
     "exit_save": 4,      # quit before autosave settles (resume)
     "workflow_argv": 7,  # newline paths and stale owners (workflows)
     "focus": 7,          # history and reopen in original cwd (panes)
@@ -81,7 +90,7 @@ FULL = {
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "ports"}
-NEWEST = {"card_clicks", "above", "fuzz", "cost", "frames", "cards", "cards_ink", "toggle", "agents"}
+NEWEST = {"close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "cards", "cards_ink", "toggle", "agents", "rest"}
 SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
 
 
@@ -101,7 +110,7 @@ def shards(version, full):
 
 def matrix(full):
     return [{"kitty": version, "shard": i, "agents": "agents" in names,
-             "cargo": bool(set(names) & {"card_clicks", "cards", "cards_ink", "toggle", "above", "fuzz", "cost", "frames", "start"})}
+             "cargo": bool(set(names) & {"close_actions", "card_clicks", "cards", "cards_ink", "toggle", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "start", "rest"})}
             for version in (VERSIONS if full else ENDS)
             for i, names in enumerate(shards(version, full))]
 

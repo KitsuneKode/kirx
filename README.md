@@ -42,6 +42,10 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 - **A sidebar that knows who needs you.** Tabs under their project, each a mark and a title. One colour in the whole window: the dot of an agent that needs you, with its question under the title. Three dots mean working, a plain dot means finished, a cross means failed. Colours come from your kitty theme.
 - **Command palette (shipped)**, one for everything (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Activity, usage, settings, keys, themes and folders are pages of the same card. Type to filter, Enter does it, one Esc closes it.
 - **Quiet panes.** A soft outline around the pane you are in, a header with its name and place when a tab is split, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
+- **Named setups.** Choose **Save tab as setup** in the palette. Search for its name or run `kirx setup morning` to reopen the programs, folders and splits. Review edits before running them.
+- **Fork conversation** in the palette opens a separate Claude Code or Codex conversation beside the original. Files are shared. Choose **Fork in new worktree** for separate files.
+- **Worktrees.** One branch and folder per agent. `kirx worktree new fix-login codex` makes one, with the ignored files you chose once (`kirx worktree files .env.local`). `kirx worktree put-away fix-login` moves the whole folder to your desktop's Trash, and `kirx worktree restore fix-login` brings it back. Neither deletes a file, and the branch stays.
+- **Ideas.** Search for **Ideas** in the palette or run `kirx board ideas` to open a checklist beside your work. **Put in Claude's prompt** pastes the highlighted idea, or the ticked ones as one line, and **Go there** takes you to it. You read it and press Enter yourself. The checklist lives in kirX state and works without Rex.
 - **Projects.** Run `kirx projects` to find tabs and earlier conversations by folder. Save a tab for **Start**. **Put away** leaves a project running when every pane is on local Rex.
 - **Sessions with names.** `kirx sessions start` or New session in the palette gives a fresh name like `quiet-harbor`. Switching hides a session while this kitty runs. Saving records its layout and can offer to resume agent conversations.
 - **Usage and settings.** How much of each plan is used and when it resets, and every switch in one list. Real local numbers or "unavailable", never made up; live quotas are opt-in.
@@ -117,6 +121,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 |---|---|
 | `ctrl+shift+n` | **New session** opens a named shell session in this pane’s folder |
 | `ctrl+shift+space` | Kitty Home — manage local kitty sessions |
+| In `kirx board ideas` | `a` add, `e` edit, Space tick, `d` delete, `u` undo the last deletion, `K`/`J` move up/down, arrows or Tab select, `c` put in Claude's prompt, `x` in Codex's, Enter on a button does the same, `g` go there afterwards, `r` refresh, Esc cancel or close |
 | `ctrl+alt+shift+p` | open Projects on the card, press again to close |
 | `ctrl+alt+,` / `ctrl+alt+.` | prev / next session |
 | `ctrl+alt+shift+a` | last session |
@@ -137,7 +142,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 | `ctrl+alt+shift+u` | reopen the agent conversation you closed last (it asks before resuming) |
 | Ctrl+Shift+click a localhost web link | Open a site from a remote pane launched with `kirx rex open`. Search **Port forwards** in the palette to open it again with Enter or stop it with Delete. |
 | Ctrl+backslash twice | detach from a Rex terminal inside `kirx rex attach` |
-| `ctrl+alt+shift+backspace` | reopen the pane you closed last: a shell in its folder, beside the pane it was next to (an agent's conversation comes back with `ctrl+alt+shift+u`) |
+| `ctrl+alt+shift+backspace` | bring back the tab or pane you closed last. For 30 seconds it is the same program, still running, in the same place (**Undo** at the foot of the sidebar does the same; `kirx settings set undo-close 1m`, `5m` or `off`). Later it is a new shell in its folder, beside the pane it was next to (an agent's conversation comes back with `ctrl+alt+shift+u`). The last tab of a window is not kept: it closes for good |
 | `ctrl+alt+shift+,` / `ctrl+alt+shift+.` | back / forward through the panes you were in, across tabs, like a browser's history |
 | `ctrl+alt+shift+equal` · `ctrl+alt+shift+minus` | float this pane over the kitty window (again: back in its tab) · minimize every floating pane, or bring them back (they keep running) |
 | `ctrl+shift+d` | split in the same folder, right for a wide pane or below for a tall one |
@@ -165,7 +170,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 | *kitty's own, still on* | `ctrl+shift+↑↓` or `j k` a line · `ctrl+shift+z` / `x` prompts · `ctrl+shift+h` scrollback in a pager (`/` searches) · `ctrl+shift+g` last command's output · `ctrl+shift+e` open a URL by letter · `ctrl+shift+f3` command palette (search every action) |
 | `alt+shift+hjkl` | resize pane (about 3 columns a press) |
 | `ctrl+alt+q` | close pane (asks about local programs, keeps Rex work running) |
-| `ctrl+shift+w` · `ctrl+shift+q` | close pane · close tab. Rex work keeps running. A verified idle Rex shell closes with undo. If a local agent is **working or needs you**, its row in the bar asks first ("Close? Press again"; a pane title bar, when shown, says "Close Claude Code? It is working · ctrl+shift+w again") and the same key within 4 s closes. If the row is hidden, kitty can show a dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings off closeguard` stops asking |
+| `ctrl+shift+w` · `ctrl+shift+q` | close pane · close tab. Rex work keeps running. A verified idle Rex shell closes with undo. If something would be lost, a small card asks first and says why: an agent that is **working or needs you**, a running program ("nvim is still running."), or a run that finished or failed and you have not looked at. Automatic leaves an idle shell alone. Cancel is selected first. Press `y` or repeat the shortcut to close. Escape keeps it. Holding the key does not answer. Without the drawn sidebar on kitty 0.51.1 its row in the bar asks ("Close? Press again") and the same key within 4 s closes. If the row is hidden, kitty can show a dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings set closeguard always` asks every time, `never` stops asking. The question shows how long you can undo. After that, foreground jobs get one second to exit. `kirx left` lists detached work. |
 | `ctrl+alt+shift+s` | save session now |
 | `ctrl+space` then a key | **leader mode** (opt-in: `install.sh --leader`) — `?` shows the card |
 
@@ -175,9 +180,15 @@ On Hyprland's scrolling layout the `ctrl+alt+` layer is WM-owned — kirX
 uses `ctrl+alt+g` (not `+a`), `shift+alt+arrows`, `ctrl+alt+0`, `ctrl+alt+q` so
 nothing gets silently swallowed.
 
+## Give several agents one task
+
+To start the same task in separate worktrees, run `kirx fanout "fix the login bug" claude,codex --name fix`. Each agent finds the task in a private file in its own worktree. Use `kirx fanout - claude,codex < task.txt` for a task with anything secret in it. See [fanout](docs/launcher.md).
+
 ## Attach a Rex terminal
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
+
+Both Rex attachment clients accept Unix sockets and loopback TCP only. For a remote server, point `-S` at the local end of an SSH or TLS tunnel.
 
 On Linux, `./install.sh` builds a small Rust client for Rex panes when Cargo is available. New panes use it automatically. Open panes keep running. If the client is missing or cannot start, kirX uses Python. Run `KIRX_REX_ATTACH=python kirx rex attach work` to use Python for one attachment.
 
@@ -307,6 +318,8 @@ pipeline), its hooks, and what the screen shows — de-duplicated into one event
 long); a finish inferred from a quiet screen is in the inbox and the bar but does not interrupt you. `~/.local/state/kittymux/inbox-snapshot.json` is the stable file a shell panel watches:
 see [docs/inbox.md](docs/inbox.md) and the Quickshell sample in [`addons/quickshell/`](addons/quickshell/README.md) (a sample against the documented contract; untested here).
 
+Press `Tab` on an agent in the Activity page to read its request and answer it. **Allow** and **Deny** go to the permission hook of Claude Code, Codex or Devin, for exactly the request on the card. If the hook is missing, **Allow and deny from here** shows which file changes and asks once. Until then **Deny** cancels a Claude Code or Codex request with Escape. **Reply** puts your words in the prompt of Claude Code, Codex or Antigravity, and you press Enter. Everything else opens the pane. `kirx answer KEY` does the same from a kitty pane. An agent cannot allow its own request by accident or with one command, but [a program that runs as you can](SECURITY.md#known-limits). See [what works with each agent](docs/users/notifications-and-inbox.mdx#what-works-with-each-agent).
+
 Use `kirx-mcp` as a local stdio server to list tabs and unread events, read a redacted screen tail and wait for state changes. It is read-only by default. If you set `KIRX_MCP_ALLOW_ANSWER=1` for the server, you must still confirm each decision in a local Zenity dialog. See the [MCP setup and tool limits](docs/developer/attention-protocol.mdx#connect-an-mcp-client).
 
 ### `kirx explain` — why is it in that state?
@@ -337,7 +350,9 @@ transitions — and are used as an input alongside the screen.
 
 ```sh
 kirx hooks --install      # merges the Claude Code hooks into ~/.claude/settings.json (backup first, idempotent)
-kirx hooks --install --ask  # also answer permission prompts from a desktop shell (opt-in; see docs/inbox.md)
+kirx hooks --devin --install  # Devin CLI permission hook for exec
+kirx hooks --codex --install  # Codex permission hook
+kirx hooks --install --ask  # also allow and deny Claude's requests from the card (opt-in; the card offers it too)
 kirx hooks --remove       # takes exactly those entries back out (backup first; every other hook untouched)
 kirx hooks                # or just print the snippet
 ```
@@ -454,8 +469,7 @@ outside the bar; release saves the width for this kitty.
 - never wider than a third of the window — kitty's own cap for vertical bars — or 60 columns;
 - a drag that goes silent for 2.5 s is abandoned, so the mouse can never stay captured.
 
-A long title fades out at the edge. **Right-click a tab** to go to it, rename it, split it, mute it or close it (close asks first while an
-agent is busy). With the drawn sidebar on kitty 0.51.1 the menu opens at the pointer. Search and its pages open a little above
+A long title fades out at the edge. Click a tab to open it. **Right-click a tab** to rename or split it, open it in its own window, mark it read, mute it, copy its folder path or close tabs. With the drawn sidebar on kitty 0.51.1, right-click a project, an empty spot or a pane card’s header for its own menu. Arrows wrap, letters jump and Escape closes the menu. Menu closes follow the same close setting as the keyboard. One question covers the whole batch and counts agents who need you before those still working. A desktop notice explains any tabs left open after a change. Search and its pages open a little above
 the centre of the whole window. The panes keep drawing behind them. Esc or a click outside returns to the original pane.
 Set `KITTYMUX_DEBUG=1` to log drag errors to `barsize-debug.log`.
 

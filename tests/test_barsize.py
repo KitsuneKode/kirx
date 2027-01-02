@@ -83,6 +83,17 @@ class BarsizeTests(unittest.TestCase):
             self.assertEqual(apply.call_count, 3)
             self.assertEqual(L.load(self.temp.name, os.getpid()), L.Layout("left", "full", 26))
 
+    def test_double_click_on_cross_spares_the_row_that_slides_under_it(self):
+        self.fdt.get_click_interval = lambda: .5
+        with patch("kittymux_pxbar.active", return_value=True), patch("kittymux_pxbar.band_at", return_value=None), \
+                patch("kittymux_pxbar.close_hit") as hit, patch("kittymux_pxbar.close_tab") as close:
+            for when, tid in ((1, 1), (1.08, 2), (2, 2)):
+                hit.return_value = tid
+                with patch.object(self.m.time, "monotonic", return_value=when):
+                    for action in (1, 0):
+                        self.assertTrue(self.m._pxbar_click(self.tm, 970, 90, action))
+                self.assertEqual(close.call_count, 1 if when < 2 else 2)
+
     def test_picture_does_not_inherit_the_text_bars_bigger_button(self):
         with patch("kittymux_pxbar.active", return_value=True):
             self.assertFalse(self.m._toggle_zone(self.tm, 950, 10))
@@ -206,13 +217,19 @@ class BarsizeTests(unittest.TestCase):
         self.tm.set_active_tab.assert_not_called()
         self.assertIsNone(self.rt.tap)
 
-    def test_a_middle_click_on_an_agent_tab_is_swallowed_but_a_plain_tab_is_not(self):
+    def test_middle_click_follows_the_rule_of_the_cross(self):
         self.rt.__dict__.setdefault("tap", None)
-        scan = types.SimpleNamespace(verdicts={"22": {"state": "working"}})
-        with patch.dict(sys.modules, {"_kittymux_scan_rt": scan}):
-            self.assertTrue(self.m._tap_before(self.tm, 10, 150, 2, 1))      # tab 2 runs an agent
-            self.assertFalse(self.m._tap_before(self.tm, 10, 50, 2, 1))      # tab 1 does not
-            self.assertFalse(self.m._tap_before(self.tm, 10, 150, 0, 1))     # a left press is never swallowed
+        with patch("kittymux_ask.ask_close") as ask:
+            for y, tid in ((150, 2), (50, 1)):
+                self.assertTrue(self.m._tap_before(self.tm, 10, y, 2, 1))
+                ask.assert_not_called()
+                self.assertTrue(self.m._tap_before(self.tm, 10, y, 2, 0))
+                ask.assert_called_once_with(self.boss, [tid], again="middle-click")
+                ask.reset_mock()
+            self.m._tap_before(self.tm, 10, 150, 2, 1)
+            self.m._tap_before(self.tm, 10, 50, 2, 0)
+            ask.assert_not_called()
+            self.assertFalse(self.m._tap_before(self.tm, 10, 150, 0, 1))
 
     def test_debug_log_is_size_capped(self):
         import tempfile

@@ -50,6 +50,9 @@ def act_cmd(argv: list[str]) -> int:
         print("kirx act: not an action the palette can run", file=sys.stderr)
         return 2
     op = a["op"]
+    if op in ("setup", "save-setup", "fork"):
+        from .projects import project_cmd
+        return project_cmd([], a)
     if op == "project":
         import kittymux_projectcard
         sock = _own_kitty_socket()
@@ -126,6 +129,13 @@ def act_cmd(argv: list[str]) -> int:
     if op == "goto-cd":                                  # cd the origin pane from the Go to Directory card
         from .goto import goto_cmd
         return goto_cmd(["--cd", a["path"]])
+    if op == "undo-close":                               # a tab or pane that was just closed and still runs
+        from .undo import undo_cmd
+        return undo_cmd([str(a["id"])])
+    if op == "left-end":                                 # a program a closed pane left running
+        import kittymux_left
+        import kittymux_switches
+        return 0 if kittymux_left.finish(kittymux_switches.state_dir(), a["pid"], a["start"]) else 1
     if op == "rex-forward-close":                        # close an active Rex port forward from the Port Forwards card
         import kittymux_rexattach
         client = kittymux_rex.Client.discover()

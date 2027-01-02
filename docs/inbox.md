@@ -90,6 +90,7 @@ rename) and only when the document apart from `t` changed, so a poll does not re
 | `error` | The message when `state` is `error`. Otherwise `null`. |
 | `action` | The object `kirx act` accepts: `{"op":"jump","pid":<int>,"w":"<digits>"}`. |
 | `muted` | `true` when you muted this agent (`kirx mute`, or a right click on its tab). It is still listed and its `state` is still true, but it sends no popup or bell and does not need you: a shell should show it quietly and leave it out of any "needs you" badge. Added in version 1. |
+| `reply_id` | 16 hex characters while the agent waits at its own empty or drafted prompt, else empty. `kirx answer KEY text WORDS --reply-id ID` places words only for that conversation. |
 | `account` | Which account the agent runs under: `""` for its default config dir, else a short label from the dir it was started with (`CLAUDE_CONFIG_DIR=~/.claude_personal` → `"personal"`; Codex: `CODEX_HOME`). Read from the agent process's own environment; the path itself is never written. Other agents: `""`. Added in version 1. |
 | `published_at` | When the kitty that owns this row last wrote it (epoch seconds). A kitty with rows rewrites at least every 10 s, and kirX drops another kitty's rows once they are 30 s old, even while that kitty runs; a reader should treat a row older than 30 s as gone. Rows from an older kirX have no `published_at`. Added in version 1. |
 | `counts` | How many rows are in each state. The keys are always `working`, `waiting`, `done`, `idle`, `limited`, `error`. Muted rows count in their state. |
@@ -133,22 +134,28 @@ alive, mode `0600`, atomic, and only when the document apart from `t` changed. S
 
 A kitty that exits last leaves its entries behind (no other kitty is left to prune them): a client checks that `kitty_pid` still runs before it draws them.
 
-## asks/ — answering a permission prompt from the desktop {#asks}
+## asks/ — answering a permission prompt from another pane {#asks}
 
-With the `PermissionRequest` hook installed (opt-in: `kirx hooks --install --ask`, or `--codex --install`), `bin/mux-ask` publishes each request it can show whole as `$KITTYMUX_STATE/asks/<key>.json` (the directory is 0700) and waits up to 45 seconds for an answer beside it. The agent then gets the answer as the hook's decision; nothing is typed into the pane.
+With the `PermissionRequest` hook installed (opt-in: `kirx hooks --install --ask`, `--codex --install` or `--devin --install`), `bin/mux-ask` publishes each request it can show whole as `$KITTYMUX_STATE/asks/<key>.json` (the directory is 0700) and waits for an answer beside it: up to 570 seconds as `kirx hooks` installs it now, 45 seconds for a hook installed before that. The agent then gets the answer as the hook's decision; nothing is typed into the pane.
 
 | Field | Meaning |
 |---|---|
-| `version` | `2` |
+| `version` | `3` |
 | `id` | 16 hex characters, new for every request |
+| `secret` | 64 hex characters, new for every request: what seals its answer. Never show or copy it |
+| `hook_pid` | process waiting to return this decision |
 | `key` | `w<kitty pid>.<window id>`: the pane, the same key as `agents.json` |
-| `agent` | `claude` or `codex` |
+| `agent` | `claude`, `codex` or `devin` (exec only) |
 | `tool`, `what` | the tool and the one line to show: `Run: <command>` or `<tool>: <file>` |
 | `cwd`, `at`, `until` | where it runs; when it was asked and when it stops waiting (epoch seconds) |
 
-To answer, write `allow <id>` or `deny <id>` to `asks/<key>.answer` atomically (a temp file in `asks/`, then rename), with the `id` of the request you showed; do not offer a request past its `until` (a hook killed hard leaves its file behind). A bare `allow`, an answer for another id, or one that arrives after the request file is gone is ignored, so a late click can never approve the next request on the same pane. The request file disappears when it is answered, withdrawn or out of time.
+`kirx answer KEY allow --request-id ID` shows the request and takes a typed yes, only in a kitty pane and never from a command an agent started. `kirx answer KEY deny --request-id ID` needs no yes. The answer file is the decision and an HMAC over the decision and the whole record, keyed with `secret`. The hook removes any other file and keeps waiting. An answer stays until its own hook has read it, also when you look at the pane or the time ends first. A second request from the same pane waits until the first one is gone. It never replaces it. An agent cannot allow its own request by accident or with one command. A program that sets out to do it can: it runs as you, so it can read kirX's files and type into your panes as you do. A screen event can never allow anything. For Claude Code and Codex it can be denied: see `menu_id` under [replying](#asks-menu).
 
-It stays out of the way (the agent shows its own prompt) outside kitty, without `jq`, without a fresh desktop heartbeat (touch `asks/.answerer` every 3 seconds, expires at 10 seconds), when Hyprland cannot establish focus or this kitty has focus (checked again while waiting), and when the request cannot be read whole: a command over 240 characters or with a control character, a file path with one, or a tool that is neither a command nor a file edit. The wait is `MUX_ASK_WAIT` seconds (45).
+The hook waits only while someone can answer from outside. The scanner writes the window id you look at to `asks/.looking-<kitty pid>` (0 for none), and the hook lets go when that is its own pane or the file is 10 seconds old. Outside kitty, or when the request cannot be shown safely, the agent shows its own prompt. The hook accepts one printable command up to 240 characters or a file operation, with at most 250 characters for the full summary. `MUX_ASK_WAIT` sets the wait, 1–590 seconds. Keep it below the hook's `timeout` in the agent's settings. The hook always exits 0: whatever goes wrong in it, the agent asks in its own pane.
+
+### Denying a menu that no hook holds {#asks-menu}
+
+A row in `agents.json` has a `menu_id` while Claude Code or Codex shows a permission menu that says Escape cancels. `kirx answer KEY deny --request-id MENU_ID` presses Escape there, in the same step in which kitty checks that it is still that showing of that menu: the same process, the same menu, the same words above it. A counter that runs on above it changes nothing. The id works once. The next menu has another one, even with the same words. When kirX is not sure, it presses nothing and opens the pane. The agent stops after the Escape. There is no allow for a `menu_id`. `menu_fp` beside it is the value the inbox event carries as `prompt_fp`.
 
 ## Notification hints
 

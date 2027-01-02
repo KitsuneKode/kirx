@@ -126,6 +126,13 @@ def hit(card, x, y):
     return None
 
 
+def button_box(w, name):
+    """A header button of a pane in window pixels, or None when it is not drawn."""
+    import kittymux_pxbar as px
+    card = px._S.windows.get(w.os_window_id, {}).get("cards", {}).get(w.id)
+    return dict(card[2]).get(name) if card else None
+
+
 def activate(tab, w, action):
     from kitty.fast_data_types import get_boss
 
@@ -148,7 +155,9 @@ def activate(tab, w, action):
             tab.layout_action(name, (axis,))
     elif action in ("float", "close"):
         args = ("toggle",) if action == "float" else ("window", "click ×")
-        boss.run_kitten_with_metadata(str(ROOT / "python" / f"{action}-kit.py"), args=args, window=w)
+        import kittymux_ask
+        with kittymux_ask.near("button", lambda: button_box(w, action)):
+            boss.run_kitten_with_metadata(str(ROOT / "python" / f"{action}-kit.py"), args=args, window=w)
 
 
 def title_mouse(original):
@@ -166,6 +175,18 @@ def title_mouse(original):
         if press and button == -1:
             return  # A button can never start a native pane drag.
         if button != GLFW_MOUSE_BUTTON_LEFT:
+            from kitty.fast_data_types import GLFW_MOUSE_BUTTON_RIGHT
+            if button == GLFW_MOUSE_BUTTON_RIGHT and tab is tm.active_tab:
+                card = px._S.windows.get(tm.os_window_id, {}).get("cards", {}).get(wid)
+                if card and hit(card, x, y):
+                    if action == GLFW_PRESS:
+                        tm._kirx_menu_press = wid
+                    elif action == GLFW_RELEASE and getattr(tm, "_kirx_menu_press", None) == wid:
+                        tm._kirx_menu_press = None
+                        import kittymux_tabmenu
+                        boss = get_boss()
+                        kittymux_tabmenu.open_pane(boss, tm, boss.window_id_map.get(wid), (int(x), int(y)))
+                    return
             return original(tm, wid, x, y, button, mods, action)
 
         events = tm.recent_title_bar_mouse_events
@@ -449,7 +470,15 @@ def scene(tm, width, height, drawn):
         for group in groups:
             w = group.windows[0]
             rect = card(outer_box(w.geometry), bounds, scale)
+            # The board runs under kitty +runpy. Its launcher already knows the
+            # checkout, even when the original shell is in a subdirectory.
+            project = (getattr(w, "user_vars", None) or {}).get("kittymux_ideas_project")
             cmd, cwd = foreground(w.child)
+            if project:
+                from kittymux_board import is_board
+            if project and is_board(cmd):
+                panes.append((w.id, rect, group is tab.windows.active_group, "Ideas", clean(project)[:240], "list"))
+                continue
             agent = agents.agent_in(cmd)
             name = os.path.basename(cmd[0]).lstrip("-") if cmd else "shell"
             if agent:
@@ -587,9 +616,19 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         kittymux_diag.log_failure(kittymux_layout.state_dir(), "cards", f"{lost} of {height} rows of a {viewport} px window with "
                                   f"{len(panes)} panes have no quick lookup, so the graphics chip works harder there")
     side.flush()
-    buf = ct.create_string_buffer(min(32_000_000, 4 * width * height + height + 4096))
     src = ct.c_ubyte.from_buffer(side.get_data())
-    size = encoder()(ct.byref(src), width, height, buf, len(buf))
-    if not size:
-        raise ValueError("cards PNG rejected")
-    return buf[:size]
+    return _png(ct.byref(src), width, height)
+
+
+def _png(src, width, height):
+    # The atlas is usually tens of KiB. Don't zero an entire uncompressed second
+    # surface for the encoded result. Keep the original bound for dense images.
+    limit = min(32_000_000, 4 * width * height + height + 4096)
+    for cap in (min(256 << 10, limit), limit):
+        buf = ct.create_string_buffer(cap)
+        size = encoder()(src, width, height, buf, cap)
+        if size:
+            return buf[:size]
+        if cap == limit:
+            break
+    raise ValueError("cards PNG rejected")

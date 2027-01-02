@@ -45,6 +45,12 @@ def _program(argv):
     if (not re.fullmatch(r"[\w][\w.+-]*", name) or not valid_path(exe if exe.startswith("/") else "/" + name)
             or "/" in exe and not os.path.isabs(exe)):
         raise ValueError("Cannot save this program")
+    # A packaged agent may appear as node /path/to/codex. Save the known CLI name,
+    # never the runtime's script path or the prompt and options after it.
+    if name in ("node", "nodejs", "bun", "python", "python3") and len(args) > 1:
+        script = os.path.basename(args[1])
+        if script in agents.AGENTS:
+            return [script]
     safe = [exe]
     if name in ("pnpm", "bun", "yarn", "npm") and args[1:] in (["dev"], ["run", "dev"], ["start"]):
         safe += args[1:]
@@ -153,7 +159,7 @@ def update(state, folder, *, remove=False, **changes):
     `away` may be a function of the tabs away right now: another kitty can change them while this one opens its own."""
     root = Path(state)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with os.fdopen(os.open(root / "projects.lock", os.O_WRONLY | os.O_CREAT, 0o600), "w") as lock:
+    with os.fdopen(os.open(root / "projects.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         data = load(root)
         entry = data.setdefault(folder, {})

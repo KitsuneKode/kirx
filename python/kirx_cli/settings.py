@@ -17,7 +17,7 @@ def settings_cmd(argv: list[str], *, legacy_features: bool = False) -> int:
     SW = kittymux_switches
     sdir = SW.state_dir()
     cmd = argv[0] if argv else "list"
-    usage = "usage: kirx settings [list] | on NAME [NAME ...] [--yes] | off NAME [NAME ...] | toggle NAME [NAME ...] | reset NAME|GROUP|all | apply | open"
+    usage = "usage: kirx settings [list] | on NAME [NAME ...] [--yes] | off NAME [NAME ...] | toggle NAME [NAME ...] | set NAME CHOICE | reset NAME|GROUP|all | apply | open"
     if cmd in ("-h", "--help", "help"):
         print(usage)
         return 0
@@ -29,12 +29,23 @@ def settings_cmd(argv: list[str], *, legacy_features: bool = False) -> int:
                     on, where, what = SW.resolve(sw.id, sdir)
                     src = {"env": c("33", f"env {what}"), "flag": c("2", "file"), "default": c("2", "")}[where]
                     note = c("2", "  (planned: not built yet)") if sw.status == SW.PLANNED else ""
-                    print(f"  {sw.id:<15} {'on ' if on else 'off'}  {src:<28} {sw.label}: {sw.help}{note}")
+                    says = SW.choice(sw.id, sdir)[0] if sw.choices else "on " if on else "off"
+                    more = c("2", f"  ({', '.join(v for v, _label in sw.choices)})") if sw.choices else ""
+                    print(f"  {sw.id:<15} {says}  {src:<28} {sw.label}: {sw.help}{more}{note}")
             print(c("2", "\n  change one: kirx settings on|off NAME · reset: kirx settings reset NAME|GROUP|all"))
             return 0
         if cmd == "preset" and len(argv) == 2:
             changed = SW.apply_preset(sdir, argv[1])
             print(f"{OK} kirX has one look, and yours is set to it" + (": " + ", ".join(changed) if changed else ""))
+            print(c("2", f"  {_reloaded(_nudge_bars())}"))
+            return 0
+        if (cmd == "set" and len(argv) == 3) or (cmd == "next" and len(argv) == 2):
+            if not SW.get(argv[1]).choices:
+                raise ValueError(f"{argv[1]} is on or off: kirx settings toggle {argv[1]}")
+            name, value = argv[1], argv[2] if cmd == "set" else SW.next_choice(argv[1], sdir)
+            SW.set_choice(sdir, name, value)
+            now, where, what = SW.choice(name, sdir)
+            print(f"{OK} {SW.get(name).label}: {SW.label(name, value)}" + (f"  {WARN} {what} is set in this shell's environment and wins over this" if where == "env" and now != value else ""))
             print(c("2", f"  {_reloaded(_nudge_bars())}"))
             return 0
         if cmd in ("on", "off", "toggle") and len(argv) >= 2:

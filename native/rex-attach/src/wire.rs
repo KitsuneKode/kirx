@@ -63,7 +63,10 @@ impl Endpoint {
         let invalid = Error::Protocol("use a Unix socket path or a TCP host:port");
         let s = match s.split_once("://") {
             Some((scheme, host))
-                if matches!(scheme.to_ascii_lowercase().as_str(), "tcp" | "ws" | "http") =>
+                if matches!(
+                    scheme.to_ascii_lowercase().as_str(),
+                    "tcp" | "ws" | "http" | "tunnel"
+                ) =>
             {
                 host
             }
@@ -90,6 +93,16 @@ impl Endpoint {
         } else {
             host
         };
+        let host = if host == "127.1" { "127.0.0.1" } else { host };
+        if !host.eq_ignore_ascii_case("localhost")
+            && !host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.to_canonical().is_loopback())
+        {
+            return Err(Error::Protocol(
+                "For remote Rex, use an SSH or TLS tunnel to a loopback port.",
+            ));
+        }
         Ok(Self::Tcp(
             host.to_ascii_lowercase(),
             port.parse().ok().filter(|&p| p != 0).ok_or(invalid)?,
@@ -105,6 +118,10 @@ impl Endpoint {
             Self::Tcp(name, port) => {
                 let mut last = io::ErrorKind::AddrNotAvailable.into();
                 for addr in (name.as_str(), *port).to_socket_addrs()? {
+                    // Check the actual address too, including localhost resolution.
+                    if !addr.ip().to_canonical().is_loopback() {
+                        continue;
+                    }
                     match TcpStream::connect_timeout(&addr, TIMEOUT) {
                         Ok(s) => {
                             s.set_nodelay(true)?;
@@ -398,11 +415,27 @@ mod tests {
             "/run/lab",
             "unix:///run/lab",
             "localhost:23",
-            "tcp://lab:42/",
-            "http://lab:11",
+            "tunnel://127.0.0.1:42",
+            "[::ffff:127.0.0.1]:81",
+            "127.1:81",
+            "tcp://127.1.2.3:42/",
+            "http://127.0.0.1:11",
             "ws://[::1]:99",
         ] {
             assert!(Endpoint::parse(addr).is_ok(), "{addr}");
+        }
+        for remote in [
+            "tcp://lab:42/",
+            "tunnel://192.0.2.2:81",
+            "http://192.0.2.1:42",
+            "0.0.0.0:42",
+            "ws://[2001:db8::1]:42",
+            "[::ffff:192.0.2.1]:42",
+            "localhost.example:42",
+        ] {
+            assert!(
+                matches!(Endpoint::parse(remote), Err(Error::Protocol(msg)) if msg.contains("SSH"))
+            );
         }
         for bad in [
             "ws://user@host:80",

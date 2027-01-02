@@ -48,8 +48,10 @@ def _key(names) -> str:
     parts = [str_version, command, _stamp(shutil.which(command[0]) or command[0]), list(names)]
     for folder in sorted({os.path.dirname(name) for name in names}):
         parts += [_stamp(entry.path) for entry in sorted(os.scandir(folder), key=lambda e: e.name) if entry.is_file()]
-    for name in ("slangc.version", "end/inputs.key", "glsl/end.vert.glsl", "glsl/end.frag.glsl", "glsl/end.glsl.json", "end/info.json", "lib/ct.key"):
+    for name in ("slangc.version", "slangpy.version", "end/inputs.key", "glsl/end.vert.glsl", "glsl/end.frag.glsl", "glsl/end.glsl.json", "lib/ct.key"):
         parts.append(_stamp(os.path.join(built, name)))
+    info = os.path.join(built, "end/info.json")
+    parts.append(_stamp(info) if os.path.exists(info) else None)     # kitty 0.49 writes none
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 

@@ -20,6 +20,9 @@ import hashlib
 import json
 import os
 import re
+import tempfile
+
+import kittymux_files
 
 KINDS = ("permission", "question", "limit", "done", "error", "info")
 SEVERITY = {"permission": "needs-you", "question": "needs-you", "limit": "warn", "error": "warn", "done": "info", "info": "info"}
@@ -33,7 +36,7 @@ BODY_MAX = 160
 TITLE_MAX = 80
 
 _I = re.IGNORECASE
-_CTRL = {c: " " for c in list(range(0, 32)) + [127] + list(range(0x80, 0xA0))}
+_CTRL = {c: " " for c in list(range(0, 32)) + [127] + list(range(0x80, 0xA0)) + [0x61c, 0x200e, 0x200f] + list(range(0x202a, 0x202f)) + list(range(0x2066, 0x206a))}
 
 
 REQUEST_MAX = 2000   # kittymux_state.REQUEST_MAX: a bound request's rows are kept whole up to this, or the event is Jump-only
@@ -324,8 +327,8 @@ def snapshot_path(state_dir: str) -> str:
 
 def read_ops(path: str) -> list[dict]:
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            lines = f.readlines()
+        with kittymux_files.open_state(path) as f:
+            lines = f.read().decode("utf-8", "replace").split("\n")
     except OSError:
         return []
     out = []
@@ -339,7 +342,7 @@ def read_ops(path: str) -> list[dict]:
 
 def _append(path: str, op: dict) -> int:
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         os.write(fd, (json.dumps(op, separators=(",", ":")) + "\n").encode("utf-8"))
         return os.fstat(fd).st_size
@@ -348,18 +351,21 @@ def _append(path: str, op: dict) -> int:
 
 
 def _write_atomic(path: str, data: str) -> None:
-    tmp = f"{path}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(data)
-    os.replace(tmp, path)
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(path), mode="w", encoding="utf-8", delete=False) as f:
+        try:
+            f.write(data)
+            f.flush()
+            os.replace(f.name, path)
+        except BaseException:
+            os.unlink(f.name)
+            raise
 
 
 def _locked(state_dir: str, wait: bool = True):
     """The inbox lock's fd. wait=False: None when another process holds it (never block kitty's main thread on it)."""
     import fcntl
     os.makedirs(state_dir, mode=0o700, exist_ok=True)
-    fd = os.open(os.path.join(state_dir, "inbox.lock"), os.O_WRONLY | os.O_CREAT, 0o600)
+    fd = os.open(os.path.join(state_dir, "inbox.lock"), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

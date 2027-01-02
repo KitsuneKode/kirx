@@ -8,6 +8,28 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 import kittymux_closeguard as G  # noqa: E402
 
 
+class HeldTests(unittest.TestCase):
+    def test_only_a_repeat_of_the_same_key_event_is_held(self):
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        import kittymux_held as H
+        seen, kitty = [], ModuleType("kitty")
+
+        def dispatch(mappings, ev):
+            seen.append(H.held())
+            if ev.action == 3:
+                raise RuntimeError("a mapping failed")
+            return True
+        with patch.dict(sys.modules, {"kitty": kitty, "kitty.fast_data_types": SimpleNamespace(GLFW_REPEAT=2)}):
+            run = H.wrap(dispatch)
+            for action in (1, 2, 1):
+                self.assertTrue(run(None, SimpleNamespace(action=action)))
+            with self.assertRaises(RuntimeError):
+                run(None, SimpleNamespace(action=3))
+        self.assertEqual(seen, [False, True, False, False])
+        self.assertFalse(H.held(), "a click after a held key is not held")
+
+
 class GuardTests(unittest.TestCase):
     def setUp(self):
         G.clear()
@@ -93,6 +115,20 @@ class GuardTests(unittest.TestCase):
         G.decide("window", 8, [8])
         G.lapse(2)
         self.assertTrue(G.asking(8))
+
+    def test_an_idle_kitty_is_woken_to_take_the_question_away(self):
+        import time
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        calls = []
+        tm = SimpleNamespace(mark_tab_bar_dirty=lambda: calls.append("marked"))
+        tab = SimpleNamespace(active_window=None, tab_manager_ref=lambda: tm)
+        window = SimpleNamespace(tabref=lambda: tab, update_title_bar=lambda is_active: None)
+        fast = SimpleNamespace(get_boss=lambda: SimpleNamespace(window_id_map={7: window}), wakeup_main_loop=lambda: calls.append("woken"))
+        G.decide("window", 7, [7], now=time.monotonic() - G.CONFIRM_S - 1)
+        with patch.dict(sys.modules, {"kitty": ModuleType("kitty"), "kitty.fast_data_types": fast}):
+            G.lapse(1)
+        self.assertEqual(calls, ["marked", "woken"])
 
     def test_the_question_is_one_line_and_names_the_key(self):
         q = G.question("Claude Code", "working", "ctrl+shift+w")

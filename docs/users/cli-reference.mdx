@@ -27,6 +27,58 @@ kirx palette
 
 Use `kirx palette --help` for usage. Exit status is 2 for an unknown argument, and 1 when it is not started inside a kitty with a socket or when no pane is focused. `kirx act JSON` is what the palette runs after you choose. It is not meant to be typed: it refuses anything that is not one of the palette's own actions.
 
+## `kirx setup`
+
+Save this tab as a [named setup](/docs/users/sessions-and-restore#named-setups) or open one in a fresh tab in this kitty.
+
+```sh
+kirx setup --save morning
+kirx setup morning
+```
+
+A tab with a Rex pane cannot be saved as a setup: kirX says which pane it is.
+
+## `kirx worktree`
+
+One branch and folder per agent, in `.worktrees/` of your project. Run these anywhere in the project. See [Prepare a worktree](/docs/users/launch-and-find-agents#prepare-a-worktree).
+
+```sh
+kirx worktree files                     # show the ignored files that are copied, and suggestions
+kirx worktree files .env.local cache    # choose them (--none clears the list)
+kirx worktree new fix-login codex       # new branch from HEAD, or add a base as the last word
+kirx worktree list                      # names, folders, what is in the Trash and what is unfinished
+kirx worktree put-away fix-login        # move the folder to the Trash
+kirx worktree restore fix-login         # bring it back
+```
+
+`put-away` prints one line first: the size and how many commits are not pushed. If agents or other programs run in that folder in this kitty, it names each of them with its pane and asks before it stops anything. Only typing `y` or `yes` does that, and only for what it named. Before it closes a pane it looks there again, and leaves the pane open if something else runs in it. kitty closes a pane, not a program, so one that starts in the instant between that look and the close is closed too. A shell that waits at its prompt stays open. A program in a tab or pane you closed a moment ago, which undo can still bring back, counts as well: kirX says "in a tab you just closed", and after your `yes` only that program ends.
+
+With `--yes`, or outside a terminal, it never asks and never stops an agent or a running program. If one is there, it moves nothing and tells you which pane to close. If one starts while the folder moves, kirX finds it afterwards: the command fails, the folder is already in the Trash and the program keeps running there. `kirx worktree restore NAME` brings the folder back.
+
+Exit status is 2 when the command is not typed as above, and 1 when it could not do it.
+
+To put away a worktree that kirX did not make, give its full path from `git worktree list`. `kirx projects put-away` and `kirx projects restore` do the same as the commands here.
+
+## `kirx board ideas`
+
+Search for **Ideas** in the palette or run `kirx board ideas` to open a local checklist beside this pane. The first time, focus stays where you were. Opening Ideas again in the same checkout and kitty focuses the existing list. Click the board or move into it with your pane keys. Rex is optional.
+
+- Press **a** to add or **e** to edit. Enter saves, Ctrl+U clears the field and Esc cancels. Use ↑ and ↓ to move, Space to tick, **K** to move an idea up, **J** to move it down and **d** to delete. Press **u** to undo the last deletion while the panel stays open. Click a row to tick it. Esc closes the board, and so do the keys that close a pane. `ctrl+shift+w` closes it without a question. If you close it while you are still typing, undo brings the line back as it was. Once the time to undo is over, or if nothing can be undone, kirX saves that line in the list.
+- Open Claude or Codex in the same kitty and checkout. The board lists them by tab title and updates when an agent opens. Press **r** for a manual refresh.
+- **Put in Claude's prompt** pastes the highlighted idea and keeps you in Ideas. Tick several to paste them together on one numbered line. Press **c** for Claude or **x** for Codex. If several match, choose one with Tab or ← and → and press Enter, or click it. Completed ideas stay out, and the list stays as it is.
+- The row then says **In Claude's prompt**. Press **g** or click the row to go there. kirX never presses Enter. Read the text, change it if you like, and send it yourself. Anything you had typed there stays, and the idea lands at the cursor.
+- If the agent is asking you something, has reached its usage limit or does not show its own prompt, kirX pastes nothing. The row says why, and **g** takes you there. A prompt that holds a draft with line breaks also gets nothing. If the agent has closed, or another one has started in its pane, kirX says so and pastes nothing.
+- Other panes can update the checklist while you type. Your edit still goes to the idea you opened. If someone rewrote or deleted that idea, your draft stays open: press Enter again to add it as a new one, or Esc to cancel. Lines that kirX cannot read as ideas stay in the file. You can edit the file in any editor: kirX keeps what another program writes, also while it saves. If a save was cut short, a file named `ideas-recovered-…` beside the list holds the other version, and Ideas says so when it opens. Delete that file when you no longer need it. Where the system cannot tell kirX whether another program still has the list open, as on macOS and some network drives, each save keeps the list as it was in `ideas-recovered-before-…`, the newest five. An idea of one letter or only digits stays in the list and is not pasted, because it could answer a menu.
+
+```sh
+kirx board ideas add "Check the spacing" --json
+kirx board ideas list --json
+kirx board ideas tick 1 --json
+kirx board ideas done 1 --json
+```
+
+Numbers start at one. The JSON result includes the Markdown path and current ideas. Each Git checkout has its own file under `$KITTYMUX_STATE/boards` (by default `~/.local/state/kittymux/boards`). Outside Git, each directory has its own list. Use the CLI for concurrent edits. A read-only file is never changed, and a file keeps its permissions. A checked box selects a line for sending. **done** records completion separately and excludes it from sending. Space on a completed item reopens it.
+
 ## `kirx projects`
 
 Inside kitty, open [Projects](/docs/users/sessions-and-restore#projects) to see open and saved folders. Choose a tab to go there, a conversation to resume it or **Start** to open a saved layout. **Open a folder** starts a shell in a new tab.
@@ -56,10 +108,19 @@ kirx hooks                       # print the snippet
 kirx hooks --install             # merge it into ~/.claude/settings.json, after a backup
 kirx hooks --install --ask       # also the permission hook (opt-in, below)
 kirx hooks --remove              # remove exactly those entries, after a backup
+kirx hooks --devin --install     # Devin CLI exec requests, in ~/.config/devin/config.json (--devin --remove takes it out)
 kirx hooks --codex --install     # Codex: only the permission hook, in ~/.codex/hooks.json (--codex --remove takes it out)
 ```
 
-`--ask` installs a Claude permission hook. `--codex` installs the Codex equivalent. A desktop can offer Allow and Deny while it refreshes `asks/.answerer` and Hyprland confirms another window has focus. Without both signals the terminal shows the prompt immediately. See the [desktop attention protocol](/docs/developer/attention-protocol) for heartbeat, timeout and answer formats.
+`--ask` installs a Claude permission hook. `--codex` and `--devin` install theirs. With it you can allow and deny from [the card](/docs/users/notifications-and-inbox#answer-from-the-card) and `kirx answer` while you are in another pane. Claude Code uses a new hook at once. In Codex, start a new session and trust the hook in `/hooks`. Restart Devin. Installing again brings an older permission hook up to date. `--remove` gives the file back as it was before kirX, and removes a file kirX made.
+
+```sh
+kirx hooks --for "$key"            # the agent in one pane: which file would change, and whether it needs a restart
+kirx hooks --for "$key" --install  # add the hook there. The file is the one that agent uses (CLAUDE_CONFIG_DIR, CODEX_HOME)
+kirx hooks --for "$key" --no       # the card stops offering it for that file
+```
+
+`--json` prints the plan. A desktop shell can use the same hook: see the [attention protocol](/docs/developer/attention-protocol).
 
 
 `kirx hooks --opencode --install` adds a plugin to OpenCode (`~/.config/opencode/plugins/kittymux-agent-state.js`) so it reports its own state from its events: working, waiting with the permission or question it asked, done, and error with the reason when a turn failed. `--opencode --remove` takes it out again; a file of that name you wrote yourself is never touched.
@@ -137,7 +198,7 @@ kirx rex open work --tab -S unix:///path/to/rex.sock
 
 `attach` temporarily uses the current terminal. `open` creates a tagged Rex pane with session-aware actions. Run workspace commands from the viewing kitty, since the shell on Rex may have no access to its socket. Use a session name or ID to attach to its focused terminal, or pass a terminal block name or ID. If a name is ambiguous, use the full ID. `open` defaults to a new tab and uses the Kitty instance you ran it from. `--split` opens a pane in your current tab and works with Kitty's splits layout.
 
-By default the client uses `REX_SERVER` or `$XDG_RUNTIME_DIR/rex/server.sock` (or the older `$XDG_RUNTIME_DIR/rex` socket). Use `-S` to select a Unix socket or a TCP `host:port`. TCP carries terminal input and output over plain HTTP WebSockets. Use it on a trusted connection, such as a loopback port forwarded over SSH. Start or configure the server separately.
+By default the client uses `REX_SERVER` or `$XDG_RUNTIME_DIR/rex/server.sock` (or the older `$XDG_RUNTIME_DIR/rex` socket). Use `-S` to select a Unix socket, `localhost` or a numeric loopback address with a port. Both clients use plain WebSockets locally. For another machine, forward a loopback port over SSH or a verified TLS tunnel and give kirX the local end. Use `-S tunnel://127.0.0.1:8010` for a forwarded port so web links in that pane use Rex forwarding. This label only tells kirX the loopback port leads to another machine. You must set up and authenticate the tunnel separately. Direct remote TCP and direct TLS URLs are unsupported. Start or configure the server separately.
 
 Press Ctrl+backslash twice to detach. The pane and tab close keys leave running programs on Rex. If kirX can verify a local Rex shell is at its prompt with no jobs, it closes that shell with undo. Without prompt integration or when the server cannot answer, only the view closes. Use **End shell** in the palette and confirm to stop the program everywhere, or run `kirx rex close` from the viewing kitty. After a connection drop, the client tries to resume the same stream while Rex retains it, then opens a fresh stream if needed. If the terminal program exits, press any key to close the attachment.
 
@@ -182,11 +243,14 @@ kirx settle KEY
 Sends one task to several agents, each in its own git worktree, branch and tab.
 
 ```sh
-kirx fanout "fix the login bug" claude,codex,devin [--name N] [--base REF]
+kirx fanout "the task" claude,codex,devin [--name N] [--base REF]
+kirx fanout - claude,codex,devin < task.txt      # the task from stdin: for anything secret
 kirx fanout list
 kirx fanout compare NAME
 kirx fanout clean NAME [--yes] [--force]
 ```
+
+The task is in a private file in each worktree, never on an agent's command line. See [how each agent gets it](/docs/users/launch-and-find-agents#fan-one-task-out-to-several-agents).
 
 Cleanup previews the paths until you add `--yes`. It keeps dirty worktrees and checks for unmerged commits against the configured upstream or the original base and current checkout. Use `--force` only to discard that work. If ownership cannot be verified or deletion fails, the command returns nonzero and retains the record.
 
@@ -255,6 +319,7 @@ kirx settings [list]
 kirx settings on NAME [--yes]
 kirx settings off NAME
 kirx settings toggle NAME [--yes]
+kirx settings set NAME CHOICE      # a setting with more than on and off: closeguard auto|always|never, undo-close 30s|1m|5m|off
 kirx settings reset NAME|GROUP|all
 kirx settings apply
 kirx settings open
@@ -331,7 +396,7 @@ Exit status is 2 for an unknown option, and 1 when it is not started inside a ki
 
 ## `kirx focus`
 
-Back and forward through the panes you were in, across tabs, like a browser's history; and reopen the pane you closed last, a shell in its folder beside the pane it was next to. The keys run the same thing: `ctrl+alt+shift+,`, `ctrl+alt+shift+.` and `ctrl+alt+shift+backspace`.
+Back and forward through the panes you were in, across tabs, like a browser's history; and reopen the pane you closed last: the same program while it can still be undone (`kirx undo`), later a shell in its folder beside the pane it was next to. The keys run the same thing: `ctrl+alt+shift+,`, `ctrl+alt+shift+.` and `ctrl+alt+shift+backspace`.
 
 ```sh
 kirx focus back
@@ -353,6 +418,30 @@ kirx float show WINDOW_ID      # bring one floating pane back and focus it
 ```
 
 Exit status is 2 for an unknown argument, and 1 when it is not started inside a kitty with a socket.
+
+## `kirx left`
+
+Programs that run on after their pane was closed, because they were detached on purpose (`nohup`, `setsid`, a background job), and any that kirX could not end. Closing a pane, by hand or from a script, ends everything else that ran in it. What a program leaves behind when it ends by itself is not listed.
+
+```sh
+kirx left                 # list them
+kirx left end 12345       # end one for good, with everything it started
+kirx left end all
+```
+
+The palette shows the same list under **Left running**. Servers made to run on, such as tmux, appear there only when you search.
+
+## `kirx undo`
+
+Brings back a tab or pane you just closed, with the same program still running. How long that is possible is the setting `undo-close`.
+
+```sh
+kirx undo                 # the one closed last
+kirx undo list            # all that can come back, and when each one ends
+kirx undo 3               # one of them
+```
+
+Exit status is 2 for an unknown argument, and 1 when nothing can come back or it is not started inside a kitty with a socket.
 
 ## `kirx quick`
 
@@ -432,17 +521,23 @@ From a Rex pane, new tabs and splits use the folder reported by the shell. Witho
 
 ## `kirx answer`
 
-Answers an agent's prompt from outside its pane, for a shell's Allow and Deny buttons (the rice notch).
+Answer an agent without opening its pane. `key` is its row's `key` in `agents.json`, for example `w1234.7`.
 
 ```sh
-kirx answer w4035.19 allow --expect "Do you want to proceed?"
-kirx answer w4035.19 deny
-kirx answer w4035.19 text yes, update the docs too
+kirx answer "$key"                                  # what it waits for, and what you can do from here (--json for scripts)
+kirx answer "$key" allow                            # shows the request and asks you: only in a kitty pane
+kirx answer "$key" deny --request-id "$id"          # denies that one request
+kirx answer "$key" text "now run the linter"        # puts the words in its prompt. You press Enter
+kirx answer "$key" text - --reply-id "$id" < reply  # words from stdin, only if the conversation has not moved on
 ```
 
-`KEY` is the row's `key` in `agents.json`. Before it types anything, kirX reads that pane's screen again: `allow` and `deny` need the agent's permission menu still on screen (and, with `--expect`, the same question; with `--prompt-id FINGERPRINT:COLUMNS`, the very request an Inbox event was made for, by a fingerprint of the whole request exactly as drawn (tool, command or path, question and options) and the pane's width, so a resized pane is refused: the panel's Inbox always passes it), and `text` needs the agent to be waiting on a question it asked at the end of its turn, with no menu on screen. `allow` and `deny` work for Claude Code (`1` / Esc) and Codex (Enter / Esc), the prompts captured from the real agents; other agents are refused, so you answer them in their pane. A typed answer is one plain line. It types into that one pane, never the focused one. `--dry-run` checks the same and prints what it would type, typing nothing.
+Allow and Deny go to the agent's waiting [permission hook](/docs/developer/attention-protocol#hook-requests-in-asks). `allow` always shows the request and asks you, and only in a kitty pane. It is refused in a script, in tmux, and when an agent started the command. `deny` asks only when you leave out `--request-id`. A request that was replaced, expired or already answered is refused.
 
-Exit status is 0 when it typed (or, with `--dry-run`, would have), 3 when it refused (the reason is on stderr: the prompt changed or is gone, the agent is not verified), 1 when that kitty or pane is gone, and 2 for an argument.
+Without the hook, `deny` works for Claude Code and Codex. Use the `menu_id` from `--json` as the request ID. kirX presses Escape in that menu, once, and says so. The id works for that one menu. If kirX is not sure it is still there, it opens the pane. Allow needs the hook.
+
+`text` works when Claude Code, Codex or Antigravity waits at its normal prompt with nothing typed in it. For any other agent it opens the pane. It prints `In Claude's prompt. Press Enter to send.` and shows the pane. kirX never presses Enter.
+
+Exit 0 means the decision was submitted or the words are in the prompt. Exit 3 means nothing was sent or typed, and the pane opens where it can. Exit 1 means there is no such agent, and 2 is a usage error. `--dry-run` only checks.
 
 ## `kirx join`
 

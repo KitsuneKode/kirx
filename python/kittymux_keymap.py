@@ -217,7 +217,7 @@ def effective_maps(cfg_dir: str) -> list[tuple[str, str]] | None:
 
 def maps_in(path: str) -> list[tuple[str, str]]:
     """The same, for one file on its own."""
-    return _global_maps((kittymux_files.read_text(path, CONFIG_BYTES) or "").splitlines())
+    return _global_maps((kittymux_files.read_text(os.path.realpath(path), CONFIG_BYTES) or "").splitlines())
 
 
 # These extra defaults yield to personal shortcuts even when installed after them.

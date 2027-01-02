@@ -32,11 +32,11 @@ bash tests/smoke_reload.sh
 bash tests/smoke_workflows.sh
 bash tests/smoke_resume.sh     # save → restore: the prompt, Enter/n, --direct, autosave, the journal
 bash tests/smoke_spawn.sh      # spawn (CLI + real keys), pick via a fake rofi, reopen, mute/snooze — real kitty, fake agents
-bash tests/smoke_fanout.sh     # one prompt → three fake agents in three real worktrees (each CLI's own prompt form); compare / clean; main checkout untouched
+bash tests/smoke_fanout.sh     # one task → four fake agents in four real worktrees, none asks to read it, none has it on its command line; compare / clean; main checkout untouched
 bash tests/smoke_changes.sh    # a fake agent edits a real git repo: baseline/summary, dirty-before and ignored excluded, repo untouched
 bash tests/smoke_socket.sh     # allow_remote_control socket-only refuses in-band control (yes obeys it: the control); $XDG_RUNTIME_DIR socket works
 bash tests/smoke_inbox.sh      # real OSC 99 notifications → typed inbox events
-bash tests/smoke_click.sh      # tab clicks with wobble; middle-click spares an agent tab
+bash tests/smoke_click.sh      # tab clicks with wobble; a middle-click asks about a working agent's tab
 bash tests/smoke_native.sh     # native divider: pixels, real X cursor, native drag (kitty >= 0.49.2)
 for t in demo keys openref extras; do bash tests/smoke_$t.sh; done
 ```

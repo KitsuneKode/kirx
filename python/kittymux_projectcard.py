@@ -238,7 +238,33 @@ def detail(proj, earlier, *, has_rex=False):
                                 right=pos, action=start), marks=(logos.logo_for_cmdlines([pane["argv"]]),)))
     if proj.current and proj.current != proj.saved.get("start") and not away:
         out.append(dict(P._item("", "Save this as what Start opens", action=proj.action("save", proj.current)), icon="save"))
+    if proj.current:
+        out.append(dict(P._item("", "Save as named setup…", action={"op": "save-setup"}), icon="save"))
     return out
+
+
+def context_rows(data, pane, directory):
+    """Search-only choices for the origin, computed on the palette worker."""
+    import kittymux_forks as forks
+    import kittymux_ports
+    import kittymux_setups as setups
+    rows = list(kittymux_ports.detected(data))
+    if not pane or (pane.get("user_vars") or {}).get(RC.VAR_BLOCK):
+        return rows
+
+    def add(title, icon, action, right=""):
+        rows.append(dict(P._item("Actions", title, action=action, right=right), icon=icon, extra=True))
+
+    add("Save tab as setup…", "save", {"op": "save-setup"})
+    for name in setups.names(directory):
+        add(name, "start", dict(op="setup", name=name), "Setup")
+    fork = forks.resolve(pane, directory, inspect_only=True)
+    if fork:
+        warning = "Claude busy" if fork.busy else ""
+        add("Fork conversation", "split", dict(op="fork", tree=False, stamp=fork.stamp), warning or "Shared files")
+        if place.project(pane["cwd"])[1].branch:
+            add("Fork in new worktree…", "plus", dict(op="fork", tree=True, stamp=fork.stamp), "Busy" if fork.busy else "")
+    return rows
 
 
 def browse(path):

@@ -17,15 +17,25 @@ def _reopenable(now: float, since: float = kittymux_journal.MAX_AGE_S) -> list[d
     return kittymux_pick.reopenable(kittymux_journal.load(kittymux_layout.state_dir()), now, since)
 
 
-def reopen_entry(e: dict, sock: str) -> bool:
+def start_again(e: dict) -> list | None:
+    """What a tab runs to bring a recorded conversation back: the resume prompt. A command that may have lost a limit with a hidden secret is not run: its tab says so
+    and opens a shell. None when this agent has no safe way to resume."""
+    if e.get("blocked"):
+        return prompt_wrapper() + ["--note", kittymux_journal.start_note(e)]
     agents = _resume_agents()
     hit = kittymux_resume.agent_of(agents, e["argv"])
     mode = "exact" if e.get("sid") else "latest"
     new = hit and kittymux_resume.resume_argv(agents[hit[0]], e["argv"], e.get("sid") or None, mode, hit[1])
-    if not new:
+    return prompt_wrapper() + ["--info", kittymux_resume.prompt_info(hit[0], mode, e.get("sid"), e["argv"], new)] if new else None
+
+
+def reopen_entry(e: dict, sock: str) -> bool:
+    wrapper = start_again(e)
+    if not wrapper:
         print(f"{BAD} kirx reopen: no safe way to reopen {e.get('agent')} (see `kirx sessions check`)", file=sys.stderr)
         return False
-    wrapper = prompt_wrapper() + ["--info", kittymux_resume.prompt_info(hit[0], mode, e.get("sid"), e["argv"], new)]
+    if note := kittymux_journal.start_note(e):
+        print(f"kirx reopen: {note}", file=sys.stderr)
     title = kittymux_launcher.clean_text(e.get("tab") or e["agent"], 40) or e["agent"]
     def make(scratch):
         a = ["--type=tab"] + (["--match", "title:^!scratch and state:focused_os_window", "--location=before"] if scratch else [])
@@ -34,10 +44,20 @@ def reopen_entry(e: dict, sock: str) -> bool:
 
 
 def reopen(argv: list[str]) -> int:
-    """`kirx reopen [KEY]` — bring back the most recently closed agent conversation in a new tab (it asks before resuming, like any restore)."""
+    """`kirx reopen [KEY]` — bring back the most recently closed agent conversation: the very one while it still runs out of sight, else in a new tab
+    (it asks before resuming, like any restore)."""
     now = time.time()
     keys = [a for a in argv if not a.startswith("-")]
-    rows = _reopenable(now)
+    from .undo import bring_back, kept
+    own = _focused_socket()
+    closed = next((r for r in kept(own) if r["agent"]), None) if own and not keys else None
+    rows = sorted(_reopenable(now), key=lambda e: e.get("closed") or e["last"], reverse=True)
+    if closed is not None and not (rows and (rows[0].get("closed") or 0) > closed["closed"]):       # it still runs: that very one, not a second of it
+        if bring_back(own, closed["id"]):
+            print(f"{OK} {closed['name']} is back")
+            return 0
+        print("kirx reopen: that pane is no longer available to undo", file=sys.stderr)
+        return 1
     target = next((e for e in rows if e["key"] == keys[0]), None) if keys else (rows[0] if rows else None)
     if target is None:
         print("kirx reopen: no closed agent session to bring back" + (f" matching {keys[0]}" if keys else ""), file=sys.stderr)
@@ -47,7 +67,7 @@ def reopen(argv: list[str]) -> int:
         return _no_socket("reopen")
     if not reopen_entry(target, sock):
         return 1
-    print(f"{OK} reopened {target['agent']} in {target['cwd'].replace(os.path.expanduser('~'), '~')}")
+    print(f"{OK} " + (f"opened a shell for {target['agent']}" if target.get("blocked") else f"reopened {target['agent']}") + f" in {target['cwd'].replace(os.path.expanduser('~'), '~')}")
     return 0
 
 

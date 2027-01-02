@@ -44,6 +44,7 @@ _DEFAULTS = dict(
     pal_key=None,           # cache of the theme palette the native divider is coloured from
     pal=None,
     tap=None,               # the left press on a tab awaiting its release: (tab id, x, y, monotonic time) — see _tap_before
+    tap_middle=0,           # the tab under a middle press, checked again on release
     tap_drag=False,         # a tab drag had already started when the release arrived
 )
 _S = sys.modules.setdefault("_kittymux_barsize_rt", types.SimpleNamespace(**_DEFAULTS))
@@ -323,18 +324,6 @@ def _reload_config(timer_id) -> None:
         _debug(traceback.format_exc())
 
 
-def _open_tab_menu(tm, tab_id: int, x: float, y: float) -> None:
-    """Right-click on a tab: the card with what you can do with it (python/modal-kit.py), over the active window."""
-    try:
-        from kitty.fast_data_types import get_boss
-        window = tm.active_tab.active_window if tm.active_tab is not None else None
-        if window is not None:
-            get_boss().run_kitten_with_metadata(os.path.join(os.path.dirname(os.path.realpath(__file__)), "modal-kit.py"), args=("tab", str(tab_id), "--pointer", str(int(x)), str(int(y))), window=window)
-    except Exception:
-        import traceback
-        _debug(traceback.format_exc())
-
-
 def _in_divider(tm, x: float) -> bool:
     """x is in the bar's resize grab zone (the same test the drag uses)."""
     try:
@@ -351,6 +340,7 @@ def _in_divider(tm, x: float) -> bool:
 # so a control and its key can never drift apart (test_pxbar pins every chord below to a map line).
 PX_CONTROL_KEYS = {
     "new": "ctrl+alt+t",
+    "agent": "ctrl+alt+shift+g",
     "search": "ctrl+alt+shift+space",   # the command palette
 }
 
@@ -389,12 +379,14 @@ def _px_action(tm, name: str) -> None:
     if name == "collapse":
         _toggle_collapsed(tm)
         return
-    if name == "activity":
+    if name == "undo":
+        import kittymux_undo
+        kittymux_undo.undo(None, tm=tm)
+    elif name == "activity":
         import kittymux_pxbar
         import kittymux_scan
         kittymux_pxbar.toggle_order()
         kittymux_scan.refresh_bar(tm)
-        return
     chord = PX_CONTROL_KEYS.get(name)
     if not chord:
         return
@@ -443,6 +435,13 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
         kind, what = _S.px_down
         _S.px_down = None
         if kind == "close" and PX.close_hit(osw, x, y) == what:
+            from kitty.fast_data_types import get_click_interval
+            now = time.monotonic()
+            last_osw, tid, at, px, py = getattr(_S, "last_cross", (0, 0, 0, 0, 0))
+            # A double click still belongs to the first row, even after it slides away.
+            if osw == last_osw and tid != what and now - at <= get_click_interval() and (x - px)**2 + (y - py)**2 < 25:
+                return True
+            _S.last_cross = osw, what, now, x, y
             PX.close_tab(get_boss(), what)
         elif kind == "rex-session":
             band = PX.band_at(osw, x, y)
@@ -455,7 +454,7 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
         elif kind == "group":
             band = PX.band_at(osw, x, y)
             if band is not None and band.kind == "group" and band.project == what:
-                PX.toggle_group(what)
+                PX.toggle_group(what, osw)
                 tm.mark_tab_bar_dirty()
         elif kind == "page":
             band = PX.band_at(osw, x, y)
@@ -482,15 +481,18 @@ def _handle(tm, x: float, y: float, button: int, action: int) -> bool:
         set_window_being_dragged()
         return True
     if button == GLFW_MOUSE_BUTTON_RIGHT and tm.tab_bar.is_vertical:
-        if action == GLFW_PRESS:
-            tid = tm.tab_bar.tab_id_at(int(x), int(y))
-            if tid > 0:
-                _S.peek_down = tid
-                return True
-        elif action == GLFW_RELEASE and _S.peek_down:
-            tid, _S.peek_down = _S.peek_down, 0
-            if tm.tab_bar.tab_id_at(int(x), int(y)) == tid:      # released on the same tab
-                _open_tab_menu(tm, tid, x, y)
+        import kittymux_tabmenu
+        target = kittymux_tabmenu.target_at(tm, x, y)
+        if action == GLFW_PRESS and target:
+            _S.peek_down = (tm.os_window_id, target)
+            return True
+        if action == GLFW_RELEASE and _S.peek_down:
+            down, _S.peek_down = _S.peek_down, 0
+            if target and down == (tm.os_window_id, target):
+                if target[0] == "tab":
+                    kittymux_tabmenu.open_tab(get_boss(), tm, target[1], x, y)
+                else:
+                    kittymux_tabmenu.open_bar(get_boss(), tm, target[1], (int(x), int(y)))
             return True
     if button == GLFW_MOUSE_BUTTON_LEFT and _S.drag is None and tm.tab_bar.is_vertical and _pxbar_click(tm, x, y, action):
         return True
@@ -690,20 +692,10 @@ TAP_MAX_S = 1.5             # a slow click still counts
 TAP_MIN_PX = 5.0            # …and at least kitty's own click tolerance
 
 
-def _tab_has_agent(tm, tab_id: int) -> bool:
-    try:
-        tab = tm.tab_for_id(tab_id)
-        verdicts = getattr(sys.modules.get("_kittymux_scan_rt"), "verdicts", {}) or {}
-        return tab is not None and any((verdicts.get(str(w.id)) or {}).get("state") for w in tab)
-    except Exception:
-        return False
-
-
 def _tap_before(tm, x: float, y: float, button: int, action: int) -> bool:
     """Called before kitty's own tab-bar mouse handler. Records the left press / whether a drag already started. Returns True when the event
-    must be swallowed: a middle-click on a tab running an agent (kitty closes the tab on a middle-click, with no confirmation, and a touchpad
-    two-finger tap or a stray wheel-click is enough to lose a running agent; `ctrl+alt+q` closes a pane with confirmation)."""
-    from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_MIDDLE, GLFW_PRESS, GLFW_RELEASE, get_tab_being_dragged
+    must be swallowed. Middle clicks use our close rule even when kitty's own threshold is off."""
+    from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_MIDDLE, GLFW_PRESS, GLFW_RELEASE, get_boss, get_tab_being_dragged
     if button == GLFW_MOUSE_BUTTON_LEFT and action == GLFW_PRESS:
         tid = tm.tab_bar.tab_id_at(int(x), int(y))
         _S.tap = (tid, x, y, time.monotonic()) if tid > 0 else None
@@ -711,9 +703,16 @@ def _tap_before(tm, x: float, y: float, button: int, action: int) -> bool:
     elif button == GLFW_MOUSE_BUTTON_LEFT and action == GLFW_RELEASE:
         _S.tap_drag = bool(get_tab_being_dragged()[1])
     elif button == GLFW_MOUSE_BUTTON_MIDDLE:
-        tid = tm.tab_bar.tab_id_at(int(x), int(y))
-        if tid > 0 and _tab_has_agent(tm, tid):
-            return True
+        import kittymux_pxbar
+        band = kittymux_pxbar.band_at(tm.os_window_id, x, y)
+        tid = 0 if getattr(band, "pane", 0) else tm.tab_bar.tab_id_at(int(x), int(y))
+        target = (tm.os_window_id, tid) if tid > 0 else None
+        down = getattr(_S, "tap_middle", None)
+        _S.tap_middle = target if action == GLFW_PRESS else None
+        if action == GLFW_RELEASE and target and down == target:
+            import kittymux_ask
+            kittymux_ask.ask_close(get_boss(), [tid], again="middle-click")
+        return True
     return False
 
 
@@ -958,7 +957,9 @@ def _make_handle_tab_bar_mouse(original):
         except Exception:
             import traceback
             _debug(traceback.format_exc())                  # never break kitty's own handling
-        result = original(self, x, y, button, modifiers, action)
+        import kittymux_ask                     # kitty closes a tab on a middle click: its question belongs to the row under the pointer
+        with kittymux_ask.near("row", lambda: button == 2 and kittymux_ask.row_at(self.os_window_id, x, y)):
+            result = original(self, x, y, button, modifiers, action)
         try:
             _tap_after(self, x, y, button, action)
         except Exception:
@@ -975,6 +976,13 @@ def install() -> bool:
     _install_native_edge()
     _install_pxbar_visibility()
     _install_pxbar_ellipsis()
+    try:
+        import kittymux_ask
+        import kittymux_warm
+        kittymux_ask.install()
+        kittymux_warm.keep()
+    except Exception:
+        _debug_exc()
     try:
         from kitty.tabs import TabManager
         _S.installed = _hook(TabManager, "handle_tab_bar_mouse", _make_handle_tab_bar_mouse)

@@ -6,14 +6,13 @@
 # Type to search · ↑ ↓ choose · Enter or a click does it · Backspace in an empty field goes back · Esc closes at once.
 #
 # This kitten only CHOOSES. What leaves the card is one action, handed to `kirx act` once the overlay is gone (handle_result), which validates it
-# again and does it. The two things done with the card open, a setting and an answer to an agent, run the same CLI a shell would. What a page lists
+# again and does it. A setting changed with the card open runs the same CLI a shell would. What a page lists
 # is pure and tested (kittymux_palette, kittymux_pages, kittymux_activity, …); kittymux_cardpx draws it as a picture, kittymux_palette.view as text.
 
 import atexit
 import dataclasses
 import json
 import os
-import signal
 import subprocess
 import sys
 import threading
@@ -44,7 +43,7 @@ if "--above" not in sys.argv and "--origin" in sys.argv and sys.stdin is not Non
     sys.stdout.flush()
 import kittymux_activity as A  # noqa: E402
 import kittymux_agents  # noqa: E402
-import kittymux_answer  # noqa: E402
+import kittymux_answercard as AC  # noqa: E402
 import kittymux_files  # noqa: E402
 import kittymux_float  # noqa: E402
 import kittymux_goto as G  # noqa: E402
@@ -188,7 +187,9 @@ def read_palette() -> tuple:
     except (OSError, subprocess.SubprocessError):
         data = []
     panes = kittymux_agents.load_panes(os.path.join(_STATE_DIR, f"panes-{os.getppid()}.json"))
-    import kittymux_ports
+    import kittymux_left
+    import kittymux_projectcard
+    import kittymux_undo
     origin = _origin()
     # Loading the Rex attach client is unnecessary for a local shell.
     pane = next((w for o in data for t in o.get("tabs", []) for w in t.get("windows", []) if w.get("id") == origin), {})
@@ -204,7 +205,7 @@ def read_palette() -> tuple:
         away = kittymux_away.for_palette(_STATE_DIR, tabs, os.getppid(), time.time(), data)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         away = None  # a broken inbox must not hide the palette
-    return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_ports.detected(data), rows, away)
+    return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_undo.items(_STATE_DIR, os.getppid()) + kittymux_projectcard.context_rows(data, pane, _STATE_DIR) + kittymux_left.items(_STATE_DIR), rows, away)
 
 
 def read_activity() -> tuple:
@@ -252,28 +253,16 @@ def read_forwards() -> tuple:
 
 
 def read_running() -> list:
-    import kittymux_rexclient as RC
-    try:
-        data = _json(_rc("ls"), list)
-        if data:
-            return P.running_items(RC.running(RC.running_server(data, str(_origin())), data))
-    except (OSError, ValueError, KeyError, RC.RA.ProtocolError):
-        pass
-    return [P._item("Still running", "Could not read the server. Check kirx rex status.")]
+    import kittymux_left
+    return kittymux_left.page(_STATE_DIR, lambda: _json(_rc("ls"), list), str(_origin()))
 
 
 READ = {"running": read_running, "themes": read_themes, "keys": read_keys, "goto": read_goto, "forwards": read_forwards}
 
 
 def read_tab(ident: str) -> dict:
-    """The tab a right-click named: its title and whether all of it is muted."""
-    import kittymux_quiet
-    data = _json(_rc("ls"), list)
-    muted = kittymux_quiet.load_mutes(_STATE_DIR, os.getppid())
-    raw = next((t for o in data for t in o.get("tabs", []) if str(t.get("id")) == ident), None)
-    name = next((t["title"] for t in P.tabs_from_ls(data, {}, _origin(), 0) if str(t["id"]) == ident), "")
-    wins = [str(w["id"]) for w in (raw or {}).get("windows", []) if M.modal_kind_of(w) is None]
-    return {"id": raw["id"], "title": name or "Tab", "muted": bool(wins) and all(w in muted for w in wins)} if raw else {}
+    import kittymux_tabactions
+    return kittymux_tabactions.tab_data(_json(_rc("ls"), list), ident, _STATE_DIR, _origin())
 
 
 def read_session(host: str, sid: str) -> list:
@@ -282,33 +271,6 @@ def read_session(host: str, sid: str) -> list:
     client = R.Client.discover()
     client = client.for_host(host) if client else None
     return P.rex_details("Rex session", client.view(sid) if client else None)
-
-
-def send_answer(cmd: list, wait: float) -> tuple:
-    """Run `kirx answer` in its own process group, up to `wait` s. (True, line) sent; (False, why) refused, nothing typed; (None, why) stopped after
-    it said "sending": the keys may have landed. A run waited out is killed with all it started, so it never types after the card has reported it."""
-    try:
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    except OSError:
-        return False, "Could not send the answer"
-    try:
-        out, err = proc.communicate(timeout=wait)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
-        out, err = proc.communicate()
-        if any(line.startswith("sending ") for line in (out or "").splitlines()):
-            return None, "Sent, unconfirmed: check its pane"
-        return False, "The answer timed out; nothing was typed"
-    if proc.returncode == 4:                       # send-text started, then failed or overran: the keys may be in
-        return None, "Sent, unconfirmed: check its pane"
-    text = (err or out or "").strip()
-    text = text.splitlines()[-1] if text else ""
-    for lead in ("kirx answer: ", "kittymux answer: ", "not sent: "):
-        text = text[len(lead):] if text.startswith(lead) else text
-    return proc.returncode == 0, text
 
 
 def _pixels(size) -> bool:
@@ -324,6 +286,7 @@ def _pixels(size) -> bool:
 
 class Palette(kittymux_redraw.Redraws, Handler):
     mouse_tracking = MouseTracking.full                 # hover moves the pick, a left click does it
+    root = _ROOT
 
     def __init__(self, page: str, arg=None):
         super().__init__()
@@ -347,6 +310,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.font_pt: float | None = None
         self.place: tuple = (0, 0, None)     # _window_placement, read once per drawing: everything in one card uses the same scale
         self.room: tuple = ()                # what the request on screen was wrapped and checked for
+        self.visit, self.enter, self.landing = None, False, None     # enter: it is down. landing: the jump that waits until it is up
         self.told = False                    # "Since you last looked" has been on screen and is marked as seen
 
     # ── reading ───────────────────────────────────────────────────────────────
@@ -390,11 +354,13 @@ class Palette(kittymux_redraw.Redraws, Handler):
 
     def _open(self, page: str, arg=None, *, restore=None) -> None:
         self.page, self.arg, self.asking, self.moved, self.scroll = page, arg, "", False, 0
+        self.visit = object()                    # this opening of the page (kittymux_answercard)
         self.hot = self.pressed = None
         # The previous picture stays up during a read. Its click targets
         # must never index into the new page's shorter (or empty) list.
         self.hits = self.clear = ()
         self.cur.clear()
+        self.cur.limit = AC.kittymux_reply.TEXT_MAX if page == "reply" else 200
         if restore:
             self.cur.query, self.cur.index = restore
         self.write(M.marker(page))
@@ -404,6 +370,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
         elif page in ("projects", "project", "folders"):
             import kittymux_projectcard as projects
             projects.read(self, _rc, _origin(), _STATE_DIR)
+        elif page == "request":
+            AC.read(self, _STATE_DIR)
         elif page == "activity":
             self._follow()
         elif page == "usage":
@@ -490,9 +458,9 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if page in ("projects", "project", "folders"):
             import kittymux_projectcard as projects
             return projects.items(self)
-        if page == "request":
+        if page in AC.PAGES:
             self.room = self._request_room()
-            return PG.request(self.arg, *self.room)
+            return AC.items(self)
         if page == "settings":
             return PG.settings(_STATE_DIR, asking=self.asking)
         if got is None:
@@ -524,13 +492,19 @@ class Palette(kittymux_redraw.Redraws, Handler):
 
     def _relist(self, picked=None) -> None:
         self.items = self._list()
-        self.shown = P.filter_items(self.items, self.cur.query)
+        self.shown = P.filter_items(self.items, self._search())
         self.cur.count = len(self.shown)
-        if picked:
-            self.cur.index = next((i for i, it in enumerate(self.shown) if it["action"] == picked), self.cur.index)
-        elif self.page == "request":
+        here = next((i for i, it in enumerate(self.shown) if it["action"] == picked), -1) if picked else -1
+        if self.page == "reply":
+            self.cur.index = len(self.shown) - 1               # the end of what you type stays in view
+        elif self.page in AC.PAGES and here < 0:               # another request took this one's place: back to the row that only opens its pane
             self.cur.index = next((i for i, it in enumerate(self.shown) if it["action"]), 0)
+        elif here >= 0:
+            self.cur.index = here
         self.cur.index = max(0, min(self.cur.index, len(self.shown) - 1))
+
+    def _search(self) -> str:
+        return "" if self.page == "reply" else self.cur.query  # a reply is not a search
 
     def _measure(self) -> None:
         if self.viewport:
@@ -574,12 +548,12 @@ class Palette(kittymux_redraw.Redraws, Handler):
         # rows. A temporary "Reading" card would also anchor the list too low.
         if self.page == "palette" and "palette" not in self.data:
             return
-        if self.ready_timer is not None and not self.note and self.page not in ("settings", "request") and self.page not in self.data:
+        if self.ready_timer is not None and not self.note and self.page not in ("settings", "answers", "reply") and self.page not in self.data:
             return
         self._cancel_wait()
         self.stale = False
         self._measure()
-        if self.page == "request" and self.room and self.room != self._request_room():
+        if self.page in AC.PAGES and self.room and self.room != self._request_room():
             self._relist(self.shown[self.cur.index]["action"] if self.cur.index < len(self.shown) else None)      # moved to another display: check again what fits
         page = PG.PAGES[self.page]
         if self.page == "forwards":
@@ -588,7 +562,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
             keys = ("Enter Open    " if row.get("action") else "") + ("Delete Stop    " if row.get("stop") else "")
             page = page._replace(hint=hint, keys=keys + "Esc Close")
         keys = self.note or page.keys
-        empty = page.empty if self.page in self.data or self.page in ("palette", "request") else "Reading…"
+        empty = page.empty if self.page in self.data or self.page in ("palette", *AC.PAGES) else "Reading…"
         empty = "Reading…" if self.page == "usage" and self.busy else empty
         note = f"Nothing matches “{self.cur.query}”." if self.cur.query else empty
         if self.px:
@@ -609,7 +583,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
     def _title(self, page) -> str:
         if self.page == "project":
             return self.data["projects"][self.arg].facts.project
-        return str((self.arg or {}).get("tab") or page.title) if self.page == "request" else page.title
+        return AC.title(self) if self.page in AC.PAGES else page.title
 
     def _pixel_room(self, scale):
         if not self.viewport:
@@ -629,10 +603,10 @@ class Palette(kittymux_redraw.Redraws, Handler):
         project = self.data["projects"][self.arg] if self.page == "project" else None
         scale = self._scale()
         pane_w, pane_h = self._pixel_room(scale)
-        card = CP.render(self.items, self.cur.query, self.cur.index, self.scroll, self.pal, pane_w, pane_h, scale,
-                         title=self._title(page), placeholder="" if menu else page.hint, menu=menu, fixed_top=None if menu else self.fixed_top,
+        card = CP.render(self.items, self._search(), self.cur.index, self.scroll, self.pal, pane_w, pane_h, scale,
+                         title=self._title(page), said=self.note, placeholder="" if menu else page.hint, menu=menu, fixed_top=None if menu else self.fixed_top,
                          keys=keys, note=note, resources=self.res, hot=self.hot,
-                         pressed=self.pressed if self.hot == self.pressed else None,
+                         pressed=self.hot if self.pressed == self._held(self.hot) else None,
                          subtitle=project.subtitle if project else "", back=bool(project),
                          palette=is_palette, window_w=win_w if is_palette else 0, pane_x=pane_x if is_palette else 0)
         self.scroll, self.hits, self.clear, self.rect = card.scroll, card.hits, card.clear, (card.x, card.y, card.width, card.height)
@@ -646,14 +620,14 @@ class Palette(kittymux_redraw.Redraws, Handler):
 
     def _draw_cells(self, page, keys, note) -> None:
         cols, rows, p, kit, w = self.screen_size.cols, self.screen_size.rows, self.pal, self.kit, self.write
-        want = P.list_lines(self.items, self.cur.query, gap=True) or 1
+        want = P.list_lines(self.items, self._search(), gap=True) or 1
         x0, y0, width, height = M.palette_rect(cols, rows, want)
         room = height - M.PALETTE_CHROME_ROWS
         at = lambda y, line: w(set_cursor_position(x0, y) + self._ansi(line))           # noqa: E731
         w("\x1b[2J\x1b[H" + _BEHIND)                            # the card grows and shrinks with what it lists
         ink = lambda c, low=4.5: kit.ink(c, p.bar, low)                                 # noqa: E731
-        query, lead = self.cur.query, [U.S("  ", None, p.bar)] + ([U.S(page.title + "  ", ink(p.text), p.bar, bold=True)] if page.title else [])
-        field = [U.S(query + "▏", ink(p.text), p.bar)] if query else [U.S("▏", ink(p.text), p.bar), U.S(page.hint, ink(p.faint, 3.0), p.bar)]
+        query, lead = self._search(), [U.S("  ", None, p.bar)] + ([U.S(self._title(page) + "  ", ink(p.text), p.bar, bold=True)] if page.title else [])
+        field = [U.S(query + "▏", ink(p.text), p.bar)] if query else [U.S("▏", ink(p.text), p.bar), U.S(page.hint, ink(p.faint, 3.0), p.bar)] if page.hint else []
         if self.page == "project" and not query:
             lead.append(U.S(self._title(page) + "  ", ink(p.text), p.bar, bold=True))
             field = [U.S(self.data["projects"][self.arg].subtitle, ink(p.muted), p.bar)]
@@ -673,7 +647,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         elif self.page == "forwards" and _cells(keys) + 5 > width:
             foot_left, foot_right = keys.removesuffix("    Esc Close").replace("    ", "  "), ""
         else:
-            foot_left, foot_right = help_, keys
+            foot_left, foot_right = (self.note, "") if self.note else (help_, keys)      # what your Enter just did outranks the row's help
         at(y0 + 3 + room, kit.spread([U.S("  " + foot_left, ink(p.muted), p.bar)], [U.S(foot_right + "  ", ink(p.faint, 3.0), p.bar)], width, p.bar))
         self.scroll, self.rect = v.scroll, (x0, y0, width, height)
         self.hits, self.clear = [(2 + y, 3 + y, i) for y, i in v.hits], ()
@@ -708,10 +682,10 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if self.ready_timer is not None or not (0 <= i < len(self.shown) and self.shown[i].get("action")):
             return                                             # a list nobody has seen yet cannot be picked from
         self.cur.index, action = i, self.shown[i]["action"]
+        if AC.choose(self, action, _STATE_DIR):
+            return
         if action.get("op") == "toggle":
             self._switch(action["id"])
-        elif action.get("op") == "answer":
-            self._answer(action["how"])
         elif P.page_of(action):
             self._push(P.page_of(action))
         elif action.get("op") == "show-project":
@@ -740,24 +714,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
                 self._rebuild()
                 if code:
                     self._say("Could not change it")
-            self._bg(lambda: _cli("settings", "off" if on else "on", ident, "--yes")[0], done)
-
-    def _answer(self, how: str) -> None:
-        ev = self.arg
-        if self.busy or not kittymux_answer.can_allow_deny(ev):
-            return
-        self.busy, self.note = True, "Sending…"
-        self.draw_screen()
-        cmd = [str(_ROOT / "bin" / "kittymux"), "answer", kittymux_answer.event_key(ev), how, "--prompt-id", kittymux_answer.event_expect(ev) or ""]
-
-        def done(got):
-            ok, why = got
-            self.busy, self.note = False, ""
-            if ok is not False:                                # sent, or it may have been: never offer the same answer twice
-                kittymux_inbox.ack(_STATE_DIR, time.time(), ids=[str(ev.get("id"))], wait=False)
-                self._pop() if self.back else self._open("activity")
-            self._say(({"allow": "Allowed", "deny": "Denied"}[how]) if ok else why or "Could not send the answer")
-        self._bg(lambda: send_answer(cmd, kittymux_answer.WAIT_S), done)
+            self._bg(lambda: _cli("settings", *SW.step(ident, on))[0], done)
 
     def _seen(self, everything: bool) -> None:
         rows = self.shown if everything else self.shown[self.cur.index:self.cur.index + 1]
@@ -784,31 +741,41 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self._rebuild()
 
     def on_text(self, text: str, in_bracketed_paste: bool = False) -> None:
-        if self.viewport and self.page == "tab":
+        if self.page == "tab":
+            if len(text) == 1 and text.isalpha() and not in_bracketed_paste:
+                import kittymux_tabmenu
+                self._move(kittymux_tabmenu.jump(self.shown, self.cur.index, text) - self.cur.index)
             return
         item = None if in_bracketed_paste or self.page != "palette" else P.shortcut_item(self.shown, self.cur.query, text)
+        if self.page == "reply":
+            text = AC.typed(self, text)
         if item is not None:
             self._choose(self.shown.index(item))
-        elif self.page != "request" and text and text.isprintable():
+        elif self.page not in ("request", "answers") and text and text.isprintable():
             self.cur.type(text)
             self._typed()
 
     def on_key_event(self, key_event, in_bracketed_paste: bool = False) -> None:
-        if key_event.type == EventType.RELEASE:
-            return
         k, mods = (key_event.key or "").upper(), key_event.mods or 0
+        if key_event.type == EventType.RELEASE:
+            if k == "ENTER":
+                AC.let_go(self)
+            return
+        self.enter = self.enter or k == "ENTER"
         ctrl, shift = bool(mods & 4), bool(mods & 1)
         row = self.shown[self.cur.index] if self.ready_timer is None and self.cur.index < len(self.shown) else {}
         if k == "ESCAPE" or (ctrl and k == "C"):
             self.quit_loop()
+        elif k in ("ENTER", "RIGHT") and key_event.type == EventType.REPEAT:
+            return                                             # a key held down picks once: what stands there by now may be something else
         elif k == "ENTER":
-            self._choose()
+            AC.send(self) if self.page == "reply" else self._choose()
         elif k == "TAB" and self.page == "themes":
             order = ("all", "dark", "light")
             self.polarity = order[(order.index(self.polarity) + 1) % len(order)]
             self._typed()
-        elif k == "TAB" and row.get("event"):
-            self._push("request", row["event"])
+        elif k == "TAB" and (row.get("event") or self.page == "activity" and AC.about(row)):
+            self._push("request", AC.about(row))
         elif k in ("TAB", "RIGHT") and row.get("browse_path"):
             self._go_folder(row["browse_path"])
         elif k == "RIGHT" and row.get("sub"):
@@ -842,6 +809,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
     def _move(self, delta: int) -> None:
         self.hot = self.pressed = None
         self.moved = True
+        if self.page == "tab" and self.shown:
+            delta = (self.cur.index + delta) % len(self.shown) - self.cur.index
         self.cur.move(delta)
         self._unask()
         self.redraw()
@@ -870,20 +839,23 @@ class Palette(kittymux_redraw.Redraws, Handler):
             return "clear"
         return None
 
+    def _held(self, target) -> tuple | None:
+        """What a press holds: the row with its whole action, and on an agent's page the request it stands under."""
+        row = self.shown[target:target + 1] if isinstance(target, int) else []
+        return None if target is None else (target, self.page, [it["action"] for it in row], AC.asks(self))
+
     def on_mouse_event(self, ev) -> None:
-        if not self.viewport:
-            return super().on_mouse_event(ev)
         if ev.type.name == "MOVE":
             self.on_mouse_move(ev)
         elif ev.buttons == MouseButton.LEFT:
             target = self._target(ev)
             if ev.type.name == "PRESS":
-                self.hot = self.pressed = target
+                self.hot, self.pressed = target, self._held(target)
                 if target not in (None, "outside"):
                     self.draw_screen()
             else:
                 pressed, self.pressed = self.pressed, None
-                if pressed is not None and pressed == target:
+                if pressed is not None and pressed == self._held(target):      # the very same thing, not the same place
                     self.stale = target != "outside"
                     self.on_click(ev)
                     if self.stale and not self.result:     # nothing happened: take the pressed look off again
@@ -899,7 +871,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if self.viewport:
             self.hot = self._target(mouse_event)
         i = self._at(mouse_event)[1]
-        if i >= 0 and i != self.cur.index and (self.shown[i]["action"] or self.page != "request"):
+        if i >= 0 and i != self.cur.index and (self.shown[i]["action"] or self.page not in AC.PAGES):
             self.moved, self.cur.index = True, i
             self._unask()
             self.redraw()
@@ -959,7 +931,7 @@ def main(args: list[str]) -> str:
     if page == "tab":
         arg = M.word_after(args, "--tab")
     atexit.register(_leave)
-    ui = Palette(page if page in PG.PAGES and (arg or page not in ("request", "session", "tab")) else "palette", arg)
+    ui = Palette(page if page in PG.PAGES and (arg or page not in (*AC.PAGES, "session", "tab")) else "palette", arg)
     if ui.viewport:
         # Loop restores the tty and the private modes before kitty removes the reader.
         # Echoed input or a block cursor would show through the PNG's clear top-left corner.
@@ -984,34 +956,32 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         kittymux_ports.act(boss, action)
         return
     if action.get("op") == "rex-end":
-        import kittymux_rexclient as RC
-        window = boss.window_id_map.get(origin)
-        keys = (RC.VAR_SESSION, RC.VAR_BLOCK, RC.VAR_SERVER)
+        from kittymux_rexclient import VAR_BLOCK, VAR_SERVER, VAR_SESSION
+        window, keys = boss.window_id_map.get(origin), (VAR_SESSION, VAR_BLOCK, VAR_SERVER)
         target = tuple(window.user_vars.get(k) for k in keys) if window else ()
         if target and all(target[:2]):
             def end(ok, *_):
                 if ok and boss.window_id_map.get(origin) is window and tuple(window.user_vars.get(k) for k in keys) == target:
                     boss.run_background_process([str(_ROOT / "bin" / "kittymux"), "rex", "close"],
                                                 env={"KITTY_WINDOW_ID": str(origin)})
-            boss.confirm("End shell everywhere? This stops the program for every viewer.", end,
-                         window=window, title="End shell", confirm_on_accept=False)
+            from kittymux_ask import Ask
+            title, line = "End shell everywhere?", "This stops its program for every viewer."
+            boss.confirm(Ask(f"{title} {line}", title, line, "End"), end, window=window, title="End shell", confirm_on_accept=False)
         return
     if action.get("op") == "tab":                            # a right-click's action: done here, in kitty, on that very tab
         import kittymux_tabactions
-        kittymux_tabactions.run(boss, str(action.get("do")), int(action.get("tab") or 0), target_window_id=origin)
+        kittymux_tabactions.run_menu(boss, action, args, origin)
         return
     if action.get("op") == "kitty":
         valid = P.validate_action(action)
         if valid is None:
             return
-        w = boss.window_id_map.get(origin) or boss.active_window
-        if w is None:
-            return
-        if valid["id"] in ("splitright", "split"):
-            import kittymux_tabactions
-            kittymux_tabactions.split_pane(boss, w, auto=valid["id"] == "split")
-        elif valid["id"] == "newagent":
-            boss.combine(f"launch --type=overlay --title kittymux-agent-new --cwd=current {_ROOT / 'bin' / 'mux-agent-new'}", window_for_dispatch=w)
+        import kittymux_tabactions
+        kittymux_tabactions.picked(boss, boss.window_id_map.get(origin) or boss.active_window, valid["id"])
+        return
+    if action.get("op") == "undo-close" and P.validate_action(action):
+        import kittymux_undo
+        kittymux_undo.undo(boss, action["id"])
         return
     cwd = None
     try:                                                     # the action runs where you were: New session opens in that pane's folder

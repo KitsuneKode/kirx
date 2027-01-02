@@ -16,6 +16,14 @@ Choose **Open a folder** to browse from your home folder or `KITTYMUX_PROJECTS`.
 - **Start** goes to the project if it is open. Otherwise it opens the saved panes in a new tab. **Start opens** shows each program and its place in the split. Choose **Save this as what Start opens** from the tab you want to keep. The action disappears when the tab matches the saved plan. The private project file keeps the layout, folders and programs. Only common development commands such as `pnpm dev` keep their arguments. Shell commands, prompts and environment values stay out. A missing saved folder can be removed from Projects.
 - **Put away** appears only when every pane in the project's tabs is a verified view of a running local Rex terminal. It closes those views and keeps the programs running. **Start** brings the tabs back while their terminals are still available. If a terminal reports that it needs you, the project moves up the list without taking focus.
 
+## Named setups
+
+Search for **Save tab as setup** in the palette or choose **Save as named setup** in Projects. Enter a short name such as `morning`. Search for that name or run `kirx setup morning` to start another copy even while the project is open. Each setup uses the same program and split rules as **Start**. Existing names are protected from overwrite. A setup holds local panes only, so a tab with a Rex pane cannot be saved as one.
+
+Edit `$KITTYMUX_STATE/setups/morning.json` (normally `~/.local/state/kittymux/setups/morning.json`). Each pane has an absolute folder, a program in `argv`, a position, the index of its anchor pane and a size in percent. For a first message, add a field like `"prompt": "Review the failing tests"` to a supported agent pane such as Claude Code or Codex. Leave it out to send nothing. Prompts are plain text in the file and visible in the process arguments. Keep secrets out.
+
+After an edit, check every folder, program and prompt shown. Type `run` to approve that version, or press Esc to cancel. A setup can run programs on your machine. Only approve commands you trust.
+
 ## Keep programs running with Rex
 
 Rex is optional. With a running server, use `kirx rex workspace --new` and start the program in the new tab. The split keys stay in that Rex session and folder. Existing local panes stay local.
@@ -130,15 +138,20 @@ Then run `kirx sessions check`. It confirms the flags exist in the installed CLI
 
 ## The journal
 
-The scanner keeps `agent-sessions.json`: one record per agent session, with the agent, session id when exposed, directory, tab title, the command with its flags, first and last seen, last state, runs finished, time spent working and whether it is open. The scanner attempts updates on state changes and once a minute while an agent runs. A busy lock or failed write can leave a gap. Running status uses the last recorded open state and whether the owning kitty process still exists. The shared journal is private (mode `0600`). The limit of 300 records and 90 days applies to unpinned records.
+The scanner keeps `agent-sessions.json`: one record per agent session, with the agent, session id when exposed, directory, tab title, the command with its flags, first and last seen, last state, runs finished, time spent working and whether it is open. The scanner attempts updates on state changes and once a minute while an agent runs. When another kirX is writing or the disk refuses, the change stays in memory and is written on a later pass or when you quit. Only a crash in that moment can leave a gap. Running status uses the last recorded open state and whether the owning kitty process still exists. The shared journal is private (mode `0600`). The limit of 300 records and 90 days applies to unpinned records.
 
 Switch it off with `KITTYMUX_JOURNAL=0` or `touch ~/.local/state/kittymux/journal-off`. Switch autosave off with `KITTYMUX_AUTOSAVE=0` or `touch ~/.local/state/kittymux/autosave-off`.
 
 <Callout type="warn" title="Do not pass secrets as flags">
-  The journal records a command with its flags, exactly as `/proc` already shows it to your other
-  processes. Use the agent's own configuration or the environment for secrets. Printed output from
-  `sessions list` and `sessions history --json` redacts secret-looking flag values.
+  The journal hides the value of an option or variable that is named like a secret (`--api-key`, `OPENAI_API_KEY=`) and text in a known credential format, before it writes. Everything else is kept, because a conversation has to start again the way it was: titles, paths and unusual names can still hold private text. Saved kitty session files can include the original command. Set up authentication in your agent instead.
 </Callout>
+
+When a masked option belongs to a conversation you start again, kirX leaves the option out and says which one. If the command would mean something else without it, a shell opens in the folder instead and says why.
+
+Two other files can appear beside the journal, both mode `0600`:
+
+- `agent-sessions.before-masking.json` is an older journal as it was before kirX first cleaned it. It can still hold secrets. kirX removes it at the first write after a day, once every conversation in it is in the new file. You can delete it sooner.
+- `agent-sessions.unreadable-<time>.json` is a journal that was empty, cut off or not a journal. kirX sets it aside and keeps recording. `kirx doctor` names it. The newest three are kept.
 
 ## Files
 
