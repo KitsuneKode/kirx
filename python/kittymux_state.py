@@ -288,23 +288,20 @@ _PLACEHOLDER_RE = re.compile(r"\bguide\s+devin\s+while\s+it\s+works\b", _I)    #
 _SPINNER_RE = re.compile(r"^\s*[^\w\s]{1,3}\s+([A-Z][\w'-]{1,30}(?:…|\.\.\.))")      # "✻ Pondering… (3s)"
 _HINTS_RE = re.compile(r"(?:shift|ctrl|alt|cmd|meta)\+\w|\bto\s+cycle\b|\baccept\s+edits\b|\bbypass\s+permissions\b"
                        r"|\bplan\s+mode\b|⏵", _I)                        # a footer of key hints or a mode label
-_HINT_PAREN_RE = re.compile(
-    r"[\(\[][^\(\)\[\]]*(?:\besc\b|ctrl\+c|interrupt|cancel|\btokens?\b"
-    r"|\b\d+(?:\.\d+)?\s*[hms](?=\s|[·•|,;\)\]]|$)"
-    r"|\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d+\s*/\s*\d+\b|\b\d+(?:\.\d+)?%)[^\(\)\[\]]*[\)\]]"
-    r"|\(\s*\d+\s*[a-z]?\s*\)",
+_CLOCK_TOKEN_RE = re.compile(
+    r"^(?:"
+    r"\d+(?:\.\d+)?[hms]"                 # 12s, 2m, 1.5h — no space before unit so "Port 8 m wide" stays intact
+    r"|\d{1,2}:\d{2}(?::\d{2})?"          # 1:23, 01:02:03
+    r"|\d+(?:\.\d+)?%"                    # 42%, 99.5%
+    r"|\d+/\d+"                           # 3/10
+    r"|[↑↓]\d[\d,.]*[kKmM]?"              # ↓1.2k, ↑500
+    r")$",
     _I,
 )
-_TIMER_RE = re.compile(
-    r"[·•|]\s*(?:[↑↓]?\s*(?:\d[\d,.]*[kKmM]?\s*tokens?|\d+(?:\.\d+)?%|\d+\s*/\s*\d+"
-    r"|(?:\d+(?:\.\d+)?\s*[hms](?=\s|[·•|]|$)\s*)+|\d{1,2}:\d{2}(?::\d{2})?|[↑↓]\s*\d[\d,.]*[kKmM]?))(?=\s|[·•|]|$)",
-    _I,
-)
-_TAIL_CLOCK_RE = re.compile(
-    r"(?:\s+(?:(?:\d+(?:\.\d+)?\s*[hms](?=\s|$)\s*)+|\d{1,2}:\d{2}(?::\d{2})?(?=\s|$)"
-    r"|\d+(?:\.\d+)?%(?=\s|$)|\d+\s*/\s*\d+(?=\s|$)|[↑↓]?\s*\d[\d,.]*[kKmM]?\s*tokens?(?=\s|$)))+\s*$",
-    _I,
-)
+_COUNT_NUM_RE = re.compile(r"^[↑↓]?\d[\d,.]*[kKmM]?$")
+_PAREN_HINT_RE = re.compile(r"\besc\b|ctrl\+c|\binterrupt\b|\bcancel\b", _I)
+_PAREN_SINGLE_COUNT_RE = re.compile(r"^\d+[a-z]?$", _I)   # Devin's "(1180c)" or "(42)"
+_BRACKET_RE = re.compile(r"\(([^()]*)\)|\[([^\[\]]*)\]")
 _LEAD_RE = re.compile(r"^[^\w(\[\"']+")
 _TRAIL_RE = re.compile(r"[\s·•,:;|-]+$")
 _SAYS_NOTHING = frozenset({"working", "working…", "working..."})
@@ -360,19 +357,78 @@ def _redact(text: str) -> str:
     return f"{first} …" if first and not _secretish(first) else "…"
 
 
+def _is_clock_phrase(seg: str, *, allow_bare: bool = False) -> bool:
+    """True when every word in `seg` is an elapsed clock, token counter, fraction or percentage (strictly O(n))."""
+    words = seg.split()
+    if not words:
+        return True
+    if allow_bare and len(words) == 1 and _PAREN_SINGLE_COUNT_RE.match(words[0]):
+        return True
+    i, n = 0, len(words)
+    while i < n:
+        w = words[i]
+        if _CLOCK_TOKEN_RE.match(w):
+            i += 1
+        elif i + 2 < n and w.isdigit() and words[i + 1] == "/" and words[i + 2].isdigit():
+            i += 3
+        elif w in ("↑", "↓") and i + 1 < n and _COUNT_NUM_RE.match(words[i + 1]):
+            i += 2
+            if i < n and words[i].lower() in ("token", "tokens"):
+                i += 1
+        elif _COUNT_NUM_RE.match(w) and i + 1 < n and words[i + 1].lower() in ("token", "tokens"):
+            i += 2
+        else:
+            return False
+    return True
+
+
+def _strip_bracket(m: re.Match) -> str:
+    inner = (m.group(1) if m.group(1) is not None else m.group(2)).strip()
+    if not inner or _PAREN_HINT_RE.search(inner):
+        return " "
+    if all(_is_clock_phrase(part, allow_bare=True) for part in re.split(r"[·•|,;]", inner)):
+        return " "
+    return m.group(0)
+
+
 def _strip_clocks(s: str) -> str:
-    """Drop elapsed timers, token counters and progress fractions so clock-only ticks never look like a new step."""
-    s = _HINT_PAREN_RE.sub(" ", s)
-    s = _TIMER_RE.sub(" ", s)
-    s = _TAIL_CLOCK_RE.sub("", " ".join(s.split()))
-    return _TRAIL_RE.sub("", _LEAD_RE.sub("", " ".join(s.split())))
+    """Drop elapsed timers, token counters and progress fractions in O(n) so clock-only ticks never look like a new step."""
+    s = _BRACKET_RE.sub(_strip_bracket, s)
+    parts = re.split(r"([·•|])", s)
+    kept: list[str] = []
+    sep = ""
+    for i, part in enumerate(parts):
+        if i % 2 == 1:
+            sep = part
+            continue
+        text = " ".join(part.split())
+        if not text or _is_clock_phrase(text):
+            continue
+        if kept:
+            kept.append(f" {sep} ")
+        kept.append(text)
+    words = "".join(kept).split()
+    while words:
+        if _CLOCK_TOKEN_RE.match(words[-1]):
+            words.pop()
+        elif len(words) >= 3 and words[-3].isdigit() and words[-2] == "/" and words[-1].isdigit():
+            del words[-3:]
+        elif len(words) >= 2 and words[-1].lower() in ("token", "tokens") and _COUNT_NUM_RE.match(words[-2]):
+            del words[-2:]
+            if words and words[-1] in ("↑", "↓"):
+                words.pop()
+        elif len(words) >= 2 and words[-2] in ("↑", "↓") and _COUNT_NUM_RE.match(words[-1]):
+            del words[-2:]
+        else:
+            break
+    return _TRAIL_RE.sub("", _LEAD_RE.sub("", " ".join(words)))
 
 
 def _busy_words(line: str) -> str:
     """A busy line without its spinner, timer, token count and interrupt hint: "✻ Pondering… (12s · esc to interrupt)" →
     "Pondering…". '' when nothing but the busy marker is left (a bare "Working"), or when it is a footer of key hints."""
     s = " ".join(line.translate(_CTRL_CHARS).split())
-    s = _HINT_PAREN_RE.sub(" ", s)
+    s = _BRACKET_RE.sub(_strip_bracket, s)
     s = WORKING_RE.sub(" ", s)
     s = _strip_clocks(s)
     return "" if not s or s.lower() in _SAYS_NOTHING or _HINTS_RE.search(s) else s
