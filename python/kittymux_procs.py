@@ -187,6 +187,15 @@ class Pane:
             self.ends[q.pid] = ends
         return self.ends[p.pid]
 
+    def jobs(self) -> list[Proc]:
+        """One process of each job in the background, stopped ones too: not what is in front, the shells that lead to it, or what was detached."""
+        front = {up.pgrp for p in self.known.values() if p.pgrp in self.groups for up in self._line(p)}
+        out: dict[int, Proc] = {}
+        for p in sorted(self.known.values(), key=lambda p: (p.pid != p.pgrp, p.pid)):
+            if p.pgrp not in front and p.state not in "ZX" and not self._let_go(p):
+                out.setdefault(p.pgrp, p)
+        return sorted(out.values(), key=lambda p: (p.start, p.pid))
+
     def look(self, everywhere: bool) -> tuple[list[Proc], list[Proc]]:
         """(still to end, still there and spared). `everywhere` also walks the whole process table for the session."""
         pids = {*in_scope(self.scope), *self.known}

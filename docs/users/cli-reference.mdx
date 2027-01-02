@@ -456,10 +456,10 @@ What runs on without a window: shells and agents [kept in Rex](/docs/users/sessi
 ```sh
 kirx left                 # list them
 kirx left end 12345       # end one for good, with everything it started
-kirx left end all
+kirx left end all         # everything that was detached or could not be ended
 ```
 
-Each line has the folder and the age. In a terminal, `end` asks before it ends something kept in Rex, and names what runs there now. In a script it does not ask.
+Each line has the folder and the age. `all` leaves what is kept in Rex alone: end those one at a time, by number. In a terminal, `end` asks first for these, and names what runs there now and the jobs in the background. In a script it does not ask.
 
 The palette shows the same list under **Still running** and **Left running**. Servers made to run on, such as tmux, appear there only when you search.
 

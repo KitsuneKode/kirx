@@ -23,7 +23,7 @@ Logging out ends the server unless your account lingers (`kirx rex setup --linge
 
 The close question tells you what becomes of each program before you answer: it will be lost, its conversation can be resumed, or it keeps running. When everything in the window keeps running, kitty closes without asking, unless you gave `confirm_os_window_close` a number or set **Ask before closing** to Always.
 
-Search **Still running** in the palette or run `kirx left` for what runs without a window. Enter opens it. Delete ends it, and asks first. If something else runs there by the time you answer, kirX asks again and names that. Each row says how long it has been there and in which folder, the oldest first, and kirX never ends any of it for you. After Rex itself restarts, it starts an empty shell for each program that ended. Those are in the same list until you end them.
+Search **Still running** in the palette or run `kirx left` for what runs without a window. Enter opens it. Delete ends it, and asks first: the question names the program and the shell's jobs in the background, which end with it. If that changed by the time you answer, kirX asks again. They end one at a time only. Each row says how long it has been there and in which folder, the oldest first, and kirX never ends any of it for you. After Rex itself restarts, it starts an empty shell for each program that ended. Those are in the same list until you end them.
 
 If Rex is slow to show a program, its pane says **Connecting…** and keeps trying. Press Enter to try now, or Ctrl+Q to close the pane. The program runs on either way.
 

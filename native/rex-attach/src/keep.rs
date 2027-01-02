@@ -461,14 +461,6 @@ fn again(was: &Was, server: &str) -> Result<View> {
         cwd: None,
     })
 }
-/// What to say of one that runs no more. Without its file it was closed on purpose, or the computer started again since.
-fn ended(was: &Was) -> &'static str {
-    let Ok((_, path)) = View::take(&was.block, false) else {
-        return OVER;
-    };
-    let _ = fs::remove_file(path);
-    ENDED
-}
 /// One variable a program was started with.
 fn env_of(pid: u32, name: &str) -> Option<String> {
     let all = fs::read(format!("/proc/{pid}/environ")).ok()?;
@@ -550,7 +542,6 @@ fn begin(keep: &Keep, server: &str, cli: &str, note: &str) -> Result<Client> {
     Ok(rex)
 }
 
-const ENDED: &str = "Rex stopped. What ran here has ended.";
 const RUNS: &str = "What ran here goes on, and is listed under Still running.";
 const OVER: &str = "What ran here has ended.";
 const TAKEN: Error = Error::Protocol("What ran here is open in another window.");
@@ -595,8 +586,10 @@ pub fn keep(cli: String, args: impl Iterator<Item = OsString>) -> ! {
                     ordinary(&[])
                 }
                 Err(_) => {
-                    let why = ended(&was);
-                    note = if keep.shell { why } else { "" }; // an agent's own prompt says it
+                    if let Ok((_, path)) = View::take(&was.block, false) {
+                        let _ = fs::remove_file(path);
+                    }
+                    note = if keep.shell { OVER } else { "" }; // an agent's own prompt says it
                 }
             }
         }

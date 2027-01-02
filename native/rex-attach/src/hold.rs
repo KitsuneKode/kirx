@@ -145,9 +145,11 @@ fn notice(
             if i > 0 {
                 line.push_str(&" ".repeat(gap));
             }
-            line.push_str(a.1);
-            if !a.2.is_empty() {
-                line.push_str(&format!(" \x1b[2m{}\x1b[22m", a.2));
+            if a.2.is_empty() {
+                line.push_str(a.1);
+            } else {
+                // Not dim: on a light theme nobody could read that.
+                line.push_str(&format!("\x1b[1m{}\x1b[22m {}", a.1, a.2));
             }
             spots.push((col, col + word(a) - 1, a.0));
             col += word(a) + gap;
@@ -572,7 +574,7 @@ fn the_line_fits_every_width() {
                     doubt,
                     false,
                 );
-                let plain = line.replace("\x1b[2m", "").replace("\x1b[22m", "");
+                let plain = line.replace("\x1b[1m", "").replace("\x1b[22m", "");
                 assert!(plain.len() < cols || plain.is_empty(), "{cols}: {plain}");
                 for (a, b, action) in &spots {
                     let word = &plain[a - 1..*b];

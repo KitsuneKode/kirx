@@ -19,7 +19,7 @@ import kittymux_rexhold as rexhold  # noqa: E402
 
 PUSH, POP = b"\x1b[>0u", b"\x1b[<u"
 DIM = b"\x1b[2*x\x1b[1;1;24;80;2$r\x1b[*x"
-LINE = b"Q\x1b[22m\r"                                # the last key on our line, long or short
+LINE = b"Q\r"                                       # the last key on our line, long or short
 DOWN = "The Rex server is not running."
 
 

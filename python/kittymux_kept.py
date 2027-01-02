@@ -286,12 +286,25 @@ def command(view: dict) -> list[str]:
 
 
 def now(view: dict) -> str:
-    """What is in front there now, PID:START:NAME. A question names it, and only that is ended."""
+    """What is in front there now, PID:START:NAME, and a line like it for each job in the background, which ends with it. A question names them
+    (`said`), and only those are ended."""
     import kittymux_ask
     import kittymux_procs as P
-    group = _group(view)
+    group, snap = _group(view), P.snapshot(view["pid"], 0)
     p = P.read(group)
-    return f"{group}:{p.start if p else 0}:{kittymux_ask.program(P.command(group) or P.command(view['pid']))}"
+    return "\n".join([f"{group}:{p.start if p else 0}:{kittymux_ask.program(P.command(group) or P.command(view['pid']))}",
+                      *(f"{j.pid}:{j.start}:{kittymux_ask.program(P.command(j.pid) or [j.name])}" for j in (P.Pane(snap).jobs() if snap else ()))])
+
+
+def said(seen: str) -> tuple[str, list[str]]:
+    """The names in `now`: (what is in front, the jobs in the background)."""
+    name, *jobs = [line.split(":", 2)[2] for line in seen.split("\n")]
+    return name, jobs
+
+
+def among(jobs: list[str]) -> str:
+    """The jobs in a few words: a question is one small card."""
+    return jobs[0] if len(jobs) == 1 else f"{', '.join(jobs[:2])} and {len(jobs) - 2} more" if len(jobs) > 2 else " and ".join(jobs)
 
 
 def agent(view: dict) -> list[str]:
@@ -675,7 +688,8 @@ def act(boss, action: dict) -> None:
         if status == CHANGED << 8:
             act(boss, action)
     from kittymux_ask import Ask
-    title, line = f"End {seen.split(':', 2)[2]}?", "It is still running.\nIt will be lost."
+    name, jobs = said(seen)
+    title, line = f"End {name}?", f"It is still running.\nIn the background: {among(jobs)}.\nAll of it will be lost." if jobs else "It is still running.\nIt will be lost."
     boss.confirm(Ask(f"{title} {line}", title, line, "End"), end, window=boss.active_window, title=title, confirm_on_accept=False)
 
 

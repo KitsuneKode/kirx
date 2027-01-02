@@ -284,8 +284,8 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
             item["section"] = section
             out.append(item)
         if host.far:                                     # nobody has signed in to it, or it was let go
-            why = host.far.removeprefix(host.label + " ")            # the heading names it, and the row is short
-            out.append(dict(_item("Sessions", "Connect", why, action={"op": "rex-connect", "host": host.id}), section=section))
+            why = host.far.removeprefix(host.label + " ").removeprefix("is ").rstrip(".")            # the heading names it, and the row is short
+            out.append(dict(_item("Sessions", "Connect", why[:1].upper() + why[1:], action={"op": "rex-connect", "host": host.id}), section=section))
         elif not host.sessions:
             item = _item("Sessions", "Add it to Rex as ssh://HOST") if host.why else _item("Sessions", "No sessions")
             item["section"] = section

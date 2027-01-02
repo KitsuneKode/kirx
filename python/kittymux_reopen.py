@@ -160,32 +160,46 @@ def claim(what: str, env=None) -> bool:
     return True
 
 
+def _first(env=None) -> float:
+    """When the first kitty since the computer or the login started did. That one, whatever it was started for, leaves an empty file; what was
+    saved before it is the last login's."""
+    path = os.path.join((os.environ if env is None else env)["XDG_RUNTIME_DIR"], "kirx", "since")
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        os.close(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600))
+        return os.stat(path).st_mtime
+    except OSError:
+        return 0.0
+
+
 def session(sdir: str, env=None) -> str:
-    """The session to open now, or "": nothing was left, or another kitty opens it."""
+    """The session to open now, or "": nothing was left, or another kitty opens it. The first plain kitty of a login also opens the layout of the
+    last one."""
     saved = lambda pid: os.path.join(sdir, "sessions", f"autosave-{pid}.kitty-session")
     newest = lambda paths: max((p for p in paths if os.path.exists(p)), key=os.path.getmtime, default="")
     gone = lambda pid: not os.path.exists(f"/proc/{pid}")
-    kitty_of = lambda path: os.path.basename(path).removeprefix("autosave-").split(".")[0]
     agents = resume.load_agents(os.path.join(K.ROOT, "assets", "resume-agents.json"),
                                 os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kittymux", "resume.json"))
     import kittymux_journal
     records = kittymux_journal.load(sdir)
-    if not os.path.isdir(K.folder(env)):                      # the first kitty since the computer or the login started
+    text, since = "", _first(env)
+    if not os.path.exists(os.path.join(os.path.dirname(K.folder(env)), "claims", "start")):
         if not claim("start", env):
             return ""
-        text = _read(newest([p for p in glob.glob(saved("*")) if gone(kitty_of(p))]))
-        return inert(text, agents, records) if f"{K.WAS}=" in text else ""
+        text = _read(newest([p for p in glob.glob(saved("*")) if os.path.exists(p) and os.path.getmtime(p) < since]))
+        text = text if f"{K.WAS}=" in text else ""
     left = lambda: [v for v in K.views(env) if not v["shown"] and v["server"] == K.server(env) and v["kitty"] and gone(v["kitty"])]
     ours = {pid for pid in {v["kitty"] for v in left()} if claim(str(pid), env)}
     here = {v["id"]: v for v in left() if v["kitty"] in ours}
-    if not here:
-        return ""
-    text = _read(newest([saved(v["kitty"]) for v in here.values()]))
-    text = without(text, lambda block: block and block not in here) if text else ""
+    if here and not text:
+        text = without(_read(newest([saved(v["kitty"]) for v in here.values()])), lambda block: block and block not in here)
+    for v in here.values():                                   # a line cut off in its number still says which one it is
+        text = re.sub(rf"(?<={K.WAS}={v['id']}):[:0-9]*", K.was(v).removeprefix(v["id"]), text)
+    text = inert(text, agents, records) if "launch" in text else ""
     for v in here.values():
-        if v["id"] not in text and v["alive"]:                # opened after the last save
+        if f"{K.WAS}={K.was(v)}" not in text and v["alive"]:  # opened after the last save, or its line is damaged
             text += "new_tab\nlaunch " + shlex.join(["--cwd=" + K.cwd(v), f"--env={K.WAS}={K.was(v)}"]) + "\n"
-    return inert(text, agents, records) if "launch" in text else ""
+    return text
 
 
 def _read(path: str) -> str:
@@ -200,9 +214,10 @@ def conf(sdir: str, env=None) -> str:
     """The line for kitty's config while it starts, or ""."""
     env = os.environ if env is None else env
     import kittymux_switches
-    if env.get("KITTYMUX_PANEL") == "1" or not kittymux_switches.enabled("rex-persist", sdir, env):
+    if env.get("KITTYMUX_PANEL") == "1" or not K.LINUX or not env.get("XDG_RUNTIME_DIR") or not K.server(env):       # Rex itself may be gone
         return ""
-    if not K.LINUX or not env.get("XDG_RUNTIME_DIR") or not K.server(env):           # Rex itself may be gone: the layout comes back all the same
+    _first(env)
+    if not kittymux_switches.enabled("rex-persist", sdir, env):
         return ""
     with open("/proc/self/cmdline", "rb") as f:
         argv = [a.decode("utf-8", "replace") for a in f.read().split(b"\0")[:-1]]

@@ -253,7 +253,7 @@ class Rig:
         self.ok(f"Rex gone: ordinary shells in the same folders, and a new tab opens in {took:.2f} s")
         k.rc("close-tab", "--match", f"window_id:{n}")
 
-        # A reboot: nothing in memory is left, and Rex brings back empty terminals.
+        # A reboot: nothing in memory is left, and Rex brings back empty terminals. A kitty for something else comes first.
         lab.start_server()
         k.stop()
         k = self.start()
@@ -268,11 +268,15 @@ class Rig:
         shutil.rmtree(lab.home / "run")
         (lab.home / "run").mkdir(mode=0o700)
         lab.start_server()
+        saved.rename(saved.with_name(f"autosave-{lab.server.pid}.kitty-session"))      # its number is somebody else's now
+        other = lab.kitty("--class", "scratch")
+        until("its shell is not kept", lambda: any(w["user_vars"].get("kittymux_kept") for w in other.panes().values()))
         k = self.start()
         until(lambda: f"after a reboot {self.shape()}, before {shape}", lambda: [[n for n, _p in t] for t in self.shape()] == shape, 12)
         for i in k.panes():
             until(lambda: f"pane {i} does not say so: {k.text(i)!r}", lambda: ENDED in flat(k.text(i)))
-        self.ok("after a reboot: the same tabs, splits and folders, new shells, and each says so")
+        self.ok("after a reboot: the same tabs, splits and folders, new shells, and each says so, also when another kitty came first")
+        other.stop()
         assert others(str(lab.home)) == self.before, "another kitty on this computer changed"
         self.ok("no other kitty was touched")
 

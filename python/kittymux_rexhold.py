@@ -71,7 +71,7 @@ def notice(why, step, typed, paused, cols, ask="Retry now", doubt=False, cut=Fal
     line, spots = (f" {text}" if text else "").ljust(col - 1), []
     for (action, name, key), word in zip(actions, words):
         spots.append((col, col + len(word) - 1, action))
-        line += f"{name} \x1b[2m{key}\x1b[22m" if key else name
+        line += f"\x1b[1m{name}\x1b[22m {key}" if key else name            # not dim: on a light theme nobody could read that
         line += " " * gap
         col += len(word) + gap
     line = line.rstrip()

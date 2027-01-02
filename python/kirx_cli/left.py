@@ -33,11 +33,11 @@ def left_cmd(argv: list[str]) -> int:
         if kept:
             print(c("2", "\n  open what is kept: start kitty, or kirx modal running"))
         if rows or kept:
-            print(c("2", ("" if kept else "\n") + "  end one for good: kirx left end PID   (or: all)"))
+            print(c("2", ("" if kept else "\n") + "  end one for good: kirx left end PID" + ("   (all: everything that is detached)" if rows else "")))
         return 0
     if len(argv) == 2 and argv[0] == "end" and (argv[1] == "all" or argv[1].isdecimal()):
         pick = [(r["name"], lambda r=r: kittymux_left.finish(sdir, r["pid"], r["start"])) for r in rows if argv[1] in ("all", str(r["pid"]))]
-        pick += [(kittymux_ask.program(kittymux_kept.command(v)), lambda v=v: _end(v, seen)) for v in kept if argv[1] in ("all", str(v["pid"]))]
+        pick += [(kittymux_ask.program(kittymux_kept.command(v)), lambda v=v: _end(v, seen)) for v in kept if argv[1] == str(v["pid"])]       # never by "all"
         if not pick and argv[1].isdecimal():
             print(f"{BAD} {argv[1]} is not in the list. See: kirx left", file=sys.stderr)
             return 1
@@ -73,7 +73,8 @@ def _end(view: dict, seen: str) -> bool | None:
         agreed = seen
         if not seen and sys.stdin.isatty():
             agreed = kittymux_kept.now(view)
-            question = f"End {agreed.split(':', 2)[2]} in {_home(kittymux_kept.cwd(view))}? It will be lost. [y/N] "
+            name, jobs = kittymux_kept.said(agreed)
+            question = f"End {name} in {_home(kittymux_kept.cwd(view))}{' and, in the background, ' + kittymux_kept.among(jobs) if jobs else ''}? It will be lost. [y/N] "
             try:
                 if input(question).strip().lower() not in ("y", "yes"):
                     return None

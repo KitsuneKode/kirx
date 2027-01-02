@@ -294,6 +294,30 @@ class Ending(Folder):
         time.sleep(.3)
         self.assertEqual((K.finish(view, seen), K.command(view)), (None, ["sleep", "50"]))
 
+    def test_the_question_names_the_jobs_of_a_shell(self):
+        """They end with it. What was detached does not, and is not named; a job that began meanwhile asks again."""
+        pid = self.bash("sleep 41 &", "(trap '' INT; sleep 42) & cat | cat", "\x1a", "setsid sleep 43 & nohup sleep 44 >/dev/null 2>&1 </dev/null &")
+        view, boss = K.read(str(self.view(ONE, pid))), mock.Mock()
+        action = {"op": "kept-end", "pid": pid, "start": view["start"], "block": "block:" + ONE}
+        seen = K.now(view)
+        self.assertEqual(K.said(seen), ("bash", ["sleep", "sleep", "cat"]))
+        K.act(boss, action)
+        self.assertEqual(boss.confirm.call_args.args[0].line, "It is still running.\nIn the background: sleep, sleep and 1 more.\nAll of it will be lost.")
+        os.write(self.fd, b"sleep 45 &\n")
+        time.sleep(.3)
+        self.assertIsNone(K.finish(view, seen))
+        self.assertTrue(P.alive(pid, view["start"]))
+        now = K.now(view)
+        self.assertEqual(K.said(now)[1], ["sleep", "sleep", "cat", "sleep"])
+        self.assertTrue(K.finish(view, now))
+
+    def test_all_ends_nothing_that_is_kept(self):
+        pid = self.start("sleep", "60").pid
+        view = K.read(str(self.view(ONE, pid)))
+        run = lambda *args: subprocess.run([ROOT / "bin/kirx", "left", *args], env={**os.environ, "KITTYMUX_STATE": str(self.dir)}, capture_output=True, text=True)
+        self.assertEqual((run("end", "all").returncode, P.alive(pid, view["start"]), "all" in run().stdout), (0, True, False))
+        self.assertEqual((run("end", str(pid)).returncode, P.alive(pid, view["start"])), (0, False))
+
     def test_shells_that_rex_started_again_are_in_the_same_list(self):
         """Same folder, same name: the age tells them apart, and each can be ended."""
         viewer = self.dir / "rex-server"
@@ -486,6 +510,8 @@ launch nvim
 focus
 """
 
+AFTER = LAYOUT.replace("launch nvim", "launch").replace(" claude", "")
+
 
 class Reopen(Folder):
     def setUp(self):
@@ -496,7 +522,25 @@ class Reopen(Folder):
         p.wait()
         self.kitty = p.pid                                   # a kitty that is gone
         self.saved = self.dir / f"sessions/autosave-{self.kitty}.kitty-session"
-        self.saved.write_text(LAYOUT)
+        R.conf(str(self.dir))                                # the first kitty of this login; this one is no plain start
+        R.claim("start")                                     # and a plain one came too
+        self.close_claims()
+        self.save(LAYOUT)
+
+    def save(self, text, ago=-5.0):
+        self.saved.write_text(text)
+        os.utime(self.saved, (time.time() - ago,) * 2)
+
+    def close_claims(self):
+        """The kitty that claimed something is gone."""
+        R._RT.claims.clear()
+        gc.collect()
+        for fd in os.listdir("/proc/self/fd"):
+            try:
+                if "/kirx/claims/" in os.readlink(f"/proc/self/fd/{fd}"):
+                    os.close(int(fd))
+            except OSError:
+                pass
 
     def test_it_opens_the_layout_without_what_was_closed_since(self):
         pid = self.start("sleep", "60").pid
@@ -524,14 +568,7 @@ class Reopen(Folder):
         self.assertIn(ONE, first)
         self.assertEqual(second, "")
         self.assertIs(read, R.K.views)
-        R._RT.claims.pop()                                     # the first one died before it opened anything
-        gc.collect()
-        for fd in os.listdir("/proc/self/fd"):
-            try:
-                if "/kirx/claims/" in os.readlink(f"/proc/self/fd/{fd}"):
-                    os.close(int(fd))
-            except OSError:
-                pass
+        self.close_claims()                                    # the first one died before it opened anything
         self.assertIn(ONE, R.session(str(self.dir)))
 
     def test_what_another_server_has_is_not_opened_here(self):
@@ -548,12 +585,51 @@ class Reopen(Folder):
         self.assertEqual(R.session(str(self.dir)), "")
 
     def test_after_a_reboot_the_last_layout_comes_back_if_it_was_kept(self):
-        shutil.rmtree(self.dir / "kirx")
-        self.assertEqual(R.session(str(self.dir)), LAYOUT.replace("launch nvim", "launch").replace(" claude", "").replace("=/", "=/"))
+        self.reboot()
+        self.assertEqual(R.session(str(self.dir)), AFTER)
         self.assertEqual(R.session(str(self.dir)), "")                            # the second kitty after the reboot
-        shutil.rmtree(self.dir / "kirx")
-        self.saved.write_text("new_tab\nlaunch nvim\n")
+        self.close_claims()
+        self.assertEqual(R.session(str(self.dir)), "")                            # one opened by hand when the first is gone
+        self.reboot()
+        self.save("new_tab\nlaunch nvim\n", 60)
         self.assertEqual(R.session(str(self.dir)), "")
+
+    def reboot(self):
+        shutil.rmtree(self.dir / "kirx")
+        self.save(LAYOUT, 60)
+        self.close_claims()
+
+    def test_after_a_reboot_the_old_number_of_kitty_says_nothing(self):
+        """Another program has it by now: any, started before or after."""
+        self.reboot()
+        self.saved.rename(self.saved.with_name(f"autosave-{os.getpid()}.kitty-session"))
+        self.assertEqual(R.session(str(self.dir)), AFTER)
+
+    def test_a_kitty_started_for_something_else_does_not_use_up_the_layout(self):
+        """`kitty --class scratch` comes first after the reboot, saves its own layout, and leaves a shell in Rex."""
+        self.reboot()
+        self.assertEqual(R.conf(str(self.dir)), "")
+        mine = self.saved.with_name("autosave-1.kitty-session")
+        mine.write_text(f"new_tab\nlaunch --env={K.WAS}={THREE}:1:1\n")
+        os.utime(mine, (time.time() + 5,) * 2)
+        pid, new = self.start("sleep", "61", cwd=self.dir).pid, "0a1b2c3d-0000-4000-8000-000000000009"
+        (self.dir / "kirx/views").mkdir()
+        self.view(new, pid, kitty=self.kitty)
+        self.assertEqual(R.session(str(self.dir)), AFTER + f"new_tab\nlaunch --cwd={self.dir} --env={K.WAS}={new}:{pid}:{P.read(pid).start}\n")
+
+    def test_what_was_closed_in_this_login_stays_closed(self):
+        """The first kitty had the setting off, kept its tabs later, and its person closed them all."""
+        shutil.rmtree(self.dir / "kirx/claims")
+        self.assertEqual(R.session(str(self.dir)), "")
+
+    def test_a_terminal_whose_line_is_cut_gets_a_tab(self):
+        pid = self.start("sleep", "60", cwd=self.dir).pid
+        view = K.read(str(self.view(ONE, pid, kitty=self.kitty)))
+        line = f"new_tab\nlaunch --env={K.WAS}={K.was(view)}"
+        for cut in range(len(line) + 1):
+            self.save(line[:cut])
+            self.close_claims()
+            self.assertEqual(R.session(str(self.dir)).split().count(f"--env={K.WAS}={K.was(view)}"), 1, line[:cut])
 
     def test_nothing_runs_again_by_itself(self):
         note = lambda **more: "kitty-unserialize-data=" + json.dumps({"id": 4, **more})
