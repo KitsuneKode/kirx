@@ -40,6 +40,7 @@ PAGES = {
     "running": Page("Still running", "Search", "Enter opens it", "Every Rex pane is open here."),
     "forwards": Page("Port forwards", "Type a port", "Enter Open    Delete Stop    Esc Close", "No ports are forwarded."),
     "tab": Page("", "Search", "", "This tab is gone."),
+    "lid": Page("Lid check", "", "Enter does it · Esc closes", "Could not ask this kitty."),
     "session": Page("Rex session", "Search", "Enter opens it"),
 }
 
@@ -132,6 +133,17 @@ def settings(sdir: str | None = None, env=None, asking: str = "") -> list:
 def keys(sections) -> list:
     """`sections`: [(heading, [(chord, what it does)])] (kittymux_keysheet)."""
     return [P._item(P._text(head, 40), desc[:1].upper() + desc[1:], "", right=chord) for head, rows in sections for chord, desc in rows]
+
+
+def lid(got: dict) -> list:
+    """What stops when the lid closes (kittymux_lid)."""
+    import kittymux_lid
+    return kittymux_lid.items(got) if got else []
+
+
+def lid_title(got) -> str:
+    import kittymux_lid
+    return kittymux_lid.headline(got) if got else ""
 
 
 def tab(got: dict) -> list:

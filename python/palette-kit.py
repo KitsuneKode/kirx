@@ -66,7 +66,7 @@ USAGE_FRESH_S = 60.0
 USAGE_WAIT_S = 45.0
 OTHERS_S = 1.5                    # all other kitties together: the palette stays hidden until they answer, so a stuck one may not hold it
 NOTE_S = 4.0
-READY_S = 1.0                     # a page that is still reading after this shows what it has: a slow list must not look like a dead key
+READY_S = float(os.environ.get("KITTYMUX_READY_S") or 1)   # a page still reading after this shows what it has: a slow list must not look like a dead key
 SINGLE_PANE_SLACK = 72            # max padding difference (device px) between a single-pane host and central area
 PALETTE_FOOT_LEFT = "↑↓ Move"
 PALETTE_FOOT_RIGHT = "Enter Open  Esc Close"
@@ -262,7 +262,7 @@ def read_running() -> list:
     return [P._item("Still running", "Could not read the server. Check kirx rex status.")]
 
 
-READ = {"running": read_running, "themes": read_themes, "keys": read_keys, "goto": read_goto, "forwards": read_forwards}
+READ = {"running": read_running, "themes": read_themes, "keys": read_keys, "goto": read_goto, "forwards": read_forwards, "lid": lambda: _json(_cli("lid", "--json")[1], dict)}
 
 
 def read_tab(ident: str) -> dict:
@@ -377,7 +377,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.px = _pixels(self.screen_size)
         self.key_map = P.action_keys(_CONFIG_DIR, fallback_tpl=str(_ROOT / "kittymux-keys.conf.tpl"))
         self.font_pt = _read_font_size(_CONFIG_DIR)
-        self.write(set_cursor_visible(False) + "\x1b[H" + _BEHIND)
+        self.write(set_cursor_visible(False) + "\x1b[H" + (_BEHIND or "\x1b[J"))      # J: keys pressed before the reader ran were printed
         if not self.px:
             self.pal = dataclasses.replace(self.pal, bar=T.raised(self.pal))
             self.kit = U.Kit(self.pal, cells=_cells)
@@ -499,12 +499,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
             return []
         if page == "activity":
             return A.items(*got, time.time())
-        if page == "usage":
-            return PG.usage(got)
-        if page == "keys":
-            return PG.keys(got)
-        if page == "tab":
-            return PG.tab(got)
+        if page in ("usage", "keys", "tab", "lid"):
+            return getattr(PG, page)(got)
         if page == "themes":
             import kittymux_themes
             return kittymux_themes.items(got[0], active=got[1], polarity=self.polarity)
@@ -609,7 +605,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
     def _title(self, page) -> str:
         if self.page == "project":
             return self.data["projects"][self.arg].facts.project
-        return str((self.arg or {}).get("tab") or page.title) if self.page == "request" else page.title
+        return PG.lid_title(self.data.get("lid")) or page.title if self.page == "lid" else str((self.arg or {}).get("tab") or page.title) if self.page == "request" else page.title
 
     def _pixel_room(self, scale):
         if not self.viewport:
@@ -652,7 +648,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         at = lambda y, line: w(set_cursor_position(x0, y) + self._ansi(line))           # noqa: E731
         w("\x1b[2J\x1b[H" + _BEHIND)                            # the card grows and shrinks with what it lists
         ink = lambda c, low=4.5: kit.ink(c, p.bar, low)                                 # noqa: E731
-        query, lead = self.cur.query, [U.S("  ", None, p.bar)] + ([U.S(page.title + "  ", ink(p.text), p.bar, bold=True)] if page.title else [])
+        query, lead = self.cur.query, [U.S("  ", None, p.bar)] + ([U.S((self._title(page) if self.page == "lid" else page.title) + "  ", ink(p.text), p.bar, bold=True)] if page.title else [])
         field = [U.S(query + "▏", ink(p.text), p.bar)] if query else [U.S("▏", ink(p.text), p.bar), U.S(page.hint, ink(p.faint, 3.0), p.bar)]
         if self.page == "project" and not query:
             lead.append(U.S(self._title(page) + "  ", ink(p.text), p.bar, bold=True))
@@ -961,9 +957,9 @@ def main(args: list[str]) -> str:
     atexit.register(_leave)
     ui = Palette(page if page in PG.PAGES and (arg or page not in ("request", "session", "tab")) else "palette", arg)
     if ui.viewport:
-        # Loop saves the private modes on entry and restores them before
-        # kitty removes the reader. A restored block cursor flashes through
-        # the PNG's transparent top-left corner for one swap.
+        # Loop restores the tty and the private modes before kitty removes the reader.
+        # Echoed input or a block cursor would show through the PNG's clear top-left corner.
+        kittymux_redraw.mute_echo()
         sys.stdout.write(set_cursor_visible(False))
         sys.stdout.flush()
     Loop().loop(ui)
@@ -982,6 +978,10 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
     if action.get("op") in ("port", "port-stop", "port-local"):
         import kittymux_ports
         kittymux_ports.act(boss, action)
+        return
+    if action.get("op") == "awake":
+        import kittymux_awake
+        kittymux_awake.press(boss, str(action.get("do")), action.get("for") or ())
         return
     if action.get("op") == "rex-end":
         import kittymux_rexclient as RC

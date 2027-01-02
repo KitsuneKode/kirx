@@ -557,7 +557,7 @@ class PowerUxTests(unittest.TestCase):
             ready = [False]
             with tempfile.TemporaryDirectory() as d, \
                  mock.patch.dict(sys.modules, {"kitty": types.SimpleNamespace(fast_data_types=fake_fdt), "kitty.fast_data_types": fake_fdt}), \
-                 mock.patch.object(KS, "state_dir", return_value=d), \
+                 mock.patch.object(KS, "state_dir", return_value=d), mock.patch.dict(os.environ, {"KITTYMUX_INPUT": d, "KITTYMUX_REX": "0"}), \
                  mock.patch.object(KS, "_socket_link"), \
                  mock.patch.object(KS, "_publish_agents"), \
                  mock.patch.object(KS, "_retime"), \

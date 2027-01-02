@@ -282,6 +282,8 @@ kirx tabs
 kirx tabs --json
 ```
 
+On Linux, `./install.sh` also tries to build Rust helpers for `bin/mux-status` and `kirx tabs --json`. If Cargo is unavailable, the build fails or a helper is missing or incompatible, the shell hook and Python tab reader still work. Set `KIRX_NATIVE_HOOKS=python` to use both fallbacks or `KIRX_NATIVE_HOOKS=native` to select compatible helpers. Plain `kirx tabs` stays in Python.
+
 ## `kirx target`
 
 Resolves one pane from `$KITTYMUX_STATE/tabs.json` by persistent id (`kid:…`), current address (`kitty:<pid>:<window>`), unique window number, or unique title. Docks are ignored. Exits `0` with the matched pane JSON, `1` when no pane matches, and `3` on ambiguity (printing every matched pane on stderr and changing nothing).
@@ -294,6 +296,18 @@ kirx target kitty:4035:11
 ## `kirx panel`
 
 Opens the Activity page in this kitty. It used to open a panel on the screen edge, so an old key or script still does something useful. From another app, use [`kirx pick --menu rofi`](/docs/users/launch-and-find-agents#find-an-agent-with-pick).
+
+## `kirx lid`
+
+What stops if you close the lid, and what runs on another computer. It asks every open kitty and Rex on this computer, and says what did not answer. Inside kitty it opens [the lid check](/docs/users/the-tab-bar#before-you-close-the-lid).
+
+```sh
+kirx lid
+kirx lid --print    # the rows as text
+kirx lid --json
+```
+
+Outside kitty it prints the text. It then knows the agents but not other programs or links to other computers.
 
 ## `kirx usage`
 

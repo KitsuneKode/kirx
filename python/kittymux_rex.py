@@ -77,6 +77,18 @@ class Window:
 
 
 @dataclass(frozen=True)
+class Block:
+    """One terminal. `records`: (state, program, its process) of everything that reports there, also of one that has ended.
+    kittymux_working.of_block says what that comes to."""
+    id: str
+    window: str
+    title: str
+    folder: str
+    records: tuple
+    machine: str          # the computer its program runs on, which need not be the server's
+
+
+@dataclass(frozen=True)
 class Session:
     id: str
     label: str
@@ -85,6 +97,7 @@ class Session:
     state: str = ""
     block_states: tuple[tuple[str, str], ...] = ()
     rows: tuple[Window, ...] = ()
+    terminals: tuple[Block, ...] = ()
 
     @property
     def counts(self) -> str:
@@ -101,6 +114,7 @@ class Host:
     sessions: tuple[Session, ...] = ()
     endpoint: str = ""
     offline: bool = False
+    machine: str = ""     # the server's own id, to compare with Block.machine
 
 
 class Model:
@@ -156,7 +170,7 @@ class Model:
         rid, state = record.get("id", ""), record.get("state")
         if isinstance(rid, str) and isinstance(state, str) and state in _ACTIVITY:
             app = _text(record.get("effective_app")) or _text(record.get("app"))
-            current[rid] = (_ACTIVITY[state], app)
+            current[rid] = (_ACTIVITY[state], app, _pid(record))
 
     def event(self, line: bytes | str) -> str | None:
         """Apply a Rex JSON line. Return the session id if a new view is needed."""
@@ -221,6 +235,13 @@ class Model:
                 if isinstance(rid, str):
                     records.pop(rid, None)
 
+    def _terminals(self, sid, row: Window, window) -> list[Block]:
+        out = []
+        for b in (b for layer in _objects(window.get("layers")) for b in _objects(layer.get("blocks")) if isinstance(b.get("block_id"), str)):
+            reports = self.blocks[self.endpoint, sid, b["block_id"]].values()
+            out.append(Block(b["block_id"], row.id, row.title, row.folder, tuple(reports), _text(b.get("host_id"))))
+        return out
+
     def _window(self, sid, window, states) -> Window:
         blocks = [b for layer in _objects(window.get("layers")) for b in _objects(layer.get("blocks"))
                   if isinstance(b.get("block_id"), str)]
@@ -234,7 +255,7 @@ class Model:
             reports = self.blocks[key].values()
             state = states[bid]
             activity.add(state)
-            app = next((app for st, app in reports if st == state and app), "")
+            app = next((app for st, app, _pid in reports if st == state and app), "")
             name = app or program.get("name") or _text(b.get("label"))
             if not marks:
                 if not title or generated_window(title):
@@ -250,7 +271,7 @@ class Model:
     def sessions(self) -> tuple[Session, ...]:
         states = {}
         for (_, sid, bid), records in self.blocks.items():
-            activity = {s for s, _ in records.values()}
+            activity = {r[0] for r in records.values()}
             states.setdefault(sid, {})[bid] = next((s for s in _STATES if s in activity), "")
         out = []
         for sid, name in self.labels.items():
@@ -258,9 +279,11 @@ class Model:
                 out.append(Session(sid, name, None, None))
                 continue
             by_block = states.get(sid, {})
-            rows = tuple(self._window(sid, w, by_block) for w in _objects(self.views[sid].get("windows")))
+            shown = _objects(self.views[sid].get("windows"))
+            rows = tuple(self._window(sid, w, by_block) for w in shown)
+            terminals = tuple(b for row, w in zip(rows, shown) for b in self._terminals(sid, row, w))
             state = next((s for s in _STATES if s in by_block.values()), "")
-            out.append(Session(sid, name, len(rows), len(by_block), state, tuple(by_block.items()), rows))
+            out.append(Session(sid, name, len(rows), len(by_block), state, tuple(by_block.items()), rows, terminals))
         return tuple(out)
 
 
@@ -459,6 +482,12 @@ def _allowed_address(value) -> bool:
             and ("://" not in value or value.startswith(("unix://", "https://", "http://", "tailnet://"))))
 
 
+def _pid(record) -> int:
+    """The process a program's report belongs to, 0 when Rex does not say."""
+    pid = _dict(record.get("owner")).get("pid")
+    return pid if isinstance(pid, int) and pid > 1 else 0
+
+
 def valid_host_id(value) -> bool:
     return isinstance(value, str) and (value == "local" or _HOST.fullmatch(value) is not None)
 
@@ -538,7 +567,7 @@ class Follower:
                     if status.get("exit_empty") and status.get("session_count") == 0:
                         self._publish(Host(self.host_id, self.label))
                     else:
-                        self._read(client, bool(status.get("exit_empty")))
+                        self._read(client, bool(status.get("exit_empty")), _text(status.get("host_id")))
                         self._publish(None)
                     break
                 except (OSError, ValueError, subprocess.SubprocessError):
@@ -547,7 +576,7 @@ class Follower:
                 self._publish(None)
             self.stop.wait(_RETRY)
 
-    def _read(self, client: Client, exit_empty: bool) -> None:
+    def _read(self, client: Client, exit_empty: bool, machine: str = "") -> None:
         with self.lock:
             if self.stop.is_set():
                 return
@@ -571,7 +600,7 @@ class Follower:
                         break
                 else:
                     return
-                if not self._reconcile(client, model):
+                if not self._reconcile(client, model, machine):
                     return
                 data = b""
                 while not self.stop.is_set():
@@ -588,7 +617,7 @@ class Follower:
                             return
                         if len(line) <= _MAX_LINE and (sid := model.event(line)):
                             client.view_into(model, sid, self.stop)
-                    self._publish(Host(self.host_id, self.label, model.sessions(), model.endpoint))
+                    self._publish(Host(self.host_id, self.label, model.sessions(), model.endpoint, machine=machine))
                     if exit_empty and not model.labels:
                         return
             finally:
@@ -596,7 +625,7 @@ class Follower:
                     self.proc = None
                     proc.kill()
 
-    def _reconcile(self, client: Client, model: Model) -> bool:
+    def _reconcile(self, client: Client, model: Model, machine: str = "") -> bool:
         snapshot = client.sessions()
         if snapshot is None:
             return False
@@ -607,14 +636,50 @@ class Follower:
             if valid_session_id(sid):
                 model.labels[sid] = _text(entry.get("label")) or "Session"
                 client.view_into(model, sid, self.stop)
-        self._publish(Host(self.host_id, self.label, model.sessions(), model.endpoint))
+        self._publish(Host(self.host_id, self.label, model.sessions(), model.endpoint, machine=machine))
         return True
+
+
+def inventory(client: Client | None, seconds: float = 5.0) -> tuple[list[tuple], bool]:
+    """Every terminal of this computer's server: (Block, the command in its foreground, does it run on another computer). For a command
+    line: it asks and waits. The command is [] when nothing runs or when it is the agent that reports there.
+    (rows, were they all read). No Rex, or a server that is not running, is a complete answer: nothing."""
+    if client is None or not client.can_read():
+        return [], True
+    end, status = time.monotonic() + seconds, client.status()
+    listed = client.sessions() if status else None
+    if not status or listed is None:
+        return [], False
+    machine, asks, whole = _text(status.get("host_id")), [], True
+    for s in _objects(listed.get("sessions")):
+        view = client.view(s.get("session_id")) if time.monotonic() < end else None
+        whole = whole and view is not None
+        asks += [(s, w, b) for w in _objects((view or {}).get("windows")) for layer in _objects(w.get("layers"))
+                 for b in _objects(layer.get("blocks")) if b.get("creator_name") == _TERMINAL]
+
+    def ask(what):
+        s, window, b = what
+        at = "block", "call", "-s", s["session_id"], "-b", str(b.get("block_id"))
+        got = client.json(*at, "process") if time.monotonic() < end else None
+        status = client.json(*at, "program_status") if got is not None else None
+        if got is None or status is None:
+            return None
+        runs = None if got.get("last_exit") else _dict(got.get("foreground")) or _dict(got.get("child"))
+        records = tuple((_ACTIVITY[r["state"]], _text(r.get("effective_app")) or _text(r.get("app")), _pid(r)) for r in _objects(status.get("records")) if r.get("state") in _ACTIVITY)
+        folder = _text(str((runs or {}).get("cwd") or "").rstrip("/").rsplit("/", 1)[-1])
+        where, reports = _text(b.get("host_id")), (runs or {}).get("pid") in {pid for _state, _app, pid in records if pid}
+        return (Block(b["block_id"], _text(window.get("window_id")), _text(s.get("label")) or "Session", folder, records, where),
+                [x for key in ("name", "script") if runs and not reports and (x := _text(runs.get(key)))], bool(machine and where and where != machine))
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as pool:
+        rows = list(pool.map(ask, asks))
+    return [r for r in rows if r is not None], whole and None not in rows
 
 
 class Feed:
     """Discover hosts off the UI thread and own their followers until closed."""
 
-    window_rows = True
+    window_rows = block_rows = True
 
     def __init__(self, notify=lambda: None):
         self.notify = notify

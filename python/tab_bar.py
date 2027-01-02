@@ -51,7 +51,6 @@ import kittymux_panetitle  # noqa: E402
 import kittymux_place  # noqa: E402
 import kittymux_progress  # noqa: E402
 import kittymux_scan  # noqa: E402
-import kittymux_start  # noqa: E402
 import kittymux_state  # noqa: E402
 import kittymux_bartext  # noqa: E402
 import kittymux_theme  # noqa: E402
@@ -173,8 +172,6 @@ def _glyph(state: str) -> str:
 def _facts(cwd: str):
     """Project / worktree / inner path / branch of a directory — once per pass and per directory (reads .git/HEAD only)."""
     return kittymux_place.facts(cwd, kittymux_git.info(cwd))
-
-
 
 
 _BAR_DUMP = os.environ.get("KITTYMUX_BAR_DUMP") == "1"      # test hook (tests/smoke_place.sh): what each tab's folder line drew
@@ -795,8 +792,7 @@ def _native_edge(os_window_id: int) -> bool:
 def _heading(index: int, project: str, prev_tab) -> str:
     """The project's name above the first of its tabs, as in the drawn sidebar; "" while the tab above is in the same one."""
     if index > 1 and prev_tab is not None:
-        cwd = _active_window_info(prev_tab.tab_id)[0]
-        if kittymux_bartext.project_name(_facts(cwd) if cwd else None) == project:
+        if kittymux_bartext.project_name(_home_facts(prev_tab.tab_id)) == project:
             return ""
     return project
 
@@ -874,6 +870,8 @@ def _draw_vertical(draw_data, screen, tab, index, extra_data, pal) -> int:
     _sep_column(screen, top, last - top + 1, bar if row.active and not compact else row_bg, pal, native)
     if extra_data.next_tab is not None and not extra_data.for_layout and last + 1 < screen.lines:
         _sep_column(screen, last + 1, 1, bar, pal, native)
+    if extra_data.next_tab is None and not extra_data.for_layout:
+        kittymux_bartext.draw_foot(screen, last, 1 if compact else 2, cols - sep_cols, bar, _rgb(pal.muted), _fit)
 
     # Leave the cursor on the last used row (kitty measures height from it), and never leak our colours into its later draws.
     screen.cursor.y = last
@@ -908,12 +906,11 @@ def _px_row(tab, pal, rail=False) -> "kittymux_groups.Row":
         foreground = kittymux_pxbar.commands(lead, _leader_cmdlines)
         raw = lead.tabref().name or lead.title
     info = _agent_from_fg(foreground)
-    state = _tab_state(tab)
-    entry = _tab_verdict(tab.tab_id)[1] or {}
-    age = kittymux_agents.state_age(state, entry.get("ts_state"), time.monotonic(),
-                                    reset_at=entry.get("reset_at"), wall=time.time())
+    state, entry = _tab_state(tab), _tab_verdict(tab.tab_id)[1] or {}
+    age = kittymux_agents.state_age(state, entry.get("ts_state"), time.monotonic(), reset_at=entry.get("reset_at"), wall=time.time())
     facts = _facts(cwd) if cwd else None
-    title, project, path = kittymux_bartext.tab_name(raw, cwd, foreground, info[2] if info else None,
+    home = _home_facts(tab.tab_id)
+    title, _, path = kittymux_bartext.tab_name(raw, cwd, foreground, info[2] if info else None,
                                                     facts, _features().get("titles", True), _cells)
     if info:
         mark, tint = kittymux_logos.key_for_agent(info[2]), info[1]
@@ -937,12 +934,11 @@ def _px_row(tab, pal, rail=False) -> "kittymux_groups.Row":
     elif state == "done":
         summary = _changes_summary(str(entry.get("wid", "")))
         meta, tone = (summary, "diff") if summary and summary != "no changes" else ("", "")
-    stack = _px_stack(tab.tab_id, lead)
     return kittymux_groups.Row(
-        tab_id=tab.tab_id, title=title, project=project, branch=facts.branch if facts else "",
-        state=state, active=bool(tab.is_active), mark=mark, tint=tint, meta=meta, meta_tone=tone,
-        age=age, path=path, **(kittymux_pxbar.details(entry, msg) if rail else {}),
-        progress=_tab_progress(tab), stack=stack, unnamed=kittymux_bartext.unnamed_viewer(raw, foreground),
+        tab_id=tab.tab_id, title=title, project=kittymux_bartext.project_name(home), branch=home.branch if home else "",
+        state=state, active=bool(tab.is_active), mark=mark, tint=tint, meta=meta, meta_tone=tone, age=age, path=path,
+        **(kittymux_pxbar.details(entry, msg) if rail else {}),
+        progress=_tab_progress(tab), stack=_px_stack(tab.tab_id, lead), unnamed=kittymux_bartext.unnamed_viewer(raw, foreground),
         muted=str(entry.get("wid", "")) in _px_mutes())
 
 
@@ -954,6 +950,12 @@ def _px_mutes() -> frozenset:
         return frozenset(kittymux_quiet.load_mutes(kittymux_features.state_dir(), os.getpid()))
     except Exception:
         return frozenset()
+
+
+@_per_pass
+def _home_facts(tab_id):
+    cwd = kittymux_pxbar.home_cwd(get_boss(), tab_id, _leader_cmdlines) or _active_window_info(tab_id)[0]
+    return _facts(cwd) if cwd else None
 
 
 def _rail_lead(tab_id):
@@ -990,10 +992,6 @@ def _attached_rows(rows, hosts):
 
 def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
     osw = draw_data.os_window_id
-    if not kittymux_start.pictures_ready():                  # a kitty's first moments: the empty bar, then the picture
-        screen.cursor.x, screen.cursor.bg = 0, _rgb(pal.bar)
-        screen.draw(" " * screen.columns)
-        return screen.cursor.x
     if index == 1 and not extra_data.for_layout:
         try:
             tm = get_boss().os_window_map.get(osw)
@@ -1018,9 +1016,7 @@ def _draw_px(draw_data, screen, tab, index, extra_data, pal) -> int:
             kittymux_pxbar.clear(osw)
     if _MEMO.get(("px_failed", osw)):
         return _draw_vertical(draw_data, screen, tab, index, extra_data, pal)
-    screen.cursor.bg = 0                                  # the default background: the picture shows through
-    screen.cursor.fg = 0
-    screen.cursor.x = 0
+    screen.cursor.x = screen.cursor.fg = screen.cursor.bg = 0         # the default background: the picture shows through
     screen.draw(" " * screen.columns)
     return screen.cursor.x
 

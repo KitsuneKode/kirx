@@ -2,6 +2,6 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "bun install --frozen-lockfile",
   "buildCommand": "bun run build",
-  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ../docs ../tools ../python ../assets ../bin/mux-keys.py ../kittymux-keys.conf.tpl ../CHANGELOG.md",
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ../docs ../tools ../python ../assets ../bin/mux-keys.py ../kittymux-keys.conf.tpl ../CHANGELOG.md ../changes",
   "build": { "env": { "VITE_SITE_URL": "https://kittymux.kitsunekode.in" } }
 }

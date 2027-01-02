@@ -54,14 +54,18 @@ SCALE_RUN = 8       # column 0's last pixels: a run of round(8 × scale) device 
 BOTTOM = 12         # logical px kept clear at the bottom for the scale run
 MEDIUM, SEMIBOLD, REGULAR = dp.Pango.Weight.MEDIUM, dp.Pango.Weight.SEMIBOLD, dp.Pango.Weight.NORMAL
 
+FOOT_H = 32         # a line at the foot of the bar (kittymux_awake.Line)
+FOOT_GAP = 4        # plain bar above it, so its band in the row map never touches a tab's
+
 RAIL_MAX = 130      # logical px: narrower than this the bar is the rail
 NEEDS = ("waiting", "limited")
-SPOKEN = NEEDS + ("error",)      # states whose words show in the project order too
+SPOKEN = G.SPOKEN
 
 
 @dataclass(frozen=True)
 class Hit:
-    """A band of the picture, in device pixels: a tab row (tab_id), a group label (kind 'group', project) or the header."""
+    """A band of the picture, in device pixels: a tab row (tab_id), a group label (kind 'group', project), the header, or a
+    line at the foot (kind 'foot', project: what a click does)."""
     kind: str
     y0: int
     y1: int
@@ -103,6 +107,12 @@ def marker(bar: int, i: int, stack_n: int = 1) -> int:
     r = _nudge_ch((bar >> 16) & 255, MAP_STEP * (1 + i % 2))
     g = _nudge_ch((bar >> 8) & 255, MAP_STEP * max(1, min(STACK_MAX, int(stack_n))))
     return (r << 16) | (g << 8) | (bar & 0xFF)
+
+
+def foot_marker(bar: int, i: int) -> int:
+    """The row map colour of a line at the foot. Green past every tile count: the shader lifts it on hover like a row, but
+    draws no close cross and spares no tile."""
+    return marker(bar, i) & 0xFF00FF | _nudge_ch((bar >> 8) & 255, MAP_STEP * (STACK_MAX + 2)) << 8
 
 
 def stack_cap(width: float) -> int:
@@ -214,6 +224,49 @@ def _activity_icon(pt: dp.Painter, cx, cy, color):
     pt.dot(cx - 5, cy - 4, 1.6, color)
     _stroke(pt, color, 1.3, ((cx - 1, cy - 4), (cx + 6, cy - 4)), ((cx - 6, cy + 0.5), (cx + 6, cy + 0.5)),
             ((cx - 6, cy + 5), (cx + 6, cy + 5)))
+
+
+def _cup_icon(pt: dp.Painter, cx, cy, color):
+    pt.stroke_rrect(cx - 5.5, cy - 2, 8, 7.5, 2.5, color, 1.0, 1.3)
+    _stroke(pt, color, 1.3, ((cx + 2.5, cy - 0.5), (cx + 4.5, cy - 0.3), (cx + 5.3, cy + 1), (cx + 4.5, cy + 2.3), (cx + 2.5, cy + 2.5)),
+            ((cx - 3.2, cy - 6), (cx - 3.2, cy - 4.5)), ((cx + 0.2, cy - 6), (cx + 0.2, cy - 4.5)))
+
+
+def _laptop_icon(pt: dp.Painter, cx, cy, color):
+    pt.stroke_rrect(cx - 5, cy - 5, 10, 7.5, 1.5, color, 1.0, 1.3)
+    _stroke(pt, color, 1.3, ((cx - 7, cy + 5), (cx + 7, cy + 5)))
+
+
+def _battery_icon(pt: dp.Painter, cx, cy, color):
+    pt.stroke_rrect(cx - 7, cy - 4, 12, 8, 2, color, 1.0, 1.3)
+    _stroke(pt, color, 1.3, ((cx + 7, cy - 1.5), (cx + 7, cy + 1.5)), ((cx - 4, cy - 1.5), (cx - 4, cy + 1.5)))
+
+
+FOOT_ICONS = {"cup": _cup_icon, "laptop": _laptop_icon, "battery": _battery_icon}
+
+
+def foot_band(pt, pal, hits, i: int, line, y: float, h: float) -> None:
+    """The line's hit band, and its place in the row map when it is a button."""
+    y0, y1 = int(round(y * pt.s)), int(round((y + h) * pt.s))
+    hits.append(Hit("foot", y0, y1, tab_id=0, project=line.action))
+    if line.action:
+        pt.cr.set_source_rgb(*_rgb(foot_marker(pal.bar, i)))
+        pt.cr.rectangle(0, y0, 1, y1 - y0)
+        pt.cr.fill()
+
+
+def _foot(pt, pal, hits, foot, width, bottom) -> float:
+    """The lines at the foot of the full bar; returns where the tab list has to end."""
+    top = bottom - FOOT_H * len(foot)
+    for i, line in enumerate(foot):
+        y = top + i * FOOT_H
+        cy, right = y + FOOT_H / 2, width - PAD
+        foot_band(pt, pal, hits, i, line, y, FOOT_H)
+        FOOT_ICONS[line.icon](pt, PAD + TILE / 2, cy, pal.muted)
+        if line.action == "let-go":          # the cross takes the hold away; the other line opens the lid check
+            _stroke(pt, pal.muted, 1.3, ((right - 7, cy - 3), (right - 1, cy + 3)), ((right - 1, cy - 3), (right - 7, cy + 3)))
+        _faded(pt, title_x(1, stack_cap(width)), cy, line.text, T_META, pal.muted, right - title_x(1, stack_cap(width)) - 16, family=UI)
+    return top - FOOT_GAP
 
 
 # ── text ─────────────────────────────────────────────────────────────────────
@@ -328,7 +381,7 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
     if tail:
         w = pt.text_w(tail, T_META, family=UI, tnum=True)
         pt.text(end - w, cy, tail, T_META, p.faint, family=UI, tnum=True)
-        end -= w + STEP
+        end -= pt.text_w("100%", T_META, family=UI, tnum=True) + STEP       # a long title's end stays put from 9% to 100%
     room = max(10, end - text_x)
     tw = _faded(pt, text_x, cy, row.title or "Untitled", T_TITLE, ink, room, weight=MEDIUM if row.state in NEEDS and not row.muted else REGULAR, family=UI)
     beside = row.project if activity and not _agent_row(row, activity) else shown_path(row.path, branch)
@@ -402,10 +455,10 @@ def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
 
 
 def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1.0, alpha: float = 1.0, resources=None,
-           start: int = 0, activity: bool = False, encode=None) -> Picture:
+           start: int = 0, activity: bool = False, encode=None, foot=()) -> Picture:
     """Draw the bar. `width`/`height` are logical px; the picture is width*scale × height*scale device px. `start` tab rows
     are scrolled off the top when the tabs don't all fit (kittymux_pxbar keeps the active one in view). `activity`: the
-    groups are kittymux_groups.by_activity's."""
+    groups are kittymux_groups.by_activity's. `foot`: kittymux_awake's lines; they give way before the tabs do."""
     W, H = int(round(width * scale)), int(round(height * scale))
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
     cr = cairo.Context(surf)
@@ -422,7 +475,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     pt = dp.Painter(cr, scale, pal, resources)
     s, hits = scale, []
     if width < RAIL_MAX:
-        st, shown, total = kittymux_rail.render(pt, groups, pal, width, height, hits, start, alpha, activity)
+        st, shown, total = kittymux_rail.render(pt, groups, pal, width, height, hits, start, alpha, activity, foot)
         return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
     _header(pt, groups, pal, width, hits, s, activity, alpha)
     right = width - PAD
@@ -432,7 +485,10 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     tall = {id(r): _height(1 + len(words[id(r)]) + _agent_row(r, activity and not g.heading)) for g in groups for r in g.rows}
     total = sum(len(g.rows) for g in groups)
     start = max(0, min(start, max(0, total - 1)))
-    limit = height - BOTTOM
+    bottom = height - BOTTOM
+    if foot and bottom - FOOT_H * len(foot) - FOOT_GAP >= HEADER_H + LABEL_H + 2 * MORE_H + _height(1):
+        bottom = _foot(pt, pal, hits, foot, width, bottom)
+    limit = bottom
     if start or HEADER_H + sum(LABEL_H + sum(tall[id(r)] for r in g.rows) for g in groups) > limit:
         limit -= MORE_H                       # room for the "↓ 3 more" line
     y = HEADER_H
@@ -469,7 +525,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
         if not limit:
             break
     if total - start - shown > 0:
-        _more(pt, width / 2, height - BOTTOM - MORE_H, f"↓ {total - start - shown} more", pal, hits, "down", s)
+        _more(pt, width / 2, bottom - MORE_H, f"↓ {total - start - shown} more", pal, hits, "down", s)
     return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, start, shown, total)
 
 

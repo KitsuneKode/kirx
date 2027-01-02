@@ -58,6 +58,7 @@ ACTIONS = {
     "usage": ("Usage", "", ["modal", "usage"]),
     "themes": ("Themes", "", ["modal", "themes"]),
     "keys": ("Keys", "", ["modal", "keys"]),
+    "lid": ("Lid check", "", ["modal", "lid"]),
     "find": ("Find in terminals", "", ["find"]),
     "join": ("Join this tab into another", "", ["join"]),
     "mute": ("Mute notifications for an hour", "", ["notify", "mute", "1h"]),
@@ -87,7 +88,7 @@ ALWAYS = {"newagent", "splitright", "float", "activity", "settings"}
 
 ACTION_ICONS = {
     "newagent": "plus", "splitright": "split", "split": "split", "float": "float", "activity": "bell", "settings": "gear",
-    "projects": "folder", "goto": "folder", "usage": "gauge", "themes": "swatch", "keys": "keys", "find": "search",
+    "projects": "folder", "goto": "folder", "usage": "gauge", "lid": "gauge", "themes": "swatch", "keys": "keys", "find": "search",
     "join": "split",
     "mute": "bell", "unmute": "bell", "save": "folder", "newsession": "plus",
     "back": "arrow-left", "forward": "arrow-right", "reopenpane": "arrow-left",
@@ -357,6 +358,8 @@ def actions(key_map: dict[str, str] | None = None) -> list:
     out = []
     ordered = [(k, title, {"op": "kitty", "id": k}) for k, title in KITTY_ACTIONS.items()]
     ordered += [(k, title, {"op": "run", "id": k}) for k, (title, _hint, _argv) in ACTIONS.items() if k != "newsession"]
+    import kittymux_lid
+    ordered = [row for row in ordered if row[0] != "lid" or kittymux_lid.has_lid()]
     for key, title, act in ordered:
         it = _item("Actions", title, "", ("▸", "muted"), "", keys.get(key, ""), act)
         it["extra"] = key not in ALWAYS

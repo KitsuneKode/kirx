@@ -50,9 +50,9 @@ Run `python3 -m unittest tests.test_docs` and `python3 tools/docs_status.py --ch
 
 <Step>
 
-### Write the changelog line
+### Move the change notes into the changelog
 
-Add a line under *Unreleased* in `CHANGELOG.md` for each user-visible change, then move them under the new version.
+Read the notes with `python3 tools/change_notes.py show`. Then run `python3 tools/change_notes.py release 0.3.0` with your version. It moves everything unreleased under that version in `CHANGELOG.md` and deletes the notes.
 
 </Step>
 

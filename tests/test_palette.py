@@ -2,6 +2,7 @@ import os
 import sys
 import unicodedata
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
@@ -81,8 +82,11 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(matches[0]["action"], {"op": "run", "id": "settings"})
 
     def test_every_fixed_action_is_listed_and_points_at_a_known_id(self):
-        acts = [it for it in P.actions()]
-        self.assertEqual({a["action"]["id"] for a in acts}, (set(P.ACTIONS) | set(P.KITTY_ACTIONS)) - {"newsession"})      # New session sits with the sessions
+        for lid in (False, True):                 # the lid check is only for a computer with a lid, and never for the one that runs this
+            with mock.patch("kittymux_lid.has_lid", return_value=lid):
+                acts = P.actions()
+            left_out = {"newsession"} | (set() if lid else {"lid"})                # New session sits with the sessions
+            self.assertEqual({a["action"]["id"] for a in acts}, (set(P.ACTIONS) | set(P.KITTY_ACTIONS)) - left_out)
         for it in acts:
             self.assertEqual(it["group"], "Actions")
             self.assertTrue(it.get("icon"), it["title"])

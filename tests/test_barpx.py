@@ -3,6 +3,7 @@ import struct
 import sys
 import unittest
 from unittest.mock import patch
+from dataclasses import replace
 import zlib
 from pathlib import Path
 
@@ -127,6 +128,35 @@ class BarImageTest(unittest.TestCase):
 
 
 @unittest.skipIf(B is None, "cairo/pango/rsvg not installed")
+class DrawnTest(unittest.TestCase):
+    """kittymux_groups.drawn leaves out what a picture does not show, so a change there draws nothing new. Every order and
+    width must look the same with and without it."""
+    def rows(self, **over):
+        states = ("working", "waiting", "limited", "error", "done", "idle", "", "unread")
+        return [G.Row(**{**dict(tab_id=i, title=f"Task {i}", project="web", state=s, active=i == 1, mark="claude", tint=0xD97757,
+                                meta="Reading part 1", meta_tone="working", age="5m", path="src", muted=i == 9), **over})
+                for i, s in enumerate(states + ("waiting",), 1)]
+
+    def test_the_picture_is_the_same_without_what_it_does_not_show(self):
+        for activity in (False, True):
+            groups = (G.by_activity if activity else G.group)(self.rows())
+            for width in (300, 90):
+                with self.subTest(activity=activity, width=width):
+                    full, less = (B.render(g, pal(), width, 900, activity=activity)
+                                  for g in (groups, G.drawn(groups, activity=activity, rail=width < B.RAIL_MAX)))
+                    self.assertEqual(full, less)
+
+    def test_a_step_or_an_age_is_news_only_where_it_shows(self):
+        before, step = self.rows(), self.rows(age="6m")
+        step[0] = replace(step[0], meta="Reading part 2")
+        for kw, same in (({}, True), (dict(rail=True), True), (dict(activity=True, rail=True), True), (dict(activity=True), False)):
+            with self.subTest(**kw):
+                self.assertEqual(G.drawn(G.group(before), **kw) == G.drawn(G.group(step), **kw), same)
+        asked = [replace(r, meta="Which plan?") if r.state == "waiting" and not r.muted else r for r in before]
+        self.assertNotEqual(G.drawn(G.group(before)), G.drawn(G.group(asked)))       # a question is drawn in every full bar
+
+
+@unittest.skipIf(B is None, "cairo/pango/rsvg not installed")
 class ViewportTest(unittest.TestCase):
     """More tabs than fit: every drawn tab keeps its band, the rest are counted in a band you can click, and `start` scrolls."""
     @staticmethod
@@ -180,6 +210,64 @@ class ViewportTest(unittest.TestCase):
             self.assertNotEqual(run, col[h - 1])
 
 
+
+
+@unittest.skipIf(B is None, "cairo/pango/rsvg not installed")
+class FootTest(unittest.TestCase):
+    """The lines under the tabs (kittymux_awake.Line)."""
+
+    def setUp(self):
+        import kittymux_awake as A
+        self.cup = A.Line("cup", "Awake until 2 finish", A.LET_GO, "Click to let it sleep")
+        self.battery = A.Line("laptop", "On battery, may sleep")
+        self.groups = G.group([G.Row(tab_id=i, title=f"Tab {i}", project="web", state="working") for i in range(1, 31)])
+
+    def draw(self, width, height=600, foot=(), **kw):
+        return B.render(self.groups, pal(), width=width, height=height, foot=foot, **kw)
+
+    def test_it_sits_under_the_tabs_and_takes_their_room(self):
+        for width in (240, 48):
+            with self.subTest(width=width):
+                plain, pic = self.draw(width), self.draw(width, foot=(self.cup,))
+                foot, = (h for h in pic.hits if h.kind == "foot")
+                self.assertEqual(foot.project, self.cup.action)
+                self.assertLess(pic.shown, plain.shown)
+                above = [h for h in pic.hits if h.kind in ("tab", "down")]
+                self.assertLess(max(h.y1 for h in above), foot.y0)
+                toolbar = [h.y0 for h in pic.hits if h.project == "search" and width == 48]
+                self.assertLessEqual(foot.y1, min(toolbar, default=600 - B.BOTTOM))
+
+    def test_it_gives_way_before_the_tabs_do(self):
+        for width, height in ((240, 130), (48, 200)):
+            with self.subTest(width=width):
+                pic = self.draw(width, height, foot=(self.cup,))
+                self.assertFalse([h for h in pic.hits if h.kind == "foot"])
+                self.assertEqual(pic.png, self.draw(width, height).png)
+
+    def test_a_button_is_in_the_row_map_past_every_tile_count_and_words_alone_are_not(self):
+        for c in (pal(), th.from_colors({"background": 0xFFFFFF, "foreground": 0x1F2328})):
+            for line in (self.cup, self.battery):
+                pic = B.render(self.groups, c, width=240, height=600, foot=(line,))
+                foot, = (h for h in pic.hits if h.kind == "foot")
+                _, _, rows = decode_png(pic.png)
+                green = abs(rows[(foot.y0 + foot.y1) // 2][0][1] - (c.bar >> 8 & 255))
+                if line.action:
+                    self.assertGreater(green, 33)          # the shader's limit
+                else:
+                    self.assertEqual(green, 0)
+            self.assertLess(B.MAP_STEP * B.STACK_MAX, 33)
+
+    def test_two_lines_keep_their_order_and_the_hover_words_find_theirs(self):
+        from kittymux_awake import Line
+        lid = Line("laptop", "2 stop if the lid closes", "lid")
+        for width in (240, 160, 48):
+            hits = [h for h in self.draw(width, foot=(self.cup, lid)).hits if h.kind == "foot"]
+            self.assertEqual([h.project for h in sorted(hits, key=lambda h: h.y0)], [self.cup.action, "lid"])
+            if width == 48:                                             # kittymux_peek.show pairs them like this
+                self.assertEqual([h.project for h in hits], [x.action for x in (self.cup, lid)[::-1]])
+
+    def test_without_a_line_the_picture_is_what_it_was(self):
+        self.assertEqual(self.draw(240).png, self.draw(240, foot=()).png)
 
 
 @unittest.skipIf(B is None, "cairo/pango/rsvg not installed")
@@ -389,6 +477,18 @@ class RexBarTests(unittest.TestCase):
                          for a, b in zip(x[2:], y[2:]) if a[3]}
                 self.assertTrue(pairs)
                 self.assertTrue(all(abs(b - a * B.OFFLINE_ALPHA) <= 2 for a, b in pairs), sorted(pairs)[:9])
+
+
+    def test_a_long_title_ends_at_the_same_place_from_9_to_100_percent(self):
+        # Each digit more pushed the end of the title 7 px to the left.
+        ends = []
+        for percent in (9, 10, 99, 100):
+            row = G.Row(1, "Move the release notes to the new page", "web", mark="claude", progress=("normal", percent))
+            with patch.object(B, "_faded", wraps=B._faded) as faded:
+                B.render((G.Group("web", "", (row,)),), pal(), 268, 200)
+            ends += [call.args[6] for call in faded.call_args_list if call.args[3] == row.title]
+        self.assertEqual(len(ends), 4)
+        self.assertEqual(len(set(ends)), 1, ends)
 
 
 @unittest.skipIf(B is None, "cairo or pango missing")

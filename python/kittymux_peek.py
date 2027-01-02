@@ -130,7 +130,7 @@ def event(state, kind, values):
     import kittymux_pxbar as px
     x, y = values[0] * state.ratio[0], values[1] * state.ratio[1]
     band = px.band_at(state.osw, x, y)
-    tid = band.tab_id if band and band.kind == "tab" else 0
+    tid = band.tab_id if band and band.kind == "tab" else band if band and band.kind == "foot" else 0
     if tid == state.row:
         return
     immediate = bool(state.layer)
@@ -169,7 +169,8 @@ def show(state):
     boss = get_boss()
     osw = state.osw
     tm = boss.os_window_map.get(osw)
-    tab = boss.tab_for_id(state.row)
+    foot = not isinstance(state.row, int)           # a line at the foot: the row is its band
+    tab = tm.active_tab if foot and tm else boss.tab_for_id(state.row)
     picture = px._S.windows.get(osw)
     if not tm or not tab or not picture or not tm.active_tab or boss.current_visual_select:
         return
@@ -177,6 +178,15 @@ def show(state):
     if not origin or origin.overlay_parent is not None or getattr(origin, "_kirx_above", False):
         return
     groups, pal, _, _, scale = picture["sig"][:5]
+    if foot:
+        line = next((x for h, x in zip([h for h in picture["hits"] if h.kind == "foot"], picture["foot"][::-1]) if h == state.row), None)
+        if line:
+            png, width, height = words(line, pal, scale, px._resources())
+            central, _, vw, vh, cw, ch = viewport_for_window(osw)
+            left, middle = central.left + round(GAP * scale), (state.row.y0 + state.row.y1) // 2
+            if left + width < vw and height < vh:
+                state.layer = above.Preview(origin, png, (left, min(vh - height, max(0, middle - height // 2)), width, height), (cw, ch), vw)
+        return
     row = next((r for g in groups for r in g.rows if r.tab_id == state.row), None)
     band = next((h for h in picture["hits"] if h.tab_id == state.row), None)
     if not row or not band:
@@ -205,6 +215,27 @@ def show(state):
     png, h = render(row, panes, panes[index][0], label, detail, pal, width, vh - 2 * GAP, scale, px._resources())
     _, top = above.position(vw, vh, width, h, (left, band.y0))
     state.layer = above.Preview(origin, png, (left, top, width, h), (cw, ch), vw)
+
+
+def words(line, pal, scale, resources):
+    """What a line at the foot of the compact bar says: (png, width, height) in device pixels."""
+    import cairo
+    import kittymux_barpx as bar
+    from kittymux_paint import Painter
+    from kittymux_theme import raised, blend
+
+    rows = [(line.text, pal.text, bar.T_TITLE)] + ([(line.hint, pal.muted, bar.T_META)] if line.hint else [])
+    measure = Painter(cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)), scale, pal, resources)
+    w = max(measure.text_w(text, size, family=bar.UI) for text, _, size in rows) + 2 * INSET
+    h = len(rows) * LINE + 2 * bar.STEP
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, round(w * scale), round(h * scale))
+    pt = Painter(cairo.Context(surface), scale, pal, resources)
+    base = raised(pal)
+    pt.fill_rrect(0, 0, w, h, RADIUS, base)
+    pt.stroke_rrect(.5, .5, w - 1, h - 1, RADIUS, blend(pal.text, base, .18), width=1)
+    for i, (text, ink, size) in enumerate(rows):
+        pt.text(INSET, bar.STEP + (i + .5) * LINE, text, size, ink, family=bar.UI)
+    return bar._png(surface), surface.get_width(), surface.get_height()
 
 
 def render(row, panes, app, label, detail, pal, width, limit, scale, resources):

@@ -123,7 +123,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         if (edge >= 0.5) return color;
         float2 origin = float2(d.mouse_pos.z, 1.0 - d.mouse_pos.w) * logical;
         bool down = d.mouse_button_pressed.x > 0.5 && all(abs(origin - center) < BUTTON_HALF);
-        float3 ground = straight(t.backbuffer.Sample(float2(1.5 * px.x, t.pos.y))).rgb;
+        float3 ground = straight(t.backbuffer.tex.Load(int3(1, int(d.viewport_size_pixels.y) - 5, 0))).rgb;      // one colour all the way down
         bool pale = dot(ground, float3(0.2126, 0.7152, 0.0722)) > 0.4;
         float3 shade = pale ? float3(0) : float3(1);
         float3 surface = lerp(enc(ground), shade, down ? 0.14 : 0.08);
@@ -176,6 +176,8 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float tile_cov = 0.0;
     float rt = TILE_R * sc;
     float2 thalf = float2(TILE_HALF * sc, TILE_HALF * sc);
+    float dg = abs(to_srgb(key.g) - to_srgb(bar.g)) * 255.0;
+    if (dg > 33.0) return float4(hi, color.a);                      // a line at the foot (kittymux_barpx.foot_marker): no tile, no cross
     if (rail) {
         float mid = span.y / px.x * 0.5;
         float sd = rrect_sd(p, float2(mid, y1 - 20 * sc), float2(13 * sc), 7.15 * sc);
@@ -191,7 +193,6 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         float3 face = dec(lerp(eb, veil, hot ? 0.32 : 0.21));
         return float4(lerp(hi, lerp(face, veil, mark), disk), lerp(color.a, 1.0, disk));
     }
-    float dg = abs(to_srgb(key.g) - to_srgb(bar.g)) * 255.0;
     int stack_n = clamp(int(round(dg / 6.0)), 1, 5);
     float cy = max(y1 - 16.0 * sc, (y0 + y1) * 0.5);               // y grows UP: max is the top line (the tile and end mark slot)
     for (int k = 0; k < 5; k++) {

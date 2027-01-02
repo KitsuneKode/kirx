@@ -31,6 +31,8 @@ import sys
 import time
 import types
 
+import kittymux_panecwd
+
 _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
     scan_timer=None, interval=0.0,
     book={},                      # wid -> private resolver bookkeeping (kittymux_state.resolve)
@@ -238,6 +240,7 @@ def _screen_text(window) -> str:
 def agent_of(window):
     """Agent CLI in the pty's foreground process group (two cheap syscalls), else None."""
     agents, _ = _mods()
+    window._kirx_agent = 0
     fd = getattr(window.child, "child_fd", None)
     if fd is None:
         return None
@@ -251,7 +254,9 @@ def agent_of(window):
         import kittymux_psp
         uv = getattr(window, "user_vars", None) or {}
         return agents.agent_in(args, uv, kittymux_psp.read_window(window, time.monotonic()))
-    return agents.agent_in(args)
+    agent = agents.agent_in(args)
+    window._kirx_agent = pgrp if agent else 0                 # kittymux_working names the run by this process
+    return agent
 
 
 def fg_job(window):
@@ -605,18 +610,6 @@ def _env_var(pid, name: str) -> str:
     return ""
 
 
-def _cwd(child) -> str:
-    """The folder a pane is in: the foreground program's, else where the pane started. kitty's own `current_cwd` walks all of
-    /proc to list the process group; its leader answers in two system calls, and this runs for every pane on every scan."""
-    try:
-        pgrp = os.tcgetpgrp(child.child_fd)
-        if pgrp > 0:
-            return os.readlink(f"/proc/{pgrp}/cwd").removesuffix(" (deleted)")
-    except (OSError, AttributeError, TypeError):
-        pass
-    return getattr(child, "current_cwd", None) or getattr(child, "cwd", None) or ""
-
-
 def _account(child, agent: str) -> str:
     """The account the agent in this pane runs under (kittymux_agentsnap.account_label): read from the foreground processes'
     own environment, so a pane started with CLAUDE_CONFIG_DIR=~/.claude_personal says "personal". The label is kept for
@@ -657,8 +650,9 @@ def _agent_spec(window) -> dict | None:
     agent = verdict.get("agent") or ""
     if not agent or state not in ("working", "waiting", "limited", "error", "done", "idle"):
         return None
+    import kittymux_working
     child = getattr(window, "child", None)
-    cwd = _cwd(child) if child is not None else ""
+    cwd = kittymux_panecwd.cwd(child) if child is not None else ""
     tab = None
     try:
         tab = window.tabref()
@@ -671,7 +665,7 @@ def _agent_spec(window) -> dict | None:
     return {"window_id": wid, "agent": agent, "state": state, "title": getattr(window, "title", "") or "",
             "tab_title": tab_title, "cwd": cwd, "session": session, "account": _account(child, agent),
             "reason": "" if _private() else (verdict.get("reason") or ""),     # private mode: no screen text in agents.json/tabs.json either
-            "progress": _fraction(window), "limit_reset": verdict.get("reset_at")}
+            "progress": _fraction(window), "limit_reset": verdict.get("reset_at"), **kittymux_working.place(window)}
 
 
 def _mutes() -> set:
@@ -755,13 +749,17 @@ def _os_window_geometry(osw, tm) -> dict:
         return {}
 
 
-def layout_changed(boss) -> None:
-    """A window was resized (pane-state's on_resize): publish tabs.json now, so a client drawn over the bar follows without waiting
-    for the next scan. Cheap when nothing a client draws changed (the publish skips)."""
-    try:
-        _publish_agents(boss)
-    except Exception:
-        _debug()
+def layout_changed(boss=None) -> None:
+    """Publish once what is changing now. One split or sidebar toggle resizes every pane, and pane-state calls this for each:
+    the files are written after the frame that shows the change, not between you and it."""
+    if vars(_RT).get("publish_timer") is None:
+        vars(_RT)["publish_timer"] = _timers().add(__name__, "_publish_settled", 0.05, False)
+
+
+def _publish_settled(timer_id) -> None:
+    vars(_RT)["publish_timer"] = None
+    from kitty.fast_data_types import get_boss
+    _publish_agents(get_boss())
 
 
 def _publish_tabs(boss, muted, by_window) -> None:
@@ -795,7 +793,7 @@ def _publish_tabs(boss, muted, by_window) -> None:
                 for w in list(tab):
                     spec = by_window.get(w.id, {})
                     child = getattr(w, "child", None)
-                    cwd = spec["cwd"] if spec else _cwd(child)
+                    cwd = spec["cwd"] if spec else kittymux_panecwd.cwd(child)
                     uv = getattr(w, "user_vars", None) or {}
                     wins.append({"window_id": w.id, "active": w is lead, "cwd": cwd, "agent": spec.get("agent") or "",
                                  "state": spec.get("state") or "", "reason": spec.get("reason") or "",
@@ -866,6 +864,7 @@ def _sync_rings(boss, live: set, muted=None) -> None:
         _debug()
 
 
+@kittymux_panecwd.once
 def scan_all(timer_id=None) -> None:
     if timer_id is not None and timer_id != _RT.scan_timer:
         return                                               # a tick of a timer that was removed in the same batch (see kittymux_timers): not ours any more
@@ -903,7 +902,7 @@ def scan_all(timer_id=None) -> None:
                         bars[id(tm)] = tm
             except Exception:
                 _debug()
-        for table in (vars(_RT).get("prompt", {}),):
+        for table in (vars(_RT).get("prompt", {}), _RT.notified, vars(_RT).get("alerted", {})):
             for wid in [k for k in table if k not in live]:
                 table.pop(wid, None)
         if seen := vars(_RT).get("prompt_seen"):
@@ -923,14 +922,10 @@ def scan_all(timer_id=None) -> None:
             _prune_mutes(live, muted=muted)
         _maybe_autosave(now, live)
         _journal_tick(boss, live, time.time())
-        for table in (_RT.notified, vars(_RT).get("alerted", {})):
-            for wid in [k for k in table if k not in live]:
-                table.pop(wid, None)
+        import kittymux_awake
+        bars.update(kittymux_awake.tick(boss, _RT.verdicts, now))
         import kittymux_pxbar
-        for osw in kittymux_pxbar.changed_rex_windows():
-            tm = boss.os_window_map.get(osw)
-            if tm is not None:
-                bars[id(tm)] = tm
+        bars.update({id(tm): tm for osw in kittymux_pxbar.changed_rex_windows() if (tm := boss.os_window_map.get(osw)) is not None})
         _flush(now, force=bool(bars), dirty=dirty)            # first: the bar reads its verdicts from this file (merge_scan)
         for tm in bars.values():
             try:
@@ -942,6 +937,7 @@ def scan_all(timer_id=None) -> None:
         _retime(SCAN_FAST if busy else SCAN_REST if n_agents else SCAN_IDLE)
     except Exception:
         _debug()
+        _let_sleep()
 
 
 def _prune_mutes(live, muted=None) -> None:
@@ -958,19 +954,16 @@ def _prune_mutes(live, muted=None) -> None:
         _debug()
 
 
+@kittymux_panecwd.once
 def poke(window) -> None:
     """Resolve focus and hook changes immediately, before the next scan tick."""
     try:
         now = time.monotonic()
         if scan_window(window, now):
             _flush(now, force=True)                            # first: the bar reads its verdicts from this file (merge_scan)
-            tm = _tab_manager(window)
-            if tm is not None:
+            if (tm := _tab_manager(window)) is not None:
                 refresh_bar(tm)
-            from kitty.fast_data_types import get_boss
-        boss = get_boss()
-        if boss is not None:
-            _publish_agents(boss)
+            layout_changed()
     except Exception:
         pass
 
@@ -1687,6 +1680,14 @@ def _retime(interval: float) -> None:
         _RT.interval = interval
     except Exception:
         _RT.scan_timer = None
+    if _RT.scan_timer is None:
+        _let_sleep()
+
+
+def _let_sleep() -> None:
+    """Without scans nothing would ever let go of the hold on sleep. The next one that runs takes it again when it is still wanted."""
+    if "kittymux_hold" in sys.modules:
+        sys.modules["kittymux_hold"].release()
 
 
 def _socket_link() -> None:
@@ -1817,7 +1818,8 @@ def restart() -> None:
         vars(_RT).pop("rex_retry_at", None)
     vars(_RT).pop("rex_autoreattached", None)                # a reload re-checks rex-autoreattach if the user just turned it on
     _install_quit_capture()
-    ensure_started()
+    if not ensure_started():
+        _let_sleep()                                         # a reload that works keeps the hold: a gap could be enough to sleep
 
 
 def stop() -> None:

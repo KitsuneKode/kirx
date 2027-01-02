@@ -96,7 +96,7 @@ PY
 chmod 700 "$T/browser"
 R new --json work >/dev/null
 R run -s work --label web --shell=none --json -- python3 "$T/web" "$LATE" >/dev/null
-Xvfb -noreset -displayfd 3 -screen 0 1040x650x24 3>"$T/display" >"$T/x.log" 2>&1 & xp=$!
+bash "$ROOT/tests/xvfb.sh" -noreset -screen 0 1040x650x24 3>"$T/display" >"$T/x.log" 2>&1 & xp=$!
 wait_for test -s "$T/display"
 DISPLAY=:$(cat "$T/display")
 export DISPLAY

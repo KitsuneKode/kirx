@@ -10,7 +10,7 @@ settings and keys. How it should look, and how far it is: `docs/design/PARITY.md
 **Coding agents and people changing this repository.** It is short on purpose: what you must know before you edit anything. The detail is in
 `docs/agents/`, one page per area, and you read a page when you touch that area (the table below says which).
 
-It is **not** for people using kittymux (that is `README.md` and the published docs), for release notes (`CHANGELOG.md`), or for proposals
+It is **not** for people using kittymux (that is `README.md` and the published docs), for release notes (`changes/`), or for proposals
 (those go in the pull request or an issue, not in a file). If you are about to put user-facing prose here, put it in `docs/` instead.
 
 ## What lives where
@@ -26,7 +26,7 @@ It is **not** for people using kittymux (that is `README.md` and the published d
 | `README.md` | users | tour, install, the key table | a key or a command changes (same commit) |
 | `docs/index.mdx`, `docs/users/`, `docs/developer/` | users, contributors; published to the site | the published guides | a command, key or feature changes (same commit; `test_docs` guards it) |
 | `docs/*.md` (flat) | maintainers | compatibility facts, launch checklist | a marker is verified against a live agent |
-| `CHANGELOG.md` | users | what changed, under `[Unreleased]` | any user-visible change |
+| `changes/` | users | one short note per change ([format](changes/README.md)); `tools/change_notes.py release` moves them into `CHANGELOG.md` | any user-visible change: add a file, never a line in `CHANGELOG.md` |
 | `site/README.md` | whoever deploys | how the docs site is built, checked and deployed | the build or deploy changes |
 
 When a page and the code disagree, the code and this file win; fix the page.
@@ -58,7 +58,7 @@ When a page and the code disagree, the code and this file win; fix the page.
 
 ## Definition of done
 
-- Behaviour change: a test that failed before and passes now; docs and `CHANGELOG.md` updated in the same commit; the README key table if a key changed.
+- Behaviour change: a test that failed before and passes now; docs and a note in `changes/` in the same commit; the README key table if a key changed.
 - Visual change: before and after pictures read, both themes, the narrowest width.
 - No credential-shaped value anywhere (tests enforce it).
 - CI green, or the red step named and explained. Unit and display checks run independently. Read both results.
@@ -72,6 +72,7 @@ When a page and the code disagree, the code and this file win; fix the page.
 - No hardcoded palettes (theme tokens come from kitty's live colours); no module-level timer state; never read silence as waiting.
 - Recommend `allow_remote_control socket-only` + `listen_on unix:${XDG_RUNTIME_DIR}/mykitty` everywhere (README, install hint, doctor, error messages); every smoke rig runs under `socket-only` — never write a rig or doc that needs `yes`. Printed output that may be pasted (`sessions list/history --json`) goes through `kittymux_journal.redact_argv`.
 - **A test must never touch another kitty on the machine.** The author is usually typing in a live kitty while tests run, and `kitty @ launch` follows focus: a rig once spawned fake agents (and, via a different PATH, the REAL `claude`) into the live kitty, which also polluted the real journal. Rigs: set `KITTYMUX_SOCKET_DIRS=$RUN` for their own kitty and end with a tripwire that compares every OTHER kitty's window count (see `smoke_spawn.sh`). Code: a command started inside a kitty acts on THAT kitty (`_own_kitty_socket`), never on 'the focused one'; focus-guessing is only for launchers started outside every kitty.
+- **A test must never touch the real desktop's display.** Start test screens with `tests/xvfb.sh`, never a bare `Xvfb -displayfd`: that took `:0` and removed the desktop's X11 socket.
 - Never restart the user's live kitties. Work in an isolated worktree INSIDE the repo — `git worktree add .worktrees/<name> -b <name> main`
   (`.worktrees/` is git-ignored, and editors/agents scoped to this folder can see it) — test with the smoke rigs, open the PR and get it green, merge to `main`, then apply
   to live by reload only (`kittymux upgrade`); record `kitty @ ls` window counts before/after. `main` is what live kitties load, so never

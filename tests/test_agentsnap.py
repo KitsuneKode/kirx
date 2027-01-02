@@ -57,6 +57,12 @@ class PublishTests(unittest.TestCase):
         with open(S.path_for(self.dir), encoding="utf-8") as handle:
             return json.load(handle)
 
+    def test_kitty_never_waits_for_the_disk(self):
+        # publish runs on kitty's main thread: an fsync there stops typing for as long as the disk is busy
+        with mock.patch("os.fsync", side_effect=AssertionError("waited for the disk")):
+            self.assertTrue(self.pub([spec("working")]))
+        self.assertEqual(len(self.doc()["agents"]), 1)
+
     def test_failed_removal_does_not_report_empty(self):
         self.assertTrue(self.pub([spec("working")]))
         report = []
