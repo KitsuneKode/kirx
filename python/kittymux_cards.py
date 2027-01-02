@@ -567,7 +567,7 @@ def glyphs(cr, scale, y, color):
 
 
 def encode(side, scene, pal, resources, height, bar_scale, hits):
-    from kittymux_paint import Painter, cairo, rgb
+    from kittymux_paint import Canvas, Coverage, Painter, rgb
     from kittymux_theme import pane_lines, row_ink
     from kittymux_barpx import _faded, _mark
 
@@ -575,11 +575,11 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     panes = sorted(panes, key=lambda p: p[1])        # the row map counts them from the left
     width, h = side.get_width(), round(36 * scale)
     strip, title = packing.strip, packing.title
-    titles = cairo.ImageSurface(cairo.FORMAT_A8, title, max(1, len(panes)) * strip)
-    ink = cairo.Context(titles)
+    titles = Coverage(title, max(1, len(panes)) * strip)
+    ink = Canvas(titles)
     pt = Painter(ink, scale, pal, resources)
-    buttons = cairo.ImageSurface(cairo.FORMAT_A8, packing.buttons, strip)
-    glyphs(cairo.Context(buttons), scale, -((h - strip) // 2), pal.muted)
+    buttons = Coverage(packing.buttons, strip)
+    glyphs(Canvas(buttons), scale, -((h - strip) // 2), pal.muted)
 
     # 2872 marks this layout of the picture: change it with the layout, so that a
     # shader never reads a picture from before an upgrade.
@@ -609,7 +609,7 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         paths.append(transition)
 
     fields += [0] * (40 - len(fields)) + [title, strip, packing.buttons] + paths
-    cr = cairo.Context(side)
+    cr = Canvas(side)
 
     def pixel(index):
         row, x = divmod(index - 4, width - 4)

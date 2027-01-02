@@ -89,7 +89,9 @@ class RowRendering(unittest.TestCase):
         self.assertIn(ink.working_other, [args[3] for args, _ in dot.call_args_list])
 
     def test_layout_metrics_follow_the_device_and_reuse_unchanged_text(self):
-        c = paint.cairo
+        if getattr(paint, "PAINTER", "cairo") != "cairo":
+            self.skipTest("Cairo device-scale check")
+        import cairo as c
         pal = T.from_colors({})
         res = paint.Resources()
         def painter(scale):
@@ -122,11 +124,10 @@ class RowRendering(unittest.TestCase):
 
 
 class Corners(unittest.TestCase):
-    @unittest.skipUnless(paint, "needs cairo and Pango")
+    @unittest.skipUnless(paint, "needs painter")
     def test_small_brand_tiles_use_the_same_curve_as_large_tiles(self):
         from unittest.mock import patch
-        c = paint.cairo
-        pt = paint.Painter(c.Context(c.ImageSurface(c.FORMAT_ARGB32, 120, 60)), 1, T.from_colors({}))
+        pt = paint.Painter(paint.Canvas(paint.Surface(120, 60)), 1, T.from_colors({}))
         for size in (18, 20, 28):
             with patch.object(paint, "rrect", wraps=paint.rrect) as path:
                 pt.tile_stack(0, 0, ("codex", "claude"), 0, size=size)
@@ -147,6 +148,9 @@ class Corners(unittest.TestCase):
 
     @unittest.skipUnless(paint, "needs cairo and Pango")
     def test_corner_matches_shader_and_small_radii_stay_round(self):
+        if getattr(paint, "PAINTER", "cairo") != "cairo":
+            self.skipTest("Cairo path-flattening check")
+        import cairo
         for scale in (1, 4 / 3, 1.375, 2):
             for radius, side in ((5, 22), (10, 20), (10, 32), (16, 90), (5.5, 20)):
                 size = side * scale
@@ -155,7 +159,7 @@ class Corners(unittest.TestCase):
                 if radius >= 5.5 and radius * 2 < side:
                     reach = min(size / 2, reach * 1.55)
                     power = 4
-                cr = paint.cairo.Context(paint.cairo.ImageSurface(paint.cairo.FORMAT_A8, 1, 1))
+                cr = cairo.Context(cairo.ImageSurface(cairo.FORMAT_A8, 1, 1))
                 cr.set_tolerance(.01)
                 paint.rrect(cr, 0, 0, size, size, radius * scale, scale=scale)
                 for _, coords in cr.copy_path_flat():

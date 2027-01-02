@@ -66,6 +66,7 @@ class TopBar(unittest.TestCase):
         if not cards.available():
             self.skipTest("optional PNG encoder unavailable")
         try:
+            import cairo
             import kittymux_barpx as bar
         except (ImportError, ValueError):
             self.skipTest("optional graphics unavailable")
@@ -82,7 +83,7 @@ class TopBar(unittest.TestCase):
             for state in ("idle", "working", "waiting", "error", "done"):
                 png = top.render([item._replace(state=state)], top.plan(480, [240], [False], 0), pal, round(480*scale), 0,
                                  round(39*scale), scale, alpha, resources)
-                pic = bar.cairo.ImageSurface.create_from_png(BytesIO(png))
+                pic = cairo.ImageSurface.create_from_png(BytesIO(png))
                 pictures.append(bytes(pic.get_data()))
             self.assertEqual(len(set(pictures)), 5)
             for pixels in pictures[1:]:
@@ -151,3 +152,21 @@ class TopBar(unittest.TestCase):
         with patch.dict(sys.modules, {"kittymux_ask": ask}):
             top.close(boss, frame, 7)
         ask.ask_close.assert_called_once_with(boss, [7], anchor_rect=(90, 500, 210, 540))
+
+    def test_hover_titles_pack_through_shared_painter(self):
+        import kittymux_cards as cards
+        if not cards.available():
+            self.skipTest("optional PNG encoder unavailable")
+        try:
+            import kittymux_paint as paint
+        except (ImportError, ValueError):
+            self.skipTest("optional graphics unavailable")
+        import kittymux_theme as theme
+        pal = theme.from_colors({"background": 0x111111, "foreground": 0xeeeeee})
+        resources = paint.Resources()
+        rows = [top.Item(i, f"Long tab title number {i} for hover packing", "web", "codex", "working" if i % 2 else "done", i == 0, "")
+                for i in range(1, 9)]
+        for scale in (1, 4 / 3):
+            strip = top.plan(480, [200] * len(rows), [False] * len(rows), 0)
+            png = top.render(rows, strip, pal, round(480 * scale), 0, round(39 * scale), scale, 1.0, resources)
+            self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))

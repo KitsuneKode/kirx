@@ -94,7 +94,7 @@ def click(tm, x, y, action):
             if osw == last_osw and last_target != what and now - at <= interval and (x - px)**2 + (y - py)**2 < 25:
                 return True
             BS._S.last_cross = osw, what, now, x, y
-            _, tid, wid = what
+            tid, wid = (what[1], what[2]) if isinstance(what, tuple) else (what, 0)
             if wid:
                 actions.close_pane(get_boss(), osw, tid, wid)
             else:

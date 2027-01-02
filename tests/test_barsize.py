@@ -88,7 +88,7 @@ class BarsizeTests(unittest.TestCase):
         with patch("kittymux_pxbar.active", return_value=True), patch("kittymux_pxbar.band_at", return_value=None), \
                 patch("kittymux_pxbar.close_hit") as hit, patch("kittymux_pxbar.close_tab") as close:
             for when, tid in ((1, 1), (1.08, 2), (2, 2)):
-                hit.return_value = tid
+                hit.return_value = (1, tid, 0)
                 with patch.object(self.m.time, "monotonic", return_value=when):
                     for action in (1, 0):
                         self.assertTrue(self.m._pxbar_click(self.tm, 970, 90, action))

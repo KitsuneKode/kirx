@@ -108,7 +108,7 @@ def layout(bar, rows, active, width, scale, pal, resources, dragging=False):
         return old.strip
     if getattr(bar, "_kirx_view", None) != key:
         import kittymux_barpx as b
-        cr = b.cairo.Context(b.cairo.ImageSurface(b.cairo.FORMAT_ARGB32, 1, 1))
+        cr = b.dp.Canvas(b.dp.Surface(1, 1))
         pt = b.dp.Painter(cr, scale, pal, resources)
         natural = tuple(min(MAX_TAB, CHROME + pt.text_w(r.title, FONT, family=b.UI) + 2) for r in rows)
         important = tuple(not r.muted and r.state in (*b.SPOKEN, "done", "unread") for r in rows)
@@ -146,7 +146,7 @@ def _tab(pt, row, x, width, cy, alpha):
         half = b.STEP if row.state == "working" else BADGE
         fill = b.row_fill(p.bar, pt.dark, alpha) if row.active else (p.bar, float(alpha >= 1))
         pt.cr.save()
-        pt.cr.set_operator(b.cairo.OPERATOR_SOURCE)
+        pt.cr.set_operator(b.dp.SOURCE)
         pt.fill_rrect(bx - half, by - BADGE, 2 * half, 2 * BADGE, BADGE, *fill)
         pt.cr.restore()
         b.state_mark(pt, bx, by, row, p)
@@ -169,9 +169,8 @@ def render(rows, strip, pal, width, y, height, scale, alpha, resources, insert=N
     import kittymux_barpx as b
     import kittymux_cards as cards
     import kittymux_tabhover as hover
-    cairo = b.cairo
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, y + height)
-    cr = cairo.Context(surface)
+    surface = b.dp.Surface(width, y + height)
+    cr = b.dp.Canvas(surface)
     cr.translate(0, y)
     if alpha < 1:
         pal = b.th.glass_ink(pal, alpha)
@@ -199,12 +198,12 @@ def render(rows, strip, pal, width, y, height, scale, alpha, resources, insert=N
             b._stroke(pt, pal.muted if more else pal.faint, 1.4,
                       ((cx - side * 2, cy - 4), (cx + side * 2, cy), (cx - side * 2, cy + 4)))
             if more:
-                grad = cairo.LinearGradient(edge * scale, 0, (edge - side * FADE) * scale, 0)
-                grad.add_color_stop_rgba(0, *b.dp.rgb(pal.bar, .85))
-                grad.add_color_stop_rgba(1, *b.dp.rgb(pal.bar, 0))
-                cr.set_source(grad)
-                cr.rectangle(edge * scale, 0, -side * FADE * scale, height)
-                cr.fill()
+                span = max(1, int(round(FADE * scale)))
+                x0 = edge * scale
+                for i in range(span):
+                    cr.set_source_rgba(*b.dp.rgb(pal.bar, 0.85 * (1 - (i + 0.5) / span)))
+                    cr.rectangle(x0 - side * (i + 1) if side > 0 else x0 + i, 0, 1, height)
+                    cr.fill()
     if insert is not None:
         pos = next((i for i, r in enumerate(visible) if r.tab_id == insert), strip.shown)
         pt.fill_rrect(strip.left + sum(strip.widths[:pos]) - 1, cy - 12, 2, 24, 1, pal.accent)

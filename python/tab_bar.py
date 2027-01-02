@@ -911,8 +911,8 @@ def _px_row(tab, pal, rail=False, *, pane=None, selected=False) -> "kittymux_gro
         age = kittymux_agents.state_age(state, entry.get("ts_state"), time.monotonic(), reset_at=entry.get("reset_at"), wall=time.time())
     facts = _facts(cwd) if cwd else None
     home = _home_facts(tab.tab_id)
-    title, _, path = kittymux_bartext.tab_name(raw, cwd, foreground, info[2] if info else None,
-                                                    facts, _features().get("titles", True), _cells)
+    title, project, path = kittymux_bartext.tab_name(raw, cwd, foreground, info[2] if info else None,
+                                                     facts, _features().get("titles", True), _cells)
     if info:
         mark, tint = kittymux_logos.key_for_agent(info[2]), info[1]
     else:

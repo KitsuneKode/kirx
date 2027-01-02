@@ -448,7 +448,8 @@ class PngTests(unittest.TestCase):
     def test_our_own_writer_gives_the_same_pixels_as_cairos(self):
         rows = tuple(G.Row(i, f"task {i}", "web", state=s, active=i == 1, mark="claude") for i, s in enumerate(["working", "asking", "", "error"]))
         pic = B.render((G.Group("web", "main", rows),), pal(), 240, 300)
-        surf = B.cairo.ImageSurface.create_from_png(io.BytesIO(pic.png))
+        import cairo
+        surf = cairo.ImageSurface.create_from_png(io.BytesIO(pic.png))
         self.assertEqual(decode_png(pic.png), decode_png(B._png(surf)))
         self.assertNotEqual(pic.png, B._png(surf))              # and it was ours that wrote it
 

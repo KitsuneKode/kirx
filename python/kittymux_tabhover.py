@@ -1,14 +1,12 @@
-"""Pack hit locations and Pango title masks in the two clear edges of the horizontal bar.
+"""Pack hit locations and title masks in the two clear edges of the horizontal bar.
 
 The shader reads these directly on pointer movement. The outermost scanline maps x to
 a slot. The remaining lines hold eight fields per slot and six mask samples per pixel.
 """
 from math import ceil, sqrt
 
-import cairo
-
 from kittymux_atlas import _SRGB
-from kittymux_paint import Pango, PangoCairo
+import kittymux_paint as dp
 from kittymux_barpx import UI
 
 MAGIC, FIELDS = 0xA73, 8
@@ -21,22 +19,54 @@ def _field(value):
     return bytes((*(_SRGB[((value >> shift) & 15) * 17] for shift in (0, 4, 8)), 255))
 
 
+def _wrap_lines(pt, text, room):
+    """Word-and-character wrap into single lines fitting `room` logical px."""
+    limit = max(16.0, room)
+    out = []
+    for para in text.splitlines() or [text]:
+        cur = ""
+        for word in para.split(" "):
+            cand = f"{cur} {word}" if cur else word
+            if pt.text_w(cand, 13, family=UI) <= limit:
+                cur = cand
+                continue
+            if cur:
+                out.append(cur)
+                cur = ""
+            if pt.text_w(word, 13, family=UI) <= limit:
+                cur = word
+            else:
+                for ch in word:
+                    if cur and pt.text_w(cur + ch, 13, family=UI) > limit:
+                        out.append(cur)
+                        cur = ch
+                    else:
+                        cur += ch
+        if cur or not out:
+            out.append(cur)
+    return out
+
+
 def _label(pt, text, room):
-    lo = pt.measured(text, 13, family=UI)[0].copy()
-    lo.set_width(int(room * Pango.SCALE))
-    lo.set_wrap(Pango.WrapMode.WORD_CHAR)
-    w, h = lo.get_pixel_size()
-    return lo, w + 2, h + 2
+    lines = _wrap_lines(pt, text, room / pt.s)
+    sizes = [pt.size(pt.layout(line, 13, family=UI)) for line in lines]
+    w = max((sw for sw, _ in sizes), default=0)
+    h = sum(sh for _, sh in sizes)
+    return lines, w + 2, h + 2
 
 
-def _mask(label, ratio):
-    lo, width, height = label
-    w, h = ceil(width * ratio), ceil(height * ratio)
-    mask = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
-    cr = cairo.Context(mask)
-    cr.scale(ratio, ratio)
-    cr.move_to(1, 1)
-    PangoCairo.show_layout(cr, lo)
+def _mask(pt, label, ratio):
+    lines, width, height = label
+    w, h = max(1, ceil(width * ratio)), max(1, ceil(height * ratio))
+    mask = dp.Coverage(w, h)
+    cr = dp.Canvas(mask)
+    mpt = dp.Painter(cr, pt.s * ratio, pt.p, pt.resources)
+    y = ratio
+    for line in lines:
+        lo = mpt.layout(line, 13, family=UI)
+        _, lh = mpt.size(lo)
+        mpt.show(lo, ratio, y, 0xFFFFFF)
+        y += lh
     mask.flush()
     return mask.get_stride(), bytes(mask.get_data())
 
@@ -78,7 +108,7 @@ def store(surface, y, height, scale, strip, visible, tips, pt):
             w = h = stride = 0
             if label:
                 _, w, h = label
-                stride, data = _mask(label, ratio)
+                stride, data = _mask(pt, label, ratio)
                 ink.extend(data)
             for value in (l, (l >> 12) + 2 * int(item.active), r - l, offset, offset >> 12, w, h, stride):
                 records.extend(_field(value))

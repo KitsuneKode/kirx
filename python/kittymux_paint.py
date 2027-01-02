@@ -46,6 +46,22 @@ import cairo  # noqa: E402
 import kittymux_logos as logos  # noqa: E402
 import kittymux_theme as th  # noqa: E402
 
+PAINTER = "cairo"
+SOURCE, ROUND_CAP, ROUND_JOIN = cairo.OPERATOR_SOURCE, cairo.LINE_CAP_ROUND, cairo.LINE_JOIN_ROUND
+REGULAR, MEDIUM, SEMIBOLD = 400, 500, 600
+Error = cairo.Error
+
+
+def Surface(w: int, h: int):
+    return cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+
+
+def Coverage(w: int, h: int):
+    return cairo.ImageSurface(cairo.FORMAT_A8, w, h)
+
+
+Canvas = cairo.Context
+
 ICONS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "icons")
 
 INK_GROW_MAX = 1.5       # a mark drawn small inside its own box (goose fills 70 %) grows to fill it, at most this much
@@ -232,16 +248,48 @@ class Painter:
             self.resources.layout_context = context
 
     # text ------------------------------------------------------------------------------------------------------------
-    def measured(self, text, size, weight=Pango.Weight.NORMAL, family=UI_FONT, width=None, tnum=False, track=0.0, mid=False):
-        key = (text, size, weight, family, width, tnum, track, mid, self.s)
+    def measured(self, text, size, weight=REGULAR, family=UI_FONT, width=None, tnum=False, track=0.0, mid=False):
+        w = int(weight)
+        key = (text, size, w, family, width, tnum, track, mid, self.s)
         return self.resources.get(self.resources.layouts, key,
-                                  lambda: self._layout(text, size, weight, family, width, tnum, track, mid))
+                                  lambda: self._layout(text, size, w, family, width, tnum, track, mid))
+
+    def layout(self, text, size, weight=REGULAR, family=UI_FONT, width=None, tnum=False, track=0.0, mid=False):
+        return self.measured(text, size, weight, family, width, tnum, track, mid)[0]
+
+    def size(self, line) -> tuple[int, int]:
+        """A line's width and height, device pixels."""
+        logical = line.get_pixel_extents()[1]
+        return logical.width, logical.height
+
+    def show(self, line, x, y, color, alpha=1.0, fade=None):
+        """Draw a line with its top left corner at (x, y), device pixels. `fade`: (from, to), where its colour runs out."""
+        rgba = rgb(color, alpha)
+        if fade is None:
+            self.cr.set_source_rgba(*rgba)
+        else:
+            grad = cairo.LinearGradient(fade[0], 0, fade[1], 0)
+            grad.add_color_stop_rgba(0, *rgba)
+            grad.add_color_stop_rgba(1, *rgba[:3], 0.0)
+            self.cr.set_source(grad)
+        self.cr.move_to(x, y)
+        PangoCairo.show_layout(self.cr, line)
+        self.cr.new_path()
+
+    def edges(self, text, size, *, family=MONO_FONT) -> list[float]:
+        """Device-pixel x offset for each character boundary 0..len(text)."""
+        lo, _ = self.measured(text, size, family=family)
+        out, offset = [], 0
+        for c in text + " ":
+            out.append(lo.get_cursor_pos(offset)[0].x / Pango.SCALE)
+            offset += len(c.encode())
+        return out
 
     def _layout(self, text, size, weight, family, width, tnum, track, mid=False):
         lo = PangoCairo.create_layout(self.cr)
         def font():
             fd = Pango.FontDescription.from_string(family)
-            fd.set_weight(weight)
+            fd.set_weight(Pango.Weight(weight))
             fd.set_absolute_size(size * self.s * Pango.SCALE)
             return fd
         fd = self.resources.get(self.resources.fonts, (family, weight, size, self.s), font)
@@ -261,9 +309,7 @@ class Painter:
     def text(self, x, cy, text, size, color, alpha=1.0, **kw):
         """Draw text vertically centred on cy (logical px); returns its logical width."""
         lo, logical = self.measured(text, size, **kw)
-        self.cr.set_source_rgba(*rgb(color, alpha))
-        self.cr.move_to(x * self.s, cy * self.s - logical.height / 2)
-        PangoCairo.show_layout(self.cr, lo)
+        self.show(lo, x * self.s, cy * self.s - logical.height / 2, color, alpha)
         return logical.width / self.s
 
     def text_w(self, text, size, **kw):
