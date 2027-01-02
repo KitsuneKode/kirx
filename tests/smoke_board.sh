@@ -95,7 +95,7 @@ expect() {
 windows() { rc ls | python3 -c 'import json,sys
 ws=[(w,t["is_active"] and w["is_active"]) for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"]]
 print(*([w["id"] for w,_ in ws if w["title"]=="Ideas"] if sys.argv[1]=="ideas" else [w["id"] for w,a in ws if a]))' "$1"; }
-back() { rc focus-window --match title:^Ideas$; sleep .6; }
+back() { rc focus-window --match title:^Ideas$; sleep .3; }
 active() {
     for _ in {1..40}; do [ "$(windows active)" != "$1" ] || return 0; sleep .08; done
     fail "$2: pane $(windows active) is active, not $1"
@@ -120,11 +120,13 @@ narrow() { # COLUMNS
     done
     fail "the panel has $(columns) columns, not $1"
 }
-click() { # WORDS: a real click on the last row that holds them
+stay() { [ "$(windows active)" = "$(windows ideas)" ] || fail "$1: pane $(windows active) is active, not Ideas"; }
+click() { press "$1"; xdotool mouseup 1; }
+press() { # WORDS: a real button goes down on the last row that holds them
     local row x y w h
     row=$(pane | grep -nF -- "$1" | tail -1 | cut -d: -f1) || true; [ -n "$row" ] || fail "no row says $1"
     read -r x y w h < <(rc kitten "$T/inside.py" place)
-    xdotool mousemove --window "$WINDOW" $((x + 5*w + w/2)) $((y + (row-1)*h + h/2)) click 1
+    xdotool mousemove --window "$WINDOW" $((x + 5*w + w/2)) $((y + (row-1)*h + h/2)) mousedown 1
 }
 agent() { printf idle > "$T/$2"; rc launch --keep-focus --type=tab --tab-title "$4" --cwd "$T/$3" "$T/$1" "$T/$2"; }
 
@@ -141,27 +143,35 @@ agent claude foreign other Elsewhere >/dev/null
 for words in "Put in Claude's prompt" 'Review the checkout flow' "Put in Codex's prompt" 'Fix tests'; do expect "$words"; done
 if grep -Fq Elsewhere < <(pane); then fail 'an agent of another project is listed'; fi
 
-step 'one press, one paste, no Enter, and you are there'
-back; key up up; key c
-active "$CLAUDE" 'the paste did not go to Claude'
+step 'one press, one paste, no Enter, and you stay'
+back; key up up; key c; expect "In Claude's prompt"; expect 'Go there'
 got first '\033[200~One\033[201~' 'one idea'
-sleep .5; key c; expect "Already in Claude's prompt"; got first '' 'a second press after it had gone'
-back; key space; key down; key space; expect '2 ticked ideas on one line'
-key x x x                                                # pressed again while it is under way
-active "$CODEX" 'the paste did not go to Codex'
-got second '\033[200~1) One 2) Two\033[201~' 'ticked ideas as one line, once'
+key c c; stay 'a press moved'; got first '' 'the same press again'
+key space; key down; key space; expect '2 ticked ideas on one line'; expect "Put in Claude's prompt"
+key x x x; got second '\033[200~1) One 2) Two\033[201~' 'ticked ideas as one line, once'
+key g; active "$CODEX" 'Go there'; got second '' 'the key that goes there was typed'
+
+step 'no key and no button held in Ideas reaches an agent'
 WINDOW=$(xdotool search --pid "$KPID" | head -1)
 xdotool windowfocus "$WINDOW"; sleep .2
-back; key tab; expect 'Enter Put in prompt'
-xdotool keydown Return; sleep 1.5; xdotool keyup Return   # a held key repeats into whatever has focus
-active "$CLAUDE" 'Enter on the button'
-got first '\033[200~1) One 2) Two\033[201~' 'a held Enter must not reach the agent'
+TICKED='\033[200~1) One 2) Two\033[201~'
+back; xdotool key Up Up; xdotool keydown Tab; expect 'Enter Put in prompt'
+xdotool keydown Return; sleep .1; xdotool keyup Tab; sleep 1.5     # Enter held, and another key let go meanwhile
+stay 'a held Enter moved'; got first "$TICKED" 'a held Enter pastes once'
+click "In Claude's"; expect 'Press g to go there'; stay 'a click went along with a held Enter'
+xdotool keydown g; sleep .8; stay 'g goes when it comes up'; xdotool keyup g; active "$CLAUDE" 'g'; sleep 1; xdotool keyup Return
+got first '' 'Enter or g reached the agent'
+back; xdotool key Up Up; expect "Put in Claude's prompt"
+press "Put in Codex's"; sleep 1; got second '' 'a button pastes when it comes up'; xdotool mouseup 1
+got second "$TICKED" 'a held button pastes once'; stay 'a click moved'
+press "In Codex's"; sleep 1; stay 'a held button moved'; xdotool mouseup 1; active "$CODEX" 'a click on Go there'; sleep .5
+got second '' 'the button reached the agent'
 
 # What the screen showed counts, also when another program ticks an idea just before the key is read.
 LIST=$(find "$T/state/boards" -name ideas.md); PANEL=$(rc ls | python3 -c 'import json,sys
 print(*(w["pid"] for o in json.load(sys.stdin) for t in o["tabs"] for w in t["windows"] if w["title"]=="Ideas"))')
 back; kill -STOP "$PANEL"; sed -i 's/\[x\] Two/[ ] Two/' "$LIST"; key c; kill -CONT "$PANEL"
-expect 'The list changed. Nothing was pasted'; sleep 1.2; got first '' 'ideas that were not on screen'
+expect 'The list changed. Nothing was pasted'; got first '' 'ideas that were not on screen'
 sed -i 's/\[ \] Two/[x] Two/' "$LIST"; expect '2 ticked ideas'
 
 step 'a click lands on the agent you see, at 12 and 30 columns with a long list'
@@ -170,40 +180,32 @@ expect 'Filler idea'
 for cols in 30 12; do
     narrow "$cols"
     # Moving brings back the list of keys, the tallest text under the buttons.
-    back; key up up up; expect Space; click Co; active "$CODEX" "a click on Codex at $cols columns"; got second '\033[200~1) One 2) Two\033[201~' "Codex at $cols"
-    back; key up up up; expect Space; click Cl; active "$CLAUDE" "a click on Claude at $cols columns"; got first '\033[200~1) One 2) Two\033[201~' "Claude at $cols"
+    back; key up up up; expect Space; click Co; got second '\033[200~1) One 2) Two\033[201~' "Codex at $cols"
+    key up up up; expect Space; click Cl; got first '\033[200~1) One 2) Two\033[201~' "Claude at $cols"
+    expect 'Go there'; click Cl; active "$CLAUDE" "Go there at $cols columns"
 done
 narrow 40
-
-step 'the paste goes at the press, and leaving or Escape keeps you where you are'
-back; xdotool keydown x; got second '\033[200~1) One 2) Two\033[201~' 'a key still held has pasted once'
-rc focus-window --match "id:$CLAUDE"; xdotool keyup x; sleep 1.3
-[ "$(windows active)" = "$CLAUDE" ] || fail 'focus moved after you left the panel'
-: > "$T/first.received"                                  # the held key went on to Claude, where you went
-back; xdotool keydown x; sleep .2; xdotool key Escape; xdotool keyup x; sleep 1.3
-[ "$(windows active)" = "$(windows ideas)" ] || fail 'Escape did not keep you in the panel'
-got second '\033[200~1) One 2) Two\033[201~' 'one paste before Escape'
 
 step 'a draft stays, busy and status lines do not block'
 rc send-text --match "id:$CLAUDE" ' half typed '
 got first ' half typed ' draft
 for state in plan bypass busy; do
-    mode first "$state"; back; key c; active "$CLAUDE" "$state"
+    mode first "$state"; back; key up; key c
     got first '\033[200~1) One 2) Two\033[201~' "$state"
 done
 grep -Fq 'half typed 1) One 2) Two' < <(rc get-text --match "id:$CLAUDE") || fail 'the draft changed'
 
 # The scanner keeps a question for 1.5 s after it leaves the screen.
 step 'a question, a covered pane, an unknown state and a shell get nothing'
-mode first question; back; key c
-expect 'Claude is asking you something'; expect 'Go to Claude'
-[ "$(windows active)" != "$CLAUDE" ] || fail 'it went without asking'
-sleep .4; key enter; active "$CLAUDE" 'Go to Claude'      # sooner would count as the same press
-mode first keys; sleep 2; back; key c; active "$CLAUDE" 'unknown state'; back; expect 'Could not tell if Claude is ready'
-mode first menu; sleep 2; back; key c; active "$CLAUDE" 'a question kirX does not know'; back; expect 'Could not tell if Claude is ready'
+mode first question; back; key up; key c; expect 'Claude is asking you'; expect 'Nothing was pasted'
+stay 'it went without being asked'; key enter; stay 'Enter went there'
+key g; active "$CLAUDE" 'Go there'
+none() { back; key up; expect "Put in Claude's prompt"; key c; expect 'Claude shows no prompt'; expect 'Nothing was pasted'; }
+mode first keys; sleep 2; none
+mode first menu; sleep 2; none
+mode first under; sleep 2; none           # a menu that opened below the prompt it left on screen
 mode first idle
-rc launch --match "window_id:$CLAUDE" --type=overlay --keep-focus sleep 300 >/dev/null
-key c; sleep 1.2; back; expect 'Could not tell if Claude is ready'
+rc launch --match "window_id:$CLAUDE" --type=overlay --keep-focus sleep 300 >/dev/null; none
 got first '' 'nothing may reach an agent that is asking, covered or not reading'
 SHELL_PANE=$(rc launch --keep-focus --type=tab --cwd "$T/project" /bin/sh -i)
 printf idle > "$T/third"; printf idle > "$T/fourth"
@@ -211,12 +213,12 @@ rc send-text --match "id:$SHELL_PANE" "$T/claude $T/third; $T/claude $T/fourth\\
 rc close-window --match "id:$CLAUDE" ; key r; expect "Put in Claude's prompt"; expect "c "
 # Another Claude in the same pane is not the one on the button. The panel stands still meanwhile, so that its button is the old one.
 sleep 1.5; kill -STOP "$PANEL"; printf exit > "$T/third"; mode fourth idle; key c; kill -CONT "$PANEL"
-sleep 1.2; got fourth '' 'the next agent in the pane got the idea'; expect 'That Claude has closed. Nothing was pasted'
-key c; active "$SHELL_PANE" 'the new Claude'; got fourth '\033[200~1) One 2) Two\033[201~' 'the new Claude, when asked'
+expect $'That Claude has closed\nThe list changed. Nothing was pasted'; got fourth '' 'the next agent in the pane got the idea'
+key r; expect "Put in Claude's prompt"; key c; got fourth '\033[200~1) One 2) Two\033[201~' 'the new Claude, when asked'
 ideas() { rc get-text --match "id:$SHELL_PANE" | grep -cF '1) One'; }
-SHOWN=$(ideas); back; printf exit > "$T/fourth"; sleep .2; key c
+SHOWN=$(ideas); key up; printf exit > "$T/fourth"; sleep .2; key c
 # The second when the panel saw it go before the key. Lines of a pattern are alternatives.
-expect $'That Claude has closed. Nothing was pasted\nNo matching agent in this project'
+expect $'That Claude has closed\nNo matching agent in this project'
 [ "$(ideas)" = "$SHOWN" ] || fail 'a shell got the idea'
 
 step 'the panel follows its file, and says what is wrong in words'
@@ -226,11 +228,12 @@ board add Again >/dev/null; expect '[ ] Again'; board add Later >/dev/null; expe
 chmod 444 "$FILE"; key d; expect 'Ideas is read-only. Nothing was saved'; expect '[ ] Later'; chmod 640 "$FILE"
 key e; expect 'Enter Save'; board add Other >/dev/null; rc send-text --match title:^Ideas$ ' edited'; key enter; expect 'edited'
 [ "$(grep -c '' "$FILE")" = 3 ] || { cat "$FILE"; fail 'an edit made a copy'; }
+[ -z "$(find "$(dirname "$FILE")" -name 'ideas-*')" ] || fail 'a save left a file'
 [ "$(stat -c %a "$FILE")" = 640 ] || fail 'the file mode changed'
 
 step 'every agent is in every saved session, with Ideas open and after a paste'
 CLAUDE=$(agent claude first project 'Review the checkout flow'); key r; expect 'Review the checkout flow'
-back; key c; active "$CLAUDE" 'the last paste'; back
+back; key c; expect "In Claude's prompt"
 if [ "${BOARD_CONTROL:-0}" = 1 ]; then rc kitten "$T/inside.py" trap; fi
 saved() { # FILE HOW
     for _ in {1..200}; do [ ! -s "$1" ] || break; sleep .15; done

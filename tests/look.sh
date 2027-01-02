@@ -128,6 +128,9 @@ elif [ -n "${KMX_CARDS_SCENE:-}" ]; then
 else
   printf '\n  \033[1m%s\033[0m\n  \033[2m%s\033[0m\n' "$3" "$4"
 fi
+if [ "$3" = 'Polish the pricing page' ]; then      # Ideas pastes only where it sees the agent's own prompt
+  rule=$(printf '─%.0s' {1..30}); stty -echo; printf '\033[?2004h\n%s\n❯ \n%s\n  ? for shortcuts' "$rule" "$rule"
+fi
 if [[ -n ${KMX_ABOVE:-} ]]; then exec python3 "$KMX_ABOVE" writer; fi
 sleep "${6:-0.4}"
 [ "$2" = idle ] || printf '\033]7501;state=%s:app=%s%s:msg=%s\033\\' "$2" "$1" "${5:+:kind=$5}" "$(b "$4")"
@@ -407,14 +410,15 @@ for s in $SCENES; do
       [ "$(pane)" = "$origin" ] || fail "Ideas took focus"
       snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry
       ideas() { K "$1" --match 'title:^Ideas$' "${@:2}"; }
-      ideas send-key x; sleep 1.5; snap "$s-question"; ideas send-key escape; sleep .4
+      ideas send-key x; sleep .8; snap "$s-question"; ideas send-key c; sleep .8; snap "$s-put"; ideas send-key up; sleep .4
       for _ in {1..8}; do
         n=$(ideas ls | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["tabs"][0]["windows"][0]["columns"])')
         [ "$n" != 30 ] || break
         ideas resize-window --increment $((30 - n)) >/dev/null; sleep .4
       done
       [ "$n" = 30 ] || fail "Ideas has $n columns"
-      snap "$s-30"; touch "$STATE/pxbar-off"; ideas send-key r; sleep .8; snap "$s-30-text"
+      snap "$s-30"; ideas send-key c; sleep .8; snap "$s-30-put"
+      touch "$STATE/pxbar-off"; ideas send-key r; sleep .8; ideas send-key c; sleep .8; snap "$s-30-text"
       rm "$STATE/pxbar-off"; ideas send-key r; sleep .5; ideas resize-window --axis reset
       for count in 0 1 200; do
         PYTHONPATH="$TREE/python" python3 - "$STATE" "$W/web" "$count" <<'PYBOARD' || fail "replace Ideas"

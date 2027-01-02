@@ -28,7 +28,7 @@ MAX_FILE = 1024 * 1024
 MAX_PASTE = 32768
 DONE = " <!-- done -->"
 CHECK = re.compile(r"^- \[([ xX])\] (.*)$")
-NEW, SWAP = 1, 2        # renameat2's flags
+SPARE = "ideas-recovered-"
 BAD_LOCK = "Its lock file is a link or not a file"
 START = ("import sys,os;sys.path.insert(0,sys.argv[1]);from kittymux_board_pane import run;"
          "run();sys.stdout.flush();os._exit(0)")
@@ -133,81 +133,64 @@ def locked(path):
         os.close(fd)
 
 
-def rename(a, b, flag):
-    """Linux renameat2, one step that no other program fits into. NEW: only when there is no `b`. SWAP: `a` and `b` change places."""
+def swap(a, b):
+    """The two files change places in one step that no other program fits into (Linux renameat2)."""
     call = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
-    if call is None:
-        raise OSError(errno.ENOSYS, "")
-    if call(-100, os.fsencode(a), -100, os.fsencode(b), flag):
+    if call and not call(-100, os.fsencode(a), -100, os.fsencode(b), 2):
+        return
+    if call and ctypes.get_errno() not in (errno.ENOSYS, errno.EINVAL):
         raise OSError(ctypes.get_errno(), "")
+    # No such step here (macOS, some network drives). `b` always exists, and what it was keeps a name.
+    hold = f"{a}~"
+    os.link(b, hold)
+    os.replace(a, b)
+    os.replace(hold, a)
 
 
-def finished(path):
-    """Wait until no program has this file open for writing. False when one keeps it open. A file system that cannot say counts as True."""
-    for _ in range(50):
+def holds(path, raw):
+    """Whether the file is exactly `raw` and no program has it open to write more. A file system that cannot say counts as none."""
+    if path.is_symlink():
+        return False
+    with path.open("rb") as f:
         try:
-            with open(path, "rb") as f:
-                fcntl.fcntl(f, fcntl.F_SETLEASE, fcntl.F_RDLCK)
-                return True
-        except AttributeError:
-            return True
-        except OSError as exc:
-            if exc.errno != errno.EAGAIN:
-                return True
-        time.sleep(.01)
-    return False
+            fcntl.fcntl(f, fcntl.F_SETLEASE, fcntl.F_RDLCK)
+        except (AttributeError, OSError) as exc:
+            if getattr(exc, "errno", 0) == errno.EAGAIN:
+                return False
+        return f.read() == raw
 
 
 def replace(path, before, raw):
-    """Put `raw` where the file holds exactly `before`. The swap hands back what was really there, so nothing another program wrote is lost:
-    lines it added go after ours, and for any other change its file is put back and this returns False."""
+    """True when `raw` took the place of exactly `before`. The new file is whole before the two change places. What was really there is then in our
+    hands: if it is not `before` it goes back. Only a version that was compared is deleted. A crash leaves one under the spare's name."""
+    # Replacing a file needs only its folder. Ask for the file's own permission, and keep it.
+    if not os.access(path, os.W_OK):
+        raise PermissionError(errno.EACCES, "")
+    fd, name = tempfile.mkstemp(prefix=SPARE, suffix=".md", dir=path.parent)
+    spare = Path(name)
     try:
-        mode = stat.S_IMODE(os.lstat(path).st_mode)
-        # Replacing a file needs only its folder. Ask for the file's own permission, and keep it.
-        if not os.access(path, os.W_OK):
-            raise PermissionError(errno.EACCES, "")
-    except FileNotFoundError:
-        if before:
-            return False
-        mode = None
-    ours = False            # our change is in the file already, and lines of another program are still to be added
-    while True:
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".ideas.md.", suffix=".tmp", delete=False) as out:
-            tmp = Path(out.name)
+        with os.fdopen(fd, "wb") as out:
             out.write(raw)
-            os.fchmod(out.fileno(), 0o600 if mode is None else mode)
-        try:
-            try:
-                rename(tmp, path, NEW if mode is None else SWAP)
-            except OSError as exc:
-                if exc.errno in (errno.EEXIST, errno.ENOENT) and not ours:
-                    return False
-                if exc.errno not in (errno.ENOSYS, errno.EINVAL):
-                    raise
-                # No such step here (an old file system, macOS): look once more, then replace.
-                if b"".join(read(path).lines) != before:
-                    return False
-                os.replace(tmp, path)
-                return True
-            if mode is None:
-                return True
-            quiet = finished(tmp)
-            there = None if tmp.is_symlink() else tmp.read_bytes()
-            if quiet and there == before:
-                return True
-            if quiet and there and there.startswith(before) and before[-1:] in (b"", b"\n"):
-                before, raw, ours = raw, raw + there[len(before):], True
-                continue
-            rename(tmp, path, SWAP)
-            if ours or tmp.read_bytes() != raw:
-                keep = path.with_name("ideas-" + tmp.name.split(".")[3] + ".md")
-                os.rename(tmp, keep)
-                raise ValueError(f"Two programs wrote Ideas at once. One version is in {keep.name}")
-            if not quiet:
-                raise ValueError("Another program is writing to Ideas. Nothing was saved")
+            os.fchmod(out.fileno(), stat.S_IMODE(os.stat(path).st_mode))
+        swap(spare, path)
+    except OSError:
+        spare.unlink()          # ours: nothing has changed places
+        raise
+    if holds(spare, before):
+        spare.unlink()
+        return True
+    with suppress(OSError):
+        swap(spare, path)
+        if holds(spare, raw):
+            spare.unlink()
             return False
-        finally:
-            tmp.unlink(missing_ok=True)
+    raise ValueError(f"Another program changed Ideas too. One version is in {spare.name}")
+
+
+def recovered(path):
+    """What a save that was killed left beside the file. Our lock says that no save is under way."""
+    with locked(path.with_suffix(".lock")):
+        return sorted(p.name for p in path.parent.glob(SPARE + "*"))
 
 
 def change(*args, **kwargs):
@@ -223,26 +206,25 @@ def _change(path, action, index=0, text="", expected=None):
     """Our own lock keeps kirX writers apart. Another program does not know it: when one wrote meanwhile, make the same one change to its text."""
     path.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
     with locked(path.with_suffix(".lock")):
-        # Only our private namespace, under the writer lock. A killed writer cannot run its finally block.
-        for orphan in path.parent.glob(".ideas.md.*.tmp"):
-            if orphan.is_file():
-                orphan.unlink(missing_ok=True)
         old = read(path)
         if action != "add" and expected is not None and old != expected:
             raise Changed("List changed. Review and try again")
-        for _ in range(100):
+        for _ in range(3):
             raw = changed(old, action, index, text)
             if len(raw) > MAX_FILE:
                 raise ValueError("Ideas file is full")
+            if not old.lines:
+                path.touch(0o600)
             if replace(path, b"".join(old.lines), raw):
                 return read(path)
+            time.sleep(.05)
             new = read(path)
             if action not in ("add", "restore"):
                 index = follow(old, new, index)
             if index is None:
-                break
+                raise Changed("List changed. Review and try again")
             old = new
-        raise Changed("List changed. Review and try again")
+        raise ValueError("Another program is writing to Ideas. Nothing was saved")
 
 
 def changed(old, action, index, text):
@@ -381,13 +363,11 @@ class Row(NamedTuple):
 
 NO_AGENT = "No agent is open in this project"
 HELP = "↑↓ Select    Space Tick    e Edit    d Delete    K/J Move up/down"
-# What kitty answered, in the panel's words. The first two offer to go there.
-ASKS = {"waiting": "{0} is asking you something", "limited": "{0} has reached its usage limit"}
-SAYS = {"put": "In {0}'s prompt. Press Enter there to send", "went": "",
-        "already": "Already in {0}'s prompt. Press Enter there to send",
-        "look": "Could not tell if {0} is ready. Nothing was pasted",
-        "gone": "That {0} has closed. Nothing was pasted",
-        "closed": "That {0} has closed",
+# What kitty answered, in the panel's words: first the ones that change the agent's row, then the sentence under it.
+PUT = "Put in {0}'s prompt"      # no other row is wider, and its width decides the layout, so that a row that changes its words stays where it is
+ROWS = {"put": "In {0}'s prompt", "waiting": "{0} is asking you", "limited": "{0} is at its limit", "look": "{0} shows no prompt"}
+SAYS = {"put": "Press Enter there to send", "went": "", "gone": "That {0} has closed",
+        **dict.fromkeys(("waiting", "limited", "look"), "Nothing was pasted"),
         "changed": "The list changed. Nothing was pasted",
         "": "kitty did not answer. Look at {0}'s prompt before you try again"}
 
@@ -416,7 +396,7 @@ class Ideas:
     titles: dict = field(default_factory=dict)
     deleted: tuple[int, bytes] | None = None
     lost: bool = False                  # the idea being edited is gone: the next Enter adds the draft
-    offer: tuple[Target, str] | None = None     # this agent is asking something: offer to go there
+    offer: tuple[Target, str] | None = None     # what the last press did: this agent's row says so and offers to go there
 
     def reload(self):
         if self.editing:
@@ -442,7 +422,10 @@ class Ideas:
             if counts[name, title] > 1:
                 title = f"{t.window} · {title}"
             key = AGENTS[t.agent][1] if agents[t.agent] == 1 else ""
-            yield Row(f"Put in {name}'s prompt", key, icon=t.agent, detail=title)
+            if self.offer and self.offer[0] == t:
+                yield Row(ROWS[self.offer[1]].format(name), "g", icon=t.agent, detail="Go there")
+                continue
+            yield Row(PUT.format(name), key, icon=t.agent, detail=title)
 
     def view(self):
         items = self.snapshot.ideas
@@ -461,28 +444,23 @@ class Ideas:
             help_text = "Enter Put in prompt    ← → Agent    ↑ Ideas"
         if self.editing:
             help_text = "Enter Save    Esc Cancel    Ctrl+U Clear"
-        if self.offer:
-            dest, word = self.offer
-            return View(ASKS[word].format(dest.label()), count, rows, self.current,
-                        (Row(f"Go to {dest.label()}", icon=dest.agent, detail=self.titles.get(dest.window, "")),), 0,
-                        "Enter Go there    Esc Back")
         return View(caption, count, rows, self.current, buttons, self.button,
                     self.note or help_text, (self.draft + "│") if self.editing else "")
 
     def answer(self, dest, word):
-        """What became of a paste."""
-        self.offer = (dest, word) if word in ASKS else None
-        self.note = "" if self.offer else SAYS.get(word, SAYS[""]).format(dest.label())
+        """What became of a press. The agent's row says it, and offers to go there, until the next key."""
+        self.offer = (dest, word) if word in ROWS else None
+        self.note = SAYS.get(word, SAYS[""]).format(dest.label())
 
     def act(self, key, send, index=None):
-        """`send(dest, revision, index)` asks for a paste, `send(dest)` only to go there."""
+        """`send(dest, revision, index)` asks for a paste, `send(dest)` to go there. Only its own key or a click goes: a held key or a second
+        Enter would otherwise be typed in the agent's pane, and send the text."""
         self.note, offer, self.offer = "", self.offer, None
-        if offer and key in ("enter", "send", "escape"):
-            if key != "escape":
-                send(offer[0])
+        if offer and (key == "g" or (key == "send" and self.targets[index] == offer[0])):
+            send(offer[0])
             return
         try:
-            self._act(key, send, index)
+            self._act(key, send, index, offer)
         except ValueError as exc:
             self.note = str(exc)
             if isinstance(exc, Changed):
@@ -515,7 +493,7 @@ class Ideas:
             return at
         return next((i for i, item in enumerate(items) if item.text == text), min(at, max(0, len(items) - 1)))
 
-    def _act(self, key, send, index):
+    def _act(self, key, send, index, offer):
         items = self.snapshot.ideas
         if self.editing:
             if key == "escape":
@@ -539,11 +517,15 @@ class Ideas:
                 self.note = "Choose an unfinished idea" if items else "Press a to add an idea"
                 return
             if key == "enter" and self.button < 0:
+                if offer:
+                    self.answer(*offer)
                 return
             matches = ([self.targets[self.button]] if key == "enter" else
                        [a for a in self.targets if AGENTS[a.agent][1] == key])
             if len(matches) != 1:
                 self.note = "Choose a pane with Tab" if matches else "No matching agent in this project"
+            elif offer == (matches[0], "put"):      # the same press again
+                self.answer(*offer)
             else:
                 paste(self.snapshot, self.current)  # check the size before asking kitty
                 send(matches[0], self.snapshot.revision(), self.current)
@@ -628,19 +610,21 @@ def wrap(text, limit, width, rows=2):
 
 
 def footer(view, limit, width):
-    """A narrow pane gets more rows, and a key wider than the pane wraps between words. No row is wider than `limit`."""
-    keys = view.footer.split("    ")
-    if len(keys) == 1:
-        return wrap(view.footer, limit, width, 3)
-    if width(view.footer) <= limit:
-        return [view.footer]
-    rows = wrap(keys[0], limit, width)
-    for key in keys[1:]:
-        if width(rows[-1] + "  " + key) <= limit:
-            rows[-1] += "  " + key
-        else:
-            rows.extend(wrap(key, limit, width))
-    return rows
+    """A narrow pane gets more rows, and a key wider than the pane wraps between words. No row is wider than `limit`. The list of keys sets the least
+    height, so that a button stays where it is when a sentence takes the place of the keys."""
+    def rows(text):
+        keys = text.split("    ")
+        if len(keys) == 1 or width(text) <= limit:
+            return wrap(text, limit, width, 3)
+        out = wrap(keys[0], limit, width)
+        for key in keys[1:]:
+            if width(out[-1] + "  " + key) <= limit:
+                out[-1] += "  " + key
+            else:
+                out.extend(wrap(key, limit, width))
+        return out
+    notes = rows(view.footer)
+    return notes + [""] * (len(rows(HELP)) - len(notes))
 
 
 def cells(view, cols, lines, width):
@@ -653,7 +637,7 @@ def cells(view, cols, lines, width):
         out.append(wrap(label, cols, width, 1)[0])
 
     # The name of the action and its key come first. A title that has no room beside them gets its own row.
-    beside = cols - max((width(b.label) + width(b.key) for b in view.buttons), default=0) - 7
+    beside = cols - max((width(PUT.format(AGENTS[b.icon][0])) for b in view.buttons), default=0) - 8
     tall = 1 if beside >= 12 else 2
     n = max(1, min(len(view.buttons), lines // 3 // tall)) if view.caption else 0
     # Count every row before any is given out. What does not fit here is left out: a screen that scrolls puts each click on the wrong row.
@@ -730,7 +714,7 @@ def draw(view, width, height, scale, pal):
     head, step, foot = card.HEAD_H, card.PALETTE_ROW_H, card.PALETTE_FOOT_H
     bold = paint.Pango.Weight.SEMIBOLD
     notes = footer(view, w-2*PAD, lambda text: pt.text_w(text, META))
-    beside = w - 2*PAD - paint.TILE_SIZE - 5*GAP - max((pt.text_w(b.label, BODY, weight=bold) for b in view.buttons), default=0)
+    beside = w - 2*PAD - paint.TILE_SIZE - 5*GAP - max((pt.text_w(PUT.format(AGENTS[b.icon][0]), BODY, weight=bold) for b in view.buttons), default=0)
     second = 0 if beside >= TITLE_ROOM else META + 4    # a title with no room beside the action gets its own line
     pitch, high = BUTTON + second, step + second
     foot += (len(notes) - 1) * (META + 4)

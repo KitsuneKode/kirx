@@ -24,6 +24,8 @@ def draw():
                   " Esc to cancel · Tab to amend"]
     elif state == "menu":       # a question kirX has never seen
         lines += ["─" * 20, " Pick a layout for the page", " ❯ 1. Grid", "   2. List"]
+    elif state == "under":      # the same, under the prompt it left on screen
+        lines += ["─" * 20, "❯ " + draft, "─" * 20, "  Which approach should I use?", "  1. Keep it", "  2. Replace it"]
     elif claude:
         lines += ["─" * 20, "❯ " + draft, "─" * 20, "  synthetic-model · 42% context · main*", "  " + FOOT.get(state, "? for shortcuts")]
     else:

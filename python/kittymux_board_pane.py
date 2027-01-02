@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import json
 import os
-import time
+from contextlib import suppress
 from pathlib import Path
 
 import kittymux_place
-from kittymux_board import Ideas, Snapshot, Target, cells, draw, image, location, project, selection
+from kittymux_board import AGENTS, Ideas, Snapshot, Target, cells, draw, image, location, project, recovered, selection
 
 CHECKLIST = 0x008 | 0x080 | 0x100 | 0x200 | 0x400 | 0x800  # closed after writing, moved in, created, deleted, itself deleted or moved
 
@@ -33,11 +33,10 @@ def identity(folder):
         return None
 
 
-def roster(path, pid, board, titles=None):
-    """A title, activity or another kitty changing cannot change the list of destinations."""
+def roster(path, pid, board):
+    """The agents' panes, and apart from them their tabs' titles: a title or another kitty changing does not change where a paste can go."""
     import kittymux_tabsnap
-    rows = []
-    visible = False
+    rows, titles, visible = [], {}, False
     for os_window in kittymux_tabsnap._read(path):
         if os_window.get("kitty_pid") != pid or not isinstance(os_window.get("tabs"), list):
             continue
@@ -48,74 +47,58 @@ def roster(path, pid, board, titles=None):
                 if not isinstance(member, dict):
                     continue
                 wid, agent = member.get("window_id"), member.get("agent")
-                if wid == board and tab.get("active"):
-                    visible = True
-                if agent in ("claude", "codex"):
-                    if titles is not None and isinstance(wid, int):
-                        title = tab.get("title")
-                        # A tab with no explicit name follows its active pane, including Ideas itself.
-                        if not title or title == "Ideas":
-                            title = member.get("title")
-                        titles[wid] = kittymux_place.clean(str(title or ""))
+                visible = visible or (wid == board and bool(tab.get("active")))
+                if agent in AGENTS and isinstance(wid, int):
+                    title = tab.get("title")
+                    # A tab with no explicit name follows its active pane, including Ideas itself.
+                    titles[wid] = kittymux_place.clean(str((member.get("title") if title in (None, "", "Ideas") else title) or ""))
                     rows.append((wid, agent, tab.get("cwd")))
-    return tuple(rows) if visible else None
+    return (tuple(rows), titles) if visible else (None, {})
 
 
 def run():
-    import kittymux_layout
+    from kittens.tui.handler import Handler
+    from kittens.tui.loop import Loop, MouseButton
+    from kittens.tui.operations import MouseTracking
+    from kitty.fast_data_types import wcswidth
+    from kitty.key_encoding import EventType
     from kirx_cli.sockets import _own_kitty_socket, _run
+    import kittymux_layout
+    import kittymux_switches
+    import kittymux_theme
 
     root = project(os.getcwd())
     state = kittymux_layout.state_dir()
     path = location(state, root)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     model = Ideas(path, Snapshot((), (), ()))
-    sock = _own_kitty_socket()
-    win = os.environ["KITTY_WINDOW_ID"]
+    sock, win = _own_kitty_socket(), os.environ["KITTY_WINDOW_ID"]
     kit = str(Path(__file__).with_name("board-kit.py"))
 
     def remote(*args):
-        if sock:
-            rc, value = _run(["kitty", "@", "--to", sock, *args])
-            if not rc:
-                return value.strip()
-        return ""
+        rc, value = _run(["kitty", "@", "--to", sock, *args]) if sock else (1, "")
+        return "" if rc else value.strip()
 
     def request(action, *args):
         return remote("kitten", "--match", "id:" + win, kit, action, root, *args)
 
-    mount(model, state, remote, win, request)
-
-
-QUIET, HELD = .25, 1  # seconds without a key, and how long a key may take to start repeating
-ANSWER = 2.5  # seconds kitty has to act on a press: less than the panel waits for its answer
-
-
-def mount(model, state, remote, win, request, picture=draw, text_view=cells):
-    """A pane needs a model with view, reload and act. Both painters return the same kind of hit."""
-    from kittens.tui.handler import Handler
-    from kittens.tui.loop import Loop, MouseButton
-    from kittens.tui.operations import MouseTracking
-    from kitty.fast_data_types import wcswidth
-    from kitty.key_encoding import EventType
-    import kittymux_switches
-    import kittymux_theme
-
-    path = model.path
-
     class Pane(Handler):
         mouse_tracking = MouseTracking.buttons_only
-        pending = last = discovery = previous = fd = folder = settling = going = None
-        hits = shown = ()
+        pending = last = discovery = previous = fd = folder = None
+        hits = ()
         pixels = False
         unread = ""
-        unseen = False      # another program changed which ideas a press means, and that is not painted yet
+        stale = False       # which agents or ideas a press means has changed, and that is not painted yet
+        enter = False       # Enter is down
 
         def initialize(self):
             self.write("\033[?25l\033[?7l")     # no cursor, and a line too long is cut: one that wraps would move every row under it
             self.tabs = None
             self.follow()
             self.refresh()
+            with suppress(OSError, ValueError):
+                if left := recovered(path):
+                    model.note = f"A save was cut short. Look for lost ideas in {left[-1]}"
 
         def follow(self):
             """Watch the checklist's folder. While it is gone, watch the nearest one above, where it will come back."""
@@ -144,39 +127,18 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
             chosen = selection(model.snapshot, model.current)
             try:
                 model.reload()
-                self.unseen |= chosen != selection(model.snapshot, model.current)
+                self.stale |= chosen != selection(model.snapshot, model.current)
                 if self.unread:
                     model.note = self.unread = ""
             except ValueError as exc:
                 model.note = self.unread = str(exc)
 
-        # The paste goes at the press. Only the move to the agent waits, until the key is up and quiet: there, a held or
-        # doubled Enter would send the text. Until then keys are the same press, and Escape or leaving the panel cancels the move.
-        def put(self, dest, *what):
-            # A press means the agent and the ideas that were on screen, not what the panel learned about since.
-            word = ("gone" if what and dest not in self.shown else "changed" if what and self.unseen else
-                    self.deliver("put", dest, *what))
+        def send(self, dest, *what):
+            """Paste `what` and stay, or go there. A press means what was on screen, not what the panel learned about since."""
+            word = "changed" if what and self.stale else request("put" if what else "go", json.dumps(dest), *map(str, what))
             if word == "gone":
                 self.agents()
             model.answer(dest, word)
-            self.going = dest if word in ("put", "already", "look", "went") else None
-            self.settle(HELD)
-
-        def deliver(self, action, dest, *what):
-            return request(action, json.dumps(dest), str(time.monotonic() + ANSWER), *map(str, what))
-
-        def settle(self, delay):
-            if self.settling:
-                self.settling.cancel()
-            self.settling = self.asyncio_loop.call_later(delay, self.settled)
-
-        def settled(self):
-            self.settling = None
-            dest, self.going = self.going, None
-            if dest and self.deliver("go", dest) == "closed":
-                self.agents()
-                model.answer(dest, "closed")
-                self.schedule()
 
         def on_kitty_cmd_response(self, response):
             if response.get("colors"):
@@ -220,8 +182,7 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
                         self.waiting_for_tabs = False
                 if self.tabs is not None:
                     self.asyncio_loop.add_reader(self.tabs, self.tabs_changed)
-            titles = {}
-            current = roster(tabs_path, os.getppid(), int(win), titles)
+            current, titles = roster(tabs_path, os.getppid(), int(win))
             if current is not None and titles != model.titles:
                 model.titles = titles
                 self.schedule()
@@ -230,10 +191,7 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
                     self.previous = None
                 return
             try:
-                found = json.loads(request("targets"))
-                targets = tuple(Target(*t) for t, _ in found)
-                if current is None:
-                    model.titles = {t[0]: title for t, title in found}
+                targets = tuple(Target(*t) for t in json.loads(request("targets")))
                 self.previous = current
             except ValueError:
                 self.previous = None
@@ -241,7 +199,7 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
                 model.note = "Cannot read agent panes"
                 self.schedule()
             if targets != model.targets:
-                model.targets, model.button = targets, -1
+                model.targets, model.button, self.stale = targets, -1, True
                 self.schedule()
 
         def schedule(self):
@@ -249,7 +207,7 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
                 self.pending = self.asyncio_loop.call_later(1 / 60, self.paint)
 
         def paint(self):
-            self.pending, self.shown, self.unseen = None, model.targets, False
+            self.pending, self.stale = None, False
             size, view = self.screen_size, model.view()
             pictures = os.environ.get("KITTYMUX_NO_PIXELS") != "1" and kittymux_switches.enabled("pxbar", state)
             signature = (size, view, self.pal, pictures)
@@ -263,29 +221,27 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
                     import kittymux_cardpx as card
                     scale = card.scale_for(size.cell_height)
                     if size.width >= 260*scale and size.height >= 240*scale:
-                        png, self.hits = picture(view, size.width, size.height, scale, self.pal)
+                        png, self.hits = draw(view, size.width, size.height, scale, self.pal)
                         out += "".join(image(png))
                         self.pixels = True
                 except (ImportError, ValueError):
                     pass
             if not self.pixels:
-                text, self.hits = text_view(view, size.cols, size.rows, wcswidth)
+                text, self.hits = cells(view, size.cols, size.rows, wcswidth)
                 out += text
             self.write(out + "\033[?2026l")
 
         def action(self, key, index=None):
-            if not model.editing and not model.offer and key in ("q", "escape"):
+            if not model.editing and key in ("q", "escape"):
                 self.quit_loop()
             elif not model.editing and key == "r":
                 self.refresh()
             else:
-                model.act(key, self.put, index)
+                model.act(key, self.send, index)
                 self.schedule()
 
         def on_text(self, text, in_bracketed_paste=False):
-            if self.settling:
-                self.settle(QUIET)
-            elif model.editing:
+            if model.editing:
                 model.draft += kittymux_place.clean_line(text)
                 self.schedule()
             elif not in_bracketed_paste and len(text) == 1:
@@ -295,14 +251,17 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
             self.on_key_event(event)
 
         def on_key_event(self, event, in_bracketed_paste=False):
-            if self.settling:
-                if event.type == EventType.PRESS and event.key.lower() == "escape":
-                    self.going = None
-                self.settle(QUIET if event.type == EventType.RELEASE else HELD)
+            key, up = event.key.lower(), event.type == EventType.RELEASE
+            if key in ("enter", "kp_enter", "m", "j"):      # with ctrl, m and j are Enter too
+                self.enter = not up
+            elif event.type == EventType.PRESS:             # only the last key pressed repeats
+                self.enter = False
+            if key == "g" and not model.editing:            # on the way up, so that a held g is not typed in the agent's pane
+                if up:
+                    self.action(key)
                 return
-            if event.type == EventType.RELEASE:
+            if up:
                 return
-            key = event.key.lower()
             if event.type == EventType.REPEAT and not model.editing and key not in ("up", "down"):
                 return
             if event.matches("ctrl+u"):
@@ -319,16 +278,16 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
                 super().on_mouse_event(ev)
 
         def on_click(self, ev):
-            if self.settling:
-                self.settle(QUIET)
-            if ev.buttons != MouseButton.LEFT or model.editing or self.pending or self.settling:
+            if ev.buttons != MouseButton.LEFT or model.editing or self.pending:
                 return
             point = (ev.pixel_x, ev.pixel_y) if self.pixels else (ev.cell_x, ev.cell_y)
             for hit in self.hits:
                 if hit.contains(*point):
-                    self.action(hit.key, hit.index)
-                    if self.settling:       # a button is up already
-                        self.settle(QUIET)
+                    if self.enter and model.offer and hit.key == "send":
+                        model.note = "Press g to go there"          # a click while Enter is down would take its repeats along
+                        self.schedule()
+                    else:
+                        self.action(hit.key, hit.index)
                     break
 
         def on_resize(self, new_size):
@@ -343,7 +302,7 @@ def mount(model, state, remote, win, request, picture=draw, text_view=cells):
                 if fd is not None:
                     self.asyncio_loop.remove_reader(fd)
                     os.close(fd)
-            for timer in (self.discovery, self.pending, self.settling):
+            for timer in (self.discovery, self.pending):
                 if timer:
                     timer.cancel()
 
