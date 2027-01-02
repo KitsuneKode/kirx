@@ -8,6 +8,7 @@ or fall back to the neutral shell tile. Missing logos are never invented.
 from __future__ import annotations
 
 import functools
+import hashlib
 import os
 from typing import NamedTuple
 
@@ -22,6 +23,22 @@ ICONS_DIR = os.path.join(_ROOT, "assets", "icons")
 SHELL_GROUND = 0x56606B
 SHELL_MARK = 0xFFFFFF
 DARK_WHITE_GROUND = 0xF1F2F4     # pure white tiles soften a touch on dark themes so they do not glare
+
+
+@functools.cache
+def _marks():
+    return kittymux_files.read_json(os.path.join(_ROOT, "assets", "marks.json"), {})
+
+
+def mark_data(path: str) -> bytes:
+    """Only pass the exact shipped bytes to either in-process SVG parser."""
+    digest = _marks().get(os.path.relpath(path, os.path.join(_ROOT, "assets")))
+    if digest:
+        with open(path, "rb") as f:
+            data = f.read(MANIFEST_BYTES)
+        if hashlib.sha256(data).hexdigest() == digest:
+            return data
+    raise ValueError("unknown or damaged mark")
 
 
 class LogoSpec(NamedTuple):

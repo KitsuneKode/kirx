@@ -12,6 +12,7 @@ import tempfile
 import time
 import types
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -230,7 +231,8 @@ with socket.socket(socket.AF_UNIX) as s:
 
     def test_a_parent_whose_code_changed_while_it_loaded_never_answers(self):
         with tempfile.TemporaryDirectory() as d:
-            shutil.copy(os.path.join(ROOT, "python", "kittymux_warm.py"), d)
+            for name in ("warm", "sharedlib", "switches"):
+                shutil.copy(os.path.join(ROOT, "python", f"kittymux_{name}.py"), d)
             self.name += "-changed"
             change = f"W._load = lambda config, kit: open({os.path.join(d, 'new.py')!r}, 'w').close()"
             conn, parent = self.start(python=d, more=f"early = True\n{change}\nW.serve()\nsys.exit()")
@@ -460,6 +462,28 @@ class Kitty(unittest.TestCase):
             with patch.object(W, "_env", lambda: {"HOME": "/home/me", "KITTY_LISTEN_ON": "unix:/a", "KITTY_PID": "7", "MY_TOKEN": "x" * 24}):
                 self.assertEqual(W.shared(), {"HOME": "/home/me"}, "the parent was given something its name does not tell")
             self.assertLess(len(one), 108, "longer than a socket's name may be")
+
+    def test_another_painter_or_a_new_build_of_it_is_another_parent(self):
+        """The parent has loaded the painter, so a card from it would be drawn with the old one."""
+        import kittymux_switches
+        kitty = types.ModuleType("kitty.constants")
+        kitty.config_dir, kitty.kitty_exe, kitty.version = "/cfg", lambda: "/usr/bin/kitty", (0, 51, 1)
+        self.doCleanups()
+        d = self.enterContext(tempfile.TemporaryDirectory())
+        lib, state = Path(d, "lib.so"), os.path.join(d, "state")
+        with patch.dict(sys.modules, {"kitty": types.ModuleType("kitty"), "kitty.constants": kitty}), patch.object(W, "LIB", lib), patch.dict(os.environ, XDG_RUNTIME_DIR=d):
+            def named(**env):
+                with patch.object(W, "_env", lambda: {"KITTYMUX_STATE": state, **env}):
+                    return W.name()
+            names = [named(), named(KITTYMUX_PAINTER="rust")]
+            kittymux_switches.set_painter(state, "rust")
+            names.append(named())
+            for build in "12":
+                lib.with_suffix(".new").write_text(build)
+                lib.with_suffix(".new").replace(lib)
+                names.append(named())
+            self.assertEqual(len(set(names)), 5, names)
+            self.assertEqual(named(), names[-1])
 
 
 if __name__ == "__main__":

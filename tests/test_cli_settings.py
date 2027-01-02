@@ -26,6 +26,52 @@ map shift+left launch z
 """
 
 
+class PainterTests(unittest.TestCase):
+    """`kirx settings painter`, and the one line in `kirx doctor` that says what draws."""
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        env = patch.dict(os.environ, {"KITTYMUX_STATE": self.dir.name})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("KITTYMUX_PAINTER", None)
+
+    def run_settings(self, *argv):
+        out = io.StringIO()
+        with patch.object(settings, "_nudge_bars", return_value=0), patch.object(settings, "_reloaded", return_value=""), redirect_stdout(out):
+            return settings.settings_cmd(list(argv)), out.getvalue()
+
+    def test_the_setting_is_shown_changed_and_reset(self):
+        saved = os.path.join(self.dir.name, "painter")
+        self.assertRegex(self.run_settings("list")[1], r"painter +auto ")
+        self.assertEqual(self.run_settings("painter", "rust")[0], 0)
+        self.assertEqual(self.run_settings("painter"), (0, "rust\n"))
+        with mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(self.run_settings("painter", "crayons")[0], 2)
+        self.assertTrue(os.path.exists(saved))
+        for target in ("painter", "all"):
+            settings.kittymux_switches.set_painter(self.dir.name, "cairo")
+            self.assertEqual(self.run_settings("reset", target)[0], 0)
+            self.assertFalse(os.path.exists(saved), target)
+        self.assertIn("already the default", self.run_settings("reset", "painter")[1])
+
+    def doctor_says(self, answer, wanted="auto"):
+        settings.kittymux_switches.set_painter(self.dir.name, wanted)
+        out, done = io.StringIO(), subprocess.CompletedProcess([], 0, answer, "")
+        with patch.object(doctor.subprocess, "run", return_value=done), patch.object(doctor, "_kitty_version", return_value=(0, 51, 1)), redirect_stdout(out):
+            doctor._check_requirements(doctor.Report())
+        lines = [x for x in out.getvalue().splitlines() if "pictures" in x and ("✓" in x or "!" in x)]
+        self.assertEqual(len(lines), 1, out.getvalue())
+        return lines[0]
+
+    def test_doctor_has_one_line_about_it(self):
+        self.assertIn("pictures: kirX's painter", self.doctor_says("rust\tNo module named 'cairo'\n"))
+        self.assertIn("pictures: cairo", self.doctor_says("noise\ncairo\t\n"))
+        self.assertIn("is from another version of kirX", self.doctor_says("\tNo module named 'cairo'; x.so is from another version of kirX (1, not 2)\n"))
+        self.assertIn("with Cairo, not with kirX's painter: x.so is not there", self.doctor_says("cairo\tx.so is not there\n", "rust"))
+        self.assertIn("did not answer", self.doctor_says(""))
+
+
 class UsedWrongly(unittest.TestCase):
     """Exit 2, with a word of help and never a traceback."""
 

@@ -58,7 +58,7 @@ class Arm:
                  KITTYMUX_SOCKET_DIRS=str(d / "run"), KITTYMUX_NOTIFY="0", KITTYMUX_BELL="0",
                  KITTYMUX_LEGACY_SOCKET_DIR=str(d / "run"), KITTYMUX_CHANGES="0",
                  KITTYMUX_REX_ENDPOINT=f"unix://{d}/run/no-rex", REX_AUTOSTART="0",
-                 __GLX_VENDOR_LIBRARY_NAME="mesa", LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="2")
+                 KITTYMUX_PAINTER=os.getenv("KITTYMUX_PAINTER", ""), __GLX_VENDOR_LIBRARY_NAME="mesa", LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="2")
         self.env = e.copy()
         sp.run(["xprop", "-root", "-f", "RESOURCE_MANAGER", "8s", "-set", "RESOURCE_MANAGER", "Xft.dpi:\t128"], env=e, check=True)
         if lib := os.getenv("KMX_VGL"):

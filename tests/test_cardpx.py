@@ -15,7 +15,7 @@ try:
 except (ImportError, ValueError):
     CP = None
 
-from test_barpx import decode_png
+from pictures import decode_png
 
 
 def dark_pal():
@@ -184,14 +184,16 @@ class PaletteParityRenderTest(unittest.TestCase):
             self.assertNotEqual(border_px, base_px)
 
     def test_a_label_given_exactly_its_own_width_is_not_faded(self):
-        import cairo
         for scale in (1.0, 1.25, 4 / 3, 1.375, 1.5):
-            surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 60)
-            pt = CP.dp.Painter(cairo.Context(surf), scale, dark_pal(), None)
+            surf = CP.dp.Surface(400, 60)
+            pt = CP.dp.Painter(CP.dp.Canvas(surf), scale, dark_pal(), None)
             for text in ("Ctrl Shift Enter", "Ctrl Alt Enter", "api", "Ctrl Alt Shift G"):
                 width = pt.text_w(text, CP.B.T_META, family=CP.B.UI)
-                with self.subTest(scale=scale, text=text), unittest.mock.patch("cairo.LinearGradient", side_effect=AssertionError("faded")):
+                with self.subTest(scale=scale, text=text), unittest.mock.patch.object(pt, "show", wraps=pt.show) as show:
                     CP.B._faded(pt, 0, 20, text, CP.B.T_META, 0xFFFFFF, width, family=CP.B.UI)
+                    self.assertIsNone(show.call_args.kwargs.get("fade"))
+                    CP.B._faded(pt, 0, 20, text, CP.B.T_META, 0xFFFFFF, width - 4, family=CP.B.UI)
+                    self.assertIsNotNone(show.call_args.kwargs.get("fade"))
 
     def test_every_page_has_an_edge_over_the_panes(self):
         for pal in (dark_pal(), light_pal()):
