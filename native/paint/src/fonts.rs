@@ -112,7 +112,7 @@ pub struct Fonts {
 unsafe impl Send for Fonts {}
 
 /// The language fontconfig is asked for, where a script decides it. Pango does the same.
-fn language(script: Script) -> &'static str {
+pub fn language(script: Script) -> &'static str {
     match script {
         Script::HIRAGANA | Script::KATAKANA => "ja",
         Script::HANGUL => "ko",

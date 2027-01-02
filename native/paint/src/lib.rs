@@ -488,7 +488,11 @@ pub unsafe extern "C" fn kp_text(
         let base = (y + line.ascent).round() as i32;
         let fonts = state.fonts.as_mut().ok_or(Error("no fonts"))?;
         for g in &line.glyphs {
-            let quarters = ((x + g.x) * 4.0).round() as i32;
+            // The box of a letter that no font has is made of lines, and lines stand on whole pixels.
+            let quarters = match g.shape {
+                text::Shape::Missing { .. } => (x + g.x).round() as i32 * 4,
+                text::Shape::Glyph { .. } => ((x + g.x) * 4.0).round() as i32,
+            };
             let (left, quarter) = (quarters.div_euclid(4), quarters.rem_euclid(4) as u8);
             let key = (g.shape, line.size.to_bits(), quarter);
             if !state.glyphs.contains_key(&key) {

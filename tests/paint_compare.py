@@ -12,6 +12,9 @@ Ubuntu does). Everything else has to agree:
 
 The same rule has to refuse three controls: text one pixel to the right, text one weight heavier, and a missing mark. With SHEET_DIR it
 writes one picture per scene: Cairo as it ships, Rust, and what differs."""
+import functools
+import itertools
+import math
 import os
 import pickle
 import subprocess
@@ -42,6 +45,54 @@ def draw(mode: str) -> dict:
             lo.context_changed()
             return lo
         back.line = even
+
+        def parts(lo):
+            """(height, [(x, baseline, run, its letters)]) as Pango draws a line since 1.59. From 1.50 to 1.58 it took the baseline from the script
+            a line starts in, so after "3   " Japanese stood lower than after "a " (fixed there as a bug: "Fix baseline to romn horizontally")."""
+            text, runs, found = lo.get_text().encode(), lo.get_iter(), []
+            while True:
+                run = runs.get_run_readonly()
+                if run:
+                    area, base = runs.get_run_extents()[1], runs.get_run_baseline()
+                    letters = text[run.item.offset:run.item.offset + run.item.length].decode(errors="ignore")
+                    found.append((area.x, base - area.y, area.y + area.height - base, run, letters))
+                if not runs.next_run():
+                    break
+            up, down = (max((f[i] for f in found), default=0) for i in (1, 2))
+            return (up + down) / Pango.SCALE, [(x / Pango.SCALE, up / Pango.SCALE, run, letters) for x, _, _, run, letters in found]
+
+        @functools.lru_cache(None)
+        def nobody_has(lo, c):
+            if c.isspace() or c.isascii():
+                return False
+            one = lo.copy()
+            one.set_text(c, -1)
+            return bool(one.get_unknown_glyphs_count())
+
+        size = back.size
+
+        class Sharp:
+            """Pango's drawing, with the boxes of letters no font has on whole pixels. Between two, Cairo draws their edges pale; kirX never does."""
+            def __getattr__(self, name):
+                return getattr(PangoCairo, name)
+
+            def show_layout(self, cr, lo):
+                left, top = cr.get_current_point()
+                text = lo.get_text()
+                for x, base, run, letters in parts(lo)[1]:
+                    x, y, rest = left + x, top + base, run.copy()
+                    same = [(box, "".join(part)) for box, part in itertools.groupby(letters, lambda c: nobody_has(lo, c))]
+                    for i, (box, part) in enumerate(same):
+                        piece = rest.split(text, len(part.encode())) if i < len(same) - 1 else rest
+                        cr.move_to(*(int(x + 0.5), int(y + 0.5)) if box else (x, y))
+                        PangoCairo.show_glyph_item(cr, text, piece)
+                        x += piece.glyphs.get_width() / Pango.SCALE
+
+        def true_size(cr, lo):
+            width, height = size(cr, lo)
+            return width, math.ceil(parts(lo)[0] - 0.01) if lo.get_text() else height
+        back.size = true_size
+        back.PangoCairo = Sharp()
         back.show = lambda cr, lo, x, y, *rest, **kw: shown(cr, lo, x, int(y + 0.5), *rest, **kw)
     elif mode == "shifted":
         back.show = lambda cr, lo, x, *rest, **kw: shown(cr, lo, x + 1, *rest, **kw)
