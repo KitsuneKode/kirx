@@ -25,14 +25,19 @@ class TopBar(unittest.TestCase):
         self.assertEqual(a.shown, b.shown)
         self.assertEqual(top.plan(480, [160] * 50, [False] * 50, 0, -1), a)
 
-    def test_content_width_and_priorities(self):
+    def test_content_width_and_equal_agent_sizing(self):
+        # Plain-only short tabs keep their measured widths when all fit.
         short = top.plan(1640, [101, 92], [False, False], 0)
         self.assertEqual(short.widths, (101, 92))
         self.assertLess(short.end, 450)
-        urgent = top.plan(1240, [205] * 10, [False] * 5 + [True] * 5, 0, project=72)
-        self.assertEqual(urgent.widths[0], 205)
-        self.assertEqual(urgent.widths[1:5], (42,) * 4)
-        self.assertTrue(all(w >= 120 for w in urgent.widths[5:]))
+        # Agent tabs all get the same width and shrink together; plain tabs drop to icons earlier.
+        mixed = top.plan(1240, [205] * 8 + [90, 90], [True] * 8 + [False, False], 0, project=72)
+        self.assertEqual(len(set(mixed.widths[:8])), 1)
+        self.assertGreaterEqual(mixed.widths[0], top.ICON_THRESHOLD)
+        self.assertEqual(mixed.widths[8:], (top.MIN_TAB, top.MIN_TAB))
+        # Below ~72 px per agent, all agents drop to icon width together (never mixed icons and titles).
+        tight = top.plan(620, [205] * 8, [True] * 8, 0, project=72)
+        self.assertEqual(tight.widths, (top.MIN_TAB,) * tight.shown)
 
     def test_pixel_hits_and_release_slop(self):
         frame = top.Frame(top.plan(480, [160] * 20, [False] * 20, 0), ((9, 166, 222),), 640, 500, 52, 4/3, 20)
@@ -127,15 +132,17 @@ class TopBar(unittest.TestCase):
         pal = theme.from_colors({"background": 0x111111, "foreground": 0xeeeeee})
         resources = paint.Resources()
         bar = SimpleNamespace()
-        rows = [top.Item(i, "Refactor the application", "web", "shell", "idle", not i, "") for i in range(10)]
+        rows = [top.Item(i, "Refactor the application", "web", "claude", "working", not i, "") for i in range(10)]
         a = top.layout(bar, rows, 0, 1240, 1, pal, resources)
         rows[-1] = rows[-1]._replace(title="Now waiting for permission", state="waiting")
         self.assertEqual(a, top.layout(bar, rows, 0, 1240, 1, pal, resources))
         bar._kirx_strip = top.Frame(a, (), 1240, 0, 39, 1, len(rows))
         self.assertEqual(a, top.layout(bar, rows, 9, 1240, 1, pal, resources, dragging=True))
         b = top.layout(bar, rows, 9, 1240, 1, pal, resources)
-        self.assertEqual(a.widths[-1], top.MIN_TAB)
-        self.assertGreaterEqual(b.widths[-1], top.CHROME + top.READABLE)
+        # All agent tabs stay equal width across selection changes.
+        self.assertEqual(a.widths, b.widths)
+        self.assertEqual(len(set(b.widths)), 1)
+        self.assertGreaterEqual(b.widths[-1], top.ICON_THRESHOLD)
 
     def test_last_shown_drop_precedes_first_hidden_tab(self):
         strip = top.plan(480, [220] * 9, [False] * 9, 0)

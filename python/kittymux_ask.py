@@ -253,13 +253,26 @@ def _one(boss, tab, again: str, always: bool) -> None:
     state, who = states[str(ids[0])]
     line = guard.question(who, state, again, "tab", len(ids) - 1)
     delay = deadline(boss, [tab])
-    if kittymux_pxbar.rail(tab.os_window_id):            # the compact bar has no room for a line: kitty's own question, not silence
+    if _no_inline_room(tab):            # the compact rail or an icon-only top tab has no room for a line: kitty's own question, not silence
         guard.clear()
         boss.confirm(explain(line.split(" · ")[0], delay), lambda ok, *_: undo.close_tab(boss, tab) if ok else None, window=boss.active_window, title="Close a busy agent?")
         return
     guard.set_text(f"{line} · {delay}" if delay else line, guard.short(again))
     guard.refresh(boss, ids)
     kittymux_timers.add("kittymux_closeguard", "lapse", guard.CONFIRM_S + 0.05, False)
+
+
+def _no_inline_room(tab) -> bool:
+    import kittymux_pxbar
+    if kittymux_pxbar.rail(tab.os_window_id):
+        return True
+    tm = tab.tab_manager_ref() if hasattr(tab, "tab_manager_ref") else None
+    frame = getattr(getattr(tm, "tab_bar", None), "_kirx_strip", None)
+    if frame is not None:
+        import kittymux_topbar as top
+        w = next(((r - l) / frame.scale for tid, l, r in frame.spans if tid == tab.id), 0)
+        return w < top.ICON_THRESHOLD
+    return False
 
 
 def _batch_line(states, ids):

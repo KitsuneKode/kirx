@@ -4,12 +4,14 @@ from __future__ import annotations
 import os
 from typing import NamedTuple
 
-MIN_TAB, MAX_TAB = 42, 240
-BUTTON, PAD, PAGE = 30, 6, 21
+MIN_TAB, MAX_TAB, ICON_THRESHOLD = 42, 240, 72
+BUTTON, PAD, PAGE, TAB_GAP = 30, 6, 21, 4
 PROJECT, PROJECT_MAX = 0.14, 144
 TILE, PILL, FONT = 18, 30, 13
 CROSS, CLOSE_WIDTH = 12, 20
 FADE, BADGE = 10, 6
+WORK_CUT_X, WORK_CUT_Y = 7.5, 4.0
+WORK_DOT_R, WORK_DOT_STEP = 1.4, 3.8
 PIPE = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "shaders", "kittymux-topbar.pipeline")
 
 
@@ -56,50 +58,55 @@ CHROME = 56  # tile, gaps and the close button
 READABLE = 64
 
 
-def plan(width, natural, important, active, start=None, project=PROJECT_MAX):
-    """Reserve the active title first. Grant whole short names or at least 64 px of ink."""
+def plan(width, natural, agents, active, start=None, project=PROJECT_MAX):
+    """One width rule: all agent tabs share one width and shrink together; below ICON_THRESHOLD
+    they drop to icons together; plain programs may drop to icons earlier so agents stay readable."""
     left = PAD + BUTTON + min(project, width * PROJECT)
     limit = width - PAD - 3 * BUTTON
     count = len(natural)
-    overflow = max(natural) + MIN_TAB * (count - 1) > limit - left
+    overflow = count * MIN_TAB > limit - left
     if overflow:
         left += PAGE
         limit -= PAGE
-    room = limit - left
-    # Keep the same number of visible neighbours when the selection changes.
-    cap = min(max(natural), max(MIN_TAB, room - 2 * MIN_TAB))
-    shown = min(count, max(1, 1 + int((room - cap) // MIN_TAB)))
+    room = max(MIN_TAB, limit - left)
+    shown = min(count, max(1, int(room // MIN_TAB)))
     if start is None:
         start = active - shown + 1
     first = max(0, min(start, count - shown))
-    desired = natural[first:first + shown]
+    desired = [min(MAX_TAB, w) for w in natural[first:first + shown]]
+    vis_agents = agents[first:first + shown]
+    agent_idx = [i for i in range(shown) if vis_agents[i]]
+    plain_idx = [i for i in range(shown) if not vis_agents[i]]
     widths = [MIN_TAB] * shown
-    remaining = room - MIN_TAB * shown
-    chosen = active - first
-    if 0 <= chosen < shown:
-        widths[chosen] = min(desired[chosen], MIN_TAB + remaining)
-        remaining -= widths[chosen] - MIN_TAB
-    others = [i for i in range(shown) if i != chosen]
-    for priority in (True, False):
-        labelled = []
-        for i in others:
-            if important[first + i] != priority:
-                continue
-            minimum = min(desired[i], CHROME + READABLE)
-            if minimum - MIN_TAB <= remaining:
-                widths[i] = minimum
-                remaining -= minimum - MIN_TAB
-                labelled.append(i)
-        # Share leftover space between labels, stopping each at its measured width.
-        for n, i in enumerate(sorted(labelled, key=lambda i: desired[i])):
-            extra = min(desired[i] - widths[i], remaining / (len(labelled) - n))
-            widths[i] += extra
-            remaining -= extra
+    if agent_idx:
+        agent_want = max(desired[i] for i in agent_idx)
+        plain_sum = sum(desired[i] for i in plain_idx)
+        if len(agent_idx) * agent_want + plain_sum <= room:
+            for i in agent_idx:
+                widths[i] = agent_want
+            for i in plain_idx:
+                widths[i] = desired[i]
+        else:
+            avail = room - len(plain_idx) * MIN_TAB
+            shared = min(agent_want, avail / len(agent_idx))
+            if shared >= ICON_THRESHOLD:
+                for i in agent_idx:
+                    widths[i] = shared
+                if plain_idx and room - len(agent_idx) * shared >= plain_sum:
+                    for i in plain_idx:
+                        widths[i] = desired[i]
+    else:
+        if sum(desired) <= room:
+            widths = list(desired)
+        else:
+            shared = min(max(desired), room / shown)
+            if shared >= ICON_THRESHOLD:
+                widths = [shared] * shown
     return Strip(left, tuple(widths), first, overflow, limit)
 
 
 def layout(bar, rows, active, width, scale, pal, resources, dragging=False):
-    """Freeze measurements and priority until a structural change or selection."""
+    """Freeze measurements until a structural change or selection."""
     key = (tuple(r.tab_id for r in rows), active, width, scale)
     old = getattr(bar, "_kirx_strip", None)
     # Kitty activates a tab after hovering it during a native drag. A shorter
@@ -111,10 +118,10 @@ def layout(bar, rows, active, width, scale, pal, resources, dragging=False):
         cr = b.dp.Canvas(b.dp.Surface(1, 1))
         pt = b.dp.Painter(cr, scale, pal, resources)
         natural = tuple(min(MAX_TAB, CHROME + pt.text_w(r.title, FONT, family=b.UI) + 2) for r in rows)
-        important = tuple(not r.muted and r.state in (*b.SPOKEN, "done", "unread") for r in rows)
+        agents = tuple(b.is_agent_row(r) for r in rows)
         project = min(PROJECT_MAX, 16 + max(len(r.project) for r in rows) * 8)
         first = old.strip.start if old else 0
-        params = width / scale, natural, important, active
+        params = width / scale, natural, agents, active
         candidate = plan(*params, first, project)
         bar._kirx_page = max(active - candidate.shown + 1, min(active, candidate.start))
         bar._kirx_metrics = params, project
@@ -138,29 +145,35 @@ def _tab(pt, row, x, width, cy, alpha):
     import kittymux_barpx as b
     p = pt.p
     if row.active:
-        b._surface(pt, x + 1, cy - PILL / 2, width - 2, PILL, p.bar, alpha)
-    left = x + min(10, max(3, (width - TILE - CLOSE_WIDTH) / 2))
+        b._surface(pt, x + TAB_GAP / 2, cy - PILL / 2, width - TAB_GAP, PILL, p.bar, alpha)
+    labelled = width >= ICON_THRESHOLD
+    left = x + (10 if labelled else (5 if (row.active or row.ask) else 6))
     pt.tile(left, cy - TILE / 2, row.mark, TILE)
     if not row.muted and row.state in (*b.SPOKEN, "working", "done", "unread"):
         bx, by = left + TILE - 1, cy - TILE / 2 + 1
-        half = b.STEP if row.state == "working" else BADGE
         fill = b.row_fill(p.bar, pt.dark, alpha) if row.active else (p.bar, float(alpha >= 1))
-        pt.cr.save()
-        pt.cr.set_operator(b.dp.SOURCE)
-        pt.fill_rrect(bx - half, by - BADGE, 2 * half, 2 * BADGE, BADGE, *fill)
-        pt.cr.restore()
-        b.state_mark(pt, bx, by, row, p)
-    start = left + TILE + b.STEP
-    room = x + width - CLOSE_WIDTH - start
-    # A title can grow while the geometry is frozen. Omit it rather than
-    # replacing a short name with two letters of a much longer one.
+        if row.state == "working":
+            pt.cr.save()
+            pt.cr.set_operator(b.dp.SOURCE)
+            pt.fill_rrect(bx - WORK_CUT_X, by - WORK_CUT_Y, 2 * WORK_CUT_X, 2 * WORK_CUT_Y, WORK_CUT_Y, *fill)
+            pt.cr.restore()
+            dot_ink = b.th.ensure_contrast(p.text if row.active else p.muted, fill[0], 4.5)
+            for i in (-1, 0, 1):
+                pt.dot(bx + i * WORK_DOT_STEP, by, WORK_DOT_R, dot_ink)
+        else:
+            pt.cr.save()
+            pt.cr.set_operator(b.dp.SOURCE)
+            pt.fill_rrect(bx - BADGE, by - BADGE, 2 * BADGE, 2 * BADGE, BADGE, *fill)
+            pt.cr.restore()
+            b.state_mark(pt, bx, by, row, p)
     title = row.ask or row.title
-    labelled = room >= READABLE or (room > 0 and pt.text_w(title, FONT, family=b.UI) <= room)
     if labelled:
+        start = left + TILE + b.STEP
+        room = max(8, x + width - CLOSE_WIDTH - start)
         b._faded(pt, start, cy, title, FONT, p.alert if row.ask else p.text if row.active else p.muted,
                  room, family=b.UI)
     if row.active or row.ask:
-        b.cross(pt, x + width - CROSS, cy, p.alert if row.ask else p.muted)
+        b.cross(pt, x + width - (CROSS if labelled else 10), cy, p.alert if row.ask else p.muted)
     return "" if labelled else title
 
 

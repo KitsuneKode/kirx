@@ -129,14 +129,28 @@ click(item[1] + 9*s, cy, 2)
 wait(lambda p: p["total"] == first["total"], "middle click")
 kitty("focus-tab", "--match", "id:" + str(order[-1]))
 last = wait(lambda p: p["active"] == order[-1], "last tab")
-click(last["spans"][-1][2] - 12*s, cy)
+cross_x = last["spans"][-1][2] - 12*s
+click(cross_x, cy)
+# Busy/running tab must ask before closing: kitty 0.51.1 opens the floating ask card;
+# kitty 0.49.1 opens its native confirm overlay or arms the inline close-guard.
+asked = None
 for _ in range(50):
-    if 'kittymux_modal_kind": "ask"' in kitty("ls"):
+    p = probe()
+    if p["total"] != first["total"]:
+        raise AssertionError("close cross closed running tab without asking")
+    if 'kittymux_modal_kind": "ask"' in kitty("ls") or p["panes"][-1] > 1:
+        asked = "confirm"
+        break
+    if p.get("ask"):
+        asked = "inline"
         break
     time.sleep(.1)
+if asked == "confirm":
+    mouse("key", "y")
+elif asked == "inline":
+    click(cross_x, cy)
 else:
-    raise AssertionError("close cross did not ask on busy tab")
-mouse("key", "y")
+    raise AssertionError(("close cross did not ask on busy tab", probe()))
 wait(lambda p: p["total"] == first["total"] - 1, "close cross")
 kitty("focus-tab", "--match", "id:" + str(order[0]))
 kitty("launch", "--type=window", "sh")

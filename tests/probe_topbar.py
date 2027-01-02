@@ -59,6 +59,8 @@ def handle_result(args, answer, wid, boss):
                 grid=viewport_for_window(tm.os_window_id)[0],
                 rename=bool(getattr(tm.active_tab, "renaming_in_window", 0)))
     info["panes"] = [len(list(t)) for t in tm]
+    sig = getattr(bar, "_kirx_signature", None)
+    info["ask"] = bool(sig and any(r.ask for r in sig[0]))
     header = getattr(tm.active_tab.active_window, "_title_bar_screen", None)
     if header:
         g = header.geometry
