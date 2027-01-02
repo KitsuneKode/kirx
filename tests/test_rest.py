@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "python"))
 
 import kittymux_scan as scan
-from test_scan import ScanBase, FakeWindow
+from test_scan import ScanBase, FakeWindow, PERMISSION
 
 
 class Sleep(ScanBase):
@@ -31,8 +31,57 @@ class Sleep(ScanBase):
     def test_plain_windows_only_need_the_fallback(self):
         self.add(FakeWindow(1, None, ""))
         scan.scan_all()
-        self.assertGreaterEqual(scan._RT.interval, 4)
-        self.assertLess(scan._RT.interval, 6)
+        self.assertEqual(scan._RT.interval, 2)
+
+    def test_first_question_in_a_known_shell_is_news_but_restart_is_quiet(self):
+        shell = FakeWindow(1, None, "")
+        self.add(shell, FakeWindow(2, "claude", PERMISSION))
+        scan.scan_all()
+        self.assertFalse(scan._inbox().load(self.state))
+        shell.agent, shell.text = "claude", PERMISSION
+        scan.scan_all()
+        scan.scan_all()
+        self.assertEqual([(e["w"], e["kind"]) for e in scan._inbox().load(self.state)], [("1", "permission")])
+
+        scan._RT.verdicts.clear()
+        scan._RT.book.clear()
+        with mock.patch.object(scan, "_announce") as announce:
+            scan.scan_all()
+            announce.assert_not_called()
+
+    def test_idle_scan_uses_only_real_startup_fields(self):
+        self.add(FakeWindow(1, None, ""))
+        fdt = sys.modules["kitty.fast_data_types"]
+        fdt.get_tab_being_dragged = fdt.get_window_being_dragged = lambda: (0, False)
+        missing = []
+
+        class Startup(NS):
+            def __getattr__(self, name):
+                missing.append(name)
+                raise AttributeError(name)
+
+        start = Startup(shaders=(), timer=None)
+        with (mock.patch.dict(sys.modules, {"_kittymux_start_rt": start}),
+              mock.patch.object(scan.kittymux_rest, "_RT", scan.kittymux_rest.runtime())):
+            scan.scan_all()
+            self.assertEqual(missing, [])
+
+    def test_quiet_scans_do_not_launch_a_heap_trim(self):
+        # Even a worker holds the arena lock needed by the UI thread.
+        self.add(FakeWindow(1, None, ""))
+        self.k.boss.mouse_handler = self.k.boss.drag_resize_of_window = None
+        fdt = sys.modules["kitty.fast_data_types"]
+        fdt.get_tab_being_dragged = fdt.get_window_being_dragged = lambda: (0, False)
+        rt = scan.kittymux_rest.runtime()
+        rt.io, rt.supported = os.devnull, True
+        with (mock.patch.dict(sys.modules, {"_kittymux_start_rt": None}),
+              mock.patch.object(scan.kittymux_rest, "_RT", rt),
+              mock.patch.object(scan.time, "monotonic", return_value=1000) as now,
+              mock.patch("threading.Thread.start") as start):
+            scan.scan_all()
+            now.return_value += 2
+            scan.scan_all(scan._RT.scan_timer)
+            start.assert_not_called()
 
     def test_steady_worker_reads_live_screen_but_skips_publish_until_change(self):
         w = FakeWindow(1, "claude", "✳ Reading… (2s · esc to interrupt)")
@@ -104,48 +153,34 @@ class Rest(unittest.TestCase):
             self.r.deliver(8)
             self.assertEqual(self.r._RT.timer, 9)
 
-    def test_no_trim_when_busy_changed_or_too_small(self):
+    def test_output_cooldown_is_per_tab_and_does_not_delay_titles(self):
         r = self.r
-        boss = NS(all_windows=[])
-        with (mock.patch.object(r, "activity", return_value=1) as io,
-              mock.patch.object(r, "blocked", return_value=False) as blocked,
-              mock.patch.object(r, "launch") as launch):
-            r.request()
-            r.maintain(boss, 20)
-            io.return_value = 2
-            r.maintain(boss, 25)
-            blocked.return_value = True
-            r.maintain(boss, 30)
-            launch.assert_not_called()
-            blocked.return_value = False
-            r.maintain(boss, 35)
-            r.maintain(boss, 40)
-            launch.assert_called_once()
-            self.assertFalse(r.worth(1 << 20, 100 << 20))
-            self.assertTrue(r.worth(22 << 20, 100 << 20))
-            r._RT.resident = 100 << 20
-            self.assertFalse(r.worth(22 << 20, 101 << 20))
-
-    def test_unsupported_allocator_and_last_moment_output_do_not_trim(self):
-        r = self.r
-        with mock.patch.object(r.ct, "CDLL", return_value=object()):
-            r.release(1)
-        self.assertFalse(r._RT.supported)
-        libc = mock.Mock()
-        libc.mallinfo2.return_value = NS(fordblks=16 << 20)
-        r._RT.pending = False
-        with (mock.patch.object(r.ct, "CDLL", return_value=libc),
-              mock.patch.object(r, "resident", return_value=90 << 20),
-              mock.patch.object(r, "activity", return_value=2)):
-            r.release(1)
-            self.assertTrue(r._RT.pending)
-            libc.malloc_trim.assert_not_called()
-            r.release(2)
-            libc.malloc_trim.assert_called_once_with(0)
+        tab = NS()
+        a, b, c = [NS(title="shell", screen=NS(track_activity=False), tabref=lambda t=t: t)
+                   for t in (tab, tab, NS())]
+        fdt = NS(get_options=lambda: NS(tab_activity_symbol=""))
+        output = r.output(lambda w: False)
+        with (mock.patch.dict(sys.modules, {"kitty.fast_data_types": fdt}),
+              mock.patch.object(scan._RT, "interval", 2),
+              mock.patch.object(r.time, "monotonic", return_value=100) as now,
+              mock.patch.object(r, "wake") as wake):
+            for w in (a, b, a, c):
+                r.track(w)
+                if w.screen.track_activity:
+                    output(w)
+                now.return_value += .2
+            self.assertEqual(wake.call_count, 2)
+            b.title = "new"
+            r.title(None, b, {})
+            self.assertEqual(wake.call_count, 3)
+            now.return_value = 102
+            r.track(a)
+            output(a)
+            self.assertEqual(wake.call_count, 4)
 
     def test_output_is_coalesced_without_stealing_kittys_unread_marker(self):
         r = self.r
-        w = NS(screen=NS(track_activity=False), title="Shell")
+        w = NS(screen=NS(track_activity=False), title="Shell", tabref=lambda: None)
         fdt = NS(get_options=lambda: NS(tab_activity_symbol=""))
         with mock.patch.dict(sys.modules, {"kitty.fast_data_types": fdt}), mock.patch.object(r.kittymux_timers, "add", return_value=7) as timer:
             r.track(w)

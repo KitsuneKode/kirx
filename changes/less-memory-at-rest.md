@@ -1,3 +1,3 @@
 ### Changed
 
-- **Lighter when nothing is happening.** Kitty gives unused memory back to the system after startup and after a card closes. Working agents wake it less often, and the title of a pane you are not in updates on its own.
+- **Agent updates.** A new agent in a shell kirX has already seen can ask a question immediately without missing the inbox. Background output triggers at most one extra scan per tab per scan interval. An unchanged working screen needs fewer updates, and background pane titles refresh on their own.

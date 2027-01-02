@@ -94,8 +94,6 @@ geninclude {tree}/python/kittymux_layout.py
             os.mkfifo(d / "feed")
             (d / "agent").write_text('printf "✻ Cogitating… (12s · esc to interrupt)\\n"\nwhile IFS= read -r msg; do printf "%b" "$msg"; done <> ../feed\n')
             launch = f"launch bash -c 'exec -a claude bash {d}/agent'\n"
-        if mode == "scroll":
-            launch = "launch sh -c 'seq 50000; exec sh'\n"
         session = "new_tab\n" + launch + ("launch --location=vsplit sh\nfocus\n" if mode == "titles" else "")
         session += "new_tab\nlaunch sh\n" * (tabs - 1)
         if mode == "latency":
@@ -247,6 +245,17 @@ def run(root, procs):
             assert info["cards"], "Missing the pane atlas"
             if mode in ("agent", "latency", "titles"):
                 assert info["interval"] == .5, "The fake agent is not working"
+    if mode == "typing":
+        for a in arms:
+            assert a.probe("typing") == "ok"
+        time.sleep(5)
+        for a in arms:
+            a.x("type", "--delay", "10", "a" * duration)
+            delays = json.loads(a.probe("delays"))
+            assert len(delays) >= duration
+            print(a.name, "keyboard allocations", len(delays), "max ms", max(delays), flush=True)
+            assert max(delays) <= 2
+        return
     if mode == "titles":
         return arms[0].titles()
     if mode == "latency":
@@ -278,9 +287,6 @@ def run(root, procs):
         time.sleep(10)
         for a in arms:
             print(a.name, "cards", opens, a.memory(), a.probe("read") if a.tree else "", flush=True)
-    if mode == "scroll":
-        for a in arms:
-            print(a.name, tabs, "large scrollback trims", a.probe("trim"), flush=True)
     for a in arms:
         if a.tree:
             print(a.name, a.probe("read"), flush=True)

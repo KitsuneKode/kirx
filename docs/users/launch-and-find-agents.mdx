@@ -126,7 +126,7 @@ The summary also shows on a finished tab in the bar and on that agent's row in `
 - **Only the agent's work counts.** The baseline is taken when the run starts, so a file that was already dirty is not counted. Ignored files are not counted. New untracked files are.
 - **Your repository is never written to.** The snapshot uses a temporary index and a private object directory under `~/.local/state/kittymux/changes-objects/`, with your repository's objects read as alternates. There are no new objects in `.git`, no index change, no refs and no locks.
 - **Git runs carefully.** It runs with no terminal, with the file-system monitor and external diff programs off, a 25 second timeout and low priority, in a detached helper and never on kitty's main thread. A repository git itself distrusts (`safe.directory`) is skipped.
-- **Limits.** The baseline is taken on the next scanner tick, up to four seconds after the run starts if the terminal reports no change. If kirX was not watching when the run began, the summary compares with `HEAD` and says so. A directory that is not a git repository shows nothing. On a very large repository, the cost is one `git add -A` at each run start and end.
+- **Limits.** The baseline is taken on the next scanner tick, up to two seconds after the run starts. If kirX was not watching when the run began, the summary compares with `HEAD` and says so. A directory that is not a git repository shows nothing. On a very large repository, the cost is one `git add -A` at each run start and end.
 
 Switch it off with `KITTYMUX_CHANGES=0` or `touch ~/.local/state/kittymux/changes-off`.
 

@@ -31,7 +31,7 @@ _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
     panes=(0.0, {}),              # (mtime, parsed panes-<pid>.json)
 ))
 
-SCAN_FAST, SCAN_REST, SCAN_IDLE = 0.5, 1.0, 4.0      # an agent at work, agents that all stand still, no agent
+SCAN_FAST, SCAN_REST, SCAN_IDLE = 0.5, 1.0, 2.0      # an agent at work, agents that all stand still, no agent
 HEARTBEAT = 3.0
 ACCOUNT_KEEP = 60.0           # an agent's account does not change while it runs; a reused process group must not keep a label for long
 AGE_REFRESH = 20.0            # tabs that show "waiting 5m" / "done 2m" are redrawn this often, so the minutes tick
@@ -384,6 +384,7 @@ def scan_window(window, now: float) -> bool:
     if (tool_changed or agent != prev.get("agent")) and (drop := getattr(_RT, "drop_foreground", None)):
         drop(getattr(window, "tab_id", None), None)  # A focus callback can beat the periodic scan and cache the shell.
     if agent is None:
+        window._kirx_seen_shell = True
         try:
             import kittymux_psp
             kittymux_psp.mark_stale(window)            # what kitty still holds here is left over from an agent that is gone
@@ -481,7 +482,8 @@ def scan_window(window, now: float) -> bool:
             _checkpoint(window, "finish", now)
     if new == "working" and old_state != "working":
         book["work_ts"] = now                      # when this run of work began (completion threshold)
-    if changed and old_state and new in agents.NEEDS_YOU and old_state not in agents.NEEDS_YOU:
+    known = old_state or vars(window).pop("_kirx_seen_shell", False)
+    if changed and known and new in agents.NEEDS_YOU and old_state not in agents.NEEDS_YOU:
         text = entry.get("msg") or reason
         if new == "limited":
             kind = "limit"
@@ -503,13 +505,13 @@ def scan_window(window, now: float) -> bool:
                 book["limit_announced"] = {"reset": reset, "t": wall}
         _record("notify", wid, agent, state=new, source=source, outcome=outcome)
         _record("attention", wid, agent, outcome=_alert(window))
-    elif changed and not old_state and new in agents.NEEDS_YOU:
+    elif changed and not known and new in agents.NEEDS_YOU:
         _record("notify", wid, agent, state=new, outcome="suppressed: first sight of this window (a scanner restart must not replay old events)")
     if new == "error":
         # One announcement per report. A second, different message is a new report. Blinking away
         # (waiting, limited) and back to the same message is not.
         announced = book.get("error_report")
-        if not old_state:
+        if not known:
             book["error_report"] = reason
             _record("notify", wid, agent, state="error", outcome="suppressed: first sight of this window (a scanner restart must not replay old events)")
         elif reason != announced:
@@ -518,8 +520,6 @@ def scan_window(window, now: float) -> bool:
             _record("notify", wid, agent, state="error", source="agent", outcome=outcome)
     if new == "done":
         if old_state and old_state != "done":
-            # first sight of a window (no previous verdict) never notifies: after a scanner restart every
-            # old unseen completion would fire at once
             book["done_since"] = now
             book["done_worked"] = (now - book["work_ts"]) if book.get("work_ts") else None
             book["done_conf"] = "high" if view.get("done_source") == "agent" else "low"
@@ -933,7 +933,6 @@ def scan_all(timer_id=None) -> None:
         _publish_agents(boss, muted=muted)
         _retire_gone(now)
         if live:
-            kittymux_rest.maintain(boss, now)
             urgent = busy or getattr(_RT, "pending_inbox", None) or getattr(_RT, "prompt", None)
             _retime(SCAN_FAST if urgent else SCAN_REST if n_agents else SCAN_IDLE)
         else:
