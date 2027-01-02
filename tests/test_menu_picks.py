@@ -77,13 +77,22 @@ class Picks(unittest.TestCase):
         m.boss.mouse_handler = m.mouse
         self.enterContext(patch.object(K, "get_boss", return_value=m.boss, create=True))
         timer = self.enterContext(patch("kittymux_timers.add", side_effect=[11, 12, 13]))
-        for i in (1, 2, 3, 2):
+        # First event of a burst draws at once with no timer; only the rest of the burst is held back.
+        self.point(1)
+        self.assertEqual((m.index, self.render.call_count, timer.call_count), (1, 2, 0))
+        for i in (2, 3, 2):
             self.point(i)
-        self.assertEqual((m.index, self.render.call_count, timer.call_count), (2, 1, 1))
+        self.assertEqual((m.index, self.render.call_count, timer.call_count), (2, 2, 1))
         S._hover_tick(11)
         self.assertEqual(self.render.call_args.args[2], 2)
-        self.assertEqual(self.render.call_count, 2)
+        self.assertEqual(self.render.call_count, 3)
+        self.assertIsNone(m.hover_timer)
+        # Once idle past the burst window, the next move draws immediately with no timer.
+        m.hover_at -= 1
+        self.point(0)
+        self.assertEqual((m.index, timer.call_count), (0, 1))
         self.point(1)
+        self.assertEqual(timer.call_count, 2)
         self.point(3, 0, 1)
         self.assertEqual(self.render.call_args.kwargs["pressed"], 3)
         self.point(0)
@@ -123,7 +132,8 @@ class Picks(unittest.TestCase):
         self.enterContext(patch.object(K, "remove_timer", side_effect=removed.append, create=True))
         self.enterContext(patch("kittymux_timers.add", side_effect=[21, 22]))
         self.point(1)
-        self.point(2, 0, 1)
+        self.point(2)
+        self.point(3, 0, 1)
         self.assertEqual(removed, [21])
-        self.point(2, 0, 0)
+        self.point(3, 0, 0)
         self.assertTrue(m.over)

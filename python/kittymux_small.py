@@ -8,12 +8,14 @@ from __future__ import annotations
 from base64 import standard_b64encode
 import shutil
 import sys
+import time
 
 from kittymux_above import Layer, usable, viewport
 
 STAND_IN = ("sleep", "86400")       # holds the overlay open; nobody leaves a question for a day
 OUTSIDE = "outside"
-HOVER_S = .001                      # drain this burst of pointer events before painting
+HOVER_S = 0                         # drain this burst of pointer events before painting the trailing row
+BURST_S = .016                      # another hover within one frame of the last draw is part of the same burst
 MOVES = ("up", "down", "left", "right", "tab", "back", "ctrl+n", "ctrl+p")      # the keys that may repeat
 
 
@@ -96,8 +98,10 @@ def _hover_tick(timer_id):
     from kitty.fast_data_types import get_boss
     card = getattr(get_boss().mouse_handler, "__self__", None)
     if getattr(card, "hover_timer", None) == timer_id:
+        card.hover_timer = None
         try:
             card.draw()
+            card.hover_at = time.monotonic()
         except Exception:
             _log()
             card.close()
@@ -107,6 +111,7 @@ class Small(Layer):
     """What the two cards share. A subclass draws (`render` -> png, width, height, hits) and says what a key does."""
 
     hover_timer = None
+    hover_at = 0.0
     kind = "ask"
     where = None                    # (kind, box()) for `beside`; None: the middle of the window, or the pointer
 
@@ -233,11 +238,14 @@ class Small(Layer):
                     if self.kind == "tab" and self.pressed is None:
                         if self.hover_timer is not None:
                             return
-                        import kittymux_timers
-                        self.hover_timer = kittymux_timers.add(__name__, "_hover_tick", HOVER_S, False)
-                        if self.hover_timer is not None:
-                            return
+                        if time.monotonic() - self.hover_at < BURST_S:
+                            import kittymux_timers
+                            self.hover_timer = kittymux_timers.add(__name__, "_hover_tick", HOVER_S, False)
+                            if self.hover_timer is not None:
+                                return
                     self.draw()
+                    if self.kind == "tab" and self.pressed is None:
+                        self.hover_at = time.monotonic()
             elif ev.button == GLFW_MOUSE_BUTTON_LEFT and ev.action == GLFW_PRESS:
                 self._cancel_hover()
                 self.pressed = target
