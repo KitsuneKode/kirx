@@ -52,7 +52,7 @@ SOCK=$(ls "$RUN"/mykitty-* 2>/dev/null | head -1)
 [ -S "$SOCK" ] || fail "no socket in the private runtime dir"
 [ "$(stat -c %a "$RUN")" = 700 ] || fail "runtime dir is not private"
 kitty @ --to "unix:$SOCK" ls >/dev/null 2>&1 || fail "the socket in \$XDG_RUNTIME_DIR does not accept remote control under socket-only"
-out=$(env -u KITTY_LISTEN_ON XDG_RUNTIME_DIR=$RUN KITTYMUX_STATE=$STATE python3 "$HOME_DIR/bin/kittymux" doctor 2>&1)
+out=$(env -u KITTY_LISTEN_ON XDG_RUNTIME_DIR=$RUN KITTYMUX_SOCKET_DIRS=$RUN KITTYMUX_STATE=$STATE python3 "$HOME_DIR/bin/kittymux" doctor --full 2>&1)
 echo "$out" | grep -q "connected (unix:$RUN/mykitty-" || { echo "$out" | sed -n '/live kitty/,/^$/p'; fail "kittymux did not find the socket in \$XDG_RUNTIME_DIR"; }
 echo "  ok   the \$XDG_RUNTIME_DIR socket works under socket-only and kittymux discovers it"
 echo "PASS: socket-only blocks in-band control; the private-socket setup works end to end"

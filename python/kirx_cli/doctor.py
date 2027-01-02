@@ -156,7 +156,11 @@ def _conf_text(path: str, seen: set | None = None) -> str:
     if path in seen or not os.path.isfile(path):
         return ""
     seen.add(path)
-    text = open(path, encoding="utf-8", errors="replace").read()
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return ""
     out = [text]
     for m in re.finditer(r"^\s*include\s+(\S+)", text, re.M):
         inc = os.path.expanduser(m.group(1))
@@ -168,12 +172,14 @@ def _conf_text(path: str, seen: set | None = None) -> str:
 
 def doctor_cmd(argv: list[str]) -> int:
     if not argv:
+        return quick_check()
+    if argv == ["--full"]:
         return doctor()
     if argv == ["--help"]:
-        print("usage: kirx doctor [--bundle [DIRECTORY]]")
+        print("usage: kirx doctor [--full | --bundle [DIRECTORY]]")
         return 0
     if argv[0] != "--bundle" or len(argv) > 2:
-        print("usage: kirx doctor [--bundle [DIRECTORY]]", file=sys.stderr)
+        print("usage: kirx doctor [--full | --bundle [DIRECTORY]]", file=sys.stderr)
         return 2
     import kittymux_diagnostics
     facts = kittymux_diagnostics.summary(kittymux_layout.state_dir(), VERSION, _run(["kitty", "--version"])[1],
@@ -191,7 +197,7 @@ def _can_draw() -> bool:
     """Whether the Python kitty runs can draw the pictures: asked in kitty itself, since a packaged kitty may bring its own."""
     path = os.path.join(HOME_DIR, "python")
     try:
-        return subprocess.run(["kitty", "+runpy", f"import sys; sys.path.insert(0, {path!r}); import kittymux_paint"], timeout=15,
+        return subprocess.run(["kitty", "+runpy", f"import sys; sys.path.insert(0, {path!r}); import kittymux_paint"], timeout=1.5,
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
@@ -214,11 +220,8 @@ def _check_requirements(r) -> None:
                   "makes tab drag-and-drop insert instead of swap, and adds clickable file:line references")
     else:
         r.ok(f"kitty {'.'.join(map(str, ver))}")
-    for dep, why in (("jq", "session/JSON plumbing"), ("fzf", "pickers"), ("git", "branch & worktrees"),
-                     ("python3", "tab bar helpers")):
-        r.ok(dep) if shutil.which(dep) else r.fail(f"{dep} missing ({why})", f"install {dep}")
-    for dep, why in (("notify-send", "desktop notifications when an agent waits"),
-                     ("slangc", "the soft outline of the pane you are in, and the sidebar's hover")):
+    for dep, why in (("fzf", "terminal pickers"), ("git", "worktrees and change tracking"),
+                     ("notify-send", "desktop notifications")):
         r.ok(f"{dep} (optional)") if shutil.which(dep) else r.warning(f"{dep} not found — {why} disabled")
     if _can_draw():
         r.ok("pictures: cairo, Pango and librsvg (optional)")
@@ -265,7 +268,10 @@ def _check_install(r) -> None:
         if listen and not listen.group(1).startswith("/tmp/"):
             _doctor_legacy_scripts(r)
     import glob as _glob
-    for f in ["tab_bar.py"] + sorted(os.path.basename(g) for g in _glob.glob(os.path.join(HOME_DIR, "python", "kittymux_*.py"))):
+    required = ["tab_bar.py", "window_title_bar.py"]
+    if not os.path.isfile(os.path.join(HOME_DIR, "RELEASE")):
+        required.extend(sorted(os.path.basename(g) for g in _glob.glob(os.path.join(HOME_DIR, "python", "kittymux_*.py"))))
+    for f in required:
         p = os.path.join(CFG, f)
         (r.ok(f"{f} → linked") if os.path.exists(p) else r.fail(f"{f} missing from {CFG}", "run ./install.sh"))
     _doctor_live_checkout(r, CFG)
@@ -482,4 +488,50 @@ def doctor() -> int:
         print(f"{BAD} {r.bad} problem(s), {r.warn} warning(s)")
         return 1
     print(f"{OK} healthy" + (f" — {r.warn} optional warning(s)" if r.warn else ""))
+    return 0
+
+
+def quick_check() -> int:
+    """No network, agent probes, live kitty commands or repository walks."""
+    import kittymux_switches as switches
+    ver = _kitty_version()
+    if not ver or ver < (0, 48, 0):
+        print("Sidebar and cards off. Next: install kitty 0.48 or newer.")
+        return 1
+    print(f"kitty {'.'.join(map(str, ver))} and Python are ready.")
+    text = _conf_text(os.path.join(CFG, "kitty.conf"))
+    included = set(re.findall(r"(?m)^\s*(?:gen)?include\s+(?:\S*/)?(\S+)", text))
+    if not {"kittymux.conf", "kittymux-keys.conf", "kittymux_layout.py"} <= included or not live_checkout(CFG):
+        print("Next: run install.sh to connect kirX to kitty.")
+        return 1
+    print("Keys and sidebar linked.")
+    code = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import kittymux_paint, kittymux_layout as layout, kittymux_cards as cards
+print('paint', 'encoder' if cards.available() else '', 'shader' if layout.shader_support() else '')
+"""
+    _, out = _run(["kitty", "+runpy", code, os.path.join(HOME_DIR, "python")], 1.8)
+    layout = kittymux_layout.base_layout(STATE, 0, CFG)
+    reason = ""
+    if layout.edge != "left" or layout.mode == "hidden":
+        reason = "choose the left sidebar"
+    elif not switches.enabled("pxbar", STATE) or not switches.enabled("cards", STATE):
+        reason = "disabled in settings"
+    elif ver < (0, 51, 1):
+        reason = "needs kitty 0.51.1 or newer"
+    elif "paint" not in out:
+        reason = "text sidebar, kitty's Python needs Cairo, Pango and Rsvg"
+    elif "encoder" not in out:
+        reason = "native encoder unavailable"
+    elif "shader" not in out:
+        reason = "no matching shaders or slangc"
+    print("Pane cards off — " + reason if reason else "Pane cards ready if the GPU accepts the shaders.")
+    if not re.search(r"(?m)^\s*allow_remote_control\s+socket-only\b", text) or not re.search(r"(?m)^\s*listen_on\s+unix:", text):
+        print("Next: check kitty.conf for allow_remote_control socket-only and listen_on unix:${XDG_RUNTIME_DIR}/mykitty.")
+    elif not shutil.which("kirx"):
+        print("Next: add ~/.local/bin to your PATH.")
+    else:
+        print("Next: open a new kitty and press ctrl+shift+space for sessions." if shutil.which("fzf")
+              else "Next: open a new kitty and press ctrl+alt+/ for shortcuts.")
     return 0

@@ -21,16 +21,19 @@ The trial opens a kitty of its own with its own config, state and folder. Your `
   <img src="assets/demo.gif" alt="kirX demo: a quiet sidebar shows which agents work and which need you, with their questions; one key goes to the agent that asks, and the card finds a tab by typing" width="720">
 </p>
 
-## Install in 30 seconds
+## Install
+
+From a checkout, run `~/kirx/install.sh`. Add `--leader` for a tmux-style prefix on `ctrl+space`. Cargo builds the optional native helpers when available.
+
+Once a Linux release with archives is published, use this command on x86_64 or aarch64:
 
 ```sh
-~/kirx/install.sh                    # links `kirx`, `kittymux` and `kirx-mcp` into ~/.local/bin
-kirx doctor                          # says exactly what, if anything, is off
+curl --proto '=https' --proto-redir '=https' -fsSL https://raw.githubusercontent.com/KitsuneKode/kirx/main/get-kirx.sh | bash
 ```
 
-Needs kitty 0.48 or newer (tested range 0.49.1–0.51.1), `jq`, `python3`, `fzf` and `git`. The installer backs up `kitty.conf`, adds a few `include` lines and never overwrites a key of yours. Add `--leader` for a tmux-style prefix on `ctrl+space` (or `--leader=ctrl+a`). The drawn sidebar needs `python-cairo`, `python-gobject` and `librsvg` on the system Python, and the soft outline needs `shader-slang`; without them kirX draws the same rows as plain text.
+The installer checks SHA256SUMS for download errors. With a signed-in GitHub CLI that supports attestations, it also verifies the release workflow. A verification failure stops setup. Otherwise, if verification is unavailable, setup warns that it checked the checksum only. It asks before installing system packages and puts kirX in `~/.local/share/kirx`. Rerun the installer to finish an interrupted setup or repair a damaged download. It backs up edited generated configs and prints the backup paths. Open a new kitty and run `kirx doctor`. Use `kirx doctor --full` for live checks. If your shell cannot find kirX, add `~/.local/bin` to PATH.
 
-If `kirx` is "not found", `~/.local/bin` is not on your `PATH`. Already installed from `~/kittymux`? Update in place with `git -C ~/kittymux pull && kirx upgrade` (or re-run `~/kirx/install.sh` — it replaces the old checkout's include lines automatically). `kirx uninstall --yes` removes what the installer added.
+You need kitty 0.48+ (tested range 0.49.1–0.51.1) and Python 3. Git adds worktrees and change tracking. Install fzf for the terminal pickers. The left sidebar uses text when kitty's Python lacks Cairo, Pango or librsvg. New installs request pane cards on kitty 0.51.1+ with the drawn sidebar, native encoder and working shaders. Releases include shaders for 0.51.1. Other versions need `slangc`. Use `kirx settings off cards` to keep regular headers.
 
 Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](https://kittymux.kitsunekode.in/docs/users/coming-from-tmux-zellij-or-rex)**. All docs: **[kittymux.kitsunekode.in](https://kittymux.kitsunekode.in)**.
 
@@ -86,14 +89,14 @@ OS window ──┬── session: quiet-harbor  (visible: the sidebar shows the
 
 ## Install (details)
 
-The installer verifies deps (`kitty ≥ 0.48`, `jq`, `python3`, `fzf`, `git`), backs up
-`kitty.conf`, adds the `include` lines, and symlinks `tab_bar.py` plus the helper modules.
-Nothing is overwritten (existing files are backed up). Re-running is safe. Reload with
+The installer checks kitty and Python, backs up
+`kitty.conf`, adds the `include` lines, and links kitty’s Python entry points. A checkout also links its helper modules.
+It preserves a symlinked kitty.conf and stops on conflicting files. Re-running is safe. Reload with
 `ctrl+shift+alt+r`; a *new* kitty window picks up the tab bar (kitty caches a running
 instance's `tab_bar.py`). The name changed, the internals did not: Python modules, `KITTYMUX_*` variables and
 `~/.local/state/kittymux` keep their names, and `kittymux` stays a command.
 
-Add a remote-control socket if you don't have one:
+An empty config gets these settings. Check them if you have a config already:
 
 ```conf
 allow_remote_control socket-only
@@ -342,7 +345,7 @@ kirx hooks --remove       # takes exactly those entries back out (backup first; 
 kirx hooks                # or just print the snippet
 ```
 
-`bin/mux-status <working|waiting|done|idle>` is what the hooks call. It sets two window
+`bin/mux-status <working|waiting|done|error|idle>` is what the hooks call. It sets two window
 variables — `kittymux_status` and `kittymux_msg` — that the watcher records and the bar
 redraws on instantly. The message comes from `--msg`, from the hook's JSON on stdin
 (Claude Code `Notification` → `.message`) or from a JSON last argument (Codex `notify` →
@@ -495,7 +498,9 @@ search**: all words must match, any of section, key or description. `kirx keys` 
 ## Upgrading
 
 ```sh
-git pull && kirx upgrade     # refreshes the links, reloads every running kitty twice, runs doctor
+kirx upgrade                 # downloaded release, then open a new kitty
+kirx upgrade --rollback      # switch back to the previous download
+git pull && kirx upgrade     # checkout, refresh links and reload twice
 ```
 
 Reloading is enough for the tab bar, scanner and helpers — your sessions and processes are untouched.
@@ -552,7 +557,7 @@ kirx uninstall --yes      # removes the include lines (kitty.conf is backed up f
 kirx uninstall --yes --purge   # …and the state dir (saved layouts, caches)
 ```
 
-Only the exact lines and links `install.sh` created are touched. Running kitties keep working until
+The installer keeps downloaded versions for reuse. Remove the version folders after closing any kitty using them if you need the space. Running kitties keep working until
 you reload or restart them.
 
 ## Support
