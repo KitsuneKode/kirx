@@ -77,9 +77,10 @@ def check(ok, text):
 
 def shots():
     with frames.open("rb") as f:
-        while head := f.read(16):
+        while len(head := f.read(16)) == 16:
             stamp, h, w = struct.unpack("dii", head)
-            yield stamp, Image.frombytes("RGBA", (w, h), f.read(w * h * 4), "raw", "RGBA", 0, -1).convert("RGB")
+            if len(pixels := f.read(w * h * 4)) == w * h * 4:
+                yield stamp, Image.frombytes("RGBA", (w, h), pixels, "raw", "RGBA", 0, -1).convert("RGB")
 
 
 def wait(test, what, most=8):
@@ -119,7 +120,7 @@ def measure(name, act, box=None, moves=True, ready=None, rest=.45, most=None, he
         time.sleep(rest)
         return []
     wait(lambda: state()["timer"] is None, "rest before " + name)
-    frames.write_bytes(b"")
+    frames.unlink(missing_ok=True), frames.touch()      # never emptied: kitty may be halfway through a frame
     record.touch()
     probe("repaint")
     time.sleep(.12)
@@ -154,7 +155,7 @@ def measure(name, act, box=None, moves=True, ready=None, rest=.45, most=None, he
 
 
 def idle(seconds=2.0):
-    frames.write_bytes(b"")
+    frames.unlink(missing_ok=True), frames.touch()      # never emptied: kitty may be halfway through a frame
     record.touch()
     time.sleep(seconds)
     record.unlink()

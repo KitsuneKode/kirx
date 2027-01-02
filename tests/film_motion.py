@@ -140,10 +140,10 @@ def play(sock, folder, theme, *_):
 
     def cards():
         got = json.loads(rc("kitten", here / "probe_card_geometry.py"))[0]
-        return [(int(wid), c[0], dict(c[90]).get("title") or c[1]) for wid, c in sorted(got["cards"].items(), key=lambda kv: kv[1][0])]
+        return [(int(wid), c[0], c[1]) for wid, c in sorted(got["cards"].items(), key=lambda kv: kv[1][0])]
 
     def middle(box):
-        return (box[0] + box[90]) / 2, (box[1] + box[3]) / 2
+        return (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
 
     def pane(n):
         return cards()[n]
@@ -160,12 +160,12 @@ def play(sock, folder, theme, *_):
         with open(os.readlink(f"/proc/{window['pid']}/fd/0"), "w") as tty:
             tty.write(says(what, agent, words))
 
-    def take(name, caption, act, before=.05, after=.25, lead=None):
-        """`act` yields at each moment that is worth a slower look."""
+    def take(name, caption, act, before=.05, after=.25, lead=None, watch=None):
+        """`act` yields at each moment that is worth a slower look. `watch`: a part of the window, and it starts when that changes."""
         if only and name not in only:
             return
         rest()
-        frames.write_bytes(b"")
+        frames.unlink(missing_ok=True), frames.touch()      # never emptied: kitty may be halfway through a frame
         record.touch()
         probe("repaint")
         time.sleep(.15)
@@ -174,7 +174,7 @@ def play(sock, folder, theme, *_):
         end = time.monotonic()
         record.unlink()
         frames.rename(out / f"{len(takes)}-{name}.frames")
-        takes.append(dict(name=name, caption=caption, theme=theme, start=start, end=end, marks=marks, before=before, after=after, lead=lead, pointer=list(p.log)))
+        takes.append(dict(name=name, caption=caption, theme=theme, start=start, end=end, marks=marks, before=before, after=after, lead=lead, watch=watch, pointer=list(p.log)))
         print(f"  {theme} {name}: {end - start:.1f} s", flush=True)
 
     def panes():
@@ -186,15 +186,15 @@ def play(sock, folder, theme, *_):
             time.sleep(.35)
 
     def menu():
-        row = state()["rows"][90]
-        p.go(150, (row[1] + row[90]) / 2, .4)
+        row = state()["rows"][2]
+        p.go(150, (row[1] + row[2]) / 2, .4)
         time.sleep(.1)
         yield
         p.click(3)
         time.sleep(.8)
 
     def rows():
-        places = [(160 + 6 * i, (r[1] + r[90]) / 2) for i, r in enumerate(state()["rows"][1:7])]
+        places = [(160 + 6 * i, (r[1] + r[2]) / 2) for i, r in enumerate(state()["rows"][1:7])]
         p.go(*places[0], .3)
         for i, place in enumerate(places[1:]):
             if i == 2:
@@ -208,14 +208,14 @@ def play(sock, folder, theme, *_):
     def drag():
         order = cards()
         (l, t, r, b), far = order[-1][1], order[1][1]
-        x, y = middle(order[0][90])
+        x, y = middle(order[0][2])
         p.go(x - 40, y, .35)
         p.press()
         time.sleep(.05)
         p.go(r - 60, (t + b) / 2, .5)
         time.sleep(.25)
         yield
-        p.go((far[0] + far[90]) / 2, far[3] - 50, .3)
+        p.go((far[0] + far[2]) / 2, far[3] - 50, .3)
         time.sleep(.3)
         yield
         p.release()
@@ -224,7 +224,7 @@ def play(sock, folder, theme, *_):
     def zoom():
         for _ in range(2):
             now = state()
-            p.go(*middle(next(c for c in cards() if c[0] == now["active"])[90]), .3)
+            p.go(*middle(next(c for c in cards() if c[0] == now["active"])[2]), .3)
             yield
             p.click(times=2)
             time.sleep(.55)
@@ -256,7 +256,7 @@ def play(sock, folder, theme, *_):
     p.click()
     time.sleep(.4)
     take("panes", "Click a pane", panes)
-    take("menu", "Open a tab's menu", menu, before=.03, after=.36)
+    take("menu", "Open a tab's menu", menu, before=.06, after=.24, watch=(335, 300, 385, 420))
     subprocess.run(["xdotool", "key", "Escape"], check=True)
     time.sleep(.5)
     p.put(700, 700)
@@ -265,15 +265,15 @@ def play(sock, folder, theme, *_):
     take("zoom", "Zoom a pane, and back", zoom, before=.02, after=.36)
     take("fold", "Make the sidebar narrow, and wide", fold, before=.02, after=.33)
     p.put(760, 620)
-    take("ask", "An agent asks you something", ask, lead=.45)
-    take("finish", "An agent finishes", finish, lead=.45)
+    take("ask", "An agent asks you something", ask, lead=.45, watch=(0, 0, 300, 900))
+    take("finish", "An agent finishes", finish, lead=.45, watch=(0, 0, 300, 900))
     (out / "takes.json").write_text(json.dumps(takes))
 
 
 # ── the film ──────────────────────────────────────────────────────────────────
 def compose(target, *folders):
     from bisect import bisect_right
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageChops, ImageDraw, ImageFont
     names = sorted(Path.home().glob(".local/share/fonts/Inter/static/Inter_18pt-Medium.ttf")) + [Path("/usr/share/fonts/TTF/DejaVuSans.ttf")]
     font = ImageFont.truetype(str(next(n for n in names if n.exists())), 20)
     big = Image.new("RGBA", (26 * 8, 34 * 8))
@@ -293,13 +293,23 @@ def compose(target, *folders):
                 stamps.append(stamp)
                 offsets.append(at + 16)
                 at += 16 + w * h * 4
-            # A movement is a run of pictures. One alone is an age that was due, or a press.
-            first = [next((s for s in stamps if s > m and sum(s < o < s + .15 for o in stamps) > 3), m) for m in take["marks"]]
+
+            def part(k):
+                return Image.frombuffer("RGBA", (W, H - CAPTION), memoryview(data)[offsets[k]:offsets[k] + W * (H - CAPTION) * 4], "raw", "RGBA", 0, -1).crop(take["watch"]).convert("RGB")
+
+            first = take["marks"]
+            if take["watch"]:
+                k = max(0, bisect_right(stamps, first[0]) - 1)
+                was = part(k)
+                k = next((k for k in range(k + 1, len(stamps)) if ImageChops.difference(part(k), was).getbbox()), None)
+                if k is None:
+                    raise SystemExit(f"FAIL: {take['name']}: nothing came up")
+                first = [stamps[k]]
             start, end = take["start"], take["end"]
-            if take["lead"]:                                      # news: it starts when the mark is there, whenever that is
+            if take["lead"]:
                 start, end = first[0] - take["lead"], first[0] + .8
                 first = [m + take["before"] for m in first]
-            base = [f - take["before"] for f in (first if take["lead"] else take["marks"])]
+            base = [f - take["before"] for f in first]
             parts = [(start, end, 1)] + [(b, b + take["before"] + take["after"], SLOW) for b in base]
             gaps = [b - a for m in base for a, b in zip(stamps, stamps[1:]) if m < a < m + take["after"] and b - a < .1]
             rates.append((take["theme"], take["name"], round(1 / (sum(gaps) / len(gaps))) if gaps else 0))
