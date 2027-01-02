@@ -7,7 +7,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 try:
-    import cairo
     import kittymux_barpx as B
     import kittymux_groups as G
     import kittymux_logos as L
@@ -16,7 +15,7 @@ try:
 except (ImportError, ValueError):
     B = None
 
-from test_barpx import decode_png
+from pictures import decode_png
 
 
 def dark_pal():
@@ -54,18 +53,18 @@ class TileRenderAndCacheTests(unittest.TestCase):
 
     def test_tile_is_cached_once_per_size_and_theme(self):
         res = DP.Resources()
-        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 100, 100)
-        pt_dark = DP.Painter(cairo.Context(surf), 1.0, dark_pal(), res)
+        surf = DP.Surface(100, 100)
+        pt_dark = DP.Painter(DP.Canvas(surf), 1.0, dark_pal(), res)
         t1 = pt_dark._tile_surface("claude", 20.0)
         t2 = pt_dark._tile_surface("claude", 20.0)
         self.assertIs(t1, t2)
         self.assertEqual((t1.get_width(), t1.get_height()), (20, 20))
         # Different theme -> separate cached surface
-        pt_light = DP.Painter(cairo.Context(surf), 1.0, light_pal(), res)
+        pt_light = DP.Painter(DP.Canvas(surf), 1.0, light_pal(), res)
         t_light = pt_light._tile_surface("claude", 20.0)
         self.assertIsNot(t1, t_light)
         # Different scale -> separate cached surface at scaled device size
-        pt_hi = DP.Painter(cairo.Context(surf), 1.33, dark_pal(), res)
+        pt_hi = DP.Painter(DP.Canvas(surf), 1.33, dark_pal(), res)
         t_hi = pt_hi._tile_surface("claude", 20.0)
         self.assertEqual((t_hi.get_width(), t_hi.get_height()), (27, 27))
         self.assertIsNot(t1, t_hi)
@@ -73,14 +72,9 @@ class TileRenderAndCacheTests(unittest.TestCase):
     def test_half_covered_tile_pixels_are_mixed_in_linear_light(self):
         # Paint a known device-pixel coverage into the SVG mask. A half-covered
         # black-on-white edge should be ~187 in sRGB, a light stroke stays bright.
-        class HalfInk:
-            def render_document(self, cr, vp):
-                cr.set_source_rgba(0, 0, 0, .5)
-                cr.paint()
-
-        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 27, 27)
-        with patch.object(DP.Rsvg.Handle, "new_from_file", return_value=HalfInk()):
-            pt = DP.Painter(cairo.Context(surf), 4 / 3, light_pal())
+        surf = DP.Surface(27, 27)
+        with patch.object(DP._back, "mark_cover", return_value=b"\x80" * 27 * 27):
+            pt = DP.Painter(DP.Canvas(surf), 4 / 3, light_pal())
             for name in ("codex", "claude"):
                 tile = pt._tile_surface(name)
                 spec = L.spec_for(name)
@@ -93,9 +87,9 @@ class TileRenderAndCacheTests(unittest.TestCase):
 
     def test_white_tile_softens_in_dark_theme_and_stays_white_in_light(self):
         res = DP.Resources()
-        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 40, 40)
+        surf = DP.Surface(40, 40)
         for pal, expected in ((dark_pal(), (0xF1, 0xF2, 0xF4)), (light_pal(), (0xFF, 0xFF, 0xFF))):
-            pt = DP.Painter(cairo.Context(surf), 2.0, pal, res)
+            pt = DP.Painter(DP.Canvas(surf), 2.0, pal, res)
             tile = pt._tile_surface("codex", 20.0)
             tile.flush()
             # Sample inside the tile away from the centred mark and inset rim (e.g. near top-left interior)
@@ -235,8 +229,8 @@ class TileRenderAndCacheTests(unittest.TestCase):
 
     def test_tile_cache_is_bounded_and_drops_the_least_used(self):
         res = DP.Resources()
-        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 100, 100)
-        pt = DP.Painter(cairo.Context(surf), 1.0, dark_pal(), res)
+        surf = DP.Surface(100, 100)
+        pt = DP.Painter(DP.Canvas(surf), 1.0, dark_pal(), res)
         with patch.object(DP, "TILE_CACHE_LIMIT", 4):
             for key in ("claude", "codex", "docker", "neovim", "claude", "python"):
                 pt._tile_surface(key, 20.0)
@@ -245,18 +239,18 @@ class TileRenderAndCacheTests(unittest.TestCase):
             pt._tile_surface("claude", float(size))
         self.assertEqual(len(res.tiles), DP.TILE_CACHE_LIMIT)
 
-    def test_tile_render_does_not_retain_rsvg_handles_in_icon_cache(self):
+    def test_tile_render_does_not_retain_svg_handles_in_icon_cache(self):
         res = DP.Resources()
-        surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 100, 100)
-        pt = DP.Painter(cairo.Context(surf), 1.0, dark_pal(), res)
+        surf = DP.Surface(100, 100)
+        pt = DP.Painter(DP.Canvas(surf), 1.0, dark_pal(), res)
         for key in ("claude", "codex", "docker", "neovim", "python", "amp"):
             pt._tile_surface(key, 20.0)
         self.assertEqual(len(res.tiles), 6)
-        self.assertEqual(len(res.icons), 0, "pre-rendered tiles must not pin Rsvg handles in resources.icons")
+        self.assertEqual(len(res.icons), 0, "pre-rendered tiles must not pin SVG handles in resources.icons")
 
     def test_a_cache_from_the_version_before_an_upgrade_is_replaced(self):
         import kittymux_pxbar as PX
-        old = type("Resources", (), {"layouts": {}, "fonts": {}, "icons": {}})()
+        old = type("Resources", (), {"layouts": {}, "icons": {}})()
         with patch.object(PX._S, "resources", old):
             fresh = PX._resources()
             self.assertIsInstance(fresh, DP.Resources)

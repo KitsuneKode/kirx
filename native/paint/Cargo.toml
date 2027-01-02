@@ -1,0 +1,23 @@
+[package]
+name = "kirx-paint"
+description = "Draws kirX's sidebar, card and header ink where kitty's Python has no Cairo"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+cards-encode = { path = "../cards-encode" }   # its `encode` is part of this library's C interface, so one file draws and packs
+harfrust = "=0.16.2"
+libc = "0.2"
+memmap2 = "=0.9.12"
+png = "=0.18.1"
+resvg = { version = "=0.51.0", default-features = false }
+skrifa = "=0.50.0"
+unicode-bidi = { version = "=0.3.18", default-features = false, features = ["std", "hardcoded-data"] }
+unicode-segmentation = "=1.14.0"
+zeno = "=0.3.3"

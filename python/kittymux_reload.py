@@ -61,6 +61,7 @@ def prefer_own(here, path=None, cfg=None) -> list:
 
 def reload_all(modules=None, only_prefix: str = "kittymux_") -> dict:
     """Reload every loaded module whose name starts with `only_prefix` (and that has a source file), dependencies first.
+    A module that fails and then has GONE set is forgotten, and so is each one that cannot be read again without it: the next import asks anew.
     Returns {"reloaded": [names], "failed": {name: error text}}."""
     modules = sys.modules if modules is None else modules
     loaded = {name: mod for name, mod in list(modules.items()) if name.startswith(only_prefix) and getattr(mod, "__file__", None)}
@@ -71,11 +72,14 @@ def reload_all(modules=None, only_prefix: str = "kittymux_") -> dict:
                 deps[name] = imports_of(f.read(), loaded) - {name}
         except OSError:
             deps[name] = set()
-    report = {"reloaded": [], "failed": {}}
+    report, gone = {"reloaded": [], "failed": {}}, set()
     for name in order(deps):
         try:
             importlib.reload(loaded[name])
             report["reloaded"].append(name)
         except Exception as e:                        # a module that fails to reload keeps its old self; the rest still refresh
             report["failed"][name] = f"{type(e).__name__}: {e}"
+            if getattr(loaded[name], "GONE", False) or isinstance(e, ImportError) and deps[name] & gone:
+                modules.pop(name, None)
+                gone.add(name)
     return report

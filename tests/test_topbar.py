@@ -71,13 +71,12 @@ class TopBar(unittest.TestCase):
         if not cards.available():
             self.skipTest("optional PNG encoder unavailable")
         try:
-            import cairo
-            import kittymux_barpx as bar
+            import kittymux_barpx as bar  # noqa: F401
         except (ImportError, ValueError):
             self.skipTest("optional graphics unavailable")
         import kittymux_theme as theme
         import kittymux_paint as paint
-        from io import BytesIO
+        from pictures import read_png
         self.assertIn("tab_bar_min_tabs 1", top.config("", "11", False))
         self.assertIn("tab_bar_min_tabs 2", top.config("", "11", True))
         pal = theme.from_colors({"background": 0x111111, "foreground": 0xeeeeee})
@@ -88,7 +87,7 @@ class TopBar(unittest.TestCase):
             for state in ("idle", "working", "waiting", "error", "done"):
                 png = top.render([item._replace(state=state)], top.plan(480, [240], [False], 0), pal, round(480*scale), 0,
                                  round(39*scale), scale, alpha, resources)
-                pic = cairo.ImageSurface.create_from_png(BytesIO(png))
+                pic = read_png(png)
                 pictures.append(bytes(pic.get_data()))
             self.assertEqual(len(set(pictures)), 5)
             for pixels in pictures[1:]:

@@ -89,18 +89,13 @@ class RowRendering(unittest.TestCase):
         self.assertIn(ink.working_other, [args[3] for args, _ in dot.call_args_list])
 
     def test_layout_metrics_follow_the_device_and_reuse_unchanged_text(self):
-        if getattr(paint, "PAINTER", "cairo") != "cairo":
-            self.skipTest("Cairo device-scale check")
-        import cairo as c
         pal = T.from_colors({})
         res = paint.Resources()
         def painter(scale):
-            surface = c.ImageSurface(c.FORMAT_ARGB32, 200, 60)
-            surface.set_device_scale(scale, scale)
-            return paint.Painter(c.Context(surface), 1, pal, res)
-        initial = painter(1).measured("Review", 13)
-        self.assertIs(initial, painter(1).measured("Review", 13))
-        self.assertIsNot(initial, painter(2).measured("Review", 13))
+            return paint.Painter(paint.Canvas(paint.Surface(200, 60)), scale, pal, res)
+        initial = painter(1).layout("Review", 13)
+        self.assertIs(initial, painter(1).layout("Review", 13))
+        self.assertIsNot(initial, painter(2).layout("Review", 13))
 
     def test_menu_and_palette_titles_stay_at_full_strength(self):
         import kittymux_cardpx as card

@@ -323,7 +323,6 @@ class RailVisualContract(unittest.TestCase):
 
     def test_a_mark_can_be_asked_for_in_black(self):
         try:
-            import cairo
             import kittymux_barpx as B
             import kittymux_groups as G
             import kittymux_paint as paint
@@ -331,8 +330,8 @@ class RailVisualContract(unittest.TestCase):
         except (ImportError, ValueError):
             self.skipTest("cairo/pango/rsvg not installed")
         for state in ("waiting", "working", "done", "unread", "error"):
-            im = cairo.ImageSurface(cairo.FORMAT_ARGB32, 40, 40)
-            self.assertTrue(B.state_mark(paint.Painter(cairo.Context(im), 2, pal(), None), 10, 10, G.Row(0, "", "", state=state), pal(), 0x000000))
+            im = paint.Surface(40, 40)
+            self.assertTrue(B.state_mark(paint.Painter(paint.Canvas(im), 2, pal(), None), 10, 10, G.Row(0, "", "", state=state), pal(), 0x000000))
             im.flush()
             data = bytes(im.get_data())
             pixels = {data[i:i + 4] for i in range(0, len(data), 4) if data[i + 3]}
@@ -341,7 +340,6 @@ class RailVisualContract(unittest.TestCase):
 
     def test_failed_is_a_stroke_over_a_dot_on_whole_pixels(self):
         try:
-            import cairo
             import kittymux_barpx as B
             import kittymux_paint as paint
             from test_barpx import pal
@@ -350,8 +348,8 @@ class RailVisualContract(unittest.TestCase):
         p = pal()
         for scale in (1.0, 1.33, 4 / 3, 1.375, 2.0):
             for cx in (20, 20.4):
-                im = cairo.ImageSurface(cairo.FORMAT_A8, 60, 60)
-                B.alert(paint.Painter(cairo.Context(im), scale, p, None), cx, 12, p.alert)
+                im = paint.Coverage(60, 60)
+                B.alert(paint.Painter(paint.Canvas(im), scale, p, None), cx, 12, p.alert)
                 im.flush()
                 rows = [bytes(im.get_data())[y * im.get_stride():][:60] for y in range(60)]
                 lit = [[x for x, v in enumerate(r) if v] for r in rows]
@@ -361,6 +359,59 @@ class RailVisualContract(unittest.TestCase):
                     self.assertEqual([len(r) for r in runs], [round(5 * scale), wide])
                     self.assertEqual({len(r) for r in lit if r}, {wide})              # no soft column beside it
                     self.assertTrue(any(set(r) <= {0, 255} and any(r) for r in rows))
+
+    def test_the_marks_beside_the_list_button_are_whole_and_clear_of_what_cards_paint_over(self):
+        try:
+            import kittymux_atlas as atlas
+            import kittymux_barpx as B
+            import kittymux_groups as G
+            from test_barpx import decode_png, pal
+        except (ImportError, ValueError):
+            self.skipTest("cairo/pango/rsvg not installed")
+        p = pal()
+        for scale in (1.0, 1.33, 4 / 3, 2.0):
+            W = round(48 * scale)
+            shots = []
+            for states in ((), ("waiting", "error")):
+                # the list is off the top, so the header's corner holds nothing but the marks
+                pic = B.render(G.group([G.Row(i, "Task", "web", state=s) for i, s in enumerate(states or ("idle", "idle"), 1)]), p,
+                               width=W / scale, height=300, scale=scale)
+                shots.append(decode_png(pic.png))
+            (w, _, quiet), (_, _, loud) = shots
+            new = [(x, y) for y in range(round(B.HEADER_H * scale)) for x in range(w - 2) if quiet[y][x] != loud[y][x]]
+            with self.subTest(scale=scale):
+                self.assertTrue(new)
+                self.assertLessEqual(max(x for x, _ in new), w - atlas.margin(w, scale))
+                dot = [(x, y) for x, y in new if y < B.HEADER_H * scale / 2]                # needs you: as wide as it is high
+                wide, high = (max(v) - min(v) + 1 for v in zip(*dot))
+                self.assertGreaterEqual(wide, 2 * B.NEEDS_R * scale - 1)
+
+    def test_a_preview_the_painter_refuses_is_no_preview(self):
+        try:
+            import kittymux_groups as G
+            import kittymux_paint as paint
+            from test_barpx import pal
+        except (ImportError, ValueError):
+            self.skipTest("cairo/pango/rsvg not installed")
+        pane = NS(id=7, title="Task", overlay_parent=None)
+        tab, origin = [pane], NS(overlay_parent=None)
+        boss = NS(os_window_map={1: NS(active_tab=NS(active_window=origin))}, tab_for_id=lambda _id: tab, current_visual_select=None)
+        fast = NS(get_boss=lambda: boss, viewport_for_window=lambda _osw: (NS(left=64), None, 1280, 800, 10, 20))
+        state = NS(osw=1, row=3, focused=True, pressed=0, layer=None, text=None)
+        picture = {"sig": ((), pal(), 64, 800, 1.33), "hits": [NS(tab_id=3, y0=80, y1=133)]}
+        made = Mock()
+        with patch.dict(sys.modules, {"kitty": NS(fast_data_types=fast), "kitty.fast_data_types": fast}), \
+                patch.dict(px._S.windows, {1: picture}), patch.object(px, "_panes", lambda t: t), \
+                patch.object(px, "row", lambda *_: G.Row(3, "Task", "web", state="done")), patch.object(px, "_resources", lambda: None), \
+                patch.object(peek, "pane_info", lambda w: ("Shell", w.title)), patch("kittymux_above.Preview", made):
+            with patch.object(peek.time, "monotonic", lambda: 100.0):
+                with patch.object(peek, "render", side_effect=paint.Error("no room")):
+                    peek.show(state)
+                self.assertIsNone(state.layer)
+                made.assert_not_called()
+                peek.show(state)                    # the next one may well be drawn
+        self.assertIs(state.layer, made.return_value)
+        self.assertTrue(made.call_args[0][1].startswith(b"\x89PNG"))
 
     def test_icons_centred_to_the_pixel_at_scales_1_133_and_2(self):
         try:

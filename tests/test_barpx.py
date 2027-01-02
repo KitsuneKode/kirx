@@ -1,10 +1,8 @@
 import io
-import struct
 import sys
 import unittest
 from unittest.mock import patch
 from dataclasses import replace
-import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
@@ -16,6 +14,7 @@ try:
 except (ImportError, ValueError) as e:      # cairo / pango / rsvg missing: the renderer is optional
     B = None
     _why = str(e)
+from pictures import decode_png, read_png  # noqa: E402
 
 PAL = None
 
@@ -29,41 +28,6 @@ def pal():
             c[f"color{i}"] = v
         PAL = th.from_colors(c)
     return PAL
-
-
-def decode_png(data: bytes):
-    """(width, height, rows of (r, g, b, a)) for the 8-bit RGBA PNGs cairo writes; no PIL needed."""
-    assert data[:8] == b"\x89PNG\r\n\x1a\n"
-    pos, idat, w, h, bpp = 8, b"", 0, 0, 4
-    while pos < len(data):
-        n, kind = struct.unpack(">I4s", data[pos:pos + 8])
-        body = data[pos + 8:pos + 8 + n]
-        if kind == b"IHDR":
-            w, h, depth, ctype = struct.unpack(">IIBB", body[:10])
-            assert (depth, ctype) in ((8, 6), (8, 2)), (depth, ctype)
-            bpp = 4 if ctype == 6 else 3
-        elif kind == b"IDAT":
-            idat += body
-        pos += 12 + n
-    raw, rows, prev, stride = zlib.decompress(idat), [], bytearray(w * bpp), w * bpp
-    for y in range(h):
-        f, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
-        for i in range(stride):
-            a = line[i - bpp] if i >= bpp else 0
-            b, c = prev[i], prev[i - bpp] if i >= bpp else 0
-            if f == 1:
-                line[i] = (line[i] + a) & 255
-            elif f == 2:
-                line[i] = (line[i] + b) & 255
-            elif f == 3:
-                line[i] = (line[i] + (a + b) // 2) & 255
-            elif f == 4:
-                p = a + b - c
-                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
-                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
-        rows.append([tuple(line[x * bpp:x * bpp + bpp]) + ((255,) if bpp == 3 else ()) for x in range(w)])
-        prev = line
-    return w, h, rows
 
 
 def session():
@@ -498,13 +462,15 @@ class RexBarTests(unittest.TestCase):
 
 @unittest.skipIf(B is None, "cairo or pango missing")
 class PngTests(unittest.TestCase):
-    def test_our_own_writer_gives_the_same_pixels_as_cairos(self):
+    def test_our_own_writer_gives_the_same_pixels_as_the_painters(self):
         rows = tuple(G.Row(i, f"task {i}", "web", state=s, active=i == 1, mark="claude") for i, s in enumerate(["working", "asking", "", "error"]))
         pic = B.render((G.Group("web", "main", rows),), pal(), 240, 300)
-        import cairo
-        surf = cairo.ImageSurface.create_from_png(io.BytesIO(pic.png))
-        self.assertEqual(decode_png(pic.png), decode_png(B._png(surf)))
-        self.assertNotEqual(pic.png, B._png(surf))              # and it was ours that wrote it
+        surf = read_png(pic.png)
+        painter_png = B._png(surf)
+        opaque_png = B._png(surf, True)
+        self.assertEqual(decode_png(pic.png), decode_png(painter_png))
+        self.assertEqual(decode_png(opaque_png), decode_png(painter_png))
+        self.assertNotEqual(opaque_png, painter_png)              # and it was ours that wrote it
 
 
 if __name__ == "__main__":

@@ -235,6 +235,7 @@ def show(state):
     width = min(round(WIDTH * scale), vw - left - round(GAP * scale))
     if width < 120 * scale or vh < 110 * scale:
         return
+    import kittymux_paint as dp
     import kittymux_psp
     import kittymux_switches
     from kittymux_place import clean
@@ -251,22 +252,24 @@ def show(state):
             report = rec
     label = "Waiting for permission" if report.get("kind") == "permission" else LABEL.get(row.state, "")
     detail = "" if private else clean(report.get("msg") or row.message or row.meta)[:400]
-    png, h = render(row, panes, panes[index][0], label, detail, pal, width, vh - 2 * GAP, scale, px._resources())
+    try:
+        png, h = render(row, panes, panes[index][0], label, detail, pal, width, vh - 2 * GAP, scale, px._resources())
+    except dp.Error:              # the painter refused the picture: no preview this time
+        return
     _, top = above.position(vw, vh, width, h, (left, band.y0))
     state.layer = above.Preview(origin, png, (left, top, width, h), (cw, ch), vw)
     state.warm_until = time.monotonic() + WARM_S
 
 
 def render(row, panes, app, label, detail, pal, width, limit, scale, resources):
-    import cairo
     import kittymux_agents as agents
     import kittymux_barpx as bar
-    from kittymux_paint import Painter
+    import kittymux_paint as dp
     from kittymux_theme import raised, blend
 
     w = width / scale
     room = w - 2 * INSET
-    measure = Painter(cairo.Context(cairo.ImageSurface(cairo.FORMAT_ARGB32, 1, 1)), scale, pal, resources)
+    measure = dp.Painter(dp.Canvas(dp.Surface(1, 1)), scale, pal, resources)
     title = row.title or row.project or "Untitled"
     age = row.age
     if isinstance(row.since, (int, float)) and row.since and label:
@@ -288,8 +291,8 @@ def render(row, panes, app, label, detail, pal, width, limit, scale, resources):
         items = items[:capacity - 1] + [("", f"+{remaining} more panes")] if capacity else []
     height += len(items) * PANE_LINE
     h = min(limit, round(height * scale))
-    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width, h)
-    pt = Painter(cairo.Context(surface), scale, pal, resources)
+    surface = dp.Surface(width, h)
+    pt = dp.Painter(dp.Canvas(surface), scale, pal, resources)
     base = raised(pal)
     pt.fill_rrect(0, 0, w, h / scale, RADIUS, base)
     pt.stroke_rrect(.5, .5, w - 1, h / scale - 1, RADIUS, blend(pal.text, base, .18), width=1)

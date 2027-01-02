@@ -44,7 +44,7 @@ FAKE
 chmod 700 "$T/claude"
 private=(env -i GIT_CONFIG_GLOBAL=/dev/null PATH="$T:$PATH" HOME="$HOME_TEST" SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-kitty
     XDG_RUNTIME_DIR="$RUN" KITTYMUX_SOCKET_DIRS="$RUN" KITTYMUX_STATE="$STATE" KITTY_CONFIG_DIRECTORY="$CFG"
-    KITTY_CACHE_DIRECTORY="$T/cache" KITTYMUX_PXBAR=0 KITTYMUX_NOTIFY=0 KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock"
+    KITTY_CACHE_DIRECTORY="$T/cache" KITTYMUX_PXBAR=0 KITTYMUX_NOTIFY=0 KITTYMUX_PAINTER="${KITTYMUX_PAINTER:-}" KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock"
     DISPLAY="$DISPLAY" LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa)
 for module in "$ROOT"/python/kittymux_*.py; do ln -s "$module" "$CFG/"; done
 sed "s|@KITTYMUX_HOME@|$ROOT|g" "$ROOT/kittymux-keys.conf.tpl" >"$CFG/keys.conf"

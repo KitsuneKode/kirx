@@ -21,6 +21,7 @@ Used when present:
 | Python GObject and a notification daemon (or `notify-send` for basic notices) | Desktop notifications. A daemon with action support adds the Jump to it action. |
 | `rofi` or `fuzzel`    | `kirx pick --menu rofi`, a picker from your window manager.       |
 | `hyprctl`             | Focusing the right window on Hyprland when you jump.                  |
+| `python-cairo`, `python-gobject`, `librsvg`, or Rust | The sidebar and the card as pictures. With Cargo the checkout installer builds [kirX's own painter](/docs/users/customization#the-painter) and the pane card encoder. |
 | `shader-slang`        | The hover and close cross in the sidebar, and the outline of the pane you are in. |
 
 ## Install
@@ -31,7 +32,7 @@ When the first archive release is published, Arch, Fedora, Debian and Ubuntu use
 curl --proto '=https' --proto-redir '=https' -fsSL https://raw.githubusercontent.com/KitsuneKode/kirx/main/get-kirx.sh | bash
 ```
 
-Review the command before agreeing to install missing system packages. kirX checks the archive against SHA256SUMS and links the selected version under `~/.local/share/kirx/current`. On Ubuntu, Debian and Linux Mint with missing or outdated kitty, it also downloads the official kitty 0.51.1 bundle into that folder’s parent and links it in `~/.local/bin`. Start `~/.local/bin/kitty` directly or put `~/.local/bin` first on PATH and open a fresh shell to avoid a cached older kitty. The bundle’s private Python uses the text sidebar. A distro kitty with Cairo, Pango and Rsvg in its Python can draw the sidebar. The download includes native helpers and shaders for kitty 0.51.1.
+Review the command before agreeing to install missing system packages. kirX checks the archive against SHA256SUMS and links the selected version under `~/.local/share/kirx/current`. On Ubuntu, Debian and Linux Mint with missing or outdated kitty, it also downloads the official kitty 0.51.1 bundle into that folder’s parent and links it in `~/.local/bin`. Start `~/.local/bin/kitty` directly or put `~/.local/bin` first on PATH and open a fresh shell to avoid a cached older kitty. The download includes kirX’s Rust painter, native helpers and shaders for kitty 0.51.1. kirX uses Cairo when kitty’s Python has Cairo, Pango and Rsvg. If neither painter is available, the sidebar and palette use text and panes keep regular headers.
 
 SHA256SUMS catches damaged downloads. Anyone able to replace both the archive and the checksum can make them agree. With a signed-in GitHub CLI that supports attestations, setup also checks the archive’s [build attestation](https://cli.github.com/manual/gh_attestation_verify) against this repository and its release workflow. A failed check stops the install. If GitHub CLI is missing, signed out or too old, setup warns that only the checksum was checked.
 

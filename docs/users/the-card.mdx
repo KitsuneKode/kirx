@@ -84,7 +84,7 @@ Every kirX key and what it does, read from your own configuration, then your kit
 
 ## Without pictures
 
-The card and the sidebar are drawn as pictures. That needs cairo, Pango and librsvg for the Python that kitty runs. Without them, or with `kirx settings off pxbar`, you get the same card and the same rows in text.
+The card and the sidebar are drawn as pictures. kirX uses cairo, Pango and librsvg, or [its own painter](/docs/users/customization#the-painter) where kitty's Python has none of them. Without either, or with `kirx settings off pxbar`, you get the same card and the same rows in text.
 
 ## Rex server
 

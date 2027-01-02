@@ -9,11 +9,10 @@ import sys
 from pathlib import Path
 
 import kittymux_atlas as atlas
+import kittymux_sharedlib
 
 ROOT = Path(__file__).resolve().parents[1]
-LIB = ROOT / "native/target/release/libcards_encode.so"
-if not LIB.is_file():  # Pre-workspace install.
-    LIB = ROOT / "native/cards-encode/target/release/libcards_encode.so"
+LIB = kittymux_sharedlib.LIB
 PIPE = str(ROOT / "assets/shaders/kittymux-pxbar-cards.pipeline")
 ACTIONS = ("right", "down", "float", "zoom", "close")
 
@@ -45,20 +44,14 @@ def targets(rect, scale, active, name_width):
     return (l, t, buttons[0][1][0] if buttons else r, bottom), buttons
 
 
-_held = globals().get("_held", {})      # file → the descriptor it was loaded through; a module reload keeps it
+_held = globals().get("_held", {})      # what was said once; a module reload keeps it
 
 
 @lru_cache(maxsize=1)
 def encoder():
     """The PNG encoder, or None when this build cannot draw cards. Remembered either way until the next reload."""
-    # The loader knows a library by its path, so after an upgrade it hands a running kitty the OLD one again. A descriptor that
-    # stays open is a name nothing else has had; a file that did not change is still mapped only once.
     try:
-        st = os.stat(LIB)
-        key = st.st_dev, st.st_ino, st.st_mtime_ns
-        if key not in _held:
-            _held[key] = os.open(LIB, os.O_RDONLY | os.O_CLOEXEC)
-        fn = ct.CDLL(f"/proc/self/fd/{_held[key]}").encode
+        fn = kittymux_sharedlib.load(LIB).encode
     except (OSError, AttributeError):
         return None
     fn.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_size_t, ct.c_void_p, ct.c_size_t]

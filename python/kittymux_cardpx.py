@@ -1,6 +1,6 @@
 """The palette's card as a picture: the sidebar's system (kittymux_barpx: one step, one radius, one ink, one accent) on a
-surface a little above the pane. Pure: no kitty imports; needs cairo, pango and rsvg. The items and their order are
-kittymux_palette's; without cairo the same items are drawn as text cells."""
+surface a little above the pane. Pure: no kitty imports; draws through kittymux_paint. The items and their order are
+kittymux_palette's; without a painter the same items are drawn as text cells."""
 from __future__ import annotations
 
 import math

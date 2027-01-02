@@ -1,5 +1,5 @@
 """The sidebar as a picture (docs/design/PARITY.md). kitty shows it as the OS window's background image through blank
-tab-bar cells (kittymux_pxbar). Pure: no kitty imports. Needs cairo, pango and rsvg (kittymux_paint).
+tab-bar cells (kittymux_pxbar). Pure: no kitty imports. Needs a painter (kittymux_paint).
 
 One visual system: an 8 px step, 18 px text lines, one radius, two text sizes, one accent. A row is its agent's or
 program's mark in one ink, its title, and at most one state mark: an accent dot (needs you), three dots (working), a green
@@ -31,7 +31,7 @@ _AGENT_MARKS = frozenset(
     k for k in (*(_logos.key_for_agent(a) for a in _agents.AGENTS), *_agents.AGENTS, *_agents.BRANDS.values()) if k
 )
 
-UI = "SF Pro Text, Inter, Cantarell, sans-serif"     # the desktop's own face first
+UI = dp.UI_FONT
 STEP = 8            # every distance is this or half of it
 INSET = STEP        # rows sit this far in from each edge
 PAD = 2 * STEP      # what a row holds starts here
@@ -281,7 +281,7 @@ def _faded(pt: dp.Painter, x, cy, text, size, color, room, *, fade: float = FADE
     s, cr = pt.s, pt.cr
     lo = pt.layout(text, size, **kw)
     w, h = pt.size(lo)
-    if w <= room * s + 0.5:                    # a room measured from this very text can round a hair short
+    if w <= room * s + 0.5:                                # a room measured from this very text can round a hair short
         pt.show(lo, x * s, cy * s - h / 2, color)
         return w / s
     cr.save()
@@ -675,6 +675,10 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
 
 def picture_png(surf, opaque: bool = False) -> bytes:
     """Reuse the optional lossless cards encoder, including for translucent rims."""
+    if dp.PAINTER == "rust":
+        out = io.BytesIO()
+        surf.write_to_png(out)
+        return out.getvalue()
     from kittymux_cards import native_png
     return native_png(surf) or _png(surf, opaque)
 
