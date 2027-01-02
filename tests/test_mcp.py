@@ -68,7 +68,7 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(init["result"]["protocolVersion"], "2025-06-18")
         self.assertIn("tools", init["result"]["capabilities"])
         self.assertEqual({t["name"] for t in listing["result"]["tools"]},
-                         {"kirx_tabs", "kirx_inbox", "kirx_read_pane", "kirx_wait_state"})
+                         {"kirx_tabs", "kirx_inbox", "kirx_read_pane", "kirx_wait_state", "kirx_wait_exit"})
         self.assertEqual(inbox["result"]["structuredContent"]["events"], [])
         self.assertEqual(ping, {"jsonrpc": "2.0", "id": 1, "result": {}})
 
@@ -327,11 +327,24 @@ class ServerTests(unittest.TestCase):
         secret = "glpat-" + "x" * 20
         self.assertNotIn(secret, mcp.redact("log " + secret))
 
+    def test_exit_wait_only_accepts_tracked_panes_and_real_status(self):
+        variables = {}
+        def response(cmd):
+            self.assertEqual(cmd[-3:], ["ls", "--match", "id:7"])
+            return json.dumps([{"tabs": [{"windows": [{"id": 7, "user_vars": variables}]}]}])
+        with patch.object(mcp, "pane_socket", return_value=("unix:/private/mykitty-1234", "7")), \
+                patch.object(mcp, "bounded_output", side_effect=response):
+            self.refused("wait_exit", key=KEY, timeout=0)
+            variables["kirx_opener"] = "kitty:1234:1"
+            self.assertTrue(self.call("wait_exit", key=KEY, timeout=0)["timed_out"])
+            variables["kirx_exit"] = "7"
+            self.assertEqual(self.call("wait_exit", key=KEY), {"key": KEY, "timed_out": False, "exit_status": 7})
+
     def test_wait_state_and_since(self):
         self.assertFalse(self.call("wait_state", key=KEY, states=["waiting"])["timed_out"])
         self.assertFalse(self.call("wait_state", key=KEY, since=41)["timed_out"])
         self.assertTrue(self.call("wait_state", key=KEY, since=42, timeout=0)["timed_out"])
-        self.refused("wait_state", key=KEY, states=["working"])
+        self.assertTrue(self.call("wait_state", key=KEY, states=["working"], timeout=0)["timed_out"])
         self.refused("wait_state", key=KEY, timeout=0)
         with patch.object(mcp.time, "monotonic", side_effect=[0, 30]):
             self.assertTrue(self.call("wait_state", key=KEY, states=["done"], timeout=999)["timed_out"])

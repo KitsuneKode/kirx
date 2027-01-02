@@ -97,3 +97,5 @@ Part of the agent guide: start at [AGENTS.md](../../AGENTS.md) (the rules and th
 
 - **A disappearing row is normal.** A question can outlive its anchor. A failed overlay geometry callback can leave the next pane without a render screen and crash kitty when it attaches that pane again.
 - **Whole windows skip child removal callbacks.** Release card input before the manager is destroyed. A held screen still needs native removal, but editing a discarded WindowList would notify a manager that is already gone. Both moving and restoring tabs use `Tab.take_over_from`, which empties the old tab. Earlier pane closes follow the replacement.
+
+- In `kitty @ ls` a background tab can mark its active pane `is_focused`. Check both tab and pane activity. For a background close, include `and not state:focused` in the kitty match to recheck at dispatch.

@@ -21,6 +21,7 @@ PR = {
     "psp": 2,            # OSC relay and no-relay control (state)
     "resume": 23,        # agent-specific resume argv, pruning (exit_save)
     "socket": 11,        # printed escape cannot control kitty (workflows)
+    "agent_panes": 15,   # companion ownership, focus, exit and redaction
     "spawn": 21,         # real spawn chords, picker, mute (panes)
     "inbox": 13,         # OSC 99 delivery, focus acknowledgement (state)
     "notices": 10,       # private notification bus, replacement and withdrawal (inbox)

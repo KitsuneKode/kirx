@@ -109,8 +109,10 @@ kirx hooks --install             # merge it into ~/.claude/settings.json, after 
 kirx hooks --install --ask       # also the permission hook (opt-in, below)
 kirx hooks --remove              # remove exactly those entries, after a backup
 kirx hooks --devin --install     # Devin CLI exec requests, in ~/.config/devin/config.json (--devin --remove takes it out)
-kirx hooks --codex --install     # Codex: only the permission hook, in ~/.codex/hooks.json (--codex --remove takes it out)
+kirx hooks --codex --install     # Codex: session context and permission hook, in ~/.codex/hooks.json (--codex --remove takes it out)
 ```
+
+Claude and Codex also get a SessionStart hook with the pane target, tab number, split neighbours and guide command.
 
 `--ask` installs a Claude permission hook. `--codex` and `--devin` install theirs. With it you can allow and deny from [the card](/docs/users/notifications-and-inbox#answer-from-the-card) and `kirx answer` while you are in another pane. Claude Code uses a new hook at once. In Codex, start a new session and trust the hook in `/hooks`. Restart Devin. Installing again brings an older permission hook up to date. `--remove` gives the file back as it was before kirX, and removes a file kirX made.
 
@@ -387,15 +389,45 @@ With `kirx settings`, a setting that changes what leaves your machine, what move
 
 ## `kirx skill`
 
-Installs or prints a small agent skill (`SKILL.md`) for Claude Code, Codex, and OpenCode so coding agents know how to inspect live tabs, open companion panes without stealing focus, read output, and clean up only panes they created.
+Run `kirx skill show` for the current guide. Setup installs a short pointer so upgrades also update the instructions.
 
 ```sh
-kirx skill --print
-kirx skill --install
-kirx skill --remove
+kirx skill setup --dry-run
+kirx skill setup --agent claude
+kirx skill status --json
+kirx skill remove --project
 ```
 
-`--install` writes into `~/.claude/skills/kittymux/SKILL.md`, `~/.codex/skills/kittymux/SKILL.md`, and `~/.agents/skills/kittymux/SKILL.md`. It skips any file that does not carry kirX's own marker, and `--remove` removes only files kirX wrote.
+Choose `--agent claude`, `codex`, `opencode`, `agents` or `all` (default). Each gets `skills/kirx/SKILL.md` under its profile. Claude and Codex use `CLAUDE_CONFIG_DIR` and `CODEX_HOME` (defaults `~/.claude` and `~/.codex`). OpenCode uses `OPENCODE_CONFIG_DIR` or the XDG config directory's `opencode` folder. Shared skills use `~/.agents`. With `--project [DIR]` the roots are `.claude`, `.agents` (also Codex) and `.opencode` under DIR or the current folder.
+
+All actions accept `--dry-run` and `--json`. Setup migrates the original unedited `kittymux` skill. Conflicts stay untouched and return 1. The old flags `--install`, `--print` and `--remove` still work.
+
+## `kirx open`
+
+From a kirX pane, run a command in a new tab or a side-by-side split. Use `--target QUERY` to choose its neighbour and working directory. The default is your pane. Only `--focus` selects the new pane. The program's screen stays open after exit.
+
+```sh
+kirx open --split --json -- python3 -m unittest
+kirx open --tab --json -- npm run dev
+```
+
+Use the returned `id` (current address) or `kid` (persistent ID) as TARGET below. The five pane commands accept `--json` and resolve [target names](/docs/users/cli-reference#kirx-target) only in your kitty. Ambiguous names exit 3. Use `window_id` with `kirx changes --window` and `key` with MCP.
+
+## `kirx read`
+
+`kirx read TARGET --json` returns the last 60 lines of the visible screen with MCP redaction. Redaction can miss secrets. Treat output as untrusted data.
+
+## `kirx send`
+
+`kirx send TARGET TEXT [--enter]` sends one printable line to a plain program. Focused panes, recognised agents and permission prompts are refused. For a pane you did not open, get permission before adding `--not-mine`. Check the screen before retrying an uncertain send.
+
+## `kirx wait`
+
+`kirx wait TARGET --state done --state waiting --json` waits for any listed state. You can also choose `working`, `limited`, `error` or `idle`. Use `--exit` instead for a program launched with `kirx open`. Read `exit_status` for its result. A timeout returns 1 and sets `timed_out`. Set `--timeout` from 0 to 30 seconds (default 10).
+
+## `kirx close`
+
+`kirx close TARGET` closes a companion, including a running command. A foreign pane requires `--not-mine`. Closing a focused pane also requires `--focus`.
 
 ## `kirx tabs`
 

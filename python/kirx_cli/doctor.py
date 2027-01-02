@@ -21,7 +21,7 @@ from . import HOME_DIR, VERSION
 from .agents import _resume_agents, probe_agent
 from .banner import banner
 from .common import BAD, CFG, OK, STATE, WARN, c
-from .hooks import ASK_FILES, HOOK_EVENTS, ask_path, ask_plan
+from .hooks import _there, ASK_FILES, HOOK_EVENTS, ask_path, ask_plan
 from .keys import _hypr_conflicts, _key_clashes, twin_hints
 from .sockets import _ls, _run, _socket_pid, _sockets
 
@@ -333,7 +333,7 @@ def _check_live_kitty(r) -> list[str]:
 def _check_hooks(r) -> None:
     print("\nagent hooks (status dots, messages, notifications)")
     hooks_ok = False
-    sj = os.path.expanduser("~/.claude/settings.json")
+    sj = ask_path("claude", os.environ)
     if os.path.exists(sj) and "mux-status" in open(sj, encoding="utf-8", errors="replace").read():
         hooks_ok = True
         try:
@@ -342,6 +342,9 @@ def _check_hooks(r) -> None:
             have = {}
         missing = [e for e in HOOK_EVENTS if not any("mux-status" in h.get("command", "") for g in have.get(e, [])
                                                      if isinstance(g, dict) for h in g.get("hooks", []))]
+        if not any(_there(h.get("command", ""), "mux-context") for g in have.get("SessionStart", [])
+                   if isinstance(g, dict) for h in g.get("hooks", [])):
+            missing.append("SessionStart")
         if missing:
             r.warning(f"Claude Code hooks lack {', '.join(missing)}",
                       "run `kirx hooks --install` (backs up settings.json first): Claude then reports a finished "
@@ -350,7 +353,7 @@ def _check_hooks(r) -> None:
             r.ok("Claude Code hooks call mux-status (all events)")
     elif shutil.which("claude"):
         r.warning("Claude Code found but no mux-status hooks", "see README → Agent status hooks (or: kirx hooks)")
-    cx = os.path.expanduser("~/.codex/config.toml")
+    cx = os.path.join(os.path.dirname(ask_path("codex", os.environ)), "config.toml")
     if os.path.exists(cx) and "mux-status" in open(cx, encoding="utf-8", errors="replace").read():
         r.ok("Codex notify calls mux-status")
     plans = [ask_plan(a, ask_path(a, os.environ)) for a in ASK_FILES if shutil.which(a)]

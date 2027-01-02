@@ -222,7 +222,7 @@ class HooksTests(unittest.TestCase):
 
     def test_adds_every_event_to_empty(self):
         merged, added = self.m.merge_hooks({})
-        self.assertEqual(sorted(added), ["Notification", "PostToolUse", "SessionEnd", "Stop", "UserPromptSubmit"])
+        self.assertEqual(sorted(added), ["Notification", "PostToolUse", "SessionEnd", "SessionStart", "Stop", "UserPromptSubmit"])
         self.assertNotIn("PermissionRequest", merged["hooks"])     # opt-in: the agent waits for it before its own prompt
         merged, added = self.m.merge_hooks({}, ask=True)
         self.assertIn("PermissionRequest", added)
@@ -288,7 +288,7 @@ class HooksTests(unittest.TestCase):
         cur = {"model": "opus", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo mine"}]}]}}
         merged, _ = self.m.merge_hooks(cur, ask=True)
         pruned, gone = self.m.remove_hooks(merged)
-        self.assertEqual(sorted(gone), ["Notification", "PermissionRequest", "PostToolUse", "SessionEnd", "Stop", "UserPromptSubmit"])
+        self.assertEqual(sorted(gone), ["Notification", "PermissionRequest", "PostToolUse", "SessionEnd", "SessionStart", "Stop", "UserPromptSubmit"])
         self.assertEqual(pruned, cur)
 
     def other_kirx(self):
@@ -309,11 +309,11 @@ class HooksTests(unittest.TestCase):
             self.assertEqual(self.m.remove_hooks(merged), (mine, [e for e in merged["hooks"] if merged["hooks"][e] != mine["hooks"].get(e)]))
             self.assertEqual(self.m.remove_hooks(mine), (mine, []))
 
-    def test_codex_remove_takes_only_the_ask_hook(self):
+    def test_codex_remove_keeps_manual_status(self):
         cur = {"hooks": {"Stop": [{"hooks": [{"command": self.other_kirx() + "/bin/mux-status done"}]}]}}      # added by hand
         merged, _ = self.m.merge_hooks(cur, "codex", status=False, ask=True)
-        pruned, gone = self.m.remove_hooks(merged, ("mux-ask",))
-        self.assertEqual((pruned, gone), (cur, ["PermissionRequest"]))
+        pruned, gone = self.m.remove_hooks(merged, ("mux-ask", "mux-context"))
+        self.assertEqual((pruned, gone), (cur, ["SessionStart", "PermissionRequest"]))
 
     def test_the_codex_snippet_is_the_codex_hook(self):
         rc, out, _ = self.run_cli(self.m.hooks, ["--codex"]) if hasattr(self, "run_cli") else (None, None, None)
@@ -446,17 +446,17 @@ class HooksTests(unittest.TestCase):
             self.assertEqual(victim.read_text(), "original")
             self.assertFalse(path.is_symlink())
 
-    def test_codex_gets_only_the_ask_hook(self):
+    def test_codex_gets_context_and_ask(self):
         merged, added = self.m.merge_hooks({"hooks": {"SessionStart": [{"hooks": [{"command": "x"}]}]}}, "codex", status=False, ask=True)
-        self.assertEqual(added, ["PermissionRequest"])
+        self.assertEqual(added, ["SessionStart", "PermissionRequest"])
         self.assertTrue(merged["hooks"]["PermissionRequest"][0]["hooks"][0]["command"].endswith("bin/mux-ask codex 570"))
-        self.assertEqual(merged["hooks"]["SessionStart"], [{"hooks": [{"command": "x"}]}])
+        self.assertEqual(merged["hooks"]["SessionStart"][:1], [{"hooks": [{"command": "x"}]}])
         again, added2 = self.m.merge_hooks(merged, "codex", status=False, ask=True)
         self.assertEqual((again, added2), (merged, []))
 
     def test_asking_again_brings_an_older_permission_hook_up_to_date_and_leaves_others(self):
         old = {"hooks": {"PermissionRequest": [{"matcher": "Bash", "hooks": [{"type": "command", "command": self.other_kirx() + "/bin/mux-ask claude", "timeout": 60}, {"command": "echo mine"}]}]}}
-        merged, added = self.m.merge_hooks(old, status=False, ask=True)
+        merged, added = self.m.merge_hooks(old, status=False, ask=True, context=False)
         group, = merged["hooks"]["PermissionRequest"]
         self.assertEqual((added, group["matcher"], group["hooks"][1]), (["PermissionRequest"], "Bash", {"command": "echo mine"}))
         self.assertEqual((group["hooks"][0]["timeout"], group["hooks"][0]["command"].split()[1:]), (600, ["claude", "570"]))

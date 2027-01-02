@@ -79,7 +79,8 @@ One Cargo workspace in `native/` shares a lockfile, dependencies and a release d
 - `python/pane-kit.py` — the numbered pane controls overlay closes before kitty moves the pane. Its `split` argument skips the overlay and uses `kittymux_tabactions.split_pane` to split a Rex pane along its longer side, as the palette does.
 - `tests/look.sh` — pictures of every scene in a private kitty, dark or light, this checkout or another, and with `KMX_CPU` the cost at rest. `tests/settled.py` tells it when the shaders are on.
 - `bin/kirx-mcp` starts `python/kittymux_mcp.py`. It owns stdio framing, bounded snapshot views and pane redaction. Waits use a bounded worker pool. Answers require opt-in and a fresh Zenity confirmation in `kittymux_answer.confirm_mcp_answer`. Hook replies use the request ID. Screen decisions are refused.
-- `python/kittymux_skill.py` (pure) — `kittymux skill --install|--print|--remove` and `kittymux tabs --json` (live `tabs.json` reader that drops dead kitty PIDs). Installs a managed `SKILL.md` (marked with `<!-- kittymux-managed-skill -->`) into `~/.claude/skills/kittymux`, `~/.codex/skills/kittymux`, and `~/.agents/skills/kittymux`, never overwriting or removing unowned user files.
+- `python/kittymux_skill.py` owns the CLI guide, profile selection, exact-content migration and the live tabs reader.
+- `python/kittymux_panes.py` scopes targets to the invoking kitty, tags companions with their opener and checks sends. `bin/mux-run` reports exit status through a pane variable and holds the screen. The CLI shares bounded reads and waits with MCP. `bin/mux-context` reads only pane IDs and tab numbers for SessionStart.
 - `kittymux.conf` — main config (included from the user's kitty.conf)
 - `kittymux-keys.conf.tpl` — keybind template; `install.sh` renders
   `@KITTYMUX_HOME@` into a generated conf. **Edit the .tpl, never the output.**
