@@ -46,8 +46,14 @@ class PainterTests(unittest.TestCase):
         self.assertRegex(self.run_settings("list")[1], r"painter +auto ")
         self.assertEqual(self.run_settings("painter", "rust")[0], 0)
         self.assertEqual(self.run_settings("painter"), (0, "rust\n"))
+        self.assertEqual(self.run_settings("set", "painter", "cairo")[0], 0)
+        self.assertEqual(self.run_settings("painter"), (0, "cairo\n"))
+        self.assertEqual(self.run_settings("set", "painter", "auto")[0], 0)
+        self.assertFalse(os.path.exists(saved))
         with mock.patch("sys.stderr", io.StringIO()):
             self.assertEqual(self.run_settings("painter", "crayons")[0], 2)
+            self.assertEqual(self.run_settings("set", "painter", "crayons")[0], 2)
+        self.assertEqual(self.run_settings("painter", "rust")[0], 0)
         self.assertTrue(os.path.exists(saved))
         for target in ("painter", "all"):
             settings.kittymux_switches.set_painter(self.dir.name, "cairo")
@@ -55,7 +61,8 @@ class PainterTests(unittest.TestCase):
             self.assertFalse(os.path.exists(saved), target)
         self.assertIn("already the default", self.run_settings("reset", "painter")[1])
 
-    def doctor_says(self, answer, wanted="auto"):
+    def doctor_says(self, paint="", why="", wanted="auto", noise=""):
+        answer = noise + json.dumps({"compat": True, "detail": "", "paint": paint, "why": why}) + "\n"
         settings.kittymux_switches.set_painter(self.dir.name, wanted)
         out, done = io.StringIO(), subprocess.CompletedProcess([], 0, answer, "")
         with patch.object(doctor.subprocess, "run", return_value=done), patch.object(doctor, "_kitty_version", return_value=(0, 51, 1)), redirect_stdout(out):
@@ -65,11 +72,12 @@ class PainterTests(unittest.TestCase):
         return lines[0]
 
     def test_doctor_has_one_line_about_it(self):
-        self.assertIn("pictures: kirX's painter", self.doctor_says("rust\tNo module named 'cairo'\n"))
-        self.assertIn("pictures: cairo", self.doctor_says("noise\ncairo\t\n"))
-        self.assertIn("is from another version of kirX", self.doctor_says("\tNo module named 'cairo'; x.so is from another version of kirX (1, not 2)\n"))
-        self.assertIn("with Cairo, not with kirX's painter: x.so is not there", self.doctor_says("cairo\tx.so is not there\n", "rust"))
-        self.assertIn("did not answer", self.doctor_says(""))
+        self.assertIn("pictures: kirX's painter", self.doctor_says("rust", "No module named 'cairo'"))
+        self.assertIn("pictures: cairo", self.doctor_says("cairo", noise="noise\n"))
+        self.assertIn("is from another version of kirX", self.doctor_says(why="No module named 'cairo'; x.so is from another version of kirX (1, not 2)"))
+        self.assertIn("with Cairo, not with kirX's painter: x.so is not there", self.doctor_says("cairo", "x.so is not there", "rust"))
+        with patch.object(doctor.json, "loads", side_effect=ValueError):
+            self.assertIn("did not answer", self.doctor_says())
 
 
 class UsedWrongly(unittest.TestCase):

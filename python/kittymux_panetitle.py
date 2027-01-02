@@ -48,7 +48,7 @@ _APP_LABELS = {
     "sh": "sh",
     "kitty": "kitty",
 }
-_GENERIC = frozenset({"", "kitty", "zsh", "bash", "fish", "sh", "node", "~"})
+_GENERIC = frozenset({"", "kitty", "zsh", "bash", "fish", "sh", "node", "~", "kirx-rex-attach"})
 _BOLD, _NOBOLD, _RESET = "\x1b[1m", "\x1b[22m", "\x1b[0m"
 
 

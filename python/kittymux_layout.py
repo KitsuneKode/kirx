@@ -806,15 +806,25 @@ def hold_shaders(conf: str, sdir: str) -> str:
         from kitty.fast_data_types import get_boss
     except ImportError:
         return conf
+    if not _start_supported():
+        return conf
     rt = sys.modules.setdefault("_kittymux_start_rt", types.SimpleNamespace(shaders=(), helper=None, timer=None))
     if get_boss() is not None and not rt.shaders:
         return conf
     lines = conf.splitlines(keepends=True)
     names = tuple(name for line in lines if line.startswith("custom_shaders ") for name in line.split()[1:])
     if get_boss() is None and names and _shaders_ready(names, sdir):
+        rt.cached = True
         return conf
     rt.shaders = names
     return "".join(line for line in lines if not line.startswith("custom_shaders "))
+
+
+def _start_supported() -> bool:
+    try:
+        return _import_here("kittymux_start").supported()
+    except Exception:
+        return False
 
 
 def _shaders_ready(names, sdir: str) -> bool:

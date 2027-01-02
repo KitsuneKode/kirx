@@ -67,6 +67,8 @@ class Painting(unittest.TestCase):
         """A missing library falls back to Cairo, and then the whole second run of these tests would prove nothing."""
         if ASKED in ("rust", "cairo"):
             self.assertEqual((dp.PAINTER, dp.WHY), (ASKED, ""))
+        elif LIB.is_file():
+            self.assertEqual((dp.PAINTER, dp.WHY), ("rust", ""))
 
     def test_pixels_can_be_written_and_come_back(self):
         surf = dp.Surface(5, 3)
@@ -124,6 +126,48 @@ class Painting(unittest.TestCase):
         self.assertGreaterEqual(len(ink), 40)
         self.assertTrue(8 <= wide <= 20 and 10 <= high <= 20, (wide, high))
 
+    def test_a_command_is_drawn_sign_by_sign(self):
+        zeros = dp.Painter(dp.Canvas(dp.Surface(1, 1)), 1, th.from_colors({})).text_w("0" * 100, 20, family=dp.MONO_FONT)
+        size = 20 * 1199 / zeros                     # a sign is just under 12 pixels wide in any font, so that signs set one by one fall on the same pixels
+
+        def drawn(*parts, plain=True):
+            surf = dp.Surface(420, 40)
+            pt, x = dp.Painter(dp.Canvas(surf), 1, th.from_colors({})), 4
+            for part in parts:
+                x += pt.text(x, 20, part, size, 0xFFFFFF, family=dp.MONO_FONT, plain=plain)
+            surf.flush()
+            return bytes(surf.get_data())
+        for joined in ("->", "!=", "==", "www", "<=>"):
+            worst = max(abs(a - b) for a, b in zip(drawn(joined), drawn(*joined)))
+            self.assertLess(worst, 64, joined)
+
+    def test_a_command_hides_nothing_and_keeps_its_order(self):
+        """What a right-to-left override, a zero width space or a control does to a title, it cannot do to a command: the picture is the one of its written-out name."""
+        def drawn(text, plain):
+            surf = dp.Surface(900, 30)
+            width = dp.Painter(dp.Canvas(surf), 1, th.from_colors({})).text(4, 15, text, 13, 0xFFFFFF, family=dp.MONO_FONT, plain=plain)
+            surf.flush()
+            return width, bytes(surf.get_data())
+        for code in (0x202E, 0x2066, 0x200B, 0x200D, 0xFEFF, 0x3164, 0x2800, 0xFE0F, 0xA0, 0x07, 0x0A, 0x1B, 0x7F, 0x2028, 0xE0041):
+            hidden, written = f"rm {chr(code)}gpj.exe", f"rm ⟨U+{code:04X}⟩gpj.exe"
+            self.assertEqual(drawn(hidden, True), drawn(written, True), hex(code))
+            self.assertNotEqual(drawn(hidden, True), drawn("rm gpj.exe", True), hex(code))
+        # The signs between two words read from the right stay between them, in the order they run: "1" left of "2", not the other way round.
+        one, two, rest = "\u05d0/1", "/\u05d1", "/2\u05d2"     # a letter in each: signs after it are in its font
+        self.assertAlmostEqual(drawn(one + two + rest, True)[0], sum(drawn(part, True)[0] for part in (one, two, rest)), delta=3)
+        self.assertNotEqual(drawn("\u05d0/1/\u05d1", True)[1], drawn("\u05d0/1/\u05d1", False)[1])
+
+    def test_a_command_wider_than_its_room_gets_smaller(self):
+        surf = dp.Surface(400, 30)
+        pt = dp.Painter(dp.Canvas(surf), 1, th.from_colors({}))
+        for text, room in (("x" * 60, 200), ("short", 200), ("\u65e5" * 40, 300)):
+            try:
+                self.assertLessEqual(pt.whole(4, 15, text, 13, 0xFFFFFF, room, family=dp.MONO_FONT), room)
+            except dp.Error:                          # no font here has the letter: the command is asked in text
+                self.assertFalse(text.isascii())
+        with patch.object(pt, "text_w", return_value=900), self.assertRaises(dp.Error):        # letters that do not get smaller
+            pt.whole(4, 15, "short", 13, 0xFFFFFF, 200, family=dp.MONO_FONT)
+
     def test_titles_from_anywhere_draw(self):
         surf = dp.Surface(300, 30)
         pt = dp.Painter(dp.Canvas(surf), 1.33, self.pal)
@@ -165,28 +209,39 @@ class Choice(unittest.TestCase):
             self.assertEqual(SW.painter(d, {}), ("auto", "default"))
 
     def test_which_painter_is_taken(self):
-        """`auto` keeps Cairo while it is there, `rust` may fall back on it, and `cairo` may not fall back on anything."""
+        """`auto` uses Rust when its library is built, else Cairo, else text; `cairo` never falls back to Rust."""
         report = "import kittymux_paint as p; print(p.PAINTER, '|', p.WHY)"
+        maps_check = (
+            "import sys, kittymux_paint as p; "
+            "bad_mods = [m for m in sys.modules if m == 'cairo' or m == 'gi' or m.startswith('gi.')]; "
+            "maps = open('/proc/self/maps').read().lower(); "
+            "bad_maps = [k for k in ('_cairo', 'pycairo', 'libcairo', 'libpango', 'librsvg', 'libgirepository', '_gi.cpython') if k in maps]; "
+            "assert p.PAINTER == 'rust' and not bad_mods and not bad_maps, (p.PAINTER, bad_mods, bad_maps); "
+            "assert 'libkirx_paint' in maps, 'native painter not mapped'; "
+            "print('clean')"
+        )
         gone = "import sys; sys.modules['cairo'] = None; "
         unbuilt = "import sys, types, pathlib; import importlib.util as u; s = u.find_spec('kittymux_paintrust'); real = pathlib.Path.is_file; " \
                   "pathlib.Path.is_file = lambda p: p.name != 'libkirx_paint.so' and real(p); "
         has_cairo, has_rust = python(report, "cairo")[0] == 0, LIB.is_file()
         if CI:
             self.assertTrue(has_cairo and has_rust, "CI has both")
-        if has_cairo:
-            self.assertEqual(python(report), (0, "cairo |"))
-            code, out = python(unbuilt + report, "rust")
-            self.assertEqual(code, 0, out)
-            self.assertRegex(out, r"^cairo \| .*libkirx_paint\.so is not there$")
         if has_rust:
+            self.assertEqual(python(report), (0, "rust |"))
             self.assertEqual(python(report, "rust"), (0, "rust |"))
-            code, out = python(gone + report)
-            self.assertEqual((code, out.split(" | ")[0]), (0, "rust"), out)
+            self.assertEqual(python(maps_check), (0, "clean"))
+            self.assertEqual(python(gone + report), (0, "rust |"))
+        if has_cairo:
+            self.assertEqual(python(report, "cairo"), (0, "cairo |"))
+            for mode in ("", "rust"):
+                code, out = python(unbuilt + report, mode)
+                self.assertEqual(code, 0, out)
+                self.assertRegex(out, r"^cairo \| .*libkirx_paint\.so is not there$")
         code, out = python(gone + report, "cairo")
         self.assertIn("ImportError", out)
         code, out = python(gone + unbuilt + report)
         self.assertEqual(code, 1)
-        self.assertRegex(out, r"ImportError: .*cairo.*; .*is not there")
+        self.assertRegex(out, r"ImportError: .*is not there.*; .*cairo")
 
 
 @unittest.skipUnless(LIB.is_file() or CI, "kirX's painter is not built")

@@ -168,10 +168,14 @@ class PaletteParityRenderTest(unittest.TestCase):
 
     def test_scale_for_uses_ui_scale(self):
         self.assertEqual(CP.scale_for(19, font_pt=10.5, display_scale=1.0), 1.0)
-        self.assertEqual(CP.scale_for(25, font_pt=10.5, display_scale=4 / 3), 1.375)
-        self.assertEqual(CP.scale_for(26, font_pt=14.5, display_scale=1.0), round(PX.ui_scale(14.5) * 8) / 8)
+        with unittest.mock.patch.object(PX, "font_points", return_value=10.5):
+            for dpi in (120, 128, 144):
+                s = dpi / 96
+                self.assertEqual(CP.scale_for(25, font_pt=10.5, display_scale=s), s)
+                self.assertEqual(PX.draw_scale(s), s)
+        self.assertEqual(CP.scale_for(26, font_pt=14.5, display_scale=1.0), round(PX.ui_scale(14.5) * 36) / 36)
         # X11 DPI=128 (display_scale reported as 1.0, but cell_h grows by 4/3)
-        self.assertEqual(CP.scale_for(25, font_pt=10.5, display_scale=1.0), 1.375)
+        self.assertEqual(CP.scale_for(25, font_pt=10.5, display_scale=1.0), 4 / 3)
 
     def test_window_centred_placement_clamps_to_host_pane(self):
         pal = dark_pal()

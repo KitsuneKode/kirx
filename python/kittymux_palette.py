@@ -24,9 +24,31 @@ import kittymux_git
 import kittymux_keymap
 import kittymux_logos
 import kittymux_place
-import kittymux_rex as R
 import kittymux_theme as T
-import kittymux_ui as U
+
+
+def _rex():
+    mod = globals().get("R")
+    if mod is None:
+        import kittymux_rex as mod
+        globals().setdefault("R", mod)
+    return mod
+
+
+def _ui():
+    mod = globals().get("U")
+    if mod is None:
+        import kittymux_ui as mod
+        globals().setdefault("U", mod)
+    return mod
+
+
+def __getattr__(name: str):
+    if name == "R":
+        return _rex()
+    if name == "U":
+        return _ui()
+    raise AttributeError(name)
 
 GROUPS = ("Since you last looked", "Needs you", "Inbox", "Tabs", "Just closed", "Ports", "Left running", "Floating", "Sessions", "Reopen", "New agent", "Actions")
 TITLE_MAX = 160
@@ -175,6 +197,24 @@ def wide(text: str) -> int:
     return sum(0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in "WF" else 1 for ch in text)
 
 
+def fold(text: str, columns: int) -> list[str]:
+    """`text` in lines of at most `columns` cells, broken after a space where there is one. Every character stays, spaces too."""
+    out, line, used = [], "", 0
+    for char in text:
+        if char != " " and used + wide(char) > max(2, columns):       # a space may hang over the edge, where it does not show
+            cut = line.rfind(" ") + 1 or len(line)
+            out.append(line[:cut])
+            line = line[cut:]
+            used = wide(line)
+        line += char
+        used += wide(char)
+    return out + [line]
+
+
+def span(scroll: int, shown: int, count: int) -> str:
+    return f"Lines {scroll + 1} to {scroll + shown} of {count}"
+
+
 def _text(value, limit: int = TITLE_MAX) -> str:
     return kittymux_place.clean(str(value if value is not None else ""))[:limit]
 
@@ -259,6 +299,9 @@ def from_sessions(sessions, key_map=None) -> list:
 
 
 def from_rex(hosts: tuple[R.Host, ...]) -> list:
+    if not hosts:
+        return []
+    R = _rex()
     out = []
     number = 0
     for host in hosts:
@@ -313,6 +356,7 @@ def rex_details(title: str, view: dict | None, message: str = "", *, host: str) 
         return [_item("Sessions", message)]
     if not view:
         return [_item("Sessions", "Session unavailable")]
+    R = _rex()
     sid = view.get("session_id") if R.valid_session_id(view.get("session_id")) else ""
     act = {"op": "rex-workspace", "host": host, "id": sid} if sid else {}
     out = []
@@ -591,9 +635,18 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
     if (op == "fork" and set(obj) == {"op", "tree", "stamp"} and type(obj["tree"]) is bool
             and isinstance(obj["stamp"], str) and re.fullmatch("[a-f0-9]{64}", obj["stamp"])):
         return dict(obj)
+    if op == "custom":
+        import kittymux_custom
+        if kittymux_custom.valid_name(obj.get("name")) and num(obj.get("tab")):
+            if set(obj) == {"op", "name", "tab"} or (set(obj) == {"op", "name", "tab", "window"}
+                    and obj["tab"] and num(obj["window"]) and obj["window"]):
+                return dict(obj)
+        return None
     if op == "project":
         import kittymux_projectcard
         return kittymux_projectcard.validate(obj)
+    if op in ("rex-session", "rex-block", "rex-workspace", "rex-connect", "rex-forward-close"):
+        R = _rex()
     if op == "rex-session" and R.valid_session_id(obj.get("id")) and R.valid_host_id(obj.get("host")):
         return {"op": op, "id": obj["id"], "host": obj["host"]}
     if op == "rex-block" and R.valid_target(obj.get("session_id"), obj.get("window_id"), obj.get("block_id"), allow_unplaced=True):
@@ -754,6 +807,7 @@ def match_spans(text: str, query: str) -> list:
 
 def _mark(kit: U.Kit, it: dict, bg: int) -> list:
     """An agent's own mark in one ink; a tab's state when it asks for you or failed. An action is only its words."""
+    U = _ui()
     glyph, tone = it["mark"]
     agent = kittymux_agents.AGENTS.get(it["agent"])
     state = [U.S(glyph + "  ", kit.ink(kit.tone(tone), bg), bg)] if (it.get("project_state") or it.get("away_state")) and glyph else []
@@ -771,14 +825,15 @@ AWAY_DETAIL_MAX = 48
 LOAD_SLOT = 14
 
 
-def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "") -> list:
+def _row(kit: U.Kit, it: dict, selected: bool, cols: int, query: str = "", over=False) -> list:
     """One row in text cells: the mark, the title (what you typed in full ink, the rest quiet), its detail, and at the right the
     meter, the switch or the shortcut. The picked row is a lighter surface."""
+    U = _ui()
     p = kit.p
-    bg = T.blend(p.text, p.bar, 0.14) if selected else p.bar
+    bg = T.blend(p.text, p.bar, 0.14 if selected else 0.07) if selected or over else p.bar
     left = [U.S("  ", None, bg)] + _mark(kit, it, bg)
     for piece, hit in match_spans(it["title"], query):
-        left.append(U.S(piece, kit.ink(p.text if hit or not query else p.muted, bg), bg, bold=hit))
+        left.append(U.S(piece, kit.ink(p.faint if it.get("disabled") else p.text if hit or not query else p.muted, bg), bg, bold=hit))
     project = it.get("project") if it["group"] in ("Needs you", "Tabs") else ""
     if it["detail"] and it["detail"] != project:
         limit = AWAY_DETAIL_MAX if it.get("away_state") else DETAIL_MAX
@@ -832,8 +887,9 @@ def rows_of(items: list, query: str, gap: bool = False) -> list:
     return flat
 
 
-def view(items: list, query: str, index: int, scroll: int, cols: int, rows: int, kit: U.Kit, gap: bool = False) -> PaletteView:
+def view(items: list, query: str, index: int, scroll: int, cols: int, rows: int, kit: U.Kit, gap: bool = False, hot=None) -> PaletteView:
     """The list region for `rows` lines. With no query the groups get their headers; with one it is a flat ranked list. Never raises."""
+    U = _ui()
     p = kit.p
     cols, rows = max(8, int(cols)), max(1, int(rows))
     shown = filter_items(items, query)
@@ -856,7 +912,7 @@ def view(items: list, query: str, index: int, scroll: int, cols: int, rows: int,
         elif kind in ("header", "note"):
             lines.append(kit.fit_line([U.S(f"  {v}", kit.ink(p.faint, p.bar, 3.0), p.bar)], cols, p.bar))      # Rex: a quiet label
         else:
-            lines.append(_row(kit, shown[v], v == index, cols, query))
+            lines.append(_row(kit, shown[v], v == index, cols, query, over=v == hot))
             hits.append((y, v))
     while len(lines) < rows:
         lines.append(kit.blank(cols, p.bar))

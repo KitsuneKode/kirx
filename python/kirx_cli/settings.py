@@ -8,7 +8,7 @@ from .common import BAD, OK, WARN, c
 from .sockets import _nudge_bars, _own_kitty_socket, _reloaded
 
 
-PAINTER = "Painter: what draws the sidebar and the card. auto takes Cairo where kitty's Python has it, and kirX's own library where it has not."
+PAINTER = "Painter: what draws the sidebar and the card. auto uses kirX's own library when available, else Cairo."
 
 
 def features_cmd(argv: list[str]) -> int:
@@ -46,6 +46,8 @@ def settings_cmd(argv: list[str], *, legacy_features: bool = False) -> int:
             print(f"{OK} kirX has one look, and yours is set to it" + (": " + ", ".join(changed) if changed else ""))
             print(c("2", f"  {_reloaded(_nudge_bars())}"))
             return 0
+        if cmd == "set" and len(argv) == 3 and argv[1] == "painter":
+            return settings_cmd(["painter", argv[2]])
         if (cmd == "set" and len(argv) == 3) or (cmd == "next" and len(argv) == 2):
             if not SW.get(argv[1]).choices:
                 raise ValueError(f"{argv[1]} is on or off: kirx settings toggle {argv[1]}")

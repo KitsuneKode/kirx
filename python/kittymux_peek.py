@@ -20,13 +20,14 @@ LABEL = {"waiting": "Needs you", "limited": "Usage limit", "working": "Working",
 
 def observe(osw, enabled):
     """Kitty drops bar motion before its Python handlers. Chain its own
-    GLFW callbacks on the tested ABI. Keep the original callable and the
+    GLFW callbacks on a verified ABI. Keep the original callable and the
     trampoline alive over config reloads. No capture or event synthesis.
     """
-    from kitty.constants import glfw_path, is_wayland, version
-    from kitty.fast_data_types import get_boss, handle_for_window_id, get_os_window_size
-    if tuple(version)[:3] != (0, 51, 1) or not sys.platform.startswith("linux"):
+    import kittymux_kitty
+    if not sys.platform.startswith("linux") or not kittymux_kitty.supported():
         return
+    from kitty.constants import glfw_path, is_wayland
+    from kitty.fast_data_types import get_boss, handle_for_window_id, get_os_window_size
     states = _RT.windows
     for dead in states.keys() - get_boss().os_window_map.keys():
         dismiss(states.pop(dead))
@@ -153,7 +154,11 @@ def dismiss(state, *, keep_warm=False):
 
 
 def event(state, kind, values):
+    rest = sys.modules.get("kittymux_rest")
+    if rest is not None and hasattr(rest, "note_activity"):
+        rest.note_activity()
     if kind != "CursorPos":
+        state.search = False
         if kind == "MouseButton":
             btn = int(values[0])
             pressed = int(state.pressed or 0)
@@ -170,9 +175,15 @@ def event(state, kind, values):
         return
     x, y = values[0] * state.ratio[0], values[1] * state.ratio[1]
     if not (state.row or state.timer is not None or state.layer is not None) and (x < 0 or x >= state.width or y < 0):
+        state.search = False
         return
     import kittymux_pxbar as px
     band = px.band_at(state.osw, x, y)
+    entered = not getattr(state, "search", False)
+    state.search = bool(band and band.kind == "act" and band.project == "search")
+    if entered and state.search:
+        import kittymux_warm
+        kittymux_warm.hint()
     tid = band.tab_id if band and band.kind == "tab" else 0
     if tid == state.row:
         return

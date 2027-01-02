@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import kittymux_agents
+from kittymux_answer import CONTINUED
 from kittymux_place import clean
 
 
@@ -50,7 +51,8 @@ def selected(rows, anchor, cursor):
         row = rows[i]
         if i > first and not row["continued"]:
             parts.append("\n")
-        parts.append(row["title"][start if i == first else 0:end if i == last else None])
+        skip = len(CONTINUED) if row["continued"] else 0               # the mark of a wrapped line is not the command's
+        parts.append(row["title"][max(skip, start if i == first else 0):end if i == last else None])
     return "".join(parts)
 
 
@@ -89,15 +91,3 @@ def select(ui, ev):
         ui.cmd.write_to_clipboard(selected(ui.shown, anchor, point), use_primary=True)
     ui.redraw()
     return True
-
-
-def room(ui) -> tuple:
-    """(characters a request's line may take, rows the card has for it)."""
-    if ui.px:
-        import kittymux_cardpx as CP
-        s = ui._scale()
-        w, h = ui._pixel_room(s)
-        return CP.mono_columns(w / s), CP.list_room(h / s, None if ui.fixed_top is None else ui.fixed_top / s)
-    import kittymux_modal as M
-    _x, _y, width, height = M.palette_rect(ui.screen_size.cols, ui.screen_size.rows, 999)
-    return width - 4, height - M.PALETTE_CHROME_ROWS - 2

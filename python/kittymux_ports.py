@@ -59,7 +59,7 @@ def numbers(payload):
 def initial(viewer):
     from kittymux_rexattach import ProtocolError
     try:
-        return numbers(viewer.terminal("ports"))
+        return numbers(viewer.call_in_line("ports"))
     except ProtocolError:
         return ()  # older servers
 

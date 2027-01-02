@@ -8,22 +8,25 @@ from __future__ import annotations
 from base64 import standard_b64encode
 import shutil
 import sys
+import time
 
 from kittymux_above import Layer, usable, viewport
 
 STAND_IN = ("sleep", "86400")       # holds the overlay open; nobody leaves a question for a day
 OUTSIDE = "outside"
+HOVER_S = 0                         # drain this burst of pointer events before painting the trailing row
+BURST_S = .016                      # another hover within one frame of the last draw is part of the same burst
 MOVES = ("up", "down", "left", "right", "tab", "back", "ctrl+n", "ctrl+p")      # the keys that may repeat
 
 
-def picture(png: bytes, cols: int, rows: int, placement: int) -> bytes:
+def picture(png: bytes, cols: int, rows: int, placement: int, image: int = 1) -> bytes:
     """The card over the whole overlay, and the one before it gone, in one piece."""
     data = standard_b64encode(png)
     out = [b"\x1b[?25l\x1b[H"]
     for at in range(0, len(data), 4096):
-        head = f"a=T,N=1,f=100,q=2,C=1,i=1,p={placement},z=1,c={cols},r={rows}," if at == 0 else "q=2,"
+        head = f"a=T,N=1,f=100,q=2,C=1,i={image},p={placement},z=1,c={cols},r={rows}," if at == 0 else "q=2,"
         out.append(b"\x1b_G%sm=%d;%s\x1b\\" % (head.encode(), at + 4096 < len(data), data[at:at + 4096]))
-    out.append(b"\x1b_Ga=d,d=i,i=1,p=%d,q=2;\x1b\\" % (3 - placement))
+    out.append(b"\x1b_Ga=d,d=i,i=%d,p=%d,q=2;\x1b\\" % (image, 3 - placement))
     return b"".join(out)
 
 
@@ -91,9 +94,24 @@ def key_name(ev) -> str:
     return ctrl + chr(code).lower() if 32 <= code < 127 else ""
 
 
+def _hover_tick(timer_id):
+    from kitty.fast_data_types import get_boss
+    card = getattr(get_boss().mouse_handler, "__self__", None)
+    if getattr(card, "hover_timer", None) == timer_id:
+        card.hover_timer = None
+        try:
+            card.draw()
+            card.hover_at = time.monotonic()
+        except Exception:
+            _log()
+            card.close()
+
+
 class Small(Layer):
     """What the two cards share. A subclass draws (`render` -> png, width, height, hits) and says what a key does."""
 
+    hover_timer = None
+    hover_at = 0.0
     kind = "ask"
     where = None                    # (kind, box()) for `beside`; None: the middle of the window, or the pointer
 
@@ -118,7 +136,23 @@ class Small(Layer):
         """It went away without an answer."""
 
     # drawing
+    def show(self, room, scale):
+        card = self.render(room, scale)
+        self.placement = 3 - self.placement
+        self.overlay.screen.restore_scrollback(picture(card.png, *self.grid, self.placement))
+        return card
+
+    def _cancel_hover(self) -> None:
+        if self.hover_timer is not None:
+            timer, self.hover_timer = self.hover_timer, None
+            try:
+                from kitty.fast_data_types import remove_timer
+                remove_timer(timer)
+            except Exception:
+                pass
+
     def draw(self) -> None:
+        self._cancel_hover()
         from kitty.fast_data_types import viewport_for_window
         from kittymux_above import position, room
         import kittymux_cardpx as CP
@@ -127,10 +161,9 @@ class Small(Layer):
             return
         scale = scale_of(self.view, viewport_for_window(a.os_window_id)[5])
         self.menu_scale = scale
-        card = self.render(room(self.view, self.kind == "tab" or self.where, scale), scale)
-        self.hits, self.placement = card.hits, 3 - self.placement
         self.grid = a.screen.columns, a.screen.lines
-        a.screen.restore_scrollback(picture(card.png, *self.grid, self.placement))
+        card = self.show(room(self.view, self.kind == "tab" or self.where, scale), scale)
+        self.hits = card.hits
         if self.size is None or list(self.size[:2]) != [card.width, card.height]:
             self.size = [card.width, card.height, position(*self.view[:2], card.width, card.height, margin=round(scale * CP.MARGIN))[1]]
         if self.where:
@@ -158,6 +191,8 @@ class Small(Layer):
 
     # keys and pointer
     def focus(self, overlay, focused):
+        if not focused:
+            self._cancel_hover()
         super().focus(overlay, focused)
         keys = self.boss.mappings.__dict__
         mine = self.keys is not None and keys.get("dispatch_possible_special_key") is self.keys
@@ -199,12 +234,23 @@ class Small(Layer):
         try:
             target = self.at(int(ev.x), int(ev.y))
             if ev.button == -1:
-                if self.hover(target) and (self.pressed is None or self.pressed != OUTSIDE):
+                if self.hover(target) and self.pressed != OUTSIDE:
+                    if self.kind == "tab" and self.pressed is None:
+                        if self.hover_timer is not None:
+                            return
+                        if time.monotonic() - self.hover_at < BURST_S:
+                            import kittymux_timers
+                            self.hover_timer = kittymux_timers.add(__name__, "_hover_tick", HOVER_S, False)
+                            if self.hover_timer is not None:
+                                return
                     self.draw()
+                    if self.kind == "tab" and self.pressed is None:
+                        self.hover_at = time.monotonic()
             elif ev.button == GLFW_MOUSE_BUTTON_LEFT and ev.action == GLFW_PRESS:
+                self._cancel_hover()
                 self.pressed = target
                 self.hover(target)
-                if target not in (None, OUTSIDE):
+                if target not in (None, OUTSIDE) or self.kind == "tab":
                     self.draw()
             elif ev.button == GLFW_MOUSE_BUTTON_LEFT and ev.action == GLFW_RELEASE:
                 was, self.pressed = self.pressed, None

@@ -22,6 +22,7 @@ PR = {
     "psp": 2,            # OSC relay and no-relay control (state)
     "resume": 23,        # agent-specific resume argv, pruning (exit_save)
     "socket": 11,        # printed escape cannot control kitty (workflows)
+    "agent_panes": 15,   # companion ownership, focus, exit and redaction
     "spawn": 21,         # real spawn chords, picker, mute (panes)
     "inbox": 13,         # OSC 99 delivery, focus acknowledgement (state)
     "notices": 10,       # private notification bus, replacement and withdrawal (inbox)
@@ -52,6 +53,7 @@ PR = {
     "answer": 7,         # reject changed permission before typing (inbox)
     "answers": 40,       # card allow, deny, reply, hook consent by effect (answer)
     "board": 4,          # one panel, one paste without Enter, and every agent in a saved session
+    "actions": 12,       # approval, key, script input and cancellation (palette)
     "palette": 28,       # search, activation, hostile payloads (above)
     "projects": 11,      # save, reuse and rebuild splits (resume)
     "closeguard": 40,    # key confirmation, held keys, lapse, disable (card_clicks)
@@ -63,7 +65,6 @@ PR = {
     "workflow_argv": 7,  # newline paths and stale owners (workflows)
     "focus": 7,          # history and reopen in original cwd (panes)
     "apps": 30,          # real TUIs, mouse, resize, alternate screen (panes)
-    # parity/app-driver: register rig_app here with its own timing.
 }
 FULL = {
     "drag": 26,          # reorder tabs with pointer (card_clicks drags panes)
@@ -98,7 +99,7 @@ FULL = {
     "rexlost": 0,        # a silent line, and the way back (rexattach)
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
-PICTURES = re.compile(r"\bkittymux_(?:paint|barpx|cardpx|findpx|cards|rail|pxbar|findview|topbar|tabhover)\b")
+PICTURES = re.compile(r"\bkittymux_(?:paint|askpx|question|barpx|cardpx|findpx|cards|rail|pxbar|findview|topbar|tabhover)\b")
 NEWEST = {"compact", "rail_windows", "close_actions", "card_clicks", "above", "ask", "menus", "again", "fuzz", "cost", "frames", "cards", "cards_ink", "windows", "toggle", "agents", "rest"}
 OPTIONAL = {"rexattach", "rexclient", "rexsessions", "rexremote", "rexlost", "ports"}
 SINCE_492 = {"start", "panetitle", "native", "demo", "openref", "extras"}
@@ -149,10 +150,10 @@ def units(index):
     names = sorted(p.stem for p in Path("tests").glob("test*.py"))
     mine = names[index::3]
     subprocess.run([sys.executable, "-m", "unittest", *[f"tests.{n}" for n in mine]], check=True)
-    # Whatever draws a picture, once more with kirX's own painter. test_paint fails when the library is not the one that drew.
+    # Default (`auto`) draws with kirX's own painter once built. Run drawing tests once more with Cairo so both stay covered.
     drawing = [n for n in mine if PICTURES.search(Path("tests", n + ".py").read_text(encoding="utf-8"))]
-    print("with kirX's painter:", *drawing, flush=True)
-    subprocess.run([sys.executable, "-m", "unittest", *[f"tests.{n}" for n in drawing]], check=True, env=os.environ | {"KITTYMUX_PAINTER": "rust"})
+    print("with Cairo painter:", *drawing, flush=True)
+    subprocess.run([sys.executable, "-m", "unittest", *[f"tests.{n}" for n in drawing]], check=True, env=os.environ | {"KITTYMUX_PAINTER": "cairo"})
 
 
 def local():

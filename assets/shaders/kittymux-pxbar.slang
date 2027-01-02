@@ -41,7 +41,6 @@ static const float STACK_STEPS[5] = { 0.0, 6.0, 4.0, 3.5, 2.5 };
 static const float STACK_RINGS[5] = { 0.0, 1.5, 1.2, 1.0, 1.0 };
 static const float REACH = 112.0;     // logical px searched up and down the row map (taller than any row)
 static const float RAIL_MAX = 130.0; // logical px, kittymux_barpx.RAIL_MAX: narrower is the rail
-static const float RUN = 8.0;        // kittymux_barpx.SCALE_RUN: column 0 ends in a run of RUN × scale device px
 static const float CARD_M = 5.0;     // logical px: the terminal is a card inset this far from the window's top, right, bottom
 static const float CARD_R = 9.0;     // logical px: its corner radius (Rex: the content rests on the sidebar's material)
 
@@ -64,20 +63,14 @@ float2 bar_span(KittyCustomShaderData d) {
     return float2(-1.0, -1.0);
 }
 
-// the device-pixel scale the picture was drawn at: the length of the run at the bottom of column 0, over RUN.
-// returns 0.0 when no valid scale-run marker is present (e.g. during resize, fallback to cell bar, or switch-off),
-// preventing oversized fallback frames or hover leftovers.
-float scale_of(KittyTextures t, float2 px, float mx) {
-    float3 bar = t.backbuffer.Sample(float2(mx, 1.0 - 2.0 * px.y)).rgb;
-    float3 run = t.backbuffer.tex.Load(int3(0, 2, 0)).rgb;
-    if (far(run, bar) < EPS * 0.5) return 0.0;
-    float n = 0.0;
-    for (int k = 0; k < 48; k++) {
-        if (!same(t, 2 + k, run)) break;
-        n += 1.0;
-    }
-    if (n < 4.0 || n >= 44.0) return 0.0;
-    return max(1.0, n / RUN);
+// Two copies of the header height in linear nibbles, with opposite tags.
+// Reject a missing or stretched marker during resize and on fallback to cells.
+float scale_of(KittyTextures t) {
+    float3 a = round(15.0 * t.backbuffer.tex.Load(int3(0, 2, 0)).rgb);
+    float3 b = round(15.0 * t.backbuffer.tex.Load(int3(0, 3, 0)).rgb);
+    if (a.r != 10.0 || b.r != 5.0 || any(a.gb != b.gb)) return 0.0;
+    float h = 16.0 * a.g + a.b;
+    return h >= 36.0 ? h / 36.0 : 0.0;
 }
 
 // the terminal as a rounded card on the sidebar's material: outside the card (a thin margin and the corners) shows the
@@ -89,7 +82,7 @@ float4 card(float4 color, KittyTextures t, KittyCustomShaderData d, float2 span)
     float l = a.x / px.x, r = (a.x + a.z) / px.x, b = a.y / px.y, tp = (a.y + a.w) / px.y;
     float edge = min(min(p.x - l, r - p.x), min(p.y - b, tp - p.y));
     if (edge > 40.0) return color;                                  // the card's inside: untouched, and cheap
-    float sc = scale_of(t, px, px.x * 0.5);
+    float sc = scale_of(t);
     if (sc <= 0.0) return color;
     float m = CARD_M * sc, rad = CARD_R * sc;
     float2 lo = float2(l, b + m), hi = float2(r - m, tp - m);
@@ -122,7 +115,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float2 m = d.mouse_pos.xy;
     if (modal || d.mouse_pointer_hidden != 0.0 || m.x < 0.0 || m.x > span.y || m.y < 0.0 || m.y > 1.0) return color;
     float mx = px.x * 0.5;
-    float sc = scale_of(t, px, mx);
+    float sc = scale_of(t);
     if (sc <= 0.0) return color;
     // Same hit boxes as _header and kittymux_rail.controls. No preview texture is needed.
     float2 logical = float2(d.viewport_size_pixels) / sc;
@@ -154,12 +147,12 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // Compare the column directly, before looking for its edges.
     // Alternating markers can only repeat beyond the neighbouring band.
     float reach = compact ? 40 * sc + 1 : REACH * sc;
-    if (m.y < (4.0 + RUN * sc) * px.y) return color;                               // the scale run, not a row
     if (abs(t.pos.y - m.y) / px.y > reach) return color;
     float start = min(width - 20, width * 0.5 + 2);
     bool beside = mouse.x >= start && mouse.x < start + 20;       // over the rail's close button, left to right
     int height = int(d.viewport_size_pixels.y);
     int row = clamp(height - 1 - int(mouse.y * sc), 0, height - 1);
+    if (row < 4) return color;                                     // the scale marker, not a row
     float3 key = t.backbuffer.tex.Load(int3(0, row, 0)).rgb;
     if (compact && !same(t, int(t.pos.y * height), key)) return color;
     float3 bar = t.backbuffer.Sample(float2(mx, 1.0 - 2.0 * px.y)).rgb;             // the header's top edge: plain bar

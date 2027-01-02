@@ -75,6 +75,16 @@ class Pointer(unittest.TestCase):
     def move(self, x, y):
         peek.event(self.state, "CursorPos", (x, y))
 
+    def test_only_entering_the_search_button_hints_at_a_card(self):
+        px._S.windows[1]["hits"].append(NS(kind="act", project="search", y0=160, y1=200))
+        with patch("kittymux_warm.hint") as hint:
+            self.move(22, 84)
+            self.move(22, 86)
+            hint.assert_called_once()
+            self.move(60, 84)
+            self.move(22, 84)
+            self.assertEqual(hint.call_count, 2)
+
     def test_moving_within_one_row_does_not_restart_dwell(self):
         self.move(22, 15)
         self.move(25, 19)
@@ -249,6 +259,7 @@ class ToggleSinglePass(unittest.TestCase):
         )
         consts = NS(is_wayland=lambda: False, version=(0, 51, 1))
         with patch.dict(sys.modules, {"kitty.fast_data_types": fdt, "kitty.constants": consts}), \
+                patch("kittymux_kitty.supported", return_value=True), \
                 patch("kittymux_switches.enabled", return_value=True):
             width.apply_width(boss, L.COMPACT_WIDTH, final=True, minimum=1)
         self.assertEqual(calls["set_options"], 1)

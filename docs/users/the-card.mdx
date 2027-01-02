@@ -7,6 +7,8 @@ Everything that is not the terminal or the sidebar is one card. It opens over yo
 
 ## Open it
 
+On Linux, kirX keeps a helper ready for quick openings. It exits after a minute without a new card. The next shortcut may take a little longer. Entering leader mode or pointing at Search in the compact sidebar starts the helper early.
+
 | Page | Key | Command |
 | --- | --- | --- |
 | Search | `ctrl+shift+p`, `ctrl+alt+shift+space` or `ctrl+alt+v` | `kirx palette` |
@@ -20,7 +22,7 @@ Everything that is not the terminal or the sidebar is one card. It opens over yo
 
 Search shows tabs, requests and conversations together as soon as the list is ready. The key that opened a page closes it again. A different page shortcut switches pages. If the old list stays visible while the new page loads, its rows no longer respond to clicks. You can also move the pointer over a row and click it. Drag off a pressed row to cancel.
 
-With the drawn sidebar on kitty 0.51.1, the card opens a little above the centre of the whole window. The search field stays put as the list changes. Pictures and new output stay visible in the panes behind it. Right-click a sidebar tab for a small menu at the pointer. Press Esc or click outside to return to your pane.
+With the drawn sidebar on kitty 0.51.1 or newer, the card opens a little above the centre of the area beside the sidebar. The search field stays put as the list changes. Pictures and new output stay visible in the panes behind it. Right-click a sidebar tab for a small menu at the pointer. Press Esc or click outside to return to your pane. If a future kitty changes an internal interface these features rely on, they fall back together and `kirx doctor` says why.
 
 On other versions or with the text sidebar, the largest pane hosts the card and tab actions.
 
@@ -84,7 +86,7 @@ Every kirX key and what it does, read from your own configuration, then your kit
 
 ## Without pictures
 
-The card and the sidebar are drawn as pictures. kirX uses cairo, Pango and librsvg, or [its own painter](/docs/users/customization#the-painter) where kitty's Python has none of them. Without either, or with `kirx settings off pxbar`, you get the same card and the same rows in text.
+The card and the sidebar are drawn as pictures. kirX uses [its own painter](/docs/users/customization#the-painter) when built, or cairo, Pango and librsvg. Without either, or with `kirx settings off pxbar`, you get the same card and the same rows in text.
 
 ## Rex server
 

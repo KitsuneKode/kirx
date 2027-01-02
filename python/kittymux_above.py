@@ -5,13 +5,22 @@ reader's C render rectangle changes. Its PTY and every pane keep their grids.
 """
 import json
 import os
+import sys
 
 
 OPTICAL_CENTER = 0.45
 MENU_MARGIN = 8
 
 
-def position(width, height, w, h, pointer=None, *, top=None, margin=MENU_MARGIN):
+def _central(view):
+    """Horizontal span of the central area beside the sidebar, or the full window for older callers."""
+    width = view[0]
+    if len(view) >= 7 and 0 <= view[5] < view[6] <= width:
+        return view[5], view[6]
+    return 0, width
+
+
+def position(width, height, w, h, pointer=None, *, top=None, margin=MENU_MARGIN, area=None):
     """Device pixels. Only the first complete picture decides the card's top."""
     def clamp(p, room):
         inset = min(margin, max(0, room // 2))
@@ -21,15 +30,17 @@ def position(width, height, w, h, pointer=None, *, top=None, margin=MENU_MARGIN)
         return clamp(pointer[0], width - w), clamp(pointer[1], height - h)
     if top is None:
         top = round(height * OPTICAL_CENTER - h / 2)
-    return max(0, (width - w) // 2), clamp(top, height - h)
+    left, right = area if area is not None else (0, width)
+    x = left + (right - left - w) // 2
+    return max(0, min(x, width - w)), clamp(top, height - h)
 
 
-def menu_place(width, height, w, h, pointer, top, atlas, inset, *, scale=1):
+def menu_place(width, height, w, h, pointer, top, atlas, inset, *, scale=1, area=None):
     """A menu may cover one of the two copies in the right margin.
     Leave the left margin and the metadata clear."""
     margin = round(MENU_MARGIN * scale)
     if pointer is None or pointer[0] >= atlas:
-        return (*position(width, height, w, h, pointer, top=top, margin=margin), h)
+        return (*position(width, height, w, h, pointer, top=top, margin=margin, area=area), h)
     from kittymux_atlas import META
     limit = (height - META) // 2
     if h > limit and width - w - margin >= atlas:
@@ -39,16 +50,17 @@ def menu_place(width, height, w, h, pointer, top, atlas, inset, *, scale=1):
 
 
 def room(view, menu, scale):
-    """How much of the window the reader may draw in, clear of the sidebar margins that hold the header ink."""
-    from kittymux_cardpx import MARGIN
-    width, height, _, atlas, inset = view
-    if atlas and menu:
-        # Both sides, or a narrow window's menu covers the left margin.
-        width = max(1, width - 2 * max(round(MENU_MARGIN * scale), inset))
-    elif atlas:
-        # render() reserves its own margin on each side.
-        width = max(1, width - 2 * atlas + int(2 * MARGIN * scale))
-    return width, height
+    """How much of the window the reader may draw in, clear of the sidebar and its header-ink margins."""
+    width, height, _, atlas, inset = view[:5]
+    if menu:
+        if atlas:
+            # Both sides, or a narrow window's menu covers the left margin.
+            width = max(1, width - 2 * max(round(MENU_MARGIN * scale), inset))
+        return width, height
+    left, right = _central(view)
+    if atlas:
+        left = max(left, atlas)
+    return max(1, right - left), height
 
 
 def mouse_code(left, button, action, point, last, origin=(0, 0)):
@@ -66,6 +78,7 @@ def mouse_code(left, button, action, point, last, origin=(0, 0)):
 
 
 def viewport(window):
+    from kittymux_atlas import pixel_scale
     from kitty.fast_data_types import pt_to_px, viewport_for_window
     osw = window.os_window_id
     import kittymux_pxbar as px
@@ -73,7 +86,9 @@ def viewport(window):
     # Pane headers sample the margins of the bar *after* kitty paints our
     # image. Covering those source pixels echoes card text in every header.
     atlas, inset = (state["right"], state.get("atlas_inset", 0)) if state.get("cards") else (0, 0)
-    return (*viewport_for_window(osw)[2:4], pt_to_px(72, osw) / 96, atlas, inset)
+    central, _, vw, vh, _, _ = viewport_for_window(osw)
+    c_left, c_right = (central.left, central.right) if central.right > central.left else (0, vw)
+    return (vw, vh, pixel_scale(pt_to_px(72, osw) / 96), atlas, inset, c_left, c_right)
 
 
 def usable(boss) -> bool:
@@ -87,9 +102,9 @@ def usable(boss) -> bool:
 def drawn() -> bool:
     """Whether this kitty draws its cards as pictures at all."""
     try:
-        from kitty.constants import version
+        import kittymux_kitty
         import kittymux_switches as switches
-        if tuple(version)[:3] != (0, 51, 1) or os.environ.get("KITTYMUX_NO_PIXELS") == "1" or not switches.enabled("pxbar"):
+        if not kittymux_kitty.supported() or os.environ.get("KITTYMUX_NO_PIXELS") == "1" or not switches.enabled("pxbar"):
             return False
         import kittymux_cardpx  # noqa: F401
     except (ImportError, ValueError, AttributeError):
@@ -97,7 +112,8 @@ def drawn() -> bool:
     return True
 
 
-def launch(boss, origin, kit, words, pointer):
+def launch(boss, origin, kit, words, pointer, question=False):
+    """`question`: a card that waits for an answer about this pane. It opens over it and no page replaces it."""
     if not usable(boss):
         return False
     try:
@@ -108,6 +124,7 @@ def launch(boss, origin, kit, words, pointer):
     # Bypass the screen-ansi input of the old overlay entirely.
     overlay = kittymux_warm.run(boss, origin, kit, (*words, "--above", json.dumps(view)))
     if overlay:
+        overlay._kirx_question = question
         Layer(boss, origin, overlay, view, pointer)
     return True
 
@@ -119,7 +136,7 @@ class Layer:
         from kittymux_barsize import _hook
         self.boss, self.origin, self.overlay = boss, origin, overlay
         self.view, self.pointer, self.last = view, pointer, pointer
-        self.size = self.place = None
+        self.size = self.place = self.previous = None
         overlay._kirx_above = True
         overlay._kirx_layer = self
         overlay.set_title(origin.title)
@@ -130,7 +147,7 @@ class Layer:
 
         def geometry(original):
             def apply(g):
-                if self.floats:
+                if self.overlay is not None and self.floats:
                     overlay.show_title_bar = False
                 original(g)
                 self.paint()
@@ -147,38 +164,68 @@ class Layer:
         _hook(overlay, "set_visible_in_layout", visibility)
         overlay.set_geometry(overlay.geometry)
         self.focus(overlay, overlay.is_focused)
+        if getattr(overlay, "_kirx_warm", False) and getattr(overlay, "_kirx_page", None) in (None, "palette", "settings"):
+            letter = sys.modules.get("kittymux_letter")
+            if letter is not None and hasattr(letter, "wait_card"):
+                letter.wait_card(overlay)
+        rest = sys.modules.get("kittymux_rest")
+        if rest is not None and hasattr(rest, "card_opened"):
+            rest.card_opened()
 
     def focus(self, overlay, focused):
         from kitty.fast_data_types import redirect_mouse_handling
         boss = self.boss
-        if focused and self.floats and not boss.current_visual_select and boss.mouse_handler in (None, boss.visual_window_select_mouse_handler):
+        if boss is None:
+            return
+        if focused and self.overlay is not None and self.floats and not boss.current_visual_select \
+                and boss.mouse_handler in (None, boss.visual_window_select_mouse_handler):
             self.previous = boss.mouse_handler
             boss.mouse_handler = self.mouse
             redirect_mouse_handling(True)
         elif not focused and boss.mouse_handler == self.mouse:
             redirect_mouse_handling(False)
             boss.mouse_handler = self.previous
+            self.previous = None
 
     def finish(self, *args):
-        self.focus(self.overlay, False)
+        overlay = self.overlay
+        if overlay is None:
+            return
+        self.focus(overlay, False)
+        for seq, cb in ((getattr(overlay, "actions_on_focus_change", None), self.focus),
+                        (getattr(overlay, "kitten_result_processors", None), self.frame),
+                        (getattr(getattr(overlay, "watchers", None), "on_set_user_var", None), self.page_open)):
+            if seq is not None and cb in seq:
+                seq.remove(cb)
+        for attr in ("set_geometry", "set_visible_in_layout", "_kirx_layer"):
+            vars(overlay).pop(attr, None)
+        self.overlay = self.origin = self.boss = self.previous = None
+        rest = sys.modules.get("kittymux_rest")
+        if rest is not None and hasattr(rest, "card_closed"):
+            rest.card_closed()
 
     def page_open(self, boss, overlay, data):
         """The reader shows the page a shortcut asked for: from here on its own marker says where it is."""
+        if self.overlay is None or overlay is None:
+            return
         from kittymux_modal import MODAL_KIND_VAR
         if data.get("key") == MODAL_KIND_VAR and data.get("value") == getattr(overlay, "_kirx_page", None):
             overlay._kirx_page = None
 
     def mouse(self, ev):
         from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT
-        if not self.place:
+        overlay = self.overlay
+        if overlay is None or not self.place:
             return
         point = int(ev.x), int(ev.y)
         data = mouse_code(GLFW_MOUSE_BUTTON_LEFT, ev.button, ev.action, point, self.last, self.place)
         self.last = point
-        if data and not self.overlay.destroyed:
-            self.overlay.write_to_child(data)
+        if data and not overlay.destroyed:
+            overlay.write_to_child(data)
 
     def frame(self, overlay, data):
+        if self.overlay is None:
+            return
         if isinstance(data, list) and len(data) == 3 and all(type(i) is int and i >= 0 for i in data) and min(data[:2]) > 0:
             overlay.kitten_result = None  # geometry is never an action
             self.size = data
@@ -191,6 +238,8 @@ class Layer:
         """The card has no picture, so it goes on in text, as an ordinary overlay on its own pane."""
         from kitty.fast_data_types import update_window_visibility
         a, w = self.overlay, self.origin
+        if a is None or w is None:
+            return
         self.focus(a, False)
         self.floats, self.size, self.place, a._kirx_above = False, None, None, False
         if not w.destroyed:
@@ -202,13 +251,15 @@ class Layer:
 
     def moved(self):
         """The window around the card changed: its reader draws for the new one."""
-        self.overlay.write_to_child("\x1bP@kitty-cmd" + json.dumps({"viewport": self.view}) + "\x1b\\")
+        a = self.overlay
+        if a is not None and not a.destroyed:
+            a.write_to_child("\x1bP@kitty-cmd" + json.dumps({"viewport": self.view}) + "\x1b\\")
 
     def paint(self):
         from kitty.fast_data_types import (set_window_padding, set_window_render_data,
                                           set_window_title_bar_render_data, update_window_visibility)
         a, w = self.overlay, self.origin
-        if not self.floats or a.destroyed or w.destroyed or not a.is_visible_in_layout:
+        if not self.floats or a is None or w is None or a.destroyed or w.destroyed or not a.is_visible_in_layout:
             return
         ids = a.os_window_id, a.tab_id, a.id
         if getattr(a, "_kirx_title", None):
@@ -221,7 +272,10 @@ class Layer:
             self.moved()
         update_window_visibility(*ids, bool(self.size))
         if self.size:
-            width, height, _, atlas, inset = view
+            width, height, _, atlas, inset = view[:5]
+            area = _central(view)
+            if atlas:
+                area = max(area[0], atlas), area[1]
             # A bottom-strip Activity anchor is its inside edge. Keep the
             # entire card above the button, including the hints at its foot.
             if self.pointer:
@@ -230,8 +284,14 @@ class Layer:
                 if strip and strip.y and self.pointer[1] == strip.y:
                     height = strip.y
             cw, ch = min(width, self.size[0]), min(height, self.size[1])
+            if getattr(a, "_kirx_question", False):
+                from kittymux_cards import outer_box
+                from kittymux_small import beside
+                x, y = beside("pane", outer_box(w.geometry), cw, ch, height, 0)
+                # Both copies of the header ink stay clear, as for a page.
+                self.pointer = (max(atlas, min(x, width - atlas - cw)), y)
             left, top, ch = menu_place(width, height, cw, ch, self.pointer, self.size[2], atlas, inset,
-                                       scale=getattr(self, "menu_scale", 1))
+                                       scale=getattr(self, "menu_scale", view[2]), area=area)
             self.place = (left, top)
             # These spaces only reach the shaders. Pane cards already have
             # the active pane in the atlas. The ordinary outline needs its
@@ -283,8 +343,8 @@ class Preview:
 
     def spaces(self, values):
         from kitty.fast_data_types import set_window_render_data
-        w, g = self.origin, self.geometry
-        if not w.destroyed and w.geometry is g:
+        w, g = self.origin, getattr(self, "geometry", None)
+        if w is not None and g is not None and not w.destroyed and w.geometry is g:
             set_window_render_data(w.os_window_id, w.tab_id, w.id, w.screen, *g[:4], *values, *g.compensatory)
 
     def finish(self):

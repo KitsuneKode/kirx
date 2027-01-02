@@ -129,7 +129,8 @@ class MuxAskTests(unittest.TestCase):
     def test_it_never_reaches_a_real_kitty_or_the_compositor(self):
         r, _ = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"},
                             answer="allow")
-        self.assertEqual(self.status_calls, ["--msg Allow Bash? waiting", "working"])      # the stub, not the real mux-status
+        self.assertRegex(self.status_calls[0], r"^--msg kirx-ask:[0-9a-f]{16} Allow Bash[?] waiting$")
+        self.assertEqual(self.status_calls[1:], ["working"])
 
     def test_the_card_holds_a_request_while_you_are_in_another_pane_and_lets_go_when_you_come_back(self):
         """On every desktop: the kitty itself says which pane has the focus (kittymux_requests.presence)."""
@@ -152,6 +153,23 @@ class MuxAskTests(unittest.TestCase):
             self.assertEqual("allow" in r.stdout, decides, (looking, reply))
             self.assertEqual(left, [])
             self.assertLess(time.monotonic() - start, 3)
+
+    def test_long_multiline_command_is_one_exact_printable_request(self):
+        command = "cd a\nnpm test\t" + "a" * 500 + "\x1b[2J"
+        _, what = Q._describe({"tool_name": "Bash", "tool_input": {"command": command}}, "claude")
+        self.assertTrue(what.isprintable())
+        self.assertEqual(json.loads(what.removeprefix("Run (JSON): ")), command)
+        self.assertIn(r"\u001b", what)
+
+    def test_characters_that_do_not_show_are_written_out(self):
+        for code in (0x202E, 0x200B, 0x3164, 0x115F, 0x2800, 0xFE0F, 0xA0, 0xE0100):
+            _, what = Q._describe({"tool_name": "Bash", "tool_input": {"command": f"rm {chr(code)}x"}}, "claude")
+            self.assertTrue(what.startswith("Run (JSON): ") and what.isascii(), what)
+        _, what = Q._describe({"tool_name": "Write", "tool_input": {"file_path": "/srv/a\u3164b", "content": "x"}}, "claude")
+        self.assertTrue(what.startswith("Write: /srv/a⟨U+3164⟩b "), what)
+        for same in ("echo 日本語 ñ → ok", "rm -rf שלום/x"):
+            self.assertEqual(Q.visible(same), same)
+            self.assertEqual(Q.in_order(same).replace("\u200e", ""), same)
 
     def test_control_characters_or_odd_ids_are_not_offered(self):
         for payload in ({"tool_name": "Bash", "tool_input": {"command": "echo a\recho b"}},
@@ -223,15 +241,24 @@ class MuxAskTests(unittest.TestCase):
             self.assertEqual((r.returncode, r.stdout, left, self.status_calls), (0, "", [], []))
 
     def test_ambiguous_or_hidden_payload_is_not_offered(self):
-        for command in ("ls\n", "ls\x00hidden", "ls\u202ehidden", ["ls", 1], {"x": "ls"}):
+        for command in ("ls\x00hidden", ["ls", 1], {"x": "ls"}):
             r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": command}},
                                    {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, wait="1")
             self.assertEqual((r.stdout, left, self.status_calls), ("", [], []))
 
-    def test_what_cannot_be_read_whole_is_not_offered(self):
-        for cmd in ("echo " + "x" * 300, "echo a\necho b"):
-            r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": cmd}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"})
-            self.assertEqual((r.stdout, left), ("", []))
+    def test_long_and_escaped_commands_are_held_exactly_or_explain_the_limit(self):
+        for cmd in ("echo " + "x" * 300, "echo a\necho b", "ls\n", "ls\u202ehidden"):
+            seen = {}
+            r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": cmd}},
+                                   {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"},
+                                   answer=lambda req: (seen.update(req), Q.seal(req, "deny"))[1])
+            self.assertEqual(seen["what"], "Run: " + cmd if cmd.isprintable() else "Run (JSON): " + json.dumps(cmd))
+            self.assertEqual(left, [])
+        r, left = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "x" * 2000}},
+                               {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"})
+        self.assertEqual((r.stdout, left), ("", []))
+        self.assertIn("2005 characters", self.status_calls[0])
+
 
     def test_no_answer_falls_back_to_the_agents_prompt(self):
         r, left = self.run_ask({"tool_name": "Edit", "tool_input": {"file_path": "/tmp/x"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"}, wait="1")

@@ -9,7 +9,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "python"))
-import kittymux_rexattach as rex
+import kittymux_rexattach as rex  # noqa: E402
+import kittymux_rextyped as rextyped  # noqa: E402
 
 
 def frame(opcode, payload=b"", *, fin=True):
@@ -167,14 +168,24 @@ class OwnerTests(unittest.TestCase):
     def attachment(self, owner):
         a = rex.Attachment(None, 0, 1)
         a.target = {"session_id": "s", "block_id": "b"}
-        a.control = Mock(client_id="me")
-        a.control.call.side_effect = lambda method, payload, *beside: {"blocks": [{"block_id": "b", "owner": "me"}]}
+        a.control = Mock(client_id="me", request_id=0, typed=rex.Typed())
+        a.control.typed.ordered = True
+        a.control.call.side_effect = lambda method, payload: {"blocks": [{"block_id": "b", "owner": "me"}]}
+
+        def request(method, payload):                   # the server answers at once
+            a.control.request_id += 1
+            self.asked.append((method, payload))
+            a.answered({"id": str(a.control.request_id), "payload": {"result": {}}})
+        self.asked = []
+        a.control.request.side_effect = request
+        call = a.control.call.side_effect
+        a.control.call.side_effect = lambda method, payload: self.asked.append((method, payload)) or call(method, payload)
         a.status_event({"type": "event", "payload": {"type": "session_event", "payload": {"session_id": "s", "event": {
             "type": "block_owner_changed", "payload": {"block_id": "b", "owner": owner}}}}})
         return a
 
     def methods(self, a):
-        return [(c.args[0], c.args[1].get("mode")) for c in a.control.call.call_args_list]
+        return [(payload.get("action", method), payload.get("mode")) for method, payload in self.asked]
 
     def test_typing_takes_the_terminal_back_once_and_before_the_key(self):
         a = self.attachment("phone")
@@ -200,7 +211,7 @@ class OwnerTests(unittest.TestCase):
                 self.assertTrue(rex.from_a_person(key))
 
     def written(self, a):
-        return "".join(c.args[1]["args"]["data"] for c in a.control.call.call_args_list if c.args[0].endswith("terminal.write"))
+        return "".join(payload["args"]["data"] for method, payload in self.asked if method == "client.action")
 
     def test_an_answer_that_arrives_in_pieces_is_not_typing(self):
         for answer in (b"\x1b[12;40R", b"\x1b[?2026;2$y", b"\x1b]11;rgb:0d0d/1111/1717\x1b\\", b"\x1bP1+r544e=78\x1b\\", b"\x1b[I\x1b[?62;c"):
@@ -230,7 +241,6 @@ class OwnerTests(unittest.TestCase):
         a.control.call.side_effect = TimeoutError("no reply")
         with self.assertRaises(TimeoutError):
             a.write_input(b"l")
-        a.control.call.reset_mock()
         a.control.call.side_effect = answer
         a.write_input(b"")                      # what the loop does after it has recovered
         self.assertEqual(self.written(a), "l")
@@ -240,12 +250,35 @@ class OwnerTests(unittest.TestCase):
 
     def test_a_key_whose_write_may_have_arrived_is_never_sent_twice(self):
         a = self.attachment("me")
-        a.control.call.side_effect = TimeoutError("no reply")
+        a.control.request.side_effect = TimeoutError("the line is full")
         with self.assertRaises(TimeoutError):
             a.write_input(b"l")
-        a.control.call.reset_mock(side_effect=True)
+        self.assertTrue(a.control.typed.has_keys())     # it counts as sent
+        a.control.request.side_effect = lambda *request: self.asked.append(request)
         a.write_input(b"")
         self.assertEqual(self.written(a), "")
+        a.drop_control()
+        self.assertTrue(a.doubt)
+
+    def test_what_is_open_is_counted_and_the_paste_state_is_exact(self):
+        typed, end = rex.Typed(), "\x1b[201~"
+        either = "\x1b[200~" + end
+
+        def push(name, size, paste):
+            typed.push(name, rextyped.Sent("write", size, paste))
+        push("0", 9, None)
+        self.assertEqual((typed.has_keys(), typed.due is None), (False, False))
+        push("1", 9, end)
+        push("2", 9, end)
+        self.assertEqual((typed.has_keys(), typed.full(), typed.paste("")), (True, False, either))
+        typed.take("1")
+        self.assertEqual(typed.paste(end), end)         # the one still open changes nothing
+        self.assertIsNone(typed.take("1"))
+        push("3", rextyped.MUCH, "")
+        self.assertEqual((typed.full(), typed.paste(end)), (True, either))
+        for name in "302":
+            self.assertTrue(typed.due and typed.take(name))
+        self.assertEqual((typed.due, typed.bytes, typed.paste("")), (None, 0, ""))
 
 
 class PhoneCommandTests(unittest.TestCase):

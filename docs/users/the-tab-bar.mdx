@@ -58,7 +58,7 @@ The second line shows the project and time in this state. A working agent can sh
 
 ## Right-click menus
 
-With the drawn sidebar on kitty 0.51.1, right-click a row or a compact tile to rename the tab, split right or down, open the tab in a separate window, mark it read, mute it or copy the folder path. **Close other tabs** keeps this tab and affects only the same window. The menu only shows available actions.
+With the drawn sidebar on kitty 0.51.1 or newer, right-click a row or a compact tile to rename the tab, split right or down, open the tab in a separate window, mark it read, mute it or copy the folder path. **Close other tabs** keeps this tab and affects only the same window. The menu only shows available actions.
 
 Right-click a project name to open a tab there, fold or unfold the group, or close all its tabs. Folded projects keep their counts across config reloads. Each number stands behind its state mark: the dot for agents that need you, the failed mark for failures. Right-click empty space to open a tab or agent, switch the order or change the sidebar width. Ticks show whether **Group by activity** and **Compact** are on.
 
@@ -70,11 +70,11 @@ Use Up or Down to wrap through the list. Type the first letter to jump and repea
 
 Automatic asks about working or waiting agents, running programs and results you haven’t seen. Always asks on every close. Never leaves the decision to kitty. It says what would close and why it asks, such as "Claude Code is working." The card opens under the tab's row, or under the close button of a pane, and everything else stays visible. When you close one pane with a shortcut, it opens over that pane. Cancel is selected first. Enter keeps everything open until you select Close. Press `y` or repeat the shortcut to close. `n`, Escape or a click outside keeps it. Use the arrow keys or Tab to move between the two buttons.
 
-When kitty itself asks about a running program, for a tab, a window or quitting, you get the same card. It needs kitty 0.51.1 and the drawn sidebar. Otherwise a busy agent asks in its row, and kitty asks in its own way.
+When kitty itself asks about a running program, for a tab, a window or quitting, you get the same card. It needs kitty 0.51.1 or newer and the drawn sidebar. Otherwise a busy agent asks in its row, and kitty asks in its own way.
 
 ## Drawn or in text
 
-The sidebar is a picture. It is drawn with cairo, Pango and librsvg, or with [kirX's own painter](/docs/users/customization#the-painter) where kitty's Python has none of them. Without either, with `kirx settings off pxbar`, or on the right edge, the same rows are drawn in text. kitty keeps tabs in their own order there, so a project's name can appear more than once.
+The sidebar is a picture. It is drawn with [kirX's own painter](/docs/users/customization#the-painter) when built, or with cairo, Pango and librsvg. Without either, with `kirx settings off pxbar`, or on the right edge, the same rows are drawn in text. kitty keeps tabs in their own order there, so a project's name can appear more than once.
 
 ## Put tabs across the window
 
@@ -115,7 +115,7 @@ kirx layout default             # start new windows like this one; "default clea
 
 The drawn rail keeps one tile per tab. A number counts its panes. The first agent in pane order keeps its place as focus moves. Short lines separate projects. Activity order works here too.
 
-On Linux with kitty 0.51.1 the rail aims for 48 logical pixels. It rounds up to whole cells in your font, or down if the next cell would take it past 56 pixels. The corner badge uses your theme’s accent for an agent that needs you, red for failure and green for an unseen finish. Three dots mean working. Muted tabs have no badge.
+On Linux with kitty 0.51.1 or newer the rail aims for 48 logical pixels. It rounds up to whole cells in your font, or down if the next cell would take it past 56 pixels. The corner badge uses your theme’s accent for an agent that needs you, red for failure and green for an unseen finish. Three dots mean working. Muted tabs have no badge.
 
 Rest the pointer on a tab for about a third of a second to see its name, project, app, time in this state and the question or last message when available. It follows that tab while it is open. A split tab lists its panes. Move to another row to switch straight away. Move away, click, type or scroll to dismiss the preview. The pane keeps keyboard focus.
 

@@ -17,9 +17,11 @@ import time
 import types
 
 # Survives a config reload. key: (pane, what it showed) until the next frame; asked: the same with a deadline, when no answer was seen yet.
-_S = sys.modules.setdefault("_kittymux_letter_rt", types.SimpleNamespace(on=False, key=None, asked=None, slow={}))
+_S = sys.modules.setdefault("_kittymux_letter_rt", types.SimpleNamespace(on=False, key=None, asked=None, slow={}, card=None, card_missed=0))
 ANSWER_S = 0.002        # a program that answers at all at once does it in this time
 STEP_S = 0.0003
+CARD_WAIT_S = 0.045     # a forked warm card finishes its first PNG in ~10-20 ms: hold the blank pre-card swap once
+CARD_STEP_S = 0.0005
 GIVE_UP = 2             # answers missed in a row before a pane is left alone
 ASK_AGAIN = 25          # and then asked again at every so many keys: the slow program may have ended
 
@@ -82,6 +84,45 @@ def settle(read, show, hold: float, clock=time.monotonic, sleep=time.sleep) -> N
         _S.slow.pop(window, None)
 
 
+def _waits_card() -> bool:
+    """Stop holding for slow or dying card openings after GIVE_UP consecutive misses; probe again every ASK_AGAIN openings."""
+    missed = getattr(_S, "card_missed", 0)
+    if missed < GIVE_UP:
+        return True
+    _S.card_missed = missed + 1
+    return missed % ASK_AGAIN == 0
+
+
+def wait_card(overlay, clock=time.monotonic) -> None:
+    """Hold one pre-card frame while a forked warm card sends its first PNG and size, so it lands on the first swap."""
+    if _waits_card():
+        _S.card = overlay, clock() + CARD_WAIT_S
+    else:
+        _S.card = None
+
+
+def settle_card(read, clock=time.monotonic, sleep=time.sleep) -> None:
+    """Wait at most CARD_WAIT_S once for a freshly forked warm card's Layer.frame."""
+    pending, _S.card = getattr(_S, "card", None), None
+    if pending is None:
+        return
+    overlay, deadline = pending
+    while clock() < deadline:
+        layer = getattr(overlay, "_kirx_layer", None)
+        if getattr(overlay, "destroyed", True) or layer is None or not getattr(layer, "floats", True) or getattr(layer, "size", None) is not None:
+            _S.card_missed = 0
+            return
+        read()
+        layer = getattr(overlay, "_kirx_layer", None)
+        if getattr(overlay, "destroyed", True) or layer is None or not getattr(layer, "floats", True) or getattr(layer, "size", None) is not None:
+            _S.card_missed = 0
+            return
+        sleep(CARD_STEP_S)
+    missed = getattr(_S, "card_missed", 0)
+    if missed < GIVE_UP:
+        _S.card_missed = missed + 1
+
+
 def key_pressed(boss, event) -> None:
     """kittymux_rest.keyboard: kitty had no use for this key, the program gets it."""
     from kitty.fast_data_types import get_options, is_modifier_key
@@ -96,16 +137,21 @@ def install() -> bool:
     from kitty.constants import version
     from kitty.fast_data_types import get_options
     from kittymux_barsize import _debug_exc, _hook
+    import kittymux_kitty
 
     def before_drawing(original):
         def cache(boss, enable):
             try:
+                if enable and getattr(_S, "card", None) is not None:
+                    settle_card(boss.child_monitor.parse_input_once)
                 if enable and (_S.key or _S.asked):
-                    settle(boss.child_monitor.parse_input_once, lambda w: shown(boss, w), get_options().input_delay / 1000)
+                    settle(boss.child_monitor.parse_input_once, lambda w: shown(boss, w), getattr(get_options(), "input_delay", 0) / 1000)
             except Exception:                           # typing works without this, a frame later
                 _debug_exc()
             return original(boss, enable)
         return cache
 
-    _S.on = tuple(version) >= (0, 51, 1) and _hook(Boss, "cache_process_data", before_drawing)      # where this was measured first
+    _S.on = (tuple(version) >= (0, 51, 1)
+             and kittymux_kitty.accepts(Boss, "cache_process_data", None, True)
+             and _hook(Boss, "cache_process_data", before_drawing))      # where this was measured first
     return _S.on

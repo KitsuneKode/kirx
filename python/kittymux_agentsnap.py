@@ -23,7 +23,7 @@ NAME = "agents.json"
 RANK = ("limited", "waiting", "error", "working", "done", "idle")
 COUNTS = ("working", "waiting", "done", "idle", "limited", "error")
 _AGENT = re.compile(r"[a-z][a-z0-9-]{0,30}")
-_FIELDS = ("key", "kitty_pid", "window_id", "agent", "brand", "source", "state", "since",
+_FIELDS = ("key", "kitty_pid", "window_id", "agent", "brand", "source", "state", "since", "revision",
            "title", "tab_title", "cwd", "project", "session", "question", "progress",
            "limit_reset", "error", "action", "muted", "account", "reply_id", "menu_id", "menu_fp", "published_at")
 HEARTBEAT_S = 10.0     # a kitty with rows rewrites at least this often, so its rows' published_at stays fresh
@@ -148,6 +148,7 @@ def _row(kitty_pid: int, spec: dict, home: str) -> dict | None:
         "source": "agent",
         "state": state,
         "since": None,
+        "revision": None,
         "title": title,
         "tab_title": _text(spec.get("tab_title") or "", 80),
         "cwd": cwd,
@@ -208,13 +209,25 @@ def _keep(row: dict, kitty_pid: int, alive, now: float | None = None) -> bool:
         return False
 
 
-def _apply_since(row: dict, previous: dict, now: float) -> None:
-    old = previous.get(row["key"])
-    since = old.get("since") if isinstance(old, dict) and old.get("state") == row["state"] else None
+def _numbers(values) -> list[int]:
+    return [n for n in values if type(n) is int and n > 0]
+
+
+def _apply_since(row: dict, previous: dict, now: float, top: int) -> int:
+    """When this state began and its number. `top` is the highest number given to any pane so far, and the new highest is returned: every
+    change gets a higher one, so one number says what a reader has seen of all panes (kittymux_events)."""
+    old = previous.get(row["key"], {})
+    same = old.get("state") == row["state"]
+    if same and _numbers([old.get("revision")]):
+        row["revision"] = old["revision"]
+    else:
+        top = row["revision"] = max(top + 1, int(now * 1_000_000))
+    since = old.get("since") if same else None
     if isinstance(since, (int, float)) and not isinstance(since, bool):
         row["since"] = since
     else:
         row["since"] = round(float(now), 1)
+    return top
 
 
 def _counts(rows: list) -> dict:
@@ -270,12 +283,13 @@ def publish(state_dir: str, kitty_pid: int, specs, now: float, alive=None, home:
             current = _read(dest)
             old = [r for r in current["agents"] if isinstance(r, dict)] if isinstance(current.get("agents"), list) else []
             previous = {r.get("key"): r for r in old if r.get("kitty_pid") == pid}
+            top = max(_numbers([current.get("revision"), *(r.get("revision") for r in old)]), default=0)
             for row in fresh:
-                _apply_since(row, previous, now)
+                top = _apply_since(row, previous, now, top)
                 row["published_at"] = round(float(now), 1)
             rows = [r for r in old if _keep(r, pid, check, now)] + fresh
             rows.sort(key=lambda r: (RANK.index(r["state"]) if r.get("state") in RANK else len(RANK), str(r.get("key") or "")))
-            doc = {"version": VERSION, "t": round(float(now), 1), "agents": rows, "counts": _counts(rows),
+            doc = {"version": VERSION, "t": round(float(now), 1), "revision": top, "agents": rows, "counts": _counts(rows),
                    "needs_you": sum(1 for r in rows if r.get("state") in kittymux_agents.NEEDS_YOU and not r.get("muted"))}
             changed = _signature(current) != _signature(doc) or _beat_due(current, pid, now)
             if changed:

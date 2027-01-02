@@ -27,6 +27,7 @@ MARGIN = 2 * B.STEP              # between the card and the pane's edges, at lea
 HEAD_H = 48                      # other pages
 PALETTE_HEAD_H = 46              # palette search field
 REQUEST_LINE = 19
+HEADING_H = 32                   # a question above the field
 ROW_H = 32                       # other pages
 PALETTE_ROW_H = 28               # palette row height (docs/design/PARITY.md)
 PALETTE_AWAY_ROW_H = 44          # two-line "Since you last looked" row (title + question/error/changes)
@@ -43,6 +44,7 @@ PALETTE_BODY_PAD = 6             # breathing room between the last palette row a
 RADIUS = 16                      # palette card radius (docs/design/PARITY.md)
 PALETTE_INSET = B.INSET
 PALETTE_PILL_R = RADIUS - PALETTE_INSET
+OVER = 0.5                       # of the picked row's surface
 PAGE_PAD = B.PAD + B.STEP
 PALETTE_PAD = 18
 PALETTE_TILE_GAP = 8
@@ -64,7 +66,6 @@ T_PAGE_HINT = B.T_META + 0.5
 MONO_CHAR_RATIO = 0.62
 
 # Scale estimation (matches kittymux_pxbar.ui_scale)
-SCALE_QUANT = 8
 DEFAULT_FONT_PT = 11.0
 CELL_PER_PT_96 = (4.0 / 3.0) * 1.335
 DPI_EST_LO = 1.15
@@ -152,15 +153,15 @@ class Card(NamedTuple):
 
 
 def scale_for(cell_h: int, *, font_pt=None, display_scale: float | None = None) -> float:
-    """Device px per drawn px, in eighths, matching kittymux_pxbar.ui_scale."""
+    """Device px per drawn px, matching the header and the sidebar."""
     pt = font_pt if isinstance(font_pt, (int, float)) and not isinstance(font_pt, bool) and font_pt > 0 else DEFAULT_FONT_PT
     ui = PX.ui_scale(pt)
     if isinstance(display_scale, (int, float)) and not isinstance(display_scale, bool) and display_scale > MIN_SCALE + SCALE_EPS:
-        return max(MIN_SCALE, round(display_scale * ui * SCALE_QUANT) / SCALE_QUANT)
+        return PX.pixel_scale(PX.pixel_scale(display_scale) * ui)
     base_cell = pt * CELL_PER_PT_96
     est_dpi = (cell_h / base_cell) if cell_h > 0 and base_cell > 0 else MIN_SCALE
     dpi = est_dpi if est_dpi >= DPI_EST_LO else MIN_SCALE
-    return max(MIN_SCALE, round(dpi * ui * SCALE_QUANT) / SCALE_QUANT)
+    return PX.pixel_scale(PX.pixel_scale(dpi) * ui)
 
 
 def _rows_room(pane_h: float, foot: float = FOOT_H, head: float = HEAD_H, row_h: float = ROW_H, body_pad: float = 0, top: float | None = None) -> float:
@@ -317,10 +318,11 @@ def _palette_right_text(it: dict, query: str) -> str:
     return it.get("project") or it.get("detail") or ""
 
 
-def _row_bg(base, dark, picked, pressed):
+def _row_bg(base, dark, picked, pressed, over=False):
+    """`over`: the pointer is on a row that Enter does not choose, so it is fainter than the picked one."""
     if pressed:
         return B.surface_bg(B.surface_bg(base, dark), dark)
-    return B.surface_bg(base, dark) if picked else base
+    return B.surface_bg(base, dark) if picked else th.blend(B.surface_bg(base, dark), base, OVER) if over else base
 
 
 def _state_mark(pt, cx: float, cy: float, state: str, p, ink=None) -> None:
@@ -389,13 +391,13 @@ def menu_width(items, scale, pal, resources):
     return min(MENU_WIDTH, math.ceil(width))
 
 
-def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = PALETTE_ROW_H) -> None:
+def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = PALETTE_ROW_H, over=False) -> None:
     if it.get("away_state"):
         _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed)
         return
     cy, left, right = y + PALETTE_ROW_H / 2, PALETTE_PAD, width - PALETTE_PAD
-    row_bg = _row_bg(base, pt.dark, picked, pressed)
-    if picked or pressed:
+    row_bg = _row_bg(base, pt.dark, picked, pressed, over)
+    if picked or pressed or over:
         pt.fill_rrect(PALETTE_INSET, y, width - 2 * PALETTE_INSET, PALETTE_ROW_H, PALETTE_PILL_R, row_bg)
     if "checked" in it:
         if it["checked"]:
@@ -425,6 +427,9 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
         right -= STATE_ADV
     room = max(MIN_TITLE_ROOM, right - left)
     tw = pt.text_w(it["title"], B.T_TITLE, family=B.UI)
+    if it.get("disabled"):
+        B._faded(pt, left, cy, it["title"], B.T_TITLE, p.faint, room, family=B.UI)
+        return
     if query and tw <= room:
         x = left
         for piece, hit in P.match_spans(it["title"], query):
@@ -448,10 +453,10 @@ def _request_line(pt, item, y, width, pal):
     B._faded(pt, PAGE_PAD, y + REQUEST_LINE / 2, text, B.T_TITLE, pal.text, width - 2 * PAGE_PAD, family=dp.MONO_FONT)
 
 
-def _item(pt, it, y, width, p, base, query, picked, pressed) -> None:
+def _item(pt, it, y, width, p, base, query, picked, pressed, over=False) -> None:
     cy, left, right = y + ROW_H / 2, PAGE_PAD, width - PAGE_PAD
-    row_bg = _row_bg(base, pt.dark, picked, pressed)
-    if picked or pressed:
+    row_bg = _row_bg(base, pt.dark, picked, pressed, over)
+    if picked or pressed or over:
         pt.fill_rrect(B.INSET, y, width - 2 * B.INSET, ROW_H, B.ACTIVE_R, row_bg)
     glyph, tone = it["mark"]
     tiles = _tiles_for(it)
@@ -487,7 +492,13 @@ def _item(pt, it, y, width, p, base, query, picked, pressed) -> None:
         right -= STATE_ADV
     family = dp.MONO_FONT if it.get("mono") else B.UI
     room = max(MIN_TITLE_ROOM, right - left)
+    if it.get("mono"):                                   # a request to read: all of it
+        pt.whole(left, cy, it["title"], B.T_TITLE, p.text, room, family=family)
+        return
     tw = pt.text_w(it["title"], B.T_TITLE, family=family)
+    if it.get("disabled"):
+        B._faded(pt, left, cy, it["title"], B.T_TITLE, p.faint, room, family=family)
+        return
     if it.get("load"):
         # A pane's memory and CPU: quiet, in a fixed-width slot so changing digits never shift the row, and only in free room.
         w = pt.text_w(it["load"], T_PAGE_HINT, family=B.UI, tnum=True)
@@ -572,15 +583,33 @@ def surface(pt, width: float, height: float) -> int:
     return base
 
 
+def small_png(surface):
+    """Both painters expose premultiplied BGRA. Use the atlas encoder's bounded buffer when available."""
+    import ctypes as ct
+    import sys
+    import kittymux_cards as cards
+
+    w, h = surface.get_width(), surface.get_height()
+    if sys.byteorder == "little" and surface.get_stride() == 4 * w and cards.encoder() is not None:
+        surface.flush()
+        src = ct.c_ubyte.from_buffer(surface.get_data())
+        try:
+            return cards._png(ct.byref(src), w, h)
+        except ValueError:
+            pass
+    return B._png(surface)
+
+
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
            resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0,
-           menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None, said: str = "") -> Card:
+           menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None, said: str = "", heading: str = "") -> Card:
     """The card for a pane of `pane_w` x `pane_h` device px. `palette=True` draws the 330 px command palette with 28 px rows,
     plain line action icons, right-hand project/key column, and hairline footer; other pages keep WIDTH (520 px) and ROW_H (32 px).
     `said` is what your Enter just did: it has the foot to itself."""
     s = scale
     palette = palette or menu
-    head_h = PALETTE_HEAD_H if palette else HEAD_H
+    above = HEADING_H if heading else 0
+    head_h = above + (PALETTE_HEAD_H if palette else HEAD_H)
     row_h = PALETTE_ROW_H if palette else ROW_H
     label_h = PALETTE_LABEL_H if palette else LABEL_H
     label_bottom = PALETTE_LABEL_BOTTOM if palette else LABEL_BOTTOM
@@ -637,8 +666,10 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
     cr = dp.Canvas(surf)
     pt = dp.Painter(cr, s, pal, resources)
     base = surface(pt, width, height)
-    left, right, cy = pad, width - pad, head_h / 2
+    left, right, cy = pad, width - pad, (above + head_h) / 2
     x, clear = left, ()
+    if heading:
+        B._faded(pt, left, above / 2 + B.STEP, heading, field_size, pal.text, max(MIN_TITLE_ROOM, right - left), family=B.UI, weight=B.MEDIUM)
     if query or placeholder:
         B._search_icon(pt, left + SEARCH_ICON_OX, cy, pal.muted)
         x += search_adv
@@ -659,7 +690,7 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         B._faded(pt, x, cy, subtitle, B.T_META, pal.muted, max(MIN_TITLE_ROOM, right - x), family=B.UI)
     elif title and not subtitle:
         x += pt.text(x, cy, title, field_size, pal.text, family=B.UI, weight=B.MEDIUM) + B.STEP
-    caret_color = pal.accent if palette else pal.text
+    caret_color = pal.accent if palette and not heading else pal.text
     if query:
         end = x + B._faded(pt, x, cy, query, field_size, pal.text, max(MIN_TITLE_ROOM, right - x - QUERY_RIGHT_PAD), family=B.UI)
         pt.fill_rrect(end + CARET_AFTER, cy - caret_h / 2, CARET_W, caret_h, CARET_R, caret_color)
@@ -696,9 +727,9 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
             if shown[v].get("mono"):
                 _request_line(pt, shown[v], y, width, pal)
             elif palette:
-                _palette_item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, h=h)
+                _palette_item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, h=h, over=v == hot)
             else:
-                _item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed)
+                _item(pt, shown[v], y, width, pal, base, query, v == index, v == pressed, over=v == hot)
             hits.append((int(round(y * s)), int(round(min(y + h, head_h + body) * s)), v))
         y += h
     cr.restore()
@@ -718,9 +749,10 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
         kw = pt.text_w(keys, B.T_META, family=B.UI) if keys else 0
         if keys:
             pt.text(right - kw, cy, keys, B.T_META, pal.faint, family=B.UI)
-        help_ = said or (shown[index].get("help") if 0 <= index < len(shown) else "")
+        hint = hot if isinstance(hot, int) and 0 <= hot < len(shown) else index
+        help_ = said or (shown[hint].get("help") if 0 <= hint < len(shown) else "")
         if help_:
             B._faded(pt, left, cy, help_, B.T_META, pal.muted, max(MIN_TITLE_ROOM, right - left - kw - 2 * B.STEP), family=B.UI)
     x_px = _card_x(pane_w, W, int(round(MARGIN * s)), window_w, pane_x)
     y_px = max(0, min(int(round(top * s)), max(0, pane_h - H)))
-    return Card(B.picture_png(surf), x_px, y_px, W, H, tuple(hits), clear, first)
+    return Card(small_png(surf) if menu else B.picture_png(surf), x_px, y_px, W, H, tuple(hits), clear, first)

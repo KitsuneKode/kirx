@@ -8,10 +8,11 @@ import kittymux_pages as pages
 
 
 class RequestCard(unittest.TestCase):
-    def test_wraps_keep_every_space_but_no_extra_characters(self):
+    def test_wrapped_lines_are_marked_and_copied_without_the_mark(self):
         text = "One long line with  spaces\n  and a second"
         rows = [r for r in pages.request({"body": text}, width=12) if r.get("mono")]
-        self.assertNotIn("↪", "".join(r["title"] for r in rows))
+        self.assertEqual([r["title"].startswith("↪") for r in rows], [r["continued"] for r in rows])
+        self.assertTrue(any(r["continued"] for r in rows))
         import kittymux_request as request
         self.assertEqual(request.selected(rows, (0, 0), (len(rows)-1, len(rows[-1]["title"]))), text)
         self.assertEqual(request.selected(rows, (0, 3), (0, 0)), "One")

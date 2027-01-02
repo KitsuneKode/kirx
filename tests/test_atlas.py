@@ -34,7 +34,7 @@ class AtlasViewport(unittest.TestCase):
                                foreground=lambda _: (("sh",), "/")):
             for width in (99, 330):
                 fast.viewport_for_window = lambda _: (NS(left=width), None, 1600, 1000, 11, 24)
-                expected = bar.render(model, palette, width / 1.375, 1000 / 1.375, scale=1.375)
+                expected = bar.render(model, palette, width / (4 / 3), 1000 / (4 / 3), scale=4 / 3)
                 for n in (1, 3, 8):
                     with self.subTest(width=width, panes=n):
                         panes = []
@@ -44,7 +44,7 @@ class AtlasViewport(unittest.TestCase):
                             panes.append(NS(windows=[NS(id=i+1, geometry=g, child=None, title="Review changes")]))
                         manager.active_tab = NS(_kirx_small=False, relayout=lambda: None,
                                                 windows=NS(iter_visible_groups=lambda: panes, active_group=panes[0]))
-                        with patch.object(px, "metrics", return_value=(width, 1000, 1.375)):
+                        with patch.object(px, "metrics", return_value=(width, 1000, 4 / 3)):
                             px.publish(5, model, palette)
                         pic = px._S.windows[5]
                         self.assertEqual(len(pic["cards"]), n)

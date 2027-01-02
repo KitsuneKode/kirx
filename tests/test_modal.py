@@ -104,20 +104,20 @@ class ModalPlanTests(unittest.TestCase):
         self.assertEqual(plan["close"], [])                     # neither the plain pane nor another kitten's overlay
 
 
-def _load_palette():
+def _load_palette(name="palette-kit"):
     import importlib.util
     from unittest.mock import patch
     root = os.path.join(os.path.dirname(__file__), "..")
-    path = os.path.join(root, "python", "palette-kit.py")
-    spec = importlib.util.spec_from_file_location("palette_kit_test", path)
+    path = os.path.join(root, "python", name + ".py")
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_") + "_test", path)
     mod = importlib.util.module_from_spec(spec)
     attrs = {
         "kittens.tui.handler": dict(Handler=type("Handler", (), {"atomic_update": staticmethod(lambda f: f)}),
                                     kitten_ui=lambda **kw: lambda fn: fn, result_handler=lambda **kw: lambda fn: fn),
-        "kittens.tui.loop": dict(Loop=MagicMock(), MouseButton=types.SimpleNamespace(LEFT=1)),
+        "kittens.tui.loop": dict(Loop=MagicMock(), MouseButton=types.SimpleNamespace(LEFT=1, WHEEL_UP=8, WHEEL_DOWN=16)),
         "kittens.tui.operations": dict(MouseTracking=types.SimpleNamespace(full=1), set_cursor_position=lambda *a: "", set_cursor_visible=lambda on: "", styled=lambda t, **kw: t),
         "kitty.fast_data_types": dict(wcswidth=len),
-        "kitty.key_encoding": dict(EventType=types.SimpleNamespace(RELEASE="release", REPEAT="repeat")),
+        "kitty.key_encoding": dict(EventType=types.SimpleNamespace(PRESS="press", REPEAT="repeat", RELEASE="release")),
         "kitty.rgb": dict(Color=MagicMock()),
         "kitty.typing_compat": dict(BossType=object),
     }
@@ -127,108 +127,6 @@ def _load_palette():
     with patch.dict(sys.modules, modules), patch.dict(os.environ, {"KITTYMUX_STATE": "/tmp", "KITTY_CONFIG_DIRECTORY": os.path.join(root, "python")}):
         spec.loader.exec_module(mod)
     return mod
-
-
-class RequestFitTests(unittest.TestCase):
-    """Allow and Deny are offered only for a request you can see all of, so the check uses the scale the card is drawn at."""
-
-    def palette(self, pk, place, font_pt=14.5):
-        p = pk.Palette("request", {"id": "1", "body": "run it", "pid": 1, "w": "1"})
-        p.px, p.font_pt, p.pal = True, font_pt, None
-        p.screen_size = types.SimpleNamespace(cols=80, rows=24, cell_width=11, cell_height=25, width=880, height=600)
-        self.drawn = []
-        p._draw_px = lambda page, keys, note: self.drawn.append(p._scale())
-        p.flush = lambda: None
-        pk._window_placement = lambda w: place[0]
-        return p
-
-    def test_the_fit_is_checked_at_the_scale_it_is_drawn_and_again_when_that_changes(self):
-        try:
-            import kittymux_cardpx as CP
-        except (ImportError, ValueError):
-            self.skipTest("no cairo")
-        from unittest.mock import patch
-        pk = _load_palette()
-        place = [(0, 0, 1.0)]
-        p = self.palette(pk, place)
-        with patch.object(pk.PG, "request", return_value=[]) as req:
-            p._rebuild()
-            for scale in (1.0, 2.0):
-                place[0] = (0, 0, scale)
-                p.draw_screen()                                   # a plain redraw: nothing was typed or resized
-                s = CP.scale_for(25, font_pt=14.5, display_scale=scale)
-                self.assertEqual(self.drawn[-1], s)
-                self.assertEqual(req.call_args.args[1:3], (CP.mono_columns(880 / s), CP.list_room(600 / s)))
-            calls = req.call_count
-            p.draw_screen()
-            self.assertEqual(req.call_count, calls)               # nothing moved: nothing is wrapped again
-
-    def test_a_card_the_painter_refuses_to_draw_is_text(self):
-        try:
-            import kittymux_cardpx as CP
-        except (ImportError, ValueError):
-            self.skipTest("no painter")
-        from unittest.mock import patch
-        import kittymux_theme as T
-        pk = _load_palette()
-        p = self.palette(pk, [(0, 0, 1.0)])
-        del p._draw_px
-        p.pal, cells = T.from_colors({"background": 0, "foreground": 0xFFFFFF}), []
-        p._draw_cells = lambda *args: cells.append(args)
-        with patch.object(pk.PG, "request", return_value=[]), patch.object(CP, "render", side_effect=CP.dp.Error("no")) as render:
-            p._rebuild()
-            p.draw_screen()
-        self.assertEqual((p.px, len(cells), render.call_count), (False, 2, 1))
-
-    def test_a_floating_card_the_painter_refuses_asks_kitty_to_show_it_as_text(self):
-        """Kitty keeps the layer hidden until it knows the picture's size. Text has none, so an unseen card would hold the keyboard."""
-        try:
-            import kittymux_cardpx as CP
-        except (ImportError, ValueError):
-            self.skipTest("no painter")
-        from base64 import b85decode
-        from unittest.mock import patch
-        import kittymux_theme as T
-        for first in (True, False):                               # no painter at all, or one that refuses this picture
-            with self.subTest(px=first):
-                pk = _load_palette()
-                p = self.palette(pk, [(0, 0, 1.0)])
-                del p._draw_px
-                p.px, p.viewport, p.pal = first, [880, 600, 1.0, 0, 0], T.from_colors({"background": 0, "foreground": 0xFFFFFF})
-                wrote, cells, rooms = [], [], []
-                p.write, p._draw_cells = wrote.append, lambda *args: cells.append(p.room)
-                with patch.object(pk.PG, "request", side_effect=lambda *a, **kw: rooms.append(a[1:3]) or []), patch.object(CP, "render", side_effect=CP.dp.Error("no")):
-                    p._rebuild()
-                said = [json.loads(b85decode(w.split("|", 1)[1].removesuffix("\x1b\\"))) for w in wrote if "kitten-result" in w]
-                self.assertEqual((said, p.viewport, p.px), (["text"], None, False))
-                self.assertEqual(cells, [p._request_room()])      # wrapped for the cells it is drawn in, already the first time
-                self.assertEqual(rooms[-1], p._request_room())
-
-    def test_a_layer_whose_card_is_text_is_an_ordinary_overlay_again(self):
-        from unittest.mock import patch
-        import kittymux_above as above
-        kitty = MagicMock()
-        boss, origin, tab = MagicMock(mouse_handler=None, current_visual_select=None), MagicMock(destroyed=False, is_visible_in_layout=False), MagicMock()
-        seen = []
-        overlay = types.SimpleNamespace(
-            id=2, os_window_id=1, tab_id=1, destroyed=False, is_focused=True, is_visible_in_layout=True, geometry="pane", show_title_bar=True, kitten_result="text",
-            tabref=lambda: tab, set_title=lambda t: None, add_kitten_result_processor=lambda f: None, actions_on_focus_change=[], actions_on_removal=[],
-            watchers=MagicMock(), set_visible_in_layout=lambda v: None, set_geometry=lambda g: seen.append((g, overlay.show_title_bar)), update_effective_padding=MagicMock())
-        with patch.dict(sys.modules, {"kitty.fast_data_types": kitty}), patch.object(above, "viewport", return_value=(880, 600, 1.0, 0, 0)):
-            layer = above.Layer(boss, origin, overlay, (880, 600, 1.0, 0, 0), None)
-            self.assertEqual(boss.mouse_handler, layer.mouse)
-            overlay.show_title_bar = True                         # as kitty's layout says for an ordinary pane
-            layer.frame(overlay, "text")
-            self.assertIsNone(overlay.kitten_result)
-            self.assertFalse(overlay._kirx_above)
-            self.assertIsNone(boss.mouse_handler)
-            tab.relayout.assert_called_once()
-            kitty.update_window_visibility.assert_called_with(1, 1, 2, True)
-            kitty.reset_mock()
-            overlay.set_geometry("moved")
-            layer.focus(overlay, True)
-            self.assertEqual((seen[-1], boss.mouse_handler), (("moved", True), None))
-            kitty.set_window_render_data.assert_not_called()
 
 
 class TextCardTests(unittest.TestCase):
@@ -633,6 +531,29 @@ class AboveTests(unittest.TestCase):
         self.assertEqual(above.position(1240, 800, 330, 750, margin=22), (455, 22))
         self.assertEqual(above.position(1240, 800, 330, 100, (1239, 799)), (902, 692))
 
+    def test_centred_card_stays_in_central_area_in_both_modes(self):
+        import kittymux_above as above
+        # 128 DPI wide window (sidebar 330 px, 520 pt Activity card = 715 px): must sit in [330, 1240], not overlap sidebar.
+        for atlas, inset in ((0, 0), (330, 11)):
+            view = [1240, 800, 1.333, atlas, inset, 330, 1240]
+            rw, rh = above.room(view, False, 1.375)
+            self.assertEqual((rw, rh), (910, 800))
+            left, top, h = above.menu_place(1240, 800, 715, 500, None, 110, atlas, inset, scale=1.375, area=(330, 1240))
+            self.assertEqual((left, top, h), (427, 110, 500))
+            self.assertGreaterEqual(left, 330)
+            self.assertLessEqual(left + 715, 1240)
+        # Narrow window (760 px, 240 px left sidebar): room is 520 px, card shrinks to 488 px and stays right of 240.
+        for atlas, inset in ((0, 0), (240, 8)):
+            view = [760, 800, 1.0, atlas, inset, 240, 760]
+            self.assertEqual(above.room(view, False, 1.0), (520, 800))
+            left, _, _ = above.menu_place(760, 800, 488, 400, None, 110, atlas, inset, area=(240, 760))
+            self.assertEqual(left, 256)
+            self.assertGreaterEqual(left, 240)
+            self.assertLessEqual(left + 488, 760)
+        # Right sidebar (1240 px window, central [0, 1000]): Activity card centred in [0, 1000].
+        left, _, _ = above.menu_place(1240, 800, 520, 400, None, 110, 0, 0, area=(0, 1000))
+        self.assertEqual(left, 240)
+
     def test_one_local_listing_and_no_picker_process_match_pick_json(self):
         import json
         import subprocess
@@ -812,9 +733,9 @@ class AboveTests(unittest.TestCase):
         mouse("RELEASE", 38)
         ui.on_click.assert_called_once()
 
-    def hovering(self):
+    def hovering(self, page="palette"):
         mod = _load_palette()
-        ui = mod.Palette("tab")
+        ui = mod.Palette(page)
         ui.viewport, ui.px, ui.rect = [800, 640, 1, 0, 0], True, (0, 0, 208, 600)
         ui.hits = tuple((28 * i, 28 * i + 28, i) for i in range(20))
         ui.shown = [{"action": {"op": "focus-tab", "tab": i}} for i in range(20)]
@@ -907,7 +828,7 @@ class AboveTests(unittest.TestCase):
         import kittymux_above as above
         reader = types.SimpleNamespace(_kirx_page="usage")
         for value, left in (("palette", "usage"), ("usage", None)):
-            above.Layer.page_open(None, None, reader, {"key": M.MODAL_KIND_VAR, "value": value})
+            above.Layer.page_open(types.SimpleNamespace(overlay=reader), None, reader, {"key": M.MODAL_KIND_VAR, "value": value})
             self.assertEqual(reader._kirx_page, left)
 
     def test_enter_waits_until_the_new_list_is_on_screen(self):
@@ -947,7 +868,8 @@ class AboveTests(unittest.TestCase):
 
         def mouse(kind, row=3):
             ui.on_mouse_event(types.SimpleNamespace(type=types.SimpleNamespace(name=kind), buttons=1, pixel_x=60, pixel_y=28 * row + 9, cell_x=60, cell_y=28 * row + 9))
-        patch = mock.patch.object(mod.AC, "choose", lambda card, action, state: picked.append(action) or True)
+        choose = mod.AC.choose                    # turning a page is no answer
+        patch = mock.patch.object(mod.AC, "choose", lambda *a: choose(*a) if a[1].get("op") == "review" else picked.append(a[1]) or True)
         patch.start()
         self.addCleanup(patch.stop)
         show()

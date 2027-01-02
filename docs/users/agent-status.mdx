@@ -66,6 +66,7 @@ The Claude Code events are `UserPromptSubmit` and `PostToolUse` for working, `No
     "PostToolUse":      [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status working" }] }],
     "Notification":     [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status waiting" }] }],
     "Stop":             [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status done" }] }],
+    "SessionStart":     [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-context || true" }] }],
     "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "~/kirx/bin/mux-status idle" }] }]
   }
 }

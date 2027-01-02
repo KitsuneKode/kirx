@@ -22,6 +22,7 @@ from dataclasses import dataclass
 
 import kittymux_agents as _agents
 import kittymux_logos as _logos
+import kittymux_atlas as atlas
 import kittymux_paint as dp
 import kittymux_groups as G
 import kittymux_rail
@@ -59,9 +60,8 @@ READ_SHORT_WIDTH = 56
 MESSAGE_PAD = 7
 MESSAGE_GAP = 4
 MESSAGE_LINES = 2   # by activity, what an agent asks may take this many
-MAP_STEP = 6        # the row map's marker colours: the bar's red channel +6 and +12 (rows), +18 (the scale run)
+MAP_STEP = 6        # the row map's marker colours: the bar's red channel +6 and +12 (rows)
 GLASS_VEIL = 0.25   # the active row's own alpha on glass: enough to land on its colour, thin enough to keep the wallpaper
-SCALE_RUN = 8       # column 0's last pixels: a run of round(8 × scale) device px in the scale marker, so the shader knows the scale
 LIST_X, LIST_DOT_R = 3, 1.1   # the list mark (Ideas): three dots, a line after each
 LIST_LINE, LIST_STROKE = (6, 14), 1.4
 ALERT_X, ALERT_Y = 14, 9                # the header's marks, right of and above the icon's middle, or nearer where the bar ends sooner
@@ -72,7 +72,7 @@ DONE_TICK = (-2.6, .2), (-.6, 2.4), (2.8, -2.2)       # finished, from its middl
 FAILED_W, FAILED_STEM, FAILED_GAP = 2, 5, 1.6         # failed: how wide the stroke and its dot are, the stroke's height, and the room between them
 COUNT_MARK = 7                # the room of a state mark before a folded group's number, and the gap after it
 COUNT_GAP = 4
-BOTTOM = 12         # logical px kept clear at the bottom for the scale run
+BOTTOM = 12         # logical px kept clear at the bottom for the scale marker
 MEDIUM, SEMIBOLD, REGULAR = dp.MEDIUM, dp.SEMIBOLD, dp.REGULAR
 
 RAIL_MAX = 130      # logical px: narrower than this the bar is the rail
@@ -178,16 +178,13 @@ def row_fill(bar: int, dark: bool, alpha: float) -> tuple[int, float]:
     return out, GLASS_VEIL
 
 
-def scale_marker(bar: int) -> int:
-    """The colour of the scale run at the bottom of column 0 (never a row's)."""
-    return _nudge(bar, MAP_STEP * 3)
-
-
-def _scale_run(cr, bar: int, H: int, scale: float) -> None:
-    n = max(1, int(round(SCALE_RUN * scale)))
-    cr.set_source_rgb(*_rgb(scale_marker(bar)))
-    cr.rectangle(0, H - 2 - n, 1, n)
-    cr.fill()
+def _scale_marker(cr, height, scale):
+    """Two tagged copies of the header height, in the atlas's linear nibbles. Never mistake a plain bar for a scale."""
+    value = min(255, round(36 * scale))
+    for offset, tag in ((3, 10), (4, 5)):
+        cr.set_source_rgb(*(atlas._SRGB[n * 17] / 255 for n in (tag, value >> 4, value & 15)))
+        cr.rectangle(0, height - offset, 1, 1)
+        cr.fill()
 
 
 # ── marks ────────────────────────────────────────────────────────────────────
@@ -581,7 +578,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
         cr.fill()
     else:
         cr.paint()
-    _scale_run(cr, pal.bar, H, scale)
+    _scale_marker(cr, H, scale)
     pt = dp.Painter(cr, scale, pal, resources)
     # Resolve before paging. A scrolled-away active tab still determines affinity.
     pt.current_scope = next((r.scope for g in groups for r in g.rows if r.active), None)

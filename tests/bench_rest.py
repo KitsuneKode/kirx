@@ -38,6 +38,37 @@ def until(fn, seconds=8):
     raise RuntimeError(f"Timed out at {fn}")
 
 
+def tree_memory(pid, proc=Path("/proc")):
+    """KiB for a private kitty and all descendants, including its pane shells on both sides.
+
+    Children are per thread. A new session (the card helper) stays a child.
+    Each arm has its own runtime directory, so helpers cannot cross arms.
+    """
+    pending, seen = [pid], set()
+    private = pss = 0
+    while pending:
+        child = pending.pop()
+        if child in seen:
+            continue
+        seen.add(child)
+        root = proc / str(child)
+        try:
+            lines = (root / "smaps_rollup").read_text().splitlines()
+        except (FileNotFoundError, ProcessLookupError):
+            if child == pid:
+                raise
+            continue                              # exited or already a zombie
+        stats = {s.split(":")[0]: int(s.split()[1]) for s in lines[1:]}
+        private += stats["Private_Dirty"] + stats["Swap"]
+        pss += stats["Pss"] + stats["SwapPss"]
+        for path in root.glob("task/*/children"):
+            try:
+                pending.extend(map(int, path.read_text().split()))
+            except (FileNotFoundError, ProcessLookupError):
+                pass                              # the thread ended
+    return private, pss
+
+
 class Arm:
     def __init__(self, name, tree, root, tabs, mode, procs):
         self.name, self.tree = name, tree
@@ -57,7 +88,7 @@ class Arm:
                  KITTY_CACHE_DIRECTORY=str(d / "cache"), KITTYMUX_STATE=str(d / "state"),
                  KITTYMUX_SOCKET_DIRS=str(d / "run"), KITTYMUX_NOTIFY="0", KITTYMUX_BELL="0",
                  KITTYMUX_LEGACY_SOCKET_DIR=str(d / "run"), KITTYMUX_CHANGES="0",
-                 KITTYMUX_REX_ENDPOINT=f"unix://{d}/run/no-rex", REX_AUTOSTART="0",
+                 KITTYMUX_REX="0", KITTYMUX_REX_ENDPOINT=f"unix://{d}/run/no-rex", REX_AUTOSTART="0",
                  KITTYMUX_PAINTER=os.getenv("KITTYMUX_PAINTER", ""), __GLX_VENDOR_LIBRARY_NAME="mesa", LIBGL_ALWAYS_SOFTWARE="1", LP_NUM_THREADS="2")
         self.env = e.copy()
         sp.run(["xprop", "-root", "-f", "RESOURCE_MANAGER", "8s", "-set", "RESOURCE_MANAGER", "Xft.dpi:\t128"], env=e, check=True)
@@ -142,8 +173,7 @@ geninclude {tree}/python/kittymux_layout.py
         return self.at("kitten", PROBE, action)
 
     def memory(self):
-        stats = {s.split(":")[0]: int(s.split()[1]) for s in Path(f"/proc/{self.pid}/smaps_rollup").read_text().splitlines()[1:]}
-        return [round(sum(stats[k] for k in keys) / 1024, 2) for keys in (("Private_Dirty", "Swap"), ("Pss", "SwapPss"))]
+        return [round(kib / 1024, 2) for kib in tree_memory(self.pid)]
 
     def cpu(self):
         root = Path(f"/proc/{self.pid}")
@@ -221,17 +251,38 @@ geninclude {tree}/python/kittymux_layout.py
         print(self.name, "latency", json.dumps(samples), flush=True)
 
 
-def budget(arms, rates):
+WAKE_BUDGET = 6            # 3.4 to 4.4 at rest on five machines, 80 in the control
+MEMORY_BUDGET = 64         # whole tree at rest (with probe kitten + 5-min Rust helper). Lower with every saving, never raise
+AFTER_MEMORY_BUDGET = 58   # whole tree after card openings + 30 s idle trim (5-min Rust helper still waiting)
+AFTER_TRIM_WAIT = 33       # IDLE_TRIM_S (30 s) + margin for the one-shot post-card trim
+AFTER_SAMPLE_S = 6
+
+
+def budget(arms, rates, label="rest", limit=MEMORY_BUDGET):
     plain, lean = arms
     wake = rates[lean] - rates[plain]
     delta = lean.memory()[0] - plain.memory()[0]
-    print("extra voluntary switches/s, private MiB", round(wake, 2), round(delta, 2))
+    print(f"{label} extra voluntary switches/s, private MiB", round(wake, 2), round(delta, 2), flush=True)
     failures = []
-    if wake > 6:                                   # 3.4 to 4.4 at rest on five machines, 80 in the control
+    if wake > WAKE_BUDGET:
         failures.append("wake-ups")
-    if delta > 74:          # measured 65 in January 2027, 86 before all shaders were one pass. It only goes down: lower it with every saving, never raise it
+    if delta > limit:
         failures.append("memory")
     return failures
+
+
+def sample_rates(arms, seconds):
+    start = {a: a.cpu() for a in arms}
+    t = time.monotonic()
+    time.sleep(seconds)
+    end = {a: a.cpu() for a in arms}
+    elapsed = time.monotonic() - t
+    rates, cpu_ms = {}, {}
+    for a in arms:
+        w, ns = (b - c for b, c in zip(end[a], start[a]))
+        rates[a] = w / elapsed
+        cpu_ms[a] = ns / elapsed / 1e6
+    return rates, cpu_ms
 
 
 def run(root, procs):
@@ -266,17 +317,10 @@ def run(root, procs):
             list(pool.map(lambda a: a.latency(duration), arms))
         return
     time.sleep(1)
-    start = {a: a.cpu() for a in arms}
-    t = time.monotonic()
-    time.sleep(duration)
-    end = {a: a.cpu() for a in arms}
-    elapsed = time.monotonic() - t
-    rates = {}
+    rates, cpu_ms = sample_rates(arms, duration)
     for a in arms:
-        w, ns = (b - c for b, c in zip(end[a], start[a]))
-        rates[a] = w / elapsed
-        print(a.name, mode, tabs, "idle", a.memory(), "wake/s", round(w / elapsed, 3),
-              "ms/s", round(ns / elapsed / 1e6, 3), flush=True)
+        print(a.name, mode, tabs, "idle tree MiB [private+swap, PSS+swap PSS]", a.memory(), "wake/s", round(rates[a], 3),
+              "ms/s", round(cpu_ms[a], 3), flush=True)
     if mode in ("control", "budget"):
         violations = budget(arms, rates)
         if mode == "control":
@@ -287,9 +331,21 @@ def run(root, procs):
     if opens:
         with ThreadPoolExecutor(len(arms)) as pool:
             list(pool.map(lambda a: a.cards(opens), arms))
-        time.sleep(10)
-        for a in arms:
-            print(a.name, "cards", opens, a.memory(), a.probe("read") if a.tree else "", flush=True)
+        if mode == "budget":
+            time.sleep(AFTER_TRIM_WAIT)
+            after_rates, after_ms = sample_rates(arms, AFTER_SAMPLE_S)
+            for a in arms:
+                info = json.loads(a.probe("read")) if a.tree else ""
+                print(a.name, "after-use", opens, a.memory(), "wake/s", round(after_rates[a], 3),
+                      "ms/s", round(after_ms[a], 3), info, flush=True)
+                if a.tree:
+                    assert info.get("trim_count", 0) >= 1, f"idle trim did not run: {info}"
+            after_violations = budget(arms, after_rates, label="after-use", limit=AFTER_MEMORY_BUDGET)
+            assert not after_violations, after_violations
+        else:
+            time.sleep(10)
+            for a in arms:
+                print(a.name, "cards", opens, a.memory(), a.probe("read") if a.tree else "", flush=True)
     for a in arms:
         if a.tree:
             print(a.name, a.probe("read"), flush=True)

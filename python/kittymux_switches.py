@@ -133,7 +133,7 @@ def get(name: str) -> Switch:
         raise ValueError(f"unknown setting {name!r} (known: {', '.join(IDS)})") from None
 
 
-# The one choice that is not on or off. `auto`: Cairo where kitty's Python has it, kirX's own library where it has not.
+# The one choice that is not on or off. `auto`: kirX's own library when built, else Cairo, else text.
 PAINTERS = ("auto", "rust", "cairo")
 
 

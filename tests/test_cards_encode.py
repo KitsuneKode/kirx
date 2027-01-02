@@ -20,6 +20,32 @@ from pictures import read_png  # noqa: E402
 
 @unittest.skipUnless(cards and cards.available(), "no painter, or no encoder")
 class EncodedPicture(unittest.TestCase):
+    def test_rust_writer_starts_small_even_for_a_large_surface(self):
+        if dp.PAINTER != "rust":
+            self.skipTest("Rust writer only")
+        import io
+        surface = dp.Surface(1024, 512)
+        with patch.object(ctypes, "create_string_buffer", wraps=ctypes.create_string_buffer) as allocate:
+            surface.write_to_png(io.BytesIO())
+        self.assertLessEqual(max(call.args[0] for call in allocate.call_args_list), 256 << 10)
+
+    def test_small_pictures_share_the_bounded_encoder_and_keep_a_fallback(self):
+        import kittymux_cardpx as cp
+        import kittymux_askpx as ask
+        import kittymux_pages as pages
+        pal = th.from_colors(dict(background=0, foreground=0xffffff))
+        items = pages.tab(dict(title="Tab", id=1, muted=False))
+        for draw in (lambda: cp.render(items, "", 0, 0, pal, 900, 700, 4/3, menu=True),
+                     lambda: ask.render("Close tab?", "Still running", "Close", "Cancel", pal, 900, 4/3)):
+            with patch.object(cards, "_png", wraps=cards._png) as pack:
+                pic = draw()
+                pack.assert_called_once()
+                self.assertEqual(pack.call_args.args[1:], (pic.width, pic.height))
+            with patch.object(cards, "encoder", return_value=None):
+                other = draw()
+            self.assertEqual(read_png(pic.png).get_data(), read_png(other.png).get_data())
+            self.assertEqual(pic.hits, other.hits)
+
     def test_exact_atlas_and_antialiasing_after_png_decode(self):
         # Include all 256 alpha values and more than a palette's worth of colours.
         width, height = 320, 720
@@ -123,7 +149,7 @@ class EncodedPicture(unittest.TestCase):
             self.assertEqual(data[off + 3], 255)
             self.assertLessEqual(abs(round(th._lin(data[off + 2 - channel]) * 255) - source[i]), 1)
 
-    def test_a_crowded_glass_sidebar_keeps_the_scale_run_and_the_row_marks(self):
+    def test_a_crowded_glass_sidebar_keeps_the_scale_marker_and_the_row_marks(self):
         pal = th.from_colors({"background": 0x0D1116, "foreground": 0xDCE0E5})
         logos = ("claude", "codex", "gemini", "nvim", "docker", "python")
         rows = [G.Row(i + 1, f"Task {i} quick brown fox", "web", active=i == 1, mark=m, stack=(logos[i - 1],)) for i, m in enumerate(logos)]
@@ -141,9 +167,10 @@ class EncodedPicture(unittest.TestCase):
             b, g, r, a = data[y * stride + x * 4:y * stride + x * 4 + 4]
             return r << 16 | g << 8 | b, a
 
-        run = round(B.SCALE_RUN * scale)
-        self.assertEqual({px(0, y) for y in range(height - 2 - run, height - 2)}, {(B.scale_marker(pal.bar), 255)})
-        self.assertNotEqual(px(0, height - 3 - run)[0], B.scale_marker(pal.bar))
+        for row, tag in ((3, 10), (4, 5)):
+            value, alpha = px(0, height - row)
+            r, g, b = (round(th._lin(value >> shift & 255) * 15) for shift in (16, 8, 0))
+            self.assertEqual((r, 16 * g + b, alpha), (tag, 36 * scale, 255))
         tabs = [h for h in out.hits if h.kind == "tab"]
         self.assertEqual(len(tabs), len(rows))
         for i, h in enumerate(tabs):

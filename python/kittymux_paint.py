@@ -33,10 +33,10 @@ def _rust():
 
 
 def _choose(want: str):
-    """(the painter, why it is not the first choice). `auto` keeps Cairo where kitty's Python has it: the two have not been compared on
-    enough real screens yet. Asked for one that is not there, `rust` takes Cairo, and `cairo` takes nothing, so the switch can show text."""
+    """(the painter, why it is not the first choice). `auto` uses Rust when its library is built, else Cairo, else text.
+    `rust` may fall back to Cairo; `cairo` takes nothing, so it stays the way back (or shows text without Cairo)."""
     missing = []
-    for find in {"auto": (_cairo, _rust), "rust": (_rust, _cairo), "cairo": (_cairo,)}[want]:
+    for find in {"auto": (_rust, _cairo), "rust": (_rust, _cairo), "cairo": (_cairo,)}[want]:
         try:
             return find(), "; ".join(missing)
         except (ImportError, ValueError) as e:           # ValueError: gi without Pango's or librsvg's description
@@ -97,17 +97,27 @@ def ink_box(path: str) -> tuple[float, float, float, float]:
     surf = Surface(n, n)
     _back.draw_mark(Canvas(surf), _back.mark(path), 0, 0, n, n)
     surf.flush()
-    data, stride = surf.get_data(), surf.get_stride()
-    xs, ys = [], []
+    data, stride = bytes(surf.get_data()), surf.get_stride()
+    x0, y0, x1, y1 = n, n, -1, -1
     for y in range(n):
-        row = data[y * stride:y * stride + n * 4]
-        hit = [x for x in range(n) if row[x * 4 + 3] > 24]
-        if hit:
-            xs += (hit[0], hit[-1])
-            ys.append(y)
-    if not xs:
+        alpha = data[y * stride + 3:y * stride + n * 4:4]
+        if max(alpha) <= 24:
+            continue
+        if y < y0:
+            y0 = y
+        y1 = y
+        for x, v in enumerate(alpha):
+            if v > 24:
+                if x < x0:
+                    x0 = x
+                break
+        for x in range(n - 1, x1, -1):
+            if alpha[x] > 24:
+                x1 = x
+                break
+    if x1 < 0:
         return 0.0, 0.0, 1.0, 1.0
-    return min(xs) / n, min(ys) / n, (max(xs) + 1) / n, (max(ys) + 1) / n
+    return x0 / n, y0 / n, (x1 + 1) / n, (y1 + 1) / n
 
 
 def ink_fit(box: tuple[float, float, float, float]) -> tuple[float, float, float]:
@@ -223,11 +233,15 @@ class Painter:
         self.resources = resources or Resources()
 
     # text ------------------------------------------------------------------------------------------------------------
-    def layout(self, text, size, weight=REGULAR, family=UI_FONT, width=None, tnum=False, mid=False):
-        """A line of text, set once and kept. `mid`: cut in the middle, so that a branch keeps its end."""
-        key = (text, size, weight, family, width, tnum, mid, self.s)
+    def layout(self, text, size, weight=REGULAR, family=UI_FONT, width=None, tnum=False, mid=False, plain=False):
+        """A line of text, set once and kept. `mid`: cut in the middle, so that a branch keeps its end. `plain`: a command someone is asked to
+        allow. Every character shows, as itself and in the order it runs: no -> or != as one sign, nothing hidden, nothing that turns the line around."""
+        if plain and not (text.isascii() and text.isprintable()):
+            from kittymux_requests import in_order, visible
+            text = in_order(visible(text))
+        key = (text, size, weight, family, width, tnum, mid, plain, self.s)
         return self.resources.get(self.resources.layouts, key, lambda: _back.line(
-            self.cr, text, size * self.s, weight, family, None if width is None else max(1, width) * self.s, tnum, mid))
+            self.cr, text, size * self.s, weight, family, None if width is None else max(1, width) * self.s, tnum, mid, plain))
 
     def size(self, line) -> tuple[float, int]:
         """A line's width and height, device pixels."""
@@ -243,6 +257,16 @@ class Painter:
         w, h = self.size(lo)
         self.show(lo, x * self.s, cy * self.s - h / 2, color, alpha)
         return w / self.s
+
+    def whole(self, x, cy, text, size, color, room, **kw):
+        """`text`, smaller when `room` is too narrow for it: what someone is asked to allow is never cut. The boxes of letters no font has do
+        not shrink like letters, so it measures again, and refuses the picture when it still does not fit: whoever asked shows text."""
+        for _ in range(4):
+            w = self.text_w(text, size, plain=True, **kw)
+            if w <= room:
+                return self.text(x, cy, text, size, color, plain=True, **kw)
+            size *= 0.98 * max(1, room) / w
+        raise Error("a command that does not fit its card")
 
     def text_w(self, text, size, **kw):
         return self.size(self.layout(text, size, **kw))[0] / self.s
