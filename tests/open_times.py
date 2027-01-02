@@ -84,6 +84,8 @@ def spots():
 
 
 def swaps():
+    """Every frame recorded since `frames` was made. Start over with a new file, never by emptying this one: kitty may be halfway through a frame,
+    and the rest of it would be read as a size."""
     with frames.open("rb") as f:
         while len(header := f.read(16)) == 16:
             at, h, w = struct.unpack("dii", header)
@@ -163,7 +165,7 @@ def main():
         began = time.monotonic()
         go, opened, gone, blank = opener(route), [], [], 0
         for rep in range(REPS + 1):
-            frames.write_bytes(b"")
+            frames.unlink(missing_ok=True), frames.touch()
             record.touch()
             t0 = go()
             settle(.3)

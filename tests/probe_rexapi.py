@@ -1,7 +1,8 @@
 """Run every call kirX makes at every control API revision of a real, private Rex server, and compare the answers.
 
 Before API_MAX in kittymux_rexapi goes up: install the newer Rex and run this. It prints each revision whose answers differ
-in their names and types (not in their values) from those at 30, and exits 1 if one of them cannot bring a closed block back. Revisions outside our range are shown too."""
+in their names and types (not in their values) from those at 30, and exits 1 if one of them cannot bring a closed block back, or does not
+keep the order of keys (then they go out one at a time, which is slow on a far machine). Revisions outside our range are shown too."""
 import base64
 import json
 import os
@@ -69,6 +70,9 @@ def answers(endpoint, revision, upload):
         if screen.get("id"):
             terminal("blob_read", id=screen["id"], offset=len(screen["content"].encode()), max_bytes=100)
         terminal("write", data="x")
+        line = [note("in line: " + name, lambda: ctrl.call("client.action", {**target, "action": f"{RA.TERMINAL_CREATOR}.{name}", "args": args})) or {}
+                for name, args in (("resize", {"columns": 80, "rows": 24}), ("write", {"data": "x"}), ("ports", {}))]       # what both clients send for keys
+        out["says it keeps the order"] = isinstance(line[-1].get("ordered_after"), str)
         ticket = note("connect", lambda: ctrl.call("data.connect", {**target, "data_ref_id": "terminal", "subprotocol": RA.TERMINAL}))
         ws, _ = RA.open_data(endpoint, b"\1" + base64.b64decode(ticket["ticket"] + "==", altchars=b"-_"))
         ws.close()
@@ -124,14 +128,14 @@ def main():
                 if differs != last:
                     print(f"from {revision}: " + ("the same as 30" if not differs else json.dumps(differs)[:300]))
                 last = differs
-                if revision in OURS and not got.get("undo brings it back"):
+                if revision in OURS and not (got.get("undo brings it back") and got.get("says it keeps the order")):
                     bad.append(revision)
         finally:
             server.terminate()
             server.wait()
     print(f"Rex speaks up to {newest}, kirX {OURS[0]} to {OURS[-1]}.")
     if bad:
-        print("FAIL: undo does not work at", bad)
+        print("FAIL: undo does not work, or the order of keys is not kept, at", bad)
     return bool(bad)
 
 
