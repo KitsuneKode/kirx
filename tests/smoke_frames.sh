@@ -39,7 +39,8 @@ check(shader["echoed"] and own["echoed"] and plain["echoed"], "the letters reach
 for name, got in ("kirX", shader), ("a shader of your own", own):
     check(statistics.median(got["down"]) == 1 and sum(got["down"]) <= 12, f"{name}: frames for each key going down: {got['down']}")
     check(max(got["up"]) <= 1, f"{name}: frames for each key going up: {got['up']}")
-check(statistics.median(plain["down"]) == 1, f"control, no shader: {plain['down']} down, {plain['up']} up")
+    check(statistics.median(got["up"]) == 1, f"{name}: the shader ran (only with one does a key going up draw)")
+check(statistics.median(plain["down"]) == 1 and statistics.median(plain["up"]) == 0, f"control, no shader: {plain['down']} down, {plain['up']} up")
 sys.exit(bool(bad))
 PY
 echo 'PASS: one frame for a typed letter'
