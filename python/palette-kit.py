@@ -587,7 +587,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         keys = self.note or page.keys
         ready = (self.page in self.data or self.page in ("palette", "request")) and not (self.page == "usage" and self.busy)
         note = f"Nothing matches “{self.cur.query}”." if self.cur.query else page.empty if ready else "Reading…"
-        if self.px and not self._draw_px(page, keys, note):
+        if self.px and self._draw_px(page, keys, note) is False:      # the painter could not
             self.px = False
         if not self.px:
             self._draw_cells(page, keys, note)
@@ -614,7 +614,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         from kittymux_above import room
         return room(self.viewport, self.page == "tab", scale)
 
-    def _draw_px(self, page, keys, note) -> bool:
+    def _draw_px(self, page, keys, note) -> bool | None:
         import kittymux_cardpx as CP
         cw, ch = self.screen_size.cell_width, self.screen_size.cell_height
         menu = bool(self.viewport and self.page == "tab")
@@ -636,7 +636,6 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if self.viewport:
             self.rect = (0, 0, card.width, card.height)
             self._bounds(card, scale)
-        return True
 
     def _ansi(self, line) -> str:
         return "".join(styled(s.text, fg=_C(s.fg) if s.fg is not None else None, bg=_C(s.bg) if s.bg is not None else None, bold=s.bold, dim=s.dim) for s in line)
