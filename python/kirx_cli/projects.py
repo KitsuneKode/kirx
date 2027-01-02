@@ -96,14 +96,14 @@ def _launch(sock, ctx, agent, args, item=None):
     if not exe:
         raise ValueError(f"{agent} is not installed, or not on your PATH. Install it and try again")
     options = launcher.launch_args(agent, exe, "tab" if item else "vsplit",
-                                   item["path"] if item else ctx.window["cwd"], str(source), extra=args,
-                                   tab_title=item["name"] if item else None)
+                                   item.listed if item else ctx.window["cwd"], str(source), extra=args,
+                                   tab_title=item.name if item else None)
     if item:
-        options.insert(0, "--var=kirx_worktree=" + item["token"])
+        options.insert(0, "--var=kirx_worktree=" + item.said["token"])
     rc, out = _run(["kitty", "@", "--to", sock, "launch", "--match", f"window_id:{source}",
                     "--next-to", f"id:{source}", *options], 8)
     if rc or not out.strip().isdecimal():
-        raise ValueError(f"kitty did not open a pane for {agent}. " + (f"The worktree is ready, so start it yourself in {item['path']}" if item else "Try again, or start it yourself"))
+        raise ValueError(f"kitty did not open a pane for {agent}. " + (f"The worktree is ready, so start it yourself in {item.listed}" if item else "Try again, or start it yourself"))
     return 0
 
 
@@ -129,97 +129,90 @@ def _progress(label):
         worker.join()
 
 
-def _agents(sock, item):
-    """The panes kirX opened for this checkout. Anything else running there keeps its files and its pane."""
+def _inside(win, folder):
+    places = [win.get("cwd"), *(p.get("cwd") for p in win.get("foreground_processes") or [])]
+    return any(p and (os.path.realpath(p) + "/").startswith(folder + "/") for p in places)
+
+
+def _agents(sock, tree, folder):
+    """{pane: may be closed without a question about work} for the panes kirX opened for this checkout and every agent working in it."""
     data = _ls(sock, fresh=True)
     if not data:
         raise ValueError("kirX cannot ask kitty which tabs are open. Try again in a moment")
-    return [ctx.window for ctx in workflows.contexts(data)
-            if item["token"] and (ctx.window.get("user_vars") or {}).get("kirx_worktree") == item["token"]]
+    seen, token = agents.load_panes(os.path.join(STATE, f"panes-{_socket_pid(sock)}.json")), tree.said.get("token")
+    found = []
+    for win in (ctx.window for ctx in workflows.contexts(data)):
+        said = win.get("user_vars") or {}
+        if token and said.get("kirx_worktree") == token or (agents.identify(win)[0] or said.get("kittymux_status")) and _inside(win, folder):
+            # Only a fresh look that says so means idle. Not seen, or not seen lately, means ask.
+            idle = agents.fresh_verdict(seen.get(str(win["id"])), time.monotonic()) in ("idle", "done") and said.get("kittymux_status") not in guard.BUSY
+            found.append((win, idle))
+    return found
 
 
-def _may_close(sock, panes, yes):
-    """Ask once. A busy agent is asked about even with --yes."""
-    seen = agents.load_panes(os.path.join(STATE, f"panes-{_socket_pid(sock)}.json"))
-    busy = ""
-    for win in panes:
-        hook = (win.get("user_vars") or {}).get("kittymux_status")
-        status = hook if hook in guard.BUSY else agents.resolve_status(seen.get(str(win["id"])), True, time.monotonic())
-        busy = status if status in guard.BUSY else busy
-    if yes and not busy:
+def _may_close(panes, yes):
+    names = ", ".join(sorted({agents.product_label(agents.identify(win)[0] or "") or "a program" for win, _ in panes}))
+    sure = all(idle for _, idle in panes)
+    if yes and sure:
         return True
-    question = f"Its agent is {busy}. Stop it and close its tab?" if busy else "Close its tab too?"
+    question = f"Close the pane of {names}?" if sure else f"{names} may still be working there. Stop it and close its pane?"
     if not sys.stdin.isatty():
-        raise ValueError(f"{question} " + ("Run this in a terminal to answer" if busy else "Add --yes to agree"))
+        raise ValueError(f"{question} " + ("Add --yes to agree" if sure else "Run this in a terminal to answer"))
     return _ask(question + " Type yes, or Esc to keep everything as it is › ").strip().lower() in ("y", "yes")
 
 
 def _put_away(sock, repo, name, yes):
-    item = trees.find(STATE, repo, name)
-    if not trees.trashed(item):
-        print(trees.summary(item), flush=True)
-    panes = _agents(sock, item)
-    if panes and not _may_close(sock, panes, yes):
+    tree = trees.find(repo, name)
+    panes = []
+    if not tree.trashed:
+        print(trees.summary(tree), flush=True)
+        panes = _agents(sock, tree, tree.folder())
+    if panes and not _may_close(panes, yes):
         print("Nothing was moved")
         return 1
-    item = trees.put_away(STATE, repo, name)
-    print(f"{item['name']} is in the Trash. Bring it back with: {trees._say('restore', item)}", flush=True)
-    left = [win for win in panes if _run(["kitty", "@", "--to", sock, "close-window", "--match",
-                                          f'id:{win["id"]} and pid:{win["pid"]} and var:kirx_worktree={item["token"]}'], 5)[0]]
-    if left and {win["id"] for win in left} & {win["id"] for win in _agents(sock, item)}:
-        raise ValueError("Its tab did not close. The agent there now works in the Trash, so close that tab yourself")
-    return 0
-
-
-def _restore(repo, name):
-    folder, note = trees.restore(STATE, repo, name)
-    print(f"{name} is back in {folder}")
-    if note:
-        raise ValueError(note)
+    tree = trees.put_away(repo, name)
+    print(f"{tree.name} is in the Trash. Bring it back with: {trees._say('restore', tree.name)}", flush=True)
+    for win, _ in panes:
+        if _run(["kitty", "@", "--to", sock, "close-window", "--match", f'id:{win["id"]} and pid:{win["pid"]}'], 5)[0]:
+            raise ValueError("A pane may still be open. An agent there now works in the Trash, so close it yourself")
     return 0
 
 
 def _worktree(argv):
     op, *rest = argv or [""]
     yes, rest = "--yes" in rest, [a for a in rest if a != "--yes" or op == "files"]
+    repo = trees.main_checkout(os.getcwd())
     if op == "files":
-        repo = trees.main_checkout(os.getcwd())
         if rest:
             copies.configure(STATE, repo, [] if rest == ["--none"] else rest)
         print("Selected", json.dumps(copies.selection(STATE, repo, print)))
         if not rest:
             print("Suggestions", json.dumps(copies.suggestions(repo)))
         return 0
-    if op == "restore" and not rest:
-        repo = trees.main_checkout(os.getcwd())
-        gone = [item["name"] for item in trees.records(STATE, repo) if trees.trashed(item)]
-        print("\n".join(["In the Trash, bring one back by name:", *gone]) if gone else "No checkout of this project is in the Trash")
+    if op == "list" and not rest:
+        for tree in trees.checkouts(repo):
+            print(tree.name, "in the Trash" if tree.trashed else "unfinished" if tree.unfinished else tree.listed, sep="\t")
         return 0
     if op == "restore" and len(rest) == 1:
-        return _restore(trees.main_checkout(os.getcwd()), rest[0])
-    if op == "finish" and len(rest) == 1:
-        with _progress("Finishing") as report:
-            item = trees.finish(STATE, trees.main_checkout(os.getcwd()), rest[0], report)
-        print("Files ready in", item["path"])
+        print(f"{rest[0]} is back in {trees.restore(repo, rest[0])}")
         return 0
+    sock = _own_kitty_socket()
+    if not sock:
+        return _no_socket("worktree")
     if op == "put-away" and len(rest) == 1:
-        sock = _own_kitty_socket()
-        return _put_away(sock, trees.main_checkout(os.getcwd()), rest[0], yes) if sock else _no_socket("worktree")
+        return _put_away(sock, repo, rest[0], yes)
     if op == "new" and len(rest) in (2, 3):
-        sock = _own_kitty_socket()
-        if not sock:
-            return _no_socket("worktree")
         branch, agent, *base = rest
         if agent not in agents.AGENTS or not shutil.which(agent):
             raise ValueError(f"{agent!r} is not an installed agent. Choose from: {', '.join(a for a in agents.AGENTS if shutil.which(a)) or 'none found, install one first'}")
         ctx = _context(sock, os.environ.get("KITTY_WINDOW_ID"))
-        return _launch(sock, ctx, agent, [], _make(trees.main_checkout(os.getcwd()), branch, agent, *base))
-    raise ValueError("Use: kirx worktree new BRANCH AGENT [BASE], finish NAME, put-away NAME [--yes], restore [NAME] or files [PATH… | --none]")
+        return _launch(sock, ctx, agent, [], _make(repo, branch, *base))
+    raise ValueError("Use: kirx worktree new BRANCH AGENT [BASE], list, put-away NAME [--yes], restore NAME or files [PATH… | --none]")
 
 
-def _make(repo, branch, agent, base="HEAD"):
+def _make(repo, branch, base="HEAD"):
     with _progress("Preparing the checkout") as report:
-        return trees.create(STATE, repo, branch, agent, base, report)
+        return trees.create(STATE, repo, branch, base, report)
 
 
 def _execute(argv, choice):
@@ -266,7 +259,7 @@ def _execute(argv, choice):
         ref = fanout._git(["symbolic-ref", "-q", "HEAD"], cwd)[1] or fanout.resolve_base(cwd, None)
         if not ref:
             raise ValueError("This repository has no commit yet. Make one and try again")
-        item = _make(repo, branch, fork.agent, ref)
+        item = _make(repo, branch, ref)
     return _launch(sock, ctx, fork.agent, fork.args, item)
 
 

@@ -44,13 +44,12 @@ One branch and folder per agent, in `.worktrees/` of your project. Run these any
 kirx worktree files                     # show the ignored files that are copied, and suggestions
 kirx worktree files .env.local cache    # choose them (--none clears the list)
 kirx worktree new fix-login codex       # new branch from HEAD, or add a base as the last word
-kirx worktree finish fix-login          # continue after an interruption
+kirx worktree list                      # names, folders, what is in the Trash and what is unfinished
 kirx worktree put-away fix-login        # move the folder to the Trash
 kirx worktree restore fix-login         # bring it back
-kirx worktree restore                   # list what is in the Trash
 ```
 
-`put-away` prints one line first: uncommitted files, commits not pushed and the size. If kirX opened a tab for the agent, it asks before closing it. `--yes` agrees to that for an idle agent. A busy agent is always asked about.
+`put-away` prints one line first: the size and how many commits are not pushed. If an agent works in that folder in this kitty, it asks before closing its pane. `--yes` agrees to that only when kirX has just seen that the agent is idle. Otherwise it always asks.
 
 To put away a worktree that kirX did not make, give its full path from `git worktree list`. `kirx projects put-away` and `kirx projects restore` do the same as the commands here.
 

@@ -168,7 +168,7 @@ wait_for has "Stand-in fork $sid"
 cmp "$repo/.env" "$repo/.worktrees/trial/.env"
 printf 'new value\n' >>"$repo/.worktrees/trial/.env"
 if (cd "$repo" && cli worktree put-away trial </dev/null 2>"$T/asked"); then fail "closed an agent without asking"; fi
-grep -Fq "Close its tab too? Add --yes to agree" "$T/asked" || fail "no question about the tab: $(cat "$T/asked")"
+grep -Fq "Close the pane of Codex? Add --yes to agree" "$T/asked" || fail "no question about the tab: $(cat "$T/asked")"
 wait_for counts 1 2 1
 (cd "$repo" && cli worktree put-away trial --yes)
 wait_for counts 1 2

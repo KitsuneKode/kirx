@@ -44,23 +44,29 @@ Run `kirx worktree files` to see suggested ignored paths. Nothing is selected by
 
 Files come from the main checkout. Copies keep their modes and times, and share disk blocks where the filesystem can. kirX checks that the files fit before it makes anything, and says the size first when it is over 200 MB. It refuses links that are broken or lead out of the chosen folder, sockets and repositories inside it. A file that has gone missing is named and skipped. Use a main checkout with a `.git` folder.
 
-If setup stops for any reason, run `kirx worktree finish BRANCH`. It copies what is missing and never replaces a file in the worktree. If Git itself was interrupted halfway through its checkout, that half-made folder goes to the Trash and the checkout starts over.
+Making a worktree is `git worktree add`, so the repository's own hooks and filters run, as they do when you type it. Listing, putting away and restoring run nothing from the repository.
+
+If making one is interrupted, `kirx worktree list` shows it as unfinished. kirX never checks anything out over it. Put it away like any other and start again under another name, or keep it: copy what is missing yourself and run `git worktree unlock PATH`.
 
 ## Put a worktree away
 
 `kirx worktree put-away BRANCH` moves the whole folder to your desktop's Trash, in one step. Nothing is copied or deleted, so uncommitted, untracked and ignored files all go along. A program that still runs in the folder keeps its files. The branch stays.
 
-Bring it back with `kirx worktree restore BRANCH`, or restore it in your file manager. It returns to its old place, or beside it with a number when something else is there. A rebase, merge or bisect you had started goes on where it stopped.
+Bring it back with `kirx worktree restore BRANCH`, or restore it in your file manager and then run that command. It returns to its old place, or beside it with a number when something else is there. A rebase, merge or bisect you had started goes on where it stopped.
 
 **How long it is kept.** The folder stays until you empty the Trash. Some desktops empty it on a schedule, so check that setting. kirX never empties it.
 
-Git keeps its own record of the worktree in your repository: its branch, staged files and stopped operations. Git would normally drop that record three months after the folder is gone, or at once with `git worktree prune`. kirX locks it, so it stays for as long as you like. Commits that only this worktree knew, such as ones you reset away or amended, normally go after 30 days. kirX keeps them under `refs/kirx/put-away/`, so `git log --all` shows them meanwhile. After a restore only the ones Git has since forgotten stay there. Git still shortens the reflog itself after 90 days, as it does everywhere.
+Git keeps its own record of the worktree in your repository: its branch, staged files and stopped operations. Git would normally drop that record three months after the folder is gone, or at once with `git worktree prune`. kirX locks it, so it stays until you unlock it.
 
-**What kirX refuses.** A folder with something mounted in it, because emptying the Trash would reach into the mount. The main checkout and bare repositories. A worktree kirX did not make, unless you give its full path. If the Trash is on another disk and the worktree's own disk cannot hold one, nothing is moved and kirX says so.
+Commits that only this worktree knew, such as ones you reset away or amended, normally go after 30 days. Putting it away gives each of them a ref under `refs/kirx/put-away/`, and they stay from then on, also after a restore. `git log --all` shows them. kirX never removes these refs. When you no longer need them, list them with `git for-each-ref refs/kirx` and remove one with `git update-ref -d REF`.
 
-**After you emptied the Trash.** The branch and Git's record are still there. To see commits only that worktree had, run `git log --all`. To drop the record, run `git worktree unlock PATH` and then `git worktree prune`. Afterwards `git worktree add PATH BRANCH` opens the branch in a new folder. The refs under `refs/kirx/put-away/` stay until you delete them with `git update-ref -d`.
+**What kirX refuses.** A folder with something mounted in it, because emptying the Trash would reach into the mount. A folder that holds a submodule, another worktree, or a repository with worktrees of its own, because Git would lose track of those. The main checkout and bare repositories. A worktree kirX did not make, unless you give its full path. A folder that is no longer the one Git's record belongs to. A Trash, `.worktrees` or `.git/info/exclude` that is a link or is reached through one. If the Trash is on another disk and the worktree's own disk cannot hold one, nothing is moved and kirX says so.
 
-Repositories and worktrees inside the folder move along and work again after the restore. A worktree elsewhere that belongs to a repository inside the folder works again then too. Submodules do not work while they are in the Trash.
+**If you moved the project** while a worktree was in the Trash, `restore` tells you the one `git worktree repair` command to run first.
+
+**After you emptied the Trash.** The branch and Git's record are still there. To drop the record, run `git worktree unlock PATH` and then `git worktree prune`. Afterwards `git worktree add PATH BRANCH` opens the branch in a new folder.
+
+kirX only sees agents in the kitty you run the command from. One in another terminal keeps working in the Trash.
 
 [See the commands](/docs/users/cli-reference#kirx-worktree).
 

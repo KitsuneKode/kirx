@@ -5,12 +5,13 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import tempfile
 
 import kittymux_fanout as fanout
 import kittymux_files as files
 import kittymux_trash as trash
 
-STAGE = ".kirx-copying"
+STAGE = ".kirx-copying-"
 LARGE = 200 * 10**6
 CHOOSE = "Change the list with: kirx worktree files PATH…"
 
@@ -109,11 +110,10 @@ def selection(state, repo, say=lambda text: None):
     return present
 
 
-def plan(state, repo, tree, report):
-    """What to copy: {path: bytes}. Checked before anything is made, and again by finish."""
-    sizes = {name: _measure(Path(repo, name)) for name in selection(state, repo, report.say) if not os.path.lexists(os.path.join(tree, name))}
-    size = sum(sizes.values())
-    disk = os.statvfs(repo)
+def plan(state, repo, report):
+    """What to copy: {path: bytes}. Checked before anything is made."""
+    sizes = {name: _measure(Path(repo, name)) for name in selection(state, repo, report.say)}
+    size, disk = sum(sizes.values()), os.statvfs(repo)
     shares = trash.mounts()[trash.holding(repo)] in ("btrfs", "xfs", "bcachefs")     # These copy without using new space.
     spare = min(256 * 10**6, disk.f_blocks * disk.f_frsize // 20)                    # A full disk stops far more than this copy.
     free = disk.f_bavail * disk.f_frsize
@@ -134,9 +134,7 @@ def _written(pid):
 def _cp(source, part, hear):
     """Plain `cp`: it never follows a link and shares blocks where it can. Waiting for the disk after every few files was measured to
     hold up other programs' writes six times longer than leaving that to the kernel (12,000 files on ext4)."""
-    if os.path.lexists(part):       # From a copy that was killed. It may hold read-only folders.
-        subprocess.run(["chmod", "-R", "u+rwX", part], stderr=subprocess.DEVNULL)
-    args = ["cp", "-RPT", "--reflink=auto", "--preserve=mode,timestamps", "--remove-destination", source, part]
+    args = ["cp", "-RPT", "--reflink=auto", "--preserve=mode,timestamps", source, part]
     with subprocess.Popen(args, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace") as cp:
         try:
             while True:
@@ -153,27 +151,21 @@ def _cp(source, part, hear):
 
 
 def copy(repo, tree, sizes, report):
-    """Each path is filled in a folder of ours inside the checkout, then renamed into place whole. A kill leaves the folder for `finish`."""
-    stage = os.path.join(tree, STAGE)
-    for name, size in sizes.items():
-        source, target = os.path.join(repo, name), os.path.join(tree, name)
+    """Fill a new private folder inside the checkout, then rename each path into place whole. Nothing that exists is ever replaced."""
+    stage = tempfile.mkdtemp(prefix=STAGE, dir=tree) if sizes else None
+    for n, (name, size) in enumerate(sizes.items()):
+        source, target, part = os.path.join(repo, name), os.path.join(tree, name), os.path.join(stage, str(n))
         if not _ignored(tree, name, os.path.isdir(source)) or os.path.realpath(os.path.dirname(target)) != os.path.dirname(target):
             report.say(f"Left out {name!r}: this branch does not ignore it. Copy it yourself if you need it")
             continue
-        part = os.path.join(stage, hashlib.sha256(os.fsencode(name)).hexdigest()[:16])
-        os.makedirs(stage, mode=0o700, exist_ok=True)
         _cp(source, part, lambda n: setattr(report, "label", f"Copying {name}, {human(n)} of {human(size)}"))
-        os.makedirs(os.path.dirname(target), exist_ok=True)
         mode = os.stat(part).st_mode
         if os.path.isdir(part):
             os.chmod(part, 0o700)           # A read-only folder cannot move.
         try:
-            trash.rename_new(part, target)
+            trash.move(part, target, make=True)
             os.chmod(target, mode)
         except FileExistsError:
-            report.say(f"Kept the {name!r} that was already there")
-    if os.path.isdir(stage):
-        try:
-            os.rmdir(stage)        # Works only when empty.
-        except OSError:
-            report.say(f"A copy nobody needs is left in {stage}. Delete it if you like")
+            report.say(f"Kept the {name!r} that was already there. The copy is in {part}")
+    if stage and not os.listdir(stage):
+        os.rmdir(stage)

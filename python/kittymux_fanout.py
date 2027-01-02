@@ -19,9 +19,9 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$")
 KEEP = 50
 
 
-def _git(args: list[str], cwd: str, timeout: float = 60.0, data: bytes | None = None) -> tuple[int, str, str]:
+def _git(args: list[str], cwd: str, timeout: float = 60.0, data: bytes | None = None, **more) -> tuple[int, str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "LC_ALL": "C"})
+    env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_PAGER": "cat", "LC_ALL": "C", **more})
     try:
         r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", *args], cwd=cwd, env=env,
                            capture_output=True, timeout=timeout, **({"stdin": subprocess.DEVNULL} if data is None else {"input": data}))

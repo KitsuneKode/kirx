@@ -1,12 +1,11 @@
 """Branch only a live, unambiguous conversation. Never reuse a parent id from argv."""
+from contextlib import suppress
 from dataclasses import dataclass
 import hashlib
-import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import tempfile
 
 import kittymux_files as files
 
@@ -44,17 +43,8 @@ def supported(agent, probe, state=None, *, inspect_only=False):
     text = out.stdout + out.stderr
     ok = out.returncode == 0 and all(word.encode() in text for word in probe["expect"])
     if cache and ok:
-        try:
-            cache.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(dir=cache.parent, mode="w", delete=False) as f:
-                try:
-                    json.dump(dict(key=key, ok=ok), f)
-                    f.flush()
-                    os.replace(f.name, cache)
-                finally:
-                    Path(f.name).unlink(missing_ok=True)
-        except OSError:
-            pass
+        with suppress(OSError):
+            files.write_json(cache, dict(key=key, ok=ok))
     return ok
 
 
