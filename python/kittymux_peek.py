@@ -20,13 +20,14 @@ LABEL = {"waiting": "Needs you", "limited": "Usage limit", "working": "Working",
 
 def observe(osw, enabled):
     """Kitty drops bar motion before its Python handlers. Chain its own
-    GLFW callbacks on the tested ABI. Keep the original callable and the
+    GLFW callbacks on a verified ABI. Keep the original callable and the
     trampoline alive over config reloads. No capture or event synthesis.
     """
-    from kitty.constants import glfw_path, is_wayland, version
-    from kitty.fast_data_types import get_boss, handle_for_window_id, get_os_window_size
-    if tuple(version)[:3] != (0, 51, 1) or not sys.platform.startswith("linux"):
+    import kittymux_kitty
+    if not sys.platform.startswith("linux") or not kittymux_kitty.supported():
         return
+    from kitty.constants import glfw_path, is_wayland
+    from kitty.fast_data_types import get_boss, handle_for_window_id, get_os_window_size
     states = _RT.windows
     for dead in states.keys() - get_boss().os_window_map.keys():
         dismiss(states.pop(dead))

@@ -3,7 +3,6 @@ import os
 import signal
 import subprocess
 import sys
-import threading
 import time
 from pathlib import Path
 import unittest
@@ -200,22 +199,21 @@ class Moving(Case):
         self.assertFalse(self.out.exists())
 
     def test_one_that_never_settles_is_named_and_left_as_committed(self):
-        stop = threading.Event()
-        self.write("busy.txt", "0")
+        real, n = P._Git.__call__, [0]
 
-        def writer():
-            n = 0
-            while not stop.is_set():
-                n += 1
-                self.write("busy.txt", "w" * (n % 5000))
-                self.write("src/app.py", "w" * (n % 5000))
-        t = threading.Thread(target=writer)
-        t.start()
-        try:
+        def git(this, *args, **kw):
+            """An agent that writes after every reading. A thread that writes all the time may not get its turn on a busy machine."""
+            out = real(this, *args, **kw)
+            if args[0] == "update-index" and "--add" in args:
+                n[0] += 1
+                self.write("busy.txt", "w" * n[0])
+                self.write("src/app.py", "w" * n[0])
+            return out
+        self.write("busy.txt", "")
+        self.write("src/app.py", "")
+        with mock.patch.object(P._Git, "__call__", git):
             p = P.pack(str(self.repo), str(self.out), str(self.state))
-        finally:
-            stop.set()
-            t.join()
+        self.assertEqual(n[0], P.ROUNDS)
         self.assertEqual(p.moving, ["busy.txt", "src/app.py"])
         there = self.unpack()
         self.assertEqual((there / "src/app.py").read_text(), "one\n")

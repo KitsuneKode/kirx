@@ -1,6 +1,6 @@
-"""The way to a Rex server over ssh: one ssh connection per machine, for every pane, list, command and forward.
+"""The way to a Rex server over ssh: one link per machine, for every pane, list, command and forward.
 
-The system's ssh carries it, signed in once: it asks its questions itself, in the person's own terminal. kirX never sees an answer,
+The system's ssh carries it: it asks its questions itself, in the person's own terminal. kirX never sees an answer,
 never turns the host key check off and writes nothing in ~/.ssh. Rex has the list of machines. Rex's own way, `rex -S ssh://...`,
 signs in again for every command, which takes seconds on a far machine.
 
@@ -145,19 +145,24 @@ def open_link(host, ask=False):
     return path
 
 
-def rows(host):
+def rows(host, kind="rows"):
     """Only the current keeper can vouch for a list, even when a dead keeper left its socket behind."""
     try:
-        with open(_file(host, "rows"), encoding="utf-8") as f:
+        with open(_file(host, kind), encoding="utf-8") as f:
             found = json.load(f)
         return found if isinstance(found, dict) and _held(host, found.get("keeper", 0)) and os.path.exists(socket_path(host)) else {}
     except (OSError, ValueError):
         return {}
 
 
-def find(host, query):
+def find(host, query, partial=False):
     """The session and the terminal of this name, when the link knows them without asking: {} or what a pane is attached to."""
     found = rows(host)
+    if partial and not found:
+        # Before views and agent records arrive the keeper already knows session IDs.
+        labels = rows(host, "names").get("labels", {})
+        matches = [sid for sid, label in labels.items() if query in (sid, sid.partition(":")[2], label)]
+        return {"session_id": matches[0]} if len(matches) == 1 else {}
     if session := found.get("blocks", {}).get(query):
         return {"session_id": session, "block_id": query}
     named = [s for s in found.get("sessions", ()) if query in (s["id"], s["id"].partition(":")[2], s["label"])]
@@ -302,35 +307,46 @@ def explain(said, host):
 def unanswered(said, host):
     """What the far side printed instead of its server's status."""
     at = name(host)
-    if "not found" in said or "no such file" in said.lower():
+    said = said.lower()
+    if "channel" in said or "administratively prohibited" in said or "exec request failed" in said:
+        return refused(host)
+    if "rex: not found" in said or "rex: command not found" in said or "rex: no such file" in said:
         return Link(link.REFUSED, None, f"Rex is not installed on {at}.")
     return Link(link.REFUSED, None, f"Rex is not running on {at}.")
+
+
+def refused(host):
+    return Link(link.REFUSED, None, f"{name(host)} refused the SSH connection type Rex needs.")
 
 
 # --- the system's ssh ----------------------------------------------------------------------------------------------------
 
 
-def sign_on(host, ask=False, **kw):
-    """Start the one connection. It goes to the background once it is signed in, and everything else travels in it."""
+def master(host, ask=False, slot="ssh"):
+    """Start a shared connection. It goes to the background once it is signed in, and everything else travels in it."""
     quiet = [] if ask else ["-oBatchMode=yes", "-oLogLevel=ERROR"]                               # nobody is there to answer
     check = "ask" if ask else "yes"
-    return subprocess.run(["ssh", *quiet, f"-oStrictHostKeyChecking={check}", "-oUpdateHostKeys=no", "-fN",
-                           "-oControlMaster=yes", "-oControlPath=" + _file(host, "ssh"), f"-oControlPersist={PERSIST}",
-                           "-oClearAllForwardings=yes", "-oRemoteCommand=none", "-oStreamLocalBindMask=0177", "-oStreamLocalBindUnlink=yes",
-                           "--", host.rstrip("/")], **kw).returncode == 0
+    return ["ssh", *quiet, f"-oStrictHostKeyChecking={check}", "-oUpdateHostKeys=no", "-fN",
+            "-oControlMaster=yes", "-oControlPath=" + _file(host, slot), f"-oControlPersist={PERSIST}",
+            "-oClearAllForwardings=yes", "-oRemoteCommand=none", "-oStreamLocalBindMask=0177", "-oStreamLocalBindUnlink=yes",
+            "--", host.rstrip("/")]
 
 
-def inside(host, *words, command=()):
+def sign_on(host, ask=False, **kw):
+    return subprocess.run(master(host, ask), **kw).returncode == 0
+
+
+def inside(host, *words, command=(), slot="ssh"):
     """An ssh command that travels in it. It never makes a connection of its own, and does not read the person's settings: those are for
     the connection, and `-O forward` would open every forward they have for this machine, on both sides."""
-    return ["ssh", "-F", "none", "-oControlPath=" + _file(host, "ssh"), "-oControlMaster=no", "-oProxyCommand=false", "-oBatchMode=yes", "-oRemoteCommand=none",
+    return ["ssh", "-F", "none", "-oControlPath=" + _file(host, slot), "-oControlMaster=no", "-oProxyCommand=false", "-oBatchMode=yes", "-oRemoteCommand=none",
             *words, "--", host.rstrip("/"), *command]
 
 
 def hang_up(host):
     if _accepts(_file(host, "ssh")):
         subprocess.run(inside(host, "-O", "exit"), stdin=subprocess.DEVNULL, capture_output=True, timeout=3)
-    forget(host, "sock", "ssh", "line", "rows", "rows.new")
+    forget(host, "sock", "ssh", "line", "rows", "rows.new", "names", "names.new")
 
 
 def sign_in(host):
@@ -371,7 +387,7 @@ def main(argv):
             os.setpgid(0, 0)
             os.tcsetpgrp(0, os.getpgrp())
         path = open_link(argv[0], ask)
-        target = find(argv[0], argv[2]) if argv[2:] else {}
+        target = find(argv[0], argv[2], partial=argv[3:] == ["partial"]) if argv[2:] else {}
         print(path, target.get("session_id", ""), target.get("block_id", ""), sep="\t")
         return 0
     except Unlinked as err:

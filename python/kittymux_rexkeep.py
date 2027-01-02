@@ -1,13 +1,12 @@
 """The process that keeps one link to a machine behind ssh. kittymux_rexssh starts it, one per machine.
 
-It has one ssh connection and, inside it, one control connection to the Rex server there. Commands share that one (rexssh.Line).
+It owns the SSH connections and a single control connection to the Rex server there. Commands share that one (rexssh.Line).
 From its events it writes down what is running there, for the sidebar and the palette, and tells the inbox about agents that wait
 for you, also when no pane shows them. It notices silence, and lets the machine go when nobody uses it."""
 import collections
 import fcntl
 import json
 import os
-import re
 import select
 import signal
 import socket
@@ -24,6 +23,7 @@ import kittymux_rexattach as RA
 import kittymux_rexclient as RC
 import kittymux_rexlink as link
 import kittymux_rexssh as ssh
+import kittymux_rexstdio as stdio
 import kittymux_sockets as sockets
 from kittymux_rexhold import read_clock, wake_clock
 
@@ -38,8 +38,6 @@ NEWS = 20                       # agents of one machine that the inbox shows as 
 WRITE = 1.0                     # the picture of the machine is written this often at most
 ASKING = 16                     # questions of our own at a time: a far side that is still talking may not be listening
 STUCK = 0.5                     # seconds for a command on this computer to take its answer
-_SOCKET = re.compile(r"unix:///[\w./@+-]{1,100}", re.ASCII)      # ssh would fill in ${NAME} from this computer's environment
-STATUS = 'exec "$SHELL" -lc "rex --autostart=false server status --json"'
 
 
 class Stop(BaseException):
@@ -61,19 +59,36 @@ def connect(host):
     known = os.path.join(kittymux_layout.state_dir(), "rex-" + os.path.basename(ssh._file(host, "far")))
     try:
         with open(known, encoding="utf-8") as f:
-            return _forward(host, f.read())                                  # where it was last time: saves two answers and a shell there
-    except OSError:
+            cached = f.read(120)
+        far = cached.removeprefix("stdio ")
+        if stdio.PATH.fullmatch(far):
+            return _dial(host, far) if cached != far else _forward(host, far)
+    except (OSError, UnicodeError):
         pass
     said = _status(host)
     try:
         listeners = json.JSONDecoder().raw_decode(said[said.index("{"):])[0]["listeners"]      # a login shell may say hello first
-        far = next(e["endpoint"][7:] for e in listeners if _SOCKET.fullmatch(e["endpoint"]))
-    except (ValueError, KeyError, TypeError, StopIteration, RecursionError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         raise ssh.Unlinked(ssh.unanswered(said, host)) from None
+    addresses = (item.get("endpoint") for item in rex._objects(listeners))
+    far = next((a[7:] for a in addresses if isinstance(a, str) and a.startswith("unix://") and stdio.PATH.fullmatch(a[7:])), None)
+    if not far:
+        raise ssh.Unlinked(ssh.Link(link.REFUSED, None, f"Rex on {ssh.name(host)} has no usable Unix socket."))
     try:
         control = _forward(host, far)
+    except ssh.Unlinked:
+        raise
     except OSError:
-        raise ssh.Unlinked(ssh.Link(link.REFUSED, None, f"Rex is not running on {ssh.name(host)}.")) from None
+        # -O forward only acknowledges the local bind. The server decides when we actually use it.
+        try:
+            control = _dial(host, far)
+        except ssh.Unlinked:
+            raise
+        except OSError:
+            if not ssh._accepts(ssh._file(host, "ssh")):
+                raise ssh.Unlinked(ssh.Link(link.LOST, None, "Connection lost.")) from None
+            raise ssh.Unlinked(ssh.refused(host)) from None
+        far = "stdio " + far
     os.makedirs(os.path.dirname(known), exist_ok=True)
     ssh._write(known, far, raw=True)
     return control
@@ -82,7 +97,8 @@ def connect(host):
 def _status(host):
     """What `rex server status` says there, or why it could not."""
     said, end = b"", time.monotonic() + ssh.PATIENCE
-    with subprocess.Popen(ssh.inside(host, command=[STATUS]), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as out:
+    args = ssh.inside(host, command=stdio.command("--autostart=false server status --json"))
+    with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as out:
         try:
             while len(said) < ANSWER:
                 if not select.select([out.stdout], [], [], max(0, end - time.monotonic()))[0]:
@@ -93,6 +109,21 @@ def _status(host):
         finally:
             out.kill()
     return said.decode("utf-8", "replace")
+
+
+def _dial(host, far):
+    listener = stdio.Listener(host, far)
+    try:
+        control = RA.RexControl(RA.Endpoint(path=ssh.socket_path(host)), early=True)
+    except BaseException as err:
+        listener.close()
+        if listener.outdated:
+            raise ssh.Unlinked(ssh.Link(link.REFUSED, None, f"{ssh.name(host)} refused socket forwarding. Update Rex there.")) from None
+        if isinstance(err, RA.ProtocolError):
+            raise ssh.Unlinked(ssh.Link(link.REFUSED, None, getattr(err, "short", "The server did not accept kirX."))) from None
+        raise
+    control.listener = listener
+    return control
 
 
 def _forward(host, far):
@@ -142,7 +173,14 @@ class Desk:
         self.door.bind(ssh._file(host, "line"))          # in a folder only the person can enter
         self.door.listen(16)
         control.on_event = self.event
-        self.learn("session.attach_all", {"event_scope": "all"}, self.listed)
+        scope = {"event_scope": "all"}
+        if isinstance(control, RA.RexControl) and ("session.attach_all", json.dumps(scope)) in control.sent:
+            self.listed({"payload": control.call("session.attach_all", scope)})
+            if self.full_list:
+                ssh._write(ssh._file(host, "names"), {"keeper": os.getpid(), "labels": self.model.labels})
+            control.drain(readable=False)
+        else:
+            self.learn("session.attach_all", scope, self.listed)
 
     def sources(self):
         return [self.control.ws.sock, self.door, *self.clients]
@@ -282,6 +320,7 @@ class Desk:
         if text != self.written:
             self.written = text
             ssh._write(ssh._file(self.host, "rows"), text, raw=True)
+            ssh.forget(self.host, "names")
 
     def load_episodes(self):
         """One bounded record per machine. Reading the notice does not end the wait."""
@@ -403,23 +442,31 @@ def main(host, turn):
     before, up = ssh.state(host).heard, False
     end = ssh.Link(link.LOST, before, "Connection lost.")
     nobody = ssh.Link(link.LOST, before, f"No answer from {ssh.name(host)}.")
+    listener = None
     try:
         host_id, clock = saved_machine(host), wake_clock()
         while True:
-            ssh.forget(host, "rows")
-            desk = Desk(host, connect(host), host_id)
+            ssh.forget(host, "rows", "names")
+            control = connect(host)
+            listener = getattr(control, "listener", None)
+            desk = Desk(host, control, host_id)
             ssh._write(ssh._file(host, "json"), ssh.Link(link.LINKED, time.time(), ""))
             if not up:
                 up = True
                 tell(b"ready", turn)
             watch(host, desk, clock)
             desk.close()
+            if listener:
+                listener.close()
+                listener = None
     except ssh.Unlinked as err:
         end = err.found if err.found.heard else err.found._replace(heard=before)
     except RA.ProtocolError:
         end = ssh.Link(link.REFUSED, before, f"Rex on {ssh.name(host)} sent something kirX cannot read.")
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, TimeoutError):
         end = nobody
+    except OSError:
+        pass
     except Stop:
         end = nobody
         if up:
@@ -428,6 +475,8 @@ def main(host, turn):
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         ssh._write(ssh._file(host, "json"), end)         # first, because a pane asks the moment its line drops
         ssh.forget(host, "line")
+        if listener:
+            listener.close()
         ssh.hang_up(host)
     if not up:
         tell(json.dumps(end).encode(), turn)

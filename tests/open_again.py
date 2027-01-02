@@ -62,7 +62,7 @@ class Tail:
 
 
 def times():
-    frames.write_bytes(b"")
+    frames.unlink(missing_ok=True), frames.touch()
     record.touch()
     time.sleep(3)                                            # whatever waits has loaded
     key(CHORD)
@@ -78,7 +78,7 @@ def times():
     shown.convert("RGB").save(out / "again.png")
     rounds = []
     for _ in range(ROUNDS):
-        frames.write_bytes(b"")
+        frames.unlink(missing_ok=True), frames.touch()
         time.sleep(2.5)
         tail, row, at = Tail(), [], 0
         for _n in range(TIMES):
@@ -92,7 +92,7 @@ def times():
     for _ in range(ROUNDS if waiting() else 0):              # what a card costs after the program has left: it is gone, and kitty learns it now
         for p in waiting():
             os.kill(p, 9)
-        frames.write_bytes(b"")
+        frames.unlink(missing_ok=True), frames.touch()
         time.sleep(.5)
         tail, at = Tail(), key(CHORD)
         left.append((tail.until(shown, at) - at) * 1000)
@@ -160,7 +160,7 @@ def check():
         until(f"card {n + 1} stayed", lambda: not children(parent) and not is_open())
     assert len(seen) == TIMES and waiting() == [parent], (seen, waiting())
     print(f"ok  {TIMES} openings one after the other, each a copy of the same program")
-    frames.write_bytes(b"")
+    frames.unlink(missing_ok=True), frames.touch()
     record.touch()
     key(CHORD)
     until("no card", lambda: children(parent))
