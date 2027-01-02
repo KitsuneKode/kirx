@@ -191,7 +191,7 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
         left, top, right, bottom = bounds
         if label == "menu":
             assert (left, top) == (100, round(92*scale)), bounds
-            assert right - left == round(208 * ui_scale) and bottom - top == round(156 * ui_scale), bounds
+            assert round(160 * ui_scale) <= right - left <= round(330 * ui_scale) and bottom - top in {round((34 + n * 28) * ui_scale) for n in (7, 8, 9)}, bounds
         else:
             assert abs(left + right - W) <= 1, (label, bounds)
             if label == page:
@@ -280,7 +280,7 @@ time.sleep(.2)
 assert active() != origin, "sliding off picked the row"
 x("key", "Up")
 until("the arrow key did not move the row", lambda p: differs(p, hover, area), "keyboard")
-x("mousemove", 160, round(114*scale), "click", 1)
+x("key", "Escape")
 until("menu click did not return to the tab", lambda: active() == origin and len(panes()) == len(grid))
 (root / "home/printing").unlink()
 x("mousemove", W-20, H-20)

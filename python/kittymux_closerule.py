@@ -91,4 +91,3 @@ def check(windows, setting: str | None = None) -> tuple[dict, list]:
 def _rex(window) -> bool:
     uv = getattr(window, "user_vars", None) or {}
     return bool(uv.get("kittymux_rex_session") and uv.get("kittymux_rex_block"))
-

@@ -138,8 +138,8 @@ if kitty --version | python3 -c 'import re,sys;v=tuple(map(int,re.search(r"(\d+)
   read -r y0 y1 right < <(band agent)
   wobble_click $(( right - 16 )) $(( y0 + 16 )); quiet_wait
   has_tabs alpha bravo agent echo || fail "one click on a working agent's cross closed it without asking (tabs: $(titles))"
-  if [[ $(kitty --version) == *"0.51.1"* ]]; then               # a card at the row: Enter closes, a click anywhere else would cancel
-    DISPLAY=$DISP xdotool key Return
+  if [[ $(kitty --version) == *"0.51.1"* ]]; then               # a card at the row: Right then Enter closes, a click anywhere else would cancel
+    DISPLAY=$DISP xdotool key Right Return
   else
     read -r y0 y1 right < <(band agent)
     wobble_click $(( right - 16 )) $(( y0 + 16 ))

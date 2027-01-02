@@ -149,7 +149,7 @@ for attempt in range(int(os.environ.get("CARD_CLOSE_REPEATS", "1"))):
     until("Escape did not put the pane back", lambda: active() == one)
     click(one, "close")
     until("no second question", lambda: question(one))
-    pointer("key", "Return")
+    pointer("key", "Right", "Return")
     until("confirmed close failed", lambda: list(geometry()["cards"]) == [str(two)])
     print("ok  close and busy-agent confirmation", flush=True)
 

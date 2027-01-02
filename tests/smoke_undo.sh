@@ -9,15 +9,16 @@ unset HYPRLAND_INSTANCE_SIGNATURE
 HOME_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 for dep in Xvfb xdotool kitty python3; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-undo.XXXXXX"); XPID=""
-cleanup() { [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
+# shellcheck source=tests/others.sh
+source "$HOME_DIR/tests/others.sh"
+others_before
+cleanup() { [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; others_same || exit 1; }
 trap cleanup EXIT
-for n in $(seq 321 360); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
-Xvfb "$DISP" -screen 0 900x600x24 >/dev/null 2>&1 & XPID=$!
-sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
-others() { for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do [ -S "$s" ] && kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' 2>/dev/null; done | tr '\n' ' '; }
-before=$(others)
+bash "$HOME_DIR/tests/xvfb.sh" -noreset -screen 0 900x600x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep .1; done
+[ -s "$T/display" ] || { echo "SKIP: Xvfb would not start"; exit 0; }
+DISP=:$(cat "$T/display")
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa \
   LIBGL_ALWAYS_SOFTWARE=1 DISPLAY="$DISP" DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent python3 "$HOME_DIR/tests/undo_rig.py" tree "$T" \
   || { grep -v glfw "$T/kirx/log" | tail -25; echo "FAIL: what was closed did not come back as it was, or did not end when it should"; exit 1; }
-[ "$(others)" = "$before" ] || { echo "FAIL: another kitty changed (before: $before after: $(others))"; exit 1; }
 echo "PASS: undo close brings the same program back to the same place, and ends what nobody wants back"

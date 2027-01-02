@@ -18,7 +18,7 @@ XPID="" KPID="" GPID=""
 # shellcheck disable=SC2329  # EXIT trap
 cleanup() {
   local status=$?
-  if [ -n "${OTHERS+x}" ] && [ "$(other_panes)" != "$OTHERS" ]; then echo "FAIL: another kitty changed"; [ "$status" != 0 ] || status=1; fi
+  if [ -n "${OTHERS_BEFORE+x}" ]; then others_same || status=1; fi
   for p in $KPID $GPID $XPID; do kill "$p" 2>/dev/null; done; wait 2>/dev/null
   # What kitty started may outlive it for a moment and still write into $T (bytecode, state): wait for those, then stop a stuck one.
   for n in $(seq 50); do
@@ -379,7 +379,9 @@ PY
 }
 group() { case $1 in projects|one|empty|two|four|cards-*) echo "$1" ;; *) echo eight ;; esac; }
 NOW=""
-OTHERS=$(other_panes)   # cleanup compares it, whether the run passed or not
+# shellcheck source=tests/others.sh
+source "$REPO/tests/others.sh"
+others_before
 for s in $SCENES; do
   g=$(group "$s")
   if [ "$g" != "$NOW" ]; then [ -n "$NOW" ] && stop; boot "$g"; place; NOW=$g; cols 30; sleep 2.5; [ -n "${KMX_CPU:-}" ] && idle "$g"; fi
@@ -401,6 +403,9 @@ for s in $SCENES; do
       fi
       if [[ -n ${KMX_ABOVE:-} ]]; then
         DISPLAY=$DISP python3 "$KMX_ABOVE" "$SOCK" "$OUT" "$THEME" "$T" "$s" "$(win)" "$KPID" || fail "floating card"
+      fi
+      if [[ -n ${KMX_MENUS:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/menu_pointer.py" "$SOCK" "$OUT" "$THEME" "$SH" || fail "context menus"
       fi
       if [[ -n ${KMX_CARD_CLICKS:-} ]]; then
         DISPLAY=$DISP python3 "$REPO/tests/card_clicks.py" "$SOCK" "$OUT" "$THEME" "$T" || fail "card pointer events"

@@ -324,18 +324,6 @@ def _reload_config(timer_id) -> None:
         _debug(traceback.format_exc())
 
 
-def _open_tab_menu(tm, tab_id: int, x: float, y: float) -> None:
-    """Right-click on a tab: the card with what you can do with it (python/modal-kit.py), over the active window."""
-    try:
-        from kitty.fast_data_types import get_boss
-        window = tm.active_tab.active_window if tm.active_tab is not None else None
-        if window is not None:
-            get_boss().run_kitten_with_metadata(os.path.join(os.path.dirname(os.path.realpath(__file__)), "modal-kit.py"), args=("tab", str(tab_id), "--pointer", str(int(x)), str(int(y))), window=window)
-    except Exception:
-        import traceback
-        _debug(traceback.format_exc())
-
-
 def _in_divider(tm, x: float) -> bool:
     """x is in the bar's resize grab zone (the same test the drag uses)."""
     try:
@@ -352,6 +340,7 @@ def _in_divider(tm, x: float) -> bool:
 # so a control and its key can never drift apart (test_pxbar pins every chord below to a map line).
 PX_CONTROL_KEYS = {
     "new": "ctrl+alt+t",
+    "agent": "ctrl+alt+shift+g",
     "search": "ctrl+alt+shift+space",   # the command palette
 }
 
@@ -458,7 +447,7 @@ def _pxbar_click(tm, x: float, y: float, action: int) -> bool:
         elif kind == "group":
             band = PX.band_at(osw, x, y)
             if band is not None and band.kind == "group" and band.project == what:
-                PX.toggle_group(what)
+                PX.toggle_group(what, osw)
                 tm.mark_tab_bar_dirty()
         elif kind == "page":
             band = PX.band_at(osw, x, y)
@@ -485,15 +474,18 @@ def _handle(tm, x: float, y: float, button: int, action: int) -> bool:
         set_window_being_dragged()
         return True
     if button == GLFW_MOUSE_BUTTON_RIGHT and tm.tab_bar.is_vertical:
-        if action == GLFW_PRESS:
-            tid = tm.tab_bar.tab_id_at(int(x), int(y))
-            if tid > 0:
-                _S.peek_down = tid
-                return True
-        elif action == GLFW_RELEASE and _S.peek_down:
-            tid, _S.peek_down = _S.peek_down, 0
-            if tm.tab_bar.tab_id_at(int(x), int(y)) == tid:      # released on the same tab
-                _open_tab_menu(tm, tid, x, y)
+        import kittymux_tabmenu
+        target = kittymux_tabmenu.target_at(tm, x, y)
+        if action == GLFW_PRESS and target:
+            _S.peek_down = (tm.os_window_id, target)
+            return True
+        if action == GLFW_RELEASE and _S.peek_down:
+            down, _S.peek_down = _S.peek_down, 0
+            if target and down == (tm.os_window_id, target):
+                if target[0] == "tab":
+                    kittymux_tabmenu.open_tab(get_boss(), tm, target[1], x, y)
+                else:
+                    kittymux_tabmenu.open_bar(get_boss(), tm, target[1], (int(x), int(y)))
             return True
     if button == GLFW_MOUSE_BUTTON_LEFT and _S.drag is None and tm.tab_bar.is_vertical and _pxbar_click(tm, x, y, action):
         return True
@@ -714,6 +706,9 @@ def _tap_before(tm, x: float, y: float, button: int, action: int) -> bool:
     elif button == GLFW_MOUSE_BUTTON_LEFT and action == GLFW_RELEASE:
         _S.tap_drag = bool(get_tab_being_dragged()[1])
     elif button == GLFW_MOUSE_BUTTON_MIDDLE:
+        import kittymux_pxbar
+        if getattr(kittymux_pxbar.band_at(tm.os_window_id, x, y), "pane", 0):
+            return True  # never feed kitty a tab close for a pane row, even before the first verdict
         tid = tm.tab_bar.tab_id_at(int(x), int(y))
         if tid > 0 and _tab_has_agent(tm, tid):
             if action == GLFW_RELEASE and _S.tap_middle == tid:

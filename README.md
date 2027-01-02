@@ -162,7 +162,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 | *kitty's own, still on* | `ctrl+shift+↑↓` or `j k` a line · `ctrl+shift+z` / `x` prompts · `ctrl+shift+h` scrollback in a pager (`/` searches) · `ctrl+shift+g` last command's output · `ctrl+shift+e` open a URL by letter · `ctrl+shift+f3` command palette (search every action) |
 | `alt+shift+hjkl` | resize pane (about 3 columns a press) |
 | `ctrl+alt+q` | close pane (asks about local programs, keeps Rex work running) |
-| `ctrl+shift+w` · `ctrl+shift+q` | close pane · close tab. Rex work keeps running. A verified idle Rex shell closes with undo. If something would be lost, a small card asks first and says why: an agent that is **working or needs you**, a running program ("nvim is still running."), or a run that finished and you have not looked at. An idle shell never asks. Enter, `y` or the same key again closes, Escape keeps it. Holding the key does not answer. Without the drawn sidebar on kitty 0.51.1 its row in the bar asks ("Close? Press again") and the same key within 4 s closes. If the row is hidden, kitty can show a dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings set closeguard always` asks every time, `never` stops asking. A program that ignores the close is ended after a second; what you detached is listed by `kirx left` |
+| `ctrl+shift+w` · `ctrl+shift+q` | close pane · close tab. Rex work keeps running. A verified idle Rex shell closes with undo. If something would be lost, a small card asks first and says why: an agent that is **working or needs you**, a running program ("nvim is still running."), or a run that finished and you have not looked at. Automatic leaves an idle shell alone. Cancel is selected first. Press `y` or repeat the shortcut to close. Escape keeps it. Holding the key does not answer. Without the drawn sidebar on kitty 0.51.1 its row in the bar asks ("Close? Press again") and the same key within 4 s closes. If the row is hidden, kitty can show a dialog. `ctrl+alt+q` and the leader's `x` / `X` ask the same way. `kirx settings set closeguard always` asks every time, `never` stops asking. A program that ignores the close is ended after a second; what you detached is listed by `kirx left` |
 | `ctrl+alt+shift+s` | save session now |
 | `ctrl+space` then a key | **leader mode** (opt-in: `install.sh --leader`) — `?` shows the card |
 
@@ -451,8 +451,7 @@ outside the bar; release saves the width for this kitty.
 - never wider than a third of the window — kitty's own cap for vertical bars — or 60 columns;
 - a drag that goes silent for 2.5 s is abandoned, so the mouse can never stay captured.
 
-A long title fades out at the edge. **Right-click a tab** to go to it, rename it, split it, mute it or close it (close asks first while an
-agent is busy). With the drawn sidebar on kitty 0.51.1 the menu opens at the pointer. Search and its pages open a little above
+A long title fades out at the edge. Click a tab to open it. **Right-click a tab** to rename or split it, open it in its own window, mark it read, mute it, copy its folder path or close tabs. With the drawn sidebar on kitty 0.51.1, right-click a project, an empty spot or a pane card’s header for its own menu. Arrows wrap, letters jump and Escape closes the menu. Menu closes follow the same close setting as the keyboard. One question covers the whole batch and counts agents who need you before those still working. A desktop notice explains any tabs left open after a change. Search and its pages open a little above
 the centre of the whole window. The panes keep drawing behind them. Esc or a click outside returns to the original pane.
 Set `KITTYMUX_DEBUG=1` to log drag errors to `barsize-debug.log`.
 

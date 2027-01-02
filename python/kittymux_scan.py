@@ -438,6 +438,8 @@ def scan_window(window, now: float) -> bool:
         if adt and adt > float(view.get("ts_status") or 0):
             view["status"], view["ts_status"] = "done", adt    # the agent's own "finished" notification counts like its Stop hook
     new = st.resolve(view, agent, marker, now, focused)
+    if new == "done":
+        book["done_status_ts"] = float(view.get("ts_status") or 0)
     wall = _wall()
     reset_at = book.get("limit_reset")
     if marker == "limited":
@@ -466,9 +468,7 @@ def scan_window(window, now: float) -> bool:
     _RT.verdicts[wid] = {"state": new, "reason": reason, "agent": agent, "why": why,
                          "ts_state": now if changed else prev.get("ts_state", now), "ts_scan": now}
     if new == "working" and not _private():
-        # what it is doing (plan 016 §2); not a change of state: the clock keeps running. Read only from a screen that shows
-        # its busy line; a screen that does not (a repaint gap, or a quiet screen under an OSC 7501 `working` report) keeps
-        # the last one instead of flickering back to "Working"
+        # Keep the last busy line across a repaint gap without restarting the state clock.
         if screen_marker == "working" and text:
             doing = st.activity(text)
         else:

@@ -119,7 +119,7 @@ print("ok  n, Escape, ctrl+c, Cancel and a click outside keep the tab")
 # hover, arrows, other keys: nothing is decided
 until("the question is not open", lambda: active() != wid)
 settle(.2)
-_, hovered, _ = watched(lambda: (move(*button(where, "no")), time.monotonic())[1])
+_, hovered, _ = watched(lambda: (move(*button(where, "yes")), time.monotonic())[1])
 assert hovered and box(hovered[-1], shown), "the button does not answer the pointer"
 for k in ("x", "Left", "Right", "Left"):
     key(k)
@@ -138,7 +138,10 @@ cross = lambda: next(t["cross"] for t in B["spots"]()["tabs"] if t["id"] == tab)
 def by_menu():
     x, y = middle()
     move(x, y), time.sleep(.2), click(3), time.sleep(.5)
-    move(x + 60 * scale, y + 134 * scale), time.sleep(.2), click()
+    menu = B["spots"]()["menu"]
+    x, y = menu["place"]
+    _, top, _, bottom, _ = menu["hits"][-1]
+    move(x + 60 * scale, y + (top + bottom) / 2), time.sleep(.2), click()
 
 
 def card():
@@ -162,7 +165,7 @@ def under_row(door):
 doors = (("kitty's own close_tab", lambda: key("F7")), ("ctrl+shift+q", lambda: key("ctrl+shift+q")),
          ("the close cross", lambda: (move(*cross()), time.sleep(.25), click())), ("a middle click", lambda: (move(*middle()), time.sleep(.25), click(2))),
          ("the menu", by_menu))
-answers = (("Enter", lambda: key("Return")), ("y", lambda: key("y")), ("click Close", lambda: (move(*button(card(), "yes")), time.sleep(.1), click())))
+answers = (("Right then Enter", lambda: (key("Right"), key("Return"))), ("y", lambda: key("y")), ("click Close", lambda: (move(*button(card(), "yes")), time.sleep(.1), click())))
 for n, (door, act) in enumerate(doors):
     act()
     until(f"{door}: no question", lambda: active() != wid)
@@ -192,8 +195,8 @@ key("Up"), time.sleep(.1)                                       # the last row: 
 B["P_"].hold("Return", 1.5)
 settle(.2)
 assert tab in tabs() and active() != wid, "the Enter held in the menu also answered the question"
-key("Return")
-until("Enter again did not close it", lambda: tab not in tabs())
+key("Right"), key("Return")
+until("Enter on Close did not close it", lambda: tab not in tabs())
 print("ok  a held key asks once; only a new press answers", flush=True)
 move(*REST)
 
@@ -274,7 +277,9 @@ move(x, y), time.sleep(.2), click(3)
 until("the menu did not move to the upper row", lambda: card() and abs(card()[1] - y) <= 4 * scale)
 time.sleep(.2)
 assert abs(card()[0] - x) <= 4 * scale, (card(), x, y)
-move(x + 60 * scale, y + 134 * scale), time.sleep(.2), click()
+menu = B["spots"]()["menu"]
+_, top, _, bottom, _ = menu["hits"][menu["labels"].index("Close")]
+move(x + 60 * scale, y + (top + bottom) / 2), time.sleep(.2), click()
 until("Close in the second menu asked nothing", lambda: active() != wid and said())
 settle(.2)
 assert abs(card()[1] - upper["bottom"] - 4 * scale) <= 1, ("the question is not about the upper row", card(), upper)

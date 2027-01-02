@@ -262,14 +262,8 @@ READ = {"running": read_running, "themes": read_themes, "keys": read_keys, "goto
 
 
 def read_tab(ident: str) -> dict:
-    """The tab a right-click named: its title and whether all of it is muted."""
-    import kittymux_quiet
-    data = _json(_rc("ls"), list)
-    muted = kittymux_quiet.load_mutes(_STATE_DIR, os.getppid())
-    raw = next((t for o in data for t in o.get("tabs", []) if str(t.get("id")) == ident), None)
-    name = next((t["title"] for t in P.tabs_from_ls(data, {}, _origin(), 0) if str(t["id"]) == ident), "")
-    wins = [str(w["id"]) for w in (raw or {}).get("windows", []) if M.modal_kind_of(w) is None]
-    return {"id": raw["id"], "title": name or "Tab", "muted": bool(wins) and all(w in muted for w in wins)} if raw else {}
+    import kittymux_tabactions
+    return kittymux_tabactions.tab_data(_json(_rc("ls"), list), ident, _STATE_DIR, _origin())
 
 
 def read_session(host: str, sid: str) -> list:
@@ -780,7 +774,10 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self._rebuild()
 
     def on_text(self, text: str, in_bracketed_paste: bool = False) -> None:
-        if self.viewport and self.page == "tab":
+        if self.page == "tab":
+            if len(text) == 1 and text.isalpha() and not in_bracketed_paste:
+                import kittymux_tabmenu
+                self._move(kittymux_tabmenu.jump(self.shown, self.cur.index, text) - self.cur.index)
             return
         item = None if in_bracketed_paste or self.page != "palette" else P.shortcut_item(self.shown, self.cur.query, text)
         if item is not None:
@@ -838,6 +835,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
     def _move(self, delta: int) -> None:
         self.hot = self.pressed = None
         self.moved = True
+        if self.page == "tab" and self.shown:
+            delta = (self.cur.index + delta) % len(self.shown) - self.cur.index
         self.cur.move(delta)
         self._unask()
         self.redraw()
@@ -994,7 +993,7 @@ def handle_result(args: list[str], answer: str, target_window_id: int, boss: Bos
         return
     if action.get("op") == "tab":                            # a right-click's action: done here, in kitty, on that very tab
         import kittymux_tabactions
-        kittymux_tabactions.run(boss, str(action.get("do")), int(action.get("tab") or 0), target_window_id=origin)
+        kittymux_tabactions.run_menu(boss, action, args, origin)
         return
     if action.get("op") == "kitty":
         valid = P.validate_action(action)
