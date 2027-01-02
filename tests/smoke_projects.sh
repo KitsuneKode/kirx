@@ -2,6 +2,7 @@
 # SMOKE_PROJECTS_CONTROL=1 cancels the save and must fail. Only our Xvfb, sockets and home.
 set -eu
 export GIT_CONFIG_GLOBAL=/dev/null
+unset $(git rev-parse --local-env-vars)     # a hook's GIT_DIR would send the fixture's commits into the caller's repository
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 for dep in kitty Xvfb xdotool python3 git; do
     command -v "$dep" >/dev/null || { echo "SKIP: $dep missing"; exit 0; }
@@ -10,21 +11,17 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-projects.XXXXXX")
 RUN=$T/run CFG=$T/config STATE=$T/state HOME_TEST=$T/home
 mkdir -m700 "$RUN" "$CFG" "$STATE" "$HOME_TEST" "$HOME_TEST/code" "$HOME_TEST/code/quiet lake"
 XPID="" KPID=""
+. "$ROOT/tests/others.sh"; others_before
 cleanup() {
+    local rc=$?
     for pid in "$KPID" "$XPID"; do
         if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
     done
     rm -rf -- "$T"
+    others_same || [ "$rc" != 0 ] || rc=1
+    exit "$rc"
 }
 trap cleanup EXIT
-others() {
-    for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty-*; do
-        if [ -S "$s" ]; then
-            kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json;print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))' 2>/dev/null || true
-        fi
-    done
-}
-before=$(others)
 fail() {
     echo "FAIL: $*" >&2
     if [ -s "$T/x.log" ]; then head -45 "$T/x.log"; fi
@@ -126,7 +123,6 @@ wait_for counts 1 3
 [ "$(shape)" = "$original" ] || fail "reviewed setup changed"
 K close-tab --match "state:active"
 wait_for counts 1
-[ "$(others)" = "$before" ] || fail "another kitty changed"
 echo "PASS: named setup restores three programs, folders and split geometry. An external edit asks first"
 # Only a stand-in holding one synthetic rollout can offer the fork action.
 repo="$HOME_TEST/sample"
@@ -183,7 +179,6 @@ grep -q new "$repo/.worktrees/trial/.env" && [ ! -e "$trashed/files/trial" ] || 
 git -C "$repo/.worktrees/trial" status --porcelain || fail "git does not work after the restore"
 K close-tab --match "window_id:$source_id"
 wait_for counts 1
-[ "$(others)" = "$before" ] || fail "another kitty changed"
 echo "PASS: exact fork in a split and a prepared worktree, asks, closes only its tab, Trash and back"
 open_projects() {
     K focus-window --match "id:$LOCAL"
@@ -229,7 +224,6 @@ for i in range(10):
 print("Projects, 50 folders and 2000 conversations, Enter to visible text in ms", samples)
 press("Escape")
 BENCH
-    [ "$(others)" = "$before" ] || fail "another kitty changed"
     exit
 fi
 key ctrl+alt+shift+p
@@ -306,7 +300,6 @@ K ls | python3 -c 'import sys,json
 t=json.load(sys.stdin)[0]["tabs"][-1]
 assert all(w["cwd"].endswith("/quiet lake") for w in t["windows"])
 assert t["layout"]=="splits" and t["layout_state"]["pairs"].get("horizontal",True)'
-[ "$(others)" = "$before" ] || fail "another kitty changed"
 # Only the absolute path of our stand-in can run.
 python3 - "$STATE" "$HOME_TEST/code/quiet lake" "$T/claude" <<'PYTHON'
 import json, pathlib, sys, time
@@ -324,5 +317,4 @@ key Return
 wait_for has "Enter resume"
 key Return
 wait_for has "Synthetic resume --resume calm-otter"
-[ "$(others)" = "$before" ] || fail "another kitty changed"
 echo "PASS: Projects toggle by chord and leader, palette and CLI, browse, save, focus existing restore a split and resume a stand-in agent"

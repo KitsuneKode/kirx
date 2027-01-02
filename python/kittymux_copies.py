@@ -1,4 +1,5 @@
 """The ignored files a new worktree starts with: which ones, whether they fit, and a copy that shares blocks where it can."""
+from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -150,6 +151,21 @@ def _cp(source, part, hear):
         raise ValueError((err.strip().splitlines() or ["cp stopped early"])[-1])
 
 
+@contextmanager
+def _movable(part):
+    """A read-only folder cannot move. Its mode is changed through the open folder, so never through a link and never on another one."""
+    if not os.path.isdir(part):
+        yield
+        return
+    with trash.opened(part) as fd:
+        mode = stat.S_IMODE(os.fstat(fd).st_mode)
+        os.fchmod(fd, 0o700)
+        try:
+            yield
+        finally:
+            os.fchmod(fd, mode)
+
+
 def copy(repo, tree, sizes, report):
     """Fill a new private folder inside the checkout, then rename each path into place whole. Nothing that exists is ever replaced."""
     stage = tempfile.mkdtemp(prefix=STAGE, dir=tree) if sizes else None
@@ -159,12 +175,10 @@ def copy(repo, tree, sizes, report):
             report.say(f"Left out {name!r}: this branch does not ignore it. Copy it yourself if you need it")
             continue
         _cp(source, part, lambda n: setattr(report, "label", f"Copying {name}, {human(n)} of {human(size)}"))
-        mode = os.stat(part).st_mode
-        if os.path.isdir(part):
-            os.chmod(part, 0o700)           # A read-only folder cannot move.
+        _measure(part)                      # A hook may have put something else there since `plan`.
         try:
-            trash.move(part, target, make=True)
-            os.chmod(target, mode)
+            with _movable(part):
+                trash.move(part, target, make=True)
         except FileExistsError:
             report.say(f"Kept the {name!r} that was already there. The copy is in {part}")
     if stage and not os.listdir(stage):

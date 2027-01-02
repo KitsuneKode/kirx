@@ -37,6 +37,15 @@ class NamedPlans(unittest.TestCase):
         self.assertFalse(setups.read(self.state, "lake").approved)
         self.assertEqual(review.plan["panes"][0]["argv"][-1], prompt)
 
+    def test_a_rex_pane_is_refused_and_not_saved_as_its_client(self):
+        from types import SimpleNamespace
+        from kirx_cli import projects
+        import kittymux_rexclient as RC
+        wins = [dict(id=1, cwd="/tmp", cmdline=["sh"]), dict(id=2, cwd="/tmp", cmdline=["python3", "kittymux", "rex", "attach"], user_vars={RC.VAR_BLOCK: "b1"})]
+        with patch.object(projects, "STATE", str(self.state)), self.assertRaisesRegex(ValueError, "Pane 2 runs in Rex"):
+            projects._save(SimpleNamespace(tab=dict(windows=wins, layout="grid"), window_id=1), "river", 9)
+        self.assertEqual(setups.names(self.state), ["lake"])
+
     def test_unsafe_files(self):
         for name in ("../x", "-flag", "x/y", "a;b", "x\n", "a"*100):
             with self.assertRaises(ValueError):
