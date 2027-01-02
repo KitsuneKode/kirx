@@ -53,9 +53,10 @@ GLASS_VEIL = 0.25   # the active row's own alpha on glass: enough to land on its
 SCALE_RUN = 8       # column 0's last pixels: a run of round(8 × scale) device px in the scale marker, so the shader knows the scale
 LIST_X, LIST_DOT_R = 3, 1.1   # the list mark (Ideas): three dots, a line after each
 LIST_LINE, LIST_STROKE = (6, 14), 1.4
-ALERT_X, ALERT_Y = 14, 9                # the header's marks, right of and above the icon's middle: clear of its stroke on the narrowest rail
+ALERT_X, ALERT_Y = 14, 9                # the header's marks, right of and above the icon's middle, or nearer where the bar ends sooner
 ALERT_STEP = 12               # from the request's mark to the failure's below it
 MARK_PEN = 1.6                # the state marks' pen, and the cross's
+NEEDS_R = 3.5                 # needs you: the dot, the widest of the header's marks
 DONE_TICK = (-2.6, .2), (-.6, 2.4), (2.8, -2.2)       # finished, from its middle
 FAILED_W, FAILED_STEM, FAILED_GAP = 2, 5, 1.6         # failed: how wide the stroke and its dot are, the stroke's height, and the room between them
 COUNT_MARK = 7                # the room of a state mark before a folded group's number, and the gap after it
@@ -209,7 +210,7 @@ def state_mark(pt: dp.Painter, cx, cy, row: G.Row, p: th.Palette, ink=None) -> b
     if row.muted:
         return False
     if row.state in NEEDS:
-        pt.dot(cx, cy, 3.5, ink or p.accent)
+        pt.dot(cx, cy, NEEDS_R, ink or p.accent)
     elif row.state == "working":
         for i in (-1, 0, 1):
             pt.dot(cx + i * 4, cy, 1.25, ink or p.muted)
@@ -415,7 +416,11 @@ URGENT = tuple(G.Row(0, "", "", state=state) for state in ("waiting", "error")) 
 
 
 def attention_marks(pt, counts, pal, cx, cy):
-    x, y = cx + ALERT_X, cy - ALERT_Y
+    """Beside the icon, and never in the bar's last columns: with pane cards on the shader paints those over (kittymux_atlas.margin).
+    The same place without cards, so that nothing moves when they go on or off."""
+    from kittymux_atlas import margin
+    width = pt.cr.get_target().get_width()
+    x, y = min(cx + ALERT_X, (width - margin(width, pt.s)) / pt.s - NEEDS_R), cy - ALERT_Y
     for count, row in zip(counts, URGENT):
         if count:
             state_mark(pt, x, y, row, pal)
