@@ -206,6 +206,18 @@ def replace(path, before, raw):
     raise ValueError(f"Another program changed Ideas too. One version is in {spare.name}")
 
 
+def beside(path, text):
+    """A line that the list did not take, in a file of its own: `recovered` names it when Ideas opens next."""
+    with suppress(OSError):
+        fd, name = tempfile.mkstemp(prefix=SPARE, suffix=".md", dir=path.parent)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(text.encode(errors="replace") + b"\n")
+        except OSError:
+            os.unlink(name)
+            raise
+
+
 def recovered(path):
     """What a save that was killed left beside the file. Our lock says that no save is under way."""
     with locked(path.with_suffix(".lock")):
@@ -513,11 +525,14 @@ class Ideas:
         items = self.snapshot.ideas
         if not self.editing or not self.draft.strip() or self.editing == "edit" and items[self.current].text == self.draft:
             return
-        for _ in range(2):                  # once more when its idea is gone: that adds it as a new one
-            with suppress(ValueError, OSError):
-                self.save()
-                self.editing = ""
+        self.lost = True                    # when its idea is gone, it is added as a new one
+        with suppress(ValueError, OSError):
+            self.save()
+            return
+        with suppress(ValueError, OSError):     # a save can fail after the list was written
+            if any(item.text == self.draft.strip() for item in read(self.path).ideas):
                 return
+        beside(self.path, self.draft)
 
     def find(self, text, at):
         """Where that idea is now: at `at`, unless another program's lines moved it."""

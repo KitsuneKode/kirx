@@ -105,7 +105,15 @@ class Keeping(unittest.TestCase):
         self.assertTrue(U.end(self.boss, 1, 21))
         self.assertEqual((self.boss.closed, len(U.kept())), ([1], 1))
         entry, = U.kept()
+        with patch.object(U, "_show_tab") as show:
+            self.assertFalse(U.undo(self.boss), "kitty has not let go of the pane that ends: it would come back and close again")
+            show.assert_not_called()
+        self.assertEqual(U.kept(), [entry])
         entry.windows = entry.windows[1:]                       # kitty let go of it
+        with patch.object(U, "_show_tab") as show:
+            self.assertTrue(U.undo(self.boss), "the other pane can come back")
+            show.assert_called_once()
+        U._RT.kept.append(entry)
         self.assertTrue(U.end(self.boss, 2, 22))
         self.assertEqual((self.boss.closed, U.kept()), ([1, 2], []))
 

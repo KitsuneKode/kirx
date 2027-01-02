@@ -211,8 +211,8 @@ def undo(boss, number: int = 0, tm=None) -> bool:
         from kitty.fast_data_types import get_boss
         boss = get_boss()
     entry = next((e for e in kept() if e.number == number), None) if number else newest(boss, tm)
-    if entry is None or entry.until <= time.monotonic():
-        return False
+    if entry is None or entry.until <= time.monotonic() or any(getattr(w, "_kirx_ends", False) for w in entry.windows):
+        return False                             # the last: one pane of it was just ended, and kitty would close it again in the tab that came back
     tm = boss.os_window_map.get(entry.os_window)
     if tm is None:
         return False
@@ -334,6 +334,7 @@ def _end(boss, entry, windows=()) -> None:
     windows = windows or entry.windows
     entry.ending = len(windows) == len(entry.windows)
     for w in windows:
+        w._kirx_ends = True
         boss.mark_window_for_close(w)            # kittymux_ending writes down what runs there
     if not entry.windows:
         _RT.kept.remove(entry)
@@ -405,8 +406,8 @@ def _let_go(boss, entry, window) -> None:
             _end(boss, entry)
         elif entry.what == "tab":
             entry.tab.windows.remove_window(window)
-            for w in [w for dock in getattr(entry.tab.windows, "orphaned_docks", ()) for w in dock]:
-                boss.mark_window_for_close(w)              # as kitty does: a dock goes with the pane it is on
+            if docks := tuple(w for dock in getattr(entry.tab.windows, "orphaned_docks", ()) for w in dock):
+                _end(boss, entry, docks)                   # as kitty does: a dock goes with the pane it is on
     _changed(boss)
 
 

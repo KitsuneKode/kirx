@@ -300,6 +300,42 @@ class IdeasTests(unittest.TestCase):
         self.assertEqual(ends("a", "Half a thought", last="escape"), ["Plan"])
         self.assertEqual(ends("a", "Once", last="enter"), ["Plan", "Once"])
 
+    def typing(self, text, key="a"):
+        model = B.Ideas(self.path, B.change(self.path, "add", text="Plan"))
+        model.act(key, None)
+        model.draft = text
+        return model
+
+    def test_a_line_whose_save_trips_at_the_end_is_there_once(self):
+        """The list is in place already when the tidying after it fails."""
+        from unittest.mock import patch
+        for where in ("settle", "read"):
+            for p in self.root.iterdir():
+                p.unlink()
+            model, real = self.typing("Half a thought"), getattr(B, where)
+            def trips(*args):
+                if where == "settle" or "Half" in self.path.read_text():
+                    raise OSError(5, "")
+                return real(*args)
+            with patch.object(B, where, trips):
+                model.keep()
+            self.assertEqual([i.text for i in B.read(self.path).ideas], ["Plan", "Half a thought"])
+
+    def test_a_line_that_cannot_be_saved_is_beside_the_list_and_said_so(self):
+        from unittest.mock import patch
+        model = self.typing("Half a thought")
+        self.path.chmod(0o400)
+        model.keep()
+        self.assertEqual([i.text for i in B.read(self.path).ideas], ["Plan"])
+        name, = B.recovered(self.path)                       # what Ideas names when it opens next
+        self.assertEqual(((self.root / name).read_text(), (self.root / name).stat().st_mode & 0o777), ("Half a thought\n", 0o600))
+        self.path.chmod(0o600)
+        (self.root / name).unlink()
+        model = self.typing("Half \ud800 a thought")          # what no list takes is kept as it can be written
+        model.keep()
+        self.assertIn(" a thought", (self.root / B.recovered(self.path)[0]).read_text())
+        self.assertNotIn("a thought", self.path.read_text())
+
     def test_an_edit_survives_other_writers_and_never_makes_a_copy(self):
         model = B.Ideas(self.path, B.change(self.path, "add", text="Plan"))
         model.act("e", None)
