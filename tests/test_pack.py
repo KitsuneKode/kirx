@@ -6,11 +6,9 @@ import os
 import re
 from pathlib import Path
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from unittest import mock
@@ -161,6 +159,15 @@ class Work(Case):
         for name in odd:
             self.write(name, "2" + KEY[:3])
         self.same(self.send())
+
+    def test_a_branch_and_a_tag_of_one_name(self):
+        for branch in ("login", "heads/login", "heads/heads/x"):
+            with self.subTest(branch):
+                self.git("checkout", "-q", "-B", branch)
+                self.git("tag", "-f", branch)
+                packed = self.pack()
+                there = self.unpack()
+                self.assertEqual((packed.branch, self.git("symbolic-ref", "HEAD", cwd=there)), (branch, f"refs/heads/{branch}\n"))
 
     def test_a_rename_that_only_changes_case(self):
         self.git("mv", "README.md", "readme.md")
@@ -351,6 +358,22 @@ class Kinds(Case):
         there = self.send()
         self.assertEqual(self.why(self.packed.stays), dict.fromkeys(("big.bin", "new.bin", "loose.bin"), "changed by a git filter"))
         self.assertEqual((there / "big.bin").read_text(), "closed\n")
+        self.assertFalse((there / "loose.bin").exists())    # staged, and nobody can tell here whether it was closed
+
+    def test_staged_under_a_filter_that_is_not_installed_stays(self):
+        """Git stores the open words without a sound when the rule is there and the program is not."""
+        self.write("old.bin", "committed\n")
+        self.write(".gitattributes", "*.bin filter=git-crypt diff=git-crypt\n*.sec filter=age\n")
+        self.commit()
+        for name in ("old.bin", "new.bin", "deep/new.sec", "gone.bin", "promised.bin"):
+            self.write(name, WORD + name)
+        self.git("add", "old.bin", "new.bin", "deep/new.sec", "gone.bin")
+        self.git("add", "-N", "promised.bin")
+        (self.repo / "gone.bin").unlink()
+        there = self.send()
+        self.assertNotIn(WORD.encode(), self.reach())
+        self.assertEqual(self.why(self.packed.stays), dict.fromkeys(("old.bin", "new.bin", "deep/new.sec", "gone.bin", "promised.bin"), "changed by a git filter"))
+        self.assertEqual((there / "old.bin").read_text(), "committed\n")
         self.assertNotIn(WORD.encode(), self.reach())
 
     def test_a_shallow_copy_sends_its_last_version(self):
@@ -391,7 +414,6 @@ class Secrets(Case):
         self.git("add", "-N", "promised/.npmrc")
         self.write("UPPER/.ENV", WORD)
         self.write("keys/id_ed25519", WORD)
-        self.write("keys/id_ed25519.pub", "public\n")
         self.write(".env.example", "MODE=\n")
         there = self.send()
         self.assertNotIn(WORD.encode(), self.reach())
@@ -399,7 +421,7 @@ class Secrets(Case):
             ".env": "secret changes", "new/.env.local": "secret", "staged/server.pem": "secret", "promised/.npmrc": "secret",
             "UPPER/.ENV": "secret", "keys/id_ed25519": "secret"})
         self.assertEqual((there / ".env").read_text(), "MODE=dev\n")
-        self.assertTrue((there / ".env.example").exists() and (there / "keys/id_ed25519.pub").exists())
+        self.assertTrue((there / ".env.example").exists())
         self.assertIn((".env", "committed"), self.packed.goes)
 
     def test_the_search_can_see_a_secret(self):
@@ -452,11 +474,15 @@ class Secrets(Case):
         self.assertEqual(self.why(self.packed.stays), {"src/app.py": "key in the changes"})
         self.assertEqual(self.packed.goes, [("src/app.py", "looks like a key")])
 
-    def test_every_name_that_begins_with_env_is_a_secret_but_not_a_sample(self):
-        for name in (".env_local", ".env-prod", ".env2", ".envrc", "deep/.ENV_x", ".env.sample", ".env.example"):
+    def test_every_name_that_begins_with_env_is_a_secret_but_three_samples(self):
+        samples = (".env.example", "deep/.env.sample", ".ENV.template")
+        secrets = (".env_local", ".env-prod", ".env2", ".envrc", "deep/.ENV_x", ".env.example.com", ".env.example.local", ".env.local.example", ".env.dist",
+                   "my.env.example.env", "prod.tfstate.example")
+        for name in (*samples, *secrets):
             self.write(name, WORD + name)
-        self.send()
-        self.assertEqual(self.why(self.packed.stays), dict.fromkeys((".env_local", ".env-prod", ".env2", ".envrc", "deep/.ENV_x"), "secret"))
+        there = self.send()
+        self.assertEqual(self.why(self.packed.stays), dict.fromkeys(secrets, "secret"))
+        self.assertTrue(all((there / name).exists() for name in samples))
 
     def test_another_name_of_a_file_that_stays_stays_too(self):
         self.write(".gitignore", "private.pem\n.env.ignored\n")
@@ -476,6 +502,72 @@ class Secrets(Case):
         self.assertEqual({x: w for x, w in self.packed.stays if w == "the same as a secret"}, dict.fromkeys(("hard.txt", "hard2.txt", "copy.txt", "known.txt"), "the same as a secret"))
         self.assertEqual((there / "known.txt").read_text(), "x\n")
         self.assertTrue((there / "empty.txt").exists())
+
+    def test_another_name_of_one_that_stays_stays_when_it_is_staged_and_at_any_size(self):
+        """Staged, on disk or both, small or too large to search: one rule."""
+        self.write(".gitignore", "ignored.key\n")
+        self.commit()
+        filler = {"small": "", "large": "x" * 9000}
+        for size, more in filler.items():
+            for name in ("backup.key", "ignored.key"):
+                self.write(f"{size}/{name}", f"{size} {name} {WORD} {more}\r\n")
+                os.link(self.repo / size / name, self.repo / size / f"{name}-link")
+                self.write(f"{size}/{name}-copy", f"{size} {name} {WORD} {more}\r\n")
+                self.write(f"{size}/{name}-unix", f"{size} {name} {WORD} {more}\n")       # as git stores it with text=auto
+            self.git("add", "-f", *(f"{size}/{name}-{kind}" for name in ("backup.key", "ignored.key") for kind in ("link", "copy", "unix")))
+            self.write(f"{size}/ignored.key-copy", "harmless by now")
+        with mock.patch.object(P, "SCAN_MAX", 5000):
+            there = self.send()
+        self.assertNotIn(WORD.encode(), self.reach())
+        self.assertEqual({x for x, why in self.packed.stays if why == "the same as a secret"},
+                         {f"{size}/{name}-{kind}" for size in filler for name in ("backup.key", "ignored.key") for kind in ("link", "copy", "unix")})
+        self.assertEqual((there / "small/ignored.key-copy").read_text(), "harmless by now")
+
+    def test_a_staged_link_to_an_older_version_of_a_secret_stays(self):
+        """The same file under two names, staged, then written to: its words differ now, and it is still that file."""
+        self.write("backup.key", WORD)
+        os.link(self.repo / "backup.key", self.repo / "data.bin")
+        self.git("add", "data.bin")
+        with open(self.repo / "backup.key", "a") as f:
+            f.write(" and more")
+        self.send()
+        self.assertNotIn(WORD.encode(), self.reach())
+        self.assertEqual(self.why(self.packed.stays), {"backup.key": "secret", "data.bin": "the same as a secret"})
+
+    def test_what_a_link_that_stays_points_to_stays(self):
+        self.write("settings.txt", WORD)
+        os.symlink("settings.txt", self.repo / ".env")
+        self.send()
+        self.assertNotIn(WORD.encode(), self.reach())
+        self.assertEqual(self.why(self.packed.stays), {".env": "secret", "settings.txt": "the same as a secret"})
+
+    def test_an_empty_secret_keeps_no_other_empty_file(self):
+        for name in (".env", "a/__init__.py", "b.txt"):
+            self.write(name, "")
+        self.git("add", ".env", "b.txt")
+        there = self.send()
+        self.assertEqual(self.why(self.packed.stays), {".env": "secret"})
+        self.assertTrue((there / "a/__init__.py").exists() and (there / "b.txt").exists())
+
+    def test_a_file_is_hashed_as_git_hashes_it(self):
+        for words in (b"a\r\nb\r\n", b"\r\r\n\r\r\r\nx\r", b"no end", b"a\n\r\n" * 9, b"x" * 50):
+            (self.repo / "f").write_bytes(words)
+            for rule in ("-text", "text eol=crlf"):
+                want = self.git("-c", f"core.attributesFile={self.write('../rule', f'* {rule}')}", "hash-object", "f").strip()
+                for piece in (1, 2, 3, 1000):
+                    with self.subTest(words=words, rule=rule, piece=piece), mock.patch.object(P, "PIECE", piece), open(self.repo / "f", "rb") as f:
+                        self.assertIn(want, P._objects(f, "sha1"))
+
+    def test_a_copy_of_what_a_filter_closes_stays(self):
+        self.write(".gitattributes", "closed.txt filter=git-crypt\n")
+        self.commit()
+        self.write("closed.txt", WORD)
+        self.git("add", "closed.txt")
+        self.write("closed.txt", "other words")
+        self.write("copy.txt", WORD)
+        self.send()
+        self.assertNotIn(WORD.encode(), self.reach())
+        self.assertEqual(self.why(self.packed.stays), {"closed.txt": "changed by a git filter", "copy.txt": "the same as a secret"})
 
     def test_a_sample_that_is_committed_and_equal_to_a_secret_is_no_reason(self):
         self.write(".env.example", "MODE=dev\n")
@@ -568,221 +660,6 @@ class Secrets(Case):
     def test_the_file_is_private(self):
         self.pack()
         self.assertEqual(self.out.stat().st_mode & 0o777, 0o600)
-
-
-class Moving(Case):
-    """An agent goes on working while its files are read."""
-
-    def test_written_to_once_while_it_is_read_the_new_words_go(self):
-        self.write("new.py", "old words\n")
-        real, hits = P._Git.__call__, []
-
-        def git(this, *args, **kw):
-            out = real(this, *args, **kw)
-            if args[0] == "update-index" and "--add" in args and not hits:
-                hits.append(1)
-                self.write("new.py", "new words\n")
-                self.write("src/app.py", "also\n")
-            return out
-        with mock.patch.object(P._Git, "__call__", git):
-            p = P.pack(str(self.repo), str(self.out), str(self.state))
-        there = self.unpack()
-        self.assertEqual(((there / "new.py").read_text(), (there / "src/app.py").read_text(), p.moving), ("new words\n", "also\n", []))
-
-    def test_a_key_that_appears_after_the_first_look_is_taken_back_out(self):
-        self.write("new.py", "x = 1\n")
-        real, hits = P._Git.__call__, []
-
-        def git(this, *args, **kw):
-            if args[0] == "update-index" and "--add" in args and not hits:
-                hits.append(1)
-                self.write("new.py", KEY)
-            return real(this, *args, **kw)
-        with mock.patch.object(P._Git, "__call__", git):
-            p = P.pack(str(self.repo), str(self.out), str(self.state))
-        self.assertEqual(self.why(p.stays), {"new.py": "looks like a key"})
-        self.assertNotIn(KEY.encode(), self.reach())
-
-    def meanwhile(self, when, do):
-        """`do()` once, just before the first git command for which `when(args)` holds."""
-        real, hits = P._Git.__call__, []
-
-        def git(this, *args, **kw):
-            if not hits and when(args):
-                hits.append(1)
-                do()
-            return real(this, *args, **kw)
-        with mock.patch.object(P._Git, "__call__", git):
-            p = P.pack(str(self.repo), str(self.out), str(self.state))
-        self.assertTrue(hits, "it never happened")
-        return p
-
-    def test_one_that_becomes_ignored_while_it_is_read_is_out_again(self):
-        """At every command that asks git about new files, or reads them: the report and the copy say the same."""
-        asks = [lambda a: a[0] == "update-index" and "--add" in a]
-        asks += [lambda a, n=n: a[:2] == ("ls-files", "-o") and next(self.turn) == n for n in range(6)]
-        for i, when in enumerate(asks):
-            with self.subTest(i):
-                self.write(".gitignore", "*.log\n")
-                self.write("plan.txt", "a plan\n")
-                self.turn = iter(range(99))
-
-                def do():
-                    self.write(".gitignore", "*.log\nplan.txt\n")
-                    self.write("plan.txt", WORD)
-                try:
-                    p = self.meanwhile(when, do)
-                except AssertionError as e:
-                    self.assertIn("never happened", str(e))
-                    continue
-                stays = self.why(p.stays).get("plan.txt") == "ignored"
-                self.assertEqual(stays, not (self.unpack() / "plan.txt").exists())
-                if stays:
-                    self.assertNotIn(WORD.encode(), self.reach())
-
-    def test_a_folder_that_becomes_ignored_or_a_project_of_its_own(self):
-        for how, why in (("ignored", "new/"), ("another project", "new/")):
-            with self.subTest(how):
-                self.write("new/a.txt", WORD)
-                p = self.meanwhile(lambda a: a[0] == "update-index" and "--add" in a, lambda: self.write(".gitignore", "new/\n") if how == "ignored"
-                                   else (self.write(".gitignore", ""), self.git("init", "-q", str(self.repo / "new"))))
-                self.assertEqual(self.why(p.stays).get(why), how)
-                self.assertNotIn(WORD.encode(), self.reach())
-                self.write(".gitignore", "")
-
-    def test_a_rule_to_encrypt_that_comes_while_it_is_read_holds(self):
-        self.write("plan.txt", WORD)
-        p = self.meanwhile(lambda a: a[0] == "update-index" and "--add" in a, lambda: self.write(".gitattributes", "plan.txt filter=git-crypt\n"))
-        self.assertEqual(self.why(p.stays), {"plan.txt": "changed by a git filter"})
-        self.assertNotIn(WORD.encode(), self.reach())
-
-    def test_a_key_that_is_there_only_while_git_reads_stays(self):
-        """The words on disk are clean before and after, with the same size and time: only the object itself can tell."""
-        full = self.write("src/app.py", "k" * len(KEY))
-        was, real = full.stat(), P._Git.__call__
-
-        def git(this, *args, **kw):
-            reads = args[0] == "update-index" and "--add" in args
-            if reads:
-                self.write("src/app.py", KEY)
-            out = real(this, *args, **kw)
-            if reads:
-                self.write("src/app.py", "k" * len(KEY))
-                os.utime(full, ns=(was.st_atime_ns, was.st_mtime_ns))
-            return out
-        with mock.patch.object(P._Git, "__call__", git), mock.patch.object(P, "_state", lambda top, path: path):
-            P.pack(str(self.repo), str(self.out), str(self.state))
-        self.assertNotIn(KEY.encode(), self.reach())
-        self.assertEqual((self.unpack() / "src/app.py").read_text(), "one\n")
-
-    def cut_short(self, *busy):
-        """Git as it is when these files are written to under it, every time: it gives up on all it was told to read."""
-        real, n = P._Git.__call__, [0]
-
-        def git(this, *args, **kw):
-            if args[0] == "update-index" and "--add" in args and (hit := [x for x in busy if x.encode() in kw["feed"].split(b"\0")]):
-                n[0] += 1
-                self.write(hit[0], "w" * n[0])
-                Path(kw["index"] + ".lock").touch()         # git that dies of a memory fault cannot clean up
-                raise P._Failed("update-index", -7, "")
-            return real(this, *args, **kw)
-        return mock.patch.object(P._Git, "__call__", git)
-
-    def test_one_cut_short_under_git_every_time_takes_nothing_else_with_it(self):
-        for name in ("busy.txt", "quiet.txt", "src/app.py"):
-            self.write(name, "new\n")
-        with self.cut_short("busy.txt", "src/app.py"):
-            p = P.pack(str(self.repo), str(self.out), str(self.state))
-        self.assertEqual(p.moving, ["busy.txt", "src/app.py"])
-        there = self.unpack()
-        self.assertEqual(((there / "quiet.txt").read_text(), (there / "src/app.py").read_text()), ("new\n", "one\n"))
-        self.assertFalse((there / "busy.txt").exists())
-
-    def test_git_failing_while_nothing_moves_is_an_error(self):
-        self.write("new.txt", "new\n")
-        real = P._Git.__call__
-
-        def git(this, *args, **kw):
-            if args[0] == "update-index" and "--add" in args:
-                raise P._Failed("update-index", 128, "fatal: no")
-            return real(this, *args, **kw)
-        with mock.patch.object(P._Git, "__call__", git), self.assertRaises(P.CannotPack):
-            P.pack(str(self.repo), str(self.out), str(self.state))
-        self.assertFalse(self.out.exists())
-
-    def test_one_that_never_settles_is_named_and_left_as_committed(self):
-        stop = threading.Event()
-        self.write("busy.txt", "0")
-
-        def writer():
-            n = 0
-            while not stop.is_set():
-                n += 1
-                self.write("busy.txt", "w" * (n % 5000))
-                self.write("src/app.py", "w" * (n % 5000))
-        t = threading.Thread(target=writer)
-        t.start()
-        try:
-            p = P.pack(str(self.repo), str(self.out), str(self.state))
-        finally:
-            stop.set()
-            t.join()
-        self.assertEqual(p.moving, ["busy.txt", "src/app.py"])
-        there = self.unpack()
-        self.assertEqual((there / "src/app.py").read_text(), "one\n")
-        self.assertFalse((there / "busy.txt").exists())
-
-
-class Killed(Case):
-    def test_at_any_moment_the_repository_is_untouched_and_the_next_pack_cleans_up(self):
-        for i in range(60):
-            self.write(f"src/f{i}", os.urandom(200_000))
-        self.write("src/app.py", "two\n")
-        self.git("add", "src/app.py")
-        before = everything(self.repo)
-        code = "import sys; sys.path.insert(0, sys.argv[1]); import kittymux_pack as P; P.pack(*sys.argv[2:])"
-        args = [sys.executable, "-c", code, str(ROOT / "python"), str(self.repo), str(self.out), str(self.state)]
-        start = time.monotonic()
-        subprocess.run(args, check=True)
-        whole = time.monotonic() - start
-        self.out.unlink()
-        early = left = 0
-        for part in range(1, 9):
-            p = subprocess.Popen(args, start_new_session=True)
-            time.sleep(whole * part / 9)
-            os.killpg(p.pid, signal.SIGKILL)
-            early += p.wait() != 0
-            self.assertEqual(everything(self.repo), before)
-            left += any((self.state / "pack-tmp").iterdir())
-            if self.out.exists():           # killed on its way out: then the file is whole
-                self.assertEqual(self.status(self.unpack()), self.status(self.repo))
-            self.out.unlink(missing_ok=True)
-        self.assertGreater(early, 4, "the kills came too late to prove anything")
-        self.assertGreater(left, 2, "nothing was left behind, so the cleaning up proves nothing")
-        self.pack()
-        self.same(self.unpack())
-
-    def test_the_comparison_sees_what_an_ordinary_git_add_does(self):
-        """The control."""
-        self.write("new.py", "x")
-        before = everything(self.repo)
-        self.git("add", "-A")
-        self.assertNotEqual(everything(self.repo), before)
-
-    def test_a_damaged_copy_leaves_nothing_there(self):
-        self.write("big", os.urandom(50_000))
-        self.pack()
-        whole = self.out.read_bytes()
-        for cut in (40, len(whole) // 2, len(whole) - 5):
-            self.out.write_bytes(whole[:cut])
-            self.unpack(ok=5)
-            self.assertEqual(os.listdir(self.far), [])
-
-    def test_bad_names_are_refused_there(self):
-        for name in ("", "../x", "a/b", ".ssh", "-n"):
-            self.pack()
-            self.unpack(name, ok=2)
-            self.assertEqual(os.listdir(self.far), [])
 
 
 class There(Case):

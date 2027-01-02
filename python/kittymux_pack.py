@@ -29,6 +29,7 @@ from fnmatch import fnmatchcase
 TIMEOUT_S = 600
 ROUNDS = 3                    # an agent may be writing: a file that changed while it was read is read again this often
 SCAN_MAX = 4 * 1024 * 1024    # of a larger file only this much is searched for keys, and it is named
+PIECE = 1024 * 1024           # of a file that stays, which is hashed whole
 WHO = {f"GIT_{role}_{what}": value for role in ("AUTHOR", "COMMITTER") for what, value in (("NAME", "kirx"), ("EMAIL", "kirx@localhost"))}
 
 # file names, as patterns
@@ -38,7 +39,7 @@ SECRET_NAMES = """
     credentials.json credentials.toml secrets.y*ml secrets.json secrets.toml secrets.txt service-account*.json
     service_account*.json client_secret*.json kubeconfig *.tfvars *.tfstate *.tfstate.*
 """.split()
-SAMPLES = ("*.example", "*.sample", "*.template", "*.dist", "*.pub", "*.example.*")
+SAMPLES = (".env.example", ".env.sample", ".env.template")      # these very names and no other: `.env.example.com` is a real one
 SECRET_WORDS = re.compile(
     rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b|\bgh[pousr]_[A-Za-z0-9]{30,}|\bgithub_pat_[A-Za-z0-9_]{30,}"
     rb"|\bglpat-[\w-]{20,}|\bsk-[A-Za-z0-9_-]{24,}|\bsbp_[a-z0-9]{24,}|\bxox[abprs]-[\w-]{12,}|\bAIza[\w-]{35}|\bnpm_[A-Za-z0-9]{36}"
@@ -66,7 +67,7 @@ class Pack:
 
 def secret_name(path: str) -> bool:
     name = path.rsplit("/", 1)[-1].lower()
-    return any(fnmatchcase(name, p) for p in SECRET_NAMES) and not any(fnmatchcase(name, p) for p in SAMPLES)
+    return any(fnmatchcase(name, p) for p in SECRET_NAMES) and name not in SAMPLES
 
 
 def _split(out: bytes) -> list[str]:
@@ -259,7 +260,7 @@ def _pack(git: _Git, out: str) -> Pack:
     p = Pack(git.top)
     _busy(git)
     p.head = git("rev-parse", "-q", "--verify", "HEAD^{commit}", ok=(0, 1)).decode().strip()
-    p.branch = os.fsdecode(git("symbolic-ref", "-q", "--short", "HEAD", ok=(0, 1)).strip())
+    p.branch = os.fsdecode(git("symbolic-ref", "-q", "HEAD", ok=(0, 1)).strip()).removeprefix("refs/heads/")      # git's short name changes with the tags
     committed = _tree(git, p.head)
     staged = _staged(git)
     filters = _filters(git, staged, "--cached")
@@ -436,41 +437,35 @@ def _judge(git: _Git, p: Pack, index: str, committed: dict, staged: dict, work: 
     out = set(ignored)
     for path in [x for x in work if x not in tracked and (x not in new or _inside(x, out))]:
         del work[path]                                  # ignored, deleted or in a project of its own by now
-    rules = [filters, _filters(git, work), _filters(git, work, "--cached", index=index)]
     stays = {x: why for x, why in held.items() if x in tracked or x in new}
     stays |= {x: "another project" for x in new if x.endswith("/")} | {x: "submodule" for x, (mode, _oid) in staged.items() if mode == "160000"}
-    for path in [x for x in work if x not in stays and work[x] != staged.get(x) and {r.get(x) for r in rules} - {None, *RAW_FILTERS}]:
-        stays[path] = "changed by a git filter"
-        _back(work, staged, path)
 
-    fresh = {oid: path for entries in (staged, work) for path, (mode, oid) in entries.items()
-             if mode != "160000" and entries[path] != committed.get(path) and not secret_name(path)}
-    keys, long = _search(git, fresh)
-    twins, nodes = _secrets(git.top, [x for x in stays if not x.endswith("/")] + [x for x in hidden if secret_name(x)])
-    twins |= {oid for path, (_mode, oid) in staged.items() if secret_name(path) and staged[path] != committed.get(path)}
-    twins -= {oid for _mode, oid in committed.values()}
-    fell = set()
-    for entries, older, where in ((staged, committed, "staged"), (work, staged, "work")):
-        for path, entry in list(entries.items()):
-            if entry == committed.get(path) or entry[0] == "160000":
-                continue
-            if secret_name(path):
-                why = "secret"
-            elif entry[1] in keys:
-                why = "key in the staged version" if where == "staged" else "looks like a key"
-            elif entry[1] in twins or where == "work" and nodes and _node(git.top, path) in nodes:
-                why = "the same as a secret"
-            else:
-                continue
-            _back(entries, older, path)
-            fell.add(path)
+    trees = {"staged": staged, "work": work}
+    differ = {where: {x: e for x, e in entries.items() if e != committed.get(x) and e[0] != "160000"} for where, entries in trees.items()}
+    paths = {x for entries in differ.values() for x in entries}
+    rules = (filters, _filters(git, paths), _filters(git, paths, "--cached", index=index))
+    closed = {x for x in paths if {r.get(x) for r in rules} - {None, *RAW_FILTERS}}
+    keys, long, blank = _search(git, {oid for entries in differ.values() for _mode, oid in entries.values()})
+    bad = {where: {x: "secret" if secret_name(x) else "changed by a git filter" if x in closed else "looks like a key" for x, (_mode, oid) in entries.items()
+                   if secret_name(x) or x in closed or oid in keys} for where, entries in differ.items()}
+    # the same words or the same file under another name, staged or on disk, stay with the one that stays
+    oids, files = _secrets(git, [*(x for x in stays if not x.endswith("/")), *(x for x in hidden if secret_name(x)), *bad["work"]])
+    oids |= {differ[where][x][1] for where in trees for x in bad[where]} - blank
+    oids -= {oid for _mode, oid in committed.values()}
+    for where, entries in differ.items():
+        for path, (_mode, oid) in entries.items():
+            if oid in oids or files.get(_file(git.top, path), path) != path:
+                bad[where].setdefault(path, "the same as a secret")
+    for where, older in (("staged", committed), ("work", staged)):
+        for path, why in bad[where].items():
+            _back(trees[where], older, path)
             if stays.get(path, "key in the staged version") == "key in the staged version":
-                stays[path] = why
+                stays[path] = "key in the staged version" if (where, why) == ("staged", "looks like a key") else why
     for path, why in stays.items():                     # an older version goes: say so
         if path in work:
             stays[path] = {"secret": "secret changes", "looks like a key": "key in the changes"}.get(why, why)
     p.stays = list(stays.items()) + [(x, "ignored") for x in ignored]
-    older = {x: committed[x][1] for x in fell if committed.get(x) in (staged.get(x), work.get(x)) and x in committed}
+    older = {x: committed[x][1] for entries in bad.values() for x in entries if x in committed and committed[x] in (staged.get(x), work.get(x))}
     found = _search(git, set(older.values()))[0]
     p.goes += [(path, "looks like a key") for path in sorted(older) if older[path] in found]
     p.goes += [(path, "too large to search") for path in sorted({x for e in (staged, work) for x in e if e[x][1] in long and e[x] != committed.get(x)})]
@@ -482,40 +477,63 @@ def _inside(path: str, listed: set) -> bool:
     return path in listed or any(path[:i + 1] in listed for i, x in enumerate(path) if x == "/")
 
 
-def _search(git: _Git, oids) -> tuple[set, set]:
-    """(the objects with a key inside, the ones too large to search to the end)."""
-    keys, long = set(), set()
+def _search(git: _Git, oids) -> tuple[set, set, set]:
+    """(the objects with a key inside, the ones too large to search to the end, the ones that say nothing)."""
+    keys, long, blank = set(), set(), set()
     for oid, words, whole in _contents(git, oids) if oids else ():
         if SECRET_WORDS.search(words):
             keys.add(oid)
         if not whole:
             long.add(oid)
-    return keys, long
+        elif not words.strip():
+            blank.add(oid)
+    return keys, long, blank
 
 
-def _node(top: str, path: str):
-    """(device, file number) of a file that has more than one name, else None."""
+def _file(top: str, path: str, follow: bool = False):
+    """Which file this is, whatever it is called: (device, file number), or None for a folder, a link or nothing."""
     try:
-        st = os.lstat(os.path.join(top, path))
+        st = os.stat(os.path.join(top, path), follow_symlinks=follow)
     except OSError:
         return None
-    return (st.st_dev, st.st_ino) if stat.S_ISREG(st.st_mode) and st.st_nlink > 1 else None
+    return (st.st_dev, st.st_ino) if stat.S_ISREG(st.st_mode) else None
 
 
-def _secrets(top: str, paths: list) -> tuple[set, set]:
-    """What the files that stay hold, to know it again under another name: (object names of their words, their hard links)."""
-    oids, nodes = set(), set()
+def _secrets(git: _Git, paths: list) -> tuple[set, dict]:
+    """What the files that stay hold, of any size, to know it again under another name: (the objects git would make of it, {file: path})."""
+    kind, oids, files = git("rev-parse", "--show-object-format").decode().strip(), set(), {}
     for path in paths:
-        nodes.add(_node(top, path))
-        full = os.path.join(top, path)
-        with contextlib.suppress(OSError):
-            if not stat.S_ISREG(os.lstat(full).st_mode) or os.path.getsize(full) > SCAN_MAX:
-                continue
-            with open(full, "rb") as f:
-                words = f.read()
-            if words.strip():
-                oids |= {kind(b"blob %d\0" % len(x) + x).hexdigest() for x in (words, words.replace(b"\r\n", b"\n")) for kind in (hashlib.sha1, hashlib.sha256)}
-    return oids, nodes - {None}
+        file = _file(git.top, path, True)
+        if file is None or file in files:
+            continue
+        files[file] = path
+        with contextlib.suppress(OSError), open(os.path.join(git.top, path), "rb") as f:
+            oids |= _objects(f, kind)
+    return oids, files
+
+
+def _objects(f, kind: str) -> set:
+    """The names git gives the words of this file, as they are and with unix line ends. None when it says nothing."""
+    size, ends, says = os.fstat(f.fileno()).st_size, 0, False
+    for words in _pieces(f):
+        ends += words.count(b"\r\n")
+        says = says or bool(words.strip())
+    got = set()
+    for unix in (False, True) if ends else (False,):
+        made = hashlib.new(kind, b"blob %d\0" % (size - ends * unix))
+        for words in _pieces(f):
+            made.update(words.replace(b"\r\n", b"\n") if unix else words)
+        got.add(made.hexdigest())
+    return got if says else set()
+
+
+def _pieces(f):
+    """The whole file, a piece at a time, and no line end cut in two."""
+    f.seek(0)
+    while words := f.read(PIECE):
+        while words.endswith(b"\r") and (more := f.read(1)):
+            words += more
+        yield words
 
 
 def _take(git: _Git, index: str, staged: dict, todo: dict, last: bool) -> dict:
