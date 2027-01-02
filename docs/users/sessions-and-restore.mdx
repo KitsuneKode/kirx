@@ -7,21 +7,23 @@ There are two ways back. While a Rex server runs on this computer, shells and ag
 
 ## Tabs that outlive kitty
 
-Install [Rex](https://www.superlogical.com/rex/docs/linux/installation) and start its server; `kirx rex setup --install-service --start` can do the second part. From then on every new shell and every agent kirX knows lives in that server. There is nothing else to do, and the tab looks and works like any other. kirX never installs or starts Rex by itself. If Rex is missing or does not answer, a tab opens as an ordinary one, and **Keep tabs running** in Settings says why.
+Install [Rex](https://www.superlogical.com/rex/docs/linux/installation) and start its server; `kirx rex setup --install-service --start` can do the second part. kirX then asks once, in a quiet row of the palette: **Keep tabs running when kitty closes?** Choose **Keep running** and from then on every new shell and every agent kirX knows lives in that server. Choose **Not now** and nothing changes. The switch **Keep tabs running** in Settings changes your answer at any time.
+
+A kept tab looks and works like any other. kirX never installs or starts Rex by itself. If Rex is missing or does not answer within 0.8 seconds, a tab opens as an ordinary one, and the row in Settings says why.
 
 | You | What happens |
 | --- | --- |
 | Close a pane or a tab | Its program ends, after the usual question when it is busy. |
 | Close the window, quit, crash or update kitty | Shells and agents keep running. Other programs kitty started itself, such as a tab opened with `nvim`, end with it, and the next kitty opens a shell in their place. |
-| Start kitty again | The same tabs and splits, with the same programs in them. Nothing is opened when you start kitty for something of its own, such as a command or a folder, or when your config has a `startup_session`. |
+| Start kitty again | The same tabs and splits, with the same programs in them. If you start two at once, one of them gets the tabs. Nothing is opened when you start kitty for something of its own, such as a command or a folder, or when your config has a `startup_session`. |
 | Restart or update Rex | What ran in it ends. Each open pane says so in one line and has a new shell in the same folder. |
-| Log out or reboot | Everything ends. The next kitty opens the same tabs, folders and splits with new shells, and asks each agent to resume its conversation. |
+| Log out or reboot | Everything ends. The next kitty opens the same tabs, folders and splits with new shells, and asks each agent to resume its conversation. No other command is started again. |
 
 Logging out ends the server unless your account lingers (`kirx rex setup --linger`). With lingering it is like closing kitty.
 
 The close question tells you what becomes of each program before you answer: it will be lost, its conversation can be resumed, or it keeps running. When everything in the window keeps running, kitty closes without asking, unless you gave `confirm_os_window_close` a number or set **Ask before closing** to Always.
 
-Search **Still running** in the palette or run `kirx left` for what runs without a window. Enter opens it. Delete ends it, and asks first if it is more than an empty shell. Shells do not pile up: one that sits at its prompt, with no job and no window, is ended after three days of the computer running. Anything that works, waits or has a background job is never ended for you.
+Search **Still running** in the palette or run `kirx left` for what runs without a window. Enter opens it. Delete ends it, and asks first if it is more than an empty shell. kirX never ends any of it for you. Empty shells come first in the list, and **End all idle** or `kirx left end idle` ends only those: shells at their prompt with no job. Anything that works, waits or has a background job stays.
 
 To turn this off, switch off **Keep tabs running**, or run `kirx rex mode off`. Open tabs stay what they are. One agent outside Rex: `kirx spawn claude --no-rex`.
 

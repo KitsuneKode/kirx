@@ -205,6 +205,20 @@ def shown(env=None) -> set:
     return {v["id"] for v in views(env) if v["shown"]}
 
 
+def free(panes, mine, env=None) -> list:
+    """The panes of a Rex window without the kept ones another window shows: one terminal is never on the screen twice."""
+    there = {"block:" + b for b in shown(env)} - set(mine)
+    return [p for p in panes if p.block_id not in there]
+
+
+def taken(view: dict | None) -> bool:
+    """Whether a window shows this one already; it says so."""
+    if not view or not view["shown"]:
+        return False
+    print("kirx rex: that terminal is open in another window already", file=sys.stderr)
+    return True
+
+
 def of_block(block: str, env=None) -> dict | None:
     """The view of a Rex block when it is one of these and its program runs. Whoever wants to open it looks at `shown` first."""
     ident = str(block).rsplit(":", 1)[-1]

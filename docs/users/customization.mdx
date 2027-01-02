@@ -41,7 +41,7 @@ A setting held by an environment variable says so and cannot be changed in the c
 | `rex-links` | Open localhost web links in remote Rex panes through a local forward. | On |
 | `autosave`, `journal`, `changes`, `socketlink` | Safety: saved layouts, the session record, what an agent changed, a link for old scripts. | On |
 | `closeguard` | **Ask before closing.** Automatic asks when an agent is working or needs you, when a program is running, and when a run or a command finished that you have not seen. Always asks every time. Never leaves it to kitty's own setting. | Automatic |
-| `rex-persist` | **Keep tabs running.** New shells and agents go on when kitty closes or crashes. Needs a Rex server on this computer; the row says what is missing. See [Sessions and restore](/docs/users/sessions-and-restore#tabs-that-outlive-kitty). | On |
+| `rex-persist` | **Keep tabs running.** New shells and agents go on when kitty closes or crashes. Needs a Rex server on this computer; kirX asks once when it finds one, and the row says what is missing. See [Sessions and restore](/docs/users/sessions-and-restore#tabs-that-outlive-kitty). | Off |
 | `attention`, `resume-auto`, `relay`, `usage-live`, `trail`, `rex-autoreattach` | Opt-in. Each says in one sentence what it does. | Off |
 
 kirX had more looks to choose from before. Now it has one, so `hue`, `collide`, `folder`, `motion`, `deckpx`, `pxcover`, `pxcard`, `card-padding`, `sheet` and `hover` do nothing. The commands still answer and say what took their place. Your old settings files stay where they are.
@@ -87,7 +87,7 @@ Every colour comes from your live kitty theme. To pin the accent, set `KITTYMUX_
 | `KITTYMUX_ROFI_THEME=user`     |                                  | Leave your own rofi theme in charge of `pick`.                      |
 | `KITTYMUX_PROJECTS`            |                                  | The root the project picker lists.                                  |
 | `KITTYMUX_USAGE_LIVE=1`        | `usage-live-on`                  | Let usage collectors fetch live quotas over the network. Only an explicit yes turns it on (`1`, `on`, `true`, `yes`). |
-| `KITTYMUX_REX_PERSIST=0`       | `rex-persist-off`                | New shells and agents end with kitty (`kirx settings off rex-persist` or `kirx rex mode off`). Tabs already open stay as they are. |
+| `KITTYMUX_REX_PERSIST=1`       | `rex-persist-on`, `rex-persist-off` | New shells and agents go on without kitty (`kirx settings on rex-persist` or `kirx rex mode on`). `0` or the second file is a no, and kirX does not ask again. Tabs already open stay as they are. |
 | `KITTYMUX_REX_AUTOREATTACH=1`  | `rex-autoreattach-on`            | Reopen live local `rex-server` workspaces automatically when Kitty starts (`kirx settings on rex-autoreattach`). Off by default. |
 | `KITTYMUX_DEBUG=1`             |                                  | Log bar drag errors to `barsize-debug.log`.                         |
 | `KITTYMUX_STATE`               |                                  | Use another state directory. Such a kitty keeps tabs in Rex only if `KITTYMUX_REX_ENDPOINT` names the server. |

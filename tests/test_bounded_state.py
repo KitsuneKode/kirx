@@ -29,6 +29,7 @@ SAFE_RT = {
     ("kittymux_focushist.py", "_kittymux_focus_rt.closed"): "capped at CLOSED_MAX and CLOSED_MAX_AGE_S by remember_closed",
     ("kittymux_focushist.py", "_kittymux_focus_rt.cwds"): "popped in on_close, swept against window_id_map and capped at CWDS_MAX",
     ("kittymux_psp.py", "_kittymux_psp_rt.seen"): "capped at 1024 by kittymux_bounded.cap_newest",
+    ("kittymux_reopen.py", "_kittymux_reopen_rt.claims"): "the open lock of the one layout this kitty took while it started; kept until it ends",
     ("kittymux_psp.py", "_kittymux_psp_rt.stale"): "capped at 256 by kittymux_bounded.cap_newest",
     ("kittymux_pxbar.py", "_kittymux_pxbar_rt.expanded"): "pruned to live project groups in prune_expanded",
     ("kittymux_pxbar.py", "_kittymux_pxbar_rt.view"): "one entry per OS window; dropped by clear() and prune()",

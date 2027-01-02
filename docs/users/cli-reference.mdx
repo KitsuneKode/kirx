@@ -373,6 +373,7 @@ What runs on without a window: shells and agents [kept in Rex](/docs/users/sessi
 ```sh
 kirx left                 # list them
 kirx left end 12345       # end one for good, with everything it started
+kirx left end idle        # the kept shells that sit at an empty prompt
 kirx left end all
 ```
 
@@ -418,7 +419,7 @@ kirx goto --rex TARGET [-S SERVER] [PATH]    # list directories on a remote Rex 
 
 ## Persistent workspaces and server commands
 
-New shells and agents outlive kitty while their Rex server stays running. [Sessions and restore](/docs/users/sessions-and-restore#tabs-that-outlive-kitty) says how. `kirx rex mode off` turns that off for new tabs. The commands below are for workspaces you share with other Rex clients. To open the last one at startup, enable `kirx settings on rex-autoreattach`. Startup skips a kitty that already shows one and tries at most three launches.
+`kirx rex mode on` makes new shells and agents outlive kitty while their Rex server stays running, and `off` ends that for new tabs. [Sessions and restore](/docs/users/sessions-and-restore#tabs-that-outlive-kitty) says how. The commands below are for workspaces you share with other Rex clients. To open the last one at startup, enable `kirx settings on rex-autoreattach`. Startup skips a kitty that already shows one and tries at most three launches.
 
 Read the server state in `kirx rex status`. Its exit code reports whether Rex is installed. A socket file alone cannot confirm a working server. Connecting to a systemd activation socket may start its service even with Rex autostart disabled. With `-S`, the socket field changes but the session count and summary still use local discovery. Discovery uses `KITTYMUX_REX_ENDPOINT` and clears `REX_SERVER`.
 
