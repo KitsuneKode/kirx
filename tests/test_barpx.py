@@ -388,39 +388,45 @@ class RexBarTests(unittest.TestCase):
 
     def test_all_tile_stack_counts_share_one_title_column(self):
         from unittest.mock import patch
-        rows = [
-            G.Row(1, "Pane one", "web", mark="claude"),
-            G.Row(2, "Pane two", "web", mark="claude", stack=("codex",)),
-            G.Row(3, "Pane three", "web", mark="claude", stack=("codex", "gemini")),
-            G.Row(4, "Pane four", "web", mark="claude", stack=("codex", "gemini", "neovim")),
-            G.Row(5, "Pane five", "web", mark="claude", stack=("codex", "gemini", "neovim", "docker")),
-        ]
+        stacks = ((), ("codex",), ("codex", "gemini"), ("codex", "gemini", "neovim"), ("codex", "gemini", "neovim", "docker"))
+        rows = [G.Row(i, f"Pane {i}", "web", mark="claude", stack=st) for i, st in enumerate(stacks, 1)]
+        same_rows = [G.Row(i, "Pane one", "web", mark="claude", stack=st) for i, st in enumerate(stacks, 1)]
         names = tuple(r.title for r in rows)
         light = th.from_colors({"background": 0xFFFFFF, "foreground": 0x1F2328, "active_border_color": 0x0969DA, "color9": 0xCF222E})
         for theme, p in (("dark", pal()), ("light", light)):
             for scale in (1.0, 4 / 3):
                 with self.subTest(theme=theme, scale=scale):
                     with patch.object(B, "_faded", wraps=B._faded) as draw:
-                        pic = B.render(G.group(rows), p, 240, 360, scale=scale)
+                        B.render(G.group(rows), p, 240, 360, scale=scale)
                     xs = [args[1] for args, _kw in draw.call_args_list if args[3] in names]
                     self.assertEqual(xs, [B.TEXT_X] * len(rows))
-                    # Verify rendered title ink starts on the same device x across all 5 stack counts,
-                    # and stays clear of every tile stack.
-                    _, _, px = decode_png(pic.png)
-                    bg = px[2][2][:3]
-                    x_start = int(round((B.TEXT_X - 4) * scale))
-                    x_end = int(round((B.TEXT_X + 24) * scale))
-                    first_ink = []
-                    for hit in (h for h in pic.hits if h.kind == "tab"):
-                        cy = hit.y0 + int(round((B.ROW_PAD + B.LINE / 2) * scale))
-                        band = range(max(hit.y0, cy - int(round(6 * scale))), min(hit.y1, cy + int(round(6 * scale))))
-                        # Measure the glyph's real stem (delta > 64), not a 7% LCD subpixel fringe
-                        # that Cairo clips differently depending on the rest of the string's bbox.
-                        col = next(x for x in range(x_start, x_end)
-                                   if any(max(abs(px[y][x][c] - bg[c]) for c in range(3)) > 64 for y in band))
-                        first_ink.append(col)
-                    self.assertEqual(len(set(first_ink)), 1, (theme, scale, first_ink))
-                    self.assertGreaterEqual(first_ink[0], int(round(B.TEXT_X * scale)) - 1)
+                    # The same title at the same row with 1..5 stacked tiles must produce byte-identical
+                    # pixels across the gap and title column — moved by nothing in either painter.
+                    x_gap = int(round((B.TEXT_X - 2) * scale))
+                    patches = []
+                    for st in stacks:
+                        pic = B.render(G.group([G.Row(1, "Pane one", "web", mark="claude", stack=st)]), p, 240, 180, scale=scale)
+                        _, _, px = decode_png(pic.png)
+                        bg = px[2][2][:3]
+                        hit = next(h for h in pic.hits if h.kind == "tab")
+                        patch_px = [[px[y][x][:3] for x in range(x_gap, pic.width)] for y in range(hit.y0, hit.y1)]
+                        self.assertTrue(all(line[0] == bg for line in patch_px), "tile stack bled into title gap")
+                        patches.append(patch_px)
+                    self.assertTrue(any(c != bg for line in patches[0] for c in line))
+                    for n, patch_px in enumerate(patches[1:], 2):
+                        self.assertEqual(patch_px, patches[0], (theme, scale, f"stack={n}"))
+                    if scale == 1.0:
+                        pic = B.render(G.group(same_rows), p, 240, 360, scale=1.0)
+                        _, _, px = decode_png(pic.png)
+                        bg = px[2][2][:3]
+                        tab_hits = [h for h in pic.hits if h.kind == "tab"]
+                        multi = [[[px[y][x][:3] for x in range(x_gap, pic.width)] for y in range(h.y0, h.y1)]
+                                 for h in tab_hits]
+                        for n, patch_px in enumerate(multi[1:], 2):
+                            self.assertEqual(patch_px, multi[0], (theme, f"multi stack={n}"))
+                        first_ink = next(x for x in range(x_gap, pic.width)
+                                         if any(px[y][x][:3] != bg for y in range(tab_hits[0].y0, tab_hits[0].y1)))
+                        self.assertGreaterEqual(first_ink, B.TEXT_X)
 
     def test_rex_rows_share_bar_layout_without_becoming_kitty_tabs(self):
         from kittymux_rex import Host, Session, Window
