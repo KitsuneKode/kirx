@@ -185,6 +185,7 @@ class DeskTests(Case):
 
     def test_a_machine_with_too_much_to_say_is_still_listed(self):
         desk = self.desk()
+        self.answer(desk, {"sessions": []})
         views = [self.view(n, K.VIEWS // 3) for n in range(5)]
         for sid, view in views:
             desk.model.labels[sid] = "lab"
@@ -242,6 +243,39 @@ class DeskTests(Case):
             shown.append("block:1")                      # its own pane reports it
             self.assertEqual(self.agents(again, ["working", "waiting"]), [("block:0", "read")])
 
+    def test_reconnect_waits_for_list_view_and_status(self):
+        with mock.patch.object(K.sockets, "discover", return_value=[]):
+            self.assertEqual(self.agents(self.desk(), ["waiting"]), [("block:0", "unread")])
+            original, = inbox.load(self.top / "state")
+            rows = Path(S._file(HOST, "rows"))
+            rows.unlink()
+            again = self.desk()
+            sid, view = self.view(1)
+            view["windows"][0]["layers"] = [{"blocks": [{"block_id": "block:0", "creator_name": S.TERMINAL}]}]
+            for stage, reply in (("list", {"sessions": [{"session_id": sid}]}), ("view", view),
+                                 ("status", {"records": [{"state": "blocked", "app": "claude"}]})):
+                again.publish()
+                with self.subTest(waiting_for=stage):
+                    self.assertEqual(inbox.load(self.top / "state"), [original])
+                    self.assertFalse(rows.exists())
+                self.answer(again, reply)
+            again.publish()
+            self.assertTrue(rows.exists())
+            self.assertEqual(inbox.load(self.top / "state"), [original])
+
+    def test_a_missing_list_is_not_an_empty_list(self):
+        desk = self.desk()
+        with self.assertRaises(RA.ProtocolError):
+            self.answer(desk, {})
+
+    def test_a_real_empty_list_settles_the_question(self):
+        with mock.patch.object(K.sockets, "discover", return_value=[]):
+            self.agents(self.desk(), ["waiting"])
+            again = self.desk()
+            self.answer(again, {"sessions": []})
+            again.publish()
+            self.assertEqual([e["status"] for e in inbox.load(self.top / "state")], ["read"])
+
     def test_one_machine_does_not_fill_the_inbox(self):
         with mock.patch.object(K.sockets, "discover", return_value=[]):
             self.assertEqual(len(self.agents(self.desk(), ["waiting"] * 50)), K.NEWS)
@@ -284,7 +318,7 @@ class ListingTests(Case):
                 client, "hosts", return_value=[(STUDIO, "studio", (HOST,))]):
             desk = K.Desk(HOST, mock.Mock(request_id=0), K.saved_machine(HOST))
         self.addCleanup(desk.door.close)
-        desk.listed({"payload": {"sessions": []}})
+        desk.event({"type": "response", "id": "1", "payload": {"sessions": []}})
         desk.publish()
         follower = R.Follower.__new__(R.Follower)
         follower.addresses, follower.host_id, follower.label = (HOST,), STUDIO, "studio"
@@ -345,6 +379,34 @@ class LookTests(Case):
         host = R.Host(STUDIO, "studio", tuple(R.Session(f"s{i}", f"otter {i}", 1, 1, rows=rows) for i in range(2)), lag=.44)
         self.assertEqual([g.heading for g in G.rex_groups((host,))], ["otter 0 · studio · far away, 0.4 s", "otter 1 · studio"])
         self.assertIn("far away, 0.4 s", P.from_rex((host,))[0]["section"])
+
+    def test_connecting_tab_leaves_notice_unread_until_workspace_opens(self):
+        from kirx_cli import actions, rex_workspace
+        from kirx_cli.inbox import inbox_jump
+        sid = "session:0a1b2c3d-0000-4000-8000-000000000001"
+        event = inbox.make_event("question", "claude", "block:a", "agent", time.time())
+        event["rex"] = {"server": HOST, "session": sid}
+        state = self.top / "state"
+        inbox.add(state, event)
+
+        def status():
+            return inbox.load(state)[0]["status"]
+
+        with mock.patch.object(actions, "_own_kitty_socket", return_value="unix:/fake"), mock.patch.object(
+                actions, "_run", return_value=(0, "")) as launch:
+            self.assertEqual(inbox_jump(event), 0)
+        self.assertEqual(status(), "unread")
+        cmd = launch.call_args.args[0]
+        env = dict(arg.split("=", 1) for arg in cmd if arg.startswith("KIRX_REX_NOTICE="))
+        with mock.patch.object(rex_workspace, "_own_kitty_socket", return_value="unix:/fake"), \
+             mock.patch.object(K.RC, "connect_client", return_value=(mock.Mock(), HOST)), \
+             mock.patch.object(K.RC, "resolve_or_create_session", return_value=(sid, {})), \
+             mock.patch.object(K.RC, "open_workspace_in_kitty") as opened:
+            for panes, failed, want in (([], ["block:a"], "unread"), ([], [], "unread"), ([7], [], "read")):
+                opened.return_value = dict(session_id=sid, label="lab", opened=panes, reused=[], failed=failed)
+                with mock.patch.dict(os.environ, env):
+                    rex_workspace.workspace(cmd[cmd.index("workspace"):], start_empty=False)
+                self.assertEqual(status(), want)
 
     def test_an_event_from_there_opens_its_session(self):
         event = inbox.make_event("question", "claude", "block:a", "agent", time.time(), tab="lab · studio")

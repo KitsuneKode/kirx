@@ -126,7 +126,7 @@ class Desk:
         self.door.bind(ssh._file(host, "line"))          # in a folder only the person can enter
         self.door.listen(16)
         control.on_event = self.event
-        self.ask("session.attach_all", {"event_scope": "all"}, self.listed)
+        self.learn("session.attach_all", {"event_scope": "all"}, self.listed)
 
     def sources(self):
         return [self.control.ws.sock, self.door, *self.clients]
@@ -210,7 +210,10 @@ class Desk:
             self.look(session)
 
     def listed(self, answer):
-        for row in rex._objects((answer.get("payload") or {}).get("sessions"))[:SESSIONS]:
+        sessions = (answer.get("payload") or {}).get("sessions")
+        if answer.get("error") or not isinstance(sessions, list):
+            raise RA.ProtocolError("Rex did not send a session list")
+        for row in rex._objects(sessions)[:SESSIONS]:
             if rex.valid_session_id(row.get("session_id")):
                 self.model.labels[row["session_id"]] = rex._text(row.get("label")) or "Session"
                 self.look(row["session_id"])
@@ -234,6 +237,9 @@ class Desk:
 
     def publish(self):
         self.stale, self.next = False, time.monotonic() + WRITE
+        complete = not self.asking and not self.later
+        if not self.written and not complete:            # the first list, views and terminal statuses are one baseline
+            return
         sessions = self.model.sessions()
         self.blocks.update({block: session for _, session, block in self.model.blocks})
         text = json.dumps({"keeper": os.getpid(), "host_id": self.host_id, "sessions": [asdict(s) for s in sessions],
@@ -241,7 +247,7 @@ class Desk:
         if text != self.written:
             self.written = text
             ssh._write(ssh._file(self.host, "rows"), text, raw=True)
-        if not self.asking and not self.later:           # everything is read
+        if complete:
             self.news(sessions)
 
     def news(self, sessions):

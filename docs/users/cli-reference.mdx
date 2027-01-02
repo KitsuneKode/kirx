@@ -176,7 +176,7 @@ If ssh has a question, such as a new host key or a passphrase, the pane says so 
 
 kirX closes the connection five minutes after the last pane or forward for that machine closed and its last agent stopped working. An open pane keeps the connection. Rex itself also connects to the `ssh://` machines you have saved in it, whatever kirX does, and that can keep a cloud machine awake.
 
-While the connection is up, agents on that machine that need you appear in the inbox with its name, even if no pane shows them.
+While the connection is up, agents on that machine that need you appear in the inbox with its name, even if no pane shows them. Reconnecting keeps an unanswered question in place. Opening the notice marks it read once its session opens. If sign-in fails, the notice stays unread.
 
 The first connection to a far machine takes some seconds, most of them for signing in. Opening the palette leaves idle machines alone. Select **Connect** to sign in. kirX requires a known host key for background connections and disables automatic key updates. Only ssh can save a new key you approve.
 

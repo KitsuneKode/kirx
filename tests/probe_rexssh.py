@@ -514,6 +514,13 @@ def inside(part):
             fail("the event", event)
         ok("an agent there that waits is in the inbox, and leaves it when it goes on")
         S.let_go(HOST)
+        S.forget(HOST, "json")
+        S.open_link(HOST)
+        until("the waiting agent after reconnect", lambda: any(s["state"] == "waiting" for s in S.rows(HOST).get("sessions", ())))
+        if [e["id"] for e in inbox.load(kittymux_layout.state_dir()) if e["status"] == "unread"] != [event["id"]]:
+            fail("the same question was announced again")
+        ok("the unanswered question kept its original notice across reconnect")
+        S.let_go(HOST)
         nothing_left()
     print(f"PASS: {part}")
 

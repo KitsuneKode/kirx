@@ -1,8 +1,10 @@
 import json
 import os
 import sys
+import time
 
 import kittymux_agents
+import kittymux_inbox
 import kittymux_layout
 import kittymux_rexattach
 import kittymux_rexclient
@@ -100,6 +102,7 @@ def run(argv: list[str]) -> int:
 
 
 def workspace(argv: list[str], *, start_empty: bool) -> int:
+    notice = os.environ.pop("KIRX_REX_NOTICE", "")       # for this command only, never its children
     server, label, create, want_json, pos = None, "", False, False, []
     i = 1
     while i < len(argv):
@@ -143,4 +146,6 @@ def workspace(argv: list[str], *, start_empty: bool) -> int:
         print(json.dumps(res))
     else:
         print(f"workspace {res['label']} ({res['session_id']}): opened {len(res['opened'])}, reused {len(res['reused'])}, failed {len(res['failed'])}")
+    if notice and not res["failed"] and (res["opened"] or res["reused"]):
+        kittymux_inbox.ack(kittymux_layout.state_dir(), time.time(), ids=[notice])
     return int(bool(res["failed"]))

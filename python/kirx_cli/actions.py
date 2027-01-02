@@ -51,12 +51,14 @@ def _rex_workspace(action: dict) -> int:
     return kittymux_rexclient.launch_failed(_own_kitty_socket(), os.environ.get("KITTY_WINDOW_ID", ""), message)
 
 
-def open_far(server: str, session: str = "") -> int:
+def open_far(server: str, session: str = "", *, notice: str = "") -> int:
     """Open a session on a machine behind ssh, in this kitty or the focused one."""
     sock = _own_kitty_socket() or _focused_socket()
     if not sock:
         return _no_socket("rex workspace")
     command = [os.path.join(HOME_DIR, "bin", "kirx"), "rex", "workspace", *([session] if session else []), "-S", server]
+    if notice:
+        command = ["env", "KIRX_REX_NOTICE=" + notice, *command]
     if not kittymux_rexssh.linked(server):
         # A tab, at once: it says that it is connecting, and ssh may ask the person there. It closes when it has opened the session,
         # and stays to be read when it could not.
