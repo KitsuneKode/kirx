@@ -131,7 +131,7 @@ class OwnerTests(unittest.TestCase):
         a = rex.Attachment(None, 0, 1)
         a.target = {"session_id": "s", "block_id": "b"}
         a.control = Mock(client_id="me")
-        a.control.call.side_effect = lambda method, payload: {"blocks": [{"block_id": "b", "owner": "me"}]}
+        a.control.call.side_effect = lambda method, payload, *beside: {"blocks": [{"block_id": "b", "owner": "me"}]}
         a.status_event({"type": "event", "payload": {"type": "session_event", "payload": {"session_id": "s", "event": {
             "type": "block_owner_changed", "payload": {"block_id": "b", "owner": owner}}}}})
         return a
