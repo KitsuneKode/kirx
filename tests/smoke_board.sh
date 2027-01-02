@@ -45,6 +45,7 @@ update_check_interval 0
 include $TREE/kittymux.conf
 watcher $TREE/python/pane-state.py
 tab_bar_min_tabs 1
+map ctrl+shift+w kitten $TREE/python/close-kit.py window ctrl+shift+w
 geninclude $TREE/python/kittymux_layout.py
 font_size ${BOARD_FONT:-11}
 initial_window_width 1200
@@ -135,9 +136,11 @@ kill -9 "$HOLD"; wait "$HOLD" 2>/dev/null || true
 board & A=$!; board & B=$!; wait "$A" "$B"
 [ "$(windows ideas | wc -w)" = 1 ] || fail "panels: $(windows ideas)"
 expect 'No agent is open in this project'
-# The close key itself, on the same path as the sidebar's cross. No question, and a line still being typed is not lost.
-closes() { rc focus-window --match title:^Ideas$; rc action kitten "$TREE/python/close-kit.py" window ctrl+shift+w
+# The close key itself, then kitty's own action. No question, and a line still being typed is not lost.
+# Ideas has the focus first, as it has for a person: kitty 0.49.1 ignores `action --match` and acts on the active pane.
+closes() { rc focus-window --match title:^Ideas$; xdotool windowfocus "$WINDOW"; sleep .2; xdotool key ctrl+shift+w
     for _ in {1..40}; do [ -n "$(windows ideas)" ] || return 0; sleep .08; done; fail "the close key did not close Ideas at once: $1"; }
+WINDOW=$(xdotool search --pid "$KPID" | head -1)
 key a; rc send-text --match title:^Ideas$ 'Half a thought'; expect 'Half a thought'; closes 'while typing'
 "$TREE/bin/kirx" undo >/dev/null; expect 'Half a thought'; expect 'Enter Save'; closes 'after undo'
 [ -z "$(board list | grep Half)" ] || fail 'saved although undo can still bring the line back'
@@ -145,8 +148,9 @@ rc kitten "$ROOT/tests/probe_undo.py" expire >/dev/null
 for _ in {1..40}; do HALF=$(board list | grep -c 'Half a thought' || true); [ "$HALF" = 0 ] || break; sleep .08; done
 [ "$HALF" = 1 ] || fail "a line being typed when the panel closed: $HALF copies in the list"
 board >/dev/null; expect 'Half a thought'; key down down d; expect 'Deleted. u to undo'
-rc action --match title:^Ideas$ close_window; for _ in {1..40}; do [ -n "$(windows ideas)" ] || break; sleep .08; done
+rc focus-window --match title:^Ideas$; rc action close_window; for _ in {1..40}; do [ -n "$(windows ideas)" ] || break; sleep .08; done
 [ -z "$(windows ideas)" ] || fail 'the panel did not close'
+[ "$(windows active)" = 1 ] || fail 'the pane beside Ideas went instead'
 board && [ "$(windows ideas | wc -w)" = 1 ] || fail 'Ideas did not open again while undo close still keeps the closed panel'
 expect 'No agent is open in this project'
 CLAUDE=$(agent claude first project 'Review the checkout flow'); CODEX=$(agent codex second project 'Fix tests')
@@ -164,7 +168,6 @@ key x x x; got second '\033[200~1) One 2) Two\033[201~' 'ticked ideas as one lin
 key g; active "$CODEX" 'Go there'; got second '' 'the key that goes there was typed'
 
 step 'no key and no button held in Ideas reaches an agent'
-WINDOW=$(xdotool search --pid "$KPID" | head -1)
 xdotool windowfocus "$WINDOW"; sleep .2
 TICKED='\033[200~1) One 2) Two\033[201~'
 back; xdotool key Up Up; xdotool keydown Tab; expect 'Enter Put in prompt'
