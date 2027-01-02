@@ -2,7 +2,9 @@
 
 The same as native/rex-attach/src/input.rs."""
 import codecs
+import os
 import re
+import time
 
 PASTE_START = b"\x1b[200~"
 PASTE_END = b"\x1b[201~"
@@ -51,6 +53,14 @@ class TerminalInput:
         self.discard = self.paste or bool(self.buffer)
         self.passed = len(self.buffer)
         self.cut = self.discard
+
+    def wait_for_key(self, stdin):
+        """Consume a cut paste here too, before returning the terminal to the shell."""
+        self.interrupt()
+        while data := os.read(stdin, 4096):
+            text, detach = self.feed(data, time.monotonic(), offline=True)
+            if text or detach:
+                break
 
     def feed(self, payload, now, *, offline=False):
         out = bytearray()

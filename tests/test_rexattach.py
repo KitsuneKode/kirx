@@ -129,6 +129,10 @@ class TerminalTests(unittest.TestCase):
                 keys = rex.TerminalInput()
                 a, detached = keys.feed(paste[:i], 0, offline=left == "down")
                 self.assertFalse(detached, (row, i))
+                if change == "timer":
+                    tick, detached = keys.feed(b"", 1)
+                    self.assertFalse(detached)
+                    a += tick
                 if change in ("gap", "drop"):
                     keys.interrupt()
                 b, detached = keys.feed(paste[i:], 10, offline=right == "down")
