@@ -275,14 +275,11 @@ def measure(ms, passed, S):
         before, sent = cpu(), passed[0]
         time.sleep(30)
         print(f"  30 idle seconds: {cpu() - before} ms of CPU, {passed[0] - sent} bytes")
-    for words, advance in (("the next day", False), ("opened in advance", True)):
-        S.let_go(HOST)
-        if advance:
-            S.open_link(HOST, early=True)
-            until("the list", lambda: S.rows(HOST).get("views"))
-        start, pane = time.monotonic(), Pane("attach", "-S", HOST, "lab")
-        pane.see("prompt>", 40)
-        print(f"  the first pane, {words}: {time.monotonic() - start:.2f} s")
+    S.let_go(HOST)
+    start, pane = time.monotonic(), Pane("attach", "-S", HOST, "lab")
+    pane.see("prompt>", 40)
+    print(f"  the first pane, the next day: {time.monotonic() - start:.2f} s")
+    until("the list", lambda: block in S.rows(HOST).get("blocks", {}))
     import kittymux_rexclient as RC
     session, times = S.rows(HOST)["blocks"][block], []
     for _ in range(3):                                  # what `kirx rex new-tab` does before its tab is there
@@ -325,7 +322,7 @@ def processes(*words):
 
 def nothing_left():
     until("something still runs", lambda: not processes("kirx-rex/", ".ssh") and not processes("rexkeep"))
-    left = [f for f in os.listdir(os.environ["XDG_RUNTIME_DIR"] + "/kirx-rex") if not f.endswith((".json", ".lock", ".turn", ".use", ".met"))]
+    left = [f for f in os.listdir(os.environ["XDG_RUNTIME_DIR"] + "/kirx-rex") if not f.endswith((".json", ".lock", ".turn", ".use"))]
     if left:
         fail("files left behind", left)
 
@@ -484,8 +481,8 @@ def inside(part):
         nothing_left()
 
     if part == "idle":                                  # a minute stands for the five
-        if (rexkeep.IDLE, rexkeep.UNUSED) != (300, 60):
-            fail("five minutes, or one for a link nobody used")
+        if rexkeep.IDLE != 300:
+            fail("five minutes")
         keep = copy_tree("quick", IDLE=20)
         pane, other = ready(tree=keep), ready(tree=keep)
         if len(processes("rexkeep")) != 1 or dials() != 1:

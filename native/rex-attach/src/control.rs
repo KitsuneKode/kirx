@@ -113,10 +113,10 @@ impl Client {
         } else {
             ctrl.ws.send(1, hello.as_bytes())?;
         }
-        if far && self.data.is_none() {
+        if far && self.data.is_none() && self.hold.is_none() {
             self.open_ahead()?;
         }
-        let msg = match ctrl.ws.receive(Instant::now() + TIMEOUT) {
+        let msg = match self.receive(&mut ctrl.ws) {
             Err(Error::Closed(1008)) => return Err(told(&ctrl.ws.reason)),
             msg => parse(msg?)?,
         };
@@ -286,9 +286,8 @@ impl Client {
                     if method == WRITE {
                         self.draw_meanwhile(deadline)?;
                     }
-                    let ws = &mut self.control.as_mut().unwrap().ws;
-                    tty::readable(ws.fd(), deadline)?;
-                    ws.read()?;
+                    self.readable(self.control.as_ref().unwrap().ws.fd(), deadline)?;
+                    self.control.as_mut().unwrap().ws.read()?;
                     continue;
                 };
                 let msg = parse(msg)?;

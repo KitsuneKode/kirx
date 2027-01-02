@@ -52,13 +52,15 @@ def notice(why, step, typed, paused, cols, ask="Retry now", doubt=False):
     middle = f"{why} Not sent." if typed else why
     short = "Not sent." if typed else why
     if doubt:
-        middle, short = DOUBT, "Check your last keys."
+        middle, short = DOUBT, "Check keys"
     full = [(RETRY, ask, "Enter"), (PAUSE, "Pause", "Ctrl+P"), (CLOSE, "Close", "Ctrl+Q")]
     if paused:
         del full[1]
     small = [(action, name.split()[0], key.replace("Ctrl+", "^")) for action, name, key in full]
     bare = [(action, name, "") for action, name, _ in small]
     for text, actions, gap in ((left, full, 3), (left, small, 2), (middle, small, 2), (short, small, 2), (short, bare, 2), ("", bare, 2)):
+        if doubt and not text:
+            return short[:max(0, cols - 1)], []
         words = [f"{name} {key}".strip() for _, name, key in actions]
         width = sum(map(len, words)) + gap * (len(words) - 1)
         if len(text) + width + 4 <= cols:
@@ -113,7 +115,7 @@ class Hold:
         self.tries = 0
         self.at = self.tried = self.since
         self.paste = pane.input.paste
-        self.tail = b""
+        self.tail = bytes(pane.input.buffer) if self.paste else b""
         self.detach_by = 0.0
         self.doubt = pane.doubt
         self.line, self.spots = None, []
@@ -124,11 +126,17 @@ class Hold:
         self.bell.setblocking(False)
         self.old = signal.set_wakeup_fd(self.bell.fileno(), warn_on_full_buffer=False)
         self.net = None if self.pane.endpoint.near else network_events()
+        if self.pane.control:
+            self.pane.control.ws.hold = self
         if self.doubt:
             self.show()
         return self
 
     def __exit__(self, *_):
+        if self.pane.control:
+            self.pane.control.ws.hold = None
+        if self.pane.data:
+            self.pane.data.hold = None
         signal.set_wakeup_fd(self.old)
         self.signal.close()
         self.bell.close()
@@ -174,11 +182,6 @@ class Hold:
         """The program is about to be painted again, or the pane closes."""
         if not self.shown:
             return
-        while select.select([self.pane.stdin], [], [], 1 if self.paste else 0)[0]:
-            data = os.read(self.pane.stdin, 4096)       # typed at a dead screen: it must not reach the live one
-            if not data:
-                break
-            self.follow_paste(data)
         self.shown = False
         self.pane.input = type(self.pane.input)()
         self.pane.close_paste, self.pane.doubt = self.pane.far_paste, False
@@ -213,7 +216,7 @@ class Hold:
                             self.act(action)
             data = _MOUSE.sub(b"", data)
             action = {b"\r": RETRY, b"\n": RETRY, b"\x10": PAUSE, b"\x11": CLOSE}.get(data)
-            if action and self.shown:
+            if action and (self.shown or action != RETRY):
                 return self.act(action)
             if data == b"\x1c\x1c" or data == b"\x1c" and now < self.detach_by:
                 self.act(CLOSE)
@@ -257,7 +260,7 @@ class Hold:
             self.tries = min(self.tries, 3)
             self.at = min(self.at, max(now + .3, self.tried + 2))
 
-    def wait(self, done=None):
+    def wait(self, done=None, deadline=None):
         """Until `done` is readable, or without one until the next try. Keys, resizes and signals work meanwhile."""
         clock = self.pane.clock
         while True:
@@ -266,7 +269,9 @@ class Hold:
                 self.show()
             if done is None and self.at is not None and now >= self.at:
                 return
-            times = [t for t in (self.at if done is None else None, None if self.shown else self.since + QUIET) if t is not None]
+            if deadline is not None and now >= deadline:
+                raise TimeoutError()
+            times = [t for t in (self.at if done is None else deadline, None if self.shown else self.since + QUIET) if t is not None]
             watch = [self.pane.stdin, self.signal, *(x for x in (clock, self.net, done) if x is not None)]
             ready = select.select(watch, [], [], max(0, min(times) - now) if times else None)[0]
             if self.signal in ready:
@@ -289,8 +294,20 @@ class Hold:
                 if not data:
                     self.act(CLOSE)
                 self.keys(data)
+            if deadline is not None and self.paused:
+                raise InterruptedError()                 # abandon this attempt, failed() waits for Retry
             if done in ready:
                 return
+
+    def drain(self):
+        """Keys queued with the last reply still belong to the lost screen."""
+        while select.select([self.pane.stdin], [], [], 1 if self.paste else 0)[0]:
+            data = os.read(self.pane.stdin, 4096)
+            if not data:
+                self.act(CLOSE)
+            self.keys(data)
+            if self.paused:
+                raise InterruptedError()
 
     def settle(self):
         """The server is back. Somebody who just lost keys reads that first."""
@@ -319,6 +336,10 @@ class Hold:
             return self.dial(protocol)
         if isinstance(result[0], Exception):
             raise result[0]
+        if self.paused:
+            result[0].close()
+            raise InterruptedError()
+        result[0].hold = self
         return result[0]
 
     def failed(self, err):

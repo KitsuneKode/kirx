@@ -96,6 +96,7 @@ def client_frame(opcode, payload):
 class WebSocket:
     def __init__(self, sock, buffered=b""):
         self.sock = sock
+        self.hold = None
         self.buffer = bytearray(buffered)
         self.fragment = bytearray()
         self.fragment_opcode = None
@@ -200,7 +201,9 @@ class WebSocket:
         """`beside` is called before each wait, with the deadline, and returns when there is something to read here."""
         try:
             while (message := self.message()) is None:
-                if beside:
+                if self.hold:
+                    self.hold.wait(self.sock, deadline)
+                elif beside:
                     beside(deadline)
                 self.sock.settimeout(remaining(deadline))
                 self.read()
@@ -625,7 +628,7 @@ class Attachment:
 
     def connect_control(self, query=None, ws=None):
         session = {"session_id": self.target["session_id"]} if self.target else {}
-        if self.endpoint.link and self.data is None:
+        if self.endpoint.link and self.data is None and ws is None:
             self.open_ahead()
         self.control = RexControl(self.endpoint, self.control_token, ws, attach=session)
         self.control_token = self.control.token
@@ -692,7 +695,7 @@ class Attachment:
         last_exit = self.terminal("process").get("last_exit")
         screen = self.terminal("format", format="vt", extra_cursor=True, extra_modes=True,
                                extra_style=True, extra_scrolling_region=True, max_bytes=49152)
-        content = screen["content"].encode("utf-8")
+        content = bytearray(screen["content"], "utf-8")
 
         def paint():
             self.painted = True
@@ -701,20 +704,29 @@ class Attachment:
                 # Rex sends the history again. Drop ours where the pane is only this client, or it would be there twice.
                 self.write(b"\x1b[?1049l" + (b"\x1b[3J" if os.getsid(0) == os.getpid() else b""))
             self.write(b"\x1b[!p\x1b[2J\x1b[H" + content)
-        self.data, self.welcome = open_data(self.endpoint, b"\x01" + ticket, self.spare and self.spare(), paint)
+        ws = hold.dial(TERMINAL) if hold else self.spare and self.spare()
+        self.data, self.welcome = open_data(self.endpoint, b"\x01" + ticket, ws, None if hold else paint)
         self.control.sent.clear()
         self.spare = None
         self.stream = TerminalStream(self.welcome.nonce)
         offset = len(content)
         while "id" in screen and not screen.get("eof"):
             blob = self.terminal("blob_read", id=screen["id"], offset=offset, max_bytes=49152)
-            content = blob["data"].encode("utf-8")
-            if not content and not blob["eof"]:
+            part = blob["data"].encode("utf-8")
+            if not part and not blob["eof"]:
                 raise ProtocolError("Rex terminal format returned an empty part")
-            self.write(content)
-            offset += len(content)
+            if hold:                                    # keep the warning and its controls until the last part
+                if offset + len(part) > 64 * MAX_MESSAGE:
+                    raise ProtocolError("Rex terminal picture is too large")
+                content.extend(part)
+            else:
+                self.write(part)
+            offset += len(part)
             if blob["eof"]:
                 break
+        if hold:
+            hold.drain()
+            paint()
         return last_exit
 
     def drop_data(self, *, graceful=False):
@@ -749,10 +761,14 @@ class Attachment:
                         if welcome.nonce != self.welcome.nonce:
                             raise ProtocolError("Rex changed the terminal channel during resume")
                         self.welcome = welcome
-                        if self.control is None:
-                            self.connect_control()
-                        ports.resumed(self)
-                        return None
+                        if not hold.shown:
+                            if self.control is None:
+                                self.connect_control(ws=hold.dial(CONTROL))
+                            ports.resumed(self)
+                            hold.drain()
+                        if not hold.shown:
+                            return None
+                        self.drop_data()                 # a warning covered the old picture
                     fresh = True
                     if hold.shown:
                         self.drop_control()

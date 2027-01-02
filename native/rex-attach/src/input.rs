@@ -22,7 +22,7 @@ pub fn from_a_person(text: &str) -> bool {
 #[derive(Default)]
 pub struct Input {
     pub paste: bool,
-    tail: Vec<u8>,
+    pub tail: Vec<u8>,
     utf: Vec<u8>,
     pending: Vec<u8>,
     flush: Option<Instant>,
@@ -77,7 +77,7 @@ impl Input {
             }
         }
         self.tail.drain(..pos);
-        if self.tail.is_empty() {
+        if self.tail.is_empty() || self.paste {
             self.flush = None
         } else if !bytes.is_empty() {
             self.flush = Some(now + Duration::from_millis(50))

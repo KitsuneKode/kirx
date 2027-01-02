@@ -31,7 +31,6 @@ BEAT = 15                       # the machine is asked this often whether it sti
 SILENT = 20                     # without an answer for this long it is lost
 AWOKEN = 5                      # the same, right after this computer slept
 IDLE = 300                      # no pane, no forward and no working agent for this long: let the machine sleep
-UNUSED = 60                     # the same, for a link that was opened in advance and never used
 ANSWER = 1 << 16                # bytes. Nothing that the far side says is read or kept without a limit
 VIEWS = 1 << 20                 # of all its sessions together. What does not fit is listed without its windows
 SESSIONS = 1000
@@ -112,8 +111,9 @@ def _forward(host, far):
 class Desk:
     """The control connection, and everybody who waits for an answer from it."""
 
-    def __init__(self, host, control):
+    def __init__(self, host, control, host_id=None):
         self.host, self.control = host, control
+        self.host_id = host_id
         self.waiting = {}                                # request id → what to do with the answer
         self.later, self.asking = collections.deque(), 0         # our own questions about sessions and panes
         self.clients = {}                                # a command that shares the connection → what it has sent so far
@@ -236,7 +236,8 @@ class Desk:
         self.stale, self.next = False, time.monotonic() + WRITE
         sessions = self.model.sessions()
         self.blocks.update({block: session for _, session, block in self.model.blocks})
-        text = json.dumps({"sessions": [asdict(s) for s in sessions], "views": self.model.views, "blocks": self.blocks, "lag": round(self.lag, 1)})
+        text = json.dumps({"keeper": os.getpid(), "host_id": self.host_id, "sessions": [asdict(s) for s in sessions],
+                           "views": self.model.views, "blocks": self.blocks, "lag": round(self.lag, 1)})
         if text != self.written:
             self.written = text
             ssh._write(ssh._file(self.host, "rows"), text, raw=True)
@@ -274,7 +275,7 @@ def watch(host, desk):
     clock = wake_clock()
     now = used = beat = time.monotonic()
     began, asked, heard, limit = now, None, time.time(), SILENT
-    idle, last = UNUSED, now
+    last = now
 
     def answered(_):
         nonlocal asked, limit
@@ -287,11 +288,9 @@ def watch(host, desk):
         try:
             if now >= beat:
                 beat = now + BEAT
-                if _used(host):
-                    used, idle = now, IDLE
-                elif desk.busy and idle == IDLE:
+                if _used(host) or desk.busy:
                     used = now
-                elif now - used > idle:
+                elif now - used > IDLE:
                     raise Stop()
                 if asked is None:
                     asked = now
@@ -327,6 +326,14 @@ def tell(answer, turn):
     os.close(turn)
 
 
+def saved_machine(host):
+    """Bind the list once, before dialing. An address shared by two saved machines identifies neither."""
+    client = rex.Client.discover()
+    hosts = client.hosts() if client else ()
+    owners = {hid for hid, _, addresses in hosts if host.rstrip("/") in (a.rstrip("/") for a in addresses)}
+    return owners.pop() if len(owners) == 1 else None
+
+
 def main(host, turn):
     signal.signal(signal.SIGTERM, _stop)
     signal.pthread_sigmask(signal.SIG_SETMASK, ())       # native/rex-attach blocks it, and we inherit that
@@ -335,13 +342,14 @@ def main(host, turn):
     lock.truncate(0)
     lock.write(str(os.getpid()))
     lock.flush()
-    ssh.forget(host, "rows")
     before, up = ssh.state(host).heard, False
     end = ssh.Link(link.LOST, before, "Connection lost.")
     nobody = ssh.Link(link.LOST, before, f"No answer from {ssh.name(host)}.")
     try:
+        host_id = saved_machine(host)
         while True:
-            desk = Desk(host, connect(host))
+            ssh.forget(host, "rows")
+            desk = Desk(host, connect(host), host_id)
             ssh._write(ssh._file(host, "json"), ssh.Link(link.LINKED, time.time(), ""))
             if not up:
                 up = True

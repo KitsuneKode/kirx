@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What a far machine, a local program or a hasty key may do to the link behind ssh. The sandbox is that of tests/probe_rexssh.py.
 
-    python3 tests/probe_rexssh_break.py [env|config|flood|forward|orphan|suspend|stuck|big|early]
+    python3 tests/probe_rexssh_break.py [env|config|flood|forward|orphan|suspend|stuck|big|keys]
     KMX_TREE=OLD_CHECKOUT ...      the control: the kirX of the first review fails every part"""
 import base64
 import hashlib
@@ -18,9 +18,9 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from bench_rexattach import frame, message
-from probe_rexssh import HOST, LAB, Machine, Pane, copy_tree, dials, fail, nothing_left, ok, processes, ready, sh, together, until
+from probe_rexssh import HOST, LAB, Machine, Pane, copy_tree, fail, nothing_left, ok, processes, ready, sh, together, until
 
-PARTS = ("env", "config", "flood", "forward", "orphan", "suspend", "stuck", "big", "early")
+PARTS = ("env", "config", "flood", "forward", "orphan", "suspend", "stuck", "big", "keys")
 
 
 def far_rex(body):
@@ -146,8 +146,11 @@ def orphan(S, there):
         del sys.modules[module]
     import kittymux_rexssh as quick
     quick.open_link(HOST)
+    until("the list", lambda: quick.rows(HOST).get("sessions"))
     os.kill(keeper(), signal.SIGKILL)
     until("ssh stays signed in", lambda: not processes("kirx-rex/", ".ssh"), 20)
+    if quick.rows(HOST):
+        fail("a dead keeper still has rows")
     ok("the keeper was killed: ssh signs out by itself")
     quick.open_link(HOST)
     ok("and the next one connects")
@@ -253,24 +256,28 @@ def big(S, there):
     S.let_go(HOST)
 
 
-def early(S, there):
-    """The palette connects in advance and is closed at once: the pane takes that connection, and does not wait for it in vain."""
-    os.environ["KITTY_PID"] = "7"
-    S._private_folder(HOST)
-    S._write(S._file(HOST, "met"), "7", raw=True)
-    S._write(S._file(HOST, "json"), S.Link("let-go", 1.0, "Link closed.", "Connect"))
-    palette = subprocess.Popen([sys.executable, "-c", f"import sys; sys.path.insert(0, '/tmp/kirx/python'); import kittymux_rexssh as S; S.warm('{HOST}')"])
-    until("its keeper", keeper)
-    palette.kill()
-    palette.wait()
-    start = time.monotonic()
-    pane = Pane("attach", "-S", HOST, "lab")
-    pane.see("prompt>", 10)
-    if (signed_in := dials()) != 1:
-        fail("another connection", signed_in)
-    ok(f"one connection, and the pane is there after {time.monotonic() - start:.1f} s")
-    S.let_go(HOST)
-    nothing_left()
+def keys(S, there):
+    """Even when the person's defaults would accept a changed host key, a background link must stop."""
+    with open(os.path.expanduser("~/.ssh/config"), "a") as config:
+        config.write("  StrictHostKeyChecking no\n  UpdateHostKeys yes\n  LogLevel QUIET\n")
+    known = os.path.expanduser("~/.ssh/known_hosts")
+    with open(there.keys + "/id.pub") as other:
+        wrong = "[127.0.0.1]:2222 " + " ".join(other.read().split()[:2]) + "\n"
+    for saved in (wrong, ""):
+        with open(known, "w") as f:
+            f.write(saved)
+        S.forget(HOST, "json")
+        try:
+            S.open_link(HOST)
+        except S.Unlinked as err:
+            if not err.found.waits or "needs you to sign in" not in S.state(HOST).why:
+                fail("missing sign-in notice", err.found)
+        else:
+            fail("accepted an untrusted host key")
+        with open(known) as f:
+            if f.read() != saved:
+                fail("changed known_hosts")
+    ok("changed and unknown host keys stop a background link without writing")
 
 
 def inside(part):
