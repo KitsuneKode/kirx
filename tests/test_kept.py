@@ -16,54 +16,14 @@ import types
 import unittest
 from unittest import mock
 
-ROOT = Path(os.environ.get("KMX_TREE") or Path(__file__).resolve().parents[1])
-sys.path[:0] = [str(ROOT / "python")]
-import kittymux_kept as K  # noqa: E402
+sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
+from kept_folder import K, ONE, P, ROOT, THREE, TWO, Folder  # noqa: E402
 import kittymux_left as left  # noqa: E402
 import kittymux_mask as mask  # noqa: E402
 import kittymux_pages as pages  # noqa: E402
 import kittymux_palette as palette  # noqa: E402
-import kittymux_procs as P  # noqa: E402
-import kittymux_reopen as R  # noqa: E402
 import kittymux_requests as requests  # noqa: E402
 import kittymux_resume as resume  # noqa: E402
-
-ONE, TWO, THREE = (f"0a1b2c3d-0000-4000-8000-00000000000{n}" for n in (1, 2, 3))
-
-
-@unittest.skipUnless(K.LINUX, "needs /proc")
-class Folder(unittest.TestCase):
-    """A private runtime folder with view files like the viewer's."""
-    def setUp(self):
-        d = tempfile.TemporaryDirectory()
-        self.addCleanup(d.cleanup)
-        self.dir = Path(d.name)
-        self.env = {"XDG_RUNTIME_DIR": d.name, "KITTYMUX_SOCKET_DIRS": d.name}
-        (self.dir / "kirx/views").mkdir(parents=True)
-        self.addCleanup(mock.patch.stopall)
-        mock.patch.dict(os.environ, self.env).start()
-        os.environ.pop("KITTYMUX_REX_ENDPOINT", None)
-        os.environ.pop("KITTYMUX_STATE", None)
-
-    def start(self, *argv, **more):
-        p = subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, **more)
-        self.addCleanup(lambda: (p.poll() is None and os.killpg(p.pid, signal.SIGKILL), p.wait()))
-        return p
-
-    def view(self, ident, pid, start=None, kitty=0, **more):
-        rows = {"BLOCK": "block:" + ident, "SESSION": "session:" + THREE, "SERVER": "unix:///nowhere", "PID": pid,
-                "START": P.read(pid).start if start is None else start, "VIEWER": 1, "KITTY_PID": kitty, **more}
-        path = self.dir / "kirx/views" / ident
-        path.write_text("".join(f"{k}={v}\n" for k, v in rows.items()))
-        return path
-
-    def hold(self, path):
-        """Show it: a viewer holds a record lock for as long as it lives."""
-        p = subprocess.Popen([sys.executable, "-c", "import fcntl,sys\nf=open(sys.argv[1],'r+')\nfcntl.lockf(f,fcntl.LOCK_EX)\nprint(1,flush=True)\nsys.stdin.read()", str(path)],
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        self.addCleanup(lambda: (p.kill(), p.wait(), p.stdin.close(), p.stdout.close()))
-        p.stdout.readline()
-        return p
 
 
 class Views(Folder):
@@ -91,6 +51,25 @@ class Views(Folder):
         (where / "..hidden").write_text("")
         (where / TWO).symlink_to("/etc/passwd")
         self.assertEqual(K.views(), [])
+
+    def test_a_pipe_with_the_name_of_a_terminal_holds_nobody_up(self):
+        """kitty's own thread reads this folder. Nothing but a plain small file of this user is a view, and anything else counts as in use."""
+        path = self.dir / "kirx/views" / ONE
+        os.mkfifo(path)
+        pid = self.start("sleep", "60").pid
+        view = {"id": ONE, "pid": pid, "start": P.read(pid).start, "block": "block:" + ONE}
+        code = f"""import sys; sys.path[:0] = [{str(ROOT / 'python')!r}]
+import kittymux_kept as K, kittymux_rexapi
+print(K.views(), K._in_use({str(path)!r}), K.of_block('block:{ONE}'), K.finish({view!r}))
+try: print(K.hold('block:{ONE}'))
+except kittymux_rexapi.ProtocolError: print('in use')"""
+        for what in ("pipe", "far too long"):
+            with self.subTest(what):
+                got = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=10)
+                self.assertEqual(got.stdout.split("\n")[:2], ["[] True None False", "in use"], got.stderr)
+            path.unlink()
+            path.write_text("A=b\n" * 20000)
+        self.assertTrue(P.alive(pid, view["start"]))
 
     def test_only_a_server_of_this_computer_that_is_there(self):
         with mock.patch.object(K, "client", return_value=""):
@@ -237,6 +216,48 @@ class Requests(Folder):
         self.assertIsNone(two.poll(), "the answer to the first request decided the second")
         self.assertTrue(requests.submit(asks, nine, "deny", second))
         self.assertIn('"deny"', two.stdout.read())
+
+
+    def test_a_question_goes_along_to_the_pane_that_shows_its_agent_now(self):
+        """kitty is closed while an agent waits for an answer, and the next one shows it: there it can be answered, and where it was it cannot."""
+        asks = self.dir / "state/asks"
+        asks.mkdir(parents=True)
+        (self.dir / "kitty").write_text("#!/bin/sh\n")
+        (self.dir / "kitty").chmod(0o755)
+        for late in (False, True):                                                          # late: answered just before it closed, and the answer counts
+            with self.subTest(answered_before=late):
+                old = self.start("sleep", "60")
+                self.gone = str(old.pid)
+                (asks / f".looking-{old.pid}").write_text("5")
+                block = TWO if late else ONE
+                path = self.view(block, self.start("sleep", "60").pid, kitty=old.pid, KITTY_WINDOW_ID=3)
+                viewer = self.hold(path)
+                hook, first = self.ask(block, f"ls {late}")
+                was, now = f"w{old.pid}.3", f"w{os.getpid()}.9"
+                self.assertEqual(first["key"], was)
+                if late:
+                    os.kill(hook.pid, signal.SIGSTOP)
+                    self.assertTrue(requests.submit(asks, was, "deny", first))
+                viewer.kill()
+                old.kill()
+                old.wait()
+                path.write_text(path.read_text().replace(f"KITTY_PID={old.pid}", f"KITTY_PID={os.getpid()}").replace("KITTY_WINDOW_ID=3", "KITTY_WINDOW_ID=9"))
+                self.hold(path)
+                (asks / f".looking-{os.getpid()}").write_text("5")
+                if late:
+                    os.kill(hook.pid, signal.SIGCONT)
+                else:
+                    for _ in range(40):
+                        if (there := requests.pending(asks.parent, now)) is not None:
+                            break
+                        time.sleep(.05)
+                    self.assertEqual({**(there or {}), "key": was}, first)
+                    self.assertEqual(list(asks.glob("w*")), [asks / f"{now}.json"])
+                    with self.assertRaises((requests.Stale, OSError)):
+                        requests.submit(asks, was, "deny", first)
+                    self.assertTrue(requests.submit(asks, now, "deny", there))
+                self.assertIn('"deny"', hook.stdout.read())
+                self.assertEqual(list(asks.glob("w*")), [])
 
 
 class Asking(Folder):
@@ -433,8 +454,22 @@ class Ending(Folder):
         rows = [{"block_id": "block:" + b, "session_id": "session:" + THREE, "window_id": "window:" + THREE, "name": name, "program": "sleep", "folder": "/x",
                  "state": "running", "age": "1s"} for b, name in ((one, "kirX"), (two, "kirX"), (THREE, "mine"))]
         import kittymux_rexclient as RC
+        page = lambda: left.page(str(self.dir), lambda: [1], "1")                         # noqa: E731
         with mock.patch.object(RC, "running", return_value=rows), mock.patch.object(RC, "running_server", return_value="x"):
-            kept = left.page(str(self.dir), lambda: [1], "1")
+            kept = page()
+            old = self.start("true")                                                     # kitty was closed meanwhile: the file still names what ended
+            old.wait()
+            shown, file = self.view(one, old.pid, start=1), self.view(two, old.pid, start=1)
+            self.assertEqual(page(), kept)
+            viewer = self.hold(shown)                                                     # and while a window has one, that one is not in the list
+            self.assertEqual(page(), [r for r in kept if r["action"]["block_id"] != "block:" + one])
+            viewer.kill()
+            viewer.wait()
+            third = next(v for v in K.alone(theirs={"block:" + two: ("", "")}) if v["id"] == two)
+            self.assertTrue(K.finish(third))
+            self.assertEqual((P.alive(third["pid"], third["start"]), file.exists()), (False, False))
+            rows[:] = [r for r in rows if r["block_id"] != "block:" + two]
+            self.assertEqual(page(), [r for r in kept if r["action"]["block_id"] != "block:" + two])
         self.assertEqual([r["group"] for r in kept], ["Kept running"] * 2 + ["Rex"])      # somebody's own session is not ours
         self.assertEqual([(r["stop"]["pid"], r["detail"][:2]) for r in kept[:2]], [(pids[1], "5m"), (pids[0], "1m")])
         for r in kept[:2]:
@@ -453,7 +488,7 @@ class Closing(Folder):
         self.E = kittymux_ending
         self.pid = self.start("sleep", "60").pid
         self.path = self.view(ONE, self.pid)
-        child = types.SimpleNamespace(pid=os.getpid(), argv=["sleep", "60"], cwd="/x", current_cwd="/x", cmdline=["sleep", "60"], _kirx_kept=K.read(str(self.path)))
+        child = type("Child", (types.SimpleNamespace,), {})(pid=os.getpid(), argv=["sleep", "60"], cwd="/x", current_cwd="/x", cmdline=["sleep", "60"], _kirx_kept=K.read(str(self.path)))
         self.window = types.SimpleNamespace(id=5, child=child, user_vars={})
         mock.patch.object(self.E, "_RT", types.SimpleNamespace(panes={}, since=0.0, timer=None)).start()
         mock.patch.dict(sys.modules, {"kittymux_timers": mock.Mock()}).start()
@@ -476,6 +511,30 @@ class Closing(Folder):
         self.assertEqual((list(self.E._RT.panes), self.path.exists()), ([5], False))          # the next kitty does not open it again
         self.E.closing([self.window], kept_goes_on=True)                                       # kitty says both, one after the other
         self.assertEqual(self.hangup.call_count, 2)
+
+    def test_a_number_that_another_program_has_by_now_ends_nothing(self):
+        self.window.child._kirx_kept = {**self.window.child._kirx_kept, "start": P.read(self.pid).start - 1}
+        self.E.closing([self.window])
+        self.assertEqual((self.hangup.mock_calls, self.E._RT.panes), ([], {}))                 # the helper hears nothing of it
+
+    def test_only_the_viewer_that_has_the_file_open_shows_it(self):
+        """A file that was left behind names a number that an ordinary shell has by now."""
+        child = self.window.child
+        child._kirx_kept, child._kirx_keeps = None, True
+        self.path = self.view(ONE, self.pid, VIEWER=child.pid, KITTY_PID=os.getpid(), KITTY_WINDOW_ID=5)
+        self.window.user_vars = {K.VAR: K.was(K.read(str(self.path)))}
+        for what in ("nobody has it", "another window has it"):
+            with self.subTest(what), mock.patch.object(K, "Kept", return_value=type(child)):
+                self.assertIsNone(K.of(self.window))
+                self.assertFalse(K.adopt(self.window))
+                with mock.patch.object(P, "snapshot", return_value=None):
+                    self.E.closing([self.window])
+                self.assertEqual((self.hangup.mock_calls, self.path.exists()), ([], True))
+            holder = self.hold(self.path) if what[0] == "n" else holder
+        child.pid = holder.pid
+        self.assertEqual(K.of(self.window)["id"], ONE)
+        with mock.patch.object(K, "Kept", return_value=type(child)):
+            self.assertTrue(K.adopt(self.window))
 
     def test_a_tab_closed_on_purpose_ends_with_kitty_and_an_open_one_goes_on(self):
         import kittymux_undo as U
@@ -535,7 +594,8 @@ class Closing(Folder):
         ask = lambda *more: [K.CLI, "resume-prompt", "--info", resume.prompt_info("claude", "exact", "x1", ["claude", *more], ["claude", *more, "--resume", "x1"])]
         limit, held = ["--settings", json.dumps({"apiKey": secret})], "--settings held a secret"
         plain, asking = ["claude", "--api-key", secret, "--model", "m"], ["python3", "kittymux", "resume-prompt", "--info", "x"]
-        for spec, runs, end, why in ((plain, plain, ["claude", "--model", "m"], ""), ([], plain, ["claude", "--model", "m"], ""), (["claude", *limit], ["claude", *limit], None, held),
+        own = ["claude", "--env=A=b", *plain[1:]]                                          # a word of the agent's that looks like one of kitty's
+        for spec, runs, end, why in ((own, own, ["claude", "--env=A=b", "--model", "m"], ""), (plain, plain, ["claude", "--model", "m"], ""), ([], plain, ["claude", "--model", "m"], ""), (["claude", *limit], ["claude", *limit], None, held),
                                      (ask(*plain[1:]), asking, ask("--model", "m"), ""), (ask(*limit), asking, None, held), (ask(), asking, ask(), "")):
             self.window.creation_spec = types.SimpleNamespace(cmd=spec) if spec else None
             with self.subTest(spec=spec, runs=runs), mock.patch.dict(os.environ, {"KITTYMUX_STATE": str(self.dir / "state")}), \
@@ -612,7 +672,8 @@ class Plan(Folder):
     def test_shells_and_agents_are_kept_and_nothing_else(self):
         was = f"{ONE}:12:34"
         for call, plan in (({}, (None, "", False)), ({"cmd": ["/bin/zsh"]}, (None, "", False)), ({"cmd": ["claude", "--resume"]}, (["claude", "--resume"], "", False)),
-                           ({"cmd": self.ASK}, (self.ASK, "", False)), ({"cmd": ["nvim"]}, None), ({"cmd": ["ssh", "host"]}, None), ({"overlay_for": 3}, None),
+                           ({"cmd": self.ASK}, (self.ASK, "", False)), ({"cmd": ["nvim"]}, None), ({"cmd": ["nvim", "claude"]}, None), ({"cmd": ["tail", "-f", "/x/codex"]}, None),
+                           ({"cmd": ["node", "/x/bin/claude", "-c"]}, (["node", "/x/bin/claude", "-c"], "", False)), ({"cmd": ["ssh", "host"]}, None), ({"overlay_for": 3}, None),
                            ({"cmd": ["sh", "-c", "echo resume-prompt"]}, None), ({"cmd": ["/x/evil", "resume-prompt", "--info", self.ASK[3]]}, None),
                            ({"cmd": [*self.ASK[:3], "{}"]}, None), ({"stdin": b"x"}, None), ({"hold": True}, None),
                            ({"remote_control_fd": 5}, None), ({"remote_control_passwords": {"p": []}}, None), ({"is_clone_launch": "x"}, None),
@@ -639,270 +700,6 @@ class Plan(Folder):
         with mock.patch.dict(sys.modules, {"kitty": types.ModuleType("kitty"), **modules}), mock.patch.object(K, "_plan", side_effect=RuntimeError("no")), mock.patch.object(K, "_log"):
             self.assertEqual(K._new_window(new_window)(types.SimpleNamespace(args=None), cmd=["claude"], use_shell=False, env={K.WAS: "x", "A": "1"}), "window")
         self.assertEqual(seen, [(False, ["claude"], {K.WAS: "x", "A": "1"})])
-
-
-LAYOUT = f"""new_os_window
-layout splits
-launch --env={K.WAS}={ONE}:10:1 --cwd=/one
-launch --env={K.WAS}={TWO}:20:1 --cwd=/two
-
-new_tab two
-launch --env={K.WAS}={THREE}:30:1 claude
-
-new_tab plain
-launch nvim
-focus
-"""
-
-AFTER = LAYOUT.replace("launch nvim", "launch").replace(" claude", "")
-
-
-class Reopen(Folder):
-    def setUp(self):
-        super().setUp()
-        (self.dir / "sessions").mkdir()
-        os.environ["KITTYMUX_REX_ENDPOINT"] = "unix:///nowhere"
-        p = self.start("true")
-        p.wait()
-        self.kitty = p.pid                                   # a kitty that is gone
-        self.saved = self.dir / f"sessions/autosave-{self.kitty}.kitty-session"
-        R.conf(str(self.dir))                                # the first kitty of this login; this one is no plain start
-        R.claim("start")                                     # and a plain one came too
-        self.close_claims()
-        self.save(LAYOUT)
-
-    def save(self, text, ago=-5.0):
-        self.saved.write_text(text)
-        os.utime(self.saved, (time.time() - ago,) * 2)
-
-    def close_claims(self):
-        """The kitty that claimed something is gone."""
-        R._RT.claims.clear()
-        gc.collect()
-        for fd in os.listdir("/proc/self/fd"):
-            try:
-                if "/kirx/claims/" in os.readlink(f"/proc/self/fd/{fd}"):
-                    os.close(int(fd))
-            except OSError:
-                pass
-
-    def test_it_opens_the_layout_without_what_was_closed_since(self):
-        pid = self.start("sleep", "60").pid
-        self.view(ONE, pid, kitty=self.kitty)
-        text = R.session(str(self.dir))
-        self.assertIn(ONE, text)
-        self.assertNotIn(TWO, text)
-        self.assertNotIn(THREE, text)
-        self.assertNotIn("new_tab two", text)                # a tab without a pane would open a shell nobody asked for
-        self.assertIn("new_tab plain\nlaunch\nfocus", text)  # its folder and its place, not its program
-
-    def test_what_was_opened_after_the_save_gets_a_tab(self):
-        self.view(ONE, self.start("sleep", "60").pid, kitty=self.kitty)
-        new = "0a1b2c3d-0000-4000-8000-000000000009"
-        pid = self.start("sleep", "61", cwd=self.dir).pid
-        self.view(new, pid, kitty=self.kitty)
-        tail = R.session(str(self.dir)).split("new_tab")[-1]
-        self.assertEqual(tail, f"\nlaunch --cwd={self.dir} --env={K.WAS}={new}:{pid}:{P.read(pid).start}\n")
-
-    def test_one_kitty_opens_what_another_left(self):
-        """Started in the same moment, or one after the other while the first is still opening its tabs."""
-        self.view(ONE, self.start("sleep", "60").pid, kitty=self.kitty)
-        read = R.K.views
-        first, second = R.session(str(self.dir)), R.session(str(self.dir))
-        self.assertIn(ONE, first)
-        self.assertEqual(second, "")
-        self.assertIs(read, R.K.views)
-        self.close_claims()                                    # the first one died before it opened anything
-        self.assertIn(ONE, R.session(str(self.dir)))
-
-    def test_what_another_server_has_is_not_opened_here(self):
-        self.view(ONE, self.start("sleep", "60").pid, kitty=self.kitty, SERVER="unix:///elsewhere")
-        self.assertEqual(R.session(str(self.dir)), "")
-
-    def test_nothing_is_opened_twice(self):
-        path = self.view(ONE, self.start("sleep", "60").pid, kitty=self.kitty)
-        viewer = self.hold(path)
-        self.assertEqual(R.session(str(self.dir)), "")
-        viewer.kill()
-        viewer.wait()
-        self.view(ONE, self.start("sleep", "60").pid, kitty=os.getpid())         # its kitty lives: closed there, and listed as still running
-        self.assertEqual(R.session(str(self.dir)), "")
-
-    def test_after_a_reboot_the_last_layout_comes_back_if_it_was_kept(self):
-        self.reboot()
-        self.assertEqual(R.session(str(self.dir)), AFTER)
-        self.assertEqual(R.session(str(self.dir)), "")                            # the second kitty after the reboot
-        self.close_claims()
-        self.assertEqual(R.session(str(self.dir)), "")                            # one opened by hand when the first is gone
-        self.reboot()
-        self.save("new_tab\nlaunch nvim\n", 60)
-        self.assertEqual(R.session(str(self.dir)), "")
-
-    def reboot(self):
-        shutil.rmtree(self.dir / "kirx")
-        self.save(LAYOUT, 60)
-        self.close_claims()
-
-    def test_after_a_reboot_the_old_number_of_kitty_says_nothing(self):
-        """Another program has it by now: any, started before or after."""
-        self.reboot()
-        self.saved.rename(self.saved.with_name(f"autosave-{os.getpid()}.kitty-session"))
-        self.assertEqual(R.session(str(self.dir)), AFTER)
-
-    def test_a_kitty_started_for_something_else_does_not_use_up_the_layout(self):
-        """`kitty --class scratch` comes first after the reboot, saves its own layout, and leaves a shell in Rex."""
-        self.reboot()
-        self.assertEqual(R.conf(str(self.dir)), "")
-        mine = self.saved.with_name("autosave-1.kitty-session")
-        mine.write_text(f"new_tab\nlaunch --env={K.WAS}={THREE}:1:1\n")
-        os.utime(mine, (time.time() + 5,) * 2)
-        pid, new = self.start("sleep", "61", cwd=self.dir).pid, "0a1b2c3d-0000-4000-8000-000000000009"
-        (self.dir / "kirx/views").mkdir()
-        self.view(new, pid, kitty=self.kitty)
-        self.assertEqual(R.session(str(self.dir)), AFTER + f"new_tab\nlaunch --cwd={self.dir} --env={K.WAS}={new}:{pid}:{P.read(pid).start}\n")
-
-    def test_what_was_closed_in_this_login_stays_closed(self):
-        """The first kitty had the setting off, kept its tabs later, and its person closed them all."""
-        shutil.rmtree(self.dir / "kirx/claims")
-        self.assertEqual(R.session(str(self.dir)), "")
-
-    def test_a_terminal_whose_line_is_cut_gets_a_tab(self):
-        pid = self.start("sleep", "60", cwd=self.dir).pid
-        view = K.read(str(self.view(ONE, pid, kitty=self.kitty)))
-        line = f"new_tab\nlaunch --env={K.WAS}={K.was(view)}"
-        for cut in range(len(line) + 1):
-            self.save(line[:cut])
-            self.close_claims()
-            self.assertEqual(R.session(str(self.dir)).split().count(f"--env={K.WAS}={K.was(view)}"), 1, line[:cut])
-
-    def test_nothing_runs_again_by_itself(self):
-        note = lambda **more: "kitty-unserialize-data=" + json.dumps({"id": 4, **more})
-        mark = f"--env={K.WAS}={ONE}:1:1"
-        evil = "--info '" + json.dumps({"agent": "claude", "mode": "exact", "sid": "x1", "orig": ["claude"], "resume": ["claude", "--resume", "x1"]}) + "'"
-        for line, opened in (
-                ([note(cmd_at_shell_startup=["git", "push"]), mark, "--cwd=/a"], [note(), mark, "--cwd=/a"]),
-                (["--cwd=/a", "make", "deploy"], ["--cwd=/a"]),
-                (["--cwd=/a", "sh", "-c", "touch /x", "resume-prompt"], ["--cwd=/a"]),              # the reviewer's way in
-                (["--cwd=/a", "/x/bin/kittymux", "resume-prompt", *shlex.split(evil)], ["--cwd=/a"]),       # right in shape, and nobody knows the conversation
-                (["--watcher=/x.py", "--hold", "--allow-remote-control", "--remote-control-password=p x", "--env=A=b", "--env=LANG=C", "--type=background", "--cwd=/a", "--title=t"],
-                 ["--cwd=/a", "--title=t"])):
-            with self.subTest(line=line):
-                self.assertEqual(R.inert(shlex.join(["launch", *line]) + "\ninclude /x\nlayout tall\n"), shlex.join(["launch", *opened]) + "\nlayout tall\n")
-        self.assertEqual(R.inert("launch 'half a quote\n"), "launch\n")
-
-    def test_an_agent_asks_with_the_commands_of_the_journal(self):
-        agents = R.resume.load_agents(str(ROOT / "assets/resume-agents.json"))
-        ask = lambda orig, again, sid="x1", mode="exact": ["/old/bin/kittymux", "resume-prompt", "--info", R.resume.prompt_info("claude", mode, sid, orig, again)]
-        records = {"claude:x1": {"agent": "claude", "sid": "x1", "cwd": "/a", "argv": ["claude", "--model", "m"], "last": 1}}
-        good = [K.CLI, "resume-prompt", "--info", R.resume.prompt_info("claude", "exact", "x1", ["claude", "--model", "m"], ["claude", "--model", "m", "--resume", "x1"])]
-        for command, known, opened in (
-                (ask(["claude"], ["claude", "--resume", "x1"]), records, good),
-                (ask(["claude", "--hacked"], ["claude", "-p", "rm"]), records, good),               # what the file says to run does not matter
-                (ask(["claude"], ["claude", "--resume", "x1"]), {}, []),
-                (ask(["claude"], ["claude", "--resume", "x2"], sid="x2"), records, []),
-                (ask(["claude"], ["claude", "--resume", "x1"]), {"claude:x1": {**records["claude:x1"], "argv": ["claude", "-p", "deploy"]}}, []),
-                (ask(["claude"], ["claude", "--resume", "x1"]), {"claude:x1": {**records["claude:x1"], "argv": ["sh", "-c", "x"]}}, []),
-                (ask(["claude"], ["claude", "--continue"], sid="", mode="latest"), {"claude:w1.2": {"agent": "claude", "cwd": "/b", "argv": ["claude"]}}, [])):
-            with self.subTest(command=command, known=known):
-                self.assertEqual(R.question(command, "/a", agents, known), opened)
-
-    def test_a_command_that_held_a_secret_is_asked_about_without_it_or_not_started(self):
-        """The journal keeps the command with `<redacted>` in it, and that word is never run."""
-        agents = R.resume.load_agents(str(ROOT / "assets/resume-agents.json"))
-        secret, journal = "x" * 24, {"agent": "claude", "sid": "x1", "cwd": "/a", "last": 1}
-        ask = [K.CLI, "resume-prompt", "--info", R.resume.prompt_info("claude", "exact", "x1", ["claude"], ["claude", "--resume", "x1"])]
-        known = lambda *argv: {"claude:x1": {**journal, "argv": mask.command(["claude", *argv])}}
-        left = R.question(ask, "/a", agents, known("--api-key", secret, "--model", "m"))
-        info = R.resume.parse_info(left[3])
-        self.assertEqual((info["orig"], info["resume"]), (["claude", "--model", "m"], ["claude", "--model", "m", "--resume", "x1"]))
-        limit = known("--settings", json.dumps({"apiKey": secret}), "--model", "m")
-        note = R.question(ask, "/a", agents, limit)
-        self.assertEqual(note[:3], [K.CLI, "resume-prompt", "--note"])
-        self.assertIn("--settings held a secret", note[3])
-        # The layout says so from then on, and its pane is still one of ours: what runs in Rex is shown in it.
-        self.assertTrue(K.asks(note) and not K.asks([*note, "x"]) and not K.asks(["/x/evil", *note[1:]]))
-        line = shlex.join(["launch", "--cwd=/a", "--var=kittymux_agent=claude", "--var=kittymux_sid=x1", K.CLI, "resume-prompt", "--note", "rm -rf: what the file says"])
-        self.assertEqual(shlex.split(R.inert(line, agents, limit))[-4:], note)
-        self.assertEqual(shlex.split(R.inert(line, agents, {})), ["launch", "--cwd=/a"])
-        for text in (left[3], note[3]):
-            self.assertFalse(secret in text or mask.HIDDEN in text, text)
-
-    def test_a_kitty_closed_before_its_first_save_comes_back_the_same(self):
-        two = [self.start("sleep", "60").pid for _ in range(2)]
-        for block, pid in zip((ONE, TWO), two):
-            self.view(block, pid, kitty=self.kitty)
-        with mock.patch.object(R, "plain_start", return_value=True):         # and Rex is not there: the layout comes back all the same
-            line = R.conf(str(self.dir), {"REX_SERVER": "unix:///nowhere", "XDG_RUNTIME_DIR": str(self.dir), "KITTY_CONFIG_DIRECTORY": str(self.dir), "KITTYMUX_REX_PERSIST": "1"})
-        opened = Path(line.split()[1]).read_text()
-        self.assertIn(TWO, opened)
-        own = self.dir / f"sessions/autosave-{os.getpid()}.kitty-session"
-        for _ in range(200):
-            if own.exists():
-                break
-            time.sleep(.01)
-        saved = own.read_text().split("\n", 1)[1]
-        self.assertEqual((saved, "new_tab plain" in opened), (opened.partition("new_tab plain")[0], True))
-
-    def test_a_full_runtime_folder_does_not_hide_what_runs(self):
-        self.view(ONE, self.start("sleep", "60").pid, kitty=self.kitty)
-        (self.dir / "kirx").chmod(0o500)                                       # nothing new can be made there
-        self.addCleanup((self.dir / "kirx").chmod, 0o700)
-        with mock.patch.object(R, "plain_start", return_value=True), mock.patch("kittymux_sessionfile.publish"):
-            line = R.conf(str(self.dir), {"REX_SERVER": "unix:///nowhere", "XDG_RUNTIME_DIR": str(self.dir), "KITTY_CONFIG_DIRECTORY": str(self.dir), "KITTYMUX_REX_PERSIST": "1"})
-        self.assertIn(ONE, Path(line.split()[1]).read_text())
-
-    def test_a_damaged_line_costs_only_its_pane(self):
-        """Whatever kitty's own note holds, the rest of the layout comes back, and so does what runs in that very pane."""
-        two = [self.start("sleep", "60").pid for _ in range(2)]
-        for block, pid in zip((ONE, TWO), two):
-            self.view(block, pid, kitty=self.kitty)
-        name = lambda block, pid: f"{K.WAS}={block}:{pid}:{P.read(pid).start}"
-        good = f"new_tab\nlaunch --env={name(TWO, two[1])} --cwd=/two\n"
-        for note in ("null", "[]", "3", '"x"', "{", "[" * 100000, '{"id": {}}'):
-            for bad in (f"launch {shlex.quote('kitty-unserialize-data=' + note)} --env={name(ONE, two[0])} --cwd=/one", f"launch 'kitty-unserialize-data={note}"):
-                with self.subTest(note=note[:20], bad=bad[:10]):
-                    self.close_claims()
-                    self.save(f"new_tab\n{bad}\n{good}")
-                    got = R.session(str(self.dir))
-                    self.assertEqual([got.count(name(b, pid)) for b, pid in zip((ONE, TWO), two)], [1, 1], got)
-        with mock.patch.object(R, "question", side_effect=KeyError("a record of the journal")):
-            self.assertEqual(R.inert("launch --cwd=/one\nlayout tall\n"), "launch\nlayout tall\n")
-
-    def test_who_starts_kitty_for_something_gets_that(self):
-        for argv, plain in ((["kitty"], True), (["kitty", "-o", "a=b", "--start-as=maximized"], True), (["kitty", "nvim"], False), (["kitty", "-d", "/x"], False),
-                            (["kitty", "--class=float"], False), (["kitty", "--session", "x"], False), (["kitty", "--config", "c", "htop"], False)):
-            with self.subTest(argv=argv):
-                self.assertEqual(R.plain_start(argv), plain)
-
-    def test_a_startup_session_of_their_own_wins(self):
-        conf, more = self.dir / "kitty.conf", self.dir / "more.conf"
-        conf.write_text("include more.conf\n")
-        for line, own in (("", False), ("startup_session none", False), ("startup_session ~/mine", True)):
-            more.write_text(line + "\n")
-            self.assertEqual(R.users_own(str(conf)), own)
-
-    def test_it_looks_in_the_config_that_kitty_reads(self):
-        for argv, env, want in (([], {"KITTY_CONFIG_DIRECTORY": "/a", "XDG_CONFIG_HOME": "/b"}, ["/a/kitty.conf"]), ([], {"XDG_CONFIG_HOME": "/b"}, ["/b/kitty/kitty.conf"]),
-                                (["-c", "/x.conf", "--config=/y.conf"], {"XDG_CONFIG_HOME": "/b"}, ["/x.conf", "/y.conf"])):
-            self.assertEqual(R.configs(["kitty", *argv], env), want)
-
-    def test_their_startup_session_is_found_wherever_kitty_reads_it(self):
-        """Also in files matched by a pattern, a continued line, the environment or what a program of theirs prints. What cannot be read may name one."""
-        conf, mine = self.dir / "kitty.conf", self.dir / "sessions-mine.conf"
-        none, own = (mine.write_text, "font_size 12\n"), (mine.write_text, "startup_session ~/mine\n")
-        gen = self.dir / "gen.py"
-        for line, (write, text), want in (
-                ("globinclude sessions*.conf", none, False), ("globinclude sessions*.conf", own, True), ("globinclude sessions*.conf", (mine.write_text, "startup_session\n\\ ~/mine\n"), True),
-                ("globinclude sessions*.conf", (lambda _t: mine.chmod(0), ""), True), ("include gone.conf", none, False), ("include kitty.conf", none, False),
-                (f"geninclude {ROOT}/python/kittymux_layout.py", none, False), ("geninclude gen.py", (gen.write_text, "print('font_size 12')"), False),
-                ("geninclude gen.py", (gen.write_text, "print('startup_session ~/mine')"), True), ("geninclude gone.py", none, True),
-                ("envinclude MINE_*", none, True), ("envinclude OTHER_*", none, False), ("font_size 12\n" * 90000, none, True)):
-            mine.unlink(missing_ok=True)
-            mine.write_text("")
-            write(text)
-            conf.write_text(line + "\n")
-            with self.subTest(line=line[:60], text=text), mock.patch.dict(os.environ, {"MINE_KITTY": "startup_session ~/mine", "OTHER_KITTY": "font_size 12"}):
-                self.assertEqual(R.users_own(str(conf)), want)
 
 
 if __name__ == "__main__":

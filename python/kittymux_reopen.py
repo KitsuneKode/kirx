@@ -23,6 +23,7 @@ import threading
 import time
 import types
 
+import kittymux_files
 import kittymux_kept as K
 import kittymux_resume as resume
 
@@ -61,11 +62,8 @@ def users_own(path: str) -> bool:
         if word == "envinclude":
             lines += [line for name, text in os.environ.items() if fnmatch.fnmatchcase(name, rest.strip()) for line in text.splitlines()]
         if word == "geninclude" and os.path.basename(rest.strip()) != "kittymux_layout.py":      # it is not run here: does it speak of one?
-            try:
-                with open(os.path.join(os.path.dirname(path), os.path.expandvars(os.path.expanduser(rest.strip()))), encoding="utf-8", errors="replace") as f:
-                    if "startup_session" in f.read(1 << 20):
-                        return True
-            except OSError:
+            said = kittymux_files.read_text(os.path.realpath(os.path.join(os.path.dirname(path), os.path.expandvars(os.path.expanduser(rest.strip())))), 1 << 20)
+            if said is None or "startup_session" in said:
                 return True
     return not whole
 
@@ -81,14 +79,15 @@ def tabs(text: str) -> list[list[str]]:
 
 
 _LINE = re.compile(rf"{K.WAS}=([0-9A-Za-z-]+):")
+_NUMBER = re.compile(rf"{resume.UNSERIALIZE}{{\"id\": (\d+)")
 _RT = sys.modules.setdefault("_kittymux_reopen_rt", types.SimpleNamespace(claims=[]))      # open files: the claims of this kitty
 
 
 def without(text: str, gone) -> str:
-    """The layout without the panes whose terminal `gone(id)`: closed on purpose since it was saved. A pane that names none has the id ""."""
-    out = []
+    """The layout without the panes that `gone(terminal, number of the window)`: closed on purpose since it was saved. Each is "" when the line names none."""
+    out, name = [], lambda what, line: m[1] if (m := what.search(line)) else ""
     for tab in tabs(text):
-        kept = [line for line in tab if not (line.startswith("launch") and gone(m[1] if (m := _LINE.search(line)) else ""))]
+        kept = [line for line in tab if not (line.startswith("launch") and gone(name(_LINE, line), name(_NUMBER, line)))]
         if len(kept) != len(tab) and not any(line.startswith("launch") for line in kept):
             kept = [line for line in kept if line.startswith(("new_os_window", "os_window_"))]       # a tab without a pane would open a shell
         out += kept
@@ -105,12 +104,16 @@ def inert(text: str, agents: dict | None = None, records: dict | None = None) ->
     because kitty did, nor `claude -p`. Each line is put together from the words that only say where a pane is and how it looks. Its
     program is a shell in the same folder, or the question whether to resume an agent that the journal knows; what still runs in Rex is
     shown whatever its line says."""
-    out = []
+    out, folder = [], ""
     for line in text.splitlines():
-        word = line.split(" ", 1)[0]
+        word, _, rest = line.partition(" ")
+        if word in ("new_tab", "new_os_window"):
+            folder = ""
+        elif word == "cd":                           # of every pane after it in this tab that names none
+            folder = rest.strip()
         if word == "launch":
             try:
-                out.append(shlex.join(_launch(shlex.split(line), agents or {}, records or {})))
+                out.append(shlex.join(_launch(shlex.split(line), folder, agents or {}, records or {})))
             except Exception:                        # a damaged line costs its own pane only; `session` shows again what still runs there
                 out.append("launch")
         elif word in PLACE or not line:
@@ -118,9 +121,9 @@ def inert(text: str, agents: dict | None = None, records: dict | None = None) ->
     return "\n".join(out) + "\n"
 
 
-def _launch(words: list[str], agents: dict, records: dict) -> list[str]:
+def _launch(words: list[str], folder: str, agents: dict, records: dict) -> list[str]:
     start = resume._command_start(words)
-    ask = question(words[start:], next((w[6:] for w in words[1:start] if w.startswith("--cwd=")), ""), agents, records, resume._vars(words[1:start]))
+    ask = question(words[start:], next((w[6:] for w in words[1:start] if w.startswith("--cwd=")), folder), agents, records, resume._vars(words[1:start]))
     new = ["launch"]
     for word in words[1:start]:
         name, _, value = word.removeprefix("--env=").partition("=")
@@ -162,13 +165,13 @@ def question(command: list[str], cwd: str, agents: dict, records: dict, said: di
 
 
 def claim(what: str, env=None) -> bool:
-    """This kitty, and no other, opens what `what` left, for as long as it lives."""
+    """This kitty, and no other, opens what `what` left, for as long as it lives. An error when nobody can tell: then nothing is opened."""
     where = os.path.join((os.environ if env is None else env)["XDG_RUNTIME_DIR"], "kirx", "claims")
     try:
         os.makedirs(where, mode=0o700, exist_ok=True)
         fd = os.open(os.path.join(where, what), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    except OSError:
-        return True                                          # no room for the note: each terminal still has a lock of its own
+    except OSError as err:
+        raise OSError(f"the last tabs are not opened, another kitty may be at it ({err}). What still runs is in Still running") from None
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -190,6 +193,13 @@ def _first(env=None) -> float:
         return 0.0
 
 
+def _saved(sdir: str, path: str) -> str:
+    """This layout without what a person had closed in that kitty: a crash came before its time was up, so it runs on, and is in Still running."""
+    import kittymux_undo
+    shut = kittymux_undo.shut(sdir, path.rpartition("autosave-")[2].partition(".")[0])
+    return without(kittymux_files.read_text(path, 8 << 20) or "", lambda block, number: (block or number) in shut)
+
+
 def session(sdir: str, env=None) -> str:
     """The session to open now, or "": nothing was left, or another kitty opens it. The first plain kitty of a login also opens the layout of the
     last one."""
@@ -199,18 +209,19 @@ def session(sdir: str, env=None) -> str:
     agents = resume.load_agents(os.path.join(K.ROOT, "assets", "resume-agents.json"),
                                 os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kittymux", "resume.json"))
     import kittymux_journal
+    import kittymux_undo
     records = kittymux_journal.load(sdir)
     text, since = "", _first(env)
     if not os.path.exists(os.path.join(os.path.dirname(K.folder(env)), "claims", "start")):
         if not claim("start", env):
             return ""
-        text = _read(newest([p for p in glob.glob(saved("*")) if os.path.exists(p) and os.path.getmtime(p) < since]))
+        text = _saved(sdir, newest([p for p in glob.glob(saved("*")) if os.path.exists(p) and os.path.getmtime(p) < since]))
         text = text if f"{K.WAS}=" in text else ""
     left = lambda: [v for v in K.views(env) if not v["shown"] and v["server"] == K.server(env) and v["kitty"] and gone(v["kitty"])]
     ours = {pid for pid in {v["kitty"] for v in left()} if claim(str(pid), env)}
-    here = {v["id"]: v for v in left() if v["kitty"] in ours}
+    here = {v["id"]: v for v in left() if v["kitty"] in ours and kittymux_undo.shut(sdir, v["kitty"]).isdisjoint((v["id"], v["env"].get("KITTY_WINDOW_ID")))}
     if here and not text:
-        text = without(_read(newest([saved(v["kitty"]) for v in here.values()])), lambda block: block and block not in here)
+        text = without(_saved(sdir, newest([saved(v["kitty"]) for v in here.values()])), lambda block, _number: block and block not in here)
     for v in here.values():                                   # a line cut off in its number still says which one it is
         text = re.sub(rf"(?<={K.WAS}={v['id']}):[:0-9]*", K.was(v).removeprefix(v["id"]), text)
     text = inert(text, agents, records) if "launch" in text else ""
@@ -218,14 +229,6 @@ def session(sdir: str, env=None) -> str:
         if f"{K.WAS}={K.was(v)}" not in text and v["alive"]:  # opened after the last save, or its line is damaged
             text += "new_tab\nlaunch " + shlex.join(["--cwd=" + K.cwd(v), f"--env={K.WAS}={K.was(v)}"]) + "\n"
     return text
-
-
-def _read(path: str) -> str:
-    try:
-        with open(path, encoding="utf-8") as f:
-            return f.read(8 << 20)
-    except (OSError, ValueError):
-        return ""
 
 
 def conf(sdir: str, env=None) -> str:
@@ -258,7 +261,7 @@ def conf(sdir: str, env=None) -> str:
         path = f"/proc/self/fd/{fd}"
     # Until its own first save this is this kitty's layout too: closed in its first seconds, it must come back the same. What names no
     # terminal yet gets one as it opens, and its own view file says so.
-    text = without(text, lambda block: not block)
+    text = without(text, lambda block, _number: not block)
     import kittymux_sessionfile
     threading.Thread(target=kittymux_sessionfile.publish, args=(os.path.join(sdir, "sessions"), os.getpid(), time.time_ns(), text), daemon=True).start()
     return f"startup_session {path}\n"

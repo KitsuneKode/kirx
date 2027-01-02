@@ -44,14 +44,14 @@ def closing(windows, kept_goes_on: bool = False) -> None:
         import kittymux_kept
         import kittymux_procs as P
         for w in windows:
-            pid, view = getattr(getattr(w, "child", None), "pid", None), kittymux_kept.of(w)
+            pid, start, view = getattr(getattr(w, "child", None), "pid", None), None, kittymux_kept.of(w)
             if view is not None:
                 if kept_goes_on or w.id in _RT.panes:
                     continue
-                pid = view["pid"]
+                pid, start = view["pid"], view["start"]
             if not pid or w.id in _RT.panes or getattr(w, "_kirx_above", False):       # a card's stand-in has nothing to end
                 continue
-            snap = P.snapshot(pid, os.getpid())
+            snap = P.snapshot(pid, os.getpid(), start)
             if view is not None:
                 kittymux_kept.hang_up(view)
             if snap is not None:

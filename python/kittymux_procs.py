@@ -110,10 +110,10 @@ def family(pids, most: int = ALL) -> dict[int, Proc]:
     return out
 
 
-def snapshot(root: int, kitty: int) -> dict | None:
-    """What a pane is made of, just before it is closed. None when its program is gone already."""
+def snapshot(root: int, kitty: int, start: int | None = None) -> dict | None:
+    """What a pane is made of, just before it is closed. None when its program is gone already, also when another one has its number (`start`)."""
     first = read(root)
-    if first is None:
+    if first is None or start not in (None, first.start):
         return None
     scope = scope_of(root, kitty)
     found = {**family([*in_scope(scope, FIRST), root], FIRST), root: first}        # it may end while the others are read, and they belong to it

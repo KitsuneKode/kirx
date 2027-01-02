@@ -167,13 +167,18 @@ class Rig:
         assert not k.panes()[busy]["at_prompt"], "a shell that runs something is not at its prompt"
         self.ok(f"kitty killed: the same programs in the same tabs, splits, folders and titles, {took:.2f} s after the start")
 
-        # Another kitty beside it: started together, and with the command that opens everything.
+        # Another kitty beside it: started together, and with the command that opens everything. The first one had just closed a tab.
+        shut = self.hide(k)
         k.stop(signal.SIGKILL)
         with ThreadPoolExecutor(2) as both:
             one, two = both.map(lambda _: lab.kitty(env=self.env), range(2))
         self.k = k = max((one, two), key=lambda x: len(x.panes()))
         other = two if k is one else one
         assert self.settled(5) == kept and len(other.panes()) == 1, (self.shape(), other.panes())
+        assert alive(shut) and [row.split()[0] for row in k.cli("left").splitlines() if row.endswith("  kept")] == [str(shut)], k.cli("left")
+        k.cli("left", "end", str(shut))
+        until("ending it left it there", lambda: not alive(shut))
+        self.ok("a tab closed just before kitty was killed is not opened again; it is in Still running")
         self.activity(k, other)
         other.cli("rex", "restore", "--all", ok=False)
         time.sleep(1)

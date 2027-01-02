@@ -297,7 +297,7 @@ class Listed(unittest.TestCase):
         self.dir = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, {"KITTYMUX_STATE": self.dir}))
         now = time.monotonic()
-        self.entries = [types.SimpleNamespace(number=n, what="tab", name=name, until=now + s, closed=0.0, agent=False) for n, name, s in ((4, "api", 20), (3, "old", -5))]
+        self.entries = [types.SimpleNamespace(number=n, what="tab", name=name, until=now + s, closed=0.0, agent=False, windows=()) for n, name, s in ((4, "api", 20), (3, "old", -5))]
 
     def test_the_list_is_private_and_goes_when_it_is_empty(self):
         U._write(self.entries)

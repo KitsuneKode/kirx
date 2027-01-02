@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import struct
 import sys
 import time
@@ -29,6 +30,7 @@ CLIENT = os.path.join(ROOT, "native", "target", "release", "kirx-rex-attach")
 PACE = (2.0, 10.0)                   # the layout is saved this long after a change, this far apart: the next kitty opens it by itself
 USAGE = b"[--was BLOCK:PID:START] [--only]"                  # in the client's help: an older one cannot do all of this
 CLI = os.path.join(ROOT, "bin", "kittymux")
+MOST = 1 << 16                       # a view file has ten short lines
 CHANGED = 3                          # what `kirx left end --seen` says when something else runs there by now
 _ID = re.compile(r"[0-9A-Za-z-]{1,64}")
 _WAS = re.compile(r"([0-9A-Za-z-]{1,64}):(\d{1,10}):(\d{1,20})")
@@ -123,44 +125,43 @@ def folder(env=None) -> str:
     return os.path.join(base, "kirx", "views") if base else ""
 
 
-def read(path: str) -> dict | None:
-    """One view file, or None when it is not one of ours. `shown`: a viewer has it open. `alive`: its program runs."""
-    try:
-        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as f:
-            return _parse(f, path)
-    except OSError:
-        return None
+def _open(path: str, mode: str = "r"):
+    """A view file. FileNotFoundError: there is none. Any other OSError: nobody can say whether a window shows that terminal, so it counts as
+    shown. Never waits, whatever has that name."""
+    fd = os.open(path, (os.O_RDONLY if mode == "r" else os.O_RDWR) | os.O_NOFOLLOW | os.O_NONBLOCK)
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > MOST:
+        os.close(fd)
+        raise PermissionError(path)
+    return open(fd, mode, encoding="utf-8")
 
 
-def _locked(f) -> bool:
-    """Has a viewer this file open? Asking takes nothing."""
+def _holder(f) -> int | None:
+    """The process that has this file locked, which is the viewer in the pane that shows it, or None. Asking takes nothing."""
     import fcntl
-    lock = fcntl.fcntl(f, fcntl.F_GETLK, struct.pack("hhqqi4x", fcntl.F_RDLCK, 0, 0, 0, 0))
-    return struct.unpack("hhqqi4x", lock)[0] != fcntl.F_UNLCK
+    lock = struct.unpack("hhqqi4x", fcntl.fcntl(f, fcntl.F_GETLK, struct.pack("hhqqi4x", fcntl.F_RDLCK, 0, 0, 0, 0)))
+    return None if lock[0] == fcntl.F_UNLCK else lock[4]
 
 
 def _in_use(path: str) -> bool:
-    """For a file without its rows: one that cannot be opened may well be in use."""
     try:
-        with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW)) as f:
-            return _locked(f)
+        with _open(path) as f:
+            return _holder(f) is not None
     except FileNotFoundError:
         return False
     except OSError:
         return True
 
 
-def _parse(f, path: str) -> dict | None:
+def read(path: str) -> dict | None:
+    """One view file, or None when it is not one of ours. `viewer`: who has it open now, whatever it says. `alive`: its program runs."""
     import kittymux_procs as P
     try:
-        if os.fstat(f.fileno()).st_uid != os.getuid():
-            return None
-        shown = _locked(f)
-        rows = dict(line.split("=", 1) for line in f.read(8192).splitlines() if "=" in line)
-        out = {"id": os.path.basename(path), "pid": int(rows["PID"]), "start": int(rows["START"]), "viewer": int(rows["VIEWER"]),
-               "block": rows["BLOCK"], "session": rows["SESSION"], "server": rows["SERVER"], "kitty": int(rows.get("KITTY_PID") or 0),
-               "env": {k: v for k, v in rows.items() if k.startswith("KITTY_")}, "since": os.fstat(f.fileno()).st_mtime,
-               "shown": shown}
+        with _open(path) as f:
+            holder, rows = _holder(f), dict(line.split("=", 1) for line in f.read().splitlines() if "=" in line)
+            out = {"id": os.path.basename(path), "pid": int(rows["PID"]), "start": int(rows["START"]), "viewer": holder or 0, "shown": holder is not None,
+                   "block": rows["BLOCK"], "session": rows["SESSION"], "server": rows["SERVER"], "kitty": int(rows.get("KITTY_PID") or 0),
+                   "env": {k: v for k, v in rows.items() if k.startswith("KITTY_")}, "since": os.fstat(f.fileno()).st_mtime}
     except (OSError, ValueError, KeyError):
         return None
     out["alive"] = P.alive(out["pid"], out["start"])
@@ -179,7 +180,7 @@ def views(env=None) -> list[dict]:
 def alone(env=None, theirs=None) -> list[dict]:
     """What runs without a window, the oldest first. `theirs` (`again`): what only Rex can say is ours."""
     known = views(env)
-    return sorted([v for v in known if v["alive"] and not v["shown"]] + _strays(env, {v["id"] for v in known}, theirs or {}), key=lambda v: (v["since"], v["pid"]))
+    return sorted([v for v in known if v["alive"] and not v["shown"]] + _strays(env, {v["id"] for v in known if v["alive"]}, theirs or {}), key=lambda v: (v["since"], v["pid"]))
 
 
 def again(rows: list) -> dict:
@@ -189,7 +190,8 @@ def again(rows: list) -> dict:
 
 
 def _strays(env, known: set, theirs: dict) -> list[dict]:
-    """What is ours and has no file, because it was lost or Rex started it: a program knows its block, and mostly that it is one of ours."""
+    """What is ours and has no file, or one about what ran there before: it was lost, or Rex started again. A program knows its block, and mostly
+    that it is one of ours."""
     import kittymux_procs as P
     out, rex, here = [], {}, ((os.environ if env is None else env).get("XDG_RUNTIME_DIR") or "").encode()
     if not here:
@@ -250,21 +252,22 @@ def of_block(block: str, env=None) -> dict | None:
     ident = str(block).rsplit(":", 1)[-1]
     if not _ID.fullmatch(ident) or not folder(env):
         return None
-    view = read(os.path.join(folder(env), ident)) or next((v for v in _strays(env, set(), {}) if v["id"] == ident), None)
-    return view if view and view["alive"] else None
+    view = read(os.path.join(folder(env), ident))
+    return view if view and view["alive"] else next((v for v in _strays(env, set(), {}) if v["id"] == ident), None)
 
 
 def hold(block: str, env=None):
     """Show this block in the caller, which keeps what this returns. None: it is not a kept one. ProtocolError: a window shows it already."""
     import fcntl
     ident = str(block).rsplit(":", 1)[-1]
-    path = os.path.join(folder(env), ident)
-    if not _ID.fullmatch(ident) or not folder(env) or not os.path.isfile(path):
+    if not _ID.fullmatch(ident) or not folder(env):
         return None
     f = None
     try:
-        f = open(os.open(path, os.O_RDWR | os.O_NOFOLLOW), "r+", encoding="utf-8")
+        f = _open(os.path.join(folder(env), ident), "r+")
         fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        return None
     except OSError:
         if f is not None:
             f.close()
@@ -309,7 +312,7 @@ def now(view: dict) -> str:
     (`said`), and only those are ended."""
     import kittymux_ask
     import kittymux_procs as P
-    group, snap = _group(view), P.snapshot(view["pid"], 0)
+    group, snap = _group(view), P.snapshot(view["pid"], 0, view["start"])
     p = P.read(group)
     return "\n".join([f"{group}:{p.start if p else 0}:{kittymux_ask.program(P.command(group) or P.command(view['pid']))}",
                       *(f"{j.pid}:{j.start}:{kittymux_ask.program(P.command(j.pid) or [j.name])}" for j in (P.Pane(snap).jobs() if snap else ()))])
@@ -371,26 +374,24 @@ def finish(view: dict, seen: str = "") -> bool | None:
     import fcntl
     import kittymux_ending
     import kittymux_procs as P
-    path = os.path.join(folder(), view["id"])
+    held = None
     try:
-        held = open(os.open(path, os.O_RDWR | os.O_NOFOLLOW), "r+", encoding="utf-8")
+        held = _open(os.path.join(folder(), view["id"]), "r+")
+        fcntl.lockf(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except FileNotFoundError:
-        held = None                                                          # one without a file
+        pass
     except OSError:
-        return False                                                         # nobody can say whether a window shows it
-    try:
         if held is not None:
-            try:
-                fcntl.lockf(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                return False
-            view = _parse(held, path) or view
-        snap = P.snapshot(view["pid"], 0)
+            held.close()
+        return False
+    try:
+        snap = P.snapshot(view["pid"], 0, view["start"])
+        if snap is None:
+            return True                                                      # it ended by itself
         if seen and now(view) != seen:
             return None
         hang_up(view)
-        if snap is not None and snap["start"] == view["start"]:
-            kittymux_ending.end([snap], time.monotonic())
+        kittymux_ending.end([snap], time.monotonic())
         return not P.alive(view["pid"], view["start"])
     finally:
         if held is not None:
@@ -444,7 +445,7 @@ def _plan(args: dict, default: list[str]) -> tuple[list[str] | None, str, bool] 
         cmd = None
     if cmd is not None:
         import kittymux_agents
-        if not asks(cmd) and not kittymux_agents.agent_in(cmd):
+        if not asks(cmd) and not kittymux_agents.agent_in(cmd, strict=True):
             return None
         cmd = list(cmd)
     if lacking() and not (old and server() and not client()):      # with one, the client opens an ordinary pane and says what ended
@@ -528,7 +529,7 @@ def adopt(window) -> bool:
     child = window.child
     match = _WAS.fullmatch(str((getattr(window, "user_vars", None) or {}).get(VAR) or ""))
     view = read(os.path.join(folder(), match[1])) if match else None
-    if view is None or view["viewer"] != child.pid:
+    if view is None or view["viewer"] != child.pid:                          # only who has the file open shows it
         return False
     was, child._kirx_kept = getattr(child, "_kirx_kept", None), view
     child.__class__ = Kept()
@@ -687,22 +688,22 @@ def _as_launch_command(original):
         meant = view is None and getattr(child, "_kirx_keeps", False)        # only opening, or Rex did not come
         if not line or not (ours or view is not None):
             return line
-        line = [t for t in line if not t.startswith(f"--var={VAR}=") and not t.startswith("--env=")]
+        from kittymux_resume import _command_start
+        at = _command_start(line)                                            # a word like `--env=` after this is the program's own
+        line, command = [t for t in line[:at] if not t.startswith((f"--var={VAR}=", "--env="))], line[at:]
         _startup(line, window, view is not None or meant)
         if (view is not None or meant) and ours:
             spec = window.creation_spec
             cmd = list(spec.cmd or ()) if spec else []
             now = agent(view) if view and _started(view) else cmd            # until it runs: what it was asked to run
-            if cmd and line[-len(cmd):] == cmd:
-                del line[-len(cmd):]
-                if asks(cmd) and "resume-prompt" in now:                     # the question is still open
-                    line += _safe_ask(cmd, window)
-            if now and "resume-prompt" not in now:
-                line += safe(now, window)
+            if "resume-prompt" in now:
+                command = _safe_ask(cmd, window) if asks(cmd) else []        # the question is still open
+            else:
+                command = safe(now, window) if now else []
             before = was(view) if view else getattr(child, "_kirx_was", "") if _viewing(child) else ""
             if before:                                                       # kitty reads its own note about the pane only as the first word
                 line.insert(1 + (len(line) > 1 and not line[1].startswith("-")), f"--env={WAS}={before}")
-        return line
+        return line + command
     return as_launch_command
 
 
@@ -719,7 +720,7 @@ def _startup(line: list[str], window, kept: bool) -> None:
         return
     now = P.command(front(window.child))
     said = said if isinstance(said, list) else [str(said)]
-    if now and kittymux_agents.agent_in(now):
+    if now and kittymux_agents.agent_in(now, strict=True):
         note["cmd_at_shell_startup"] = safe(now, window) if kept else now
     elif kept or any("=" in t for t in said[:1]) or os.path.basename(said[0]) in ("env", "export"):
         del note["cmd_at_shell_startup"]
