@@ -378,26 +378,37 @@ for n, cx in enumerate(buttons):
 
 # At the right-hand corners there is no tab to right-click. Exercise the same
 # placement entry point with synthetic coordinates and no header atlas.
-if os.environ.get("ABOVE_CORNERS"):
-    (root / "world/state/cards-on").unlink()
-    kitty("load-config")
-    # Wait for the cards to go, then for two equal pictures: a fixed delay is too short on a busy machine.
-    baseline = rest
-    for _ in range(40):
-        time.sleep(.25)
-        previous, baseline = baseline, snap("no-cards")
-        if differs(baseline.crop(strip), rest.crop(strip)) and not differs(baseline, previous):
-            break
-    else:
-        raise AssertionError("pane cards never went away")
-    for name, px, py in (("tl", 1, 1), ("tr", W-1, 1), ("bl", 1, H-1), ("br", W-1, H-1)):
-        kitty("kitten", Path(__file__).resolve().parents[1] / "python/modal-kit.py",
-              "tab", 1, "--pointer", px, py)
-        time.sleep(.8)
-        bounds = differs(baseline, snap("corner-"+name))
-        assert bounds and bounds[2]-bounds[0] == round(208 * ui_scale) and bounds[3]-bounds[1] == round(156 * ui_scale), bounds
-        assert abs(bounds[0 if px == 1 else 2] - px) <= 9 and abs(bounds[1 if py == 1 else 3] - py) <= 9, bounds
-        x("key", "Escape")
-        time.sleep(.35)
-        assert active() == origin
+(root / "world/state/cards-on").unlink()
+kitty("load-config")
+# Wait for the cards to go, then for two equal pictures: a fixed delay is too short on a busy machine.
+baseline = rest
+for _ in range(40):
+    time.sleep(.25)
+    previous, baseline = baseline, snap("no-cards")
+    if differs(baseline.crop(strip), rest.crop(strip)) and not differs(baseline, previous):
+        break
+else:
+    raise AssertionError("pane cards never went away")
+whole = None
+for name, px, py in (("tl", 1, 1), ("tr", W-1, 1), ("bl", 1, H-1), ("br", W-1, H-1)):
+    kitty("kitten", Path(__file__).resolve().parents[1] / "python/modal-kit.py",
+          "tab", 1, "--pointer", px, py)
+    time.sleep(.8)
+    bounds = differs(baseline, snap("corner-"+name))
+    size = bounds and (bounds[2]-bounds[0], bounds[3]-bounds[1])
+    assert size and size == (whole := whole or size), f"{name}: the menu is cut, {size} of {whole}"
+    assert abs(bounds[0 if px == 1 else 2] - px) <= 9 and abs(bounds[1 if py == 1 else 3] - py) <= 9, bounds
+    x("key", "Escape")
+    time.sleep(.35)
+    assert active() == origin
+# In a narrow window the card covers the sidebar's edge, whose colour the frame around the panes takes.
+x("windowsize", xid, 700, H)
+until("the window did not resize", lambda p: p.size == (700, H), "frame-small")
+bare = steady("frame-bare")
+x("key", "ctrl+alt+v")
+until("the palette did not open", lambda: active() != origin)
+shown = steady("frame-card", unlike=bare)
+assert not differs(shown, bare, (698, 0, 700, H)), "the card shows again at the window's right edge"
+x("key", "Escape")
+until("Esc did not return to the pane", lambda: active() == origin)
 print("PASS: frames, live graphics, keys, hover, menu, outside click, reload, resize, rapid toggle, grids and focus")

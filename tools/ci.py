@@ -31,7 +31,7 @@ PR = {
     "again": 30,         # ten cards in a row from one waiting program (ask)
     "cards_ink": 20,     # contrast of dimmed panes, light and dark (cards)
     "fuzz": 60,          # seeded random use: pile-ups, leftovers, memory (above)
-    "above": 50,         # bad intermediate swaps, reader and reload (palette)
+    "above": 58,         # bad intermediate swaps, reader and reload (palette)
     "cost": 45,          # pictures and publishes per action, by count (cards)
     "exit": 40,          # what draws ends without a signal: kitty and the card (exit_save)
     "tabnav": 3,         # keyboard order follows grouped rows (panes)
