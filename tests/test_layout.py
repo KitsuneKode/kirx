@@ -537,14 +537,10 @@ class PxbarPaddingTests(unittest.TestCase):
                 self.assertEqual([len(ln.split()) for ln in lines], [2], lines)
         for name in ("kittymux-pxbar", "kittymux-pxbar-cards"):
             with open(os.path.join(L.SHADERS, name + ".pipeline"), encoding="utf-8") as f:
-                groups = f.read().split("startgroup\n")[1:]
-            always = [g for g in groups if "animation_stop 200\n" not in g and "viewport_size 0.00001" not in g]
-            self.assertEqual(len(always), 1, name)
-        # What keeps the cards' picture and what trusts it start with the same events and count the same time.
-        events = [ln for g in groups for ln in g.splitlines() if "animation_start" in ln]
-        self.assertEqual((len(events), len(set(events))), (2, 1))
-        self.assertIn("    attach\n", always[0])
-        self.assertIn("animation_duration 200\n", always[0])
+                words = [ln.split()[0] for ln in f if ln.strip() and not ln.startswith("#")]
+            self.assertEqual(words.count("startgroup"), 1, name)
+            self.assertNotIn("textures", words)             # a texture per window, as large as the largest window so far
+            self.assertNotIn("animation_start", words)      # a group that plays is a frame per tick
 
     def test_the_cursor_trail_is_opt_in_and_needs_kitty_0_37(self):
         d = tempfile.mkdtemp()

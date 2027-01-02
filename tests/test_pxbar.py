@@ -376,44 +376,6 @@ class ResizeTest(unittest.TestCase):
         self.assertEqual(self.publish(laid_out=1152, owner=False), (True, False, True))
 
 
-class KeptCardsTest(unittest.TestCase):
-    """The pane cards' shader draws from a kept layer (kittymux-pxbar-cards.pipeline): it has to hear of every change, and only of those."""
-
-    def events(self, *scenes, sizes=((1600, 1000),), clear=False):
-        from unittest.mock import patch
-        fired, left = [], list(sizes)
-        size = lambda osw: dict(zip(("framebuffer_width", "framebuffer_height"), left.pop(0) if len(left) > 1 else left[0]))
-        fdt = types.SimpleNamespace(get_boss=lambda: types.SimpleNamespace(os_window_map={9: None}, set_background_image=lambda *a, **k: None),
-                                    get_options=lambda: types.SimpleNamespace(background_image=(), background_image_layout="tiled"),
-                                    fire_custom_shader_event=lambda name, osw: fired.append((name, osw)), get_os_window_size=size,
-                                    mark_os_window_dirty=lambda *_: None, wakeup_main_loop=lambda: None)
-        pic = types.SimpleNamespace(png=b"", hits=(), start=0, shown=0, total=0)
-        store = types.SimpleNamespace(**{**vars(PX._S), "windows": {}, "view": {}, "largest": (0, 0)})
-        with patch.object(PX, "_S", store), patch.object(PX, "_resources", return_value=None), patch.object(PX, "hook_exit"), \
-                patch.object(PX, "one_frame_per_letter"), patch.object(PX, "font_points", return_value=11.0), \
-                patch.object(PX, "material_alpha", return_value=1.0), patch.object(PX, "configured_background", return_value=(None, "tiled")), \
-                patch.dict(sys.modules, {"kitty.fast_data_types": fdt, "kittymux_barpx": types.SimpleNamespace(render=lambda *a, **k: pic)}):
-            for width, rows in scenes:
-                with patch.object(PX, "metrics", return_value=(width, 1000, 1.0)):
-                    PX.publish(9, rows, None)
-            if clear:
-                PX.clear(9)
-        return fired
-
-    def test_a_new_sidebar_width_is_a_change_and_another_row_is_not(self):
-        import kittymux_groups as G
-        other = G.group([G.Row(tab_id=1, title="t", project="p", active=True)])
-        self.assertEqual(self.events((240, ()), (240, other)), [("kirx-cards", 0)])
-        self.assertEqual(len(self.events((240, ()), (52, ()))), 2)
-
-    def test_the_picture_going_away_is_a_change(self):
-        self.assertEqual(len(self.events((240, ()), clear=True)), 2)
-
-    def test_a_window_larger_than_all_before_tells_every_window(self):
-        fired = self.events((240, ()), (52, ()), (240, ()), sizes=((1600, 1000), (1600, 1000), (1600, 1200)))
-        self.assertEqual([osw for _, osw in fired], [0, 9, 0])
-
-
 class ReloadFeedTest(unittest.TestCase):
     def test_only_a_pre_window_feed_is_replaced_on_upgrade(self):
         from unittest.mock import Mock, patch

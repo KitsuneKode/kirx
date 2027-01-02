@@ -1,37 +1,7 @@
-# kittymux pxbar with pane cards. Headers, outlines and what is muted hardly ever change, so they are kept in a texture of their own.
-#   focus, a tab or the cards moved   the last group works it all out and draws it, in one pass: you are waiting for this frame
-#   0.2 s later, once it is calm      the second group does that work again and keeps the result
-#   every other frame, every letter   the last group draws from what was kept, at half the cost
-# kitty counts the 0.2 s (animation_progress) and always draws the frame in which the second group stops (kitty/shaders.c,
-# custom_shader_needs_render). The same events start both, so they agree. kittymux_pxbar.shader_event fires user:kirx-cards.
-# Keep the work of every frame in ONE group: each further one is another pass over the whole window in 16-bit colour.
-textures persist
-
-# No pixel. The last group is attached to it: that makes it run for every frame AND know how long ago something moved.
+# kittymux pxbar with pane cards: headers and outlines (kittymux-cards), then the outline of the focused pane where there are no
+# cards, then the sidebar. ONE group: each further group, and each further pipeline, is another pass over the whole window in 16-bit colour.
+# No kept texture either: with four panes it saved 1 ms of 11, for 33 MB of graphics memory in every window.
 startgroup
-    animation_step 0
-    viewport_size 0.00001 0.00001
-    output_texture persist
-    var bool NOTHING = true
-    shaders kittymux-cards
-endgroup
-
-# Skips its pixels until the 0.2 s are over. Then it plays in reverse for a moment, and its first frame of that keeps the result.
-startgroup
-    animation_start user:kirx-cards | window-focus-in | tab-change | os-window-focus-in
-    animation_stop 200
-    animation_reverse 1
-    animation_step 0
-    output_texture persist
-    var bool STORE = true
-    shaders kittymux-cards
-endgroup
-
-startgroup
-    attach
-    animation_start user:kirx-cards | window-focus-in | tab-change | os-window-focus-in
-    animation_stop never
-    animation_duration 200
     animation_step 0
     var bool HAS_CARDS = true
     shaders kittymux-cards kittymux-panefocus kittymux-pxbar
