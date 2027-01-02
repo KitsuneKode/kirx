@@ -451,6 +451,13 @@ S
   4|drag)
     SLUG="04-drag"
     echo "mouse_hide_wait 0" >> "$CFG/kitty.conf"
+    echo "window_padding_width 0" >> "$CFG/kitty.conf"
+    # Use the 48 px compact rail where drop_spans maps directly to pixel tab rows on main
+    PYTHONPATH="$REPO/python" python3 - "$STATE" <<'PY'
+import sys
+import kittymux_layout as L
+L.save(sys.argv[1], 0, L.Layout("left", "compact", 22))
+PY
     cat > "$T/session" <<S
 os_window_class kmx-clip
 new_tab
@@ -464,54 +471,63 @@ launch $T/agent claude working 'Retry imports' 'Testing retry delay' '● Testin
 focus_tab 0
 S
     start_kitty "$T/session"
-    sleep 1.5
-    # Probe sidebar hits so we know the exact pixel coordinates of Tab 2 ("Retry imports") and right pane header
-    K kitten "$REPO/tests/probe_pxbar.py" "$T/bar.json" || fail "probe_pxbar failed"
-    read -r BAR_X TAB2_Y RIGHT_X HDR_Y < <(python3 - "$T/bar.json" "$W" <<'PY'
-import json, sys
-data = json.load(open(sys.argv[1]))
-W = int(sys.argv[2])
-state = next(iter(data["windows"].values()))
-tabs = [h for h in state["hits"] if h[0] == "tab"]
-right = state["right"]
-row2 = tabs[-1]
-print(right // 2, (row2[1] + row2[2]) // 2, right + int((W - right) * 0.72), 20)
+    PYTHONPATH="$REPO/python" python3 - "$STATE" "$KPID" <<'PY'
+import sys
+import kittymux_layout as L
+L.save(sys.argv[1], int(sys.argv[2]), L.Layout("left", "compact", 22))
 PY
-    )
-    # Turn on title bars so the right pane header is a native kitty drag handle
-    K action toggle_window_title_bars
-    sleep 0.5
+    K load-config; sleep 0.35; K load-config; sleep 0.9
+    # Probe exact compact-rail tab row AND right-pane title bar geometry directly from kitty
+    cat > "$T/probe_drag.py" <<'PY'
+import json
+from kittens.tui.handler import result_handler
+def main(args): return ""
+@result_handler(no_ui=True)
+def handle_result(args, answer, wid, boss):
+    import sys
+    from kitty.fast_data_types import cell_size_for_window
+    tm = boss.active_tab_manager
+    osw = tm.os_window_id
+    rt = sys.modules.get("_kittymux_pxbar_rt")
+    st = (rt.windows.get(osw, {}) if rt else {}) or {}
+    hits = [h for h in st.get("hits", []) if getattr(h, "kind", None) == "tab"]
+    tab2 = hits[-1]
+    bx = st.get("right", 48) // 2
+    by = (tab2.y0 + tab2.y1) // 2
+    rw = list(tm.active_tab.windows)[-1]
+    g = rw.geometry
+    _, ch = cell_size_for_window(osw)
+    return json.dumps([bx, by, (g.left + g.right) // 2, g.top + ch // 2])
+PY
+    read -r BAR_X TAB2_Y RIGHT_X HDR_Y < <(K kitten "$T/probe_drag.py" | python3 -c 'import json,sys; a=json.load(sys.stdin); print(a[0], a[1], a[2], a[3])')
     start_rec "$T/raw.mp4"
     sleep 0.9
-    # Smoothly drag right pane's header across to "Retry imports" tab in sidebar
-    X mousemove "$RIGHT_X" "$HDR_Y"
-    sleep 0.25
-    X mousedown 1
-    sleep 0.25
-    for step in $(seq 1 14); do
-      nx=$(( RIGHT_X + (BAR_X - RIGHT_X) * step / 14 ))
-      ny=$(( HDR_Y + (TAB2_Y - HDR_Y) * step / 14 ))
+    # Drag right pane's title bar smoothly onto "Retry imports" on the compact rail
+    X mousemove "$RIGHT_X" "$HDR_Y" mousedown 1
+    sleep 0.4
+    for step in $(seq 1 10); do
+      nx=$(( RIGHT_X + (BAR_X - RIGHT_X) * step / 10 ))
+      ny=$(( HDR_Y + (TAB2_Y - HDR_Y) * step / 10 ))
       X mousemove "$nx" "$ny"
-      sleep 0.07
+      sleep 0.1
     done
-    sleep 0.2
+    sleep 0.45
     X mouseup 1
-    sleep 0.35
-    # Focus the destination tab to show the moved pane now split inside Retry imports
+    sleep 0.7
+    K ls | python3 -c 'import json,sys; ts=[(t["title"], len(t["windows"])) for t in json.load(sys.stdin)[0]["tabs"]]; print("clip4 tabs:", ts); assert len(ts) == 2 and ts[1][1] == 2, ts' >&2
     X mousemove "$BAR_X" "$TAB2_Y" click 1
     sleep 2.0
     stop_rec
     cp "$T/raw.mp4" "$RAW_OUT"
-    echo "$SLUG 6.2" > "$META_OUT"
+    echo "$SLUG 6.4" > "$META_OUT"
     ;;
 
   5|reconnect)
     SLUG="05-reconnect"
     command -v rex >/dev/null || fail "rex missing"
     unshare -Urn true || fail "unshare -Urn unavailable"
-    # Run the isolated veth + private rex server inside unshare -Urn, recording onto our Xvfb display
     env -i PATH="$PATH" HOME="$T/home" USER=dev T="$T" REPO="$REPO" DISP="$DISP" W="$W" H="$H" \
-      CFG="$CFG" STATE="$STATE" RUN="$RUN" LANG=C.UTF-8 SHELL=/bin/sh TERM=xterm-256color \
+      CFG="$CFG" STATE="$STATE" RUN="$RUN" WORK="$WORK" LANG=C.UTF-8 SHELL=/bin/sh TERM=xterm-256color \
       REX_AUTOSTART=0 DO_NOT_TRACK=1 TMPDIR="$T" \
       unshare -Urn --pid --fork --mount-proc --kill-child bash -s <<'NS'
 set -euo pipefail
@@ -520,7 +536,12 @@ export LIBGL_ALWAYS_SOFTWARE=1 __GLX_VENDOR_LIBRARY_NAME=mesa DISPLAY=$DISP
 far=tunnel://127.0.0.1:8010
 there=http://192.0.2.2:8010
 pids=()
-cleanup_ns() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; }
+RELAY_PID=""
+cleanup_ns() {
+  [ -n "$RELAY_PID" ] && kill "$RELAY_PID" 2>/dev/null || true
+  for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+  wait 2>/dev/null || true
+}
 trap cleanup_ns EXIT
 ip link set lo up
 ip link add here type veth peer name there
@@ -536,26 +557,59 @@ unshare -n bash -ec '
 ' _ "$there" >"$T/far.log" 2>&1 & farpid=$!; pids+=("$farpid")
 for _ in $(seq 100); do [ -s "$T/ready" ] && break; sleep .05; done
 ip link set there netns "$farpid"
-python3 - <<'RELAY' >"$T/relay.log" 2>&1 & pids+=("$!")
-import asyncio
+
+python3 - "$T/cut" <<'RELAY' >"$T/relay.log" 2>&1 &
+import asyncio, os, sys
+CUT = sys.argv[1]
+conns = set()
+
 async def pump(r, w):
     try:
         while data := await r.read(65536):
+            if os.path.exists(CUT):
+                break
             w.write(data)
             await w.drain()
+    except Exception:
+        pass
     finally:
-        w.close()
+        try: w.close()
+        except Exception: pass
+
+async def watch_cut():
+    while True:
+        if os.path.exists(CUT) and conns:
+            for w in list(conns):
+                try: w.close()
+                except Exception: pass
+            conns.clear()
+        await asyncio.sleep(0.05)
+
 async def relay(r, w):
+    if os.path.exists(CUT):
+        await asyncio.sleep(0.4)
+        w.close()
+        return
     try:
-        peer, target = await asyncio.wait_for(asyncio.open_connection("192.0.2.2", 8010), 1.5)
+        peer, target = await asyncio.wait_for(asyncio.open_connection("192.0.2.2", 8010), 1.0)
     except (OSError, TimeoutError):
-        return w.close()
-    await asyncio.gather(pump(r, target), pump(peer, w), return_exceptions=True)
+        w.close()
+        return
+    conns.add(w); conns.add(target)
+    try:
+        await asyncio.gather(pump(r, target), pump(peer, w), return_exceptions=True)
+    finally:
+        conns.discard(w); conns.discard(target)
+
 async def main():
-    async with await asyncio.start_server(relay, "127.0.0.1", 8010) as s:
+    asyncio.create_task(watch_cut())
+    async with await asyncio.start_server(relay, "127.0.0.1", 8010, reuse_address=True) as s:
         await s.serve_forever()
+
 asyncio.run(main())
 RELAY
+RELAY_PID=$!
+
 F() { rex --autostart=false --timeout=2s -S "$there" "$@"; }
 for _ in $(seq 80); do F ls >/dev/null 2>&1 && break; sleep .1; done
 F new --shell none buildbox -- bash -c '
@@ -570,9 +624,13 @@ F new --shell none buildbox -- bash -c '
 ' >/dev/null
 cat > "$T/rec-session" <<S
 os_window_class kmx-clip
+new_tab search.ts
+cd $WORK/orchard
+launch $T/agent neovim idle 'search.ts' '' '\033[35mconst\033[0m q = input.value.trim()\n'
 new_tab Run tests · buildbox
+cd $WORK/api
 launch --title "Run tests · buildbox" $REPO/bin/kirx rex attach -S "$far" buildbox
-focus_tab 0
+focus_tab 1
 S
 kitty -o linux_display_server=x11 --class kmx-clip --session "$T/rec-session" >"$T/k.log" 2>&1 &
 kp=$!; pids+=("$kp")
@@ -580,20 +638,29 @@ SOCK=unix:$RUN/mykitty-$kp
 for _ in $(seq 120); do [ -S "${SOCK#unix:}" ] && break; sleep .1; done
 for _ in $(seq 80); do kitty @ --to "$SOCK" get-text 2>/dev/null | grep -q "checks passed" && break; sleep .1; done
 wid=$(xdotool search --onlyvisible --class kmx-clip 2>/dev/null | head -1)
-xdotool windowmove "$wid" 0 0 windowsize "$wid" "$W" "$H" mousemove $((W - 40)) $((H - 40))
-sleep 0.8
+xdotool windowmove "$wid" 0 0 windowsize "$wid" $((W - 8)) $((H - 8))
+sleep 0.25
+xdotool windowsize "$wid" "$W" "$H" mousemove $((W - 40)) $((H - 40))
+PYTHONPATH="$REPO/python" python3 - "$STATE" "$kp" <<'PY'
+import sys
+import kittymux_layout as L
+L.save(sys.argv[1], int(sys.argv[2]), L.Layout("left", "full", 22))
+PY
+kitty @ --to "$SOCK" load-config; sleep 0.35; kitty @ --to "$SOCK" load-config; sleep 0.8
 ffmpeg -loglevel error -y -f x11grab -framerate 30 -video_size "${W}x${H}" -i "$DISP" \
   -c:v libx264 -preset ultrafast -crf 12 -pix_fmt yuv420p "$T/raw.mp4" &
 fp=$!; pids+=("$fp")
 sleep 1.1
-# Cut the link to buildbox cleanly -> pane immediately keeps screen and shows "Connection lost."
+# Cut the link to buildbox cleanly -> pane immediately keeps screen and says "Connection lost."
+touch "$T/cut"
 ip link set here down
-for _ in $(seq 80); do kitty @ --to "$SOCK" get-text 2>/dev/null | grep -q "Connection lost" && break; sleep .1; done
-sleep 2.0
-# Restore the link -> pane reconnects automatically without losing its screen
+for _ in $(seq 50); do kitty @ --to "$SOCK" get-text 2>/dev/null | grep -Eq "Connection lost|not running|Trying" && break; sleep .1; done
+sleep 2.2
+# Bring the link back -> kirX reconnects automatically without losing its screen
 ip link set here up
-for _ in $(seq 100); do kitty @ --to "$SOCK" get-text 2>/dev/null | grep -q "Connection lost" || break; sleep .1; done
-sleep 2.1
+rm -f "$T/cut"
+for _ in $(seq 100); do kitty @ --to "$SOCK" get-text 2>/dev/null | grep -Eq "Connection lost|not running|Trying" || break; sleep .1; done
+sleep 2.0
 kill -INT "$fp" 2>/dev/null || true; wait "$fp" 2>/dev/null || true
 NS
     cp "$T/raw.mp4" "$RAW_OUT"

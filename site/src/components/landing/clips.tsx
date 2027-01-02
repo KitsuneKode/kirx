@@ -16,6 +16,23 @@ const CLIPS: ClipProps[] = [
     label: 'Close a tab by mistake, press Undo, and the same running program comes back still counting',
     sentence: 'Close a tab by mistake, press Undo within 30 seconds, and the same program returns still counting.',
   },
+  {
+    slug: '04-drag',
+    label: 'Drag a pane title bar onto another tab in the sidebar to move the split across',
+    sentence: 'Drag a pane’s title bar onto another tab in the sidebar to move that split across.',
+  },
+  {
+    slug: '02-survive',
+    label: 'Kill kitty while a local Rex workspace runs, open it again, and the running program comes back still counting',
+    sentence: 'In a local Rex workspace, you can kill kitty completely and open it again with the running program still alive.',
+    note: 'Ordinary kitty tabs stop on quit; persistent workspaces use a local Rex server.',
+  },
+  {
+    slug: '05-reconnect',
+    label: 'Connection to a remote machine drops, the pane keeps its screen and says so, then reconnects on its own',
+    sentence: 'Cut the link to a remote machine and the pane keeps its screen, says so, and reconnects on its own.',
+    note: 'Remote Rex over SSH (beta). Keys typed while offline are not sent.',
+  },
 ];
 
 export function Clips() {
@@ -24,7 +41,7 @@ export function Clips() {
       <div className="bounds">
         <div className="clips-head">
           <h2 id="in-kitty-title">In real kitty.</h2>
-          <p>Short captures from kitty 0.51.1 with synthetic projects. One command records all of them again.</p>
+          <p>Six short captures from kitty 0.51.1 with synthetic projects. One command records all of them again.</p>
         </div>
         <div className="clips-list">
           {CLIPS.map((c) => (

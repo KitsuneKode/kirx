@@ -17,4 +17,6 @@ site/.shots/
 site/content/docs/
 site/public/assets/*
 !site/public/assets/shots/
+!site/public/assets/clips/
 site/src/generated/
+.clips-x/

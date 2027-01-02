@@ -1,0 +1,81 @@
+{
+  "placeholder": true,
+  "note": "Recorded before motion and sidebar branches merge; regenerate with: bash tools/build-site-clips.sh",
+  "commit": "58cf62e5",
+  "recorded_at": "2027-01-02T10:02:19Z",
+  "command": "bash tools/build-site-clips.sh",
+  "clips": [
+    {
+      "slug": "01-undo",
+      "webm": "/assets/clips/01-undo.webm",
+      "mp4": "/assets/clips/01-undo.mp4",
+      "poster": "/assets/clips/01-undo.webp",
+      "width": 960,
+      "height": 540,
+      "webm_kb": 29.6,
+      "mp4_kb": 29.5,
+      "poster_kb": 9.8,
+      "x_mp4_kb": 59.1
+    },
+    {
+      "slug": "02-survive",
+      "webm": "/assets/clips/02-survive.webm",
+      "mp4": "/assets/clips/02-survive.mp4",
+      "poster": "/assets/clips/02-survive.webp",
+      "width": 960,
+      "height": 540,
+      "webm_kb": 32.1,
+      "mp4_kb": 36.5,
+      "poster_kb": 11.0,
+      "x_mp4_kb": 66.2
+    },
+    {
+      "slug": "03-waiting",
+      "webm": "/assets/clips/03-waiting.webm",
+      "mp4": "/assets/clips/03-waiting.mp4",
+      "poster": "/assets/clips/03-waiting.webp",
+      "width": 960,
+      "height": 540,
+      "webm_kb": 75.2,
+      "mp4_kb": 46.9,
+      "poster_kb": 17.4,
+      "x_mp4_kb": 90.4
+    },
+    {
+      "slug": "04-drag",
+      "webm": "/assets/clips/04-drag.webm",
+      "mp4": "/assets/clips/04-drag.mp4",
+      "poster": "/assets/clips/04-drag.webp",
+      "width": 960,
+      "height": 540,
+      "webm_kb": 88.4,
+      "mp4_kb": 67.8,
+      "poster_kb": 12.9,
+      "x_mp4_kb": 125.4
+    },
+    {
+      "slug": "05-reconnect",
+      "webm": "/assets/clips/05-reconnect.webm",
+      "mp4": "/assets/clips/05-reconnect.mp4",
+      "poster": "/assets/clips/05-reconnect.webp",
+      "width": 960,
+      "height": 540,
+      "webm_kb": 35.3,
+      "mp4_kb": 27.8,
+      "poster_kb": 9.3,
+      "x_mp4_kb": 55.7
+    },
+    {
+      "slug": "06-palette",
+      "webm": "/assets/clips/06-palette.webm",
+      "mp4": "/assets/clips/06-palette.mp4",
+      "poster": "/assets/clips/06-palette.webp",
+      "width": 960,
+      "height": 540,
+      "webm_kb": 78.0,
+      "mp4_kb": 59.1,
+      "poster_kb": 13.9,
+      "x_mp4_kb": 108.2
+    }
+  ]
+}
