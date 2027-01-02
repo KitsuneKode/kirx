@@ -262,7 +262,29 @@ class ControlsTest(unittest.TestCase):
         def bands(state):
             rows = [G.Row(1, "Work", "web", state=state, meta="Run tests?"), G.Row(2, "Next", "web")]
             return B.render(G.group(rows), pal(), 260, 500).hits
-        self.assertEqual(bands("waiting"), bands("idle"))
+        base = bands("idle")
+        for state in ("working", "waiting", "limited", "error", "done"):
+            self.assertEqual(bands(state), base, state)
+
+    def test_waiting_question_gets_second_line_at_240px_cut_at_end(self):
+        rows = [
+            G.Row(1, "Review findings", "rice", branch="feat/x", state="waiting", mark="claude",
+                  meta="Allow edit to Notifs.qml?", meta_tone="waiting"),
+            G.Row(2, "Next tab", "rice", branch="feat/x", state="idle", mark="claude"),
+        ]
+        calls = []
+        with patch.object(B, "_faded", wraps=B._faded) as draw:
+            pic = B.render(G.group(rows), pal(), width=240, height=300)
+            calls = [(a[1], a[2], a[3], a[6], kw) for a, kw in draw.call_args_list]
+        title_call = next(c for c in calls if c[2] == "Review findings")
+        q_call = next(c for c in calls if c[2] == "Allow edit to Notifs.qml?")
+        self.assertGreater(q_call[1], title_call[1])          # second line below title
+        self.assertEqual(q_call[0], title_call[0])            # aligned with title column
+        self.assertGreaterEqual(q_call[3], 150)               # full row width, not squeezed beside title
+        self.assertFalse(q_call[4].get("mid", False))         # never cut in the middle
+        # Switching to idle must keep both row hit bands identical.
+        idle = B.render(G.group([replace(rows[0], state="idle", meta=""), rows[1]]), pal(), width=240, height=300)
+        self.assertEqual([h for h in pic.hits if h.kind == "tab"], [h for h in idle.hits if h.kind == "tab"])
 
     def test_folded_project_is_a_pageable_entry_and_not_a_tab(self):
         groups = [G.Group("quiet", "", (), hidden=12), *session()]

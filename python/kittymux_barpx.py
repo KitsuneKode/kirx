@@ -38,7 +38,9 @@ STACK_MAX = dp.STACK_MAX
 MIN_TITLE_ROOM = 88           # narrow bars trim the stack before squeezing the tab name
 TEXT_X = PAD + TILE + TILE_GAP
 LINE = 18           # one line of text
+SUB_LINE = 16       # second line of a project row: waiting question, error, path or status
 ROW_PAD = 7         # above and below a row's text: one line makes a 32 px row
+PROJECT_ROW_H = 46  # fixed two-line project row: waiting questions never push rows below them
 ACTIVE_R = 10       # the one radius
 HEADER_H = 44
 LABEL_H = 32        # a group's label, with the space above it
@@ -351,6 +353,22 @@ def _height(n: int) -> int:
     return 2 * ROW_PAD + LINE * n
 
 
+def _project_sub(row: G.Row, branch: str) -> tuple[str, bool]:
+    """Second line of a fixed-height project row: (text, urgent). Never reads working steps, so project order stays quiet at rest."""
+    if not row.muted and row.state in SPOKEN and row.meta:
+        return row.meta, row.state in NEEDS
+    place = shown_path(row.path, branch)
+    if place:
+        return place, False
+    if not row.muted and row.state == "working":
+        return "Working", False
+    if not row.muted and row.state == "done":
+        return "Finished", False
+    if row.branch and row.branch != branch and row.branch not in G.DEFAULT_BRANCHES:
+        return row.branch, False
+    return "", False
+
+
 def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, alpha: float = 1.0) -> int:
     shades = pt.row_inks[row.active]
     current = pt.current_scope is None or row.scope == pt.current_scope
@@ -371,11 +389,15 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
         end -= pt.text_w("100%", T_META, family=UI, tnum=True) + STEP       # a long title's end stays put from 9% to 100%
     room = max(10, end - text_x)
     tw = _faded(pt, text_x, cy, row.title or "Untitled", T_TITLE, ink, room, weight=MEDIUM if row.state in NEEDS and not row.muted else REGULAR, family=UI)
-    beside = ("" if _agent_row(row, activity) else row.project) if activity else shown_path(row.path, branch)
-    if not activity and row.meta and row.state in SPOKEN and not row.muted:
-        beside = row.meta
-    if beside and room - tw > 40:
-        _faded(pt, text_x + tw + STEP, cy, beside, T_META, shades.detail, room - tw - STEP, family=UI)
+    if activity:
+        beside = "" if _agent_row(row, activity) else row.project
+        if beside and room - tw > 40:
+            _faded(pt, text_x + tw + STEP, cy, beside, T_META, shades.detail, room - tw - STEP, family=UI)
+    else:
+        sub, urgent = _project_sub(row, branch)
+        if sub:
+            sub_ink = shades.current if urgent else shades.detail
+            _faded(pt, text_x, cy + SUB_LINE, sub, T_META, sub_ink, max(10, right - text_x), family=UI)
     if _agent_row(row, activity):
         cy += LINE
         w = pt.text_w(row.age, T_META, family=UI, tnum=True) if row.age else 0
@@ -516,8 +538,9 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     cap = stack_cap(width)
     words = {id(r): _lines(pt, r, activity and not g.heading, max(10, right - title_x(len(row_tiles(r, cap)), cap)))
              for g in groups for r in g.rows}
-    tall = {id(r): _height(1 + len(words[id(r)]) + _agent_row(r, activity and not g.heading))
-            + (MESSAGE_GAP if words[id(r)] else 0) for g in groups for r in g.rows}
+    tall = {id(r): (_height(1 + len(words[id(r)]) + _agent_row(r, True)) + (MESSAGE_GAP if words[id(r)] else 0)
+                    if activity and not g.heading else PROJECT_ROW_H)
+            for g in groups for r in g.rows}
     # Only the last screenful. kitty takes a complete PNG, but an unchanged row needs no new text or tile paint.
     previous = row_cache.copy() if row_cache is not None else {}
     if row_cache is not None:
