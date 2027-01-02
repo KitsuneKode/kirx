@@ -12,6 +12,8 @@ The terminal is the content. Every pane is a card with a name you can read and b
 
 ## Target and today
 
+New installs select the left sidebar and request cards. Kitty keeps regular headers when graphics or shader support is missing.
+
 | Element | Target | Today |
 | --- | --- | --- |
 | Pane surface | A card for every pane, with a gap between cards | The active pane keeps its outline when a menu or card opens, including on narrow panes with no header buttons. With `cards` on (experimental, kitty 0.51.1), both left sidebar widths keep the same header height and gaps when the atlas fits. |

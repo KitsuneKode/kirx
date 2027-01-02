@@ -2,7 +2,7 @@
 
   kirx palette     start here (ctrl+alt+shift+space). Find tabs, agents, sessions, actions and Settings.
 
-  kirx doctor      check your install; doctor --bundle [DIR] writes generated, private support facts
+  kirx doctor      quick check; doctor --full runs all checks; doctor --bundle [DIR] writes generated, private support facts
   kirx demo        try kirX in an isolated window (your config is never touched)
   kirx hooks       print the Claude Code hook config;  --install merges it (backup first)
   kirx layout      switch this kitty's bar on the fly:
@@ -59,7 +59,7 @@
   kirx keys        chords your own kitty config and kirX both define (kirX's wins: it loads later): keys [conflicts]
   kirx headers     when panes have a header: headers [always|splits|never|cycle|show]
   kirx screenshot  PNG of this kitty window (kitty's own renderer): screenshot [--tab|--window] [FILE]
-  kirx upgrade     after a git pull: refresh links, reload every running kitty twice, run doctor
+  kirx upgrade     download a release (--rollback restores the last one), or refresh a checkout after git pull
   kirx uninstall   show what install.sh added (dry run); --yes removes it, --purge also deletes the state dir
   kirx workflow    internal nav, newtab, scratch and session helpers used by the shell shims
   kirx version
