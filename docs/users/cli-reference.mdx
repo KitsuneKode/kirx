@@ -148,7 +148,7 @@ If the connection drops or the laptop sleeps, the pane stays. A gap under a seco
 | Ctrl+P | Stop trying, or go on |
 | Ctrl+Q | Close the pane. The program keeps running on Rex |
 
-kirX tries at once and then after growing pauses, up to a minute apart for another machine and 15 seconds for this one. It tries again within seconds when the computer wakes or its network changes. What you type while the connection is down is not sent, then or later, and the line says so. Hold Shift to scroll or select with the mouse. When the connection is back, the pane shows the program as it is now. If the session ended meanwhile, it says so and waits for a key.
+kirX tries at once and then after growing pauses, up to a minute apart for another machine and 15 seconds for this one. It tries again within seconds when the computer wakes or its network changes. What you type while the connection is down is not sent, then or later, and the line says so. If keys were on their way when it dropped, the line says **Your last keys may not have arrived.** kirX does not send them again, because the program may have got them. Hold Shift to scroll or select with the mouse. When the connection is back, the pane shows the program as it is now. If the session ended meanwhile, it says so and waits for a key.
 
 A line to another machine can die without a word. An idle pane notices after about 30 seconds, and a key you press finds out within five.
 
@@ -166,7 +166,7 @@ If ssh has a question, such as a new host key or a passphrase, the pane says so 
 
 | The line says | What to do |
 |---|---|
-| `studio is asleep. Its work is paused too.` | Enter wakes it. kirX does not knock until you do. |
+| `studio is asleep. Its work is paused too.` | Enter connects again, which wakes it if your `ssh` does. kirX does not try until you do. |
 | `studio did not accept the login.` | Enter, then answer ssh. |
 | `studio has a host key to check.` | Enter, then compare the key that ssh shows. |
 | `studio has another host key now. Check why.` | Find out why before you remove the old key. |
@@ -176,15 +176,9 @@ If ssh has a question, such as a new host key or a passphrase, the pane says so 
 
 kirX closes the connection five minutes after the last pane or forward for that machine closed and its last agent stopped working. An open pane keeps the connection. Rex itself also connects to the `ssh://` machines you have saved in it, whatever kirX does, and that can keep a cloud machine awake.
 
-While the connection is up, agents on that machine that need you appear in the inbox with its name, even if no pane shows them.
+The first connection to a far machine takes some seconds, most of them for signing in. Once you have opened a machine from this kitty, opening the palette connects to it in advance if that needs no answer from you. If you then choose nothing there, the connection closes within a minute or two.
 
-To change how kirX connects without editing your ssh configuration, write `~/.config/kittymux/rex-ssh.json`:
-
-```json
-{"ssh://studio": {"options": {"ConnectTimeout": "20"}, "before": ["vpn-up"], "wake": ["wake-studio"]}}
-```
-
-`before` runs ahead of each new connection. `wake` runs when you wake a machine that is asleep. Both are lists of words, not shell lines. `options` accepts `CertificateFile`, `ConnectTimeout`, `HostKeyAlias`, `HostName`, `IdentitiesOnly`, `IdentityAgent`, `IdentityFile`, `Port`, `ProxyCommand`, `ProxyJump` and `User`.
+kirX has no connection settings of its own. Put a jump host, an identity or a timeout for the machine in your ssh configuration. Forwards in it (`LocalForward`, `RemoteForward`) are left to your own `ssh`.
 
 ## `kirx phone`
 
