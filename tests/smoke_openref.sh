@@ -18,9 +18,12 @@ sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPI
 : > "$PROJ/src/app.py"
 mkdir -p "$T/bin"; printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s/ed.out"\n' "$T" > "$T/bin/nvim"; chmod +x "$T/bin/nvim"   # named like nvim: kittymux passes +LINE to it
 sed "s|@KITTYMUX_HOME@|$HOME_DIR|g" "$HOME_DIR/open-actions.conf.tpl" > "$CFG/open-actions.conf"
+# no margin or padding: click() counts cells from the corner, and kitty 0.49.2 finds no link in the padding above the first line
 cat > "$CFG/kitty.conf" <<CONF
 allow_remote_control socket-only
 geninclude $HOME_DIR/python/kittymux_layout.py
+window_margin_width 0
+window_padding_width 0
 CONF
 printf 'launch --cwd=%s sh -c "printf \\"see src/app.py:42:7 and nowhere/none.py:3 ok\\\\n\\"; exec sleep 600"\n' "$PROJ" > "$T/session"
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY=$DISP \
