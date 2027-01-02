@@ -7,8 +7,30 @@ import re
 API_MIN, API_MAX = 20, 76               # below 20 a closed block cannot be brought back
 
 
+TERMINAL_CREATOR = "com.superlogical.terminal"
+
+
 class ProtocolError(Exception):
     pass
+
+
+class Declined(ProtocolError):
+    """The server answered a request with an error."""
+
+    def __init__(self, method, error):
+        super().__init__(f"Rex declined {method}")
+        status = error.get("status") if isinstance(error, dict) else None
+        # Asked about a block that left its session, own_block answers 400 where the others answer 404.
+        self.gone = status == 404 or (method, status) == ("session.own_block", 400)
+
+
+def refusal(reply, method):
+    """The result in an answer. One that says no, or nothing, raises."""
+    if reply.get("error"):
+        raise Declined(method, reply["error"])
+    if not isinstance(reply.get("payload"), dict):
+        raise ProtocolError(f"invalid Rex result for {method}")
+    return reply["payload"]
 
 
 class RevisionMismatch(ProtocolError):

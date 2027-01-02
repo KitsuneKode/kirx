@@ -152,7 +152,7 @@ for page, key in (("menu", None), ("palette", "ctrl+alt+v"), ("activity", "ctrl+
         shot = until("the sidebar row stayed lit", lambda p: not differs(p, start), "rest")
     else:
         shot = steady("row-lit", row, start)
-    frames.write_bytes(b"")
+    frames.unlink(missing_ok=True), frames.touch()
     record.touch()
     time.sleep(.35)
     # A window at rest is not drawn again. The first batch needs a picture to compare the first key with, so move the pointer there and back.
