@@ -71,7 +71,7 @@ def card(theme, scale, query="", **kw):
 
 def find(theme, scale, **kw):
     import kittymux_findpx
-    rows = [("web", "claude", "", "", "", False), ("", "", "const ", "price", " = 12 // 青空 rocket 🚀", True), ("", "", "the ", "price", " of a seat", False)]
+    rows = [("web", "claude", "", "", "", False), ("", "", "const ", "price", " = 12 // of 青空 rocket 🚀", True), ("", "", "the ", "price", " of a seat", False)]
     return kittymux_findpx.render(palette(theme), int(900 * scale), int(640 * scale), scale, "price", 2, "2 of 14", rows, 0x9A6700, 0x3A3420, **kw)
 
 

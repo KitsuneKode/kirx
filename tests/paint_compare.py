@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Draw every scene with both painters and compare them: `python3 tests/paint_compare.py [SHEET_DIR]`.
 
-Two things are different on purpose, so Cairo is asked to do them the Rust painter's way while the pixels are compared: letters keep their
+Three things are different on purpose, so Cairo is asked to do them the Rust painter's way while the pixels are compared: letters keep their
 own widths (Pango rounds each to a whole pixel, which spaces words unevenly at 1.33x), and a line of text sits on a whole pixel (Cairo
-blurs one that falls between two). Everything else has to agree:
+blurs one that falls between two), and letters are smoothed in grey, as kitty's are (Cairo does it in colour where the system says so, as
+Ubuntu does). Everything else has to agree:
 
   * the same picture size, hit areas and header strips,
   * at most FAR_SHARE of a picture's pixels further than FAR steps (of 255) apart in any channel,
@@ -28,11 +29,16 @@ def draw(mode: str) -> dict:
     import kittymux_paint as dp
     back, shown = dp._back, dp._back.show
     if mode == "even":
-        line = back.line
+        import cairo
+        from gi.repository import Pango, PangoCairo
+        line, grey = back.line, cairo.FontOptions()
+        grey.set_antialias(cairo.ANTIALIAS_GRAY)
 
         def even(*args):
             lo = line(*args)
             lo.get_context().set_round_glyph_positions(False)
+            PangoCairo.context_set_font_options(lo.get_context(), grey)
+            lo.get_context().set_language(Pango.Language.from_string("en-us"))     # under LANG=C Pango asks for fonts of no language
             lo.context_changed()
             return lo
         back.line = even
