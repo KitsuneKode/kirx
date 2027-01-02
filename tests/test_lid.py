@@ -311,7 +311,7 @@ class Check(Laptop):
         hosts = (host("local", block("a", "working"), block("b")), host("h1", block("w5", "working"), block("c", "waiting"), endpoint="ssh://studio"), host("h2", block("z", "working"), offline=True))
         works = {"agent": "claude", "state": "working"}
         with mock.patch("kittymux_cards.foreground", side_effect=lambda cmd: (cmd, "/")), mock.patch("kittymux_modal.modal_kind_of", return_value=None), \
-                mock.patch.object(S, "_cwd", return_value="/code/web"), mock.patch.object(A, "rex_hosts", return_value=hosts), \
+                mock.patch("kittymux_panecwd.cwd", return_value="/code/web"), mock.patch.object(A, "rex_hosts", return_value=hosts), \
                 mock.patch.dict(S._RT.verdicts, {"4": works, "5": works}, clear=True):
             got = L.look(boss, 1.0)
         self.assertEqual((got["programs"], got["lost"]), (["node", "nvim", "a Rex terminal"], ["h2"]))

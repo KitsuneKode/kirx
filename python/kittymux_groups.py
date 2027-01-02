@@ -12,6 +12,7 @@ import kittymux_rex as rex
 DEFAULT_BRANCHES = frozenset({"main", "master"})
 COLLAPSE_AFTER = 6                 # a group of only settled tabs larger than this shows just its header and a count
 SETTLED = frozenset({"", "idle"})
+SPOKEN = ("waiting", "limited", "error")      # states whose words show in the project order too
 
 
 @dataclass(frozen=True)
@@ -154,6 +155,18 @@ def sidebar(rows, hosts, attached, *, expanded=frozenset(), activity=False):
     if activity:                               # every tab is ordered by what it is doing, attached or not
         return by_activity([moved.get(r.tab_id, r) for r in rows]) + sessions
     return group([r for r in rows if r.tab_id not in moved], expanded=expanded) + sessions
+
+
+def drawn(groups, *, activity=False, rail=False) -> tuple:
+    """The groups with only what the sidebar shows of each row. A working agent's step changes twice a second and an age every
+    minute; only the activity order says them, so in the others they must not make a new picture."""
+    if activity and not rail:
+        return tuple(groups)
+
+    def row(r):
+        said = r.meta if r.state in SPOKEN and not r.muted and not rail else ""
+        return replace(r, meta=said, meta_tone=r.meta_tone if said else "", age="")
+    return tuple(replace(g, rows=tuple(map(row, g.rows))) for g in groups)
 
 
 def step(groups, active_tab_id: int, direction: int):

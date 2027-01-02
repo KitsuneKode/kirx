@@ -227,13 +227,13 @@ def _counts(rows: list) -> dict:
 
 
 def _write(path: str, text: str) -> None:
+    """Replace the file in one step, without waiting for the disk: this runs on kitty's main thread, and an fsync there held
+    typing for 5 to 60 ms. Each kitty writes its rows again, and a reader takes a damaged file for an empty one."""
     tmp = f"{path}.{os.getpid()}.tmp"
     try:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
         os.replace(tmp, path)
     except Exception:
         try:

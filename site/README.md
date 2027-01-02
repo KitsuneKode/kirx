@@ -8,7 +8,7 @@ TanStack Start + Fumadocs + Tailwind v4 + shadcn (Base UI), prerendered to stati
 |---|---|---|
 | Every docs page | `../docs/` (`index.mdx`, `users/`, `developer/`) | `scripts/sync-docs.mjs` validates (links, images, `meta.json`, frontmatter) and copies to `content/docs/` |
 | Keys, agents, states, features | the product's own parsers | `../tools/export_facts.py` → `src/generated/facts.json` |
-| Changelog | `../CHANGELOG.md` | copied to `src/generated/` |
+| Changelog | `../CHANGELOG.md` and the unreleased notes in `../changes/` | joined by `tools/change_notes.py preview` into `src/generated/` |
 | Screenshots | the repository's rigs, on made-up data | `bash ../tools/build-site-assets.sh` → `public/assets/shots/` (committed) |
 
 `content/`, `src/generated/` and `public/assets/*` (except `shots/`) are generated and git-ignored. **Edit `../docs/`, never `content/`.**
@@ -47,7 +47,7 @@ The **public address is a build-time setting**: `VITE_SITE_URL=https://kittymux.
 
 ## Deploying
 
-**A push to `main` deploys production**; every other branch and pull request gets a private preview. The Vercel project is connected to `KitsuneKode/kirx` with Root Directory `site` and "include source files outside the Root Directory" on (the build reads `../docs`, `../tools`, `../bin/mux-keys.py`, the key template, `CHANGELOG.md` and `../assets`). `site/vercel.json` holds the rest, so nothing depends on dashboard settings except the root directory and the domain:
+**A push to `main` deploys production**; every other branch and pull request gets a private preview. The Vercel project is connected to `KitsuneKode/kirx` with Root Directory `site` and "include source files outside the Root Directory" on (the build reads `../docs`, `../tools`, `../bin/mux-keys.py`, the key template, `CHANGELOG.md`, `../changes` and `../assets`). `site/vercel.json` holds the rest, so nothing depends on dashboard settings except the root directory and the domain:
 
 - install `bun install --frozen-lockfile`, build `bun run build` (which first runs `sync`: docs → `content/`, facts from Python, the changelog, the GitHub star count);
 - `VITE_SITE_URL=https://kittymux.kitsunekode.in`, which turns on canonical URLs and the sitemap;

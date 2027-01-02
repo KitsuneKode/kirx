@@ -123,7 +123,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         if (edge >= 0.5) return color;
         float2 origin = float2(d.mouse_pos.z, 1.0 - d.mouse_pos.w) * logical;
         bool down = d.mouse_button_pressed.x > 0.5 && all(abs(origin - center) < BUTTON_HALF);
-        float3 ground = straight(t.backbuffer.Sample(float2(1.5 * px.x, t.pos.y))).rgb;
+        float3 ground = straight(t.backbuffer.tex.Load(int3(1, int(d.viewport_size_pixels.y) - 5, 0))).rgb;      // one colour all the way down
         bool pale = dot(ground, float3(0.2126, 0.7152, 0.0722)) > 0.4;
         float3 shade = pale ? float3(0) : float3(1);
         float3 surface = lerp(enc(ground), shade, down ? 0.14 : 0.08);

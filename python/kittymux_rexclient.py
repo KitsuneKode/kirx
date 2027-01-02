@@ -1161,9 +1161,9 @@ def live_block_ids(server: str | None = None) -> set[str] | None:
 
 def viewer_executable(proc, argv0):
     """An upgrade unlinks the old image. Trust the kernel path only for our two launchers."""
-    native = Path(__file__).resolve().parents[1] / "native/rex-attach/target/release/kirx-rex-attach"
-    # Any Python 3 will do: an open pane keeps the one it started with, and PATH can name another by now.
-    if argv0 != str(native) and not re.fullmatch(r"python3(\.\d+)?", os.path.basename(os.path.realpath(argv0))):
+    root = Path(__file__).resolve().parents[1] / "native"
+    native = {str(root / d / "target/release/kirx-rex-attach") for d in ("", "rex-attach")}  # also pre-workspace panes
+    if argv0 not in native and not re.fullmatch(r"python3(\.\d+)?", os.path.basename(os.path.realpath(argv0))):
         return False
     actual = os.readlink(proc / "exe")
     if actual.endswith(" (deleted)"):

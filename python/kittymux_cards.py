@@ -11,7 +11,9 @@ from pathlib import Path
 import kittymux_atlas as atlas
 
 ROOT = Path(__file__).resolve().parents[1]
-LIB = ROOT / "native/cards-encode/target/release/libcards_encode.so"
+LIB = ROOT / "native/target/release/libcards_encode.so"
+if not LIB.is_file():  # Pre-workspace install.
+    LIB = ROOT / "native/cards-encode/target/release/libcards_encode.so"
 PIPE = str(ROOT / "assets/shaders/kittymux-pxbar-cards.pipeline")
 ACTIONS = ("right", "down", "float", "zoom", "close")
 
@@ -61,7 +63,7 @@ def encoder():
         return None
     fn.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_size_t, ct.c_void_p, ct.c_size_t]
     fn.restype = ct.c_size_t
-    # The tile map is stored as colours: a build that rounds them (not PNG colour type 6) blanks panes.
+    # The row map is stored as colours: a build that rounds them (not PNG colour type 6) blanks panes.
     out = ct.create_string_buffer(256)
     return fn if 26 <= fn(b"\xff" * 4, 1, 1, out, 256) <= 256 and out.raw[25] == 6 else None
 
@@ -311,13 +313,24 @@ def install():
 
         return apply
 
-    return (
+    hooked = (
         _hook(TabManager, "handle_window_title_bar_mouse", title_mouse)
         and _hook(Window, "update_effective_padding", padding)
         and _hook(WindowGroup, "set_content_geometry", geometry)
         and _hook(Tab, "relayout", layout)
         and _hook(type(load_shader_programs), "compile_custom_shaders", compile_shader)
     )
+    if hooked:
+        built_before(load_shader_programs)
+    return hooked
+
+
+def built_before(loader):
+    """A warm start (kittymux_start.ready) has kitty build the shaders before this module exists, so our compile hook never saw it.
+    Only while nothing was recorded: a failure the hook did see must stay one."""
+    from kitty.shaders.slang import CUSTOM_END_PROGRAM
+    if not hasattr(loader, "_kirx_cards_ok") and PIPE in loader.custom_shaders:
+        loader._kirx_cards_ok = not loader.custom_shader_errors and CUSTOM_END_PROGRAM in loader.last_built_custom_shaders
 
 
 def reset(tm):
@@ -513,6 +526,7 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     from kittymux_barpx import _faded, _mark
 
     scale, packing, panes, bg, opacity, viewport, accent = scene
+    panes = sorted(panes, key=lambda p: p[1])        # the row map counts them from the left
     width, h = side.get_width(), round(36 * scale)
     strip, title = packing.strip, packing.title
     titles = cairo.ImageSurface(cairo.FORMAT_A8, title, max(1, len(panes)) * strip)
@@ -521,9 +535,11 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     buttons = cairo.ImageSurface(cairo.FORMAT_A8, packing.buttons, strip)
     glyphs(cairo.Context(buttons), scale, -((h - strip) // 2), pal.muted)
 
+    # 2872 marks this layout of the picture (kittymux-panefocus.slang looks for it too): change it with the layout, so that a
+    # shader never reads a picture from before an upgrade.
     # Keep field indices in sync with kittymux-cards.slang. Field 5 retains
     # the focus index even on headers that cannot fit all five buttons.
-    fields = [2871, len(panes), packing.margin, h, width, 0, round(opacity * 4095), packing.tile_rows]
+    fields = [2872, len(panes), packing.margin, h, width, 0, round(opacity * 4095), 0]
     paths = []
     for i, (wid, rect, active, name, path, mark) in enumerate(panes):
         drag, controls = targets(rect, scale, active, pt.text_w(name, 13))
@@ -561,7 +577,14 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
         cr.set_source_rgba(*rgb(color))
         pixel(56 + i)
     atlas.store_masks(side, packing, titles, buttons)
-    atlas.store_tiles(side, packing, viewport, panes)
+    lost = atlas.store_rows(side, viewport, [p[1] for p in panes], h)
+    if lost and "slow" not in _held:
+        # Right pixels, but every pane is tried for each of them: 18 ms a frame instead of 5 on a laptop (`kirx doctor` shows it).
+        import kittymux_diag
+        import kittymux_layout
+        _held["slow"] = True
+        kittymux_diag.log_failure(kittymux_layout.state_dir(), "cards", f"{lost} of {height} rows of a {viewport} px window with "
+                                  f"{len(panes)} panes have no quick lookup, so the graphics chip works harder there")
     side.flush()
     buf = ct.create_string_buffer(min(32_000_000, 4 * width * height + height + 4096))
     src = ct.c_ubyte.from_buffer(side.get_data())

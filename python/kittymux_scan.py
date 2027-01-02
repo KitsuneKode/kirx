@@ -31,6 +31,8 @@ import sys
 import time
 import types
 
+import kittymux_panecwd
+
 _RT = sys.modules.setdefault("_kittymux_scan_rt", types.SimpleNamespace(
     scan_timer=None, interval=0.0,
     book={},                      # wid -> private resolver bookkeeping (kittymux_state.resolve)
@@ -605,18 +607,6 @@ def _env_var(pid, name: str) -> str:
     return ""
 
 
-def _cwd(child) -> str:
-    """The folder a pane is in: the foreground program's, else where the pane started. kitty's own `current_cwd` walks all of
-    /proc to list the process group; its leader answers in two system calls, and this runs for every pane on every scan."""
-    try:
-        pgrp = os.tcgetpgrp(child.child_fd)
-        if pgrp > 0:
-            return os.readlink(f"/proc/{pgrp}/cwd").removesuffix(" (deleted)")
-    except (OSError, AttributeError, TypeError):
-        pass
-    return getattr(child, "current_cwd", None) or getattr(child, "cwd", None) or ""
-
-
 def _account(child, agent: str) -> str:
     """The account the agent in this pane runs under (kittymux_agentsnap.account_label): read from the foreground processes'
     own environment, so a pane started with CLAUDE_CONFIG_DIR=~/.claude_personal says "personal". The label is kept for
@@ -658,7 +648,7 @@ def _agent_spec(window) -> dict | None:
     if not agent or state not in ("working", "waiting", "limited", "error", "done", "idle"):
         return None
     child = getattr(window, "child", None)
-    cwd = _cwd(child) if child is not None else ""
+    cwd = kittymux_panecwd.cwd(child) if child is not None else ""
     tab = None
     try:
         tab = window.tabref()
@@ -763,13 +753,17 @@ def _os_window_geometry(osw, tm) -> dict:
         return {}
 
 
-def layout_changed(boss) -> None:
-    """A window was resized (pane-state's on_resize): publish tabs.json now, so a client drawn over the bar follows without waiting
-    for the next scan. Cheap when nothing a client draws changed (the publish skips)."""
-    try:
-        _publish_agents(boss)
-    except Exception:
-        _debug()
+def layout_changed(boss=None) -> None:
+    """Publish once what is changing now. One split or sidebar toggle resizes every pane, and pane-state calls this for each:
+    the files are written after the frame that shows the change, not between you and it."""
+    if vars(_RT).get("publish_timer") is None:
+        vars(_RT)["publish_timer"] = _timers().add(__name__, "_publish_settled", 0.05, False)
+
+
+def _publish_settled(timer_id) -> None:
+    vars(_RT)["publish_timer"] = None
+    from kitty.fast_data_types import get_boss
+    _publish_agents(get_boss())
 
 
 def _publish_tabs(boss, muted, by_window) -> None:
@@ -803,7 +797,7 @@ def _publish_tabs(boss, muted, by_window) -> None:
                 for w in list(tab):
                     spec = by_window.get(w.id, {})
                     child = getattr(w, "child", None)
-                    cwd = spec["cwd"] if spec else _cwd(child)
+                    cwd = spec["cwd"] if spec else kittymux_panecwd.cwd(child)
                     uv = getattr(w, "user_vars", None) or {}
                     wins.append({"window_id": w.id, "active": w is lead, "cwd": cwd, "agent": spec.get("agent") or "",
                                  "state": spec.get("state") or "", "reason": spec.get("reason") or "",
@@ -874,6 +868,7 @@ def _sync_rings(boss, live: set, muted=None) -> None:
         _debug()
 
 
+@kittymux_panecwd.once
 def scan_all(timer_id=None) -> None:
     if timer_id is not None and timer_id != _RT.scan_timer:
         return                                               # a tick of a timer that was removed in the same batch (see kittymux_timers): not ours any more
@@ -963,19 +958,16 @@ def _prune_mutes(live, muted=None) -> None:
         _debug()
 
 
+@kittymux_panecwd.once
 def poke(window) -> None:
     """Resolve focus and hook changes immediately, before the next scan tick."""
     try:
         now = time.monotonic()
         if scan_window(window, now):
             _flush(now, force=True)                            # first: the bar reads its verdicts from this file (merge_scan)
-            tm = _tab_manager(window)
-            if tm is not None:
+            if (tm := _tab_manager(window)) is not None:
                 refresh_bar(tm)
-            from kitty.fast_data_types import get_boss
-        boss = get_boss()
-        if boss is not None:
-            _publish_agents(boss)
+            layout_changed()
     except Exception:
         pass
 

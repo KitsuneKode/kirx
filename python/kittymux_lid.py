@@ -108,6 +108,7 @@ def look(boss, now: float) -> dict:
     import kittymux_cards
     import kittymux_hold as hold
     import kittymux_modal
+    import kittymux_panecwd
     import kittymux_rex
     import kittymux_scan
     import kittymux_working as working
@@ -117,7 +118,7 @@ def look(boss, now: float) -> dict:
         uv = getattr(w, "user_vars", None) or {}
         if (verdicts.get(str(w.id)) or {}).get("agent"):
             tab = w.tabref()
-            titles[w.id] = str(getattr(tab, "title", "") or ""), os.path.basename(kittymux_scan._cwd(w.child).rstrip("/"))
+            titles[w.id] = str(getattr(tab, "title", "") or ""), os.path.basename(kittymux_panecwd.cwd(w.child).rstrip("/"))
         elif not uv.get(working.REX_SERVER) and kittymux_modal.modal_kind_of(w) is None:      # a Rex pane's program is asked of Rex
             name = program(agents.command_argv(kittymux_cards.foreground(w.child)[0])[0])
             if name:

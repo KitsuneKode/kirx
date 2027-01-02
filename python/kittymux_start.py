@@ -1,10 +1,12 @@
-"""What can wait until kitty's window is open, so a new window is as quick as plain kitty's.
+"""How a new kitty window arrives whole: the sidebar, the pane headers and the outlines in the first frame.
 
-Two things are slow the first time. kitty asks the shader compiler for its version whenever a custom shader is set (0.2 to 0.8 s
-on its main thread, before the first window), and loading pango takes 0.1 to 0.3 s at the sidebar's first draw. So the
-geninclude (kittymux_layout.main) holds its shaders back while kitty starts, and the sidebar's first draw is the empty bar. A
-moment later a timer draws the sidebar, and a helper process has filled kitty's shader cache and learnt the version, so
-switching the shaders on is quick too. Then the timer is gone; a config reload takes the ordinary way.
+Custom shaders are the slow part. kitty asks the shader compiler for its version whenever one is set (0.2 to 0.8 s on its main
+thread, before the first window), and building one takes seconds. Both answers hold until something they depend on changes, so
+`remember` writes them down once the shaders are on, and the geninclude (kittymux_layout.hold_shaders) asks `ready`:
+
+- nothing changed: kitty is told the version, its own cache has the shaders, and they are in the config from the start;
+- a first start, or an update of kitty, of the compiler or of our shaders: the shaders are held back, the first frame has the
+  sidebar, and a helper process fills kitty's cache. A timer then switches them on, and is gone.
 
 A process and not a thread: kitty's main loop keeps Python's lock while it waits, so a thread inside kitty hardly runs.
 
@@ -12,15 +14,18 @@ State lives in sys.modules["_kittymux_start_rt"]: the geninclude runs in kitty's
 """
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import shutil
 import subprocess
 import sys
 import types
 
-import kittymux_timers
-
-_RT = sys.modules.setdefault("_kittymux_start_rt", types.SimpleNamespace(shaders=(), helper=None, timer=None, pictures=False))
+_RT = sys.modules.setdefault("_kittymux_start_rt", types.SimpleNamespace(shaders=(), helper=None, timer=None))
 TICK = 0.05
 PATIENCE = 400          # ticks to wait for the helper (20 s); after that kitty builds the shaders itself
+MEMO = "shaders-ready.json"
 HELPER = """
 import sys
 from kitty.shaders.slang import build_custom_shader_pipeline_glsl, merge_pipelines, parse_pipeline, slangc_version
@@ -29,29 +34,73 @@ build_custom_shader_pipeline_glsl(merge_pipelines([parse_pipeline(name) for name
 """
 
 
+def _stamp(path: str) -> list:
+    st = os.stat(path)
+    return [os.path.realpath(path), st.st_size, st.st_mtime_ns, st.st_ctime_ns]
+
+
+def _key(names) -> str:
+    """Everything the built shaders depend on, by file stamps: kitty, the compiler, our sources, and kitty's cached result
+    (another kitty with other shaders writes the same files). Raises OSError when one of them is missing."""
+    from kitty.constants import cache_dir, slangc, str_version
+    command = list(slangc())
+    built = os.path.join(cache_dir(), "shaders", "c")
+    parts = [str_version, command, _stamp(shutil.which(command[0]) or command[0]), list(names)]
+    for folder in sorted({os.path.dirname(name) for name in names}):
+        parts += [_stamp(entry.path) for entry in sorted(os.scandir(folder), key=lambda e: e.name) if entry.is_file()]
+    for name in ("slangc.version", "end/inputs.key", "glsl/end.vert.glsl", "glsl/end.frag.glsl", "glsl/end.glsl.json", "end/info.json", "lib/ct.key"):
+        parts.append(_stamp(os.path.join(built, name)))
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def ready(names, sdir: str) -> bool:
+    """Can kitty switch these shaders on without waiting for anything? If so it is also told the compiler's version."""
+    try:
+        with open(os.path.join(sdir, MEMO), encoding="utf-8") as f:
+            text = f.read(4097)
+        if len(text) > 4096:                                     # ours is 200 bytes: this one is damaged
+            return False
+        memo = json.loads(text)
+        version = memo["version"]
+        if not isinstance(version, str) or not version or memo["key"] != _key(names):
+            return False
+        from kitty.shaders import slang
+        slang.slangc_version.set_override(version)
+        return True
+    except Exception:                                            # no note, a damaged one, a file gone: the careful way
+        return False
+
+
+def remember(names, sdir: str) -> None:
+    """The shaders are on and kitty had nothing to say about them: note what they were built from."""
+    try:
+        from kitty.shaders import slang
+        if slang.load_shader_programs.custom_shader_errors:
+            return
+        path = os.path.join(sdir, MEMO)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"key": _key(names), "version": slang.slangc_version()}, f)
+        os.replace(tmp, path)
+    except Exception:
+        pass                                                     # the next start builds the note again
+
+
 def begin() -> None:
-    """Start once; idempotent and cheap."""
-    if _RT.timer is not None or (_RT.pictures and not _RT.shaders):
+    """Start the helper for shaders that were held back. Once; idempotent and cheap."""
+    if _RT.timer is not None or not _RT.shaders:
         return
+    import kittymux_timers                                       # not at the top: the geninclude needs none of this
     _RT.ticks = 0
     _RT.timer = kittymux_timers.add(__name__, "_tick", TICK)
-    if _RT.timer is None:                                        # no kitty (a test): nothing to be quick for
-        _RT.pictures = True
+    if _RT.timer is None:                                        # no kitty (a test)
         return
-    if _RT.shaders:
-        try:
-            from kitty.constants import kitty_exe
-            _RT.helper = subprocess.Popen([kitty_exe(), "+runpy", HELPER, *_RT.shaders], stdin=subprocess.DEVNULL,
-                                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-        except Exception:
-            _RT.helper = None                                    # kitty builds them itself, and says what is wrong
-
-
-def pictures_ready() -> bool:
-    """The sidebar can be drawn as a picture now. False only in the first moments of a kitty."""
-    if not _RT.pictures:
-        begin()
-    return _RT.pictures
+    try:
+        from kitty.constants import kitty_exe
+        _RT.helper = subprocess.Popen([kitty_exe(), "+runpy", HELPER, *_RT.shaders], stdin=subprocess.DEVNULL,
+                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    except Exception:
+        _RT.helper = None                                        # kitty builds them itself, and says what is wrong
 
 
 def _redraw() -> None:
@@ -88,18 +137,16 @@ def _shaders_on(names) -> None:
                 pass
     get_options().custom_shaders = names
     slang.load_shader_programs.recompile_if_needed()
+    import kittymux_layout
+    remember(names, kittymux_layout.state_dir())
     _redraw()
 
 
 def _tick(timer_id) -> None:
-    """On kitty's main thread: draw the sidebar, then switch the shaders on, then stop."""
+    """On kitty's main thread: when the helper is done, switch the shaders on and stop."""
     if timer_id != _RT.timer:
         return
     _RT.ticks = getattr(_RT, "ticks", 0) + 1
-    if not _RT.pictures:
-        _RT.pictures = True
-        _redraw()
-        return
     helper = getattr(_RT, "helper", None)
     if helper is not None and helper.poll() is None and _RT.ticks < PATIENCE:
         return
