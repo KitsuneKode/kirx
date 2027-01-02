@@ -120,12 +120,13 @@ def inbox(argv: list[str]) -> int:
             print("kirx inbox: --limit needs a number", file=sys.stderr)
             return 2
     events = kittymux_inbox.load(sdir)
+    if as_json:
+        size = max(0, limit) if "--limit" in rest else kittymux_inbox.SNAPSHOT_EVENTS
+        print(json.dumps(kittymux_inbox.snapshot(events, now, limit=size), indent=1, sort_keys=True))
+        return 0
     if not show_all:
         events = [e for e in events if e.get("status") == "unread"]
     events = list(reversed(events))[:max(1, limit)]
-    if as_json:
-        print(json.dumps(kittymux_inbox.snapshot(kittymux_inbox.load(sdir), now), indent=1, sort_keys=True))
-        return 0
     if not events:
         print("inbox is empty" + ("" if show_all else " (nothing unread; --all shows what you have already seen)"))
         return 0

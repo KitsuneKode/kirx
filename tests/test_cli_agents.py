@@ -183,6 +183,17 @@ class InboxCliTests(unittest.TestCase):
             self.assertEqual(self.m.inbox(["bogus"]), 2)
             self.assertEqual(self.m.inbox(["--limit", "x"]), 2)
 
+    def test_json_limit_keeps_counts_and_reads_once(self):
+        self.add("done", w=1)
+        newest = self.add("permission", w=2, t=self.now + 1)
+        with mock.patch.object(self.I, "load", wraps=self.I.load) as load:
+            rc, out = self.out(["--json", "--limit", "1"])
+        self.assertEqual(rc, 0)
+        snap = json.loads(out)
+        self.assertEqual([e["id"] for e in snap["events"]], [newest["id"]])
+        self.assertEqual((snap["unread"], snap["needs_you"]), (2, 1))
+        load.assert_called_once()
+
     def test_json_is_the_documented_snapshot(self):
         self.add("limit", reset_at=self.now + 60)
         rc, text = self.out(["--json"])
