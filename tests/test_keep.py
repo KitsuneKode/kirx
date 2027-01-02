@@ -91,18 +91,17 @@ class Keep(unittest.TestCase):
 
 
 class WithoutRex(Keep):
-    SAY = ("--", "sh", "-c", "echo it-runs $KITTY_WINDOW_ID; sleep 60")
+    # It tells its own signal mask and the pane it is in, and stays. Not a shell: older dash blocks every signal while it starts a child.
+    SAY = ("--", "grep", "-aoh", "--line-buffered", "-e", "SigBlk:.*", "-e", "KITTY_WINDOW_ID=.", "/proc/self/status", "/proc/self/environ", "-")
 
     def runs(self, server, limit):
         p = self.pane("-S", str(server), *self.SAY, env={"KITTY_WINDOW_ID": "7"})
-        out = p.read(b"it-runs 7")
+        out = p.read(b"_ID=7")
         took = time.monotonic() - p.t
-        self.assertEqual(out.strip(), b"it-runs 7")            # not a word about Rex
+        self.assertEqual(out.split(), [b"SigBlk:", b"0" * 16, b"KITTY_WINDOW_ID=7"])   # can be told to stop; and not a word about Rex
         self.assertLess(took, limit)
         with open(f"/proc/{p.pid}/comm") as f:
-            self.assertIn(f.read().strip(), ("sh", "sleep"))   # the pane is the program, not a client around it
-        with open(f"/proc/{p.pid}/status") as f:
-            self.assertIn("SigBlk:\t0000000000000000\n", f.read())   # nor one that cannot be told to stop
+            self.assertEqual(f.read().strip(), "grep")         # the pane is the program, not a client around it
         return took
 
     def unwell(self):
@@ -169,7 +168,7 @@ class WithoutRex(Keep):
         was = ("--was", "0a1b2c3d-0000-4000-8000-000000000001:1:1")
         for more, said in ((("--shell",), True), ((), False)):            # an agent's own question says it
             p = self.pane("-S", str(self.dir / "nobody"), *was, *more, *self.SAY)
-            self.assertEqual(b"What ran here has ended." in p.read(b"it-runs"), said)
+            self.assertEqual(b"What ran here has ended." in p.read(b"SigBlk"), said)
 
     def test_a_dead_servers_socket_is_asked_each_time(self):
         with socket.socket(socket.AF_UNIX) as s:
