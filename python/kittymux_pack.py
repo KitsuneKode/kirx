@@ -30,7 +30,7 @@ TIMEOUT_S = 600
 ROUNDS = 3                    # an agent may be writing: a file that changed while it was read is read again this often
 SCAN_MAX = 4 * 1024 * 1024    # of a larger file only this much is searched for keys, and it is named
 PIECE = 1024 * 1024           # of a file that stays, which is hashed whole
-INSIDE_MAX = 500_000          # files looked at, by name, in the projects inside this one
+LOOK_MAX = 1_000_000          # files and folders of the project that are looked at, by name
 WHO = {f"GIT_{role}_{what}": value for role in ("AUTHOR", "COMMITTER") for what, value in (("NAME", "kirx"), ("EMAIL", "kirx@localhost"))}
 
 # File names, as patterns. No such list is ever complete: what protects is that the report names every new file that goes.
@@ -109,9 +109,13 @@ class _Git:
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k.startswith("GIT_CONFIG_GLOBAL")}
         self.env.update(WHO, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1", LC_ALL="C")
         self.cwd = folder
-        out = self("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--absolute-git-dir", "--show-object-format", "--is-shallow-repository",
-                   ok=(0, 128)).split(b"\n")
-        if len(out) < 6:
+        try:
+            out = self("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir", "--absolute-git-dir", "--show-object-format", "--is-shallow-repository").split(b"\n")
+        except _Failed as e:
+            out = []
+            if "dubious ownership" in e.args[2]:
+                raise CannotPack("This project belongs to somebody else, and git reads it only when it is in your safe.directory setting.") from None
+        if len(out) != 6:                                   # more: a folder name of two lines
             raise CannotPack("Git cannot read this folder as a project.")
         self.top, self.common, self.dir, self.kind, shallow = (os.fsdecode(x) for x in out[:5])
         self.cwd, self.shallow = self.top, shallow == "true"
@@ -280,7 +284,7 @@ def pack(folder: str, out: str, state_dir: str) -> Pack:
         step, _code, words = e.args
         if FULL.search(words):
             raise CannotPack(NO_ROOM) from None
-        if "missing" in words or "bad object" in words or "unable to read" in words:
+        if "missing" in words or "bad object" in words or "unable to read" in words or "not a tree object" in words:
             raise CannotPack("Part of this project was never downloaded, so it cannot be copied whole.") from None
         raise CannotPack(f"Git could not {step.replace('-', ' ')} here.") from None
 
@@ -295,7 +299,7 @@ def _pack(git: _Git, out: str) -> Pack:
     filters = _filters(git, staged, "--cached")
     index = os.path.join(git.tmp, "index")
     _fill(git, index, staged)
-    before = _closed(git, staged)
+    before = _closed(git)
     work, held, p.moving = _capture(git, index, staged, filters)
     staged, work = _judge(git, p, index, committed, staged, work, held, filters, before)
     _fill(git, index, staged)
@@ -501,11 +505,11 @@ def _judge(git: _Git, p: Pack, index: str, committed: dict, staged: dict, work: 
                 else "the same as a secret" if _inside(path, behind) else "")
     bad = {where: {x: why for x, (_mode, oid) in entries.items() if (why := why_not(x, oid))} for where, entries in differ.items()}
     # the same words or the same file under another name, staged or on disk, stay with the one that stays
-    others, all_seen = before
-    oids, files = _secrets(git, [*(x for x, why in stays.items() if not x.endswith("/") and why != "git refuses its name"), *(others.keys() - tracked), *bad["work"]])
+    oids, files = _secrets(git, [*(x for x, why in stays.items() if not x.endswith("/") and why != "git refuses its name"), *(before[0].keys() - tracked), *bad["work"]])
     oids |= {differ[where][x][1] for where in trees for x in bad[where]} - blank
     oids -= {oid for _mode, oid in committed.values()}
-    sure = all_seen and _closed(git, staged) == before  # one that changed held other words, and they may be in any file that was read by then
+    after = _closed(git)
+    sure = after == before and not after[1]             # one that changed held other words, and they may be in any file that was read by then
     for where, entries in differ.items():
         for path, (_mode, oid) in entries.items():
             if oid in oids or files.get(_file(git.top, path), path) != path:
@@ -520,7 +524,8 @@ def _judge(git: _Git, p: Pack, index: str, committed: dict, staged: dict, work: 
     for path, why in stays.items():                     # an older version goes: say so
         if path in work:
             stays[path] = {"secret": "secret changes", "looks like a key": "key in the changes"}.get(why, why)
-    p.stays = list(stays.items()) + [(x, "ignored") for x in ignored]
+    stays = before[1] | after[1] | stays
+    p.stays = list(stays.items()) + [(x, "ignored") for x in ignored if x not in stays]
     older = {x: committed[x][1] for entries in bad.values() for x in entries if x in committed and committed[x] in (staged.get(x), work.get(x))}
     found = _search(git, set(older.values()))[0]
     p.goes += [(path, "looks like a key") for path in sorted(older) if older[path] in found]
@@ -533,30 +538,31 @@ def _inside(path: str, listed: set) -> bool:
     return path in listed or any(path[:i + 1] in listed for i, x in enumerate(path) if x == "/")
 
 
-def _closed(git: _Git, staged: dict) -> tuple[dict, bool]:
-    """The files that must stay whatever is in them, by name or by filter, here and in the projects inside: ({path: its state}, could all be
-    seen and read). A link counts with the file it leads to."""
-    ours = set(_split(git("ls-files", "-c", "-o", "--exclude-standard", "-z")))
-    hidden = set(_split(git("ls-files", "-o", "-i", "--exclude-standard", "-z")))
-    filters = _filters(git, ours)
-    inside, whole = _nested(git.top, [x for x in ours | hidden if x.endswith("/")] + [x for x, (mode, _oid) in staged.items() if mode == "160000"])
-    paths = [*(x for x in ours | hidden if not x.endswith("/") and (secret_name(x) or filters.get(x, "lfs") not in RAW_FILTERS)), *inside]
-    states = {x: (now, _state(git.top, os.path.realpath(os.path.join(git.top, x)))) for x in paths if (now := _state(git.top, x))}
-    return states, whole and all(_readable(git.top, x) for x in states)
+def _closed(git: _Git) -> tuple[dict, dict]:
+    """The files that must stay whatever is in them, by name or by filter, ignored ones and those of projects inside too: ({path: its state},
+    {path: why it could not be looked at}). A link counts with the file it leads to."""
+    ours = _split(git("ls-files", "-c", "-o", "--exclude-standard", "-z"))
+    found, shut = _named(git.top)
+    found |= {x for x, name in _filters(git, ours).items() if name not in RAW_FILTERS and not x.endswith("/")}
+    states = {x: (now, _state(git.top, os.path.realpath(os.path.join(git.top, x)))) for x in found if (now := _state(git.top, x))}
+    return states, shut | {x: "cannot be read" for x in states if not _readable(git.top, x)}
 
 
-def _nested(top: str, folders: list) -> tuple[list, bool]:
-    """Files named like a secret in the projects inside this one, and whether all of their files were looked at."""
-    found, seen, shut = [], 0, []
-    for folder in folders:
-        for at, dirs, files in os.walk(os.path.join(top, folder), onerror=shut.append):
-            dirs[:] = [x for x in dirs if x != ".git"]
-            seen += len(dirs) + len(files)
-            if seen > INSIDE_MAX:
-                return found, False
-            at = os.path.relpath(at, top)
-            found += [x for name in files if secret_name(x := os.path.join(at, name))]
-    return found, all(isinstance(e, (FileNotFoundError, NotADirectoryError)) for e in shut)      # a folder that is gone hides nothing
+def _named(top: str) -> tuple[set, dict]:
+    """Every file in this folder with a secret's name, and {path: why} for what could not be looked at. Git would pass over a folder that is
+    shut and say nothing."""
+    found, seen, shut = set(), 0, []
+    for at, dirs, files in os.walk(top, onerror=shut.append):
+        if not os.access(at, os.X_OK):                  # its names can be read, and nothing else
+            shut.append(PermissionError(errno.EACCES, "", at))
+        dirs[:] = [x for x in dirs if x != ".git"]
+        seen += len(dirs) + len(files)
+        if seen > LOOK_MAX:
+            return found, {"": "too many files"}
+        at = os.path.relpath(at, top)
+        names = {os.path.normpath(os.path.join(at, x)): x in files for x in (*files, *dirs)}
+        found |= {x for x, file in names.items() if secret_name(x) and (file or os.path.islink(os.path.join(top, x)))}
+    return found, {os.path.relpath(e.filename, top) + "/": "cannot be read" for e in shut if not isinstance(e, (FileNotFoundError, NotADirectoryError))}
 
 
 def _search(git: _Git, oids) -> tuple[set, set, set]:

@@ -15,7 +15,7 @@ STAYS = {
     "key in the changes": "has a key inside: an older version goes, your changes stay", "key in the staged version": "its staged version has a key inside and stays",
     "the same as a secret": "the same as a file that holds a secret", "git overlooks its changes": "git is told to overlook your changes",
     "ignored": "ignored by git", "submodule": "a submodule", "another project": "a project of its own", "changed by a git filter": "encrypted or changed by a git filter",
-    "cannot be read": "cannot be read", "git refuses its name": "git refuses a file of this name",
+    "cannot be read": "cannot be read", "too many files": "the project has too many files to look at all of them", "git refuses its name": "git refuses a file of this name",
     "not compared": "may be a copy of a secret: those changed meanwhile, cannot be read or are too many to compare"}
 GOES = {
     "committed": "committed before, named like a secret", "in the history": "deleted, but still in the history, named like a secret", "looks like a key": "has a key inside, committed before",
