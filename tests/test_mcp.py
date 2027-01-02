@@ -220,8 +220,20 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(len(self.call("inbox", limit=500)["events"]), 50)
         self.refused("inbox", limit=False)
 
+    def test_a_live_hook_is_only_for_its_own_event_and_never_fills_a_private_body(self):
+        self.active_hook()
+        private = dict(EVENT, body="", sources=["hook"])
+        self.write("inbox-snapshot", events=[dict(private, kind="done"), dict(private, hook_id="c" * 16),
+                                            private, dict(private, hook_id=PIN)])
+        *older, current = self.call("inbox")["events"]
+        for row in older:
+            self.assertNotIn("request_id", row)
+            self.assertNotIn("decisions", row)
+            self.assertEqual(row["body"], "")
+        self.assertEqual((current["request_id"], current["body"]), (PIN, ""))
+
     def test_inbox_names_a_request_only_while_a_hook_holds_it(self):
-        self.write("inbox-snapshot", events=[EVENT])
+        self.write("inbox-snapshot", events=[dict(EVENT, hook_id=PIN, sources=["hook"])])
         (self.root / "asks").mkdir(mode=0o700, exist_ok=True)
         ask = dict(version=mcp.requests.VERSION, secret="ab" * 32, id=PIN, key=KEY, agent="claude", tool="Bash", what="Run: make release", cwd="/work", at=time.time() - 1, until=time.time() + 300, hook_pid=os.getpid())
         for more, held in (({}, True), ({"until": time.time() - 0.5}, False)):

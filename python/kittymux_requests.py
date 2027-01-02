@@ -195,13 +195,22 @@ def submit(directory, key, decision, shown, *, asked=False, dry=False):
     return True
 
 
-def pending(state_dir, key):
+def pending(state_dir, key, *, wait=0.25):
     """The request a hook holds for this pane now, or None."""
     try:
-        with locked(Path(state_dir) / "asks") as fd:
+        with locked(Path(state_dir) / "asks", wait) as fd:
             return _current(fd, key, json.loads(_read(fd, key + ".json", 32768))["id"])
     except (OSError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
         return None
+
+
+def held_id(state_dir, wid, agent, entry):
+    """A blocking hook can leave the old spinner on screen. Never wait on a lock inside kitty."""
+    if entry.get("status") == "waiting" and entry.get("hook_id"):
+        held = pending(state_dir, f"w{os.getpid()}.{wid}", wait=0)
+        if held and held["agent"] == agent and held["id"] == entry["hook_id"]:
+            return held["id"]
+    return None
 
 
 def offer(state_dir, key):
@@ -337,7 +346,7 @@ def run(agent, wait=45):
                 break
         time.sleep(0.2)
     try:
-        _status("--msg", f"Allow {tool}?", "waiting")
+        _status("--msg", f"kirx-ask:{req['id']} Allow {tool}?", "waiting")
         choice = ""
         while not choice:
             time.sleep(0.2)

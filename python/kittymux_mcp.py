@@ -148,9 +148,12 @@ def unread(root):
             event["body"] = redact(body)[:kittymux_inbox.REQUEST_MAX]
         got = requests.offer(root, event["key"]) if event["key"] else {"request": None, "menu": "", "menu_fp": ""}
         held = got["request"]
-        if held:                                        # what kirx_answer takes, and for what. Absent: only the pane can answer
-            event.update(request_id=held["id"], body=redact(held["what"]), decisions=["allow", "deny"])
-        elif got["menu"] and got["menu_fp"] == row.get("prompt_fp"):
+        if (held and row.get("kind") == "permission" and row.get("source") == "agent"
+                and row.get("agent") == held["agent"] and row.get("hook_id") == held["id"]):
+            event.update(request_id=held["id"], decisions=["allow", "deny"])
+            if body:
+                event["body"] = redact(held["what"])[:kittymux_inbox.REQUEST_MAX]
+        elif not held and not row.get("hook_id") and got["menu"] and got["menu_fp"] == row.get("prompt_fp"):
             event.update(request_id=got["menu"], decisions=["deny"])
         yield event
 

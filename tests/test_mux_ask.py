@@ -129,7 +129,8 @@ class MuxAskTests(unittest.TestCase):
     def test_it_never_reaches_a_real_kitty_or_the_compositor(self):
         r, _ = self.run_ask({"tool_name": "Bash", "tool_input": {"command": "ls"}}, {"KITTY_WINDOW_ID": "7", "KITTY_PID": "1"},
                             answer="allow")
-        self.assertEqual(self.status_calls, ["--msg Allow Bash? waiting", "working"])      # the stub, not the real mux-status
+        self.assertRegex(self.status_calls[0], r"^--msg kirx-ask:[0-9a-f]{16} Allow Bash[?] waiting$")
+        self.assertEqual(self.status_calls[1:], ["working"])
 
     def test_the_card_holds_a_request_while_you_are_in_another_pane_and_lets_go_when_you_come_back(self):
         """On every desktop: the kitty itself says which pane has the focus (kittymux_requests.presence)."""

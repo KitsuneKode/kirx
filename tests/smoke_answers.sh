@@ -147,6 +147,7 @@ echo "  ok   Deny on the card cancels a menu no hook holds, with one Escape"
 # 3. with it, no restart: the same agent's next request is decided on the card, whole and by its id
 echo "ask npm run deploy -- --region eu-west-1" >> "$T/fake/do"; until_ 60 offers request || fail "the hook did not hold the request"
 first=$(field request)
+until_ 40 grep -q "\"hook_id\":\"$first\"" "$STATE/inbox-snapshot.json" || fail "no inbox event bound to this hook"
 about; see "Run: npm run deploy -- --region eu-west-1"; see "in $H/code/web"; see "Allow"; snap request
 settled; X key Down; pick "allow"; until_ 40 logged '["decision", "allow"]' || fail "Allow on the card did not reach the agent"
 see "Sent to Claude"; snap allowed; X key Escape; until_ 40 closed
