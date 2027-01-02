@@ -86,13 +86,15 @@ class CardTileRenderTest(unittest.TestCase):
         y0, y1, _idx = card.hits[0]
         left = B.PAD + B.STEP
         cy = (y0 + y1) // 2
+        sx, ssz, sstep, _ = B.stack_layout(2)
+        tx = int(round(left + (sx - B.PAD)))
         # Row 0: Claude (#d97757) front tile + Docker (#1d63ed) peeking behind it, separated by selected row bg
-        front = [px[y][x][:3] for y in range(cy - 8, cy + 8) for x in range(left + 2, left + B.TILE - 2)]
-        back = [px[y][x][:3] for y in range(cy - 7, cy + 7) for x in range(left + B.TILE + 2, left + B.TILE + 6)]
+        front = [px[y][x][:3] for y in range(cy - 6, cy + 6) for x in range(tx + 2, tx + int(round(ssz)) - 2)]
+        back = [px[y][x][:3] for y in range(cy - 6, cy + 6) for x in range(tx + int(round(ssz)) + 2, tx + int(round(ssz + sstep)) - 1)]
         self.assertTrue(any(abs(r - 0xD9) <= 4 and abs(g - 0x77) <= 4 and abs(b - 0x57) <= 4 for r, g, b in front))
         self.assertTrue(any(abs(r - 0x1D) <= 4 and abs(g - 0x63) <= 4 and abs(b - 0xED) <= 4 for r, g, b in back))
         sel_bg = px[cy][B.INSET + 2][:3]
-        self.assertEqual(px[cy][left + B.TILE][:3], sel_bg)
+        self.assertEqual(px[cy][tx + int(round(ssz))][:3], sel_bg)
 
         # Activity page: Codex tile uses softened white (#f1f2f4) on dark theme and keeps 520px width
         act_items = A.items([
@@ -136,6 +138,25 @@ class PaletteParityRenderTest(unittest.TestCase):
         self.assertEqual(c2.width, int(round(330 * s)))
         for y0, y1, _idx in c2.hits:
             self.assertIn(y1 - y0, (int(28 * s), int(round(28 * s)), int(28 * s) + 1))
+
+    def test_palette_stacked_pane_rows_align_titles_on_one_column(self):
+        from unittest.mock import patch
+        tabs = [
+            {"id": 1, "title": "Pane one", "cwd": "/code/web", "panes": 1, "state": "", "agent": "claude", "marks": ["claude"], "current": False},
+            {"id": 2, "title": "Pane two", "cwd": "/code/web", "panes": 2, "state": "", "agent": "claude", "marks": ["claude", "codex"], "current": False},
+            {"id": 3, "title": "Pane three", "cwd": "/code/web", "panes": 3, "state": "", "agent": "claude", "marks": ["claude", "codex", "gemini"], "current": False},
+            {"id": 4, "title": "Pane four", "cwd": "/code/web", "panes": 4, "state": "", "agent": "claude", "marks": ["claude", "codex", "gemini", "neovim"], "current": False},
+            {"id": 5, "title": "Pane five", "cwd": "/code/web", "panes": 5, "state": "", "agent": "claude", "marks": ["claude", "codex", "gemini", "neovim", "docker"], "current": False},
+        ]
+        names = tuple(t["title"] for t in tabs)
+        items = P.build(tabs, [], key_map={})
+        for pal in (dark_pal(), light_pal()):
+            for scale in (1.0, 4 / 3):
+                with self.subTest(scale=scale):
+                    with patch.object(CP.B, "_faded", wraps=CP.B._faded) as draw:
+                        CP.render(items, "", 0, 0, pal, 1000, 800, scale, placeholder="Search", palette=True)
+                    xs = [args[1] for args, _kw in draw.call_args_list if args[3] in names]
+                    self.assertEqual(xs, [CP.PALETTE_PAD + B.TILE + CP.PALETTE_TILE_GAP] * len(names))
 
     def test_a_failed_tab_shows_its_mark_and_never_a_cross(self):
         from unittest.mock import patch

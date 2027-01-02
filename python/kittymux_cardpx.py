@@ -327,6 +327,15 @@ def _state_mark(pt, cx: float, cy: float, state: str, p, ink=None) -> None:
     B.state_mark(pt, cx, cy, B.G.Row(0, "", "", state=state), p, ink)
 
 
+def _draw_tiles(pt, left, cy, tiles, row_bg, width, gap) -> float:
+    """Draw 1..N stacked brand tiles inside one fixed icon column, using the sidebar's stack_layout helper."""
+    cap = B.stack_cap(width)
+    shown = tuple(tiles[:cap])
+    sx, ssz, sstep, sring = B.stack_layout(len(shown))
+    pt.tile_stack(left + (sx - B.PAD), cy - ssz / 2, shown, row_bg, size=ssz, step=sstep, ring=sring, limit=cap)
+    return left + B.TILE + gap
+
+
 def _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed) -> None:
     cy, left, right = y + h / 2, PALETTE_PAD, width - PALETTE_PAD
     two_line = bool(it.get("detail"))
@@ -336,8 +345,7 @@ def _palette_away_item(pt, it, y, h, width, p, base, query, picked, pressed) -> 
         pt.fill_rrect(PALETTE_INSET, y, width - 2 * PALETTE_INSET, h, PALETTE_PILL_R, row_bg)
     tiles = _tiles_for(it)
     if tiles:
-        stack_w, _ = pt.tile_stack(left, cy - B.TILE / 2, tiles, row_bg, limit=B.stack_cap(width))
-        left += stack_w + PALETTE_TILE_GAP
+        left = _draw_tiles(pt, left, cy, tiles, row_bg, width, PALETTE_TILE_GAP)
     away_state = it["away_state"]
     raw_ink = p.alert if away_state == "error" else (p.ok or p.done) if away_state == "done" else p.accent
     state_ink = th.ensure_contrast(raw_ink, row_bg, 4.5)
@@ -395,8 +403,7 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
         left += MENU_TICK
     tiles = _tiles_for(it)
     if tiles:
-        stack_w, _ = pt.tile_stack(left, cy - B.TILE / 2, tiles, row_bg, limit=B.stack_cap(width))
-        left += stack_w + PALETTE_TILE_GAP
+        left = _draw_tiles(pt, left, cy, tiles, row_bg, width, PALETTE_TILE_GAP)
     elif it.get("icon"):
         _action_icon(pt, it["icon"], left + PALETTE_ICON_BOX / 2, cy, p.muted, row_bg)
         left += PALETTE_ICON_BOX + PALETTE_ICON_GAP
@@ -449,8 +456,7 @@ def _item(pt, it, y, width, p, base, query, picked, pressed) -> None:
     glyph, tone = it["mark"]
     tiles = _tiles_for(it)
     if tiles:
-        stack_w, _ = pt.tile_stack(left, cy - B.TILE / 2, tiles, row_bg, limit=B.stack_cap(width))
-        left += stack_w + B.TILE_GAP
+        left = _draw_tiles(pt, left, cy, tiles, row_bg, width, B.TILE_GAP)
     if it.get("toggle") is not None:
         _toggle(pt, right, cy, it["toggle"], p, base)
         right -= TOGGLE_W + B.STEP
