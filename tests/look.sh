@@ -128,6 +128,9 @@ elif [ -n "${KMX_CARDS_SCENE:-}" ]; then
 else
   printf '\n  \033[1m%s\033[0m\n  \033[2m%s\033[0m\n' "$3" "$4"
 fi
+if [ "$3" = 'Polish the pricing page' ]; then      # Ideas pastes only where it sees the agent's own prompt
+  rule=$(printf '─%.0s' {1..30}); stty -echo; printf '\033[?2004h\n%s\n❯ \n%s\n  ? for shortcuts' "$rule" "$rule"
+fi
 if [[ -n ${KMX_ABOVE:-} ]]; then exec python3 "$KMX_ABOVE" writer; fi
 sleep "${6:-0.4}"
 r=; [ "$2" = idle ] || r=$(printf '\033]7501;state=%s:app=%s%s:msg=%s\033\\' "$2" "$1" "${5:+:kind=$5}" "$(b "$4")")
@@ -180,6 +183,12 @@ session() {   # the one window a group of scenes needs
     A web   "claude working 'Redesign the pricing page' 'Editing Pricing.svelte'"
     printf 'new_tab\ncd %s\nlaunch sh\nfocus_tab 0\n' "$W/web" ;;
   empty) printf 'new_tab\ncd %s\nlaunch sh\n' "$W/web" ;;
+  cards-ideas)
+    A web "claude working 'Polish the pricing page' 'Editing Pricing.svelte'"
+    A web "codex blocked 'Check the checkout flow before the Friday release' 'Run the checkout tests?' permission"
+    A api "codex idle 'Test the migration' ''"
+    A site "gemini done 'Rebuild the docs' 'All checks passed'"
+    printf 'focus_tab 0\n' ;;
   cards-*)
     printf 'new_tab\nlayout grid\ncd %s\n' "$W/web"
     local count=${1#cards-}
@@ -212,6 +221,12 @@ session() {   # the one window a group of scenes needs
     [ "$1" = two ] || { P hsplit "gemini done 'Roll out the new region' 'Applied'"; printf 'focus_matching_window title:pricing\nlaunch --location=hsplit sh\n'; } ;;
   esac
 }
+if [ -n "${KMX_PROJECT_ACTIONS:-}" ]; then
+  mkdir "$T/bin"
+  printf '%s\n' '#!/bin/sh' 'echo "Usage: codex fork [SESSION_ID]"' >"$T/bin/codex"
+  chmod 700 "$T/bin/codex"
+  export PATH="$T/bin:$PATH"
+fi
 cat > "$T/set.py" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1] + "/python")
@@ -373,6 +388,22 @@ for i, (agent, title, days) in enumerate((("claude", "Name the sessions after th
     records[f"{agent}:example{i}"] = dict(cwd=path, agent=agent, argv=[agent], tab=title, last=int(now)-days*86400)
 assert journal.flush(state, records, now, wait=1)
 PY
+  if [ -n "${KMX_PROJECT_ACTIONS:-}" ]; then
+    PYTHONPATH="$TREE/python" python3 - "$STATE" "$W/web" <<'PY' || fail "named setup fixture"
+import sys
+import kittymux_projects as projects
+import kittymux_setups as setups
+setups.save(sys.argv[1], "morning", projects.load(sys.argv[1])[sys.argv[2]]["start"])
+PY
+    K launch --type=tab --cwd="$W/web" bash -c 'exec -a codex sleep 600 8>"$HOME/rollout-2026-01-01-0a1b2c3d-0000-4000-8000-000000000001.jsonl"' >/dev/null
+    for size in wide narrow; do
+      if [ "$size" = narrow ]; then resized 480 "$SH"; fi
+      for word in setup fork worktree; do page "$word-$size" palette "$word"; done
+    done
+    K close-tab --match state:active
+    resized "$SW" "$SH"
+    return
+  fi
   page projects projects
   page project projects web Return
   page project-empty projects infra Return
@@ -401,6 +432,48 @@ for s in $SCENES; do
   g=$(group "$s")
   if [ "$g" != "$NOW" ]; then [ -n "$NOW" ] && stop; boot "$g"; place; NOW=$g; cols 30; sleep 2.5; [ -n "${KMX_CPU:-}" ] && idle "$g"; fi
   case $s in
+    cards-ideas)
+      (cd "$W/web" && export KITTYMUX_STATE="$STATE" && {
+        for idea in "Show annual savings on each plan" "Keep the trial link visible on mobile" "Test keyboard navigation" "Check the plan names in Japanese" "Review the empty state"; do
+          "$TREE/bin/kirx" board ideas add "$idea" || exit 1
+        done
+        "$TREE/bin/kirx" board ideas tick 1 && "$TREE/bin/kirx" board ideas tick 3 && "$TREE/bin/kirx" board ideas done 5
+      }) >/dev/null || fail "seed Ideas"
+      origin=$(pane)
+      K kitten --match "id:$origin" "$TREE/python/modal-kit.py" palette || fail palette
+      for _ in {1..60}; do K ls | grep -q kittymux_modal && break; sleep .1; done
+      sleep 1; X type --delay 50 Ideas; sleep .5; snap ideas-palette; X key Return
+      for _ in {1..80}; do K ls | grep -q kittymux_board && break; sleep .1; done
+      K ls | grep -q kittymux_board || fail "Ideas did not open"
+      sleep 1
+      [ "$(pane)" = "$origin" ] || fail "Ideas took focus"
+      snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry
+      ideas() { K "$1" --match 'title:^Ideas$' "${@:2}"; }
+      ideas send-key x; sleep .8; snap "$s-question"; ideas send-key c; sleep .8; snap "$s-put"; ideas send-key up; sleep .4
+      for _ in {1..8}; do
+        n=$(ideas ls | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["tabs"][0]["windows"][0]["columns"])')
+        [ "$n" != 30 ] || break
+        ideas resize-window --increment $((30 - n)) >/dev/null; sleep .4
+      done
+      [ "$n" = 30 ] || fail "Ideas has $n columns"
+      snap "$s-30"; ideas send-key c; sleep .8; snap "$s-30-put"
+      touch "$STATE/pxbar-off"; ideas send-key r; sleep .8; ideas send-key c; sleep .8; snap "$s-30-text"
+      rm "$STATE/pxbar-off"; ideas send-key r; sleep .5; ideas resize-window --axis reset
+      for count in 0 1 200; do
+        PYTHONPATH="$TREE/python" python3 - "$STATE" "$W/web" "$count" <<'PYBOARD' || fail "replace Ideas"
+import os, sys, tempfile
+import kittymux_board as board
+path = board.location(sys.argv[1], board.project(sys.argv[2]))
+count = int(sys.argv[3])
+with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
+    for i in range(count):
+        title = "Show annual savings on each plan" if not i else f"Review checkout layout at {320+8*i} px"
+        print(board.Idea(title, i < 10 and count > 1).line(), file=f)
+os.replace(f.name, path)
+PYBOARD
+        sleep .7
+        snap "$s-$count"
+      done ;;
     cards-*) cols 30; snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry
       if [[ -n ${KMX_RAIL_PAIR:-} ]]; then
         cols rail; snap "$s-rail"
