@@ -1,5 +1,5 @@
 //! Keep the scanner's object order. CLI output is Python json.dumps(indent=2).
-pub use serde_json::{from_slice, json, Value};
+pub use serde_json::{from_slice, json, Deserializer, Value};
 use std::fmt::Write;
 
 fn indent(out: &mut String, depth: usize) {

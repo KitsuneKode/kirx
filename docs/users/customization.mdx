@@ -46,11 +46,11 @@ A setting held by an environment variable says so and cannot be changed in the c
 
 kirX had more looks to choose from before. Now it has one, so `hue`, `collide`, `folder`, `motion`, `deckpx`, `pxcover`, `pxcard`, `card-padding`, `sheet` and `hover` do nothing. The commands still answer and say what took their place. Your old settings files stay where they are.
 
-While the sidebar is a picture, it takes the place of your own `background_image` and gives it back when you turn it off. The hover and the close cross need kitty's custom shaders (the `shader-slang` package). kirX gives the terminal at least `window_padding_width 6 8 6 8` then, and never lowers a larger padding you set.
+While the sidebar is a picture, it takes the place of your own `background_image` and gives it back when you turn it off. The hover and the close cross need kitty's custom shaders. kirX gives the terminal at least `window_padding_width 6 8 6 8` then, and never lowers a larger padding you set.
 
 ## Pane cards
 
-On Linux with kitty 0.51.1, the drawn sidebar and `slangc`, build the optional encoder from the checkout with `cargo build --locked --release --manifest-path native/cards-encode/Cargo.toml` or use `./install.sh --cards`. Then run `kirx settings on cards` and reload the config. Use `kirx settings off cards` and reload to return to the regular headers.
+New installations request pane cards automatically on the left sidebar. They need kitty 0.51.1 or newer, the drawn sidebar, the native encoder and working shaders. A checkout builds the encoder when Cargo is available and uses `slangc`. The release archive includes the encoder and compiled shaders for kitty 0.51.1. Use `kirx settings off cards` and reload to return to the regular headers.
 
 Click a header to focus its pane. Double-click to zoom or restore it in the splits layout. Drag the header to move the pane.
 

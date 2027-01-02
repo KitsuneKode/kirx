@@ -8,10 +8,10 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 EXCEPTIONS = {
     "python/kittymux_rexclient.py": 1269,
-    "python/kittymux_scan.py": 1820,
+    "python/kittymux_scan.py": 1817,
     "python/palette-kit.py": 1016,
     "python/tab_bar.py": 1146,
-    "tests/test_scan.py": 2294,
+    "tests/test_scan.py": 2290,
 }
 
 

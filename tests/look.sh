@@ -131,8 +131,9 @@ else
 fi
 if [[ -n ${KMX_ABOVE:-} ]]; then exec python3 "$KMX_ABOVE" writer; fi
 sleep "${6:-0.4}"
-[ "$2" = idle ] || printf '\033]7501;state=%s:app=%s%s:msg=%s\033\\' "$2" "$1" "${5:+:kind=$5}" "$(b "$4")"
-exec -a "$1" sleep 86400
+r=; [ "$2" = idle ] || r=$(printf '\033]7501;state=%s:app=%s%s:msg=%s\033\\' "$2" "$1" "${5:+:kind=$5}" "$(b "$4")")
+# Report under the agent's own name, as agents do: a report from before the exec is taken for one a dead agent left behind.
+exec -a "$1" bash -c 'printf %s "$1"; exec -a "$0" sleep 86400' "$1" "$r"
 A
 chmod +x "$T/agent"
 A() { printf 'new_tab\ncd %s\nlaunch %s/agent %s\n' "$W/$1" "$T" "$2"; }

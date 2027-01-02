@@ -14,6 +14,18 @@ def handle_result(args, answer, wid, boss):
     from kitty.fast_data_types import viewport_for_window
     from kitty.shaders.slang import load_shader_programs
 
+    if args[1:] == ["encoder-version"]:
+        import ctypes
+        import kittymux_cards
+        from pathlib import Path
+
+        address = ctypes.cast(kittymux_cards.encoder(), ctypes.c_void_p).value
+        for line in Path("/proc/self/maps").read_text().splitlines():
+            bounds, *_, path = line.split(maxsplit=5)
+            lo, hi = (int(x, 16) for x in bounds.split("-"))
+            if lo <= address < hi and path.endswith("libcards_encode.so"):
+                return Path(path).parents[3].name
+        return "unmapped"
     if args[1:] == ["fail-shader"]:
         from kitty.fast_data_types import get_options
 
