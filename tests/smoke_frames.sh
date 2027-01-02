@@ -2,7 +2,8 @@
 # How many frames kitty draws for a typed letter, counted in the private kitty of look.sh (counts only: a busy machine cannot change them).
 #   1. a key that goes down draws ONE frame, and the letter is in it. kitty 0.51.1 draws one more, before the letter, as soon as a
 #      custom shader is on; python/kittymux_letter.py makes the two into one. On a laptop's chip that frame was 20 ms of every letter.
-#   2. control: without a shader it is one frame too, so the counter sees frames
+#   2. the same with a shader of the user's own and no sidebar picture
+#   3. control: without a shader it is one frame too, so the counter sees frames
 # The key going up draws a frame of its own with any shader: only kitty can change that (docs/upstream-kitty-frame-per-key.md).
 #   bash tests/smoke_frames.sh [OUT]      Needs kitty 0.51.1 and what look.sh needs, gcc, cargo; else SKIP. KMX_TREE=an older checkout must FAIL.
 set -euo pipefail
@@ -13,6 +14,7 @@ cargo build -q --locked --release --manifest-path native/cards-encode/Cargo.toml
 out=${1:-$(mktemp -d)}
 mkdir -p "$out"
 KMX_KEYS=1 bash tests/look.sh dark "$out/shader" cards-1 | tee "$out/shader.log"
+KMX_KEYS=own bash tests/look.sh dark "$out/own" cards-1 | tee "$out/own.log"
 KMX_KEYS=plain bash tests/look.sh dark "$out/plain" cards-1 | tee "$out/plain.log"
 python3 - "$out" <<'PY'
 import json
@@ -31,11 +33,12 @@ def read(name):
     return next(json.loads(x) for x in open(f"{sys.argv[1]}/{name}.log") if x.startswith("{"))
 
 
-shader, plain = read("shader"), read("plain")
-check(shader["echoed"] and plain["echoed"], "the letters reached the pane both times")
+shader, own, plain = read("shader"), read("own"), read("plain")
+check(shader["echoed"] and own["echoed"] and plain["echoed"], "the letters reached the pane every time")
 # A machine that stops for 5 ms between the key and its letter draws the early frame after all: one such key in ten is allowed.
-check(statistics.median(shader["down"]) == 1 and sum(shader["down"]) <= 12, f"frames for each key going down: {shader['down']}")
-check(max(shader["up"]) <= 1, f"frames for each key going up: {shader['up']}")
+for name, got in ("kirX", shader), ("a shader of your own", own):
+    check(statistics.median(got["down"]) == 1 and sum(got["down"]) <= 12, f"{name}: frames for each key going down: {got['down']}")
+    check(max(got["up"]) <= 1, f"{name}: frames for each key going up: {got['up']}")
 check(statistics.median(plain["down"]) == 1, f"control, no shader: {plain['down']} down, {plain['up']} up")
 sys.exit(bool(bad))
 PY

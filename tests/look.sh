@@ -281,6 +281,13 @@ if [[ "$1" == cards-* || "$1" == rail-* ]]; then
   fi
   echo "enabled_layouts grid,stack,splits" >> "$CFG/kitty.conf"
   echo "background_opacity ${KMX_OPACITY:-1}" >> "$CFG/kitty.conf"
+  if [[ ${KMX_KEYS:-} == plain || ${KMX_KEYS:-} == own ]]; then touch "$STATE/pxbar-off"; fi      # smoke_frames.sh: no sidebar picture
+  if [[ ${KMX_KEYS:-} == own ]]; then             # and a shader of the user's own, that changes nothing
+    mkdir -p "$CFG/shaders"
+    printf '%s\n' '#language slang 2026' 'import kitty_custom_shader_types;' 'public float4 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) { return color; }' > "$CFG/shaders/own.slang"
+    printf 'startgroup\n    animation_step 0\n    shaders own\nendgroup\n' > "$CFG/shaders/own.pipeline"
+    echo "custom_shaders own.pipeline" >> "$CFG/kitty.conf"
+  fi
 else
   rm -f "$STATE/cards-on"
 fi
@@ -289,7 +296,7 @@ if [[ -n ${KMX_RAIL_BENCH:-} || -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || -n ${
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/cards_capture.c" -o "$T/frames.so" || fail compiler
   audit=$T/frames.so
 fi
-if [[ -n ${KMX_COST:-}${KMX_WINDOWS:-} ]]; then
+if [[ -n ${KMX_COST:-}${KMX_WINDOWS:-}${KMX_KEYS:-} ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/gl_count.c" -o "$T/gl.so" || fail compiler
   audit=$T/gl.so
 fi
@@ -516,6 +523,7 @@ PYBOARD
         K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s-rail.json" || fail geometry
       fi
       if [[ -n ${KMX_COST:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/cost.py" "$SOCK" "$(win)" "$KPID" "$OUT" "$T" || fail cost; fi
+      if [[ -n ${KMX_KEYS:-} ]]; then DISPLAY=$DISP python3 "$REPO/tests/key_frames.py" "$SOCK" "$(win)" "$OUT/resize.frames" || fail keys; fi
       if [[ -n ${KMX_WINDOWS:-} ]]; then
         DISPLAY=$DISP python3 "$REPO/tests/two_windows.py" "$SOCK" "$(win)" "$OUT/resize.frames" "$OUT" "$T/agent" || fail "two windows"
         echo ok > "$OUT/windows.ok"

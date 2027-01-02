@@ -26,7 +26,16 @@ def keyboard(original):
             kittymux_barsize._debug_exc()
         if event.key in (GLFW_FKEY_ENTER, GLFW_FKEY_KP_ENTER):
             wake()
-        return original(boss, event)
+        used = original(boss, event)
+        if not used:
+            letter = sys.modules.get("kittymux_letter")
+            try:
+                if letter is not None:
+                    letter.key_pressed(boss, event)     # the frame this key causes waits for its letter
+            except Exception:
+                import kittymux_barsize
+                kittymux_barsize._debug_exc()
+        return used
     return key
 
 

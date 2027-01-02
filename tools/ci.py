@@ -27,7 +27,7 @@ PR = {
     "pxbar": 20,         # picture hit map, folding, hidden ghosts (click)
     "card_clicks": 28,   # header press/drag, guarded close, PTY bytes (cards)
     "compact": 20,       # narrow rail dwell, dismissal, drop and close (toggle)
-    "frames": 40,        # one frame for a typed letter, by count (cost)
+    "frames": 60,        # one frame for a typed letter, by count (cost)
     "windows": 45,       # a window without the focus after a reload, and beside larger ones (cards)
     "toggle": 15,        # one visible change per sidebar click, steady text (above)
     "ask": 67,           # the close question from every door, keys and clicks (closeguard)

@@ -4,9 +4,11 @@ kitty 0.51.1 draws a whole frame for every key that goes down as soon as a custo
 have changed (kitty/shaders.c, custom_shader_needs_render: any event is enough). That frame is drawn before the program had time
 to answer, and the letter waits behind it: on a laptop's chip that is most of the wait. Nothing in a pipeline turns it off.
 
-So the frame waits for the letter. A shell or an editor answers in about a millisecond; `settle` runs just before kitty draws,
-reads what came in meanwhile, and the one frame shows it. A program that answers slowly (an agent) is asked a few times and then
-left alone. tests/smoke_frames.sh counts the frames; docs/upstream-kitty-frame-per-key.md is the repair in kitty itself.
+So the frame waits for the answer. A shell or an editor answers in about a millisecond; `settle` runs just before kitty draws and
+looks for it, for 2 ms at most. kitty itself holds what came in for `input_delay` and does not draw a window with held input
+(child-monitor.c, mark_os_windows_with_held_input), so nothing waits for that here. A program that answers slowly (an agent) is
+asked twice and then left alone. All of kitty stands still while `settle` waits, the other windows too: keep it this short.
+tests/smoke_frames.sh counts the frames; docs/upstream-kitty-frame-per-key.md is the repair in kitty itself.
 """
 from __future__ import annotations
 
@@ -14,16 +16,21 @@ import sys
 import time
 import types
 
-_S = sys.modules.setdefault("_kittymux_letter_rt", types.SimpleNamespace(window=0, slow={}))      # survives a config reload
+# Survives a config reload. key: (pane, what it showed) until the next frame; asked: the same with a deadline, when no answer was seen yet.
+_S = sys.modules.setdefault("_kittymux_letter_rt", types.SimpleNamespace(on=False, key=None, asked=None, slow={}))
 ANSWER_S = 0.002        # a program that answers at all at once does it in this time
 STEP_S = 0.0003
 GIVE_UP = 2             # answers missed in a row before a pane is left alone
 ASK_AGAIN = 25          # and then asked again at every so many keys: the slow program may have ended
 
 
-def pressed(window_id: int) -> None:
-    """A key went to the program in this pane."""
-    _S.window = window_id
+def shown(boss, window_id: int):
+    """What a letter changes in a pane: the cursor and its line. None when the pane is gone."""
+    window = boss.window_id_map.get(window_id)
+    if window is None:
+        return None
+    cursor = window.screen.cursor
+    return cursor.x, cursor.y, str(window.screen.line(cursor.y))
 
 
 def waits(window_id: int) -> bool:
@@ -35,46 +42,70 @@ def waits(window_id: int) -> bool:
     return missed % ASK_AGAIN == 0
 
 
-def settle(read, hold: float, clock=time.monotonic, sleep=time.sleep) -> bool:
-    """Read input until something was there, for `hold` (kitty's input_delay) and ANSWER_S at most. True when a letter is in."""
-    window, _S.window = _S.window, 0
-    if not window or not waits(window):
-        return False
-    end = clock() + hold + ANSWER_S
-    while not read():
-        if clock() >= end:
-            if len(_S.slow) > 64:                       # panes that are gone
-                _S.slow.clear()
-            _S.slow[window] = missed + 1 if (missed := _S.slow.get(window, 0)) < GIVE_UP else missed
-            return False
+def judge(show, now: float) -> None:
+    """Did the pane that was asked last answer in time? kitty hands out an answer `input_delay` after it came, so this is known a frame later."""
+    if _S.asked is None:
+        return
+    window, before, deadline = _S.asked
+    after = show(window)
+    if after == before and now < deadline:
+        return
+    _S.asked = None
+    if after is None or (after != before and now < deadline):
+        _S.slow.pop(window, None)
+    elif (missed := _S.slow.get(window, 0)) < GIVE_UP:
+        if len(_S.slow) > 64:                           # panes that are gone
+            _S.slow.clear()
+        _S.slow[window] = missed + 1
+
+
+def pressed(show, window_id: int, clock=time.monotonic) -> None:
+    """A key goes to the program in this pane."""
+    judge(show, clock())
+    _S.key = window_id, show(window_id)
+
+
+def settle(read, show, hold: float, clock=time.monotonic, sleep=time.sleep) -> None:
+    """Before a frame: when a key caused it, let the answer come in. `read` takes in what every pane wrote, `hold` is input_delay."""
+    judge(show, clock())
+    key, _S.key = _S.key, None
+    if key is None or not waits(key[0]):
+        return
+    window, before = key
+    end = clock() + ANSWER_S
+    while (now := show(window)) == before and clock() < end:            # other panes write too, and this one may close
         sleep(STEP_S)
-    _S.slow.pop(window, None)
-    return True
+        read()
+    if now == before:
+        _S.asked = window, before, end + hold + 2 * ANSWER_S
+    else:
+        _S.slow.pop(window, None)
+
+
+def key_pressed(boss, event) -> None:
+    """kittymux_rest.keyboard: kitty had no use for this key, the program gets it."""
+    from kitty.fast_data_types import get_options, is_modifier_key
+    window = boss.active_window
+    if _S.on and window is not None and get_options().custom_shaders and not is_modifier_key(event.key):
+        pressed(lambda w: shown(boss, w), window.id)
 
 
 def install() -> bool:
+    """With every load of tab_bar.py, whether there is a sidebar picture or not."""
     from kitty.boss import Boss
     from kitty.constants import version
-    from kitty.fast_data_types import get_options, is_modifier_key
-    from kittymux_barsize import _hook
-
-    if tuple(version) < (0, 51, 1):                     # where this was measured first
-        return False
-
-    def key(original):
-        def dispatch(boss, ev):
-            used = original(boss, ev)
-            if not used and get_options().custom_shaders and not is_modifier_key(ev.key):
-                window = boss.active_window
-                pressed(window.id if window is not None else 0)
-            return used
-        return dispatch
+    from kitty.fast_data_types import get_options
+    from kittymux_barsize import _debug_exc, _hook
 
     def before_drawing(original):
         def cache(boss, enable):
-            if enable and _S.window:
-                settle(boss.child_monitor.parse_input_once, get_options().input_delay / 1000)
+            try:
+                if enable and (_S.key or _S.asked):
+                    settle(boss.child_monitor.parse_input_once, lambda w: shown(boss, w), get_options().input_delay / 1000)
+            except Exception:                           # typing works without this, a frame later
+                _debug_exc()
             return original(boss, enable)
         return cache
 
-    return _hook(Boss, "dispatch_possible_special_key", key) and _hook(Boss, "cache_process_data", before_drawing)
+    _S.on = tuple(version) >= (0, 51, 1) and _hook(Boss, "cache_process_data", before_drawing)      # where this was measured first
+    return _S.on
