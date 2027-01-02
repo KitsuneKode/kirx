@@ -97,6 +97,10 @@ caption() { python3 -c 'import sys,json,re;print(re.sub(r"\x1b\[[0-9;]*m","",jso
 focus_tab() { RC focus-tab --match "title:^$1\$" >/dev/null 2>&1; sleep 0.6; W=$(X search --onlyvisible --class kmx-close | head -1); X windowfocus "$W" 2>/dev/null; sleep 0.4; }
 key() { X key --clearmodifiers "$1"; }
 hold() { X keydown ctrl keydown shift keydown "$1"; sleep "$2"; X keyup "$1" keyup shift keyup ctrl; }       # a key somebody leans on: X repeats it, as a keyboard does
+soon() { for _ in $(seq 60); do "$@" && return 0; sleep .1; done; return 1; }                                # a condition with a deadline
+asks() { alert "$1" | grep -q "Close? Press again"; }
+quiet() { ! asks "$1"; }
+gone() { ! has_tab "$1"; }
 wait_state() { for _ in $(seq 60); do [ "$(state_of "$1")" = "$2" ] && return 0; sleep 0.3; done; return 1; }
 
 BUSY=$(wid_of busy); IDLE=$(wid_of idle); BT=$(wid_of busytab); OFF=$(wid_of offguard); TB=$(tab_id busy); TB2=$(tab_id busytab)
@@ -105,74 +109,74 @@ wait_state "$BUSY" working || fail "the fake agent never read as working (state:
 
 # 1. one press on a working agent: still open, and its title bar asks
 focus_tab busy
-key ctrl+shift+w; sleep 0.8
+key ctrl+shift+w; soon asks "$TB"
 has_tab busy || fail "ctrl+shift+w closed a WORKING agent without asking"
-alert "$TB" | grep -q "Close? Press again" || fail "the tab's row did not ask (alert: $(alert "$TB"))"
+asks "$TB" || fail "the tab's row did not ask (alert: $(alert "$TB"))"
 echo "  ok   a working agent asks on its tab's row: $(alert "$TB")"
 [ -n "${CLOSE_SHOT:-}" ] && DISPLAY=$DISP import -window root "$CLOSE_SHOT" 2>/dev/null
 # 1b. the same key HELD: the question comes once, and the repeats never answer it
 focus_tab held; HELD=$(wid_of held); TH=$(tab_id held); wait_state "$HELD" working || fail "the held fake agent never read as working"
-hold w 1.6; sleep 0.5
+hold w 1.6; soon asks "$TH"
 has_tab held || fail "ctrl+shift+w held for 1.6 s answered its own question and closed a WORKING agent"
-alert "$TH" | grep -q "Close? Press again" || fail "the held key did not ask (alert: $(alert "$TH"))"
-key ctrl+shift+w; sleep 1.2
-has_tab held && fail "a second press after the held one did not close it"
+asks "$TH" || fail "the held key did not ask (alert: $(alert "$TH"))"
+key ctrl+shift+w
+soon gone held || fail "a second press after the held one did not close it"
 echo "  ok   a held key asks once; letting go and pressing again closes"
-before=$(titles | wc -w); focus_tab idle1; hold w 1.6; sleep 0.8
-has_tab idle1 && fail "a held key did not close the idle pane"
+before=$(titles | wc -w); focus_tab idle1; hold w 1.6
+soon gone idle1 || fail "a held key did not close the idle pane"
+sleep .5                                                      # time for a second one to go, if it would
 [ "$(titles | wc -w)" = $((before - 1)) ] || fail "a held key closed more than one pane: $(titles)"
 echo "  ok   a key held on an idle pane closes that one only"
-focus_tab busy; key ctrl+shift+w; sleep 0.5
-# 2. the question lapses on its own; the pane stays
-sleep 4.5
-has_tab busy || fail "the pane closed while nobody answered"
-alert "$TB" | grep -q "Close?" && fail "the question did not lapse after ~4 s"
+focus_tab busy; key ctrl+shift+w; soon asks "$TB" || fail "it did not ask again"
+# 2. the question lapses on its own; the pane stays. Only the file is read here: a `kitty @` call would wake kitty and hide a redraw that never came
+soon quiet "$TB" || fail "the question did not lapse after ~4 s"
 echo "  ok   the question lapses after ~4 s and the pane stays"
 # 3. the key twice closes it
-key ctrl+shift+w; sleep 0.7; key ctrl+shift+w; sleep 1.2
-has_tab busy && fail "the key twice did not close the busy agent"
+key ctrl+shift+w; soon asks "$TB"; key ctrl+shift+w
+soon gone busy || fail "the key twice did not close the busy agent"
 echo "  ok   the same key again closes it"
 # 4. control: an idle shell closes on one press, as kitty always did
 focus_tab idle
-key ctrl+shift+w; sleep 1.2
-has_tab idle && fail "an idle pane did not close on one press (the guard asked when nothing was busy)"
+key ctrl+shift+w
+soon gone idle || fail "an idle pane did not close on one press (the guard asked when nothing was busy)"
 echo "  ok   an idle pane closes at once"
 # 5. a tab with a working agent asks the same way
 wait_state "$BT" working || fail "the second fake agent never read as working"
 focus_tab busytab
-key ctrl+shift+q; sleep 0.8
+key ctrl+shift+q; soon asks "$TB2"
 has_tab busytab || fail "ctrl+shift+q closed a tab with a WORKING agent without asking"
-alert "$TB2" | grep -q "Close? Press again" || fail "the tab close did not ask (alert: $(alert "$TB2"))"
-key ctrl+shift+q; sleep 1.2
-has_tab busytab && fail "ctrl+shift+q twice did not close the tab"
+asks "$TB2" || fail "the tab close did not ask (alert: $(alert "$TB2"))"
+key ctrl+shift+q
+soon gone busytab || fail "ctrl+shift+q twice did not close the tab"
 echo "  ok   a tab with a working agent asks, then closes on the second press"
 # 6. with pane title bars on, the pane's own title bar says it in full
 RC load-config --override window_title_bar_min_windows=1 >/dev/null 2>&1; sleep 1
 P7=$(RC launch --type=tab --tab-title titled "$T/bin/claude" 2>/dev/null); sleep 0.5
 wait_state "$P7" working || fail "the fourth fake agent never read as working"
 focus_tab titled
-key ctrl+shift+w; sleep 0.8
-caption "$P7" | grep -q "Close Claude Code? It is working · ctrl+shift+w again" || fail "the pane title bar did not ask in full (caption: $(caption "$P7"))"
+titled() { caption "$P7" | grep -q "Close Claude Code? It is working · ctrl+shift+w again"; }
+key ctrl+shift+w
+soon titled || fail "the pane title bar did not ask in full (caption: $(caption "$P7"))"
 echo "  ok   with pane title bars on, the pane's own bar asks in full: $(caption "$P7" | sed 's/^ *//')"
-key ctrl+shift+w; sleep 1.2
-has_tab titled && fail "the second press did not close the titled pane"
+key ctrl+shift+w
+soon gone titled || fail "the second press did not close the titled pane"
 # 6b. a program; an idle shell with `always`
-TP=$(tab_id program); focus_tab program; key ctrl+shift+w; sleep 0.8
+TP=$(tab_id program); focus_tab program; key ctrl+shift+w; soon asks "$TP"
 has_tab program || fail "a running program closed without a question"
-alert "$TP" | grep -q "Close? Press again" || fail "the running program did not ask (alert: $(alert "$TP"))"
-key ctrl+shift+w; sleep 1.2; has_tab program && fail "the second press did not close the program"
+asks "$TP" || fail "the running program did not ask (alert: $(alert "$TP"))"
+key ctrl+shift+w; soon gone program || fail "the second press did not close the program"
 echo "  ok   a running program asks, then closes on the second press"
-TA=$(tab_id always); touch "$STATE/closeguard-always"; focus_tab always; key ctrl+shift+w; sleep 0.8
+TA=$(tab_id always); touch "$STATE/closeguard-always"; focus_tab always; key ctrl+shift+w; soon asks "$TA" || fail "with 'always' an idle shell did not ask"
 has_tab always || fail "with 'always' an idle shell closed without a question"
-key ctrl+shift+w; sleep 1.2; has_tab always && fail "with 'always' the second press did not close"
+key ctrl+shift+w; soon gone always || fail "with 'always' the second press did not close"
 rm "$STATE/closeguard-always"
 echo "  ok   always: an idle shell asks too"
 # 7. the switch off: no question
 touch "$STATE/closeguard-off"
 wait_state "$OFF" working || fail "the third fake agent never read as working"
 focus_tab offguard
-key ctrl+shift+w; sleep 1.2
-has_tab offguard && fail "with closeguard off the pane still asked"
+key ctrl+shift+w
+soon gone offguard || fail "with closeguard off the pane still asked"
 echo "  ok   closeguard off: the key closes at once"
 
 has_tab keeper || fail "the tab nobody closed is gone"

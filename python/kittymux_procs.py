@@ -5,11 +5,12 @@ kitty starts a pane's program as the leader of its own session and, where system
 
 To end: the pane's program, the job in the foreground, the shells between them, and whatever those started, unless it was detached.
 Spared, always: another session (setsid, a tmux or Rex server, a daemon), `nohup` (it ignores the hangup, its parent does not, and none of
-its three files is a terminal), and a job the user's shell runs in the background. After a close, such a job is either gone already (shells
+its three files is a terminal; under a shell that ignores the hangup itself the two look alike and it ends, so use `setsid` there), and a job the user's shell runs in the background. After a close, such a job is either gone already (shells
 hang up their own jobs) or was let go with `disown`; the two cannot be told apart afterwards, so a survivor is never ended, only listed.
 A job that is stopped is no exception to the first rule: suspended is not detached, and nobody could ever continue it."""
 from __future__ import annotations
 
+from itertools import islice
 import os
 import re
 import signal
@@ -17,7 +18,8 @@ from typing import NamedTuple
 
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "mksh", "nu", "xonsh", "elvish", "tcsh", "csh", "pwsh", "ash"}
 CGROUP = "/sys/fs/cgroup"
-FIRST = 400                      # processes written down before the close, 20 ms of kitty's time at most. The helper finds the rest by itself
+FIRST = 800                      # files read before the close, two for a plain process: 20 ms of kitty's time at most. The helper finds the rest
+ALL = 1 << 16
 
 
 class Proc(NamedTuple):
@@ -46,15 +48,24 @@ def alive(pid: int, start: int) -> bool:
     return p is not None and p.start == start and p.state not in "ZX"
 
 
-def children(pid: int) -> list[int]:
-    out: list[int] = []
+def _numbers(path: str, most: int) -> list[int]:
+    """The first `most` of the numbers in a file of the kernel's, without reading the rest."""
     try:
-        for task in os.listdir(f"/proc/{pid}/task"):
-            with open(f"/proc/{pid}/task/{task}/children", "rb") as f:
-                out += map(int, f.read().split())
-    except (OSError, ValueError):
+        with open(path, "rb") as f:
+            text = f.read(size := 8 * (most + 1))                  # a pid has seven digits at most
+    except OSError:
+        return []
+    return [int(n) for n in (text.split() if len(text) < size else text.split()[:-1])[:most]]
+
+
+def children(pid: int, most: int = ALL):
+    """What each of its threads started, one file at a time."""
+    try:
+        with os.scandir(f"/proc/{pid}/task") as tasks:
+            for task in tasks:
+                yield _numbers(task.path + "/children", most)
+    except OSError:
         pass
-    return out
 
 
 def scope_of(pid: int, kitty: int) -> str:
@@ -67,17 +78,13 @@ def scope_of(pid: int, kitty: int) -> str:
     return CGROUP + path if re.fullmatch(rf"kitty-{kitty}-\d+\.scope", os.path.basename(path)) else ""
 
 
-def in_scope(path: str) -> list[int]:
-    """Every process in the scope, and in the groups a program made inside it."""
+def in_scope(path: str, most: int = ALL) -> list[int]:
+    """The processes in the scope, and in the groups a program made inside it: `most` of them, from as many groups."""
     out: list[int] = []
-    if path:
-        for folder, _dirs, files in os.walk(path):
-            if "cgroup.procs" in files:
-                try:
-                    with open(os.path.join(folder, "cgroup.procs"), "rb") as f:
-                        out += map(int, f.read().split())
-                except (OSError, ValueError):
-                    pass
+    for folder, _dirs, _files in islice(os.walk(path), most) if path else ():
+        out += _numbers(os.path.join(folder, "cgroup.procs"), most - len(out))
+        if len(out) >= most:
+            break
     return out
 
 
@@ -86,15 +93,20 @@ def in_session(sid: int) -> list[int]:
     return [p.pid for n in os.listdir("/proc") if n.isdigit() and (p := read(int(n))) is not None and p.sid == sid]
 
 
-def family(pids, most: int = 1 << 20) -> dict[int, Proc]:
-    """The processes `pids`, and all their descendants."""
+def family(pids, most: int = ALL) -> dict[int, Proc]:
+    """The processes `pids`, and all their descendants, parents first. `most`: files it may read."""
     out: dict[int, Proc] = {}
     todo = list(pids)
-    while todo and len(out) < most:
+    while todo and most > 0:
         pid = todo.pop()
-        if pid not in out and (p := read(pid)) is not None:
+        if pid in out:
+            continue
+        most -= 1
+        if (p := read(pid)) is not None:
             out[pid] = p
-            todo += children(pid)
+            for some in islice(children(pid, most), most):
+                todo += some
+                most -= 1
     return out
 
 
@@ -104,7 +116,7 @@ def snapshot(root: int, kitty: int) -> dict | None:
     if first is None:
         return None
     scope = scope_of(root, kitty)
-    found = family([*in_scope(scope), root], FIRST)
+    found = {**family([*in_scope(scope, FIRST), root], FIRST), root: first}        # it may end while the others are read, and they belong to it
     return {"root": root, "start": first.start, "fg": first.fg, "scope": scope, "procs": [tuple(p) for p in found.values()],
             "deaf": [pid for pid in found if deaf(pid)], "quiet": [pid for pid in found if pid != root and not on_terminal(pid)]}
 

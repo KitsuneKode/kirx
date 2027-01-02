@@ -381,9 +381,14 @@ class ValidateTests(unittest.TestCase):
                {"op": "reopen", "key": "../../etc"}, {"op": "reopen", "key": "a b"}, {"op": "reopen", "key": "claude:a..b"}, {"op": "reopen", "key": "/etc/passwd"}, {"op": "reopen", "key": "nocolon"}, {"op": "reopen", "key": 5}, {"op": "reopen", "key": "x" * 500},
                {"op": "spawn", "agent": "Claude;rm", "where": "tab"}, {"op": "spawn", "agent": "claude", "where": "elsewhere"},
                {"op": "spawn", "agent": "--help", "where": "tab"}, {"op": "run", "id": "rm -rf"}, {"op": "run"}, {"op": "run", "id": ["join"]},
-               {"op": "kitty", "id": "evil"}, {"op": "kitty"}]
+               {"op": "kitty", "id": "evil"}, {"op": "kitty"}, {"op": "undo-close"}, {"op": "left-end"}, {"op": "left-end", "pid": 7}, {"op": "left-end", "start": 7},
+               *({"op": "undo-close", "id": v} for v in (0, -1, True, "4", 1.5, None, [4], 2 ** 41)),
+               *({"op": "left-end", "pid": v, "start": 5} for v in (1, 0, -1, True, "7", 1.5, None, 2 ** 41)),
+               *({"op": "left-end", "pid": 7, "start": v} for v in (-1, True, "5", 1.5, None, [5], 2 ** 41))]
         for obj in bad:
             self.assertIsNone(P.validate_action(obj), obj)
+        for good in ({"op": "undo-close", "id": 1}, {"op": "left-end", "pid": 2, "start": 0}):
+            self.assertEqual(P.validate_action({**good, "argv": ["id"]}), good)
 
     def test_spawn_only_starts_agents_that_are_installed(self):
         a = {"op": "spawn", "agent": "gemini", "where": "tab"}

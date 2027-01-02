@@ -6,7 +6,7 @@ ask_close(boss, tab_ids, anchor_rect=None) is the entry point for anything that 
 - `anchor_rect` is (left, top, right, bottom) of the thing that was clicked, in window pixels from the top left, as kitty's mouse events
   are. It may be a function that gives it, and then the card follows a resize. The card opens right below it, or above when there is no
   room. None: the tab's own row in the sidebar, full or compact; without a row on screen, over the pane.
-- `always` asks even when nothing is busy: for a gesture that is easy to make by accident.
+- `always` asks even when nothing is busy.
 - `batch` counts agents that need you and those working when a batch needs confirmation.
 - Call it from kitty's process, on the release of the button. Ids of tabs that are gone are ignored.
 
@@ -17,15 +17,17 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import os
+import re
 import sys
 import types
 
 SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "nu", "xonsh", "elvish", "tcsh", "csh", "pwsh"}
+COMMAND = re.compile(r"-[a-z]*c[a-z]*|--commands?(=.*)?|-Command", re.S)       # a shell's option that gives it something to run
 RUNNERS = {"python", "python3", "node", "bun", "deno", "ruby", "perl", "bash", "sh", "zsh"}      # the script says more than they do
 NAMED = 2                        # programs named before "and 3 more"
 WHOLE = ("handle_close_os_window_confirmation", "handle_quit_confirmation")        # about more than one tab: in the middle of the window
 DOING = {"working": "is working", "waiting": "needs you", "limited": "hit a limit", "running": "is still running",
-         "finished": "finished, and you have not looked", "ended": "ended, and you have not looked"}
+         "failed": "failed, and you have not looked", "finished": "finished, and you have not looked", "ended": "ended, and you have not looked"}
 _RT = sys.modules.setdefault("_kittymux_ask_rt", types.SimpleNamespace(where=None))
 
 
@@ -57,6 +59,19 @@ def row_at(os_window_id: int, x: float, y: float):
     return px.row_box(os_window_id, band.tab_id) if band is not None and band.kind == "tab" else None
 
 
+def _argv(cmd) -> list:
+    import kittymux_agents as agents
+    args, _shift = agents.command_argv(cmd)
+    while len(args) > 1 and os.path.basename(args[0]).lower() in agents._WRAPPERS:
+        args = args[1:]
+    return args
+
+
+def idle_shell(cmd, name: str) -> bool:
+    """Is `cmd`, called `name`, a shell that only waits for you? `bash` and `-zsh` are, `bash -lc "make; make test"` is not."""
+    return name == "shell" or name in SHELLS and not any(COMMAND.fullmatch(arg) for arg in _argv(cmd)[1:])
+
+
 def program(cmd, user_vars=None) -> str:
     """What a command line is called: "Claude Code", "nvim", "vite". Never a path or its arguments."""
     import kittymux_agents as agents
@@ -64,9 +79,7 @@ def program(cmd, user_vars=None) -> str:
     agent = agents.agent_in(cmd, user_vars)
     if agent:
         return agents.product_label(agent)
-    args, _shift = agents.command_argv(cmd)
-    while len(args) > 1 and os.path.basename(args[0]).lower() in agents._WRAPPERS:
-        args = args[1:]
+    args = _argv(cmd)
     if not args:
         return "a program"
     name = os.path.basename(args[0]).lstrip("-")
@@ -119,8 +132,9 @@ def describe(windows, active=None) -> list:
             agent = str(uv.get("kittymux_rex_agent") or "")
             out.append((kittymux_agents.product_label(agent) if agent in kittymux_agents.AGENTS else "this pane", "rex"))
             continue
-        name = program(foreground(w.child)[0], uv)
-        kind = "prompt" if w.at_prompt else "shell" if name in SHELLS or name == "shell" else "run"
+        cmd = foreground(w.child)[0]
+        name = program(cmd, uv)
+        kind = "prompt" if w.at_prompt else "shell" if idle_shell(cmd, name) else "run"
         out.append((name, kind))
     return out
 
@@ -169,11 +183,9 @@ def deadline(boss, tabs=(), pane=None) -> str:
         return ""
     if pane is not None:
         tab = pane.tabref() if hasattr(pane, "tabref") else None
-        if tab is None or getattr(pane, "overlay_parent", None) is not None:
+        if tab is None:
             return ""
-        tabs = [tab]
-        if len(tab.windows.groups) == 1:
-            pane = None
+        tabs, pane = [tab], undo.taken(tab, pane)
     for tab in tabs:
         tm = tab.tab_manager_ref() if hasattr(tab, "tab_manager_ref") else None
         if tm is None or (pane is None and len(tm.tabs) <= len(tabs)) or not undo._may(boss, tm, tab, pane):

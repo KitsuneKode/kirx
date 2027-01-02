@@ -142,6 +142,7 @@ def folds(osw, order="activity"):
 
 def fold_project(osw, project, fold):
     hidden = folds(osw, "project")
+    folds(osw, "opened").discard(project)
     if fold:
         hidden.add(project)
         _S.expanded.discard(project)
@@ -496,17 +497,22 @@ def toggle_group(project: str, osw=None) -> None:
 def toggle_folds(os_window_id: int) -> bool:
     """The keyboard's way to the folds (leader f): open every group this window's bar shows folded, or, when none is, fold
     back the ones opened. True when something changed (the next pass redraws)."""
-    groups = drawn_groups(os_window_id) or ()
+    groups = drawn_groups(os_window_id)
+    if not groups:
+        return False
+    shown = {g.project for g in groups}                       # only what THIS window's bar shows: another window keeps its own
     folded = {g.project for g in groups if g.hidden}
+    by_hand, opened = folds(os_window_id, "project"), folds(os_window_id, "opened")        # opened: were folded by hand
     if folded:
-        folds(os_window_id, "project").difference_update(folded)
+        opened |= folded & by_hand
+        by_hand -= folded
         _S.expanded |= folded
         return True
-    mine = _S.expanded & {g.project for g in groups}          # only what THIS window's bar shows: another window keeps its own
-    if mine:
-        _S.expanded -= mine
-        return True
-    return False
+    by_hand |= opened & shown
+    opened.clear()
+    mine = _S.expanded & shown
+    _S.expanded -= mine
+    return bool(mine)
 
 
 def expanded() -> frozenset:

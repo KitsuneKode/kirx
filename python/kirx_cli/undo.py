@@ -24,7 +24,7 @@ def bring_back(sock, number: int) -> bool:
 
 def undo_cmd(argv: list[str]) -> int:
     """`kirx undo [list | ID]`: bring back the tab or pane you just closed, still running. Without an ID the one closed last."""
-    if len(argv) > 1 or (argv and argv[0] != "list" and not argv[0].isdigit()):
+    if len(argv) > 1 or (argv and argv[0] != "list" and not argv[0].isdecimal()):
         print("usage: kirx undo [list | ID]", file=sys.stderr)
         return 2
     sock = _own_kitty_socket()
@@ -38,7 +38,7 @@ def undo_cmd(argv: list[str]) -> int:
         if not rows:
             print("Nothing closed is still running.")
         return 0
-    row = next((r for r in rows if not argv or r["id"] == int(argv[0])), None)
+    row = next((r for r in rows if not argv or str(r["id"]) == argv[0]), None)
     if row is None:
         print(f"{BAD} {'nothing closed is still running' if not argv else argv[0] + ' is not in the list. See: kirx undo list'}", file=sys.stderr)
         return 1

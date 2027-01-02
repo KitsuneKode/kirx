@@ -116,13 +116,13 @@ A tab or pane you close keeps running, out of sight, for 30 seconds. The close q
 
 `kirx settings set undo-close 1m` or `5m` keeps them longer, and `off` ends a program as soon as you close it. Up to ten are kept; one more ends the oldest. Closing the window or quitting kitty ends them at once.
 
-These close for good right away: the last tab of a window, anything closed by a script with `kitty @`, and a program that ends by itself. A pane on this computer's Rex server has an undo of its own there. A pane of another machine comes back like any other: only the view was closed, and nothing on that machine ends, also when the time is up. A busy agent is still asked about first.
+These close for good right away: the last tab of a window, one of kitty's dock panes, a pane with docks of its own, anything closed by a script with `kitty @`, and a program that ends by itself. A tab keeps its docks and brings them back. A pane on this computer's Rex server has an undo of its own there. A pane of another machine comes back like any other: only the view was closed, and nothing on that machine ends, also when the time is up. A busy agent is still asked about first.
 
 ## What closing does to your programs
 
-Closing a pane or a tab ends what ran in it, once the time to undo is over. Programs get a hangup first, as in any terminal, and one second to finish. What is still there after that is ended, so nothing runs on unseen. Several tabs closed together share that second.
+Closing a pane or a tab ends what ran in it, once the time to undo is over. Programs get a hangup first, as in any terminal, and one second to finish. What is still there after that is ended, so nothing runs on unseen. Several tabs closed together share that second. This is for panes that you or a script close. When a pane's program ends by itself, kirX does not look at what it left behind.
 
-kirX never ends what you detached: anything started with `setsid` or `nohup`, jobs your shell runs in the background, a tmux or Rex server. They keep running and are listed in the palette under **Left running** and by `kirx left`. **End … for good** there ends one of them. This needs Linux.
+kirX never ends what you detached: anything started with `setsid` or `nohup`, jobs your shell runs in the background, a tmux or Rex server. They keep running and are listed in the palette under **Left running** and by `kirx left`. **End … for good** there ends one of them. The same list names a program kirX could not end. Use `setsid` in a shell that ignores the hangup itself (`trap '' HUP`): a `nohup` job looks like any other job there and ends with the pane. This needs Linux.
 
 ## Pane headers and drag and drop
 

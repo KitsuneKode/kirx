@@ -1,6 +1,6 @@
 """Which panes a close should ask about, and why. The setting "Ask before closing" has three answers:
-- auto: an agent that is working, waiting or limited; a program in the foreground (an editor, ssh, a dev server); an agent that finished,
-  or a command that ended in a hidden tab, and you have not looked since. Never a shell that is only waiting for you, and never an idle
+- auto: an agent that is working, waiting or limited; a program in the foreground (an editor, ssh, a dev server, a shell with a command to
+  run); an agent that finished or failed, or a command that ended in a hidden tab, and you have not looked since. Never a shell that is only waiting for you, and never an idle
   agent you have seen: its conversation is kept.
 - always: every pane and tab.
 - never: nothing (the switch turned off, as before there were three): kitty's own setting decides.
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import sys
 
-ORDER = ("waiting", "limited", "working", "running", "finished", "ended", "nothing")
+ORDER = ("waiting", "limited", "working", "running", "failed", "finished", "ended", "nothing")
 HELD = {"__hold_till_enter__", "__show_error__"}            # the program is over: kitty keeps its last words on screen
 
 
@@ -72,13 +72,14 @@ def check(windows, setting: str | None = None) -> tuple[dict, list]:
         if state not in guard.BUSY:
             command = [] if agent or w.at_prompt else foreground(w.child)[0]
             if agent:
-                state = "finished" if key in unread and not getattr(w, "is_focused", False) else ""
+                seen = key not in unread or getattr(w, "is_focused", False)
+                state = "" if seen else "failed" if state == "error" else "finished"
             elif w.at_prompt:
                 name = _ended(w, records) if _hidden(w) else ""
                 state = "ended" if name else ""
             elif command:
                 name = kittymux_ask.program(command, getattr(w, "user_vars", None))
-                state = "running" if name not in kittymux_ask.SHELLS | HELD | {"shell"} else ""
+                state = "running" if name not in HELD and not kittymux_ask.idle_shell(command, name) else ""
             else:
                 state = ""
         if state:

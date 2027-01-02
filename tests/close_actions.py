@@ -1,9 +1,10 @@
 """Real kitty regressions and bounded mixed actions, on the private display of smoke_undo."""
+import os
 import random
 import subprocess
 import time
 
-from undo_rig import R, close, kit, ls, probe, rc, tabs, undo, until
+from undo_rig import R, close, gone, kit, ls, pid_of, probe, rc, runs, tabs, undo, until
 
 
 def x(*args):
@@ -64,6 +65,37 @@ def regressions(k, xid):
     print("ok  question resized, split restored, menu and held screen released", flush=True)
 
 
+def docks(k):
+    """kitty's dock panes (0.51.1) lie outside the tab's ordinary groups: a dock closes alone, and a pane with docks the ordinary way, with them."""
+    for panes in (1, 2):
+        owner = rc(k, "launch", "--type=tab", "sleep", "600")
+        rest = [int(rc(k, "launch", "--keep-focus", "sleep", "600")) for _ in range(panes - 1)]
+        dock = rc(k, "launch", "--type=window-dock", "--dock-edge=bottom", "--dock-size=3", "sleep", "600")
+        pid, mine = pid_of(k, dock), pid_of(k, owner)
+        close(k, "window", dock)
+        gone(time.monotonic(), [pid], f"a dock of a tab with {panes} panes", 3)
+        assert sorted([int(owner), *rest]) in [sorted(ws) for _, _, ws in tabs(k)] and runs(mine) and not check(k)["held"], (tabs(k), probe(k))
+        if not rest:
+            rc(k, "close-tab", "--match", f"window_id:{owner}")
+            continue
+        dock = rc(k, "launch", "--type=window-dock", "--match", f"window_id:{owner}", "--next-to", f"id:{owner}", "sleep", "600")
+        pid = pid_of(k, dock)
+        close(k, "window", owner)
+        gone(time.monotonic(), [mine, pid], "a pane and its dock", 3)
+        assert rest in [ws for _, _, ws in tabs(k)] and not check(k)["held"], (tabs(k), probe(k))
+    # The whole tab takes its docks along, and brings them back.
+    tab_dock = rc(k, "launch", "--type=tab-dock", "sleep", "600")
+    mine = [*rest, int(tab_dock)]
+    pids = [pid_of(k, w) for w in mine]
+    close(k, "tab", rest[0])
+    undo(k, rest[0])
+    assert sorted(mine) in [sorted(ws) for _, _, ws in tabs(k)] and [pid_of(k, w) for w in mine] == pids, tabs(k)
+    close(k, "tab", rest[0])
+    expire(k)
+    gone(time.monotonic(), pids, "a kept tab and its dock", 3)
+    print("ok  docks: one closes alone, a pane takes its own along, a tab keeps them", flush=True)
+
+
 def mixed(k, xid, seed):
     rng = random.Random(seed)
     for action in rng.choices("tab pane pane close tab-close undo undo ask menu resize script expire reload".split(), k=20):
@@ -108,10 +140,13 @@ def main():
         k = R.start(cards, True, "tab_bar_edge left\ntab_bar_min_tabs 1\nenabled_layouts splits,stack\n",
                     {"KITTYMUX_PXBAR": "on", "KITTYMUX_CARDS": cards})
         (k["state"] / "closeguard-off").touch()
+        if os.environ.get("SMOKE_UNDO_CONTROL"):
+            (k["state"] / "undo-close-off").touch()
         xid = ls(k)[0]["platform_window_id"]
         x("windowfocus", "--sync", xid)
         until("pane card mode", lambda: (s := check(k))["drawn"] and s["cards"] == (cards == "on"), 15)
         print(f"pane cards {cards}", flush=True)
+        docks(k)
         regressions(k, xid)
         for seed in range(1, 7):
             mixed(k, xid, seed)

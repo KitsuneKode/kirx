@@ -692,15 +692,6 @@ TAP_MAX_S = 1.5             # a slow click still counts
 TAP_MIN_PX = 5.0            # …and at least kitty's own click tolerance
 
 
-def _tab_has_agent(tm, tab_id: int) -> bool:
-    try:
-        tab = tm.tab_for_id(tab_id)
-        verdicts = getattr(sys.modules.get("_kittymux_scan_rt"), "verdicts", {}) or {}
-        return tab is not None and any((verdicts.get(str(w.id)) or {}).get("state") for w in tab)
-    except Exception:
-        return False
-
-
 def _tap_before(tm, x: float, y: float, button: int, action: int) -> bool:
     """Called before kitty's own tab-bar mouse handler. Records the left press / whether a drag already started. Returns True when the event
     must be swallowed. Middle clicks use our close rule even when kitty's own threshold is off."""
@@ -720,7 +711,7 @@ def _tap_before(tm, x: float, y: float, button: int, action: int) -> bool:
         _S.tap_middle = target if action == GLFW_PRESS else None
         if action == GLFW_RELEASE and target and down == target:
             import kittymux_ask
-            kittymux_ask.ask_close(get_boss(), [tid], always=_tab_has_agent(tm, tid), again="middle-click")
+            kittymux_ask.ask_close(get_boss(), [tid], again="middle-click")
         return True
     return False
 

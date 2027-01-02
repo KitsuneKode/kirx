@@ -117,6 +117,11 @@ def refresh(boss, ids) -> None:
                 tm.mark_tab_bar_dirty()
         except Exception:
             pass
+    try:
+        from kitty.fast_data_types import wakeup_main_loop
+        wakeup_main_loop()                       # kitty 0.49 paints a bar marked from a timer only at its next event: an idle kitty kept the question
+    except Exception:
+        pass
 
 
 def lapse(timer_id=None) -> None:
@@ -135,7 +140,7 @@ def lapse(timer_id=None) -> None:
 def question(agent_label: str, state: str, chord: str, what: str = "window", others: int = 0) -> str:
     """The one line the title bar shows: "Close Claude Code? It is working · ctrl+shift+w again"."""
     doing = {"working": "it is working", "waiting": "it needs you", "limited": "it hit a limit", "running": "it is still running",
-             "finished": "it finished, and you have not looked", "ended": "it ended, and you have not looked",
+             "failed": "it failed, and you have not looked", "finished": "it finished, and you have not looked", "ended": "it ended, and you have not looked",
              "nothing": "nothing is running"}.get(state, "it is busy")
     if state == "nothing":
         return f"Close this {'tab' if what == 'tab' else 'pane'}? Nothing is running · {chord} again"

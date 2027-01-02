@@ -322,7 +322,10 @@ def _serve(door, first, start, lock) -> None:
     import select
     import time
     conns, until = [first], time.monotonic() + IDLE_S
-    first.sendall(READY)
+    try:
+        first.sendall(READY)
+    except OSError:
+        return                                   # that kitty was closed while this was loading
     while conns:
         asked, _, _ = select.select([door, *conns], [], [], max(0, until - time.monotonic()))
         if not asked:
