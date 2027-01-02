@@ -239,15 +239,15 @@ def _screen_text(window) -> str:
 
 def agent_of(window):
     """Agent CLI in the pty's foreground process group (two cheap syscalls), else None."""
-    agents, _ = _mods()
-    fd = getattr(window.child, "child_fd", None)
+    agents, fd = _mods()[0], getattr(window.child, "child_fd", None)
     if fd is None:
         return None
-    pgrp = os.tcgetpgrp(fd)
-    if pgrp <= 0:
+    if (pgrp := os.tcgetpgrp(fd)) <= 0:
         return None
     with open(f"/proc/{pgrp}/cmdline", "rb") as f:
         args = [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+    if not args:
+        raise OSError("no command line: a program is just starting or ending")   # not "no agent": that would disown its first report
     window._kirx_tool = agents.tool_in([args])  # A job like git add -p need not set a title or change agent state.
     if "attach" in args and "rex" in args:
         import kittymux_psp
