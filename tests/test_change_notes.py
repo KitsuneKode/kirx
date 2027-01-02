@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
@@ -116,6 +117,21 @@ class Release(Repo):
         text = self.log.read_text()
         self.assertIn("## [0.3.1] - 2027-01-03\n\n### Added\n\n- Later.\n\n## [0.3.0] - 2027-01-02\n", text)
 
+    def test_a_release_that_cannot_finish_changes_nothing(self):
+        self.note("a.md")
+        self.note("b.md", "### Added\n\n- Later.\n")
+        notes, unlink = self.notes(), Path.unlink
+
+        def refuse(path, *args, **kw):
+            if path.name == "b.md":
+                raise PermissionError(13, "no", str(path))
+            unlink(path, *args, **kw)
+        with mock.patch.object(Path, "unlink", refuse), self.assertRaises(OSError):
+            changes.release("0.3.0", "2027-01-02", self.root)
+        self.assertEqual(self.notes(), notes)
+        self.assertEqual(self.log.read_text(), LOG)
+        self.run_tool("release", "0.3.0")                                    # and it can be tried again
+
     def test_a_bad_note_stops_the_release_untouched(self):
         for name, text in (("bad.md", "Oops\n"), ("Misnamed.MD", GOOD)):
             self.note(name, text)
@@ -182,6 +198,12 @@ class Convert(Repo):
         self.assertIn("left out, not part of an entry: '### Agents'", said)
         self.assertEqual(self.log.read_text(), LOG.replace("only the newest row", "the newest row, \\1").replace("- **Loose.** An entry above every group.\n", ""))
         self.assertEqual(self.notes(), {"brand-new-thing.md": "### Added\n\n- Brand new thing.\n"})
+
+    def test_an_edit_leaves_an_entry_that_begins_the_same(self):
+        short, long = "- **Menus.** Draw only the newest row.", "- **Menus.** Draw only the newest row. Escape also works."
+        text = f"## [Unreleased]\n\n{short}\n{long}\n"
+        self.assertEqual(changes.rewrite(text, short, "- **Menus.** New."), f"## [Unreleased]\n\n- **Menus.** New.\n{long}\n")
+        self.assertEqual(changes.rewrite(text, short, None), f"## [Unreleased]\n\n{long}\n")
 
     def test_it_never_overwrites_a_note_and_refuses_conflict_markers(self):
         self.branch("one", "- **First.** New.")

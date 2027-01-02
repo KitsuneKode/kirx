@@ -10,11 +10,13 @@ HOME_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 for dep in Xvfb kitty python3 prlimit; do command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }; done
 python3 -c "import cairo, gi; gi.require_version('Pango', '1.0'); gi.require_version('Rsvg', '2.0')" 2>/dev/null || { echo "SKIP: cairo/pango/rsvg not installed"; exit 0; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/kmx-exit.XXXXXX"); XPID=""
-cleanup() { [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
+. "$HOME_DIR/tests/others.sh"; others_before
+cleanup() { local rc=$?; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; others_same || rc=1; exit "$rc"; }
 trap cleanup EXIT
-for n in $(seq 201 239); do [ -e "/tmp/.X$n-lock" ] || { DISP=:$n; break; }; done
-Xvfb "$DISP" -screen 0 1400x900x24 >/dev/null 2>&1 & XPID=$!
-sleep 1; kill -0 "$XPID" 2>/dev/null || { echo "SKIP: Xvfb would not start"; XPID=""; exit 0; }
+bash "$HOME_DIR/tests/xvfb.sh" -screen 0 1400x900x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
+for _ in $(seq 100); do [ -s "$T/display" ] && break; sleep 0.1; done
+[ -s "$T/display" ] || { echo "FAIL: no private display"; exit 1; }
+DISP=:$(cat "$T/display")
 env -u WAYLAND_DISPLAY -u KITTY_WINDOW_ID -u KITTY_LISTEN_ON -u KITTY_PID -u KITTYMUX_TARGET -u KITTYMUX_TARGET_PID \
   __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 DISPLAY="$DISP" prlimit --core=1:1 \
   python3 "$HOME_DIR/tests/exits.py" "${KMX_TREE:-$HOME_DIR}" "$T" "${KMX_ROUNDS:-3}"
