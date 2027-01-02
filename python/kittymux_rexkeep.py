@@ -3,6 +3,7 @@
 It has one ssh connection and, inside it, one control connection to the Rex server there. Commands share that one (rexssh.Line).
 From its events it writes down what is running there, for the sidebar and the palette, and tells the inbox about agents that wait
 for you, also when no pane shows them. It notices silence, and lets the machine go when nobody uses it."""
+import collections
 import fcntl
 import json
 import os
@@ -31,6 +32,7 @@ ANSWER = 1 << 16                # bytes. Nothing that the far side says is read 
 VIEWS = 1 << 20                 # of all its sessions together. What does not fit is listed without its windows
 SESSIONS = 1000
 WRITE = 1.0                     # the picture of the machine is written this often at most
+ASKING = 16                     # questions of our own at a time: a far side that is still talking may not be listening
 STUCK = 0.5                     # seconds for a command on this computer to take its answer
 _SOCKET = re.compile(r"unix:///[\w./@+-]{1,100}", re.ASCII)      # ssh would fill in ${NAME} from this computer's environment
 STATUS = 'exec "$SHELL" -lc "rex --autostart=false server status --json"'
@@ -108,6 +110,7 @@ class Desk:
     def __init__(self, host, control):
         self.host, self.control = host, control
         self.waiting = {}                                # request id → what to do with the answer
+        self.later, self.asking = collections.deque(), 0         # our own questions about sessions and panes
         self.clients = {}                                # a command that shares the connection → what it has sent so far
         self.model = rex.Model(host)
         self.blocks, self.sizes, self.lag = {}, {}, 0.0
@@ -126,6 +129,22 @@ class Desk:
         self.control.request_id += 1
         self.waiting[str(self.control.request_id)] = then
         self.control.send({"type": "request", "id": str(self.control.request_id), "method": method, "payload": payload})
+
+    def learn(self, *question):
+        """Ask in the background, a few at a time."""
+        self.later.append(question)
+        self.more()
+
+    def more(self):
+        while self.later and self.asking < ASKING:
+            method, payload, then = self.later.popleft()
+            self.asking += 1
+
+            def answered(answer, then=then):
+                self.asking -= 1
+                then(answer)
+                self.more()
+            self.ask(method, payload, answered)
 
     def turn(self, ready):
         """Pass on whatever came. An OSError is the far side gone."""
@@ -199,9 +218,9 @@ class Desk:
             self.sizes[session] = size
             for block in self.model.set_view(session, view):
                 target = {"session_id": session, "block_id": block, "args": {}}
-                self.ask("com.superlogical.terminal.program_status", target,
-                         lambda a, b=block: self.model.set_records(session, b, (a.get("payload") or {}).get("records")))
-        self.ask("session.view", {"session_id": session}, seen)
+                self.learn("com.superlogical.terminal.program_status", target,
+                           lambda a, b=block: self.model.set_records(session, b, (a.get("payload") or {}).get("records")))
+        self.learn("session.view", {"session_id": session}, seen)
 
     @property
     def busy(self):
@@ -227,7 +246,7 @@ def watch(host, desk):
     clock = wake_clock()
     now = used = beat = time.monotonic()
     began, asked, heard, limit = now, None, time.time(), SILENT
-    idle = UNUSED
+    idle, last = UNUSED, now
 
     def answered(_):
         nonlocal asked, limit
@@ -235,7 +254,7 @@ def watch(host, desk):
 
     while True:
         now = time.monotonic()
-        if asked is not None and now - asked > limit:
+        if asked is not None and now - max(asked, last) > limit:        # a long answer on a slow line is an answer
             raise ssh.Unlinked(ssh.Link(link.LOST, heard, "Connection lost."))
         try:
             if now >= beat:
@@ -251,11 +270,13 @@ def watch(host, desk):
                     desk.ask("server.whoami", {}, answered)
             if desk.stale and now >= desk.next:
                 desk.publish()
-            wait = min(beat, *([asked + limit] if asked is not None else []), *([desk.next] if desk.stale else [])) - now
+            wait = min(beat, max(asked, last) + limit if asked is not None else beat, desk.next if desk.stale else beat) - now
             ready = select.select([x for x in (clock, *desk.sources()) if x is not None], [], [], max(0, wait))[0]
             if clock in ready:
                 read_clock(clock)
                 beat, limit = time.monotonic(), AWOKEN   # a line that died in the sleep looks alive until it is used
+            if desk.control.ws.sock in ready:
+                last = time.monotonic()
             if desk.control.ws.sock in ready and time.time() - heard > 1:
                 heard = time.time()
                 ssh._write(ssh._file(host, "json"), ssh.Link(link.LINKED, heard, ""))
@@ -298,6 +319,8 @@ def main(host):
             watch(host, desk)
     except ssh.Unlinked as err:
         end = err.found if err.found.heard else err.found._replace(heard=before)
+    except RA.ProtocolError:
+        end = ssh.Link(link.REFUSED, before, f"Rex on {ssh.name(host)} sent something kirX cannot read.")
     except subprocess.TimeoutExpired:
         end = nobody
     except Stop:

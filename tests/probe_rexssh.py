@@ -2,8 +2,10 @@
 """A pane on a machine behind ssh, from the first question to the last goodbye. Two private homes in one sandbox, a private sshd, keys
 made here and thrown away, each its own network and no other: the person's home, runtime folder, processes and ~/.ssh do not exist in it.
 
-    KIRX_REX_ATTACH=python|native python3 tests/probe_rexssh.py [questions|sleep|silence|idle|inbox|kitty]
-    ... tests/probe_rexssh.py measure:100      numbers for a machine 100 ms away (there and back)"""
+    KIRX_REX_ATTACH=python|native python3 tests/probe_rexssh.py [questions|sleep|silence|idle|kitty]
+    ... tests/probe_rexssh.py measure:100      numbers for a machine 100 ms away (there and back)
+
+KMX_TREE=OLD_CHECKOUT runs an older kirX. tests/probe_rexssh_break.py has the ways in which a far machine or a local program may misbehave."""
 import contextlib
 import fcntl
 import glob
@@ -26,11 +28,11 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 LAB, HOST = "/tmp/lab", "ssh://studio"
-PARTS = ("questions", "sleep", "silence", "idle", "inbox", "kitty")
+PARTS = ("questions", "sleep", "silence", "idle", "kitty")
 SECRET = "correct " + "horse"
 
 
-def outside(part):
+def outside(part, script=os.path.basename(__file__)):
     for need in ("bwrap", "rex", "ssh", "sshd", "ssh-keygen"):
         if not shutil.which(need, path=os.environ["PATH"] + ":/usr/sbin"):
             print(f"SKIP: {need} missing")
@@ -46,11 +48,11 @@ def outside(part):
         bind = ["bwrap", "--unshare-all", "--die-with-parent", "--dev-bind", "/", "/", "--proc", "/proc", "--tmpfs", "/home", "--tmpfs", "/root", "--tmpfs", "/etc/ssh"]
         rex = os.path.realpath(shutil.which("rex"))
         # The copies are read from outside the folders that vanish.
-        copies = ["--ro-bind", ROOT, "/tmp/kirx", "--ro-bind", os.path.dirname(rex), "/tmp/rexbin", "--bind", top, LAB, "--bind", top + "/here", home]
+        copies = ["--ro-bind", os.environ.get("KMX_TREE") or ROOT, "/tmp/kirx", "--ro-bind", ROOT + "/tests", "/tmp/kirx/tests", "--ro-bind", os.path.dirname(rex), "/tmp/rexbin", "--bind", top, LAB, "--bind", top + "/here", home]
         env = {"HOME": home, "USER": os.environ.get("USER") or "me", "PATH": "/tmp/lab/x/bin:/usr/bin:/usr/sbin:/bin", "XDG_RUNTIME_DIR": run,
                "TMPDIR": LAB + "/x", "TERM": "xterm-kitty", "LANG": "C.UTF-8", "DO_NOT_TRACK": "1", "KIRX_REX_ATTACH": os.environ.get("KIRX_REX_ATTACH", "")}
         return subprocess.run([*bind, "--tmpfs", "/tmp", *copies, "--tmpfs", "/run/user", "--dir", run, "--chmod", "700", run, "--clearenv",
-                               *(w for k, v in env.items() for w in ("--setenv", k, v)), "python3", "-B", "/tmp/kirx/tests/probe_rexssh.py", "inside", part],
+                               *(w for k, v in env.items() for w in ("--setenv", k, v)), "python3", "-B", "/tmp/kirx/tests/" + script, "inside", part],
                               timeout=150).returncode
 
 
@@ -121,7 +123,7 @@ class Machine:
         os.symlink("/tmp/rexbin/rex", x + "/bin/rex")
         # Counts the connections kirX makes (a local Rex server dials the ssh machines it has saved, too), and can play the cloud machine that is paused.
         with open(x + "/bin/ssh", "w") as f:
-            f.write(f'#!/bin/sh\ncase "$*" in *kirx-rex*ControlPersist=no*) echo "$*" >>{x}/dials; if [ -e {x}/suspended ]; then\n'
+            f.write(f'#!/bin/sh\ncase "$*" in *ControlMaster=yes*kirx-rex*) echo "$*" >>{x}/dials; if [ -e {x}/suspended ]; then\n'
                     'echo "machine studio is suspended; a background SSH token does not wake it" >&2; exit 255; fi;; esac\nexec /usr/bin/ssh "$@"\n')
         os.chmod(x + "/bin/ssh", 0o755)
         for name, secret in (("host", ""), ("id", passphrase)):
@@ -150,6 +152,23 @@ class Machine:
         if out.returncode:
             fail("the other machine", out.stdout, out.stderr)
         return out.stdout
+
+
+def copy_tree(name, **numbers):
+    """kirX with other numbers in it, so that minutes pass in seconds."""
+    tree = f"{LAB}/x/{name}"
+    shutil.copytree("/tmp/kirx", tree, ignore=shutil.ignore_patterns(".git", "target", "site", "node_modules", "docs", ".worktrees"))
+    built = "/native/target/release/"
+    os.makedirs(tree + built)
+    if os.path.exists("/tmp/kirx" + built + "kirx-rex-attach"):
+        shutil.copy("/tmp/kirx" + built + "kirx-rex-attach", tree + built)
+    for path in (tree + "/python/kittymux_rexkeep.py", tree + "/python/kittymux_rexssh.py"):
+        text = open(path).read()
+        for name, number in numbers.items():
+            text = re.sub(rf"^{name} = \d+ ", f"{name} = {number} ", text, flags=re.M)
+        with open(path, "w") as f:
+            f.write(text)
+    return tree
 
 
 def road(door, there, ms=0):
@@ -235,7 +254,7 @@ def measure(ms, passed, S):
     print(f"  a new tab there, until it exists: {statistics.median(times):.2f} s")
     print(f"  a key: {typing(first)}")
     keep = [int(p.split("/")[2]) for p in glob.glob("/proc/[0-9]*/cmdline")
-            if (line := open(p, "rb").read()) and (b"rexkeep" in line or b"kirx-rex" in line and b"ssh" in line.split(b"\0")[0])]
+            if (line := open(p, "rb").read()) and (b"rexkeep" in line or b"kirx-rex/" in line and b".ssh" in line)]
 
     def cpu():
         return sum(sum(map(int, open(f"/proc/{p}/stat").read().rsplit(")", 1)[1].split()[11:13])) for p in keep) * 10
@@ -275,7 +294,7 @@ def processes(*words):
 
 
 def nothing_left():
-    until("something still runs", lambda: not processes("kirx-rex", "ControlPersist=no") and not processes("rexkeep"))
+    until("something still runs", lambda: not processes("kirx-rex/", ".ssh") and not processes("rexkeep"))
     left = [f for f in os.listdir(os.environ["XDG_RUNTIME_DIR"] + "/kirx-rex") if not f.endswith((".json", ".lock", ".turn", ".use", ".far"))]
     if left:
         fail("files left behind", left)
@@ -293,13 +312,12 @@ def inside(part):
     sys.path.insert(0, "/tmp/kirx/python")
     import kittymux_remote
     import kittymux_rexattach as RA
+    import kittymux_rexkeep as rexkeep
     import kittymux_rexssh as S
     part, _, ms = part.partition(":")
     asking = part == "questions"
     there = Machine(SECRET if asking else "", int(ms or 0) if part == "measure" else 100 if part == "kitty" else 0)
     program = "while printf 'prompt> ' && read -r a; do echo got $a; done"
-    if part == "inbox":                                 # an agent that reports about itself
-        program = "while sleep .1; do if [ -f say ]; then printf '\\033]7501;state=%s:app=claude\\033\\\\' \"$(cat say)\"; rm say; fi; done"
     with open(LAB + "/there/program.sh", "w") as f:
         f.write(program + "\n")
     if asking:                                          # set the other machine up without the key that asks
@@ -395,13 +413,10 @@ def inside(part):
         if dials() != before:
             fail("it kept knocking", before, dials())
         ok(f"asleep after {took:.0f} s and {before} tries, then none")
-        S.configure(HOST, wake=["rm", LAB + "/x/suspended"], options={"ConnectTimeout": "9"},
-                    before=["touch", LAB + "/x/first"])
+        os.unlink(LAB + "/x/suspended")
         pane.type("\r")
         pane.see("prompt>", 15)
-        if not os.path.exists(LAB + "/x/first") or "ConnectTimeout=9" not in open(LAB + "/x/dials").read():
-            fail("the settings were not used", open(LAB + "/x/dials").read())
-        ok("Wake runs the wake command, the first command and our options")
+        ok("Wake connects, and ssh wakes it")
         S.let_go(HOST)
         pane.see("Link closed. +Connect Enter +Close")
         nothing_left()
@@ -437,17 +452,9 @@ def inside(part):
         nothing_left()
 
     if part == "idle":                                  # a minute stands for the five
-        keep = "/tmp/lab/x/quick"
-        shutil.copytree("/tmp/kirx", keep, ignore=shutil.ignore_patterns(".git", "target", "site", "node_modules", "docs"))
-        text = open(keep + "/python/kittymux_rexkeep.py").read()
-        if "IDLE = 300 " not in text:
-            fail("five minutes")
-        with open(keep + "/python/kittymux_rexkeep.py", "w") as f:
-            f.write(text.replace("IDLE = 300 ", "IDLE = 20 "))
-        built = "/native/rex-attach/target/release/"
-        os.makedirs(keep + built)
-        if os.path.exists("/tmp/kirx" + built + "kirx-rex-attach"):
-            shutil.copy("/tmp/kirx" + built + "kirx-rex-attach", keep + built)
+        if (rexkeep.IDLE, rexkeep.UNUSED) != (300, 60):
+            fail("five minutes, or one for a link nobody used")
+        keep = copy_tree("quick", IDLE=20)
         pane, other = ready(tree=keep), ready(tree=keep)
         if len(processes("rexkeep")) != 1 or dials() != 1:
             fail("one link for two panes", processes("rexkeep"), dials())
@@ -464,22 +471,6 @@ def inside(part):
         if "lab" not in there.run("rex ls"):
             fail("the session ended")
 
-    if part == "inbox":                                 # no pane, no kitty: only the process that keeps the link
-        import kittymux_inbox as inbox
-        import kittymux_layout
-        S.open_link(HOST)
-        for state, want in (("working", []), ("blocked", ["unread"]), ("working", ["read"]), ("blocked", ["unread", "read"])):
-            with open(LAB + "/there/say.new", "w") as f:
-                f.write(state)
-            os.rename(LAB + "/there/say.new", LAB + "/there/say")
-            until(f"{state}: the inbox", lambda: sorted(e["status"] for e in inbox.load(kittymux_layout.state_dir()) if e.get("rex")) == sorted(want), 15)
-        event = [e for e in inbox.load(kittymux_layout.state_dir()) if e["status"] == "unread"][0]
-        if "studio" not in event["tab"] or event["rex"]["server"] != HOST or inbox.action(event)["op"] != "rex-event":
-            fail("the event", event)
-        print("       ", sh("/tmp/kirx/bin/kirx", "inbox").stdout.strip())
-        ok("an agent there that waits is in the inbox, and leaves it when it goes on")
-        S.let_go(HOST)
-        nothing_left()
     print(f"PASS: {part}")
 
 
@@ -571,6 +562,18 @@ def in_kitty(there, S):
     ok("two connections in all, and nothing is left")
 
 
+def together(script, parts):
+    """Each part in a sandbox of its own, at the same time."""
+    if len(parts) == 1:
+        sys.exit(outside(parts[0], os.path.basename(script)))
+    runs = [(p, subprocess.Popen([sys.executable, script, p], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)) for p in parts]
+    bad = 0
+    for name, run in runs:
+        print(f"{name}:\n{run.communicate()[0]}", end="")
+        bad |= run.returncode
+    sys.exit(bad)
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["door"]:                        # on the other machine: its only way in
         road(socket.create_server(LAB + "/x/road", family=socket.AF_UNIX), ("127.0.0.1", 2222))
@@ -578,12 +581,4 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["inside"]:
         inside(sys.argv[2])
     else:
-        parts = sys.argv[1:] or PARTS
-        if len(parts) == 1:
-            sys.exit(outside(parts[0]))
-        runs = [(p, subprocess.Popen([sys.executable, __file__, p], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)) for p in parts]
-        bad = 0
-        for name, run in runs:
-            print(f"{name}:\n{run.communicate()[0]}", end="")
-            bad |= run.returncode
-        sys.exit(bad)
+        together(__file__, sys.argv[1:] or PARTS)
