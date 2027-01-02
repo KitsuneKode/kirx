@@ -17,7 +17,7 @@ export const Route = createRootRoute({
         name: 'viewport',
         content: 'width=device-width, initial-scale=1',
       },
-      { name: 'theme-color', content: '#3F5B86' },   // the brand blue: the top of the page is blue in both themes (two media-specific entries are merged into one by name)
+      { name: 'theme-color', content: '#501F48' },   // Damson in both themes
       { name: 'color-scheme', content: 'light dark' },
     ],
     links: [

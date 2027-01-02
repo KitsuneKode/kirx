@@ -70,11 +70,11 @@ export function pageIndexes(): SiteIndex[] {
       },
     },
     {
-      id: '/#more-projects',
-      url: '/#more-projects',
+      id: '/keys#more-projects',
+      url: '/keys#more-projects',
       title: 'More from KitsuneKode',
       description: 'Other projects by the same author.',
-      breadcrumbs: ['Home'],
+      breadcrumbs: ['Keys'],
       structuredData: { headings: [], contents: PROJECTS.map((p) => ({ heading: undefined, content: `${p.name} (${p.kind}): ${p.blurb}` })) },
     },
   ]

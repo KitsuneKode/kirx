@@ -1,0 +1,74 @@
+{
+  "placeholder": true,
+  "note": "Recorded before sidebar (#174) and motion (#179) branches merge; regenerate with: bash tools/build-site-clips.sh",
+  "commit": "d0e97d20",
+  "recorded_at": "2027-01-02T10:51:18Z",
+  "command": "bash tools/build-site-clips.sh",
+  "clips": [
+    {
+      "slug": "01-undo",
+      "webm": "/assets/clips/01-undo.webm",
+      "mp4": "/assets/clips/01-undo.mp4",
+      "poster": "/assets/clips/01-undo.webp",
+      "width": 960,
+      "height": 540,
+      "webm_kb": 315.5,
+      "mp4_kb": 227.9,
+      "poster_kb": 26.7,
+      "x_4x5_kb": 509.3,
+      "x_1x1_kb": 465.5
+    },
+    {
+      "slug": "02-survive",
+      "webm": "/assets/clips/02-survive.webm",
+      "mp4": "/assets/clips/02-survive.mp4",
+      "poster": "/assets/clips/02-survive.webp",
+      "width": 960,
+      "height": 540,
+      "webm_kb": 181.1,
+      "mp4_kb": 128.7,
+      "poster_kb": 24.7,
+      "x_4x5_kb": 291.9,
+      "x_1x1_kb": 284.6
+    },
+    {
+      "slug": "03-waiting",
+      "webm": "/assets/clips/03-waiting.webm",
+      "mp4": "/assets/clips/03-waiting.mp4",
+      "poster": "/assets/clips/03-waiting.webp",
+      "width": 960,
+      "height": 540,
+      "webm_kb": 282.8,
+      "mp4_kb": 237.4,
+      "poster_kb": 32.0,
+      "x_4x5_kb": 471.7,
+      "x_1x1_kb": 441.6
+    },
+    {
+      "slug": "05-reconnect",
+      "webm": "/assets/clips/05-reconnect.webm",
+      "mp4": "/assets/clips/05-reconnect.mp4",
+      "poster": "/assets/clips/05-reconnect.webp",
+      "width": 960,
+      "height": 540,
+      "webm_kb": 194.6,
+      "mp4_kb": 131.3,
+      "poster_kb": 31.7,
+      "x_4x5_kb": 345.2,
+      "x_1x1_kb": 325.8
+    },
+    {
+      "slug": "06-palette",
+      "webm": "/assets/clips/06-palette.webm",
+      "mp4": "/assets/clips/06-palette.mp4",
+      "poster": "/assets/clips/06-palette.webp",
+      "width": 960,
+      "height": 540,
+      "webm_kb": 204.2,
+      "mp4_kb": 149.2,
+      "poster_kb": 22.3,
+      "x_4x5_kb": 327.0,
+      "x_1x1_kb": 318.9
+    }
+  ]
+}

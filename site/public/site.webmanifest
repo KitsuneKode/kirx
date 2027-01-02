@@ -1,11 +1,11 @@
 {
-  "name": "kittymux",
-  "short_name": "kittymux",
+  "name": "kirX",
+  "short_name": "kirX",
   "description": "kitty as a multiplexer for AI coding agents: know which agent needs you.",
   "start_url": "/",
   "display": "browser",
-  "background_color": "#FBF5EC",
-  "theme_color": "#3F5B86",
+  "background_color": "#FFF6FA",
+  "theme_color": "#501F48",
   "icons": [
     {
       "src": "/icon-192.png",

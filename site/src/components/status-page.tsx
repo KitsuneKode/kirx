@@ -1,6 +1,5 @@
 import { IconArrowRight, IconBrandGithub, IconRefresh } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
-import { Mascot } from '@/components/logo';
 import { ISSUES_URL, REPO_URL } from '@/lib/links';
 import { SUGGESTIONS } from '@/lib/suggestions';
 
@@ -27,7 +26,7 @@ type Props = {
 };
 
 /**
- * The page for a missing address and for a page that threw. The kitten sits on the lower edge of a blue band with a terminal line that says what happened,
+ * The page for a missing address and for a page that threw. A terminal line says what happened,
  * then the way back: the pages people come for. No Fumadocs imports, so the error page cannot fail for the same reason the page it replaces did.
  */
 export function StatusPage({ kind, path, detail, primary }: Props) {
@@ -67,8 +66,7 @@ export function StatusPage({ kind, path, detail, primary }: Props) {
               <pre className="t-mono mt-2 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-[var(--code-bg)] p-3 text-xs text-[var(--code-fg)] [overflow-wrap:anywhere]">{detail}</pre>
             </details>
           )}
-          {/* the kitten grows out of the band's lower edge: its cropped bottom is the band's bottom */}
-          <Mascot width={220} priority className="mt-10 ms-auto block !w-[150px] sm:!w-[200px] md:absolute md:mt-0 md:inset-be-0 md:inset-e-[max(2rem,calc((100%-1100px)/2+2rem))] md:!w-[280px]" />
+          <img src="/brand/mark-paper.svg" width={220} height={220} alt="" className="mt-10 ms-auto w-28 md:absolute md:bottom-12 md:right-[10%] md:w-44" />
         </div>
       </section>
 

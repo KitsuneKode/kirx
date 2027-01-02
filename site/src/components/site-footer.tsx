@@ -32,7 +32,7 @@ export function SiteFooter({ themeToggle = false }: { themeToggle?: boolean }) {
       <div className="mx-auto w-full max-w-[1220px] px-5 py-12 md:px-8">
         <div className="grid gap-10 md:grid-cols-12">
           <div className="md:col-span-5">
-            <Logo size={44} textClassName="text-xl" />
+            <Logo size={44} />
             <p className="mt-3 max-w-[40ch] text-pretty text-mute">The agent-aware terminal workspace for Linux, built on kitty. Formerly kittymux. Free, MIT-licensed, and tested on the author’s own desktop.</p>
             <div className="mt-5 flex flex-wrap items-center gap-2">
               <GitHubStars repo={REPO} stargazersCount={stars} />

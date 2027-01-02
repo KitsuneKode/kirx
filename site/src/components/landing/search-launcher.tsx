@@ -4,7 +4,7 @@ import { prefetchSearchIndex } from '@/lib/search-prefetch';
 
 const Opener = React.lazy(() => import('./search-opener'));
 
-/** The hero's search field. The search code arrives on the first click, then the dialog opens; Ctrl K works on every docs page. */
+/** The landing page search button. The search code arrives on the first click, then the dialog opens; Ctrl K works on every docs page. */
 export function SearchLauncher({ tone = 'page' }: { tone?: 'page' | 'brand' }) {
   const [opened, setOpened] = React.useState(0);
   return (
@@ -19,7 +19,6 @@ export function SearchLauncher({ tone = 'page' }: { tone?: 'page' | 'brand' }) {
       >
         <IconSearch aria-hidden="true" className="size-4" stroke={1.75} />
         Search the docs
-        <kbd className="raised t-mono ms-auto rounded px-1.5 py-0.5 text-xs">Ctrl K</kbd>
       </button>
       {opened > 0 && (
         <React.Suspense fallback={null}>

@@ -14,7 +14,7 @@ const PAIRS: [string, string, number, string][] = [
   ['--link', '--bg', 4.5, 'links on the page'],
   ['--link', '--surface', 4.5, 'links on a card'],
   ['--link', '--surface-hi', 4.5, 'links on a raised card'],
-  ['--on-brand', '--brand', 4.5, 'text on the brand (blue) field'],
+  ['--on-brand', '--brand', 4.5, 'text on the brand field'],
   ['--on-brand-soft', '--brand', 4.5, 'secondary text on the brand field'],
   ['--brand', '--on-brand', 4.5, 'brand-coloured text on a cream button'],
   ['--on-pink', '--pink', 4.5, 'text on a pink button'],
@@ -25,6 +25,7 @@ const PAIRS: [string, string, number, string][] = [
   ['--stage-muted', '--stage-row', 4.5, 'secondary text on a stage row'],
   ['--st-working', '--stage-row', 4.5, 'a working label on a stage row'],
   ['--st-waiting', '--stage-row', 4.5, 'a needs-you label on a stage row'],
+  ['--st-failed', '--stage-row', 4.5, 'a failure on a stage row'],
   ['--st-done', '--stage-row', 4.5, 'a finished label on a stage row'],
   ['--on-brand', '--stage-bg', 4.5, 'hero text on the night stage'],
 ]

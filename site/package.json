@@ -18,6 +18,7 @@
     "check": "bun run sync && bun test && bun run typecheck && bun run build && bun run check:crawl",
     "axe": "bun scripts/axe.mjs \"$(cat BUILD_DIR)\"",
     "shoot": "bun scripts/shoot.mjs \"$(cat BUILD_DIR)\"",
+    "landing": "bun scripts/landing.mjs \"$(cat BUILD_DIR)\"",
     "budget": "bun scripts/budget.mjs \"$(cat BUILD_DIR)\"",
     "postbuild": "bun scripts/gen-seo.mjs \"$(cat BUILD_DIR)\" && bun scripts/patch-routes.mjs \"$(cat BUILD_DIR)\"",
     "tour": "bun scripts/tour.mjs \"$(cat BUILD_DIR)\"",
