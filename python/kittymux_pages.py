@@ -175,7 +175,7 @@ def sidebar_menu(got: dict, *, pane=False) -> list:
             [("Rename…", "rename"), ("Split right", "split"), ("Split down", "down"),
              got.get("detach") and ("Open in its own window", "detach")],
             [got.get("unread") and ("Mark as read", "read"), ("Unmute" if got["muted"] else "Mute", "mute"),
-             got.get("folder") and ("Copy folder path", "copy")],
+             got.get("folder") and ("Copy folder path", "copy"), got.get("keep") and (got["keep"], "keep")],
         ]
         closing = [got.get("others") and ("Close other tabs", "others"), ("Close", "close")]
     return menu_items(got["title"], got["id"], [*groups, closing])

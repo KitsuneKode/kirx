@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ACTIONS = ("focus", "rename", "split", "down", "detach", "read", "mute", "copy", "others", "close")
+ACTIONS = ("focus", "rename", "split", "down", "detach", "read", "mute", "copy", "keep", "others", "close")
 
 
 @lru_cache(maxsize=1)
@@ -40,6 +40,7 @@ def shortcuts():
 def tab_data(data, ident, state_dir, origin):
     """The same tab choices when an older kitty uses the external reader."""
     import kittymux_inbox
+    import kittymux_keepalive
     import kittymux_modal
     import kittymux_palette
     import kittymux_quiet
@@ -58,7 +59,8 @@ def tab_data(data, ident, state_dir, origin):
                      for e in kittymux_inbox.load(state_dir))
         name = next((t["title"] for t in kittymux_palette.tabs_from_ls(data, {}, origin, 0) if str(t["id"]) == ident), "")
         return dict(id=raw["id"], title=name or "Tab", muted=bool(ids) and ids.issubset(muted),
-                    folder=bool(folder), others=len(tabs) > 1, detach=len(tabs) > 1, unread=unread)
+                    folder=bool(folder), others=len(tabs) > 1, detach=len(tabs) > 1, unread=unread,
+                    keep=kittymux_keepalive.label(([p.get("cmdline") or [] for p in w.get("foreground_processes", [])], w.get("user_vars")) for w in panes))
     return {}
 
 
@@ -183,6 +185,9 @@ def run(boss, action: str, tab_id: int, state_dir: str | None = None, kitty_pid:
     if tab is None:
         return False
     tm = getattr(boss, "os_window_map", {}).get(tab.os_window_id)
+    if action == "keep":
+        import kittymux_keepalive
+        return kittymux_keepalive.ask(boss, tab_id)
     if action == "others" and tm:
         ask_tabs(boss, tab.os_window_id, [t.id for t in tm if t is not tab], other=True)
         return True

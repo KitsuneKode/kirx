@@ -1,5 +1,5 @@
 {
-  "_about": "How to reopen each agent's conversation. exact/latest are argument lists appended to the flags the agent was started with ({id} = the session id); strip* are flags removed first so the new one is not doubled. `form: subcommand` means `<agent> [flags] resume <id>`. `probe` is what `kittymux sessions check` looks for in the installed CLI's own --help before it enables the agent here. verified:true = checked against that CLI's --help on the author's machine; verified:false = from public documentation, only enabled where the probe passes. Add or override agents in ~/.config/kittymux/resume.json (same shape). latest_scope: whether the agent's own help says its 'continue the latest session' is limited to the current directory (directory) or does not say (unstated: then it is only used when it is the single window of that agent).",
+  "_about": "How to reopen each agent's conversation. exact/latest are argument lists appended to the flags the agent was started with ({id} = the session id); strip* are flags removed first so the new one is not doubled. keep* are the only other options an agent may have been started with to be moved into Rex (kittymux_keepalive); without them it is not offered. `form: subcommand` means `<agent> [flags] resume <id>`. `probe` is what `kittymux sessions check` looks for in the installed CLI's own --help before it enables the agent here. verified:true = checked against that CLI's --help on the author's machine; verified:false = from public documentation, only enabled where the probe passes. Add or override agents in ~/.config/kittymux/resume.json (same shape). latest_scope: whether the agent's own help says its 'continue the latest session' is limited to the current directory (directory) or does not say (unstated: then it is only used when it is the single window of that agent).",
   "claude": {
     "verified": true,
     "locator": "claude-registry",
@@ -19,6 +19,8 @@
       "--continue",
       "-c"
     ],
+    "keep": ["--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--verbose", "--ide", "--chrome", "--no-chrome"],
+    "keep_with_value": ["--model", "--fallback-model", "--permission-mode", "--effort", "--agent", "--name", "-n"],
     "probe": {
       "args": [
         "--help"
@@ -32,6 +34,8 @@
   },
   "codex": {
     "verified": true,
+    "keep": ["--search", "--oss", "--no-alt-screen", "--dangerously-bypass-approvals-and-sandbox"],
+    "keep_with_value": ["--model", "-m", "--profile", "-p", "--sandbox", "-s", "--ask-for-approval", "-a"],
     "form": "subcommand",
     "helpers": [
       "app-server",

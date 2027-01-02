@@ -21,6 +21,7 @@ class Drawn(NamedTuple):
 
 def rows(boss, tab, *, pane=None) -> list:
     """Compose tab and pane menus here. Add new groups before the destructive actions."""
+    import kittymux_keepalive
     import kittymux_layout
     import kittymux_pages
     import kittymux_quiet
@@ -40,7 +41,7 @@ def rows(boss, tab, *, pane=None) -> list:
     others = len(boss.os_window_map[tab.os_window_id]) > 1
     return kittymux_pages.tab(dict(id=tab.id, title="Tab", muted=bool(panes) and all(w in muted for w in panes),
                                    unread=unread, folder=actions.folder(actions._pane(boss, tab)),
-                                   others=others, detach=others and hasattr(boss, "_move_tab_to")))
+                                   keep=kittymux_keepalive.label_of(boss, tab), others=others, detach=others and hasattr(boss, "_move_tab_to")))
 
 
 def jump(items, index, letter):

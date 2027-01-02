@@ -874,7 +874,7 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
                          location: str = "tab", tab_title: str = "Rex",
                          pane_title: str = "Rex", anchor_kitty_id: int | None = None,
                          bias: int = 50, agent: str = "", restoring: bool = False) -> int | None:
-    """Launch one kitty tab/split/float attached to a Rex terminal block with Rex metadata user_vars."""
+    """Launch one kitty tab/split/float attached to a Rex terminal block with Rex metadata user_vars. "over" takes the anchor's place once that closes."""
     cmd = ["launch"]
     if restoring:
         cmd.append("--keep-focus")
@@ -885,7 +885,7 @@ def launch_attached_pane(sock: str, bin_path: str, server: str, session_id: str,
     elif location == "float":
         cmd += ["--type=os-window", "--os-window-class=kittymux-float", f"--title={pane_title}"]
     else:
-        cmd += ["--type=window", f"--location={location}", f"--bias={bias}"]
+        cmd += ["--type=overlay-main"] if location == "over" else ["--type=window", f"--location={location}", f"--bias={bias}"]
         if anchor_kitty_id is not None:
             cmd += ["--match", f"window_id:{anchor_kitty_id}", "--next-to", f"id:{anchor_kitty_id}"]
     cmd += [

@@ -135,6 +135,9 @@ def _dispatch(argv: list[str]) -> int:
     if cmd == "sessions":
         from .sessions import sessions
         return sessions(argv[1:])
+    if cmd == "keep-pane":                        # the overlay that kittymux_keepalive.start opens
+        from .keep import keep_pane
+        return keep_pane(argv[1:])
     if cmd == "resume-prompt":
         from .resume import resume_prompt
         return resume_prompt(argv[1:])

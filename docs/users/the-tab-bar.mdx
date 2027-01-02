@@ -60,6 +60,23 @@ With pane cards on, right-click a pane header to split, float or return the pane
 
 Use Up or Down to wrap through the list. Type the first letter to jump and repeat it to cycle through matches. Enter chooses the action. Escape cancels. All menu closes use the same **Ask before closing** setting as the keyboard. When confirmation is needed, **Close other tabs** and **Close all** ask once beside the menu. The question names a single tab or counts the tabs and counts agents who need you first, then those still working. If a tab moves or its panes or agents change before you confirm, kirX leaves it open. One desktop notice tells you why, even if an agent has just finished.
 
+## Keep a tab alive
+
+An agent in an ordinary tab stops when kitty closes. Right-click its tab and choose **Keep this tab alive** to move it into [Rex](/docs/users/cli-reference#kirx-rex) on this computer. Tabs with other panes say **Keep Claude Code alive**, and only the agent's pane moves.
+
+- The agent restarts in the same conversation, folder and account, with the options it was started with. The question says so when it is working, because that turn stops, and when it runs without asking for permission, because it goes on that way. If it gets busy after you were asked, kirX asks again.
+- It then goes on when you close kitty. **Still running** in the palette opens it again. It still pauses while the computer sleeps.
+- The old agent ends before the new one starts. Its pane closes once the same conversation is open in Rex and shown in this tab. A shell stays open unless it is at its prompt.
+- If Rex says no, or the agent ends there at once, the pane says so and Enter carries on there.
+- kirX asks Rex once. If the answer is lost, nobody knows whether the agent runs there. The pane then says **Rex may have it already**, opens Rex’s list with Enter, and copies the command that resumes the conversation with `c`. Look before you run it: kirX never starts a second copy on its own.
+
+kirX can move Claude Code and Codex, when the agent itself says which conversation is open and was started only with options kirX can repeat:
+
+- **Claude Code**: `--model`, `--fallback-model`, `--permission-mode`, `--effort`, `--agent`, `--name`, `--verbose`, `--ide`, `--chrome`, `--no-chrome` and the two permission bypass options. `--resume`, `--continue` and `--session-id` are replaced by the conversation it has now.
+- **Codex**: `--model`, `--profile`, `--sandbox`, `--ask-for-approval`, `--search`, `--oss`, `--no-alt-screen` and `--dangerously-bypass-approvals-and-sandbox`.
+
+With anything else, such as a first task or `--fork-session`, the pane says that kirX can’t move this one and the agent keeps running where it is. The same goes for a new agent that you have said nothing to yet, and for a conversation that is also open somewhere else. Variables that you set only in that shell do not go along, because Rex saves what it starts. The menu item needs Linux.
+
 ## When closing would stop something
 
 Automatic asks about working or waiting agents, running programs and results you haven’t seen. Always asks on every close. Never leaves the decision to kitty. It says what would close and why it asks, such as "Claude Code is working." The card opens under the tab's row, or under the close button of a pane, and everything else stays visible. When you close one pane with a shortcut, it opens over that pane. Cancel is selected first. Enter keeps everything open until you select Close. Press `y` or repeat the shortcut to close. `n`, Escape or a click outside keeps it. Use the arrow keys or Tab to move between the two buttons.

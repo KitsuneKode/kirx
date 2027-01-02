@@ -81,6 +81,7 @@ FULL = {
     # Zero in this run: the hosted image lacks Rex. Report skips explicitly.
     "rexattach": 0,      # second client resizes a live PTY (conformance)
     "rexclient": 0,      # reconnect after kitty dies (rexattach)
+    "keep": 0,           # one agent moves into Rex, never two copies (rexclient)
     "rexsessions": 0,    # undo, bookmark, same PID after close (resume)
     "ports": 0,          # forward lifecycle across namespaces (rexattach)
 }
