@@ -306,7 +306,8 @@ class TerminalStream:
 class RexControl:
     def __init__(self, endpoint, reconnect_token=None, ws=None, *, attach=None, early=False):
         """A link's commands share its connection. `attach`: a pane needs its own, for this session if it is known, because the server
-        keeps a terminal's size and owner per connection. `early`: say hello together with the upgrade, which saves a far machine one answer."""
+        keeps a terminal's size and owner per connection. `early`: say hello together with the upgrade, which saves a far machine one answer.
+        A pane on a link also asks its first question then."""
         self.shared = False
         self.request_id = 0
         self.sent, self.answers = {}, {}     # requests sent before anybody waits for the answer, and answers nobody has taken yet
@@ -321,10 +322,10 @@ class RexControl:
             first = []
             if endpoint.link or early:
                 first, hello = [hello], None
-                if attach:
-                    self.request_id = 1
-                    self.sent["session.attach", json.dumps(attach)] = "1"
-                    first.append({"type": "request", "id": "1", "method": "session.attach", "payload": attach})
+                if endpoint.link:
+                    method, self.request_id = "session.attach" if attach else "session.list", 1
+                    self.sent[method, json.dumps(attach)] = "1"
+                    first.append({"type": "request", "id": "1", "method": method, "payload": attach})
             ws = WebSocket.open(endpoint, "/api/control", CONTROL, [json.dumps(m).encode() for m in first])
         self.ws = ws
         try:
@@ -923,8 +924,8 @@ def attach(endpoint, query):
         rexssh.open_link(endpoint.link, ask=True)       # before the keys are ours: ssh may have a question
         in_use = rexssh.use(endpoint.link)              # noqa: F841 (held until this process ends)
     attachment = Attachment(endpoint, stdin, stdout)
-    if endpoint.link and (session := rexssh.rows(endpoint.link).get("blocks", {}).get(query)):
-        attachment.target = {"session_id": session, "block_id": query}
+    if endpoint.link:
+        attachment.target = rexssh.find(endpoint.link, query) or None
     winch = signal.signal(signal.SIGWINCH, attachment.winch)
     try:
         with raw_terminal(stdin):

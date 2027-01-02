@@ -50,7 +50,7 @@ def outside(part, script=os.path.basename(__file__)):
         # The copies are read from outside the folders that vanish.
         copies = ["--ro-bind", os.environ.get("KMX_TREE") or ROOT, "/tmp/kirx", "--ro-bind", ROOT + "/tests", "/tmp/kirx/tests", "--ro-bind", os.path.dirname(rex), "/tmp/rexbin", "--bind", top, LAB, "--bind", top + "/here", home]
         env = {"HOME": home, "USER": os.environ.get("USER") or "me", "PATH": "/tmp/lab/x/bin:/usr/bin:/usr/sbin:/bin", "XDG_RUNTIME_DIR": run,
-               "TMPDIR": LAB + "/x", "TERM": "xterm-kitty", "LANG": "C.UTF-8", "DO_NOT_TRACK": "1", "KIRX_REX_ATTACH": os.environ.get("KIRX_REX_ATTACH", "")}
+               "TMPDIR": LAB + "/x", "KITTYMUX_STATE": LAB + "/x/state", "TERM": "xterm-kitty", "LANG": "C.UTF-8", "DO_NOT_TRACK": "1", "KIRX_REX_ATTACH": os.environ.get("KIRX_REX_ATTACH", "")}
         return subprocess.run([*bind, "--tmpfs", "/tmp", *copies, "--tmpfs", "/run/user", "--dir", run, "--chmod", "700", run, "--clearenv",
                                *(w for k, v in env.items() for w in ("--setenv", k, v)), "python3", "-B", "/tmp/kirx/tests/" + script, "inside", part],
                               timeout=150).returncode
@@ -295,7 +295,7 @@ def processes(*words):
 
 def nothing_left():
     until("something still runs", lambda: not processes("kirx-rex/", ".ssh") and not processes("rexkeep"))
-    left = [f for f in os.listdir(os.environ["XDG_RUNTIME_DIR"] + "/kirx-rex") if not f.endswith((".json", ".lock", ".turn", ".use", ".far"))]
+    left = [f for f in os.listdir(os.environ["XDG_RUNTIME_DIR"] + "/kirx-rex") if not f.endswith((".json", ".lock", ".turn", ".use", ".met"))]
     if left:
         fail("files left behind", left)
 
@@ -492,7 +492,7 @@ def in_kitty(there, S):
                 "shell_integration disabled\nconfirm_os_window_close 0\n")
     os.environ.update(KITTY_CONFIG_DIRECTORY=config, KITTYMUX_SOCKET_DIRS=run, KITTYMUX_LEGACY_SOCKET_DIR=run, KITTYMUX_STATE=LAB + "/x/state",
                       KITTYMUX_NOTIFY="0", KITTYMUX_PXBAR="0", KITTYMUX_USAGE_LIVE="0", LIBGL_ALWAYS_SOFTWARE="1", __GLX_VENDOR_LIBRARY_NAME="mesa")
-    os.mkdir(LAB + "/x/state")
+    os.makedirs(LAB + "/x/state", exist_ok=True)
     with open(LAB + "/x/display", "w+") as display:
         subprocess.Popen(["sh", "-c", 'exec /tmp/kirx/tests/xvfb.sh -noreset -screen 0 1040x650x24 3>&1 2>/dev/null'], stdout=display)
         until("Xvfb", lambda: os.path.getsize(LAB + "/x/display"))

@@ -2,6 +2,7 @@
 real thing."""
 import json
 import os
+import shutil
 import socket
 import sys
 import tempfile
@@ -32,7 +33,7 @@ class Case(unittest.TestCase):
         self.top = Path(top.name)
         for name in ("run", "config", "bin"):
             (self.top / name).mkdir(mode=0o700)
-        env = mock.patch.dict(os.environ, XDG_RUNTIME_DIR=str(self.top / "run"), XDG_CONFIG_HOME=str(self.top / "config"),
+        env = mock.patch.dict(os.environ, XDG_RUNTIME_DIR=str(self.top / "run"), XDG_CONFIG_HOME=str(self.top / "config"), KITTYMUX_STATE=str(self.top / "state"),
                               PATH=f"{self.top / 'bin'}:{os.environ['PATH']}")
         env.start()
         self.addCleanup(env.stop)
@@ -135,7 +136,9 @@ class FarWordsTests(Case):
         S._private_folder(HOST)
         status = lambda path: 'Welcome!\n{"listeners": [{"endpoint": "https://a"}, {"endpoint": "unix://%s"}]} bye' % path      # noqa: E731
         self.assertEqual(self.far(status("/run/user/1000/rex/server.sock")), "/run/user/1000/rex/server.sock")
-        S.forget(HOST, "far")
+        shutil.rmtree(self.top / "run/kirx-rex")         # a new day: this computer was restarted
+        self.assertEqual(self.far("not asked again"), "/run/user/1000/rex/server.sock")
+        shutil.rmtree(self.top / "state")
         for bad in ("/tmp/${HOME}", "/tmp/a:b", "/tmp/a b", "/tmp/%h", "relative", "/" + "a" * 101, "/tmp/a\\n"):
             with self.assertRaises(S.Unlinked, msg=bad):
                 self.far(status(bad))
@@ -204,6 +207,57 @@ class DeskTests(Case):
                     self.answer(desk, {"much": "x" * 100_000})
             self.assertEqual(desk.clients, {})
             self.assertLess(time.monotonic() - start, 3)
+
+
+class NameTests(Case):
+    def test_a_name_the_link_knows_needs_no_question(self):
+        S._private_folder(HOST)
+        sid, other = (f"session:0a1b2c3d-0000-4000-8000-00000000000{n}" for n in (1, 2))
+
+        def rows(creator=S.TERMINAL, label="two"):
+            blocks = [{"block_id": "block:a", "creator_name": S.TERMINAL}, {"block_id": "block:b", "creator_name": creator}]
+            view = {"active_window_id": "w2", "windows": [{"window_id": "w1", "focused_block_id": "block:a"},
+                                                         {"window_id": "w2", "focused_block_id": "block:b", "layers": [{"blocks": blocks}]}]}
+            S._write(S._file(HOST, "rows"), {"sessions": [{"id": sid, "label": "lab"}, {"id": other, "label": label}],
+                                             "views": {sid: view}, "blocks": {"block:a": sid}})
+        Path(S.socket_path(HOST)).touch()
+        rows()
+        for name in ("lab", sid, sid.partition(":")[2]):
+            self.assertEqual(S.find(HOST, name), {"session_id": sid, "block_id": "block:b"})
+        self.assertEqual(S.find(HOST, "block:a"), {"session_id": sid, "block_id": "block:a"})
+        for unknown in ("two", "three"):                 # its view has not come yet, or it does not exist: the server will say
+            self.assertEqual(S.find(HOST, unknown), {})
+        rows(label="lab")
+        self.assertEqual(S.find(HOST, "lab"), {}, "two of that name")
+        rows(creator="x")
+        self.assertEqual(S.find(HOST, "lab"), {}, "no terminal")
+
+
+class WarmTests(Case):
+    def warmed(self, here, *found):
+        self.note(*found)
+        with mock.patch.dict(os.environ, KITTY_PID=here), mock.patch.object(S, "_start") as start:
+            S.warm(HOST)
+        return start.called
+
+    def test_only_a_machine_this_kitty_has_opened_is_opened_early(self):
+        gone = (link.LET_GO, None, "Link closed.", "Connect")
+        self.assertFalse(self.warmed("7", *gone), "never opened")
+        S._write(S._file(HOST, "met"), "7", raw=True)
+        self.assertTrue(self.warmed("7", *gone))
+        self.assertFalse(self.warmed("8", *gone), "another kitty")
+        self.assertFalse(self.warmed("", *gone))
+        self.assertTrue(self.warmed("7", link.LOST, None, "Connection lost."))
+        self.assertFalse(self.warmed("7", link.ASLEEP, None, "studio is asleep.", "Wake"), "it would wake it")
+        self.assertFalse(self.warmed("7", link.REFUSED, None, "studio did not accept the login.", "Answer"), "only the person can")
+
+    def test_a_list_that_only_shows_it_does_not(self):
+        with mock.patch.object(S, "warm") as warm:
+            for wanted in (False, True):
+                follower = R.Follower(R.Client("rex", "", local=False), STUDIO, "studio", lambda: None, (HOST,), warm=wanted)
+                time.sleep(.2)
+                follower.close()
+                self.assertEqual(warm.called, wanted)
 
 
 class SharedLineTests(Case):

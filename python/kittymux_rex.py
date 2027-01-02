@@ -534,9 +534,9 @@ class Follower:
     """One bounded connection worker. Callbacks receive immutable display data."""
     addresses = ()
 
-    def __init__(self, client: Client, host_id: str, label: str, notify, addresses=()):
+    def __init__(self, client: Client, host_id: str, label: str, notify, addresses=(), warm=False):
         self.client, self.host_id, self.label, self.notify = client, host_id, label, notify
-        self.addresses = addresses
+        self.addresses, self.warm = addresses, warm
         self.stop = threading.Event()
         self.host: Host | None = None
         self.lock = threading.Lock()
@@ -595,6 +595,9 @@ class Follower:
                     self._publish(None)
             else:
                 self._publish(self._linked())
+                if self.warm and self.behind:
+                    self.warm = False                   # once for each time the palette is opened
+                    rexssh.warm(self.behind)
             self.stop.wait(_RETRY if direct or not self.behind else 1)
 
     def _read(self, client: Client, exit_empty: bool) -> None:
@@ -662,12 +665,12 @@ class Follower:
 
 
 class Feed:
-    """Discover hosts off the UI thread and own their followers until closed."""
+    """Discover hosts off the UI thread and own their followers until closed. `warm`: the person is choosing where to go."""
 
     window_rows = True
 
-    def __init__(self, notify=lambda: None):
-        self.notify = notify
+    def __init__(self, notify=lambda: None, warm=False):
+        self.notify, self.warm = notify, warm
         self.stop = threading.Event()
         self.wake = threading.Event()
         self.lock = threading.Lock()
@@ -717,7 +720,7 @@ class Feed:
                         for key in hosts:
                             hid, label, addresses = key
                             if key not in workers:
-                                workers[key] = Follower(client, hid, label, self.notify, addresses)
+                                workers[key] = Follower(client, hid, label, self.notify, addresses, self.warm)
                         followers = tuple(workers[key] for key in hosts)
                         changed = followers != self.followers
                         self.followers = followers

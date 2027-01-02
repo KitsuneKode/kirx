@@ -24,6 +24,7 @@ from typing import NamedTuple
 import kittymux_rexlink as link
 
 FAR = 0.15                      # seconds there and back. From here on a person notices
+TERMINAL = "com.superlogical.terminal"
 PATIENCE = 30                   # for a try that cannot ask anybody anything
 PERSIST = 60                    # ssh ends by itself this long after the last thing that used it: nobody else may be left to end it
 _ADDRESS = re.compile(r"ssh://(?:[\w.+~-]+@)?([a-z0-9][\w.-]*)(?::\d{1,5})?/?", re.ASCII | re.IGNORECASE)
@@ -115,15 +116,29 @@ def linked(host):
     return _accepts(_file(host, "line"))
 
 
-def open_link(host, ask=False):
+def warm(host):
+    """The person opened this machine from this kitty before, and is about to choose again: connect already, if that asks nothing.
+    A link that nobody uses after all ends within a minute or so."""
+    here = os.environ.get("KITTY_PID")
+    try:
+        with open(_file(host, "met")) as f:
+            if here and f.read() == here and state(host).state in (link.LET_GO, link.LOST):
+                open_link(host, early=True)
+    except OSError:
+        pass                                                                 # the row says why, as before
+
+
+def open_link(host, ask=False, early=False):
     """The path of the local socket, connecting first if need be. `ask`: a person is at this terminal and may answer ssh."""
     path, there = socket_path(host), linked(host)
     if ask and (not there or rows(host).get("lag", 0) >= FAR):
         with open("/dev/tty", "w") as screen:                                # the picture clears it
             print(f"Connecting to {name(host)}.", file=screen, end="\r\n")
+    _private_folder(host)
+    if ask:
+        _write(_file(host, "met"), os.environ.get("KITTY_PID", ""), raw=True)
     if there:
         return path
-    _private_folder(host)
     with open(_file(host, "turn"), "w") as turn:
         try:
             fcntl.flock(turn, fcntl.LOCK_EX | (0 if ask else fcntl.LOCK_NB))
@@ -132,15 +147,15 @@ def open_link(host, ask=False):
         if linked(host):
             return path
         found = state(host)
-        if found.waits and not ask:
+        if found.waits and not ask and not (early and found.state == link.LET_GO):
             raise Unlinked(found)
         try:
-            _start(host)
+            _start(host, turn)
         except Unlinked as err:
             if not (ask and err.found.act):
                 raise
             sign_in(host)
-            _start(host)
+            _start(host, turn)
     return path
 
 
@@ -152,6 +167,20 @@ def rows(host):
         return found if isinstance(found, dict) and os.path.exists(socket_path(host)) else {}
     except (OSError, ValueError):
         return {}
+
+
+def find(host, query):
+    """The session and the terminal of this name, when the link knows them without asking: {} or what a pane is attached to."""
+    found = rows(host)
+    if session := found.get("blocks", {}).get(query):
+        return {"session_id": session, "block_id": query}
+    named = [s for s in found.get("sessions", ()) if query in (s["id"], s["id"].partition(":")[2], s["label"])]
+    if len(named) != 1 or not (view := found["views"].get(named[0]["id"])):
+        return {}
+    window = next((w for w in view.get("windows") or () if w.get("window_id") == view.get("active_window_id")), {})
+    block = window.get("focused_block_id")
+    terminal = any(b.get("block_id") == block and b.get("creator_name") == TERMINAL for x in window.get("layers") or () for b in x.get("blocks") or ())
+    return {"session_id": named[0]["id"], "block_id": block} if terminal else {}
 
 
 class Line:
@@ -249,10 +278,11 @@ def at_prompt():
         return False
 
 
-def _start(host):
-    """Start the process that keeps the link, and stay until it is up or has failed."""
-    keeper = subprocess.Popen(["python3", os.path.join(os.path.dirname(os.path.realpath(__file__)), "kittymux_rexkeep.py"), host],
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+def _start(host, turn):
+    """Start the process that keeps the link, and stay until it is up or has failed. It holds the turn as long, also if we end first: a
+    palette is closed, and the pane it opened must wait for that link and not start another."""
+    keeper = subprocess.Popen(["python3", os.path.join(os.path.dirname(os.path.realpath(__file__)), "kittymux_rexkeep.py"), host, str(turn.fileno())],
+                              pass_fds=[turn.fileno()], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     with keeper.stdout:
         try:
             if not select.select([keeper.stdout], [], [], PATIENCE)[0]:
@@ -334,8 +364,8 @@ def sign_in(host):
 
 
 def main(argv):
-    """`HOST ask|quiet [BLOCK]` is open_link for native/rex-attach. One line: the socket's path and the block's session, if it is known,
-    or what went wrong."""
+    """`HOST ask|quiet [NAME]` is open_link for native/rex-attach. One line: the socket's path, and the session and block of that name if
+    they are known, or what went wrong."""
     signal.pthread_sigmask(signal.SIG_SETMASK, ())             # native/rex-attach blocks some, and Ctrl+C must reach ssh
     front = os.getpgrp()
     ask = argv[1] == "ask"
@@ -344,7 +374,9 @@ def main(argv):
             signal.signal(signal.SIGTTOU, signal.SIG_IGN)
             os.setpgid(0, 0)
             os.tcsetpgrp(0, os.getpgrp())
-        print(open_link(argv[0], ask), rows(argv[0]).get("blocks", {}).get(argv[2], "") if argv[2:] else "", sep="\t")
+        path = open_link(argv[0], ask)
+        target = find(argv[0], argv[2]) if argv[2:] else {}
+        print(path, target.get("session_id", ""), target.get("block_id", ""), sep="\t")
         return 0
     except Unlinked as err:
         print(err.found.state, err.found.act, err.found.why, sep="\t")

@@ -385,7 +385,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
 
     def _start_palette(self) -> None:
         if self.rex_feed is None:
-            self.rex_feed = R.Feed(self._rex_moved)
+            self.rex_feed = R.Feed(self._rex_moved, warm=True)
             self._read("palette", read_palette)
 
     def _open(self, page: str, arg=None, *, restore=None) -> None:

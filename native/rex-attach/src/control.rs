@@ -84,17 +84,19 @@ impl Client {
             hello["reconnect_token"] = self.token.clone();
         }
         let hello = hello.to_string();
-        let attach = (
-            "session.attach",
-            json!({"session_id":self.target["session_id"]}),
-        );
+        let first = if self.target.is_null() {
+            ("session.list", json!({}))
+        } else {
+            let session = json!({"session_id":self.target["session_id"]});
+            ("session.attach", session)
+        };
         let far = matches!(self.endpoint, Endpoint::Link(..));
         let (ws, said) = match ws {
             Some(ws) => (ws, false),
-            None if far && !self.target.is_null() => {
-                let text = json!({"type":"request","id":"1","method":attach.0,"payload":attach.1});
-                let first = [hello.clone(), text.to_string()];
-                (Ws::open_saying(&self.endpoint, CONTROL, &first)?, true)
+            None if far => {
+                let text = json!({"type":"request","id":"1","method":first.0,"payload":first.1});
+                let both = [hello.clone(), text.to_string()];
+                (Ws::open_saying(&self.endpoint, CONTROL, &both)?, true)
             }
             None => (Ws::open(&self.endpoint, CONTROL)?, false),
         };
@@ -107,7 +109,7 @@ impl Client {
         };
         if said {
             ctrl.sent
-                .push((format!("{} {}", attach.0, attach.1), "1".into()));
+                .push((format!("{} {}", first.0, first.1), "1".into()));
         } else {
             ctrl.ws.send(1, hello.as_bytes())?;
         }
@@ -141,7 +143,7 @@ impl Client {
             }
             self.target = json!({"session_id":sid,"block_id":bid});
         } else {
-            self.call(attach.0, attach.1)?;
+            self.call(first.0, first.1)?;
         }
         if !matches!(self.endpoint, Endpoint::Unix(_)) {
             self.ask_ahead()?;

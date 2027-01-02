@@ -17,6 +17,7 @@ import tempfile
 import time
 from dataclasses import asdict
 
+import kittymux_layout
 import kittymux_rex as rex
 import kittymux_rexattach as RA
 import kittymux_rexlink as link
@@ -54,10 +55,10 @@ def connect(host):
             errors.seek(0)
             if not done:
                 raise ssh.Unlinked(ssh.explain(errors.read(8000).decode("utf-8", "replace"), host))
-    known = ssh._file(host, "far")
+    known = os.path.join(kittymux_layout.state_dir(), "rex-" + os.path.basename(ssh._file(host, "far")))
     try:
         with open(known, encoding="utf-8") as f:
-            return _forward(host, f.read())                                  # where it was last time: saves starting a shell there
+            return _forward(host, f.read())                                  # where it was last time: saves two answers and a shell there
     except OSError:
         pass
     said = _status(host)
@@ -70,8 +71,8 @@ def connect(host):
         control = _forward(host, far)
     except OSError:
         raise ssh.Unlinked(ssh.Link(link.REFUSED, None, f"Rex is not running on {ssh.name(host)}.")) from None
-    with open(known, "w", encoding="utf-8") as f:
-        f.write(far)
+    os.makedirs(os.path.dirname(known), exist_ok=True)
+    ssh._write(known, far, raw=True)
     return control
 
 
@@ -287,17 +288,19 @@ def watch(host, desk):
             raise ssh.Unlinked(ssh.Link(link.LOST, heard, "Connection lost.")) from None
 
 
-def tell(answer):
-    """The one who started us waits for this, and only for this."""
+def tell(answer, turn):
+    """The one who started us waits for this, and only for this. So does whoever wants this link next."""
     try:
         os.write(1, answer)
     except OSError:
         pass
     null = os.open(os.devnull, os.O_WRONLY)
     os.dup2(null, 1)
+    os.close(null)
+    os.close(turn)
 
 
-def main(host):
+def main(host, turn):
     signal.signal(signal.SIGTERM, _stop)
     signal.pthread_sigmask(signal.SIG_SETMASK, ())       # native/rex-attach blocks it, and we inherit that
     lock = open(ssh._file(host, "lock"), "a+")
@@ -315,7 +318,7 @@ def main(host):
             ssh._write(ssh._file(host, "json"), ssh.Link(link.LINKED, time.time(), ""))
             if not up:
                 up = True
-                tell(b"ready")
+                tell(b"ready", turn)
             watch(host, desk)
     except ssh.Unlinked as err:
         end = err.found if err.found.heard else err.found._replace(heard=before)
@@ -333,8 +336,8 @@ def main(host):
         ssh.forget(host, "line")
         ssh.hang_up(host)
     if not up:
-        tell(json.dumps(end).encode())
+        tell(json.dumps(end).encode(), turn)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], int(sys.argv[2]))

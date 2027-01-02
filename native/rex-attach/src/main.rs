@@ -510,10 +510,8 @@ fn attach(mut endpoint: Endpoint, query: String) -> Result<()> {
     let _in_use = match &mut endpoint {
         Endpoint::Link(address, path) => {
             // Before the keys are ours: ssh may have a question.
-            let (found, session) = link::find(address, true, &query)?;
-            if !session.is_empty() {
-                target = json!({"session_id":session,"block_id":query});
-            }
+            let (found, known) = link::find(address, true, &query)?;
+            target = known.unwrap_or_default();
             *path = found;
             Some(link::hold(path)?)
         }

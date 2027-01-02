@@ -1,5 +1,6 @@
 //! A server behind ssh. kittymux_rexssh.py opens and keeps the way there; this only asks it for the socket.
 use crate::{tty, Error, Result};
+use serde_json::{json, Value};
 use std::{
     env,
     fs::File,
@@ -40,16 +41,16 @@ pub fn hold(path: &str) -> Result<File> {
 
 /// The path of the local socket. `ask`: the person is at this terminal, and ssh may put its questions there.
 pub fn open(address: &str, ask: bool) -> Result<String> {
-    find(address, ask, "").map(|(path, _)| path)
+    find(address, ask, "").map(|found| found.0)
 }
 
-/// The same, and the session of this block when the link knows it: that saves asking the far machine.
-pub fn find(address: &str, ask: bool, block: &str) -> Result<(String, String)> {
+/// The same, and the session and block of this name when the link knows them: that saves asking the far machine.
+pub fn find(address: &str, ask: bool, name: &str) -> Result<(String, Option<Value>)> {
     let cli = env::args().nth(1).unwrap_or_default();
     let helper = Path::new(&cli).with_file_name("../python/kittymux_rexssh.py");
     let mut command = Command::new("python3");
     command.arg(helper).arg(address);
-    command.arg(if ask { "ask" } else { "quiet" }).arg(block);
+    command.arg(if ask { "ask" } else { "quiet" }).arg(name);
     if ask {
         command.stdin(Stdio::inherit());
     }
@@ -57,8 +58,14 @@ pub fn find(address: &str, ask: bool, block: &str) -> Result<(String, String)> {
     let said = String::from_utf8_lossy(&out.stdout);
     let said = said.trim_end_matches('\n');
     if out.status.success() {
-        let (path, session) = said.split_once('\t').unwrap_or((said, ""));
-        return Ok((path.into(), session.into()));
+        let mut parts = said.split('\t');
+        let path = parts.next().unwrap_or_default().into();
+        let target = parts
+            .next()
+            .zip(parts.next())
+            .filter(|(s, _)| !s.is_empty());
+        let target = target.map(|(s, b)| json!({"session_id":s,"block_id":b}));
+        return Ok((path, target));
     }
     let mut parts = said.splitn(3, '\t').map(tty::plain);
     match (parts.next(), parts.next(), parts.next()) {

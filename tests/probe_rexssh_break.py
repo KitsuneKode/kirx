@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What a far machine, a local program or a hasty key may do to the link behind ssh. The sandbox is that of tests/probe_rexssh.py.
 
-    python3 tests/probe_rexssh_break.py [env|config|flood|forward|orphan|suspend|stuck|big]
+    python3 tests/probe_rexssh_break.py [env|config|flood|forward|orphan|suspend|stuck|big|early]
     KMX_TREE=OLD_CHECKOUT ...      the control: the kirX of the first review fails every part"""
 import base64
 import hashlib
@@ -18,9 +18,9 @@ import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from bench_rexattach import frame, message
-from probe_rexssh import HOST, LAB, Machine, Pane, fail, nothing_left, ok, processes, ready, sh, together, until, copy_tree
+from probe_rexssh import HOST, LAB, Machine, Pane, copy_tree, dials, fail, nothing_left, ok, processes, ready, sh, together, until
 
-PARTS = ("env", "config", "flood", "forward", "orphan", "suspend", "stuck", "big")
+PARTS = ("env", "config", "flood", "forward", "orphan", "suspend", "stuck", "big", "early")
 
 
 def far_rex(body):
@@ -251,6 +251,26 @@ def big(S, there):
         fail("too much", S.state(HOST), size, took, peak(pid))
     ok(f"all 100 sessions are listed: {size:.1f} MB, read in {took * 1000:.0f} ms, {peak(pid)} MB in the keeper")
     S.let_go(HOST)
+
+
+def early(S, there):
+    """The palette connects in advance and is closed at once: the pane takes that connection, and does not wait for it in vain."""
+    os.environ["KITTY_PID"] = "7"
+    S._private_folder(HOST)
+    with open(S._file(HOST, "met"), "w") as f:
+        f.write("7")
+    palette = subprocess.Popen([sys.executable, "-c", f"import sys; sys.path.insert(0, '/tmp/kirx/python'); import kittymux_rexssh as S; S.warm('{HOST}')"])
+    until("its keeper", keeper)
+    palette.kill()
+    palette.wait()
+    start = time.monotonic()
+    pane = Pane("attach", "-S", HOST, "lab")
+    pane.see("prompt>", 10)
+    if (signed_in := dials()) != 1:
+        fail("another connection", signed_in)
+    ok(f"one connection, and the pane is there after {time.monotonic() - start:.1f} s")
+    S.let_go(HOST)
+    nothing_left()
 
 
 def inside(part):
