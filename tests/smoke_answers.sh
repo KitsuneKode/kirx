@@ -177,7 +177,8 @@ PY
   fi; }
 on_allow() { in_card "permission hook"; }
 off_allow() { ! on_allow; }
-over_allow() { X mousemove $AT; until_ 40 on_allow || { [ -n "$SHOT" ] && pause .5; } || fail "the pointer is not on the Allow row"; }        # shellcheck disable=SC2086
+# shellcheck disable=SC2086  # $AT is two numbers
+over_allow() { X mousemove $AT; until_ 40 on_allow || { [ -n "$SHOT" ] && pause .5; } || fail "the pointer is not on the Allow row"; }
 aside() { X mousemove ${AT% *} $((${AT#* } - ${H:-40})); until_ 40 off_allow || fail "the pointer did not leave the Allow row"; }               # the row above it. What was pressed before is taken by now: one queue
 decisions() { grep -c '"decision"' "$T/fake/log"; }
 another() { offers request && [ "$(field request)" != "$first" ]; }
