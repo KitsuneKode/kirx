@@ -932,7 +932,7 @@ def main(args: list[str]) -> str:
     _RT.args = list(args)
     page = M.word_after(args, "--page")
     page = M.ALIAS.get(page, page)
-    arg = None
+    arg = M.word_after(args, "--tab") if page == "tab" else None
     if "--rex-detail" in args:
         i = args.index("--rex-detail")
         arg = tuple((args[i + 1:i + 3] + ["", ""])[:2])
