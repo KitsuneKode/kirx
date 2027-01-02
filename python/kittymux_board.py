@@ -726,7 +726,7 @@ TITLE_ROOM = 90
 def draw(view, width, height, scale, pal):
     import kittymux_cardpx as card
     import kittymux_paint as paint
-    from kittymux_barpx import _faded
+    from kittymux_barpx import _faded, _png
 
     surface = paint.Surface(width, height)
     pt = paint.Painter(paint.Canvas(surface), scale, pal)
@@ -825,9 +825,22 @@ def draw(view, width, height, scale, pal):
     rule(h-foot)
     for i, note in enumerate(notes):
         pt.text(PAD, h-foot/2 + (i - (len(notes)-1)/2) * (META+4), note, META, pal.muted)
-    out = io.BytesIO()
-    surface.write_to_png(out)
-    return out.getvalue(), hits
+    return _png(surface), hits
+
+
+def picture(view, size, pal):
+    """The pane as (PNG, hits), or None when it is too small for one or nothing here can draw it: then it is text."""
+    try:
+        import kittymux_cardpx as card
+    except (ImportError, ValueError):
+        return None
+    scale = card.scale_for(size.cell_height)
+    if size.width < 260*scale or size.height < 240*scale:
+        return None
+    try:
+        return draw(view, size.width, size.height, scale, pal)
+    except card.dp.Error:
+        return None
 
 
 def image(png):

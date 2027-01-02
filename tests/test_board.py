@@ -6,14 +6,17 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 import kittymux_board as B
 import kittymux_board_pane as P
 import kittymux_board_send as S
+import kittymux_theme as th
 
 
 class IdeasTests(unittest.TestCase):
@@ -334,6 +337,19 @@ class IdeasTests(unittest.TestCase):
         self.assertEqual([s.strip() for s in said], [
             "kirx board: Ideas must be a regular file, not a folder or a link", "Ideas is read-only. Nothing was saved",
             "The disk is full. Nothing was saved", "Could not save Ideas. Nothing was saved", "You cannot read this Ideas file"])
+
+    def test_a_painter_that_gives_up_leaves_the_text(self):
+        try:
+            import kittymux_paint as dp
+        except (ImportError, ValueError):
+            self.skipTest("no painter here")
+        view, size = B.Ideas(self.path, B.change(self.path, "add", text="Plan")).view(), types.SimpleNamespace(width=600, height=600, cell_height=20)
+        pal = th.from_colors({"background": 0x0D1116, "foreground": 0xDCE0E5})
+        png, hits = B.picture(view, size, pal)
+        self.assertTrue(png.startswith(b"\x89PNG") and hits)
+        with patch.object(dp.Painter, "text", side_effect=dp.Error("no")):
+            self.assertIsNone(B.picture(view, size, pal))
+        self.assertIsNone(B.picture(view, types.SimpleNamespace(width=90, height=600, cell_height=20), pal), "too narrow for one")
 
     def test_the_row_says_what_a_press_did_and_offers_to_go_there(self):
         claude, codex = B.Target(4, "claude", "40.1"), B.Target(5, "codex", "50.1")

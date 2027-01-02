@@ -110,7 +110,8 @@ def sheet(where: str, shipped: dict, rust: dict) -> None:
         for w, h, channels, data, _ in (a, rust[name]):
             px = np.frombuffer(data, np.uint8).reshape(h, -1)[:, :w * channels].reshape(h, w, channels)
             both.append(px[:, :, [2, 1, 0]] if channels == 4 else np.repeat(px, 3, 2))
-        x, y = both
+        h, w = (max(px.shape[i] for px in both) for i in (0, 1))      # a menu is as wide as its words, and Pango's are not as wide
+        x, y = (np.pad(px, ((0, h - px.shape[0]), (0, w - px.shape[1]), (0, 0))) for px in both)
         Image.fromarray(np.concatenate([x, y, 255 - np.abs(x.astype(int) - y).astype(np.uint8)], 1)).save(f"{where}/{name.replace(' ', '-')}.png")
 
 

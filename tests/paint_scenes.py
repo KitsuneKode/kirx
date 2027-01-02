@@ -1,6 +1,8 @@
 """The pictures both painters draw, for the comparison (tests/paint_compare.py) and the timings (tests/bench_paint.py)."""
 import os
+import pathlib
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.environ.get("KIRX_TREE", ROOT) + "/python")
@@ -75,6 +77,51 @@ def find(theme, scale, **kw):
     return kittymux_findpx.render(palette(theme), int(900 * scale), int(640 * scale), scale, "price", 2, "2 of 14", rows, 0x9A6700, 0x3A3420, **kw)
 
 
+def undo(theme, scale, n=0, **kw):
+    """The row that brings back what was closed, and a folded project's counts."""
+    import kittymux_barpx
+    every = groups(n)
+    return kittymux_barpx.render([every[0], *(g.fold() for g in every[1:])], palette(theme), 300, 420, scale=scale, closed="Load test", **kw)
+
+
+def undo_rail(theme, scale, n=0, **kw):
+    import kittymux_barpx
+    return kittymux_barpx.render(groups(n)[:2], palette(theme), 72, 660, scale=scale, closed="Load test", **kw)
+
+
+def question(theme, scale, **kw):
+    import kittymux_askpx
+    return kittymux_askpx.render("Close Redesign the pricing page and its tests?", "Claude Code is working, and 2 more.\nEnds after 30 seconds unless undone.",
+                                 "Close", "Cancel", palette(theme), 900 * scale, scale, chosen="no", hot="yes", **kw)
+
+
+def menu(theme, scale, **kw):
+    import kittymux_cardpx
+    import kittymux_pages
+    rows = kittymux_pages.sidebar_menu({"id": 1, "title": "Tab", "muted": True, "unread": True, "folder": "/srv/web", "others": True, "detach": True})
+    for row, key in zip(rows, ("", "ctrl+shift+enter", "ctrl+shift+e")):        # never the keys of whoever runs this
+        row["right"] = key
+    rows = [row | {"right": row["right"] if i < 3 else ""} for i, row in enumerate(rows)]
+    rows[1]["checked"] = True
+    return kittymux_cardpx.render(rows, "", 1, 0, palette(theme), int(900 * scale), int(640 * scale), scale, menu=True, **kw)
+
+
+def ideas(theme, scale, width=520, **kw):
+    import types
+    import kittymux_board as board
+    lines = (board.Idea("Show annual savings on each plan", True), board.Idea("Check the plan names in 日本語"), board.Idea("Review the empty state", done=True))
+    with tempfile.TemporaryDirectory() as folder:
+        path = pathlib.Path(folder, "ideas.md")
+        path.write_text("".join(i.line() + "\n" for i in lines), encoding="utf-8")
+        model = board.Ideas(path, board.read(path), (board.Target(4, "claude", "40.1"), board.Target(5, "codex", "50.1")))
+        png, hits = board.draw(model.view(), round(width * scale), round(560 * scale), scale, palette(theme))
+    return types.SimpleNamespace(png=png, hits=hits)
+
+
+def ideas_narrow(theme, scale):
+    return ideas(theme, scale, 270)
+
+
 class Ink:
     """The header strips as the cards mode draws them: coverage, one byte a pixel."""
     def __init__(self, scale, n=0):
@@ -98,4 +145,5 @@ class Ink:
         self.masks = [surf, buttons]
 
 
-SCENES = {"sidebar": sidebar, "rail": rail, "card": card, "find": find}
+SCENES = {"sidebar": sidebar, "rail": rail, "card": card, "find": find, "undo": undo, "undo-rail": undo_rail, "question": question, "menu": menu,
+          "ideas": ideas, "ideas-narrow": ideas_narrow}
