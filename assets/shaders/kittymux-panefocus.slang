@@ -1,13 +1,12 @@
 #language slang 2026
 // kittymux panefocus: Rex's "highlight active pane edges". In a tab with splits, the pane you are in gets a rounded outline in
-// the highlight colour (HL_R/G/B, written by the geninclude from your active_border_color) and its corners are rounded off to
+// the text's own colour, faint (INK), and its corners are rounded off to
 // the gap, so it reads as a card among the others. With one pane showing nothing changes (the terminal card frames it).
 // kitty's own square border on that pane is turned off in card mode (active_border_color none).
 import kitty_custom_shader_types;
 
-static const float HL_R = 0.38;
-static const float HL_G = 0.58;
-static const float HL_B = 1.0;
+static const bool HAS_CARDS = false; // in one group after kittymux-cards: only what that one left to us (a negative alpha)
+static const float INK = 0.28;       // the outline: this much of the text's colour over the background's (kittymux_layout.FOCUS_INK)
 static const float LINE = 1.5;       // device px
 static const float R = 10.0;         // device px: the outline's corner radius (Rex's pane radius)
 static const float SLACK = 3.0;
@@ -15,8 +14,9 @@ static const float SLACK = 3.0;
 float3 enc(float3 c) { return pow(max(c, float3(0.0)), float3(1.0 / 2.2)); }
 float3 dec(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
 
-public float4
-fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
+float3 to_srgb(float3 c) { return lerp(12.92 * c, 1.055 * pow(max(c, float3(0.0)), float3(1.0 / 2.4)) - 0.055, step(float3(0.0031308), c)); }
+
+float4 outline(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // The pane-card shader draws its own focus border.
     if (all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
                 - float4(1, 4, 3, 2)) < 0.1)) return color;
@@ -40,12 +40,6 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     if (!split) return color;                                       // one pane: the card is the frame
     float2 p = t.pos / px;
     if (any(p < lo - 1.0) || any(p > hi + 1.0)) return color;
-    // The next pass draws its own outline for an active pane atlas. The
-    // native title padding can otherwise put a second line in a neighbour.
-    if (a.x > 0.0) {
-        float3 tag = t.backbuffer.tex.Load(int3(4, int(d.viewport_size_pixels.y) - 1, 0)).rgb;
-        if (dot(round(tag * 15.0), float3(256, 16, 1)) == 2872) return color;
-    }
     float2 c = clamp(p, lo + R, hi - R);
     float dist = length(p - c) - R;                                 // < 0 inside the rounded pane
     float3 bg = enc(d.background.rgb);
@@ -53,6 +47,14 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float out_ = smoothstep(-0.6, 0.6, dist);
     e = lerp(e, bg, out_);                                          // round the pane's corners off into the gap
     float ring = 1.0 - smoothstep(LINE * 0.5 - 0.6, LINE * 0.5 + 0.6, abs(dist + LINE * 0.5));
-    e = lerp(e, float3(HL_R, HL_G, HL_B), ring);
+    e = lerp(e, lerp(to_srgb(d.background.rgb), to_srgb(d.foreground.rgb), INK), ring);
     return float4(dec(clamp(e, 0.0, 1.0)), color.a);
+}
+
+public float4
+fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
+    if (!HAS_CARDS) return outline(color, t, d);
+    if (color.a >= 0) return color;
+    float4 c = outline(float4(color.rgb, -color.a - 1), t, d);
+    return float4(c.rgb, -c.a - 1);
 }

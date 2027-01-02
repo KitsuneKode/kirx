@@ -1,5 +1,8 @@
+# kittymux pxbar with pane cards: headers and outlines (kittymux-cards), then the outline of the focused pane where there are no
+# cards, then the sidebar. ONE group: each further group, and each further pipeline, is another pass over the whole window in 16-bit colour.
+# No kept texture either: with four panes it saved 1 ms of 11, for 33 MB of graphics memory in every window.
 startgroup
     animation_step 0
     var bool HAS_CARDS = true
-    shaders kittymux-cards kittymux-pxbar
+    shaders kittymux-cards kittymux-panefocus kittymux-pxbar
 endgroup

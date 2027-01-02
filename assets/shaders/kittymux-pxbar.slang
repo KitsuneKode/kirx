@@ -140,6 +140,8 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float reach = compact ? 40 * sc + 1 : REACH * sc;
     if (m.y < (4.0 + RUN * sc) * px.y) return color;                               // the scale run, not a row
     if (abs(t.pos.y - m.y) / px.y > reach) return color;
+    float start = min(width - 20, width * 0.5 + 2);
+    bool beside = mouse.x >= start && mouse.x < start + 20;       // over the rail's close button, left to right
     int height = int(d.viewport_size_pixels.y);
     int row = clamp(height - 1 - int(mouse.y * sc), 0, height - 1);
     float3 key = t.backbuffer.tex.Load(int3(0, row, 0)).rgb;
@@ -187,8 +189,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         hi = lerp(hi, color.rgb, tile_cov);
         float2 badge = float2(mid + 12 * sc, y1 - 9 * sc);
         float2 rel = (p - badge) / sc;
-        float start = min(width - 20, width * 0.5 + 2);
-        bool hot = mouse.x >= start && mouse.x < start + 20 && mouse.y < logical.y - y1 / sc + 20;
+        bool hot = beside && y1 < m.y / px.y + 20 * sc;
         float disk = 1 - smoothstep(7.6, 8.4, length(rel));
         float arm = 1 - smoothstep(2.1, 2.9, max(abs(rel.x), abs(rel.y)));
         float mark = arm * (1 - smoothstep(0.45, 1.65, abs(abs(rel.x) - abs(rel.y))));

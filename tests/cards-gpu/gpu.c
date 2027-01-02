@@ -1,4 +1,5 @@
-// Time kitty's compiled custom shader on a real GPU, off screen (EGL device, no window, no display server).
+// Time kitty's compiled custom shader on a real GPU, off screen (EGL device, no window, no display server). Every group is run as
+// kitty runs it: one pass over the window after the other, in 16-bit colour, and the last one to the screen's 8 bits.
 #define _GNU_SOURCE
 #define GL_GLEXT_PROTOTYPES
 #define EGL_EGLEXT_PROTOTYPES
@@ -65,6 +66,68 @@ static void set(const char *n, const void *v, int sz) {
         exit(3);
     memcpy(ub + o, v, sz);
 }
+// What start_os_window_rendering and run_custom_end_shader do in kitty/shaders.c.
+static int groups;
+static GLuint input, colour[3], target[3]; // two layers to go back and forth between, and the screen
+enum { SCREEN = 2 };
+static int load_groups(const char *shader) {
+    char name[200];
+    snprintf(name, sizeof name, "%s.groups", shader);
+    FILE *f = fopen(name, "r");
+    if (!f || fscanf(f, "%d", &groups) != 1)
+        groups = 0;
+    if (f)
+        fclose(f);
+    return groups;
+}
+static GLuint texture(int w, int h, GLint format, const void *px) {
+    GLuint t;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexImage2D(GL_TEXTURE_2D, 0, format, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    return t;
+}
+static int setup(int w, int h, const void *px) {
+    if (input) {
+        glDeleteTextures(1, &input);
+        glDeleteTextures(3, colour);
+        glDeleteFramebuffers(3, target);
+    }
+    input = texture(w, h, GL_SRGB8_ALPHA8, px);
+    glGenFramebuffers(3, target);
+    glViewport(0, 0, w, h);
+    for (int i = 0; i < 3; i++) {
+        colour[i] = texture(w, h, i == SCREEN ? GL_RGBA8 : GL_RGBA16, 0);
+        glBindFramebuffer(GL_FRAMEBUFFER, target[i]);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, colour[i], 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            return 0;
+    }
+    return 1;
+}
+static void frame(void) {
+    GLuint from = input;
+    for (int g = 0; g < groups; g++) {
+        int to = g == groups - 1 ? SCREEN : g & 1;
+        glBindTexture(GL_TEXTURE_2D, from);
+        glBindFramebuffer(GL_FRAMEBUFFER, target[to]);
+        glUniform1i(glGetUniformLocation(P, "group_0"), g);
+        glUniform1i(glGetUniformLocation(P, "convert_to_srgb_0"), to == SCREEN);
+        glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+        from = colour[to];
+    }
+}
+static double timed(GLuint query) {
+    GLuint64 ns;
+    glBeginQuery(GL_TIME_ELAPSED, query);
+    frame();
+    glEndQuery(GL_TIME_ELAPSED);
+    glFinish();
+    glGetQueryObjectui64v(query, GL_QUERY_RESULT, &ns);
+    return ns / 1e6;
+}
 // compare.py: draw every scene of a list once ("WIDTH HEIGHT INPUT COUNT", then COUNT lines "uniform a b c d") and print a hash of
 // its pixels. With a directory in CARDS_GPU_OUT also keep them.
 static int scenes(const char *list, GLuint buffer) {
@@ -89,35 +152,17 @@ static int scenes(const char *list, GLuint buffer) {
         }
         glBindBuffer(GL_UNIFORM_BUFFER, buffer);
         glBufferData(GL_UNIFORM_BUFFER, sizeof ub, ub, GL_STATIC_DRAW);
-        static GLuint t[2], fb;
-        if (fb) {
-            glDeleteFramebuffers(1, &fb);
-            glDeleteTextures(2, t);
-        }
-        glGenTextures(2, t);
-        for (int i = 1; i >= 0; i--) {
-            glBindTexture(GL_TEXTURE_2D, t[i]);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, i ? 0 : px);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        }
-        glGenFramebuffers(1, &fb);
-        glBindFramebuffer(GL_FRAMEBUFFER, fb);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t[1], 0);
-        glViewport(0, 0, w, h);
-        glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
+        if (!setup(w, h, px))
+            return 3;
+        frame();
         if (getenv("CARDS_GPU_TIME")) { // print the median of 100 frames instead
             double took[100];
             GLuint query;
             glGenQueries(1, &query);
             for (int i = -20; i < 100; i++) {
-                GLuint64 ns;
-                glBeginQuery(GL_TIME_ELAPSED, query);
-                glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
-                glEndQuery(GL_TIME_ELAPSED);
-                glGetQueryObjectui64v(query, GL_QUERY_RESULT, &ns);
+                double ms = timed(query);
                 if (i >= 0)
-                    took[i] = ns / 1e6;
+                    took[i] = ms;
             }
             qsort(took, 100, sizeof(double), cmp);
             printf("%d %.2f\n", n++, took[50]);
@@ -211,23 +256,8 @@ int main(int c, char **v) { // device panes shader gap_ms, or: device scenes LIS
         return 2;
     for (int y = 0; y < H; y++)
         memcpy(fl + (H - 1 - y) * W * 4, src + y * W * 4, W * 4);
-    GLuint t[2];
-    glGenTextures(2, t);
-    for (int i = 0; i < 2; i++) {
-        glBindTexture(GL_TEXTURE_2D, t[i]);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_SRGB8_ALPHA8, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, i ? 0 : fl);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    }
-    GLuint fb;
-    glGenFramebuffers(1, &fb);
-    glBindFramebuffer(GL_FRAMEBUFFER, fb);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t[1], 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-        return 3;
-    glEnable(GL_FRAMEBUFFER_SRGB);
-    glViewport(0, 0, W, H);
-    glBindTexture(GL_TEXTURE_2D, t[0]);
+    if (!load_groups(shader) || !setup(W, H, fl))
+        return fputs("no groups or no 16-bit colour\n", stderr), 3;
     float sr[] = {0, 1, 1, 0}, de[] = {-1, 1, 1, -1};
     float bg[] = {.004, .0056, .0086, 1}, fg[] = {.79, .85, .9, 1};
     int ff = 320;
@@ -251,7 +281,6 @@ int main(int c, char **v) { // device panes shader gap_ms, or: device scenes LIS
     glBindBufferBase(GL_UNIFORM_BUFFER, 0, U);
     glUniformBlockBinding(P, glGetUniformBlockIndex(P, "block_KittyCustomShaderData_0"), 0);
     glUniform1i(glGetUniformLocation(P, "backbuffer_0"), 0);
-    glUniform1f(glGetUniformLocation(P, "convert_to_srgb_0"), 0);
     GLint L = glGetUniformLocation(P, "viewport_0");
     if (L >= 0)
         glUniform4f(L, 0, 0, 1, 1);
@@ -276,14 +305,9 @@ int main(int c, char **v) { // device panes shader gap_ms, or: device scenes LIS
     int gap = atoi(v[4]), N = gap ? 40 : 300;
     double r[300];
     for (int i = -20; i < N; i++) {
-        glBeginQuery(GL_TIME_ELAPSED, qy);
-        glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
-        glEndQuery(GL_TIME_ELAPSED);
-        glFinish();
-        GLuint64 ns;
-        glGetQueryObjectui64v(qy, GL_QUERY_RESULT, &ns);
+        double ms = timed(qy);
         if (i >= 0)
-            r[i] = ns / 1e6;
+            r[i] = ms;
         if (gap && i >= 0)
             usleep(gap * 1000);
     }

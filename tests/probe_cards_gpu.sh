@@ -26,12 +26,17 @@ kitty +runpy 'import sys;from pathlib import Path;sys.path.insert(0,sys.argv[1])
 for device in "${devices[@]}"; do
     echo "2560x1600: renderer panes shader pause_ms median_ms p95_ms"
     ./gpu "$device" 4 copy 0                 # the floor: a shader over the whole window that changes nothing
-    for gap in 0 50; do
+    for gap in 0 200; do                     # 200 ms between frames: the chip stays at the clock it has at rest
         ./gpu "$device" 4 kittymux-pxbar "$gap"
         ./gpu "$device" 4 kittymux-pxbar-cards "$gap"
     done | tee timing
+    # A laptop's Intel chip compiles for 16 pixels at a time when the shader's values fit in its registers, and for 8 when they do
+    # not: then every frame takes nearly twice as long, and nothing else tells. Values held across a loop are what fills them.
+    if grep -q Intel timing && ! MESA_SHADER_CACHE_DISABLE=true INTEL_DEBUG=fs ./gpu "$device" 4 kittymux-pxbar-cards 0 2>&1 | grep '^SIMD16 shader:'; then
+        echo 'FAIL: the cards shader does not fit in the registers for 16 pixels at a time'; exit 1
+    fi
     awk '/Intel/ {if ($(NF-2)==0 && $(NF-3)=="kittymux-pxbar-cards" && $(NF-1)>6) bad=1;
-         if ($(NF-2)==50) {if ($(NF-3)=="kittymux-pxbar") base=$(NF-1); else if ($(NF-1)>1.5*base) bad=1}}
+         if ($(NF-2)==200) {if ($(NF-3)=="kittymux-pxbar") base=$(NF-1); else if ($(NF-1)>1.5*base) bad=1}}
          END {if (bad) {print "FAIL: Intel four-pane timing"; exit 1}}' timing
     for n in 1 8; do ./gpu "$device" "$n" kittymux-pxbar-cards 0; done
 done

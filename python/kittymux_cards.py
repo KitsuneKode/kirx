@@ -572,7 +572,7 @@ def encode(side, scene, pal, resources, height, bar_scale, hits):
     buttons = cairo.ImageSurface(cairo.FORMAT_A8, packing.buttons, strip)
     glyphs(cairo.Context(buttons), scale, -((h - strip) // 2), pal.muted)
 
-    # 2872 marks this layout of the picture (kittymux-panefocus.slang looks for it too): change it with the layout, so that a
+    # 2872 marks this layout of the picture: change it with the layout, so that a
     # shader never reads a picture from before an upgrade.
     # Keep field indices in sync with kittymux-cards.slang. Field 5 retains
     # the focus index even on headers that cannot fit all five buttons.
