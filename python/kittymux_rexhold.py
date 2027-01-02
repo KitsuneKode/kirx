@@ -74,8 +74,7 @@ def notice(why, step, typed, paused, cols, ask="Retry now", doubt=False, cut=Fal
         line += f"{name} \x1b[2m{key}\x1b[22m" if key else name
         line += " " * gap
         col += len(word) + gap
-    line = line.rstrip()
-    return (line if cols > width else ""), spots
+    return (line.rstrip(), spots) if cols > width else ("", [])
 
 
 def wake_clock():
@@ -184,7 +183,7 @@ class Hold:
         self.pane.input.forget_keys()
         if not self.shown:
             return
-        self.shown = False
+        self.shown = self.pane.input.cut = False
         self.pane.close_paste, self.pane.doubt = self.pane.far_paste, False
         self.pane.write(_LEAVE)
         self.pane.publish_link("")

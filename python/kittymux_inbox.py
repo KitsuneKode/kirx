@@ -399,23 +399,31 @@ def _refresh(state_dir: str, now: float, keep_id: str | None = None, events=None
     return events
 
 
-def add(state_dir: str, ev: dict, *, wait: bool = True) -> tuple[bool, dict] | None:
-    """Return (is_new, canonical event), or None on contention when wait=False."""
+def store(state_dir: str, ev: dict, *, wait: bool = True) -> tuple[bool, dict] | None:
+    """Return (is_new, canonical event), or None on contention when wait=False. Raises when it could not be written down."""
+    fd = _locked(state_dir, wait)
+    if fd is None:
+        return None
     try:
-        fd = _locked(state_dir, wait)
-        if fd is None:
-            return None
+        path = store_path(state_dir)
+        _append(path, ev)
+        events = fold(read_ops(path))
+        # The last add either created the last occurrence of this key or merged into it.
+        key = merge_key(ev)
+        canonical = next(event for event in reversed(events) if merge_key(event) == key)
         try:
-            path = store_path(state_dir)
-            _append(path, ev)
-            events = fold(read_ops(path))
-            # The last add either created the last occurrence of this key or merged into it.
-            key = merge_key(ev)
-            canonical = next(event for event in reversed(events) if merge_key(event) == key)
             _refresh(state_dir, ev["t"], canonical["id"], events)
-            return canonical["id"] == ev["id"], canonical
-        finally:
-            os.close(fd)
+        except Exception:
+            pass                                         # it is in the log, and the next write brings the list up to date
+        return canonical["id"] == ev["id"], canonical
+    finally:
+        os.close(fd)
+
+
+def add(state_dir: str, ev: dict, *, wait: bool = True) -> tuple[bool, dict] | None:
+    """The same for whoever shows the event now, written down or not."""
+    try:
+        return store(state_dir, ev, wait=wait)
     except Exception:
         return True, ev
 

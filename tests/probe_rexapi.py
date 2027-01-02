@@ -1,7 +1,7 @@
 """Run every call kirX makes at every control API revision of a real, private Rex server, and compare the answers.
 
 Before API_MAX in kittymux_rexapi goes up: install the newer Rex and run this. It prints each revision whose answers differ
-from those at 30 and exits 1 if one of them cannot bring a closed block back. Revisions outside our range are shown too."""
+in their names and types (not in their values) from those at 30, and exits 1 if one of them cannot bring a closed block back. Revisions outside our range are shown too."""
 import base64
 import json
 import os
@@ -54,6 +54,8 @@ def answers(endpoint, revision, upload):
         def terminal(name, **args):
             return note(name, lambda: ctrl.call(f"{RA.TERMINAL_CREATOR}.{name}", {**target, "args": args})) or {}
 
+        note("follow all", lambda: ctrl.call("session.attach_all", {"event_scope": "all"}))      # the keeper of a link to another machine
+        note("view", lambda: ctrl.call("session.view", {"session_id": sid}))
         note("find", lambda: RC.resolve_or_create_session(ctrl, "probe"))
         note("own", lambda: ctrl.call("session.own_block", {"session_id": sid, "block_ids": [target["block_id"]], "mode": "take"}))
         terminal("resize", columns=90, rows=30)
@@ -80,7 +82,7 @@ def answers(endpoint, revision, upload):
         note("forwards", lambda: RM.discover_forwards(endpoint))
         note("close", lambda: RC.close_block(ctrl, sid, split))
         back = note("undo", lambda: RC.undo_close(ctrl)) or {}
-        out["undo brings it back"] = back.get("block_id") == split
+        out["undo brings it back"] = bool(split) and back.get("block_id") == split
         note("float", lambda: RC.float_block(ctrl, sid, split))
         note("name session", lambda: RC.rename_session(ctrl, sid, "gone"))
     finally:

@@ -1,10 +1,15 @@
 """The link to a machine behind ssh, without a network: a stand-in for ssh writes down how it was called. tests/probe_rexssh.py has the
 real thing."""
 import fcntl
+import gc
+import itertools
 import json
 import os
+import pty
 import shutil
+import signal
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -73,6 +78,31 @@ class AddressTests(Case):
 
 
 class SshTests(Case):
+    def test_ctrl_z_while_the_link_starts_leaves_nobody_waiting(self):
+        """native/rex-attach waits for this helper to end, and a stopped one never would."""
+        fake, started = self.top / "bin/ssh", self.top / "started"
+        fake.write_text(f'#!/bin/sh\n: >"{started}"\nsleep 1\nexit 255\n')
+        fake.chmod(0o755)
+        for key in (b"\x1a", b"\x1c"):
+            started.unlink(missing_ok=True)
+            pid, tty = pty.fork()
+            if pid == 0:
+                done = subprocess.run([sys.executable, S.__file__, HOST, "ask"], stdout=subprocess.PIPE)
+                os._exit(7 if b"studio" in done.stdout and os.tcgetpgrp(0) == os.getpgrp() else 8)
+            self.addCleanup(os.close, tty)
+            end, code = time.monotonic() + 15, None
+            while not started.exists() and time.monotonic() < end:
+                time.sleep(.02)
+            os.write(tty, key)
+            while code is None and time.monotonic() < end - 7:
+                ended, status = os.waitpid(pid, os.WNOHANG)
+                code = os.waitstatus_to_exitcode(status) if ended else None
+                time.sleep(.02)
+            if code is None:
+                os.killpg(os.tcgetpgrp(tty), signal.SIGKILL)
+                os.waitpid(pid, 0)
+            self.assertEqual(code, 7, key)
+
     def test_ssh_is_called_with_the_persons_own_rules(self):
         self.ssh(rc=0)
         for ask in (False, True):
@@ -196,6 +226,85 @@ class DeskTests(Case):
         self.assertLess(os.path.getsize(found), 2 * K.VIEWS)
         rows = json.loads(Path(found).read_text())["sessions"]
         self.assertEqual([s["windows"] for s in rows], [1, 1, None, None, None])
+
+    def test_a_view_that_grew_too_large_is_neither_kept_nor_forgotten(self):
+        desk = self.desk()
+        self.answer(desk, {"sessions": []})
+        (one, small), (two, other) = self.view(1, 400), self.view(2, 400)
+        with mock.patch.object(K, "VIEWS", 1000):
+            for sid, view in ((one, small), (one, dict(small, revision=2, label="x" * 1000)), (two, other)):
+                desk.model.labels[sid] = "lab"
+                desk.look(sid)
+                self.answer(desk, view)
+        desk.publish()
+        self.assertLessEqual(sum(len(json.dumps(v)) for v in desk.model.views.values()), 1000)
+        rows = json.loads(Path(S._file(HOST, "rows")).read_text())["sessions"]
+        self.assertEqual([s["windows"] for s in rows], [None, 1], "listed without its windows, not with old ones")
+
+    def test_panes_that_went_away_are_forgotten_and_new_ones_known_at_once(self):
+        desk = self.desk()
+        self.answer(desk, {"sessions": []})
+        known = lambda: json.loads(Path(S._file(HOST, "rows")).read_text())["blocks"]
+        for n in range(3):
+            sid, view = self.view(n)
+            for stage in ("made", "seen", "closed", "ended"):
+                if stage == "made":
+                    desk.event({"type": "event", "payload": {"type": "session_created", "payload": {"session": {"session_id": sid, "label": "a"}}}})
+                    self.answer(desk, view)
+                    desk.request(mock.Mock(), {"id": "1", "method": "session.new_split", "payload": {"session_id": sid}})
+                    self.answer(desk, {"block_ids": ["block:new"]})
+                elif stage == "ended":
+                    desk.request(mock.Mock(), {"id": "1", "method": "session.new_split", "payload": {"session_id": sid}})
+                    self.answer(desk, {"block_ids": ["block:late"]})
+                    desk.event({"type": "event", "payload": {"type": "session_destroyed", "payload": {"session_id": sid}}})
+                else:
+                    blocks = [{"block_id": "block:new", "creator_name": "other"}] if stage == "seen" else []
+                    desk.look(sid)
+                    self.answer(desk, dict(view, revision=2 + len(stage), windows=[{"window_id": "w", "layers": [{"blocks": blocks}]}]))
+                desk.publish()
+                self.assertEqual(known(), {"block:new": sid} if stage in ("made", "seen") else {}, stage)
+
+    def test_a_notice_that_was_not_saved_is_tried_again(self):
+        desk, store = self.desk(), self.top / "state/inbox.jsonl"
+        with mock.patch.object(K.sockets, "discover", return_value=[]):
+            store.mkdir(parents=True)                    # nothing can be added to it
+            self.assertEqual(self.agents(desk, ["waiting"]), [])
+            store.rmdir()
+            desk.publish()
+            event, = inbox.load(self.top / "state")
+            self.assertEqual(list(desk.told.values()), [event["id"]])
+            self.agents(desk, ["working"])
+            with mock.patch.object(inbox, "_refresh", side_effect=OSError):      # it was saved, only its list was not
+                self.agents(desk, ["waiting"])
+            desk.publish()
+            self.assertEqual([e["status"] for e in inbox.load(self.top / "state")], ["read", "unread"])
+            self.assertEqual(list(desk.told.values()), [inbox.load(self.top / "state")[-1]["id"]])
+
+    def test_a_new_connection_leaves_nothing_of_the_old_one_open(self):
+        S._private_folder(HOST)
+        held, far = [], []
+
+        def connect(_):
+            held.append(len(os.listdir("/proc/self/fd")))
+            if len(held) == 3:
+                raise K.Stop
+            ours, theirs = socket.socketpair()
+            far.append(theirs)
+            self.addCleanup(theirs.close)
+            control = mock.Mock(request_id=0, revision=76, client_id="me", drain=mock.Mock(side_effect=ConnectionResetError))
+            control.ws.sock = ours
+            control.ws.close = ours.close
+            theirs.sendall(b"x")
+            return control
+        old = signal.getsignal(signal.SIGTERM)
+        self.addCleanup(signal.signal, signal.SIGTERM, old)
+        clock = mock.Mock(wraps=time, monotonic=mock.Mock(side_effect=itertools.count(time.monotonic(), 6)))
+        gc.disable()
+        self.addCleanup(gc.enable)
+        with mock.patch.object(K, "connect", connect), mock.patch.object(K, "tell"), mock.patch.object(K, "saved_machine"), mock.patch.object(K, "time", clock), \
+                mock.patch.object(S, "_accepts", return_value=True), mock.patch.object(S, "hang_up"):
+            K.main(HOST, -1)
+        self.assertEqual(held[2], held[1] + 1)           # only the far end of the second line, which is this test's
 
     def test_sessions_have_a_limit(self):
         desk = self.desk()
@@ -461,6 +570,35 @@ class LookTests(Case):
                 with mock.patch.dict(os.environ, env):
                     rex_workspace.workspace(cmd[cmd.index("workspace"):], start_empty=False)
                 self.assertEqual(status(), want)
+
+    def test_a_session_there_opens_through_a_handle_kitty_gave_us(self):
+        """`kitty --listen-on` is off and a key started kirx: the only way to kitty is the descriptor it inherited."""
+        from kirx_cli import actions
+        seen = self.top / "seen"
+        (self.top / "bin/kirx").write_text(f"#!/bin/sh\n{sys.executable} -c 'import os,sys; sys.path.insert(0, \"{ROOT}/python\"); import kittymux_sockets as s; print(s.own([], lambda p: False))' >'{seen}'\n")
+        (self.top / "bin/kirx").chmod(0o755)
+        ours, theirs = socket.socketpair()
+        with ours, theirs, mock.patch.object(actions, "HOME_DIR", str(self.top)), mock.patch.object(actions, "_own_kitty_socket", return_value=f"fd:{ours.fileno()}"), \
+                mock.patch.object(actions.kittymux_rexssh, "linked", return_value=True):
+            self.assertEqual(actions.open_far(HOST), 0)
+            self.assertEqual(seen.read_text().strip(), f"fd:{ours.fileno()}")
+
+    def test_an_agent_there_is_started_by_its_name(self):
+        """Where it is installed on this computer says nothing about the other one, nor whether it is."""
+        from kirx_cli import spawn
+        far = {"session_id": "session:a", "window_id": "w", "block_id": "block:a", "server": HOST}
+        ctrl = mock.Mock()
+        ctrl.call.return_value = {"window_id": "w2", "block_ids": ["block:b"]}
+        for server, here, command in ((HOST, "/home/alice/bin/claude", ["claude"]), (HOST, None, ["claude"]), ("/run/rex.sock", "/home/alice/bin/claude", ["/home/alice/bin/claude"])):
+            for where in ("--tab", "--vsplit"):
+                with self.subTest(server=server, here=here, where=where), mock.patch.object(spawn, "_focused_socket", return_value="unix:/fake"), \
+                        mock.patch.object(spawn, "_rex_pane_ctx", return_value=dict(far, server=server)), mock.patch.object(spawn.shutil, "which", return_value=here), \
+                        mock.patch.object(K.RC, "connect_client", return_value=(ctrl, server)), mock.patch.object(K.RC.RA, "attach_to"), \
+                        mock.patch.object(K.RC, "query_block_pwd", return_value=""), mock.patch.object(spawn, "_focus_cwd", return_value="/home/alice"), \
+                        mock.patch.object(K.RC, "launch_attached_pane", return_value=5), mock.patch("builtins.print"):
+                    self.assertEqual(spawn.spawn(["claude", where]), 0)
+                    options = ctrl.call.call_args.args[1]["layout"]["block"]["options"]
+                    self.assertEqual((options["command"], options.get("cwd")), (command, None if server == HOST else "/home/alice"))
 
     def test_an_event_from_there_opens_its_session(self):
         event = inbox.make_event("question", "claude", "block:a", "agent", time.time(), tab="lab · studio")

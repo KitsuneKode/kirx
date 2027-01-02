@@ -377,9 +377,8 @@ impl Client {
     fn wait_key(&mut self, notice: &str) -> Result<()> {
         self.out.clear();
         self.out.disconnected()?;
-        self.out.write(
-            format!("\x1b[0m\x1b[?25h\r\n{notice} Press any key to close.\r\n").as_bytes(),
-        )?;
+        self.out
+            .write(format!("\x1b[0m\x1b[?25h\r\n{notice} Press Enter to close.\r\n").as_bytes())?;
         self.out.tty.keys.interrupt();
         let mut buf = [0; 4096];
         loop {
@@ -472,7 +471,8 @@ impl Client {
                 } else if keys_due.is_some_and(|t| t <= Instant::now()) {
                     self.input(&[])?;
                 }
-                Ok(false)
+                // The line is back, and what it cut came only now: the same words, and a new picture.
+                Ok(self.out.tty.keys.cut)
             })();
             match step {
                 Ok(false) => (),

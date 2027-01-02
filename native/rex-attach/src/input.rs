@@ -25,7 +25,7 @@ pub struct Input {
     discard: bool,
     tail: Vec<u8>,
     passed: usize, // prefix already sent as an Escape key, or refused offline
-    pub cut: bool,
+    pub cut: bool, // part of a paste was discarded, and nobody has been told
     utf: Vec<u8>,
     pending: Vec<u8>,
     flush: Option<Instant>,
@@ -58,7 +58,7 @@ impl Input {
         self.flush = None;
         self.discard = self.paste || !self.tail.is_empty();
         self.passed = self.tail.len();
-        self.cut = self.paste || self.tail.len() > 1; // one byte of it is the Escape key
+        self.cut |= self.paste || self.tail.len() > 1; // one byte of it is the Escape key
     }
     pub fn sending_paste(&self) -> bool {
         self.paste && !self.discard

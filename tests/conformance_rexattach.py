@@ -1,11 +1,14 @@
 """Exercise both actual CLI processes, with the same protocol and PTY assertions."""
 import base64
+import contextlib
 import json
 import os
+import select
 import signal
 import struct
 import subprocess
 import termios
+import threading
 import time
 import unittest
 
@@ -108,6 +111,24 @@ class Attach(unittest.TestCase):
         p.ctrl.sendall(frame(json.dumps({"type": "response", "id": first["id"], "payload": {}}).encode(), 1))
         self.assertEqual(p.reply(WRITE)["args"]["data"], "yz")
 
+    def test_output_does_not_outrun_the_wait_for_a_key(self):
+        """A program that prints without a pause must not keep a key, and the detach chord behind it, waiting for an answer that never comes."""
+        p = self.pane()
+        os.write(p.fd, b"x")
+        message(p.ctrl)
+        start, flood = time.monotonic(), frame(b"y" * 60000)
+
+        def pour():
+            with contextlib.suppress(OSError):
+                while True:
+                    p.data.sendall(flood)
+        threading.Thread(target=pour, daemon=True).start()
+        while not select.select([p.listener], [], [], 0)[0]:
+            self.assertLess(time.monotonic() - start, 9, "still waiting for the answer")
+            if select.select([p.fd], [], [], .05)[0]:
+                os.read(p.fd, 1 << 20)
+        self.assertGreater(time.monotonic() - start, 4)
+
     def test_the_end_comes_while_a_key_waits(self):
         for end, says in ((frame(b'\x1b_rex1;27;{"type":"child_exited","exit_code":3}\x1b\\'), b"Rex terminal exited (exit 3)."),
                           (frame(struct.pack(">H", 4000), 8), b"Rex terminal block closed.")):
@@ -122,9 +143,11 @@ class Attach(unittest.TestCase):
                         p.ctrl.sendall(frame(json.dumps({"type": "response", "id": first["id"], "payload": {}}).encode(), 1))
                     elif b"exited" in says:
                         p.ctrl.close()
-                    else:
-                        continue
-                    p.until(says + b" Press any key to close.")
+                    else:                               # no answer at all: it asks a new line, and hears that the block is gone
+                        p.listener.settimeout(8)
+                        p.gone()
+                        says = b"This session has ended."
+                    p.until(says + b" Press Enter to close.")
                     os.write(p.fd, b" ")
                     self.finish(p)
 
@@ -144,8 +167,11 @@ class Attach(unittest.TestCase):
     def test_close_and_signal(self):
         p = self.pane()
         p.data.sendall(frame(struct.pack(">H", 4000), 8))
-        p.until(b"Rex terminal block closed. Press any key to close.")
-        os.write(p.fd, b" ")
+        p.until(b"Rex terminal block closed. Press Enter to close.")
+        os.write(p.fd, b"\x1b")                         # may be the start of a paste, so it alone closes nothing
+        time.sleep(.2)
+        self.assertIsNone(p.child.poll())
+        os.write(p.fd, b"\r")
         self.finish(p)
         p = self.pane()
         p.child.terminate()
@@ -219,7 +245,7 @@ class Attach(unittest.TestCase):
         self.assertEqual(rec["app"], "codex")
         self.assertNotIn("msg", rec)
         p.data.sendall(frame(b'\x1b_rex1;27;{"type":"child_exited","exit_code":7}\x1b\\'))
-        p.until(b"Rex terminal exited (exit 7). Press any key to close.")
+        p.until(b"Rex terminal exited (exit 7). Press Enter to close.")
         os.write(p.fd, b" ")
         self.finish(p)
 
@@ -257,7 +283,7 @@ class Attach(unittest.TestCase):
             p.control(reconnect=True, ports=[{"port": 5173}])
             p.until(marker(b"5173"))
             sock.sendall(frame(struct.pack(">H", 4000), 8))
-            self.assertIn(marker(b"-"), p.until(b"Press any key to close."))
+            self.assertIn(marker(b"-"), p.until(b"Press Enter to close."))
             os.write(p.fd, b" ")
             self.finish(p)
 

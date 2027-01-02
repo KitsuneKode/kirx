@@ -15,7 +15,7 @@ import kittymux_rexssh
 
 from . import CLI_PATH, HOME_DIR
 from .modal import _modal_launch, _tab_windows_for, modal_cmd
-from .sockets import _focus_wm, _focused_socket, _ls, _no_socket, _own_kitty_socket, _run, _socket_pid
+from .sockets import _focus_wm, _focused_socket, _handles, _ls, _no_socket, _own_kitty_socket, _run, _socket_pid
 
 
 def _rex_act(action: dict) -> int:
@@ -64,7 +64,7 @@ def open_far(server: str, session: str = "", *, notice: str = "") -> int:
         # and stays to be read when it could not.
         ask = ["sh", "-c", '"$@" || { printf "Press Enter to close. "; read -r _; }', "sh", *command]
         return _run(["kitty", "@", "--to", sock, "launch", "--type=tab", "--tab-title", kittymux_rexssh.name(server), "--", *ask], 6)[0]
-    if subprocess.run(command, env=dict(os.environ, KITTY_LISTEN_ON=sock), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL).returncode == 0:
+    if subprocess.run(command, env=dict(os.environ, KITTY_LISTEN_ON=sock), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, pass_fds=_handles(sock)).returncode == 0:
         return 0
     return kittymux_rexclient.launch_failed(sock, os.environ.get("KITTY_WINDOW_ID", ""), f"Could not open every pane from {kittymux_rexssh.name(server)}.")
 

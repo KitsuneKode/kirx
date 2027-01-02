@@ -132,7 +132,7 @@ class Desk:
         self.later, self.asking = collections.deque(), 0         # our own questions about sessions and panes
         self.clients = {}                                # a command that shares the connection → what it has sent so far
         self.model = rex.Model(host)
-        self.blocks, self.sizes, self.lag = {}, {}, 0.0
+        self.blocks, self.sizes, self.lag = {}, {}, 0.0          # blocks: new ones, until a view has them
         self.full_list = False
         self.episodes = os.path.join(kittymux_layout.state_dir(), "rex-" + os.path.basename(ssh._file(host, "waiting")))
         self.told = self.load_episodes()
@@ -192,6 +192,10 @@ class Desk:
                 self.drop(client)
         self.stale = True
 
+    def close(self):
+        for sock in (self.control.ws, self.door, *self.clients):
+            sock.close()
+
     def drop(self, client):
         if self.clients.pop(client, None) is not None:
             client.close()
@@ -220,9 +224,14 @@ class Desk:
         if message.get("type") == "response":
             if then := self.waiting.pop(message.get("id"), None):
                 then(message)
-        elif session := self.model.event(json.dumps(message)):
-            if len(self.model.labels) > SESSIONS:
-                return self.model.remove(session)
+            return
+        known = len(self.model.labels)
+        session = self.model.event(json.dumps(message))
+        if len(self.model.labels) < known:               # one has ended
+            self.blocks = {block: s for block, s in self.blocks.items() if s in self.model.labels}
+        if session and len(self.model.labels) > SESSIONS:
+            self.model.remove(session)
+        elif session:
             self.look(session)
 
     def listed(self, answer):
@@ -246,8 +255,10 @@ class Desk:
                 return
             self.sizes = {s: n for s, n in self.sizes.items() if s in self.model.views and s != session}
             if (size := len(json.dumps(view))) + sum(self.sizes.values()) > VIEWS:
+                self.model.views.pop(session, None)
                 return
             self.sizes[session] = size
+            self.blocks = {block: s for block, s in self.blocks.items() if s != session}
             for block in self.model.set_view(session, view):
                 target = {"session_id": session, "block_id": block, "args": {}}
                 self.learn("com.superlogical.terminal.program_status", target, lambda a, b=block: status(b, a))
@@ -265,9 +276,9 @@ class Desk:
         sessions = self.model.sessions()
         if complete:
             self.news(sessions)
-        self.blocks.update({block: session for _, session, block in self.model.blocks})
+        blocks = self.blocks | {block: session for _, session, block in self.model.blocks}
         text = json.dumps({"keeper": os.getpid(), "host_id": self.host_id, "sessions": [asdict(s) for s in sessions],
-                           "views": self.model.views, "blocks": self.blocks, "lag": round(self.lag, 1)})
+                           "views": self.model.views, "blocks": blocks, "lag": round(self.lag, 1)})
         if text != self.written:
             self.written = text
             ssh._write(ssh._file(self.host, "rows"), text, raw=True)
@@ -303,7 +314,10 @@ class Desk:
                 session = waiting[sid, bid]
                 agent = next((app for state, app in self.model.blocks[self.host, sid, bid].values() if state == "waiting" and app), "")
                 event = inbox.make_event("question", agent, bid, "agent", now, tab=f"{session.label} · {at}", title=f"Needs you on {at}")
-                _, notice = inbox.add(sdir, dict(event, rex={"server": self.host, "session": sid}))
+                try:
+                    _, notice = inbox.store(sdir, dict(event, rex={"server": self.host, "session": sid}))
+                except Exception:                        # a full disk, perhaps: it still waits, so the next look tries again
+                    break
                 self.told[sid, bid] = notice["id"]
         if self.told != before:
             os.makedirs(sdir, mode=0o700, exist_ok=True)
@@ -315,9 +329,8 @@ def _used(host):
         return not ssh._free(use)
 
 
-def watch(host, desk):
+def watch(host, desk, clock):
     """Stay while the machine answers and somebody uses the link."""
-    clock = wake_clock()
     now = used = beat = time.monotonic()
     began, asked, heard, limit = now, None, time.time(), SILENT
     last = now
@@ -391,7 +404,7 @@ def main(host, turn):
     end = ssh.Link(link.LOST, before, "Connection lost.")
     nobody = ssh.Link(link.LOST, before, f"No answer from {ssh.name(host)}.")
     try:
-        host_id = saved_machine(host)
+        host_id, clock = saved_machine(host), wake_clock()
         while True:
             ssh.forget(host, "rows")
             desk = Desk(host, connect(host), host_id)
@@ -399,7 +412,8 @@ def main(host, turn):
             if not up:
                 up = True
                 tell(b"ready", turn)
-            watch(host, desk)
+            watch(host, desk, clock)
+            desk.close()
     except ssh.Unlinked as err:
         end = err.found if err.found.heard else err.found._replace(heard=before)
     except RA.ProtocolError:

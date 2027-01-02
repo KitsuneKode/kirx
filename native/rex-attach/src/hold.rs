@@ -275,6 +275,7 @@ impl Hold {
             return Ok(false);
         }
         self.shown = false;
+        out.tty.keys.cut = false;
         out.write(LEAVE)?;
         out.link("")?;
         Ok(true)

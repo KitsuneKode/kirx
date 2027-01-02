@@ -36,7 +36,7 @@ class TerminalInput:
     def __init__(self):
         self.paste = self.discard = False
         self.passed = 0             # a possible opener already delivered as an Escape key, or refused offline
-        self.cut = False
+        self.cut = False            # part of a paste was discarded, and nobody has been told
         self.buffer = bytearray()
         self.pending = b""
         self.detach_by = 0.0
@@ -52,7 +52,7 @@ class TerminalInput:
         self.forget_keys()
         self.discard = self.paste or bool(self.buffer)
         self.passed = len(self.buffer)
-        self.cut = self.paste or len(self.buffer) > 1     # one byte of it is the Escape key
+        self.cut |= self.paste or len(self.buffer) > 1    # one byte of it is the Escape key
 
     def wait_for_key(self, stdin):
         """Consume a cut paste here too, before returning the terminal to the shell."""

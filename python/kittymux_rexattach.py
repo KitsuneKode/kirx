@@ -857,7 +857,7 @@ class Attachment:
         self.ports = None
         self.status = psp.Records()
         self.publish_status()
-        self.write(b"\x1b[0m\x1b[?25h\r\n" + notice.encode("ascii") + b" Press any key to close.\r\n")
+        self.write(b"\x1b[0m\x1b[?25h\r\n" + notice.encode("ascii") + b" Press Enter to close.\r\n")
         self.input.wait_for_key(self.stdin)
 
     def run(self, query):
@@ -909,6 +909,8 @@ class Attachment:
                 if self.stdin in ready and not stdin:
                     return
                 self.write_input(stdin)
+                if self.input.cut:                       # the line is back, and what it cut came only now: the same words, and a new picture
+                    exit_event = self.recover()
             except OSError:
                 # A write may have reached Rex before the reply dropped. Never replay it.
                 self.answer_by = None
@@ -936,11 +938,11 @@ def attach(endpoint, query):
     if not (os.isatty(stdin) and os.isatty(stdout)):
         raise ProtocolError("run rex attach in a terminal pane")
     if endpoint.link:
+        rexssh.stay()
         rexssh.open_link(endpoint.link, ask=True)       # before the keys are ours: ssh may have a question
         in_use = rexssh.use(endpoint.link)              # noqa: F841 (held until this process ends)
     attachment = Attachment(endpoint, stdin, stdout)
-    if endpoint.link:
-        attachment.target = rexssh.find(endpoint.link, query) or None
+    attachment.target = rexssh.find(endpoint.link, query) or None if endpoint.link else None
     winch = signal.signal(signal.SIGWINCH, attachment.winch)
     try:
         with raw_terminal(stdin):
@@ -964,11 +966,9 @@ def default_socket() -> str:
     rt = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     modern = os.path.join(rt, "rex", "server.sock")
     legacy = os.path.join(rt, "rex")
-    if os.path.exists(modern):
-        return modern
     try:
         import stat
-        if stat.S_ISSOCK(os.stat(legacy).st_mode):
+        if not os.path.exists(modern) and stat.S_ISSOCK(os.stat(legacy).st_mode):
             return legacy
     except OSError:
         pass

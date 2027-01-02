@@ -352,6 +352,12 @@ def sign_in(host):
             termios.tcsetattr(0, termios.TCSANOW, old)
 
 
+def stay():
+    """Ctrl+Z and Ctrl+\\ do nothing while a pane connects: stopped, its program would wait for good."""
+    for sig in (signal.SIGTSTP, signal.SIGQUIT):
+        signal.signal(sig, signal.SIG_IGN)
+
+
 def main(argv):
     """`HOST ask|quiet [NAME]` is open_link for native/rex-attach. One line: the socket's path, and the session and block of that name if
     they are known, or what went wrong."""
@@ -361,6 +367,7 @@ def main(argv):
     try:
         if ask:                                                # Ctrl+C at a question is for ssh, not for the pane
             signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+            stay()
             os.setpgid(0, 0)
             os.tcsetpgrp(0, os.getpgrp())
         path = open_link(argv[0], ask)
