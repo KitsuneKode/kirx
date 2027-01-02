@@ -11,7 +11,7 @@ import os
 import re
 
 import kittymux_files
-import kittymux_layout
+import kittymux_confread
 
 _MODS = (("super", "super"), ("cmd", "super"), ("ctrl", "ctrl"), ("control", "ctrl"), ("alt", "alt"), ("opt", "alt"), ("option", "alt"), ("shift", "shift"))
 _MOD_ORDER = {"super": 0, "ctrl": 1, "alt": 2, "shift": 3}
@@ -154,8 +154,8 @@ def _read_config(cfg_dir: str, conf: str | None = None, *, ours: bool = False) -
                     visit(target)
                 else:
                     try:
-                        hits = kittymux_layout._bounded_glob(target)
-                    except kittymux_layout._TooBig:
+                        hits = kittymux_confread.bounded_glob(target)
+                    except kittymux_confread.TooBig:
                         hits, whole = [], False
                     for hit in hits:
                         visit(hit)

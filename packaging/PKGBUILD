@@ -1,13 +1,20 @@
+# shellcheck shell=bash
+# makepkg supplies srcdir and pkgdir and reads the package metadata.
+# shellcheck disable=SC2034,SC2154
 # Maintainer: KitsuneKode <bhuyanmanash2002@gmail.com>
 pkgname=kittymux-git
 pkgver=0
 pkgrel=1
 pkgdesc="kirX agent workspace for kitty with a command palette, sidebar and live agent status"
-arch=('any')
+arch=('x86_64' 'aarch64')
 url="https://github.com/KitsuneKode/kirx"
 license=('MIT')
-depends=('kitty' 'jq' 'fzf' 'git' 'python' 'fontconfig')
-optdepends=('rofi: the global launcher — `kirx pick --menu rofi` bound in your window manager'
+depends=('kitty>=0.48' 'python' 'fontconfig')
+makedepends=('git' 'rust')
+checkdepends=('python-fonttools' 'python-pillow' 'fzf' 'python-cairo' 'python-gobject' 'librsvg')
+optdepends=('git: branch, worktrees and changes'
+            'fzf: interactive terminal pickers'
+            'rofi: the global launcher — kirx pick --menu rofi bound in your window manager'
             'zenity: confirm individual MCP permission decisions when enabled'
             'libnotify: desktop notification when an agent starts waiting'
             'python-cairo: the drawn sidebar and card (text without it)'
@@ -21,21 +28,28 @@ source=("kirx-git::git+${url}.git")
 sha256sums=('SKIP')
 
 pkgver() {
-  cd "kirx-git"
+  cd "kirx-git" || return 1
   printf '0.r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
 }
 
+build() {
+  cd kirx-git || return 1
+  cargo build --locked --release --manifest-path native/Cargo.toml --target-dir native/target
+}
+
 check() {
-  cd "kirx-git"
+  cd "kirx-git" || return 1
   python3 -m unittest discover -s tests
   bash tests/test_mux_status.sh
 }
 
 package() {
-  cd "kirx-git"
+  cd "kirx-git" || return 1
   install -dm755 "$pkgdir/usr/share/kittymux"
   cp -a bin lib python assets integrations tools install.sh kittymux.conf kittymux-keys.conf.tpl \
         kittymux-leader.conf.tpl open-actions.conf.tpl addons docs README.md SECURITY.md "$pkgdir/usr/share/kittymux/"
+  install -Dm755 -t "$pkgdir/usr/share/kittymux/native/target/release" \
+    native/target/release/{kirx-rex-attach,kirx-status,kirx-tabs,libcards_encode.so}
   find "$pkgdir/usr/share/kittymux" -name __pycache__ -type d -prune -exec rm -rf {} +
   install -dm755 "$pkgdir/usr/bin"
   ln -sf /usr/share/kittymux/bin/kittymux "$pkgdir/usr/bin/kittymux"
