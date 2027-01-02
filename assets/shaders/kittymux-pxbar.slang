@@ -35,6 +35,10 @@ static const float TILE_HALF = 10.0; // logical px, half of kittymux_barpx.TILE 
 static const float TILE_R = 5.5;     // logical px, kittymux_paint.TILE_R
 static const float STACK_STEP = 7.0; // logical px, kittymux_paint.STACK_STEP (20 - 13)
 static const float STACK_RING = 1.5; // logical px, kittymux_paint.STACK_RING (gap ring in the row's background)
+static const float STACK_X0[5] = { 16.0, 14.0, 12.0, 12.0, 12.0 };
+static const float STACK_SIZE[5] = { 20.0, 18.0, 18.0, 16.0, 16.0 };
+static const float STACK_STEPS[5] = { 0.0, 6.0, 4.0, 3.5, 2.5 };
+static const float STACK_RINGS[5] = { 0.0, 1.5, 1.2, 1.0, 1.0 };
 static const float REACH = 112.0;     // logical px searched up and down the row map (taller than any row)
 static const float RAIL_MAX = 130.0; // logical px, kittymux_barpx.RAIL_MAX: narrower is the rail
 static const float RUN = 8.0;        // kittymux_barpx.SCALE_RUN: column 0 ends in a run of RUN × scale device px
@@ -224,16 +228,23 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float dg = abs(to_srgb(key.g) - to_srgb(bar.g)) * 255.0;
     int stack_n = clamp(int(round(dg / 6.0)), 1, 5);
     float cy = max(y1 - 16.0 * sc, (y0 + y1) * 0.5);               // y grows UP: max is the top line (the tile and end mark slot)
+    float sx0 = STACK_X0[stack_n - 1];
+    float ssz = STACK_SIZE[stack_n - 1];
+    float sstep = STACK_STEPS[stack_n - 1];
+    float sring = STACK_RINGS[stack_n - 1];
+    float stile = round(ssz * sc);
+    float srt = TILE_R * stile / (2.0 * TILE_HALF);
+    float2 sthalf = float2(stile * 0.5);
     for (int k = 0; k < 5; k++) {
         if (k >= stack_n) break;
-        float2 origin = round(float2((PAD + float(k) * STACK_STEP) * sc, cy + TILE_HALF * sc));
-        float2 tc = origin + float2(thalf.x, -thalf.y);
-        float sd = rrect_sd(p, tc, thalf, rt);
+        float2 origin = round(float2((sx0 + float(k) * sstep) * sc, cy + ssz * 0.5 * sc));
+        float2 tc = origin + float2(sthalf.x, -sthalf.y);
+        float sd = rrect_sd(p, tc, sthalf, srt);
         if (sd <= 0.5) {
             tile_cov = 1.0 - smoothstep(-0.5, 0.5, sd);
             break;
         }
-        if (k < stack_n - 1 && sd <= STACK_RING * sc + 0.5) {
+        if (k < stack_n - 1 && sd <= sring * sc + 0.5) {
             tile_cov = 0.0;                                         // inside the front tile's gap ring: show hover/press row bg
             break;
         }

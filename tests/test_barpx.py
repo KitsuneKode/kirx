@@ -416,13 +416,38 @@ class RexBarTests(unittest.TestCase):
                 self.assertAlmostEqual(over * a + under * (1 - a), want, delta=0.002)
             self.assertEqual(B.row_fill(bar, dark, 1.0), (B.surface_bg(bar, dark), 1.0))
 
-    def test_single_and_double_tiles_share_the_title_column(self):
+    def test_all_tile_stack_counts_share_one_title_column(self):
         from unittest.mock import patch
-        rows = [G.Row(1, "single", "web"), G.Row(2, "double", "web", stack=("codex",))]
-        with patch.object(B, "_faded", wraps=B._faded) as draw:
-            B.render(G.group(rows), pal(), 240, 320)
-        x = [args[1] for args, kw in draw.call_args_list if args[3] in ("single", "double")]
-        self.assertEqual(x, [B.PAD + B.TILE + B.STACK_STEP + B.TILE_GAP] * 2)
+        rows = [
+            G.Row(1, "Pane one", "web", mark="claude"),
+            G.Row(2, "Pane two", "web", mark="claude", stack=("codex",)),
+            G.Row(3, "Pane three", "web", mark="claude", stack=("codex", "gemini")),
+            G.Row(4, "Pane four", "web", mark="claude", stack=("codex", "gemini", "neovim")),
+            G.Row(5, "Pane five", "web", mark="claude", stack=("codex", "gemini", "neovim", "docker")),
+        ]
+        names = tuple(r.title for r in rows)
+        light = th.from_colors({"background": 0xFFFFFF, "foreground": 0x1F2328, "active_border_color": 0x0969DA, "color9": 0xCF222E})
+        for theme, p in (("dark", pal()), ("light", light)):
+            for scale in (1.0, 4 / 3):
+                with self.subTest(theme=theme, scale=scale):
+                    with patch.object(B, "_faded", wraps=B._faded) as draw:
+                        pic = B.render(G.group(rows), p, 240, 360, scale=scale)
+                    xs = [args[1] for args, _kw in draw.call_args_list if args[3] in names]
+                    self.assertEqual(xs, [B.TEXT_X] * len(rows))
+                    # Verify rendered title ink starts on the same device x across all 5 stack counts,
+                    # and stays clear of every tile stack.
+                    _, _, px = decode_png(pic.png)
+                    bg = px[2][2][:3]
+                    x_start = int(round((B.TEXT_X - 4) * scale))
+                    x_end = int(round((B.TEXT_X + 24) * scale))
+                    first_ink = []
+                    for hit in (h for h in pic.hits if h.kind == "tab"):
+                        cy = hit.y0 + int(round((B.ROW_PAD + B.LINE / 2) * scale))
+                        band = range(max(hit.y0, cy - int(round(6 * scale))), min(hit.y1, cy + int(round(6 * scale))))
+                        col = next(x for x in range(x_start, x_end) if any(px[y][x][:3] != bg for y in band))
+                        first_ink.append(col)
+                    self.assertEqual(len(set(first_ink)), 1, (theme, scale, first_ink))
+                    self.assertGreaterEqual(first_ink[0], int(round(B.TEXT_X * scale)) - 1)
 
     def test_rex_rows_share_bar_layout_without_becoming_kitty_tabs(self):
         from kittymux_rex import Host, Session, Window

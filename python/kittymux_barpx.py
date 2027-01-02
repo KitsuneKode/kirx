@@ -134,9 +134,23 @@ def row_tiles(row: G.Row, limit: int) -> tuple[str, ...]:
     return (row.mark, *row.stack)[:max(1, limit)]
 
 
-def title_x(count: int, cap: int) -> int:
-    """Reserve a second tile on single-pane rows wherever two tiles fit."""
-    return TEXT_X + (max(count, min(2, cap)) - 1) * STACK_STEP
+STACK_LAYOUT = (               # (x0, tile, step, ring) for 1..STACK_MAX tiles: stays inside the icon column so every title starts at TEXT_X
+    (float(PAD), float(TILE), 0.0, 0.0),
+    (14.0, 18.0, 6.0, 1.5),
+    (12.0, 18.0, 4.0, 1.2),
+    (12.0, 16.0, 3.5, 1.0),
+    (12.0, 16.0, 2.5, 1.0),
+)
+
+
+def stack_layout(count: int) -> tuple[float, float, float, float]:
+    """(x0, tile size, step, ring) in logical px for a sidebar stack of `count` tiles."""
+    return STACK_LAYOUT[max(1, min(STACK_MAX, int(count))) - 1]
+
+
+def title_x(count: int = 1, cap: int = 1) -> int:
+    """Every sidebar title starts on one column, regardless of pane stack count."""
+    return TEXT_X
 
 
 def surface_bg(bg: int, dark: bool) -> int:
@@ -375,7 +389,9 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
     ink = shades.title(active=row.active, current=current, state=row.state, muted=row.muted)
     cy = y + ROW_PAD + LINE / 2
     ring_bg, ring_a = row_fill(p.bar, pt.dark, alpha) if row.active else (p.bar, 1.0 if alpha >= 1.0 else 0.0)
-    _, drawn_n = pt.tile_stack(PAD, cy - TILE / 2, row_tiles(row, cap), ring_bg, limit=cap, alpha=ring_a)
+    tiles = row_tiles(row, cap)
+    sx, ssz, sstep, sring = stack_layout(len(tiles))
+    _, drawn_n = pt.tile_stack(sx, cy - ssz / 2, tiles, ring_bg, size=ssz, step=sstep, ring=sring, limit=cap, alpha=ring_a)
     text_x = title_x(drawn_n, cap)
     end = right
     if state_mark(pt, right - 4, cy, row, p, ink=shades, current=current):

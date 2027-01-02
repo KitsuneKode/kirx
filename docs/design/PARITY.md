@@ -57,7 +57,7 @@ Logical pixels. They follow the font size and the screen's scale (`kittymux_pxba
 | Pane header | 36 | Palette row | 28 |
 | Text inset, left | 10 | Palette radius | 16 |
 | Text inset, below the header | 2 | Top toolbar, pill | 46, 30 |
-| App tile, radius, rim | 20, 5.5, 0.5 | Tile stack step, gap ring | 7, 1.5 (max 5) |
+| App tile, radius, rim | 20, 5.5, 0.5 | Tile stack step, gap ring | 7, 1.5 (max 5; sidebar fits 2–5 tiles into one fixed title column at x = 46 by overlapping left and stepping tile size 18–16 px) |
 
 Tiles, active rows, menus, cards and pane outlines ease into the straight edge with a fourth-power superellipse. The curve extends 1.55 radii along each edge, capped at half the shorter side. Pills, dots and radii smaller than the 5.5 px app tile corner stay round. For a nested rim or gap, pass its inset to `kittymux_paint.rrect` so the two corners keep the same centre.
 
