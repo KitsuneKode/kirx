@@ -147,10 +147,16 @@ class DrawnTest(unittest.TestCase):
                     self.assertEqual(full, less)
 
     def test_a_step_or_an_age_is_news_only_where_it_shows(self):
-        before, step = self.rows(), self.rows(age="6m")
+        before, aged = self.rows(), self.rows(age="6m")
+        step = list(before)
         step[0] = replace(step[0], meta="Reading part 2")
+        # Age alone never wakes a project-order or rail redraw; only activity view redraws for age.
         for kw, same in (({}, True), (dict(rail=True), True), (dict(activity=True, rail=True), True), (dict(activity=True), False)):
-            with self.subTest(**kw):
+            with self.subTest(kind="age", **kw):
+                self.assertEqual(G.drawn(G.group(before), **kw) == G.drawn(G.group(aged), **kw), same)
+        # Working step changes are drawn in both full orders, never on the rail.
+        for kw, same in (({}, False), (dict(rail=True), True), (dict(activity=True, rail=True), True), (dict(activity=True), False)):
+            with self.subTest(kind="step", **kw):
                 self.assertEqual(G.drawn(G.group(before), **kw) == G.drawn(G.group(step), **kw), same)
         count = [replace(r, title=f"{r.title} 7%", path="lib", progress=(1, 7)) for r in before]
         for kw in ({}, dict(activity=True), dict(rail=True), dict(activity=True, rail=True)):       # the compact bar has no room for them
@@ -543,3 +549,37 @@ class ActivityDetail(unittest.TestCase):
         rows = [G.Row(1, "app", "web", state="idle", pane=1, age="now"), G.Row(2, "other", "web", state="unread")]
         pic = B.render(G.by_activity(rows), pal(), width=240, height=360, activity=True)
         self.assertEqual([h.y1 - h.y0 for h in pic.hits if h.kind == "tab"], [32, 32])
+
+    def test_project_plain_rows_are_one_line_and_agent_rows_stay_two_lines(self):
+        plain = [G.Row(1, "sh", "web", mark="", state=""), G.Row(2, "nvim", "api", mark="neovim", state="unread")]
+        agent_states = ("", "idle", "working", "waiting", "limited", "done", "error")
+        agents = [G.Row(10 + i, f"Agent {i}", "web", mark="claude", state=s) for i, s in enumerate(agent_states)]
+        pic = B.render(G.group(plain + agents), pal(), width=240, height=640)
+        heights = {h.tab_id: h.y1 - h.y0 for h in pic.hits if h.kind == "tab"}
+        self.assertEqual([heights[1], heights[2]], [32, 32])
+        self.assertEqual([heights[10 + i] for i in range(len(agent_states))], [B.PROJECT_ROW_H] * len(agent_states))
+
+    def test_project_second_line_priority_never_repeats_finished(self):
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="waiting", meta="Run it?"), ""), ("Run it?", True))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="error", meta="Timed out"), ""), ("Timed out", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="working", meta="Editing Pricing.svelte"), ""), ("Editing Pricing.svelte", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="done", meta="Wrote 3 entries", age="4m"), ""), ("Wrote 3 entries", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="done", meta="", age="4m"), ""), ("4 min ago", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="done", branch="feat/ui", path="sub"), "main"), ("feat/ui", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="done", path="sub"), "main"), ("sub", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="done"), "main"), ("", False))
+        self.assertEqual(B._project_sub(G.Row(1, "t", "web", mark="claude", state="working"), "main"), ("Working", False))
+
+    def test_project_and_activity_views_share_one_title_column(self):
+        rows = [
+            G.Row(1, "Work task", "web", mark="claude", state="working", meta="Editing", pane=1),
+            G.Row(2, "Wait task", "api", mark="codex", state="waiting", meta="Run tests?", pane=2),
+            G.Row(3, "Split task", "web", mark="claude", stack=("codex", "gemini"), state="done", pane=3),
+            G.Row(4, "Plain shell", "web", mark="", state=""),
+        ]
+        names = {r.title for r in rows}
+        for activity, groups in ((False, G.group(rows)), (True, G.by_activity(rows))):
+            with patch.object(B, "_faded", wraps=B._faded) as draw:
+                B.render(groups, pal(), width=240, height=560, activity=activity)
+            xs = [args[1] for args, _kw in draw.call_args_list if args[3] in names]
+            self.assertEqual(xs, [B.TEXT_X] * len(rows), activity)

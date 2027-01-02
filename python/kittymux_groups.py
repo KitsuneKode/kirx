@@ -172,13 +172,15 @@ def sidebar(rows, hosts, attached, *, expanded=frozenset(), activity=False, fold
 
 
 def drawn(groups, *, activity=False, rail=False) -> tuple:
-    """The groups with only what the sidebar shows of each row. A working agent's step changes twice a second and an age every
-    minute; only the activity order says them, so in the others they must not make a new picture. The compact bar (`rail`) has no text:
-    a title that counts would draw it again, and put away the card under the pointer, every time."""
+    """The groups with only what triggers a sidebar redraw. In project order, an age tick never wakes a redraw on its own
+    (when the bar draws anyway, a finished row with no last message may still read its age). The compact bar (`rail`) has no text:
+    a title or step that counts would draw it again, and put away the card under the pointer, every time."""
+    shown = (*SPOKEN, "working", "done")
+
     def row(r):
         if activity and not rail:
             return replace(r, speaker="", message="", since=0)
-        said = r.meta if r.state in SPOKEN and not r.muted and not rail else ""
+        said = r.meta if r.state in shown and not r.muted and not rail else ""
         r = replace(r, meta=said, meta_tone=r.meta_tone if said else "", age="", speaker="", message="", since=0)
         return replace(r, title="", path="", progress=None) if rail else r
     return tuple(replace(g, rows=tuple(map(row, g.rows))) for g in groups)

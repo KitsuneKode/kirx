@@ -20,10 +20,16 @@ import sys
 import zlib
 from dataclasses import dataclass
 
+import kittymux_agents as _agents
+import kittymux_logos as _logos
 import kittymux_paint as dp
 import kittymux_groups as G
 import kittymux_rail
 import kittymux_theme as th
+
+_AGENT_MARKS = frozenset(
+    k for k in (*(_logos.key_for_agent(a) for a in _agents.AGENTS), *_agents.AGENTS, *_agents.BRANDS.values()) if k
+)
 
 UI = "SF Pro Text, Inter, Cantarell, sans-serif"     # the desktop's own face first
 STEP = 8            # every distance is this or half of it
@@ -367,19 +373,52 @@ def _height(n: int) -> int:
     return 2 * ROW_PAD + LINE * n
 
 
+def _age_words(age: str) -> str:
+    """Turn compact ages ('4m', '2h', '1d', 'now') into plain words for a finished agent's second line."""
+    s = (age or "").strip()
+    if not s:
+        return ""
+    if s == "now":
+        return "Just now"
+    if len(s) >= 2 and s[:-1].isdigit():
+        n, u = int(s[:-1]), s[-1]
+        if u == "m":
+            return f"{n} min ago"
+        if u == "h":
+            return f"{n} hr ago"
+        if u == "d":
+            return f"{n} {'day' if n == 1 else 'days'} ago"
+    return s
+
+
+def is_agent_row(row: G.Row) -> bool:
+    """Agents always get two lines in project order so state transitions never move rows; plain programs stay one line."""
+    return row.mark in _AGENT_MARKS or row.state in _agents.STATES
+
+
 def _project_sub(row: G.Row, branch: str) -> tuple[str, bool]:
-    """Second line of a fixed-height project row: (text, urgent). Never reads working steps, so project order stays quiet at rest."""
-    if not row.muted and row.state in SPOKEN and row.meta:
-        return row.meta, row.state in NEEDS
+    """Second line of a two-line agent row in project order: (text, urgent).
+    Order: question, error, working activity, finished last message or age, branch, folder, 'Working' fallback."""
+    if not row.muted:
+        if row.state in NEEDS and row.meta:
+            return row.meta, True
+        if row.state == "error" and row.meta:
+            return row.meta, False
+        if row.state == "working" and row.meta:
+            return row.meta, False
+        if row.state == "done":
+            if row.meta:
+                return row.meta, False
+            ago = _age_words(row.age)
+            if ago:
+                return ago, False
+    if row.branch and row.branch != branch and row.branch not in G.DEFAULT_BRANCHES:
+        return row.branch, False
     place = shown_path(row.path, branch)
     if place:
         return place, False
     if not row.muted and row.state == "working":
         return "Working", False
-    if not row.muted and row.state == "done":
-        return "Finished", False
-    if row.branch and row.branch != branch and row.branch not in G.DEFAULT_BRANCHES:
-        return row.branch, False
     return "", False
 
 
@@ -409,11 +448,15 @@ def _draw_row(pt, row: G.Row, y, right, p, activity, branch, words, cap: int, al
         beside = "" if _agent_row(row, activity) else row.project
         if beside and room - tw > 40:
             _faded(pt, text_x + tw + STEP, cy, beside, T_META, shades.detail, room - tw - STEP, family=UI)
-    else:
+    elif is_agent_row(row):
         sub, urgent = _project_sub(row, branch)
         if sub:
             sub_ink = shades.current if urgent else shades.detail
             _faded(pt, text_x, cy + SUB_LINE, sub, T_META, sub_ink, max(10, right - text_x), family=UI)
+    else:
+        place = shown_path(row.path, branch)
+        if place and room - tw > 40:
+            _faded(pt, text_x + tw + STEP, cy, place, T_META, shades.detail, room - tw - STEP, family=UI)
     if _agent_row(row, activity):
         cy += LINE
         w = pt.text_w(row.age, T_META, family=UI, tnum=True) if row.age else 0
@@ -555,7 +598,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     words = {id(r): _lines(pt, r, activity and not g.heading, max(10, right - title_x(len(row_tiles(r, cap)), cap)))
              for g in groups for r in g.rows}
     tall = {id(r): (_height(1 + len(words[id(r)]) + _agent_row(r, True)) + (MESSAGE_GAP if words[id(r)] else 0)
-                    if activity and not g.heading else PROJECT_ROW_H)
+                    if activity and not g.heading else (PROJECT_ROW_H if is_agent_row(r) else _height(1)))
             for g in groups for r in g.rows}
     # Only the last screenful. kitty takes a complete PNG, but an unchanged row needs no new text or tile paint.
     previous = row_cache.copy() if row_cache is not None else {}

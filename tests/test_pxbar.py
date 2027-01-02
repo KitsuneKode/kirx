@@ -244,13 +244,16 @@ class ViewportFollowTest(unittest.TestCase):
         PX.publish(3, self.groups(35), None)
         self.assertEqual(PX._S.view[3]["start"], 27)          # rows 28..37: the active 35th with two more under it
 
-    def test_an_agents_next_step_draws_no_new_picture_in_the_project_order(self):
-        def rows(step):
-            return self.G.group([self.G.Row(1, "t", "p", active=True), self.G.Row(2, "u", "p", state="working", meta=step)])
-        self.assertTrue(PX.publish(3, rows("Reading a"), None))
-        self.assertFalse(PX.publish(3, rows("Reading b"), None))
-        self.assertTrue(PX.publish(3, rows("Reading b"), None, True))           # the activity order says it
-        self.assertTrue(PX.publish(3, rows("Reading c"), None, True))
+    def test_an_age_tick_draws_no_new_picture_in_project_order_while_steps_update(self):
+        def rows(step, age="4m"):
+            return self.G.group([self.G.Row(1, "t", "p", active=True),
+                                 self.G.Row(2, "u", "p", state="working", meta=step),
+                                 self.G.Row(3, "v", "p", state="done", age=age)])
+        self.assertTrue(PX.publish(3, rows("Reading a", "4m"), None))
+        self.assertFalse(PX.publish(3, rows("Reading a", "5m"), None))          # age changes only when the bar draws anyway
+        self.assertTrue(PX.publish(3, rows("Reading b", "5m"), None))           # working step updates project order's 2nd line
+        self.assertTrue(PX.publish(3, rows("Reading b", "5m"), None, True))     # activity order shows both step and age
+        self.assertTrue(PX.publish(3, rows("Reading c", "6m"), None, True))
 
     def test_a_page_click_scrolls_and_stays_until_you_change_tab(self):
         PX.publish(3, self.groups(5), None)

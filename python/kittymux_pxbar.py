@@ -358,7 +358,10 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
             hidden.intersection_update(g.project for g in groups)
             groups = [g.fold()
                       if g.project in hidden and g.rows and not g.heading else g for g in groups]
+    render_groups = tuple(groups)
     groups = kittymux_groups.drawn(groups, activity=activity, rail=rail)
+    if activity or rail:
+        render_groups = groups
     rows = [r for g in groups for r in (g.rows or ((None,) if rail else ()))]
     active = next(((r.tab_id, r.pane) for r in rows if r and r.active), None)
     view = _S.view.setdefault(os_window_id, {"start": 0, "user": False, "active": active})
@@ -366,7 +369,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     if activity and not rail and prior and len(prior) >= 10 and prior[8] and prior[1:5] == (pal, right, fb_h, scale):
         if _defer(view, prior[0], groups):
             # Headers may already need a new atlas. Keep only the sidebar in its old order.
-            groups = prior[0]
+            render_groups = groups = prior[0]
             rows = [r for g in groups for r in g.rows]
             active = view["active"]
     else:
@@ -386,7 +389,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     t0 = time.perf_counter()
     pic = None
     for _ in range(4):                           # at most a few renders: the "↑ above" band changes how many fit
-        pic = bp.render(groups, pal, width=right / scale, height=fb_h / scale,
+        pic = bp.render(render_groups, pal, width=right / scale, height=fb_h / scale,
                         scale=scale, **{name: v for name, v in (("encode", encode), ("closed", closed)) if v},
                         **({"row_cache": view.setdefault("cache", {})} if activity and not rail else {}),
                         resources=_resources(), start=view["start"], alpha=alpha, activity=activity)

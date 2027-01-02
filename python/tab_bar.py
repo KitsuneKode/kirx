@@ -932,9 +932,9 @@ def _px_row(tab, pal, rail=False, *, pane=None, selected=False) -> "kittymux_gro
     elif state == "working":
         meta, tone = kittymux_place.clean(entry.get("activity") or ""), "working"
     elif state == "done" and not pane:
-        summary = _changes_summary(str(entry.get("wid", "")))
+        summary = msg or _changes_summary(str(entry.get("wid", "")))
         meta, tone = (summary, "diff") if summary and summary != "no changes" else ("", "")
-    if pane and not ask and _private_activity():
+    if (pane or state in ("working", "done")) and not ask and _private_activity():
         meta, tone = "", ""
     stack = () if pane else _px_stack(tab.tab_id, lead)
     return kittymux_groups.Row(
