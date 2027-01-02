@@ -16,6 +16,7 @@ import time
 import kittymux_rexlink as link
 import kittymux_rexssh as rexssh
 from kittymux_psp import Boundary
+from kittymux_rexinput import PASTE_START as PASTE, PASTE_END, from_a_person
 
 QUIET = 1.0                                             # a shorter gap is never mentioned, unless keys were on their way
 READ = 2.0                                              # then the line stays at least this long
@@ -23,7 +24,6 @@ DOUBT = "Your last keys may not have arrived."
 PAUSES = (.25, .5, 1, 2, 4, 8, 15, 30, 60)
 SLOW = PAUSES.index(30)                                 # a server that answers and says no is not asked every second
 LOCAL = PAUSES.index(15)                                # a socket on this computer costs nothing to try
-PASTE, PASTE_END = b"\x1b[200~", b"\x1b[201~"
 RETRY, PAUSE, CLOSE = "retry", "pause", "close"
 _MOUSE = re.compile(rb"\x1b\[<(\d+);(\d+);(\d+)([Mm])")
 _MOUSE_START = re.compile(rb"\x1b\[<[\d;]*$")
@@ -46,20 +46,22 @@ def reason(err):
     return link.LOST, "Connection lost."
 
 
-def notice(why, step, typed, paused, cols, ask="Retry now", doubt=False):
+def notice(why, step, typed, paused, cols, ask="Retry now", doubt=False, cut=False):
     """The line for this width: (text, actions from column, to column, action). Plain ASCII, so a letter is a column."""
-    left = " ".join(filter(None, (why, DOUBT if doubt else "", "Typing is not sent." if typed else "", step)))
+    left = " ".join(filter(None, (why, "Paste cut." if cut else "", DOUBT if doubt else "", "Typing is not sent." if typed else "", step)))
     middle = f"{why} Not sent." if typed else why
     short = "Not sent." if typed else why
     if doubt:
         middle, short = DOUBT, "Check keys"
+    if cut:
+        middle, short = "Paste cut. Check keys." if doubt else "Paste cut.", "Paste cut."
     full = [(RETRY, ask, "Enter"), (PAUSE, "Pause", "Ctrl+P"), (CLOSE, "Close", "Ctrl+Q")]
     if paused:
         del full[1]
     small = [(action, name.split()[0], key.replace("Ctrl+", "^")) for action, name, key in full]
     bare = [(action, name, "") for action, name, _ in small]
     for text, actions, gap in ((left, full, 3), (left, small, 2), (middle, small, 2), (short, small, 2), (short, bare, 2), ("", bare, 2)):
-        if doubt and not text:
+        if (doubt or cut) and not text:
             return short[:max(0, cols - 1)], []
         words = [f"{name} {key}".strip() for _, name, key in actions]
         width = sum(map(len, words)) + gap * (len(words) - 1)
@@ -114,9 +116,8 @@ class Hold:
         self.why, self.state = "Connection lost.", link.LOST
         self.tries = 0
         self.at = self.tried = self.since
-        self.paste = pane.input.paste
-        self.tail = bytes(pane.input.buffer) if self.paste else b""
-        self.detach_by = 0.0
+        pane.input.interrupt()
+        self.mouse = b""
         self.doubt = pane.doubt
         self.line, self.spots = None, []
 
@@ -128,7 +129,7 @@ class Hold:
         self.net = None if self.pane.endpoint.near else network_events()
         if self.pane.control:
             self.pane.control.ws.hold = self
-        if self.doubt:
+        if self.doubt or self.pane.input.cut:
             self.show()
         return self
 
@@ -159,7 +160,7 @@ class Hold:
     def draw(self, resized=False):
         cols, rows = os.get_terminal_size(self.pane.stdin)
         ask = self.person and self.person.act or "Retry now"
-        line, self.spots = notice(self.why, self.step(), self.typed, self.paused or bool(self.person), cols, ask, self.doubt)
+        line, self.spots = notice(self.why, self.step(), self.typed, self.paused or bool(self.person), cols, ask, self.doubt, self.pane.input.cut)
         if resized or line != self.line:
             self.line = line
             # kitty kept the cursor on our line, wherever the new size put it.
@@ -180,49 +181,39 @@ class Hold:
 
     def leave(self):
         """The program is about to be painted again, or the pane closes."""
+        self.pane.input.forget_keys()
         if not self.shown:
             return
         self.shown = False
-        self.pane.input = type(self.pane.input)()
         self.pane.close_paste, self.pane.doubt = self.pane.far_paste, False
         self.pane.write(_LEAVE)
         self.pane.publish_link("")
 
     # --- keys and the pointer ---------------------------------------------------------------------------------------
 
-    def follow_paste(self, data):
-        """Is any of this inside a paste? Remembers whether one is still open."""
-        data, self.tail = self.tail + data, b""
-        start, end, before = data.rfind(PASTE), data.rfind(PASTE_END), self.paste
-        if max(start, end) >= 0:
-            self.paste = start > end
-        if self.paste:
-            self.tail = data[-5:]
-        return before or max(start, end) >= 0
-
     def keys(self, data):
-        from kittymux_rexattach import from_a_person
-        now = time.monotonic()
-        whole = self.tail + data
-        if not self.follow_paste(data):
-            data, self.tail = whole, b""
-            if part := _MOUSE_START.search(data):
-                data, self.tail = data[:part.start()], part[0]
-            row = os.get_terminal_size(self.pane.stdin).lines
-            for button, x, y, up in _MOUSE.findall(data):
-                if self.shown and up == b"M" and int(button) == 0 and int(y) == row:
-                    for first, last, action in self.spots:
-                        if first <= int(x) <= last:
-                            self.act(action)
-            data = _MOUSE.sub(b"", data)
-            action = {b"\r": RETRY, b"\n": RETRY, b"\x10": PAUSE, b"\x11": CLOSE}.get(data)
-            if action and (self.shown or action != RETRY):
-                return self.act(action)
-            if data == b"\x1c\x1c" or data == b"\x1c" and now < self.detach_by:
-                self.act(CLOSE)
-            self.detach_by = now + .75 if data == b"\x1c" else 0.0
-            if data == b"\x1c" or not from_a_person(data.decode("utf-8", "replace")):
-                return None
+        from kittymux_rexattach import Detach
+        keys = self.pane.input
+        text, detach = keys.feed(data, time.monotonic(), offline=True)
+        if detach:
+            raise Detach()
+        if keys.cut:
+            self.show()
+        data, self.mouse = self.mouse + text.encode(), b""
+        if part := _MOUSE_START.search(data):
+            data, self.mouse = data[:part.start()], part[0]
+        row = os.get_terminal_size(self.pane.stdin).lines
+        for button, x, y, up in _MOUSE.findall(data):
+            if self.shown and up == b"M" and int(button) == 0 and int(y) == row:
+                for first, last, action in self.spots:
+                    if first <= int(x) <= last:
+                        self.act(action)
+        data = _MOUSE.sub(b"", data)
+        action = {b"\r": RETRY, b"\n": RETRY, b"\x10": PAUSE, b"\x11": CLOSE}.get(data)
+        if action and (self.shown or action != RETRY):
+            return self.act(action)
+        if not from_a_person(data.decode()):
+            return
         self.typed = True
         return self.show()
 
@@ -301,7 +292,7 @@ class Hold:
 
     def drain(self):
         """Keys queued with the last reply still belong to the lost screen."""
-        while select.select([self.pane.stdin], [], [], 1 if self.paste else 0)[0]:
+        while select.select([self.pane.stdin], [], [], 0)[0]:
             data = os.read(self.pane.stdin, 4096)
             if not data:
                 self.act(CLOSE)
@@ -311,7 +302,7 @@ class Hold:
 
     def settle(self):
         """The server is back. Somebody who just lost keys reads that first."""
-        if self.doubt and not self.paused:
+        if (self.doubt or self.pane.input.cut) and not self.paused:
             self.at = max(self.since + READ, time.monotonic())
             self.wait()
 

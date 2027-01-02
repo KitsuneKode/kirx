@@ -154,6 +154,7 @@ pub fn read_keys(buf: &mut [u8]) -> usize {
 }
 
 pub struct Tty {
+    pub keys: crate::input::Input,
     clock: Option<File>,
     original: libc::termios,
     resize: File,
@@ -180,6 +181,7 @@ impl Tty {
             libc::cfmakeraw(&mut raw);
             check(libc::tcsetattr(0, libc::TCSANOW, &raw))?;
             Ok(Self {
+                keys: Default::default(),
                 clock: wake_clock(),
                 original,
                 resize,
