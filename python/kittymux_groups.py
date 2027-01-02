@@ -177,13 +177,15 @@ def drawn(groups, *, activity=False, rail=False) -> tuple:
     a title or step that counts would draw it again, and put away the card under the pointer, every time."""
     shown = (*SPOKEN, "working", "done")
 
-    def row(r):
-        if activity and not rail:
-            return replace(r, speaker="", message="", since=0)
+    def row(r, *, heading=False):
+        if activity and not rail and not heading:
+            keep = r.state in shown and not r.muted
+            return replace(r, meta=r.meta if keep else "", meta_tone=r.meta_tone if keep else "",
+                           age=r.age if keep else "", speaker="", message="", since=0)
         said = r.meta if r.state in shown and not r.muted and not rail else ""
         r = replace(r, meta=said, meta_tone=r.meta_tone if said else "", age="", speaker="", message="", since=0)
         return replace(r, title="", path="", progress=None) if rail else r
-    return tuple(replace(g, rows=tuple(map(row, g.rows))) for g in groups)
+    return tuple(replace(g, rows=tuple(row(r, heading=bool(g.heading)) for r in g.rows)) for g in groups)
 
 
 def step(groups, active_tab_id: int, direction: int):

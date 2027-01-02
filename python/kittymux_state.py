@@ -288,8 +288,23 @@ _PLACEHOLDER_RE = re.compile(r"\bguide\s+devin\s+while\s+it\s+works\b", _I)    #
 _SPINNER_RE = re.compile(r"^\s*[^\w\s]{1,3}\s+([A-Z][\w'-]{1,30}(?:…|\.\.\.))")      # "✻ Pondering… (3s)"
 _HINTS_RE = re.compile(r"(?:shift|ctrl|alt|cmd|meta)\+\w|\bto\s+cycle\b|\baccept\s+edits\b|\bbypass\s+permissions\b"
                        r"|\bplan\s+mode\b|⏵", _I)                        # a footer of key hints or a mode label
-_HINT_PAREN_RE = re.compile(r"\([^()]*(?:\besc\b|ctrl\+c|interrupt|cancel|tokens|\b\d+\s*[hms]\b)[^()]*\)|\(\s*\d+\s*[a-z]?\s*\)", _I)
-_TIMER_RE = re.compile(r"[·•]\s*(?:\d+\s*[hms]\s*)+", _I)
+_HINT_PAREN_RE = re.compile(
+    r"[\(\[][^\(\)\[\]]*(?:\besc\b|ctrl\+c|interrupt|cancel|\btokens?\b"
+    r"|\b\d+(?:\.\d+)?\s*[hms](?=\s|[·•|,;\)\]]|$)"
+    r"|\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d+\s*/\s*\d+\b|\b\d+(?:\.\d+)?%)[^\(\)\[\]]*[\)\]]"
+    r"|\(\s*\d+\s*[a-z]?\s*\)",
+    _I,
+)
+_TIMER_RE = re.compile(
+    r"[·•|]\s*(?:[↑↓]?\s*(?:\d[\d,.]*[kKmM]?\s*tokens?|\d+(?:\.\d+)?%|\d+\s*/\s*\d+"
+    r"|(?:\d+(?:\.\d+)?\s*[hms](?=\s|[·•|]|$)\s*)+|\d{1,2}:\d{2}(?::\d{2})?|[↑↓]\s*\d[\d,.]*[kKmM]?))(?=\s|[·•|]|$)",
+    _I,
+)
+_TAIL_CLOCK_RE = re.compile(
+    r"(?:\s+(?:(?:\d+(?:\.\d+)?\s*[hms](?=\s|$)\s*)+|\d{1,2}:\d{2}(?::\d{2})?(?=\s|$)"
+    r"|\d+(?:\.\d+)?%(?=\s|$)|\d+\s*/\s*\d+(?=\s|$)|[↑↓]?\s*\d[\d,.]*[kKmM]?\s*tokens?(?=\s|$)))+\s*$",
+    _I,
+)
 _LEAD_RE = re.compile(r"^[^\w(\[\"']+")
 _TRAIL_RE = re.compile(r"[\s·•,:;|-]+$")
 _SAYS_NOTHING = frozenset({"working", "working…", "working..."})
@@ -345,14 +360,21 @@ def _redact(text: str) -> str:
     return f"{first} …" if first and not _secretish(first) else "…"
 
 
+def _strip_clocks(s: str) -> str:
+    """Drop elapsed timers, token counters and progress fractions so clock-only ticks never look like a new step."""
+    s = _HINT_PAREN_RE.sub(" ", s)
+    s = _TIMER_RE.sub(" ", s)
+    s = _TAIL_CLOCK_RE.sub("", " ".join(s.split()))
+    return _TRAIL_RE.sub("", _LEAD_RE.sub("", " ".join(s.split())))
+
+
 def _busy_words(line: str) -> str:
     """A busy line without its spinner, timer, token count and interrupt hint: "✻ Pondering… (12s · esc to interrupt)" →
     "Pondering…". '' when nothing but the busy marker is left (a bare "Working"), or when it is a footer of key hints."""
     s = " ".join(line.translate(_CTRL_CHARS).split())
     s = _HINT_PAREN_RE.sub(" ", s)
     s = WORKING_RE.sub(" ", s)
-    s = _TIMER_RE.sub(" ", s)
-    s = _TRAIL_RE.sub("", _LEAD_RE.sub("", " ".join(s.split())))
+    s = _strip_clocks(s)
     return "" if not s or s.lower() in _SAYS_NOTHING or _HINTS_RE.search(s) else s
 
 
@@ -413,8 +435,8 @@ def scanned_activity(marker, text, rec, previous):
 
 def report_activity(message: str) -> str:
     """Only the explicit message of an OSC working record, with the same limits as a screen step."""
-    words = " ".join(message.translate(_CTRL_CHARS).split())
-    return "" if words.lower().rstrip(".… ") in _SAYS_NOTHING else _said(words)
+    words = _strip_clocks(" ".join(message.translate(_CTRL_CHARS).split()))
+    return "" if not words or words.lower().rstrip(".… ") in _SAYS_NOTHING else _said(words)
 
 
 def _said(words: str) -> str:

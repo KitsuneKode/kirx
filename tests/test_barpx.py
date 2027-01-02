@@ -414,7 +414,10 @@ class RexBarTests(unittest.TestCase):
                     for hit in (h for h in pic.hits if h.kind == "tab"):
                         cy = hit.y0 + int(round((B.ROW_PAD + B.LINE / 2) * scale))
                         band = range(max(hit.y0, cy - int(round(6 * scale))), min(hit.y1, cy + int(round(6 * scale))))
-                        col = next(x for x in range(x_start, x_end) if any(px[y][x][:3] != bg for y in band))
+                        # Measure the glyph's real stem (delta > 64), not a 7% LCD subpixel fringe
+                        # that Cairo clips differently depending on the rest of the string's bbox.
+                        col = next(x for x in range(x_start, x_end)
+                                   if any(max(abs(px[y][x][c] - bg[c]) for c in range(3)) > 64 for y in band))
                         first_ink.append(col)
                     self.assertEqual(len(set(first_ink)), 1, (theme, scale, first_ink))
                     self.assertGreaterEqual(first_ink[0], int(round(B.TEXT_X * scale)) - 1)

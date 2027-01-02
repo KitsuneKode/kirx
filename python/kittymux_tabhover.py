@@ -50,7 +50,7 @@ def _wrap_lines(pt, text, room):
 def _label(pt, text, room):
     lines = _wrap_lines(pt, text, room / pt.s)
     sizes = [pt.size(pt.layout(line, 13, family=UI)) for line in lines]
-    w = max((sw for sw, _ in sizes), default=0)
+    w = ceil(max((sw for sw, _ in sizes), default=0))
     h = sum(sh for _, sh in sizes)
     return lines, w + 2, h + 2
 

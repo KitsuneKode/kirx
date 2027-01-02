@@ -229,7 +229,7 @@ class Painter:
         return self.resources.get(self.resources.layouts, key, lambda: _back.line(
             self.cr, text, size * self.s, weight, family, None if width is None else max(1, width) * self.s, tnum, mid))
 
-    def size(self, line) -> tuple[int, int]:
+    def size(self, line) -> tuple[float, int]:
         """A line's width and height, device pixels."""
         return _back.size(self.cr, line)
 

@@ -352,7 +352,7 @@ def _lines(pt, row: G.Row, activity: bool, room: float) -> list[str]:
     """What a row says under its title. Only activity order grows extra lines."""
     if activity and not row.muted and row.state == "working" and not row.meta:
         return ["Working"]  # keep the step line when the agent briefly has no detail
-    if not activity or row.muted or not row.meta:
+    if not activity or row.muted or not row.meta or row.state not in (*SPOKEN, "working", "done"):
         return []
     if row.state not in SPOKEN:
         return [row.meta]
