@@ -227,18 +227,41 @@ def screen(key, max_lines=60):
     return {"key": key, "text": "\n".join(lines[-min(max_lines, 200):])[-MAX_TEXT:]}
 
 
+def ready(fd, deadline, cancelled):
+    """Cancellation uses an Event, so bound how long select can hold a cancelled worker."""
+    while True:
+        if cancelled is not None and cancelled.is_set():
+            raise Unavailable("Wait cancelled.")
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return False
+        if select.select([fd], [], [], min(left, .25) if cancelled is not None else left)[0]:
+            return True
+
+
 def wait_state(root, key, states=(), since=None, timeout=10, *, revision=None, cancelled=None):
+    from kittymux_board_pane import watch
     if not states and since is None and revision is None:
         raise Unavailable("Supply states, a revision or a since timestamp.")
     deadline = time.monotonic() + min(timeout, 30)
+    seen = False
     while True:
-        row = next((r for r in agents(root) if r["key"] == key), None)
-        if row and (row.get("state") in states
-                    or (revision is not None and type(row.get("revision")) is int and row["revision"] > revision)
-                    or (since is not None and "since" in row and row["since"] != since)):
-            return {"agent": row, "timed_out": False}
-        if not wait_tick(deadline, cancelled):
-            return {"agent": row, "timed_out": True}
+        # Arm before reading. Atomic replacement drops the old inode even when the clock hasn't moved.
+        fd = watch(root / "agents.json", 0x004 | 0x008 | 0x400 | 0x800)
+        try:
+            row = next((r for r in agents(root) if r["key"] == key), None)
+            if row and (row.get("state") in states
+                        or (revision is not None and type(row.get("revision")) is int and row["revision"] > revision)
+                        or (since is not None and "since" in row and row["since"] != since)):
+                return {"agent": row, "timed_out": False}
+            if seen and not row:
+                raise Unavailable("Agent left the pane.")
+            seen = bool(row)
+            if not (ready(fd, deadline, cancelled) if fd is not None else wait_tick(deadline, cancelled)):
+                return {"agent": row, "timed_out": True}
+        finally:
+            if fd is not None:
+                os.close(fd)
 
 
 def wait_tick(deadline, cancelled):
@@ -252,6 +275,27 @@ def wait_tick(deadline, cancelled):
     return True
 
 
+def runner_exit(pid, deadline, cancelled):
+    """A mux-run accepts its queued clients only after wait() returns. No exit status comes from terminal text."""
+    import socket
+    import struct
+    with socket.socket(socket.AF_UNIX) as peer:
+        peer.settimeout(max(.001, deadline - time.monotonic()))
+        try:
+            peer.connect(f"\0kirx-exit-{os.getuid()}-{pid}")
+        except ConnectionRefusedError:
+            return None  # startup race, before mux-run starts the command
+        if struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[:2] != (pid, os.getuid()):
+            raise Unavailable("Pane runner changed.")
+        # A zero-timeout probe still allows one local round trip to an already finished runner.
+        if not ready(peer, max(deadline, time.monotonic() + .02), cancelled):
+            return None
+        status = peer.recv(1)
+        if not status:
+            raise Unavailable("Pane closed before exit.")
+        return status[0]
+
+
 def wait_exit(root, key, timeout=10, *, cancelled=None):
     sock, wid = pane_socket(key)
     deadline = time.monotonic() + min(timeout, 30)
@@ -261,8 +305,14 @@ def wait_exit(root, key, timeout=10, *, cancelled=None):
         variables = window.get("user_vars", {})
         if not variables.get("kirx_opener"):
             raise Unavailable("Exit tracking requires a pane opened with kirx open.")
-        code = variables.get("kirx_exit")
-        if code is not None and re.fullmatch(r"[0-9]{1,3}", code):
+        pid, argv = window.get("pid"), window.get("cmdline", [])
+        if sys.platform.startswith("linux") and type(pid) is int:
+            if not any(Path(arg).name == "mux-run" for arg in argv[:3]):
+                raise Unavailable("Pane is not running a companion command.")
+            code = runner_exit(pid, deadline, cancelled)
+        else:
+            code = variables.get("kirx_exit")
+        if code is not None and re.fullmatch(r"[0-9]{1,3}", str(code)):
             return {"key": key, "exit_status": int(code), "timed_out": False}
         if not wait_tick(deadline, cancelled):
             return {"key": key, "exit_status": None, "timed_out": True}

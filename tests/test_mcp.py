@@ -384,6 +384,23 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(working_again, result["agent"])
         self.refused("wait_state", key=KEY, revision=True, timeout=0)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "inotify")
+    def test_wait_sleeps_until_a_snapshot_changes(self):
+        import threading
+        path = self.root / "agents.json"
+        def done():
+            self.write("next", agents=[dict(self.agent, state="done")])
+            (self.root / "next.json").replace(path)
+        with patch.object(mcp, "agents", wraps=mcp.agents) as reads:
+            timer = threading.Timer(.65, done)
+            timer.start()
+            try:
+                result = self.call("wait_state", key=KEY, states=["done"], timeout=2)
+            finally:
+                timer.join()
+            self.assertFalse(result["timed_out"])
+            self.assertEqual(reads.call_count, 2)
+
     def test_wait_state_and_since(self):
         self.assertFalse(self.call("wait_state", key=KEY, states=["waiting"])["timed_out"])
         self.assertFalse(self.call("wait_state", key=KEY, since=41)["timed_out"])

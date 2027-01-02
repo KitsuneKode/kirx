@@ -48,8 +48,9 @@ if [[ ${1:-} == --driver ]]; then
     tests=$(kx open --split --target "$review" --json -- python3 -m unittest | jq -er .kid)
     kx wait "$tests" --exit --json | jq -e '.exit_status == 0'
     kx read "$tests" --json | jq -e '.text | contains("REDACTED") and contains("OK") and (contains("hidden") | not)'
-    failed=$(kx open --tab --json -- sh -c 'exit 7' | jq -er .id)
+    failed=$(kx open --tab --json -- sh -c 'sleep .6; exit 7' | jq -er .id)
     kx wait "$failed" --exit --json | jq -e '.exit_status == 7'
+    kx wait "$failed" --exit --timeout 0 --json | jq -e '.exit_status == 7'
     server=$(kx open --tab --json -- "$T/bin/npm" run dev | jq -er .id)
     kx read "$server" --json | jq -e '.text | contains("Server ready")'
     kx send "$server" h --enter --json >/dev/null

@@ -3,12 +3,19 @@
 import base64
 import os
 import signal
+import socket
+import struct
 import subprocess
 import sys
 
 if __name__ == "__main__":
     if os.getenv("KITTY_PID") != sys.argv[1].split(":")[1]:
         sys.exit("kirX command belongs to a previous kitty session")
+    listener = None
+    if sys.platform.startswith("linux"):
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(f"\0kirx-exit-{os.getuid()}-{os.getpid()}")
+        listener.listen()
     try:
         proc = subprocess.Popen(sys.argv[3:])
     except OSError as exc:
@@ -21,4 +28,15 @@ if __name__ == "__main__":
             code = 128 - code
     value = base64.b64encode(str(code).encode()).decode()
     print(f"\033]1337;SetUserVar=kirx_exit={value}\007", end="", flush=True)
-    signal.pause()
+    if listener is None:
+        signal.pause()
+    else:
+        while True:
+            peer, _ = listener.accept()
+            with peer:
+                if struct.unpack("3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1] != os.getuid():
+                    continue
+                try:
+                    peer.sendall(bytes([code]))
+                except OSError:
+                    pass  # a timed out or cancelled wait
