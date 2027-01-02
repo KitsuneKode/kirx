@@ -164,15 +164,20 @@ Then run `kirx sessions check`. It confirms the flags exist in the installed CLI
 
 ## The journal
 
-The scanner keeps `agent-sessions.json`: one record per agent session, with the agent, session id when exposed, directory, tab title, the command with its flags, first and last seen, last state, runs finished, time spent working and whether it is open. The scanner attempts updates on state changes and once a minute while an agent runs. A busy lock or failed write can leave a gap. Running status uses the last recorded open state and whether the owning kitty process still exists. The shared journal is private (mode `0600`). The limit of 300 records and 90 days applies to unpinned records.
+The scanner keeps `agent-sessions.json`: one record per agent session, with the agent, session id when exposed, directory, tab title, the command with its flags, first and last seen, last state, runs finished, time spent working and whether it is open. The scanner attempts updates on state changes and once a minute while an agent runs. When another kirX is writing or the disk refuses, the change stays in memory and is written on a later pass or when you quit. Only a crash in that moment can leave a gap. Running status uses the last recorded open state and whether the owning kitty process still exists. The shared journal is private (mode `0600`). The limit of 300 records and 90 days applies to unpinned records.
 
 Switch it off with `KITTYMUX_JOURNAL=0` or `touch ~/.local/state/kittymux/journal-off`. Switch autosave off with `KITTYMUX_AUTOSAVE=0` or `touch ~/.local/state/kittymux/autosave-off`.
 
 <Callout type="warn" title="Do not pass secrets as flags">
-  The journal records a command with its flags, exactly as `/proc` already shows it to your other
-  processes. Use the agent's own configuration or the environment for secrets. Printed output from
-  `sessions list` and `sessions history --json` redacts secret-looking flag values.
+  The journal hides the value of an option or variable that is named like a secret (`--api-key`, `OPENAI_API_KEY=`) and text in a known credential format, before it writes. Everything else is kept, because a conversation has to start again the way it was: titles, paths and unusual names can still hold private text. Saved kitty session files can include the original command of an ordinary pane. For an agent kept in Rex, the layout kirX saves leaves the same secrets out as the journal does. Set up authentication in your agent instead.
 </Callout>
+
+When a masked option belongs to a conversation you start again, kirX leaves the option out and says which one. This is the same after a reboot, when the tabs open by themselves. If the command would mean something else without it, a shell opens in the folder instead and says why.
+
+Two other files can appear beside the journal, both mode `0600`:
+
+- `agent-sessions.before-masking.json` is an older journal as it was before kirX first cleaned it. It can still hold secrets. kirX removes it at the first write after a day, once every conversation in it is in the new file. You can delete it sooner.
+- `agent-sessions.unreadable-<time>.json` is a journal that was empty, cut off or not a journal. kirX sets it aside and keeps recording. `kirx doctor` names it. The newest three are kept.
 
 ## Files
 

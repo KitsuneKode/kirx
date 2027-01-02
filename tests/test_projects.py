@@ -64,6 +64,20 @@ class Projects(unittest.TestCase):
         with self.assertRaises(ValueError):
             projects.update(self.root, "/" + secret, start=projects.shell(self.folder))
 
+    def test_project_state_and_history_refuse_symlinks(self):
+        source = self.root / "other"
+        source.write_text(json.dumps({self.folder: {"start": projects.shell(self.folder)}}))
+        (self.root / "projects.json").symlink_to(source)
+        with self.assertRaises(ValueError):
+            projects.load(self.root)
+        source.write_text(json.dumps({"records": {"claude:a": dict(cwd=self.folder, argv=["claude"], last=100, agent="claude")}}))
+        (self.root / "agent-sessions.json").symlink_to(source)
+        self.assertEqual(projects.history(self.root, self.folder, now=300), [])
+        (self.root / "projects.json").unlink()
+        (self.root / "projects.lock").symlink_to(source)
+        with self.assertRaises(OSError):
+            projects.update(self.root, self.folder, start=projects.shell(self.folder))
+
     def test_concurrent_writers_and_removal(self):
         paths = [str(self.root / str(i)) for i in range(20)]
         with ThreadPoolExecutor(4) as pool:

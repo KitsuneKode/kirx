@@ -97,7 +97,8 @@ class Rig:
         k.type(first, f"cd {home}/one\r")
         a = int(k.rc("launch", "--type=tab", "--cwd", str(home / "two")))
         k.rc("launch", "--location=vsplit", "--cwd=current")
-        k.rc("launch", "--type=tab", "claude")
+        secret = "filler" * 5
+        k.rc("launch", "--type=tab", "claude", "--api-key", secret, "--model", "m")
         k.rc("launch", "--type=tab", "sleep", "5000")
         k.type(a, "echo marker-$((40+2)); sleep 7777\r")
         until("no marker", lambda: "marker-42" in k.text(a))
@@ -109,7 +110,9 @@ class Rig:
         saved = lab.home / f"state/sessions/autosave-{k.proc.pid}.kitty-session"
         if not self.env:
             until("the layout was not saved", lambda: saved.exists() and saved.read_text().count("KIRX_KEPT_WAS") == 4, 20)
-        self.ok("shells, a split and an agent, and their layout is saved")
+            held = [str(f) for d in ("state", "run") for f in (lab.home / d).rglob("*") if f.is_file() and secret.encode() in f.read_bytes()]
+            assert not held and "--model m" in saved.read_text() and "<redacted>" not in saved.read_text(), (held, saved.read_text())
+        self.ok("shells, a split and an agent, and their layout is saved, without the agent's secret")
 
         split = next(i for i, w in k.panes().items() if w["tab"] == k.panes()[a]["tab"] and i != a)
         k.type(split, "echo out-$((1+1))\r")

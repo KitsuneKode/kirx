@@ -1,11 +1,11 @@
 {
-  "_about": "How each agent takes an INITIAL prompt on its command line, read from each CLI's own --help (2026-10-02). positional: `agent [flags] PROMPT`; dashdash: `agent [flags] -- PROMPT` (devin); flag: `agent [flags] FLAG PROMPT`. Add yours in ~/.config/kittymux/prompt.json (same shape). An agent not listed cannot be fanned out to.",
-  "claude":       {"form": "positional"},
+  "_about": "How each agent takes an INITIAL prompt on its command line, read from each CLI's own --help (2026-10-02, again 2027-01-01). positional: `agent [flags] PROMPT`; dashdash: `agent [flags] -- PROMPT` (devin); flag: `agent [flags] FLAG PROMPT`. Add yours in ~/.config/kittymux/prompt.json (same shape). An agent not listed cannot be fanned out to. task: how fanout hands over the task file in the agent's own worktree, from its documentation (links in docs/launcher.md): a flag that loads a prompt from a file (--prompt-file), @ for an agent that puts @file into the prompt itself, type for one whose reading of a git-ignored file is not documented (the task is put in its prompt and you press Enter), nothing for one that reads files in its own folder without asking.",
+  "claude":       {"form": "positional", "task": "@"},
   "codex":        {"form": "positional"},
   "cursor-agent": {"form": "positional"},
   "grok":         {"form": "positional"},
   "droid":        {"form": "positional"},
-  "devin":        {"form": "dashdash"},
+  "devin":        {"form": "dashdash", "task": "--prompt-file"},
   "opencode":     {"form": "flag", "flag": "--prompt"},
-  "agy":          {"form": "flag", "flag": "--prompt-interactive"}
+  "agy":          {"form": "flag", "flag": "--prompt-interactive", "task": "type"}
 }

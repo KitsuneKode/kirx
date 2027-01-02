@@ -493,8 +493,8 @@ def _allowed_address(value) -> bool:
 
 
 def _plain(value) -> bool:
-    """Is this a server on another machine, without encryption? Nothing of ours connects to one."""
-    return isinstance(value, str) and "://" not in value.removeprefix("http://").removeprefix("tcp://") and not _allowed_address(value)
+    """Is this a server on another machine, without encryption of its own? Nothing of ours connects to one."""
+    return isinstance(value, str) and (value.startswith("tailnet://") or "://" not in value.removeprefix("http://").removeprefix("tcp://")) and not _allowed_address(value)
 
 
 def only_plain(label: str) -> str:

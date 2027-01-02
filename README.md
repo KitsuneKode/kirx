@@ -182,6 +182,10 @@ On Hyprland's scrolling layout the `ctrl+alt+` layer is WM-owned — kirX
 uses `ctrl+alt+g` (not `+a`), `shift+alt+arrows`, `ctrl+alt+0`, `ctrl+alt+q` so
 nothing gets silently swallowed.
 
+## Give several agents one task
+
+To start the same task in separate worktrees, run `kirx fanout "fix the login bug" claude,codex --name fix`. Each agent finds the task in a private file in its own worktree. Use `kirx fanout - claude,codex < task.txt` for a task with anything secret in it. See [fanout](docs/launcher.md).
+
 ## Attach a Rex terminal
 
 With a Rex server already running, use `kirx rex attach work` in a pane to attach to the focused terminal of the Rex session named `work`.
@@ -317,6 +321,8 @@ pipeline), its hooks, and what the screen shows — de-duplicated into one event
 long); a finish inferred from a quiet screen is in the inbox and the bar but does not interrupt you. `~/.local/state/kittymux/inbox-snapshot.json` is the stable file a shell panel watches:
 see [docs/inbox.md](docs/inbox.md) and the Quickshell sample in [`addons/quickshell/`](addons/quickshell/README.md) (a sample against the documented contract; untested here).
 
+Press `Tab` on an agent in the Activity page to read its request and answer it. **Allow** and **Deny** go to the permission hook of Claude Code, Codex or Devin, for exactly the request on the card. If the hook is missing, **Allow and deny from here** shows which file changes and asks once. Until then **Deny** cancels a Claude Code or Codex request with Escape. **Reply** puts your words in the prompt of Claude Code, Codex or Antigravity, and you press Enter. Everything else opens the pane. `kirx answer KEY` does the same from a kitty pane. An agent cannot allow its own request by accident or with one command, but [a program that runs as you can](SECURITY.md#known-limits). See [what works with each agent](docs/users/notifications-and-inbox.mdx#what-works-with-each-agent).
+
 Use `kirx-mcp` as a local stdio server to list tabs and unread events, read a redacted screen tail and wait for state changes. It is read-only by default. If you set `KIRX_MCP_ALLOW_ANSWER=1` for the server, you must still confirm each decision in a local Zenity dialog. See the [MCP setup and tool limits](docs/developer/attention-protocol.mdx#connect-an-mcp-client).
 
 ### `kirx explain` — why is it in that state?
@@ -347,7 +353,9 @@ transitions — and are used as an input alongside the screen.
 
 ```sh
 kirx hooks --install      # merges the Claude Code hooks into ~/.claude/settings.json (backup first, idempotent)
-kirx hooks --install --ask  # also answer permission prompts from a desktop shell (opt-in; see docs/inbox.md)
+kirx hooks --devin --install  # Devin CLI permission hook for exec
+kirx hooks --codex --install  # Codex permission hook
+kirx hooks --install --ask  # also allow and deny Claude's requests from the card (opt-in; the card offers it too)
 kirx hooks --remove       # takes exactly those entries back out (backup first; every other hook untouched)
 kirx hooks                # or just print the snippet
 ```

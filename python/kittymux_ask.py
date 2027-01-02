@@ -154,12 +154,16 @@ def describe(windows, active=None, whole: bool = False) -> list:
     import kittymux_kept
     import kittymux_undo
     from kittymux_cards import foreground
+    from kittymux_closerule import ideas
     out = []
     for w in sorted((w for w in windows if getattr(w, "overlay_parent", None) is None), key=lambda w: w is not active):
         uv = getattr(w, "user_vars", None) or {}
         if kittymux_undo.rex(w):
             agent = str(uv.get("kittymux_rex_agent") or "")
             out.append((kittymux_agents.product_label(agent) if agent in kittymux_agents.AGENTS else "this pane", "rex"))
+            continue
+        if ideas(w):
+            out.append(("Ideas", "prompt"))
             continue
         command = foreground(w.child)[0]
         name = program(command, uv)

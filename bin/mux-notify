@@ -116,7 +116,7 @@ def focus(socket: str, window_id: str, kitty_pid: str) -> bool:
     """The window and its tab in kitty, then exactly its OS window in the compositor (never `pid:`, see kittymux_wmfocus)."""
     if not shutil.which("kitty"):
         return False
-    return bool(kittymux_wmfocus.focus(socket, window_id, kitty_pid))
+    return bool(kittymux_wmfocus.focus(socket, window_id, kitty_pid, reveal=True))
 
 
 def jump(socket: str, window_id: str, kitty_pid: str) -> None:

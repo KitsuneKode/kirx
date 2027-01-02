@@ -314,6 +314,29 @@ def agent(view: dict) -> list[str]:
     return run if run and os.path.basename(run[0]).lstrip("-") not in P.SHELLS else []
 
 
+def safe(run: list[str], window) -> list[str]:
+    """An agent's command as a layout may hold it: without its secrets, and without any word that only stands for one. When it cannot be started
+    without them, our note that says so."""
+    import kittymux_agents
+    import kittymux_journal
+    import kittymux_mask
+    argv, _, blocked = kittymux_mask.startable(kittymux_mask.command(run))
+    if not blocked:
+        return argv
+    return [CLI, "resume-prompt", "--note", kittymux_journal.start_note({"agent": kittymux_agents.agent_in(run) or kittymux_mask.text(os.path.basename(run[0])), "blocked": blocked,
+                                                                         "sid": (getattr(window, "user_vars", None) or {}).get("kittymux_sid")})]
+
+
+def _safe_ask(cmd: list[str], window) -> list[str]:
+    """The same for our question (`asks`), which holds the command twice."""
+    import kittymux_resume
+    info = kittymux_resume.parse_info(cmd[3]) if cmd[2] == "--info" else None
+    if info is None:
+        return cmd
+    orig, again = safe(info["orig"], window), safe(info["resume"], window)
+    return orig if orig[0] == CLI else again if again[0] == CLI else [*cmd[:3], kittymux_resume.prompt_info(info["agent"], info["mode"], info["sid"], orig, again)]
+
+
 def finish(view: dict, seen: str = "") -> bool | None:
     """End one for good, with what it started, as closing its pane would (kittymux_ending). True when it is gone. None, and nothing is ended,
     when something else than `seen` (`now`) is in front by now: a person agreed to end that one. Nothing is ended that a window shows: no
@@ -371,9 +394,9 @@ def enabled() -> bool:
 
 
 def asks(cmd) -> bool:
-    """Is this our question whether to resume an agent, exactly as we write it?"""
+    """Is this our question whether to resume an agent, or our note why it is not started, exactly as we write them?"""
     import kittymux_resume
-    return len(cmd) == 4 and list(cmd[:3]) == [CLI, "resume-prompt", "--info"] and kittymux_resume.parse_info(cmd[3]) is not None
+    return len(cmd) == 4 and list(cmd[:2]) == [CLI, "resume-prompt"] and (cmd[2] == "--note" or cmd[2] == "--info" and kittymux_resume.parse_info(cmd[3]) is not None)
 
 
 def _plan(args: dict, default: list[str]) -> tuple[list[str] | None, str, bool] | None:
@@ -638,10 +661,12 @@ def _as_launch_command(original):
         if view is not None and ours:
             spec = window.creation_spec
             cmd, now = list(spec.cmd or ()) if spec else [], agent(view)
-            if cmd and line[-len(cmd):] == cmd and not (asks(cmd) and "resume-prompt" in now):
+            if cmd and line[-len(cmd):] == cmd:
                 del line[-len(cmd):]
-            if "resume-prompt" not in now:
-                line += now
+                if asks(cmd) and "resume-prompt" in now:                     # the question is still open
+                    line += _safe_ask(cmd, window)
+            if now and "resume-prompt" not in now:
+                line += safe(now, window)
             # kitty reads its own note about the pane only as the first word
             line.insert(1 + (len(line) > 1 and not line[1].startswith("-")), f"--env={WAS}={was(view)}")
         return line
@@ -662,7 +687,7 @@ def _startup(line: list[str], window, view: dict | None) -> None:
     now = P.command(front(window.child))
     said = said if isinstance(said, list) else [str(said)]
     if now and kittymux_agents.agent_in(now):
-        note["cmd_at_shell_startup"] = now
+        note["cmd_at_shell_startup"] = now if view is None else safe(now, window)
     elif view is not None or any("=" in t for t in said[:1]) or os.path.basename(said[0]) in ("env", "export"):
         del note["cmd_at_shell_startup"]
     line[at] = UNSERIALIZE + json.dumps(note)

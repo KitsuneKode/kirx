@@ -116,17 +116,39 @@ kirx inbox ledger           # how long agents waited on you; --json prints the n
 
 Focusing a window acknowledges everything it reported.
 
-### Answer a permission from the card
+### Answer from the card
 
-Press `ctrl+alt+g`, move to the request and press `Tab`. The card shows the whole request as the agent drew it. **Go to its pane** is first. **Allow** and **Deny** follow, for Claude Code and Codex, when all of this is true:
+Press `ctrl+alt+g`, pick an agent and press `Tab`. The card shows what it waits for and what you can do from here:
 
-- kirX read this exact request from the agent's own screen. A question in free text, an agent kirX has not checked and a plain terminal prompt (`sudo`, `ssh`, `pacman`) only offer the pane.
-- The card can show every character of it. A request that is too long, has odd spacing or has characters you cannot see only offers the pane, and the card says why. You never allow what you could not read.
-- The same request is still on the screen, at the same width, when you choose. kirX reads the pane again first. If anything differs, nothing is typed and the card says so.
+- **Go to its pane** always works. A notification does the same.
+- **Allow** and **Deny** appear when the agent's permission hook holds the request. They decide the request on the card and no other. If another one takes its place, the card returns to **Go to its pane**, and a click or a key that began before that does nothing.
+- **Deny** alone appears for Claude Code and Codex when the request is only on their screen. It presses Escape in that menu, and the agent stops there.
+- **Allow and deny from here** appears when that hook is missing. It names the settings file, asks once, keeps a backup beside the file and adds the hook. If the file changes before your yes, the card shows it again. On a disk where kirX cannot swap the file in one step, it changes nothing and shows the lines to add yourself. **Not now** is remembered for that file.
+- **Reply** appears when Claude Code, Codex or Antigravity waits at its normal prompt. Type your words and press Enter: they go in the agent's prompt, and its pane opens. Press Enter there to send. If they cannot go in, they stay on the card and are copied, so you can paste them yourself. kirX knows a prompt by its own frame and footer, with at most one status line of yours under it. With a longer status line, reply in the pane.
 
-Agents wrap their prompts again when a pane is resized, so a pane whose width changed is refused. If the agent shows another request while the first is still unread, the message keeps its own request and only offers the pane.
+With the hook, an agent holds its question while you are in another pane, for up to 9½ minutes. Look at its pane and it asks there within a second. An answer you already gave still counts. When an agent asks for two things at once, the card shows them one after the other.
 
-The check compares what the agent draws. Two requests that differ only in something it does not draw look the same. The check and the key are not one step either: kitty types the key about 20 to 45 ms after it read the screen, longer under load. If an error comes after the key was sent, the card says "sent, unconfirmed", never "failed". Your focus stays where it is.
+kirX never presses Enter for you. What is on screen can change between reading it and a key arriving, so an Enter could approve something you did not see. That is why **Allow** needs the hook. Escape can only cancel. It goes in once, and only in the very menu you read. When kirX is not sure, it opens the pane. If you answered it yourself in that instant, Escape stops the agent or clears your draft.
+
+<Callout type="warn" title="What this does not stop">
+  An agent cannot allow its own request by accident or with one command. A program that sets out to do it can: it runs as you, so it can read kirX's files and type into your panes as you do. [Security](/docs/users/privacy-and-security) says what to do about it.
+</Callout>
+
+### What works with each agent
+
+| Agent | Allow and deny, with its hook | Turn it on | Without the hook | Reply |
+|---|---|---|---|---|
+| Claude Code | Commands and file edits | On the card, or `kirx hooks --install --ask`. [Used at once](https://code.claude.com/docs/en/hooks) | Deny, or open the pane | In its prompt |
+| Codex | Commands and file edits | On the card, or `kirx hooks --codex --install`. Start a new session and [trust it in `/hooks`](https://developers.openai.com/codex/hooks) | Deny, or open the pane | In its prompt |
+| Devin CLI | [Commands](https://docs.devin.ai/cli/extensibility/hooks/lifecycle-hooks#permissionrequest) | On the card, or `kirx hooks --devin --install`. Restart Devin | Open the pane | Open the pane |
+| Cursor | No hook kirX can use | | Open the pane | Open the pane |
+| Antigravity (`agy`) | Its [PreToolUse hook](https://antigravity.google/docs/hooks/?tab=cli) sets policy, so kirX leaves it alone | | Open the pane | In its prompt |
+| OpenCode | Its [server](https://opencode.ai/docs/server) takes replies, but does not say which pane a session is in | | Open the pane | Open the pane |
+| Grok, Droid, Gemini CLI, Amp | No hook kirX can use | | Open the pane | Open the pane |
+
+A request too long or too unusual to show whole always stays in its pane. No agent offers a way to send a message into a running terminal session that also tells kirX it arrived, so a reply is never reported as sent. Codex has `codex queue`, which [exits successfully even when the session cannot continue](https://developers.openai.com/codex/cli/reference).
+
+The hooks are tested against the documented formats with stand-in agents, not against live providers.
 
 ### How long agents wait for you
 

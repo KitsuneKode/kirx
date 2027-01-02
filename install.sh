@@ -36,3 +36,4 @@ fi
 python3 "$root/python/kirx_cli/setup.py" "$root" "$leader"
 # shellcheck disable=SC2016  # Show the literal kitty setting.
 echo 'For an existing config, check allow_remote_control socket-only and listen_on unix:${XDG_RUNTIME_DIR}/mykitty.'
+echo 'To allow and deny agents from the card (optional): kirx hooks --ask --install (Codex: --codex, Devin: --devin). It backs the file up.'

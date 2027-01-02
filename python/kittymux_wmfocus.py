@@ -131,7 +131,7 @@ def focus_address(address: str, run=subprocess.run) -> bool:
     return True
 
 
-def focus(socket: str, window_id: int | str, pid: int | str, run=subprocess.run, env=None, sleep=time.sleep) -> bool:
+def focus(socket: str, window_id: int | str, pid: int | str, run=subprocess.run, env=None, sleep=time.sleep, *, reveal=False) -> bool:
     """Focus kitty window `window_id` (and its tab) in the kitty at `socket`, then its OS window in the compositor.
     True when kitty took the focus and, if Hyprland is running, that OS window was raised."""
     env = os.environ if env is None else env
@@ -145,6 +145,11 @@ def focus(socket: str, window_id: int | str, pid: int | str, run=subprocess.run,
             return False
     except (OSError, subprocess.SubprocessError):
         return False
+    if reveal:
+        try:
+            run(["kitty", "@", "--to", socket, "scroll-window", "--match", f"id:{wid}", "end"], **q)
+        except (OSError, subprocess.SubprocessError):
+            pass  # focus still succeeded
     if not _hyprland(env):
         return True
     data = _json(run, ["kitty", "@", "--to", socket, "ls"]) or []

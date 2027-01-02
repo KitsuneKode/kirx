@@ -104,25 +104,28 @@ class Case(GitCase):
             found.update(((where.name, name), rest) for name, *rest in map(str.split, out.splitlines()))
         return found
 
-    def command(self, *args, windows=(), seen=None, answer="", tty=True, cwd=None, closing=lambda: None, ended=lambda *_: True):
+    def command(self, *args, windows=(), closed=(), seen=None, answer="", tty=True, cwd=None, closing=lambda: None, ended=lambda *_: True, unseen=tuple):
         """Every call into the feature goes through here, and none may delete anything of a person's. Returns (code, text, programs, questions)."""
         global SEEN
         out, ran = io.StringIO(), []
         here = dict(id=9, pid=9, cwd="/", foreground_processes=[])
         data = [dict(id=1, tabs=[dict(id=1, windows=[here, *windows])])]
 
+        self.ended = []
+
         def run(argv, *_):
             ran.append(argv)
             closing()
-            return 0, "7"
+            return int(any(f"id:{w['id']} and " in str(argv[-1]) for w in closed or ())), "7"      # kitty itself does not find a closed one
         refs = self.refs(cwd or self.repo)
         if seen and hasattr(projects, "agents"):        # What the scanner last saw. Only older copies of the code ask.
             load = patch.object(projects.agents, "load_panes", return_value=seen)
             load.start()
             self.addCleanup(load.stop)
-        with (patch.object(projects, "STATE", self.state), patch.object(projects, "_own_kitty_socket", return_value="mock-1"), patch.object(projects, "_ls", return_value=data),
+        with (patch.object(projects.kept, "alone", side_effect=lambda: list(unseen())), patch.object(projects, "STATE", self.state), patch.object(projects, "_own_kitty_socket", return_value="mock-1"), patch.object(projects, "_ls", return_value=data),
               patch.object(projects, "_ended", side_effect=ended, create=True),
-              patch.object(projects, "_run", side_effect=run),
+              patch.object(projects, "_run", side_effect=run), patch.object(projects.undo, "panes", return_value=closed),
+              patch.object(projects.undo, "end", side_effect=lambda _sock, *pane: self.ended.append(pane) or True),
               patch.object(projects, "_ask", **({"return_value": answer} if isinstance(answer, str) else {"side_effect": answer})) as ask, patch.object(projects.sys, "stdin", SimpleNamespace(isatty=lambda: tty)),
               patch.object(projects.shutil, "which", side_effect=lambda name: "/bin/" + name), patch.dict(os.environ, KITTY_WINDOW_ID="9"),
               patch.object(projects.os, "getcwd", return_value=str(cwd or self.repo)), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out)):

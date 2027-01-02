@@ -109,7 +109,7 @@ def inert(text: str, agents: dict | None = None, records: dict | None = None) ->
 
 def _launch(words: list[str], agents: dict, records: dict) -> list[str]:
     start = resume._command_start(words)
-    ask = question(words[start:], next((w[6:] for w in words[1:start] if w.startswith("--cwd=")), ""), agents, records)
+    ask = question(words[start:], next((w[6:] for w in words[1:start] if w.startswith("--cwd=")), ""), agents, records, resume._vars(words[1:start]))
     new = ["launch"]
     for word in words[1:start]:
         name, _, value = word.removeprefix("--env=").partition("=")
@@ -123,9 +123,13 @@ def _launch(words: list[str], agents: dict, records: dict) -> list[str]:
     return new + ask
 
 
-def question(command: list[str], cwd: str, agents: dict, records: dict) -> list[str]:
-    """`kirx resume-prompt` for a saved line that has it, or []. The file says which conversation; its commands come from our own journal."""
+def question(command: list[str], cwd: str, agents: dict, records: dict, said: dict | None = None) -> list[str]:
+    """`kirx resume-prompt` for a saved line that has it, or []. The file says which conversation (`said`: its pane's variables, when the line only
+    says why it is not started); the commands come from our own journal, which keeps no secret: what had one is left out, and named there."""
+    import kittymux_journal
     info = resume.parse_info(command[3]) if len(command) == 4 and command[1:3] == ["resume-prompt", "--info"] else None
+    if info is None and len(command) == 4 and command[1:3] == ["resume-prompt", "--note"] and said and said.get("agent"):
+        info = {"agent": said["agent"], "sid": said.get("sid", ""), "mode": "exact" if said.get("sid") else "latest"}
     if info is None:
         return []
     name, sid = info["agent"], info["sid"]
@@ -134,12 +138,14 @@ def question(command: list[str], cwd: str, agents: dict, records: dict) -> list[
     else:
         here = [r for r in records.values() if r["agent"] == name and r.get("cwd") == cwd and not r.get("sid")]
         known = max(here, key=lambda r: r.get("last", 0), default=None)
-    argv = (known or {}).get("argv")
-    hit = resume.agent_of(agents, argv) if isinstance(argv, list) else None
+    known = next(iter(kittymux_journal.recoverable([dict(known, running=False)])), None) if known else None
+    hit = resume.agent_of(agents, known["argv"]) if known else None
     if hit is None or hit[0] != name:
         return []
-    again = resume.resume_argv(agents[name], argv, sid or None, info["mode"], hit[1])
-    asked = again and resume.prompt_info(name, info["mode"], sid, argv, again)
+    if known["blocked"]:
+        return [K.CLI, "resume-prompt", "--note", kittymux_journal.start_note(known)]
+    again = resume.resume_argv(agents[name], known["argv"], sid or None, info["mode"], hit[1])
+    asked = again and resume.prompt_info(name, info["mode"], sid, known["argv"], again)
     return [K.CLI, "resume-prompt", "--info", asked] if asked and resume.parse_info(asked) else []
 
 

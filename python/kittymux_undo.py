@@ -225,8 +225,8 @@ def undo(boss, number: int = 0, tm=None) -> bool:
         from kitty.fast_data_types import get_boss
         boss = get_boss()
     entry = next((e for e in kept() if e.number == number), None) if number else newest(boss, tm)
-    if entry is None or entry.until <= time.monotonic():
-        return False
+    if entry is None or entry.until <= time.monotonic() or any(getattr(w, "_kirx_ends", False) for w in entry.windows):
+        return False                             # the last: one pane of it was just ended, and kitty would close it again in the tab that came back
     tm = boss.os_window_map.get(entry.os_window)
     if tm is None:
         return False
@@ -246,6 +246,15 @@ def undo(boss, number: int = 0, tm=None) -> bool:
 def windows() -> set[str]:
     """The ids of the windows that are out of sight: to the scanner they are still there, so nothing says they closed."""
     return {str(w.id) for e in _RT.kept for w in e.windows}
+
+
+def panes() -> list[dict]:
+    """Every kept pane as `kitty @ ls` would give it, which does not see them, and whether its tab was closed or only the pane. For `kirx worktree
+    put-away`, which asks before it stops a program. Not Ideas, which loses nothing when it ends. It holds command
+    lines, so it is only ever said to who asks, never written to a file."""
+    from kittymux_closerule import ideas
+    found = [(e, w.as_dict()) for e in kept() for w in e.windows if not ideas(w)]
+    return [{**{k: d[k] for k in ("id", "pid", "cwd", "user_vars", "foreground_processes")}, "closed": e.what} for e, d in found]
 
 
 def _place(tm, tab, index: int) -> None:
@@ -324,10 +333,22 @@ def expire(timer_id=None) -> None:
     _changed(boss)
 
 
-def _end(boss, entry) -> None:
-    """Close it the ordinary way. It stays in the list of kept ones, unseen, until kitty has let go of its last window."""
-    entry.ending = True
-    for w in entry.windows:
+def end(boss, wid: int, pid: int) -> bool:
+    """End one kept pane before its time. The other panes of its tab can still come back. False when that program is not kept."""
+    entry, window = next(((e, w) for e in kept() for w in e.windows if w.id == wid and w.as_dict()["pid"] == pid), (None, None))
+    if entry is None:
+        return False
+    _end(boss, entry, (window,))
+    _changed(boss)
+    return True
+
+
+def _end(boss, entry, windows=()) -> None:
+    """Close it, or only these panes of it, the ordinary way. It stays in the list of kept ones, unseen, until kitty has let go of its last window."""
+    windows = windows or entry.windows
+    entry.ending = len(windows) == len(entry.windows)
+    for w in windows:
+        w._kirx_ends = True
         boss.mark_window_for_close(w)            # kittymux_ending writes down what runs there
     if not entry.windows:
         _RT.kept.remove(entry)
@@ -399,8 +420,8 @@ def _let_go(boss, entry, window) -> None:
             _end(boss, entry)
         elif entry.what == "tab":
             entry.tab.windows.remove_window(window)
-            for w in [w for dock in getattr(entry.tab.windows, "orphaned_docks", ()) for w in dock]:
-                boss.mark_window_for_close(w)              # as kitty does: a dock goes with the pane it is on
+            if docks := tuple(w for dock in getattr(entry.tab.windows, "orphaned_docks", ()) for w in dock):
+                _end(boss, entry, docks)                   # as kitty does: a dock goes with the pane it is on
     _changed(boss)
 
 

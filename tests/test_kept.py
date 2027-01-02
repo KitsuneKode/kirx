@@ -19,10 +19,13 @@ ROOT = Path(os.environ.get("KMX_TREE") or Path(__file__).resolve().parents[1])
 sys.path[:0] = [str(ROOT / "python")]
 import kittymux_kept as K  # noqa: E402
 import kittymux_left as left  # noqa: E402
+import kittymux_mask as mask  # noqa: E402
 import kittymux_pages as pages  # noqa: E402
 import kittymux_palette as palette  # noqa: E402
 import kittymux_procs as P  # noqa: E402
 import kittymux_reopen as R  # noqa: E402
+import kittymux_requests as requests  # noqa: E402
+import kittymux_resume as resume  # noqa: E402
 
 ONE, TWO, THREE = (f"0a1b2c3d-0000-4000-8000-00000000000{n}" for n in (1, 2, 3))
 
@@ -152,6 +155,25 @@ class Views(Folder):
         if native.exists():
             subprocess.run([native, "done"], env={**env, "PATH": f"{self.dir}:{os.environ['PATH']}"}, stdin=subprocess.DEVNULL, start_new_session=True, check=True)
             self.assertIn("@ --to unix:/new set-user-vars --match id:9 ", (self.dir / "kitty.log").read_text())
+        # A request the agent asks is held for the pane that shows it now: its old kitty is gone, and nobody could answer there.
+        asks = self.dir / "state/asks"
+        asks.mkdir(parents=True)
+        (asks / f".looking-{os.getpid()}").write_text("5")
+        hook = subprocess.Popen([ROOT / "bin/mux-ask", "claude"], env={**env, "KITTYMUX_STATE": str(asks.parent), "MUX_ASK_WAIT": "5", "PATH": f"{self.dir}:{os.environ['PATH']}"},
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        hook.stdin.write(json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}}))
+        hook.stdin.close()
+        request = asks / f"w{os.getpid()}.9.json"
+        for _ in range(80):
+            if request.exists() or hook.poll() is not None:
+                break
+            time.sleep(.05)
+        held = request.exists() and json.loads(request.read_text())
+        if held:
+            request.with_suffix(".answer").write_bytes(requests.seal(held, "deny"))
+        self.assertIn('"deny"', hook.stdout.read())
+        hook.stdout.close()
+        self.assertEqual(hook.wait(5), 0)
         now = dict(env)
         K.refresh(now)
         self.assertEqual((now["KITTY_WINDOW_ID"], now["KITTY_LISTEN_ON"], now["KITTY_PID"], "KITTY_PUBLIC_KEY" in now), ("9", "unix:/new", str(os.getpid()), False))
@@ -425,6 +447,28 @@ class Closing(Folder):
             self.assertEqual([t for t in got if t.startswith("--env=") and K.WAS not in t], [])
 
 
+    def test_no_secret_of_a_kept_agent_is_in_a_layout(self):
+        secret = "x" * 24
+        ours = types.SimpleNamespace(base_dir=str(self.dir / "state/sessions"))
+        self.window.user_vars = {"kittymux_sid": "x1"}
+        note = lambda run: "kitty-unserialize-data=" + json.dumps({"id": 3, "cmd_at_shell_startup": run})
+        ask = lambda *more: [K.CLI, "resume-prompt", "--info", resume.prompt_info("claude", "exact", "x1", ["claude", *more], ["claude", *more, "--resume", "x1"])]
+        limit, held = ["--settings", json.dumps({"apiKey": secret})], "--settings held a secret"
+        plain, asking = ["claude", "--api-key", secret, "--model", "m"], ["python3", "kittymux", "resume-prompt", "--info", "x"]
+        for spec, runs, end, why in ((plain, plain, ["claude", "--model", "m"], ""), ([], plain, ["claude", "--model", "m"], ""), (["claude", *limit], ["claude", *limit], None, held),
+                                     (ask(*plain[1:]), asking, ask("--model", "m"), ""), (ask(*limit), asking, None, held), (ask(), asking, ask(), "")):
+            self.window.creation_spec = types.SimpleNamespace(cmd=spec) if spec else None
+            with self.subTest(spec=spec, runs=runs), mock.patch.dict(os.environ, {"KITTYMUX_STATE": str(self.dir / "state")}), \
+                    mock.patch.object(K, "agent", return_value=runs), mock.patch.object(K, "front", return_value=self.pid), mock.patch.object(P, "command", return_value=runs):
+                got = K._as_launch_command(lambda w, o: ["launch", note(runs), "--cwd=/x", *spec])(self.window, ours)
+                self.assertFalse(secret in " ".join(got) or mask.HIDDEN in " ".join(got), got)
+                if why:
+                    self.assertEqual(got[-4:-1], [K.CLI, "resume-prompt", "--note"])
+                    self.assertTrue(why in got[-1] and "x1" in got[-1], got)
+                else:
+                    self.assertEqual(got[got.index("--cwd=/x") + 1:], end)
+
+
 class Saving(unittest.TestCase):
     def test_other_terminals_in_the_same_windows_are_saved_at_once(self):
         """Rex started again: the layout names terminals that are gone, and after a crash now the next kitty would lose the splits."""
@@ -661,6 +705,27 @@ class Reopen(Folder):
                 (ask(["claude"], ["claude", "--continue"], sid="", mode="latest"), {"claude:w1.2": {"agent": "claude", "cwd": "/b", "argv": ["claude"]}}, [])):
             with self.subTest(command=command, known=known):
                 self.assertEqual(R.question(command, "/a", agents, known), opened)
+
+    def test_a_command_that_held_a_secret_is_asked_about_without_it_or_not_started(self):
+        """The journal keeps the command with `<redacted>` in it, and that word is never run."""
+        agents = R.resume.load_agents(str(ROOT / "assets/resume-agents.json"))
+        secret, journal = "x" * 24, {"agent": "claude", "sid": "x1", "cwd": "/a", "last": 1}
+        ask = [K.CLI, "resume-prompt", "--info", R.resume.prompt_info("claude", "exact", "x1", ["claude"], ["claude", "--resume", "x1"])]
+        known = lambda *argv: {"claude:x1": {**journal, "argv": mask.command(["claude", *argv])}}
+        left = R.question(ask, "/a", agents, known("--api-key", secret, "--model", "m"))
+        info = R.resume.parse_info(left[3])
+        self.assertEqual((info["orig"], info["resume"]), (["claude", "--model", "m"], ["claude", "--model", "m", "--resume", "x1"]))
+        limit = known("--settings", json.dumps({"apiKey": secret}), "--model", "m")
+        note = R.question(ask, "/a", agents, limit)
+        self.assertEqual(note[:3], [K.CLI, "resume-prompt", "--note"])
+        self.assertIn("--settings held a secret", note[3])
+        # The layout says so from then on, and its pane is still one of ours: what runs in Rex is shown in it.
+        self.assertTrue(K.asks(note) and not K.asks([*note, "x"]) and not K.asks(["/x/evil", *note[1:]]))
+        line = shlex.join(["launch", "--cwd=/a", "--var=kittymux_agent=claude", "--var=kittymux_sid=x1", K.CLI, "resume-prompt", "--note", "rm -rf: what the file says"])
+        self.assertEqual(shlex.split(R.inert(line, agents, limit))[-4:], note)
+        self.assertEqual(shlex.split(R.inert(line, agents, {})), ["launch", "--cwd=/a"])
+        for text in (left[3], note[3]):
+            self.assertFalse(secret in text or mask.HIDDEN in text, text)
 
     def test_a_kitty_closed_before_its_first_save_comes_back_the_same(self):
         two = [self.start("sleep", "60").pid for _ in range(2)]

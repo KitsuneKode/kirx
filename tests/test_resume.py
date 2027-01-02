@@ -431,7 +431,7 @@ class PromptTests(unittest.TestCase):
         self.assertIsNotNone(R.parse_info(json.dumps(good)))
         for bad in (dict(good, sid="--dangerously-skip-permissions"), dict(good, resume=["rm", "-rf", "~"]), dict(good, orig=[]), dict(good, mode="auto"),
                     dict(good, agent="a b; c"), dict(good, orig=["claude", 5]), dict(good, resume=["claude\0"]), dict(good, orig="claude"),
-                    dict(good, resume=["claude"] * 500)):
+                    dict(good, resume=["claude"] * 500), dict(good, orig=["claude", "--api-key", "<redacted>"]), dict(good, resume=["claude", "--settings=<redacted>", "--resume", self.SID])):
             self.assertIsNone(R.parse_info(json.dumps(bad)), bad)
         for junk in ("", "{", "[]", "null", "5"):
             self.assertIsNone(R.parse_info(junk))

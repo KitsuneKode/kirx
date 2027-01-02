@@ -51,6 +51,9 @@ def resume_summary(info: dict, records: dict | None = None, now: float | None = 
         if rec.get("tab"):
             bits.append(f"tab “{rec['tab'][:30]}”")
         lines.append("  " + " · ".join(bits))
+        kept = kittymux_journal.recoverable([dict(rec, running=False)])
+        if kept and kept[0]["left_out"] and kept[0]["argv"] == info.get("orig"):
+            lines.append("  " + kittymux_journal.start_note(kept[0]))
     return lines
 
 
@@ -58,6 +61,10 @@ def resume_prompt(argv: list[str]) -> int:
     """`kirx resume-prompt --info JSON` — what a restored agent window runs instead of the agent. Asks once, then REPLACES itself with the answer
     (exec), so the agent is the window's foreground process exactly as if it had been started directly. Enter/r resume · n new conversation · s shell ·
     a resume this and every other waiting prompt · i show the commands."""
+    if len(argv) == 2 and argv[0] == "--note":                       # a conversation kirX must not start by itself (history.start_again)
+        print("kirX: " + kittymux_place.clean(argv[1]), file=sys.stderr)
+        shell = os.environ.get("SHELL") or "/bin/sh"
+        os.execvp(shell, [shell])
     info = None
     if len(argv) == 2 and argv[0] == "--info":
         info = kittymux_resume.parse_info(argv[1])

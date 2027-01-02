@@ -30,7 +30,8 @@ if [[ $1 == rex && ${KIRX_REX_ATTACH:-} != python && -x $native && -f $native ]]
     if [[ $action == attach ]]; then
         # execfail lets an unavailable loader fall back, without retrying a running client.
         shopt -s execfail
-        if IFS= read -r -N4 magic < "$native" && [[ $magic == $'\x7fELF' ]]; then
+        # A client left from an earlier build may still take a remote address without encryption, or not know ssh:// or kept tabs: it has to say which rules it follows.
+        if abi=$(timeout -k 0.1 0.3 "$native" --kirx-abi </dev/null 2>/dev/null) && [[ $abi == rex-attach-4 ]]; then
             exec "$native" "$dir/kittymux" "$@"
         fi
     fi
