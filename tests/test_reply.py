@@ -44,7 +44,7 @@ class Screen:
 
 class ReplyTests(unittest.TestCase):
     def setUp(self):
-        self.process = "100.5"
+        self.process, self.real = "100.5", R._process
         p = mock.patch.object(R, "_process", lambda window: self.process)
         p.start()
         self.addCleanup(p.stop)
@@ -105,6 +105,18 @@ class ReplyTests(unittest.TestCase):
         self.assertIn("moved on", R.place(w, "claude", seen, "yes please"))
         self.assertEqual(w.wrote, [])
 
+    def test_a_rex_pane_whose_line_is_down_is_offered_nothing(self):
+        text = IDLE["claude"]
+        menu = MENU["claude"]
+        with mock.patch.object(R, "_process", self.real), mock.patch.object(R.os, "tcgetpgrp", lambda _fd: os.getpid()):
+            for state, there in (("", True), ("lost", False), ("", True)):
+                w, asks = Screen(text), Screen(menu)
+                w.user_vars = asks.user_vars = {"kittymux_rex_link": state}
+                self.assertEqual(bool(R.offered(w, "claude", text)), there)
+                self.assertEqual(bool(R.ids(asks, "claude", menu, "waiting")["menu_id"]), there)
+                self.assertEqual(R.place(w, "claude", None, "now run the linter") == "", there)
+                self.assertEqual(bool(w.wrote), there)
+
     def test_a_draft_is_never_mixed_with_other_words_but_a_dim_suggestion_is_not_a_draft(self):
         draft = IDLE["claude"].replace("❯ ", "❯ check the")
         w = Screen(draft, draft)
@@ -148,7 +160,7 @@ class CancelTests(unittest.TestCase):
     """Deny without a hook: one Escape, in the very menu you saw, and in nothing else."""
 
     def setUp(self):
-        self.process = "100.5"
+        self.process, self.real = "100.5", R._process
         p = mock.patch.object(R, "_process", lambda window: self.process)
         p.start()
         self.addCleanup(p.stop)

@@ -7,8 +7,8 @@ the ordinary way, so kittymux_ending ends what ran in it. Closing its OS window 
 Nothing runs here unseen: the sidebar has one row for the newest (`row`), the palette and `kirx undo list` name each one (`items`, the file
 closed-<kitty>.json). One timer, for the one that goes first; none when nothing was closed.
 
-Not kept: what closes by itself or through `kitty @`, an overlay, a dock and a pane that has docks, a Rex view (the server has its own undo),
-and the last tab of an OS window.
+Not kept: what closes by itself or through `kitty @`, an overlay, a dock and a pane that has docks, a view of this computer's Rex server (it has
+its own undo), and the last tab of an OS window. A view of another machine is kept: only the view ends when its time is up, never what it shows.
 State lives in sys.modules["_kittymux_undo_rt"]; each entry holds kitty's own Tab and Window objects."""
 from __future__ import annotations
 
@@ -122,16 +122,30 @@ def _may(boss, tm, tab, window) -> bool:
         return False                             # the OS window goes with it
     if window is not None and (window.overlay_parent is not None or any(_docks(tab, window))):
         return False
-    for w in tab if window is None else [window]:
-        uv = getattr(w, "user_vars", None) or {}
-        if uv.get("kittymux_rex_session") and uv.get("kittymux_rex_block"):
-            return False
-    return True
+    return not any(rex(w) and not elsewhere(w) for w in (tab if window is None else [window]))
+
+
+def rex(window) -> bool:
+    """It shows a program of a Rex server. Closing it ends nothing there."""
+    uv = getattr(window, "user_vars", None) or {}
+    return bool(uv.get("kittymux_rex_session") and uv.get("kittymux_rex_block"))
+
+
+def elsewhere(window) -> bool:
+    """Its server is not surely on this computer: reached over ssh, or through a port, which may be the near end of a tunnel."""
+    server = (getattr(window, "user_vars", None) or {}).get("kittymux_rex_server") or "/"
+    return not server.startswith(("/", "unix:"))
 
 
 def _name(tab, window) -> str:
+    import kittymux_rex
     from kittymux_place import clean
     title = (tab.name or tab.title) if window is None else window.title
+    if kittymux_rex.generated_window(str(title or "")):                          # Rex's number for it: as the sidebar says it (kittymux_bartext.tab_name)
+        import kittymux_bartext
+        import kittymux_scan
+        agents = [(kittymux_scan._RT.verdicts.get(str(w.id)) or {}).get("agent") for w in (tab if window is None else [window])]
+        return next((kittymux_bartext.agent_label(a) for a in agents if a), "shell")
     return clean(str(title or ""))[:60] or ("a tab" if window is None else "a pane")
 
 

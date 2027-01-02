@@ -20,6 +20,7 @@ import re
 import secrets
 
 import kittymux_inbox
+import kittymux_rexlink
 import kittymux_state
 
 TEXT_MAX = 2000
@@ -96,7 +97,10 @@ def reply_id(key: str, agent: str, process: str, tail: str) -> str:
 
 
 def _process(window) -> str:
-    """The agent's process, by its pid and the moment it started: a pid alone can come back."""
+    """The agent's process, by its pid and the moment it started: a pid alone can come back. A Rex pane whose line is down shows an old screen, and what is
+    typed there is thrown away: no process."""
+    if (getattr(window, "user_vars", None) or {}).get(kittymux_rexlink.VAR, "") not in ("", kittymux_rexlink.LINKED):
+        raise OSError("not connected")
     pgrp = os.tcgetpgrp(window.child.child_fd)
     with open(f"/proc/{pgrp}/stat", encoding="utf-8", errors="replace") as f:
         return f"{pgrp}.{f.read().rpartition(')')[2].split()[19]}"

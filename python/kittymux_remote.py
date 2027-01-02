@@ -19,6 +19,8 @@ import kittymux_rexattach as RA
 UPLOAD_PROTOCOL = "rex.data.bytes.v1"
 UPLOAD_CHUNK = 65536
 _HOST_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_HERE_RE = re.compile(r"localhost|127(\.\d{1,3}){3}")          # a forward is open to whoever reaches its port, so to no other machine
+_LINK = re.compile(r"/kirx-rex/[0-9a-f]{24}\.sock$")          # what carries a kirX over ssh is not a port somebody forwarded
 @dataclass(frozen=True)
 class ForwardSpec:
     flavor: str        # "dial" (local -> remote) | "listen" (remote -> local)
@@ -75,7 +77,7 @@ def parse_forward_spec(spec: str) -> ForwardSpec | None:
         bind, p1, thost, p2 = parts[0], _valid_port(parts[1]), parts[2], _valid_port(parts[3])
     else:
         return None
-    if p1 is None or p2 is None or not _HOST_RE.match(bind) or not _HOST_RE.match(thost):
+    if p1 is None or p2 is None or not _HERE_RE.fullmatch(bind) or not _HOST_RE.match(thost):
         return None
     return ForwardSpec(flavor=flavor, local_host=bind, local_port=p1, remote_host=thost, remote_port=p2)
 
@@ -150,7 +152,7 @@ def discover_forwards(endpoint: RA.Endpoint, *, host: str = "local") -> list[For
                 except RA.ProtocolError:
                     continue
                 fw = forwards_from_tunnel_info(sid, bid, info, host=host)
-                if fw is not None:
+                if fw is not None and not _LINK.search(fw.local):
                     out.append(fw)
     finally:
         ctrl.ws.close()

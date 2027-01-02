@@ -1,0 +1,9 @@
+# Each side of every split. A gap drops and restores the link without reading input.
+# The paste is ESC[200~ + 4096 x + Ctrl-Q Ctrl-\ Ctrl-\ tail CR + ESC[201~.
+# left  transition  right  expected when both pieces are nonempty
+live    stay        live   whole
+live    timer       live   whole
+live    gap         live   prefix
+live    drop        down   prefix
+down    stay        down   none
+down    resume      live   none

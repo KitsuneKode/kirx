@@ -17,7 +17,7 @@ New installs select the left sidebar and request cards. Kitty keeps regular head
 | Element | Target | Today |
 | --- | --- | --- |
 | Pane surface | A card for every pane, with a gap between cards | The active pane keeps its outline when a menu or card opens, including on narrow panes with no header buttons. With `cards` on (experimental, kitty 0.51.1), both left sidebar widths keep the same header height and gaps when the atlas fits. |
-| Rex pane content | Show the saved terminal, then live output, with no idle redraw | Native Linux client when built, Python fallback. Both keep the same pane and detach keys. |
+| Rex pane content | Show the saved terminal, then live output, with no idle redraw | Native Linux client when built, Python fallback. Both keep the same pane and detach keys. In a narrow pane the lost-key warning shortens to “Check keys” before action labels take its space. |
 | Pane header | 36 px, drawn in the UI font: icon, program, then the folder, dimmed and fading out | One terminal row in the terminal's font. With `cards` on (experimental, kitty 0.51.1): built |
 | Header buttons | Split right, split down, float, zoom, close, on the focused pane, with hover | None. With `cards` on (experimental, kitty 0.51.1): built |
 | Focus | The focused card is at full strength with a brighter border. The others are dimmed | At 128 DPI the focused card gets two device pixels of the theme’s foreground and the others get one quieter pixel. `card-focus-color` opts into the configured border colour. Dimming preserves at least 3:1 contrast for readable text and leaves fainter text unchanged. Inactive ink never gets stronger. |

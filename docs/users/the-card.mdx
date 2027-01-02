@@ -90,6 +90,8 @@ The card and the sidebar are drawn as pictures. That needs cairo, Pango and libr
 
 Search **Still running** to see Rex terminals without a view in this kitty. Select one and press Enter to open it. To stop a program for every viewer, open the palette from its Rex pane, choose **End shell** and confirm.
 
+A session under another machine opens on that machine. If kirX cannot find or reach it, a message names the machine and nothing opens. kirX does not connect to another machine over a plain `http://`, `host:port` or `tailnet://` address. The palette lists such a machine with a note: add it to Rex as `ssh://HOST`. For one already saved, run `rex hosts edit NAME --endpoint ssh://HOST`. A machine saved that way opens like this one. If kirX is not connected to it, its section has one row, **Connect**, with the reason. See [Another machine](/docs/users/cli-reference#another-machine). Rows for machines that Rex reaches over HTTPS show their state, but kirX cannot open them yet.
+
 Search also finds empty Rex sessions. Select an empty local session and press Enter to start a shell. The drawn sidebar lists [Rex windows](/docs/users/the-tab-bar#rex-windows) under their session names. `kirx rex status` says whether a server runs on this computer, and `kirx rex setup --start` starts it. Stopping it and signing in to Tailscale are Rex's own commands: `rex server stop` and `rex server tailscale login`. To use a specific local socket, set `KITTYMUX_REX_ENDPOINT` to its `unix://` address where you launch kitty.
 
 ## Port forwards

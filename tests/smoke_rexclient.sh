@@ -7,6 +7,7 @@
 # Needs rex, Xvfb, kitty, python3; else SKIP.
 set -u
 HOME_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+export SHELL=/bin/sh          # your own prompt may redraw over the marker when a pane gets narrower
 for dep in rex Xvfb kitty python3; do
   command -v "$dep" >/dev/null 2>&1 || { echo "SKIP: $dep not installed"; exit 0; }
 done

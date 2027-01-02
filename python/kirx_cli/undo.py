@@ -51,7 +51,7 @@ def undo_cmd(argv: list[str]) -> int:
     rows = kept(sock)
     if argv == ["list"]:
         for r in rows:
-            left = f"{r['what']}, ends in {max(0, round(r['until'] - time.time()))} s"
+            left = f"{r['what']}, {max(0, round(r['until'] - time.time()))} s left"
             print(f"  {r['id']:<4} {r['name']:<30} {c('2', left)}")
         if not rows:
             print("Nothing closed is still running.")

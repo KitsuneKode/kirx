@@ -123,12 +123,13 @@ def words(panes, noun: str = "tab", tabs: int = 1) -> tuple[str, str]:
 def describe(windows, active=None) -> list:
     """`words`' input from kitty's windows. Overlays stand for the pane under them."""
     import kittymux_agents
+    import kittymux_undo
     from kittymux_cards import foreground
     from kittymux_closerule import ideas
     out = []
     for w in sorted((w for w in windows if getattr(w, "overlay_parent", None) is None), key=lambda w: w is not active):
         uv = getattr(w, "user_vars", None) or {}
-        if uv.get("kittymux_rex_session") and uv.get("kittymux_rex_block"):
+        if kittymux_undo.rex(w):
             agent = str(uv.get("kittymux_rex_agent") or "")
             out.append((kittymux_agents.product_label(agent) if agent in kittymux_agents.AGENTS else "this pane", "rex"))
             continue
@@ -193,8 +194,8 @@ def deadline(boss, tabs=(), pane=None) -> str:
         tm = tab.tab_manager_ref() if hasattr(tab, "tab_manager_ref") else None
         if tm is None or (pane is None and len(tm.tabs) <= len(tabs)) or not undo._may(boss, tm, tab, pane):
             return ""
-    if not tabs:
-        return ""
+    if all(undo.rex(w) for w in ([pane] if pane is not None else [w for tab in tabs for w in tab])):
+        return ""                                # only views close: nothing ends (also when there are no tabs)
     duration = "1 minute" if stay == 60 else f"{stay // 60} minutes" if stay >= 60 else f"{stay:g} seconds"
     return f"Ends after {duration} unless undone." if len(tabs) == 1 else f"Jobs end after {duration} unless undone."
 

@@ -176,6 +176,30 @@ class Keeping(unittest.TestCase):
         U.close_tab(self.boss, self.b)
         self.assertEqual((self.boss.closed, self.rt.kept), ([9, 5, 6, 3], []), "the last tab, a Rex view, an overlay, and anything with the setting off")
 
+    def test_a_view_of_another_machine_comes_back_as_it_was(self):
+        """It only shows a program there. Its server has no undo for us: nothing was closed on it."""
+        import kittymux_ask as A
+        for n, server in enumerate(("ssh://studio", "http://127.0.0.1:8010", "unix:///demo/socket", "/demo/socket", "")):
+            with self.subTest(server=server):
+                pane = Window(50 + n)
+                pane.user_vars = {"kittymux_rex_session": "s", "kittymux_rex_block": "b", "kittymux_rex_server": server}
+                self.tm.tabs.append(Tab(self.tm, pane))
+                self.assertEqual(A.deadline(self.boss, [self.tm.tabs[-1]]), "", "nothing ends")
+                U.close_tab(self.boss, self.tm.tabs[-1])
+                self.assertEqual((pane.id in self.boss.closed, str(pane.id) in U.windows()), (n > 1, n < 2))
+
+    def test_what_rex_named_by_a_number_is_called_by_what_runs_there(self):
+        import kittymux_scan as scan
+        for wid, agent, name in ((60, "", "shell"), (61, "claude", "Claude")):
+            pane = Window(wid)
+            pane.user_vars = {"kittymux_rex_session": "s", "kittymux_rex_block": "b", "kittymux_rex_server": "ssh://studio"}
+            tab = Tab(self.tm, pane)
+            tab.title = "Window 0a1b2c3d"
+            self.tm.tabs.append(tab)
+            with patch.object(scan._RT, "verdicts", {str(wid): {"agent": agent}}):
+                U.close_tab(self.boss, tab)
+            self.assertEqual(U.kept()[0].name, name)
+
     def dock(self, tab, owner, wid):
         w = Window(wid, tab)
         tab.append(w)
