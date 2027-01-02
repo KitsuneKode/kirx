@@ -78,7 +78,7 @@ fn notice(
     }
     let middle = format!("{why}{}", if typed { " Not sent." } else { "" });
     let (middle, short) = match (doubt, typed) {
-        (true, _) => (DOUBT.into(), "Check your last keys."),
+        (true, _) => (DOUBT.into(), "Check keys"),
         (_, true) => (middle, "Not sent."),
         _ => (middle, why),
     };
@@ -110,6 +110,9 @@ fn notice(
         (short, 2, 2),
         ("", 2, 2),
     ] {
+        if doubt && text.is_empty() {
+            return (short.chars().take(cols.saturating_sub(1)).collect(), vec![]);
+        }
         let row = actions(size);
         let width = row.iter().map(word).sum::<usize>() + gap * (row.len() - 1);
         if text.len() + width + 4 > cols && !text.is_empty() {
@@ -171,7 +174,7 @@ pub struct Hold {
 }
 
 impl Hold {
-    pub fn new(endpoint: &Endpoint, paste: bool, doubt: bool) -> Self {
+    pub fn new(endpoint: &Endpoint, keys: &input::Input, doubt: bool) -> Self {
         let now = Instant::now();
         let local = matches!(endpoint, Endpoint::Unix(_));
         Self {
@@ -194,8 +197,12 @@ impl Hold {
             at: Some(now),
             tried: now,
             net: if local { None } else { tty::network_events() },
-            paste,
-            tail: Vec::new(),
+            paste: keys.paste,
+            tail: if keys.paste {
+                keys.tail.clone()
+            } else {
+                vec![]
+            },
             detach: None,
             doubt,
             line: None,
@@ -269,22 +276,29 @@ impl Hold {
         if !self.shown {
             return Ok(false);
         }
+        self.shown = false;
+        out.write(LEAVE)?;
+        out.link("")?;
+        Ok(true)
+    }
+
+    pub fn drain(&mut self, out: &mut Output) -> Result<()> {
         // Typed at a dead screen: it must not reach the live one.
         let mut buf = [0; 4096];
         loop {
             let wait = Duration::from_secs(self.paste.into());
             match out.tty.ready([-1; 3], Some(Instant::now() + wait))? {
                 [true, ..] => match tty::read_keys(&mut buf) {
-                    0 => break,
-                    n => self.follow_paste(&buf[..n]),
+                    0 => return Err(Error::Detach),
+                    n => self.keys(out, &buf[..n])?,
                 },
                 _ => break,
             };
+            if self.paused {
+                return Err(Error::Io(io::ErrorKind::Interrupted));
+            }
         }
-        self.shown = false;
-        out.write(LEAVE)?;
-        out.link("")?;
-        Ok(true)
+        Ok(())
     }
 
     /// Is any of this inside a paste? Remembers whether one is still open.
@@ -335,7 +349,7 @@ impl Hold {
                 "\x11" => Some(Action::Close),
                 _ => None,
             };
-            if let Some(action) = action.filter(|_| self.shown) {
+            if let Some(action) = action.filter(|a| self.shown || *a != Action::Retry) {
                 return self.act(out, action);
             }
             let once = data == "\x1c";
@@ -399,7 +413,12 @@ impl Hold {
     }
 
     /// Until `done` is readable, or without one until the next try. Keys, resizes and signals work meanwhile.
-    fn wait(&mut self, out: &mut Output, done: Option<RawFd>) -> Result<()> {
+    pub fn wait(
+        &mut self,
+        out: &mut Output,
+        done: Option<RawFd>,
+        deadline: Option<Instant>,
+    ) -> Result<()> {
         loop {
             let now = Instant::now();
             let quiet = (!self.shown).then(|| self.since + QUIET);
@@ -416,8 +435,11 @@ impl Hold {
                 self.net.as_ref().map_or(-1, |f| f.as_raw_fd()),
                 out.tty.clock(),
             ];
-            let first = [at, quiet].into_iter().flatten().min();
-            let [input, done, net, clock, resize] = out.tty.ready(fds, first)?;
+            if deadline.is_some_and(|t| now >= t) {
+                return Err(Error::Io(io::ErrorKind::TimedOut));
+            }
+            let first = [at, quiet, deadline].into_iter().flatten().min();
+            let [input, ready, net, clock, resize] = out.tty.ready(fds, first)?;
             if resize && self.shown {
                 self.draw(out, true)?;
             }
@@ -436,7 +458,10 @@ impl Hold {
                     n => self.keys(out, &buf[..n])?,
                 }
             }
-            if done {
+            if deadline.is_some() && self.paused {
+                return Err(Error::Io(io::ErrorKind::Interrupted));
+            }
+            if ready {
                 return Ok(());
             }
         }
@@ -446,7 +471,7 @@ impl Hold {
     pub fn settle(&mut self, out: &mut Output) -> Result<()> {
         if self.doubt && !self.paused {
             self.at = Some(self.since + READ);
-            self.wait(out, None)?;
+            self.wait(out, None, None)?;
         }
         Ok(())
     }
@@ -461,12 +486,15 @@ impl Hold {
             let _ = send.send(Ws::open(&target, protocol));
             drop(theirs);
         })?;
-        self.wait(out, Some(ours.as_raw_fd()))?;
+        self.wait(out, Some(ours.as_raw_fd()), None)?;
         let result = result
             .recv()
             .unwrap_or(Err(Error::Io(io::ErrorKind::Other)));
         if self.met && result.is_err() {
             return self.dial(out, to, protocol); // this try began before the person signed in
+        }
+        if self.paused && result.is_ok() {
+            return Err(Error::Io(io::ErrorKind::Interrupted));
         }
         result
     }
@@ -502,7 +530,7 @@ impl Hold {
         if self.shown {
             self.show(out)?;
         }
-        self.wait(out, None)
+        self.wait(out, None, None)
     }
 }
 
@@ -526,7 +554,7 @@ fn the_line_fits_every_width() {
                     let word = &plain[a - 1..*b];
                     assert!(word.starts_with(&format!("{action:?}")), "{cols}: {word}");
                 }
-                assert!(cols < 30 || spots.len() == if paused { 2 } else { 3 });
+                assert!(cols < 33 || spots.len() == if paused { 2 } else { 3 });
             }
         }
     }

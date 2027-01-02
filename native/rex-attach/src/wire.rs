@@ -347,15 +347,6 @@ impl Ws {
         Ok(None)
     }
 
-    pub fn receive(&mut self, deadline: Instant) -> Result<(u8, Vec<u8>)> {
-        loop {
-            if let Some(msg) = self.message()? {
-                return Ok(msg);
-            }
-            crate::tty::readable(self.fd(), deadline)?;
-            self.read()?;
-        }
-    }
     pub fn close(&mut self) {
         // Do not let shutdown wait behind a full socket.
         let _ = crate::tty::nonblock(self.fd());

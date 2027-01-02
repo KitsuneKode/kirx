@@ -534,9 +534,9 @@ class Follower:
     """One bounded connection worker. Callbacks receive immutable display data."""
     addresses = ()
 
-    def __init__(self, client: Client, host_id: str, label: str, notify, addresses=(), warm=False):
+    def __init__(self, client: Client, host_id: str, label: str, notify, addresses=()):
         self.client, self.host_id, self.label, self.notify = client, host_id, label, notify
-        self.addresses, self.warm = addresses, warm
+        self.addresses = addresses
         self.stop = threading.Event()
         self.host: Host | None = None
         self.lock = threading.Lock()
@@ -557,7 +557,7 @@ class Follower:
 
     def _linked(self) -> Host | None:
         """What the process that keeps the link wrote down. Reading it costs the far machine nothing."""
-        if not self.behind or not (found := rexssh.rows(self.behind)):
+        if not self.behind or (found := rexssh.rows(self.behind)).get("host_id") != self.host_id:
             return None
         sessions = tuple(Session(**{**s, "block_states": tuple(map(tuple, s["block_states"])),
                                     "rows": tuple(Window(**{**w, "marks": tuple(w["marks"])}) for w in s["rows"])}) for s in found["sessions"])
@@ -595,9 +595,6 @@ class Follower:
                     self._publish(None)
             else:
                 self._publish(self._linked())
-                if self.warm and self.behind:
-                    self.warm = False                   # once for each time the palette is opened
-                    rexssh.warm(self.behind)
             self.stop.wait(_RETRY if direct or not self.behind else 1)
 
     def _read(self, client: Client, exit_empty: bool) -> None:
@@ -665,12 +662,12 @@ class Follower:
 
 
 class Feed:
-    """Discover hosts off the UI thread and own their followers until closed. `warm`: the person is choosing where to go."""
+    """Discover hosts off the UI thread and own their followers until closed."""
 
     window_rows = True
 
-    def __init__(self, notify=lambda: None, warm=False):
-        self.notify, self.warm = notify, warm
+    def __init__(self, notify=lambda: None):
+        self.notify = notify
         self.stop = threading.Event()
         self.wake = threading.Event()
         self.lock = threading.Lock()
@@ -720,7 +717,7 @@ class Feed:
                         for key in hosts:
                             hid, label, addresses = key
                             if key not in workers:
-                                workers[key] = Follower(client, hid, label, self.notify, addresses, self.warm)
+                                workers[key] = Follower(client, hid, label, self.notify, addresses)
                         followers = tuple(workers[key] for key in hosts)
                         changed = followers != self.followers
                         self.followers = followers

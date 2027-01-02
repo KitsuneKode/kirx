@@ -56,42 +56,11 @@ struct Welcome {
     keep: Duration,
     nonce: u64,
 }
-fn open_data(
-    mut ws: Ws,
-    hello: &[u8],
-    meanwhile: impl FnOnce() -> Result<()>,
-) -> Result<(Ws, Welcome)> {
-    ws.send(2, hello)?;
-    meanwhile()?;
-    let (op, b) = ws.receive(Instant::now() + TIMEOUT)?;
-    if op != 2 {
-        return Err(Error::Protocol("expected a binary Rex data welcome"));
-    }
-    if b.len() == 2 && b[0] == 130 {
-        return Err(Error::Rejected(b[1]));
-    }
-    if b.len() != 32 || b[0] != 129 || b[17..20] != [0; 3] {
-        return Err(Error::Protocol("invalid Rex data welcome"));
-    }
-    let nonce = u64::from_le_bytes(b[24..].try_into().unwrap());
-    if nonce == 0 {
-        return Err(Error::Protocol("Rex data welcome has no channel nonce"));
-    }
-    let keep = Duration::from_millis(u32::from_le_bytes(b[20..24].try_into().unwrap()) as u64);
-    Ok((
-        ws,
-        Welcome {
-            token: b[1..17].try_into().unwrap(),
-            keep,
-            nonce,
-        },
-    ))
-}
-
 struct Client {
     endpoint: Endpoint,
     out: output::Output,
     keys: input::Input,
+    hold: Option<Hold>,
     target: Value,
     control: Option<control::Control>,
     token: Value,
@@ -112,6 +81,63 @@ struct Client {
 }
 
 impl Client {
+    fn readable(&mut self, fd: std::os::fd::RawFd, deadline: Instant) -> Result<()> {
+        match &mut self.hold {
+            Some(hold) => hold.wait(&mut self.out, Some(fd), Some(deadline)),
+            None => tty::readable(fd, deadline),
+        }
+    }
+    fn receive(&mut self, ws: &mut Ws) -> Result<(u8, Vec<u8>)> {
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            if let Some(msg) = ws.message()? {
+                return Ok(msg);
+            }
+            self.readable(ws.fd(), deadline)?;
+            ws.read()?;
+        }
+    }
+
+    fn paint(&mut self, content: &[u8]) -> Result<()> {
+        self.out.painted = true;
+        self.out.write(b"\x1b[!p\x1b[2J\x1b[H")?;
+        self.out.write(content)
+    }
+
+    fn open_data(
+        &mut self,
+        mut ws: Ws,
+        hello: &[u8],
+        initial: Option<&[u8]>,
+    ) -> Result<(Ws, Welcome)> {
+        ws.send(2, hello)?;
+        if let Some(screen) = initial {
+            self.paint(screen)?;
+        }
+        let (op, b) = self.receive(&mut ws)?;
+        if op != 2 {
+            return Err(Error::Protocol("expected a binary Rex data welcome"));
+        }
+        if b.len() == 2 && b[0] == 130 {
+            return Err(Error::Rejected(b[1]));
+        }
+        if b.len() != 32 || b[0] != 129 || b[17..20] != [0; 3] {
+            return Err(Error::Protocol("invalid Rex data welcome"));
+        }
+        let nonce = u64::from_le_bytes(b[24..].try_into().unwrap());
+        if nonce == 0 {
+            return Err(Error::Protocol("Rex data welcome has no channel nonce"));
+        }
+        let keep = Duration::from_millis(u32::from_le_bytes(b[20..24].try_into().unwrap()) as u64);
+        Ok((
+            ws,
+            Welcome {
+                token: b[1..17].try_into().unwrap(),
+                keep,
+                nonce,
+            },
+        ))
+    }
     fn ticket_request(&self) -> Value {
         let mut args = self.target.clone();
         args["data_ref_id"] = json!("terminal");
@@ -126,7 +152,7 @@ impl Client {
         self.spare = Some(spare);
         Ok(())
     }
-    fn fresh(&mut self, hold: Option<&mut Hold>) -> Result<Option<Value>> {
+    fn fresh(&mut self) -> Result<Option<Value>> {
         let res = self.call("data.connect", self.ticket_request())?;
         let ticket = res["ticket"]
             .as_str()
@@ -149,25 +175,15 @@ impl Client {
         let spare = self.spare.take().and_then(|s| s.recv().ok()?.ok());
         let ws = match spare {
             Some(ws) => ws,
+            None if self.hold.is_some() => self.dial(DATA)?,
             None => Ws::open(&self.endpoint, DATA)?,
         };
         let content = screen["content"]
             .as_str()
             .ok_or(Error::Protocol("invalid terminal format"))?;
-        let (ws, welcome) = open_data(ws, &hello, || {
-            self.out.painted = true;
-            if let Some(hold) = hold {
-                self.leave(hold)?;
-                self.out.write(b"\x1b[?1049l")?;
-                // Rex sends the history again. Drop ours where the pane is only this client, or it would be there twice.
-                // SAFETY: both calls only read ids of this process.
-                if unsafe { libc::getsid(0) == libc::getpid() } {
-                    self.out.write(b"\x1b[3J")?;
-                }
-            }
-            self.out.write(b"\x1b[!p\x1b[2J\x1b[H")?;
-            self.out.write(content.as_bytes())
-        })?;
+        let mut picture = self.hold.as_ref().map(|_| content.as_bytes().to_vec());
+        let initial = picture.is_none().then_some(content.as_bytes());
+        let (ws, welcome) = self.open_data(ws, &hello, initial)?;
         self.control.as_mut().unwrap().sent.clear();
         self.stream = output::Stream::new(welcome.nonce);
         self.welcome = Some(welcome);
@@ -182,7 +198,14 @@ impl Client {
                 let part = blob["data"]
                     .as_str()
                     .ok_or(Error::Protocol("invalid terminal part"))?;
-                self.out.write(part.as_bytes())?;
+                if let Some(picture) = &mut picture {
+                    if offset + part.len() > 64 * wire::MAX {
+                        return Err(Error::Protocol("Rex terminal picture is too large"));
+                    }
+                    picture.extend(part.as_bytes());
+                } else {
+                    self.out.write(part.as_bytes())?;
+                }
                 if blob["eof"] == true {
                     break;
                 }
@@ -194,6 +217,17 @@ impl Client {
                 offset += part.len();
             }
         }
+        if let Some(picture) = picture {
+            self.hold.as_mut().unwrap().drain(&mut self.out)?;
+            self.leave()?;
+            self.out.write(b"\x1b[?1049l")?;
+            // Rex sends the history again. Clear ours only where the pane is this client alone.
+            // SAFETY: both calls only read ids of this process.
+            if unsafe { libc::getsid(0) == libc::getpid() } {
+                self.out.write(b"\x1b[3J")?;
+            }
+            self.paint(&picture)?;
+        }
         Ok(process.get("last_exit").filter(|v| !v.is_null()).cloned())
     }
 
@@ -203,17 +237,18 @@ impl Client {
         self.data = None;
         self.broken = None;
         let deadline = Instant::now() + self.welcome.as_ref().unwrap().keep;
-        let mut hold = Hold::new(&self.endpoint, self.keys.paste, self.doubt);
+        let mut hold = Hold::new(&self.endpoint, &self.keys, self.doubt);
         if self.doubt {
             hold.show(&mut self.out)?;
         }
+        self.hold = Some(hold);
         let result = loop {
-            let resume = !fresh && !hold.shown && Instant::now() < deadline;
+            let resume = !fresh && !self.hold.as_ref().unwrap().shown && Instant::now() < deadline;
             let attempt = if resume {
-                self.resume(&mut hold)
+                self.resume()
             } else {
                 fresh = true;
-                self.rejoin(&mut hold)
+                self.rejoin()
             };
             let err = match attempt {
                 Ok(None) => continue, // resuming will not do any more
@@ -231,49 +266,69 @@ impl Client {
                 self.control = None;
             }
             self.data = None;
-            if let Err(err) = hold.failed(&mut self.out, &err) {
+            if let Err(err) = self.hold.as_mut().unwrap().failed(&mut self.out, &err) {
                 break Err(err);
             }
         };
-        self.leave(&mut hold)?;
+        self.leave()?;
+        self.hold = None;
         result
     }
+    fn dial(&mut self, protocol: &'static str) -> Result<Ws> {
+        self.hold
+            .as_mut()
+            .unwrap()
+            .dial(&mut self.out, &self.endpoint, protocol)
+    }
     /// Carry on with the old stream, if the server kept it. Ok(None): our line is on the screen, so it will not do.
-    fn resume(&mut self, hold: &mut Hold) -> Result<Option<Option<Value>>> {
-        let ws = hold.dial(&mut self.out, &self.endpoint, DATA)?;
-        if hold.shown {
+    fn resume(&mut self) -> Result<Option<Option<Value>>> {
+        let ws = self.dial(DATA)?;
+        if self.hold.as_ref().unwrap().shown {
             return Ok(None);
         }
         let old = self.welcome.as_ref().unwrap();
         let mut hello = vec![2];
         hello.extend(old.token);
         hello.extend(self.stream.received.to_le_bytes());
-        let (ws, welcome) = open_data(ws, &hello, || Ok(()))?;
-        if old.nonce != welcome.nonce {
+        let nonce = old.nonce;
+        let (ws, welcome) = self.open_data(ws, &hello, None)?;
+        if nonce != welcome.nonce {
             return Err(Error::Protocol(
                 "Rex changed the terminal channel during resume",
             ));
         }
         self.welcome = Some(welcome);
         self.data = Some(ws);
-        self.restore_control(None)?;
+        if !self.hold.as_ref().unwrap().shown {
+            let ws = if self.control.is_none() {
+                Some(self.dial(CONTROL)?)
+            } else {
+                None
+            };
+            self.restore_control(ws)?;
+            self.hold.as_mut().unwrap().drain(&mut self.out)?;
+        }
+        if self.hold.as_ref().unwrap().shown {
+            self.data = None;
+            return Ok(None);
+        }
         Ok(Some(None))
     }
     /// A new picture, on a new connection where the old one is not known to work.
-    fn rejoin(&mut self, hold: &mut Hold) -> Result<Option<Option<Value>>> {
-        if hold.shown {
+    fn rejoin(&mut self) -> Result<Option<Option<Value>>> {
+        if self.hold.as_ref().unwrap().shown {
             self.control = None;
         }
         let ws = match self.control {
-            None => Some(hold.dial(&mut self.out, &self.endpoint, CONTROL)?),
+            None => Some(self.dial(CONTROL)?),
             _ => None,
         };
         self.restore_control(ws)?;
-        hold.settle(&mut self.out)?;
-        self.fresh(Some(hold)).map(Some)
+        self.hold.as_mut().unwrap().settle(&mut self.out)?;
+        self.fresh().map(Some)
     }
-    fn leave(&mut self, hold: &mut Hold) -> Result<()> {
-        if hold.leave(&mut self.out)? {
+    fn leave(&mut self) -> Result<()> {
+        if self.hold.as_mut().unwrap().leave(&mut self.out)? {
             self.keys = Default::default(); // what was not sent by now is not sent at all
             self.close_paste = self.far_paste;
             self.doubt = false;
@@ -339,7 +394,7 @@ impl Client {
     }
     fn follow(&mut self, query: &str) -> Result<()> {
         self.connect(Some(query), None)?;
-        let mut exit = self.fresh(None)?;
+        let mut exit = self.fresh()?;
         let mut answer = None; // the line must carry something by then
         let tunnel = matches!(self.endpoint, Endpoint::Tcp(..));
         let mut ask = Instant::now() + QUIET; // when a server at the end of a tunnel is asked whether it is still there
@@ -521,6 +576,7 @@ fn attach(mut endpoint: Endpoint, query: String) -> Result<()> {
         endpoint,
         out: output::Output::new(tty::Tty::open()?),
         keys: Default::default(),
+        hold: None,
         target,
         control: None,
         token: Value::Null,

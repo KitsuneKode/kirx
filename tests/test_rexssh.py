@@ -1,5 +1,6 @@
 """The link to a machine behind ssh, without a network: a stand-in for ssh writes down how it was called. tests/probe_rexssh.py has the
 real thing."""
+import fcntl
 import json
 import os
 import shutil
@@ -80,7 +81,9 @@ class SshTests(Case):
             self.assertEqual("-oBatchMode=yes" in said, not ask)
             self.assertEqual(said[-2:], ["--", HOST])
             self.assertIn("-oControlPath=" + S._file(HOST, "ssh"), said)
-            self.assertFalse([a for a in said if "hostkey" in a.lower() or "knownhosts" in a.lower() or a == "-F"])
+            self.assertIn("-oStrictHostKeyChecking=" + ("ask" if ask else "yes"), said)
+            self.assertIn("-oUpdateHostKeys=no", said)
+            self.assertNotIn("-F", said)
 
     def test_what_ssh_said_becomes_one_state(self):
         for said, state, act in (("Host key verification failed.", link.REFUSED, "Answer"),
@@ -94,6 +97,11 @@ class SshTests(Case):
             self.assertTrue(found.why.isascii() and found.why.startswith(("studio", "Cannot reach studio")), found.why)
         self.assertEqual(S.unanswered("sh: rex: command not found", HOST).why, "Rex is not installed on studio.")
         self.assertEqual(S.unanswered("", HOST).why, "Rex is not running on studio.")
+
+    def test_host_key_needs_the_person(self):
+        for message in ("Host key verification failed.", "REMOTE HOST IDENTIFICATION HAS CHANGED!"):
+            with self.subTest(message=message):
+                self.assertIn("needs you to sign in", S.explain(message, HOST).why)
 
     def test_a_refused_login_is_not_tried_again_without_the_person(self):
         self.ssh("me@studio: Permission denied (publickey).")
@@ -218,9 +226,13 @@ class NameTests(Case):
             blocks = [{"block_id": "block:a", "creator_name": S.TERMINAL}, {"block_id": "block:b", "creator_name": creator}]
             view = {"active_window_id": "w2", "windows": [{"window_id": "w1", "focused_block_id": "block:a"},
                                                          {"window_id": "w2", "focused_block_id": "block:b", "layers": [{"blocks": blocks}]}]}
-            S._write(S._file(HOST, "rows"), {"sessions": [{"id": sid, "label": "lab"}, {"id": other, "label": label}],
+            S._write(S._file(HOST, "rows"), {"keeper": os.getpid(), "sessions": [{"id": sid, "label": "lab"}, {"id": other, "label": label}],
                                              "views": {sid: view}, "blocks": {"block:a": sid}})
         Path(S.socket_path(HOST)).touch()
+        keeper = self.enterContext(open(S._file(HOST, "lock"), "w"))
+        fcntl.flock(keeper, fcntl.LOCK_EX)
+        keeper.write(str(os.getpid()))
+        keeper.flush()
         rows()
         for name in ("lab", sid, sid.partition(":")[2]):
             self.assertEqual(S.find(HOST, name), {"session_id": sid, "block_id": "block:b"})
@@ -233,32 +245,42 @@ class NameTests(Case):
         self.assertEqual(S.find(HOST, "lab"), {}, "no terminal")
 
 
-class WarmTests(Case):
-    def warmed(self, here, *found):
-        self.note(*found)
-        with mock.patch.dict(os.environ, KITTY_PID=here), mock.patch.object(S, "_start") as start:
-            S.warm(HOST)
-        return start.called
+class ListingTests(Case):
+    def test_only_the_live_keepers_saved_machine_gets_its_rows(self):
+        self.note(link.LINKED, 1.0, "")
+        Path(S.socket_path(HOST)).touch()
+        client = R.Client("rex")
+        with mock.patch.object(R.Client, "discover", return_value=client), mock.patch.object(
+                client, "hosts", return_value=[(STUDIO, "studio", (HOST,))]):
+            desk = K.Desk(HOST, mock.Mock(request_id=0), K.saved_machine(HOST))
+        self.addCleanup(desk.door.close)
+        desk.listed({"payload": {"sessions": []}})
+        desk.publish()
+        follower = R.Follower.__new__(R.Follower)
+        follower.addresses, follower.host_id, follower.label = (HOST,), STUDIO, "studio"
+        with open(S._file(HOST, "lock"), "w") as keeper:
+            fcntl.flock(keeper, fcntl.LOCK_EX)
+            keeper.write("0")
+            keeper.flush()
+            with self.subTest("another keeper"):
+                self.assertIsNone(follower._linked())
+            keeper.seek(0)
+            keeper.write(str(os.getpid()))
+            keeper.flush()
+            self.assertIsNotNone(follower._linked())
+            follower.host_id = STUDIO[:-1] + "3"
+            with self.subTest("replacement"):
+                self.assertIsNone(follower._linked())
+        with self.subTest("dead keeper"):
+            self.assertEqual(S.rows(HOST), {})
 
-    def test_only_a_machine_this_kitty_has_opened_is_opened_early(self):
-        gone = (link.LET_GO, 1.0, "Link closed.", "Connect")
-        self.assertFalse(self.warmed("7", *gone), "never opened")
-        S._write(S._file(HOST, "met"), "7", raw=True)
-        self.assertTrue(self.warmed("7", *gone))
-        self.assertFalse(self.warmed("8", *gone), "another kitty")
-        self.assertFalse(self.warmed("", *gone))
-        self.assertTrue(self.warmed("7", link.LOST, 1.0, "Connection lost."))
-        self.assertFalse(self.warmed("7", link.LOST, None, "Cannot reach studio."), "it was tried, and never answered")
-        self.assertFalse(self.warmed("7", link.ASLEEP, 1.0, "studio is asleep.", "Wake"), "it would wake it")
-        self.assertFalse(self.warmed("7", link.REFUSED, 1.0, "studio did not accept the login.", "Answer"), "only the person can")
-
-    def test_a_list_that_only_shows_it_does_not(self):
-        with mock.patch.object(S, "warm") as warm:
-            for wanted in (False, True):
-                follower = R.Follower(R.Client("rex", "", local=False), STUDIO, "studio", lambda: None, (HOST,), warm=wanted)
-                time.sleep(.2)
-                follower.close()
-                self.assertEqual(warm.called, wanted)
+    def test_opening_the_palette_does_not_connect(self):
+        from tests.test_modal import _load_palette
+        kit = _load_palette()
+        palette = mock.Mock(rex_feed=None)
+        with mock.patch.object(kit.R, "Feed") as feed:
+            kit.Palette._start_palette(palette)
+        feed.assert_called_once_with(palette._rex_moved)
 
 
 class SharedLineTests(Case):

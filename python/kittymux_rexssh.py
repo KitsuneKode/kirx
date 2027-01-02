@@ -116,27 +116,13 @@ def linked(host):
     return _accepts(_file(host, "line"))
 
 
-def warm(host):
-    """The person opened this machine from this kitty before, and is about to choose again: connect already, if that asks nothing.
-    A link that nobody uses after all ends within a minute or so."""
-    here = os.environ.get("KITTY_PID")
-    try:
-        with open(_file(host, "met")) as f:
-            if here and f.read() == here and (found := state(host)).heard and found.state in (link.LET_GO, link.LOST):
-                open_link(host, early=True)
-    except OSError:
-        pass                                                                 # the row says why, as before
-
-
-def open_link(host, ask=False, early=False):
+def open_link(host, ask=False):
     """The path of the local socket, connecting first if need be. `ask`: a person is at this terminal and may answer ssh."""
     path, there = socket_path(host), linked(host)
     if ask and (not there or rows(host).get("lag", 0) >= FAR):
         with open("/dev/tty", "w") as screen:                                # the picture clears it
             print(f"Connecting to {name(host)}.", file=screen, end="\r\n")
     _private_folder(host)
-    if ask:
-        _write(_file(host, "met"), os.environ.get("KITTY_PID", ""), raw=True)
     if there:
         return path
     with open(_file(host, "turn"), "w") as turn:
@@ -147,7 +133,7 @@ def open_link(host, ask=False, early=False):
         if linked(host):
             return path
         found = state(host)
-        if found.waits and not ask and not (early and found.state == link.LET_GO):
+        if found.waits and not ask:
             raise Unlinked(found)
         try:
             _start(host, turn)
@@ -160,11 +146,11 @@ def open_link(host, ask=False, early=False):
 
 
 def rows(host):
-    """What is running there, as the link's process last wrote it: {"sessions", "views", "blocks", "lag"}."""
+    """Only the current keeper can vouch for a list, even when a dead keeper left its socket behind."""
     try:
         with open(_file(host, "rows"), encoding="utf-8") as f:
             found = json.load(f)
-        return found if isinstance(found, dict) and os.path.exists(socket_path(host)) else {}
+        return found if isinstance(found, dict) and _held(host, found.get("keeper", 0)) and os.path.exists(socket_path(host)) else {}
     except (OSError, ValueError):
         return {}
 
@@ -259,13 +245,14 @@ def _free(lock):
         return False
 
 
-def _held(host):
+def _held(host, keeper=None):
     try:
         with open(_file(host, "lock")) as lock:
-            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return keeper is None or lock.read() == str(keeper)
             return False
-    except BlockingIOError:
-        return True
     except OSError:
         return False
 
@@ -280,7 +267,7 @@ def at_prompt():
 
 def _start(host, turn):
     """Start the process that keeps the link, and stay until it is up or has failed. It holds the turn as long, also if we end first: a
-    palette is closed, and the pane it opened must wait for that link and not start another."""
+    second pane must wait for that link and not start another."""
     keeper = subprocess.Popen(["python3", os.path.join(os.path.dirname(os.path.realpath(__file__)), "kittymux_rexkeep.py"), host, str(turn.fileno())],
                               pass_fds=[turn.fileno()], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
     with keeper.stdout:
@@ -302,9 +289,9 @@ def explain(said, host):
     if "is suspended" in said:
         return Link(link.ASLEEP, None, f"{at} is asleep.", "Wake")
     if "identification has changed" in said:
-        return Link(link.REFUSED, None, f"{at} has another host key now. Check why.", "Answer")
+        return Link(link.REFUSED, None, f"{at} needs you to sign in. Its host key changed.", "Answer")
     if "host key verification failed" in said:
-        return Link(link.REFUSED, None, f"{at} has a host key to check.", "Answer")
+        return Link(link.REFUSED, None, f"{at} needs you to sign in. Check its host key.", "Answer")
     if "permission denied" in said or "authentication fail" in said:
         return Link(link.REFUSED, None, f"{at} did not accept the login.", "Answer")
     if "connection refused" in said:
@@ -325,8 +312,10 @@ def unanswered(said, host):
 
 def sign_on(host, ask=False, **kw):
     """Start the one connection. It goes to the background once it is signed in, and everything else travels in it."""
-    quiet = [] if ask else ["-oBatchMode=yes"]                               # nobody is there to answer
-    return subprocess.run(["ssh", *quiet, "-fN", "-oControlMaster=yes", "-oControlPath=" + _file(host, "ssh"), f"-oControlPersist={PERSIST}",
+    quiet = [] if ask else ["-oBatchMode=yes", "-oLogLevel=ERROR"]                               # nobody is there to answer
+    check = "ask" if ask else "yes"
+    return subprocess.run(["ssh", *quiet, f"-oStrictHostKeyChecking={check}", "-oUpdateHostKeys=no", "-fN",
+                           "-oControlMaster=yes", "-oControlPath=" + _file(host, "ssh"), f"-oControlPersist={PERSIST}",
                            "-oClearAllForwardings=yes", "-oRemoteCommand=none", "-oStreamLocalBindMask=0177", "-oStreamLocalBindUnlink=yes",
                            "--", host.rstrip("/")], **kw).returncode == 0
 

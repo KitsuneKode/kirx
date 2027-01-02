@@ -44,7 +44,7 @@ class TerminalInput:
         if self.pending and now >= self.detach_by:
             out.extend(self.pending)
             self.pending = b""
-        if self.buffer and now >= self.flush_by:
+        if self.buffer and not self.paste and now >= self.flush_by:
             out.extend(self.pending)
             out.extend(self.buffer)
             self.pending = b""

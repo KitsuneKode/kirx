@@ -1,5 +1,6 @@
 """A lost connection, in both actual CLI processes: what the pane says, and what reaches the program afterwards."""
 import os
+import select
 import re
 import signal
 import socket
@@ -9,7 +10,7 @@ import termios
 import time
 import unittest
 
-from bench_rexattach import CREATOR, Pane, ROOT, frame, message
+from bench_rexattach import CREATOR, Pane, ROOT, WELCOME, frame, message
 from conformance_rexattach import END, WRITE
 
 sys.path.insert(0, str(ROOT / "python"))
@@ -91,6 +92,78 @@ class Hold(unittest.TestCase):
         said = p.until(b"live")
         self.assertNotIn(PUSH, said)
         self.assertNotIn("lost", plain(said))
+
+    def test_typing_during_resume_is_refused_until_a_new_picture(self):
+        p = self.pane()
+        p.data.close()
+        sock = p.accept("data", "rex.data.terminal.v1")
+        self.assertEqual(message(sock)[0], 2)
+        os.write(p.fd, b"echo offline\r")
+        self.assertTrue(select.select([p.fd], [], [], 1.5)[0], "no warning while waiting for welcome")
+        self.assertIn("Not sent.", plain(p.until(LINE)))
+        sock.sendall(frame(WELCOME))
+        p.control(reconnect=True)
+        p.fresh()
+        self.first_write(p)
+
+    def test_controls_during_handshakes(self):
+        for stage, key in (("resume", b"\x10"), ("control", b"\x1c\x1c"), ("screen", b"\x11"),
+                           ("welcome", b"\x11"), ("blob", b"\x11")):
+            with self.subTest(stage=stage), Pane() as p:
+                p.open()
+                if stage == "resume":
+                    p.data.close()
+                    sock = p.accept("data", "rex.data.terminal.v1")
+                    message(sock)
+                else:
+                    self.lose(p)
+                    self.back(p)
+                    os.write(p.fd, b"\r")
+                    if stage == "control":
+                        p.hello(reconnect=True)
+                    else:
+                        p.control(reconnect=True)
+                        p.reply("data.connect", {"ticket": "A" * 22})
+                        p.reply(CREATOR + ".process")
+                        if stage == "screen":
+                            self.assertEqual(message(p.ctrl)["method"], CREATOR + ".format")
+                        else:
+                            p.reply(CREATOR + ".format", {"content": "first", "id": "part", "eof": False})
+                            sock = p.accept("data", "rex.data.terminal.v1")
+                            message(sock)
+                            if stage == "blob":
+                                sock.sendall(frame(WELCOME))
+                                self.assertEqual(message(p.ctrl)["method"], CREATOR + ".blob_read")
+                os.write(p.fd, key)
+                if stage == "resume":
+                    self.assertIn("Not trying again.", plain(p.until(LINE)))
+                    self.assertEqual(sock.recv(1), b"")
+                    self.assertFalse(select.select([p.listener, p.ctrl], [], [], .2)[0])
+                    os.write(p.fd, b"\x11")
+                self.closed(p)
+
+    def test_split_paste_end_outlives_the_escape_timeout(self):
+        p = self.pane()
+        text = rexhold.PASTE + b"x" * 4086
+        os.write(p.fd, text + rexhold.PASTE_END[:4])
+        time.sleep(.12)
+        os.write(p.fd, rexhold.PASTE_END[4:])
+        sent = b""
+        while len(sent) < len(text) + len(rexhold.PASTE_END):
+            sent += p.reply(WRITE)["args"]["data"].encode()
+        self.assertEqual(sent, text + rexhold.PASTE_END)
+        os.write(p.fd, b"\x1c\x1c")
+        self.assertEqual(p.child.wait(2), 0)
+
+    def test_narrow_warning_survives_without_actions(self):
+        for cols in (40, 18):
+            with self.subTest(cols=cols), Pane() as p:
+                p.open()
+                os.write(p.fd, b"x")
+                message(p.ctrl)
+                termios.tcsetwinsize(p.fd, (24, cols))
+                said = plain(self.lose(p, b"\x1b[2K"))
+                self.assertIn("Check keys", said)
 
     def test_a_paste_cut_in_two_is_closed_first(self):
         for answered in (True, False):
