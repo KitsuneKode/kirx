@@ -116,6 +116,20 @@ class GuardTests(unittest.TestCase):
         G.lapse(2)
         self.assertTrue(G.asking(8))
 
+    def test_an_idle_kitty_is_woken_to_take_the_question_away(self):
+        import time
+        from types import ModuleType, SimpleNamespace
+        from unittest.mock import patch
+        calls = []
+        tm = SimpleNamespace(mark_tab_bar_dirty=lambda: calls.append("marked"))
+        tab = SimpleNamespace(active_window=None, tab_manager_ref=lambda: tm)
+        window = SimpleNamespace(tabref=lambda: tab, update_title_bar=lambda is_active: None)
+        fast = SimpleNamespace(get_boss=lambda: SimpleNamespace(window_id_map={7: window}), wakeup_main_loop=lambda: calls.append("woken"))
+        G.decide("window", 7, [7], now=time.monotonic() - G.CONFIRM_S - 1)
+        with patch.dict(sys.modules, {"kitty": ModuleType("kitty"), "kitty.fast_data_types": fast}):
+            G.lapse(1)
+        self.assertEqual(calls, ["marked", "woken"])
+
     def test_the_question_is_one_line_and_names_the_key(self):
         q = G.question("Claude Code", "working", "ctrl+shift+w")
         self.assertEqual(q, "Close Claude Code? It is working · ctrl+shift+w again")
