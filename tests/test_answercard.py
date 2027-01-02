@@ -103,6 +103,7 @@ class Card:
 
     def __init__(self, page="request", arg=EV):
         self.page, self.arg, self.data, self.alive, self.busy, self.result, self.said, self.root = page, arg, {"about": "w4242.7"}, True, False, "", [], Path("/nowhere")
+        self.visit, self.enter, self.landing = object(), False, None
         self.cur, self.room, self.went, self.copied = types.SimpleNamespace(query=""), (56, 99), [], []
         self.cmd = types.SimpleNamespace(write_to_clipboard=self.copied.append)
 
@@ -173,6 +174,70 @@ class ChooseTests(unittest.TestCase):
             later.pop()()
         self.assertEqual(asked, [("hooks", "--for", "w4242.7", "--json")])            # once
         self.assertEqual(picks(AC.items(card)), ["Go to its pane", "Allow and deny from here"])
+
+    def page(self, offers, arg=EV):
+        """A card on the request page whose `offers` come one a read; every timer waits in `later`."""
+        card, later = Card(arg=arg), []
+        card.data, card._rebuild, card.reads = {}, lambda: None, []
+        card.asyncio_loop = types.SimpleNamespace(call_later=lambda _s, again: later.append(again))
+        for p in (mock.patch.object(AC.requests, "offer", lambda *_a: (card.reads.append(1), offers.pop(0) if len(offers) > 1 else offers[0])[1]),
+                  mock.patch.object(AC, "_cli", lambda *_a, **_kw: (0, json.dumps({**PLAN, "state": "on"}), ""))):
+            p.start()
+            self.addCleanup(p.stop)
+        return card, later
+
+    def test_a_page_left_and_opened_again_is_read_once_at_a_time(self):
+        card, later = self.page([offer(reply="a" * 16, state="idle")], {**EV, "kind": "done"})
+        AC.read(card, "/state")
+        for _ in range(3):                                                # Reply and back, before the next read
+            card.visit = object()
+            AC.read(card, "/state")
+        reads = len(card.reads)
+        for again in later[:]:
+            later.remove(again)
+            again()
+        self.assertEqual((len(card.reads) - reads, len(later)), (1, 1))
+
+    def test_an_agent_back_at_its_prompt_is_offered_a_reply_after_a_hook_was_read(self):
+        card, later = self.page([offer(menu="c" * 16), offer(reply="a" * 16, state="idle"), offer(menu="d" * 16)])
+        AC.read(card, "/state")
+        self.assertIn("asked in the pane", next(it for it in AC.items(card) if it["action"])["help"])
+        later.pop()()
+        self.assertEqual(picks(AC.items(card)), ["Go to its pane", "Reply"])
+        later.pop()()
+        self.assertIn("asked in the pane", next(it for it in AC.items(card) if it["action"])["help"])
+
+    def test_what_ends_after_you_left_its_page_moves_no_other_page(self):
+        for page, act in (("answers", lambda card: AC.choose(card, {"op": "hook", "do": "--no"}, self.state)), ("request", lambda card: AC.choose(card, {"op": "answer", "how": "deny", "id": "c" * 16}, self.state)),
+                          ("reply", AC.send)):
+            for code in (0, 3):
+                card, waits = Card(page), []
+                card._bg = lambda fn, apply, waits=waits: waits.append((fn, apply))
+                card.data["request"] = {"offer": offer(menu="c" * 16, reply="a" * 16), "plan": PLAN, "since": 0.0}
+                card.cur.query = "go on with it"
+                act(card)
+                card.page, card.visit = "activity", object()              # Backspace, twice
+                with mock.patch.object(AC, "_cli", lambda *_a, **_kw: (code, "{}", "kirx answer: nothing was typed: x.")):
+                    (fn, apply), = waits
+                    apply(fn())
+                self.assertEqual((card.went, card.result, card.busy, len(card.said)), ([], "", False, 1), (page, code))
+
+    def test_enter_held_down_is_let_go_before_the_agents_pane_is_in_front(self):
+        for act, code in ((AC.send, 0), (lambda card: AC.choose(card, {"op": "answer", "how": "deny", "id": "c" * 16}, self.state), 3)):      # words in its prompt; a menu that must be looked at
+            for held in (False, True):
+                card = Card("reply" if code == 0 else "request")
+                card.data["request"], card.cur.query, card.enter = {"offer": offer(menu="c" * 16, reply="a" * 16), "since": 0.0}, "go on with it", held
+                with mock.patch.object(AC, "_cli", lambda *_a, **_kw: (code, "", "")):
+                    act(card)
+                self.assertEqual(card.went, [] if held else ["closed"])
+                AC.let_go(card)
+                self.assertEqual((card.went, json.loads(card.result)["op"]), (["closed"], "jump"))
+
+    def test_a_pasted_tab_is_a_space_and_what_cannot_be_typed_is_said(self):
+        card = Card("reply")
+        self.assertEqual(AC.typed(card, "please\tcontinue"), "please continue")
+        self.assertEqual((AC.typed(card, "two\nlines"), len(card.said)), ("", 1))
+        self.assertIn("one line", card.said[0])
 
     def test_a_request_that_only_just_appeared_takes_no_answer(self):
         card = Card()

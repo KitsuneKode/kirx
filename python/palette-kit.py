@@ -310,6 +310,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.font_pt: float | None = None
         self.place: tuple = (0, 0, None)     # _window_placement, read once per drawing: everything in one card uses the same scale
         self.room: tuple = ()                # what the request on screen was wrapped and checked for
+        self.visit, self.enter, self.landing = None, False, None     # enter: it is down. landing: the jump that waits until it is up
         self.told = False                    # "Since you last looked" has been on screen and is marked as seen
 
     # ── reading ───────────────────────────────────────────────────────────────
@@ -353,6 +354,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
 
     def _open(self, page: str, arg=None, *, restore=None) -> None:
         self.page, self.arg, self.asking, self.moved, self.scroll = page, arg, "", False, 0
+        self.visit = object()                    # this opening of the page (kittymux_answercard)
         self.hot = self.pressed = None
         # The previous picture stays up during a read. Its click targets
         # must never index into the new page's shorter (or empty) list.
@@ -745,6 +747,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
                 self._move(kittymux_tabmenu.jump(self.shown, self.cur.index, text) - self.cur.index)
             return
         item = None if in_bracketed_paste or self.page != "palette" else P.shortcut_item(self.shown, self.cur.query, text)
+        if self.page == "reply":
+            text = AC.typed(self, text)
         if item is not None:
             self._choose(self.shown.index(item))
         elif self.page not in ("request", "answers") and text and text.isprintable():
@@ -752,9 +756,12 @@ class Palette(kittymux_redraw.Redraws, Handler):
             self._typed()
 
     def on_key_event(self, key_event, in_bracketed_paste: bool = False) -> None:
-        if key_event.type == EventType.RELEASE:
-            return
         k, mods = (key_event.key or "").upper(), key_event.mods or 0
+        if key_event.type == EventType.RELEASE:
+            if k == "ENTER":
+                AC.let_go(self)
+            return
+        self.enter = self.enter or k == "ENTER"
         ctrl, shift = bool(mods & 4), bool(mods & 1)
         row = self.shown[self.cur.index] if self.ready_timer is None and self.cur.index < len(self.shown) else {}
         if k == "ESCAPE" or (ctrl and k == "C"):

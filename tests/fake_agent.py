@@ -8,6 +8,7 @@ on screen) and writes what reached it to $FAKE_DIR/log, one JSON list a line:
 import json
 import os
 from pathlib import Path
+import re
 import select
 import subprocess
 import sys
@@ -55,7 +56,7 @@ def hook(command):
 
 
 def main():
-    said, typed, asked, done, ticks = ["● All 214 tests pass."], "", "", 0, 0
+    said, typed, asked, done, ticks, held = ["● All 214 tests pass."], "", "", 0, 0, ""
     sys.stdout.write("\x1b[?2004h")
     tty.setraw(0, termios.TCSANOW)
     prompt(said, typed)
@@ -63,11 +64,14 @@ def main():
         if select.select([0], [], [], 0.1)[0]:
             data = os.read(0, 65536).decode(errors="replace")
             log("key", data)
+            rest, held = held + data, ""
             if asked:
                 said, asked = [*said, f"● The menu took {data[:1]!r}."], ""
             else:
-                pasted = data.replace("\x1b[200~", "").replace("\x1b[201~", "")
-                for ch in pasted:
+                cut = re.search(r"\x1b(\[(2(0[01]?)?)?)?$", rest)             # a read can end inside the mark of a paste: the rest comes with the next
+                if cut:
+                    rest, held = rest[:cut.start()], cut[0]
+                for ch in re.sub(r"\x1b\[20[01]~", "", rest):
                     if ch == "\r":
                         log("sent", typed)
                         said, typed = [*said, "● " + typed], ""

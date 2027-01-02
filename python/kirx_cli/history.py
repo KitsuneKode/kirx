@@ -34,8 +34,8 @@ def reopen_entry(e: dict, sock: str) -> bool:
     if not wrapper:
         print(f"{BAD} kirx reopen: no safe way to reopen {e.get('agent')} (see `kirx sessions check`)", file=sys.stderr)
         return False
-    if e.get("blocked"):
-        print(f"kirx reopen: {kittymux_journal.start_note(e)}", file=sys.stderr)
+    if note := kittymux_journal.start_note(e):
+        print(f"kirx reopen: {note}", file=sys.stderr)
     title = kittymux_launcher.clean_text(e.get("tab") or e["agent"], 40) or e["agent"]
     def make(scratch):
         a = ["--type=tab"] + (["--match", "title:^!scratch and state:focused_os_window", "--location=before"] if scratch else [])

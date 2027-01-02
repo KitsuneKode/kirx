@@ -232,11 +232,11 @@ def presence(state_dir, pid, windows):
     looking = str(next((w.id for w in windows if getattr(w, "is_focused", False)), 0))
     path = directory / f"{LOOKING}{pid}"
     try:
-        if path.read_text() == looking:
+        if _read(None, path, 32) == looking.encode():
             os.utime(path, follow_symlinks=False)
             return
-    except OSError:
-        pass                                      # the first time, or the folder was cleared
+    except (OSError, Stale):
+        pass                                      # the first time, the folder was cleared, or something else has that name
     try:
         with locked(directory) as fd:
             for old in os.listdir(fd):

@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -22,6 +23,7 @@ IDLE = {
     "codex": "• All tests pass.\n\n› Ask Codex to do anything\n\n  gpt-5 · ~/code/web\n",
     "agy": f"  All tests pass.\n{RULE}\n>\n{RULE}\n  ? for shortcuts\n",
 }
+EXAMPLE = "Ask Codex to do anything"                   # an empty prompt shows it dim
 UNKNOWN = {
     "devin": f"All tests pass.\n{RULE}\n❭ Ask Devin to build features, fix bugs, or work on your code\n{RULE}\nSWE-2 Max\n",
     "cursor-agent": "  All tests pass.\n\n  → Add a follow-up\n\n  Auto\n",
@@ -32,7 +34,7 @@ class Screen:
     """A kitty window as `place` uses it: its text with and without colours, the paste mode, and what was written to the program."""
 
     def __init__(self, text, ansi=None, paste=True):
-        self.id, self.wrote, self.text, self.ansi = 7, [], text, text if ansi is None else ansi
+        self.id, self.wrote, self.text, self.ansi = 7, [], text, text.replace(EXAMPLE, f"\x1b[2m{EXAMPLE}\x1b[22m") if ansi is None else ansi
         self.screen = types.SimpleNamespace(in_bracketed_paste_mode=paste, columns=80, as_text_non_visual=lambda cb, a, _wrap: cb(self.ansi if a else self.text))
         self.child = types.SimpleNamespace(child_fd=0)
 
@@ -114,6 +116,18 @@ class ReplyTests(unittest.TestCase):
         w = Screen(draft, IDLE["claude"].replace("❯ ", "❯ \x1b[38;5;2mcheck the\x1b[39m"))
         self.assertIn("already text", R.place(w, "claude", R.offered(w, "claude", draft), "go on"))
 
+    def test_the_words_of_an_empty_prompt_are_a_draft_when_you_typed_them(self):
+        """Only how it is drawn tells an example from your own words. Claude Code draws the first letter of its example under the cursor, not dim."""
+        for agent, words in (("claude", 'Try "delete my branch"'), ("codex", EXAMPLE)):
+            text = IDLE[agent].replace(" " + EXAMPLE, " ").replace("❯ ", "❯ " + words).replace("› ", "› " + words)
+            for drawn, empty in ((words, False), (f"\x1b[2m{words}\x1b[22m", True), (f"\x1b[7m{words[0]}\x1b[27;2m{words[1:]}\x1b[22m", True), (None, False), (f"\x1b[90m{words}\x1b[39m", False)):
+                with self.subTest(agent=agent, drawn=drawn):
+                    w = Screen(text, "" if drawn is None else text.replace(words, drawn))           # None: kitty gave no colours
+                    self.assertEqual(R.place(w, agent, R.offered(w, agent, text), "go on"), "" if empty else f"there is already text in {R.name(agent)}'s prompt")
+                    self.assertEqual(len(w.wrote), int(empty))
+        text = IDLE["claude"].replace("❯ ", "❯ x")
+        self.assertIn("already text", R.place(Screen(text), "claude", None, "go on"))
+
     def test_without_bracketed_paste_nothing_is_typed(self):
         w = Screen(IDLE["claude"], paste=False)
         self.assertIn("paste safely", R.place(w, "claude", R.offered(w, "claude", w.text), "go on"))
@@ -152,6 +166,13 @@ class CancelTests(unittest.TestCase):
             self.assertEqual(w.wrote, [b"\x1b"])
             self.assertIn("cancelled already", R.cancel(w, agent, seen))                 # a second card, a second Enter
             self.assertEqual((self.see(w, agent), w.wrote), ("", [b"\x1b"]))             # and nobody is offered it again, though it is still drawn
+
+    def test_no_word_of_the_screen_stays_on_the_window(self):
+        for agent, text in MENU.items():
+            w = Screen(text)
+            self.assertTrue(self.see(w, agent))
+            kept = repr([v for k, v in vars(w).items() if k not in ("text", "ansi")])
+            self.assertFalse([word for word in ("rm -rf", "build", "On it", "proceed") if word in kept], kept)
 
     def test_an_old_id_never_reaches_a_later_menu_with_the_same_words(self):
         for agent, text in MENU.items():
@@ -278,6 +299,13 @@ class OfferTests(unittest.TestCase):
         self.assertEqual(os.listdir(asks), [Q.LOOKING + pid])
         self.assertTrue(Q._available(asks, pid, "7"))
         self.assertFalse(Q._available(asks, pid, "9"))                                  # the pane in front of you asks there
+        (asks / (Q.LOOKING + pid)).unlink()
+        os.mkfifo(asks / (Q.LOOKING + pid))                                             # opening one waits for a writer, and this runs on kitty's main thread
+        runs = threading.Thread(target=Q.presence, args=(self.state, pid, windows), daemon=True)
+        runs.start()
+        runs.join(5)
+        self.assertFalse(runs.is_alive(), "kitty would hang")
+        self.assertEqual((asks / (Q.LOOKING + pid)).read_text(), "9")
         os.utime(asks / (Q.LOOKING + pid), (1, 1))
         self.assertFalse(Q._available(asks, pid, "7"))                                  # a kitty that stopped saying so
         Q.presence(self.state, pid, windows)

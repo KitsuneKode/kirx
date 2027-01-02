@@ -16,6 +16,7 @@ from .answer import put_in_prompt
 from .common import BAD, OK, c
 from .sockets import _focused_socket, _launch_tab_before_scratch, _ls, _no_socket, _socket_pid
 
+BAD_TASK = f"write 2 to {kittymux_reply.TASK_MAX} characters, not only a number, without control characters or special spaces"
 PROMPT_WAIT_S = 25.0            # how long an agent may take to show its prompt when the task has to be put there
 
 
@@ -33,7 +34,7 @@ def _put_tasks(sock: str, items: list, prompt: str) -> int:
             agent = it_["agent"]
             windows = [w for o in _ls(sock, fresh=True) or [] for t in o["tabs"] for w in t["windows"]]
             wid = next((w["id"] for w in windows if (w.get("user_vars") or {}).get("kittymux_agent") == agent and w.get("cwd") == it_["path"]), None)
-            why[agent] = put_in_prompt(f"w{_socket_pid(sock)}.{wid}", agent, None, prompt) if wid else "its pane is gone"
+            why[agent] = put_in_prompt(f"w{_socket_pid(sock) or 0}.{wid}", agent, None, prompt, sock=sock) if wid else "its pane is gone"
             if not why[agent]:
                 left.remove(it_)
                 print(f"  {agent}: the task is in its prompt. Press Enter there to send.")
@@ -119,6 +120,10 @@ def fanout(argv: list[str]) -> int:
         print(f"{BAD} kirx fanout: the prompt must be 1–{kittymux_launcher.PROMPT_MAX} characters and not start with '-'", file=sys.stderr)
         return 2
     prompt = kittymux_launcher.validate_prompt(prompt)
+    by_paste = [a for a in agents if a in kittymux_reply.PROMPTS] if kittymux_reply.clean(prompt, kittymux_reply.TASK_MAX) else []
+    if stuck := [a for a in agents if a not in by_paste and kittymux_launcher.task_args(forms, a, kittymux_fanout.TASK_FILE) is None]:
+        print(f"{BAD} kirx fanout: {', '.join(stuck)} gets the task in its prompt, and this one cannot be put there: {BAD_TASK}", file=sys.stderr)
+        return 2
     cwd = os.path.abspath(os.path.expanduser(opts.get("cwd") or os.getcwd()))
     repo = kittymux_fanout.main_repo(cwd)
     if repo is None:
@@ -151,6 +156,10 @@ def fanout(argv: list[str]) -> int:
         extra = kittymux_launcher.task_args(forms, it_["agent"], kittymux_fanout.TASK_FILE)
         if extra and not kittymux_fanout.hand_over(it_["path"], prompt):
             extra = None
+            if it_["agent"] not in by_paste:
+                failed += 1
+                print(f"{BAD} {it_['agent']} was not started: its task could not be written to .kirx/ in its worktree, and kirX cannot put it in its prompt", file=sys.stderr)
+                continue
         make = lambda scratch, it_=it_, exe=exe, extra=extra, relay=relay: kittymux_launcher.launch_args(      # noqa: E731
             it_["agent"], exe, "tab", it_["path"], None, scratch, extra, f"{it_['agent']} · {name}", relay=relay)
         if _launch_tab_before_scratch(sock, make):

@@ -16,6 +16,7 @@ import kittymux_requests as requests
 POLL_S = 0.5
 SETTLE_S = 0.6              # while the request on the card only just changed, no row does anything: your Enter was for the one before
 PAGES = ("request", "answers", "reply")
+BAD_TEXT = kittymux_reply.BAD_TEXT[:1].upper() + kittymux_reply.BAD_TEXT[1:]
 
 
 def _cli(card, *args, text=None, timeout=10):
@@ -25,6 +26,12 @@ def _cli(card, *args, text=None, timeout=10):
         return r.returncode, r.stdout, r.stderr
     except (OSError, subprocess.SubprocessError):
         return 1, "", ""
+
+
+def _here(card):
+    """Whether the card still shows this page as it was opened now: left and opened again is another one."""
+    visit = card.visit
+    return lambda: card.alive and card.visit is visit
 
 
 def _hook_matters(offer, ev) -> bool:
@@ -42,22 +49,22 @@ def _plan(card, key):
 
 def read(card, state_dir) -> None:
     """Read what this agent waits for, and keep it current while the page is open: a request ends when it is answered elsewhere."""
-    ev = card.arg
+    ev, here = card.arg, _here(card)
     key = answer.event_key(ev)
     if card.data.get("about") != key:
         card.data.pop("request", None)
     card.data["about"] = key
 
     def again():
-        if card.alive and card.page == "request" and card.arg is ev:
+        if here():
             card._bg(lambda: requests.offer(state_dir, key), got)
 
     def got(offer):
-        if not (card.alive and card.page == "request" and card.arg is ev):
+        if not here():
             return
-        old = card.data.get("request") or {}
-        ask = _hook_matters(offer, ev) and not old.get("asked")           # once, and not before the request is there: it can appear while the page is open
-        new = {"offer": offer, "plan": old.get("plan"), "since": old.get("since", 0.0), "asked": ask or old.get("asked", False)}
+        old, matters = card.data.get("request") or {}, _hook_matters(offer, ev)
+        ask = matters and not old.get("asked")           # once, and not before the request is there: it can appear while the page is open
+        new = {"offer": offer, "plan": old.get("plan") if matters else None, "since": old.get("since", 0.0), "asked": matters}
         if _asks(offer) != _asks(old.get("offer")):
             new["since"] = time.monotonic() if old else 0.0
         if new != old:
@@ -68,7 +75,7 @@ def read(card, state_dir) -> None:
         card.asyncio_loop.call_later(POLL_S, again)
 
     def planned(plan):
-        if card.data.get("about") == key and "request" in card.data and plan:
+        if card.data.get("about") == key and card.data.get("request", {}).get("asked") and plan:
             card.data["request"]["plan"] = plan
             if card.page == "request":
                 card._rebuild()
@@ -115,15 +122,15 @@ def choose(card, action, state_dir) -> bool:
     elif op == "answer":
         if card.busy:
             return True
-        card.busy = True
+        card.busy, here = True, _here(card)
 
         def done(why):
             card.busy = False
             if not why:
                 who = kittymux_reply.name(offer["agent"])
-                _leave(card, f"Cancelled with Escape in {who}'s menu." if offer.get("menu") else
+                _leave(card, here, f"Cancelled with Escape in {who}'s menu." if offer.get("menu") else
                        f"{'Allowed' if action['how'] == 'allow' else 'Denied'}. Sent to {who}'s permission hook.")
-            elif offer.get("menu"):                # it cannot be told whether that menu is still the one you read: look at it
+            elif offer.get("menu") and here():     # it cannot be told whether that menu is still the one you read: look at it
                 _jump(card, key)
             else:
                 card._say(why)
@@ -131,23 +138,23 @@ def choose(card, action, state_dir) -> bool:
     elif op == "hook":
         if card.busy or time.monotonic() - card.data.get("opened", 0.0) < SETTLE_S:      # an Enter held down is not a yes to a page just opened
             return True
-        card.busy = True
+        card.busy, here = True, _here(card)
 
         def changed(result):
             card.busy = False
             code, out, err = result
-            if code in (4, 5):                    # 4: another file, or other words in it, than this page named: ask again. 5: the page says what to add by hand
+            if code in (4, 5) and here():                    # 4: another file, or other words in it, than this page named: ask again. 5: the page says what to add by hand
                 got["plan"], card.data["opened"] = json.loads(out), time.monotonic()
                 card._rebuild()
                 if code == 5:
                     card.cmd.write_to_clipboard(got["plan"]["lines"])
                 card._say("The file changed meanwhile. Read this again." if code == 4 else "Nothing was changed.")
                 return
-            if code:
+            if code:                              # also 4 and 5 when you have left: nothing was changed
                 card._say((err.strip().removeprefix("kirx hooks: ") or "Could not change the file")[:160])
                 return
             card.data.pop("request", None)
-            _leave(card, got["plan"]["starts"] if action["do"] == "--install" else "Not added. The card will not ask again.")
+            _leave(card, here, got["plan"]["starts"] if action["do"] == "--install" else "Not added. The card will not ask again.")
         seen = ("--seen", action["was"], action["file"]) if action["do"] == "--install" else ()
         card._bg(lambda: _cli(card, "hooks", "--for", key, action["do"], "--json", *seen), changed)
     else:
@@ -174,25 +181,45 @@ def _submit(card, state_dir, key, action, offer) -> str:
 
 
 def _jump(card, key, ack=None) -> None:
+    """Close onto that pane, once Enter is up: a key still held down would go on there, and send the words or answer the menu."""
     pid, wid = key[1:].split(".")
-    card.result = json.dumps({"op": "jump", "pid": int(pid), "w": wid, **({"ack": ack} if ack else {})})
-    card.quit_loop()
+    card.landing = json.dumps({"op": "jump", "pid": int(pid), "w": wid, **({"ack": ack} if ack else {})})
+    if not card.enter:
+        let_go(card)
 
 
-def _leave(card, note) -> None:
-    card._pop()
+def let_go(card) -> None:
+    """Enter came up."""
+    card.enter = False
+    if card.landing:
+        card.result, card.landing = card.landing, None
+        card.quit_loop()
+
+
+def _leave(card, here, note) -> None:
+    if here():
+        card._pop()
     card._say(note)
+
+
+def typed(card, text) -> str:
+    """What the reply page takes of a key or a paste: a tab is a space, and what it cannot take it says."""
+    text = text.replace("\t", " ")
+    if text.isprintable():
+        return text
+    card._say(BAD_TEXT)
+    return ""
 
 
 def send(card) -> None:
     """Enter on the reply page: the words go in the agent's prompt, and the card closes onto that pane. What was not placed stays here to edit."""
     got, text = card.data.get("request") or {}, card.cur.query
-    if card.busy:
+    if card.busy or card.landing:
         return
     if kittymux_reply.clean(text) is None:
-        card._say(kittymux_reply.BAD_TEXT[:1].upper() + kittymux_reply.BAD_TEXT[1:])
+        card._say(BAD_TEXT)
         return
-    card.busy, key, ev = True, card.data["about"], card.arg
+    card.busy, key, ev, here = True, card.data["about"], card.arg, _here(card)
 
     def placed(result):
         card.busy = False
@@ -201,7 +228,10 @@ def send(card) -> None:
             card.cmd.write_to_clipboard(text)
             card._say((err.strip().removeprefix("kirx answer: ").removesuffix(".")[:120] or "nothing was typed").capitalize() + ". Your words are copied.")
             return
-        _jump(card, key, ev.get("id"))
+        if here():
+            _jump(card, key, ev.get("id"))
+        else:
+            card._say(f"Your words are in {kittymux_reply.name(got['offer']['agent'])}'s prompt. Press Enter there to send.")
     card._bg(lambda: _cli(card, "answer", key, "text", "-", "--reply-id", got["offer"]["reply"] or "0" * 16, "--stay", text=text), placed)
 
 

@@ -77,14 +77,14 @@ def at_prompt(agent: str, text: str, cols: int = 80) -> str:
 
 
 def is_empty(agent: str, text: str, ansi: str) -> bool:
-    """Whether nothing is typed in that prompt yet: your draft is never mixed with other words."""
-    for screen in (ansi and undim(ansi), text):
-        lines = [line.rstrip() for line in (screen or "").splitlines() if line.strip()]
+    """Whether nothing is typed in that prompt yet: your draft is never mixed with other words. Only dim words are not yours. The first letter of an example may
+    stand under the cursor, which is not dim, so one letter counts as nothing when the whole line is an example. Without the colours nobody can tell."""
+    def rest(screen):
+        lines = [line.rstrip() for line in screen.splitlines() if line.strip()]
         at = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].strip(_BOX).startswith(PROMPTS[agent][0])), -1)
-        rest = lines[at].strip(_BOX)[1:].strip(_BOX + "\xa0") if at >= 0 else "?"
-        if not rest or re.fullmatch(PROMPTS[agent][1] or r"(?!)", rest):
-            return True
-    return False
+        return lines[at].strip(_BOX)[1:].strip(_BOX + "\xa0") if at >= 0 else None
+    yours = rest(undim(ansi))
+    return yours == "" or yours is not None and len(yours) == 1 and re.fullmatch(PROMPTS[agent][1] or r"(?!)", rest(text)) is not None
 
 
 def not_there(agent: str) -> str:
@@ -124,7 +124,8 @@ def _menu(window, agent: str) -> tuple:
         rows = [row for row in request.split("\n") if row.strip()]
         if len(rows) > 1 and _ESCAPES.fullmatch(rows[-1]) and any(kittymux_state._OPTION_RE.match(row.strip(_BOX)) for row in rows):
             said = re.findall(r"[^\W\d_]{3,}", text[:text.rindex(request)])
-            now = agent, _process(window), getattr(getattr(window.screen, "historybuf", None), "count", 0), said, request
+            now = json.dumps([agent, _process(window), getattr(getattr(window.screen, "historybuf", None), "count", 0), said, request])
+            now = hashlib.sha256(now.encode()).hexdigest()           # nothing a screen said stays in memory
             fp = kittymux_inbox.prompt_fp(request)
     except (OSError, ValueError, IndexError, AttributeError, TypeError):      # the program ended, or kitty is closing the pane
         pass

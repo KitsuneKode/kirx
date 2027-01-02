@@ -24,10 +24,10 @@ def _say(why: str, rc: int = 3) -> int:
     return rc
 
 
-def put_in_prompt(key: str, agent: str, reply_id: str | None, text: str, stay: bool = False) -> str:
+def put_in_prompt(key: str, agent: str, reply_id: str | None, text: str, stay: bool = False, sock: str | None = None) -> str:
     """Put words in that pane's empty prompt and show it (`stay`: do not). Never an Enter. '' when they are there, else why not (kittymux_reply.place).
-    The one way any part of kirX types words for an agent."""
-    return _in_pane(key, agent=agent, id=reply_id, text=text, stay=stay)
+    The one way any part of kirX types words for an agent. `sock`: that pane's kitty, when the caller has it already."""
+    return _in_pane(key, sock, agent=agent, id=reply_id, text=text, stay=stay)
 
 
 def cancel_menu(key: str, agent: str, menu_id: str) -> str:
@@ -35,11 +35,11 @@ def cancel_menu(key: str, agent: str, menu_id: str) -> str:
     return _in_pane(key, agent=agent, id=menu_id)
 
 
-def _in_pane(key: str, **ask) -> str:
+def _in_pane(key: str, sock: str | None = None, **ask) -> str:
     """Run reply-kit.py in that pane's kitty, where the check and the keys are one step. What it types travels in a private file: a command line can be read by
     anyone with `ps`."""
-    pid, wid = re.fullmatch(r"w(\d+)\.(\d+)", key).groups()
-    sock = _inbox_socket(pid)
+    pid, wid = key[1:].split(".")
+    sock = sock or _inbox_socket(pid)
     if sock is None:
         return "that kitty is no longer running (or has no control socket)"
     fd, path = tempfile.mkstemp(dir=kittymux_layout.state_dir(), prefix=".reply-")
@@ -183,6 +183,8 @@ def answer_cmd(argv: list[str]) -> int:
         return 0
     offer = kittymux_requests.offer(sdir, key)
     if how == "text" and words:
+        if old := ids.keys() & {"--expect", "--prompt-id"}:           # what an older kirX bound an answer to: not dropped in silence
+            return _unnamed(key, f"{min(old)} is no longer checked. Name what you saw: --reply-id.", dry)
         text = sys.stdin.read(kittymux_reply.TEXT_MAX + 2) if words == ["-"] else " ".join(words)
         return reply(key, offer, text, ids.get("--reply-id"), dry, stay)
     if not how:

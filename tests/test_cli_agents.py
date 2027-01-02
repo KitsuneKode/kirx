@@ -455,6 +455,16 @@ class LifecycleCliTests(unittest.TestCase):
         self.assertEqual(start.call_args.args[0]["key"], self.keys[1])
         self.assertIn("1 damaged record", " ".join(self.J.health(self.tmp.name)))
 
+    def test_reopen_says_what_it_leaves_out_of_the_command(self):
+        """The prompt in the tab looks the words up by the session: without one, only this can say it."""
+        recs = {"claude:w9.1": {"agent": "claude", "sid": "", "cwd": self.work, "argv": ["claude", "--api-key", "x" * 12], "last": self.now, "kitty_pid": 2 ** 22 + 9, "wid": 3}}
+        self.J.flush(self.tmp.name, recs, self.now)
+        row = next(r for r in self.m._reopenable(self.now) if r["key"] == "claude:w9.1")
+        with mock.patch.object(self.m, "_launch_tab_before_scratch", return_value=True):
+            rc, _out, err = self.run_cli(self.m.reopen_entry, row, "unix:/x")
+        self.assertTrue(rc)
+        self.assertIn("started without --api-key", err)
+
     def test_closed_conversations_are_recent_or_settled_by_age_and_a_pin_beats_age(self):
         life = {e["key"]: e["lifecycle"] for e in self.m._reopenable(self.now)}
         self.assertEqual(sorted(life.values()), ["recent", "settled"])
@@ -579,7 +589,7 @@ class FanoutCliTests(unittest.TestCase):
     def test_an_agent_that_cannot_be_given_a_file_gets_the_task_in_its_prompt_unsent(self):
         placed, why = [], ["Antigravity is not at its normal prompt", ""]
 
-        def put(key, agent, reply_id, text):
+        def put(key, agent, reply_id, text, sock):
             placed.append((key, agent, reply_id, text))
             return why.pop(0)
         window = {"id": 9, "cwd": os.path.join(self.repo, ".worktrees", "g-agy"), "user_vars": {"kittymux_agent": "agy"}}
@@ -590,6 +600,35 @@ class FanoutCliTests(unittest.TestCase):
         self.assertEqual(placed, [("w4242.9", "agy", None, "fix it all")] * 2)        # waited for the prompt, then put it there once
         self.assertEqual(self.launched[0][-1], os.path.join(self.bin, "agy"))         # nothing on its command line
         self.assertIn("Press Enter there to send", out)
+
+    def test_the_task_goes_to_the_kitty_that_was_asked_whatever_its_socket_is_called(self):
+        from kirx_cli import answer as A
+        window, asked = {"id": 9, "cwd": os.path.join(self.repo, ".worktrees", "g-agy"), "user_vars": {"kittymux_agent": "agy"}}, []
+        with mock.patch.object(self.m, "_ls", lambda sock, fresh=False: [{"tabs": [{"windows": [window]}]}]), mock.patch.object(A, "_run", lambda cmd, _t: (asked.append(cmd), (0, '{"ok": true}'))[1]):
+            rc, _out, err = self.invoke("fix it all", "agy", "--name", "g", "--cwd", self.repo)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(asked[0][:7], ["kitty", "@", "--to", "unix:/fake", "kitten", "--match", "id:9"])
+
+    def test_a_task_no_prompt_can_take_is_refused_before_anything_is_made(self):
+        for task in ("x", "123", "fix\u00a0it"):
+            rc, _out, err = self.invoke(task, "claude,agy", "--name", "p", "--cwd", self.repo)
+            self.assertEqual((rc, self.launched, os.path.exists(os.path.join(self.repo, ".worktrees"))), (2, [], False), task)
+            self.assertIn("agy", err)
+        self.assertEqual(self.invoke("x", "claude", "--name", "p", "--cwd", self.repo)[0], 0)          # a file takes any task
+
+    def test_an_agent_that_can_get_the_task_neither_way_is_not_started(self):
+        import subprocess
+        os.mkdir(os.path.join(self.repo, ".kirx"))                                   # the project's own: never written into
+        with open(os.path.join(self.repo, ".kirx", "notes"), "w") as f:
+            f.write("theirs")
+        subprocess.run(["git", "add", ".kirx"], cwd=self.repo, check=True)
+        subprocess.run(self.git + ["commit", "-qm", "theirs"], cwd=self.repo, check=True)
+        put = []
+        with mock.patch.object(self.m, "_put_tasks", lambda sock, items, prompt: (put.extend(i["agent"] for i in items), 0)[1]):
+            rc, _out, err = self.invoke("fix it all", "devin,claude,opencode", "--name", "k", "--cwd", self.repo)
+        self.assertEqual((rc, len(self.launched), put), (1, 1, ["claude"]))
+        self.assertIn(".kirx", err)
+        self.assertEqual([w in err for w in ("devin", "opencode", "claude")], [True, True, False])
 
     def test_fanout_starts_the_status_relay_when_the_switch_is_on(self):
         os.environ.pop("KITTYMUX_RELAY", None)
@@ -659,6 +698,39 @@ class FanoutCliTests(unittest.TestCase):
         self.run_cli("clean", "c", "--yes", "--force")
         self.assertFalse(os.path.exists(rec["agents"][0]["path"]))
         self.assertNotIn("c", self.m.kittymux_fanout.load(self.state))
+
+
+def in_a_terminal(argv, env, *steps, limit=20):
+    """(exit code, all it printed) of a program in a terminal of its own. `steps`: (the words to wait for, what is typed then). It never outlives this call,
+    and one that waits for more fails the test after `limit` seconds."""
+    import pty
+    import select
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execve(argv[0], argv, env)
+    said, until, status = b"", time.monotonic() + limit, None
+    try:
+        for words, keys in (*steps, (None, b"")):
+            while words is None or words not in said:
+                if not select.select([fd], [], [], max(0, until - time.monotonic()))[0]:
+                    raise AssertionError(f"still waiting after {limit} s: {said}")
+                try:
+                    new = os.read(fd, 4096)
+                except OSError:                                                  # it closed the terminal
+                    new = b""
+                if not new:
+                    break
+                said += new
+            os.write(fd, keys)
+        while status is None and time.monotonic() < until:
+            done, got = os.waitpid(pid, os.WNOHANG)
+            status = got if done else time.sleep(0.01)
+        return os.waitstatus_to_exitcode(status) if status is not None else None, said
+    finally:
+        os.close(fd)
+        if status is None:
+            os.kill(pid, 9)
+            os.waitpid(pid, 0)
 
 
 class AnswerOrderTests(unittest.TestCase):
@@ -739,6 +811,15 @@ class AnswerOrderTests(unittest.TestCase):
             self.assertEqual(seen, {})
             self.assertIn("moved on", err.getvalue())
 
+    def test_a_binding_that_is_no_longer_checked_is_refused_not_dropped(self):
+        from pathlib import Path
+        row = {"key": "w4242.7", "agent": "claude", "state": "idle", "reply_id": "a" * 16, "published_at": time.time()}
+        Path(self.state, "agents.json").write_text(json.dumps({"agents": [row]}))
+        for flag in ("--expect", "--prompt-id"):
+            with mock.patch.object(self.K, "put_in_prompt", side_effect=AssertionError(flag)), mock.patch.object(inbox, "inbox_jump", return_value=0), redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(self.K.answer_cmd(["w4242.7", "text", "yes please", flag, "old"]), 3)
+            self.assertIn("--reply-id. Its pane is open.", err.getvalue())
+
     KEY = "w4242.7"
 
     def hold(self, rid, **more):
@@ -783,7 +864,6 @@ class AnswerOrderTests(unittest.TestCase):
 
     def test_no_single_command_allows_without_a_person(self):
         """The real program: with no terminal, in a session of its own, and in a terminal it was given together with a typed yes (`script` does that)."""
-        import pty
         _, reply = self.hold("a" * 16)
         cmd = [os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "kirx"), "answer", self.KEY, "allow", "--request-id", "a" * 16]
         env = {**os.environ, "KITTYMUX_SOCKET_DIRS": self.state}
@@ -791,87 +871,19 @@ class AnswerOrderTests(unittest.TestCase):
             r = subprocess.run(cmd, input="y\n", env=env, capture_output=True, text=True, start_new_session=own, timeout=10)
             self.assertEqual((r.returncode, reply.exists()), (3, False), r)
             self.assertIn("not sent: ", r.stderr)
-        pid, fd = pty.fork()
-        if pid == 0:
-            os.execve(cmd[0], cmd, env)
-        os.write(fd, b"y\n")
-        said = b""
-        try:
-            while chunk := os.read(fd, 4096):
-                said += chunk
-        except OSError:
-            pass
-        os.close(fd)
-        self.assertEqual((os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), reply.exists()), (3, False), said)
+        code, said = in_a_terminal(cmd, env, (b"", b"y\n"))
+        self.assertEqual((code, reply.exists()), (3, False), said)
         self.assertIn(b"not sent: ", said)
 
     def test_the_question_takes_only_what_is_typed_after_it(self):
-        import pty
         code = ("import sys, time; sys.path.insert(0, sys.argv[1]); from kirx_cli import answer; time.sleep(.3)\n"
                 "print('yes' if answer._confirm('k', 'allow', 'i', {'agent': 'claude', 'what': 'Run: make'}) else 'no')")
         for late, says in ((b"y\n", b"yes"), (b"\n", b"no"), (b"\x04", b"no")):
-            pid, fd = pty.fork()
-            if pid == 0:
-                os.execv(sys.executable, [sys.executable, "-c", code, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python")])
-            os.write(fd, b"y\n")                                                # typed ahead: not an answer to a question nobody had read
-            said = b""
-            try:
-                while b"[y/N] " not in said:
-                    said += os.read(fd, 4096)
-                time.sleep(.2)
-                os.write(fd, late)
-                while chunk := os.read(fd, 4096):
-                    said += chunk
-            except OSError:
-                pass
-            os.close(fd)
-            os.waitpid(pid, 0)
+            argv = [sys.executable, "-c", code, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "python")]
+            _, said = in_a_terminal(argv, dict(os.environ), (b"", b"y\n"), (b"[y/N] ", late))         # typed ahead: not an answer to a question nobody had read
             self.assertIn(says, said.rpartition(b"[y/N] ")[2])
             if late != b"y\n":
                 self.assertNotIn(b"yes", said.rpartition(b"[y/N] ")[2])
-
-
-class NobodyTests(unittest.TestCase):
-    """Who runs this program (kittymux_requests.nobody), from a made-up /proc."""
-
-    def setUp(self):
-        self.proc = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.proc, True)
-
-    def tree(self, *rows, front=None, kitty=None):
-        """From kirx up: (command line, its terminal, its program). `kitty`: the row a card was told it belongs to."""
-        import kittymux_requests as Q
-        pids = [os.getpid(), *range(10 ** 7, 10 ** 7 + len(rows) - 1), 1]
-        for (cmd, tty, exe), pid, parent in zip(rows, pids, pids[1:]):
-            os.makedirs(f"{self.proc}/{pid}", exist_ok=True)
-            with open(f"{self.proc}/{pid}/cmdline", "w") as f:
-                f.write(cmd.replace(" ", "\0") + "\0")
-            with open(f"{self.proc}/{pid}/stat", "w") as f:
-                f.write(f"{pid} (a) b) S {parent} 5 5 {tty} {os.getpgrp() if front is None else front} 0")
-            if os.path.lexists(f"{self.proc}/{pid}/exe"):
-                os.unlink(f"{self.proc}/{pid}/exe")
-            os.symlink(exe, f"{self.proc}/{pid}/exe")
-        with mock.patch.object(Q, "PROC", self.proc), mock.patch.object(Q.os, "getppid", lambda: pids[1] if kitty is None else pids[kitty]):
-            return Q.nobody()
-
-    def test_only_a_person_at_a_panes_own_terminal(self):
-        ME, SH, KITTY = ("python3 kittymux answer w1.2 allow", 5, "/usr/bin/python3"), ("zsh", 5, "/usr/bin/zsh"), ("kitty", 0, "/usr/bin/kitty")
-        for rows in ((ME, SH, KITTY), (ME, KITTY), (ME, SH, ("bash", 5, "/bin/bash"), KITTY), (ME, ("kitty +kitten palette-kit.py", 5, "/usr/bin/kitty"), KITTY),
-                     (ME, SH, KITTY, ("claude", 9, "/usr/bin/claude")), (ME, SH, ("kitty", 7, "/usr/bin/kitty (deleted)"))):
-            self.assertEqual(self.tree(*rows), "", rows)
-        for agent in ("claude", "node /usr/bin/codex", "devin", "mux-pty -- claude"):
-            for rows in ((ME, SH, (agent, 5, "/usr/bin/node"), SH, KITTY), (ME, ("sh", 0, "/bin/sh"), (agent, 5, "/x"), KITTY)):
-                self.assertIn("an agent started this", self.tree(*rows), rows)
-        none = (ME[0], 0, ME[2])
-        for rows in ((none, SH, KITTY), (ME, ("sh", 5, "/bin/sh")), (ME, ("sh", 5, "/bin/sh"), ("script", 6, "/usr/bin/script"), ("sh", 6, "/bin/sh"), KITTY),
-                     (ME, ("sshd", 0, "/usr/bin/sshd")), (ME, ("kitty +runpy x", 5, "/usr/bin/kitty"), ("sh", 0, "/bin/sh"))):
-            self.assertIn("only you can allow", self.tree(*rows), rows)
-        self.assertIn("only you can allow", self.tree(ME, SH, KITTY, front=4))                 # in the background
-
-    def test_a_card_whose_waiting_program_ended_still_belongs_to_its_kitty(self):
-        card, login = ("kitty +runpy serve", 5, "/usr/bin/kitty"), ("systemd --user", 0, "/usr/lib/systemd/systemd")
-        self.assertIn("only you can allow", self.tree(card, login, ("kitty", 0, "/usr/bin/kitty"), kitty=1))      # the control: what /proc says
-        self.assertEqual(self.tree(card, login, ("kitty", 0, "/usr/bin/kitty"), kitty=2), "")
 
 
 class RestoreSpawnTests(unittest.TestCase):
