@@ -97,6 +97,14 @@ _RESET_AT = re.compile(r"(?:resets?|available|try\s+again)\s+(?:at\s+)?(\d{1,2})
 _UNIT = {"d": 86400, "h": 3600, "m": 60, "s": 1}
 
 
+def action(ev: dict) -> dict:
+    """What opening this event does: to its pane, or, for an agent on another machine that has none here, to its Rex session."""
+    eid = str(ev.get("id") or "")
+    if isinstance(ev.get("rex"), dict):
+        return {"op": "rex-event", "id": eid}
+    return {"op": "jump", "pid": ev.get("pid"), "w": ev.get("w"), "ack": ev.get("id")}
+
+
 def parse_reset(text: str, now: float, tz_offset_s: float = 0.0) -> float | None:
     """When a usage limit lifts, as epoch seconds, from phrasings like "resets in 10h 50m" or "resets at 5pm"; None if there is no such hint.
     Best effort by design: the result only labels the inbox entry and de-duplicates repeats, nothing depends on it being exact."""
@@ -172,6 +180,8 @@ def merge_key(ev: dict) -> tuple:
     screen scan, say). A limit is one occurrence per agent per reset, whichever window noticed it."""
     if ev.get("kind") == "limit":
         return ("limit", ev.get("pid"), ev.get("agent"), ev.get("reset_at", 0) // 3600)
+    if isinstance(remote := ev.get("rex"), dict):
+        return (ev.get("kind"), str(remote.get("server")), str(remote.get("session")), ev.get("w"))
     return (ev.get("kind"), ev.get("pid"), ev.get("w"))
 
 
@@ -389,23 +399,31 @@ def _refresh(state_dir: str, now: float, keep_id: str | None = None, events=None
     return events
 
 
-def add(state_dir: str, ev: dict, *, wait: bool = True) -> tuple[bool, dict] | None:
-    """Return (is_new, canonical event), or None on contention when wait=False."""
+def store(state_dir: str, ev: dict, *, wait: bool = True) -> tuple[bool, dict] | None:
+    """Return (is_new, canonical event), or None on contention when wait=False. Raises when it could not be written down."""
+    fd = _locked(state_dir, wait)
+    if fd is None:
+        return None
     try:
-        fd = _locked(state_dir, wait)
-        if fd is None:
-            return None
+        path = store_path(state_dir)
+        _append(path, ev)
+        events = fold(read_ops(path))
+        # The last add either created the last occurrence of this key or merged into it.
+        key = merge_key(ev)
+        canonical = next(event for event in reversed(events) if merge_key(event) == key)
         try:
-            path = store_path(state_dir)
-            _append(path, ev)
-            events = fold(read_ops(path))
-            # The last add either created the last occurrence of this key or merged into it.
-            key = merge_key(ev)
-            canonical = next(event for event in reversed(events) if merge_key(event) == key)
             _refresh(state_dir, ev["t"], canonical["id"], events)
-            return canonical["id"] == ev["id"], canonical
-        finally:
-            os.close(fd)
+        except Exception:
+            pass                                         # it is in the log, and the next write brings the list up to date
+        return canonical["id"] == ev["id"], canonical
+    finally:
+        os.close(fd)
+
+
+def add(state_dir: str, ev: dict, *, wait: bool = True) -> tuple[bool, dict] | None:
+    """The same for whoever shows the event now, written down or not."""
+    try:
+        return store(state_dir, ev, wait=wait)
     except Exception:
         return True, ev
 

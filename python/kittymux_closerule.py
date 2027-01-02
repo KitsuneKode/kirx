@@ -71,8 +71,9 @@ def check(windows, setting: str | None = None) -> tuple[dict, list]:
     import kittymux_ask
     import kittymux_closeguard as guard
     import kittymux_scan
+    import kittymux_undo
     from kittymux_cards import foreground
-    panes = [w for w in windows if not _rex(w)]
+    panes = [w for w in windows if not kittymux_undo.rex(w)]
     verdicts = guard.window_states(panes, closing=True)
     records, unread = kittymux_scan._panes(), getattr(sys.modules.get("_kittymux_scan_rt"), "unread", None) or ()
     out = {}
@@ -101,8 +102,3 @@ def check(windows, setting: str | None = None) -> tuple[dict, list]:
         out = {str(w.id): ("nothing", "") for w in windows if getattr(w, "overlay_parent", None) is None}
     ids = [w.id for w in windows if str(w.id) in out]
     return out, sorted(ids, key=lambda i: ORDER.index(out[str(i)][0]))
-
-
-def _rex(window) -> bool:
-    uv = getattr(window, "user_vars", None) or {}
-    return bool(uv.get("kittymux_rex_session") and uv.get("kittymux_rex_block"))

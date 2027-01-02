@@ -263,11 +263,13 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
     number = 0
     for host in hosts:
         section = f"Rex · {R.machine(host.id, host.label)}"
-        if host.offline:
+        if host.lag:
+            section += f" · far away, {host.lag:.1f} s"
+        if host.offline and not host.far:
             section += " · Offline"
         for session in host.sessions:
             if session.windows == 0:
-                action = {"op": "rex-workspace", "id": session.id, "empty": True} if host.id == "local" else {}
+                action = {"op": "rex-workspace", "host": "local", "id": session.id, "empty": True} if host.id == "local" else {}
                 out.append(dict(_item("Sessions", session.label, "empty", action=action), section=section, extra=True))
                 continue
             if host.offline:
@@ -281,7 +283,10 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
                          action={"op": "rex-session", "host": host.id, "id": session.id})
             item["section"] = section
             out.append(item)
-        if not host.sessions:
+        if host.far:                                     # nobody has signed in to it, or it was let go
+            why = host.far.removeprefix(host.label + " ")            # the heading names it, and the row is short
+            out.append(dict(_item("Sessions", "Connect", why, action={"op": "rex-connect", "host": host.id}), section=section))
+        elif not host.sessions:
             item = _item("Sessions", "Add it to Rex as ssh://HOST") if host.why else _item("Sessions", "No sessions")
             item["section"] = section
             out.append(item)
@@ -303,13 +308,13 @@ def running_items(rows: list) -> list:
     return items
 
 
-def rex_details(title: str, view: dict | None, message: str = "") -> list:
+def rex_details(title: str, view: dict | None, message: str = "", *, host: str) -> list:
     if message:
         return [_item("Sessions", message)]
     if not view:
         return [_item("Sessions", "Session unavailable")]
     sid = view.get("session_id") if R.valid_session_id(view.get("session_id")) else ""
-    act = {"op": "rex-workspace", "id": sid} if sid else {}
+    act = {"op": "rex-workspace", "host": host, "id": sid} if sid else {}
     out = []
     for window in R.windows(view):
         label, blocks = window
@@ -593,9 +598,11 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         return {"op": op, "id": obj["id"], "host": obj["host"]}
     if op == "rex-block" and R.valid_target(obj.get("session_id"), obj.get("window_id"), obj.get("block_id"), allow_unplaced=True):
         return {k: obj[k] for k in ("op", "session_id", "window_id", "block_id")}
-    if op == "rex-workspace" and R.valid_session_id(obj.get("id")):
-        action = {"op": op, "id": obj["id"]}
+    if op == "rex-workspace" and R.valid_session_id(obj.get("id")) and R.valid_host_id(obj.get("host")):
+        action = {"op": op, "host": obj["host"], "id": obj["id"]}
         if obj.get("empty") is True:
+            if obj["host"] != "local":             # it would start a shell in a folder of this computer
+                return None
             action["empty"] = True
         return action
     if op == "rex-create" and isinstance(obj.get("name"), str) and _SESSION.fullmatch(obj["name"]):
@@ -609,6 +616,10 @@ def validate_action(obj, known_agents=(), *, in_kitty=False) -> dict | None:
         if isinstance(obj.get("ack"), str) and _ID.fullmatch(obj["ack"]):
             out["ack"] = obj["ack"]
         return out
+    if op == "rex-event" and isinstance(obj.get("id"), str) and _ID.fullmatch(obj["id"]):
+        return {"op": op, "id": obj["id"]}
+    if op == "rex-connect" and R.valid_host_id(obj.get("host")) and obj["host"] != "local":
+        return {"op": op, "host": obj["host"]}
     if op == "reopen" and isinstance(obj.get("key"), str) and _KEY.fullmatch(obj["key"]) and ".." not in obj["key"]:
         return {"op": op, "key": obj["key"]}
     if op == "spawn" and isinstance(obj.get("agent"), str) and _AGENT.fullmatch(obj["agent"]) and obj.get("where") in _WHERE:

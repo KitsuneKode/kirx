@@ -35,6 +35,9 @@ def format_event(ev: dict, now: float, width: int = 110) -> str:
 
 def inbox_jump(ev: dict) -> int:
     """Focus the window an event is about (kitty remote control, then the window manager), and mark that window's events read."""
+    if isinstance(ev.get("rex"), dict):
+        from .actions import open_far
+        return open_far(ev["rex"]["server"], ev["rex"]["session"], notice=ev["id"])
     sock = _inbox_socket(ev.get("pid"))
     if sock is None or not str(ev.get("w", "")).isdigit():
         print("kirx inbox: that kitty is no longer running (or has no control socket)", file=sys.stderr)

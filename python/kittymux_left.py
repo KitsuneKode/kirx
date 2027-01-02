@@ -46,11 +46,17 @@ def add(sdir: str, spared, refused=()) -> None:
         all_of_them = have | {p.pid for p, _where in [*spared, *refused]}
         new = [{"pid": p.pid, "start": p.start, "name": name_of(p), "where": where, "t": round(time.time()),
                 **({"under": p.ppid} if p.ppid in all_of_them else {}), **({"refused": True} if (p, where) in refused else {})}
-               for p, where in [*spared, *refused] if p.pid not in have]
+               for p, where in [*spared, *refused] if not _link(p) and p.pid not in have]
         tmp = f"{path(sdir)}.{os.getpid()}"
         with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
             json.dump({"v": 1, "left": sorted(new + rows, key=lambda r: "under" in r)[:KEEP]}, f)
         os.replace(tmp, path(sdir))
+
+
+def _link(p) -> bool:
+    """The connection to another machine (kittymux_rexssh). The first pane there started it, all of them use it, and it ends by itself."""
+    import kittymux_procs as P
+    return any(word.endswith("/kittymux_rexkeep.py") or word.startswith("-oControlPath=") and "/kirx-rex/" in word for word in P.command(p.pid))
 
 
 def name_of(p) -> str:

@@ -9,6 +9,7 @@ from typing import NamedTuple
 
 import kittymux_agents
 import kittymux_answer
+import kittymux_inbox
 import kittymux_meters as M
 import kittymux_palette as P
 import kittymux_place
@@ -123,8 +124,7 @@ def request(ev: dict, width: int = 56, room: int = 99, offer: dict | None = None
     held, who = offer.get("request"), kittymux_reply.name(offer.get("agent") or ev.get("agent") or "")
     out = _lines(held["what"] + "\nin " + held["cwd"] if held else str(ev.get("body") or ev.get("title") or ""), width)
     out = [it for it in out if it["title"].strip() or len(out) > 1]
-    go = {"op": "jump", "pid": int(ev.get("pid") or 0), "w": str(ev.get("w") or ""), "ack": str(ev.get("id") or "")}
-    first = _row("Go to its pane", {k: v for k, v in go.items() if v}, kittymux_answer.jump_only_reason(ev))
+    first = _row("Go to its pane", {k: v for k, v in kittymux_inbox.action(ev).items() if v}, kittymux_answer.jump_only_reason(ev))
     out.append(first)
     if held and len(out) + 2 <= room:
         out += [_row(how.capitalize(), {"op": "answer", "how": how, "request": held}, f"Goes to {who}'s permission hook") for how in ("allow", "deny")]

@@ -64,6 +64,12 @@ class PageTests(unittest.TestCase):
         self.assertEqual(picks(items), ["Go to its pane"])
         self.assertIn("does not know Devin's prompt", next(it for it in items if it["action"])["help"])
 
+    def test_an_agent_on_another_machine_opens_there_and_is_never_answered_from_here(self):
+        ev = {**EV, "kind": "question", "w": "block:a", "rex": {"server": "ssh://studio", "session": "session:a"}}
+        self.assertIsNone(AC.answer.event_key(ev))               # so no request, menu or prompt of a pane here is looked up for it
+        item, = (it for it in PG.request(ev, 56, 99, offer()) if it["action"])
+        self.assertEqual(item["action"], {"op": "rex-event", "id": EV["id"]})
+
     def test_the_hook_page_names_the_file_the_backup_and_the_start(self):
         text = "".join(it["title"] for it in PG.answers(PLAN))
         for words in ("/h/.claude/settings.json", "backup", "No restart", "Add the hook", "Not now"):

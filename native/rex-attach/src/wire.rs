@@ -1,5 +1,5 @@
 //! Rex uses two independent WebSockets, with the same framing and bounds.
-use crate::{Error, Result, TIMEOUT};
+use crate::{link, Error, Result, TIMEOUT};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{
     fs::File,
@@ -17,8 +17,11 @@ pub const MAX: usize = 1 << 20;
 pub const CONTROL: &str = "rex.control.v1";
 pub const DATA: &str = "rex.data.terminal.v1";
 
+#[derive(Clone)]
 pub enum Endpoint {
     Unix(String),
+    /// An ssh:// address, and the local socket that leads there.
+    Link(String, String),
     Tcp(String, u16),
 }
 
@@ -60,7 +63,10 @@ impl Endpoint {
         if s.starts_with('/') {
             return Ok(Self::Unix(s.into()));
         }
-        let invalid = Error::Protocol("use a Unix socket path or a TCP host:port");
+        if s.starts_with("ssh://") {
+            return Ok(Self::Link(s.into(), String::new()));
+        }
+        let invalid = || Error::Protocol("use a Unix socket path, a TCP host:port or ssh://HOST");
         let s = match s.split_once("://") {
             Some((scheme, host))
                 if matches!(
@@ -70,26 +76,26 @@ impl Endpoint {
             {
                 host
             }
-            Some(_) => return Err(invalid),
+            Some(_) => return Err(invalid()),
             None => s,
         };
         let (host, port) = s
             .strip_suffix('/')
             .unwrap_or(s)
             .rsplit_once(':')
-            .ok_or(invalid)?;
+            .ok_or_else(invalid)?;
         if host.is_empty()
             || host.contains(['/', '?', '#', '@'])
             || host.bytes().any(|b| !b.is_ascii_graphic())
             || !port.bytes().all(|b| b.is_ascii_digit())
         {
-            return Err(invalid);
+            return Err(invalid());
         }
         let host = if let Some(ip) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
-            ip.parse::<std::net::Ipv6Addr>().map_err(|_| invalid)?;
+            ip.parse::<std::net::Ipv6Addr>().map_err(|_| invalid())?;
             ip
         } else if host.contains([':', '[', ']']) {
-            return Err(invalid);
+            return Err(invalid());
         } else {
             host
         };
@@ -100,17 +106,26 @@ impl Endpoint {
                 .is_ok_and(|ip| ip.to_canonical().is_loopback())
         {
             return Err(Error::Protocol(
-                "For remote Rex, use an SSH or TLS tunnel to a loopback port.",
+                "For Rex on another machine, use ssh://HOST, or the local end of an SSH or TLS tunnel.",
             ));
         }
         Ok(Self::Tcp(
             host.to_ascii_lowercase(),
-            port.parse().ok().filter(|&p| p != 0).ok_or(invalid)?,
+            port.parse().ok().filter(|&p| p != 0).ok_or_else(invalid)?,
         ))
     }
 
     fn connect(&self) -> Result<(File, String)> {
         let (fd, host): (OwnedFd, _) = match self {
+            Self::Link(address, path) => {
+                // Another pane may have brought it back already. Only without it is there something to start.
+                let s = match connect_unix(Path::new(path), TIMEOUT) {
+                    Ok(s) => s,
+                    Err(_) => connect_unix(Path::new(&link::open(address, false)?), TIMEOUT)
+                        .map_err(|_| Error::Link(link::Found::lost("Connection lost.")))?,
+                };
+                (s.into(), "localhost".into())
+            }
             Self::Unix(path) => {
                 let s = connect_unix(Path::new(path), TIMEOUT)?;
                 (s.into(), "localhost".into())
@@ -218,6 +233,32 @@ pub struct Ws {
     random: File,
     frames: Frames,
     chunk: Box<[u8]>,
+    /// What the server said when it closed.
+    pub reason: Vec<u8>,
+}
+
+fn frame(random: &mut File, op: u8, data: &[u8]) -> Result<Vec<u8>> {
+    if data.len() > MAX {
+        return Err(Error::Protocol("Rex request is too large"));
+    }
+    let mut buf = Vec::with_capacity(data.len() + 14);
+    buf.push(128 | op);
+    match data.len() {
+        n @ 0..=125 => buf.push(128 | n as u8),
+        n @ 126..=65535 => {
+            buf.push(254);
+            buf.extend((n as u16).to_be_bytes())
+        }
+        n => {
+            buf.push(255);
+            buf.extend((n as u64).to_be_bytes())
+        }
+    }
+    let mut mask = [0; 4];
+    random.read_exact(&mut mask)?;
+    buf.extend(mask);
+    buf.extend(data.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
+    Ok(buf)
 }
 
 impl Ws {
@@ -226,6 +267,11 @@ impl Ws {
     }
 
     pub fn open(endpoint: &Endpoint, protocol: &str) -> Result<Self> {
+        Self::open_saying(endpoint, protocol, &[])
+    }
+
+    /// `first` travels with the upgrade, not after its answer: on a far machine every wait is felt.
+    pub fn open_saying(endpoint: &Endpoint, protocol: &str, first: &[String]) -> Result<Self> {
         let (mut socket, authority) = endpoint.connect()?;
         let mut random = File::open("/dev/urandom")?;
         let mut raw = [0; 16];
@@ -233,7 +279,11 @@ impl Ws {
         let key = STANDARD.encode(raw);
         let path = if protocol == DATA { "data" } else { "control" };
         let request = format!("GET /api/{path} HTTP/1.1\r\nHost: {authority}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n");
-        socket.write_all(request.as_bytes())?;
+        let mut out = request.into_bytes();
+        for text in first {
+            out.extend(frame(&mut random, 1, text.as_bytes())?);
+        }
+        socket.write_all(&out)?;
         let deadline = Instant::now() + TIMEOUT;
         let mut head = Vec::new();
         let mut chunk = [0; 4096];
@@ -253,6 +303,7 @@ impl Ws {
                     random,
                     frames,
                     chunk: vec![0; 65536].into_boxed_slice(),
+                    reason: Vec::new(),
                 });
             }
             if head.len() >= 16384 {
@@ -262,27 +313,8 @@ impl Ws {
     }
 
     pub fn send(&mut self, op: u8, data: &[u8]) -> Result<()> {
-        if data.len() > MAX {
-            return Err(Error::Protocol("Rex request is too large"));
-        }
-        let mut buf = Vec::with_capacity(data.len() + 14);
-        buf.push(128 | op);
-        match data.len() {
-            n @ 0..=125 => buf.push(128 | n as u8),
-            n @ 126..=65535 => {
-                buf.push(254);
-                buf.extend((n as u16).to_be_bytes())
-            }
-            n => {
-                buf.push(255);
-                buf.extend((n as u64).to_be_bytes())
-            }
-        }
-        let mut mask = [0; 4];
-        self.random.read_exact(&mut mask)?;
-        buf.extend(mask);
-        buf.extend(data.iter().enumerate().map(|(i, b)| b ^ mask[i % 4]));
-        self.socket.write_all(&buf)?;
+        let out = frame(&mut self.random, op, data)?;
+        self.socket.write_all(&out)?;
         Ok(())
     }
 
@@ -300,6 +332,7 @@ impl Ws {
             match op {
                 8 => {
                     let _ = self.send(8, &body);
+                    self.reason = body.get(2..).unwrap_or_default().to_vec();
                     return Err(Error::Closed(if body.is_empty() {
                         0
                     } else {
@@ -314,15 +347,6 @@ impl Ws {
         Ok(None)
     }
 
-    pub fn receive(&mut self, deadline: Instant) -> Result<(u8, Vec<u8>)> {
-        loop {
-            if let Some(msg) = self.message()? {
-                return Ok(msg);
-            }
-            crate::tty::readable(self.fd(), deadline)?;
-            self.read()?;
-        }
-    }
     pub fn close(&mut self) {
         // Do not let shutdown wait behind a full socket.
         let _ = crate::tty::nonblock(self.fd());
@@ -331,8 +355,8 @@ impl Ws {
 }
 
 fn validate(head: &[u8], key: &str, protocol: &str) -> Result<()> {
-    let bad = Error::Protocol("invalid WebSocket upgrade from Rex");
-    let mut lines = std::str::from_utf8(head).map_err(|_| bad)?.split("\r\n");
+    let bad = || Error::Protocol("invalid WebSocket upgrade from Rex");
+    let mut lines = std::str::from_utf8(head).map_err(|_| bad())?.split("\r\n");
     if !lines
         .next()
         .unwrap_or("")
@@ -340,11 +364,11 @@ fn validate(head: &[u8], key: &str, protocol: &str) -> Result<()> {
         .take(2)
         .eq(["HTTP/1.1", "101"])
     {
-        return Err(bad);
+        return Err(bad());
     }
     let mut headers = std::collections::HashMap::<String, String>::new();
     for line in lines {
-        let (name, value) = line.split_once(':').ok_or(bad)?;
+        let (name, value) = line.split_once(':').ok_or_else(bad)?;
         headers
             .entry(name.to_ascii_lowercase())
             .and_modify(|v| v.push(','))
@@ -365,7 +389,7 @@ fn validate(head: &[u8], key: &str, protocol: &str) -> Result<()> {
         || get("sec-websocket-protocol") != protocol
         || headers.contains_key("sec-websocket-extensions")
     {
-        return Err(bad);
+        return Err(bad());
     }
     Ok(())
 }

@@ -188,7 +188,7 @@ kitty -o linux_display_server=x11 --class kmx-ports sh -c 'echo http://localhost
 sock=unix:$RUN/mykitty-$kp
 K() { kitty @ --to "$sock" "$@"; }
 wait_for test -S "${sock#unix:}"
-wid=$(xdotool search --sync --onlyvisible --class kmx-ports | head -1)
+wid=$(timeout 20 xdotool search --sync --onlyvisible --class kmx-ports | head -1) && [ -n "$wid" ] || fail "kitty opened no window"
 xdotool windowsize "$wid" 1040 650 windowfocus "$wid"
 shot() {
     [ -n "$OUT" ] || return 0

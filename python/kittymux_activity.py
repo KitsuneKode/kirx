@@ -7,6 +7,7 @@ finished run is still unseen; one whose pane is gone still has its row. Every it
 from __future__ import annotations
 
 import kittymux_agents
+import kittymux_inbox
 import kittymux_palette as P
 
 GROUPS = (("Needs you", ("waiting", "limited", "error")), ("Working", ("working",)), ("Finished", ("done",)), ("Idle", ("idle", "")))
@@ -78,7 +79,7 @@ def items(windows, events, now: float) -> list:
     from kittymux_resources import label
     unread: dict = {}
     for e in events if isinstance(events, list) else []:
-        if not isinstance(e, dict) or not str(e.get("pid", "")).isdigit() or not str(e.get("w", "")).isdigit() or e.get("status", "unread") != "unread":
+        if not isinstance(e, dict) or not str(e.get("pid", "")).isdigit() or not (str(e.get("w", "")).isdigit() or e.get("rex")) or e.get("status", "unread") != "unread":
             continue
         key = (str(e["pid"]), str(e["w"]))                    # the inbox keeps the window number as text
         if key not in unread or float(e.get("t", 0) or 0) < float(unread[key].get("t", 0) or 0):
@@ -105,5 +106,5 @@ def items(windows, events, now: float) -> list:
         need = ev.get("severity") == "needs-you"
         rows.append(_item(0 if need else 2, "waiting" if need else "done", ev.get("tab") or ev.get("title") or ev.get("agent") or "agent",
                           str(ev.get("body") or "").split("\n", 1)[0], str(ev.get("agent") or ""), float(ev.get("t") or 0), now,
-                          {"op": "jump", "pid": int(pid), "w": win, "ack": str(ev.get("id") or "")}, ev))
+                          kittymux_inbox.action(ev), ev))
     return [row[3] for row in sorted(rows, key=lambda r: r[:3])]

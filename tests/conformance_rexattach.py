@@ -1,10 +1,14 @@
 """Exercise both actual CLI processes, with the same protocol and PTY assertions."""
 import base64
+import contextlib
 import json
 import os
+import select
 import signal
 import struct
+import subprocess
 import termios
+import threading
 import time
 import unittest
 
@@ -83,13 +87,69 @@ class Attach(unittest.TestCase):
         p = self.pane()
         os.write(p.fd, b"x")
         self.assertEqual(message(p.ctrl)["payload"]["args"]["data"], "x")
+        start = time.monotonic()
         p.ctrl.close()
-        sock = p.accept("data", "rex.data.terminal.v1")
-        self.assertEqual(message(sock)[0], 2)
-        sock.sendall(frame(WELCOME))
-        p.control(reconnect=True)
+        p.control(reconnect=True)                       # the line is on the screen at once, so a new picture follows, after it was read
+        p.fresh()
+        self.assertGreater(time.monotonic() - start, 1.5)
+        self.assertIn(b"Your last keys may not have arrived.", p.before_paint)
         os.write(p.fd, b"z")
         self.assertEqual(p.reply(WRITE)["args"]["data"], "z")
+
+    def test_output_is_drawn_while_a_key_waits(self):
+        p = self.pane()
+        os.write(p.fd, b"x")
+        first = message(p.ctrl)
+        p.data.sendall(frame(b"echo"))
+        p.until(b"echo")                                # Rex has not answered yet
+        os.write(p.fd, b"y")
+        os.write(p.fd, b"z")
+        p.ctrl.settimeout(.3)
+        with self.assertRaises(TimeoutError):           # and the next keys wait for that answer, so they cannot overtake it
+            message(p.ctrl)
+        p.ctrl.settimeout(5)
+        p.ctrl.sendall(frame(json.dumps({"type": "response", "id": first["id"], "payload": {}}).encode(), 1))
+        self.assertEqual(p.reply(WRITE)["args"]["data"], "yz")
+
+    def test_output_does_not_outrun_the_wait_for_a_key(self):
+        """A program that prints without a pause must not keep a key, and the detach chord behind it, waiting for an answer that never comes."""
+        p = self.pane()
+        os.write(p.fd, b"x")
+        message(p.ctrl)
+        start, flood = time.monotonic(), frame(b"y" * 60000)
+
+        def pour():
+            with contextlib.suppress(OSError):
+                while True:
+                    p.data.sendall(flood)
+        threading.Thread(target=pour, daemon=True).start()
+        while not select.select([p.listener], [], [], 0)[0]:
+            self.assertLess(time.monotonic() - start, 9, "still waiting for the answer")
+            if select.select([p.fd], [], [], .05)[0]:
+                os.read(p.fd, 1 << 20)
+        self.assertGreater(time.monotonic() - start, 4)
+
+    def test_the_end_comes_while_a_key_waits(self):
+        for end, says in ((frame(b'\x1b_rex1;27;{"type":"child_exited","exit_code":3}\x1b\\'), b"Rex terminal exited (exit 3)."),
+                          (frame(struct.pack(">H", 4000), 8), b"Rex terminal block closed.")):
+            for answered in (True, False):
+                with self.subTest(says=says, answered=answered), Pane() as p:
+                    p.open()
+                    os.write(p.fd, b"x")
+                    first = message(p.ctrl)
+                    p.data.sendall(end)
+                    time.sleep(.1)
+                    if answered:
+                        p.ctrl.sendall(frame(json.dumps({"type": "response", "id": first["id"], "payload": {}}).encode(), 1))
+                    elif b"exited" in says:
+                        p.ctrl.close()
+                    else:                               # no answer at all: it asks a new line, and hears that the block is gone
+                        p.listener.settimeout(8)
+                        p.gone()
+                        says = b"This session has ended."
+                    p.until(says + b" Press Enter to close.")
+                    os.write(p.fd, b" ")
+                    self.finish(p)
 
     def test_take_failure_keeps_unsent_key(self):
         with Pane() as p:
@@ -107,8 +167,11 @@ class Attach(unittest.TestCase):
     def test_close_and_signal(self):
         p = self.pane()
         p.data.sendall(frame(struct.pack(">H", 4000), 8))
-        p.until(b"Rex terminal block closed. Press any key to close.")
-        os.write(p.fd, b" ")
+        p.until(b"Rex terminal block closed. Press Enter to close.")
+        os.write(p.fd, b"\x1b")                         # may be the start of a paste, so it alone closes nothing
+        time.sleep(.2)
+        self.assertIsNone(p.child.poll())
+        os.write(p.fd, b"\r")
         self.finish(p)
         p = self.pane()
         p.child.terminate()
@@ -182,7 +245,7 @@ class Attach(unittest.TestCase):
         self.assertEqual(rec["app"], "codex")
         self.assertNotIn("msg", rec)
         p.data.sendall(frame(b'\x1b_rex1;27;{"type":"child_exited","exit_code":7}\x1b\\'))
-        p.until(b"Rex terminal exited (exit 7). Press any key to close.")
+        p.until(b"Rex terminal exited (exit 7). Press Enter to close.")
         os.write(p.fd, b" ")
         self.finish(p)
 
@@ -220,9 +283,31 @@ class Attach(unittest.TestCase):
             p.control(reconnect=True, ports=[{"port": 5173}])
             p.until(marker(b"5173"))
             sock.sendall(frame(struct.pack(">H", 4000), 8))
-            self.assertIn(marker(b"-"), p.until(b"Press any key to close."))
+            self.assertIn(marker(b"-"), p.until(b"Press Enter to close."))
             os.write(p.fd, b" ")
             self.finish(p)
+
+    def test_every_revision_we_speak(self):
+        for revision in (20, 30, 33, 76):
+            with self.subTest(revision=revision), Pane() as p:
+                p.launch()
+                p.control(revision=revision)
+                p.fresh()
+                os.write(p.fd, b"z")
+                self.assertEqual(p.reply(WRITE)["args"]["data"], "z")
+
+    def test_a_revision_we_do_not_speak(self):
+        # The sentence is the one Rex 1.1.0 closes with, with other numbers.
+        said = "no common API revision: server speaks {} to {}, client needs 20 to 76; update the {}".format
+        for revision, advice in ((said(77, 200, "client").encode(), b"newer than this kirX understands. Update kirX."),
+                                 (said(0, 19, "server").encode(), b"too old for this kirX. Update Rex there."),
+                                 (b"", b"no common revision. Update both."), (77, b"Update kirX."), (None, b"Update both."),
+                                 (19, b"Update Rex there.")):
+            with self.subTest(revision=revision), Pane() as p:
+                p.launch(stderr=subprocess.PIPE)
+                p.refuse(revision)
+                self.assertIn(advice, p.child.communicate(timeout=5)[1])
+                self.assertEqual(p.child.returncode, 1)
 
     def test_slow_terminal(self):
         self.pane().transfer(stall=True)

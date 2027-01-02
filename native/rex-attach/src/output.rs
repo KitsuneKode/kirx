@@ -1,6 +1,5 @@
 //! Strip Rex's snapshot and private APCs. Only insert a status between VT sequences.
 use crate::{tty::Tty, wire::MAX, Error, Result};
-#[cfg(test)]
 use base64::{engine::general_purpose::STANDARD, Engine};
 use memchr::{memchr, memmem::find};
 use serde_json::{json, Value};
@@ -203,6 +202,7 @@ pub struct Output {
     boundary: Boundary,
     pending: bool,
     ports: Ports,
+    link: String,
     records: Vec<(String, usize, Value)>,
 }
 
@@ -214,6 +214,7 @@ impl Output {
             boundary: Boundary::Ground,
             pending: false,
             ports: Ports::default(),
+            link: String::new(),
             records: Vec::new(),
         }
     }
@@ -225,6 +226,27 @@ impl Output {
         self.tty.write(data)?;
         if self.pending {
             self.publish()?;
+        }
+        Ok(())
+    }
+    /// End a sequence the line dropped in the middle of, so that ours is not read as the rest of it.
+    pub fn finish(&mut self) -> Result<()> {
+        let end: &[u8] = match self.boundary {
+            Boundary::Ground | Boundary::Utf(_) => return Ok(()),
+            Boundary::Esc | Boundary::StringEsc => b"\\",
+            Boundary::Csi => b"\x18",
+            Boundary::String => b"\x1b\\",
+            Boundary::One => b"B",
+        };
+        self.boundary = Boundary::Ground;
+        self.tty.write(end)
+    }
+    /// A state name of kittymux_rexlink, empty for linked. Call at a clean boundary.
+    pub fn link(&mut self, state: &str) -> Result<()> {
+        if state != self.link {
+            self.link = state.to_owned();
+            let value = STANDARD.encode(state);
+            self.write(format!("\x1b]1337;SetUserVar=kittymux_rex_link={value}\x07").as_bytes())?;
         }
         Ok(())
     }

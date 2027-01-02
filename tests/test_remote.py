@@ -190,8 +190,10 @@ class ForwardSpecAndItemsTests(unittest.TestCase):
         self.assertEqual((s2.flavor, s2.local_port, s2.remote_port), ("dial", 8080, 5173))
         s3 = RM.parse_forward_spec("R:9000:3000")
         self.assertEqual((s3.flavor, s3.local_port, s3.remote_port), ("listen", 9000, 3000))
-        for bad in ("", "0", "70000", "abc", "5173; rm -rf /", "8080:99999"):
-            self.assertIsNone(RM.parse_forward_spec(bad))
+        for bad in ("", "0", "70000", "abc", "5173; rm -rf /", "8080:99999",
+                    "0.0.0.0:8080:localhost:80", "0.0.0.0:8080:80", "*:8080:80", "box:8080:80", "R:0.0.0.0:9000:3000", "127.0.0.1.example:1:2"):
+            self.assertIsNone(RM.parse_forward_spec(bad), bad)
+        self.assertEqual(RM.parse_forward_spec("localhost:8080:80").local_host, "localhost")
 
     def test_forward_items_and_action_validation(self):
         sid = "session:0a1b2c3d-0000-4000-8000-000000000001"

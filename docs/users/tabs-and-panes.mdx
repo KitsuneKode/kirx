@@ -116,7 +116,7 @@ A tab or pane you close keeps running, out of sight, for 30 seconds. The close q
 
 `kirx settings set undo-close 1m` or `5m` keeps them longer, and `off` ends a program as soon as you close it. Up to ten are kept; one more ends the oldest. Closing the window or quitting kitty ends them at once.
 
-These close for good right away: the last tab of a window, one of kitty's dock panes, a pane with docks of its own, anything closed by a script with `kitty @`, and a program that ends by itself. A tab keeps its docks and brings them back. A Rex pane keeps its own undo on the server. A busy agent is still asked about first.
+These close for good right away: the last tab of a window, one of kitty's dock panes, a pane with docks of its own, anything closed by a script with `kitty @`, and a program that ends by itself. A tab keeps its docks and brings them back. A pane on this computer's Rex server has an undo of its own there. A pane of a server reached over ssh or at a port, such as `http://127.0.0.1:8010`, comes back like any other: only the view was closed, and nothing on that server ends, also when the time is up. A busy agent is still asked about first.
 
 ## What closing does to your programs
 
