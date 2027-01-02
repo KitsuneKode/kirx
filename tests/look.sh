@@ -110,6 +110,7 @@ geninclude $TREE/python/kittymux_layout.py
 include kittymux-keys.conf
 C
 sed "s|@KITTYMUX_HOME@|$TREE|g" "$TREE/kittymux-keys.conf.tpl" > "$CFG/kittymux-keys.conf"
+unset $(git rev-parse --local-env-vars)
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 for r in web api site infra; do mkdir -p "$W/$r/src"; git -C "$W/$r" init -q -b main; git -C "$W/$r" commit -q --allow-empty -m init; done
 git -C "$W/site" checkout -q -b feat/onboarding
@@ -314,6 +315,29 @@ hover() {   # rest the pointer and wait until its highlight is on screen
   local x y; read -r x y <<< "$KMX_POINTER"; X mousemove "$x" "$y"
   still "$rest" >/dev/null || { echo "FAIL: nothing changed under the pointer at $KMX_POINTER" >&2; exit 1; }
 }
+cat > "$T/place.py" <<'PY'
+from kittens.tui.handler import result_handler
+def main(args): return ""
+@result_handler(no_ui=True)
+def handle_result(args, answer, wid, boss):
+    w = next((w for w in boss.all_windows if (w.title == "Ideas" if args[1] == "ideas" else "kittymux_modal" in w.user_vars)), None)
+    return f"{w.geometry.right - w.geometry.left}x{w.geometry.bottom - w.geometry.top}+{w.geometry.left}+{w.geometry.top}" if w else ""
+PY
+SEEN=""
+drawn() {   # drawn PANE [LOOKS]: wait until Ideas (or the card) shows something else than at the last call and that many looks in a row agree
+  local at now last="" same=1
+  for _ in {1..100}; do
+    at=$(K kitten "$T/place.py" "$1")
+    if [ -n "$at" ]; then
+      now=$at$(DISPLAY=$DISP import -window root -crop "$at" rgb:- | sha256sum)
+      if [ "$now" = "$last" ]; then same=$((same + 1)); else same=1; fi
+      if [ "$same" -ge "${2:-2}" ] && [ "$now" != "$SEEN" ]; then SEEN=$now; return; fi
+      last=$now
+    fi
+    sleep .1
+  done
+  fail "$1 did not draw anything new"
+}
 snap() { local target=root; [[ "$1" == *-narrow ]] && target=$(win); hover; DISPLAY=$DISP import -window "$target" "$OUT/$THEME-$1.png" && echo "  $THEME-$1.png"; }
 page() {   # page NAME KIND [TEXT] [KEY]: open a palette page over the window, picture it, close it
   K kitten --match "id:$(pane)" "$TREE/python/modal-kit.py" "$2" >/dev/null 2>&1
@@ -425,24 +449,23 @@ for s in $SCENES; do
       }) >/dev/null || fail "seed Ideas"
       origin=$(pane)
       K kitten --match "id:$origin" "$TREE/python/modal-kit.py" palette || fail palette
-      for _ in {1..60}; do K ls | grep -q kittymux_modal && break; sleep .1; done
-      sleep 1; X type --delay 50 Ideas; sleep .5; snap ideas-palette; X key Return
+      drawn modal 6; X type --delay 50 Ideas; drawn modal 6; snap ideas-palette; X key Return
       for _ in {1..80}; do K ls | grep -q kittymux_board && break; sleep .1; done
       K ls | grep -q kittymux_board || fail "Ideas did not open"
-      sleep 1
+      drawn ideas 8       # its agents' titles come a moment after the panel
       [ "$(pane)" = "$origin" ] || fail "Ideas took focus"
       snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry
       ideas() { K "$1" --match 'title:^Ideas$' "${@:2}"; }
-      ideas send-key x; sleep .8; snap "$s-question"; ideas send-key c; sleep .8; snap "$s-put"; ideas send-key up; sleep .4
+      ideas send-key x; drawn ideas; snap "$s-question"; ideas send-key c; drawn ideas; snap "$s-put"; ideas send-key up; drawn ideas
       for _ in {1..8}; do
         n=$(ideas ls | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["tabs"][0]["windows"][0]["columns"])')
         [ "$n" != 30 ] || break
-        ideas resize-window --increment $((30 - n)) >/dev/null; sleep .4
+        ideas resize-window --increment $((30 - n)) >/dev/null; drawn ideas
       done
       [ "$n" = 30 ] || fail "Ideas has $n columns"
-      snap "$s-30"; ideas send-key c; sleep .8; snap "$s-30-put"
-      touch "$STATE/pxbar-off"; ideas send-key r; sleep .8; ideas send-key c; sleep .8; snap "$s-30-text"
-      rm "$STATE/pxbar-off"; ideas send-key r; sleep .5; ideas resize-window --axis reset
+      snap "$s-30"; ideas send-key c; drawn ideas; snap "$s-30-put"
+      touch "$STATE/pxbar-off"; ideas send-key r; drawn ideas; ideas send-key c; drawn ideas; snap "$s-30-text"
+      rm "$STATE/pxbar-off"; ideas send-key r; drawn ideas; ideas resize-window --axis reset; drawn ideas
       for count in 0 1 200; do
         PYTHONPATH="$TREE/python" python3 - "$STATE" "$W/web" "$count" <<'PYBOARD' || fail "replace Ideas"
 import os, sys, tempfile
@@ -455,7 +478,7 @@ with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
         print(board.Idea(title, i < 10 and count > 1).line(), file=f)
 os.replace(f.name, path)
 PYBOARD
-        sleep .7
+        drawn ideas
         snap "$s-$count"
       done ;;
     cards-*) cols 30; snap "$s"; K kitten "$REPO/tests/probe_card_geometry.py" > "$OUT/$THEME-$s.json" || fail geometry

@@ -70,7 +70,8 @@ class Tree:
         except OSError:
             return False
         to = _line(path + "/.git").removeprefix("gitdir: ")
-        mutual = any(os.path.normpath(os.path.join(base, to)) == str(self.admin) for base in (path, self.home))      # A relative link still counts from home.
+        known = (path, self.home, self.trashed or path)       # A relative link counts from where it was written.
+        mutual = any(os.path.normpath(os.path.join(base, to)) == str(self.admin) for base in known)
         return stat.S_ISDIR(info.st_mode) and stat.S_ISREG(link.st_mode) and mutual and info.st_ino == self.said.get("ino", info.st_ino)
 
     def folder(self):
@@ -176,12 +177,17 @@ def summary(tree):
     return f"Put away {tree.name}: {copies.human(_movable(folder))}. {ahead}. It goes to the Trash with every uncommitted file"
 
 
-def _keep(tree):
+def _hollow(tree):
+    """Git was stopped before it had checked anything out."""
+    return tree.unfinished and not all((tree.admin / name).exists() for name in ("HEAD", "commondir"))
+
+
+def _keep(tree, so="Nothing was moved"):
     """Give each commit that only this checkout knows a shared ref. They stay until a person removes them.
 
     `git gc` in the main checkout ignores another worktree's refs/worktree, and reflogs expire after 30 to 90 days."""
-    if tree.unfinished and not all((tree.admin / name).exists() for name in ("HEAD", "commondir")):
-        return          # Git was stopped before it had checked anything out.
+    if _hollow(tree):
+        return
     text, own = [], [f"--git-dir={tree.admin}"]
     for folder, dirs, names in os.walk(tree.admin):
         if folder == str(tree.admin):       # Git is asked for the refs. Submodules are repositories with refs of their own.
@@ -189,12 +195,12 @@ def _keep(tree):
         text += [_line(os.path.join(folder, name)) for name in names]
     rc, refs, err = _look([*own, "for-each-ref", "--format=%(objectname)", "refs/worktree", "refs/bisect", "refs/rewritten"], "/")
     if rc:
-        raise ValueError(f"Git could not list this worktree's own refs ({err}). Nothing was moved. Run git fsck, then try again")
+        raise ValueError(f"Git could not list this worktree's own refs ({err}). {so}. Run git fsck, then try again")
     text += [refs, _look([*own, "rev-list", "-g", "HEAD"], "/")[1], _look([*own, "rev-parse", "-q", "--verify", "HEAD"], "/")[1]]
     ids = sorted(set(re.findall(r"(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{40})(?![0-9a-f])", "\n".join(text))))
     rc, out, err = _look([*own, "cat-file", "--batch-check=%(objectname) %(objecttype)"], "/", "\n".join(ids).encode() + b"\n")
     if rc:
-        raise ValueError(f"Git could not read its objects ({err}). Nothing was moved. Run git fsck, then try again")
+        raise ValueError(f"Git could not read its objects ({err}). {so}. Run git fsck, then try again")
     kinds = dict(row.split() for row in out.splitlines() if not row.endswith("missing"))
     keep = set(kinds)
     branch = ["^HEAD"] if _look([*own, "symbolic-ref", "-q", "HEAD"], "/")[1] else []       # What its branch holds is safe there.
@@ -205,7 +211,7 @@ def _keep(tree):
         keep -= set(commits) - {row[0] for row in rows} | {parent for row in rows for parent in row[1:]}       # A later one holds it.
     rc, _, err = _look([*own, "update-ref", "--stdin"], "/", "".join(f"update {KEPT}{tree.admin.name}/{oid} {oid}\n" for oid in keep).encode())
     if rc:
-        raise ValueError(f"Git could not keep this worktree's commits ({err}). Nothing was moved. Fix that, or free some disk space, and try again")
+        raise ValueError(f"Git could not keep this worktree's commits ({err}). {so}. Fix that, or free some disk space, and try again")
 
 
 def _lock(tree):
@@ -222,18 +228,30 @@ def _unlock(tree, ours):
         (tree.admin / "locked").unlink()
 
 
+def _point(file, link):
+    """Write one of the two files that tie a checkout to git's record. Whole or not at all."""
+    with tempfile.NamedTemporaryFile(dir=file.parent, prefix="kirx-", delete=False) as tmp:
+        tmp.write(os.fsencode(link) + b"\n")
+        tmp.flush()
+        os.fchmod(tmp.fileno(), stat.S_IMODE(file.stat().st_mode))
+        os.fsync(tmp.fileno())
+    os.replace(tmp.name, file)
+
+
 def _settle(tree, folder):
-    """The folder is in place. Point git's record at it, then clear the traces of the Trash. Every step can be repeated.
+    """The folder is in place. Point it and git's record at each other, then clear the traces of the Trash. Every step can be repeated.
 
     Not `git worktree repair`: that also rewrites the .git files of other checkouts."""
     trash.forget(tree.trashed, tree.said.get("was", folder))
     if folder != tree.listed:
         link, old = folder + "/.git", _line(tree.admin / "gitdir")
-        with tempfile.NamedTemporaryFile(dir=tree.admin, prefix="kirx-", delete=False) as tmp:
-            tmp.write(os.fsencode(link if os.path.isabs(old) else os.path.relpath(link, tree.admin)) + b"\n")
-            tmp.flush()
-            os.fsync(tmp.fileno())
-        os.replace(tmp.name, tree.admin / "gitdir")
+        _point(tree.admin / "gitdir", link if os.path.isabs(old) else os.path.relpath(link, tree.admin))
+    if os.path.normpath(os.path.join(folder, _line(folder + "/.git").removeprefix("gitdir: "))) != str(tree.admin):
+        _point(Path(folder, ".git"), "gitdir: " + os.path.relpath(tree.admin, folder))      # Relative to the Trash, from a repair there.
+    rc, _, err = _look(["rev-parse", "--absolute-git-dir"], folder)         # Not `status`, which runs the repository's filters.
+    if rc and not _hollow(tree):
+        raise ValueError(f"{tree.name} is in {folder}, but Git cannot use it there ({err}). Run git worktree repair {shlex.quote(folder)} in "
+                         f"{shlex.quote(tree.repo)}, then {_say('restore', tree.name)}")
     _unlock(tree, AWAY)
     del tree.said["trash"]
     tree.save()
@@ -270,6 +288,12 @@ def put_away(repo, name):
             _unlock(tree, AWAY)
             raise ValueError(f"Nothing was moved ({e.strerror}). Fix that and try again" if isinstance(e, OSError) else str(e)) from e
         return tree
+
+
+def keep(repo, name):
+    """Once more, after the programs that were still at work when the folder moved."""
+    with _held(repo, name) as tree:
+        _keep(tree, f"{tree.name} is in the Trash, and commits dropped there just now can be lost after 30 days. Restoring it and putting it away again keeps them")
 
 
 def restore(repo, name):

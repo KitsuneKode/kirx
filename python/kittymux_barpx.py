@@ -51,6 +51,8 @@ MESSAGE_LINES = 2   # by activity, what an agent asks may take this many
 MAP_STEP = 6        # the row map's marker colours: the bar's red channel +6 and +12 (rows), +18 (the scale run)
 GLASS_VEIL = 0.25   # the active row's own alpha on glass: enough to land on its colour, thin enough to keep the wallpaper
 SCALE_RUN = 8       # column 0's last pixels: a run of round(8 × scale) device px in the scale marker, so the shader knows the scale
+LIST_X, LIST_DOT_R = 3, 1.1   # the list mark (Ideas): three dots, a line after each
+LIST_LINE, LIST_STROKE = (6, 14), 1.4
 BOTTOM = 12         # logical px kept clear at the bottom for the scale run
 MEDIUM, SEMIBOLD, REGULAR = dp.Pango.Weight.MEDIUM, dp.Pango.Weight.SEMIBOLD, dp.Pango.Weight.NORMAL
 
@@ -172,8 +174,8 @@ def _mark(pt: dp.Painter, x, cy, name: str, color, side=MARK) -> None:
     """A program's own mark in one ink; a chevron and an underscore for a shell."""
     if name == "list":
         for y in (cy - STEP / 2, cy, cy + STEP / 2):
-            pt.dot(x + 3, y, 1.1, color)
-            _stroke(pt, color, 1.4, ((x + 6, y), (x + 14, y)))
+            pt.dot(x + LIST_X, y, LIST_DOT_R, color)
+            _stroke(pt, color, LIST_STROKE, [(x + end, y) for end in LIST_LINE])
         return
     if name and pt.icon(name, x + 1, cy - side / 2 + 1, side - 2, color):
         return
