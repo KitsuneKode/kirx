@@ -16,6 +16,11 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 
+try:
+    import kittymux_paint  # noqa: F401  # loaded once, outside the patched sys.modules: PyGObject cannot be imported a second time
+except Exception:
+    pass
+
 
 def _make_kitty(version=(0, 52, 0), *, linux=True):
     """Build a complete fake kitty package matching what above, barwidth and peek use."""
