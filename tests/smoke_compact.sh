@@ -6,5 +6,5 @@ if [[ $(kitty --version) != *"kitty 0.51.1"* ]]; then echo "SKIP: needs kitty 0.
 cargo build --locked --release --manifest-path "${KMX_TREE:-.}/native/cards-encode/Cargo.toml"
 out=${1:-$(mktemp -d)}
 if [[ $# == 0 ]]; then trap 'rm -rf "$out"' EXIT; fi
-KMX_RAIL_CHECK=1 bash tests/look.sh "${THEME:-dark}" "$out" rail-8
+KMX_RAIL_CHECK=1 bash tests/look.sh "${THEME:-light}" "$out" rail-8
 test -f "$out/compact.ok"

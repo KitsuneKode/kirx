@@ -33,6 +33,9 @@ float3 dec(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
 float4 straight(float4 c) { return float4(c.rgb / max(c.a, 0.001), c.a); }
 float to_srgb(float c) { return c <= 0.0031308 ? 12.92 * c : 1.055 * pow(max(c, 0.0), 1.0 / 2.4) - 0.055; }
 float far(float3 a, float3 b) { return distance(enc(a), enc(b)); }
+// One pixel of column 0, `row` counted from the bottom. Never compare it for equality: kitty stretches the picture over the window, and
+// at many widths a little of the next column is in it.
+bool same(KittyTextures t, int row, float3 key) { return far(t.backbuffer.tex.Load(int3(0, row, 0)).rgb, key) <= EPS; }
 float rrect_sd(float2 p, float2 center, float2 half_sz, float rad) {
     float2 q = abs(p - center) - (half_sz - rad);
     return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - rad;
@@ -53,7 +56,7 @@ float scale_of(KittyTextures t, float2 px, float mx) {
     if (far(run, bar) < EPS * 0.5) return 0.0;
     float n = 0.0;
     for (int k = 0; k < 48; k++) {
-        if (any(t.backbuffer.tex.Load(int3(0, 2 + k, 0)).rgb != run)) break;
+        if (!same(t, 2 + k, run)) break;
         n += 1.0;
     }
     if (n < 4.0 || n >= 44.0) return 0.0;
@@ -132,7 +135,7 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         return float4(lerp(color.rgb, highlighted, 1.0 - smoothstep(-0.5, 0.5, edge)), color.a);
     }
     // Compact bands are 40 units high (allow a device pixel for rounding).
-    // Compare the lossless column directly, before looking for its edges.
+    // Compare the column directly, before looking for its edges.
     // Alternating markers can only repeat beyond the neighbouring band.
     float reach = compact ? 40 * sc + 1 : REACH * sc;
     if (m.y < (4.0 + RUN * sc) * px.y) return color;                               // the scale run, not a row
@@ -140,13 +143,13 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     int height = int(d.viewport_size_pixels.y);
     int row = clamp(height - 1 - int(mouse.y * sc), 0, height - 1);
     float3 key = t.backbuffer.tex.Load(int3(0, row, 0)).rgb;
-    if (compact && any(t.backbuffer.tex.Load(int3(0, int(t.pos.y * height), 0)).rgb != key)) return color;
+    if (compact && !same(t, int(t.pos.y * height), key)) return color;
     float3 bar = t.backbuffer.Sample(float2(mx, 1.0 - 2.0 * px.y)).rgb;             // the header's top edge: plain bar
     if (far(key, bar) < EPS * 0.5) return color;                                    // a header, a label or a gap
     int up = 0, down = 0;
     for (int k = 1; k <= int(reach); k++) {
-        if (up == 0 && (row + k >= height || any(t.backbuffer.tex.Load(int3(0, row + k, 0)).rgb != key))) up = k;
-        if (down == 0 && (row < k || any(t.backbuffer.tex.Load(int3(0, row - k, 0)).rgb != key))) down = k;
+        if (up == 0 && (row + k >= height || !same(t, row + k, key))) up = k;
+        if (down == 0 && (row < k || !same(t, row - k, key))) down = k;
         if (up != 0 && down != 0) break;
     }
     if (up == 0 || down == 0) return color;

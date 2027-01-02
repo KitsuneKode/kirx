@@ -197,4 +197,14 @@ screen().save(out / f"{theme}-question.png")
 pointer("key", "Escape")
 until("Cancel lost a pane", lambda: not menu() and tabs() == before)
 print("PASS: question and cancel", flush=True)
+# The row under the pointer lights up and shows its cross at every window width. At 2 of 5 light ones it did not, and a click still closed.
+window = subprocess.check_output(["xdotool", "getwindowfocus"], text=True).strip()
+for wide in (1000, 1074, 1111, 1148, 1222):
+    pointer("windowsize", window, wide, base.height, "mousemove", width + 300, y, "sleep", ".3")
+    row = rows()[0]
+    corner = (*[round(v - 6 * scale) for v in cross(row)], *[round(v + 6 * scale) for v in cross(row)])
+    rest = screen().crop(corner)
+    pointer("mousemove", x, center(row))
+    until(f"no cross under the pointer, {wide} px", lambda: ImageChops.difference(rest, screen().crop(corner)).getbbox(), 2)
+print("PASS: the cross shows at every window width", flush=True)
 (out / "compact.ok").touch()
