@@ -428,7 +428,11 @@ def _palette_item(pt, it, y, width, p, base, query, picked, pressed, h: float = 
 
 def _request_line(pt, item, y, width, pal):
     text = item["title"]
-    edges = [PAGE_PAD * pt.s + dx for dx in pt.edges(text, B.T_TITLE, family=dp.MONO_FONT)]
+    if hasattr(pt, "edges"):
+        dx = pt.edges(text, B.T_TITLE, family=dp.MONO_FONT)
+    else:
+        dx = [0.0, *(float(pt.size(pt.layout(text[:i], B.T_TITLE, family=dp.MONO_FONT))[0]) for i in range(1, len(text) + 1))]
+    edges = [PAGE_PAD * pt.s + off for off in dx]
     item["edges"] = edges
     if item.get("selection"):
         a, b = item["selection"]
