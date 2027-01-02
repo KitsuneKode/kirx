@@ -52,6 +52,7 @@
   kirx theme       theme picker card and live colour switcher: theme | theme list [--dark|--light|--json] | theme set NAME | theme reset
   kirx setup       open a named Projects plan in a new tab: setup NAME | setup --save NAME
   kirx worktree    new BRANCH AGENT [BASE] | files [PATH…|--none] | list | put-away NAME [--yes] | restore NAME
+  kirx board       project checklist in a split pane: board ideas [list | add TEXT | tick N | done N] [--json]
   kirx projects    find a project, return to a conversation or start a saved tab
   kirx find        Find text in this pane, tab or kitty (ctrl+shift+/)
   kirx goto        Go to Directory card (browse local or remote Rex folders, cd this pane): goto [--list [DIR] [--json] | --cd DIR | --tab DIR | --rex TARGET [PATH]]
@@ -217,6 +218,9 @@ def _dispatch_actions(cmd: str, argv: list[str]) -> int:
     if cmd in ("setup", "worktree"):
         from .projects import project_cmd
         return project_cmd(argv)
+    if cmd == "board":
+        from kittymux_board import command
+        return command(argv[1:])
     if cmd == "projects":
         if len(argv) == 1:
             from .modal import modal_cmd

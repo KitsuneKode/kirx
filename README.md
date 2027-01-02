@@ -45,6 +45,7 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 - **Named setups.** Choose **Save tab as setup** in the palette. Search for its name or run `kirx setup morning` to reopen the programs, folders and splits. Review edits before running them.
 - **Fork conversation** in the palette opens a separate Claude Code or Codex conversation beside the original. Files are shared. Choose **Fork in new worktree** for separate files.
 - **Worktrees.** One branch and folder per agent. `kirx worktree new fix-login codex` makes one, with the ignored files you chose once (`kirx worktree files .env.local`). `kirx worktree put-away fix-login` moves the whole folder to your desktop's Trash, and `kirx worktree restore fix-login` brings it back. Neither deletes a file, and the branch stays.
+- **Ideas.** Search for **Ideas** in the palette or run `kirx board ideas` to open a checklist beside your work. **Put in Claude's prompt** pastes the highlighted idea, or the ticked ones as one line, and **Go there** takes you to it. You read it and press Enter yourself. The checklist lives in kirX state and works without Rex.
 - **Projects.** Run `kirx projects` to find tabs and earlier conversations by folder. Save a tab for **Start**. **Put away** leaves a project running when every pane is on local Rex.
 - **Sessions with names.** `kirx sessions start` or New session in the palette gives a fresh name like `quiet-harbor`. Switching hides a session while this kitty runs. Saving records its layout and can offer to resume agent conversations.
 - **Usage and settings.** How much of each plan is used and when it resets, and every switch in one list. Real local numbers or "unavailable", never made up; live quotas are opt-in.
@@ -120,6 +121,7 @@ On install or upgrade, kirX skips any of the five new shortcuts you already mapp
 |---|---|
 | `ctrl+shift+n` | **New session** opens a named shell session in this pane’s folder |
 | `ctrl+shift+space` | Kitty Home — manage local kitty sessions |
+| In `kirx board ideas` | `a` add, `e` edit, Space tick, `d` delete, `u` undo the last deletion, `K`/`J` move up/down, arrows or Tab select, `c` put in Claude's prompt, `x` in Codex's, Enter on a button does the same, `g` go there afterwards, `r` refresh, Esc cancel or close |
 | `ctrl+alt+shift+p` | open Projects on the card, press again to close |
 | `ctrl+alt+,` / `ctrl+alt+.` | prev / next session |
 | `ctrl+alt+shift+a` | last session |
