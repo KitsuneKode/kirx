@@ -233,6 +233,15 @@ class Rig:
         assert rest == [row[0] for row in listed[1:]] and all(alive(int(p)) for p in rest), (listed, rest)
         self.ok(f"what somebody runs in a shell that Rex started again is never ended by itself; {len(listed)} of them are listed, and one is ended by its number")
 
+        k.cli("modal", "running", pane=next(w["id"] for o in k.ls() for t in o["tabs"] if t["is_active"] for w in t["windows"] if w["is_active"]))
+        until("no page", lambda: any(w["user_vars"].get("kittymux_modal") for w in k.panes().values()))
+        kinds = lambda: {w["user_vars"].get("kittymux_modal_kind") for w in k.panes().values()}
+        until(lambda: f"Delete asked in another way than the small card: {kinds()}", lambda: "ask" in kinds() or k.key("Delete"), step=.5)
+        k.key("Return")                                                                        # Cancel
+        until("the question stayed", lambda: "ask" not in kinds())
+        assert all(alive(int(p)) for p in rest), "Enter on the question ended something"
+        self.ok("Delete in Still running asks in the small card, and Enter keeps it")
+
         lab.stop_server(signal.SIGKILL)
         until(lambda: f"no shells after Rex went: {[k.text(i) for i in k.panes()]}", lambda: all(ENDED in flat(k.text(i)) and w["at_prompt"] and "rex-attach" not in str(w["foreground_processes"]) for i, w in k.panes().items()), 15)
         assert sorted(w["cwd"].rsplit("/", 1)[-1] for w in k.panes().values()) == sorted(n for t in kept for n, _p in t), self.shape()
