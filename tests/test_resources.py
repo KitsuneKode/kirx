@@ -232,6 +232,33 @@ class Readings(Base):
         self.assertEqual(res[(10, 1)]["memory_bytes"], 40 * 1024)
         self.assertEqual(res[(50, 1)]["memory_bytes"], 32000 * 1024)
 
+    def test_a_kept_pane_is_charged_for_its_program_in_rex(self):
+        # Kitty 10: pane 1 (42) started the Rex server 70 by hand. Pane 2 shows the program 80 through the viewer 60, kitty 11 shows 81,
+        # and 82 runs without a window. All three are Rex's children. `ls` names the program, or the viewer in an older kitty.
+        self.process(42, 10, rss=10, pss_kb=40, children=[70])
+        self.process(70, 42, rss=50, pss_kb=200, children=[80, 81, 82])
+        self.process(60, 10, rss=20, pss_kb=80)
+        self.process(61, 11, rss=20, pss_kb=80)
+        self.process(80, 70, rss=100, pss_kb=400, start=20, children=[90])
+        self.process(90, 80, rss=1000, pss_kb=4000)
+        self.process(81, 70, rss=300, pss_kb=1200, start=21)
+        self.process(82, 70, rss=5000, pss_kb=20000, start=22)
+        view = lambda pid, start, viewer, kitty, shown=True: {"pid": pid, "start": start, "viewer": viewer, "kitty": kitty, "alive": True, "shown": shown,      # noqa: E731
+                                                              "env": {"KITTY_WINDOW_ID": "2"}}
+        kept = [view(80, 20, 60, 10), view(81, 21, 61, 11), view(82, 22, 60, 10, shown=False)]
+        for named in (80, 60):
+            with self.subTest(ls=named), patch("kittymux_kept.views", return_value=kept):
+                self.now += 2
+                got = R.sample({(10, 1): 42, (10, 2): named, (11, 2): 81}, str(self.state))
+                self.assertEqual({k: v["memory_bytes"] // 1024 for k, v in got.items()}, {(10, 1): 240, (10, 2): 4400, (11, 2): 1200})
+        with patch("kittymux_kept.views", return_value=kept):
+            self.process(90, 80, rss=1000, ticks=100, pss_kb=4000)
+            self.now += 2
+            self.assertEqual(R.sample({(10, 2): 80}, str(self.state))[10, 2]["cpu_percent"], 50.0)
+            self.assertEqual(R.sample({(10, 1): 42}, str(self.state))[10, 1]["memory_bytes"], 240 * 1024, "only this pane is asked about")
+        with patch("kittymux_kept.views", return_value=[view(80, 19, 60, 10)]):
+            self.assertEqual(R.sample({(10, 2): 80}, str(self.state)), {}, "its number is somebody else's by now")
+
     def test_200_processes_zombies_dying_and_unreadable_entries(self):
         # Build a 200-process tree + zombies + dying process + unreadable entries.
         self.process(42, 10, rss=10, pss_kb=40, children=list(range(100, 300)) + [301, 302, 303, 304])

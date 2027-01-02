@@ -185,13 +185,14 @@ def _tree(root, root_stat, exclude=()):
     return memory, cpu
 
 
-def snapshot(kitty_pid, root, *, exclude=(), scope_path=None) -> dict | None:
-    """The counters now. `root` is the pane's child PID in kitty @ ls. Never charge kitty's own scope or shared helpers."""
+def snapshot(kitty_pid, root, *, exclude=(), scope_path=None, kept=None) -> dict | None:
+    """The counters now. `root` is the pane's child PID in kitty @ ls, or the program of a tab kept in Rex, which is Rex's child and began
+    at `kept`. Never charge kitty's own scope or shared helpers."""
     if not all(type(n) is int and n > 0 for n in (kitty_pid, root)):
         return None
     try:
         stat = _stat(root)
-        if stat[0] != kitty_pid:
+        if stat[1] != kept if kept else stat[0] != kitty_pid:
             return None
         path = _scope_path(kitty_pid, root) if scope_path is None else scope_path
         t = _clock()                    # before the walk: whatever starts while it runs is new to the next reading
@@ -263,16 +264,21 @@ def sample(panes, state_dir, others=()) -> dict:
             live[key] = root
     if not live:
         return result
+    import kittymux_kept
+    views = [v for v in kittymux_kept.views() if v["alive"]]
+    kept = {(v["kitty"], int(v["env"].get("KITTY_WINDOW_ID") or 0)): v for v in views if v["shown"]}
+    live.update({key: kept[key]["pid"] for key in live if key in kept})
     known = _load(path, _clock())
-    all_pids = {*others, *(k[0] for k in live)} | set(live.values())
-    scopes = {key: _scope_path(key[0], root) for key, root in live.items()}
+    all_pids = {*others, *(k[0] for k in live), *(v["pid"] for v in views)} | set(live.values())      # Rex may run in one of these panes
+    scopes = {key: "" if key in kept else _scope_path(key[0], root) for key, root in live.items()}    # a kept one is in the server's
     counts: dict[str, int] = {}
     for sp in scopes.values():
         if sp:
             counts[sp] = counts.get(sp, 0) + 1
     for key, root in live.items():
         sp = scopes[key]
-        last = snapshot(key[0], root, exclude=all_pids - {root}, scope_path="" if (not sp or counts.get(sp, 0) > 1) else sp)
+        last = snapshot(key[0], root, exclude=all_pids - {root}, scope_path="" if (not sp or counts.get(sp, 0) > 1) else sp,
+                        kept=kept[key]["start"] if key in kept else None)
         if last is None:
             continue
         name = f"{key[0]}:{key[1]}"

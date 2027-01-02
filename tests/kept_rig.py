@@ -81,6 +81,32 @@ class Rig:
         assert alive(pid), "a tab that can be undone has ended"
         return pid
 
+    def activity(self, k, other):
+        """Each program is counted in the pane that shows it, in both kitties, and the project of one can be packed from it."""
+        mine = next(i for i, w in k.panes().items() if w["at_prompt"] and "out-2" in k.text(i, "last_cmd_output"))
+        top = self.lab.home / "home/project"
+        for argv in (["init", "-q", "-b", "calm", str(top)], ["-C", str(top), "-c", "user.name=x", "-c", "user.email=x@localhost", "commit", "-q", "--allow-empty", "-m", "x"]):
+            subprocess.run(["git", *argv], env=k.env, check=True)
+        (top / "notes.txt").write_text("new\n")
+        k.type(mine, f"cd {top}; {ROOT}/bin/kirx continue --dry-run > ../packed 2>&1; cd - > /dev/null\r")
+        packed = self.lab.home / "home/packed"
+        until(lambda: f"the project was not packed from a kept pane: {packed.exists() and packed.read_text()}",
+              lambda: packed.exists() and "project, branch calm" in packed.read_text() and "notes.txt" in packed.read_text())
+        k.type(mine, "python3 -c 'import time; held = b\"x\" * (96 << 20); print(\"held\", len(held)); time.sleep(600)'\r")
+        until("no memory is held", lambda: "held 100663296" in k.text(mine))
+        sizes = {}
+        for asked in (k, other):
+            rows = json.loads(asked.cli("activity", "--json", "--all-panes"))["panes"]
+            got = {(r["pid"], r["w"]): (r["resources"] or {}).get("memory_bytes") for r in rows}
+            there = {(x.proc.pid, i) for x in (k, other) for i in x.panes()}
+            big = {at for at, size in got.items() if size and size > 90 << 20}
+            assert set(got) == there and all(got.values()) and big == {(k.proc.pid, mine)}, f"{mine} holds 96 MiB: {got}"
+            sizes = got
+        k.type(mine, "\x03")
+        agents = lambda: [w for w in json.loads(k.cli("activity", "--json"))["windows"] if w["pid"] == k.proc.pid]      # noqa: E731
+        until(lambda: f"the agent has no memory: {agents()}", lambda: [w["agent"] for w in agents() if w["resources"] and w["resources"]["memory_bytes"]] == ["claude"], step=.3)
+        self.ok(f"memory counts in the pane that shows the program, also with two kitties ({sum(sizes.values()) >> 20} MiB in all), and kirx continue packs its project")
+
     def run(self):
         lab = self.lab
         lab.start_server()
@@ -148,6 +174,7 @@ class Rig:
         self.k = k = max((one, two), key=lambda x: len(x.panes()))
         other = two if k is one else one
         assert self.settled(5) == kept and len(other.panes()) == 1, (self.shape(), other.panes())
+        self.activity(k, other)
         other.cli("rex", "restore", "--all", ok=False)
         time.sleep(1)
         assert len(other.panes()) == 1 and self.shape() == kept, f"what one kitty shows was opened in another: {other.panes()}"
