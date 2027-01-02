@@ -191,7 +191,7 @@ def from_tabs(tabs) -> list:
     known = [t for t in tabs if isinstance(t, dict) and isinstance(t.get("id"), int) and not isinstance(t.get("id"), bool)] if isinstance(tabs, list) else []
     for t in sorted(known, key=lambda t: 2 if t.get("current") else 0 if t.get("state") in kittymux_agents.NEEDS_YOU else 1):
         state = t.get("state") if t.get("state") in ("waiting", "limited", "error", "working", "done") else ""
-        tone = {"waiting": "warm", "limited": "warm", "error": "hot", "working": "calm", "done": "calm"}.get(state, "muted")
+        tone = {"waiting": "warm", "limited": "warm", "error": "hot", "working": "calm", "done": "ok"}.get(state, "muted")
         glyph = kittymux_agents.state_glyph(state) if state else "▸"
         n = t.get("panes") if isinstance(t.get("panes"), int) and not isinstance(t.get("panes"), bool) else 1
         cwd = _text(t.get("cwd"), 80)
@@ -219,7 +219,7 @@ def from_rows(rows) -> list:
             urgent = r.get("tone") == "urgent"
             head, _dash, said = body.partition(" — ")                                  # "codex Fix the tests — Run them?"
             head = head[len(agent) + 1:] if agent and head.lower().startswith(agent + " ") else head
-            it = _item("Needs you" if urgent else "Inbox", head or agent, said, (kittymux_agents.state_glyph("waiting"), "warm") if urgent else (kittymux_agents.state_glyph("done"), "calm"), agent, "", dict(a))
+            it = _item("Needs you" if urgent else "Inbox", head or agent, said, (kittymux_agents.state_glyph("waiting"), "warm") if urgent else (kittymux_agents.state_glyph("done"), "ok"), agent, "", dict(a))
             it["extra"] = not urgent                     # what finished has its own page
             out.append(it)
         elif kind == "closed":
@@ -274,7 +274,7 @@ def from_rex(hosts: tuple[R.Host, ...]) -> list:
                 out.append(dict(_item("Sessions", session.label, session.counts), section=section))
                 continue
             number += 1
-            tone = {"waiting": "warm", "error": "hot", "working": "calm", "done": "calm"}.get(session.state, "muted")
+            tone = {"waiting": "warm", "error": "hot", "working": "calm", "done": "ok"}.get(session.state, "muted")
             glyph = kittymux_agents.state_glyph(session.state) if session.state else "○"
             item = _item("Sessions", session.label, session.counts, (glyph, tone),
                          right=str(number) if number <= 9 else "",

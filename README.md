@@ -39,7 +39,7 @@ Coming from another multiplexer? **[What maps to what: tmux, zellij and Rex](htt
 
 ## What you get
 
-- **A sidebar that knows who needs you.** Tabs under their project, each a mark and a title. One colour in the whole window: the dot of an agent that needs you, with its question under the title. Three dots mean working, a plain dot means finished, a red exclamation mark means failed. Colours come from your kitty theme.
+- **A sidebar that knows who needs you.** Tabs under their project, each a mark and a title. One colour in the whole window: the dot of an agent that needs you, with its question under the title. Three dots mean working, a green tick means finished, a red exclamation mark means failed. Colours come from your kitty theme.
 - **Command palette (shipped)**, one for everything (`ctrl+alt+shift+space`). What needs you first, then every tab, your sessions, conversations to reopen, a new agent and actions. Activity, usage, settings, keys, themes and folders are pages of the same card. Type to filter, Enter does it, one Esc closes it.
 - **Quiet panes.** A soft outline around the pane you are in, a header with its name and place when a tab is split, and panes numbered on screen (`ctrl+alt+e`) so you can jump or swap by digit.
 - **Named setups.** Choose **Save tab as setup** in the palette. Search for its name or run `kirx setup morning` to reopen the programs, folders and splits. Review edits before running them.
@@ -211,7 +211,7 @@ headers and the `ctrl+alt+y` jump queue all show the *same* one:
 | a dot in your accent colour, bold title | **needs you** | it is asking something, or it hit a usage limit. The question or the reset time stands under the title |
 | three quiet dots | **working** | the agent is busy. The mark stands still |
 | a red exclamation mark | **error** | the agent reported an error; the message stays, and it is not a finished run |
-| a plain dot | **done** | it finished while you were looking elsewhere; clears the moment you focus it |
+| a green tick | **done** | it finished while you were looking elsewhere; clears the moment you focus it |
 | *(nothing)* | idle | an agent is running but not doing anything |
 
 **How it knows.** Twice a second (every 2 s when no agent is running) kirX looks at the
@@ -307,7 +307,7 @@ after a crash).
 ### The inbox — questions, permissions, usage limits, finished runs
 
 Everything that wants your attention is a typed event in one private store — what the agent announced **itself** (its own OSC 9/99 notification, captured natively from kitty's notification
-pipeline), its hooks, and what the screen shows — de-duplicated into one event and one popup per occurrence. `kirx inbox` lists them (`●` needs you, `!` failed, `⊘` a limit with its reset countdown),
+pipeline), its hooks, and what the screen shows — de-duplicated into one event and one popup per occurrence. `kirx inbox` lists them (`●` needs you, `!` failed, `✓` finished, `⊘` a limit with its reset countdown),
 `kirx inbox jump` focuses the one that needs you, `ack`/`clear` tidy up, focusing a window acknowledges it. A completion is a popup only if the agent said it finished itself (or the run was
 long); a finish inferred from a quiet screen is in the inbox and the bar but does not interrupt you. `~/.local/state/kittymux/inbox-snapshot.json` is the stable file a shell panel watches:
 see [docs/inbox.md](docs/inbox.md) and the Quickshell sample in [`addons/quickshell/`](addons/quickshell/README.md) (a sample against the documented contract; untested here).

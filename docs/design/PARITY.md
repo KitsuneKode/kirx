@@ -61,14 +61,15 @@ A size is a named constant in the module that draws it, never a number in a draw
 
 - Every colour is a token of the live kitty theme with a checked contrast (`kittymux_theme`). Nothing is a fixed palette. Icon tiles are the exception: a tile carries its program's colour (`assets/logos/`, provenance and brand guideline links in `assets/logos/sources.json`). Programs without a logo wear the neutral shell tile; pane headers keep plain monochrome marks.
 - Text has three strengths: text, muted, faint.
-- The accent means one thing: something needs you. Red means a failure. A tile's colour never says anything about state, and a tile never moves on hover, press, or state change.
+- The accent means one thing: something needs you. Red means a failure, green that something finished. A tile's colour never says anything about state, and a tile never moves on hover, press, or state change.
 - A state can be read without colour, because each has its own shape:
 
 | State | Mark | In text |
 | --- | --- | --- |
 | Needs you, or out of quota | accent dot | `●` |
 | Working | three small dots | `⋯` |
-| Finished, not looked at yet | plain dot, green check on the rail | `•` |
+| Finished, not looked at yet | green tick | `✓` |
+| New output, no agent | small grey dot, a ring on the rail | `•` |
 | Failed | red exclamation mark; a cross only ever means close | `!` |
 | Idle | nothing | |
 

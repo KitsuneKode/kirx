@@ -21,7 +21,7 @@ STATE_TEXT = {
     "waiting": ("●", "It is asking you something: a permission prompt or a question."),
     "error": ("!", "The agent reported an error. The message stays, and the run is not finished."),
     "working": ("⋯", "It is busy."),
-    "done": ("•", "It finished while you were elsewhere. It clears when you look."),
+    "done": ("✓", "It finished while you were elsewhere. It clears when you look."),
     "idle": ("", "An agent is running and not doing anything."),
     "unread": ("•", "Output arrived in a tab that has no agent."),
 }

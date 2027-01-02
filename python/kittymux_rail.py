@@ -131,9 +131,7 @@ def item(pt, row, width, y, lo, hi, pal, alpha):
         bx = min(x + side - 1, width - edge - half)
         by = top + 2
         cutout(bx, by, half)
-        if row.state == "done":
-            bar._stroke(pt, pal.ok, 1.6, ((bx - 2.6, by + 0.2), (bx - 0.6, by + 2.4), (bx + 2.8, by - 2.2)))
-        elif row.state == "working":
+        if row.state == "working":
             for i in (-1, 0, 1):
                 pt.dot(bx + i * 3.5, by, 1.2, pal.muted)
         elif row.state == "unread":

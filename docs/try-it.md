@@ -21,7 +21,7 @@ It opens ten tabs. What to do in each:
 | **scrollback** (500 lines) | `ctrl+alt+PgUp` / `PgDn` | the view moves a page back / forward |
 | | `ctrl+alt+Home` / `End` | oldest output / back to the live screen |
 | | `ctrl+alt+[` / `]` | jump between shell prompts |
-| **claude / codex / antigravity / droid / review** | look at the sidebar | a coloured dot: needs you, with its question; three small dots: working; a plain dot: finished; a red exclamation mark: failed |
+| **claude / codex / antigravity / droid / review** | look at the sidebar | a coloured dot: needs you, with its question; three small dots: working; a green tick: finished; a red exclamation mark: failed |
 | any | `ctrl+alt+/` | every key: **just type** to search (`pane`, `scroll`, `agent`…); **one** `esc`, or the same key again, closes |
 | any | `ctrl+alt+g` | Activity: every agent, what needs you first; `Tab` shows a whole request |
 | any | `ctrl+alt+shift+space` | search for anything: tabs, agents, actions, settings |

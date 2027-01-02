@@ -717,13 +717,13 @@ def _tab_state(tab: TabBarData) -> str:
 
 
 def _state_color(state: str, pal) -> int | None:
-    """The state mark's colour: the accent for what needs you, the alert colour for what failed, plain ink for the rest."""
+    """The state mark's colour: the accent for what needs you, the alert colour for what failed, green for what finished, plain ink for the rest."""
     return {
         "working": pal.muted,
         "waiting": pal.waiting,
         "limited": pal.waiting,
         "error": pal.alert,
-        "done": pal.text,
+        "done": pal.ok or pal.text,
         "unread": pal.muted,
     }.get(state)
 

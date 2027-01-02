@@ -254,6 +254,27 @@ class RailVisualContract(unittest.TestCase):
                 )
                 self.assertGreaterEqual(diff, 10, f"{a} and {b} look the same without colour (diff={diff} px)")
 
+    def test_finished_is_the_same_green_tick_in_both_widths(self):
+        try:
+            import kittymux_barpx as B
+            import kittymux_groups as G
+            from test_barpx import decode_png, pal
+        except (ImportError, ValueError):
+            self.skipTest("cairo/pango/rsvg not installed")
+        p = pal()
+        green = tuple(p.ok >> shift & 255 for shift in (16, 8, 0))
+
+        def ticks(width, state):
+            pic = B.render(G.group([G.Row(1, "Task", "web", state=state)]), p, width=width, height=300)
+            band = next(h for h in pic.hits if h.kind == "tab")
+            _, _, px_ = decode_png(pic.png)
+            at = [(x, y) for y in range(band.y0, band.y1) for x in range(1, width) if px_[y][x][:3] == green]
+            return {(x - at[0][0], y - at[0][1]) for x, y in at}
+        for width in (48, 240):
+            self.assertTrue(ticks(width, "done"), width)
+            for state in ("idle", "unread", "working"):
+                self.assertFalse(ticks(width, state), (width, state))
+
     def test_failed_is_a_stroke_over_a_dot_on_whole_pixels(self):
         try:
             import cairo
