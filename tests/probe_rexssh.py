@@ -254,6 +254,7 @@ def measure(ms, passed, S):
     first.see("Connecting to studio")
     first.see("prompt>", 40)
     print(f"  the first pane, {ms} ms away: {time.monotonic() - start:.2f} s")
+    until("the list", lambda: S.rows(HOST).get("blocks"))      # a pane may be there first
     block = next(iter(S.rows(HOST)["blocks"]))
     times = []
     for _ in range(3):
