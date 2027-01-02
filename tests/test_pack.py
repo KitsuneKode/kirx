@@ -487,6 +487,53 @@ class Programs(Case):
         self.assertTrue(hits)
         self.assertFalse(self.ran.exists())
 
+    def test_no_filter_that_is_set_up_while_it_packs_runs(self):
+        """At every git command: each that reads a file would run it, also the one that only compares."""
+        real = P._Git.__call__
+        for n in range(4):
+            for command in ("ls-files", "diff-files", "update-index", "check-attr"):
+                with self.subTest(command, n=n):
+                    self.write("src/app.py", f"{command} {n}")
+                    self.write("new.bin", "x")
+                    turn = [n]
+
+                    def git(this, *args, **kw):
+                        if args[0] == command:
+                            turn[0] -= 1
+                            if turn[0] == -1:
+                                self.write(".gitattributes", "* filter=mine\n")
+                                self.git("config", "filter.mine.clean", str(self.script))
+                                (self.repo / "README.md").touch()           # a new time and the same words: git reads it to tell
+                        return real(this, *args, **kw)
+                    with mock.patch.object(P._Git, "__call__", git):
+                        P.pack(str(self.repo), "", str(self.state))
+                    self.assertFalse(self.ran.exists())
+                    self.ran.unlink(missing_ok=True)
+                    self.git("config", "--remove-section", "filter.mine", ok=False)
+                    (self.repo / ".gitattributes").unlink(missing_ok=True)
+
+    def test_its_settings_for_reading_files_still_count(self):
+        """What is ignored, which attributes hold and how line ends are kept, wherever the person wrote that down."""
+        rules = self.write("rules", "*.secretish\n", self.t), self.write("attributes", "*.raw -text\n", self.t)
+        self.git("config", "core.excludesFile", str(rules[0]))
+        self.git("config", "core.attributesFile", str(rules[1]))
+        self.git("config", "core.fileMode", "false")
+        tree = self.t / "tree"
+        self.git("worktree", "add", "-q", "-b", "side", str(tree))
+        self.write(".git/info/exclude", "here-only\n")
+        self.write(".git/info/attributes", "*.keep -text\n")
+        settings = self.write("global", "[core]\n\tautocrlf = input\n", self.t)
+        for root in (self.repo, tree):
+            with self.subTest(root.name), mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(settings)}):
+                for name in ("a.secretish", "here-only", "a.raw", "a.keep", "a.txt"):
+                    self.write(name, "a\r\n", root)
+                (root / "README.md").chmod(0o755)
+                p = self.pack(root)
+                there = self.unpack(root.name)
+                self.assertEqual(self.why(p.stays), {"a.secretish": "ignored", "here-only": "ignored"})
+                self.assertEqual([(there / f"a.{x}").read_bytes() for x in ("raw", "keep", "txt")], [b"a\r\n", b"a\r\n", b"a\n"])
+                self.assertFalse(os.access(there / "README.md", os.X_OK))
+
     def test_a_signed_commit_is_not_checked_with_the_program_for_it(self):
         signed = self.git("cat-file", "commit", "HEAD").replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n filler\n -----END PGP SIGNATURE-----\n\n", 1)
         oid = self.git("hash-object", "-t", "commit", "-w", str(self.write("signed", signed, self.t))).strip()
@@ -696,6 +743,43 @@ class Secrets(Case):
         self.send()
         self.assertNotIn(WORD.encode(), self.reach())
         self.assertEqual(self.why(self.packed.stays), {".env": "secret", "settings.txt": "the same as a secret"})
+
+    def test_what_a_staged_or_committed_link_of_a_secret_name_points_to_stays(self):
+        """The link is only in the index, only in the last commit, or leads through another link into a folder."""
+        (self.repo / "old").mkdir()
+        (self.repo / "old/.env").symlink_to("../later.txt")
+        self.commit()
+        for link, to in ((".env", "settings.txt"), ("server.key", "way/in"), (".netrc", str(self.repo / "whole.txt"))):
+            (self.repo / link).symlink_to(to)
+        (self.repo / "way").symlink_to("conf")
+        for name in ("settings.txt", "conf/in/deep.txt", "whole.txt", "later.txt"):
+            self.write(name, name + WORD)
+        self.write("conf/fine.txt", "fine")
+        self.git("add", "-f", ".env", "settings.txt", "server.key", "way", "conf", ".netrc", "whole.txt")
+        for link in (".env", "server.key", ".netrc"):
+            (self.repo / link).unlink()
+        self.write("settings.txt", "changed " + WORD)
+        there = self.send()
+        self.assertNotIn(WORD.encode(), self.reach())
+        self.assertEqual({x for x, why in self.packed.stays if why == "the same as a secret"}, {"settings.txt", "conf/in/deep.txt", "whole.txt", "later.txt"})
+        self.assertEqual(self.packed.new, ["conf/fine.txt", "way"])
+        self.assertTrue((there / "conf/fine.txt").exists())
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads everything")
+    def test_secrets_inside_that_cannot_be_read_cannot_be_compared(self):
+        self.git("init", "-q", str(self.repo / "inner"))
+        env = self.write("inner/private/.env", WORD)
+        self.write("copy.txt", WORD)
+        for shut in (env.parent, env):
+            with self.subTest(shut.name):
+                mode = shut.stat().st_mode
+                shut.chmod(0)
+                try:
+                    self.packed = self.pack()
+                finally:
+                    shut.chmod(mode)
+                self.assertEqual(self.why(self.packed.stays), {"inner/": "another project", "copy.txt": "not compared"})
+                self.assertNotIn(WORD.encode(), self.reach())
 
     def test_an_empty_secret_keeps_no_other_empty_file(self):
         for name in (".env", "a/__init__.py", "b.txt"):

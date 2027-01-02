@@ -16,7 +16,7 @@ STAYS = {
     "the same as a secret": "the same as a file that holds a secret", "git overlooks its changes": "git is told to overlook your changes",
     "ignored": "ignored by git", "submodule": "a submodule", "another project": "a project of its own", "changed by a git filter": "encrypted or changed by a git filter",
     "cannot be read": "cannot be read", "git refuses its name": "git refuses a file of this name",
-    "not compared": "the projects inside have too many files to see whether this is a copy of a secret there"}
+    "not compared": "may be a copy of a secret: those changed meanwhile, cannot be read or are too many to compare"}
 GOES = {
     "committed": "committed before, named like a secret", "in the history": "deleted, but still in the history, named like a secret", "looks like a key": "has a key inside, committed before",
     "other line ends": "its Windows line ends arrive as Unix ones", "too large to search": "too large to search for keys to the end",

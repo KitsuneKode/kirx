@@ -34,9 +34,20 @@ class There(Case):
         with mock.patch.dict(os.environ, {"PATH": f"{self.t}/bin:{os.environ['PATH']}"}):
             self.assertEqual(self.unpack(ok=4), "this computer has no room for the project\n")
 
+    def test_a_branch_named_like_the_other_kind_of_repository(self):
+        self.git("checkout", "-q", "-b", "object-format=sha256")
+        self.pack()
+        self.same(self.unpack())
+        self.repo, self.out = self.t / "new-kind", self.t / "new-kind.bundle"
+        self.git("init", "-q", "--object-format=sha256", "-b", "login", str(self.repo), cwd=self.t)
+        self.write("a", "a")
+        self.commit()
+        self.pack()
+        self.same(self.unpack("new-kind"))
+
     def test_both_sides_take_the_same_names(self):
         for name, fine in ((".dotfiles", True), ("..x", True), (".github", True), (".", False), ("..", False), (".git", False), (".GiT", False), (".ssh", False),
-                           (".SSH", False), ("-n", False), ("a\nb", False), ("", False)):
+                           (".SSH", False), (".kirx-unpack-AbCdEf", False), ("-n", False), ("a\nb", False), ("", False)):
             with self.subTest(name):
                 self.assertEqual(P.can_arrive(name), fine)
                 self.pack()
