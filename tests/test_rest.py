@@ -276,24 +276,34 @@ class Rest(unittest.TestCase):
             r._idle_trim(13)
             libc.return_value.malloc_trim.assert_called_once_with(0)
 
-    def test_idle_trim_disables_itself_if_trim_exceeds_limit(self):
+    def test_idle_trim_disables_itself_only_after_two_slow_trims_in_a_row(self):
         r = self.r
+        self.assertEqual(r.TRIM_LIMIT_S, 0.006)
         now = [100.0]
-        perf = iter([1.0, 1.0 + r.TRIM_LIMIT_S + 0.001])
+        # 1st: 4 ms (ok), 2nd: 7 ms (slow #1, still enabled), 3rd: 2 ms (resets streak),
+        # 4th: 7 ms (slow #1), 5th: 7 ms (slow #2 -> disables fuse).
+        durations = [0.004, 0.007, 0.002, 0.007, 0.007]
+        perf_vals = []
+        t = 1.0
+        for d in durations:
+            perf_vals.extend((t, t + d))
+            t += 1.0
+        perf = iter(perf_vals)
         boss = NS(mouse_handler=None, drag_resize_of_window=None, all_windows=())
         fdt = NS(get_boss=lambda: boss, remove_timer=lambda tid: None,
                  get_tab_being_dragged=lambda: (0, False), get_window_being_dragged=lambda: (0, False))
         with (mock.patch.dict(sys.modules, {"kitty.fast_data_types": fdt}),
               mock.patch.object(r.time, "monotonic", lambda: now[0]),
               mock.patch.object(r.time, "perf_counter", lambda: next(perf)),
-              mock.patch.object(r.kittymux_timers, "add", return_value=21) as add,
+              mock.patch.object(r.kittymux_timers, "add", side_effect=[21, 22, 23, 24, 25, 26]) as add,
               mock.patch("ctypes.CDLL") as libc,
               mock.patch.object(scan._RT, "interval", scan.SCAN_IDLE)):
-            r.card_closed()
-            now[0] += r.IDLE_TRIM_S
-            r._idle_trim(21)
-            libc.return_value.malloc_trim.assert_called_once_with(0)
-            self.assertTrue(r._RT.trim_disabled)
+            for i, tid in enumerate((21, 22, 23, 24, 25)):
+                r.card_closed()
+                now[0] += r.IDLE_TRIM_S
+                r._idle_trim(tid)
+                self.assertEqual(r._RT.trim_disabled, i == 4, f"round {i}")
+            self.assertEqual(libc.return_value.malloc_trim.call_count, 5)
             add.reset_mock()
             r.card_closed()
             add.assert_not_called()

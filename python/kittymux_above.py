@@ -120,7 +120,7 @@ class Layer:
         from kittymux_barsize import _hook
         self.boss, self.origin, self.overlay = boss, origin, overlay
         self.view, self.pointer, self.last = view, pointer, pointer
-        self.size = self.place = None
+        self.size = self.place = self.previous = None
         overlay._kirx_above = True
         overlay._kirx_layer = self
         overlay.set_title(origin.title)
@@ -131,7 +131,7 @@ class Layer:
 
         def geometry(original):
             def apply(g):
-                if self.floats:
+                if self.overlay is not None and self.floats:
                     overlay.show_title_bar = False
                 original(g)
                 self.paint()
@@ -148,7 +148,7 @@ class Layer:
         _hook(overlay, "set_visible_in_layout", visibility)
         overlay.set_geometry(overlay.geometry)
         self.focus(overlay, overlay.is_focused)
-        if getattr(overlay, "_kirx_warm", False):
+        if getattr(overlay, "_kirx_warm", False) and getattr(overlay, "_kirx_page", None) in (None, "palette", "settings"):
             letter = sys.modules.get("kittymux_letter")
             if letter is not None and hasattr(letter, "wait_card"):
                 letter.wait_card(overlay)
@@ -159,46 +159,57 @@ class Layer:
     def focus(self, overlay, focused):
         from kitty.fast_data_types import redirect_mouse_handling
         boss = self.boss
-        if focused and self.floats and not boss.current_visual_select and boss.mouse_handler in (None, boss.visual_window_select_mouse_handler):
+        if boss is None:
+            return
+        if focused and self.overlay is not None and self.floats and not boss.current_visual_select \
+                and boss.mouse_handler in (None, boss.visual_window_select_mouse_handler):
             self.previous = boss.mouse_handler
             boss.mouse_handler = self.mouse
             redirect_mouse_handling(True)
         elif not focused and boss.mouse_handler == self.mouse:
             redirect_mouse_handling(False)
             boss.mouse_handler = self.previous
+            self.previous = None
 
     def finish(self, *args):
         overlay = self.overlay
-        if overlay is not None:
-            self.focus(overlay, False)
-            for seq, cb in ((getattr(overlay, "actions_on_focus_change", None), self.focus),
-                            (getattr(getattr(overlay, "watchers", None), "on_set_user_var", None), self.page_open)):
-                if seq is not None and cb in seq:
-                    seq.remove(cb)
-            for attr in ("set_geometry", "set_visible_in_layout", "_kirx_layer"):
-                vars(overlay).pop(attr, None)
-        self.overlay = self.origin = self.boss = None
+        if overlay is None:
+            return
+        self.focus(overlay, False)
+        for seq, cb in ((getattr(overlay, "actions_on_focus_change", None), self.focus),
+                        (getattr(overlay, "kitten_result_processors", None), self.frame),
+                        (getattr(getattr(overlay, "watchers", None), "on_set_user_var", None), self.page_open)):
+            if seq is not None and cb in seq:
+                seq.remove(cb)
+        for attr in ("set_geometry", "set_visible_in_layout", "_kirx_layer"):
+            vars(overlay).pop(attr, None)
+        self.overlay = self.origin = self.boss = self.previous = None
         rest = sys.modules.get("kittymux_rest")
         if rest is not None and hasattr(rest, "card_closed"):
             rest.card_closed()
 
     def page_open(self, boss, overlay, data):
         """The reader shows the page a shortcut asked for: from here on its own marker says where it is."""
+        if self.overlay is None or overlay is None:
+            return
         from kittymux_modal import MODAL_KIND_VAR
         if data.get("key") == MODAL_KIND_VAR and data.get("value") == getattr(overlay, "_kirx_page", None):
             overlay._kirx_page = None
 
     def mouse(self, ev):
         from kitty.fast_data_types import GLFW_MOUSE_BUTTON_LEFT
-        if not self.place:
+        overlay = self.overlay
+        if overlay is None or not self.place:
             return
         point = int(ev.x), int(ev.y)
         data = mouse_code(GLFW_MOUSE_BUTTON_LEFT, ev.button, ev.action, point, self.last, self.place)
         self.last = point
-        if data and not self.overlay.destroyed:
-            self.overlay.write_to_child(data)
+        if data and not overlay.destroyed:
+            overlay.write_to_child(data)
 
     def frame(self, overlay, data):
+        if self.overlay is None:
+            return
         if isinstance(data, list) and len(data) == 3 and all(type(i) is int and i >= 0 for i in data) and min(data[:2]) > 0:
             overlay.kitten_result = None  # geometry is never an action
             self.size = data
@@ -211,6 +222,8 @@ class Layer:
         """The card has no picture, so it goes on in text, as an ordinary overlay on its own pane."""
         from kitty.fast_data_types import update_window_visibility
         a, w = self.overlay, self.origin
+        if a is None or w is None:
+            return
         self.focus(a, False)
         self.floats, self.size, self.place, a._kirx_above = False, None, None, False
         if not w.destroyed:
@@ -222,13 +235,15 @@ class Layer:
 
     def moved(self):
         """The window around the card changed: its reader draws for the new one."""
-        self.overlay.write_to_child("\x1bP@kitty-cmd" + json.dumps({"viewport": self.view}) + "\x1b\\")
+        a = self.overlay
+        if a is not None and not a.destroyed:
+            a.write_to_child("\x1bP@kitty-cmd" + json.dumps({"viewport": self.view}) + "\x1b\\")
 
     def paint(self):
         from kitty.fast_data_types import (set_window_padding, set_window_render_data,
                                           set_window_title_bar_render_data, update_window_visibility)
         a, w = self.overlay, self.origin
-        if not self.floats or a.destroyed or w.destroyed or not a.is_visible_in_layout:
+        if not self.floats or a is None or w is None or a.destroyed or w.destroyed or not a.is_visible_in_layout:
             return
         ids = a.os_window_id, a.tab_id, a.id
         if getattr(a, "_kirx_title", None):
@@ -296,8 +311,8 @@ class Preview:
 
     def spaces(self, values):
         from kitty.fast_data_types import set_window_render_data
-        w, g = self.origin, self.geometry
-        if not w.destroyed and w.geometry is g:
+        w, g = self.origin, getattr(self, "geometry", None)
+        if w is not None and g is not None and not w.destroyed and w.geometry is g:
             set_window_render_data(w.os_window_id, w.tab_id, w.id, w.screen, *g[:4], *values, *g.compensatory)
 
     def finish(self):

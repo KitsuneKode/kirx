@@ -584,6 +584,192 @@ class Kitty(unittest.TestCase):
         r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_reload_drops_cached_compiled_module_when_imported_helper_changes(self):
+        import importlib
+        import kittymux_reload
+        with tempfile.TemporaryDirectory() as d:
+            helper_name = "kittymux_tmp_reload_helper"
+            helper = Path(d, f"{helper_name}.py")
+            kit = Path(d, "palette-kit.py")
+            helper.write_text('VALUE = "v1"\n')
+            kit.write_text(f"import {helper_name}\ndef read():\n    return {helper_name}.VALUE\n")
+            sys.path.insert(0, d)
+            self.addCleanup(lambda: sys.path.remove(d) if d in sys.path else None)
+            self.addCleanup(lambda: sys.modules.pop(helper_name, None))
+
+            def real_import(_cfg, path):
+                ns = {"__file__": path, "__name__": "palette_kit"}
+                exec(compile(Path(path).read_text(), path, "exec"), ns)
+                return ns
+
+            runner = types.ModuleType("kittens.runner")
+            runner.compile = compile
+            runner.import_kitten_main_module = real_import
+            kittens = types.ModuleType("kittens")
+            kittens.runner = runner
+            with patch.dict(sys.modules, {"kittens": kittens, "kittens.runner": runner}), patch.object(W, "KIT", str(kit)):
+                W._RT.code = W._RT.mod = None
+                with W._compiled():
+                    first = runner.import_kitten_main_module("/cfg", str(kit))
+                self.assertEqual(first["read"](), "v1")
+                helper.write_text('VALUE = "v2-updated"\n')
+                importlib.invalidate_caches()
+                kittymux_reload.reload_all()
+                with W._compiled():
+                    second = runner.import_kitten_main_module("/cfg", str(kit))
+                self.assertIsNot(first, second)
+                self.assertEqual(second["read"](), "v2-updated")
+
+    def test_layer_methods_are_safe_after_finish_double_finish_and_other_card(self):
+        import kittymux_above as above
+        import kittymux_rest as rest
+        fdt = types.ModuleType("kitty.fast_data_types")
+        fdt.GLFW_MOUSE_BUTTON_LEFT = 0
+        fdt.redirect_mouse_handling = lambda _on: None
+        fdt.set_window_padding = lambda *a: None
+        fdt.set_window_render_data = lambda *a: None
+        fdt.set_window_title_bar_render_data = lambda *a: None
+        fdt.update_window_visibility = lambda *a: None
+        fdt.mark_os_window_dirty = lambda *a: None
+        fdt.remove_window = lambda *a: None
+        fdt.wakeup_main_loop = lambda: None
+        fdt.viewport_for_window = lambda _osw: (None, None, 800, 600, 8, 16)
+        fdt.pt_to_px = lambda _pt, _osw: 96
+        kitty = types.ModuleType("kitty")
+        kitty.fast_data_types = fdt
+
+        def mk_win(wid):
+            w = types.SimpleNamespace(
+                id=wid, os_window_id=1, tab_id=1, title="t", destroyed=False, is_focused=True,
+                is_visible_in_layout=True, show_title_bar=True, geometry=(0, 0, 800, 600),
+                screen=object(), actions_on_focus_change=[], actions_on_removal=[],
+                watchers=types.SimpleNamespace(on_set_user_var=[]), kitten_result=None,
+                written=[],
+            )
+            w.set_title = lambda t: setattr(w, "title", t)
+            w.add_kitten_result_processor = lambda cb: None
+            w.set_geometry = lambda g: None
+            w.set_visible_in_layout = lambda v: None
+            w.update_effective_padding = lambda: None
+            w.tabref = lambda: None
+            w.write_to_child = lambda data: w.written.append(data)
+            return w
+
+        boss = types.SimpleNamespace(current_visual_select=False, mouse_handler=None, visual_window_select_mouse_handler=object())
+        origin, overlay = mk_win(1), mk_win(2)
+        closed = []
+        with patch.dict(sys.modules, {"kitty": kitty, "kitty.fast_data_types": fdt}), \
+                patch.object(rest, "card_opened", lambda: None), \
+                patch.object(rest, "card_closed", lambda: closed.append(1)):
+            layer = above.Layer(boss, origin, overlay, (800, 600, 1.0, 0, 0), None)
+            layer.size, layer.place = [330, 400, 100], (100, 100)
+            # Another card takes mouse_handler before this layer finishes.
+            other_mouse = object()
+            boss.mouse_handler = other_mouse
+            layer.finish()
+            layer.finish()
+            self.assertEqual(len(closed), 1, "finish called twice must only close once")
+            self.assertIs(boss.mouse_handler, other_mouse, "finish must not clobber another card's mouse_handler")
+            # Late callbacks after finish must return quietly without AttributeError.
+            ev = types.SimpleNamespace(x=120, y=120, button=0, action=1)
+            layer.focus(overlay, True)
+            layer.focus(overlay, False)
+            layer.mouse(ev)
+            layer.frame(overlay, [330, 400, 100])
+            layer.frame(overlay, "text")
+            layer.text()
+            layer.moved()
+            layer.paint()
+            layer.page_open(boss, overlay, {"key": "kittymux_modal_kind", "value": "palette"})
+            # Preview.spaces after finish must also return quietly.
+            prev = above.Preview.__new__(above.Preview)
+            prev.ids, prev.origin, prev.screen, prev.geometry = (1, 1, 9), origin, object(), origin.geometry
+            prev.finish()
+            prev.spaces((0, 0, 0, 0))
+
+    def test_listing_reads_foreground_group_for_wrapped_agents_and_keeps_fast_path(self):
+        import pty
+        import subprocess
+        import kittymux_agents as A
+        import kittymux_palette as P
+        with tempfile.TemporaryDirectory() as d:
+            fake_claude = Path(d, "claude")
+            fake_claude.write_text("#!/bin/sh\nsleep 15\n")
+            fake_claude.chmod(0o755)
+            wrapper = Path(d, "run-agent.sh")
+            wrapper.write_text(f"#!/bin/sh\n{fake_claude}\n")
+            wrapper.chmod(0o755)
+            class FakeTab:
+                def __init__(self, win):
+                    self.id, self.name, self.title, self.active_window, self.session_name = 1, "", "Work", win, ""
+                    self._wins = [win]
+                def __iter__(self):
+                    return iter(self._wins)
+
+            for label, cmd in (("shell-script", ["/bin/sh", str(wrapper)]),
+                               ("env-wrapper", ["/usr/bin/env", "KIRX_WRAP=1", "/bin/sh", str(wrapper)])):
+                with self.subTest(label):
+                    master, slave = pty.openpty()
+                    proc = subprocess.Popen(cmd, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
+                    os.close(slave)
+                    try:
+                        # Wait until the child `claude` process is running in the foreground pgrp.
+                        deadline = time.monotonic() + 3.0
+                        found_child = False
+                        while time.monotonic() < deadline:
+                            pgrp = os.tcgetpgrp(master)
+                            if pgrp > 0:
+                                with os.scandir("/proc") as entries:
+                                    for entry in entries:
+                                        if not entry.name.isdigit():
+                                            continue
+                                        try:
+                                            stat = Path(entry.path, "stat").read_text()
+                                            if int(stat.rsplit(")", 1)[1].split()[2]) == pgrp:
+                                                raw = Path(entry.path, "cmdline").read_bytes()
+                                                if b"claude" in raw and int(entry.name) != pgrp:
+                                                    found_child = True
+                                                    break
+                                        except OSError:
+                                            pass
+                            if found_child:
+                                break
+                            time.sleep(0.03)
+                        self.assertTrue(found_child, f"fake claude never spawned under {label}")
+                        child = types.SimpleNamespace(child_fd=master, pid=proc.pid, argv=cmd, current_cwd=d, cwd=d)
+                        win = types.SimpleNamespace(id=7, title="Work", is_focused=True, child=child, user_vars={}, session_name="", overlay_parent=None)
+                        tab = FakeTab(win)
+                        tm = types.SimpleNamespace(tabs=[tab], active_tab=tab, wm_class="kitty")
+                        boss = types.SimpleNamespace(os_window_map={1: tm}, active_tab_manager=tm)
+                        data = json.loads(W.listing(boss))
+                        fg = data[0]["tabs"][0]["windows"][0]["foreground_processes"]
+                        self.assertTrue(any(A.agent_in(p["cmdline"]) == "claude" for p in fg), f"{label}: claude missing from {fg}")
+                        tabs = P.tabs_from_ls(data, {}, 7, time.monotonic(), 15.0, os.getpid())
+                        self.assertEqual(tabs[0]["agent"], "claude", f"{label}: palette lost agent name: {tabs}")
+                        import kittymux_forks as forks
+                        import kittymux_projectcard as pc
+                        fake_fork = types.SimpleNamespace(busy=False, stamp="s")
+                        with patch.object(forks, "resolve", return_value=fake_fork) as resolve:
+                            rows = pc.context_rows(data, data[0]["tabs"][0]["windows"][0], d)
+                        resolve.assert_called_once()
+                        self.assertTrue(any(r["title"] == "Fork conversation" for r in rows), f"{label}: Fork hidden: {rows}")
+                    finally:
+                        try:
+                            os.killpg(proc.pid, 9)
+                        except OSError:
+                            pass
+                        proc.wait()
+                        os.close(master)
+        # Fast path: plain interactive shell and direct agent do NOT scan /proc.
+        with patch.object(W, "_pgrp_members", side_effect=AssertionError("fast path must not scan /proc")):
+            with patch("os.tcgetpgrp", return_value=os.getpid()):
+                with patch.object(W, "_read_cmdline", return_value=["-zsh"]):
+                    res = W._fg_proc(types.SimpleNamespace(child_fd=0, pid=os.getpid(), argv=["-zsh"]), "/tmp")
+                    self.assertEqual(res[0]["cmdline"], ["-zsh"])
+                with patch.object(W, "_read_cmdline", return_value=["claude", "--resume", "abc"]):
+                    res = W._fg_proc(types.SimpleNamespace(child_fd=0, pid=999999, argv=["zsh"]), "/tmp")
+                    self.assertEqual(res[0]["cmdline"], ["claude", "--resume", "abc"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -17,7 +17,7 @@ import time
 import types
 
 # Survives a config reload. key: (pane, what it showed) until the next frame; asked: the same with a deadline, when no answer was seen yet.
-_S = sys.modules.setdefault("_kittymux_letter_rt", types.SimpleNamespace(on=False, key=None, asked=None, slow={}, card=None))
+_S = sys.modules.setdefault("_kittymux_letter_rt", types.SimpleNamespace(on=False, key=None, asked=None, slow={}, card=None, card_missed=0))
 ANSWER_S = 0.002        # a program that answers at all at once does it in this time
 STEP_S = 0.0003
 CARD_WAIT_S = 0.045     # a forked warm card finishes its first PNG in ~10-20 ms: hold the blank pre-card swap once
@@ -84,9 +84,21 @@ def settle(read, show, hold: float, clock=time.monotonic, sleep=time.sleep) -> N
         _S.slow.pop(window, None)
 
 
+def _waits_card() -> bool:
+    """Stop holding for slow or dying card openings after GIVE_UP consecutive misses; probe again every ASK_AGAIN openings."""
+    missed = getattr(_S, "card_missed", 0)
+    if missed < GIVE_UP:
+        return True
+    _S.card_missed = missed + 1
+    return missed % ASK_AGAIN == 0
+
+
 def wait_card(overlay, clock=time.monotonic) -> None:
     """Hold one pre-card frame while a forked warm card sends its first PNG and size, so it lands on the first swap."""
-    _S.card = overlay, clock() + CARD_WAIT_S
+    if _waits_card():
+        _S.card = overlay, clock() + CARD_WAIT_S
+    else:
+        _S.card = None
 
 
 def settle_card(read, clock=time.monotonic, sleep=time.sleep) -> None:
@@ -95,11 +107,20 @@ def settle_card(read, clock=time.monotonic, sleep=time.sleep) -> None:
     if pending is None:
         return
     overlay, deadline = pending
-    while not getattr(overlay, "destroyed", True) and getattr(getattr(overlay, "_kirx_layer", None), "size", None) is None and clock() < deadline:
+    while clock() < deadline:
+        layer = getattr(overlay, "_kirx_layer", None)
+        if getattr(overlay, "destroyed", True) or layer is None or not getattr(layer, "floats", True) or getattr(layer, "size", None) is not None:
+            _S.card_missed = 0
+            return
         read()
-        if getattr(getattr(overlay, "_kirx_layer", None), "size", None) is not None or getattr(overlay, "destroyed", True):
-            break
+        layer = getattr(overlay, "_kirx_layer", None)
+        if getattr(overlay, "destroyed", True) or layer is None or not getattr(layer, "floats", True) or getattr(layer, "size", None) is not None:
+            _S.card_missed = 0
+            return
         sleep(CARD_STEP_S)
+    missed = getattr(_S, "card_missed", 0)
+    if missed < GIVE_UP:
+        _S.card_missed = missed + 1
 
 
 def key_pressed(boss, event) -> None:

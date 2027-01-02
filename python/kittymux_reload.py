@@ -82,4 +82,7 @@ def reload_all(modules=None, only_prefix: str = "kittymux_") -> dict:
             if getattr(loaded[name], "GONE", False) or isinstance(e, ImportError) and deps[name] & gone:
                 modules.pop(name, None)
                 gone.add(name)
+    warm_rt = modules.get("_kittymux_warm_rt")
+    if warm_rt is not None:
+        warm_rt.code = warm_rt.mod = None
     return report

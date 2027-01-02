@@ -41,6 +41,10 @@ ENV = ("KITTYMUX_STATE", "KITTYMUX_PAINTER", "KITTYMUX_READY_S", "KITTY_CONFIG_D
 MODULES = ("kittymux_cardpx", "kittymux_above", "kittymux_tabsnap", "kittymux_pick", "kittymux_sockets", "kittymux_projectcard", "kittymux_away",
            "kittymux_left", "kittymux_undo", "kittymux_inbox", "kittymux_keymap", "kittymux_files", "kittymux_float")
 _RT = sys.modules.setdefault("_kittymux_warm_rt", types.SimpleNamespace(conn=None, name="", ready=False, timer=None, code=None, mod=None))
+_RT.code = _RT.mod = None        # drop any cached kitten module on hot reload so updated helpers take effect
+_SHELLS = frozenset(("sh", "bash", "zsh", "fish", "dash", "ash", "ksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh"))
+_PROC_SCAN_MAX = 4096
+_PGRP_MAX = 64
 
 
 # ── inside kitty ──────────────────────────────────────────────────────────────
@@ -322,14 +326,78 @@ def _compiled():
             runner.import_kitten_main_module = orig_import
 
 
-def _fg_proc(child, cwd: str) -> list:
+def _read_cmdline(pid: int) -> list[str]:
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            return [a.decode("utf-8", "replace") for a in f.read(8192).split(b"\0") if a]
+    except OSError:
+        return []
+
+
+def _is_plain_shell(cmd: list[str]) -> bool:
+    """An interactive shell with no script or `-c` command: nothing else is wrapped inside its pgrp."""
+    if not cmd:
+        return False
+    base = os.path.basename(cmd[0]).lstrip("-").lower()
+    return base in _SHELLS and all(a.startswith("-") and a != "-c" for a in cmd[1:])
+
+
+def _pgrp_members(pgrp: int, fallback_cwd: str, cache: dict | None = None) -> list[dict]:
+    """Bounded scan of processes in foreground process group `pgrp`, leader first."""
+    if cache is not None and "pgrps" in cache:
+        by_pgrp = cache["pgrps"]
+    else:
+        by_pgrp: dict[int, list[int]] = {}
+        try:
+            with os.scandir("/proc") as entries:
+                scanned = 0
+                for entry in entries:
+                    if not entry.name.isdigit():
+                        continue
+                    scanned += 1
+                    if scanned > _PROC_SCAN_MAX:
+                        break
+                    try:
+                        with open(f"{entry.path}/stat", "rb") as f:
+                            stat = f.read(512)
+                        i = stat.rfind(b")")
+                        if i < 0:
+                            continue
+                        pg = int(stat[i + 1:].split(None, 3)[2])
+                        bucket = by_pgrp.setdefault(pg, [])
+                        if len(bucket) < _PGRP_MAX:
+                            bucket.append(int(entry.name))
+                    except (OSError, ValueError, IndexError):
+                        pass
+        except OSError:
+            pass
+        if cache is not None:
+            cache["pgrps"] = by_pgrp
+    pids = sorted(by_pgrp.get(pgrp, ()), key=lambda p: (0 if p == pgrp else 1, p))
+    out = []
+    for pid in pids:
+        cmd = _read_cmdline(pid)
+        if not cmd:
+            continue
+        try:
+            pcwd = os.readlink(f"/proc/{pid}/cwd")
+        except OSError:
+            pcwd = fallback_cwd
+        out.append({"pid": pid, "cmdline": cmd, "cwd": pcwd})
+    return out
+
+
+def _fg_proc(child, cwd: str, cache: dict | None = None) -> list:
     try:
         pgrp = os.tcgetpgrp(child.child_fd)
         if pgrp > 0:
-            with open(f"/proc/{pgrp}/cmdline", "rb") as f:
-                cmd = [a.decode("utf-8", "replace") for a in f.read(8192).split(b"\0") if a]
+            cmd = _read_cmdline(pgrp)
             if cmd:
-                return [{"pid": pgrp, "cmdline": cmd, "cwd": cwd}]
+                import kittymux_agents
+                if _is_plain_shell(cmd) or kittymux_agents.agent_in(cmd):
+                    return [{"pid": pgrp, "cmdline": cmd, "cwd": cwd}]
+                members = _pgrp_members(pgrp, cwd, cache)
+                return members or [{"pid": pgrp, "cmdline": cmd, "cwd": cwd}]
     except (OSError, AttributeError, TypeError, ValueError):
         pass
     argv = list(getattr(child, "argv", None) or ())
@@ -348,7 +416,7 @@ def listing(boss) -> str | None:
             except Exception:
                 focused_id = None
             active_tm = getattr(boss, "active_tab_manager", None)
-            data = []
+            data, proc_cache = [], {}
             for osw, tm in list(boss.os_window_map.items()):
                 is_foc = (osw == focused_id) if focused_id is not None else (tm is active_tm)
                 active_tab = getattr(tm, "active_tab", None)
@@ -368,7 +436,7 @@ def listing(boss) -> str | None:
                             "is_active": w is lead, "is_focused": bool(getattr(w, "is_focused", False)) or (w is lead and tab is active_tab and is_foc),
                             "pid": getattr(child, "pid", 0) or 0,
                             "cmdline": list(getattr(child, "argv", None) or ()),
-                            "foreground_processes": _fg_proc(child, cwd) if child is not None else [],
+                            "foreground_processes": _fg_proc(child, cwd, proc_cache) if child is not None else [],
                             "user_vars": dict(getattr(w, "user_vars", None) or {}),
                             "session_name": getattr(w, "session_name", "") or "",
                         })

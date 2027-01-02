@@ -7,12 +7,13 @@ import kittymux_timers
 
 
 IDLE_TRIM_S = 30.0
-TRIM_LIMIT_S = 0.002
+TRIM_LIMIT_S = 0.006
+TRIM_SLOW_LIMIT = 2
 
 
 def runtime():
     return types.SimpleNamespace(timer=None, callbacks=(), muted=None, trim_timer=None,
-                                 trim_needed=False, trim_disabled=False, last_active=0.0, last_trim_ms=None, trim_count=0)
+                                 trim_needed=False, trim_disabled=False, trim_slow=0, last_active=0.0, last_trim_ms=None, trim_count=0)
 
 
 _RT = sys.modules.setdefault("_kittymux_rest_rt", runtime())
@@ -105,7 +106,11 @@ def _idle_trim(timer_id) -> None:
         _RT.last_trim_ms = round(dt * 1000, 3)
         _RT.trim_count = getattr(_RT, "trim_count", 0) + 1
         if dt > TRIM_LIMIT_S:
-            _RT.trim_disabled = True
+            _RT.trim_slow = getattr(_RT, "trim_slow", 0) + 1
+            if _RT.trim_slow >= TRIM_SLOW_LIMIT:
+                _RT.trim_disabled = True
+        else:
+            _RT.trim_slow = 0
     except (AttributeError, OSError):
         _RT.trim_disabled = True
 
