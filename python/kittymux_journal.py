@@ -337,8 +337,9 @@ def _drop_copy(state_dir: str, data: dict, now: float) -> None:
             kept = {k: r for k, r in _parse(f.read())["records"].items() if _usable(r)}
     except (OSError, ValueError):
         return
-    floor = min((r.get("last", 0) for r in data["records"].values() if _usable(r) and not r.get("pinned")), default=now)
-    if all(k in data["records"] or r.get("last", 0) <= floor or not r.get("sid") for k, r in kept.items()):
+    # The journal lets go of the oldest and of what is past its age, and never of a pinned one. Anything else of the copy it does not have, it lost.
+    floor = max(now - MAX_AGE_S, min((r.get("last", 0) for r in data["records"].values() if _usable(r) and not r.get("pinned")), default=0))
+    if all(k in data["records"] or not r.get("sid") or r.get("last", 0) <= floor and not r.get("pinned") for k, r in kept.items()):
         os.unlink(path)
 
 
@@ -356,7 +357,7 @@ def flush(state_dir: str, mine: dict, now: float, wait: float = 0.0) -> bool:
             odd = {k: r for k, r in data["records"].items() if not _usable(r)}      # not ours to judge: kept, never merged or pruned
             for key, rec in mine.items():
                 other = merged.get(key)
-                if other is None or rec.get("argv") != other.get("argv"):
+                if other is None or any(rec.get(f) != other.get(f) for f in ("argv", "tab")):
                     rec = dict(rec)
                     kittymux_mask.record(rec)                    # one a kitty still holds from before a reload
                 if other is None or rec.get("last", 0) >= other.get("last", 0):

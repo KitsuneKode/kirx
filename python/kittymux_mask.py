@@ -23,7 +23,7 @@ FORMATS = re.compile(r"(?<![A-Za-z0-9])(?:"
                      r"|AIza[\w-]{30,}|ya29\.[\w-]{20,}|npm_[A-Za-z0-9]{30,}|hf_[A-Za-z0-9]{30,}|xai-[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{30,}"
                      r"|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]*)")
 _PEM = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*-----|\Z)", re.S)
-_LOGIN = re.compile(r"(https?://)[^/\s@]+@|(://)[^/\s:@]*:[^/\s@]+@")                  # a login in an address; `ssh://git@host` holds no secret
+_LOGIN = re.compile(r"((?i:https?)://)[^/\s@]+@|(://)[^/\s:@]*:[^/\s@]+@")                # a login in an address; `ssh://git@host` holds no secret
 _ADDRESS = re.compile(r"(?<![\w+.-])[A-Za-z][\w+.-]*://[^\s\"'<>\\]+")
 _FIELD = re.compile(r"[?&#;]([^=&#;?]+)=")
 _SIGNED = {"sig", "signature", "x-amz-signature", "x-goog-signature", "x-amz-credential", "x-goog-credential"}       # what makes a signed link work
@@ -217,7 +217,7 @@ def _command(rec: dict) -> bool:
     if isinstance(argv, list):
         safe = command(argv)
     elif isinstance(argv, str):
-        safe = " ".join(command(["", *argv.split(" ")])[1:])
+        safe = text(argv)
     else:
         return False
     rec["argv"] = safe
@@ -226,20 +226,25 @@ def _command(rec: dict) -> bool:
 
 def startable(argv: list) -> tuple[list, list, str]:
     """(the command without what was hidden, what was left out, the option that stops it from being started, or ""). A hidden word is never run. A secret option goes
-    with its value, and so does a first message. Any other option that held a secret may be a limit or an address, so the command is not started without it."""
-    out, left_out, owner = [], [], ""
+    with its value, and so does a first message. `--mcp-config` takes several values and goes with all of them: one left behind would be the first message.
+    Any other option that held a secret may be a limit or an address, so the command is not started without it."""
+    out, left_out, owner, gone = [], [], "", False
     for tok in argv:
         name = tok.partition("=")[0] if tok.startswith("-") else ""
         if name:
-            owner = "" if "=" in tok else name
+            owner, gone = "" if "=" in tok else name, False
+        if gone:
+            continue
         if HIDDEN not in tok:
             out.append(tok)
             continue
         option = name or owner
         if option and not secret_name(option) and option.strip("-") not in _HARMLESS:
             return out, [*left_out, option], option
-        if not name and owner and out and out[-1] == owner:
-            out.pop()
+        if not name and owner:
+            while out.pop() != owner:
+                pass
+            gone = not secret_name(owner)
         left_out.append(option or "a message with a secret in it")
         owner = "" if secret_name(option) else owner
     return out, left_out, ""

@@ -61,6 +61,7 @@ class MaskTests(unittest.TestCase):
                 (["claude", "--settings", '{"env": {"SOME_AUTH_TOKEN": "%s"}}' % FILL], ["claude", "--settings", '{"env": {"SOME_AUTH_TOKEN": "<redacted>"}}']),
                 (["claude", "--settings", '{"apiKey":"%s"}' % FILL], ["claude", "--settings", '{"apiKey": "<redacted>"}']),
                 (["claude", "--url=https://user:" + FILL + "@h/x"], ["claude", "--url=https://<redacted>@h/x"]),
+                (["claude", "--url=HTTPS://" + FILL + "@h/x"], ["claude", "--url=HTTPS://<redacted>@h/x"]),
                 (["claude", "--header", "Authorization: Bearer " + FILL], ["claude", "--header", "Authorization: <redacted>"])):
             with self.subTest(stored=stored):
                 self.assertEqual(M.command(argv), stored)
@@ -129,7 +130,10 @@ class MaskTests(unittest.TestCase):
                 (["claude", "--api-key", FILL, "--model", "opus"], ["claude", "--model", "opus"], ["--api-key"]),
                 (["claude", "--token=" + FILL], ["claude"], ["--token"]),
                 (["claude", "use ghp_" + FILL], ["claude"], ["a message with a secret in it"]),
-                (["claude", "--mcp-config", '{"env":{"A_TOKEN":"%s"}}' % FILL, "--model", "opus"], ["claude", "--model", "opus"], ["--mcp-config"])):
+                (["claude", "--mcp-config", '{"env":{"A_TOKEN":"%s"}}' % FILL, "--model", "opus"], ["claude", "--model", "opus"], ["--mcp-config"]),
+                # it takes several values: one that stays behind would be read as your first message
+                (["claude", "--mcp-config", '{"env":{"A_TOKEN":"%s"}}' % FILL, "other.json", "--model", "opus"], ["claude", "--model", "opus"], ["--mcp-config"]),
+                (["claude", "--mcp-config", "first.json", '{"env":{"A_TOKEN":"%s"}}' % FILL, "other.json"], ["claude"], ["--mcp-config"])):
             self.assertEqual(M.startable(M.command(argv)), (again, left_out, ""))
             self.assertEqual(start(argv), [*again, "--resume", SID])
         for argv, option in (

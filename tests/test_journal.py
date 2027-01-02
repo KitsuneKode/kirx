@@ -108,7 +108,10 @@ def _w(args):
     for i in range(20):
         r = {}
         J.observe(r, obs(sid=f"{base:08x}-0000-4000-8000-{i:012x}", kitty_pid=base, wid=i), 1000.0 + i)
-        while not J.flush(d, r, 1000.0 + i):                 # a busy lock says False at once; the scanner keeps its record and tries again, for as long as it takes
+        until = time.monotonic() + 60
+        while not J.flush(d, r, 1000.0 + i):                 # a busy lock says False at once; the scanner keeps its record and tries again
+            if time.monotonic() > until:                     # far beyond the 3 s stall below: a flush that never succeeds fails the test and does not hang it
+                raise TimeoutError("flush() refused one record for 60 s")
             time.sleep(0.01)
         accepted += r
     return accepted
@@ -235,6 +238,37 @@ class RedactionTests(unittest.TestCase):
             self.assertNotIn(secret, stored)
             self.assertNotIn("private", stored)
             self.assertIn("private", raw)
+
+    def test_an_older_command_kept_as_text_is_masked_to_the_end_of_its_quotes(self):
+        with tempfile.TemporaryDirectory() as d:
+            argv = 'codex --tok' + 'en "' + "x" * 12 + " " + "y" * 12 + '" --model gpt'
+            Path(J.path_for(d)).write_text(json.dumps(dict(version=1, records={"codex:1": dict(agent="codex", last=1, argv=argv)})))
+            self.assertEqual(J.load(d)["codex:1"]["argv"], "codex --token <redacted> --model gpt")
+            self.assertNotIn("y" * 12, Path(J.path_for(d)).read_text())
+
+    def test_a_title_held_from_before_a_reload_is_masked_though_its_command_is_the_same(self):
+        with tempfile.TemporaryDirectory() as d:
+            secret, recs = "ghp_" + "x" * 24, {}
+            J.observe(recs, obs(), 1.0)
+            self.assertTrue(J.flush(d, recs, 1.0))
+            key, = recs
+            recs[key].update(tab=f"use {secret}", last=2.0)
+            self.assertTrue(J.flush(d, recs, 2.0))
+            self.assertEqual(J.load(d)[key]["tab"], "use <redacted>")
+            self.assertNotIn(secret, Path(J.path_for(d)).read_text())
+
+    def test_the_old_file_stays_while_it_has_a_conversation_the_journal_lost(self):
+        now = time.time()
+        gone = {"claude:1": dict(obs(argv=["claude", "--token=" + "x" * 12]), last=now - 9 * 86400), "claude:2": dict(obs(sid="2"), last=now - 90 * 86400, pinned=True)}
+        for left, kept in ((None, True), ({}, True), ({"claude:3": dict(obs(sid="3"), last=now)}, True), ({"claude:1": gone["claude:1"], "claude:3": dict(obs(sid="3"), last=now)}, True),
+                           (gone, False), ({"claude:2": gone["claude:2"], "claude:3": dict(obs(sid="3"), last=now - 86400)}, False)):       # the last: aged out, as in any journal
+            with self.subTest(left=left and sorted(left)), tempfile.TemporaryDirectory() as d:
+                copy = Path(J.copy_path(d))
+                copy.write_text(json.dumps(dict(version=1, records=gone)))
+                os.utime(copy, (now - J.COPY_KEEP_S - 1,) * 2)
+                Path(J.path_for(d)).write_text("" if left is None else json.dumps(dict(version=1, records=left, masked=J.MASKED)))
+                self.assertTrue(J.flush(d, {}, now))
+                self.assertEqual(copy.exists(), kept)
 
     def test_migration_is_lossless_private_retries_and_keeps_the_old_file_for_a_day(self):
         with tempfile.TemporaryDirectory() as d:
