@@ -229,6 +229,24 @@ class Library(unittest.TestCase):
         conf.write_text("<fontconfig/>")
         self.assertIn("fontconfig knows no usable font", python("import kittymux_paintrust", tree=self.tree, FONTCONFIG_FILE=str(conf))[1])
 
+    def test_a_rule_for_small_letters_reaches_the_digits_in_a_box(self):
+        """DejaVu, which Ubuntu installs, turns hinting off under 7.5 pixels: asked at the size of a title, fontconfig does not say so."""
+        drawn = []
+        for under in (7.5, 99):       # the digits in these titles are 5, 6 and 7 pixels high, so both rules are about them
+            conf = self.tree / f"{under}.xml"
+            conf.write_text(f"""<fontconfig><include>/etc/fonts/fonts.conf</include><match target="font"><test name="pixelsize" compare="less"><double>{under}</double>
+                </test><edit name="hinting" mode="assign"><bool>false</bool></edit></match></fontconfig>""")
+            drawn.append(python("""
+import zlib, kittymux_paintrust as r
+for size in (11, 12, 13, 14, 15):
+    s = r.surface(40, 40)
+    lo = r.line(None, "\u0378", size, 400, "sans-serif", None, False, 0.0, False)
+    r.show(r.canvas(s), lo, 4, 4, (1, 1, 1))
+    print(size, r.size(None, lo), zlib.crc32(s.get_data()))
+""", tree=self.tree, FONTCONFIG_FILE=str(conf)))
+        self.assertEqual(drawn[0][0], 0, drawn)
+        self.assertEqual(*drawn)
+
     def test_old_encoder_cannot_hide_the_painter(self):
         self.lib.with_name("libcards_encode.so").touch()
         self.assertEqual(python("import kittymux_cards as c; assert c.available()", tree=self.tree), (0, ""))

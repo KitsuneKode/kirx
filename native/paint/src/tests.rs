@@ -368,7 +368,7 @@ fn a_mark_fills_its_box() {
 }
 
 /// Titles come from programs and web pages. Any text, size and place must come back drawn or refused, soon, and never crash.
-fn fuzz(time: Duration) -> (u64, Duration) {
+fn fuzz(count: u32) -> Duration {
     const POOLS: &[(u32, u32)] = &[
         (0x20, 0x7E),
         (0, 0x1F),
@@ -397,9 +397,9 @@ fn fuzz(time: Duration) -> (u64, Duration) {
         seed ^= seed << 5;
         seed % n
     };
-    let (start, mut count, mut worst) = (Instant::now(), 0, Duration::ZERO);
+    let mut worst = Duration::ZERO;
     let p = Picture::new(300, 40);
-    while start.elapsed() < time {
+    for _ in 0..count {
         let (a, b) = (next(19) as usize, next(19) as usize);
         let most = if next(50) == 0 { 4000 } else { 60 };
         let text: String = (0..next(most))
@@ -429,24 +429,22 @@ fn fuzz(time: Duration) -> (u64, Duration) {
             why()
         );
         worst = worst.max(began.elapsed());
-        count += 1;
     }
     for (x, y) in (0..40).flat_map(|y| [0usize, 4].map(|x| (x, y))) {
         assert_eq!(p.alpha(x, y), 0, "ink outside the clip");
     }
-    (count, worst)
+    worst
 }
 
 #[test]
 fn any_title_is_drawn() {
     let _one = locked(&ONE_AT_A_TIME);
-    assert!(fuzz(Duration::from_secs(2)).0 > 100);
+    fuzz(150); // a number, not a time: how many a slow machine draws in a second says nothing about them
 }
 
 #[test]
-#[ignore = "one minute of random titles"]
+#[ignore = "many random titles: about a minute in a release build"]
 fn fuzz_titles() {
     let _one = locked(&ONE_AT_A_TIME);
-    let (count, worst) = fuzz(Duration::from_secs(60));
-    eprintln!("{count} titles, the slowest in {worst:?}");
+    eprintln!("the slowest in {:?}", fuzz(20_000));
 }

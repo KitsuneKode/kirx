@@ -11,7 +11,8 @@ Ubuntu does). Everything else has to agree:
   * no more than BLOT such pixels in any 8 x 8 square, so a small mark drawn wrong cannot hide in a big picture.
 
 The same rule has to refuse three controls: text one pixel to the right, text one weight heavier, and a missing mark. With SHEET_DIR it
-writes one picture per scene: Cairo as it ships, Rust, and what differs."""
+writes one picture per scene: Cairo as it ships, Rust, and what differs. When scenes fail it says which fonts this machine gave it, and
+with KITTYMUX_PICTURES=DIR it keeps their pictures there, as they were compared."""
 import functools
 import itertools
 import math
@@ -166,16 +167,40 @@ def sheet(where: str, shipped: dict, rust: dict) -> None:
         Image.fromarray(np.concatenate([x, y, 255 - np.abs(x.astype(int) - y).astype(np.uint8)], 1)).save(f"{where}/{name.replace(' ', '-')}.png")
 
 
+def fonts() -> str:
+    """What decides how text looks on this machine: two machines with the same packages can still have other rules."""
+    import cairo
+    import gi
+    gi.require_version("Pango", "1.0")
+    from gi.repository import Pango
+    import paint_scenes  # noqa: F401  (finds kirX's modules)
+    import kittymux_barpx
+    import kittymux_paint as dp
+    asked = [kittymux_barpx.UI, dp.UI_FONT, dp.MONO_FONT, "emoji", *(f"{size}:pixelsize={px}" for size in ("sans-serif", "monospace") for px in (6, 13)),
+             *(f"sans-serif:lang={lang}" for lang in ("ja", "ko", "hi", "th", "ar", "he"))]
+    form = "%{file} hinting=%{hinting} hintstyle=%{hintstyle} autohint=%{autohint} antialias=%{antialias} rgba=%{rgba}"
+    lines = [f"Pango {Pango.version_string()}, Cairo {cairo.cairo_version_string()}, LANG={os.environ.get('LANG')}"]
+    for name in dict.fromkeys(asked):
+        try:
+            found = subprocess.run(["fc-match", "-f", form, name], capture_output=True, text=True, timeout=10).stdout
+        except OSError as e:
+            found = str(e)
+        lines.append(f"{name}: {found}")
+    return "\n".join(lines)
+
+
 def main() -> int:
     from concurrent.futures import ThreadPoolExecutor
     jobs = [("even", "cairo"), ("", "rust")] + ([("", "cairo")] if sys.argv[1:] else []) + [(c, "rust") for c in CONTROLS]
     with ThreadPoolExecutor(3) as pool:
         drawn = dict(zip(jobs, pool.map(lambda job: child(*job), jobs)))
     cairo, rust = drawn["even", "cairo"], drawn["", "rust"]
-    bad = 0
+    bad, kept = 0, {}
     for name, a in cairo.items():
         wrong, share, blot = judge(a, rust[name])
         bad += bool(wrong)
+        if wrong:
+            kept[name] = a
         print(f"{'FAIL' if wrong else 'ok  '} {name:28} far {share:.3%}  worst square {blot:2}  {wrong}")
     for control in CONTROLS:
         caught = [name for name, b in drawn[control, "rust"].items() if judge(cairo[name], b)[0]]
@@ -184,6 +209,10 @@ def main() -> int:
     if sys.argv[1:]:
         sheet(sys.argv[1], drawn["", "cairo"], rust)
         print(f"pictures in {sys.argv[1]}")
+    if kept:
+        print(fonts())
+        if os.environ.get("KITTYMUX_PICTURES"):
+            sheet(os.environ["KITTYMUX_PICTURES"], kept, rust)
     print("FAIL" if bad else f"PASS: both painters agree on {len(cairo)} pictures, and {len(CONTROLS)} wrong ones were refused")
     return bool(bad)
 

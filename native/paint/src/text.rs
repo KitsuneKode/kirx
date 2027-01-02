@@ -244,8 +244,7 @@ fn shape(fonts: &mut Fonts, text: &str, style: &Style) -> Result<Shaped> {
         let mut inked = vec![];
         let (mut above, mut below) = (0.0f32, 0.0f32);
         let mut blank = |fonts: &mut Fonts, c, cluster| -> Result<Inked> {
-            let mono = fonts.list("monospace", style.weight, Script::LATIN)?;
-            let mono = fonts.first(mono);
+            let mono = fonts.digits(style.weight, glyph::small(style.size).0)?;
             let b = glyph::missing(fonts, face, mono, c, style.size)?;
             (above, below) = (above.max(b.ascent), below.max(b.descent));
             Ok(Inked {
