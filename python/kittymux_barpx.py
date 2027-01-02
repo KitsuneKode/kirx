@@ -25,7 +25,7 @@ import kittymux_groups as G
 import kittymux_rail
 import kittymux_theme as th
 
-UI = "SF Pro Text, Inter, Cantarell, sans-serif"     # the desktop's own face first
+UI = dp.UI_FONT
 STEP = 8            # every distance is this or half of it
 INSET = STEP        # rows sit this far in from each edge
 PAD = 2 * STEP      # what a row holds starts here

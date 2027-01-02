@@ -5,9 +5,6 @@ edition = "2021"
 rust-version = "1.82"
 publish = false
 
-[lib]
-crate-type = ["cdylib", "rlib"]   # the painter carries it too
-
 [dependencies]
 fdeflate = "=0.3.7"
 crc32fast = "=1.5.6"

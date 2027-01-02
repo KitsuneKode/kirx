@@ -23,7 +23,7 @@ def handle_result(args, answer, wid, boss):
         for line in Path("/proc/self/maps").read_text().splitlines():
             bounds, *_, path = line.split(maxsplit=5)
             lo, hi = (int(x, 16) for x in bounds.split("-"))
-            if lo <= address < hi and path.endswith("libcards_encode.so"):
+            if lo <= address < hi and path.endswith("libkirx_paint.so"):
                 return Path(path).parents[3].name
         return "unmapped"
     if args[1:] == ["fail-shader"]:

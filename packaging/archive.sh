@@ -14,8 +14,9 @@ cp -a assets/{icons,logos,notify,shaders,templates,*.json,*.ttf} "$stage/assets/
 cp "$shaders"/kittymux-pxbar{,-cards}.glsl.json "$stage/assets/shaders/"
 cp packaging/{switch.py,deps.sh} "$stage/packaging/"
 cp get-kirx.sh "$stage/"
+install -Dm644 native/paint/THIRD-PARTY.txt "$stage/native/paint/THIRD-PARTY.txt"
 dest=$stage/native/target/release
-cp native/target/release/{kirx-rex-attach,libcards_encode.so} "$dest/"
+cp native/target/release/{kirx-rex-attach,libkirx_paint.so} "$dest/"
 if [[ -f native/hooks/src/bin/kirx-read/main.rs ]]; then
     for name in kirx-read kirx-status; do
         helper=native/target/release/$name

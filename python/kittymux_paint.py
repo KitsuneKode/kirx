@@ -51,7 +51,7 @@ SOURCE, ROUND_CAP, ROUND_JOIN = _back.SOURCE, _back.ROUND_CAP, _back.ROUND_JOIN 
 REGULAR, MEDIUM, SEMIBOLD = 400, 500, 600
 Error = _back.Error        # the painter could not draw it: show text
 
-ICONS = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "assets", "icons")
+ICONS = logos.ICONS_DIR
 
 INK_GROW_MAX = 1.5       # a mark drawn small inside its own box (goose fills 70 %) grows to fill it, at most this much
 WIDE_REACH = 1.15        # a very wide mark (Go: 100 % x 38 %) may run this far past the box's width, so it is not a sliver
@@ -85,9 +85,8 @@ def release() -> None:
 
 
 @functools.lru_cache(maxsize=128)
-def ink_box(path: str, mtime: float = 0.0) -> tuple[float, float, float, float]:
-    """(x0, y0, x1, y1): where a mark's visible ink sits in its own square, as fractions of it. Measured once per file
-    (`mtime` keys a changed file), so every mark is sized by what you see, not by the padding its author left around it."""
+def ink_box(path: str) -> tuple[float, float, float, float]:
+    """The bounds of visible ink as fractions of the mark’s square, measured once per build."""
     n = 96
     surf = Surface(n, n)
     _back.draw_mark(Canvas(surf), _back.mark(path), 0, 0, n, n)
@@ -115,7 +114,7 @@ def ink_fit(box: tuple[float, float, float, float]) -> tuple[float, float, float
         k = max(k, WIDE_REACH / w)
     return max(1.0, min(INK_GROW_MAX, k)), (x0 + x1) / 2, (y0 + y1) / 2
 
-UI_FONT = "Inter, SF Pro Text, Cantarell, sans-serif"
+UI_FONT = "SF Pro Text, Inter, Cantarell, sans-serif"
 MONO_FONT = "JetBrains Mono, SF Mono, monospace"
 
 
@@ -232,19 +231,12 @@ class Painter:
 
     def icon(self, name, x, y, size, color, alpha=1.0):
         path = os.path.join(ICONS, f"{name}.svg")
-        if not os.path.exists(path):
+        try:
+            handle = self.resources.get(self.resources.icons, path, lambda: _back.mark(path))
+            k, cx, cy = ink_fit(ink_box(path))
+        except (OSError, ValueError, Error):
             return False
         s = self.s
-        try:
-            st = os.stat(path)
-            ver = (st.st_mtime_ns, st.st_size)
-        except OSError:
-            ver = (0, 0)
-        handle = self.resources.get(self.resources.icons, (path, ver), lambda: _back.mark(path))
-        try:
-            k, cx, cy = ink_fit(ink_box(path, ver))
-        except Exception:
-            k, cx, cy = 1.0, 0.5, 0.5
         full = size * k
         _back.draw_mark(self.cr, handle, (x + size / 2 - cx * full) * s, (y + size / 2 - cy * full) * s, full * s, full * s, rgb(color, alpha))
         return True
@@ -299,18 +291,14 @@ class Painter:
                 cr.stroke()
             else:
                 try:
-                    st = os.stat(spec.svg)
-                    ver = (st.st_mtime_ns, st.st_size)
-                except OSError:
-                    ver = (0, 0)
-                handle = _back.mark(spec.svg)      # the finished tile is cached, so the file is not kept
+                    handle = _back.mark(spec.svg)
+                    if spec.svg.startswith(ICONS + os.sep):
+                        fit_k, cx, cy = ink_fit(ink_box(spec.svg))
+                except (OSError, ValueError, Error):
+                    return self._tile_surface("shell", size)
                 if spec.full_bleed:
                     frame = 0.0, 0.0, float(px), float(px)
                 elif spec.svg.startswith(ICONS + os.sep):
-                    try:
-                        fit_k, cx, cy = ink_fit(ink_box(spec.svg, ver))
-                    except Exception:
-                        fit_k, cx, cy = 1.0, 0.5, 0.5
                     box = spec.scale * px
                     full = box * fit_k
                     frame = px / 2 - cx * full, px / 2 - cy * full, full, full

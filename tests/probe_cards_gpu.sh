@@ -18,7 +18,7 @@ for i in "${indices[@]}"; do
     if ./gpu "$i"; then devices+=("$i"); else [[ $? == 77 ]] || exit 1; fi
 done
 ((${#devices[@]})) || skip 'no hardware EGL device'
-cargo build --locked --release --manifest-path "$root/native/cards-encode/Cargo.toml"
+cargo build --locked --release --manifest-path "$root/native/paint/Cargo.toml"
 mkdir cfg cache
 export HOME="$tmp" KITTY_CONFIG_DIRECTORY="$tmp/cfg" KITTY_CACHE_DIRECTORY="$tmp/cache" XDG_RUNTIME_DIR="$tmp" REX_AUTOSTART=0
 python3 "$root/tests/cards-gpu/prepare.py" "$root"

@@ -5,16 +5,15 @@ from __future__ import annotations
 
 import ctypes as ct
 import math
-import os
 import struct
 import sys
-from pathlib import Path
 
+import kittymux_logos
 import kittymux_sharedlib
 
 NAME = "rust"
-ABI = 1                  # native/paint/src/lib.rs: change both with any change to the interface
-LIB = Path(__file__).resolve().parents[1] / "native/target/release/libkirx_paint.so"
+ABI = 2                  # native/paint/src/lib.rs: change both with any change to the interface
+LIB = kittymux_sharedlib.LIB
 OVER, SOURCE = 0.0, 1.0
 BUTT, ROUND_CAP = 0, 1
 MITER, ROUND_JOIN = 0, 2
@@ -62,7 +61,8 @@ _lib = _open()
 def _ok(done):
     if not done:
         why = ct.create_string_buffer(400)
-        raise PaintError(why.raw[:_lib.kp_error(why, 400)].decode(errors="replace") or "the picture could not be drawn")
+        n = _lib.kp_error(why, len(why))
+        raise PaintError(why.raw[:n].decode(errors="replace") or "the picture could not be drawn")
     return done
 
 
@@ -337,8 +337,7 @@ class _Mark(_Owned):
 
 
 def mark(path: str) -> _Mark:
-    with open(path, "rb") as f:
-        return _Mark(f.read())
+    return _Mark(kittymux_logos.mark_data(path))
 
 
 def draw_mark(cr: Canvas, handle: _Mark, x, y, w, h, rgba=None) -> None:

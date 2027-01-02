@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const FAMILY: &str = "Inter, SF Pro Text, Cantarell, sans-serif";
+const FAMILY: &str = "SF Pro Text, Inter, Cantarell, sans-serif";
 const WHITE: [f32; 7] = [1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
 /// Not in any Unicode version, so in no font.
 const NOBODYS: char = '\u{378}';
@@ -241,11 +241,11 @@ fn drawing_stays_inside_the_clip() {
 }
 
 #[test]
-fn a_character_no_font_has_is_a_box_with_its_number() {
+fn a_character_no_font_has_is_a_box() {
     let _one = locked(&ONE_AT_A_TIME);
     let l = Text::plain(&format!("a{NOBODYS}b"));
     assert_eq!(l.glyphs().len(), 3);
-    assert!(matches!(l.glyphs()[1].shape, Shape::Missing { c, .. } if c == NOBODYS));
+    assert!(matches!(l.glyphs()[1].shape, Shape::Missing { .. }));
     let (one, p) = (Text::plain(&NOBODYS.to_string()), Picture::new(40, 30));
     assert!(one.1 > 8.0 && p.text(&one, 2.0, 2.0, &[]));
     // A frame: some row of it is one unbroken line.
@@ -303,9 +303,23 @@ fn figures_line_up_and_tracking_adds_up() {
 }
 
 #[test]
+fn oversized_paths_are_refused_before_clipping() {
+    let _one = locked(&ONE_AT_A_TIME);
+    let p = Picture::new(10, 10);
+    assert!(!p.fill(&[0., -10000., 0., 1., 10000., 5.], -1., &[]));
+    assert!(!p.fill(&[0., 0., -10000., 1., 5., 10000.], -1., &[]));
+    assert!(!p.fill(&[0., 0., 0., 1., 5., 5.], 2001., &[]));
+}
+
+#[test]
 fn a_mark_fills_its_box() {
     let _one = locked(&ONE_AT_A_TIME);
     let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0h10v5H0z"/></svg>"#;
+    assert!(
+        unsafe { kp_mark(svg.as_ptr(), svg.len()) }.is_null(),
+        "unknown valid SVG"
+    );
+    let svg = include_bytes!("../../../assets/icons/claude.svg");
     let m = unsafe { kp_mark(svg.as_ptr(), svg.len()) };
     assert!(!m.is_null(), "{}", why());
     let (mut out, frame) = ([9u8; 64], [0.0f32, 0.0, 8.0, 8.0]);
@@ -315,7 +329,7 @@ fn a_mark_fills_its_box() {
         assert_eq!(kp_mark_cover(m, frame.as_ptr(), 8, null_mut()), 0);
         kp_mark_free(m);
     }
-    assert_eq!((out[0], out[31], out[32], out[63]), (255, 255, 0, 0));
+    assert!(out[0] < 10 && out[36] > 200);
 }
 
 /// Titles come from programs and web pages. Any text, size and place must come back drawn or refused, soon, and never crash.

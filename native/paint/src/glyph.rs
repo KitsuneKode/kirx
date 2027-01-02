@@ -1,8 +1,8 @@
 //! One glyph as pixels: exact coverage of an outline, or a colour picture (COLR paint graphs, CBDT and sbix bitmaps).
 use crate::{
-    canvas::{self, Clip, Ink, Layer, Pen},
+    canvas::pixels,
     fonts::{Fonts, Sized},
-    text::{HexBox, Shape},
+    text::Shape,
     Result,
 };
 use resvg::tiny_skia::{
@@ -54,7 +54,7 @@ impl PathSink for Outline {
 /// None: nothing to draw, as for a space.
 pub fn raster(fonts: &mut Fonts, shape: Shape, size: f32, quarter: u8) -> Result<Option<Glyph>> {
     let (face, id) = match shape {
-        Shape::Missing { face, c } => return hex_box(fonts, face, size, c).map(Some),
+        Shape::Missing { .. } => return missing(size).map(Some),
         Shape::Glyph { face, id } => (face, GlyphId::new(id)),
     };
     let s = fonts.sized(face, size);
@@ -89,18 +89,8 @@ fn outline(s: &Sized, id: GlyphId, shift: f32) -> Result<Option<Glyph>> {
             return Ok(None); // a glyph its own font has broken: a gap, as FreeType leaves
         }
     }
-    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-    for c in &path.0 {
-        let points = match c {
-            Command::MoveTo(p) | Command::LineTo(p) => [*p; 3],
-            Command::QuadTo(a, p) => [*a, *p, *p],
-            Command::CurveTo(a, b, p) => [*a, *b, *p],
-            Command::Close => continue,
-        };
-        for p in points {
-            (x0, y0, x1, y1) = (x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y));
-        }
-    }
+    let b = zeno::bounds(&path.0[..], zeno::Fill::NonZero, None);
+    let (x0, y0, x1, y1) = (b.min.x, b.min.y, b.max.x, b.max.y);
     let far = s.size * 8.0; // a glyph this many times its size is a broken font, not a letter
     if !(x1 >= x0 && y1 >= y0 && x0 > -far && y0 > -far && x1 < far && y1 < far) {
         return Ok(None);
@@ -114,66 +104,35 @@ fn outline(s: &Sized, id: GlyphId, shift: f32) -> Result<Option<Glyph>> {
     mask.size(w as u32, h as u32)
         .offset(Vector::new(shift - left, -top))
         .format(Format::Alpha);
+    let mut data = pixels((w * h) as usize)?;
+    mask.render_into(&mut data, None);
     Ok(Some(Glyph {
         left: left as i32,
         top: -top as i32,
         w: w as i32,
         h: h as i32,
         colour: false,
-        data: mask.render().0,
+        data,
     }))
 }
 
-fn hex_box(fonts: &mut Fonts, face: u32, size: f32, c: char) -> Result<Glyph> {
-    let b = HexBox::new(fonts, face, size, c)?;
-    let (w, h) = (b.advance.ceil().max(1.0), b.box_h + 2.0);
-    let mut layer = Layer::new(0, 0, w as u32, h as u32, 1)?;
-    let (all, ink) = (
-        Clip {
-            rect: layer.bounds(),
-            shape: None,
-        },
-        Ink::new(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])?,
-    );
-    let (x0, y0, x1, y1) = (
-        1.5 * b.pad,
-        0.5 * b.pad,
-        0.5 * b.pad + b.box_w,
-        b.box_h - 0.5 * b.pad,
-    );
-    let frame = [0.0, x0, y0, 1.0, x1, y0, 1.0, x1, y1, 1.0, x0, y1, 2.0];
-    let pen = Pen {
-        width: b.pad,
-        round_cap: false,
-        round_join: false,
-    };
-    layer.ink(
-        canvas::cover(&frame, &pen, layer.bounds())?.as_ref(),
-        &ink,
-        &all,
-    );
-    let mono = fonts.sized(b.face, b.size);
-    let columns = b.digits.len() / 2;
-    for (i, digit) in b.digits.iter().enumerate() {
-        let id = mono.font.charmap().map_unicode(*digit).unwrap_or_default();
-        if let Some(g) = outline(&mono, id, 0.0)? {
-            let x = 3.0 * b.pad + (i % columns) as f32 * b.step.0;
-            let y = b.box_h - 2.0 * b.pad - (1 - i / columns) as f32 * b.step.1;
-            layer.coverage(
-                &g.data,
-                (x as i32 + g.left, y as i32 - g.top, g.w, g.h),
-                &ink,
-                &all,
-            );
+fn missing(size: f32) -> Result<Glyph> {
+    let side = size.ceil().max(3.0) as usize;
+    let edge = (size / 14.0).round().max(1.0) as usize;
+    let mut data = pixels(side * side)?;
+    for (y, row) in data.chunks_exact_mut(side).enumerate() {
+        if y < edge || y >= side - edge {
+            row.fill(255);
+        } else {
+            row[..edge].fill(255);
+            row[side - edge..].fill(255);
         }
     }
-    let (w, h) = (w as i32, h as i32);
-    let data = (0..h).flat_map(|y| layer.row(y, 0, w).to_vec()).collect();
     Ok(Glyph {
-        left: 0,
-        top: (b.box_h - b.below) as i32,
-        w,
-        h,
+        left: 1,
+        top: (size * 0.85).round() as i32,
+        w: side as i32,
+        h: side as i32,
         colour: false,
         data,
     })
@@ -191,7 +150,7 @@ fn bitmap(b: &BitmapGlyph, size: f32, shift: f32) -> Option<Glyph> {
         png::Transformations::normalize_to_color8() | png::Transformations::ALPHA,
     );
     let mut reader = decoder.read_info().ok()?;
-    let mut px = vec![0; reader.output_buffer_size().filter(|&n| n <= 16 << 20)?];
+    let mut px = pixels(reader.output_buffer_size().filter(|&n| n <= 16 << 20)?).ok()?;
     let frame = reader.next_frame(&mut px).ok()?;
     let (sw, sh, step) = (
         frame.width as usize,
@@ -235,7 +194,8 @@ fn bitmap(b: &BitmapGlyph, size: f32, shift: f32) -> Option<Glyph> {
             .collect()
     };
     let (across, down) = (spread(w, sw, left - x0), spread(h, sh, -top - y0));
-    let mut out = Vec::with_capacity(w * h * 4);
+    let mut out = Vec::new();
+    out.try_reserve_exact(w * h * 4).ok()?;
     for rows in &down {
         for cols in &across {
             let mut sum = [0.0f32; 4];

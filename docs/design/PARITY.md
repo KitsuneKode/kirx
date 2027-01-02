@@ -55,7 +55,7 @@ A size is a named constant in the module that draws it, never a number in a draw
 
 ## Colour and marks
 
-- Every colour is a token of the live kitty theme with a checked contrast (`kittymux_theme`). Nothing is a fixed palette. Icon tiles are the exception: a tile carries its program's colour (`assets/logos/`, provenance and brand guideline links in `assets/logos/sources.json`). Programs without a logo wear the neutral shell tile; pane headers keep plain monochrome marks.
+- Every colour is a token of the live kitty theme with a checked contrast (`kittymux_theme`). Nothing is a fixed palette. Icon tiles are the exception: a tile carries its program's colour (`assets/logos/`, provenance and brand guideline links in `assets/logos/sources.json`). Missing or damaged logos use the neutral shell tile. The Rust painter uses an empty box when no font has a character. Both painters use the same interface font list for the sidebar and card. Pane headers keep plain monochrome marks.
 - Text has three strengths: text, muted, faint.
 - The accent means one thing: something needs you. Red means a failure. A tile's colour never says anything about state, and a tile never moves on hover, press, or state change.
 - A state can be read without colour, because each has its own shape:

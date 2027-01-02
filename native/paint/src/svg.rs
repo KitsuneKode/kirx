@@ -1,10 +1,10 @@
 //! The marks: SVG files fitted into a box the way librsvg fits them, in their own colours or as coverage for one.
 use crate::{
-    canvas::{Cover, Place},
+    canvas::{pixels, Cover, Place},
     Error, Result,
 };
 use resvg::{
-    tiny_skia::{Pixmap, Transform},
+    tiny_skia::{IntSize, Pixmap, Transform},
     usvg::{Options, Resolvers, Tree},
 };
 
@@ -12,8 +12,9 @@ pub struct Mark(Tree);
 
 impl Mark {
     pub fn read(data: &[u8]) -> Result<Self> {
-        if data.len() > 4 << 20 {
-            return Err(Error("a mark larger than any of kirX's"));
+        const MARKS: &[&[u8]] = include!(concat!(env!("OUT_DIR"), "/marks.rs"));
+        if !MARKS.contains(&data) {
+            return Err(Error("unknown or damaged mark"));
         }
         Tree::from_data(data, &Options::default(), &Resolvers::default())
             .map(Self)
@@ -30,11 +31,13 @@ impl Mark {
         let (tw, th) = (size.width() * fit, size.height() * fit);
         let (left, top) = ((x + (w - tw) / 2.0) * k, (y + (h - th) / 2.0) * k);
         let (x0, y0) = (left.floor() - 1.0, top.floor() - 1.0);
-        let px = Pixmap::new(
+        let dims = IntSize::from_wh(
             ((tw * k).ceil() + 3.0) as u32,
             ((th * k).ceil() + 3.0) as u32,
-        );
-        let mut px = px.ok_or(Error("a mark of a size that cannot be drawn"))?;
+        )
+        .ok_or(Error("invalid mark size"))?;
+        let buf = pixels((dims.width() * dims.height() * 4) as usize)?;
+        let mut px = Pixmap::from_vec(buf, dims).ok_or(Error("invalid mark size"))?;
         resvg::render(
             &self.0,
             Transform::from_row(fit * k, 0.0, 0.0, fit * k, left - x0, top - y0),
@@ -53,9 +56,13 @@ impl Mark {
 
     pub fn cover(&self, frame: [f32; 4]) -> Result<Cover> {
         let (px, x, y) = self.render(frame, 1.0)?;
+        let mut data = pixels(px.data().len() / 4)?;
+        for (a, p) in data.iter_mut().zip(px.data().chunks_exact(4)) {
+            *a = p[3];
+        }
         Ok(Cover {
             at: (x, y, px.width() as i32, px.height() as i32),
-            data: px.data().chunks_exact(4).map(|p| p[3]).collect(),
+            data,
         })
     }
 

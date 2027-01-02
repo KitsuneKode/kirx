@@ -518,10 +518,12 @@ def quick_check() -> int:
 import sys
 sys.path.insert(0, sys.argv[1])
 import kittymux_paint, kittymux_layout as layout, kittymux_cards as cards
-print('paint', 'encoder' if cards.available() else '', 'shader' if layout.shader_support() else '')
+print('paint', kittymux_paint.PAINTER, 'encoder' if cards.available() else '', 'shader' if layout.shader_support() else '')
 """
     _, out = _run(["kitty", "+runpy", code, os.path.join(HOME_DIR, "python")], 1.8)
     layout = kittymux_layout.base_layout(STATE, 0, CFG)
+    if out.startswith("paint "):
+        print("Painter: " + out.split()[1])
     reason = ""
     if layout.edge != "left" or layout.mode == "hidden":
         reason = "choose the left sidebar"
@@ -530,7 +532,7 @@ print('paint', 'encoder' if cards.available() else '', 'shader' if layout.shader
     elif ver < (0, 51, 1):
         reason = "needs kitty 0.51.1 or newer"
     elif "paint" not in out:
-        reason = "text sidebar, kitty's Python needs Cairo, Pango and Rsvg"
+        reason = "text sidebar, run kirx doctor --full for the painter error"
     elif "encoder" not in out:
         reason = "native encoder unavailable"
     elif "shader" not in out:

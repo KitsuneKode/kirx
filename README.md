@@ -228,7 +228,7 @@ says what runs there and wears the same mark. Jumping to a tab that needs you la
 The sidebar groups local tabs by project. The drawn sidebar lists Rex windows under their session name. A window open here appears once. Only remote sessions show a machine name. `ctrl+alt+shift+b` orders the same rows by
 activity instead: what needs you, then working, finished and the rest.
 
-Drawn as plain text (no cairo, a bar at the top or bottom, or `kirx settings off pxbar`) a row has a second line that says where it is:
+Drawn as plain text (neither painter available, a bar at the top or bottom, or `kirx settings off pxbar`) a row has a second line that says where it is:
 `project[:worktree]/inner  branch`. In a narrow bar the branch goes first, then the path; a long name is cut in the middle, never dropped.
 **Pane headers** carry the same line after the name (`nvim src/main.rs  alpha/src/ui  ⑂ main`). They show when a tab is split;
 `kirx headers always|splits|never` changes that, `ctrl+alt+shift+c` shows them for now, and `kirx settings off panetitle` hands them back to

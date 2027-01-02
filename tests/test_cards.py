@@ -56,7 +56,7 @@ class Cards(unittest.TestCase):
         code = """#include <stddef.h>
         size_t encode(const void *s, size_t w, size_t h, unsigned char *out, size_t cap) { out[25] = KIND; return 60; }"""
         with TemporaryDirectory() as d:
-            lib = Path(d) / "libcards_encode.so"
+            lib = Path(d) / "libkirx_paint.so"
 
             def build(kind):
                 new = Path(d) / "new.so"

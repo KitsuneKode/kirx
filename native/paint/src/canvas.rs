@@ -89,6 +89,14 @@ fn blend<const N: usize>(row: &mut [u8], line: &[u8], ink: [u8; N], over: bool) 
     }
 }
 
+pub fn pixels(len: usize) -> Result<Vec<u8>> {
+    let mut data = Vec::new();
+    data.try_reserve_exact(len)
+        .map_err(|_| Error("not enough memory for a picture"))?;
+    data.resize(len, 0);
+    Ok(data)
+}
+
 impl Layer {
     pub fn new(x: i32, y: i32, w: u32, h: u32, bpp: usize) -> Result<Self> {
         if w == 0 || h == 0 || w > SIDE_MAX || h > SIDE_MAX || w as usize * h as usize > PIXELS_MAX
@@ -97,7 +105,7 @@ impl Layer {
         }
         let pitch = (w as usize * bpp + 3) & !3;
         Ok(Self {
-            px: vec![0; pitch * h as usize],
+            px: pixels(pitch * h as usize)?,
             bpp,
             pitch,
             x,
@@ -362,16 +370,11 @@ fn commands(ops: &[f32]) -> Result<Vec<Command>> {
 /// The exact coverage of a path, no further than `limit`. None: nothing of it is there.
 pub fn cover(ops: &[f32], pen: &Pen, limit: [f32; 4]) -> Result<Option<Cover>> {
     let path = commands(ops)?;
-    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-    for c in &path {
-        let points = match c {
-            Command::MoveTo(p) | Command::LineTo(p) => [*p; 3],
-            Command::CurveTo(a, b, p) => [*a, *b, *p],
-            _ => continue,
-        };
-        for p in points {
-            (x0, y0, x1, y1) = (x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y));
-        }
+    let b = zeno::bounds(&path[..], zeno::Fill::NonZero, None);
+    let (x0, y0, x1, y1) = (b.min.x, b.min.y, b.max.x, b.max.y);
+    // Zeno uses fixed-point edges. Check the whole path before clipping it to the canvas.
+    if !pen.width.is_finite() || x1 - x0 > 16_000.0 || y1 - y0 > 16_000.0 || pen.width > 2_000.0 {
+        return Err(Error("a shape too large to draw"));
     }
     let reach = pen.width.max(0.0) * 2.0 + 1.0; // a pointed corner goes this far past its line
     let (x0, y0) = (
@@ -403,9 +406,11 @@ pub fn cover(ops: &[f32], pen: &Pen, limit: [f32; 4]) -> Result<Option<Cover>> {
                 }),
         );
     }
+    let mut data = pixels((w * h) as usize)?;
+    mask.render_into(&mut data, None);
     Ok(Some(Cover {
         at: (x0, y0, w, h),
-        data: mask.render().0,
+        data,
     }))
 }
 

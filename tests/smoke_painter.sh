@@ -15,14 +15,10 @@ cp -r "$HOME_DIR/python" "$HOME_DIR/kittymux.conf" "$TREE/"; ln -s "$HOME_DIR/as
 [ "${SMOKE_PAINTER_CONTROL:-0}" = 1 ] || cp "$HOME_DIR/native/target/release/libkirx_paint.so" "$LIB"
 echo 'unsigned kp_abi(void) { return 0; }' | cc -shared -fPIC -xc -o "$T/other-version.so" - || exit 1
 XPID="" KPID=""
-cleanup() { [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; }
+. "$HOME_DIR/tests/others.sh"; others_before
+cleanup() { local rc=$?; [ -n "$KPID" ] && kill "$KPID" 2>/dev/null; [ -n "$XPID" ] && kill "$XPID" 2>/dev/null; rm -rf "$T"; others_same || rc=1; exit "$rc"; }
 trap cleanup EXIT
-others() { for s in /tmp/mykitty-* "${XDG_RUNTIME_DIR:-/nonexistent}"/mykitty*; do [ -S "$s" ] && kitty @ --to "unix:$s" ls 2>/dev/null | python3 -c 'import sys,json
-try: print(sum(len(t["windows"]) for o in json.load(sys.stdin) for t in o["tabs"]))
-except Exception: print("?")'; done | tr '\n' ' '; }
-OTHERS_BEFORE=$(others)
-tripwire() { [ "$(others)" = "$OTHERS_BEFORE" ] || { echo "FAIL: this rig changed the windows of ANOTHER kitty on this machine"; return 1; }; }
-fail() { echo "FAIL: $*"; cat "$T"/state*/tab_bar-error.log 2>/dev/null | tail -20; tail -5 "$T/k.log" 2>/dev/null; tripwire; exit 1; }
+fail() { echo "FAIL: $*"; cat "$T"/state*/tab_bar-error.log 2>/dev/null | tail -20; tail -5 "$T/k.log" 2>/dev/null; exit 1; }
 bash "$HOME_DIR/tests/xvfb.sh" -screen 0 1000x700x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
 for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep 0.1; done
 DISP=:$(tr -d '\n' <"$T/display"); [ "$DISP" != : ] || { echo "SKIP: Xvfb would not start"; exit 0; }
@@ -69,5 +65,4 @@ TEXT=$(kitty @ --to "unix:$SOCK" ls | python3 -c 'import json,sys; print(len(jso
 [ "$TEXT" = 2 ] || fail "kitty does not answer"
 [ -s "$STATE/tab_bar-error.log" ] && fail "the text sidebar logged an error"
 echo "  ok   and no error: the sidebar is text"
-tripwire || exit 1
 echo "PASS: kirX's painter draws without cairo, is replaced by a reload, and gives way to text"

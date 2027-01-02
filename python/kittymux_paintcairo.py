@@ -7,6 +7,8 @@ import importlib
 import sys
 import types
 
+import kittymux_logos
+
 
 def _load_pango():
     """gi looks up two names in asyncio while it loads, for programs with an event loop. Loading asyncio for them is 30 ms of
@@ -101,7 +103,7 @@ def show(cr, lo, x: float, y: float, rgba, fade: tuple[float, float] | None = No
 
 # ── marks ────────────────────────────────────────────────────────────────────
 def mark(path: str):
-    return Rsvg.Handle.new_from_file(path)
+    return Rsvg.Handle.new_from_data(kittymux_logos.mark_data(path))
 
 
 def draw_mark(cr, handle, x, y, w, h, rgba=None) -> None:

@@ -62,7 +62,7 @@ kirx settings painter cairo    # only cairo, and text without it
 kirx settings painter auto     # the default
 ```
 
-`kirx doctor` says which one draws, or why there are no pictures. `install.sh` builds kirX's painter when kitty has no cairo and Rust is there; `./install.sh --painter` builds it anyway. Open windows change over when the setting is saved or after `kirx upgrade`.
+`kirx doctor` names the painter. Run `kirx doctor --full` for details if pictures are missing. Release archives include the Rust painter and pane card encoder in one library. From a checkout, `install.sh` builds it when Cargo is available. Open windows change over when the setting is saved or after `kirx upgrade`.
 
 ## Pane cards
 

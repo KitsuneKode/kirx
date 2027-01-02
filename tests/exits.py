@@ -53,7 +53,7 @@ import kittymux_paint
 assert kittymux_paint.PAINTER == "rust" or not os.path.exists(sys.argv[1] + "/../native/target/release/libkirx_paint.so")
 kittymux_paint.release()"""
 ENDS = {"by itself": "", "on an error": "raise RuntimeError('wanted')", "switched over": SWITCH,
-        "switched over": SWITCH, "holding on": "atexit.unregister(getattr(dp, 'release', None))"}
+        "holding on": "atexit.unregister(getattr(dp, 'release', None))"}
 # 120: Python could not write its last words, because the terminal is gone. Nobody reads that one; a signal leaves a core dump.
 WANT = {"terminal gone": {"exit 0", "exit 120"}, "on an error": {"exit 1"}, "holding on": {"signal 6"}}
 

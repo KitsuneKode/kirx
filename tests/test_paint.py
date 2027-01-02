@@ -96,6 +96,16 @@ class Painting(unittest.TestCase):
         self.assertEqual([[x for x in range(7) if data[y * stride + x]] for y in range(4)], [[], [2, 3, 4], [2, 3, 4], []])
         self.assertIn(data[stride + 2], (127, 128))
 
+    def test_only_shipped_artwork_is_parsed(self):
+        from kittymux_logos import mark_data
+        for folder in ("icons", "logos"):
+            for path in (HERE.parent / "assets" / folder).glob("*.svg"):
+                self.assertEqual(mark_data(path), path.read_bytes())
+        pt = dp.Painter(dp.Canvas(dp.Surface(40, 40)), 1, self.pal)
+        with patch.object(dp._back.kittymux_logos, "_marks", return_value={}):
+            self.assertFalse(pt.icon("claude", 0, 0, 20, 0xffffff))
+            self.assertIs(pt._tile_surface("claude"), pt._tile_surface("shell"))
+
     def test_a_character_no_font_has_shows_a_box(self):
         surf = dp.Surface(60, 40)
         pt = dp.Painter(dp.Canvas(surf), 1.0, self.pal)
@@ -192,6 +202,49 @@ class Library(unittest.TestCase):
         self.assertRegex(python(code, tree=self.tree)[1], r"ImportError: .*cannot be loaded")
         self.lib.unlink()
         self.assertRegex(python(code, tree=self.tree)[1], r"ImportError: .*is not there$")
+
+    def test_incomplete_and_foreign_libraries_never_reach_the_loader(self):
+        import kittymux_sharedlib
+        data = bytearray(self.lib.read_bytes())
+        with patch.object(ctypes, "CDLL") as load:
+            for cut in (63, len(data) // 2, len(data) - 1):
+                self.lib.write_bytes(data[:cut])
+                with self.assertRaisesRegex(OSError, "short"):
+                    kittymux_sharedlib.load(self.lib)
+            data[18:20] = bytes(2)
+            self.lib.write_bytes(data)
+            with self.assertRaisesRegex(OSError, "architecture"):
+                kittymux_sharedlib.load(self.lib)
+            load.assert_not_called()
+
+    def test_missing_font_reason(self):
+        conf = self.tree / "empty.xml"
+        conf.write_text("<fontconfig/>")
+        self.assertIn("fontconfig knows no usable font", python("import kittymux_paintrust", tree=self.tree, FONTCONFIG_FILE=str(conf))[1])
+
+    def test_old_encoder_cannot_hide_the_painter(self):
+        self.lib.with_name("libcards_encode.so").touch()
+        self.assertEqual(python("import kittymux_cards as c; assert c.available()", tree=self.tree), (0, ""))
+
+    def test_all_interface_fonts_and_languages_fit(self):
+        self.assertEqual(python("""
+import kittymux_paint as p, kittymux_barpx as b
+for family in (b.UI, p.UI_FONT, p.MONO_FONT):
+    for weight in (400, 500, 600):
+        for text in ("a", "かな", "한국", "مرحبا", "שלום", "देव", "ไทย", "漢", "\u0378"):
+            p._back.line(None, text, 13, weight, family, None, False, 0, False)
+""", "rust", self.tree), (0, ""))
+
+    def test_refused_picture_allocation(self):
+        self.assertEqual(python("""
+import os, resource, kittymux_paintrust as r
+vm = int(open("/proc/self/statm").read().split()[0]) * os.sysconf("SC_PAGE_SIZE")
+resource.setrlimit(resource.RLIMIT_AS, (vm + (2 << 20), resource.getrlimit(resource.RLIMIT_AS)[1]))
+try: r.surface(3000, 1000)
+except r.PaintError as e: assert "memory" in str(e)
+else: raise AssertionError("allocation unexpectedly succeeded")
+assert r.surface(8, 8)
+""", tree=self.tree), (0, ""))
 
     def test_a_running_kitty_picks_up_a_new_build_and_survives_a_bad_one(self):
         bad = self.compile("unsigned kp_abi(void) { return 77; }")

@@ -25,7 +25,7 @@ use std::{
 };
 use text::{Line, Shape, Style};
 
-pub const ABI: u32 = 1;
+pub const ABI: u32 = 2;
 const GLYPHS_MAX: usize = 4096;
 const FLOATS_MAX: usize = 1 << 16;
 const TEXT_MAX: usize = 1 << 20;
@@ -248,9 +248,6 @@ pub unsafe extern "C" fn kp_fill(
             ];
             layer.ink(None, &ink, &clip);
         } else {
-            if !width.is_finite() || width > 1e4 {
-                return Err(Error("a line too wide to draw"));
-            }
             let (b, c) = (layer.bounds(), clip.rect);
             let limit = [
                 b[0].max(c[0]),

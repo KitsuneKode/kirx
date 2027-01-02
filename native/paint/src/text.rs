@@ -23,7 +23,7 @@ pub struct Style<'a> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shape {
     Glyph { face: u32, id: u32 },
-    Missing { face: u32, c: char }, // no installed font has it: a box with its number, as Pango draws
+    Missing { face: u32 },
 }
 
 pub struct Placed {
@@ -242,15 +242,12 @@ fn shape(fonts: &mut Fonts, text: &str, style: &Style) -> Result<Shaped> {
         let face = run.face.unwrap_or(base);
         let sized = fonts.sized(face, style.size);
         let mut inked = vec![];
-        let missing = |fonts: &mut Fonts, c: char, cluster: usize| -> Result<Inked> {
-            let b = HexBox::new(fonts, base, style.size, c)?;
-            Ok(Inked {
-                shape: Shape::Missing { face: base, c },
-                advance: b.advance,
-                dx: 0.0,
-                dy: 0.0,
-                cluster,
-            })
+        let missing = |cluster| Inked {
+            shape: Shape::Missing { face: base },
+            advance: style.size.ceil() + 2.0,
+            dx: 0.0,
+            dy: 0.0,
+            cluster,
         };
         if run.face.is_none() {
             for (i, c) in text[run.text.clone()]
@@ -271,7 +268,7 @@ fn shape(fonts: &mut Fonts, text: &str, style: &Style) -> Result<Shaped> {
                         cluster: run.text.start + i,
                     });
                 } else {
-                    inked.push(missing(fonts, c, run.text.start + i)?);
+                    inked.push(missing(run.text.start + i));
                 }
             }
             if run.level.is_rtl() {
@@ -301,7 +298,7 @@ fn shape(fonts: &mut Fonts, text: &str, style: &Style) -> Result<Shaped> {
                 let cluster = info.cluster as usize;
                 let c = text[cluster..].chars().next().unwrap_or(' ');
                 if info.glyph_id == 0 && !unseen(c) && !c.is_whitespace() {
-                    inked.push(missing(fonts, c, cluster)?);
+                    inked.push(missing(cluster));
                     continue;
                 }
                 inked.push(Inked {
@@ -434,66 +431,4 @@ pub fn line(fonts: &mut Fonts, text: &str, style: &Style) -> Result<Line> {
         ascent: shaped.ascent,
         height: shaped.ascent + shaped.descent,
     })
-}
-
-/// Pango's box for a character no font has: two rows of its number in small digits.
-pub struct HexBox {
-    pub digits: Vec<char>,
-    pub face: u32,
-    pub size: f32,
-    pub step: (f32, f32), // one digit, and the gap after it
-    pub pad: f32,
-    pub box_w: f32,
-    pub box_h: f32,
-    pub below: f32,
-    pub advance: f32,
-}
-
-impl HexBox {
-    pub fn new(fonts: &mut Fonts, base: u32, size: f32, c: char) -> Result<Self> {
-        let digits: Vec<char> = if c as u32 > 0xFFFF {
-            format!("{:06X}", c as u32)
-        } else {
-            format!("{:04X}", c as u32)
-        }
-        .chars()
-        .collect();
-        let list = fonts.list("monospace", 400, Script::LATIN)?;
-        let (face, small) = (fonts.first(list), (size / 2.2).round().max(1.0));
-        let (mono, full) = (fonts.sized(face, small), fonts.sized(base, size));
-        let (ascent, tall) = (full.ascent, full.ascent + full.descent);
-        let zero = mono.font.charmap().map_unicode('0').unwrap_or_default();
-        let wide = (mono.font.glyph_metrics().h_advance_exact(zero).to_f64() as f32 * small
-            / mono.per_em)
-            .ceil();
-        let high = (mono
-            .font
-            .metrics()
-            .cap_height
-            .map_or(0.7 * mono.per_em, |h| h.to_f64() as f32)
-            * small
-            / mono.per_em)
-            .ceil();
-        let pad = (tall / 43.0).round().max(1.0);
-        let box_h = 3.0 * pad + 2.0 * (pad + high);
-        let below = if box_h <= ascent {
-            2.0 * pad
-        } else if box_h <= tall - 2.0 * pad {
-            2.0 * pad + ((tall - box_h) / 2.0).round()
-        } else {
-            (full.descent * box_h / tall).round()
-        };
-        let across = (digits.len() / 2) as f32 * (wide + pad);
-        Ok(Self {
-            digits,
-            face,
-            size: small,
-            step: (wide + pad, high + pad),
-            pad,
-            box_w: 3.0 * pad + across,
-            box_h,
-            below,
-            advance: 5.0 * pad + across,
-        })
-    }
 }
