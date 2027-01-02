@@ -2,7 +2,7 @@
 """A pane on a machine behind ssh, from the first question to the last goodbye. Two private homes in one sandbox, a private sshd, keys
 made here and thrown away, each its own network and no other: the person's home, runtime folder, processes and ~/.ssh do not exist in it.
 
-    KIRX_REX_ATTACH=python|native python3 tests/probe_rexssh.py [questions|sleep|silence|idle|kitty]
+    KIRX_REX_ATTACH=python|native python3 tests/probe_rexssh.py [questions|sleep|silence|idle|inbox|kitty]
     ... tests/probe_rexssh.py measure:100      numbers for a machine 100 ms away (there and back)
 
 KMX_TREE=OLD_CHECKOUT runs an older kirX. tests/probe_rexssh_break.py has the ways in which a far machine or a local program may misbehave."""
@@ -28,7 +28,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 LAB, HOST = "/tmp/lab", "ssh://studio"
-PARTS = ("questions", "sleep", "silence", "idle", "kitty")
+PARTS = ("questions", "sleep", "silence", "idle", "inbox", "kitty")
 SECRET = "correct " + "horse"
 
 
@@ -347,6 +347,8 @@ def inside(part):
     asking = part == "questions"
     there = Machine(SECRET if asking else "", int(ms or 0) if part == "measure" else 100 if part == "kitty" else 0)
     program = "while printf 'prompt> ' && read -r a; do echo got $a; done"
+    if part == "inbox":                                 # an agent that reports about itself
+        program = "while sleep .1; do if [ -f say ]; then printf '\\033]7501;state=%s:app=claude\\033\\\\' \"$(cat say)\"; rm say; fi; done"
     with open(LAB + "/there/program.sh", "w") as f:
         f.write(program + "\n")
     if asking:                                          # set the other machine up without the key that asks
@@ -500,6 +502,21 @@ def inside(part):
         if "lab" not in there.run("rex ls"):
             fail("the session ended")
 
+    if part == "inbox":                                 # no pane, no kitty: only the process that keeps the link
+        import kittymux_inbox as inbox
+        import kittymux_layout
+        S.open_link(HOST)
+        for state, want in (("working", []), ("blocked", ["unread"]), ("working", ["read"]), ("blocked", ["unread", "read"])):
+            with open(LAB + "/there/say.new", "w") as f:
+                f.write(state)
+            os.rename(LAB + "/there/say.new", LAB + "/there/say")
+            until(f"{state}: the inbox", lambda: sorted(e["status"] for e in inbox.load(kittymux_layout.state_dir()) if e.get("rex")) == sorted(want), 15)
+        event = [e for e in inbox.load(kittymux_layout.state_dir()) if e["status"] == "unread"][0]
+        if "studio" not in event["tab"] or event["rex"]["server"] != HOST or inbox.action(event)["op"] != "rex-event":
+            fail("the event", event)
+        ok("an agent there that waits is in the inbox, and leaves it when it goes on")
+        S.let_go(HOST)
+        nothing_left()
     print(f"PASS: {part}")
 
 

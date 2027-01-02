@@ -122,6 +122,9 @@ def act_cmd(argv: list[str]) -> int:
         return _rex_workspace(a)
     if op == "rex-connect":
         return _rex_workspace({"host": a["host"], "id": ""})
+    if op == "rex-event":
+        from .inbox import inbox
+        return inbox(["jump", a["id"]])
     if op == "jump":
         from .inbox import inbox_jump
         rc = inbox_jump({"pid": a["pid"], "w": a["w"]})

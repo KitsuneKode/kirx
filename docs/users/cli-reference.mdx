@@ -176,6 +176,8 @@ If ssh has a question, such as a new host key or a passphrase, the pane says so 
 
 kirX closes the connection five minutes after the last pane or forward for that machine closed and its last agent stopped working. An open pane keeps the connection. Rex itself also connects to the `ssh://` machines you have saved in it, whatever kirX does, and that can keep a cloud machine awake.
 
+While the connection is up, agents on that machine that need you appear in the inbox with its name, even if no pane shows them.
+
 The first connection to a far machine takes some seconds, most of them for signing in. Once you have opened a machine from this kitty, opening the palette connects to it in advance if that needs no answer from you. If you then choose nothing there, the connection closes within a minute or two.
 
 kirX has no connection settings of its own. Put a jump host, an identity or a timeout for the machine in your ssh configuration. Forwards in it (`LocalForward`, `RemoteForward`) are left to your own `ssh`.

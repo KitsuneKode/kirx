@@ -17,11 +17,14 @@ import tempfile
 import time
 from dataclasses import asdict
 
+import kittymux_inbox as inbox
 import kittymux_layout
 import kittymux_rex as rex
 import kittymux_rexattach as RA
+import kittymux_rexclient as RC
 import kittymux_rexlink as link
 import kittymux_rexssh as ssh
+import kittymux_sockets as sockets
 from kittymux_rexhold import read_clock, wake_clock
 
 BEAT = 15                       # the machine is asked this often whether it still answers
@@ -32,6 +35,7 @@ UNUSED = 60                     # the same, for a link that was opened in advanc
 ANSWER = 1 << 16                # bytes. Nothing that the far side says is read or kept without a limit
 VIEWS = 1 << 20                 # of all its sessions together. What does not fit is listed without its windows
 SESSIONS = 1000
+NEWS = 20                       # agents of one machine that the inbox shows as waiting, at most
 WRITE = 1.0                     # the picture of the machine is written this often at most
 ASKING = 16                     # questions of our own at a time: a far side that is still talking may not be listening
 STUCK = 0.5                     # seconds for a command on this computer to take its answer
@@ -115,6 +119,7 @@ class Desk:
         self.clients = {}                                # a command that shares the connection → what it has sent so far
         self.model = rex.Model(host)
         self.blocks, self.sizes, self.lag = {}, {}, 0.0
+        self.told = None                                 # the panes there that the inbox knows to wait for the person
         self.written, self.stale, self.next = "", True, 0.0
         ssh.forget(host, "line")
         self.door = socket.socket(socket.AF_UNIX)
@@ -235,6 +240,28 @@ class Desk:
         if text != self.written:
             self.written = text
             ssh._write(ssh._file(self.host, "rows"), text, raw=True)
+        if not self.asking and not self.later:           # everything is read
+            self.news(sessions)
+
+    def news(self, sessions):
+        """Agents there that wait for you, in the inbox with their machine's name. A pane that shows one reports it itself."""
+        at, sdir, now = ssh.name(self.host), kittymux_layout.state_dir(), time.time()
+        waiting = {bid: s for s in sessions for bid, state in s.block_states if state == "waiting"}
+        if self.told is None:                            # a new link: what the inbox still asks is known already
+            self.told = {e["w"] for e in inbox.load(sdir) if e.get("status") == "unread" and e.get("rex", {}).get("server") == self.host}
+        for bid in self.told - waiting.keys():
+            inbox.settle(sdir, now, window=bid, pid=0)
+        self.told &= waiting.keys()
+        if not (new := sorted(waiting.keys() - self.told)[:max(0, NEWS - len(self.told))]):
+            return
+        self.told.update(new)
+        shown = [RC.kitty_rex_map(RC._kitty_ls(sock)) for sock in sockets.discover(sockets.directories())]
+        for bid in new:
+            if not any(bid in panes for panes in shown):
+                session = waiting[bid]
+                agent = next((app for state, app in self.model.blocks[self.host, session.id, bid].values() if state == "waiting" and app), "")
+                event = inbox.make_event("question", agent, bid, "agent", now, tab=f"{session.label} · {at}", title=f"Needs you on {at}")
+                inbox.add(sdir, dict(event, rex={"server": self.host, "session": session.id}))
 
 
 def _used(host):

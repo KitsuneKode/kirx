@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "python"))
 
 import kittymux_groups as G                            # noqa: E402
+import kittymux_inbox as inbox                         # noqa: E402
 import kittymux_palette as P                           # noqa: E402
 import kittymux_rex as R                               # noqa: E402
 import kittymux_rexattach as RA                        # noqa: E402
@@ -208,6 +209,35 @@ class DeskTests(Case):
             self.assertEqual(desk.clients, {})
             self.assertLess(time.monotonic() - start, 3)
 
+    def agents(self, desk, states, answered=True):
+        """A session with one agent for each state."""
+        sid, view = self.view(1)
+        view["windows"][0]["layers"] = [{"blocks": [{"block_id": f"block:{i}", "creator_name": S.TERMINAL} for i in range(len(states))]}]
+        desk.model.labels[sid] = "lab"
+        desk.model.set_view(sid, view)
+        for i, state in enumerate(states):
+            desk.model.blocks[HOST, sid, f"block:{i}"] = {"": (state, "claude")}
+        desk.asking = 0 if answered else 1
+        desk.publish()
+        return sorted((e["w"], e["status"]) for e in inbox.load(self.top / "state"))
+
+    def test_an_agent_that_waits_there_is_in_the_inbox_until_it_goes_on(self):
+        desk, shown = self.desk(), []
+        with mock.patch.object(K.sockets, "discover", return_value=["a kitty"]), mock.patch.object(K.RC, "_kitty_ls"), \
+             mock.patch.object(K.RC, "kitty_rex_map", lambda _: shown):
+            self.assertEqual(self.agents(desk, ["waiting"], answered=False), [], "still reading")
+            self.assertEqual(self.agents(desk, ["waiting", "working"]), [("block:0", "unread")])
+            again = K.Desk(HOST, desk.control)           # the line broke: no second notice
+            self.addCleanup(again.door.close)
+            self.assertEqual(self.agents(again, ["waiting", "working"]), [("block:0", "unread")])
+            self.assertEqual(self.agents(again, ["working", "working"]), [("block:0", "read")])
+            shown.append("block:1")                      # its own pane reports it
+            self.assertEqual(self.agents(again, ["working", "waiting"]), [("block:0", "read")])
+
+    def test_one_machine_does_not_fill_the_inbox(self):
+        with mock.patch.object(K.sockets, "discover", return_value=[]):
+            self.assertEqual(len(self.agents(self.desk(), ["waiting"] * 50)), K.NEWS)
+
 
 class NameTests(Case):
     def test_a_name_the_link_knows_needs_no_question(self):
@@ -292,6 +322,12 @@ class LookTests(Case):
         host = R.Host(STUDIO, "studio", tuple(R.Session(f"s{i}", f"otter {i}", 1, 1, rows=rows) for i in range(2)), lag=.44)
         self.assertEqual([g.heading for g in G.rex_groups((host,))], ["otter 0 · studio · far away, 0.4 s", "otter 1 · studio"])
         self.assertIn("far away, 0.4 s", P.from_rex((host,))[0]["section"])
+
+    def test_an_event_from_there_opens_its_session(self):
+        event = inbox.make_event("question", "claude", "block:a", "agent", time.time(), tab="lab · studio")
+        action = inbox.action(dict(event, rex={"server": HOST, "session": "session:a"}))
+        self.assertEqual(P.validate_action(action), {"op": "rex-event", "id": event["id"]})
+        self.assertEqual(inbox.action(dict(event, pid=1, w=2))["op"], "jump")
 
 
 if __name__ == "__main__":
