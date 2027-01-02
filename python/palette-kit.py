@@ -208,14 +208,8 @@ def read_palette() -> tuple:
     return (tabs, P.sessions_from_ls(data, origin), kittymux_float.floats_from_ls(data), attached, kittymux_undo.items(_STATE_DIR, os.getppid()) + kittymux_projectcard.context_rows(data, pane, _STATE_DIR) + kittymux_left.items(_STATE_DIR) + kittymux_left.offer(_STATE_DIR), rows, away)
 
 
-def read_activity() -> tuple:
-    data = _json(_cli("activity", "--json")[1], dict)
-    alive = {e.get("id") for e in data.get("events") or [] if isinstance(e, dict)}
-    try:                                     # the inbox's own records: the CLI's line leaves out what an answer is bound to
-        events = [e for e in kittymux_inbox.load(_STATE_DIR) if e.get("id") in alive]
-    except Exception:
-        events = []
-    return data.get("windows") or [], events
+def read_activity(last=None) -> tuple:
+    return A.read(lambda: _json(_cli("activity", "--json")[1], dict), _STATE_DIR, os.getppid(), _origin(), last)
 
 
 def read_usage() -> dict:
@@ -298,7 +292,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.hot = self.pressed = None
         self.placement = 0
         self.fixed_top = None
-        self.ready_timer, self.stale = None, False
+        self.ready_timer, self.follow, self.stale = None, A.Follower(), False
         self.back: list = []                 # the pages under this one: (page, arg, query, index)
         self.data: dict = {}                 # what each page has read
         self.cur, self.items, self.shown = P.Cursor(), [], []
@@ -364,6 +358,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
         if restore:
             self.cur.query, self.cur.index = restore
         self.write(M.marker(page))
+        self.follow.cancel()
         self._await_rows()
         if page == "palette":
             self._start_palette()
@@ -404,10 +399,8 @@ class Palette(kittymux_redraw.Redraws, Handler):
         self.ready_timer = timer = self.asyncio_loop.call_later(READY_S, show)
 
     def _follow(self) -> None:
-        def again():
-            if self.page == "activity":
-                self.asyncio_loop.call_later(ACTIVITY_REFRESH_S, lambda: self.alive and self.page == "activity" and self._follow())
-        self._read("activity", read_activity, again)
+        self.follow.start(lambda again: self._read("activity", lambda: read_activity(self.data.get("activity")), again),
+                          lambda fn: self.asyncio_loop.call_later(ACTIVITY_REFRESH_S, fn), lambda: self.alive and self.page == "activity")
 
     def _collect_usage(self) -> None:
         """Ask the collector for fresh numbers when the last ones are old, and show them when it is done."""
@@ -440,6 +433,7 @@ class Palette(kittymux_redraw.Redraws, Handler):
     def finalize(self) -> None:
         self.alive = False
         self._cancel_wait()
+        self.follow.cancel()
         if self.rex_feed is not None:
             self.rex_feed.close()
         # A floating reader keeps its last picture until kitty removes the window.

@@ -220,3 +220,70 @@ class Layer:
                 spaces = width + 1 + l, height - t, r, height - b
             set_window_render_data(*ids, a.screen, left, top, left + cw, top + ch, *spaces, 0, 0, 0, 0)
             set_window_padding(*ids, 0, 0, 0, 0)
+
+
+class Preview:
+    """A render-only layer. No child, focus change, key redirect or PTY resize."""
+
+    def __init__(self, origin, png, rect, cell, viewport_width):
+        from base64 import standard_b64encode
+        from kitty.fast_data_types import Screen, add_window, mark_os_window_dirty, set_window_render_data, wakeup_main_loop
+        left, top, width, height = rect
+        osw, tab = origin.os_window_id, origin.tab_id
+        wid = add_window(osw, tab, "")
+        if not wid:
+            raise RuntimeError("missing preview tab")
+        self.ids = osw, tab, wid
+        self.origin = None
+        try:
+            self.screen = screen = Screen(None, 1, 1, 0, *cell, wid)
+            data = standard_b64encode(png)
+            head = b"a=T,N=1,f=100,q=2,C=1,i=1,z=1,c=1,r=1"
+            for i in range(0, len(data), 4096):
+                more = b"1" if i + 4096 < len(data) else b"0"
+                screen.restore_scrollback(b"\x1b_G" + head + b",m=" + more + b";" + data[i:i+4096] + b"\x1b\\")
+                head = b"q=2"
+            set_window_render_data(*self.ids, screen, left, top, left + width, top + height, *([0] * 8))
+            # The cards shader draws headers and gutters over the backbuffer.
+            # As in Layer.paint, carry a rectangle in render spaces only. Two
+            # viewport widths distinguish a passive preview from a modal.
+            header = getattr(origin, "_kirx_header", None)
+            if header and not origin.show_title_bar:
+                self.origin, self.geometry = origin, origin.geometry
+                extra = max(0, self.geometry.top - header[1])  # kitty adds the native header
+                self.spaces((2 * viewport_width + left, max(0, top + height - extra), left + width, top))
+            mark_os_window_dirty(osw)
+            wakeup_main_loop()
+        except Exception:
+            self.finish()
+            raise
+
+    def spaces(self, values):
+        from kitty.fast_data_types import set_window_render_data
+        w, g = self.origin, self.geometry
+        if not w.destroyed and w.geometry is g:
+            set_window_render_data(w.os_window_id, w.tab_id, w.id, w.screen, *g[:4], *values, *g.compensatory)
+
+    def finish(self):
+        if not self.ids:
+            return
+        ids, self.ids = self.ids, None
+        origin, self.origin = self.origin, None
+        self.screen = None
+        from kitty.fast_data_types import mark_os_window_dirty, remove_window, wakeup_main_loop
+        try:
+            remove_window(*ids)
+        except Exception:
+            pass
+        if origin:
+            self.origin = origin
+            try:
+                self.spaces(self.geometry.spaces)
+            except Exception:
+                pass
+            self.origin = None
+        try:
+            mark_os_window_dirty(ids[0])
+            wakeup_main_loop()
+        except Exception:
+            pass

@@ -127,6 +127,28 @@ def put_away(k):
     print("ok  put away a worktree: a program in a tab you just closed is asked about, and only that one ends", flush=True)
 
 
+def hover_card():
+    """Quit, and a closed OS window, while the compact bar's hover card is open. kitty once crashed on every one of these."""
+    from subprocess import check_output, run
+    if b"0.51.1" not in check_output(["kitty", "--version"]):
+        return                                   # no hover card there
+    for how in ("quit", "close_os_window"):
+        k = R.start(f"peek-{how}", True, "tab_bar_edge left\ntab_bar_min_tabs 1\n", {"KITTYMUX_PXBAR": "on"})
+        rc(k, "launch", "--type=tab", "--keep-focus", "sleep", "600")       # one tab alone may have no bar
+        until("no sidebar under the card", lambda: probe(k)["drawn"])
+        probe(k, "compact")
+        xid = str(ls(k)[0]["platform_window_id"])
+        run(["xdotool", "windowfocus", "--sync", xid], check=True)
+
+        def rest(x=iter(range(16, 40))):         # a config still loading puts a card away: move a little and wait again
+            run(["xdotool", "mousemove", "--window", xid, str(next(x)), "62", "sleep", ".5"], check=True)
+            return probe(k)["peek"] == 1
+        until("no hover card", rest)
+        rc(k, "action", how)
+        R.clean_exit(k["proc"])
+        print(f"ok  {how} with a hover card open", flush=True)
+
+
 def main():
     k = R.start("kirx", True, "tab_bar_edge left\ntab_bar_min_tabs 1\n", {"KITTYMUX_PXBAR": "on"})
     (k["state"] / "closeguard-off").touch()                # the questions have a rig of their own (smoke_ask)
@@ -310,6 +332,7 @@ def main():
     assert not bad, (R.home / "kirx/log").read_text()[-3000:]
     _ = first, last
     os_windows()
+    hover_card()
 
 
 if __name__ == "__main__":

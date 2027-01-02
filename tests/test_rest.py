@@ -227,3 +227,18 @@ class Rest(unittest.TestCase):
             self.assertEqual(cards._png(None, 800, 1200), b"x")
         self.assertLessEqual(caps[0], 256 << 10)
         self.assertGreaterEqual(caps[1], 800 * 1200 * 4)
+
+class Keys(unittest.TestCase):
+    def test_a_key_puts_the_hover_card_away_and_always_arrives(self):
+        rest, seen = scan.kittymux_rest, []
+        fdt = NS(GLFW_FKEY_ENTER=1, GLFW_FKEY_KP_ENTER=2)
+        for cancel in (lambda: seen.append("away"), lambda: 1 / 0):
+            with (mock.patch.dict(sys.modules, {"kitty.fast_data_types": fdt, "kittymux_peek": NS(cancel=cancel)}),
+                  mock.patch("kittymux_barsize._debug_exc") as noted):
+                self.assertEqual(rest.keyboard(lambda boss, event: seen.append("key") or True)(None, NS(key=9)), True)
+        self.assertEqual(seen, ["away", "key", "key"])
+        noted.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

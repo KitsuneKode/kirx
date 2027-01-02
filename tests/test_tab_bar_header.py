@@ -81,7 +81,7 @@ class HeaderSessionTests(unittest.TestCase):
         with patch.object(self.tb, "_state_counts", return_value={"waiting": 1}):
             screen = RecordingScreen(28)
             pal = types.SimpleNamespace(
-                bar=1, text=2, faint=3, waiting=4, alert=5, done=6, working=4, limited=5,
+                bar=1, text=2, faint=3, waiting=4, alert=5, done=6, ok=7, working=4, limited=5,
                 bg=7, accent=8, surface_hi=9, muted=10,
             )
             self.tb._draw_header(screen, 0, 2, 28, tab, pal, 1, False)
@@ -93,7 +93,7 @@ class HeaderSessionTests(unittest.TestCase):
         with patch.object(self.tb, "_state_counts", return_value=counts or {}):
             screen = RecordingScreen(cols)
             pal = types.SimpleNamespace(
-                bar=1, text=2, faint=3, waiting=4, alert=5, done=6, working=4, limited=5,
+                bar=1, text=2, faint=3, waiting=4, alert=5, done=6, ok=7, working=4, limited=5,
                 bg=7, accent=8, surface_hi=9, muted=10,
             )
             self.tb._draw_header(screen, 0, 2, cols, tab, pal, 1, compact)

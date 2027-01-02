@@ -3,7 +3,7 @@
 // image through blank tab-bar cells. Column 0 of the picture is a row map: every tab row's pixels there share one marker
 // colour (alternating per row), the bar's own colour everywhere else. This shader paints column 0 back to its neighbour,
 // and gives the row under the pointer a rounded highlight with a close cross at its end (over a cover that hides the age);
-// on the rail the highlight follows the active row and there is no cross. The terminal is a rounded card of its own
+// on the rail the cross replaces the corner badge. The terminal is a rounded card of its own
 // colour on the sidebar's: two tones, no outline and no shadow.
 // A press darkens the band a little. Static: kitty redraws it when the pointer moves, not while it is still.
 import kitty_custom_shader_types;
@@ -33,6 +33,9 @@ float3 dec(float3 c) { return pow(max(c, float3(0.0)), float3(2.2)); }
 float4 straight(float4 c) { return float4(c.rgb / max(c.a, 0.001), c.a); }
 float to_srgb(float c) { return c <= 0.0031308 ? 12.92 * c : 1.055 * pow(max(c, 0.0), 1.0 / 2.4) - 0.055; }
 float far(float3 a, float3 b) { return distance(enc(a), enc(b)); }
+// One pixel of column 0, `row` counted from the bottom. Never compare it for equality: kitty stretches the picture over the window, and
+// at many widths a little of the next column is in it.
+bool same(KittyTextures t, int row, float3 key) { return far(t.backbuffer.tex.Load(int3(0, row, 0)).rgb, key) <= EPS; }
 float rrect_sd(float2 p, float2 center, float2 half_sz, float rad) {
     float2 q = abs(p - center) - (half_sz - rad);
     return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - rad;
@@ -40,7 +43,7 @@ float rrect_sd(float2 p, float2 center, float2 half_sz, float rad) {
 
 float2 bar_span(KittyCustomShaderData d) {
     float4 a = d.central_area;
-    if (a.x >= 0.02) return float2(0.0, a.x);       // left edge only: the picture is anchored top-left
+    if (a.x > 0.0) return float2(0.0, a.x);       // left edge only: the picture is anchored top-left
     return float2(-1.0, -1.0);
 }
 
@@ -49,11 +52,11 @@ float2 bar_span(KittyCustomShaderData d) {
 // preventing oversized fallback frames or hover leftovers.
 float scale_of(KittyTextures t, float2 px, float mx) {
     float3 bar = t.backbuffer.Sample(float2(mx, 1.0 - 2.0 * px.y)).rgb;
-    float3 run = t.backbuffer.Sample(float2(mx, 2.5 * px.y)).rgb;
+    float3 run = t.backbuffer.tex.Load(int3(0, 2, 0)).rgb;
     if (far(run, bar) < EPS * 0.5) return 0.0;
     float n = 0.0;
     for (int k = 0; k < 48; k++) {
-        if (far(t.backbuffer.Sample(float2(mx, (2.5 + float(k)) * px.y)).rgb, run) > EPS) break;
+        if (!same(t, 2 + k, run)) break;
         n += 1.0;
     }
     if (n < 4.0 || n >= 44.0) return 0.0;
@@ -86,7 +89,7 @@ float4 card(float4 color, KittyTextures t, KittyCustomShaderData d, float2 span)
 public float4
 fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     // The floating reader tags its render rectangle, never a pane's padding.
-    bool modal = d.active_window_padding.x > 1 || all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
+    bool modal = (d.active_window_padding.x > 1 && d.active_window_padding.x < 2) || all(abs(d.active_window_padding * float4(d.viewport_size_pixels, d.viewport_size_pixels)
                          - float4(1, 4, 3, 2)) < 0.1);
 
     if (HAS_CARDS) {
@@ -105,13 +108,12 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float mx = px.x * 0.5;
     float sc = scale_of(t, px, mx);
     if (sc <= 0.0) return color;
-    // Same hit boxes as _header and kittymux_rail.controls. The bar receives no
-    // motion events in Python. All feedback uses the current shader input.
+    // Same hit boxes as _header and kittymux_rail.controls. No preview texture is needed.
     float2 logical = float2(d.viewport_size_pixels) / sc;
     float2 mouse = float2(m.x, 1.0 - m.y) * logical;
     float width = span.y * logical.x;
     bool compact = width < RAIL_MAX;
-    bool footer = compact && logical.y >= 256 && mouse.y >= logical.y - 108;
+    bool footer = compact && logical.y >= 240 && mouse.y >= logical.y - 108;
     if (mouse.y < 2.0 * HEADER_CY || footer) {
         float cx = compact ? width * 0.5 : (mouse.x < 37 ? 23 : width - (mouse.x < width - 39 ? 55 : 23));
         float2 center = float2(cx, HEADER_CY);
@@ -132,29 +134,37 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
         float3 highlighted = dec(saturate(surface + (enc(color.rgb) - enc(ground)) * 1.45));
         return float4(lerp(color.rgb, highlighted, 1.0 - smoothstep(-0.5, 0.5, edge)), color.a);
     }
-    float reach = REACH * sc;
+    // Compact bands are 40 units high (allow a device pixel for rounding).
+    // Compare the column directly, before looking for its edges.
+    // Alternating markers can only repeat beyond the neighbouring band.
+    float reach = compact ? 40 * sc + 1 : REACH * sc;
     if (m.y < (4.0 + RUN * sc) * px.y) return color;                               // the scale run, not a row
     if (abs(t.pos.y - m.y) / px.y > reach) return color;
-    float3 key = t.backbuffer.Sample(float2(mx, m.y)).rgb;
+    float start = min(width - 20, width * 0.5 + 2);
+    bool beside = mouse.x >= start && mouse.x < start + 20;       // over the rail's close button, left to right
+    int height = int(d.viewport_size_pixels.y);
+    int row = clamp(height - 1 - int(mouse.y * sc), 0, height - 1);
+    float3 key = t.backbuffer.tex.Load(int3(0, row, 0)).rgb;
+    if (compact && !same(t, int(t.pos.y * height), key)) return color;
     float3 bar = t.backbuffer.Sample(float2(mx, 1.0 - 2.0 * px.y)).rgb;             // the header's top edge: plain bar
     if (far(key, bar) < EPS * 0.5) return color;                                    // a header, a label or a gap
-    float up = 0.0, down = 0.0;
+    int up = 0, down = 0;
     for (int k = 1; k <= int(reach); k++) {
-        if (up == 0.0 && far(t.backbuffer.Sample(float2(mx, m.y + k * px.y)).rgb, key) > EPS) up = k;
-        if (down == 0.0 && far(t.backbuffer.Sample(float2(mx, m.y - k * px.y)).rgb, key) > EPS) down = k;
-        if (up != 0.0 && down != 0.0) break;
+        if (up == 0 && (row + k >= height || !same(t, row + k, key))) up = k;
+        if (down == 0 && (row < k || !same(t, row - k, key))) down = k;
+        if (up != 0 && down != 0) break;
     }
-    if (up == 0.0 || down == 0.0) return color;
-    float top = m.y + (up - 1.0) * px.y, bot = m.y - (down - 1.0) * px.y;
-    if (t.pos.y > top + px.y * 0.5 || t.pos.y < bot - px.y * 0.5) return color;
+    if (up == 0 || down == 0) return color;
+    float top = float(row + up) * px.y, bot = float(row - down + 1) * px.y;
+    if (t.pos.y >= top || t.pos.y < bot) return color;
     float2 p = t.pos / px;
     bool rail = compact;
     float r0 = R * sc;
     float x0 = INSET * sc, x1 = span.y / px.x - INSET * sc, y0 = bot / px.y, y1 = top / px.y;
+    float mid = span.y / px.x * 0.5;
+    float gutter = min(floor(8 * sc), max(floor(4 * sc), floor(mid - 21 * sc)));     // kittymux_atlas.margin: the pane cards cover it
     if (rail) {
-        float mid = span.y / px.x * 0.5;
-        float gutter = min(floor(8 * sc), max(floor(4 * sc), floor(mid - 21 * sc)));
-        float halfWidth = min(28.0 * sc, mid - gutter);
+        float halfWidth = min(19.0 * sc, mid - gutter);
         x0 = mid - halfWidth; x1 = mid + halfWidth;
     }
     float2 q = float2(max(max(x0 + r0 - p.x, p.x - (x1 - r0)), 0.0), max(max(y0 + r0 - p.y, p.y - (y1 - r0)), 0.0));
@@ -173,10 +183,17 @@ fragment_main(float4 color, KittyTextures t, KittyCustomShaderData d) {
     float rt = TILE_R * sc;
     float2 thalf = float2(TILE_HALF * sc, TILE_HALF * sc);
     if (rail) {
-        float mid = span.y / px.x * 0.5;
-        float sd = rrect_sd(p, float2(mid, y1 - 21 * sc), float2(14 * sc), 7.7 * sc);
+        float sd = rrect_sd(p, float2(mid, y1 - 20 * sc), float2(13 * sc), 7.15 * sc);
         tile_cov = 1.0 - smoothstep(-0.5, 0.5, sd);
-        return float4(lerp(hi, color.rgb, tile_cov), color.a);     // the rail: no cross over the tile
+        hi = lerp(hi, color.rgb, tile_cov);
+        float2 badge = float2(min(mid + 12 * sc, 2 * mid - gutter - 8 * sc), y1 - 9 * sc);
+        float2 rel = (p - badge) / sc;
+        bool hot = beside && y1 < m.y / px.y + 20 * sc;
+        float disk = 1 - smoothstep(7.6, 8.4, length(rel));
+        float arm = 1 - smoothstep(2.1, 2.9, max(abs(rel.x), abs(rel.y)));
+        float mark = arm * (1 - smoothstep(0.45, 1.65, abs(abs(rel.x) - abs(rel.y))));
+        float3 face = dec(lerp(eb, veil, hot ? 0.32 : 0.21));
+        return float4(lerp(hi, lerp(face, veil, mark), disk), lerp(color.a, 1.0, disk));
     }
     float dg = abs(to_srgb(key.g) - to_srgb(bar.g)) * 255.0;
     int stack_n = clamp(int(round(dg / 6.0)), 1, 5);

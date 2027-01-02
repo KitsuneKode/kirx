@@ -20,8 +20,9 @@ Local tabs sit under their project name. A shell in your home folder sits under 
 | --- | --- |
 | A dot in your theme's accent colour | An agent needs you: it asks something, or it reached a limit |
 | Three small dots | Working |
-| A plain dot | Finished, and you have not looked yet |
-| A red cross | Failed |
+| A green tick | Finished, and you have not looked yet |
+| A small grey dot | New output in a tab without an agent |
+| A red exclamation mark | Failed |
 | Nothing | Idle |
 
 In the drawn project list, questions, limits and errors appear beside the title when space allows. The rows keep their place. Switch to activity order for more detail. See [Agent status](/docs/users/agent-status).
@@ -93,7 +94,13 @@ kirx layout show
 kirx layout default             # start new windows like this one; "default clear" goes back to following your last choice
 ```
 
-The drawn rail shows a tile and a short title for each tab. A long title shows just its first word. Only an unusually long first word fades out. A number counts the panes. The first agent in pane order keeps its place on the tile as you change focus. A green dot means finished. A short line separates projects.
+The drawn rail keeps one tile per tab. A number counts its panes. The first agent in pane order keeps its place as focus moves. Short lines separate projects. Activity order works here too.
+
+On Linux with kitty 0.51.1 the rail aims for 48 logical pixels. It rounds up to whole cells in your font, or down if the next cell would take it past 56 pixels. The corner badge uses your theme’s accent for an agent that needs you, red for failure and green for an unseen finish. Three dots mean working. Muted tabs have no badge.
+
+Rest the pointer on a tab for about a third of a second to see its name, project, app, time in this state and the question or last message when available. It follows that tab while it is open. A split tab lists its panes. Move to another row to switch straight away. Move away, click, type or scroll to dismiss the preview. The pane keeps keyboard focus.
+
+With shaders on, a close button replaces the badge under the pointer. Middle-click also closes a tab. Both use the same busy-agent check as the full sidebar.
 
 Click the top button to switch widths. Search, activity and new tab sit at the bottom when there is room. A blue dot at the top means an agent needs you. A red dot means a failure. Right-click a tile for its tab menu. Right-click another one and the menu moves there.
 

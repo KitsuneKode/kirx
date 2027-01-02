@@ -184,6 +184,8 @@ def leaving(boss, os_window_id=0) -> None:
                 layer.finish()
             except Exception:
                 _log()
+    if peek := sys.modules.get("kittymux_peek"):
+        peek.cancel()                            # kitty frees a card's screen after its graphics are gone, and crashes
     hidden = kittymux_undo.windows()             # closed on purpose: that ends now. What is open goes on in Rex, if it is kept there
     closing([w for w in windows if str(w.id) in hidden])
     closing([w for w in windows if str(w.id) not in hidden], kept_goes_on=True)

@@ -252,6 +252,25 @@ def _laid_out(os_window_id, fb_h) -> bool:
     return viewport_for_window(os_window_id)[3] == int(fb_h)
 
 
+def _upload(boss, os_window_id: int, png: bytes) -> None:
+    """kitty sends a picture to the GPU in whatever GL context is current, and right after an OS window closed there is none: then make this
+    window's current, as kitty does before it draws. Without it the sidebar and the cards went away and came back, and the panes with them."""
+    def send():
+        boss.set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=png)
+    try:
+        send()
+    except ValueError:
+        import ctypes as ct
+        from kitty.constants import glfw_path, is_wayland
+        from kitty.fast_data_types import handle_for_window_id
+        glfw = ct.PyDLL(glfw_path("wayland" if is_wayland() else "x11"), mode=os.RTLD_NOLOAD)
+        glfw.glfwGetCurrentContext.restype = ct.c_void_p
+        if glfw.glfwGetCurrentContext():
+            raise                                  # something else is wrong with it
+        glfw.glfwMakeContextCurrent(ct.c_void_p(handle_for_window_id(os_window_id)))
+        send()
+
+
 def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     """Render and show the picture when what it shows changed. Returns True when it swapped."""
     try:
@@ -265,7 +284,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
         return False
     right, fb_h, scale = m
     fb_h = picture_height(fb_h)
-    scale = draw_scale(scale)
+    scale = round(scale * 8) / 8 if right < RAIL_MAX * scale else draw_scale(scale)
     alpha = material_alpha(os_window_id)
     try:
         from kitty.fast_data_types import get_options
@@ -284,6 +303,7 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     import kittymux_undo
     closed = kittymux_undo.row(os_window_id)
     rail = right < RAIL_MAX * scale
+    raw_rows = {r.tab_id: r for g in groups for r in g.rows if r}
     if not activity:
         hidden = folds(os_window_id, "project")
         if hidden:
@@ -299,6 +319,10 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene, closed)
     w = _S.windows.get(os_window_id)
     if w is not None and w.get("sig") == sig:
+        w["rows"] = raw_rows
+        peek = sys.modules.get("kittymux_peek")
+        if peek and os_window_id in peek._RT.windows:
+            peek.settle(peek._RT.windows[os_window_id])
         return False
     import kittymux_barpx as bp
     t0 = time.perf_counter()
@@ -317,13 +341,18 @@ def publish(os_window_id: int, groups, pal, activity: bool = False) -> bool:
     sig = (groups, pal, right, fb_h, scale, view["start"], view["user"], alpha, activity, scene, closed)
     from kitty.fast_data_types import get_boss, mark_os_window_dirty, wakeup_main_loop
     hook_exit(get_boss())
-    get_boss().set_background_image(PLACEHOLDER, (os_window_id,), False, "clamped", png_data=pic.png)
+    _upload(get_boss(), os_window_id, pic.png)
     mark_os_window_dirty(os_window_id)
     wakeup_main_loop()
     _S.last_ms = (time.perf_counter() - t0) * 1000
     inset = scene[1].margin if scene else 0
     _S.windows[os_window_id] = {"sig": sig, "hits": pic.hits, "cards": card_hits, "atlas_inset": inset,
-                              "right": right, "shown": pic.shown, "total": pic.total}
+                              "right": right, "shown": pic.shown, "total": pic.total, "rows": raw_rows}
+    try:
+        import kittymux_peek
+        kittymux_peek.observe(os_window_id, rail)
+    except (ImportError, AttributeError, OSError):
+        pass
     return True
 
 
@@ -409,6 +438,9 @@ def clear(os_window_id: int) -> None:
             kittymux_cards.reset(tm)
     except Exception:
         pass
+    peek = sys.modules.get("kittymux_peek")
+    if peek and os_window_id in peek._RT.windows:
+        peek.observe(os_window_id, False)
     _S.view.pop(os_window_id, None)
     if _S.windows.pop(os_window_id, None) is None:
         return
@@ -427,6 +459,41 @@ def drawn_groups(os_window_id: int):
     w = _S.windows.get(os_window_id)
     sig = (w or {}).get("sig") or ()
     return list(sig[0]) if sig else None
+
+
+def row(os_window_id: int, tab_id: int):
+    """What the bar knows about a tab, drawn or not (the compact bar draws no text), or None."""
+    return ((_S.windows.get(os_window_id) or {}).get("rows") or {}).get(tab_id)
+
+
+def drop_spans(bar, y, coordinate, spans):
+    """Absolute row bands for a drawn rail. Elsewhere trim the first cell
+    span so the header cannot shift the insertion boundary."""
+    import kittymux_layout as layout
+    try:
+        if not getattr(bar, "is_vertical", False):
+            return coordinate, spans
+        osw = getattr(bar, "os_window_id", None)
+        if rail(osw):
+            return y, [(h.tab_id, h.y0, h.y1) for h in _S.windows[osw]["hits"] if h.kind == "tab"]
+        if spans:
+            # The first cell extent includes the header. Do not count it
+            # toward the insertion midpoint of the first tab.
+            g = bar.window_geometry
+            compact = (g.right - g.left) / bar.cell_width <= layout.COMPACT_MAX_COLS
+            lines = int((g.bottom - g.top) // bar.cell_height)
+            hdr_px = layout.header_rows(lines, bar.max_tab_title_lines, compact) * bar.cell_height
+            tid, start, end = spans[0]
+            if end - start > hdr_px and start == 0:
+                spans = [(tid, start + hdr_px, end)] + list(spans[1:])
+    except (AttributeError, TypeError, ValueError):
+        pass
+    return coordinate, spans
+
+
+def details(entry, message):
+    """The verdict and question belong to the pane that decided the tab's state."""
+    return dict(speaker=str(entry.get("wid") or ""), since=entry.get("ts_state") or 0, message=message)
 
 
 def active(os_window_id: int) -> bool:
@@ -450,7 +517,7 @@ def band_at(os_window_id: int, x_px: float, y_px: float):
     return whole
 
 
-RAIL_MAX = 130          # logical px, kittymux_barpx.RAIL_MAX (no cairo import here): the rail has no close cross
+RAIL_MAX = 130          # logical px, kittymux_barpx.RAIL_MAX (no cairo import here)
 MARGIN = 2              # tab rows kept in view beyond the active one when the view follows it
 CLOSE_W = 34            # logical px at a row's right end that are the close cross (matches the shader's cover)
 TITLE_LINE = 32         # logical px: the cross sits in a row's first line
@@ -478,7 +545,9 @@ def close_hit(os_window_id: int, x_px: float, y_px: float) -> int:
         return 0
     scale = w["sig"][4] if w.get("sig") else 1.0
     if w["right"] / scale < RAIL_MAX:
-        return 0                                  # the rail: a click on a tile activates it, never closes it
+        # The cross replaces the tile's badge. Keep the centre free for selection.
+        left = min(w["right"] - 20 * scale, w["right"] / 2 + 2 * scale)
+        return band.tab_id if left <= x_px < left + 20 * scale and y_px < band.y0 + 20 * scale else 0
     if x_px < w["right"] - CLOSE_W * scale or y_px >= band.y0 + TITLE_LINE * scale:
         return 0
     return band.tab_id

@@ -202,14 +202,14 @@ class TileRenderAndCacheTests(unittest.TestCase):
             if width > 130:
                 self.assertEqual(px[cy][B.PAD + B.TILE], px[cy][x])
 
-    def test_a_rail_tile_never_carries_the_state(self):
+    def test_a_rail_badge_leaves_the_centre_of_the_tile_alone(self):
         def tile(state):
             out = B.render(G.group([G.Row(1, "a", "web", mark="claude", state=state)]), dark_pal(), width=82, height=140, scale=2)
             _, _, px = decode_png(out.png)
             hb = next(h for h in out.hits if h.kind == "tab")
             cx, cy = 82, (hb.y0 + hb.y1) // 2
-            inside = lambda x, y: (max(0, abs(x) - 9) ** 2 + max(0, abs(y) - 9) ** 2) ** .5 < 10      # inside the 11 px rounding
-            return [px[cy + y][cx + x] for y in range(-20, 20) for x in range(-20, 20) if inside(x, y)]
+            # The corner badge is outside the 10 logical px logo centre.
+            return [px[cy + y][cx + x] for y in range(-10, 10) for x in range(-10, 10)]
         plain = tile("")
         for state in ("waiting", "error", "done", "working"):
             self.assertTrue(tile(state) == plain, state)

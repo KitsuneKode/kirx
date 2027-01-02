@@ -113,7 +113,7 @@ def forward_items(forwards: list[Forward], *, error: str = "") -> list[dict]:
     """Palette items for the Port Forwards card."""
     out: list[dict] = []
     if error:
-        return [P._item("Port forwards", P._text(error, 100), "", ("✕", "hot"))]
+        return [P._item("Port forwards", P._text(error, 100), "", ("!", "hot"))]
     for fw in forwards:
         stop = dict(op="rex-forward-close", host=fw.host, session=fw.session_id, block=fw.block_id)
         local = re.fullmatch(r"(?:127\.0\.0\.1|localhost):([0-9]{1,5})", fw.local)
