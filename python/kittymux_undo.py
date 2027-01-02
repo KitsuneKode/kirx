@@ -138,8 +138,14 @@ def elsewhere(window) -> bool:
 
 
 def _name(tab, window) -> str:
+    import kittymux_rex
     from kittymux_place import clean
     title = (tab.name or tab.title) if window is None else window.title
+    if kittymux_rex.generated_window(str(title or "")):                          # Rex's number for it: as the sidebar says it (kittymux_bartext.tab_name)
+        import kittymux_bartext
+        import kittymux_scan
+        agents = [(kittymux_scan._RT.verdicts.get(str(w.id)) or {}).get("agent") for w in (tab if window is None else [window])]
+        return next((kittymux_bartext.agent_label(a) for a in agents if a), "shell")
     return clean(str(title or ""))[:60] or ("a tab" if window is None else "a pane")
 
 

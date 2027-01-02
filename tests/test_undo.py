@@ -162,6 +162,18 @@ class Keeping(unittest.TestCase):
                 U.close_tab(self.boss, self.tm.tabs[-1])
                 self.assertEqual((pane.id in self.boss.closed, str(pane.id) in U.windows()), (n > 1, n < 2))
 
+    def test_what_rex_named_by_a_number_is_called_by_what_runs_there(self):
+        import kittymux_scan as scan
+        for wid, agent, name in ((60, "", "shell"), (61, "claude", "Claude")):
+            pane = Window(wid)
+            pane.user_vars = {"kittymux_rex_session": "s", "kittymux_rex_block": "b", "kittymux_rex_server": "ssh://studio"}
+            tab = Tab(self.tm, pane)
+            tab.title = "Window 0a1b2c3d"
+            self.tm.tabs.append(tab)
+            with patch.object(scan._RT, "verdicts", {str(wid): {"agent": agent}}):
+                U.close_tab(self.boss, tab)
+            self.assertEqual(U.kept()[0].name, name)
+
     def dock(self, tab, owner, wid):
         w = Window(wid, tab)
         tab.append(w)
