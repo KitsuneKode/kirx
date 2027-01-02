@@ -548,6 +548,23 @@ def surface(pt, width: float, height: float) -> int:
     return base
 
 
+def small_png(surface):
+    """Both painters expose premultiplied BGRA. Use the atlas encoder's bounded buffer when available."""
+    import ctypes as ct
+    import sys
+    import kittymux_cards as cards
+
+    w, h = surface.get_width(), surface.get_height()
+    if sys.byteorder == "little" and surface.get_stride() == 4 * w and cards.encoder() is not None:
+        surface.flush()
+        src = ct.c_ubyte.from_buffer(surface.get_data())
+        try:
+            return cards._png(ct.byref(src), w, h)
+        except ValueError:
+            pass
+    return B._png(surface)
+
+
 def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="", placeholder="", keys="", note="",
            resources=None, palette: bool = False, subtitle: str = "", back: bool = False, window_w: int = 0, pane_x: int = 0,
            menu: bool = False, fixed_top: int | None = None, hot=None, pressed=None, said: str = "") -> Card:
@@ -686,4 +703,4 @@ def render(items, query, index, scroll, pal, pane_w, pane_h, scale, *, title="",
             B._faded(pt, left, cy, help_, B.T_META, pal.muted, max(MIN_TITLE_ROOM, right - left - kw - 2 * B.STEP), family=B.UI)
     x_px = _card_x(pane_w, W, int(round(MARGIN * s)), window_w, pane_x)
     y_px = max(0, min(int(round(top * s)), max(0, pane_h - H)))
-    return Card(B._png(surf), x_px, y_px, W, H, tuple(hits), clear, first)
+    return Card(small_png(surf) if menu else B._png(surf), x_px, y_px, W, H, tuple(hits), clear, first)

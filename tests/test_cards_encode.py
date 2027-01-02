@@ -20,6 +20,23 @@ from pictures import read_png  # noqa: E402
 
 @unittest.skipUnless(cards and cards.available(), "no painter, or no encoder")
 class EncodedPicture(unittest.TestCase):
+    def test_small_pictures_share_the_bounded_encoder_and_keep_a_fallback(self):
+        import kittymux_cardpx as cp
+        import kittymux_askpx as ask
+        import kittymux_pages as pages
+        pal = th.from_colors(dict(background=0, foreground=0xffffff))
+        items = pages.tab(dict(title="Tab", id=1, muted=False))
+        for draw in (lambda: cp.render(items, "", 0, 0, pal, 900, 700, 4/3, menu=True),
+                     lambda: ask.render("Close tab?", "Still running", "Close", "Cancel", pal, 900, 4/3)):
+            with patch.object(cards, "_png", wraps=cards._png) as pack:
+                pic = draw()
+                pack.assert_called_once()
+                self.assertEqual(pack.call_args.args[1:], (pic.width, pic.height))
+            with patch.object(cards, "encoder", return_value=None):
+                other = draw()
+            self.assertEqual(read_png(pic.png).get_data(), read_png(other.png).get_data())
+            self.assertEqual(pic.hits, other.hits)
+
     def test_exact_atlas_and_antialiasing_after_png_decode(self):
         # Include all 256 alpha values and more than a palette's worth of colours.
         width, height = 320, 720

@@ -65,4 +65,4 @@ def render(title: str, line: str, yes: str, no: str, pal, room_w: float, scale: 
         tw = min(pt.text_w(words, B.T_TITLE, family=B.UI, weight=B.MEDIUM), each)
         B._faded(pt, x + (each - tw) / 2, y + BUTTON_H / 2, words, B.T_TITLE, ink, each, family=B.UI, weight=B.MEDIUM)
         hits.append((round(x * s), round(y * s), round((x + each) * s), round((y + BUTTON_H) * s), name))
-    return Ask(B._png(surf), w, h, tuple(hits))
+    return Ask(CP.small_png(surf), w, h, tuple(hits))
