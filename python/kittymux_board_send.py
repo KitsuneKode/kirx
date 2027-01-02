@@ -40,6 +40,8 @@ class Target(NamedTuple):
 
 
 def target(window, root):
+    if getattr(window, "_kirx_closed", False):
+        return None             # you closed it: it only runs on out of sight until the undo time is over (kittymux_undo)
     try:
         pid = os.tcgetpgrp(window.child.child_fd)
         proc = Path("/proc", str(pid))

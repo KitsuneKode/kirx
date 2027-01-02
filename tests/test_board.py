@@ -664,6 +664,7 @@ class LastCheckTests(unittest.TestCase):
             for _ in range(200):
                 found = found or S.target(N(id=1, child=N(child_fd=fd)), root) or time.sleep(.02)
             self.assertEqual(found, S.target(N(id=1, child=N(child_fd=fd)), root))
+            self.assertIsNone(S.target(N(id=1, child=N(child_fd=fd), _kirx_closed=True), root))      # a closed pane that undo still keeps
             seen.append(found)
             os.close(fd)
             os.waitpid(pid, 0)

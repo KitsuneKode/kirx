@@ -36,8 +36,12 @@ def panes():
 
 
 def memory():
-    rows = (line.split() for line in open(f"/proc/{pid}/smaps_rollup"))
-    return sum(int(r[1]) for r in rows if r[0] in ("Private_Clean:", "Private_Dirty:")) / 1024
+    """The highest of a few readings: for some milliseconds after kitty starts a program (the next card's, for one) its memory is shared
+    with the copy, and counts 40 MB and more too low."""
+    def now():
+        rows = (line.split() for line in open(f"/proc/{pid}/smaps_rollup"))
+        return sum(int(r[1]) for r in rows if r[0] in ("Private_Clean:", "Private_Dirty:")) / 1024
+    return max((time.sleep(.04), now())[1] for _ in range(5))
 
 
 def until(check, limit):

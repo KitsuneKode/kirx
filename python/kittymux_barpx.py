@@ -393,6 +393,30 @@ def _dimmed(cr, offline: bool, y: float, w: float, h: float):
         cr.restore()
 
 
+def attention_dots(pt, counts, pal, cx, cy):
+    # Keep both dots outside the icon's right stroke, even on the narrowest rail.
+    x, y = cx + STEP * 1.5, cy - STEP
+    for count, ink in zip(counts, (pal.accent, pal.alert)):
+        if count:
+            pt.dot(x, y, 3, ink)
+            y += STEP
+
+
+def fold_counts(pt, group, pal, right, cy, *, compact=False):
+    """Show actual urgent counts, never a whole project's size in the request colour."""
+    counts = [(str(n), color) for n, color in ((group.needs, pal.accent), (group.failed, pal.alert)) if n]
+    if not counts:
+        counts = [(("+" if compact else "") + str(group.hidden), pal.faint)]
+    for i, (label, ink) in enumerate(reversed(counts)):
+        w = pt.text_w(label, T_META, family=UI, weight=SEMIBOLD, tnum=True)
+        x = right - (w / 2 if compact else w)
+        y = cy + (len(counts) - 1 - 2 * i) * LINE / 2 if compact else cy
+        pt.text(x, y, label, T_META, ink, family=UI, weight=SEMIBOLD, tnum=True)
+        if not compact:
+            right = x - STEP
+    return right
+
+
 def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
     cy, left, right = HEADER_H / 2, PAD + 7, width - PAD - 7
     _sidebar_icon(pt, left, cy, pal.muted)
@@ -400,8 +424,7 @@ def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
     if activity:
         _surface(pt, right - 14, cy - 14, 28, 28, pal.bar, alpha)
     _activity_icon(pt, right, cy, pal.text if activity else pal.muted)
-    if not activity and G.needs_you(groups):
-        pt.dot(right + 8, cy - 8, 3, pal.accent)
+    attention_dots(pt, G.attention(groups), pal, right, cy)
     _action(hits, "activity", right - 14, cy - 14, 28, 28, s)
     _search_icon(pt, right - 32, cy, pal.muted)
     _action(hits, "search", right - 46, cy - 14, 28, 28, s)
@@ -409,10 +432,10 @@ def _header(pt, groups, pal, width, hits, s, activity, alpha=1.0) -> None:
 
 
 def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1.0, alpha: float = 1.0, resources=None,
-           start: int = 0, activity: bool = False, encode=None) -> Picture:
+           start: int = 0, activity: bool = False, closed: str = "", encode=None) -> Picture:
     """Draw the bar. `width`/`height` are logical px; the picture is width*scale × height*scale device px. `start` tab rows
     are scrolled off the top when the tabs don't all fit (kittymux_pxbar keeps the active one in view). `activity`: the
-    groups are kittymux_groups.by_activity's."""
+    groups are kittymux_groups.by_activity's. `closed`: what the undo row names (kittymux_undo.row)."""
     W, H = int(round(width * scale)), int(round(height * scale))
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, W, H)
     cr = cairo.Context(surf)
@@ -429,7 +452,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     pt = dp.Painter(cr, scale, pal, resources)
     s, hits = scale, []
     if width < RAIL_MAX:
-        st, shown, total = kittymux_rail.render(pt, groups, pal, width, height, hits, start, alpha, activity)
+        st, shown, total = kittymux_rail.render(pt, groups, pal, width, height, hits, start, alpha, activity, closed)
         return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, st, shown, total)
     _header(pt, groups, pal, width, hits, s, activity, alpha)
     right = width - PAD
@@ -439,7 +462,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
     tall = {id(r): _height(1 + len(words[id(r)]) + _agent_row(r, activity and not g.heading)) for g in groups for r in g.rows}
     total = sum(len(g.rows) for g in groups)
     start = max(0, min(start, max(0, total - 1)))
-    limit = height - BOTTOM
+    bottom = limit = height - BOTTOM - (kittymux_rail.undo(pt, pal, width, height - BOTTOM, hits, closed) if closed else 0)
     if start or HEADER_H + sum(LABEL_H + sum(tall[id(r)] for r in g.rows) for g in groups) > limit:
         limit -= MORE_H                       # room for the "↓ 3 more" line
     y = HEADER_H
@@ -455,10 +478,8 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
         if y + LABEL_H + (tall[id(rows[0])] if rows else 0) > limit:
             break                             # never a label without its first row
         cy = y + LABEL_H - 12
-        tail = str(g.hidden) if g.hidden else ""
-        if tail:
-            pt.text(right - pt.text_w(tail, T_META, family=UI, tnum=True), cy, tail, T_META, pal.faint, family=UI, tnum=True)
-        _faded(pt, PAD, cy, g.heading or g.project, T_META, pal.faint if g.offline else pal.muted, right - PAD - (24 if tail else 0), weight=SEMIBOLD, family=UI)
+        room = (fold_counts(pt, g, pal, right, cy) if g.hidden else right) - PAD
+        _faded(pt, PAD, cy, g.heading or g.project, T_META, pal.faint if g.offline else pal.muted, room, weight=SEMIBOLD, family=UI)
         hits.append(Hit("group", int(round(y * s)), int(round((y + LABEL_H) * s)), project=g.project))
         y += LABEL_H
         for row in rows:
@@ -476,7 +497,7 @@ def render(groups, pal: th.Palette, width: int, height: int, *, scale: float = 1
         if not limit:
             break
     if total - start - shown > 0:
-        _more(pt, width / 2, height - BOTTOM - MORE_H, f"↓ {total - start - shown} more", pal, hits, "down", s)
+        _more(pt, width / 2, bottom - MORE_H, f"↓ {total - start - shown} more", pal, hits, "down", s)
     return Picture((encode or _png)(surf, alpha >= 1), tuple(hits), W, H, start, shown, total)
 
 

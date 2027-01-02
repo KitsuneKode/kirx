@@ -126,6 +126,13 @@ def hit(card, x, y):
     return None
 
 
+def button_box(w, name):
+    """A header button of a pane in window pixels, or None when it is not drawn."""
+    import kittymux_pxbar as px
+    card = px._S.windows.get(w.os_window_id, {}).get("cards", {}).get(w.id)
+    return dict(card[2]).get(name) if card else None
+
+
 def activate(tab, w, action):
     from kitty.fast_data_types import get_boss
 
@@ -148,7 +155,9 @@ def activate(tab, w, action):
             tab.layout_action(name, (axis,))
     elif action in ("float", "close"):
         args = ("toggle",) if action == "float" else ("window", "click ×")
-        boss.run_kitten_with_metadata(str(ROOT / "python" / f"{action}-kit.py"), args=args, window=w)
+        import kittymux_ask
+        with kittymux_ask.near("button", lambda: button_box(w, action)):
+            boss.run_kitten_with_metadata(str(ROOT / "python" / f"{action}-kit.py"), args=args, window=w)
 
 
 def title_mouse(original):
@@ -166,6 +175,18 @@ def title_mouse(original):
         if press and button == -1:
             return  # A button can never start a native pane drag.
         if button != GLFW_MOUSE_BUTTON_LEFT:
+            from kitty.fast_data_types import GLFW_MOUSE_BUTTON_RIGHT
+            if button == GLFW_MOUSE_BUTTON_RIGHT and tab is tm.active_tab:
+                card = px._S.windows.get(tm.os_window_id, {}).get("cards", {}).get(wid)
+                if card and hit(card, x, y):
+                    if action == GLFW_PRESS:
+                        tm._kirx_menu_press = wid
+                    elif action == GLFW_RELEASE and getattr(tm, "_kirx_menu_press", None) == wid:
+                        tm._kirx_menu_press = None
+                        import kittymux_tabmenu
+                        boss = get_boss()
+                        kittymux_tabmenu.open_pane(boss, tm, boss.window_id_map.get(wid), (int(x), int(y)))
+                    return
             return original(tm, wid, x, y, button, mods, action)
 
         events = tm.recent_title_bar_mouse_events
