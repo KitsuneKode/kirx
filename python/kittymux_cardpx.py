@@ -202,7 +202,9 @@ def _toggle(pt, right, cy, on, p, base) -> None:
 
 def _action_icon(pt, name: str, cx: float, cy: float, color: int, row_bg: int) -> None:
     """Plain line icon for a palette action, drawn strictly from named constants."""
-    if name == "plus":
+    if name == "list":
+        B._mark(pt, cx - B.MARK / 2, cy, name, color)
+    elif name == "plus":
         B._stroke(pt, color, ICON_STROKE,
                   ((cx - ICON_PLUS_R, cy), (cx + ICON_PLUS_R, cy)),
                   ((cx, cy - ICON_PLUS_R), (cx, cy + ICON_PLUS_R)))

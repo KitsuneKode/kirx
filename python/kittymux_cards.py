@@ -470,7 +470,15 @@ def scene(tm, width, height, drawn):
         for group in groups:
             w = group.windows[0]
             rect = card(outer_box(w.geometry), bounds, scale)
+            # The board runs under kitty +runpy. Its launcher already knows the
+            # checkout, even when the original shell is in a subdirectory.
+            project = (getattr(w, "user_vars", None) or {}).get("kittymux_ideas_project")
             cmd, cwd = foreground(w.child)
+            if project:
+                from kittymux_board import is_board
+            if project and is_board(cmd):
+                panes.append((w.id, rect, group is tab.windows.active_group, "Ideas", clean(project)[:240], "list"))
+                continue
             agent = agents.agent_in(cmd)
             name = os.path.basename(cmd[0]).lstrip("-") if cmd else "shell"
             if agent:

@@ -50,6 +50,9 @@ def act_cmd(argv: list[str]) -> int:
         print("kirx act: not an action the palette can run", file=sys.stderr)
         return 2
     op = a["op"]
+    if op in ("setup", "save-setup", "fork"):
+        from .projects import project_cmd
+        return project_cmd([], a)
     if op == "project":
         import kittymux_projectcard
         sock = _own_kitty_socket()
