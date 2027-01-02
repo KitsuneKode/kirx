@@ -10,8 +10,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use hold::Hold;
 use serde_json::{json, Value};
 use std::{
-    env,
-    io::{self, Read},
+    env, io,
     os::unix::fs::FileTypeExt,
     path::Path,
     sync::mpsc,
@@ -59,7 +58,6 @@ struct Welcome {
 struct Client {
     endpoint: Endpoint,
     out: output::Output,
-    keys: input::Input,
     hold: Option<Hold>,
     target: Value,
     control: Option<control::Control>,
@@ -237,8 +235,9 @@ impl Client {
         self.data = None;
         self.broken = None;
         let deadline = Instant::now() + self.welcome.as_ref().unwrap().keep;
-        let mut hold = Hold::new(&self.endpoint, &self.keys, self.doubt);
-        if self.doubt {
+        self.out.tty.keys.interrupt();
+        let mut hold = Hold::new(&self.endpoint, self.doubt);
+        if self.doubt || self.out.tty.keys.cut {
             hold.show(&mut self.out)?;
         }
         self.hold = Some(hold);
@@ -329,7 +328,7 @@ impl Client {
     }
     fn leave(&mut self) -> Result<()> {
         if self.hold.as_mut().unwrap().leave(&mut self.out)? {
-            self.keys = Default::default(); // what was not sent by now is not sent at all
+            self.out.tty.keys.unsent = None;
             self.close_paste = self.far_paste;
             self.doubt = false;
         }
@@ -355,12 +354,12 @@ impl Client {
         Ok(None)
     }
     fn input(&mut self, bytes: &[u8]) -> Result<()> {
-        let (text, take, detach) = self.keys.feed(bytes, self.owned);
+        let (text, take, detach) = self.out.tty.keys.feed(bytes, self.owned);
         if take {
-            self.keys.unsent = Some(text);
+            self.out.tty.keys.unsent = Some(text);
             self.own("take")?;
         } else if !text.is_empty() {
-            self.keys.unsent = Some(text);
+            self.out.tty.keys.unsent = Some(text);
         }
         self.send_key()?;
         if detach {
@@ -370,7 +369,7 @@ impl Client {
     }
     fn send_key(&mut self) -> Result<()> {
         // If take failed, keep the key. Once write starts it must never be replayed.
-        if let Some(data) = self.keys.unsent.take() {
+        if let Some(data) = self.out.tty.keys.unsent.take() {
             self.write_keys(data)?;
         }
         Ok(())
@@ -381,9 +380,15 @@ impl Client {
         self.out.write(
             format!("\x1b[0m\x1b[?25h\r\n{notice} Press any key to close.\r\n").as_bytes(),
         )?;
-        while !self.out.tty.ready([-1; 3], None)?[0] {}
-        let _ = io::stdin().read(&mut [0]);
-        Ok(())
+        self.out.tty.keys.interrupt();
+        let mut buf = [0; 4096];
+        loop {
+            while !self.out.tty.ready([-1; 3], None)?[0] {}
+            let n = tty::read_keys(&mut buf);
+            if n == 0 || !self.out.tty.keys.offline(&buf[..n])?.is_empty() {
+                return Ok(());
+            }
+        }
     }
 
     fn run(&mut self, query: &str) -> Result<()> {
@@ -420,7 +425,7 @@ impl Client {
                 Err(e) => return Err(e),
             }
             let step = (|| {
-                if self.keys.unsent.is_some() {
+                if self.out.tty.keys.unsent.is_some() {
                     self.drain(false)?;
                     self.send_key()?;
                 }
@@ -431,7 +436,8 @@ impl Client {
                     self.out.tty.clock(),
                 ];
                 let due = answer.or_else(|| tunnel.then_some(ask));
-                let first = [self.keys.deadline(), due].into_iter().flatten().min();
+                let keys_due = self.out.tty.keys.deadline();
+                let first = [keys_due, due].into_iter().flatten().min();
                 let [input, ctrl, data, clock, resize] = self.out.tty.ready(fds, first)?;
                 if ctrl || data {
                     answer = None;
@@ -463,7 +469,7 @@ impl Client {
                         0 => return Err(Error::Detach),
                         n => self.input(&buf[..n])?,
                     }
-                } else if self.keys.deadline().is_some_and(|t| t <= Instant::now()) {
+                } else if keys_due.is_some_and(|t| t <= Instant::now()) {
                     self.input(&[])?;
                 }
                 Ok(false)
@@ -575,7 +581,6 @@ fn attach(mut endpoint: Endpoint, query: String) -> Result<()> {
     let mut client = Client {
         endpoint,
         out: output::Output::new(tty::Tty::open()?),
-        keys: Default::default(),
         hold: None,
         target,
         control: None,

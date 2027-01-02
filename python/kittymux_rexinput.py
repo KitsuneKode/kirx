@@ -32,48 +32,80 @@ class TerminalInput:
     """Recognize local detach outside bracketed paste and decode UTF-8 across reads."""
 
     def __init__(self):
-        self.paste = False
+        self.paste = self.discard = False
+        self.passed = 0             # a possible opener already delivered as an Escape key, or refused offline
+        self.cut = False
         self.buffer = bytearray()
         self.pending = b""
         self.detach_by = 0.0
         self.flush_by = 0.0
         self.decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
-    def feed(self, payload, now):
+    def forget_keys(self):
+        self.pending = b""
+        self.decoder.reset()
+
+    def interrupt(self):
+        """The link broke. Keep matching even a single byte of an opener across the gap."""
+        self.forget_keys()
+        self.discard = self.paste or bool(self.buffer)
+        self.passed = len(self.buffer)
+        self.cut = self.discard
+
+    def feed(self, payload, now, *, offline=False):
         out = bytearray()
         if self.pending and now >= self.detach_by:
             out.extend(self.pending)
             self.pending = b""
-        if self.buffer and not self.paste and now >= self.flush_by:
+        if not payload and self.buffer and not self.paste and not self.discard and now >= self.flush_by:
+            # Escape must work on its own. Release it once, but keep matching the prefix.
             out.extend(self.pending)
-            out.extend(self.buffer)
             self.pending = b""
-            self.buffer.clear()
+            out.extend(self.buffer[self.passed:])
+            self.passed = len(self.buffer)
         self.buffer.extend(payload)
-        if payload:
-            self.flush_by = now + 0.05
         pos = 0
         while pos < len(self.buffer):
-            markers = (PASTE_END,) if self.paste else (PASTE_START, DETACH, DETACH_CSI, DETACH_PRESS)
-            marker = next((m for m in markers if self.buffer.startswith(m, pos)), None)
-            if marker is None:
-                if self.buffer[pos] == 27 and any(m.startswith(self.buffer[pos:]) for m in markers):
+            if self.paste:
+                # Everything except ESC is literal, including the detach chord.
+                stop = self.buffer.find(27, pos)
+                if stop < 0:
+                    stop = len(self.buffer)
+                if not self.discard:
+                    out.extend(self.buffer[pos:stop])
+                pos = stop
+                if pos == len(self.buffer):
                     break
+            markers = (PASTE_END,) if self.paste else (PASTE_START, PASTE_END, DETACH, DETACH_CSI, DETACH_PRESS)
+            marker = next((m for m in markers if self.buffer.startswith(m, pos)), None)
+            if marker is None and self.buffer[pos] == 27 and any(m.startswith(self.buffer[pos:]) for m in markers):
+                break
+            end = pos + (len(marker) if marker else 1)
+            if marker in (DETACH, DETACH_CSI, DETACH_PRESS):
+                if self.pending:
+                    return self.decoder.decode(out), True
+                self.pending = marker
+                self.detach_by = now + 0.75
+            else:
                 out.extend(self.pending)
                 self.pending = b""
-                out.append(self.buffer[pos])
-                pos += 1
-            else:
-                pos += len(marker)
-                if marker in (PASTE_END, PASTE_START):
-                    out.extend(self.pending)
-                    self.pending = b""
-                    out.extend(marker)
-                    self.paste = marker == PASTE_START
-                elif self.pending:
-                    return self.decoder.decode(out), True
-                else:
-                    self.pending = marker
-                    self.detach_by = now + 0.75
+                if marker == PASTE_START:
+                    self.paste = True
+                    self.discard |= offline
+                    self.cut |= self.discard
+                if not self.discard and (marker != PASTE_END or self.paste):
+                    out.extend(self.buffer[max(pos, self.passed):end])
+                if marker == PASTE_END:
+                    self.paste = False
+            pos = end
+            if not self.paste:
+                self.discard = False
         del self.buffer[:pos]
+        self.passed = max(0, self.passed - pos)
+        if self.buffer and not self.paste:
+            if offline:
+                self.discard = self.cut = True
+                self.passed = len(self.buffer)
+            elif payload:
+                self.flush_by = now + 0.05
         return self.decoder.decode(out), False

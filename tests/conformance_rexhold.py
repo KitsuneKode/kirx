@@ -5,6 +5,7 @@ import re
 import signal
 import socket
 import struct
+import subprocess
 import sys
 import termios
 import time
@@ -181,6 +182,42 @@ class Hold(unittest.TestCase):
                 # Alone, an end is a "~" at a shell's prompt. Nobody knows whether the paste began: an empty one does no harm there.
                 self.first_write(p, "ls\r", ("" if answered else "\x1b[200~") + "\x1b[201~ls\r")
                 self.first_write(p)
+
+    def test_cut_paste_outlives_repaint(self):
+        p = self.pane()
+        os.write(p.fd, rexhold.PASTE + b"first")
+        p.reply(WRITE)
+        said = self.lose(p)
+        self.back(p)                                    # no key to retry, we are still inside the paste
+        p.control(reconnect=True)
+        p.fresh()
+        time.sleep(1.1)
+        self.first_write(p, "tail\r\x1b[201~z", "\x1b[201~z")
+        self.assertIn("Paste cut.", plain(said))
+
+    def test_split_paste_opener_protects_close_key(self):
+        p = self.pane()
+        self.lose(p)
+        for part in (rexhold.PASTE[:3], rexhold.PASTE[3:], b"\x11"):
+            os.write(p.fd, part)
+            time.sleep(.12)
+        self.assertIsNone(p.child.poll())
+        os.write(p.fd, rexhold.PASTE_END)
+        time.sleep(.05)
+        self.rejoin(p)
+        self.first_write(p)
+
+    def test_program_exit_does_not_return_paste_tail_to_shell(self):
+        p = self.pane()
+        os.write(p.fd, rexhold.PASTE + b"first")
+        p.reply(WRITE)
+        p.data.sendall(frame(struct.pack(">H", 4000), 8))
+        p.until(b"Press any key to close.")
+        os.write(p.fd, b"\x11tail\r" + rexhold.PASTE_END)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            p.child.wait(.2)
+        os.write(p.fd, b" ")
+        self.assertEqual(p.child.wait(2), 0)
 
     def test_a_whole_paste_needs_no_end(self):
         p = self.pane()

@@ -118,6 +118,30 @@ class TerminalTests(unittest.TestCase):
         self.assertEqual(keys.feed(b"\x1c", 1), ("", False))
         self.assertEqual(keys.feed(b"\x1c", 1.2), ("", True))
 
+    def test_paste_at_every_split(self):
+        start, end = b"\x1b[200~", b"\x1b[201~"
+        paste = start + b"x" * 4096 + b"\x11\x1c\x1ctail\r" + end
+        for row in Path(__file__).with_name("rex_paste_cases.txt").read_text().splitlines():
+            if row.startswith("#"):
+                continue
+            left, change, right, expect = row.split()
+            for i in range(len(paste) + 1):
+                keys = rex.TerminalInput()
+                a, detached = keys.feed(paste[:i], 0, offline=left == "down")
+                self.assertFalse(detached, (row, i))
+                if change in ("gap", "drop"):
+                    keys.interrupt()
+                b, detached = keys.feed(paste[i:], 10, offline=right == "down")
+                self.assertFalse(detached, (row, i))
+                if i in (0, len(paste)):
+                    want = paste if (left if i else right) == "live" else b""
+                elif expect == "prefix" and i >= len(start):
+                    want = paste[:min(i, len(paste) - len(end))]
+                else:
+                    want = paste if expect == "whole" else b""
+                self.assertEqual((a + b).encode(), want, (row, i))
+                self.assertEqual(keys.feed(b"z", 20), ("z", False), (row, i))
+
     def test_lone_detach_key_is_forwarded(self):
         keys = rex.TerminalInput()
         self.assertEqual(keys.feed(b"\x1c", 0), ("", False))

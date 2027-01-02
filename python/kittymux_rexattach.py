@@ -820,8 +820,7 @@ class Attachment:
         """One write at a time: Rex does not keep the order of two. Once sent, it is never sent again."""
         data, self.close_paste = self.close_paste + data, ""
         opens, closes = rexhold.PASTE.decode(), rexhold.PASTE_END.decode()
-        start, end = data.rfind(opens), data.rfind(closes)
-        after = self.far_paste if start == end else closes if start > end else ""
+        after = closes if self.input.paste and not self.input.discard else ""
         if after != self.far_paste:                      # without an answer either may be true. A shell at its prompt takes an end alone
             self.far_paste = opens + closes              # for a key, and an empty paste for nothing
         try:
@@ -859,7 +858,11 @@ class Attachment:
         self.status = psp.Records()
         self.publish_status()
         self.write(b"\x1b[0m\x1b[?25h\r\n" + notice.encode("ascii") + b" Press any key to close.\r\n")
-        os.read(self.stdin, 1)
+        self.input.interrupt()
+        while data := os.read(self.stdin, 4096):
+            text, detach = self.input.feed(data, time.monotonic(), offline=True)
+            if text or detach:
+                break
 
     def run(self, query):
         try:

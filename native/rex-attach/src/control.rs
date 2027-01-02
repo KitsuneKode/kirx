@@ -336,10 +336,7 @@ impl Client {
     /// One write at a time: Rex does not keep the order of two. Once sent, it is never sent again.
     pub fn write_keys(&mut self, mut data: String) -> Result<()> {
         data.insert_str(0, std::mem::take(&mut self.close_paste));
-        let (start, end) = (data.rfind("\x1b[200~"), data.rfind("\x1b[201~"));
-        let after = if start == end {
-            self.far_paste
-        } else if start > end {
+        let after = if self.out.tty.keys.sending_paste() {
             "\x1b[201~"
         } else {
             ""

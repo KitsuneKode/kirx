@@ -64,9 +64,11 @@ fn notice(
     cols: usize,
     ask: &str,
     doubt: bool,
+    cut: bool,
 ) -> (String, Vec<Spot>) {
     let mut left = why.to_owned();
     for part in [
+        if cut { "Paste cut." } else { "" },
         if doubt { DOUBT } else { "" },
         if typed { "Typing is not sent." } else { "" },
         step,
@@ -77,9 +79,11 @@ fn notice(
         }
     }
     let middle = format!("{why}{}", if typed { " Not sent." } else { "" });
-    let (middle, short) = match (doubt, typed) {
-        (true, _) => (DOUBT.into(), "Check keys"),
-        (_, true) => (middle, "Not sent."),
+    let (middle, short) = match (cut, doubt, typed) {
+        (true, true, _) => ("Paste cut. Check keys.".into(), "Paste cut."),
+        (true, _, _) => ("Paste cut.".into(), "Paste cut."),
+        (_, true, _) => (DOUBT.into(), "Check keys"),
+        (_, _, true) => (middle, "Not sent."),
         _ => (middle, why),
     };
     let full = [
@@ -110,7 +114,7 @@ fn notice(
         (short, 2, 2),
         ("", 2, 2),
     ] {
-        if doubt && text.is_empty() {
+        if (doubt || cut) && text.is_empty() {
             return (short.chars().take(cols.saturating_sub(1)).collect(), vec![]);
         }
         let row = actions(size);
@@ -165,16 +169,14 @@ pub struct Hold {
     at: Option<Instant>,
     tried: Instant,
     net: Option<File>,
-    paste: bool,
-    tail: Vec<u8>,
-    detach: Option<Instant>,
+    mouse: Vec<u8>,
     doubt: bool,
     line: Option<String>,
     spots: Vec<Spot>,
 }
 
 impl Hold {
-    pub fn new(endpoint: &Endpoint, keys: &input::Input, doubt: bool) -> Self {
+    pub fn new(endpoint: &Endpoint, doubt: bool) -> Self {
         let now = Instant::now();
         let local = matches!(endpoint, Endpoint::Unix(_));
         Self {
@@ -197,13 +199,7 @@ impl Hold {
             at: Some(now),
             tried: now,
             net: if local { None } else { tty::network_events() },
-            paste: keys.paste,
-            tail: if keys.paste {
-                keys.tail.clone()
-            } else {
-                vec![]
-            },
-            detach: None,
+            mouse: vec![],
             doubt,
             line: None,
             spots: Vec::new(),
@@ -238,6 +234,7 @@ impl Hold {
                 _ => "Retry now",
             },
             self.doubt,
+            out.tty.keys.cut,
         );
         self.spots = spots;
         if resized || self.line.as_ref() != Some(&line) {
@@ -273,6 +270,7 @@ impl Hold {
 
     /// The program is about to be painted again, or the pane closes. True if our line was on the screen.
     pub fn leave(&mut self, out: &mut Output) -> Result<bool> {
+        out.tty.keys.forget_keys();
         if !self.shown {
             return Ok(false);
         }
@@ -286,8 +284,7 @@ impl Hold {
         // Typed at a dead screen: it must not reach the live one.
         let mut buf = [0; 4096];
         loop {
-            let wait = Duration::from_secs(self.paste.into());
-            match out.tty.ready([-1; 3], Some(Instant::now() + wait))? {
+            match out.tty.ready([-1; 3], Some(Instant::now()))? {
                 [true, ..] => match tty::read_keys(&mut buf) {
                     0 => return Err(Error::Detach),
                     n => self.keys(out, &buf[..n])?,
@@ -301,65 +298,42 @@ impl Hold {
         Ok(())
     }
 
-    /// Is any of this inside a paste? Remembers whether one is still open.
-    fn follow_paste(&mut self, bytes: &[u8]) -> bool {
-        let mut data = std::mem::take(&mut self.tail);
-        data.extend(bytes);
-        let start = memchr::memmem::rfind(&data, input::START);
-        let end = memchr::memmem::rfind(&data, input::END);
-        let before = self.paste;
-        if start.is_some() || end.is_some() {
-            self.paste = start > end;
-        }
-        if self.paste {
-            self.tail = data[data.len().saturating_sub(5)..].to_vec();
-        }
-        before || start.is_some() || end.is_some()
-    }
-
     fn keys(&mut self, out: &mut Output, bytes: &[u8]) -> Result<()> {
         static MOUSE: OnceLock<Regex> = OnceLock::new();
         static PART: OnceLock<Regex> = OnceLock::new();
-        let now = Instant::now();
-        let mut data = self.tail.clone();
-        data.extend(bytes);
-        if !self.follow_paste(bytes) {
-            self.tail.clear();
-            let data = String::from_utf8_lossy(&data);
-            let part = PART.get_or_init(|| Regex::new(r"\x1b\[<[\d;]*$").unwrap());
-            let (data, tail) = data.split_at(part.find(&data).map_or(data.len(), |m| m.start()));
-            self.tail = tail.into();
-            let mouse =
-                MOUSE.get_or_init(|| Regex::new(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])").unwrap());
-            let row = out.tty.size()?.1 as usize;
-            for c in mouse.captures_iter(data) {
-                let n = |i: usize| c[i].parse::<usize>().ok();
-                let (Some(0), Some(x), Some(y), "M") = (n(1), n(2), n(3), &c[4]) else {
-                    continue;
-                };
-                let spot = self.spots.iter().find(|s| s.0 <= x && x <= s.1);
-                if let Some(&(_, _, action)) = spot.filter(|_| self.shown && y == row) {
-                    self.act(out, action)?;
-                }
-            }
-            let data = mouse.replace_all(data, "");
-            let action = match &*data {
-                "\r" | "\n" => Some(Action::Retry),
-                "\x10" => Some(Action::Pause),
-                "\x11" => Some(Action::Close),
-                _ => None,
+        let mut data = std::mem::take(&mut self.mouse);
+        data.extend(out.tty.keys.offline(bytes)?);
+        if out.tty.keys.cut {
+            self.show(out)?;
+        }
+        let data = String::from_utf8_lossy(&data);
+        let part = PART.get_or_init(|| Regex::new(r"\x1b\[<[\d;]*$").unwrap());
+        let (data, tail) = data.split_at(part.find(&data).map_or(data.len(), |m| m.start()));
+        self.mouse = tail.into();
+        let mouse = MOUSE.get_or_init(|| Regex::new(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])").unwrap());
+        let row = out.tty.size()?.1 as usize;
+        for c in mouse.captures_iter(data) {
+            let n = |i: usize| c[i].parse::<usize>().ok();
+            let (Some(0), Some(x), Some(y), "M") = (n(1), n(2), n(3), &c[4]) else {
+                continue;
             };
-            if let Some(action) = action.filter(|a| self.shown || *a != Action::Retry) {
-                return self.act(out, action);
+            let spot = self.spots.iter().find(|s| s.0 <= x && x <= s.1);
+            if let Some(&(_, _, action)) = spot.filter(|_| self.shown && y == row) {
+                self.act(out, action)?;
             }
-            let once = data == "\x1c";
-            if data == "\x1c\x1c" || once && self.detach.is_some_and(|t| now < t) {
-                return Err(Error::Detach);
-            }
-            self.detach = once.then(|| now + Duration::from_millis(750));
-            if once || !input::from_a_person(&data) {
-                return Ok(());
-            }
+        }
+        let data = mouse.replace_all(data, "");
+        let action = match &*data {
+            "\r" | "\n" => Some(Action::Retry),
+            "\x10" => Some(Action::Pause),
+            "\x11" => Some(Action::Close),
+            _ => None,
+        };
+        if let Some(action) = action.filter(|a| self.shown || *a != Action::Retry) {
+            return self.act(out, action);
+        }
+        if !input::from_a_person(&data) {
+            return Ok(());
         }
         self.typed = true;
         self.show(out)
@@ -469,7 +443,7 @@ impl Hold {
 
     /// The server is back. Somebody who just lost keys reads that first.
     pub fn settle(&mut self, out: &mut Output) -> Result<()> {
-        if self.doubt && !self.paused {
+        if (self.doubt || out.tty.keys.cut) && !self.paused {
             self.at = Some(self.since + READ);
             self.wait(out, None, None)?;
         }
@@ -547,6 +521,7 @@ fn the_line_fits_every_width() {
                     cols,
                     "Retry now",
                     doubt,
+                    false,
                 );
                 let plain = line.replace("\x1b[2m", "").replace("\x1b[22m", "");
                 assert!(plain.len() < cols || plain.is_empty(), "{cols}: {plain}");
