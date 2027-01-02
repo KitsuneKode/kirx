@@ -4,7 +4,7 @@
 #   bash tests/look.sh dark|light OUT_DIR [SCENE...]      no scene = all of them (about 40 s)
 #   KMX_TREE=/other/checkout draws another tree (before/after); KMX_SIZE=2000x1400 KMX_DPI=192 draws at twice the size; KMX_CPU=10 also prints the idle CPU, memory and redraw time
 #   KMX_FONT=24 is the font size: cells so wide leave the narrowest rail
-#   KMX_OPACITY=0.85 draws the cards-* scenes on glass (shown over black); KMX_POINTER="150 195" rests the pointer there for the picture
+#   KMX_OPACITY=0.85 draws the scenes on glass (shown over black); KMX_POINTER="150 195" rests the pointer there for the picture
 # HOME, state, cache, sockets and the Rex endpoint are all private: nothing of yours can appear in a picture. Invented names only.
 # Needs Xvfb, xdotool, kitty, git, ImageMagick (`import`); else SKIP.
 set -u
@@ -137,6 +137,10 @@ fi
 if [[ -n ${KMX_ABOVE:-} ]]; then exec python3 "$KMX_ABOVE" writer; fi
 sleep "${6:-0.4}"
 r=; [ "$2" = idle ] || r=$(printf '\033]7501;state=%s:app=%s%s:msg=%s\033\\' "$2" "$1" "${5:+:kind=$5}" "$(b "$4")")
+if [[ -n ${KMX_TOP_WORK:-} && "$3" == "Redesign the pricing page" && "$2" == working ]]; then
+  # Keep the task name steady while the agent streams output and reports work.
+  exec -a "$1" bash -c 'printf %s "$1"; for i in {1..600}; do printf "Checking module %s\n\033]7501;state=working:app=%s:msg=%s\033\\" "$i" "$0" "$(printf "%s" "Checking module $i" | base64 | tr -d "\n")"; sleep .2; done; exec -a "$0" sleep 86400' "$1" "$r"
+fi
 # Report under the agent's own name, as agents do: a report from before the exec is taken for one a dead agent left behind.
 exec -a "$1" bash -c 'printf %s "$1"; exec -a "$0" sleep 86400' "$1" "$r"
 A
@@ -237,6 +241,8 @@ import kittymux_layout as L, kittymux_switches as S
 state, pid, cols = sys.argv[2], int(sys.argv[3]), sys.argv[4]
 if cols == "preset":
     S.apply_preset(state, "kirx")      # an older tree drew nothing by default; this one always looks like this
+elif cols in ("top", "bottom"):
+    L.save(state, pid, L.Layout(cols, "full"))
 elif cols == "rail":
     L.save(state, pid, L.Layout("left", "compact", 22))
 else:
@@ -244,7 +250,7 @@ else:
 PY
 python3 "$T/set.py" "$TREE" "$STATE" 0 preset || fail "preset"
 
-# the server picks a free display itself, so several of these can run side by side
+# Choose an explicit high display. The readiness signal alone can replace an Xwayland socket.
 bash "$REPO/tests/xvfb.sh" -noreset -screen 0 "${KMX_SIZE:-1240x800}"x24 3>"$T/display" >/dev/null 2>&1 & XPID=$!
 for _ in $(seq 60); do [ -s "$T/display" ] && break; sleep 0.1; done
 [ -s "$T/display" ] || fail "no display"
@@ -291,6 +297,7 @@ if [[ "$1" == cards-* || "$1" == rail-* ]]; then
 else
   rm -f "$STATE/cards-on"
 fi
+echo "background_opacity ${KMX_OPACITY:-1}" >> "$CFG/kitty.conf"
 local audit=""
 if [[ -n ${KMX_RAIL_BENCH:-} || -n ${KMX_TOGGLE:-} || -n ${KMX_ABOVE:-} || -n ${KMX_SHIFT:-} || ( "$1" == cards-4 && -n "${KMX_CARDS_CHECK:-}" ) ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/cards_capture.c" -o "$T/frames.so" || fail compiler
@@ -300,7 +307,7 @@ if [[ -n ${KMX_COST:-}${KMX_WINDOWS:-}${KMX_KEYS:-} ]]; then
   gcc -Wall -Werror -shared -fPIC "$REPO/tests/gl_count.c" -o "$T/gl.so" || fail compiler
   audit=$T/gl.so
 fi
-env -i KMX_RAIL_BENCH="${KMX_RAIL_BENCH:-}" KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" KMX_SHIFT="${KMX_SHIFT:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
+env -i KMX_TOP_WORK="${KMX_TOP_WORK:-}" KMX_RAIL_BENCH="${KMX_RAIL_BENCH:-}" KMX_INK_CHECK="${KMX_INK_CHECK:-}" KMX_ABOVE="${KMX_ABOVE:-}" KMX_SHIFT="${KMX_SHIFT:-}" LD_AUDIT="$audit" CARDS_RECORD="$OUT/record-frames" CARDS_FRAMES_OUT="${KMX_ABOVE_FRAMES:-$OUT/resize.frames}" PATH="$PATH" HOME="$T/home" USER=me SHELL=/bin/sh LANG=C.UTF-8 TERM=xterm-256color DISPLAY="$DISP" __GLX_VENDOR_LIBRARY_NAME=mesa LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${KMX_THREADS:-2}" \
   XDG_RUNTIME_DIR="$T/run" XDG_DATA_HOME="$T/data" XDG_CACHE_HOME="$T/cache" XDG_STATE_HOME="$T/xstate" XDG_CONFIG_HOME="$T/xcfg" KITTY_CACHE_DIRECTORY="$T/cache" \
   KITTY_CONFIG_DIRECTORY="$CFG" KMX_CARDS_SCENE="$cards" KITTYMUX_STATE="$STATE" KITTYMUX_USAGE_HOME="$T/world/home" KITTYMUX_SOCKET_DIRS="$T/run" KITTYMUX_NOTIFY=0 KITTYMUX_READY_S="${KMX_ABOVE:+30}" KITTYMUX_PROFILE="${KMX_CPU:+1}" \
   KITTYMUX_REX_ENDPOINT="unix://$T/no-rex.sock" REX_AUTOSTART=0 PYTHONPYCACHEPREFIX="$T/pyc" \
@@ -549,6 +556,24 @@ PYBOARD
       if [ -n "${KMX_CARDS_CHECK:-}" ]; then
         bash "$REPO/tests/cards-check" "$DISP" "$SOCK" "$OUT" "$s" "$REPO" "$(win)" "$STATE" "$KPID" "$CFG" || fail "$s check"
       fi ;;
+    top|bottom)
+      cols "$s"; snap "$s"
+      if [[ -n ${KMX_TOP_BENCH:-} ]]; then
+        sleep 3
+        K kitten "$REPO/tests/probe_topbar.py" start || fail "start CPU sample"
+        sleep "$KMX_TOP_BENCH"
+        echo -n "$s "
+        K kitten "$REPO/tests/probe_topbar.py" stop || fail "stop CPU sample"
+        if [[ -z ${KMX_IDLE_ONLY:-} ]]; then K kitten "$REPO/tests/probe_topbar.py" bench || fail "update time"; fi
+      fi
+      resized "$((480 * ${KMX_DPI:-96} / 96))" "$SH"
+      snap "$s-narrow"
+      if [[ -n ${KMX_TOP_TEXT:-} ]]; then
+        [[ $(K kitten "$REPO/tests/probe_topbar.py") == null ]] || fail "expected text tabs"
+      elif [[ -n ${KMX_TOP_CHECK:-} ]]; then
+        DISPLAY=$DISP python3 "$REPO/tests/check_topbar.py" "$SOCK" "$OUT" "$s" || fail "$s pointer"
+      fi
+      resized "$SW" "$SH" ;;
     projects) projects ;;
     empty)
       if [[ -n ${KMX_REAL_APPS:-} ]]; then

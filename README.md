@@ -240,7 +240,9 @@ says what runs there and wears the same mark. Jumping to a tab that needs you la
 The sidebar groups local tabs by project. The drawn sidebar lists Rex windows under their session name. A window open here appears once. Only remote sessions show a machine name. `ctrl+alt+shift+b` orders the same rows by
 activity instead: what needs you, then working, finished and the rest.
 
-Drawn as plain text (no cairo, a bar at the top or bottom, or `kirx settings off pxbar`) a row has a second line that says where it is:
+**Across the window.** Run `kirx layout preset top` or `kirx layout preset bottom`. On kitty 0.49.1 and 0.51.1, `./install.sh --cards` supplies the optional encoder. With the graphics libraries, slangc and `pxbar` on, each tab shows its app and status. The active name gets room first. Hover over a tile to read a hidden name. Use the arrows to page through a crowded strip. Click the sidebar button to move the tabs back. The strip stays up with one tab unless you run `kirx settings on hide-single-tab`. Other builds keep the single text row.
+
+In the text sidebar (no cairo or `kirx settings off pxbar`), a row has a second line that says where it is:
 `project[:worktree]/inner  branch`. In a narrow bar the branch goes first, then the path; a long name is cut in the middle, never dropped.
 **Pane headers** carry the same line after the name (`nvim src/main.rs  alpha/src/ui  ⑂ main`). They show when a tab is split;
 `kirx headers always|splits|never` changes that, `ctrl+alt+shift+c` shows them for now, and `kirx settings off panetitle` hands them back to

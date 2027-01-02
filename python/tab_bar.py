@@ -1,16 +1,9 @@
 # Custom kitty tab bar.
+# Both tab orientations keep a text fallback if the picture is unavailable.
 #
-# Horizontal (bottom/top):  [session] ▌1:title ┃ 2:title ┃ 3:title●      cwd  branch
-# Vertical   (left/right):  shadcn/cmux-style rows —
-#
-#     SESSION                     <- header row (tab 1 only; needs tab_title_max_lines 3)
-#   ▌ ◉ active title          ●   <- accent rail + filled row, agent glyph, status dot
-#   ▌   ⎇ main · 2 panes  1
-#     ◉ other title
-#       ⎇ feat/x · waiting    2
-#
-# Every colour is derived from the live kitty theme (kittymux_theme), so the
-# bar follows theme switches. Status dot: working / waiting (needs you) / done.
+# Drawn horizontal strips use kittymux_topbar. Kitty calls draw_tab for
+# the sidebar and the horizontal text fallback. The two drawn layouts
+# collect the same program, task, theme and status via _px_row.
 
 import json
 import os
@@ -1144,3 +1137,10 @@ def _draw_safe(draw_data, screen, tab, index: int, max_title_length: int) -> int
         return screen.cursor.x
     except Exception:
         return screen.cursor.x
+
+# Install after the row helpers exist, including on config reload.
+try:
+    import kittymux_topbar
+    kittymux_topbar.install(_new_pass, _palette, _px_row, _close_ask, _log_exception, _dump_row if _BAR_DUMP else None)
+except (ImportError, AttributeError):
+    pass

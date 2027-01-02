@@ -480,6 +480,10 @@ def _handle(tm, x: float, y: float, button: int, action: int) -> bool:
         tm._kirx_press = None
         set_window_being_dragged()
         return True
+    frame = getattr(tm.tab_bar, "_kirx_strip", None)
+    if frame and not tm.tab_bar.is_vertical:
+        import kittymux_topbar
+        return kittymux_topbar.mouse(tm, frame, x, y, button, action)
     if button == GLFW_MOUSE_BUTTON_RIGHT and tm.tab_bar.is_vertical:
         import kittymux_tabmenu
         target = kittymux_tabmenu.target_at(tm, x, y)
@@ -550,6 +554,9 @@ def make_tab_id_at(original):
     falls back to kitty's own answer."""
     def tab_id_at(self, x, y):
         try:
+            frame = getattr(self, "_kirx_strip", None)
+            if frame and not self.is_vertical:
+                return frame.at(x, y)[1]
             px = pxbar_tab_at(self, x, y)
             if px is not None:
                 return px
@@ -639,6 +646,9 @@ def make_on_tab_drop_move(original):
 
 def make_drop_spans(original):
     def _drop_spans(self, x, y):
+        frame = getattr(self, "_kirx_strip", None)
+        if frame and not self.is_vertical:
+            return x, frame.drop_spans(x)
         import kittymux_pxbar as px
         return px.drop_spans(self, y, *original(self, x, y))
     return _drop_spans
@@ -875,6 +885,9 @@ def pxbar_after_layout(tm) -> None:
     its picture away at once. The picture is the OS window's background image, so it would stay behind the terminal's
     text as a ghost sidebar. (A redraw of a hidden bar must not bring it back either: tab_bar._draw_px checks bar_shown.)"""
     import kittymux_pxbar as PX
+    if not bar_shown(tm) and getattr(getattr(tm, "tab_bar", None), "_kirx_strip", None):
+        import kittymux_topbar
+        kittymux_topbar.clear(tm.tab_bar)
     if PX.active(tm.os_window_id) and not bar_shown(tm):
         PX.clear(tm.os_window_id)
 

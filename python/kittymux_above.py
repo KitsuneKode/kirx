@@ -203,6 +203,13 @@ class Layer:
         update_window_visibility(*ids, bool(self.size))
         if self.size:
             width, height, _, atlas, inset = view
+            # A bottom-strip Activity anchor is its inside edge. Keep the
+            # entire card above the button, including the hints at its foot.
+            if self.pointer:
+                tm = self.boss.os_window_map.get(a.os_window_id)
+                strip = getattr(getattr(tm, "tab_bar", None), "_kirx_strip", None)
+                if strip and strip.y and self.pointer[1] == strip.y:
+                    height = strip.y
             cw, ch = min(width, self.size[0]), min(height, self.size[1])
             left, top, ch = menu_place(width, height, cw, ch, self.pointer, self.size[2], atlas, inset,
                                        scale=getattr(self, "menu_scale", 1))

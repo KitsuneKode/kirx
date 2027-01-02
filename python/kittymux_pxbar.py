@@ -444,6 +444,10 @@ def clear(os_window_id: int) -> None:
     _S.view.pop(os_window_id, None)
     if _S.windows.pop(os_window_id, None) is None:
         return
+    restore_background(os_window_id)
+
+
+def restore_background(os_window_id):
     try:
         from kitty.fast_data_types import get_boss, get_options, mark_os_window_dirty, wakeup_main_loop
         path, layout = configured_background(get_options())
