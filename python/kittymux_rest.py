@@ -239,3 +239,40 @@ def changed_mutes(muted):
     # turn peers' heartbeat writes into an endless wake-up loop.
     old, _RT.muted = _RT.muted, frozenset(muted)
     return old is not None and old != _RT.muted
+
+
+def steady(boss, now):
+    """A timer poll can stop at a confirmed, identical busy screen until the next heartbeat.
+
+    Never skip an event, an expiry, or a mixed set of windows. A hash is kept only
+    for positive working markers, not the contents of a screen. Read the live
+    screen even here: erasing a line need not trigger kitty's activity callback.
+    """
+    import kittymux_scan as scan
+    import kittymux_psp
+    rt = scan._RT
+    if (not rt.verdicts or now - rt.last_write >= scan.HEARTBEAT or _RT.timer is not None
+            or getattr(rt, "pending_inbox", None) or getattr(rt, "prompt", None)
+            or getattr(rt, "unread", None) or getattr(rt, "children", None)
+            or getattr(rt, "changes", {}).get("procs") or getattr(rt, "journal", {}).get("dirty")
+            or getattr(sys.modules.get("_kittymux_pxbar_rt"), "rex_snapshot", None)):
+        return False
+    try:
+        windows = list(boss.all_windows)
+        if len(windows) != len(rt.verdicts) or _RT.muted != scan._mutes() or scan._private():
+            return False
+        panes = scan._panes()
+        for w in windows:
+            wid = str(w.id)
+            verdict = rt.verdicts[wid]
+            if (verdict["state"] != "working" or panes.get(wid, {}).get("status")
+                    or not getattr(w, "_kirx_busy", None) or getattr(w, "_kirx_title_dirty", False)
+                    or kittymux_psp.read_window(w, now) or scan.agent_of(w) != verdict["agent"]
+                    or w._kirx_busy != (w.title, hash(scan._screen_text(w)))):
+                return False
+        for w in windows:
+            rt.book[str(w.id)]["marker_ts"] = now  # the repaint grace starts at the latest positive observation
+        maintain(boss, now)
+        return True
+    except Exception:
+        return False                            # use the normal scan when any evidence is missing

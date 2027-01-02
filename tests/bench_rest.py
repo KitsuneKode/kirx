@@ -123,7 +123,11 @@ geninclude {tree}/python/kittymux_layout.py
         until(lambda: json.loads(self.at("ls"))[0]["is_focused"] == (mode != "unfocused"))
         current = json.loads(self.at("ls"))[0]["tabs"]
         assert len(current) == tabs
-        if mode in ("titles", "latency"):
+        # Kitty 0.51.1 marks the active pane of *every* tab in the focused OS
+        # window as focused in ls. Check its tab first for the hidden-tab case.
+        if mode == "latency":
+            assert current[1]["is_active"] and not current[0]["is_active"]
+        elif mode == "titles":
             assert not current[0]["windows"][0]["is_focused"], "the agent must be in the background"
 
     def x(self, *args):

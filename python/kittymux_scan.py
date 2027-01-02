@@ -1,12 +1,7 @@
 # kittymux scan — the in-kitty side of agent status: scanner and notifier.
 #
-# Runs inside the kitty process. On local changes and a fallback clock it looks at
-# every window whose foreground process is a known agent CLI, reads the bottom of its visible
-# screen, combines that with hook status from panes-<pid>.json, and stores the verdict from
-# kittymux_state.resolve() in scan-<pid>.json. The sidebar, the card and the jump queue all read
-# that verdict (kittymux_agents.merge_scan), so they can never disagree. The same pass publishes
-# agents.json (kittymux_agentsnap): one file for every running kitty, rewritten only when a visible
-# field changed.
+# Resolve each foreground agent's live screen, reports and hooks into scan-<pid>.json.
+# The bar, card and jump queue all use that verdict. agents.json merges running kitties.
 #
 # Runtime state survives reload in sys.modules. The scanner owns a single stable timer.
 # Hooks and focus resolve immediately. Output, command and title bursts share a trailing pass.
@@ -459,7 +454,9 @@ def scan_window(window, now: float) -> bool:
     why = view.get("why", "")
     _RT.verdicts[wid] = {"state": new, "reason": reason, "agent": agent, "why": why,
                          "ts_state": now if changed else prev.get("ts_state", now), "ts_scan": now}
-    if new == "working" and not _private():
+    show_work = new == "working" and not _private()
+    window._kirx_busy = (window.title, hash(text)) if show_work and screen_marker == "working" else None
+    if show_work:
         # what it is doing (plan 016 §2); not a change of state: the clock keeps running. Read only from a screen that shows
         # its busy line; a screen that does not (a repaint gap, or a quiet screen under an OSC 7501 `working` report) keeps
         # the last one instead of flickering back to "Working"
@@ -863,6 +860,8 @@ def scan_all(timer_id=None) -> None:
     try:
         from kitty.fast_data_types import get_boss
         boss = get_boss()
+        if timer_id is not None and kittymux_rest.steady(boss, time.monotonic()):
+            return
         reap_children()
         _drain_inbox()
         _socket_link()                                       # a flag check once it has run; retries until kitty is listening

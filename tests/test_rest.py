@@ -34,6 +34,44 @@ class Sleep(ScanBase):
         self.assertGreaterEqual(scan._RT.interval, 4)
         self.assertLess(scan._RT.interval, 6)
 
+    def test_steady_worker_reads_live_screen_but_skips_publish_until_change(self):
+        w = FakeWindow(1, "claude", "✳ Reading… (2s · esc to interrupt)")
+        self.add(w)
+        with (mock.patch.object(scan, "_publish_agents") as publish,
+              mock.patch.object(scan, "_screen_text", wraps=scan._screen_text) as read,
+              mock.patch.object(scan.time, "monotonic", return_value=1000) as now):
+            scan.scan_all()
+            publish.reset_mock()
+            read.reset_mock()
+            now.return_value += .5
+            scan.scan_all(scan._RT.scan_timer)
+            read.assert_called_once_with(w)
+            publish.assert_not_called()
+            # An unchanged screen still has a positive marker. A repaint gap
+            # starts from the last observation, not the last publication.
+            now.return_value += 1.1
+            w.text = ""
+            scan.scan_all(scan._RT.scan_timer)
+            self.assertEqual(scan._RT.verdicts["1"]["state"], "working")
+            w.text = "Do you want to proceed?\n ❯ 1. Yes\n 2. No"
+            scan.scan_all(scan._RT.scan_timer)
+            self.assertEqual(scan._RT.verdicts["1"]["state"], "waiting")
+            self.assertTrue(publish.called)
+
+    def test_steady_screen_still_heartbeats_and_a_second_pane_cannot_be_hidden(self):
+        w = FakeWindow(1, "claude", "✳ Reading… (2s · esc to interrupt)")
+        self.add(w)
+        with (mock.patch.object(scan, "_publish_agents") as publish,
+              mock.patch.object(scan.time, "monotonic", return_value=1000) as now):
+            scan.scan_all()
+            publish.reset_mock()
+            now.return_value += scan.HEARTBEAT + .1
+            scan.scan_all(scan._RT.scan_timer)
+            publish.assert_called_once()
+            self.add(FakeWindow(2, "claude", "Do you want to proceed?\n ❯ 1. Yes\n 2. No"))
+            scan.scan_all(scan._RT.scan_timer)
+            self.assertEqual(scan._RT.verdicts["2"]["state"], "waiting")
+
     def test_busy_hook_wakes_the_clock_before_the_idle_fallback(self):
         w = FakeWindow(1, None, "")
         self.add(w)
